@@ -108,8 +108,8 @@ export const QuestCardView = memo(function QuestCardView({
   const rowRef = useRef<HTMLElement | null>(null)
   const refNow = useSlowClock(overrideNow ?? q.ended)
   const visibleQuestions = useMemo(
-    () => (q.questions ?? []).filter(x => x.state !== "open" || (q.state !== "delivered" && q.state !== "stopped")),
-    [q.questions, q.state],
+    () => (q.may && !project?.projectOwner ? [] : q.questions ?? []).filter(x => x.state !== "open" || (q.state !== "delivered" && q.state !== "stopped")),
+    [q.questions, q.state, q.may, project?.projectOwner],
   )
   const openQuestions = useMemo(
     () => visibleQuestions.filter(x => x.state === "open"),
@@ -179,19 +179,23 @@ export const QuestCardView = memo(function QuestCardView({
   const href = `#${questPath(q)}`
   const rowKind: StatusGroup = groupOverride ?? status.group
   const showNeeds = canAct && status.needs && rowKind === "you"
-  const isPushAsk = canAct && rowKind === "you" && q.state === "push?" && !q.wants && can(q, "push")
+  const isPushAsk = canAct && (!q.may || !!project?.projectOwner) && rowKind === "you" && q.state === "push?" && !q.wants && can(q, "push")
   const isOpen = !expandable || expanded
   const primaryAct = canAct && rowKind === "you" ? status.act : (canAct && !status.needs ? status.act : undefined)
-  const showPrimaryOnRow = expandable && !!primaryAct && !(isOpen && isPushAsk)
+  const showPrimaryOnRow = expandable && !!primaryAct && (primaryAct.what !== "push" || isPushAsk) && !(isOpen && isPushAsk)
   const pushMove = releaseMove(!!project?.live)
   const goLiveMoves: Move[] = isPushAsk
     ? [
         pushMove,
-        { id: "change", say: "Change something", tip: "Tell the Leader what to adjust." },
-        { id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true },
+        ...(can(q, "change") ? [{ id: "change", say: "Change something", tip: "Tell the Leader what to adjust." }] : []),
+        ...(can(q, "stop") ? [{ id: "stop", say: "Stop", tip: "Stop without putting the finished work live.", asksFirst: true }] : []),
       ]
     : []
   const rowTone: Tone = showNeeds ? "you" : rowKind === "run" ? "run" : rowKind === "wait" ? "wait" : "calm"
+
+  useEffect(() => {
+    if (!isPushAsk) setGoLiveChange(false)
+  }, [isPushAsk])
 
   const toggleOpen = () => {
     onSelect?.(q)
@@ -207,6 +211,8 @@ export const QuestCardView = memo(function QuestCardView({
     || (q.state !== "stuck" && !!q.help?.case && (q.help.state === "looking" || q.help.state === "asked"))
   ) ? q.help!.state : undefined
 
+  const etaQuest = questEta?.short && questEta.shortPresentation ? questEta.shortPresentation.quest : undefined
+
   const rowSummary = (
     <>
       <div className="gb-row-head">
@@ -221,6 +227,7 @@ export const QuestCardView = memo(function QuestCardView({
           workers={owner ? glance.now : []}
           statusNow={status.now}
           etaShort={questEta?.short}
+          etaQuest={etaQuest}
           owner={owner}
           now={overrideNow}
         />
@@ -305,9 +312,19 @@ export const QuestCardView = memo(function QuestCardView({
       </div>
 
       {rowKind !== "done" && (
-        <div className="gb-row-bar">
+        <div className="gb-row-bar" data-motion-caption="progress" data-quest={q.id}>
           <Meter value={glance.progress} parts={parts} tone={rowTone} size="sm" />
         </div>
+      )}
+
+      {(changed || partDone) && (
+        <span
+          className="gb-row-state-note"
+          data-motion-caption={partDone ? "part-done" : "flash"}
+          data-quest={q.id}
+        >
+          {q.n !== undefined ? `#${q.n} ` : ""}{partDone ? "part done" : "updated"}
+        </span>
       )}
 
       {isOpen && (
@@ -378,12 +395,12 @@ export const QuestCardView = memo(function QuestCardView({
               moves={goLiveMoves}
               expandedMoveId={goLiveChange ? "change" : undefined}
               onMove={m => {
-                if (m.id === "change") {
+                if (m.id === "change" && can(q, "change")) {
                   setGoLiveChange(v => !v)
                   return
                 }
-                if (m.id === "push") tell("push")
-                else if (m.id === "stop") tell("stop")
+                if (m.id === "push" && can(q, "push")) tell("push")
+                else if (m.id === "stop" && can(q, "stop")) tell("stop")
               }}
               composer={goLiveChange ? (
                 <form

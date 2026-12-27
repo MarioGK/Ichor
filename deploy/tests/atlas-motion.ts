@@ -13,6 +13,11 @@ function need(condition: unknown, message: string): asserts condition {
 }
 
 const { project, leaders, quests, tasks } = madeUpWorld({ cities: 7, quests: 42 })
+// Keep decisions in the Citadel so waiting parties cannot fill every phone road
+// and leave all working parties in overflow. Keep the full workload and counts.
+for (const quest of quests) {
+  if (quest.state === "asking" || quest.state === "stuck") delete quest.hero
+}
 const atlas = await startIchor({
   docs: [
     { kind: "project", id: project.id, doc: project },
@@ -115,7 +120,9 @@ try {
       const sprite = document.querySelector(".atlas-journey .atlas-traveler i")
       return image.naturalWidth === 384 && image.naturalHeight === 384 && getComputedStyle(sprite).backgroundImage.includes("/party-v1.png")
     })()`), "The walking party sprite did not decode.")
-    await page.waitFor(partyMoves, { label: "party at work" })
+    await page.waitFor(`${parties}.some((distance, i) => distance !== null &&
+      document.querySelectorAll(".atlas-journey")[i].querySelector(".atlas-traveler i")
+        .getAnimations().some(animation => animation.playState === "running"))`, { label: "visible party at work" })
     const distances = await page.eval<(string | null)[]>(parties)
     await Bun.sleep(450)
     need(await page.eval(`JSON.stringify(${parties}) === '${JSON.stringify(distances)}'`), "Parties changed position without new work.")

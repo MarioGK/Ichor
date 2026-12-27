@@ -103,8 +103,10 @@ export function improve(q: Quest, x: { text: string; change?: string; media?: st
   const now = get("quest", q.id) ?? q, p = get("project", now.project)
   const at = stage(now)
   const explicitChange = clean(x.change, 1_500)
+  const newMedia = x.media?.some(id => !now.media?.includes(id))
+  if (!p || (!x.text.trim() && !newMedia)) return now
+  if (!x.text.trim()) x = { ...x, text: "See the attached files." }
   const change = explicitChange || clean(x.text, 1_500)
-  if (!p || !x.text.trim()) return now
   if (at !== "open") {
     const how = at === "late" ? "is nearly live" : at === "live" ? "is live" : "was stopped"
     const copy = canCopyQuest(now)
@@ -115,7 +117,7 @@ export function improve(q: Quest, x: { text: string; change?: string; media?: st
     const campaign = joinCampaign(p, now)
     return post(p, { title, goal, words: [x.text], media: x.media, by: x.by ?? now.by, ...(x.notes?.length && { notes: x.notes }), ...(campaign && { campaign }) })
   }
-  if (now.better?.some(b => b.words === hide(x.text).trim().slice(0, 20_000))) return now
+  if (!newMedia && now.better?.some(b => b.words === hide(x.text).trim().slice(0, 20_000))) return now
   const joinedFrom = x.from ? [...new Set([...(now.joinedFrom ?? []), x.from])] : now.joinedFrom
   const privateNotes = x.privateSource && x.notes?.length ? [...new Set([...(now.notes ?? []), ...x.notes])] : now.notes
   const wish = now.wish ?? now.goal
@@ -184,5 +186,5 @@ export const postNear = (p: Project, h: Held, why = "") => {
   const named = !near || new RegExp(`(?<!\\d)${h.near}(?!\\d)`).test(h.goal)
   const chain = h.chain ? get("quest", h.chain) : undefined
   const campaign = chain && chain.project === p.id ? joinCampaign(p, chain) : undefined
-  return post(p, { title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near && canCopyQuest(near) ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, by: h.by, hero: h.hero, notes: h.notes, ...(h.small && { small: true }), ...(h.wished !== undefined && { wished: h.wished }), ...(campaign && { campaign }) })
+  return post(p, { priority: h.priority, priorityReason: h.priorityReason, title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near && canCopyQuest(near) ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, by: h.by, hero: h.hero, notes: h.notes, ...(h.small && { small: true }), ...(h.wished !== undefined && { wished: h.wished }), ...(campaign && { campaign }) })
 }

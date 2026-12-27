@@ -22,7 +22,6 @@ try {
     rule: "any", servers: [], fallback: "auto", allowed: { judge: [proxy, third] },
     models: { god: astra, leader: astra, party: astra, judge: astra, helper: astra },
   }
-  const configured = structuredClone(p)
   save("project", p)
   const at = Date.now()
   const first = "a37-bde7bd", second = "a37-d0cd3b", own = "beta-gods"
@@ -37,6 +36,7 @@ try {
     })
   }
   const quest = "review"
+  save("quest", { id: quest, n: 14, project: p.id, title: "Questions", goal: "Review", state: "judging", round: 1, at })
   const start = { title: "[Q14][ANGEL R1] Questions", base: "origin/main", branch: "review-1", message: () => "Review" }
   const calls: string[] = [], starts: string[] = [], successes: string[] = []
   const disabled = new Set<string>()
@@ -64,9 +64,11 @@ try {
     }
     throw Error("Unexpected transport command " + script)
   }
-  const run = async (project = p, model?: string) => {
+  const run = async (configured = p, model?: string) => {
     starts.length = successes.length = calls.length = 0
-    const result = await agent(project, "judge", quest, { ...start, model, effort: "medium" })
+    // Dispatch must re-read the saved choices even if the caller still has the original project.
+    save("project", structuredClone(configured))
+    const result = await agent(p, "judge", quest, { ...start, model, effort: "medium" })
     for (const id of fleet) {
       assert.equal(crowd(id).agents, 0, "Reservation leaked on " + id)
       assert.ok(!get("server", id)?.ill?.[p.id])

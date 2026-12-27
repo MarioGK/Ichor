@@ -49,6 +49,20 @@ try {
   deepStrictEqual(incoming(), [], "the clarification's quest takes over the original wish")
   console.log("Owner wish visible on arrival, during processing and clarification, removed on posting.")
 
+  const lookup = note("Explain the report", wishes)
+  god.apply(wishes, [lookup], {
+    reply: "Which report?", asks: true, notes: [{ id: lookup.id, became: "answer" }],
+  }, { ...run, started: ++now }, ++now)
+  const prompt = get("message", get("message", lookup.id)!.became!.replyId!)!
+  const choice = god.wish(wishes, { text: "Daily sales", by: owner.id, at: ++now,
+    re: { message: prompt.id, from: "god", text: prompt.text } })
+  deepStrictEqual(incoming().map(t => t.from).sort(), [lookup.id, choice.id].sort(), "both pending until answered")
+  god.apply(wishes, [choice], {
+    reply: "It totals sales by day.", notes: [{ id: choice.id, became: "answer" }],
+  }, { ...run, started: ++now }, ++now)
+  equal(get("message", get("message", choice.id)!.became!.replyId!)?.text, "It totals sales by day.")
+  deepStrictEqual(incoming(), [], "a direct answer after clarification clears the original wish and reply")
+
   const q = save("quest", { id: "ship", n: 1, project: p.id, title: "Ship", state: "stuck", goal: "ship", round: 1, at: now })
   const start = note("Ship and then check logs")
   const entries = [{ text: "Ship", when: "with 1" }, { text: "Check logs", when: "after 1" }]
@@ -85,6 +99,9 @@ try {
   save("quest", { ...q, id: "elsewhere", project: foreign.id, state: "delivered", title: "Private title" })
   save("todo", { id: "missing", project: p.id, text: "Missing", state: "open", by: "god",
     order: 3, when: { with: "elsewhere" }, at: now, changed: now })
+  deepStrictEqual(todosDue(++now), [], "a foreign quest is not a missing local quest")
+  equal(find("Missing").due, undefined)
+  save("todo", { ...find("Missing"), when: { with: "absent" } })
   const missing = todosDue(++now)
   equal(missing.length, 1)
   ok(!missing[0]!.text.includes("Private title"))

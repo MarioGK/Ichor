@@ -22,6 +22,7 @@ import {
   stepLabel,
   WAKE_DIFF_MAX,
 } from "./shared.ts"
+import { isWakeActive } from "./tick.ts"
 
 // --- Diagnostic files for the God's wake turn ---
 
@@ -103,6 +104,10 @@ export async function buildWakeFiles(
   noteId: string,
   opts?: { skipRemote?: boolean },
 ): Promise<{ rel: string; content: string }[]> {
+  const note = get("message", noteId)
+  if (!note || p.id !== q.project || note.project !== p.id || note.wake?.quest !== q.id
+    || note.wake.n !== q.help?.n || !isWakeActive(note)) return []
+  q = get("quest", q.id)!
   const tasks = tasksOf(q)
   const hCase = activeCaseOf(q)
   const cause = hCase ? undefined : inferStuckCause(q)
@@ -455,6 +460,9 @@ export async function buildWakeFiles(
     `- Angel (tier "judge"): ${judgeModels.join(", ") || "none"}`,
     ...(hCase ? [`- helper: ${helperModels.join(", ") || "none"}`] : []),
     "",
+    "## Recover without asking the owner",
+    "Use the saved evidence. Never ask the owner to check a worker, confirm a backup, diagnose a proof failure or choose when to retry an approved review. Wait for capacity or an existing repair. Keep the original work and require an independent Angel verdict. Respect the listed limits and owner-only decisions.",
+    "",
     "## Ichor workspace",
     ichorWs
       ? `Automatic "ichor" quests are disabled. If a fault in Ichor itself ("${ichorWs.name}") blocked the run, use "ask" and state what was seen so the owner can decide.`
@@ -505,11 +513,13 @@ echo "@dir $d"`
 export async function writeWakeFiles(s: Server | undefined, p: Project, m: Message): Promise<string> {
   const noteId = m.id
   const fallbackDir = `$HOME/ichor/stuck/${noteId}`
-  if (!m.wake || !/^[\w.-]+$/.test(noteId)) return fallbackDir
+  if (!m.wake || p.id !== m.project || !isWakeActive(m)) return ""
+  if (!/^[\w.-]+$/.test(noteId)) return fallbackDir
   const q = get("quest", m.wake.quest)
   if (!q || !s) return fallbackDir
   try {
     const files = await buildWakeFiles(p, q, noteId)
+    if (!files.length || !isWakeActive(m)) return ""
     const payload = files
       .map(f => `${f.rel}\t${Buffer.from(f.content, "utf8").toString("base64")}`)
       .join("\n") + "\n"

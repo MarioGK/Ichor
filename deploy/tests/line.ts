@@ -95,7 +95,7 @@ function mk(n: number, over: Partial<LineQuest> = {}): LineQuest {
   const sorted = [tieB, oldMultiExact1h, smallNewer, tieA, smallOlder, oldMultiWaitOver1h]
     .sort((a, b) => compareLine(a, b, NOW))
     .map(q => q.n)
-  eq(sorted.join(","), "1,4,3,2,5,6", "order: (>1h or 1-task) by at/n, then others by at/n")
+  eq(sorted.join(","), "1,2,4,3,5,6", "equal priorities use age then number regardless of task count")
 }
 
 // 6. servers.ts agentsFitOn() & agentsFit(): reuses room() conditions, math, floor, sum, not-measured = 0.

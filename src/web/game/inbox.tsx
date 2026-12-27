@@ -14,6 +14,7 @@ import { Button, Empty, Plate, Tabs, useSlowClock } from "./kit.tsx"
 import { clearQuestionDraft, questionDraftKey, QuestionCard } from "./question.tsx"
 import { GodQuestionView, replyToGod } from "./god-question.tsx"
 import { hasHelpAnswer, HelpAnswer } from "./help-answer.tsx"
+import { useJumpSeq } from "./search.tsx"
 import css from "./inbox.css" with { type: "text" }
 
 const PAGE = 30
@@ -106,6 +107,8 @@ function OwnerInbox({ live, queue, preference, chooseProject, focus: routeFocus,
   const active = useRef<string | undefined>(undefined)
   const deferred = useRef(false)
   const lastSessionKey = useRef<string | undefined>(undefined)
+  const jumpSeq = useJumpSeq()
+  const lastJump = useRef(jumpSeq)
   const [link, setLink] = useState<{ focus?: string; handled: boolean; showAll: boolean }>({
     handled: false, showAll: false,
   })
@@ -124,7 +127,8 @@ function OwnerInbox({ live, queue, preference, chooseProject, focus: routeFocus,
   const session = activeAnswer()
   const guarded = !!session && !!page.current?.contains(session.root)
   const focus = guarded ? link.focus : routeFocus
-  const sameLink = link.focus === focus
+  // A second notification tap can target the same URL after a manual filter change.
+  const sameLink = link.focus === focus && (guarded || jumpSeq === lastJump.current)
   const reveal = !guarded && !!focus && (!sameLink || !link.handled)
   const { preferred, project, needs, questions, decisions, mixed, selected, visible, target } =
     selectInbox(queue, sameLink && link.showAll ? "" : preference, filter, isQuestion, focus, reveal)
@@ -138,6 +142,7 @@ function OwnerInbox({ live, queue, preference, chooseProject, focus: routeFocus,
   const runAct = act ?? (() => false)
 
   useEffect(() => {
+    lastJump.current = jumpSeq
     const root = page.current
     const session = activeAnswer()
     if (session && root?.contains(session.root)) {
@@ -177,7 +182,7 @@ function OwnerInbox({ live, queue, preference, chooseProject, focus: routeFocus,
     next?.focus({ preventScroll: true })
     if (slot <= 0) root.scrollTop = 0
     else item?.scrollIntoView({ block: "start" })
-  }, [focus, eligible, connected, project, selected, mixed, limit, sessionTick, arriving, guarded])
+  }, [focus, eligible, connected, project, selected, mixed, limit, sessionTick, arriving, guarded, jumpSeq])
 
   // Safari shrinks the visual viewport while the layout viewport can stay tall.
   useEffect(() => {
@@ -213,7 +218,7 @@ function OwnerInbox({ live, queue, preference, chooseProject, focus: routeFocus,
     if (n.question && n.quest) {
       const quest = quests.get(n.quest)
       const question = quest?.questions?.find(q => q.id === n.question && q.state === "open")
-      if (!quest || !question) return null
+      if (!quest || !question || (n.project && quest.project !== n.project) || (!isOwner(live.me) && (quest.project !== n.project || !quest.may))) return null
       const project = projects.get(quest.project)
       return <QuestionCard question={question} quest={quest} questHref={"#" + questPath(quest)}
         projectName={project?.name} archived={!!project?.archived} since={since}
@@ -221,12 +226,14 @@ function OwnerInbox({ live, queue, preference, chooseProject, focus: routeFocus,
     }
     if (n.kind === "question" && n.message) {
       const m = messages.get(n.message)
-      if (!m) return null
+      if (!m || (n.project && m.project !== n.project) || (!isOwner(live.me) && (m.project !== n.project || m.ownerOnly))) return null
       return <GodQuestionView note={m} connected={connected} person={live.me?.id}
-        projects={queue.accessible} quests={queue.accessibleQuests} pending={replies.get(m.id)} since={since} reply={reply} />
+        projects={queue.accessible} quests={queue.accessibleQuests}
+        pending={replies.get(m.id)?.target.project === m.project ? replies.get(m.id) : undefined} since={since} reply={reply} />
     }
     const quest = n.quest ? quests.get(n.quest) : undefined
     const project = projects.get(quest?.project ?? n.project ?? "")
+    if (!isOwner(live.me) && (!quest || quest.project !== n.project || quest.state !== "push?" || !quest.may?.includes("push"))) return null
     if (quest && isHelp(n)) return <Plate as="article" tone="you" cut="md" pad="sm" className="ib-decision">
       <div className="ib-dhead">
         <div className="ib-dmeta"><span>{project?.name ?? "Ichor"}</span><span>{since}</span></div>

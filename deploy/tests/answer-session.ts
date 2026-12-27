@@ -32,7 +32,7 @@ const live = await import("../../src/web/live.ts")
 const session = existsSync(new URL("../../src/web/answer-session.ts", import.meta.url))
   ? await import("../../src/web/answer-session.ts") : undefined
 const root = {} as HTMLElement
-const me = { id: "u", role: "owner" }
+const me = { id: "u", role: "owner", name: "Owner", looked: { p: 1 } }
 const project = { id: "p", name: "Workshop" }
 const quest = (id: string) => ({
   id: "q", project: "p", state: "asking",
@@ -44,6 +44,13 @@ const original = live.liveSnapshot()
 const changes: string[] = []
 let last: Question | undefined
 function Page() {
+  // App and the chat stream both subscribe to this object, including on reconnect.
+  const person = live.useMe()
+  const mark = live.useMark("p")
+  if (session?.activeAnswer()?.key === "original") {
+    assert.equal(person?.looked?.p, mark, "reconnect moved the read position ahead of the displayed chat")
+    assert.equal(person, original.me, "a read receipt invalidated the editor’s parent subscription")
+  }
   const questions = live.useLiveStore(s => s.quest)
   const question = questions[0]?.questions?.[0]
   const slice = live.useLiveSlice(s => ({ quest: s.quest, message: s.message }))
@@ -83,13 +90,16 @@ assert.equal(render(), "<div>original/0/closed</div>")
 live.retryConnection()
 const second = sockets[1]!
 assert.match(second.url, /since=start/)
-await second.receive({ hello: "v", more: true, me, docs: {
+const reconnected = { ...me, looked: { p: 2 } }
+await second.receive({ hello: "v", more: true, me: reconnected, docs: {
   quest: [quest("replayed")], message: [{ id: "m", project: "p", at: 1 }],
 } })
 assert.equal(live.liveSnapshot().hellos, 2)
+assert.equal(live.currentMark("p"), 2)
+assert.equal(live.liveSnapshot().me?.looked?.p, 2)
 assert.equal(live.liveSnapshot().message.length, 1)
 assert.equal(render(), "<div>original/0/open</div>")
-await second.receive({ hello: "v", me, docs: {
+await second.receive({ hello: "v", me: reconnected, docs: {
   project: [project], quest: [{ ...quest("new first"), id: "other" }, quest("latest")],
   message: [{ id: "m", project: "p", at: 1 }],
 } })
@@ -103,10 +113,12 @@ assert.equal(render(), "<div>original/0/open/archived</div>")
 assert.equal(last, original.quest[0]?.questions?.[0])
 session.endAnswer("original")
 assert.equal(render(), "<div>latest/1/open/archived</div>")
+function ReadPosition() { return String(live.useMe()?.looked?.p) }
+assert.equal(renderToStaticMarkup(createElement(ReadPosition)), "2")
 session.endAnswer("original")
 assert.equal(transitions, 2)
 assert.deepEqual(changes, ["original", "latest"])
-stop()
+stop?.()
 console.log("Five replacements, task update, disconnect and replay kept the original question. One release showed the latest.")
 
 session.beginAnswer("latest", root)

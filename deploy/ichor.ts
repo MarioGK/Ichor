@@ -4,6 +4,7 @@
  * The address is in ICHOR_URL, the key in ICHOR_KEY or ~/.config/ichor-app/key.
  */
 import { existsSync, readFileSync } from "node:fs"
+import { printWithEtas, type PrintedEta } from "./eta-cli.ts"
 import { tell, type History } from "../src/history.ts"
 import { eta, say, shownQuestions, stateWord, taskSay, whoLabel, usual, type QuestEta, type Status, type StatusGroup, type Usual } from "../src/status.ts"
 import type { Message, Project, Quest, Question, Server, Task } from "../src/types.ts"
@@ -72,6 +73,11 @@ const formatEtaLine = (est: QuestEta) => est.longer ? `${est.text} (${est.longer
 
 /** Formats `ichor state` output without a server. Needs-owner quests come first, then running, then waiting. */
 export function formatState(s: State, opts: { now?: number } = {}): string {
+  return stateOutput(s, opts).output
+}
+
+function stateOutput(s: State, opts: { now?: number } = {}) {
+  const estimates: PrintedEta[] = []
   const lines: string[] = [`Ichor ${s.version.slice(0, 9)}`]
   for (const x of s.servers) {
     lines.push(`  ${x.id}: ${!x.on ? "off" : x.load?.online ? `${x.working ? `${x.working} at work` : "free"}, ${x.load.load1.toFixed(1)} of ${x.load.cores} cores, ${x.load.freeGb.toFixed(0)} GB free` : `away ${x.load?.error ?? ""}`}`)
@@ -94,10 +100,13 @@ export function formatState(s: State, opts: { now?: number } = {}): string {
       lines.push(`    Now: ${st.now}`)
       lines.push(`    Next: ${st.next}`)
       lines.push(`    You: ${st.you}`)
-      if (est) lines.push(`    ETA: ${formatEtaLine(est)}`)
+      if (est) {
+        lines.push(`    ETA: ${formatEtaLine(est)}`)
+        estimates.push({ id: q.id, eta: est })
+      }
     }
   }
-  return lines.join("\n")
+  return { output: lines.join("\n"), estimates }
 }
 
 /** Formats open questions on a quest in full for `watch` and `answer`. */
@@ -147,6 +156,12 @@ ichor history [WORKSPACE] [--json]  quest times, retries and what changed
 ichor lane [WORKSPACE] [Q...] [--json]  time of every step from wish to live: the small changes, or the quests you name
   --evidence                     JSON with original messages, tasks, events, pictures and overlapping quests’ join history
 ichor say WORKSPACE TEXT|-       write to the God, and wait for what became of it
+ichor COMMAND [--project WORKSPACE] Q ...   for watch through landed below
+  Use a workspace ID or unique name before Q. Q is a number (1 or Q1) or an exact internal ID.
+  ichor quest --project Demo Q1
+  ichor watch --project Demo Q1 --details
+  ichor answer --project Demo Q1 "Use blue"
+  ichor pause --project Demo Q1
 ichor watch Q [--details]        follow a quest until it is delivered (exit 0) or needs somebody (exit 3); --details adds raw reasons
 ichor quest Q                    everything about a quest, as JSON
 ichor answer Q [N] TEXT          answer an open question on a quest
@@ -155,7 +170,7 @@ ichor first Q                    put a waiting quest (and what it waits for) fir
 ichor anyway Q                   start a quest now without waiting for overlapping quests
 ichor change Q TEXT              ask for another plan
 ichor add Q TEXT                 add something to a running quest
-ichor join Q N                   put quest Q into quest N, which does both then; again Q takes it out
+ichor join Q N                   put quest Q into quest N in the same workspace, which does both then; again Q takes it out
 ichor model Q MODEL              choose another model for a waiting quest
 ichor landed Q COMMIT [TEXT]     its work is on main already, put there by hand: end the quest as live, with what the owner gets
 ichor live COMMIT                wait until this commit runs on beta`
@@ -173,6 +188,9 @@ async function main(argv: string[]) {
     for (let n = 0; ; n++) {
       const r = await fetch(url + path, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${key}`, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(20_000) }).catch(e => e as Error)
       if (r instanceof Response && r.ok) return (await r.json()) as T
+      if (r instanceof Response && r.status === 409 && path.startsWith("/api/quest/")) {
+        fail(`Ichor says 409: ${(await r.text()).slice(0, 500)}\nChoose the workspace before the quest, for example: ichor quest --project Demo Q1`)
+      }
       const again = !body && n < 30 && (r instanceof Error || r.status >= 500)
       if (!again) return fail(r instanceof Error ? `Ichor does not answer: ${r.message}` : `Ichor says ${r.status}: ${(await r.text()).slice(0, 500)}`)
       await Bun.sleep(2_000)
@@ -186,9 +204,29 @@ async function main(argv: string[]) {
       ?? fail(`There is no workspace named ${name}.`)
   }
 
+  // Consume only the prefix and reference. Everything after it belongs to the command.
+  async function questPath() {
+    const usage = `ichor ${what} [--project WORKSPACE] Q`
+    const selected = rest[0] === "--project"
+    const name = selected ? rest.splice(0, 2)[1] : undefined
+    if (selected && (!name?.trim() || name.startsWith("--"))) fail(usage, 2)
+    const raw = rest.shift() ?? ""
+    if (!raw || raw.startsWith("--")) fail(usage, 2)
+    const ref = /^q\d+$/i.test(raw) ? raw.slice(1) : raw
+    const path = `/api/quest/${encodeURIComponent(ref)}`
+    if (!name) return path
+    const projects = (await api<State>("/api/state")).projects
+    const exact = projects.find(p => p.id === name)
+    const matches = projects.filter(p => p.name.toLowerCase() === name.toLowerCase())
+    if (!exact && matches.length > 1) fail(`Several workspaces are named ${name}. Use --project with the workspace ID.`)
+    const project = exact ?? matches[0] ?? fail(`There is no workspace named ${name}.`)
+    return `${path}?project=${encodeURIComponent(project.id)}`
+  }
+
   if (what === "state") {
     const s = await api<State>("/api/state")
-    console.log(formatState(s))
+    const { output, estimates } = stateOutput(s)
+    await printWithEtas(output, estimates, url, key)
   } else if (what === "say") {
     const [name, ...words] = rest, text = words.join(" ") === "-" ? await Bun.stdin.text() : words.join(" ")
     if (!name || !text.trim()) fail("ichor say WORKSPACE TEXT, or - to read the text from the input", 2)
@@ -204,16 +242,23 @@ async function main(argv: string[]) {
     }
     fail("The God has not dealt with it for ten minutes. It stays on its board.")
   } else if (what === "quest") {
-    const q = await api<Full>(`/api/quest/${rest[0]?.replace(/^q/i, "")}`)
-    console.log(JSON.stringify(q, null, 2))
+    const path = await questPath()
+    if (rest.length) fail("ichor quest [--project WORKSPACE] Q", 2)
+    const q = await api<Full>(path)
+    await printWithEtas(JSON.stringify(q, null, 2), [q], url, key, path)
   } else if (what === "watch") {
     const details = rest.includes("--details")
-    const ref = rest.find(a => a !== "--details")?.replace(/^q/i, "")
+    if (rest[0] === "--details") rest.shift()
+    const path = await questPath()
+    if (rest.some(a => a !== "--details")) fail("ichor watch [--project WORKSPACE] Q [--details]", 2)
     let before = ""
     for (;;) {
-      const q = await api<Full>(`/api/quest/${ref}`)
+      const q = await api<Full>(path)
       const now = formatWatch(q, { details })
-      if (now !== before) { console.log(`${new Date().toLocaleTimeString("en-GB")} ${now}`); before = now }
+      if (now !== before) {
+        await printWithEtas(`${new Date().toLocaleTimeString("en-GB")} ${now}`, [q], url, key, path)
+        before = now
+      }
       if (waits.includes(q.state) || shownQuestions(q).length > 0) {
         if (q.state === "asking" && q.plan) console.log(`Plan: ${q.plan.summary}\nTaken for granted: ${q.plan.assumed.join("; ") || "nothing"}\nRisks: ${q.plan.risks.join("; ") || "none"}`)
         if (q.state === "delivered") console.log(`Commit ${q.commit}`)
@@ -222,10 +267,9 @@ async function main(argv: string[]) {
       await Bun.sleep(3_000)
     }
   } else if (what === "answer") {
-    const [rawRef, ...words] = rest
-    const ref = rawRef?.replace(/^q/i, "")
-    if (!ref) fail("ichor answer Q [N] TEXT", 2)
-    const q = await api<Full>(`/api/quest/${ref}`)
+    const path = await questPath()
+    const words = rest
+    const q = await api<Full>(path)
     const open: Question[] = shownQuestions(q)
     if (!open.length) fail("This quest has no open question.")
     let picked: Question | undefined
@@ -250,15 +294,22 @@ async function main(argv: string[]) {
         process.exit(2)
       }
     }
-    const updated = await api<QuestWithSay>(`/api/quest/${ref}`, { what: "answer", question: picked.id, text: answerText })
+    const updated = await api<QuestWithSay>(path, { what: "answer", question: picked.id, text: answerText })
     console.log(questLine(updated))
   } else if (["go", "push", "stop", "pause", "resume", "again", "anyway", "first", "change", "add", "model", "join"].includes(what)) {
-    const [id, ...words] = rest
-    console.log(questLine(await api<QuestWithSay>(`/api/quest/${id?.replace(/^q/i, "")}`, { what: what === "add" ? "say" : what, text: words.join(" ") })))
+    const path = await questPath()
+    if (what === "join") {
+      if (rest.length !== 1 || !/^q?\d+$/i.test(rest[0]!)) fail("ichor join [--project WORKSPACE] Q N", 2)
+      rest[0] = rest[0]!.replace(/^q/i, "")
+    } else if (!["change", "add"].includes(what) && rest.includes("--project")) {
+      fail(`ichor ${what} [--project WORKSPACE] Q`, 2)
+    }
+    console.log(questLine(await api<QuestWithSay>(path, { what: what === "add" ? "say" : what, text: rest.join(" ") })))
   } else if (what === "landed") {
-    const [id, commit, ...words] = rest
-    if (!id || !commit) fail("ichor landed Q COMMIT [what the owner gets]", 2)
-    console.log(questLine(await api<QuestWithSay>(`/api/quest/${id!.replace(/^q/i, "")}`, { what: "landed", commit, text: words.join(" ") })))
+    const path = await questPath()
+    const [commit, ...words] = rest
+    if (!commit || commit === "--project") fail("ichor landed [--project WORKSPACE] Q COMMIT [what the owner gets]", 2)
+    console.log(questLine(await api<QuestWithSay>(path, { what: "landed", commit, text: words.join(" ") })))
   } else if (what === "history") {
     const asJson = rest.includes("--json")
     const name = rest.find(a => a !== "--json")

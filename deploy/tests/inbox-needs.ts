@@ -162,6 +162,54 @@ try {
   const theirs = { ...ordinary, id: "member", asks: true, to: member.id }
   assert.deepEqual(openNeeds({ ...chat, messages: [theirs], member: member.id }).map(n => n.url), ["/#w/p/chat/member"])
 
+  const request: Message = {
+    ...messages[0]!, id: "reply-habit/one-notice", ownerOnly: true, notice: { kind: "request" },
+  }
+  const second: Message = { ...request, id: "reply-todo-two-notice", todoOnly: true, at: 2 }
+  const requests = { ...chat, messages: [request, second] }
+  const keys = (...history: Message[]) => openNeeds({ ...requests, messages: [...requests.messages, ...history] }).map(n => n.key)
+  const both = [`ask:${request.id}`, `ask:${second.id}`]
+  assert.deepEqual(openNeeds(requests).map(n => [n.key, n.message, n.url]), [
+    [both[0], request.id, "/#inbox/reply-habit%2Fone-notice"],
+    [both[1], second.id, "/#inbox/reply-todo-two-notice"],
+  ])
+  const invalid: Message[] = [
+    ...(["message", "progress", "warning"] as const).map(kind => ({ ...request, id: kind, notice: { kind } })),
+    { ...request, id: "cancelled", asks: false },
+    { ...request, id: "shared", ownerOnly: false },
+    { ...request, id: "missing", ownerOnly: undefined },
+    { ...request, id: "addressed", to: member.id },
+    { ...request, id: "wrong-source", from: "you", note: "open", state: "failed" },
+  ]
+  assert.deepEqual(openNeeds({ ...chat, messages: invalid }), [])
+  for (const projectOwner of [false, true]) {
+    assert.deepEqual(openNeeds({
+      ...chat, projects: [{ ...project, projectOwner }], member: member.id, messages: [...requests.messages, ...invalid],
+    }), [])
+  }
+
+  const unrelated: Message = { id: "chat", project: project.id, from: "you", by: owner.id, at: 3, text: "Another wish" }
+  const re = { message: request.id, project: project.id, from: "god" as const, text: request.text }
+  const targeted: Message = { ...unrelated, id: "targeted", text: "Tuesday", re }
+  for (const reply of [
+    unrelated, messages[2]!, { ...targeted, by: member.id }, { ...targeted, at: request.at },
+    { ...targeted, project: "elsewhere" }, { ...targeted, re: { ...re, project: "elsewhere" } },
+    { ...targeted, by: member.id, projectAnswerTo: request.id },
+    { ...targeted, re: { ...re, message: "warning" } },
+  ]) assert.deepEqual(keys(reply), both)
+  assert.deepEqual(keys(targeted, { ...ordinary, id: "status-" + targeted.id, at: 4 }), both)
+  assert.deepEqual(keys(targeted), [both[1]])
+  assert.deepEqual(keys(targeted, { ...request }, { ...second }), [both[1]])
+  assert.deepEqual(keys({ ...request }, { ...second }), both)
+  assert.deepEqual(keys({ ...request, asks: false }), [both[1]])
+  assert.deepEqual(keys(targeted, { ...targeted, id: "next", re: { ...re, message: second.id } }), [])
+  assert.deepEqual(collectGoldItems({ ...requests, messages: [...requests.messages, unrelated, targeted],
+    guest: false, meId: owner.id }).map(g => g.targetId), [second.id])
+  assert.deepEqual(openNeeds({ ...requests, projects: [{ ...project, archived: now }] }), [])
+  assert.deepEqual(openNeeds({ ...requests, projects: [{ ...project, fresh: [{ id: "fresh", at: 2 }] }] })
+    .map(n => n.key), [both[1]])
+  assert.deepEqual(openNeeds({ ...chat, messages: [messages[0]!, unrelated] }), [])
+
   push.look(me, endpoint, true, "socket", now)
   ask(two, 2, "Which border?")
   assert.deepEqual(await flush(), [])

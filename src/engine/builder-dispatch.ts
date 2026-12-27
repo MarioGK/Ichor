@@ -1,10 +1,12 @@
 import { firstGroup, orderGroup } from "../first.ts"
+import { isLeftover } from "../leftovers.ts"
+import { startRank } from "../line.ts"
 import type { Wait } from "../models.ts"
 import { all, get } from "../store.ts"
 import { stepIsHeld } from "../stuck.ts"
 import type { Run, Task } from "../types.ts"
 import { builderRounds } from "./builder-rounds.ts"
-import { hasBegun, tasksOf, type Kept } from "./kept.ts"
+import { hasBegun, tasksOf, type Kept, type KeptTask } from "./kept.ts"
 import { readyTasks } from "./ready-tasks.ts"
 
 type Attempt = {
@@ -53,14 +55,20 @@ function dispatch() {
     const ordinary = quests.filter(q => ids.has(q.id) && !first.groupIds.has(q.id))
       .sort((a, b) => Number(!!b.small) - Number(!!a.small) || (a.ready ?? a.at) - (b.ready ?? b.at) || a.n - b.n)
     for (const q of ordinary) if (!tickets.has(q.id)) tickets.set(q.id, next++)
-    ordinary.sort((a, b) => tickets.get(a.id)! - tickets.get(b.id)!)
+    // Recheck priority at placement, keeping fair turns within each rank.
+    const now = Date.now()
+    ordinary.sort((a, b) => Number(isLeftover(a)) - Number(isLeftover(b))
+      || startRank(a, now) - startRank(b, now)
+      || tickets.get(a.id)! - tickets.get(b.id)!)
 
     for (const tier of [priority, ordinary]) {
       const groups = tier.filter(q => ids.has(q.id)).map(q => {
-        const tasks = tasksOf(q)
+        const tasks = tasksOf(q) as KeptTask[]
         return {
           quest: q.id,
-          active: tasks.filter(t => starting.has(t.id) || (t.state === "running" && t.run && !t.run.ended)).length,
+          // A submitted start can outlive the process that reserved its slot.
+          active: tasks.filter(t => starting.has(t.id) || (t.state === "waiting" && t.workerStart)
+            || (t.state === "running" && t.run && !t.run.ended)).length,
           tasks: readyTasks(tasks).filter(t => batch.has(t.id)).map(t => t.id),
         }
       })

@@ -1,5 +1,6 @@
 /** Says no to an order that somebody may not give. What each order needs stands in `rights.ts`. */
-import { isMember, seen, seesServer } from "./member.ts"
+import { projectRole } from "./access.ts"
+import { seen, seesServer } from "./member.ts"
 import { moves, MOVES, ORDERS, type OrderName, type Right } from "./rights.ts"
 import type { ActionWhat } from "./status.ts"
 import { get } from "./store.ts"
@@ -13,12 +14,20 @@ const GONE = { project: "There is no such workspace.", quest: "There is no such 
 export function allow(me: { id: string }, order: OrderName, x: Record<string, unknown>) {
   const right: Right = ORDERS[order]
   if (right.who === "all") return
-  if (right.who === "owner" || !isMember(me)) return no(ONLY)
+  if (right.who === "owner") return no(ONLY)
   const { of, fields } = right, { gods } = seen(me)
+  if (!gods.size) return no(ONLY)
   // Another field is something that only the owner may change. It is refused, never quietly left out.
   if (Object.keys(x).some(k => !fields.includes(k))) return no(ONLY)
   const id = (v: unknown) => typeof v === "string" ? v : ""
   const mine = (project: string | undefined) => !!project && gods.has(project)
+  const owns = (project: string) => projectRole({ id: me.id, owner: false }, project) === "owner"
+  if (right.who === "projectOwner") {
+    const project = of === "quest" ? get("quest", id(x.quest))?.project : id(x.project)
+    if (!project || !mine(project)) return no(GONE[of])
+    if (!owns(project)) return no(ONLY)
+    return
+  }
   switch (of) {
     // Without a name it would be a new one.
     case "project": return mine(id(x.project ?? x.id)) ? undefined : no(x.project === undefined && x.id === undefined ? ONLY : GONE.project)
@@ -30,8 +39,8 @@ export function allow(me: { id: string }, order: OrderName, x: Record<string, un
     case "quest": {
       const q = get("quest", id(x.id))
       if (!q || !mine(q.project)) return no(GONE.quest)
-      if (typeof x.what !== "string" || !Object.hasOwn(MOVES, x.what)) return
-      if (!moves(q, me.id).includes(x.what as ActionWhat)) return no(MOVES[x.what as ActionWhat] === "owner" ? ONLY : "Only the owner, or whoever wished for it, can do that.")
+      if (typeof x.what !== "string" || !Object.hasOwn(MOVES, x.what)) return no(ONLY)
+      if (!moves(q, me.id, owns(q.project)).includes(x.what as ActionWhat)) return no(MOVES[x.what as ActionWhat] === "own" ? "Only the owner, or whoever wished for it, can do that." : ONLY)
     }
   }
 }

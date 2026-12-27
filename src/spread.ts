@@ -8,7 +8,6 @@
 import { AGENT_GB } from "./agent-memory.ts"
 import { worker } from "./server-role.ts"
 import { crowd, place, room, tight } from "./servers.ts"
-import { rentOf } from "./rent-money.ts"
 import { all, get } from "./store.ts"
 import type { Project, Server, Task } from "./types.ts"
 
@@ -33,24 +32,25 @@ export function pressure(s: Server, quest?: string, c = crowd(s.id, quest, s.loa
   return { cpu, memory, siblings: c.siblings, agents: c.agents }
 }
 
+/** The same projected CPU and memory ceiling applies even to the last available rental. */
+export function paidFits(s: Server, occupancy: ReturnType<typeof crowd>) {
+  if (s.rented?.state !== "awake" || s.rented.drain) return false
+  const p = pressure(s, undefined, occupancy)
+  return Math.max(p.cpu, p.memory) <= CALM
+}
+
 /** Keep a paid worker busy while it has headroom. The normal score spreads work across owned servers. */
-export function best<T extends { s: Server; r: number; occupancy?: ReturnType<typeof crowd> }>(list: T[], quest?: string): T | undefined {
+export function best<T extends { s: Server; r: number; occupancy?: ReturnType<typeof crowd>; waveFull?: boolean }>(list: T[], quest?: string): T | undefined {
   const free = list.filter(x => x.r > 0 && x.s.load && (!x.s.rented || (x.s.rented.state === "awake" && !x.s.rented.drain))).map(x => {
     const p = pressure(x.s, quest, x.occupancy)
     const load = Math.max(p.cpu, p.memory)
     return { x, load, agents: p.agents, score: 1 - load - p.siblings * 0.15 }
   }).sort((a, b) => b.score - a.score)
-  const own = free.find(f => !f.x.s.rented)
-  if (quest) {
-    // Fill a running sandbox before spreading onto another so idle rentals can sleep.
-    const paid = free.filter(f => f.x.s.rented && f.load <= CALM)
-      .sort((a, b) => b.agents - a.agents)[0]
-    if (paid) {
-      const rent = rentOf(paid.x.s.rented?.project)
-      if (rent.on && rent.adaptive) return paid.x
-    }
-  }
-  return (own ?? free[0])?.x
+  // Keep pressure order within each group, including when every wave is full.
+  const own = free.find(f => !f.x.s.rented && !f.x.waveFull) ?? free.find(f => !f.x.s.rented)
+  if (own) return own.x
+  // Pack overflow onto the busiest safe rental so the others can sleep.
+  return free.filter(f => f.load <= CALM).sort((a, b) => b.agents - a.agents)[0]?.x
 }
 
 const whole = (n: number) => Math.max(0, Math.round(n))

@@ -6,17 +6,19 @@ import { closeQuestions } from "./ask.ts"
 import { due, sweepOld } from "./cleanup.ts"
 import { due as illDue, mark, well } from "./ill.ts"
 import { godFailed, godStep } from "./god.ts"
-import { ended } from "./hear.ts"
+import { ended, wakeEngine } from "./hear.ts"
 import { releaseLegacyQuestions } from "./legacy-questions.ts"
 import { homeTick } from "./home.ts"
-import { all, automationPaused, get, listen, manualOnly, save } from "./store.ts"
+import { all, automationPaused, get, taskForQuest, listen, manualOnly, save } from "./store.ts"
 import { slowWatchTick, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { unsureNotice } from "./touched.ts"
 import { failBackoffMs, questFailStore, tellCleanupStopped, waitsTick, waitTiming, type FailStore } from "./waits.ts"
 import { todosDue } from "./todos.ts"
 import { reviewDecision, reviewProblem } from "./review-only.ts"
-import { noticeTiming, liveTries, backTick, baseline, going } from "./engine/live.ts"
+import { checkingDelivery, recoverDeliveries, recoveryBatch } from "./engine/delivery-recovery.ts"
+import { reconcileLive, timedOut } from "./engine/reconcile-live.ts"
+import { noticeTiming, liveTries, backTick, baseline, going, reconcileLive as reconcileTimeout } from "./engine/live.ts"
 import { type Kept, type KeptTask, message, tasksOf, fresh } from "./engine/kept.ts"
 import { reportQuest } from "./engine/quest-reports.ts"
 import { writeQuest, move } from "./engine/record.ts"
@@ -81,12 +83,14 @@ async function step(q: Kept) {
 
 export const busy = new Set<string>()
 let engineHalted = false
+const retryWakes = new Map<string, () => void>()
 const rerun = new Map<string, () => void>()
 export const fails = new Map<string, { n: number; until: number }>()
 
 /** Stops launching new engine steps during a graceful deploy restart. */
 export function haltEngine() {
   engineHalted = true
+  retryWakes.clear()
   rerun.clear()
 }
 /** Waits briefly for in-flight God/quest steps to reach their next persisted checkpoint before exit. */
@@ -114,6 +118,9 @@ export function once(key: string, f: () => unknown, failed: (why: string, n: num
   }).catch(e => console.error(key, e)).finally(() => {
     busy.delete(key)
     if (engineHalted) return
+    const retry = retryWakes.get(key)
+    retryWakes.delete(key)
+    retry?.()
     const next = rerun.get(key)
     if (next) {
       rerun.delete(key)
@@ -146,7 +153,18 @@ export function wakeQuest(id: string) {
   }
 }
 
+// A tick while the old step still owns the task would lose its admission turn.
+// Keep this separate from pending thread messages in rerun.
+export function wakeAfterRetry(taskId: string, ready: () => boolean) {
+  if (engineHalted) return
+  const key = `task ${taskId}`
+  const wake = () => { if (ready()) wakeEngine() }
+  if (busy.has(key)) retryWakes.set(key, wake)
+  else wake()
+}
+
 export function wakeTask(questId: string, taskId: string) {
+  if (!taskForQuest(questId, taskId)) return
   const key = `task ${taskId}`
   if (busy.has(key)) rerun.set(key, () => wakeTask(questId, taskId))
   else if (get("task", taskId)?.state === "waiting") wakeQuest(questId)
@@ -165,7 +183,7 @@ function illTick() {
 export function tick() {
   illTick()
   homeTick()
-  const { orderedGroupIds, groupIds } = admitLine()
+  const { orderedGroupIds, groupIds, starts } = admitLine()
   if (!manualOnly) todosDue()
   waitsTick()
   for (const q of all("quest")) reportQuest(q)
@@ -173,18 +191,28 @@ export function tick() {
     once(`god ${p.id}`, () => godStep(p), why => godFailed(p, why))
   }
   const allQuests = (all("quest") as Kept[]).sort((a, b) => (a.small ? 0 : 1) - (b.small ? 0 : 1))
-  const ordered = groupIds.size
-    ? (() => {
-        const byId = new Map(allQuests.map(q => [q.id, q]))
-        const out: Kept[] = []
-        for (const id of orderedGroupIds) {
-          const q = byId.get(id)
-          if (q) out.push(q)
-        }
-        for (const q of allQuests) if (!groupIds.has(q.id)) out.push(q)
-        return out
-      })()
-    : allQuests
+  const byId = new Map(allQuests.map(q => [q.id, q]))
+  const ordered: Kept[] = []
+  for (const id of orderedGroupIds) {
+    const q = byId.get(id)
+    if (q) ordered.push(q)
+  }
+  // Only exchange positions of ordinary starts. Keep the fast lane and the
+  // relative order of ongoing reviews, releases and cleanup untouched.
+  const pending = new Set(starts.filter(q => byId.has(q.id)).map(q => q.id))
+  const ranked = [...pending].map(id => byId.get(id)!)
+  let next = 0
+  for (const q of allQuests) {
+    if (groupIds.has(q.id)) continue
+    ordered.push(pending.has(q.id) ? ranked[next++]! : q)
+  }
+  const recovering = new Set<string>()
+  for (const [id, group] of recoveryBatch(allQuests)) {
+    const p = get("project", id), key = `delivery ${id}`
+    if (!p || p.archived || busy.has(key)) continue
+    once(key, () => recoverDeliveries(p, group), () => {})
+    if (busy.has(key)) for (const q of group) recovering.add(q.id)
+  }
   for (let q of ordered) {
     q = releaseLegacyQuestions(q) as Kept
     if (get("project", q.project)?.archived) continue
@@ -221,9 +249,13 @@ export function tick() {
       else if (!q.cleanup) once("end-old", () => sweepOld(q), () => {})
       else if (!manualOnly && needsCheckRecheck(q)) once(`check-recheck ${q.id}`, () => recheckOldCheck(q), () => {})
     } else {
+      if (q.state === "stuck" && q.voiceHold) continue
       tickQuest(q)
       if (q.state === "stuck") {
-        if (stuckHelp.on) stuckTick(q)
+        const project = get("project", q.project)
+        if (project?.live && timedOut(q))
+          once(`verify ${project.id} ${q.commit}`, () => reconcileTimeout(project, q), () => {})
+        if (stuckHelp.on && !recovering.has(q.id) && !checkingDelivery(q.id)) stuckTick(q)
       } else if (q.state === "push?") {
       if (get("project", q.project) && q.commit && q.notice?.commit !== q.commit) {
         const commit = q.commit
@@ -253,6 +285,7 @@ export function tick() {
   if (manualOnly) return
   for (const p of open) {
     afterTick(p)
+    if (p.live) once(`reconcile ${p.id}`, () => reconcileLive(p), () => {})
     if (p.backCheck) once(`back ${p.id}`, () => backTick(p), () => {})
     else if (p.live && !p.tried && !liveTries.size && (all("quest") as Kept[]).some(q => q.project === p.id && (q.state === "working" || q.state === "judging"))) once(`look ${p.id}`, () => baseline(p), () => {})
   }

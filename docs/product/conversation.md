@@ -8,6 +8,8 @@ Send from the [map](../../src/web/atlas/index.tsx) or from chat. When a God’s 
 
 The workspace God receives the speaker’s identity, the conversation and relevant quests. A reply can answer directly, request clarification, update existing work or open a quest. The visible reply streams as it is written. Private reasoning and structured commands stay out of the text stream. In a private workspace try `status Q14` or `what needs me` for a direct lookup from current records.
 
+In Ichor and Bryta, the [God](../../src/god/prompt.ts) checks the conversation, quest history, evidence and available [recovery steps](recovery.md) before asking. It handles routine technical choices and reuses a current answer for the same decision. If two quests still fit “update it”, expect one focused question about which quest you mean. See the [God prompt checks](../../deploy/tests/human-input-god.ts).
+
 Directly above the map’s chat composer, the signed-in person sees a compact live list of their own pending messages for that workspace ([message progress](../../src/web/atlas/message-progress.tsx)). Each row shows a preview and only real state from the outbox and workspace: **Sending** until the server confirms the message, **Waiting** while it is an open note with the God, **Processing** while the workspace is actually reading it, **Clarification** when the God’s question is open, and **Failed** when sending or handling failed. It never invents percentages or estimated progress. Drafts, reply targets, citations and existing question controls remain in place, and only the signed-in person’s own messages appear.
 
 Clarification uses the existing [requests strip](../../deploy/tests/atlas-actions.ts): the God’s question appears there once with **Answer**, and the list does not add a second answer form. When a message becomes work, its row links to every quest it created, matched or updated, including multiple quests from one message. A direct answer is marked answered instead of pointing to a quest, and a dropped message shows why. The latest three outcomes stay visible and older outcomes are folded away, so many messages or an open keyboard keep the map and composer usable.
@@ -16,7 +18,23 @@ If the connection is slow or offline, unsent messages stay in the browser outbox
 
 Every God text reply opens expanded by default—short, long, streamed, completed, newly received or previously unseen—so nothing important hides behind a fold. Each God text reply includes a keyboard- and touch-accessible **Fold message** / **Show full message** button (`aria-expanded`, 44 px minimum height, visible focus ring, focus kept on the toggle). Individual fold choices are remembered per reader, workspace and message through [saying.ts](../../src/web/saying.ts) and survive live updates and reconnect replays; jumping to a message by citation or search reopens it. Long human wishes keep their existing folded preview by default. See [message rendering](../../src/web/game/chat.tsx), [rendering checks](../../deploy/tests/chat-look.ts) and [browser checks](../../deploy/tests/game-chat.ts).
 
-In a shared chat, use a reply to identify the message you mean. A mention or answer can notify the person addressed. The first unseen entry is marked for each reader across devices. Use **To the end** to skip a long backlog. A member and the owner see the same conversation through [different agent contexts](access.md). Name the destination God explicitly when asking the God to contact another workspace.
+Proactive God notices (`message`, `progress`, `warning`, `request`) render on ordinary God text rows with a distinct icon, text label and dark token styling, and stay expanded as ordinary rows even for short quest acknowledgements. A notice quest link resolves strictly by ID against current same-project quests and omits stale or cross-project links. A `request` notice reuses `asks: true` and the existing **Reply** action without adding a duplicate control or stealing focus. Unknown notice kinds fall back safely to **Message**. Unsolicited notices are a private owner-only exception to shared conversation history; members and guests do not see them. Live arrivals and reconnect replays keep stable message IDs without duplicates and preserve drafts, selection and active answers. Notices follow the same [scrolling rules](#reading-a-conversation) as other messages. Push notification policy stays separate. See [notice rendering](../../src/web/game/chat/notice.tsx), [notice styles](../../src/web/game/chat/notice.css), [message rendering](../../src/web/game/chat.tsx), [rendering checks](../../deploy/tests/chat-look.ts) and [browser checks](../../deploy/tests/game-chat.ts).
+
+A [saved chat reply](../../src/web/reply-draft.ts) keeps its words and target together for the signed-in reader and workspace. Switching workspaces or reconnecting leaves the reply with the original message or quest, even when both workspaces have a Quest 1. Older chat drafts without a reader ID reopen only for the local owner in a private workspace. See the [two-workspace checks](../../deploy/tests/reply-project.ts).
+
+In a shared chat, use a reply to identify the message you mean. A mention or answer can notify the person addressed. A member and the owner see the same conversation through [different agent contexts](access.md). Name the destination God explicitly when asking the God to contact another workspace.
+
+A number such as Q1 means the one matching quest in this workspace. Replies and citations keep their original links, including when two workspaces both have a Q1. If the source is missing, belongs elsewhere or conflicts with the requested quest, open the intended quest and send a fresh message there. A retry uses the saved result of an earlier action. See [reference checks](../../src/god/targets.ts) and [two workspaces and restart](../../deploy/tests/conversation-project.ts).
+
+## Reading a conversation
+
+Opening chat, returning to it or reconnecting takes you to the latest message. The end stays visible as a reply streams, content expands or the keyboard changes the space available. The conversation fits above the phone keyboard, follows the visible viewport when Safari pans it, keeps the composer above the safe area and follows a growing multiline draft; dismissing the keyboard restores the full chat without losing the draft, focus or selection. While you edit an answer, chat keeps the line you’re editing visible above the keyboard and preserves your draft, focus and selection.
+
+Scroll up to read earlier messages, or jump to a quote, search result, notification or question. Loading older history and updates to existing messages keep your place. Sending or receiving a new message resumes following the end. You can also scroll back down or tap **To the end**.
+
+**New since your last visit** marks the first unread entry for you across devices. Scroll up to find it even in a long conversation. Automatic scrolling and direct jumps leave skipped entries unread. Reading entries in order advances your mark. Deliberately returning to the end acknowledges the backlog. The line stays for the visit.
+
+See [chat scrolling](../../src/web/game/chat/scroll.tsx), [viewport changes](../../src/web/game/chat/use-chat-viewport.ts), [keyboard layout](../../src/web/game/chat/chat-viewport-layout.ts), [answer visibility](../../src/web/game/chat/chat-answer-visibility.ts), [browser checks](../../deploy/tests/chat-follow.ts), [keyboard checks](../../deploy/tests/chat-keyboard.ts), [answer checks](../../deploy/tests/chat-answer.ts), [reading marks](../../src/web/game/chat/use-chat-visit.ts), [arrival and unread checks](../../deploy/tests/seen.ts) and [reply jumps](../../deploy/tests/reply-page.ts).
 
 ## One wish, one place to follow it
 
@@ -25,13 +43,20 @@ When you refine an open quest, by number or by replying to it, the change belong
 | Say this | Expected result |
 | --- | --- |
 | “Update Q42 to also cover Safari”, “quest 42 should cover Safari” or “quest #42: add Safari support” | Apply the requirement to quest 42 under the same number. |
+| “Update Q42 to cover Safari, don't create a new quest” | Add “cover Safari” to quest 42. Keep the full message in its history. |
+| “Add a page for Q3 results” or “Build a dashboard similar to Q42” | Handle the new request normally. The number identifies results or an example. |
+| “Open a repair quest for the quota bug affecting Q43 and Q62” | The [request check](../../src/god/refinement.ts) treats the numbers as examples for one repair. You do not need to choose one quest to edit. See the [routing checks](../../deploy/tests/refinement.ts). |
+| “Make this button larger” without a reply | Handle the button request without asking which quest you mean. |
+| Reply “Make this one bigger” to your own single picture | The [request check](../../src/god/apply-refinement.ts) can use the picture directly. [Reply checks](../../deploy/tests/reply.ts) keep clarification for competing attachments. |
 | Reply to quest 42 with “also cover Safari” or “update it to cover Safari” | Apply the addition to quest 42, not a new quest. |
 | “Make the search button bigger” again | Point back to the matching quest; a repeat does not create a twin. |
 | “Also make its tap area taller” while work is open | Improve the existing wish once and preserve the previous wording and author. |
 | “Update Q42 and Q43 to cover Safari” or “Also cover Safari” with several possible reply targets | Ask which quest or what is meant instead of guessing. |
 | “Create a separate quest for Safari” or independent work such as a new dashboard | Leave ordinary handling intact for separate work; only clear refinement reaches quest 42. |
 | Incidental numbers, status questions, decisions such as “Stop Q42”, and unrelated replies | Leave ordinary handling intact. |
-| Ask for a further change as it ships or after delivery | Create linked follow-up work so the delivered scope stays identifiable. |
+| Ask for a further change as it ships or after delivery | Create linked follow-up work so the delivered scope stays identifiable. [Repeating the same request](../../deploy/tests/god-refinement.ts) points back to that follow-up. |
+
+If the same message is processed again or you send the same correction again while the quest is open, the improved goal stays the same. The original wish, its author and earlier history stay intact. The correction appears once with its author and original words, and the repeated message links to the same quest. See the [routing examples](../../deploy/tests/refinement.ts) and [message replay checks](../../deploy/tests/god-refinement.ts).
 
 The [God’s instructions](../../src/prompts.ts) keep related edits together and carry your constraints and verification steps into the quest. Only requested work belongs in a quest. The God sees nearby matches. A suspected duplicate is held once for reconsideration. The owner can join duplicate quests and use **Take apart** to separate them. For requests with several outcomes that can ship independently, the God aims to put the smallest useful result first in a [campaign](quests.md). Edits for one outcome share a quest and can use parallel builders. Ask for “one quest” to keep the request together. The [request check](../../src/god/apply-quests.ts) limits inferred campaign parts to five and ignores repeated classifications of the same note. Explicitly named separate requests can still proceed. See [scope tests](../../deploy/tests/god-scope.ts) and [refinement checks](../../deploy/tests/refinement.ts).
 
@@ -51,7 +76,7 @@ See [Quest Chat](../../src/web/game/quest-chat.tsx), [Quest Page](../../src/web/
 
 Ask the God in the workspace conversation to change a wish. A further request can improve its quest or open a linked follow-up. To remove a quest permanently from History, the owner can send **Delete quest 3** using the intended number, or reply **Delete it** directly to a current question such as “Delete quest 3 or keep it as a cancelled record?”
 
-The God checks the owner’s original message or matching confirmation and acts only on one unambiguous quest in an active workspace. A member’s request, quoted text, agent instructions or a generic answer to another question never authorizes deletion. If the target is unclear or the confirmation is stale, the quest stays intact. Send the exact number in a new message.
+The God checks the owner’s original message or matching confirmation and acts only on one unambiguous quest in an active workspace. A member’s request, quoted text, agent instructions or a generic answer to another question never authorizes deletion. A confirmation applies only to the original question and quest in that workspace. If the target is unclear or the confirmation is stale, the quest stays intact. Send the exact number in a new message. [Quest numbers are local](../../deploy/tests/question-project.ts) to the workspace where you send the request. A confirmation cannot switch to a different quest with the same number.
 
 On a quest question, **Reject and delete this quest** explicitly requests permanent removal. [Reject quest](quests.md) alone keeps a recoverable stopped record. Ichor handles the deletion request once and does not also create a new quest, plan an improvement, restart planning or retry the old work. Check the God’s reply for the result or the reason for refusal. If another quest depends on this one, resolve that dependency before asking again. See [permanent deletion](quests.md#delete-a-quest-permanently), [God deletion handling](../../src/god/delete-quest.ts) and its [request checks](../../deploy/tests/god-delete-quest.ts).
 
@@ -62,6 +87,8 @@ Use the owner-only **To-do** tab beside Quests for the God’s own follow-ups. I
 ### Proactive follow-ups and owner corrections
 
 When you send a wish, it appears on your private To-do list while the God handles it or waits for clarification. Reply to the question to keep the request connected. Posting a quest removes the temporary entry without marking the work done. A direct answer clears it too. Separate follow-ups and entries you edited stay on the list. See [wish intake](../../src/god/notes.ts) and [handoff checks](../../deploy/tests/todo-progress.ts).
+
+If Ichor replays the same message while you’re answering a question, the wish keeps a single entry. If Ichor restarts after posting the quest but before removing the temporary entry, the next to-do scan removes it.
 
 The God consults the list during relevant conversations and quest updates. Without waiting for “remind me”, it captures implicit commitments, one-off reminders and deferred parts of a wish that are not yet a quest; it updates entries when instructions change and settles them only from real progress. Examples:
 

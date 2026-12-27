@@ -6,7 +6,7 @@
 import boardCss from "./board.css" with { type: "text" }
 import heroesCss from "./heroes.css" with { type: "text" }
 import trophiesCss from "./trophies.css" with { type: "text" }
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react"
+import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react"
 import { isOwner } from "../../rights.ts"
 import { shownQuestions, type Usual } from "../../status.ts"
 import { dueCount } from "../../todowords.ts"
@@ -198,11 +198,10 @@ export const QuestsView = memo(function QuestsView({
   const [stateFilter, setStateFilter] = useState<StateFilter>("all")
   const [leaderFilter, setLeaderFilter] = useState<string>("all")
   const [selectedId, setSelectedId] = useState<string | undefined>(chosen || undefined)
-  const [, startFilterTransition] = useTransition()
 
-  const switchStateFilter = useCallback((next: StateFilter) => startFilterTransition(() => setStateFilter(next)), [])
+  const switchStateFilter = useCallback((next: StateFilter) => startTransition(() => setStateFilter(next)), [])
   const switchLeaderFilter = useCallback((next: string) => setLeaderFilter(next), [])
-  const resetFilters = useCallback(() => startFilterTransition(() => {
+  const resetFilters = useCallback(() => startTransition(() => {
     setQuery("")
     setStateFilter("all")
     setLeaderFilter("all")

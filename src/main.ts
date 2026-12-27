@@ -3,6 +3,7 @@ import { allOrders } from "./orders.ts"
 import { readFileSync } from "node:fs"
 import type { Server as Listener, ServerWebSocket } from "bun"
 import * as access from "./access.ts"
+import { verifyEtaRelease } from "./eta-release.ts"
 import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import { defaultAngelModels } from "./angel-model.ts"
@@ -42,8 +43,10 @@ import * as push from "./push.ts"
 import * as quota from "./quota.ts"
 import { hearOwn } from "./own.ts"
 import { hearQuota, quotas } from "./quota-live.ts"
+import { resolveQuest } from "./quest-ref.ts"
 import { act, byHand, drainEngine, engine, haltEngine } from "./quests.ts"
 import { drainRelay, MOST as RELAY_MOST, relay } from "./relay.ts"
+import { etaSeen } from "./eta-seen.ts"
 import { readReport } from "./report-read.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
 import type { OrderName } from "./rights.ts"
@@ -51,7 +54,7 @@ import { drainSchedules, ensureDefaults, schedules } from "./schedules.ts"
 import * as shared from "./shared.ts"
 import { hearing } from "./hear.ts"
 import { hearGods, listenToGods } from "./saying.ts"
-import { restoreLoads, running, watchServers } from "./servers.ts"
+import { agentsFit, restoreLoads, running, watchServers } from "./servers.ts"
 import { shopList } from "./shop.ts"
 import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
@@ -131,12 +134,10 @@ const OWNER: Me = { id: "owner", owner: true, session: "" }
 const byName = (ref: unknown) => typeof ref === "string"
   ? get("project", ref) ?? all("project").find(p => p.name === ref && !p.archived) ?? all("project").find(p => p.name === ref)
   : undefined
-const find = (ref: string, p?: Project): Quest | undefined =>
-  get("quest", ref) ?? (/^\d+$/.test(ref) ? all("quest").find(q => q.n === Number(ref) && (!p || q.project === p.id)) : undefined)
 const withTasks = (q: Quest) => {
   const allTasks = all("task"), tasks = allTasks.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
   const proj = get("project", q.project), peers = all("quest").filter(o => o.project === q.project)
-  const u = usual(peers, allTasks, q.project, { live: !!proj?.live }), est = eta(q, tasks, u, { live: !!proj?.live, archived: !!proj?.archived })
+  const u = usual(peers, allTasks, q.project, { live: !!proj?.live, freeSlots: proj && agentsFit(proj) }), est = eta(q, tasks, u, { live: !!proj?.live, archived: !!proj?.archived })
   return { ...forOwnerApi("quest", q), tasks, say: say(q, tasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title: n => peers.find(o => o.n === n)?.title }), ...(est && { eta: est }) }
 }
 /** Whether a document belongs to a workspace. */
@@ -156,7 +157,10 @@ const stateOf = (p?: Project) => {
     let pq = questsByProj.get(q.project); if (!pq) questsByProj.set(q.project, pq = []); pq.push(q)
   }
   const usualByProj = new Map<string, Usual>()
-  for (const [pid, pq] of questsByProj) usualByProj.set(pid, usual(pq, allTasks, pid, { live: !!(projById.get(pid) ?? get("project", pid))?.live }))
+  for (const [pid, pq] of questsByProj) {
+    const proj = projById.get(pid) ?? get("project", pid)
+    usualByProj.set(pid, usual(pq, allTasks, pid, { live: !!proj?.live, freeSlots: proj && agentsFit(proj) }))
+  }
   const quests = rawQuests.map(q => {
     const proj = projById.get(q.project) ?? get("project", q.project), titles = titlesByProj.get(q.project), qTasks = tasksByQuest.get(q.id) ?? []
     const est = eta(q, qTasks, usualByProj.get(q.project), { live: !!proj?.live, archived: !!proj?.archived })
@@ -208,6 +212,7 @@ const restarting = () => wrong(503, "Ichor is restarting.")
 function ownerSocketTarget(order: OwnerActionKind, rest: Record<string, unknown>): OwnerTarget {
   if (order === "answer") {
     const q = typeof rest.quest === "string" ? get("quest", rest.quest) : undefined
+    if (rest.project !== undefined && rest.project !== q?.project) no("There is no such quest in this workspace.")
     return {
       ...(q && { project: q.project, quest: q.id }),
       ...(typeof rest.question === "string" && { question: rest.question }),
@@ -289,14 +294,25 @@ const withOwner = <K extends string = never>(fn: (ctx: Ctx<K>, me: Me) => Respon
 const notStopping = <K extends string = never>(fn: (ctx: Ctx<K>, me: Me) => Response | undefined | Promise<Response | undefined>) =>
   (ctx: Ctx<K>, me: Me) => stopping ? restarting() : fn(ctx, me)
 const hurried = (what: string, ip: string) => tooMany(`${what} ${ip}`, 20)
-const apiRoute = <K extends string = never>(fn: (ctx: Ctx<K>, p?: Project) => Response | Promise<Response>): Handler<K> =>
+const withBearer = <K extends string>(fn: Handler<K>): Handler<K> =>
   ctx => {
     if (!ready) return starting()
     if (!bearer(ctx.r)) return wrong(401, "Send the key of this Ichor as bearer.")
     if (ctx.r.headers.has("origin") && !ours(ctx.r)) return wrong(403, "Wrong origin.")
+    return fn(ctx)
+  }
+const apiRoute = <K extends string = never>(fn: (ctx: Ctx<K>, p?: Project) => Response | Promise<Response>): Handler<K> =>
+  withBearer<K>(ctx => {
     const asked = ctx.url.searchParams.get("project"), p = byName(asked)
     return asked && !p ? wrong(404, "There is no such workspace.") : fn(ctx, p)
-  }
+  })
+const questRoute = (fn: (ctx: Ctx<"ref">, q: Quest) => Response | Promise<Response>) =>
+  route(withBearer<"ref">(ctx => {
+    if (stopping && !ctx.reads) return restarting()
+    const q = resolveQuest(ctx.params.ref, ctx.url.searchParams)
+    if (!q) return missing()
+    return "status" in q ? wrong(q.status, q.why) : fn(ctx, q)
+  }))
 const apiPost = <K extends string = never>(fn: (ctx: Ctx<K>, p?: Project) => Response | Promise<Response>) =>
   ({ POST: route(apiRoute<K>((ctx, p) => stopping ? restarting() : fn(ctx, p))) })
 
@@ -381,7 +397,7 @@ const server = Bun.serve<Socket>({
       // A large file over a phone connection takes a while.
       s.timeout(r, 255)
       const voiceMode = q.get("voice")
-      const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...parseAudioQuery(q), voiceDone: voiceMode === "done", take: q.get("take") ?? undefined })
+      const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...parseAudioQuery(q), voiceMode, voiceDone: voiceMode === "done", take: q.get("take") ?? undefined })
       return Response.json(!speech() || !file.type.startsWith("audio/") ? file : await voice.recorded(file, me, project, voiceMode))
     }))))) },
     "/media/up": uploadParts,
@@ -433,6 +449,7 @@ const server = Bun.serve<Socket>({
       await refreshModels()
       return Response.json(modelsFor(me))
     }))))) },
+    "/eta/seen": { POST: route(readyOnly(withOrigin(withOwner(notStopping(({ r }) => etaSeen(r, "page")))))) },
     "/report": { POST: route(readyOnly(({ r }) => readReport(r, ours(r)))) },
     // Rented machines, with tokens of their own and no session.
     "/relay": route(activeOnly(({ r, url, ip, s }) => stopping ? new Response("Ichor is restarting.", { status: 503, headers: { "retry-after": "2" } }) : relay(r, url, ip, () => s.timeout(r, 0)))),
@@ -448,6 +465,7 @@ const server = Bun.serve<Socket>({
       return Response.json(p ? { project: p, history: history(qs, ts, p.id) } : all("project").map(proj => ({ project: proj, history: history(qs, ts, proj.id) })))
     })) },
     "/api/events": { GET: route(apiRoute(({ r, s }, p) => (s.timeout(r, 0), events(p)))) },
+    "/api/eta/seen": apiPost(({ r }, p) => etaSeen(r, r.headers.get("X-Ichor-CLI") === "1" ? "cli" : "api", p?.id)),
     "/api/say": apiPost(async ({ r }) => {
       const x = await body(r), to = byName(x.project) ?? no("There is no such workspace.")
       const mid = opt(x.id, msgId), existing = mid ? get("message", mid) : undefined
@@ -466,13 +484,15 @@ const server = Bun.serve<Socket>({
     "/api/message/:ref": { GET: route(apiRoute<"ref">(({ params }) => { const m = get("message", params.ref); return m && !m.wake ? Response.json(forOwnerApi("message", m)) : missing() })) },
     "/api/media/:ref": { GET: route(apiRoute<"ref">(({ r, url, params }) => { const m = get("media", params.ref); return m ? serve(m, r.headers.get("range"), url.searchParams.get("download") === "1") : missing() })) },
     "/api/quest/:ref": {
-      GET: route(apiRoute<"ref">(({ params }, p) => { const q = find(params.ref, p); return q ? Response.json(withTasks(q)) : missing() })),
-      POST: route(apiRoute<"ref">(async ({ r, params }, p) => {
-        if (stopping) return restarting()
-        const q = find(params.ref, p)
-        if (!q) return missing()
+      GET: questRoute((_, q) => Response.json(withTasks(q))),
+      POST: questRoute(async ({ r }, q) => {
         const x = await body(r)
         if (x.what === "answer") {
+          if (x.project !== undefined) {
+            if (typeof x.project !== "string") return missing()
+            const target = resolveQuest(q.id, new URLSearchParams({ project: x.project }))
+            if (!target || "status" in target || target.id !== q.id) return missing()
+          }
           const qId = id(x.question)
           const ansText = text(x.text, 20_000)
           const res = runWithOwnerApi(
@@ -490,7 +510,7 @@ const server = Bun.serve<Socket>({
         const res = act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
         const out = withTasks(get("quest", q.id)!)
         return Response.json(res?.note ? { ...out, note: res.note } : out)
-      })),
+      }),
     },
     "/api": route(apiRoute(() => missing())),
     "/api/*": route(apiRoute(() => missing())),
@@ -548,7 +568,7 @@ const server = Bun.serve<Socket>({
         if (order !== "typing" && order !== "search" && tooMany(`order ${me.id}`, me.owner ? 600 : 60)) again("That was too much at once. Wait a moment.")
         const ownerActions = new Set<OwnerActionKind>(["answer", "say", "memory.add", "memory.forget", "home.save", "home.takeBack"])
         const runOrder = () => orders[order as OrderName](rest, me, ws)
-        const answer = me.owner && !me.trying && ownerActions.has(order as OwnerActionKind)
+        const answer = (me.owner || order === "answer") && !me.trying && ownerActions.has(order as OwnerActionKind)
           ? await runWithOwnerSocket(me, order as OwnerActionKind, ownerSocketTarget(order as OwnerActionKind, rest), runOrder)
           : await runOrder()
         if (answer) { const payload = JSON.stringify(answer); ws.send(payload, payload.length > 300) }
@@ -657,6 +677,9 @@ if (!automationPaused) {
   }
 }
 ready = true
+if (process.env.ICHOR_RELEASES && !process.env.ICHOR_EMPTY)
+  void verifyEtaRelease(origin, version, () => fetch(local + "/health", { signal: AbortSignal.timeout(3000) }))
+    .catch(e => console.error("ETA activation:", e))
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 if (automationPaused) {
   console.log("Ichor automation paused. Background work is disabled.")

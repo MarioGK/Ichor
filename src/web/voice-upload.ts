@@ -5,7 +5,7 @@ import { taken } from "./voice/take.ts"
 
 type UploadDone = (res: { ok: boolean; text?: string; aborted?: boolean }) => void
 type UploadOpts = {
-  voice?: "done" | "later"
+  voice?: "done" | "later" | "audio"
   takeId?: string
   seconds?: number
   peaks?: number[]
@@ -31,13 +31,27 @@ export function recordingUploads(
     const pks = opts?.peaks?.length
       ? `&peaks=${encodeURIComponent(opts.peaks.slice(0, 64).map(n => Math.max(0, Math.min(100, Math.round(n)))).join(","))}`
       : ""
-    patch(chat, key, { error: undefined, part: 0, voicePending: false, stop: () => x.abort() })
+    patch(chat, key, { error: undefined, part: 0, label: undefined, voicePending: false, stop: () => x.abort() })
     x.open("POST", `/media?name=${encodeURIComponent(name)}&${where}${mode}${take}${sec}${pks}`)
     x.setRequestHeader("content-type", file.type || "application/octet-stream")
     x.upload.onprogress = e => { if (e.lengthComputable && e.total > 0) patch(chat, key, { part: e.loaded / e.total }) }
     const failed = (why: string) => { change(chat, { queued: false }); patch(chat, key, { error: why, part: 0, stop: undefined }); opts?.done?.({ ok: false }) }
     x.onabort = () => { voiceUploads.delete(key); opts?.done?.({ ok: false, aborted: true }) }
-    x.onerror = () => failed("The upload did not get through.")
+    x.onerror = () => {
+      if (opts?.voice !== "audio" || navigator.onLine) return failed("The upload did not get through.")
+      // The connection vanished after Stop. Keep the same take and Send promise.
+      const resume = () => {
+        if (voiceUploads.get(key) === opts) sendFile(chat, key, target, file, name, opts)
+      }
+      window.addEventListener("online", resume, { once: true })
+      patch(chat, key, {
+        label: "Waits for the connection, then goes on",
+        stop: () => {
+          window.removeEventListener("online", resume)
+          opts.done?.({ ok: false, aborted: true })
+        },
+      })
+    }
     x.onload = () => {
       const cur = box(chat).files.find(f => f.key === key)
       if (!cur) { voiceUploads.delete(key); opts?.done?.({ ok: false, aborted: true }); return }
@@ -47,7 +61,7 @@ export function recordingUploads(
       if (opts?.takeId) taken(opts.takeId)
       if (out.revokePreview && cur.preview) URL.revokeObjectURL(cur.preview)
       patch(chat, key, out.patch)
-      opts?.done?.({ ok: true, text: out.heard })
+      opts?.done?.({ ok: true, text: opts?.voice === "audio" ? undefined : out.heard })
     }
     x.send(file)
   }

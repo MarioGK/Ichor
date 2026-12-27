@@ -49,6 +49,9 @@ export function nextQuest(p: Project, q: Kept, left: string[], done: string[]): 
 
 /** Keeps the hour: replaces nothing, but decides in time what goes live and what comes next. True when it changed the quest. */
 export function keepHour(p: Project, q: Kept): boolean {
+  // Replanning would discard the only identity capable of adopting a late launch.
+  if ((q.state === "planning" && q.workerStart) || (q.state === "working" &&
+      tasksOf(q).some(t => t.state === "waiting" && (t as KeptTask).workerStart))) return false
   if (q.state === "planning" && !q.advice?.startsWith(prompts.SMALLER) && q.clock?.again && !q.clock.last && q.replanned?.startsWith("Not done in time")) {
     const all_ = tasksOf(q) as KeptTask[], parts = all_.filter(x => x.role !== "repair")
     // It was sent back although every part was written. It goes on where it was.
@@ -84,7 +87,11 @@ export function keepHour(p: Project, q: Kept): boolean {
   // on 25 December 2026 that sent ten nearly finished quests back to their plan. So it goes on until it is live, however long it waited: the
   // end after a second hour stopped one six seconds into its last repair, and each new start of another one after a single second.
   if (q.clash || q.turn) return false
+  // A finished turn still owns its pending Git join or evidence collection, even after a restart.
+  if (q.state === "working" && tasks.some(x => x.state === "running" && x.run?.ended && (x.commit || x.proofTarget))) return false
   if (done.length && !open.length) return false
+  // An elapsed quest clock cannot establish that a builder has stopped writing.
+  if (tasks.some(x => x.state !== "done" && (x.providerRecovery || x.parked?.verifyTerminal || (x.run && !x.run.ended)))) return false
   if (stillWriting(q, tasks)) return false
   if (q.state === "working" && t < HOUR.all && done.length && open.length && q.rest?.quest === undefined && canAutoCut(q)) {
     const items = open.map(x => clean(`${x.title}: ${x.brief}`, x.title.length + x.brief.length + 2))

@@ -125,7 +125,7 @@ try {
   let gate = Promise.withResolvers<void>()
   spyOn(git, "git").mockImplementation(async () => {
     await gate.promise
-    return { ready: true, ok: true, out: "@from saved", err: "" }
+    return { ready: true, ok: true, out: "@from " + "a".repeat(40), err: "" }
   })
   wakeQuest("20")
   await Bun.sleep(0)
@@ -149,6 +149,31 @@ try {
   await settle()
   assert.deepEqual(starts, [])
   assert.equal(agentsFitOn(get("server", "worker")!), 1)
+
+  // After a lost start reply the task still says waiting. Its sibling must
+  // not take the last free slot while recovery looks up the original thread.
+  reset(1)
+  add(23, 2)
+  add(24, 1)
+  const { attemptKey } = await import("../../src/engine/worker-start.ts")
+  const q = get("quest", "23")!, t = get("task", "23-1")!
+  change(t.id, { workerStart: {
+    key: attemptKey(q, t), token: "submitted", title: t3.titles.party(q, t),
+    server: "worker", model, branch: "ichor/q23-1", base: "origin/ichor/q23", had: 0,
+  } })
+  const lookup = Promise.withResolvers<void>()
+  spyOn(t3, "findWorkerStart").mockImplementation(async (s, _p, x) => {
+    await lookup.promise
+    return { server: s.id, thread: "original", link: "", model, branch: x.branch, started: now }
+  })
+  wakeQuest(q.id)
+  await Bun.sleep(0)
+  assert.deepEqual(starts, ["24-1"], "a quest recovering a submitted builder took another quest's first slot")
+  lookup.resolve()
+  await settle()
+  assert.equal(get("task", t.id)?.run?.thread, "original")
+  assert.deepEqual(starts, ["24-1"])
+  console.log("Quest 24 started while Quest 23 recovered its original builder without a duplicate.")
 
   const path = "../../src/engine/builder-rounds.ts"
   const { builderRounds } = await import(path)

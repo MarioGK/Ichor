@@ -106,7 +106,7 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-facts b { font-size: var(--size-5); font-variant-numeric: tabular-nums; font-weight: 600 }
 
 /* What was drawn for other pages gets the same measures here. */
-.st-page :is(button, .button) { min-height: 44px; min-width: 44px } .st-page :is(.orders, .known, .joined, .st-list) :is(button, .button) { white-space: nowrap } .st-page :is(.moment-grid, .logo-upload-bar) button { white-space: normal }
+.st-page :is(button, .button) { min-height: 44px; min-width: 44px } .st-page :is(.orders, .known, .joined, .st-list) :is(button, .button) { white-space: nowrap } .st-page :is(.moment-grid, .logo-upload-bar) button { white-space: normal } .st-page .people-section button[data-armed] { white-space: normal; text-align: center; max-width: 100%; overflow-wrap: anywhere }
 .st-page .habit > .orders button { min-height: 44px; padding-inline: var(--space-3) }
 .st-page .habit-day { min-width: 0; padding: 0 } .st-page .icon-button { width: 44px; height: 44px } .st-page .habit-toggle { min-width: 44px; min-height: 44px; justify-content: flex-end }
 .st-main :is(button, .button, .boxed, .habit, .sample-plate, .logo-choice, .logo-choice-own, .joined input) { border-radius: var(--round) }
@@ -175,3 +175,26 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .st-console textarea, .st-console pre { box-sizing: border-box; width: 100%; min-width: 0; background: var(--plate-2); color: var(--text); padding: var(--space-2); border: 1px solid var(--seam-2); font-family: var(--mono); font-size: var(--size-4) }
 .st-console pre { white-space: pre-wrap; max-height: 40vh; overflow: auto; font-size: var(--size-3) }
 .st-console .orders { margin-block: var(--space-2) }
+
+/* People role management */
+.people-guide { display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: 1px solid var(--seam); border-radius: var(--round); background: var(--plate-2); font-size: var(--size-2); color: var(--text-2); line-height: 1.4; overflow-wrap: anywhere }
+.people-guide p { margin: 0 }
+.people-guide strong { color: var(--text) }
+.people-identity { min-width: 0; overflow-wrap: anywhere }
+.people-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0 }
+.people-name-row b { overflow-wrap: anywhere; min-width: 0 }
+.people-section > li[data-global-owner] { border-color: var(--seam-2); background: var(--plate-2) }
+.people-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0 }
+.people-actions :is(button, .button) { min-height: var(--tap); min-width: var(--tap) }
+.people-invite-form { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--space-2) }
+.people-invite-form input[type="email"] { flex: 1 1 200px; min-width: 0; min-height: var(--tap); font-size: var(--size-4) }
+.people-role-select { flex: 0 0 auto; min-width: 112px; min-height: var(--tap); font-size: var(--size-4) }
+.people-invite-form .go { flex: 0 0 auto; min-height: var(--tap); min-width: var(--tap) }
+.people-invite-form :is(input, select, button):focus-visible, .people-actions :is(button, .button):focus-visible { outline: 2px solid var(--bright); outline-offset: 2px }
+.people-confirm-body { display: grid; gap: var(--space-3); min-width: 0; overflow-wrap: anywhere }
+.people-confirm-facts { display: grid; gap: var(--space-2); margin: 0 }
+.people-confirm-facts > div { display: grid; gap: var(--space-half); padding: var(--space-2) var(--space-3); border: 1px solid var(--seam); border-radius: var(--round); background: var(--ground); min-width: 0 }
+.people-confirm-facts dt { font-size: var(--size-1); color: var(--dim); font-weight: 600 }
+.people-confirm-facts dd { margin: 0; font-size: var(--size-3); color: var(--text); overflow-wrap: anywhere; line-height: 1.4 }
+.people-confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2) }
+.people-confirm-actions :is(button, .button) { min-height: var(--tap); min-width: var(--tap) }

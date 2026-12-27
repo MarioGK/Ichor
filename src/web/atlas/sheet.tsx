@@ -26,13 +26,14 @@ import {
 } from "../game/kit.tsx"
 import { questSigil, type QuestState as SigilQuestState } from "../game/sigil/quest.ts"
 import type { Doing, QuestGlance, Stat, Tone } from "../game/types.ts"
+import { etaSeenRef } from "../eta-seen.ts"
 import { EtaLine, MainButton, NowNext } from "../now.tsx"
 import { Orders, questPath } from "../quest.tsx"
 import { clock, Icon } from "../ui.tsx"
 import type { City, WorldModel } from "./cities.ts"
 import { PartyProgress } from "./party-progress.tsx"
 import { CityPanel } from "./city-panel.tsx"
-import { angelCopy, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
+import { angelCopy, shortEtaSeen, type AtlasEtaSeen, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
 import { NeedRow, type NeedEntry } from "./needs.tsx"
 
 export type WishStatusKind =
@@ -52,6 +53,7 @@ export type NextLiveItem = {
   state: AtlasState
   stateText: string
   eta?: string
+  etaSeen?: AtlasEtaSeen
   etaMin: number
 }
 
@@ -87,6 +89,7 @@ export type SheetQuestItem = {
   quest: Quest
   sub: string
   group: SheetQuestGroup
+  etaSeen?: AtlasEtaSeen
 }
 
 export type SheetWishItem = {
@@ -149,6 +152,7 @@ export type AtlasSheetViewProps = {
   open: boolean
   offline?: boolean
   owner?: boolean
+  projectOwner?: boolean
   error?: string
   canClose: boolean
   onClose: () => void
@@ -177,10 +181,14 @@ export function buildSheetQuestItems(
     if (!quest || quest.state === "stopped") continue
     const detail = opts.modelById[id]
     const sub = detail?.kind === "quest" ? detail.sub : ""
+    const etaSeen = !opts.archived && detail?.kind === "quest" ? shortEtaSeen(detail.eta, id) : undefined
     const group: SheetQuestGroup = opts.archived
       ? (quest.state === "delivered" ? "done" : "wait")
       : (opts.questGroup.get(id) ?? (quest.state === "delivered" ? "done" : "wait"))
-    out.push({ quest, sub, group })
+    out.push({
+      quest, sub, group,
+      ...(etaSeen && sub.includes(etaSeen.text) ? { etaSeen } : {}),
+    })
   }
   return out
 }
@@ -316,7 +324,16 @@ function sigilStateForAtlas(st: AtlasState): SigilQuestState {
   return "planned"
 }
 
-function CityQuestRow({ item, group }: { item: SheetQuestItem; group: SheetQuestGroup }) {
+function QuestSubline({ sub, etaSeen, observe = true }: { sub: string; etaSeen?: AtlasEtaSeen; observe?: boolean }) {
+  const text = angelCopy(sub)
+  if (!observe || !etaSeen) return <>{text}</>
+  const shown = angelCopy(etaSeen.text)
+  const at = text.endsWith(shown) ? text.length - shown.length : -1
+  if (at <= 0) return <>{text}</>
+  return <>{text.slice(0, at)}<span ref={etaSeenRef(etaSeen.quest, etaSeen.form, shown)}>{shown}</span></>
+}
+
+function CityQuestRow({ item, group, observe = true }: { item: SheetQuestItem; group: SheetQuestGroup; observe?: boolean }) {
   const { quest, sub } = item
   return (
     <li>
@@ -334,7 +351,7 @@ function CityQuestRow({ item, group }: { item: SheetQuestItem; group: SheetQuest
         />
         {quest.n !== undefined && <span className="atlas-fold-num gk-num">#{quest.n}</span>}
         <span className="atlas-fold-title">{quest.title}</span>
-        {sub && <span className="atlas-fold-sub">{angelCopy(sub)}</span>}
+        {sub && <span className="atlas-fold-sub"><QuestSubline sub={sub} etaSeen={item.etaSeen} observe={observe} /></span>}
       </a>
     </li>
   )
@@ -346,11 +363,13 @@ export function CityQuestList({
   wishes = [],
   archived = false,
   initialDeliveredOpen = false,
+  observe = true,
 }: {
   quests: readonly SheetQuestItem[]
   wishes?: readonly SheetWishItem[]
   archived?: boolean
   initialDeliveredOpen?: boolean
+  observe?: boolean
 }) {
   const [deliveredOpen, setDeliveredOpen] = useState(initialDeliveredOpen)
 
@@ -389,7 +408,7 @@ export function CityQuestList({
           </div>
           <ul className="atlas-fold-list">
             {g.items.map(item => (
-              <CityQuestRow key={item.quest.id} item={item} group={g.key} />
+              <CityQuestRow key={item.quest.id} item={item} group={g.key} observe={observe} />
             ))}
           </ul>
         </section>
@@ -426,7 +445,7 @@ export function CityQuestList({
           {deliveredOpen && (
             <ul className="atlas-fold-list">
               {done.map(item => (
-                <CityQuestRow key={item.quest.id} item={item} group="done" />
+                <CityQuestRow key={item.quest.id} item={item} group="done" observe={observe} />
               ))}
             </ul>
           )}
@@ -436,13 +455,22 @@ export function CityQuestList({
   )
 }
 
+function NextLiveEta({ item, observe = true }: { item: NextLiveItem; observe?: boolean }) {
+  if (!item.eta) return null
+  const seen = observe && item.etaSeen && item.etaSeen.text === item.eta ? item.etaSeen : undefined
+  return <span
+    className="atlas-next-eta gk-num"
+    ref={seen ? etaSeenRef(seen.quest, seen.form, seen.text) : undefined}
+  >{item.eta}</span>
+}
+
 /** Pure sheet view (props in, no live store) so server tests can render every state directly. */
 export const AtlasSheetView = memo(function AtlasSheetView({
   data,
   growthPanel,
   open,
   offline,
-  owner,
+  owner, projectOwner,
   error,
   canClose,
   onClose,
@@ -458,9 +486,9 @@ export const AtlasSheetView = memo(function AtlasSheetView({
   if (!data) return null
 
   const placeId = sheetPlaceAttr(data)
-  const canAnswer = data.kind === "quest" && owner && !data.archived
+  const canAnswer = data.kind === "quest" && (owner || projectOwner) && !data.archived
     && !["delivered", "stopped", "paused"].includes(data.quest.state)
-  const help = canAnswer && hasHelpAnswer(data.quest)
+  const help = owner && canAnswer && hasHelpAnswer(data.quest)
   const questions = canAnswer ? shownQuestions(data.quest) : []
   const answering = help || questions.length > 0
   const isNeeds =
@@ -469,8 +497,13 @@ export const AtlasSheetView = memo(function AtlasSheetView({
     || (data.kind === "citadel" && data.stuck.length > 0)
     || data.kind === "needs" || data.kind === "question"
 
+  const observe = open && !!owner && !("archived" in data && data.archived)
   const questBadge = data.kind === "quest" ? questStateBadge(data.quest, data.status, data.glance) : null
-  const questEtaShort = data.kind === "quest" ? data.eta?.short : undefined
+  const questEtaShort = data.kind === "quest" && !data.archived ? data.eta?.short : undefined
+  const questEtaSeen = data.kind === "quest" && !data.archived && observe
+    ? shortEtaSeen(data.eta, data.quest.id)
+    : undefined
+  const shownQuestEtaSeen = questEtaSeen && questEtaSeen.text === questEtaShort ? questEtaSeen : undefined
   const questFirst =
     data.kind === "quest"
     && !data.archived
@@ -501,7 +534,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
 
     <header className="atlas-sheet-head">
       <div className="atlas-sheet-meta">
-        {data.kind === "question" && owner &&
+        {data.kind === "question" && (owner || projectOwner) &&
           <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">Question from {data.workspace}</h2>}
         {data.kind === "city" && <>
           {cityCountLine && (
@@ -531,7 +564,9 @@ export const AtlasSheetView = memo(function AtlasSheetView({
           {questEtaShort && (
             <span className="atlas-sheet-eta gk-num">
               <Glyph name="clock" size={12} />
-              <span>{questEtaShort}</span>
+              <span ref={shownQuestEtaSeen
+                ? etaSeenRef(shownQuestEtaSeen.quest, shownQuestEtaSeen.form, shownQuestEtaSeen.text)
+                : undefined}>{questEtaShort}</span>
             </span>
           )}
         </>}
@@ -577,7 +612,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
     </header>
 
     <div key={placeId} className="atlas-sheet-body">
-      {data.kind === "question" && owner && <GodQuestion note={data.note} connected={!offline} />}
+      {data.kind === "question" && (owner || projectOwner) && <GodQuestion note={data.note} connected={!offline} />}
       {data.kind === "city" && <>
         <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">{data.city.name}</h2>
         <CityPanel
@@ -587,6 +622,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
           overview={data.overview}
           hasCounts={!!cityCountLine}
           onSelectQuest={onSelectQuest}
+          observe={observe}
         />
       </>}
 
@@ -655,7 +691,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
                   <span className="atlas-citadel-stuck-you">{angelCopy(status.you)}</span>
                 </button>
                 <div className="atlas-citadel-stuck-acts">
-                  {owner && !data.archived && (hasHelpAnswer(quest) || shownQuestions(quest).length > 0) ? (
+                  {!data.archived && ((owner && hasHelpAnswer(quest)) || ((owner || projectOwner) && shownQuestions(quest).length > 0)) ? (
                     <Button kind="you" size="sm" className="atlas-need-act" onClick={() => onSelectQuest(quest.id)}>Answer</Button>
                   ) : !data.archived && status.act && (
                     <Button
@@ -687,6 +723,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
               quests={data.here.quests}
               wishes={data.here.wishes}
               archived={data.archived}
+              observe={observe}
             />
           </section>
         )}
@@ -778,7 +815,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
                         <span className="atlas-next-title">{item.title}</span>
                         <span className="atlas-next-sub">{item.stateText}</span>
                       </span>
-                      {item.eta && <span className="atlas-next-eta gk-num">{item.eta}</span>}
+                      <NextLiveEta item={item} observe={observe} />
                     </button>
                   </li>
                 ))}
