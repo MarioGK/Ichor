@@ -15,7 +15,7 @@ import { mark, missed, told, toldOwner } from "./feed.ts"
 import { read as readMedia } from "./media.ts"
 import { forOwner } from "./owner-view.ts"
 import { inside, member, roleOf, seen, type Seen } from "./member.ts"
-import { acceptProjectReply } from "./project-answer.ts"
+import { acceptConversationReply } from "./conversation-answer.ts"
 import { pendingPrompts } from "./project-prompts.ts"
 import { previewDoc } from "./report-preview.ts"
 import { matchesProof } from "./proof-passages.ts"
@@ -636,13 +636,19 @@ export async function say(me: Me, x: { id?: string; questChat?: string; project:
   if (old) return
   if (x.media.some(id => !mayRead(me, id) || (!me.owner && get("media", id)!.project !== p.id))) throw new Error("That file is not there.")
   const re = resolveReply(me, x.re, p.id, x.questChat)
+  const original = re?.message ? get("message", re.message) : undefined
   const cites = x.cites?.length ? await resolveCites(me, x.cites, p.id, x.questChat) : undefined
   checkQuestChat(me, p.id, x.questChat)
   if (x.id && get("message", x.id)) return
   const current = myGod(me, p.id)
   const id = x.id ?? newId()
-  const target = re?.message && acceptProjectReply(me, p.id, re.message, x.text, id)
-  wish(current, { id, ...(target && { projectAnswerTo: target }), questChat: x.questChat, text: x.text, by: me.id, media: x.media.length ? x.media : undefined, re, cites })
+  if (original && x.cites?.length) {
+    const latest = get("message", original.id)
+    if (latest !== original && (original.asks || latest?.asks)) throw new Error(BAD_REPLY)
+    resolveReply(me, x.re, p.id, x.questChat)
+  }
+  const answer = original && acceptConversationReply(me, original, x.text, id)
+  wish(current, { id, ...answer, questChat: x.questChat, text: x.text, by: me.id, media: x.media.length ? x.media : undefined, re, cites })
   // What they were writing is here now.
   if (typed.delete(`${p.id} ${me.id}`)) here(p.id)
 }
