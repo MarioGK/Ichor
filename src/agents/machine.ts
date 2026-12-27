@@ -27,6 +27,7 @@ import {
   SERVER_NAME,
   showAgent,
   waitForReady,
+  watchRental,
   type AgentJoinEntry,
   type AgentSocketData,
   type AgentVia,
@@ -125,7 +126,7 @@ const pingInterval = setInterval(() => {
     }
     if (now - conn.lastPing >= PING_MS) {
       conn.lastPing = now
-      sendFrame(conn, { t: "ping", at: now })
+      sendFrame(conn, { t: "ping", at: now, rental: watchRental(conn.server) })
     }
   }
 }, Math.min(5_000, Math.max(500, Math.floor(PING_MS / 2))))

@@ -14,6 +14,8 @@ export function settledHistory(row: Listed, d: ThreadShown, before: number) {
     !row.pinned && !row.snoozed && row.createdAt === th.createdAt && row.settledAt === th.settledAt &&
     row.updatedAt === th.updatedAt && made <= ended && ended <= changed && changed < before &&
     th.activeRunId === null && !!th.latestRunId && th.latestRunId === d.messages?.at(-1)?.runId &&
+    (!("pendingRequestCount" in row) || row.pendingRequestCount === 0) &&
+    (!("runCount" in row) || row.runCount === th.runCount) &&
     (!("activeRunId" in row) || row.activeRunId === null) &&
     (!("latestRunId" in row) || row.latestRunId === th.latestRunId) &&
     (!("branch" in row) || row.branch === th.branch)
