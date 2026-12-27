@@ -3,9 +3,14 @@ import { voiceDeliveryFor } from "./voice-delivery.ts"
 
 export type VoiceMedia = Media & { skipVoiceSTT?: boolean }
 
-/** Uploads can precede route selection. Only delivery knows which model finally receives the file. */
-export function deferVoiceSTT(p?: Pick<Project, "voiceDelivery">, model?: string): boolean {
+/** Composer attachments are addressed to the configured God until delivery resolves
+ * the actual recipient. Only an unresolved route needs the conservative fallback. */
+export function deferVoiceSTT(
+  p?: Pick<Project, "voiceDelivery"> & { models?: Pick<Project["models"], "god"> },
+  model = p?.models?.god,
+): boolean {
   if (!p) return false
   const direct = (route: string) => voiceDeliveryFor(p, route) === "audio"
-  return model ? direct(model) : Object.keys(p.voiceDelivery ?? {}).some(direct)
+  const route = model?.trim()
+  return route ? direct(route) : Object.keys(p.voiceDelivery ?? {}).some(direct)
 }

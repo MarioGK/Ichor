@@ -1,10 +1,10 @@
 /** Resumable browser uploads with real byte progress, offline recovery, server-restart survival and cancel. */
 import { MOST, PART } from "../limits.ts"
-import type { Media } from "../types.ts"
+import type { VoiceMedia } from "../voice-intent.ts"
 import { tooLargeMessage } from "./upload-limits.ts"
 export { tooLargeMessage } from "./upload-limits.ts"
 
-export type Uploaded = Media & { text?: string }
+export type Uploaded = VoiceMedia & { text?: string }
 
 export type UploadTarget = {
   project?: string
