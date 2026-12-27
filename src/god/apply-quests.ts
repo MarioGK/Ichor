@@ -267,7 +267,10 @@ export function applyQuestsAndSteers(x: {
       resolved.add(m.id)
       continue
     }
-    const result = applyRefinement(p, m, turn, questWords)
+    const newQuestOnly = !!m.re?.message && notePool.length === 1 && !actions.length && wanted.length === 1 && proposals.has(m.id)
+      && entries.every(s => s.kind === "quest" && !(s.quest > 0)) && wanted[0]?.first !== true && !priorityTurn
+      && !explicitRefs(clean(wanted[0]?.title, 120) + " " + clean(wanted[0]?.goal, 6_000)).length
+    const result = applyRefinement(p, m, turn, questWords, newQuestOnly)
     if (!result) continue
     resolved.add(m.id)
     if (result.kind === "skip") {
@@ -615,7 +618,7 @@ export function applyQuestsAndSteers(x: {
       if (s.do === "add" && (!from.length || from.some(m => decisions.has(m.id))
         || (s.hasNote && !from.some(m => noteOf(s.note) === m)))) continue
       // Of a message with several wishes only the part that is meant goes in.
-      const joined = joinQuestWords(from)
+      const joined = joinQuestWords(from) || (from.some(m => m.media?.length) ? "See the attached files." : "")
       const steerText = s.do === "add" ? (from.length && !(s.text && from.some(several)) ? joined || s.text : s.text || joined) : undefined
       // A crash may leave the follow-up saved but its source still open.
       // Match only that source and never merge separate wishes from one note.

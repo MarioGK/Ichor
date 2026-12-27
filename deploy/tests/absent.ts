@@ -10,7 +10,19 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import {
+import assert from "node:assert/strict"
+import { spyOn } from "bun:test"
+import type { CycleQuest } from "../../src/absent.ts"
+import type { Kept } from "../../src/quests.ts"
+
+const home = mkdtempSync("/tmp/ichor-planning-waits-")
+process.env.ICHOR_HOME = home
+process.env.ICHOR_TEST = "1"
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+process.on("exit", () => rmSync(home, { recursive: true, force: true }))
+const { buildsOnNumbers } = await import("../../src/quests.ts")
+const {
   ABSENT_SCRIPT,
   absentPrompt,
   branchQuestNumber,
@@ -19,9 +31,7 @@ import {
   readWaits,
   splitWaitable,
   wouldCycle,
-  type CycleQuest,
-} from "../../src/absent.ts"
-import { buildsOnNumbers } from "../../src/quests.ts"
+} = await import("../../src/absent.ts")
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -284,5 +294,91 @@ try {
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }
+
+// 8. Feed completed turns through attend, planning, persisted holds and queue admission.
+const { planning } = await import("../../src/engine/planning.ts")
+const { admitLine } = await import("../../src/engine/line.ts")
+const { get, save, all } = await import("../../src/store.ts")
+const t3 = await import("../../src/t3.ts")
+const threads = await import("../../src/engine/threads.ts")
+const git = await import("../../src/git.ts")
+const servers = await import("../../src/servers.ts")
+const project = save("project", { id: "local", name: "Local", branch: "main", url: "", servers: [], rule: "any",
+  push: "ask", models: { god: "", leader: "", party: "", judge: "", helper: "" } })
+const run = { server: "fixture", model: "fixture", started: Date.now(), thread: "resumed", link: "" }
+const launch = spyOn(threads, "agent").mockResolvedValue(run)
+const send = spyOn(t3, "send").mockResolvedValue(undefined)
+spyOn(t3, "look").mockImplementation(async (r): Promise<import("../../src/t3.ts").Look> => r.thread === run.thread
+  ? { state: "busy", text: "", link: "" }
+  : { state: "done", text: r.link, link: r.link })
+spyOn(git, "git").mockResolvedValue({ ready: true, ok: true, out: "", err: "" })
+spyOn(servers, "agentCapacity").mockReturnValue({ slots: 2, workers: new Set(["fixture"]) })
+const seed = (n: number, changes: Partial<Kept> = {}) => save("quest", {
+  id: String(n), n, project: project.id, title: "Report", goal: "Build on Quest 69", words: ["Keep edits"],
+  state: "planning", round: 1, at: Date.now(), ...changes,
+} as Kept)
+const read = (n: number) => get("quest", String(n)) as Kept
+let turn = 0
+async function reply(n: number, answer: unknown, absentAsked = false) {
+  const q = { ...read(n), absentAsked, leader: { ...run, thread: String(++turn), link: JSON.stringify(answer) } }
+  save("quest", q)
+  await planning(project, q)
+  return read(n)
+}
+seed(69, { goal: "Base", state: "working", plan: { summary: "Base", tests: [], risks: [], assumed: [] } })
+seed(71, { tries: 1 })
+for (const asked of [false, true]) {
+  const held = await reply(71, { waits: [69, "69"] }, asked)
+  assert.deepEqual(held.after, [69])
+  assert.equal(held.tries, 1)
+  assert.equal(held.leader, undefined)
+  assert.deepEqual(held.words, ["Keep edits"])
+  save("quest", JSON.parse(JSON.stringify(held)))
+  await planning(project, read(71))
+  await planning(project, read(71))
+  assert.deepEqual(read(71).behind, [69])
+}
+assert.equal(launch.mock.calls.length, 0)
+assert.equal(send.mock.calls.length, 0)
+seed(72)
+const task = { title: "Write report", brief: "Write report.txt", role: "builder", files: ["report.txt"],
+  done_means: "Report exists", proof: [{ run: "test -f report.txt" }] }
+await reply(72, { waits: [69], tasks: [task], summary: "Keep this plan" })
+admitLine()
+assert.deepEqual(read(72).behind, [69])
+assert.equal(read(72).began, undefined)
+assert.equal(read(72).plan?.summary, "Keep this plan")
+assert.equal(get("task", "72-1")?.state, "waiting")
+save("quest", { ...read(69), state: "delivered" })
+await planning(project, read(71))
+await planning(project, read(71))
+assert.equal(launch.mock.calls.length, 1)
+assert.equal(read(71).leader?.thread, run.thread)
+admitLine()
+const began = read(72).began
+assert.ok(began)
+admitLine()
+assert.equal(read(72).began, began)
+assert.equal(read(72).behind, undefined)
+assert.equal(all("task").filter(t => t.quest === "72").length, 1)
+assert.equal(read(72).plan?.summary, "Keep this plan")
+
+seed(73, { project: "foreign" })
+seed(74, { after: [75] })
+for (const n of [76, 77, 78, 79]) seed(n)
+for (const waits of [[75, 73, 69, -1, "bad"], [74], [76, 77, 78, 79]]) {
+  seed(75)
+  const rejected = await reply(75, { waits }, true)
+  assert.equal(rejected.after, undefined)
+  assert.equal(rejected.tries, 1)
+}
+assert.equal(send.mock.calls.length, 0)
+seed(75)
+const repair = await reply(75, { waits: [74] })
+assert.equal(repair.absentAsked, true)
+assert.equal(send.mock.calls.length, 1)
+const corrected = await reply(75, { waits: [76] }, repair.absentAsked)
+assert.deepEqual(corrected.after, [76])
+assert.equal(send.mock.calls.length, 1)
 
 console.log("All absent checks passed.")

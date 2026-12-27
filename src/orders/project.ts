@@ -1,6 +1,7 @@
 /** Orders about a workspace. */
 import { strictObject } from "valibot"
 import { splitModel } from "../model-words.ts"
+import { VOICE_DELIVERY_MODES } from "../voice-delivery.ts"
 import type { Orders } from "../orders.ts"
 import { checkAngelModels } from "../angel-model.ts"
 import { renamed } from "../address.ts"
@@ -16,7 +17,7 @@ import { no, text, match, line, one, list, flag, opt, SERVER, model, tiers, work
 
 const voiceEdit = strictObject({
   id: vId,
-  voiceDelivery: strictObject({ model: vModel, mode: vOne(["automatic", "transcript"]) }),
+  voiceDelivery: strictObject({ model: vModel, mode: vOne(VOICE_DELIVERY_MODES) }),
 })
 
 export function setProject(x: Record<string, unknown>) {
@@ -28,7 +29,7 @@ export function setProject(x: Record<string, unknown>) {
     const { key } = splitModel(voiceDelivery.model)
     if (key.split("/").some(part => !/[a-z0-9]/i.test(part) || ["__proto__", "constructor", "prototype"].includes(part)))
       return no("That model route is invalid.")
-    if (voiceDelivery.mode === "transcript") change.voiceDelivery = { ...old.voiceDelivery, [key]: voiceDelivery.mode }
+    if (voiceDelivery.mode !== "automatic") change.voiceDelivery = { ...old.voiceDelivery, [key]: voiceDelivery.mode }
     else if (old.voiceDelivery) {
       change.voiceDelivery = { ...old.voiceDelivery }
       delete change.voiceDelivery[key]

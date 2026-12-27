@@ -4,7 +4,7 @@ import { liveSnapshot } from "../live.ts"
 import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
 import { vibrateMoment } from "./feel.ts"
-import { showInboxMoment, clearInboxMoments } from "./inbox-moment.ts"
+import { showInboxMoment, clearInboxMoments, illustrateInbox } from "./inbox-moment.ts"
 import { inboxAccess, inboxCandidate, inboxCaption } from "./inbox-routing.ts"
 import { mapOpen, mapReplayFallback } from "./map-place.ts"
 import { bloom, combineMap, edgeRect, glow, mapDuration, mapTime, mapWords, volume, type MapBox } from "./map-stage.ts"
@@ -766,7 +766,9 @@ function enqueue(detail: MomentDetail) {
       const ids = new Set([...(existing.questIds ?? (existing.questId ? [existing.questId] : []))])
       for (const id of detail.questIds ?? (detail.questId ? [detail.questId] : [])) ids.add(id)
       existing.questIds = [...ids]
-      existing.report = (existing.report === true && detail.report === true) || undefined
+      const report = (existing.report === true && detail.report === true) || undefined
+      if (existing.report && !report) delete existing.stateLabel
+      existing.report = report
       existing.silent ||= detail.silent
       existing.count = Math.max((existing.count ?? 1) + (detail.count ?? 1), ids.size)
       existing.ended = Math.max(existing.ended ?? 0, detail.ended ?? 0)
@@ -948,18 +950,24 @@ export function takeWaiting(): MomentDetail[] {
   return waiting.flatMap(d => originals.get(d) ?? [d]).sort((a, b) => (arrival.get(a) ?? 0) - (arrival.get(b) ?? 0))
 }
 
-// The Inbox presenter owns both picture and announcement. Hand it each
-// occurrence before the foreground queue can replace or combine small events.
+// Keep the picture and words together, even when the card is in view.
+// Neither the card nor the editor should receive a separate scene or mask.
 function presentInbox(detail: MomentDetail) {
   if (!inboxAccess(detail)) {
     metMoment(detail.name, "away")
     return true
   }
+  if (detail.name === "wound" && detail.repairCount) return true
   const p = prefs()
-  // Use the existing sound-only path without advancing another scene's pump.
   if (!POWER[p.strength]) return launch(detail, middlePlace(), true)
-  const { state, caption, durationMs } = inboxCaption(detail)
-  showInboxMoment({ ...detail }, state, caption, durationMs)
+  // Keep a burst on its first presenter so visible and offscreen updates
+  // share one reading clock, even when the next card is in a different place.
+  if (document.querySelector(".inbox-moment") || (!document.querySelector("[data-inbox-moment]") && findPlace(detail))) {
+    captionMoment(detail, illustrateInbox)
+  } else {
+    const { state, caption, durationMs } = inboxCaption(detail)
+    showInboxMoment({ ...detail }, state, caption, durationMs)
+  }
   explained.add(detail)
   recordStart(detail, reducedMotion(), p.sound)
   metMoment(detail.name, "seen")
@@ -973,6 +981,10 @@ export function playReplay(detail: MomentDetail): boolean {
   if (document.hidden || !document.hasFocus()) return false
   const app = document.querySelector(".app")
   if (!app || app.hasAttribute("data-pending")) return false
+  if (detail.captionOnly) {
+    captionMoment(detail)
+    return true
+  }
   const route = parseRoute(where())
   if (detail.project) {
     if (route.at === "w" && route.id !== detail.project) return true
@@ -989,14 +1001,18 @@ export function playReplay(detail: MomentDetail): boolean {
   if (detail.name === "delivered" && questElement(detail.questId)?.matches(".gq-page")) {
     detail = { ...detail, name: "live" }
   }
+  if (inboxCandidate(detail)) return presentInbox(detail)
   const place = findPlace(detail)
   if (place && launch(detail, place, true)) return true
-  if (!place && inboxCandidate(detail)) return presentInbox(detail)
   return launch(detail, middlePlace(), true)
 }
 
 /** Triggers a live quest/leader moment through the queue. */
 export function triggerMoment(detail: MomentDetail) {
+  if (detail.captionOnly) {
+    captionMoment(detail)
+    return
+  }
   if (document.hidden) return dropped([detail], "hidden")
   if (mapOpen(detail.project)) {
     if (detail.delivery) deferred.add(detail)
@@ -1022,7 +1038,7 @@ export function triggerMoment(detail: MomentDetail) {
   }
   // A different God has no destination on this Atlas and must not delay its queue.
   if (mapOpen()) return dropped([detail], "away")
-  if (inboxCandidate(detail) && !findPlace(detail)) {
+  if (inboxCandidate(detail)) {
     presentInbox(detail)
     return
   }

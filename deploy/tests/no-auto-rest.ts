@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Kept } from "../../src/quests.ts"
+import type { KeptTask } from "../../src/engine/kept.ts"
 import type { Project, Run, Task } from "../../src/types.ts"
 
 const home = mkdtempSync(join(tmpdir(), "ichor-no-auto-rest-"))
@@ -88,6 +89,21 @@ assert.equal(engine.autoCut.on, false, "autoCut must default to false")
   assert.deepEqual(tasksOf(q.id).map(t => [t.n, t.state]), [[1, "done"], [2, "waiting"]], "open task must be preserved")
   assert.equal(read(q.id).rest, undefined, "no rest marker may be written")
 }
+
+// Q84 crossed the deadline while Git was joining a pushed commit. This state also survives restarts.
+for (const field of ["commit", "proofTarget"] as const) {
+  const q = engine.post(p, { title: "Join after recovery", goal: "Finish the recovered task" })
+  const working = save("quest", { ...q, state: "working", clock: { from: Date.now() - 733 * 60_000, last: true } }) as Kept
+  const task = mkTask(q.id, 1, "running", "Join work")
+  const target = "a".repeat(64)
+  const joining = save("task", { ...task, run: { ...mkRun("saved"), ended: Date.now() }, [field]: target, proved: target } as KeptTask)
+  assert.equal(engine.keepHour(p, working), false, `deadline interrupted ${field} join`)
+  assert.equal(read(q.id).state, "working")
+  assert.deepEqual(tasksOf(q.id), [joining])
+  save("task", { ...joining, state: "done" })
+  assert.equal(engine.keepHour(p, working), false)
+}
+console.log("Overdue commit and proof-only joins survived until done.")
 
 // 3. Default keepHour at HOUR.all (65m) replans once without asking to drop work into "rest", then stops stuck preserving tasks.
 {

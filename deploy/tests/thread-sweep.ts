@@ -1,6 +1,6 @@
 /** Scheduled cleanup against a private store and a worker transport with controllable races. */
 import assert from "node:assert/strict"
-import { mock } from "bun:test"
+import { mock, spyOn } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -12,7 +12,8 @@ const home = mkdtempSync(join(tmpdir(), "ichor-thread-sweep-"))
 process.on("exit", () => rmSync(home, { recursive: true, force: true }))
 Object.assign(process.env, { ICHOR_HOME: home, HOME: home, ICHOR_TEST: "1", TS_KEY: "" })
 delete process.env.TS_KEY_FILE
-const { get, save } = await import("../../src/store.ts")
+const store = await import("../../src/store.ts")
+const { get, save, listen } = store
 const { byAgent } = await import("../../src/servers.ts")
 const now = 2_000_000_000_000
 const old = new Date(1).toISOString()
@@ -157,3 +158,28 @@ assert.deepEqual(retry.threads?.map(x => x.thread), ["later"])
 assert.deepEqual(calls.slice(4), ["cut", "later"])
 assert.equal(get("schedule", "threads")?.on, false)
 console.log("The interrupted run retained its settlement. Personal, active, pending, paused and recoverable work stayed protected.")
+
+// A store write can yield while a new attempt starts or a thread is protected.
+task("beta", "reserved-during-write")
+task("beta", "running-during-write")
+task("beta", "replaced-intent")
+calls.length = 0
+const write = spyOn(store, "confirmWrite").mockRejectedValueOnce(new Error("Storage timeout"))
+await assert.rejects(pass("timeout"), /Storage timeout/)
+write.mockRestore()
+assert.deepEqual(calls, [])
+assert.equal(get("routine", "timeout")?.pendingThread, undefined)
+console.log("An unconfirmed write sent no settlement and left no unsent intent.")
+
+const stop = listen(c => {
+  if (c.kind !== "routine" || !("doc" in c) || c.doc.id !== "delayed") return
+  const id = c.doc.pendingThread?.thread
+  if (id === "reserved-during-write") save("schedule", { ...get("schedule", "threads")!, keep: ["back", "late-keep", id] })
+  if (id === "running-during-write") rows.find(t => t.threadId === id)!.status = "running"
+  if (id === "replaced-intent") save("routine", { ...c.doc, pendingThread: { server: "beta", thread: "other", title: "" } })
+})
+await assert.rejects(pass("delayed"), /cleanup changed/)
+stop()
+assert.deepEqual(calls, [], "Check protections and worker state after the intent write")
+assert.equal(get("routine", "delayed")?.pendingThread?.thread, "other")
+console.log("Late protection, resumed work and a replaced settlement intent all prevented submission.")

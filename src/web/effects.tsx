@@ -132,6 +132,10 @@ function resumeEffects() {
 
 /** Plays a moment where its quest is seen. */
 export function triggerMoment(m: MomentDetail) {
+  if (m.captionOnly) {
+    captionMoment(m)
+    return
+  }
   if (!foreground() || replay.pending()) {
     if (!foreground() && !away) pauseEffects()
     remember(m)
@@ -146,7 +150,7 @@ export function triggerMoment(m: MomentDetail) {
 
 // --- Unseen deliveries & live moment wiring ---
 
-type PendingDelivery = { replaying?: boolean; deferredThrough?: number; unmatched?: boolean; silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number; report?: boolean }
+type PendingDelivery = { replaying?: boolean; deferredThrough?: number; unmatched?: boolean; silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number; report?: boolean; stateLabel?: string }
 
 let pendingDeliveries: PendingDelivery[] = []
 let localFeast = -1
@@ -155,7 +159,8 @@ const bloomedIds = new Set<string>()
 function queueDelivery(d: PendingDelivery) {
   d.replaying = d.silent = d.past = true
   remember({ name: "delivered", delivery: true, questId: d.id, questIds: [d.id],
-    project: d.project, questN: d.n, questTitle: d.title, ended: d.ended, report: d.report, count: 1 })
+    project: d.project, questN: d.n, questTitle: d.title, ended: d.ended, report: d.report,
+    ...(d.stateLabel ? { stateLabel: d.stateLabel } : {}), count: 1 })
 }
 
 function addPending(item: PendingDelivery) {
@@ -249,7 +254,10 @@ function acceptDelivery(detail: MomentDetail) {
   detail.questIds = batch.map(d => d.id)
   detail.count = batch.length
   if (batch.every(d => d.report)) detail.report = true
-  else delete detail.report
+  else {
+    delete detail.report
+    if (batch.some(d => d.report)) delete detail.stateLabel
+  }
   detail.silent ||= batch.some(d => d.silent)
   claimedByMap(detail.questIds)
   markSeen(batch)
@@ -334,6 +342,7 @@ function flushDeliveries() {
     ended: primary.ended,
     count: here.length,
     ...(primary.report ? { report: true } : {}),
+    ...(here.length === 1 && primary.stateLabel ? { stateLabel: primary.stateLabel } : {}),
     delivery: true,
   }
   // What went live while nobody looked lives in the "Since you left" card on All Gods (no delivery toast).
@@ -386,6 +395,10 @@ function updateFeast(feast: number) {
 onFeastUpdate(updateFeast)
 
 onMoment((m: MomentDetail) => {
+  if (m.captionOnly) {
+    captionMoment(m)
+    return
+  }
   if (m.name === "delivered") {
     const id = m.questId ?? `delivery-${Date.now()}`
     const f = currentFeast()
@@ -393,7 +406,8 @@ onMoment((m: MomentDetail) => {
     if (bloomedIds.has(id)) return
     if (typeof m.ended === "number" && m.ended <= cutoff) return
     if (!foreground() && !away) pauseEffects()
-    const d = addPending({ id, project: m.project, n: m.questN, title: m.questTitle, ended: m.ended, report: !!m.report })
+    const d = addPending({ id, project: m.project, n: m.questN, title: m.questTitle, ended: m.ended, report: !!m.report,
+      ...(m.stateLabel ? { stateLabel: m.stateLabel } : {}) })
     if (d && (!foreground() || replay.pending())) {
       queueDelivery(d)
       if (foreground() && !stage) resumeEffects()

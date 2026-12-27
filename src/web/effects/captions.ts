@@ -4,6 +4,7 @@
  * decision or safe failure reason when known. It never reads raw diagnostics.
  */
 import { eventReason } from "../../status.ts"
+import { transitionLabel } from "./transition-label.ts"
 import type { MomentDetail } from "./types.ts"
 
 const MAX_NAME = 40
@@ -62,6 +63,10 @@ export function captionFor(d: MomentDetail): string {
     }
     case "back": {
       const q = questPhrase(d), who = leaderPhrase(d)
+      if (d.repairCount) {
+        const what = d.repairCount === 1 ? "a problem" : `${d.repairCount} problems`
+        return `The Angel found ${what} and sent ${q || "the work"} back${who ? ` to ${who}` : ""} for repairs.`
+      }
       return `The Angel sent ${q || "the work"} back${who ? ` to ${who}` : ""} for repairs.`
     }
     case "asks": {
@@ -141,6 +146,34 @@ export function captionFor(d: MomentDetail): string {
       throw new Error(`No caption for moment: ${String(missing)}`)
     }
   }
+}
+
+export type CaptionParts = { heading?: string; body: string; text: string }
+
+function stripDuplicateHeading(heading: string | undefined, body: string): string {
+  if (!heading || !body) return body
+  const lowerBody = body.toLowerCase()
+  const lowerHeading = heading.toLowerCase()
+  if (lowerBody === lowerHeading) return ""
+  for (const sep of [": ", " — ", " - "]) {
+    if (lowerBody.startsWith(lowerHeading + sep)) {
+      return body.slice(heading.length + sep.length).trim()
+    }
+  }
+  return body
+}
+
+/** Heading, body and combined reading text for a caption row. */
+export function captionParts(d: MomentDetail): CaptionParts {
+  const heading = oneLine(transitionLabel(d)) || undefined
+  const explanation = oneLine(d.stateExplanation)
+  let body = explanation ? stripDuplicateHeading(heading, explanation) : captionFor(d)
+  if (explanation) {
+    const identity = cap(questPhrase(d))
+    if (identity && !body.includes(identity)) body = body ? `${identity} — ${body}` : identity
+  }
+  const text = heading && body ? `${heading}: ${body}` : heading || body
+  return { ...(heading ? { heading } : {}), body, text }
 }
 
 /** At least 4 seconds, or 1 second plus 3 words per second for longer text. */

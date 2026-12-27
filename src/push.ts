@@ -390,6 +390,8 @@ export function decide(input: {
   lives?: readonly LiveItem[]
   iconOf?: (projectId: string) => string | undefined
   waitMs?: number
+  /** Still open for shared-tag closes, but scheduled individually. */
+  separate?: ReadonlySet<string>
   /** What the number on the icon says, when it is not just these needs. */
   badge?: number
 }): Decision {
@@ -421,7 +423,7 @@ export function decide(input: {
     return { ...extra, clearTags: settledTags }
   }
 
-  // 2. Quiet hours: nothing goes out at night; everything waits for the single morning summary.
+  // 2. Quiet hours: new alerts wait until morning.
   if (quietUntil(now, device.tz, device.prefs) !== undefined) {
     return finish()
   }
@@ -437,6 +439,7 @@ export function decide(input: {
     const untold: Need[] = []
     const mature: Need[] = []
     for (const n of needs) {
+      if (input.separate?.has(n.key)) continue
       const r = toldMap.get(n.key)
       if (!r) {
         untold.push(n)
@@ -650,7 +653,12 @@ function readNeeds(me: Me): Need[] {
   })
 }
 /** Of that, what is worth a notification: for a member only their own wishes and words, not every quest that they could help. */
-export const tellsOf = (me: Me, needs: Need[]) => me.owner ? needs : needs.filter(n => !n.quest || get("quest", n.quest)?.by === me.id)
+export const tellsOf = (me: Me, needs: Need[]) => needs.filter(n => {
+  const m = n.message && get("message", n.message)
+  if (m && m.notice) return me.owner && m.ownerOnly && m.from === "god" && m.notice.kind === "request" &&
+    m.asks === true && inInbox(n) && n.key === `ask:${m.id}`
+  return me.owner || !n.quest || get("quest", n.quest)?.by === me.id
+})
 
 export const badgeOf = (me: Me) => needsFor(me).length
 
@@ -971,7 +979,7 @@ function answers(m: Message, me?: Me) {
 export function buildCalledPayload(me: Me, messageId: string): { payload: AlertPayload; urgency: Urgency } | undefined {
   if (me.owner) return
   const raw = get("message", messageId)
-  if (!raw || !localMessage(raw) || raw.wake || raw.todo || raw.todos || raw.todoOnly || isOwnMessage(me, raw)) return
+  if (!raw || raw.notice || !localMessage(raw) || raw.wake || raw.todo || raw.todos || raw.todoOnly || isOwnMessage(me, raw)) return
   const rawProject = get("project", raw.project)
   if (!rawProject || rawProject.archived || !belongs(me, rawProject.id)) return
   const m = view(me, "message", raw), p = view(me, "project", rawProject)
@@ -1028,7 +1036,7 @@ function onQuest(q: Quest) {
 }
 
 function onMessage(m: Message) {
-  if (m.wake || m.todo || m.todos || m.todoOnly || !localMessage(m)) return
+  if (m.notice || m.wake || m.todo || m.todos || m.todoOnly || !localMessage(m)) return
   if (seenMessages.has(m.id)) return
   seenMessages.add(m.id)
   const now = nowFn()
@@ -1196,58 +1204,78 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
         lives.push(item)
       }
 
-      const decision = decide({
+      // Only the ordinary batch evaluates closes, against the full set of open keys.
+      const eligible = tellsOf(me, waiting)
+      const requests = eligible.filter(n => n.message && get("message", n.message)?.notice)
+      const separate = new Set(requests.map(n => n.key))
+      const requestTags = new Set(requests.map(n => needTag(n.key)))
+      pushQueue.delWhere(r => r.device === d.id && r.kind === "needs" && r.tag.startsWith("need-") && !requestTags.has(r.tag))
+      const input = {
         now,
         device: { id: d.id, owner: me.owner, endpoint: d.endpoint, tz: d.tz, v: d.v, prefs, visible: isVisible(d.id, now), closesToday },
-        needs: tellsOf(me, waiting),
+        needs: eligible,
         badge: waiting.length,
         seen,
         told,
         lives,
         iconOf: iconOfProject,
         waitMs: effectiveWaitMs(),
-      })
-
-      let removed = false
-
-      if (decision.markVisible) {
-        delQueueTag(d.id, "needs")
-        recordTold(d.id, now, "", decision.markVisible.toldKeys, decision.markVisible.remindedKeys, decision.markVisible.liveIds, waiting)
-      } else if (decision.send) {
-        const backoff = retry
-        if (!backoff || backoff.due <= now) {
-          const { payload, urgency, toldKeys, remindedKeys, liveIds } = decision.send
-          const status = await sender(
-            { endpoint: d.endpoint, p256dh: d.p256dh, auth: d.auth },
-            JSON.stringify(inWords(me, payload)),
-            { keys, subject, tag: payload.tag, urgency },
-          )
-          if (status >= 200 && status < 300) {
-            delQueueTag(d.id, "needs")
-            recordTold(d.id, now, payload.tag, toldKeys, remindedKeys, liveIds, waiting)
-          } else if (status === 404 || status === 410) {
-            console.error("Push:", host, status)
-            deleteDevice(d.id)
-            removed = true
-          } else if (status === 0 || status === 408 || status === 429 || status >= 500) {
-            console.error("Push:", host, status)
-            const tries = backoff?.tries ?? 0
-            if (tries < MAX_TRIES) {
-              putQueue(d.id, "needs", JSON.stringify({ keys: payload.keys ?? [] }), "needs", now + 30_000 * 2 ** tries, tries + 1)
-            } else {
-              dropFailedNeedSend(d.id, now, toldKeys, remindedKeys, liveIds)
-            }
-          } else {
-            console.error("Push:", host, status)
-            dropFailedNeedSend(d.id, now, toldKeys, remindedKeys, liveIds)
-          }
+      }
+      const decision = decide({ ...input, separate })
+      const plannedAt = rev
+      const stillCurrent = () => {
+        const session = live(d.session)
+        return plannedAt === rev && pushDevices.get(d.id) === d && session?.id === me.id && session.owner === me.owner
+      }
+      for (const request of [undefined, ...requests]) {
+        // A preceding network call can yield to settlement, sign-out or a settings change.
+        if (!stillCurrent()) break
+        const tag = request ? needTag(request.key) : "needs"
+        const batch = request ? decide({
+          ...input, needs: [request], lives: [], told: told.filter(r => r.key === request.key),
+          device: { ...input.device, visible: isVisible(d.id, now) },
+        }) : decision
+        if (batch.markVisible) {
+          delQueueTag(d.id, tag)
+          recordTold(d.id, now, "", batch.markVisible.toldKeys, batch.markVisible.remindedKeys, batch.markVisible.liveIds, waiting)
+          continue
         }
-      } else {
-        // Nothing due right now -> clear any stale retry backoff row.
-        delQueueTag(d.id, "needs")
+        if (!batch.send) {
+          if (!request) delQueueTag(d.id, tag)
+          continue
+        }
+        const backoff = pushQueue.get(queueKey(d.id, tag))
+        if (backoff && backoff.due > now) continue
+        const { payload, urgency, toldKeys, remindedKeys, liveIds } = batch.send
+        const status = await sender(
+          { endpoint: d.endpoint, p256dh: d.p256dh, auth: d.auth },
+          JSON.stringify(inWords(me, payload)),
+          { keys, subject, tag: payload.tag, urgency },
+        )
+        if (pushDevices.get(d.id)?.user !== d.user) break
+        if (status >= 200 && status < 300) {
+          delQueueTag(d.id, tag)
+          recordTold(d.id, now, payload.tag, toldKeys, remindedKeys, liveIds, waiting)
+          continue
+        }
+        console.error("Push:", host, status)
+        if (status === 404 || status === 410) {
+          deleteDevice(d.id)
+          break
+        }
+        const tries = backoff?.tries ?? 0
+        const transient = status === 0 || status === 408 || status === 429 || status >= 500
+        if (transient && tries < MAX_TRIES) {
+          putQueue(d.id, tag, JSON.stringify({ keys: payload.keys ?? [] }), "needs", now + 30_000 * 2 ** tries, tries + 1)
+        } else if (request) {
+          // Stop retrying until settlement without inventing a delivery receipt.
+          putQueue(d.id, tag, JSON.stringify({ keys: [request.key] }), "needs", Number.MAX_SAFE_INTEGER, tries)
+        } else {
+          dropFailedNeedSend(d.id, now, toldKeys, remindedKeys, liveIds)
+        }
       }
 
-      if (!removed) {
+      if (stillCurrent()) {
         for (const tag of decision.clearTags) clearTag(d.id, tag)
         if (decision.close) {
           const status = await sender(

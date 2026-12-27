@@ -12,6 +12,7 @@ import type { Leader, Message as MessageDoc, Project, Quest, Run, Task } from ".
 import { citeAttr } from "../../cite.tsx"
 import { notifySent, useQuestVoice } from "../../dictation.tsx"
 import { feel } from "../../effects/feel.ts"
+import { etaSeenRef } from "../../eta-seen.ts"
 import { useKeptText } from "../../kept-text.ts"
 import {
   order,
@@ -211,6 +212,14 @@ export const QuestLineView = memo(function QuestLineView({
     () => (owner && !locked && !isLiveRow && !isGoldCard && !usualMap ? resolvedGlance?.eta : undefined),
     [owner, locked, isLiveRow, isGoldCard, usualMap, resolvedGlance?.eta],
   )
+  const seenShort = useMemo(() => {
+    if (!questEta?.known || !questEta.short || !questEta.shortPresentation) return undefined
+    return { quest: questEta.shortPresentation.quest, text: questEta.short }
+  }, [questEta])
+  const seenShortRef = useMemo(
+    () => etaSeenRef(seenShort?.quest, "short", seenShort?.text),
+    [seenShort?.quest, seenShort?.text],
+  )
 
   const href = `#${questPath(q)}`
   const handleRowOpen = onOpen
@@ -407,7 +416,7 @@ export const QuestLineView = memo(function QuestLineView({
             {isFirst && <FirstMark className="gchat-first-mark" />}
             <span className="gchat-qtitle-text" {...titleCite}>{q.title}</span>
           </span>
-          {etaShort && <span className="gchat-qrow-eta" data-wait={isWaitRow || undefined}>{etaShort}</span>}
+          {etaShort && <span ref={seenShort && etaShort === seenShort.text ? seenShortRef : undefined} className="gchat-qrow-eta" data-wait={isWaitRow || undefined}>{etaShort}</span>}
         </span>
         <span className="gchat-qrow-end">
           <span className="gchat-qrow-eta" data-wait={(isWaitRow || /^Wait/.test(rightLabel)) || undefined}>{rightLabel}</span>

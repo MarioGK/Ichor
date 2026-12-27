@@ -36,6 +36,7 @@ mock.module("../../src/web/where.ts", () => ({ where: () => route }))
 const events: { d: MomentDetail; state: string; text: string; ms: number; at: number }[] = []
 let visible = 0
 mock.module("../../src/web/effects/inbox-moment.ts", () => ({
+  illustrateInbox() { assert.fail("An offscreen update used the visible-card illustration") },
   showInboxMoment(d: MomentDetail, state: string, text: string, ms: number) {
     events.push({ d, state, text, ms, at: performance.now() })
     visible++

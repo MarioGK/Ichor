@@ -1,10 +1,12 @@
+import { writeFileSync } from "node:fs"
 import { FLASH_BRANCH } from "../../src/angel-review.ts"
 import { FLASH_ANGEL } from "../../src/model-sets.ts"
-import { branchOf } from "../../src/engine/kept.ts"
+import { branchOf, type Kept } from "../../src/engine/kept.ts"
+import { flashAnswered } from "../../src/engine/flash-verdict.ts"
 import { ready, start, titles } from "../../src/t3.ts"
-import { need } from "../trial-root.ts"
+import { need, root } from "../trial-root.ts"
 import { byRole, json } from "../trial-t3.ts"
-import { catalogMod, defaultModels, freshLoad, readFakeThread, scenario, seedThread, setPause, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
+import { type ScenarioContext, catalogMod, defaultModels, freshLoad, gitCmd, readFakeThread, scenario, seedThread, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
 
 await scenario("Flash Angel does not resume legacy providers or adopt wrong recovery threads", async c => {
   const beta = { ...c.store.get("server", "beta-gods")!, ssh: "beta-gods", load: freshLoad() }
@@ -48,35 +50,48 @@ await scenario("Flash Angel does not resume legacy providers or adopt wrong reco
   need(c.turns.filter(t => t.thread === fresh.thread).length === 1, "Recovering a Flash review sent a duplicate turn.")
 })
 
-await scenario("Flash Angel recovers a bare verdict in the same review", async c => {
-  setPause(150, 40)
-  const beta = { ...c.store.get("server", "beta-gods")!, ssh: "beta-gods", load: freshLoad() }
-  c.store.save("server", beta)
-  world.serverCapabilities = { "beta-gods": { providers: TRIAL_CAPABILITIES.providers.map(p =>
-    p.providerInstanceId !== "opencode" ? p : { ...p, models: [{ id: FLASH_ANGEL.slice("opencode/".length), label: "DeepSeek V4.1 Flash" }] },
-  ) } }
-  await catalogMod.refreshModels()
+async function checkCorrection(c: ScenarioContext, initial: unknown, corrected: unknown) {
   const p = c.project({ models: { ...defaultModels, judge: FLASH_ANGEL } })
-  let first = "", turns = 0, correction = ""
-  c.agent(byRole({
-    leader: json({ summary: "Add greeting.", tasks: [{ n: 1, title: "Write greeting", role: "builder", brief: "Write hello.txt", files: ["hello.txt"], after: [] }] }),
-    builder: t => {
-      t.write("hello.txt", "Hello\n")
-      t.ship("Add greeting")
-      return json({ done: true, summary: "Greeting written." })
-    },
-    judge: t => {
-      if (++turns === 1) {
-        first = t.thread
-        return json({ passed: true })
-      }
-      correction = t.message
-      return json({ passed: true, evidence: ["hello.txt contains Hello followed by a newline."] })
-    },
-  }))
   const q = c.post(p, { title: "Check the greeting", goal: "Write Hello in hello.txt." })
-  const done = await c.waitFor(q.id, v => v.state === "delivered")
-  need(turns === 2 && done.judge?.thread === first, "A bare Flash verdict restarted the review instead of requesting evidence once.")
+  const dir = `${root}/repos/greeting`
+  gitCmd(["clone", "-q", p.url, dir])
+  writeFileSync(`${dir}/hello.txt`, "Hello\n")
+  gitCmd(["add", "hello.txt"], dir)
+  gitCmd(["commit", "-qm", "Add greeting"], dir)
+  gitCmd(["push", "-q", "origin", `HEAD:refs/heads/${branchOf(q)}`], dir)
+  // Resume at the first verdict. Catalog discovery and launching a new review are covered above.
+  const commit = gitCmd(["rev-parse", "HEAD"], dir).trim()
+  const branch = `${branchOf(q)}${FLASH_BRANCH}1`
+  const first = seedThread({
+    title: titles.judge(q), branch, worktree: dir, provider: "opencode", model: FLASH_ANGEL.slice("opencode/".length),
+    messages: [{ role: "user", text: "Check hello.txt." }, { role: "assistant", text: json(initial) }],
+  })
+  const judge = { server: "beta-gods", thread: first.threadId, link: first.link, model: FLASH_ANGEL, branch, started: Date.now() }
+  c.store.save("quest", { ...q, state: "judging", commit, provedCommit: commit, judge } as Kept)
+  c.agent(byRole({ judge: json(corrected) }))
+  const done = await c.waitFor(q.id, v => {
+    need(v.state !== "stuck" && v.judge?.thread === first.threadId && c.turns.length <= 1,
+      v.why || "Flash restarted the review or requested more than one correction.")
+    return v.state === "delivered"
+  })
+  need(done.judge?.model === FLASH_ANGEL && c.mainFile(p, "hello.txt") === "Hello\n", "Flash did not deliver the greeting.")
+  const [reply] = c.turns
+  need(reply?.thread === first.threadId && reply.model === FLASH_ANGEL && readFakeThread(first.threadId)?.runCount === 2,
+    "Expected one correction in the original Flash review.")
+  const correction = reply.message
   need(correction.includes('"evidence"') && correction.includes('"must"'), "Missing guidance for proof and blockers.")
-  need(done.evidence?.[0]?.includes("hello.txt"), "The corrected proof did not reach delivery.")
+  need(done.evidence?.length === 1 && done.evidence[0] === "hello.txt contains Hello followed by a newline.", "The corrected proof did not reach delivery.")
+}
+
+await scenario("Flash Angel recovers a bare verdict in the same review", async c => {
+  await checkCorrection(c, { passed: true }, { passed: true, evidence: ["hello.txt contains Hello followed by a newline."] })
+})
+
+await scenario("Flash Angel replaces copied sample proof with a single observation", async c => {
+  const initial = { passed: true, evidence: ["one specific result"] }
+  const corrected = { passed: true, evidence: "hello.txt contains Hello followed by a newline." }
+  // Fail before waiting for delivery if the review cannot recognize the correction.
+  need(!flashAnswered(initial, false), "Flash accepted copied sample proof.")
+  need(flashAnswered(corrected, false), "Flash rejected a single observation supplied as text.")
+  await checkCorrection(c, initial, corrected)
 })

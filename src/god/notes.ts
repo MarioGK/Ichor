@@ -44,7 +44,7 @@ export function saveNotesWent(p: Project, notes: readonly Note[], went: readonly
     if (!cur) continue
     const ids = new Set([...(cur.media ?? []), ...(cur.re ? replyOrigin(p, cur.re).mediaIds : [])])
     const mine = went.filter(w => ids.has(w.media))
-    if (mine.length) save("message", { ...cur, went: mine } as Note)
+    if (mine.length) save("message", { ...cur, went: mine, transcriptFailedAtRetry: undefined } as Note)
   }
 }
 
@@ -166,7 +166,7 @@ export function startFresh(x: { project: string; after: string; drop?: string[];
   return line
 }
 
-export function wish(p: Project, m: { id?: string; projectAnswerTo?: string; text: string; by?: string; media?: string[]; re?: ReplyRef; cites?: Cite[]; questChat?: string; about?: string; hops?: number; back?: boolean; habit?: string; manualHabit?: true; todo?: Message["todo"]; at?: number }): Message {
+export function wish(p: Project, m: { id?: string; projectAnswerTo?: string; text: string; by?: string; media?: string[]; re?: ReplyRef; cites?: Cite[]; questChat?: string; about?: string; hops?: number; back?: boolean; habit?: string; routineModel?: string; manualHabit?: true; todo?: Message["todo"]; at?: number }): Message {
   if (m.questChat !== undefined) {
     requireChatQuest(p.id, m.questChat, m.by)
     if (m.about || m.habit || m.todo || m.back || m.hops) throw new Error("Invalid quest chat message.")
@@ -185,7 +185,9 @@ export function wish(p: Project, m: { id?: string; projectAnswerTo?: string; tex
     : hide(m.text).trim().slice(0, 20_000)
   const id = m.id ?? newId()
   const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message, m.re?.quest, m.about)
-  const note = { id, ...(m.projectAnswerTo && { projectAnswerTo: m.projectAnswerTo }), ...(m.questChat && { questChat: m.questChat, ownerOnly: true }), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
+  const routine = m.habit && get("habit", m.habit)
+  const restricted = routine && routine.project === p.id && routine.tidyOnly
+  const note = { id, ...(restricted && { tidyOnly: true }), ...(m.projectAnswerTo && { projectAnswerTo: m.projectAnswerTo }), ...(m.questChat && { questChat: m.questChat, ownerOnly: true }), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.habit && m.routineModel !== undefined && { routineModel: m.routineModel }), ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
   const saved = (!note.questChat ? directStatus(p, note) : undefined) ?? save("message", note)
   if (clarifyLostReply(p, saved)) return get("message", saved.id) ?? saved
   if (!saved.questChat && saved.note === "open" && saved.re?.message?.startsWith("settled-") && validSource(p, saved)) {
@@ -222,7 +224,7 @@ function closeLinked(m: Note) {
 /** Fallback for an addition note (`Message.about`) when the God gave up or 10 minutes passed: put words into the quest via add() and close as steer, once. */
 export function fallbackAbout(p: Project, m: Note): boolean {
   const cur = get("message", m.id) as Note | undefined
-  if (!cur || cur.note !== "open" || !cur.about || cur.wake || cur.questChat !== undefined) return false
+  if (!cur || cur.note !== "open" || !cur.about || cur.wake || cur.questChat !== undefined || cur.soundUnknown || cur.transcriptFailedAtRetry !== undefined) return false
   if (project(p.id)?.archived) return false
   if (!validSource(p, cur)) return false
   if (consumeDeletion(p, cur)) return true

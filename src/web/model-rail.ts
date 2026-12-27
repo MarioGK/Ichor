@@ -1,5 +1,5 @@
 /** Pure rail, grouping, and search logic for the model selector. */
-import { OPEN_CODE_GLM } from "../model-list.ts"
+import { API_FLASH, FLASH_ANGEL, OPEN_CODE_FLASH, OPEN_CODE_GLM } from "../model-list.ts"
 import { isThere, splitModel } from "../model-words.ts"
 import { matchesSearch, type CatalogModel, type ModelGroup } from "./models.tsx"
 
@@ -49,8 +49,14 @@ export function providerLabels(models: readonly CatalogModel[]): Map<string, str
       group.forEach((m, i) => labels.set(m.key, `via ${providers[i]}`))
     }
   }
+  const flashCount = models.filter(m => m.key === FLASH_ANGEL || m.key === API_FLASH || m.key === OPEN_CODE_FLASH).length
   for (const { key } of models) {
-    if (key.startsWith("opencode/")) labels.set(key, key === OPEN_CODE_GLM ? "via Z.ai Coding Plan" : "via OpenCode Go")
+    if (!key.startsWith("opencode/")) continue
+    if (key === OPEN_CODE_GLM) labels.set(key, "via Z.ai Coding Plan")
+    else if (flashCount > 1 && key === FLASH_ANGEL) labels.set(key, "via OpenCode Go (CLI Proxy)")
+    else if (flashCount > 1 && key === API_FLASH) labels.set(key, "via OpenCode Go (CLI Proxy API)")
+    else if (flashCount > 1 && key === OPEN_CODE_FLASH) labels.set(key, "via OpenCode Go (direct)")
+    else labels.set(key, "via OpenCode Go")
   }
   return labels
 }

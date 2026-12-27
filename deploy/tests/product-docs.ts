@@ -11,6 +11,13 @@ function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
 }
 
+const navigation = read("docs/product/navigation.md")
+const cathedral = navigation.split(/\n\n/).find(p => p.includes("](../../src/web/atlas/cathedral-panel.tsx)"))
+need(cathedral, "Getting around must explain the Cathedral panel")
+assert.match(cathedral, /failed (push|deployment).*delivery/i)
+assert.ok(cathedral.includes("](../../src/web/atlas/cathedral-model.ts)"), "Link the rules for Angel review membership")
+assert.ok(cathedral.includes("](../../deploy/tests/atlas-cathedral-panel.ts)"), "Link the Cathedral panel proof")
+
 const guide = read("docs/product/conversation.md")
 function guideSection(heading: string) {
   const at = guide.indexOf(heading)
@@ -70,6 +77,8 @@ for (const [topic, re] of [
   ["20 open limit", /\b20 open\b/i],
   ["200 character limit", /\b200 characters\b/i],
   ["week of ended history", /\bweek of ended history\b/i],
+  ["wish replay during clarification", /replay[^.]*same message[^.]*single entry/i],
+  ["interrupted wish handoff", /restart[^.]*posting the quest[^.]*temporary entry[^.]*next to-do scan removes it/i],
   ["implicit commitments", /implicit commitment/i],
   ["changing instructions", /changing instructions/i],
   ["deferral", /deferral/i],
@@ -90,13 +99,24 @@ const both = `${models}\n${media}`
 
 const voiceLinks = [
   "../../src/voice-delivery.ts",
+  "../../src/types.ts",
   "../../src/orders/project.ts",
   "../../src/web/voice-delivery-settings.tsx",
   "../../src/engine/threads.ts",
   "../../src/files.ts",
+  "../../src/sound.ts",
+  "../../src/hearing.ts",
+  "../../src/t3.ts",
+  "../../src/web/voice-message.tsx",
+  "../../src/web/attach.ts",
   "../../deploy/tests/voice-delivery-settings.ts",
   "../../deploy/tests/voice-delivery-controls.ts",
   "../../deploy/tests/voice-delivery-routing.ts",
+  "../../deploy/tests/voice-message.ts",
+  "../../deploy/tests/large-audio-hearing.ts",
+  "../../deploy/tests/model-hearing.ts",
+  "../../deploy/tests/sound.ts",
+  "../../deploy/tests/voice-send-parity.ts",
 ]
 for (const link of voiceLinks)
   assert.ok(both.includes(`](${link})`), `Voice delivery guide is missing ${link}`)
@@ -107,22 +127,64 @@ for (const [page, text, phrases] of [
     "Voice delivery",
     "Automatic",
     "Transcript only",
+    "Audio without transcription",
+    "three choices",
     "Reset to Automatic",
     "Opus 5.6",
+    "workspace access",
     "receiving model",
+    "actual provider route",
+    "fresh hearing evidence",
+    "30 days",
+    "typed text",
+    "Dictation",
     "speech-to-text proxy",
     "original recording",
+    "playback",
+    "never silently transcribes",
+    "incomplete message",
+    "10 files",
+    "50 MB",
+    "8 sound attachments",
+    "20 MB",
+    "30 MB",
+    "10 MB",
+    "Hears sound",
+    "Details",
+    "Owner-only",
+    "Try again",
+    "uncertain-delivery reconciliation",
     "recovery",
   ]],
   ["media.md", media, [
     "Voice delivery",
     "Automatic",
     "Transcript only",
+    "Audio without transcription",
+    "three choices",
+    "workspace access",
     "receives the message",
+    "fresh hearing evidence",
+    "30 days",
+    "typed text",
+    "Dictation",
     "speech-to-text proxy",
     "original recording",
+    "playback",
     "recording bytes",
-    "try again",
+    "never silently transcribes",
+    "incomplete message",
+    "10 files",
+    "50 MB",
+    "8 sound attachments",
+    "20 MB",
+    "30 MB",
+    "10 MB",
+    "Hears sound",
+    "Details",
+    "Try again",
+    "Sound delivery is unknown",
+    "speech proxy and try again",
   ]],
 ] as const) {
   for (const phrase of phrases)
@@ -178,8 +240,50 @@ for (const row of [
   "| `first` | owner |",
   "| `back` | owner |",
   "| `people.role` | owner |  |  |",
-  "| `people.add` | projectOwner | project | `project`, `email` |",
-  "| `people.unadd` | projectOwner | project | `project`, `email` |",
-  "| `people.remove` | projectOwner | project | `project`, `user` |",
+  "| `people.add` | projectOwner | project | `project`, `email`, `role`, `peopleRev` |",
+  "| `people.unadd` | projectOwner | project | `project`, `email`, `peopleRev` |",
+  "| `people.remove` | projectOwner | project | `project`, `user`, `peopleRev` |",
   "| `answer` | projectOwner | quest | `quest`, `question`, `text` |",
 ]) assert.ok(reference.includes(row), `Missing permission row: ${row}`)
+
+// Direct Ichor shipping and authorized manual pushes require fresh full proof of the exact checked commit.
+const agents = read("AGENTS.md")
+const readme = read("README.md")
+const operations = read("docs/product/operations.md")
+for (const href of [
+  "../../deploy/ship.ts",
+  "../../deploy/ship-check.ts",
+  "../../deploy/tests/ship.ts",
+  "../../deploy/follow.ts",
+]) {
+  need(operations.includes(`](${href})`), `Operations must link ${href}`)
+  need(existsSync(resolve(root, "docs/product", href)), `Operations link target is missing: ${href}`)
+}
+for (const rel of ["deploy/ship.ts", "deploy/ship-check.ts", "deploy/tests/ship.ts"]) {
+  need(read(rel).trim().length > 0, `${rel} must contain the direct shipping implementation or regression`)
+}
+for (const [source, text] of [
+  ["AGENTS.md", agents],
+  ["README.md", readme],
+  ["docs/product/operations.md", operations],
+] as const) {
+  for (const [topic, re] of [
+    ["authorized direct shipping and manual pushes", /authorized manual push/i],
+    ["the exact final clean commit", /exact final clean commit/i],
+    ["an independent full TypeScript check across src and deploy including deploy/tests", /bun x tsc --noEmit[\s\S]*?src[\s\S]*?deploy[\s\S]*?deploy\/tests/i],
+    ["recording the full clean commit SHA", /full clean (?:commit )?SHA/i],
+    ["retaining the exit code and diagnostics", /exit code[\s\S]{0,100}diagnostics/i],
+    ["rejecting stale or inconclusive results", /stale[\s\S]{0,120}inconclusive/i],
+    ["pushing only the explicit checked SHA without force", /push(?:es)? only (?:that|the) explicit checked SHA[\s\S]{0,80}without force/i],
+    ["fresh verification after any change or rejected push", /(?:fresh[\s\S]{0,160}(?:any change|anything changed|commit change|rejected push|push was rejected)|(?:any change|anything changed|commit change|rejected push|push was rejected)[\s\S]{0,200}(?:fresh|repeat|rerun))/i],
+    ["waiting and retrying infrastructure failures without pushing", /infrastructure[\s\S]{0,180}wait(?:s)? and retr(?:y|ies) without pushing/i],
+  ] as const) {
+    need(re.test(text), `${source} must require ${topic} for direct Ichor releases`)
+  }
+}
+need(operations.includes("For an authorized manual push"), "Operations must give the manual push steps")
+need(operations.includes("`git push origin <full-sha>:main`"), "Operations must name the explicit manual SHA push")
+need(operations.includes("bun deploy/ichor.ts live") && operations.includes("git revert"), "Operations must preserve live confirmation and rollback")
+need(operations.includes("Quest tasks push only their assigned branch"), "Operations must preserve quest branch limits")
+need(agents.includes("when Ichor itself is down, or when the owner asks for it in this thread") && /require owner approval before deleting owner data/i.test(agents), "AGENTS.md must preserve direct-work exceptions and owner approvals")
+need(/Unrelated projects keep the startup-only rule/i.test(readme), "README.md must distinguish direct Ichor releases from the startup-only rule for unrelated projects")

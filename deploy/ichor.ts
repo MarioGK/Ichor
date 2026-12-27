@@ -4,6 +4,7 @@
  * The address is in ICHOR_URL, the key in ICHOR_KEY or ~/.config/ichor-app/key.
  */
 import { existsSync, readFileSync } from "node:fs"
+import { printWithEtas, type PrintedEta } from "./eta-cli.ts"
 import { tell, type History } from "../src/history.ts"
 import { eta, say, shownQuestions, stateWord, taskSay, whoLabel, usual, type QuestEta, type Status, type StatusGroup, type Usual } from "../src/status.ts"
 import type { Message, Project, Quest, Question, Server, Task } from "../src/types.ts"
@@ -72,6 +73,11 @@ const formatEtaLine = (est: QuestEta) => est.longer ? `${est.text} (${est.longer
 
 /** Formats `ichor state` output without a server. Needs-owner quests come first, then running, then waiting. */
 export function formatState(s: State, opts: { now?: number } = {}): string {
+  return stateOutput(s, opts).output
+}
+
+function stateOutput(s: State, opts: { now?: number } = {}) {
+  const estimates: PrintedEta[] = []
   const lines: string[] = [`Ichor ${s.version.slice(0, 9)}`]
   for (const x of s.servers) {
     lines.push(`  ${x.id}: ${!x.on ? "off" : x.load?.online ? `${x.working ? `${x.working} at work` : "free"}, ${x.load.load1.toFixed(1)} of ${x.load.cores} cores, ${x.load.freeGb.toFixed(0)} GB free` : `away ${x.load?.error ?? ""}`}`)
@@ -94,10 +100,13 @@ export function formatState(s: State, opts: { now?: number } = {}): string {
       lines.push(`    Now: ${st.now}`)
       lines.push(`    Next: ${st.next}`)
       lines.push(`    You: ${st.you}`)
-      if (est) lines.push(`    ETA: ${formatEtaLine(est)}`)
+      if (est) {
+        lines.push(`    ETA: ${formatEtaLine(est)}`)
+        estimates.push({ id: q.id, eta: est })
+      }
     }
   }
-  return lines.join("\n")
+  return { output: lines.join("\n"), estimates }
 }
 
 /** Formats open questions on a quest in full for `watch` and `answer`. */
@@ -216,7 +225,8 @@ async function main(argv: string[]) {
 
   if (what === "state") {
     const s = await api<State>("/api/state")
-    console.log(formatState(s))
+    const { output, estimates } = stateOutput(s)
+    await printWithEtas(output, estimates, url, key)
   } else if (what === "say") {
     const [name, ...words] = rest, text = words.join(" ") === "-" ? await Bun.stdin.text() : words.join(" ")
     if (!name || !text.trim()) fail("ichor say WORKSPACE TEXT, or - to read the text from the input", 2)
@@ -235,7 +245,7 @@ async function main(argv: string[]) {
     const path = await questPath()
     if (rest.length) fail("ichor quest [--project WORKSPACE] Q", 2)
     const q = await api<Full>(path)
-    console.log(JSON.stringify(q, null, 2))
+    await printWithEtas(JSON.stringify(q, null, 2), [q], url, key, path)
   } else if (what === "watch") {
     const details = rest.includes("--details")
     if (rest[0] === "--details") rest.shift()
@@ -245,7 +255,10 @@ async function main(argv: string[]) {
     for (;;) {
       const q = await api<Full>(path)
       const now = formatWatch(q, { details })
-      if (now !== before) { console.log(`${new Date().toLocaleTimeString("en-GB")} ${now}`); before = now }
+      if (now !== before) {
+        await printWithEtas(`${new Date().toLocaleTimeString("en-GB")} ${now}`, [q], url, key, path)
+        before = now
+      }
       if (waits.includes(q.state) || shownQuestions(q).length > 0) {
         if (q.state === "asking" && q.plan) console.log(`Plan: ${q.plan.summary}\nTaken for granted: ${q.plan.assumed.join("; ") || "nothing"}\nRisks: ${q.plan.risks.join("; ") || "none"}`)
         if (q.state === "delivered") console.log(`Commit ${q.commit}`)

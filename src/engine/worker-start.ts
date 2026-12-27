@@ -1,4 +1,10 @@
 import { interruptLegacyCheck, legacyUnclaimed, lookupReceipt, originOf } from "./legacy-start.ts"
+import { openQuestionForThread, unsentAnswerForThread, wordsTotal } from "../ask.ts"
+import { unsentCorrectionForThread } from "../answer-delivery.ts"
+import { sending } from "../thread-sending.ts"
+import { pickupAllowed } from "./parked-pickup.ts"
+import { sleepingCopy } from "../worker-backup.ts"
+import { reconcileWriter } from "./worker-ownership.ts"
 import { isIll } from "../ill.ts"
 import type { Wait } from "../models.ts"
 import { rentOf } from "../rent-money.ts"
@@ -8,6 +14,7 @@ import { stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Run, Server, Task } from "../types.ts"
 import type { Kept, KeptTask } from "./kept.ts"
+import { terminalRevision, previousWorkerWait } from "./worker-terminal.ts"
 
 export type Selection = Pick<Task, "model" | "modelSource" | "modelWhy" | "rule" | "stands">
 export type WorkerStart = Pick<Run, "server" | "model" | "here" | "picked" | "went"> & {
@@ -82,6 +89,22 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     let submitted = false, stoppedByGuard = false
     const owns = () => pending() === record
     const valid = () => {
+      const recovery = task()?.providerRecovery
+      if (t?.parked) {
+        const now = quest()
+        if (!now || wordsTotal(now) !== wordsTotal(q) || !pickupAllowed(now, t)) return false
+      }
+      if (t?.run && !recovery) return false
+      if (recovery && (!recovery.token || recovery.token !== t?.providerRecovery?.token ||
+          recovery.phase !== "waiting" || recovery.why || (recovery.retryAt ?? 0) > Date.now())) return false
+      if (recovery && t?.run) {
+        const now = quest(), thread = t.run.thread
+        if (!now || !t.run.ended || recovery.stop || recovery.thread !== thread || recovery.started !== t.run.started ||
+            recovery.server !== t.run.server || recovery.branch !== t.run.branch ||
+            (!recovery.runId && !(t.parked?.verifyTerminal && sleepingCopy(p, t))) ||
+            wordsTotal(now) !== data.had || sending.has(thread) || openQuestionForThread(now, thread) ||
+            unsentAnswerForThread(now, thread) || unsentCorrectionForThread(now, thread)) return false
+      }
       const latest = get("server", record.server)
       return !!latest && originOf(latest, p) === origin && unchanged() && (owns() || (!submitted && !pending()))
     }
@@ -102,9 +125,27 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     const cancel = () => { if (owns()) write(undefined) }
     async function beforeSubmit() {
       if (record.phase || pending() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
+      if (t?.providerRecovery) {
+        // Pickup and prompt preparation can outlive a change of ownership.
+        const report = await reconcileWriter(p, quest()!, t, "inspect")
+        if (report.state !== "clear") throw new t3.SendCancelled(report.why)
+        const saved = t.parked?.snapshot ?? t.providerRecovery.saved
+        // A sleeping worker cannot report a live run ID. Use the same verified
+        // receipt as pickup, then recheck the revision after persisting intent.
+        const verified = !saved || report.evidence.some(e => e.thread === t.run?.thread && e.saved === saved &&
+          (e.status === "asleep" ? t.parked?.verifyTerminal && e.active === false && e.server === t.run.server &&
+            e.branch === t.run.branch && e.started === t.run.started && sleepingCopy(p, t) === saved
+            : e.runId === t.providerRecovery?.runId))
+        if (pending() || !guard() || !verified)
+          throw new t3.SendCancelled("The worker assignment changed.")
+      }
       record.phase = "submit"
       write(record)
       try { await confirm() } catch { throw new t3.SendCancelled("Waiting for storage to confirm the worker start.") }
+      if (t?.parked?.verifyTerminal) {
+        const revision = await terminalRevision(p, t, true)
+        if (!revision || !record.branch.endsWith(revision)) throw new t3.SendCancelled(previousWorkerWait.wait)
+      }
       if (!owns() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
       submitted = true
     }

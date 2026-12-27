@@ -13,7 +13,7 @@ import { createPortal } from "react-dom"
 import { prefs, subscribePrefs } from "../effects/prefs.ts"
 import { Icon } from "../icons.tsx"
 import type { City, Party, WorldLayout, WorldModel } from "./cities.ts"
-import { partyLayout } from "./party-layout.ts"
+import { partyLayout, type PartyPosition } from "./party-layout.ts"
 import css from "./party-journey.css" with { type: "text" }
 
 type Role = "leader" | "builder" | "angel" | "checker" | "scout" | "tester" | "resident"
@@ -136,8 +136,9 @@ function Journey({
   road,
   west,
   checkpoint,
-  dx,
-  dy,
+  start,
+  end,
+  roomy,
   slot,
   open,
   detailRef,
@@ -151,8 +152,9 @@ function Journey({
   road: string
   west: boolean
   checkpoint: number
-  dx: number
-  dy: number
+  start: number
+  end: number
+  roomy: boolean
   slot: number
   open?: Inspection
   detailRef: RefObject<HTMLDivElement | null>
@@ -162,6 +164,9 @@ function Journey({
   onHoverEnd: () => void
 }) {
   const { id, state, progress, avatar } = party
+  const previous = useRef({ road, slot })
+  const walk = previous.current.road === road && previous.current.slot >= start && previous.current.slot <= end
+  useLayoutEffect(() => { previous.current = { road, slot } })
   const held = isHeld(party)
   const moving = !held && state !== "posted" && state !== "delivered"
   const pct = Math.round(progress * 100)
@@ -208,14 +213,15 @@ function Journey({
     data-state={state}
     data-party={id}
     data-slot={slot}
+    data-checkpoint={checkpoint}
+    data-roomy={roomy || undefined}
+    data-snap={!walk || undefined}
     data-held={held || undefined}
     data-active={moving || undefined}
     data-west={west || undefined}
     style={{
       offsetPath: `path("${road}")`,
-      offsetDistance: (16 + 68 * checkpoint) + "%",
-      "--dx": `${dx}px`,
-      "--dy": `${dy}px`,
+      offsetDistance: slot + "%",
     } as CSSProperties}
     onTransitionRun={e => { e.currentTarget.dataset.walking = "" }}
     onTransitionCancel={e => { delete e.currentTarget.dataset.walking }}
@@ -421,7 +427,7 @@ export function Journeys({
         ? item.party.progress
         : prev
     nextCheckpoints.set(item.party.id, checkpoint)
-    // At a new checkpoint the old offset could displace a stationary party.
+    // At a new checkpoint the old slot could displace a stationary party.
     if (checkpoint !== prev) reservedSlots.delete(item.party.id)
     return { ...item, checkpoint }
   })
@@ -431,7 +437,7 @@ export function Journeys({
     .map(item => ({ id: item.party.id, cityId: item.city.id, checkpoint: item.checkpoint }))
   const placement = partyLayout(layout, roadEntries, reservedSlots)
   const nextSlots = new Map<string, number>()
-  const visible: (PartyEntry & { road: string; dx: number; dy: number; slot: number })[] = []
+  const visible: (PartyEntry & PartyPosition & { road: string })[] = []
   const overflow: PartyEntry[] = []
 
   for (const item of entries) {
@@ -445,7 +451,7 @@ export function Journeys({
       continue
     }
     nextSlots.set(item.party.id, placed.slot)
-    visible.push({ ...item, road: item.road, dx: placed.dx, dy: placed.dy, slot: placed.slot })
+    visible.push({ ...item, road: item.road, ...placed })
   }
 
   useLayoutEffect(() => {
@@ -520,8 +526,9 @@ export function Journeys({
         road={item.road}
         west={west.has(item.city.id)}
         checkpoint={item.checkpoint}
-        dx={item.dx}
-        dy={item.dy}
+        start={item.start}
+        end={item.end}
+        roomy={item.roomy}
         slot={item.slot}
         detailRef={detailRef}
         suppressFocusRef={suppressFocusRef}
