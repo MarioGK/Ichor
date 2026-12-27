@@ -1,6 +1,6 @@
 /** Pure route resolution for Atlas, Chat, Board, QuestPage, and Escape/back navigation. */
 import type { Project } from "../../types.ts"
-import { cityPath, resolveRouteName, routeByName, type PageKind, type Route, type RouteName, type ViewKind } from "../routes.ts"
+import { canSee, cityPath, resolveRouteName, routeByName, type PageKind, type Route, type RouteName, type ViewKind } from "../routes.ts"
 
 export type AppPage = PageKind
 export type AppView = ViewKind
@@ -49,23 +49,20 @@ export function resolveView({
   const page: AppPage = route.at === "home" && activeRoute === "home" && world && !guest ? "world" : def.page
   const base = project ? `w/${project.id}` : ""
 
-  if (seen && base) {
+  if (seen && base && activeRoute === route.name) {
     if (route.at === "home" && page !== "world") {
       lastViews.set(base, "atlas")
     } else if (route.at === "w" && route.id === id && route.view !== "quest" && route.view !== "setup" && route.view !== "god") {
-      if (route.view === "citadel") {
-        if (activeRoute === "workspace-atlas") lastViews.set(base, "atlas")
-      } else if (route.view !== "city") lastViews.set(base, route.view || "atlas")
-      else if (activeRoute === "workspace-atlas" && route.cityKey) {
-        lastViews.set(base, cityPath(route.id, route.cityKey, route.quest))
-      }
+      if (route.view === "city" && route.cityKey) lastViews.set(base, cityPath(route.id, route.cityKey, route.quest))
+      else lastViews.set(base, route.view === "citadel" ? "atlas" : route.view || "atlas")
     }
   }
 
   const questOpen = seen && activeRoute === "workspace-quest"
   const agentOpen = seen && activeRoute === "workspace-agent"
   const godOpen = seen && activeRoute === "workspace-god"
-  const prevView = base ? lastViews.get(base) : undefined
+  const saved = base ? lastViews.get(base) : undefined
+  const prevView = saved === "todo" && !canSee("workspace-todo", guest, member) ? undefined : saved
   const city = questOpen && prevView?.startsWith(`w/${encodeURIComponent(route.id)}/city/`) ? prevView : undefined
   const backTo = city ?? (prevView === "board" || prevView === "todo" || prevView === "leaders" || prevView === "trophies" || prevView === "history" || prevView === "chat"
     ? `${base}/${prevView}`

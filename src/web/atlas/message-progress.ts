@@ -21,7 +21,7 @@ function preview(item: Message | OutboxItem) {
   return item.cites?.length ? "Citation" : "Message"
 }
 
-const byAge = (a: MessageProgress, b: MessageProgress) => a.at - b.at || a.id.localeCompare(b.id)
+const byAge = (a: MessageProgress, b: MessageProgress) => a.at - b.at
 
 export function messageProgress(input: {
   project: Project

@@ -21,7 +21,7 @@ export function timedOut(q: Kept) {
 }
 
 export function lateMates(p: Project, commit: string) {
-  return (all("quest") as Kept[]).filter(q => q.project === p.id && q.commit === commit && timedOut(q))
+  return (all("quest") as Kept[]).filter(q => q.project === p.id && q.commit === commit && !p.backCheck?.quests.includes(q.n) && timedOut(q))
 }
 
 function candidate(q: Kept) {

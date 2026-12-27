@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { proofLine, provenRows } from "../../src/proven.ts"
 import { say } from "../../src/status.ts"
 import type { Proof, Quest, QuestState, Task } from "../../src/types.ts"
 
@@ -66,6 +67,17 @@ assert.doesNotMatch(all(), /servers|question|approval|verified|Delivered|Planned
 const pass: Proof = { id: "page", state: "ok", what: { page: "/draft" }, status: 200 }
 const command: Proof = { id: "save", what: { run: "Private command" }, state: "ok",
   now: { key: "save", commit: "abc", tree: "abc", code: 0, ms: 10, at: 3, server: "one", last: "Private output" } }
+const picture: Proof = { id: "shot", state: "none", what: { picture: "Draft" }, shot: "private.png" }
+for (const proofs of [[command], [command, pass], [picture], [command, picture], [picture, command]]) {
+  const complete = proofs.includes(command) && proofs.includes(picture)
+  const planned = { ...task, prove: [command.what, picture.what], proofs }
+  const linked = { ...q, proofs, asked: [{ of: 1, there: true, what: "Draft", saw: "", proofs: ["save", "shot"] }] }
+  for (const quest of [q, linked]) {
+    assert.equal(proofLine(quest, [planned], true), complete ? "1 of 1 proven." : "0 of 1 proven.")
+    assert.equal(questSummary({ q: quest, tasks: [planned], connected: true }).proof.includes("verified"), complete)
+  }
+}
+assert.equal(provenRows(q, [{ ...task, prove: [picture.what], proofs: [picture] }])[0]?.state, "picture")
 task.prove = [pass.what, command.what]
 task.proofs = [pass]
 assert.equal(current().proof, "Proof incomplete.")
@@ -79,12 +91,26 @@ q.state = "judging"
 q.asked = [{ of: 1, there: true, what: "Draft", saw: "Private verdict", proofs: ["page", "extra"] }]
 q.proofs = [pass]
 assert.equal(current().proof, "Proof incomplete.")
+assert.equal(proofLine(q, [], true), "0 of 1 proven.")
 for (const state of ["bad", "runs", "waits", "none"] as const) {
   q.proofs = [pass, { ...pass, state, id: "extra" }]
   assert.doesNotMatch(current().proof, /verified/)
+  assert.equal(proofLine(q, [], true), "0 of 1 proven.", state)
   if (state === "bad") assert.equal(current().blocker, "A check failed.")
   if (state === "runs" || state === "waits") assert.match(current().proof, /pending/)
 }
+for (const extra of [
+  { ...pass, status: 503 },
+  { ...command, now: { ...command.now!, late: true } },
+  { ...command, now: { ...command.now!, code: 1 } },
+]) {
+  q.proofs = [pass, { ...extra, id: "extra" }]
+  assert.match(current().proof, /failed/)
+  assert.equal(proofLine(q, [], true), "0 of 1 proven.")
+}
+q.proofs = [pass, { ...command, id: "extra", what: { run: "check", exit: 1 }, now: { ...command.now!, code: 1 } }]
+assert.equal(current().proof, "1 of 1 verified.")
+assert.equal(proofLine(q, [], true), "1 of 1 proven.")
 q.proofs = [{ id: "page", what: { picture: "Draft" }, state: "ok", shot: "private.png" }]
 q.asked[0]!.proofs = ["page"]
 assert.equal(current().proof, "Pictures available. · Proof incomplete.")

@@ -373,6 +373,7 @@ function paint(g: CanvasRenderingContext2D, w: number, h: number, seed: string, 
   // Sharp dark crags frame the outer valley and catch restrained crimson rim light.
   for (const side of [-1, 1]) for (let d = homeW/2+30; d < mid; d += 20+pick(26)) {
     const x = mid + side*d, size = 19 + pick(24), y = base + size + pick(35)
+    if (nearWater(x - size, x + size, y - size - 10, y)) continue
     for (let i = 0; i < size; i++) {
       const a = Math.floor(i*.72) + pick(2), ridge = Math.floor(i*.2) + pick(2)
       rect(x-a, y-size+i, a*2+1, 1, pal.crag)

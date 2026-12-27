@@ -32,6 +32,7 @@ const { cutScope } = await import("../../src/proof-scope.ts")
 const { collectQuestProofs, startFirst, mergeQuestProofs } = await import("../../src/proving.ts")
 const { takeShop, shopJobs, shopWaiting } = await import("../../src/shop.ts")
 const { ichorRepo } = await import("../../src/suggest.ts")
+const { byAgent } = await import("../../src/servers.ts")
 
 await openStore()
 const test = "bun test", phone = "bun run phone", proxy = "bun deploy/voice-proxy.ts", live = "bun deploy/voice-live.ts"
@@ -136,6 +137,40 @@ if (phase === "first") {
   assert.equal(reports("cut").length, 1)
   assert.match(reports("cut")[0]!.text, /did not finish/)
   assert.equal(await check("cut", 0), undefined)
+
+  // Same server error, but only a timeout executing the suite spends an attempt.
+  release("outer")
+  const original = byAgent.run
+  const limits: string[] = []
+  let preparing = true
+  try {
+    byAgent.run = async (_, __, env) => {
+      if (env.CMD) limits.push(env.LIMIT!)
+      else if (!preparing) return { ok: true, out: `@commit-sha ${first}\n@commit-tree ${tree}\n@prep-ok\n`, err: "" }
+      return { ok: false, out: "", err: "It took too long." }
+    }
+    const key = "after outer"
+    const attempt = async () => {
+      afterTick(project("outer"))
+      assert.ok(busy.has(key))
+      for (let i = 0; i < 1_000 && busy.has(key); i++) await Bun.sleep(1)
+      assert.ok(!busy.has(key), "The scheduler did not release the workshop")
+    }
+    await attempt()
+    assert.equal(project("outer").after?.interrupted, undefined)
+    assert.ok(fails.delete(key), "preparation should still back off")
+    preparing = false
+    await attempt()
+    assert.equal(project("outer").after?.interrupted?.code, null)
+    assert.equal(reports("outer").length, 0)
+    await attempt()
+    assert.deepEqual(limits, ["900", "1800"])
+    assert.equal(project("outer").after?.state, "bad")
+    assert.equal(reports("outer").length, 1)
+    assert.ok(reports("outer")[0]!.ownerOnly)
+    assert.match(reports("outer")[0]!.text, /did not finish[\s\S]*It took too long/)
+    console.log("Preparation backed off. Two outer execution timeouts produced one private incomplete-check notice.")
+  } finally { byAgent.run = original }
 
   release("fault")
   await check("fault", 137)

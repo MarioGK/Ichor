@@ -69,6 +69,33 @@ async function checkPriorities(page: Page) {
   await activate(page, todo)
   await page.waitFor(`!${query(todo)}`, { label: "to-do completed" })
   console.log("Desktop saved, reloaded and completed a to-do. Escape restored the priority row and preserved the draft.")
+
+  // Delay one real save across a panel unmount. Completing it must only clear the submitted draft.
+  await page.eval(`(() => {
+    const send = WebSocket.prototype.send
+    WebSocket.prototype.send = function(data) {
+      if (typeof data !== "string" || !data.startsWith("{") || JSON.parse(data).order !== "todo") return send.call(this, data)
+      WebSocket.prototype.send = send
+      window.releaseTodo = () => send.call(this, data)
+    }
+    ${query(input)}.focus()
+  })()`)
+  await page.press("Enter")
+  await page.waitFor("!!window.releaseTodo", { label: "to-do submitted" })
+  await activate(page, row)
+  await page.waitFor(`!!${query(details)}`, { label: "quest opened during save" })
+  await page.press("Escape")
+  await page.waitFor(`!!${query(input)}`, { label: "to-do field restored" })
+  await page.eval(`${query(input)}.select()`)
+  await page.keys("Next draft")
+  await page.eval("window.releaseTodo()")
+  await page.waitFor(`!!${query(todo)}`, { label: "delayed to-do saved" })
+  await activate(page, todo)
+  await page.waitFor(`!${query(todo)}`, { label: "delayed to-do completed" })
+  await page.reload()
+  await page.waitFor(`!!${query(input)}`, { label: "to-do field after reload" })
+  assert.equal(await page.eval(`${query(input)}.value`), "Next draft")
+  console.log("The next draft survived a late save and a reload.")
 }
 
 try {
@@ -79,6 +106,28 @@ try {
       await page.setViewport({ width, height: width === 360 ? 640 : 844, scale: 1, mobile, touch: mobile })
       await ready(page)
       await page.eval("document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))")
+      const collisions = await page.eval<string[]>(`(() => {
+        const stage = document.querySelector(".atlas-stage")
+        const controls = [...stage.querySelectorAll(".atlas-flow-note,.atlas-overflow-toggle,.atlas-ctrl,.atlas-size")]
+        const cards = [...stage.querySelectorAll(".atlas-city,.atlas-citadel,.atlas-cathedral")]
+        const flow = stage.querySelector(".atlas-flow-note")
+        if (flow) {
+          const labels = [...flow.children].map(el => el.textContent)
+          for (const span of flow.children) span.textContent = span.textContent.replace(/^\\d+/, "150")
+          const clipped = flow.scrollHeight > flow.clientHeight + 1
+          labels.forEach((label, i) => flow.children[i].textContent = label)
+          if (clipped) return ["crowded caption clipped"]
+        }
+        return controls.flatMap((el, i) => {
+          const r = el.getBoundingClientRect()
+          if (el.scrollHeight > el.clientHeight + 1) return [el.className + " clipped"]
+          return [...cards, ...controls.slice(i + 1)].filter(other => {
+            const b = other.getBoundingClientRect()
+            return r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top
+          }).map(other => el.className + " covers " + other.className)
+        })
+      })()`)
+      assert.deepEqual(collisions, [], width + "px map controls")
       if (process.env.ICHOR_PRIORITY_SHOTS) await page.shot(process.env.ICHOR_PRIORITY_SHOTS + "/map-" + width + ".png")
       assert.equal(await page.eval(`!!${query(".atlas-sheet")}`), false, "A quest or Citadel detail must only open on request")
       assert.equal(await page.eval(`!!${query(".atlas-priorities")}`), !mobile, "Priorities appear on desktop only")

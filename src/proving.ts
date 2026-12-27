@@ -199,7 +199,8 @@ function findCachedRun(
   }
 }
 
-type RunResult = { run: ProofRun; failure?: string } | { wait: string; cause?: WaitCause } | { bad: string }
+type ProofWait = { wait: string; cause?: WaitCause; owner?: boolean; executionTimeout?: boolean }
+type RunResult = { run: ProofRun; failure?: string } | ProofWait | { bad: string }
 const inflight = new Map<string, Promise<RunResult>>()
 
 // --- Output sanitization, secret hiding and middle cut ---
@@ -1020,7 +1021,8 @@ async function executeRun(
     if (/^@busy$/m.test(r.out)) return { wait: `Server ${server.id} still ends its last job.`, cause: "room" }
     if (!r.ok || !/^@proof-done$/m.test(r.out)) {
       const detail = r.err || "The connection ended before the command finished."
-      return { wait: `Server ${server.id} failed: ${detail}`, cause: "room" }
+      // Preparation and execution can return the same error. Only the latter spent a suite attempt.
+      return { wait: `Server ${server.id} failed: ${detail}`, cause: "room", ...(!r.ok && r.err === "It took too long." && { executionTimeout: true }) }
     }
     if (spec.coverage && (("lost" in r && r.lost) || !completeTypecheck(r.out, spec))) {
       return { wait: "The worker did not confirm a fresh TypeScript run.", cause: "room" }
@@ -1243,7 +1245,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
 export async function prove(
   p: Project,
   x: { freshRun?: string; quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
-): Promise<{ wait: string; cause?: WaitCause; owner?: boolean } | { proofs: Proof[] }> {
+): Promise<ProofWait | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
 
@@ -1347,7 +1349,7 @@ export async function prove(
       before?: ProofRun
       spec: RunSpec
     }
-    type EntryResult = { proof: Proof; retry?: RetrySpec } | { wait: string; cause?: WaitCause }
+    type EntryResult = { proof: Proof; retry?: RetrySpec } | ProofWait
     const extended = (w: Prove) => !!w.run && !!w.minutes && !!x.fullMinutes?.has(w.run)
     const cutoff = (w: Prove) => extended(w) ? Infinity : x.most ?? Infinity
     const bounded = (w: Prove) => cutoff(w) <= limitSeconds(w)
@@ -1577,7 +1579,7 @@ export async function prove(
     // What failed the last time runs before the rest: while it still fails, the others say nothing new.
     for (const part of first.size ? [[...first], rest] : [rest]) {
     const results: EntryResult[] = await Promise.all(part.map(i => one(wants[i]!, i)))
-    const waited = results.find((r): r is { wait: string; cause?: WaitCause } => "wait" in r)
+    const waited = results.find(r => "wait" in r)
     if (waited) return waited
 
     results.forEach((r, k) => { proofs[part[k]!] = (r as { proof: Proof }).proof })
