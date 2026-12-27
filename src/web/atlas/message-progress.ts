@@ -29,7 +29,7 @@ export function messageProgress(input: {
   messages: readonly Message[]
   quests: readonly Quest[]
   outbox: readonly OutboxItem[]
-  questionIds: readonly string[]
+  questionIds: Iterable<string>
   sendingId?: string
 }): MessageProgress[] {
   const { project, person, messages, quests, outbox, questionIds, sendingId } = input
