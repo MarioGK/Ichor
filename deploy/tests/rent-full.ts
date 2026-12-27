@@ -1,5 +1,5 @@
 /**
- * A rented machine works hard or sleeps: it takes tests until its cores are busy, before own servers do. Only when it is full
+ * A rented machine works hard or sleeps: it takes tests once the owned workshop is full. Only when it is full
  * another one comes, a small one, and only when the money lasts for the day. Nobody who only writes goes there, and one that
  * is hardly used takes nothing new and sleeps. Through the real loop against a made-up Agent 37.
  */
@@ -85,7 +85,7 @@ try {
   // --- When it is full a small one comes beside it, which is more work for the money ---
   wants.push("six")
   await until("No second machine comes although the first is full.", () => got.has("six"))
-  need(did.filter(d => d.startsWith("create")).at(-1) === "create vm 4/8" && store.get("server", where("six")!)!.rented!.more, `The second is not a small one: ${did}`)
+  need(did.filter(d => d.startsWith("create")).join(",") === "create performance 8/32,create vm 4/8" && store.get("server", where("six")!)!.rented!.more, `The second is not a small one: ${did}`)
 
   // --- Too early in the day the second one waits, and it is said why ---
   got.get("six")!.leave(); got.delete("six")

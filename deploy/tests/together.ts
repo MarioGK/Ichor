@@ -62,8 +62,22 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   eq(third.server.id, "rent", "a rented workshop is one more place")
   eq(shopJobs().length, 3, "three servers, three jobs")
   first.leave(); first.leave()
-  eq(takeShop(b, "Quest 4")?.server.id, "one", "a place that is free is taken again")
+  second.leave()
+  const resumed = takeShop(a, "Resumed test", undefined, "rent")!
+  eq(resumed.server.id, "rent", "a restart keeps the original rental even when owned capacity returns")
+  resumed.leave()
+  const fourth = takeShop(a, "Quest 4")!
+  eq(fourth.server.id, "one", "a free owned server takes new work ahead of an awake rental")
+  const overflow = takeShop(a, "Overflow")!
+  eq(overflow.server.id, "rent", "a hot owned server stays behind an open rental")
+  overflow.leave()
+  put("two", { load: { ...load(), load1: 2 } })
+  const recovered = takeShop(a, "Recovered capacity")!
+  eq(recovered.server.id, "two", "both owned workshops take work before adding to the rental")
+  recovered.leave()
   const beside = takeShop(a, "Whole check", "rented")!
+  const owned = takeShop(a, "Owned only", "own")!
+  eq(owned.server.id, "two", "explicit routing leaves the owned workshop available")
   put("rent2", { rented: { instance: "i2", state: "awake", made: 1, project: "a", shop: true } })
   const packed = takeShop(a, "Quest 5")!
   eq(packed.server.id, "rent", "the fullest rented one that has room is filled first, so that the empty one falls asleep")
@@ -76,12 +90,13 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
   first.leave()
   eq(shopJobs().filter(j => j.server === "one").length, 1, "leaving twice frees nobody else's place")
   {
-    // Both own servers are free again. The one where the commands still run is taken, though the other has more idle cores.
-    for (const j of shopJobs()) if (j.server === "one") store.show("server", store.get("server", "one")!)
-    second.leave()
+    // Resume on the original server even though another has more idle cores.
+    owned.leave()
+    fourth.leave()
     const back = takeShop(b, "Quest 2, after a restart", "own", "two")!
     eq(back.server.id, "two", "back to where it ran")
     back.leave()
+    eq(takeShop(b, "Quest 4 again")?.server.id, "one", "the owned workshop with more idle cores goes first")
     // Right after a restart that server is not measured yet. The test waits for it and does not begin anew on another one.
     store.show("server", { id: "two", ssh: null, on: true })
     eq(takeShop(b, "Quest 2, right after a restart", undefined, "two"), undefined, "it waits for its server")

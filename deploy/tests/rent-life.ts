@@ -13,7 +13,8 @@ const instances: Made[] = []
 const billing = { balance_usd: 25, past_due: false, memory_limit_gb: 36 }
 const did: string[] = [], bodies: Record<string, any>[] = []
 const LONG = Buffer.from("äöü€ long output\n".repeat(60_000))
-let blockBackup = false
+let blockBackup = false, rejectStart = false
+let walletGate: Promise<void> | undefined, walletCalls = 0
 let gate: Promise<void> | undefined, githubTries = 0, keyDead = true
 
 const away = Bun.serve({
@@ -40,7 +41,11 @@ const away = Bun.serve({
       return Response.json({ exit_code: 0, stdout: "@load 0.1 8 0 100 1 200\n@mem 30000000 32000000\n@disk 40000000\n@t3 200\n@done\n", stderr: "" })
     }
     const [, , , id, what] = u.pathname.split("/")
-    if (u.pathname === "/v1/billing") return Response.json(billing)
+    if (u.pathname === "/v1/billing") {
+      walletCalls++
+      await walletGate
+      return Response.json(billing)
+    }
     // The image has a test of its own (rent-image.ts). Here none can be built, and machines come from the plain one.
     if (u.pathname.startsWith("/v1/template-builds")) return Response.json({ error: "not_found" }, { status: 404 })
     if (u.pathname === "/v1/usage") return Response.json({ instances: [] })
@@ -56,6 +61,10 @@ const away = Bun.serve({
     const i = instances.find(x => x.id === id)
     if (!i) return Response.json({ error: "not_found" }, { status: 404 })
     did.push(r.method === "DELETE" ? "delete" : what!)
+    if (what === "start" && rejectStart) {
+      rejectStart = false
+      return Response.json({ error: "refused" }, { status: 400 })
+    }
     if (r.method === "DELETE") instances.splice(instances.indexOf(i), 1)
     else i.status = what === "sleep" ? "sleeping" : "running"
     return Response.json(i)
@@ -87,7 +96,9 @@ try {
   const state = () => store.get("settings", "main")?.rent_state
   const rented = () => store.all("server").filter(s => s.rented)
   let asks: (() => unknown)[] = []
-  const keep = setInterval(() => { own(); for (const f of asks) f() }, 20)
+  const roomy = () => store.save("server", { id: "own", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 8, load1: 1, freeGb: 20, totalGb: 32, diskGb: 50 } })
+  let available = false
+  const keep = setInterval(() => { if (available) roomy(); else own(); for (const f of asks) f() }, 20)
   const until = async (what: string, ok: () => unknown, ms = 6_000) => { for (let end = Date.now() + ms, late = 0; !ok(); await Bun.sleep(10)) if (Date.now() > end && ++late > 100) throw new Error(`${what} ${JSON.stringify({ did, state: state(), rented: rented() })}`) }
 
   rent()
@@ -113,11 +124,35 @@ try {
   await Bun.sleep(300)
   need(!did.includes("create"), "A machine is made for an agent that it does not have.")
 
+  // The account poll can hold just one billing call. A second simultaneous call is the launch check.
+  const pauseBilling = async (ask: () => void) => {
+    let release = () => {}
+    walletGate = new Promise<void>(resolve => { release = resolve })
+    const before = walletCalls
+    ask()
+    await until("No launch reached its wallet check.", () => walletCalls >= before + 2)
+    return () => { walletGate = undefined; release() }
+  }
+  const paidCalls = () => did.filter(x => x === "start" || x === "create").length
+  asks = []
+  const releaseCreate = await pauseBilling(() => servers.place(mine, undefined, "claudeAgent/x"))
+  available = true
+  roomy()
+  releaseCreate()
+  await Bun.sleep(180)
+  need(!paidCalls(), "A stale worker miss created a rental after owned capacity returned during billing.")
+  servers.forgetWaiting(mine.id)
+  available = false
+  own()
+
   // The answer to the making is late, and its money counts meanwhile.
   let open = () => {}
   gate = new Promise(r => { open = r })
   asks = [() => servers.place(mine, undefined, "claudeAgent/x")]
   await until("No machine is made for work that waits.", () => did.includes("create"))
+  asks.push(() => servers.place(mine, undefined, "codex/x"))
+  await Bun.sleep(150)
+  need(paidCalls() === 1, "Concurrent requests duplicated a pending create.")
   const before = state()?.day_usd ?? 0
   store.save("settings", { ...store.get("settings", "main")!, rent: { ...store.get("settings", "main")!.rent, day_usd: 6 } })
   await until("A machine that is being made costs nothing in the count.", () => (state()?.day_usd ?? 0) > before, 65_000)
@@ -125,9 +160,16 @@ try {
   await until("The machine does not get ready.", () => rented()[0]?.rented?.state === "awake" && rented()[0]?.on)
   need(bodies[0]!.type === "performance" && bodies[0]!.resources.memory === 32 && bodies[0]!.metadata.project === "a", `The wrong machine is ordered: ${JSON.stringify(bodies[0])}`)
 
+  billing.memory_limit_gb = 80
+  await Bun.sleep(180)
+  need(paidCalls() === 1, "Another rental started before the first load reading.")
   const one = () => store.get("server", rented()[0]!.id)!
   const load = () => store.show("server", { ...one(), load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 30, totalGb: 32, diskGb: 40 } })
+  asks = []
   load()
+  await Bun.sleep(180)
+  need(paidCalls() === 1, "Unclaimed requests duplicated an awake worker with room.")
+  billing.memory_limit_gb = 36
   const placed = (p: typeof mine, model?: string) => { const s = servers.place(p, undefined, model); return "full" in s ? undefined : s.id }
   need(placed(mine, "claudeAgent/x") === one().id && placed(mine, "opencode/cliproxy/opencode-go/deepseek-v4.1-flash") === one().id, "Work of its workspace does not go to the machine.")
   need(!placed(mine, "antigravity/x"), "An agent that the machine does not have is sent there.")
@@ -144,10 +186,34 @@ try {
   await until("An idle machine does not sleep.", () => one().rented!.state === "asleep")
   await until("It sleeps only in Ichor's own list.", () => instances[0]!.status === "sleeping")
 
-  asks = [() => servers.place(mine, undefined, "claudeAgent/x")]
   rent()
-  await until("The sleeping machine is not woken.", () => one().rented!.state === "awake" && one().on)
-  need(did.filter(x => x === "create").length === 1 && did.includes("start"), "A new machine is made while one sleeps.")
+  const shop = await import("../../src/shop.ts")
+  available = true
+  roomy()
+  const heldForBilling = shop.takeShop(mine, "held during billing", "own")!
+  const releaseWake = await pauseBilling(() => shop.takeShop(mine, "waiting during billing"))
+  heldForBilling.leave()
+  releaseWake()
+  await Bun.sleep(180)
+  need(paidCalls() === 1, "A stale workshop miss woke a sleeper after an owned workshop reopened.")
+  const resumed = shop.takeShop(mine, "waiting during billing")
+  need(resumed?.server.id === "own", "The waiting workshop job could not resume at home.")
+  resumed!.leave()
+  available = false
+  own()
+
+  // A restart loses the in-memory lock, but retains an order whose provider reply is unknown.
+  billing.memory_limit_gb = 80
+  store.save("server", { id: "pending", ssh: null, on: false, rented: { ...one().rented!, instance: "", state: "making", made: Date.now() } })
+  asks = [() => servers.place(mine, undefined, "claudeAgent/x")]
+  await Bun.sleep(200)
+  need(paidCalls() === 1, "A pending order after restart did not hold back a second wake.")
+  rejectStart = true
+  store.remove("server", "pending")
+  await until("The sleeping machine is not woken after a refusal.", () => one().rented!.state === "awake" && one().on)
+  need(did.filter(x => x === "create").length === 1 && paidCalls() === 3, "Expected one refused wake and one successful retry on the same disk.")
+  billing.memory_limit_gb = 36
+  console.log("One create through concurrent misses, zero stale launches, one refused wake and one retry.")
 
   asks = []
   servers.forgetWaiting("a")
@@ -155,8 +221,6 @@ try {
   await until("The machine is not deleted.", () => !rented().length && !instances.length)
 
   // A test that waits for a workshop gets a machine as one more, though agents find room at home.
-  const shop = await import("../../src/shop.ts")
-  const roomy = () => store.save("server", { id: "own", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 8, load1: 1, freeGb: 20, totalGb: 32, diskGb: 50 } })
   clearInterval(keep)
   roomy()
   rent({ idle_min: 0.001 })
@@ -230,8 +294,10 @@ try {
   await until("A supported model did not get a rental.", () => rented().some(s => s.rented?.state === "awake"))
   servers.forgetWaiting("a")
   load()
-  const paid = servers.place(mine, "upcoming", "codex/compatible", () => true)
+  const paid = servers.place(mine, "upcoming", "codex/compatible", s => !!s.rented)
   need("id" in paid && paid.id === one().id, "Ignored an already paid compatible server.")
+  const local = servers.place(mine, "upcoming", "codex/compatible", () => true)
+  need("id" in local && local.id === "own", "An awake rental displaced an eligible owned worker.")
   await elastic.controlRental(one().id, "sleep")
   await until("The sleeper was not saved.", () => instances[0]?.status === "sleeping")
   const beforeForecast = starts()
@@ -239,20 +305,32 @@ try {
   for (const n of [1,2]) store.save("task", { id: "t" + n, quest: "upcoming", n, title: "test", brief: "", state: "running", run: { server: "own", thread: "t" + n, link: "", started: Date.now(), model: "codex/x" }, after: [], tries: 1, prove: [{run:"test"}] })
   await Bun.sleep(150)
   need(starts() === beforeForecast, "Woke with a local workshop free.")
+  const firstBurst = shop.takeShop(mine, "first burst", "own")!
+  const releaseForecast = await pauseBilling(() => {})
+  firstBurst.leave()
+  releaseForecast()
+  await Bun.sleep(180)
+  need(starts() === beforeForecast, "Forecast survived an open workshop during billing.")
   const held = shop.takeShop(mine, "busy", "own")!
   await until("Tests ahead did not warm a machine.", () => one().rented!.state === "awake", 8_000)
   need(starts() === beforeForecast + 1 && instances.length === 1, "Speculation created new hardware.")
   held.leave()
   store.save("quest", { ...store.get("quest", "upcoming")!, state: "delivered" })
   await until("Warm server never went idle.", () => one().rented?.idle_since)
+  own()
+  servers.place(other, "new", "codex/x")
+  await until("A genuine shortage did not reach the account limit.", () => state()?.why?.includes("36 GB of memory awake at once"))
+  roomy()
   const donor = one()
   store.save("server", { ...donor, rented: { ...donor.rented!, idle_since: Date.now() - 35_000 } })
+  await Bun.sleep(180)
+  need(one().on && one().rented!.state === "awake" && instances.length === 1, "Returned capacity still forced an idle donor to sleep.")
   own()
   const askOther = setInterval(() => { own(); servers.place(other, "new", "codex/x") }, 20)
   await until("No idle memory released for another workspace.", () => rented().some(s => s.rented?.project === other.id && s.rented.state === "awake"))
   clearInterval(askOther)
   need(store.get("server", donor.id)?.rented?.state === "asleep" && store.get("server", donor.id)?.rented?.project === mine.id, "A borrowed disk crossed workspaces.")
-  console.log("Model gap routed. Paid server preferred. Upcoming tests woke one sleeper. Idle memory released across workspaces with separate disks.")
+  console.log("Model gap routed. Owned capacity preferred. Upcoming tests woke one sleeper. Idle memory released across workspaces with separate disks.")
   ac.abort()
   await loop
   console.log(`The life of a rented machine works: ${did.join(", ")}.`)
