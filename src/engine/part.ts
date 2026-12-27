@@ -38,7 +38,7 @@ import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
 import { partRefs } from "./part-refs.ts"
 import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-start.ts"
-import { terminalRevision, previousWorkerWait } from "./worker-terminal.ts"
+import { terminalRevision, previousWorkerWait, readableWorker } from "./worker-terminal.ts"
 import { reconcileWriter } from "./worker-ownership.ts"
 import { progress, quotaWait, recoverProvider } from "./provider-recovery.ts"
 import { wakeTask } from "../quests.ts"
@@ -330,12 +330,17 @@ async function step(questId: string, id: string) {
     let base = `origin/${B}`, parked = false, conflict: string | undefined
     const pickup = async () => {
       if (!cur.parked) return base
-      const expected = cur.parked.verifyTerminal && sleepingCopy(p, cur) || ""
+      let expected = cur.parked.verifyTerminal && sleepingCopy(p, cur) || ""
       if (!expected && (cur.parked.verifyTerminal || !cur.providerRecovery?.attempts) && cur.run && cur.parked.thread === cur.run.thread) {
         const s = serverOf(cur.run)
+        const verify = cur.parked.verifyTerminal && revision ? { project: p.id, revision } : undefined
+        if (cur.parked.verifyTerminal && (!verify || !s || !readableWorker(s, p))) return previousWorkerWait
         const saved = s?.load?.online && (!s.rented || s.rented.state === "awake")
-          && await Promise.race([t3.park(s, cur.run).then(r => r.ok).catch(() => false), Bun.sleep(60_000).then(() => false)])
-        if (cur.parked.verifyTerminal && !saved) return previousWorkerWait
+          && await Promise.race([t3.park(s, cur.run, undefined, verify).catch(() => undefined), Bun.sleep(60_000).then(() => undefined)])
+        if (verify) {
+          if (!saved || !saved.ok || !saved.commit) return previousWorkerWait
+          expected = saved.commit
+        }
         const afterPark = taskForQuest(questId, id) as KeptTask | undefined
         const current = fresh(q)
         if (afterPark !== cur || current?.project !== p.id || !eligibleBuilder(current, cur)) return { wait: "The task changed." }

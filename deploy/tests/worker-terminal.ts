@@ -47,7 +47,7 @@ try {
     INSERT INTO orchestration_v2_projection_provider_threads VALUES('old','{}');`)
   db.run("INSERT INTO projection_projects VALUES('project',?,NULL)", [checkout])
   db.run("INSERT INTO orchestration_v2_projection_threads VALUES('old','project',NULL,?)", [JSON.stringify({ branch, worktreePath: tree })])
-  let reads = 0, parks = 0, pickups = 0, sends = 0, backup = false, enqueue = ""
+  let reads = 0, parks = 0, pickups = 0, sends = 0, backup = false, enqueue = "", commit = ""
   const bases: string[] = []
   let asleep = false, sleepingCalls = 0, unexpected = false, status = "completed"
   byAgent.run = async (server, script, env) => {
@@ -63,12 +63,18 @@ try {
     }
     if (script.includes("list_parked")) {
       pickups++
+      if (!asleep) assert.equal(env.EXPECTED_COPY, commit)
       bases.push(env.NEW!)
       return { ok: true, out: "@ready\n@from abc123\n", err: "" }
     }
     throw Error("Unexpected command")
   }
-  const parking = spyOn(t3, "park").mockImplementation(async () => { parks++; return { ok: backup } })
+  const parking = spyOn(t3, "park").mockImplementation(async (_, __, ___, verify) => {
+    parks++
+    assert.equal(verify?.project, p.id)
+    assert.match(verify!.revision, /^[a-f0-9]{16}$/)
+    return { ok: backup, commit }
+  })
   spyOn(t3, "start").mockImplementation(async (host, __, x) => {
     if (enqueue) db.run("INSERT INTO orchestration_v2_projection_runs VALUES('old',?,'followup')", [enqueue])
     await x.beforeSubmit!()
@@ -113,9 +119,12 @@ try {
   await waiting()
   assert.deepEqual([parks, pickups], [1, 0])
   backup = true
+  await waiting()
+  assert.deepEqual([parks, pickups], [2, 0], "a successful backup without a verified commit cannot release the checkout")
+  commit = "b".repeat(40)
   enqueue = "queued"
   await waiting()
-  assert.deepEqual([parks, pickups], [2, 1])
+  assert.deepEqual([parks, pickups], [3, 1])
   db.exec("DELETE FROM orchestration_v2_projection_runs WHERE status='queued'")
   restart()
   enqueue = "completed"
