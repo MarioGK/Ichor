@@ -1,6 +1,7 @@
 /** Run with Bun. No DOM or service worker needed: control exactly when each cache operation completes. */
 import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
+import { readerKey } from "../../src/web/reply-draft.ts"
 import type { Pending } from "../../src/web/share-pending.ts"
 
 const web = import.meta.dir + "/../../src/web/"
@@ -217,18 +218,22 @@ function body(start: string) {
 }
 const source = body("function change(chat:") + "\n" + body("function fill(chat:")
 const draft = { text: "unsent", re: { id: "reply" }, files: [{ name: "old", ready: false }], queued: true }
-const boxes = new Map([["chat", draft]])
-const box = () => boxes.get("chat")!
+const keyFor = (chat: string) => readerKey(chat, "member")
+const ownerKey = readerKey("chat", "owner")
+const ownerDraft = { ...draft, text: "owner's draft" }
+const boxes = new Map([[keyFor("chat"), draft], [ownerKey, ownerDraft]])
+const box = (chat: string) => boxes.get(keyFor(chat))!
 let sent = 0
-const sends = new Map([["chat", () => sent++]])
-const runFill = new Function("boxes", "box", "sends", "listeners", "unloading", "files",
+const sends = new Map([[keyFor("chat"), () => sent++]])
+const runFill = new Function("readerKey", "boxes", "box", "sends", "listeners", "unloading", "files",
   ts.transformSync(source + `
     function take(chat, target, files) {
       change(chat, { files: [...box(chat).files, ...files].map(f => ({ name: f.name, ready: true })) })
     }
     fill("chat", {}, { files })
   `))
-runFill(boxes, box, sends, [], true, [first.files[0]!.file])
+runFill(keyFor, boxes, box, sends, [], true, [first.files[0]!.file])
 assert.equal(sent, 0)
-assert.deepEqual(box(), { ...draft, queued: false, files: [{ name: "old", ready: true }, { name: "a.svg", ready: true }] })
+assert.equal(boxes.get(ownerKey), ownerDraft)
+assert.deepEqual(box("chat"), { ...draft, queued: false, files: [{ name: "old", ready: true }, { name: "a.svg", ready: true }] })
 console.log("Unpublished files survived, late cleanup preserved the next share, landing errors survived routing and the draft stayed unsent.")

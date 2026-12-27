@@ -620,6 +620,10 @@
 }
 
 @media (max-width: 520px) {
+  .gt-topbar {
+    padding-bottom: var(--space-1);
+  }
+
   .gt-altar-actions {
     width: 100%;
   }

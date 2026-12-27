@@ -45,6 +45,18 @@ export type CitadelHealth = CitadelState
 
 export const svgToDataUrl = svgUrl
 
+// Filtering a board unmounts whole rows. Reuse their finished drawings on remount.
+const drawings = new Map<string, string>()
+function drawn(inputs: readonly unknown[], render: () => string) {
+  const key = JSON.stringify(inputs)
+  const hit = drawings.get(key)
+  if (hit) return hit
+  const url = svgToDataUrl(render())
+  if (drawings.size >= 128) drawings.delete(drawings.keys().next().value!)
+  drawings.set(key, url)
+  return url
+}
+
 /** Ichor is always dark. */
 export const useThemeMode = (): "dark" | "light" => "dark"
 
@@ -282,8 +294,9 @@ export function SigilFrameView({
     if (src || vacant) return null
     if (spec) {
       if (!subjectReady) return { url: "", w: size, h: size }
-      const svg = questSigil(spec.subject, spec.act, spec.ground, spec.state, { theme, size })
-      return { url: svgToDataUrl(svg), w: size, h: size, isLive: spec.state === "live" }
+      const url = drawn(["quest", spec.subject, spec.act, spec.ground, spec.state, theme, size],
+        () => questSigil(spec.subject, spec.act, spec.ground, spec.state, { theme, size }))
+      return { url, w: size, h: size, isLive: spec.state === "live" }
     }
     if (isBeingKind && beingCanonicalId) {
       const st: BeingState =
@@ -295,8 +308,9 @@ export function SigilFrameView({
             : active || tone === "run"
               ? "working"
               : "resting")
-      const svg = beingSvg(beingCanonicalId, level ?? 1, st, { wearer, theme, size })
-      return { url: svgToDataUrl(svg), w: size, h: size, isLive: st === "won" }
+      const render = () => beingSvg(beingCanonicalId, level ?? 1, st, { wearer, theme, size })
+      const url = beingReady ? drawn(["being", beingCanonicalId, level ?? 1, st, wearer, theme, size], render) : svgToDataUrl(render())
+      return { url, w: size, h: size, isLive: st === "won" }
     }
     if (kind === "citadel" || kind === "workspace") {
       const health: CitadelHealth = citadelHealth ?? (tone === "bad" ? "cracked" : "whole")

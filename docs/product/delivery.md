@@ -35,6 +35,8 @@ Ichor [checks the final merge](../../src/engine/land.ts) before pushing it. It c
 
 Only the global owner sets the policy in [Going live](../../src/web/settings/tabs/live.tsx). With **Ask me first**, the global owner or a [project Owner](access.md#project-ownership) for that quest’s workspace can approve **Go live** or **Update repository** from the quest or [Inbox](recovery.md#work-needs-a-person). Members cannot approve a release. See the [quest permissions](../../src/rights.ts) and [Inbox approval checks](../../deploy/tests/inbox-golive.ts).
 
+On a phone, the [release choices](../../src/web/game/quest/active.tsx) appear above the summary and priority when only approval remains. An offline warning or a failed or pending check stays above the choices. The [release card checks](../../deploy/tests/golive-card.ts) cover touch and desktop layouts.
+
 **Go live automatically** publishes after the Angel passes the quest. Set **Live version address** to verify deployment. The [Citadel](../../src/web/atlas/sheet.tsx) distinguishes automatic branch updates from verified deployments. A clean, passed quest can land immediately. When work conflicts, [release ordering](../../src/train.ts) coordinates the affected quests. Check the final combined commit, including any newer work that landed during review.
 
 For a repository with `deploy/starts.ts` or `scripts/starts.sh`, the start check and relevant tests run before review. The exact release commit must start. The [full check](../../src/after.ts) follows delivery and failures go privately to the owner. A failed background check does not automatically create a repair quest. Without a start check the full check stays before release.
@@ -50,6 +52,8 @@ For older stuck records without a recorded failure cause, [delivery tracking](..
 If the [push response is lost](../../deploy/tests/reconcile-delivery.ts), Ichor [checks the target branch again](../../src/engine/land.ts) before reporting a failure. A confirmed release resumes the usual page checks without another push.
 
 If Git cannot identify the running version yet, Ichor retries the lookup even when the host reports the same version. For Ichor’s own deployment, a later successful signed-in browser check can [resolve a delivery timeout](../../src/engine/reconcile-live.ts) when Git confirms the earlier push is included. The quest keeps its original commit and failure history. Active repairs and requested rollbacks stay untouched. See the [shared release regression](../../deploy/tests/reconcile-live.ts).
+
+For older shared releases missing the push event, [recovery](../../src/engine/delivery-recovery.ts) requires a recorded send failure, a matching reviewed commit, membership in the tested release and completed tasks. The [shared release check](../../deploy/tests/reconcile-release.ts) covers a later main commit and a quest paused during verification.
 
 ## Take it back
 
