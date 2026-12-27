@@ -297,6 +297,12 @@ async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict
   return d?.thread && (!strict || (r.ok && !r.lost && !d.error)) ? d : r
 }
 
+/** Strict, uncached observation for the read-only worker audit. */
+export async function inspectWorkerTurn(s: Server, thread: string) {
+  const d = await show(s, thread, 1, 20_000, true, true)
+  if ("thread" in d && d.thread.threadId === thread) return d
+}
+
 export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: boolean; why: string }
 
 /** Fresh details of one thread via `t3 thread show`. */
