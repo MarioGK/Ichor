@@ -12,6 +12,8 @@ export type PlanBrief = {
 export type PlanReply = {
   phase: typeof phases[number]
   text: string
+  /** Concise research summary naming the principal benefit and cost. */
+  tradeoff?: string
   question?: string
   choices?: { label: string; detail: string; recommended?: boolean }[]
   sources?: { title: string; url?: string; finding: string }[]
