@@ -333,7 +333,7 @@ export const GodHead = memo(function GodHead({
                 onPlan()
               }}
             >
-              <Icon name="plan" size={16} />
+              <Glyph name="plan" size={16} />
               <span>Plan first</span>
             </button>
           )}
