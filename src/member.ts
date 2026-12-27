@@ -259,7 +259,7 @@ function questOf(q: Quest): Quest {
   const { events, ...text } = memberText(q)
   return {
     ...deep(pick(q, "id", "n", "project", "campaign", "joined", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
-      "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "learned",
+      "after", "anyway", "pushed", "replanned", "shots", "hero", "city", "cityIdleAt", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "learned",
       "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended")),
     ...deep(text),
     // Asking and answering events repeat private question text.

@@ -59,7 +59,8 @@ export function growth(world: WorldModel, project: Pick<Project, "id">) {
   const unlocked: RealmStyle[] = ["original", style]
   if (level >= 2) unlocked.push(variants[(variant + 1) % variants.length]!)
   if (level >= 3) unlocked.push(variants[(variant + 2) % variants.length]!)
-  const cityLevels = world.cities.map(({ id, name, delivered }) => {
+  // The level ledger keeps earned upgrades. Only visible cities compete for the map specialty.
+  const cityLevels = (world.historyCities ?? world.cities).map(({ id, name, delivered }) => {
     const level = cityLevel(delivered)
     const nextAt = cityThresholds[level] ?? (level - 3) * 20
     return { id, name, level, delivered, nextAt }

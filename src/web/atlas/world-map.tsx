@@ -266,7 +266,7 @@ export const WorldView = memo(function WorldView({
         ? "No quests yet."
         : `No quests yet. Write below what you want ${project.name} to do.`
     } else {
-      emptyNote = "No cities yet. The first Leader founds one."
+      emptyNote = "No active cities right now. New work opens one."
     }
   }
 
