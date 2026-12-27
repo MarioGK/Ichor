@@ -226,30 +226,34 @@ async function follow(page: PageHandle, feed: ReturnType<typeof fixture>) {
   console.log("unread m151 preserved, look orders", feed.looks)
 }
 
-async function run(browser: ChromiumBrowser | WebKitBrowser) {
-  for (const width of [360, 390, 1440]) {
-    // Fresh contexts restore the identical question, composer, history and viewport before each helper.
-    for (const check of [follow, checkChatKeyboard, checkChatAnswer]) {
-      const page = await browser.newPage({ ignoreHttpErrors: true })
-      const feed = fixture()
-      try {
-        console.log(page.engine, width, check.name)
-        await page.setViewport(width, width === 360 ? 640 : width === 390 ? 844 : 900, "dark", false, width < 600)
-        await page.navigate(feed.url)
-        await page.waitFor(ready, "long chat with inline answer and composer")
-        assert.equal(await page.eval("innerWidth"), width)
-        const open = await measure(page, "open")
-        assert.equal(open.id, "m319")
-        assert(open.scrollHeight > 10 * open.viewport)
-        await check(page, feed)
-        assert.deepEqual(await page.takeErrors(), [])
-      } finally {
-        await page.close()
-        await feed.close()
-      }
+const widths = [360, 390, 1440] as const
+
+async function runWidth(browser: ChromiumBrowser | WebKitBrowser, width: number) {
+  // Fresh contexts restore the identical question, composer, history and viewport before each helper.
+  for (const check of [follow, checkChatKeyboard, checkChatAnswer]) {
+    const page = await browser.newPage({ ignoreHttpErrors: true })
+    const feed = fixture()
+    try {
+      console.log(page.engine, width, check.name)
+      await page.setViewport(width, width === 360 ? 640 : width === 390 ? 844 : 900, "dark", false, width < 600)
+      await page.navigate(feed.url)
+      await page.waitFor(ready, "long chat with inline answer and composer")
+      assert.equal(await page.eval("innerWidth"), width)
+      const open = await measure(page, "open")
+      assert.equal(open.id, "m319")
+      assert(open.scrollHeight > 10 * open.viewport)
+      await check(page, feed)
+      assert.deepEqual(await page.takeErrors(), [])
+    } finally {
+      await page.close()
+      await feed.close()
     }
-    console.log("PASS", browser instanceof ChromiumBrowser ? "chromium" : "webkit", width)
   }
+  console.log("PASS", browser instanceof ChromiumBrowser ? "chromium" : "webkit", width)
+}
+
+async function run(browser: ChromiumBrowser | WebKitBrowser) {
+  for (const width of widths) await runWidth(browser, width)
 }
 
 const tmp = mkdtempSync(join(tmpdir(), "chat-follow-"))
@@ -257,8 +261,12 @@ try {
   const chromium = await ChromiumBrowser.launch(chrome, tmp)
   try { await run(chromium) } finally { await chromium.close() }
   if (webkit.bin) {
-    const safari = await WebKitBrowser.launch(webkit.bin)
-    try { await run(safari) } finally { await safari.close() }
+    const bin = webkit.bin
+    // WPE can stop making usable pages after several contexts in one browser process.
+    for (const width of widths) {
+      const safari = await WebKitBrowser.launch(bin)
+      try { await runWidth(safari, width) } finally { await safari.close() }
+    }
   } else if (process.argv.includes("--require-webkit")) {
     throw new Error(webkit.why)
   } else {
