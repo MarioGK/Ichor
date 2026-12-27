@@ -55,9 +55,16 @@ export async function fakeLive(docs: Docs) {
     if (i < 0) list.push(doc); else list[i] = doc
     for (const ws of open) ws.send(JSON.stringify({ kind, doc }))
   }
+  /** Something is gone: removed, and told to every open page. */
+  function drop(kind: string, id: string) {
+    const list = all[kind] ?? []
+    const i = list.findIndex(d => d.id === id)
+    if (i >= 0) list.splice(i, 1)
+    for (const ws of open) ws.send(JSON.stringify({ kind, gone: id }))
+  }
   const get = (kind: string, id: string) => all[kind]!.find(d => d.id === id)!
   return {
-    url: `http://127.0.0.1:${port}`, orders, say, get,
+    url: `http://127.0.0.1:${port}`, orders, say, drop, get,
     change: (kind: string, id: string, more: object) => say(kind, { ...get(kind, id), ...more }),
     /** Kept, but no page hears of it: it happened while the page was away. */
     quietly: (kind: string, id: string, more: object) => { Object.assign(get(kind, id), more) },
