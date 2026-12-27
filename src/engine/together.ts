@@ -2,10 +2,11 @@
 import { checkKey, coveredChecks, mergedPlan } from "../merged-checks.ts"
 import { ichorRepo, repoKey } from "../suggest.ts"
 import { isLeftover } from "../leftovers.ts"
+import { comparisonMain } from "./comparison-main.ts"
 import { git } from "../git.ts"
 import { cleanPath } from "../leaders.ts"
 import type { Wait } from "../models.ts"
-import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, planProveAll, proofText, prove, proveKey } from "../proving.ts"
+import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, prove, proveKey } from "../proving.ts"
 import { required } from "../proof-scope.ts"
 import { hot, shopOpen, shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
 import { all, get, save } from "../store.ts"
@@ -117,10 +118,14 @@ export async function ownVersion(p: Project, q: Kept): Promise<Joined | Wait> {
 /** Compiles and tests exactly this version, with the proofs of every quest in it. What two quests prove alike runs once. */
 export async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false): Promise<Wait | Map<string, Proof[]>> {
   const merged = j.newer || group.some(q => q.joinedMain && !q.clash)
-  const quests = group.map(q => {
+  const quests = await Promise.all(group.map(async q => {
     const now = fresh(q) ?? q
-    return { id: q.id, tasks: tasksOf(now), proofs: now.proofs, scope: now.scope }
-  })
+    const tasks = tasksOf(now)
+    const plan = collectQuestProofs(tasks, now.proofs, now.scope)
+    const compare = (!landing || merged) && plan.runWants.some((w, i) => w.before && plan.runBases[i] === OLD_MAIN)
+    return { id: q.id, tasks, proofs: now.proofs, scope: now.scope,
+      comparisonMain: compare ? await comparisonMain(p, now, tasks, j) : undefined }
+  }))
   const { plans, wants, bases, first, news } = planProveAll(quests, {
     included: j.included, main: j.main, starts: j.starts, older: j.older, landing,
     merged: merged ? {

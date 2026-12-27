@@ -21,6 +21,10 @@ try {
     id: "q" + n, n, project: p.id, title: "Quest " + n, goal: "Goal " + n, at, round: 1,
     state: "stuck", pushed: at, commit: head, why, events: [{ what: "stuck", cause: "live", why, at: at + 1_800_000 }],
   })
+  const verify: typeof import("../../src/git.ts").git = async (_, __, env) => {
+    assert.ok(env?.COMMIT?.startsWith(env.RUN!))
+    return { ready: true, ok: true, err: "", out: "@live " + env!.COMMIT }
+  }
   const group = [6, 10, 17, 21].map(n => timeout(n))
   const stopped = save("quest", { ...timeout(22), state: "stopped" })
   const broken = save("quest", { ...timeout(23), broke: { at, saw: ["Sign-in failed"] } })
@@ -39,7 +43,7 @@ try {
   }))
   show()
   // One member was retried by the owner while the others still show the timeout.
-  await live.going(p, save("quest", { ...group[3]!, state: "going" }))
+  await live.going(p, save("quest", { ...group[3]!, state: "going" }), verify)
   show()
   for (const q of group) {
     const done = get("quest", q.id)!
@@ -55,10 +59,14 @@ try {
   // No owner retry, including after a restart with only stuck records.
   const pair = [timeout(30, "b".repeat(40)), timeout(31, "b".repeat(40))]
   probe.running = async () => { reads++; return { commit: "b".repeat(9) } }
-  await Promise.all(pair.map(q => live.reconcileLive(p, q)))
+  await Promise.all(pair.map(q => live.reconcileLive(p, q, verify)))
   assert.deepEqual(pair.map(q => get("quest", q.id)?.state), ["delivered", "delivered"])
   assert.deepEqual([reads, pages], [2, 2])
 
+  const unverified = timeout(33, "c".repeat(40))
+  probe.running = async () => ({ commit: unverified.commit! })
+  await live.reconcileLive(p, unverified, async () => ({ ready: false, ok: false, err: "Offline", out: "" }))
+  assert.deepEqual(get("quest", unverified.id), unverified, "A matching version still needs target history")
   const offline = timeout(32)
   probe.running = async () => ({ why: "Still unavailable" })
   await live.reconcileLive(p, offline)

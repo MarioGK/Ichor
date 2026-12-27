@@ -342,7 +342,7 @@ type WorkerIdentity = { title: string; branch: string; model: string }
 
 /** T3 scopes the list by checkout path. Its internal project UUID is not Ichor's project id. */
 export async function findWorkerStart(s: Server, p: Project, x: WorkerIdentity): Promise<Run | null | undefined> {
-  return probeWorker(s, p, x, Date.now() + 5_000)
+  return probeWorker(s, p, x, Date.now() + 20_000)
 }
 
 async function probeWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number): Promise<Run | null | undefined> {
@@ -353,10 +353,22 @@ async function probeWorker(s: Server, p: Project, x: WorkerIdentity, deadline: n
   finally { clearTimeout(timer) }
 }
 
+// Share only an outstanding read of the same worker and checkout. Hundreds of
+// historical threads can make a list take seconds. Never cache a negative reply.
+const readingWorkers = new Map<string, Promise<Listed[] | undefined>>()
+function workerList(s: Server, p: Project, ms: number) {
+  const key = JSON.stringify([s.id, s.ssh, s.rented?.instance, p.id, p.url, p.branch])
+  const current = readingWorkers.get(key)
+  if (current) return current
+  const read = listThreads(s, p, ms, true).finally(() => readingWorkers.delete(key))
+  readingWorkers.set(key, read)
+  return read
+}
+
 async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number): Promise<Run | null | undefined> {
   const left = () => Math.max(1, deadline - Date.now())
   if (!worker(s) || (s.rented?.project && s.rented.project !== p.id)) return
-  const list = await listThreads(s, p, left(), true)
+  const list = await workerList(s, p, left())
   if (!list || Date.now() >= deadline) return
   let match: Listed | undefined
   let projectId: string | undefined
