@@ -152,7 +152,8 @@ function navigation(live: State) {
     return
   }
   const label = 'aria-label="4 need you">4<'
-  check(menu.includes('mn-inbox" aria-current="page"') && menu.includes(label), "Desktop highlights Inbox with four waiting items")
+  const inboxButton = menu.match(/<button\b[^>]*\bdata-nav="inbox"[^>]*>[\s\S]*?<\/button>/)?.[0]
+  check(inboxButton?.includes("mn-inbox") && inboxButton.includes('aria-current="page"') && inboxButton.includes(label), "Desktop highlights Inbox with four waiting items")
   check(bar.match(/<button/g)?.length === 5 && bar.includes(">Inbox<") && bar.includes(label), "Phone has five tabs and counts four waiting items")
   check(bar.match(/aria-current="page"/g)?.length === 1 && bar.match(/mn-ptab-badge/g)?.length === 1, "Only Inbox is current and no waiting item counts twice")
   const plans = live.quest.map(q => ({ ...q, id: "plan-" + q.id, questions: undefined, state: "asking" as const }))

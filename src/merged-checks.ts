@@ -59,10 +59,13 @@ export function checkKey(what: Prove, repo?: RepositoryChecks) {
   return proveKey(named || direct ? { run: check } : what)
 }
 
-export function coveredChecks(tree: string, proofs: readonly Proof[], repo?: RepositoryChecks) {
+export function coveredChecks(tree: string, proofs: readonly Proof[], repo: RepositoryChecks & { head: string; main: string }) {
   const ok = new Map<string, Proof>()
+  if (!repo?.head || !repo.main) return ok
   for (const pr of proofs) {
-    if (pr.what.run && pr.state === "ok" && pr.now?.tree === tree && !pr.now.late && pr.now.code === (pr.what.exit ?? 0))
+    // A command may inspect history through a script, even if its name never mentions Git.
+    if (pr.now?.commit !== repo.head || pr.now.comparisonMain !== repo.main) continue
+    if (pr.what.run && pr.state === "ok" && pr.now.tree === tree && !pr.now.error && !pr.now.late && pr.now.code === (pr.what.exit ?? 0))
       ok.set(checkKey(pr.what, repo), pr)
   }
   return ok

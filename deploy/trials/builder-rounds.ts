@@ -3,9 +3,10 @@
  * Intentionally does not import src/engine/builder-rounds.ts so the same scenario exposes old behavior.
  */
 import type { Load, Quest } from "../../src/types.ts"
+import type { Kept, KeptTask } from "../../src/quests.ts"
 import { need, root } from "../trial-root.ts"
 import { type Turn, json, byRole } from "../trial-t3.ts"
-import { serversMod, syncServerLoads, finishFakeThread, scenario, passCheck, seedProject, world } from "../trial-kit.ts"
+import { serversMod, syncServerLoads, finishFakeThread, scenario, passCheck, seedProject, t3, world } from "../trial-kit.ts"
 
 await scenario("builder rounds shared capacity", async c => {
   // Fixed scarce worker capacity: alpha = 2 slots (5.3 - 4.0 = 1.3 GB -> 2 x 0.6 GB, 0.1 GB left for shopFits),
@@ -19,6 +20,7 @@ await scenario("builder rounds shared capacity", async c => {
   }
   syncServerLoads()
 
+  const run = serversMod.byAgent.run
   try {
     const expectedFiles: Record<string, string> = {
       "w1.txt": "wide-1\n",
@@ -35,6 +37,14 @@ await scenario("builder rounds shared capacity", async c => {
     const p = c.project({ push: "alone" }, seed)
     // Parallel Leaders share one fake T3 home. Register once so the Angel finds exactly one project for this checkout.
     seedProject({ id: `t3-${p.id}`, dir: `${root}/ichor/projects/${p.id}`, title: p.name })
+    // Simulate beta's configured Angel provider alongside its fake T3 turns.
+    // The host's Python/SQLite probe can return unknown after all builders finish.
+    serversMod.byAgent.run = async (...args) => {
+      const [server, , env] = args
+      if (server.id === "beta-gods" && env.ID === p.id && env.INSTANCE === "claudeAgent")
+        return { ok: true, out: "enabled", err: "" }
+      return run?.(...args)
+    }
 
     type HeldBuilder = { turn: Turn; questTag: string; file: string; content: string }
     const held: HeldBuilder[] = []
@@ -140,6 +150,43 @@ await scenario("builder rounds shared capacity", async c => {
     const qs: Quest[] = [qWide, qSecond, qThird]
     for (const q of qs) await c.waitFor(q.id, x => x.state === "asking", 45_000)
 
+    // Engines before shared dispatch must still run the three-slot trial below.
+    // Only the lost-reply replay needs the dispatcher's reservation callback.
+    if (await Bun.file(new URL("../../src/engine/builder-dispatch.ts", import.meta.url)).exists()) {
+      // Separate IDs keep the dispatcher tickets out of the timed run below.
+      const { queueBuilder } = await import("../../src/engine/builder-dispatch.ts")
+      const { attemptKey } = await import("../../src/engine/worker-start.ts")
+      const at = Date.now()
+      const replay = (q: Quest): Kept => ({
+        ...q, id: c.store.newId(), n: q.n + qs.length, state: "working", began: at, ready: at,
+      })
+      const wide = replay(qWide), waiting = replay(qSecond)
+      const copy = (q: Quest, task: KeptTask): KeptTask => ({ ...task, id: `${q.id}-${task.n}`, quest: q.id })
+      const [first, next] = c.tasks(qWide.id)
+      const submitted = copy(wide, first!), sibling = copy(wide, next!), peer = copy(waiting, c.tasks(qSecond.id)[0]!)
+      submitted.workerStart = {
+        key: attemptKey(wide, submitted), token: c.store.newId(), title: t3.titles.party(wide, submitted),
+        server: "alpha", model: p.models.party, branch: `ichor/q${wide.n}-1`, base: `origin/ichor/q${wide.n}`, had: 0,
+      }
+      try {
+        for (const q of [wide, waiting]) c.store.save("quest", q)
+        c.store.save("task", submitted)
+        const offers: KeptTask[] = []
+        await Promise.all([sibling, peer].map(task => queueBuilder(c.store.save("task", task), async reserve => {
+          offers.push(task)
+          if (offers.length > 1) return { wait: "Last slot taken" }
+          reserve()
+          return { server: "delta", thread: task.id, model: p.models.party, link: "", started: at }
+        })))
+        need(offers[0]?.id === peer.id,
+          `Expected ${peer.title} to get the last slot during recovery of ${submitted.title}, got ${offers[0]?.title ?? "no offer"}`)
+        console.log("Builder offers during recovery:", offers.map(t => t.title).join(", "))
+      } finally {
+        for (const t of [submitted, sibling, peer]) c.store.remove("task", t.id)
+        for (const q of [wide, waiting]) c.store.remove("quest", q.id)
+      }
+    }
+
     // Release all three quests into working simultaneously so they compete for the 3 scarce builder slots.
     const goAt = Date.now()
     for (const q of qs) c.act(c.store.get("quest", q.id)!, "go")
@@ -190,6 +237,7 @@ await scenario("builder rounds shared capacity", async c => {
       completedTasks: startedOrder.length,
     }))
   } finally {
+    serversMod.byAgent.run = run
     world.customLoadOf = undefined
     syncServerLoads()
   }

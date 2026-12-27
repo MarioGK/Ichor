@@ -350,7 +350,9 @@ export function counts(input: CountsInput): Counts {
       title: tMap ? n => tMap.get(n) : undefined,
       now: bucketNow,
     })
-    const group: CountGroup = st.group
+    // A project update can revoke authority before replacement quest rows arrive.
+    const revoked = member && !p?.projectOwner && (q.state === "push?" || (q.questions?.length && !st.act))
+    const group: CountGroup = revoked && st.group === "you" ? "wait" : st.group
     questGroup.set(q.id, group)
     pushQuest(all, group, q)
     const pScope = getProjectScope(q.project)

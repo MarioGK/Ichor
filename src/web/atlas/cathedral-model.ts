@@ -1,4 +1,5 @@
 import { provenRows } from "../../proven.ts"
+import { inferStuckCause } from "../../status.ts"
 import type { Quest, Task } from "../../types.ts"
 
 export type CathedralReview = {
@@ -48,6 +49,11 @@ export function cathedralReviews(projectId: string, quests: readonly Quest[], ta
   candidates.sort((a, b) => a.n - b.n || a.id.localeCompare(b.id))
   for (const quest of candidates) {
     if (seen.has(quest.id)) continue
+    // Release trouble can outlast the pass event in the retained history.
+    if (quest.state === "stuck") {
+      const cause = inferStuckCause(quest)
+      if (cause === "send" || cause === "live" || (cause === "error" && quest.pushed !== undefined)) continue
+    }
     // An early pass can remain in judging while a merge waits its turn.
     const last = quest.events?.findLast(e => e.what === "passed" || e.what === "back" || e.what === "judge" ||
       e.what === "again" || e.what === "added" || e.what === "large")

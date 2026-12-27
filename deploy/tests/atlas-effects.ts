@@ -34,6 +34,7 @@ async function settings(page: Page, strength: string, sound = true) {
 }
 
 async function start(page: Page, width: number, url: string) {
+  await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true })
   await page.setViewport({ width, height: width === 360 ? 800 : 844, mobile: width < 500, touch: true, scale: 1 })
   await motion(page, false)
   await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `
@@ -349,6 +350,7 @@ async function performanceRun(page: Page) {
     task: world.tasks.map(t => ({ ...t })),
   })
   try {
+    await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true })
     await page.setViewport({ width: 390, height: 640, scale: 2, mobile: true, touch: true })
     await motion(page, false)
     await page.goto(live.url + "/#w/" + world.project.id)
@@ -380,8 +382,9 @@ async function performanceRun(page: Page) {
       requestAnimationFrame(frame)
       return [stage.left+stage.width/2,stage.top+stage.height*.4]
     })()`)
-    await page.drag([[x+28,y],[x-28,y-15]], { steps: 18, delayMs: 16 })
-    await page.pinch([[x-40,y],[x+40,y]], [[x-64,y],[x+64,y]], { steps: 14, delayMs: 16 })
+    // CDP waits for each touch event at 4x CPU. Finish both gestures within the bloom.
+    await page.drag([[x+28,y],[x-28,y-15]], { steps: 3, delayMs: 8 })
+    await page.pinch([[x-40,y],[x+40,y]], [[x-64,y],[x+64,y]], { steps: 5, delayMs: 8 })
     await page.waitFor("samples.length >= 31 || !document.querySelector('#effect')")
     const perf = await page.eval<{ fps: number; frames: number; pan: number; zoom: number; max: number; overflow: number }>(`(() => {
       const data = samples

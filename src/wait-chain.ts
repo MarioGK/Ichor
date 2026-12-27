@@ -1,11 +1,6 @@
-/**
- * Iterative dependency-chain walk for stuck quest waits.
- * Follows stored `afterId` first, then falls back to `after` by quest number consistently with `stuckTick`,
- * respecting cross-project `forIchor` links and stopping at inactive, completed, stopped, missing or timed-only links.
- */
 import type { Quest } from "./types.ts"
 
-export type WaitQuest = Pick<Quest, "id" | "n" | "project" | "state" | "help">
+export type WaitQuest = Pick<Quest, "id" | "n" | "project" | "state" | "help" | "fault">
 
 export type WaitLookup<Q extends WaitQuest = WaitQuest> = {
   byId: (id: string) => Q | undefined
@@ -20,30 +15,24 @@ export type WaitCycle = {
 
 export type WaitWalkResult =
   | { ok: true; visited: string[] }
-  | { ok: false; cycle: WaitCycle; why: string }
+  | { ok: false; cycle?: WaitCycle; why: string }
 
-/**
- * Resolves `q.help.afterId` / `q.help.after` for a waiting quest, matching `stuckTick` semantics.
- * Follows `afterId` whenever resolvable (including cross-project `forIchor` links);
- * otherwise resolves `after` by quest number (preferring the same project for non-`forIchor` links,
- * falling back across all quests consistently with `stuckTick`).
- */
+/** An explicit identity is authoritative. Only old urgent repairs can cross workspaces. */
 export function resolveWaitDependency<Q extends WaitQuest>(
-  q: Pick<Quest, "project" | "help">,
+  q: Pick<Quest, "id" | "project" | "help">,
   lookup: WaitLookup<Q>,
 ): Q | undefined {
   const help = q.help
-  if (!help || help.after === undefined) return undefined
-  if (help.afterId) {
-    const byId = lookup.byId(help.afterId)
-    if (byId) return byId
+  if (!help) return
+  if (help.afterId !== undefined) {
+    const target = lookup.byId(help.afterId)
+    if (!target) return
+    if (help.forIchor) return target.fault === q.id ? target : undefined
+    return target.project === q.project ? target : undefined
   }
-  const quests = lookup.all()
-  if (!help.forIchor) {
-    const sameProject = quests.find(o => o.project === q.project && o.n === help.after)
-    if (sameProject) return sameProject
-  }
-  return quests.find(o => o.n === help.after)
+  if (help.forIchor || help.after === undefined) return
+  const matches = lookup.all().filter(o => o.project === q.project && o.n === help.after)
+  return matches.length === 1 ? matches[0] : undefined
 }
 
 /**
@@ -91,7 +80,15 @@ export function checkWaitChain<Q extends WaitQuest>(
     visited.add(cur.id)
     chain.push(cur.n)
 
-    cur = resolveActiveWaitTarget(cur, lookup)
+    const next: Q | undefined = resolveActiveWaitTarget(cur, lookup)
+    // A deleted endpoint ends the walk. Refuse to extend a conflicting chain
+    // until its own tick recovers it, without following either conflicting record.
+    const { help, project } = cur
+    if (!next && cur.state === "stuck" && help?.state === "waiting" && help.afterId !== undefined
+      && (lookup.byId(help.afterId) || lookup.all().some(o => o.project === project && o.n === help.after))) {
+      return { ok: false, why: "The saved wait conflicts with another quest. Retry after recovery." }
+    }
+    cur = next
   }
 
   return { ok: true, visited: [...visited] }

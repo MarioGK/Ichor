@@ -44,6 +44,7 @@ const makeQuest = (id: string, n: number, state: Quest["state"], overrides: Part
   goal: `Goal for quest ${n}`,
   words: [`Ask for quest ${n}`],
   state,
+  round: 1,
   at: NOW - 60_000 * (20 - n),
   ...overrides,
 })
@@ -168,6 +169,10 @@ try {
   onHello(owner.id)
 
   const qcKey = questChatKey(owner.id, "proj-a", "q-open")
+  for (const chat of ["proj-a", questChatKey(owner.id, "proj-a", "q-other"), questChatKey("u-other", "proj-a", "q-open")]) {
+    need(!enqueue({ person: owner.id, chat, target: () => questChatTarget("proj-a", "q-open"),
+      text: "Wrong destination", files: [] }).ok, "a mismatched chat cannot send to the quest")
+  }
   const resQuest = enqueue({
     person: owner.id,
     chat: qcKey,
@@ -188,6 +193,13 @@ try {
   sent.length = 0
   onHello(owner.id)
   need(sent.length === 1 && sent[0]!.questChat === "q-open", "reloaded outbox re-sends questChat intact")
+  onGot(rawSaved[0]!.id)
+
+  onClose()
+  storeMap.set("ichor.outbox", JSON.stringify([{ ...rawSaved[0]!, target: questChatTarget("proj-a", "q-other") }]))
+  sent.length = 0
+  onHello(owner.id)
+  need(sent.length === 0, "reloading a mismatched quest cannot redirect the queued message")
   onGot(rawSaved[0]!.id)
 
   // Ordinary workspace send must omit questChat.
@@ -224,6 +236,15 @@ need(
 )
 need(sayingKeys().includes("s-q2"), "unrelated questChat stream remains untouched")
 endSaying(["s-q2"])
+forgetSaying()
+
+// On reconnect a saved reply can arrive before its stream. Only suppress replays in that chat.
+const turn = NOW + 20
+replaces({ id: "saved-ws", project: projectA.id, turn, text: "Workspace reply" })
+takePiece({ key: "live-quest", project: projectA.id, questChat: qOpen.id, at: turn, text: "Quest reply" })
+need(sayingKeys().includes("live-quest"), "a saved workspace reply must not suppress a simultaneous quest stream")
+takePiece({ key: "replay-ws", project: projectA.id, at: turn, text: "Workspace reply" })
+need(!sayingKeys().includes("replay-ws"), "the saved workspace reply still suppresses its own replay")
 forgetSaying()
 
 // 7. QuestChatView renders only scoped messages, reachable summary toggle, composer when active, archived notice when locked.

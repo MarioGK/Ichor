@@ -36,7 +36,7 @@ export function repair(
   const judged = now.round - testRounds + (roundBump && extra.tested ? 1 : 0)
   if (roundBump && (extra.tested ? testRounds > TEST_ROUNDS : judged >= ROUNDS_MOST || (judged >= ROUNDS && !extra.allNew))) {
     const left = extra.findingNums?.length
-      ? { findings: extra.findingNums, ...(extra.files?.length ? { files: extra.files.slice(0, 40) } : {}) }
+      ? { findings: extra.findingNums, tested: !!extra.tested, ...(extra.files?.length ? { files: extra.files.slice(0, 40) } : {}) }
       : undefined
     return stuck(
       from,

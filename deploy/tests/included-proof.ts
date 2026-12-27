@@ -37,6 +37,14 @@ try {
   const plan = planProveAll([{ id: "q", tasks }], j)
   assert.deepEqual(plan.bases, [base, main], "Only the task already on main needs its original comparison")
   assert.deepEqual(plan.wants.map(w => w.before), [true, true])
+  const mixed = planProveAll([{ id: "q", tasks, comparisonMain: base }], j)
+  assert.deepEqual(mixed.bases, [base, main], "A verified quest base must not replace main for a pending task")
+  const blocked = planProveAll([{ id: "q", tasks, comparisonMain: "" }], j)
+  assert.deepEqual(blocked.bases, ["", ""], "An unverified range cannot bypass a missing comparison")
+  const followUp = { ...tasks[1]!, base: main }
+  const verified = planProveAll([{ id: "q", tasks: [tasks[0]!, followUp], comparisonMain: "" }], j)
+  assert.deepEqual(verified.bases, ["", main], "Only the task verified to fork from its saved base can proceed")
+  assert.deepEqual(verified.wants.map(w => w.before), [true, true])
   // During a conflict the Angel checks the quest alone against its fork point.
   git("checkout", "-q", "-b", "diverged", included)
   const follow = commit("independent")
@@ -44,6 +52,7 @@ try {
     cwd, encoding: "utf8", env: { ...process.env, MAIN: "main", COMMIT: follow, N: "10", PROOF_PARTS: `${included} ${follow}` },
   }))!
   assert.equal(own.main, included)
+  assert.equal(own.forks?.get(follow), included)
   const separate = planProveAll([{ id: "q", tasks: [tasks[0]!, task(2, follow, "test -f independent")] }], own)
   assert.deepEqual(separate.bases, [base, included], "A conflict must preserve the shipped task's comparison")
   assert.equal(git("rev-parse", "origin/main"), main)

@@ -1,3 +1,4 @@
+import { hasInbox, inboxNeeds } from "./decisions.ts"
 /** The frame of the page: which workspace is open, and what shows when there is nothing to show yet. */
 import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
@@ -10,7 +11,7 @@ import { escapeTarget, resolveView } from "./atlas/route.ts"
 import { markChatSeen } from "./atlas/seen.ts"
 import { CiteGoneBanner, CiteLayer, registerCiteHandler, type CiteTarget } from "./cite.tsx"
 import { Feast } from "./effects.tsx"
-import { Files } from "./filecard.tsx"
+import { Files } from "./file-host.tsx"
 import { Gate, NoGod, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
 import { Button, TipAnnouncer, ToastStack } from "./game/kit.tsx"
 import { later, loadRest, quiet } from "./game/later.tsx"
@@ -208,7 +209,7 @@ function useAskCount(): number {
     me: s.me, quest: s.quest, task: s.task, message: s.message,
     project: s.project, user: s.user, settings: s.settings,
   }))
-  return useMemo(() => liveNeeds(slice).length, [slice.me?.id, slice.me?.role, slice.quest, slice.task, slice.message, slice.project, slice.user, slice.settings])
+  return useMemo(() => inboxNeeds(slice.me, slice.project, liveNeeds(slice)).length, [slice.me?.id, slice.me?.role, slice.quest, slice.task, slice.message, slice.project, slice.user, slice.settings])
 }
 
 function GateHost() {
@@ -275,7 +276,7 @@ function App() {
   // An address that names a God that is not there says so, instead of showing another one.
   const missing = seen && route.at === "w" && !!route.id && !project && !guest
   const { id, activeRoute, page, questOpen, agentOpen, godOpen: godRouteOpen, atlas, view, showAtlas, showBoard, backTo, backLabel, backShort } = resolveView({
-    route: viewRoute, seen, guest, member, project, lastViews,
+    route: viewRoute, seen, guest, member, scopedInbox: hasInbox(me, projects), project, lastViews,
     world: projects.filter(p => !p.archived).length > 1,
   })
   // Track previous route for Back navigation on agent and God-turn pages.
@@ -378,12 +379,12 @@ function App() {
 
   return <>
   <NoticesHost />
-  <div className="app" data-page={page} data-view={view} data-pending={switching || route !== viewRoute || undefined}>
+  <div key={me?.id} className="app" data-page={page} data-view={view} data-pending={switching || route !== viewRoute || undefined}>
     <Menu route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {mainContent}
     {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} view={viewRoute.view} quest={viewRoute.quest} /></aside>}
     <PhoneBarHost route={route} view={view} project={project}
-      onOpenInbox={owner ? () => startSwitch(() => go("inbox")) : undefined} inboxActive={page === "inbox"} />
+      onOpenInbox={hasInbox(me, projects) ? () => startSwitch(() => go("inbox")) : undefined} inboxActive={page === "inbox"} />
     <ChatSeenTracker projectId={project?.id} active={chatShown} />
     <BackgroundLive value={true}>
       <NotifyHost route={route} page={page} view={view} project={project} />

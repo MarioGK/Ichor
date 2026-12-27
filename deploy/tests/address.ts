@@ -8,13 +8,20 @@ function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(
 const same = (a: unknown, b: unknown, what: string) => need(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`)
 
 const L = "0190000000010000000000aa", L2 = "0190000000020000000000bb", S = "0190000000030000000000cc", K = "0190000000040000000000dd", V = "0190000000050000000000ee"
+// Canonical uppercase TerraScale ULIDs, beside legacy IDs and equal local numbers.
+const U1 = "01ARZ3NDEKTSV4RRFFQ69G5FAV", U2 = "01BX5ZZKBKACTAV9WEVGEMMVRZ", U3 = "01CX5ZZKBKACTAV9WEVGEMMVRZ"
 const gods: Space[] = [
   { id: L2, name: "Lantern" }, { id: L, name: "Lantern", was: ["room-1"] }, { id: S, name: "São João & Cia." }, { id: K, name: "灯台" }, { id: V, name: "Settings" },
 ]
 const quests: (Numbered & { title: string })[] = [
+  { id: "pier", n: 1, project: L, title: "Pier" },
+  { id: "port", n: 1, project: S, title: "Port" },
   { id: "q83", n: 83, project: L, title: "Make deleting projects quick" },
   { id: "q84", n: 84, project: S, title: "Ação: põe o pão às 7h, já!" },
   { id: "q85", n: 85, project: L, title: "🔥" },
+  { id: U1, n: 86, project: L, title: "Upper harbor" },
+  { id: U2, n: 86, project: S, title: "Upper port" },
+  { id: U3, n: 1, project: K, title: "Upper lantern" },
 ]
 const there = (x: string) => words(x, gods, quests)
 const back = (x: string) => inner(x, gods, quests).to
@@ -43,10 +50,14 @@ for (const [at, said] of [
   [`w/${L}/quest/q85`, "/lantern/85"], [`w/${S}/quest/q84`, "/sao-joao-cia/84"], [`w/${L}/quest/gone`, "/lantern/quest/gone"],
   ["settings/models", "/settings/models"], ["settings/effects", "/settings/effects"], ["servers", "/servers"], ["skills", "/skills"], ["menu", "/menu"],
 ] as const) { same(there(at), said, at); same(back(said), at, said) }
-for (const file of ["src/web/a b.tsx", "docs/100%?.md", "x/#1/ü.ts"]) {
-  const at = changesHref({ at: "w", id: L }, "q83", "task:3", file, 12).slice(1), said = there(at)!
-  need(!said.includes("%2F") && !said.includes("#"), `A file in an address: ${said}`)
-  same(parsePlace(back(said)), parsePlace(at), said)
+for (const [project, id] of [[L, "q83"], [L, U1], [S, U2], [K, U3]] as const) {
+  for (const file of ["src/web/a b.tsx", "docs/100%?.md", "x/#1/ü.ts"]) {
+    const at = changesHref({ at: "w", id: project }, id, "task:3", file, 12).slice(1), said = there(at)!
+    need(!said.includes("%2F") && !said.includes("#"), `A file in an address: ${said}`)
+    const parsed = parsePlace(back(said))
+    same(parsed, parsePlace(at), said)
+    need(parsed && parsed.kind === "changes" && parsed.questId === id, `A task changes link keeps the exact quest ID ${id}: ${said}`)
+  }
 }
 same(parsePlace(back(there(agentHref({ at: "w", id: L }, "q83", "a/b c").slice(1))!)), { kind: "agent", scope: { at: "w", id: L }, questId: "q83", thread: "a/b c" }, "An agent with an odd name")
 
@@ -55,10 +66,47 @@ same(spoken("/lantern/83-an-older-title/changes/quest/a/b.ts?line=4", gods, ques
 same(spoken("/lantern/quest/q83/proof", gods, quests), "/lantern/83/proof", "Internal ID link")
 same(words(`w/${L}/quest/q83`, gods, quests.map(q => ({ ...q, title: "Private new title" }))), "/lantern/83", "Renaming a quest leaves its URL unchanged")
 
-// --- Only the number counts ---
+// --- Only the number within the named workspace counts ---
 for (const s of ["/lantern/83", "/lantern/83-", "/lantern/83-an-older-title", "/Lantern/83-make-del", "/lantern/83-make/"]) same(back(s), `w/${L}/quest/q83`, s)
-same(back("/lantern/84-x"), `w/${S}/quest/q84`, "A quest that is in another workspace")
+for (const visible of [quests, [...quests].reverse()]) {
+  for (const [slug, project, id] of [["lantern", L, "pier"], ["sao-joao-cia", S, "port"]] as const) {
+    const to = `w/${project}/quest/${id}`
+    for (const path of [`/${slug}/1`, `/${slug}/1-old`, `/${slug}/quest/${id}`]) {
+      same(inner(path, gods, visible), { to, found: true }, path)
+    }
+    const file = to + "/changes/task%3A3/src%2Fa.ts?line=7"
+    const canonical = spoken("/#" + file, gods, visible)
+    same(canonical, `/${slug}/1/changes/task:3/src/a.ts?line=7`, file)
+    same(inner(canonical, gods, visible), { to: file, found: true }, canonical)
+  }
+  for (const suffix of ["", "/proof", "/changes/quest/a.ts?line=2"]) {
+    const path = "/lantern/84-x" + suffix
+    same(inner(path, gods, visible), { to: `w/${L}/quest/84${suffix}`, found: false }, path)
+    same(spoken(path, gods, visible), path, "No redirect to another workspace")
+  }
+}
+same(spoken("/#r/room-1/quest/pier/proof", gods, quests), "/lantern/1/proof", "Old room Q1")
+same(inner("/lantern/1", gods, quests.filter(q => q.project === S)), { to: `w/${L}/quest/1`, found: false }, "Local Q1 filtered out")
 same(inner("/lantern/999-x", gods, quests), { to: `w/${L}/quest/999`, found: false }, "A quest that is not there")
+
+// --- Canonical uppercase IDs share local numbers with legacy IDs ---
+for (const [project, slug, id, n] of [[L, "lantern", U1, 86], [S, "sao-joao-cia", U2, 86], [K, "workspace", U3, 1]] as const) {
+  const inside = `w/${project}/quest/${id}`, said = `/${slug}/${n}`
+  same(words(inside, gods, quests), said, `A canonical ID uses its local number: ${id}`)
+  same(inner(said, gods, quests), { to: inside, found: true }, `A local number resolves to its canonical ID: ${id}`)
+  same(inner(`/${slug}/quest/${id}`, gods, quests), { to: inside, found: true }, `A full ID link keeps its exact case: ${id}`)
+  same(spoken(`/${slug}/quest/${id}`, gods, quests), said, `A full ID address: ${id}`)
+  same(spoken(`/#w/${project}/quest/${id}`, gods, quests), said, `An old full-ID bookmark: ${id}`)
+  const lower = id.toLowerCase()
+  same(back(`/${slug}/quest/${lower}`), `w/${project}/quest/${lower}`, `Wrong-case ID is not converted: ${id}`)
+  same(spoken(`/${slug}/quest/${lower}`, gods, quests), `/${slug}/quest/${lower}`, `Wrong-case ID stays unresolved: ${id}`)
+}
+same(inner("/lantern/86", gods, quests), { to: `w/${L}/quest/${U1}`, found: true }, "Lantern Q86 keeps its ULID beside Sao Joao Q86")
+same(inner("/sao-joao-cia/86", gods, quests), { to: `w/${S}/quest/${U2}`, found: true }, "Sao Joao Q86 keeps its ULID beside Lantern Q86")
+same(back(`/lantern/quest/${U2}`), `w/${L}/quest/${U2}`, "A link pairing Lantern with Sao Joao's ULID does not resolve")
+same(spoken(`/lantern/quest/${U2}`, gods, quests), `/lantern/quest/${U2}`, "No cross-workspace fallback for a canonical ID")
+same(spoken("/#r/room-1/quest/" + U1 + "/proof", gods, quests), "/lantern/86/proof", "Old room bookmark keeps the canonical ID")
+same(back(spoken("/lantern/86-old-title/changes/quest/a/b.ts?line=4", gods, quests)), `w/${L}/quest/${U1}/changes/quest/a%2Fb.ts?line=4`, "Old numbered file link opens Lantern's canonical Q86")
 
 // --- A new name ---
 {
@@ -66,6 +114,8 @@ same(inner("/lantern/999-x", gods, quests), { to: `w/${L}/quest/999`, found: fal
   const now = gods.map(p => p.id === L ? fresh : p)
   same([spaces(now).get(L), spaces(now).get(L2)], ["beacon", "lantern-2"], "A new name changes no other address")
   for (const s of ["/lantern/board", "/beacon/board"]) same(inner(s, now, quests).to, `w/${L}/board`, s)
+  same(spoken("/lantern/1-old/proof", now, quests), "/beacon/1/proof", "Former name keeps its own Q1")
+  same(inner("/lantern/84", now, quests), { to: `w/${L}/quest/84`, found: false }, "Former name cannot borrow a number")
   const later = [...now, { id: "0190000000100000000000ff", name: "Lantern" }]
   same(inner("/lantern", later, quests).to, `w/${L}`, "A later one does not take the old address away")
   const third = [...now, { id: "0190000000100000000000ff", name: "Beacon" }]
@@ -81,6 +131,7 @@ same(inner("/lantern/999-x", gods, quests), { to: `w/${L}/quest/999`, found: fal
 const guest = gods.filter(p => p.id === S)
 for (const s of ["lantern", "never-was"]) {
   same(inner(`/${s}`, guest, []), { to: `w/${s}`, found: false }, s)
+  same(inner(`/${s}/1`, guest, quests.filter(q => q.project === S)), { to: `w/${s}/quest/1`, found: false }, s)
   same(inner(`/${s}/83-x`, guest, quests.filter(q => q.project === S)), { to: `w/${s}/quest/83`, found: false }, s)
 }
 same(words(`w/${L}`, guest, []), undefined, "No words for a workspace that is not seen")
@@ -88,6 +139,7 @@ same(words(`w/${L}`, guest, []), undefined, "No words for a workspace that is no
 // --- Links from before ---
 for (const [was, said] of [
   [`/#w/${L}`, "/lantern"], [`#w/${L}/quest/q83/agent/th1`, "/lantern/83/agent/th1"], [`/#w/${L}/quest/q83/changes/quest/a%2Fb.ts?line=4`, "/lantern/83/changes/quest/a/b.ts?line=4"],
+  [`/#w/${S}/quest/${U2}`, "/sao-joao-cia/86"], [`/#w/${K}/quest/${U3}/proof`, "/workspace/1/proof"], [`/#r/room-1/quest/${U1}`, "/lantern/86"],
   ["/#r/room-1", "/lantern/chat"], ["/#r/room-1/quest/q83", "/lantern/83"], ["/#menu", "/menu"], ["/#", "/"], ["/", "/"], ["/#settings/github", "/settings/github"],
   [`/#w/gone/chat`, "/#w/gone/chat"], ["/lantern/83", "/lantern/83"],
 ] as const) same(spoken(was, gods, quests), said, was)
@@ -114,4 +166,4 @@ for (const p of ["/lantern", "/folder/a/b.md", "/lantern/83-x/changes/quest/src/
 for (const to of ["//evil.example", "/\\evil.example", "https://evil.example", "/.//evil.example", "/a/..//evil.example", "javascript:alert(1)", "/\tx", "/auth/logout", "/media/x", "", null, `/${"x".repeat(2_000)}`]) same(wayBack(to), "/", `${to}`)
 for (const to of ["/lantern/83-x?line=3", `/#w/${L}/chat`, "/settings/models"]) same(wayBack(to), to, to)
 
-console.log(`Addresses in words: ${routes.length} routes there and back, names, new names, old links and signing in.`)
+console.log(`Addresses in words: ${routes.length} routes there and back, names, new names, legacy and canonical IDs, old links and signing in.`)
