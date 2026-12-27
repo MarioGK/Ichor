@@ -29,7 +29,7 @@ function success(args: string[], legacy = false) {
 
 function rejected(...args: string[]) {
   const { out, err, code } = run(args)
-  assert(code > 0 && err.length > 0)
+  assert(code !== null && code > 0 && err.length > 0)
   assert.equal(out, "")
 }
 
