@@ -93,6 +93,7 @@ export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: 
     const rule = plannedRule(rules, t.rule)
     return {
       n, title, ...(plain && { plain }), brief, role: (["scout", "builder", "tester"] as const).find(r => r === t.role) ?? "builder" as const,
+      ...(t.role === "tester" && t.optionalMeasurement === true && { optionalMeasurement: true as const }),
       done_means: clean(t.done_means, FINDING_MAX) || "The brief is met and the checks of the repository pass.",
       ...(rule && { rule }),
       ...(prove.length && { prove }),
