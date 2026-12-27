@@ -12,6 +12,7 @@ import { modelList } from "../catalog.ts"
 import { atLimit, limitHit, limitSaid, recordModelError, recordModelFailure, resetAt } from "../models.ts"
 import { pictures, taskRoom } from "../proof.ts"
 import * as prompts from "../prompts.ts"
+import { oversizedProofAnswer, proofCommandLimit } from "../proof-command.ts"
 import { changesHome, hasRequiredTaskProof, mergeProve, readProve } from "../proving.ts"
 import { leftBehind } from "../behind.ts"
 import { leaves } from "../spread.ts"
@@ -498,6 +499,7 @@ async function step(questId: string, id: string) {
     void settle(done)
     return void leaveLane(nqSmall, rawSummary || "The builder found this is not a small change.", r.branch)
   }
+  if (oversizedProofAnswer(a.proof, now.tested ? a.commands : undefined)) return await again(proofCommandLimit, "answer")
   // A command of the plan was wrong itself, and here is the right one: no new plan for that.
   const fixes = now.tested ? readCommandFixes(a.commands, (fresh(q)?.proofs ?? []).flatMap(pr => pr.state === "bad" && pr.what.run ? [pr.what] : [])) : []
   if (fixes.length) { rightCommands(q, fixes); Object.assign(now, withCommands(now, fixes)) }

@@ -31,7 +31,7 @@ function borrowedFrom(q: Kept, t: KeptTask) {
       unsentCorrectionForThread(q, r.thread) || q.lostTasks?.some(x => x.n === t.n) ||
       q.agents?.some(a => a.n === t.n) || q.events?.some(e => e.n === t.n &&
         (e.what === "begun" || e.what === "again" || e.what === "lost" || (e.what === "step" && e.step === "start")))) return
-  const peers = tasksOf(q).filter(x => x.id !== t.id && x.run?.thread === r.thread)
+  const peers = (tasksOf(q) as KeptTask[]).filter(x => x.id !== t.id && x.run?.thread === r.thread)
   if (peers.some(x => x.state !== "done" || !x.run?.ended || x.run.server !== r.server || x.run.branch !== r.branch ||
       x.run.started > r.started)) return
   const owners = peers.filter(x => x.run?.started === r.started)
@@ -41,9 +41,18 @@ function borrowedFrom(q: Kept, t: KeptTask) {
       !sameGitObjectFormat(owner.commit, q.commit)) return
   // The task that first created the thread may itself have handed it down.
   const agent = q.agents?.find(a => a.thread === r.thread)
-  if (!agent?.n || agent.state !== "done" || agent.ended !== owner.run.ended || agent.server !== r.server ||
+  if (!agent?.n || agent.state !== "done" || agent.server !== r.server ||
       agent.branch !== r.branch || !peers.some(x => x.n === agent.n) ||
       !new RegExp(`^ichor/q${q.n}-${agent.n}-[a-z0-9]+$`).test(r.branch)) return
+  // Agent history has one entry per thread. A second task can reuse the
+  // original builder for proof only, leaving that first end time unchanged.
+  if (agent.ended !== owner.run.ended) {
+    const first = peers.find(x => x.n === agent.n)
+    if (!parked.unsentRepair || peers.length !== 2 || !first?.run?.ended || first.n >= owner.n ||
+        first.run.started !== agent.started || first.run.ended !== agent.ended || first.run.ended > owner.run.started ||
+        first.commit !== owner.commit || first.proved !== first.commit || owner.proved !== owner.commit ||
+        owner.role !== "repair" || r.seenCount !== 1 || !r.seen || !get("server", r.server)) return
+  }
   // Only these paths in sendBack precede tellRun. An exception during a
   // submission can also leave tries at zero, so absence of a receipt is insufficient.
   const said = parked.said && answer<{ done?: boolean; result?: string }>(parked.said)
@@ -80,6 +89,7 @@ export async function detachBorrowedRun(p: Project, q: Kept, t: KeptTask) {
     if (!revision && (!t.parked?.unsentRepair || !s.load?.online || !readableWorker(s, p))) return false
     const thread = (await writerDetails(s, r.thread).catch(() => undefined))?.thread
     if (thread?.status !== "completed" || thread.activeRunId || thread.branch !== r.branch || !thread.worktreePath) return false
+    if (r.seenCount !== undefined && thread.runCount !== r.seenCount + 1) return false
     if (revision) {
       const files = await writerSnapshot(s, p.id, p.url, r.branch!, thread.worktreePath, "", true).catch(() => undefined)
       if (files?.changed !== false || files.saved !== owner.commit) return false

@@ -14,6 +14,7 @@ import {
   formatProofText,
   verdict,
 } from "./proof-evidence.ts"
+import { proofCommandLimit, tooLongCommand } from "./proof-command.ts"
 import { proofShell } from "./proof-shell.ts"
 import { orderProofs } from "./proof-order.ts"
 import { worker } from "./server-role.ts"
@@ -1714,10 +1715,12 @@ function cleanStr(x: unknown, max: number): string {
   return hide(x.trim().slice(0, max * 2)).trim().slice(0, max)
 }
 
-function parseProveEntry(raw: unknown): { ok: true; entry: Prove } | { ok: false } {
+function parseProveEntry(raw: unknown): { ok: true; entry: Prove } | { ok: false; why?: string } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false }
   const r = raw as Record<string, unknown>
-  const runCmd = cleanStr(r.run, 2_000)
+  if (tooLongCommand(r.run)) return { ok: false, why: proofCommandLimit }
+  const runCmd = typeof r.run === "string" ? hide(r.run.trim()).trim() : ""
+  if (tooLongCommand(runCmd)) return { ok: false, why: proofCommandLimit }
   const picture = cleanStr(r.picture, 300)
   const page = cleanStr(r.page, 500)
   const kinds = Number(!!runCmd) + Number(!!picture) + Number(!!page)
@@ -1815,7 +1818,7 @@ export function planProofProblems(rawTasks: unknown, maxTasks = 20, rawTests?: u
       for (let j = 0; j < Math.min(rawProof.length, PROOF_MAX); j++) {
         const parsed = parseProveEntry(rawProof[j])
         if (!parsed.ok) {
-          problems.push(`task ${num}, proof ${j + 1}: must have exactly one of run, picture, or page`)
+          problems.push(`task ${num}, proof ${j + 1}: ${parsed.why ?? "must have exactly one of run, picture, or page"}`)
         } else if (parsed.entry.run && changesHome(parsed.entry.run)) {
           problems.push(`task ${num}, proof ${j + 1}: must not change HOME (then mise does not find bun)`)
         }
@@ -1833,7 +1836,7 @@ export function planProofProblems(rawTasks: unknown, maxTasks = 20, rawTests?: u
     for (let j = 0; j < Math.min(rawProof.length, PROOF_MAX); j++) {
       const parsed = parseProveEntry(rawProof[j])
       if (!parsed.ok) {
-        problems.push(`task ${num}, proof ${j + 1}: must have exactly one of run, picture, or page`)
+        problems.push(`task ${num}, proof ${j + 1}: ${parsed.why ?? "must have exactly one of run, picture, or page"}`)
       } else {
         if (parsed.entry.run && changesHome(parsed.entry.run)) {
           problems.push(`task ${num}, proof ${j + 1}: must not change HOME (then mise does not find bun)`)
