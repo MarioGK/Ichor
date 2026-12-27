@@ -348,7 +348,7 @@ for (const cities of CITY_COUNTS) {
       // Empty note when 0 cities
       if (cities === 0) {
         need(bodyHtml.includes('class="atlas-empty-note"'), `${label}: missing empty note for 0 cities`)
-        need(bodyHtml.includes("No cities yet. The first Leader founds one."), `${label}: wrong 0-cities-with-quests note`)
+        need(bodyHtml.includes("No active cities right now. New work opens one."), `${label}: wrong 0-cities-with-quests note`)
       } else {
         need(!bodyHtml.includes('class="atlas-empty-note"'), `${label}: unexpected empty note when cities exist`)
       }
