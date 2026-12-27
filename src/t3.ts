@@ -251,6 +251,7 @@ export type ThreadMessage = {
 }
 
 type ShownThread = {
+  activeRunId?: string | null
   threadId?: string
   projectId?: string
   title?: string
@@ -281,6 +282,12 @@ export type ThreadShown = {
   error?: unknown
 }
 
+/** Ownership needs a fresh, strict show, never the cached worker feed. */
+export async function writerDetails(s: Server, id: string, observe = false) {
+  const d = await show(s, id, 1, 20_000, true, observe)
+  if ("thread" in d && d.thread.threadId === id && Array.isArray(d.messages)) return d
+}
+
 async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict = false, observe = false): Promise<ThreadShown | Ran> {
   // One remote request, with optional read-only evidence after a successful show.
   const command = `"$T3" thread show "$ID" --messages "$N" --json`
@@ -292,6 +299,8 @@ async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict
   const d = read(split < 0 ? r.out : r.out.slice(0, split)) as ThreadShown | undefined
   if (d?.thread && observe) {
     const evidence = split < 0 ? undefined : read(r.out.slice(split + marker.length))
+    // Check identity before the allowlist drops projection-only fields.
+    if (strict && evidence?.runId !== undefined && evidence.runId !== d.thread.activeRunId) return r
     d.provider = !d.thread.threadId || d.thread.threadId === thread ? providerSignal(evidence, d.thread.runCount) : undefined
   }
   return d?.thread && (!strict || (r.ok && !r.lost && !d.error)) ? d : r
