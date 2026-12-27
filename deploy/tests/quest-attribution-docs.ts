@@ -32,3 +32,30 @@ for (const page of ["quests.md", "conversation.md"]) {
 }
 
 console.log("Both guides cover quest attribution, recorded times, privacy and focused checks.")
+
+const navigation = readFileSync(resolve(guides, "navigation.md"), "utf8")
+const history = navigation.split(/\n\s*\n/).find(part => part.includes("**Jump to quests**"))
+assert.ok(history, "navigation.md must explain the History shortcut")
+for (const topic of [
+  /Jump to quests[^.]*Enter[^.]*focus to Single quests/i,
+  /expand a row[^.]*tap[^.]*tab to .*Show details for quest[^.]*Enter or Space/i,
+  /original requester[^.]*name[^.]*time they sent the wish/i,
+  /verified human creator[^.]*name[^.]*time the quest was created/i,
+  /contributor[^.]*name[^.]*time each retained refinement was recorded/i,
+  /same .*evidence and privacy rules as Details/i,
+  /omits entries when evidence is missing or private/i,
+  /never guesses who acted on older quests/i,
+  /no one credit for automatic actions/i,
+]) assert.match(history, topic, `History must explain ${topic}`)
+
+for (const href of ["../../src/web/game/history.tsx", "../../deploy/tests/history-attribution.ts"]) {
+  assert.ok(history.includes(`](${href})`), `History must link ${href}`)
+  assert.ok(existsSync(resolve(guides, href)), `Missing History link target: ${href}`)
+}
+const heading = "Who requested and refined the quest"
+const anchor = heading.toLowerCase().replaceAll(" ", "-")
+assert.ok(history.includes(`](quests.md#${anchor})`), "History must link the quest attribution guide")
+assert.ok(readFileSync(resolve(guides, "quests.md"), "utf8").split("\n").includes(`### ${heading}`),
+  "The linked quest attribution heading must exist")
+
+console.log("History covers contributor lookup, recorded times and the same privacy limits as Details.")
