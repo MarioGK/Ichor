@@ -6,13 +6,28 @@
 
 Open the workspace’s **Models** settings. The God handles conversation, a Leader plans, the party executes tasks, helpers assist with checks and an Angel reviews. Start with a preset or pick individual role models. The [preset definitions](../../src/model-sets.ts) contain the current provider routes and thinking levels. A provider route matters even when two accounts offer the same model name.
 
-The Angel defaults to **DeepSeek V4.1 Flash** through OpenCode Go on beta. Choose another reviewer under **Models → Angel** or override it for one quest. Changes apply to the next review. A [restart](../../src/angel-model.ts) or preset keeps your saved reviewer. With **Go on with another** enabled, a model limit or overload can switch the review to an allowed Angel alternative. Reviews stay on beta and wait if it is full or lacks provider access. Verify [model selection](../../deploy/tests/flash-angel.ts), [dispatch](../../deploy/tests/flash-angel-dispatch.ts) and [review recovery](../../deploy/trials/flash-angel-recovery.ts).
+The Angel defaults to **DeepSeek V4.1 Flash** through OpenCode Go on beta. Choose another reviewer under **Models → Angel** or override it for one quest. Changes apply to the next review. A [restart](../../src/angel-model.ts) and the **Balanced** and **Best** presets keep your saved reviewer. With **Go on with another** enabled, a model limit or overload can switch the review to an allowed Angel alternative. Reviews stay on beta and wait if it is full or lacks provider access. Verify [model selection](../../deploy/tests/flash-angel.ts), [dispatch](../../deploy/tests/flash-angel-dispatch.ts) and [review recovery](../../deploy/trials/flash-angel-recovery.ts).
 
-[OpenCode](../../deploy/tests/opencode-routes.ts) offers **DeepSeek V4.1 Flash** through OpenCode Go and **GLM 5.4** through Z.ai Coding Plan. The picker shows Flash once, preferring CLI Proxy when available. Existing direct and API proxy selections keep their original accounts. You can assign OpenCode Go DeepSeek V4.1 Flash directly to any workspace role or quest override when a current server lists it, while automatic limit fallback on non-DeepSeek roles still skips DeepSeek. The [Angel picker](../../deploy/tests/angel-picker.ts) shows models available on beta.
+[OpenCode](../../deploy/tests/opencode-routes.ts) offers **DeepSeek V4.1 Flash** and **GLM 5.3 Fast** through OpenCode Go and **GLM 5.4** through Z.ai Coding Plan. The picker shows Flash once, preferring CLI Proxy when available. Existing direct and API proxy selections keep their original accounts. You can assign OpenCode Go DeepSeek V4.1 Flash directly to any workspace role or quest override when a current server lists it, while automatic limit fallback on non-DeepSeek roles still skips DeepSeek. The [Angel picker](../../deploy/tests/angel-picker.ts) shows models available on beta.
 
 Search across providers or use favorites. The [maker logos](../../src/web/brand/provider-logo.tsx) follow the model from the picker to chat. When a model uses another provider, look for the route beside **via**. Use [Another one](../../deploy/tests/model-picker-fit.ts) beside search to type a model directly. Select a supported thinking level when available. On a phone, check the saved selection after the picker closes. A visible unavailable model may need setup. See [picker behavior](../model-picker.md).
 
 The owner can use **Teach models** globally or per workspace to express which work should use which models, try the rules and control allowed choices. The workspace selection, allowed alternatives, quest-specific choices and actual provider availability all matter. Check the model recorded on the task when diagnosing an unexpected choice.
+
+## Apply Saving
+
+In **Settings → Models → Ready sets**, choose [Saving](../../src/saving-set.ts) to preview the available choices. **Use this set** replaces the primary and ordered alternatives for the four roles below, including any custom Angel. **Cancel** leaves the workspace untouched. Helpers, quest overrides and the workspace’s [switching policy](#why-work-waits) stay as they were.
+
+| Role | First choice | Alternatives in order |
+| --- | --- | --- |
+| God | Astra 6.3 | Opus 5.6 |
+| Leader | Astra 6.3 | Opus 5.6, GLM 5.4 |
+| Party | DeepSeek V4.1 Flash | Astra 6.3, Opus 5.6 |
+| Angel | DeepSeek V4.1 Flash | GLM 5.3 Fast |
+
+Saving skips unavailable choices and keeps a role’s settings if none fit. The Angel requires Flash on beta before you can apply Saving. If beta lacks GLM 5.3 Fast, the preview shows no Angel backup. Reapply Saving when that model becomes available. With **Go on with another**, a limit or overload triggers the next eligible alternative. If both Angel models are busy, the review waits.
+
+See the [preview and save controls](../../src/web/model-settings.tsx), [fallback checks](../../deploy/tests/saving-set.ts) and [touch and reload checks](../../deploy/tests/saving-page.ts).
 
 ## Choose how a model receives voice
 

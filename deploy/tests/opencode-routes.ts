@@ -1,7 +1,7 @@
 /** A stale catalog can contain many OpenCode models and three routes for Flash. */
 import { deepStrictEqual, equal, throws } from "node:assert/strict"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { modelChoices, OPEN_CODE_GLM } from "../../src/model-list.ts"
+import { modelChoices, GLM_53_FAST, OPEN_CODE_GLM } from "../../src/model-list.ts"
 import { API_FLASH, FLASH_ANGEL, OPEN_CODE_FLASH } from "../../src/model-sets.ts"
 
 const home = mkdtempSync("/tmp/ichor-opencode-routes-")
@@ -15,8 +15,8 @@ try {
     "opencode/deepseek/deepseek-v4.1-flash", "opencode/cliproxy/opencode-go/deepseek-v4.1-flash-other",
   ]
   const routes = [OPEN_CODE_FLASH, API_FLASH, FLASH_ANGEL]
-  const cached = [...excluded, ...routes, OPEN_CODE_GLM].map(key => ({
-    key, id: key.slice(key.indexOf("/") + 1), name: key, maker: key === OPEN_CODE_GLM ? "Z.ai" : "DeepSeek", favorite: true, levels: ["high"],
+  const cached = [...excluded, ...routes, GLM_53_FAST, OPEN_CODE_GLM].map(key => ({
+    key, id: key.slice(key.indexOf("/") + 1), name: key, maker: key === OPEN_CODE_GLM || key === GLM_53_FAST ? "Z.ai" : "DeepSeek", favorite: true, levels: ["high"],
   }))
   writeFileSync(home + "/models.json", JSON.stringify({ v: 1, servers: [{
     id: "delta", at: Date.now(), ok: true, more: 20,
@@ -29,7 +29,7 @@ try {
   const { allowModel, setTeach } = await import("../../src/taught.ts")
   const { modelsFor } = await import("../../src/model-view.ts")
   const choices = modelsFor({ id: "owner", owner: true })!.models.map(m => m.key).sort()
-  deepStrictEqual(choices, [FLASH_ANGEL, OPEN_CODE_GLM])
+  deepStrictEqual(choices, [FLASH_ANGEL, GLM_53_FAST, OPEN_CODE_GLM])
   for (const candidate of excluded) {
     equal(canRun("delta", candidate), false)
     throws(() => model(candidate + ":high"), /Z.ai Coding Plan/)
@@ -37,7 +37,7 @@ try {
     throws(() => setTeach({ rules: [{ id: "bad", model: candidate, for: "work", name: "Old", examples: [] }] }), /Z.ai Coding Plan/)
     throws(() => setStar(candidate, true), /Z.ai Coding Plan/)
   }
-  for (const candidate of [...routes, OPEN_CODE_GLM, "codex/gpt-6.3-astra", "custom/other", "openrouter/deepseek/deepseek-v4.1-flash"]) {
+  for (const candidate of [...routes, GLM_53_FAST, OPEN_CODE_GLM, "codex/gpt-6.3-astra", "custom/other", "openrouter/deepseek/deepseek-v4.1-flash"]) {
     equal(model(candidate + ":high"), candidate + ":high")
     equal(canRun("delta", candidate), true)
   }

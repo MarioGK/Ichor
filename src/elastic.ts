@@ -14,6 +14,7 @@ import { upcoming, releaseCandidate } from "./rent-demand.ts"
 import * as a37 from "./agent37.ts"
 import * as agents from "./agents.ts"
 import { origin } from "./auth.ts"
+import { inspectT3, parkedWork } from "./parked-rental.ts"
 import { ready } from "./github.ts"
 import * as home from "./home.ts"
 import * as relay from "./relay.ts"
@@ -114,7 +115,11 @@ const real = (i: a37.Instance): Size | undefined => i.resources && { type: (i.ty
 /** It was made before the newest image, so it lacks tools or has older ones. */
 const oldImage = (s: Machine) => template(s.rented.key) !== PLAIN && s.rented.from !== template(s.rented.key)
 /** The owner chose another size since it was made, or there is a newer image with all tools. It is used up to its next sleep, and then a new one takes its place. */
-const otherSize = (s: Machine) => { if (oldImage(s)) return true; const a = size(s), b = s.rented.more ? MORE : wish(s.rented.project); return (a.type ?? "default") !== b.type || a.cpu !== b.cpu || a.memory_gb !== b.memory_gb }
+const differentSize = (s: Machine, disk = false) => {
+  const a = size(s), b = s.rented.more ? MORE : wish(s.rented.project)
+  return (a.type ?? "default") !== b.type || a.cpu !== b.cpu || a.memory_gb !== b.memory_gb || (disk && a.disk_gb !== b.disk_gb)
+}
+const otherSize = (s: Machine) => oldImage(s) || differentSize(s)
 
 type Count = { day: number; month: number }
 const ledger = { at: 0, of: new Map<string, Count>() }
@@ -637,15 +642,21 @@ export async function controlRental(id: string, action: "wake" | "sleep") {
   }
   const l = lane(project)
   // An older disk with unsaved work can still be backed up at its own price.
-  const recovery = !!s.rented.why && otherSize(s)
+  const recovery = !otherSize(s) ? undefined : s.rented.why ? "backup" : "parked"
   const eligible = () => {
     if (l.busy) throw new Error("Another machine is changing. Try again in a moment.")
     if (!s.rented.size) throw new Error("The hourly price is unknown.")
     const p = get("project", project)
-    if (!p || p.archived || !takes(p, s) || (!recovery && otherSize(s))) throw new Error("This machine no longer matches the workspace settings.")
+    if (!p || p.archived || !takes(p, s) || (!recovery && otherSize(s)) ||
+        (recovery === "parked" && (!oldImage(s) || differentSize(s, true) || !parkedWork(s, p)))) {
+      throw new Error("This machine no longer matches the workspace settings.")
+    }
     if (halted || settings().rent_state?.halted || !rentOf(project).on) throw new Error("Renting is off for this workspace.")
     const current = get("server", id)?.rented
-    if (current?.state !== "asleep" || current.instance !== s.rented.instance || current.why !== s.rented.why || current.key !== s.rented.key || current.project !== project || JSON.stringify(current.size) !== JSON.stringify(s.rented.size)) {
+    if (current?.state !== "asleep" || current.instance !== s.rented.instance || current.why !== s.rented.why ||
+        current.made !== s.rented.made || current.from !== s.rented.from || current.idle_since !== s.rented.idle_since ||
+        current.more !== s.rented.more || current.key !== s.rented.key || current.project !== project ||
+        JSON.stringify(current.size) !== JSON.stringify(s.rented.size)) {
       throw new Error("This machine changed. Check its status and price again.")
     }
   }
@@ -674,19 +685,28 @@ async function wake(l: Lane, s: Machine, opts: Timing, reason: "recovery" | "wak
   return startSleeping(l, s, opts)
 }
 
-async function startSleeping(l: Lane, s: Machine, opts: Timing, recovery = false) {
+async function startSleeping(l: Lane, s: Machine, opts: Timing, recovery?: "backup" | "parked") {
   const id = s.rented.instance, k = s.rented.key
   l.refused = undefined
   a37.wanted.delete(id)
   // What it had before the sleep is over. The setup gives it a new token.
   relay.revoke(id)
-  change(s.id, { on: false }, { state: "making", idle_since: undefined, shop: undefined, net: undefined, answers: undefined })
+  change(s.id, { on: false }, { state: "making", idle_since: undefined, shop: undefined, net: undefined, answers: undefined,
+    recoveryUntil: recovery === "parked" ? Date.now() + 10 * 60_000 : undefined })
   try {
     const time = clock(`${s.id} woke`)
     await a37.start(k, id)
     await started(k, id)
     time.part("start")
-    if (recovery) {
+    if (recovery === "parked") {
+      const t3 = await a37.exec(id, inspectT3, {}, "", 90_000)
+      if (!t3.ok || !/^@recovery-t3$/m.test(t3.out)) throw new Error("T3 did not answer on the original machine.")
+      if (!halted) await attachAgent(s.id, id, opts)
+      change(s.id, { on: false }, { state: "awake", recovered: true, drain: true })
+      l.problem = undefined
+      return
+    }
+    if (recovery === "backup") {
       // Only the short-lived backup pass. No setup, model access or new work on the old image.
       change(s.id, { on: false }, { state: "awake", recovered: true })
       return rest(s.id, "force")
@@ -727,13 +747,13 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
     relay.revoke(s.rented.instance, "park")
     if (r.ok && "copies" in r && r.copies) copies = r.copies
     unsaved = r.ok ? undefined : `It is kept: ${r.why ?? "its work could not be saved."}`
-    if (how === "idle" && inUse(id)) return change(id, { on: true }, { idle_since: undefined })
+    if (how === "idle" && inUse(id)) return change(id, { on: s.rented.recoveryUntil === undefined }, { idle_since: undefined })
   }
   await net.leave(s.rented.instance, get("server", id)?.rented?.net?.ip)
-  if (how === "idle" && inUse(id)) return change(id, { on: true }, { idle_since: undefined, net: undefined })
+  if (how === "idle" && inUse(id)) return change(id, { on: s.rented.recoveryUntil === undefined }, { idle_since: undefined, net: undefined })
   // Said before the call, so that nothing wakes it with a command meanwhile.
   use.forget(id)
-  change(id, { load: undefined }, { state: "asleep", drain: undefined, job: undefined, net: undefined, idle_since: Date.now(), why: unsaved })
+  change(id, { load: undefined }, { state: "asleep", drain: undefined, recoveryUntil: undefined, job: undefined, net: undefined, idle_since: Date.now(), why: unsaved })
   agents.drop(id)
   a37.wanted.delete(s.rented.instance)
   try { await a37.sleep(s.rented.key, s.rented.instance) } catch (e) {
@@ -949,6 +969,15 @@ function laneTick(l: Lane, { p, upcomingWork, request }: Shortage, now: number, 
   for (const s of list.filter(s => s.rented.state === "awake")) {
     // Hardly used for some minutes: it takes nothing new, its agents go on elsewhere after their turn, and it sleeps. Work that waits opens it again.
     const part = use.full(s.id, now), tested = shopJobs().some(j => j.server === s.id)
+    // An owner wake for a parked checkout cannot be converted to capacity, even on an image rollback.
+    if (s.rented.recoveryUntil !== undefined) {
+      const project = get("project", l.id)
+      if (!spent && !halted && r.on && s.rented.recoveryUntil > now && project && !project.archived &&
+          takes(project, s) && !differentSize(s, true) && parkedWork(s, project)) continue
+      if (!spent && !halted && inUse(s.id)) continue
+      if (now - l.failed > Math.min(retryMs, 30_000)) step(l, () => rest(s.id, spent || halted ? "force" : "idle"))
+      return
+    }
     // It is awake and paid, so nobody else is woken for that work.
     if (s.rented.drain && p && takes(p, s) && !oldImage(s)) return change(s.id, { on: true }, { drain: undefined })
     // One that always has work never sleeps, and so would never be replaced. One after the other finishes what it has, and the next work gets a new one.
@@ -1055,7 +1084,7 @@ function tick(opts: Timing) {
   }
   if (!halted && !missing() && all("project").some(p => !p.archived && rentOf(p.id).on)) imageTick(now, keyIds(), tryImage)
   answers.look(now)
-  net.look(now, machines().filter(s => s.rented.state === "awake"))
+  net.look(now, machines().filter(s => s.rented.state === "awake" && s.rented.recoveryUntil === undefined))
   const demand = rentOf().on && rentOf().adaptive && !halted && machines().length ? upcoming(all("quest"), all("task")) : new Map<string, number>()
   for (const s of awakeOnes) if (s.on && !s.load && !measuringSince.has(s.id)) measuringSince.set(s.id, now)
   for (const id of measuringSince.keys()) {
