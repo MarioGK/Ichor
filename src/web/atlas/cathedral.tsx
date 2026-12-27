@@ -3,24 +3,14 @@
  * Pure deterministic layout (zero host globals) plus original crisp-edge pixel-art SVG.
  */
 import { memo, useMemo, type CSSProperties, type RefObject } from "react"
-import type { Quest } from "../../types.ts"
 import { svgUrl } from "../game/art.tsx"
 import { Glyph } from "../game/kit.tsx"
 import { CONTROLS_H, type Box, type WorldLayout } from "./cities.ts"
+import type { CathedralReview } from "./cathedral-model.ts"
 import { skyline } from "./sky.ts"
 import { textWidth } from "./text-width.ts"
 
-export type CathedralReview = {
-  quest: Quest
-  state: "reviewing" | "waiting" | "failed"
-  active: boolean
-  round: number
-  proven: number
-  total: number
-  pending: number
-  failed: number
-  detail: string
-}
+export type { CathedralReview }
 
 export type CathedralTone = "calm" | "wait" | "run" | "failed"
 

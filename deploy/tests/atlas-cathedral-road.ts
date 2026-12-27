@@ -57,6 +57,7 @@ for (const [name, width, height, count] of [
   ["reference", 1325, 840, 2], ["empty", 360, 414, 0], ["ordinary", 390, 558, 4],
   ["expanded", 1440, 900, 6], ["grid", 360, 518, 24], ["full grid", 390, 518, 26],
   ["short", 360, 280, 3], ["narrow", 270, 480, 2], ["river", 900, 700, 0],
+  ["landscape", 768, 360, 4], ["phone bend", 390, 558, 5],
 ] as const) {
   const cities = Array.from({ length: count }, (_, i) => ({
     ...base.cities[i % base.cities.length]!, id: String(i), slot: name === "reference" && i === 1 ? 11 : i,
@@ -98,12 +99,17 @@ for (const [name, width, height, count] of [
   const { ground, sun } = skyline(layout.width, layout.height + CONTROLS_H)
   const walls = layout.cities.flatMap(({ box, art }) => [box, { ...art, x: box.x + art.x, y: box.y + art.y }])
   if (sky) walls.push(sun)
-  walls.push(box, { ...art, x: box.x + art.x, y: box.y + art.y, h: end.y - box.y - art.y })
+  const cathedralWalls = [box, { ...art, x: box.x + art.x, y: box.y + art.y, h: end.y - box.y - art.y }]
+  walls.push(...cathedralWalls)
   const hub = { x: home.box.x + home.art.x, y: home.box.y + home.art.y, w: home.art.w, h: home.art.h }
   const touches = (p: Point, r: Box) => p.x >= r.x && p.x <= r.x+r.w && p.y >= r.y && p.y <= r.y+r.h
   const roads = network.layout.roads
   assert.deepEqual(roads.map(r => r.id), layout.roads.map(r => r.id))
-  for (const road of roads) assert.ok(html.includes(`d="${road.d}"`))
+  for (const road of roads) {
+    assert.ok(html.includes(`d="${road.d}"`))
+    assert.ok(!sample(road.d).some(p => cathedralWalls.some(r => inside(p, r))),
+      `${name}: city road ${road.id} crosses the Cathedral`)
+  }
   if (roads.length) {
     assert.ok(roads.some(r => {
       const route = sample(r.d)

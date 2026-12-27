@@ -142,24 +142,24 @@
 }
 .atlas-party-overflow {
   position: absolute;
-  top: var(--space-2);
-  left: var(--space-2);
+  bottom: var(--space-1);
+  left: 56px;
   z-index: 9;
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   align-items: flex-start;
   gap: var(--space-1);
-  max-width: calc(100% - var(--space-2) * 2);
+  max-width: calc(100% - 64px);
+  max-height: 100%;
   pointer-events: none;
 }
 .atlas-overflow-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-1);
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 var(--space-2);
+  width: var(--tap);
+  min-height: var(--tap);
+  padding: 0;
   border: 1px solid var(--seam-2);
   background: color-mix(in srgb, var(--ground) 92%, transparent);
   color: var(--text);
@@ -180,8 +180,8 @@
   list-style: none;
   margin: 0;
   padding: 0;
-  width: min(268px, calc(100vw - var(--space-2) * 2));
-  max-height: min(320px, calc(100vh - 220px));
+  width: min(268px, calc(100vw - 64px));
+  max-height: min(320px, calc(100% - 56px));
   overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--seam-2);

@@ -26,6 +26,9 @@ export const PLAN_TASKS_MAX = 20
 
 /** Fields that types.ts does not name. The store keeps them with the rest of the document. */
 export type Kept = Quest & {
+  /** Added task number identifies the revision, even for the same Git tree. */
+  reviewTask?: number
+  reviewAddition?: string
   voiceHold?: {
     state: Quest["state"]
     unknown?: string

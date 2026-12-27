@@ -3,7 +3,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Message, Quest } from "../../src/types.ts"
 import {
-  attach, enqueue, onClose, onGot, onHello, onRefused, removeQueued, type OutboxItem,
+  attach, enqueue, hasVolatile, onClose, onGot, onHello, onRefused, removeQueued, type OutboxItem,
 } from "../../src/web/outbox.ts"
 import { project, quests } from "../made-up.ts"
 
@@ -36,7 +36,9 @@ try {
   assert.equal(sending(), id)
   onRefused(id, "refused", false)
   assert.equal(sending(), "")
+  assert.ok(hasVolatile(), "Automatic updates must keep rejected messages without a stored copy")
   removeQueued(id)
+  assert.equal(hasVolatile(), false)
   assert.ok(enqueue(input).ok)
   const next = sent.at(-1)!
   assert.equal(sending(), next)
@@ -63,6 +65,7 @@ const stages = (over: Partial<Input>) => rows(over).map(r => [r.id, r.stage])
 
 const outbox = [second, first, first]
 assert.deepEqual(stages({ outbox }), [["a", "waiting"], ["b", "waiting"]])
+assert.deepEqual(stages({ outbox: [{ ...second, at: first.at }, first] }), [["b", "waiting"], ["a", "waiting"]])
 assert.deepEqual(stages({ outbox, sendingId: "a" }), [["a", "sending"], ["b", "waiting"]])
 const refused = { ...first, wrong: "private transport details" }
 assert.deepEqual(stages({ outbox: [refused, second], sendingId: "b" }), [["a", "failed"], ["b", "sending"]])

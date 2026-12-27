@@ -467,7 +467,12 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   sends.set(readerKey(chat), submit)
   const send = () => {
     field.current?.focus({ preventScroll: true })
-    if (sendWhenSpoken(chat)) return
+    if (sendWhenSpoken(chat, takeId => {
+      // Upload progress and the recording itself may change while speech finishes.
+      const keys = (draft: Box) => draft.files.filter(f => f.takeId !== takeId).map(f => f.key).join(",")
+      const now = box(chat)
+      return now.re === b.re && getDraftCites(chat) === cites && keys(now) === keys(b)
+    })) return
     submit()
   }
 

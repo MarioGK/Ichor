@@ -8,7 +8,7 @@
  * - aria-labels on map section, Cities list, citadel, each city, and polite live region
  * - empty-world notes for 0 cities + 0 quests (active & archived) and 0 cities + quests
  * - citadel renders in all three states (whole, night, cracked) and all three stages (young, rising, grown)
- * - no font under 12 px, data-quest only on party captions, world-map.css has reduced-motion (:root:not([data-motion="anyway"])),
+ * - no font under 12 px, data-quest only on party buttons and captions, world-map.css has reduced-motion (:root:not([data-motion="anyway"])),
  *   hidden-page pause, touch-action: none on stage only, no filter/blur, and no light styles
  */
 import { readFileSync } from "node:fs"
@@ -315,11 +315,14 @@ for (const cities of CITY_COUNTS) {
       // A lone party may display its title. Static places never carry individual quest labels.
       const visibleText = unescapeHtml(bodyHtml.replace(/<span class="atlas-journey-title">[^<]*<\/span>/g, "").replace(/<[^>]+>/g, ""))
       for (const [tag] of bodyHtml.matchAll(/<[^>]+\bdata-quest="[^"]*"[^>]*>/g)) {
-        need(readAttr(tag, "class") === "atlas-journey-label" && readAttr(tag, "data-motion-caption") === "party"
-          && quests.some(q => q.id === readAttr(tag, "data-quest")), `${label}: quest marker outside a party caption`)
+        const id = readAttr(tag, "data-quest")
+        const button = tag.startsWith("<button ") && readAttr(tag, "class") === "atlas-journey" && readAttr(tag, "data-party") === id
+        const caption = readAttr(tag, "class") === "atlas-journey-label" && readAttr(tag, "data-motion-caption") === "party"
+        need((button || caption) && quests.some(q => q.id === id), `${label}: invalid quest marker on ${tag}`)
       }
       for (const [tag] of bodyHtml.matchAll(/<button\b[^>]*class="atlas-journey"[^>]*>/g)) {
         const quest = quests.find(q => q.id === readAttr(tag, "data-party"))
+        need(quest && readAttr(tag, "data-quest") === quest.id, `${label}: party button must identify its quest`)
         need(quest && readAttr(tag, "aria-label")?.startsWith(`#${quest.n} ${quest.title}.`), `${label}: wrong accessible quest name on a party`)
       }
       const allPlaceIds = new Set([...bodyHtml.matchAll(/data-place="([^"]+)"/g)].map(m => m[1]!))

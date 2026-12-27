@@ -1,6 +1,6 @@
 import type { RefObject } from "react"
 import { noticeOf } from "../../../notice.ts"
-import { provenRows } from "../../../proven.ts"
+import { proofProgress, provenRows } from "../../../proven.ts"
 import { snippet } from "../../../reply.ts"
 import type { Project, Quest, Task } from "../../../types.ts"
 import { buildWounds } from "../fight.tsx"
@@ -16,19 +16,7 @@ export function ProofOverview({ quest, project, tasks, headingRef, onQuest }: {
   onQuest: () => void
 }) {
   const rows = provenRows(quest, tasks)
-  const counts = { proven: 0, failed: 0, pending: 0, unproven: 0, pictures: 0 }
-  let failedCheck: string | undefined
-  for (const row of rows) {
-    if (row.state === "proven") counts.proven++
-    else if (row.state === "picture") counts.pictures++
-    else if (row.proofs.some(proof => proof.state === "bad")) {
-      counts.failed++
-      failedCheck ??= row.what
-    }
-    else if (row.state === "waits" || row.state === "runs" ||
-      row.proofs.some(proof => proof.state === "waits" || proof.state === "runs")) counts.pending++
-    else counts.unproven++
-  }
+  const counts = proofProgress(rows)
   const findings = buildWounds(quest, tasks).filter(wound => wound.state !== "healed")
   const approval = quest.state === "push?"
   const verified = rows.length > 0 && counts.proven === rows.length
@@ -65,7 +53,7 @@ export function ProofOverview({ quest, project, tasks, headingRef, onQuest }: {
           {counts.unproven > 0 && <li>{counts.unproven} unproven</li>}
           {counts.pictures > 0 && <li>{counts.pictures} with pictures</li>}
         </ul>
-        {failedCheck && <p>Failed check · {snippet(failedCheck, 160)}</p>}
+        {counts.failedCheck && <p>Failed check · {snippet(counts.failedCheck, 160)}</p>}
         {!!findings.length && <QuestFindings quest={quest} wounds={findings} />}
         {approval ? (
           <div className="qp-proof-next">

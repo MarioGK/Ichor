@@ -49,7 +49,7 @@ function PriorityTodos({ project, todos, quests, connected, me }: TodoProps & { 
     setSaving("")
     if (!result.ok) return setError(result.why)
     if (!item) {
-      setDraft("")
+      setDraft("", draft)
       field.current?.focus()
     }
   }

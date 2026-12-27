@@ -2,7 +2,7 @@
  * The Blood Atlas: start page of a God (kit.tsx head, needs strip, world map with cities and Citadel,
  * city pages, desktop priorities / phone bottom sheet, clean unseen God reply, shared Composer).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { isOwner } from "../../rights.ts"
 import { proposePlaces } from "../../city-places.ts"
 import type { Status, StatusAction } from "../../status.ts"
@@ -10,6 +10,7 @@ import type { Project, Quest, Task } from "../../types.ts"
 import { activeAnswer, subscribeAnswer } from "../answer-session.ts"
 import { Composer, Outbox } from "../composer.tsx"
 import { formatCountLine, liveCounts } from "../counts.ts"
+import { prefs, subscribePrefs } from "../effects/prefs.ts"
 import { Button, Glyph, Tag, useClock, useSlowClock } from "../game/kit.tsx"
 import type { Doing } from "../game/types.ts"
 import { isSameDay, projectGodGlance } from "../game/world.tsx"
@@ -28,7 +29,6 @@ import { GrowthPanel, useGrowth } from "./growth.tsx"
 import { MapPriorities } from "./map-priorities.tsx"
 import { messageProgress } from "./message-progress.ts"
 import { MessageProgressList } from "./message-progress.tsx"
-import realmCss from "./realm-style.css" with { type: "text" }
 import { QuestProgress } from "./quest-progress.tsx"
 import { needsEntries, NeedsStrip } from "./needs.tsx"
 import { chatSeenAt, latestUnseenReply, oneLineReply } from "./seen.ts"
@@ -278,7 +278,7 @@ export function buildAtlasOverview(
   }
 }
 
-/** Pure Blood Atlas header bar so tests can render it directly without a browser. */
+/** Blood Atlas header bar. */
 export function AtlasHead({
   project,
   runningCount,
@@ -294,6 +294,7 @@ export function AtlasHead({
   onBack?: () => void
   onSetup?: () => void
 }) {
+  const { strength } = useSyncExternalStore(subscribePrefs, prefs, prefs)
   const counts = progress && formatCountLine({ needsYou: progress.needs, forOwner: 0, running: 0, waiting: progress.waiting })
   const summary = progress && [counts, `${progress.today} live today`].filter(Boolean).join(" · ")
   const cleanRepo = project.url?.replace(/^(https:\/\/|ssh:\/\/|git@)/, "").replace(/\.git$/, "")
@@ -320,7 +321,7 @@ export function AtlasHead({
             <span>{progress.specialty}</span>
           </span>}
           {runningCount > 0 && (
-            <Tag tone="run" size="sm" pulse={pulse}>
+            <Tag tone="run" size="sm" pulse={pulse && strength !== "none"}>
               {runningCount} running
             </Tag>
           )}
@@ -876,7 +877,7 @@ export default function Atlas({ project }: { project: Project }) {
       : null
 
   return <main className="atlas" data-project={project.id} data-realm={realm.style} data-level={realm.level} data-hidden={pageHidden || undefined} data-in-city={inCity || undefined}>
-    <style>{css}{realmCss}</style>
+    <style>{css}</style>
     <AtlasHead project={project} runningCount={runningCount} progress={inCity ? undefined : {
       level: realm.level, specialty: realm.specialty, delivered: realm.delivered, nextAt: realm.nextAt,
       needs: needsCount, waiting, today, open: selectCitadel,

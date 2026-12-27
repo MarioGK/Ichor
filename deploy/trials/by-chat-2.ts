@@ -1,9 +1,10 @@
 /** Answering and deciding by writing to the God. */
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
-import * as store from "../../src/store.ts"
+import { privateTable } from "../../src/private-store.ts"
 import * as god from "../../src/god.ts"
 import * as homeMod from "../../src/home.ts"
+import { fakeTs } from "../fake-ts.ts"
 import { ownerWish } from "../owner-fixture.ts"
 import type { Trial } from "../trial.ts"
 
@@ -77,10 +78,12 @@ export default async (t: Trial) => {
     c.act(c.store.get("quest", q1.id)!, "pause")
 
     const comboNote = ownerWish(p, { text: "Use v2, and what does our release skill say about tags?", by: owner.id })
-    // Step 1: start Turn 1.
-    await god.godStep(c.store.get("project", p.id)!)
-    // Step 2: read Turn 1 -> answers q1-1, persists turn.done.answers + sends Turn 2 (read follow-up).
-    await god.godStep(c.store.get("project", p.id)!)
+    // waitFor's last engine tick may still own the God. Stop at the follow-up before reading it.
+    for (const deadline = Date.now() + 30_000; Date.now() < deadline;) {
+      await god.godStep(c.store.get("project", p.id)!)
+      if (c.store.get("project", p.id)?.turns?.owner) break
+      await Bun.sleep(40)
+    }
     const midProj = c.store.get("project", p.id)!
     need((midProj.turns?.owner?.done.answers?.length ?? 0) === 1, `TurnDone must persist answered question: ${JSON.stringify(midProj.turns)}`)
 
@@ -89,6 +92,7 @@ export default async (t: Trial) => {
     writeFileSync(childScript, `import * as store from ${JSON.stringify(join(import.meta.dir, "../../src/store.ts"))}
 import * as god from ${JSON.stringify(join(import.meta.dir, "../../src/god.ts"))}
 import * as quests from ${JSON.stringify(join(import.meta.dir, "../../src/quests.ts"))}
+await store.openStore()
 const freshLoad = () => ({ at: Date.now(), online: true, cores: 8, load1: 0.2, freeGb: 16, totalGb: 32, diskGb: 100 })
 const syncLoads = () => { for (const s of store.all("server")) store.show("server", { ...s, load: freshLoad() }) }
 syncLoads()
@@ -110,16 +114,26 @@ for (const deadline = Date.now() + 120_000; Date.now() < deadline;) {
   syncLoads()
   quests.tick()
   const qCur = store.get("quest", ${JSON.stringify(q1.id)})
-  if (qCur?.state === "delivered") process.exit(0)
+  if (qCur?.state === "delivered") { await store.settled(); process.exit(0) }
   await Bun.sleep(40)
 }
 throw new Error("Quest did not deliver after mid-turn restart: " + JSON.stringify(store.get("quest", ${JSON.stringify(q1.id)})))
 `)
-    const proc = Bun.spawn([process.execPath, childScript], { env: { ...process.env }, stdout: "pipe", stderr: "pipe" })
-    const [exitCode, stdoutText, stderrText] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
-    c.store.show("quest", { ...c.store.get("quest", q1.id)!, state: "delivered", ended: Date.now(), closed: true, cleaned: true })
-    c.store.show("project", { ...c.store.get("project", p.id)!, archived: Date.now(), reading: undefined, turns: undefined })
-    need(exitCode === 0, `Mid-turn restart child failed: ${stderrText || stdoutText}`)
+    // The trial store is in memory. A fresh process must reload the turn and its owner receipts together.
+    const ts = fakeTs()
+    try {
+      for (const kind of ["project", "server", "quest", "task", "leader", "message", "user", "settings"] as const)
+        for (const doc of c.store.all(kind)) ts.seed(kind, doc)
+      for (const ns of ["owner_receipts", "owner_source_bindings"])
+        for (const [id, row] of privateTable(ns).entries()) ts.seedPrivate(ns, id, row)
+      const proc = Bun.spawn([process.execPath, childScript], { env: { ...process.env, ...ts.env }, stdout: "pipe", stderr: "pipe" })
+      const [exitCode, stdoutText, stderrText] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
+      need(exitCode === 0, `Mid-turn restart child failed: ${stderrText || stdoutText}`)
+      const delivered = ts.get<typeof q1>("quest", q1.id)
+      need(delivered?.state === "delivered", "Restarted delivery was not persisted.")
+      c.store.show("quest", delivered)
+      c.store.show("project", { ...ts.get<typeof p>("project", p.id)!, archived: Date.now() })
+    } finally { await ts.close() }
     need(builderAnswers === 1, `Answer must be delivered exactly once across mid-turn restart, got ${builderAnswers}`)
 
     // Part B: Carried turn resumes, does not repeat TurnDone, and startFresh clears both owner and guest lane keys.

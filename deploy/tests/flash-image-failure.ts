@@ -92,10 +92,31 @@ try {
   assert.ok(!JSON.stringify(retry).includes("private prompt"))
   assert.equal(textWork(retry, q), false)
   console.log("A rejected image made the worker retry require image support without saving private details.")
-  // An image rejection and a missing verdict already used two reviews of this commit.
   const { unusable } = await import("../../src/engine/threads.ts")
   const { fresh } = await import("../../src/engine/kept.ts")
   const commit = "a".repeat(40)
+  for (const pending of [{ pendingBackgroundTasks: 1 }, { queuedMessageCount: 1 }, { threadId: "other" }]) {
+    assert.equal((await read({ thread: { ...thread, activeRunId: null, ...pending }, error })).reviewEnded, false)
+  }
+  for (const activeRunId of [null, "running", undefined]) {
+    const failed = await read({ thread: { ...thread, activeRunId }, error })
+    const calls: string[] = []
+    byAgent.run = async (_, script) => {
+      calls.push(script.includes("t3_thread_interrupt") ? "interrupt" : script.includes("thread settle") ? "settle" : "unexpected")
+      return { ok: true, out: '@ichor-mcp-ok {"ok":true}', err: "" }
+    }
+    const image = save("quest", { ...q, id: "image-" + activeRunId, state: "judging", commit, judge: run })
+    unusable(image, "judge", run, failed, "No verdict")
+    await Bun.sleep(0)
+    assert.deepEqual(calls, activeRunId === null ? ["settle"] : ["interrupt", "settle"])
+    const next = fresh(image)!
+    assert.equal(next.flashFailures?.count, 1)
+    assert.equal(next.flashFailures?.images, 1)
+    assert.equal(next.judge, undefined)
+    assert.equal(next.passed, undefined)
+  }
+  console.log("A failed Flash review skips interruption only with a confirmed idle thread.")
+  // An image rejection and a missing verdict already used two reviews of this commit.
   const review: Kept = { ...q, id: "review-quest", n: 2, state: "judging", commit, judge: run, tries: 2,
     threads: ["image", "empty"], flashFailures: { commit, count: 2, images: 1 } }
   save("quest", review)

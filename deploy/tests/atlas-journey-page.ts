@@ -561,13 +561,21 @@ async function crowded(page:Page,width:number) {
   const docs = crowdedDocs()
   const live = await fakeLive(docs)
   const mobile = width<600
+  const pointAtLand = () => page.eval<{x:number;y:number}>(`(() => {
+    const r=${stage}.getBoundingClientRect()
+    // Tower art extends above the button box. Keep the full touch radius clear.
+    const controls=[...${stage}.querySelectorAll("button,a,.atlas-controls,.atlas-party-detail,.atlas-city-frame,.atlas-citadel-frame,.atlas-cathedral-frame")].map(e=>e.getBoundingClientRect())
+    for(let y=r.y+32;y<r.bottom-100;y+=20) for(let x=r.x+70;x<r.right-80;x+=20)
+      if(!controls.some(b=>x>b.left-24&&x<b.right+24&&y>b.top-24&&y<b.bottom+24)) return {x,y}
+    throw Error("No clear panning surface")
+  })()`)
+  const press = (point:{x:number;y:number}) => mobile ? page.tap(point) : page.mouseDrag([point])
   const click = async (selector:string) => {
     const point = await page.eval<{x:number;y:number}>(`(() => {
       const r=${stage}.querySelector('${selector}').getBoundingClientRect()
       return {x:r.x+r.width/2,y:r.y+r.height/2}
     })()`)
-    if (mobile) await page.tap(point)
-    else await page.eval(`${stage}.querySelector('${selector}').click()`)
+    await press(point)
   }
   const capture = async (op:string) => {
     const rows = await audit(page)
@@ -592,8 +600,21 @@ async function crowded(page:Page,width:number) {
     await visit(page,live)
     assert.equal(await page.eval(`${stage}.querySelectorAll(".atlas-city").length`),2)
     const normal = await capture("normal")
+    const opener = button(Number(normal.find(row=>row.inside)!.id.slice(1)))
+    await page.press("Tab")
+    await page.eval(`${opener}.focus()`)
+    await page.waitFor('!!document.querySelector(".atlas-party-open")')
+    await page.press("Tab")
+    await page.waitFor('document.activeElement.matches(".atlas-party-open")')
+    await press(await pointAtLand())
+    await page.waitFor('!document.querySelector(".atlas-party-detail")')
+    await settle(page)
+    assert.ok(await page.eval(`document.activeElement===${opener}`),"Empty land returns focus to the inspected party")
+    await page.press("Enter")
+    await page.waitFor('!!document.querySelector(".atlas-party-open")')
     await click(".atlas-overflow-toggle")
     await page.waitFor('!!document.querySelector(".atlas-overflow-item")')
+    assert.ok(await page.eval('document.activeElement.matches(".atlas-overflow-toggle")'),"Tapping another control keeps focus there")
     const overflow = await page.eval<{id:string;tag:string;h:number}[]>(`[...${stage}.querySelectorAll(".atlas-overflow-item")].map(a=>({
       id:a.dataset.party,tag:a.querySelector(".atlas-overflow-num").innerText+" "+a.querySelector(".atlas-overflow-pct").innerText,
       h:a.getBoundingClientRect().height}))`)
@@ -658,12 +679,7 @@ async function crowded(page:Page,width:number) {
     const zoomed = await camera()
     assert.notEqual(zoomed,original)
     const tracked = (await capture("zoom")).find(row=>row.inside)!
-    const start = await page.eval<{x:number;y:number}>(`(() => {
-      const r=${stage}.getBoundingClientRect()
-      for(let y=r.y+70;y<r.bottom-100;y+=20) for(let x=r.x+70;x<r.right-80;x+=20)
-        if(!document.elementFromPoint(x,y).closest("button,a,.atlas-controls")) return {x,y}
-      throw Error("No clear panning surface")
-    })()`)
+    const start = await pointAtLand()
     // Pan a visible party toward the middle, even when zoom left it at the right edge.
     const center = await page.eval<number>(`${stage}.getBoundingClientRect().left + ${stage}.clientWidth/2`)
     const dx = tracked.x < center ? 38 : -38

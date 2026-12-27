@@ -253,14 +253,14 @@ async function gestures(input: Input) {
 }
 
 // Count committed messages, including duplicates which the optimistic UI might hide.
-async function sends(page: Page, ts: FakeTs) {
+async function sends(page: Page, ts: FakeTs, file: string) {
   const messages = () => ts.docs<Message>("message")
     .filter(m => m.from === "you" && m.project === project.id)
   const seen = new Set<string>()
   function unchanged() {
     need(messages().length === seen.size, "A message was sent twice or without a press on Send")
   }
-  async function delivered(text: string, voice: boolean) {
+  async function delivered(text: string, voice: boolean, extraFile = false) {
     await page.waitFor(empty, { label: "empty field and tray after Send" })
     const end = Date.now() + 10_000
     while (messages().length === seen.size && Date.now() < end) await Bun.sleep(50)
@@ -272,9 +272,10 @@ async function sends(page: Page, ts: FakeTs) {
     else {
       for (const part of [text, away ? "" : spoken].filter(Boolean))
         need(m.text.toLowerCase().split(part).length === 2, `Expected "${part}" once in "${m.text}"`)
-      need(m.media?.length === 1, "Expected one recording: " + JSON.stringify(m))
-      const row = ts.get<{ voice?: boolean }>("media", m.media[0]!)
-      need(row?.voice, "The attachment is not a voice recording")
+      need(m.media?.length === (extraFile ? 2 : 1), "Wrong attachment count: " + JSON.stringify(m))
+      const rows = m.media.map(id => ts.get<{ voice?: boolean; name: string }>("media", id))
+      need(rows.filter(row => row?.voice).length === 1, "Expected exactly one recording")
+      if (extraFile) need(rows.some(row => row?.name === "note.txt"), "Missing the added file")
     }
     await page.eval(frames)
     unchanged()
@@ -303,12 +304,13 @@ async function sends(page: Page, ts: FakeTs) {
 
   await page.setViewport("phone")
   const input = new Input(page, true)
-  for (const mode of ["slow", "empty", "finishing", "away"]) {
+  for (const mode of ["slow", "empty", "finishing", "edited", "attachment", "away"]) {
     const text = mode === "empty" || mode === "away" ? "" : "written " + mode
     await input.write(text)
     away = mode === "away"
     const before = requests
-    const slow = mode === "slow" || mode === "finishing"
+    const changed = mode === "edited" || mode === "attachment"
+    const slow = mode === "slow" || mode === "finishing" || changed
     const pending = Promise.withResolvers<void>()
     if (slow) gate = pending.promise
     try {
@@ -326,6 +328,11 @@ async function sends(page: Page, ts: FakeTs) {
         while (requests === before && Date.now() < end) await Bun.sleep(40)
         need(requests > before, "No speech request after Stop or Send")
         await page.waitFor(`${state} === "ending"`, { label: "finishing while speech is delayed" })
+        if (mode === "edited") await input.write("revised draft")
+        if (mode === "attachment") {
+          await page.chooseFiles('.say .write input[type=file]', [file])
+          await page.waitFor('document.querySelector(".say .tray")?.innerText.includes("note.txt")')
+        }
         if (mode === "slow") {
           // Beyond the former 8s and 10s deadlines, within the 20s speech timeout.
           await Bun.sleep(12_000)
@@ -341,7 +348,15 @@ async function sends(page: Page, ts: FakeTs) {
       pending.resolve()
       gate = undefined
     }
-    await delivered(text, true)
+    const expected = mode === "edited" ? "revised draft" : text
+    if (changed) {
+      await input.draft()
+      await page.waitFor('document.querySelector(".say .voice-status")?.innerText.includes("press Send again")')
+      need(await page.eval(`${field}.value.includes(${JSON.stringify(expected)})`), "Dictation replaced the draft")
+      unchanged()
+      await input.tap(send)
+    }
+    await delivered(expected, true, mode === "attachment")
     if (away) need(await page.eval(`(() => {
       const status = document.querySelector(".say .voice-status")
       return status?.getClientRects().length && /recording is safe/i.test(status.innerText)
@@ -378,7 +393,7 @@ async function run(bin: string) {
       await page.setViewport("phone")
       await page.eval(frames)
       await gestures(new Input(page, true))
-      const unchanged = await sends(page, app.ts)
+      const unchanged = await sends(page, app.ts, file)
       await page.eval('location.hash = "w/proj-atlas"')
       await page.waitFor('!!document.querySelector(".atlas-workspace .say .voice-btn")')
       await layout(page, "map")

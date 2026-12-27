@@ -331,12 +331,14 @@ export function useCamera(o: {
       Math.abs(target.y - from.y) < 0.5 &&
       Math.abs(target.z - from.z) < 0.0005
 
+    // Remember the destination if the map closes mid-glide. A new gesture
+    // interrupts via stopGlide and saves the actual position instead.
+    save(target, !toWhole)
     if (reducedMotion() || typeof requestAnimationFrame === "undefined" || smallDiff) {
       rt.glideTarget = null
       rt.gliding = false
       camRef.current = { ...target }
       movedRef.current = !toWhole
-      save(camRef.current, movedRef.current)
       writeNow(camRef.current)
       updateWillChange()
       syncWhole(toWhole || nearFit(camRef.current, cfgRef.current.fit))
@@ -363,7 +365,6 @@ export function useCamera(o: {
             }
       camRef.current = cur
       if (t >= 1 && toWhole) movedRef.current = false
-      save(cur, movedRef.current)
       writeNow(cur)
       if (t < 1) {
         rt.glideRaf = requestAnimationFrame(step)
@@ -581,7 +582,7 @@ export function useCamera(o: {
     const onPointerDown = (e: PointerEvent) => {
       clearSwallow()
       if (e.pointerType === "mouse" && e.button !== 0) return
-      if (e.target instanceof Element && e.target.closest(".atlas-controls")) return
+      if (e.target instanceof Element && e.target.closest(".atlas-controls, .atlas-size")) return
 
       stopGlide()
 
