@@ -93,7 +93,9 @@ try {
       await page.waitFor(`!!${manualInput}`)
     }
     await page.eval(`${manualInput}.focus()`)
-    await page.keys(flashRoute)
+    // page.keys sends "." with the virtual key code for Delete.
+    await page.cdp("Input.insertText", { text: flashRoute })
+    assert.equal(await page.eval(`${manualInput}.value`), flashRoute, "Manual entry must contain the exact Flash route")
     await page.eval(`${manualUse}.click()`)
     await page.waitFor(`!${picker} && ${modelCode}?.textContent?.trim() === ${JSON.stringify(flashRoute)}`)
     // Re-check width fit with a long route string displayed.
