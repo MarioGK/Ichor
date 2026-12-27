@@ -1,18 +1,20 @@
 /** Deterministic tests for deploy/delta-stability.ts covering overlapping windows, missing coverage, duplicate completions, malformed timestamps and comparable before/after CLI runs. */
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import {
+
+const cliPath = resolve(import.meta.dir, "..", "delta-stability.ts")
+assert.ok(existsSync(cliPath), "Delta needs a CLI to compare before and after stability observations")
+const {
   classifyCause,
   compareSummaries,
   formatComparison,
   formatDuration,
   parseJsonl,
   summarizeRecords,
-} from "../delta-stability.ts"
+} = await import("../delta-stability.ts")
 
-const cliPath = resolve(import.meta.dir, "..", "delta-stability.ts")
 const jsonl = (rows: Record<string, unknown>[]) => rows.map(r => JSON.stringify(r)).join("\n") + "\n"
 
 // 1. Overlapping coverage, overlapping disconnects, overlapping heartbeat gaps, and cause separation without hiding totals.
