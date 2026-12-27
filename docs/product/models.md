@@ -47,6 +47,20 @@ See the [dispatch regression](../../deploy/tests/quest-task-routing.ts), [Bryta 
 
 On Agent 37, [coding model checks](../../src/rent-answers.ts) ask for a specific tool call through CLIProxy. Up to eight models are checked at once so active threads can still use the relay. A passing check confirms that route can return a tool call. Longer tasks can still run into quota or capacity limits. See [routing and tool checks](../../deploy/tests/agent-model.ts).
 
+## Models for routines
+
+The owner can save one model choice for a recurring wish, **Tighten the memory** or **Learn**. **Clear away threads** stays deterministic and accepts no model. The choice is owner-only and belongs to that routine, not to the workspace’s chat or role defaults: changing the God’s chat model or other settings does not move it, and clearing the choice returns later runs to the routine’s existing behavior. Editing another setting keeps the saved choice.
+
+The saved choice is the exact provider route and optional thinking effort, not just a model name. For OpenCode DeepSeek V4.1 Flash, `opencode/cliproxy/opencode-go/deepseek-v4.1-flash`, `opencode/opencode-go/deepseek-v4.1-flash` and `opencode/cliproxyapi/opencode-go/deepseek-v4.1-flash` are separate choices, and `:high` or another listed effort stays part of the choice. Saving requires a supported route and effort, currently listed on a server; DeepSeek is supported only as Flash. At each run Ichor rechecks the route on an eligible server for that routine; **Tighten the memory** and **Learn** still use only an own, non-rented server allowed for the workspace.
+
+Choosing a model grants no extra permissions and does not bypass safety restrictions or protected approvals. Routine turns do not become owner notes, cannot save files, change schedules or approve protected actions. When the saved route is unlisted, unavailable, at capacity, over its limit or not permitted, the routine waits with that reason and retries the same route; it is never silently upgraded or replaced by another model or workspace fallback. Without a saved choice, routines keep their existing model selection and fallback.
+
+A dispatched run records a snapshot of its model, route and effort. **Run now** uses the routine’s saved choice, while retries and recovery keep the recorded snapshot even if chat defaults or the routine’s choice change or are cleared. A launch is written down before submission; if acceptance is unknown, Ichor looks up that exact server and thread rather than submitting again. Overlapping scans, concurrent dispatch, retries and restarts keep one execution per due slot, and a late observation cannot replace a finished result.
+
+For example, an intended setup is a nightly Ichor God routine with `opencode/cliproxy/opencode-go/deepseek-v4.1-flash` saved to tidy the God’s outdated planning and to-do notes while preserving active tasks, owner-authored text, history and approvals. It is owner-authored routine text, not a built-in or automatic housekeeping feature. Routine notes are not historical quest plan files, which this example leaves untouched.
+
+See [routine model selection](../../src/schedule-model.ts), [wishes](../../src/habits.ts), [schedules](../../src/schedules.ts), [God dispatch](../../src/god/start.ts), [care runs](../../src/care.ts), and the [provider and effort checks](../../deploy/tests/schedule-model.ts), [habit model checks](../../deploy/tests/habit-model.ts) and [care model checks](../../deploy/tests/care-schedule-model.ts).
+
 ## Why work waits
 
 1. Check which server can perform the role. A successful worker probe does not prove that the dedicated review environment can use the same provider.

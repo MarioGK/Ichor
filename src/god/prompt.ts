@@ -6,6 +6,7 @@ import { formatCites } from "../cite.ts"
 import { PRIORITY_RULE } from "./quest-priority.ts"
 import { CHAT_RULE, questContext } from "./quest-chat.ts"
 import { DELETE_RULE } from "./delete-quest.ts"
+import { noticePrompt } from "./notice-prompt.ts"
 import { decidePromptData, isOwnerTurn } from "../decide.ts"
 import { defaultZone } from "../habits.ts"
 import * as home from "../home.ts"
@@ -261,6 +262,7 @@ export function buildTurn(
     }
   }
   if (prevTold?.recoveryOnly) prevTold = undefined
+  const notice = noticePrompt(notes)
   const theirs = ofMembers(notes)
   // A member may read out of the God whatever it knows.
   const safe = <T>(v: T): T => theirs ? onlyOf(p, v) : v
@@ -361,6 +363,7 @@ export function buildTurn(
       waiting: dec.waiting,
       noDecide: dec.noDecide,
       instructions: instructions || undefined,
+      notice,
       notes: noteLines,
       near,
       quests: qInfo.list.map(e => e.line),
@@ -478,6 +481,7 @@ export function buildTurn(
     decide: dec.decide,
     waiting: dec.waiting,
     instructions: changedInstructions,
+    notice,
     quests: changedQuests.length ? changedQuests : undefined,
     todoReview: todoReview(scope, notes, todoMap, prevTold, questMap, !!(changedTodos.length || todoState?.news.length || newLines)),
     todos: changedTodos.length ? changedTodos : undefined,

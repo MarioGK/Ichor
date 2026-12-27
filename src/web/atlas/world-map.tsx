@@ -344,7 +344,8 @@ export const WorldView = memo(function WorldView({
               className="atlas-flow-note"
               data-motion-caption="vein"
               data-tone={needCities > 0 ? "you" : "run"}
-              style={{ bottom: `${CONTROLS_H + 10}px` }}
+              data-grid={layout.citadel.art.y >= 0 || undefined}
+              style={layout.citadel.art.y < 0 ? { bottom: `${CONTROLS_H + 10}px` } : undefined}
             >
               Flowing to Citadel: {parts.join(" · ")}
             </p>

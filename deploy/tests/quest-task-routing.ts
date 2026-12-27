@@ -149,6 +149,10 @@ try {
   for (const name of ["Ichor", "Bryta"]) {
     const project = { ...configured, name, teach: [] }
     for (const part of [edit, scout, test]) {
+      for (const why of ["Inspect the screenshot to confirm.", 'unsupported tool output part type "input_image"; tool messages carry text only']) {
+        assert.equal(routed(project, { ...part, why }).model, astra)
+        assert.equal(routed(project, { ...part, why }, small).model, astra)
+      }
       const route = routed(project, part)
       assert.equal(route.model, m.flash)
       assert.equal(route.modelSource, "automatic")
@@ -225,6 +229,7 @@ try {
   assert("wait" in dispatchTask({ ...bryta(API_FLASH), rule: "only", servers: ["direct"] }, edit, q))
   for (const part of [
     { ...edit, files: ["src/auth.ts"] }, { ...edit, brief: "Inspect a screenshot" },
+    { ...edit, why: "Inspect the screenshot to confirm." },
     { ...edit, role: "repair" as const }, { ...edit, retryMerge: { files: edit.files, questBranch: "q" } },
   ]) {
     const actual = routed(saved, part)

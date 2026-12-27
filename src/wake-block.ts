@@ -33,6 +33,9 @@ export function blockWake(project: string, attempted: Message, why: string, owne
   const since = prev?.since ?? now
   const ticks = (prev?.ticks ?? 0) + 1
   save("quest", { ...q, help: { ...help, blocked: { n: help.n, since, ticks, why } } })
+  // Leave capacity waits queued for the usual placement loop. A busy machine
+  // is not a failed repair attempt, regardless of the number of engine ticks.
+  if (!owner && !help.case && (why === wakeReason.room || why === wakeReason.measuring)) return
   if ((owner || ticks >= 30 || now - since >= 5 * 60_000) && current(project, attempted)) {
     fallbackAsk(q.id, help.n)
   }

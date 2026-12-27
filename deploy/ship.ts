@@ -13,7 +13,10 @@ const diff = await $`git diff --cached --quiet`.nothrow()
 if (diff.exitCode !== 0 && diff.exitCode !== 1) throw new Error("Could not inspect staged changes")
 if (diff.exitCode === 1) await $`git commit -q -m ${words}`
 await $`git fetch -q origin main`
-await $`git rebase -q origin/main`
+// A rebase flattens resolved merges even when the fetched tip is already included.
+const included = await $`git merge-base --is-ancestor origin/main HEAD`.nothrow()
+if (included.exitCode === 1) await $`git rebase -q origin/main`
+else if (included.exitCode !== 0) throw new Error("Could not verify main ancestry")
 const commit = await checkedCommit()
 await $`git push -q origin ${commit}:refs/heads/main`
 const pushed = Date.now(), live = process.env.ICHOR_URL ?? "https://ichor.mariogk.com"

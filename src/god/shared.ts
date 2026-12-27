@@ -58,6 +58,7 @@ export type TurnCarry = {
 }
 
 export type Answer = {
+  notice?: unknown
   reply?: unknown
   asks?: unknown
   answers?: unknown
@@ -96,8 +97,11 @@ export const project = (id: string) => get("project", id) as Kept | undefined
 export const tag = (id: string) => id.slice(-6)
 export const guest = (m: Message) => !!m.by && get("user", m.by)?.role === "guest"
 export const otherGodNote = (m: Note) => !!(m.by && project(m.by)) || !!m.back
+// Use the dispatched wish, including on replay after a routine edit.
+export const isGodTidy = (m: Message) => m.habit === "01a2b511f180c1b63b482ef8"
+  && m.text.startsWith("Tidy the Ichor God’s to-dos and planning notes.")
 /** Notes of members, of the owner, of another God, of a routine and wake notes get turns of their own, and never share one. */
-export const noteLane = (m: Note) => m.questChat ? `quest-chat:${m.questChat}:${m.id}` : m.wake ? `wake:${m.id}` : m.todo ? `todo:${m.id}` : guest(m) ? "member" : otherGodNote(m) ? "god" : m.habit ? "habit" : m.ownerOnly ? "owner-private" : isOwnerNote(m) ? "owner" : "member"
+export const noteLane = (m: Note) => m.routineModel !== undefined || isGodTidy(m) ? `habit:${m.id}` : m.questChat ? `quest-chat:${m.questChat}:${m.id}` : m.wake ? `wake:${m.id}` : m.todo ? `todo:${m.id}` : guest(m) ? "member" : otherGodNote(m) ? "god" : m.habit ? "habit" : m.ownerOnly ? "owner-private" : isOwnerNote(m) ? "owner" : "member"
 export const privateNote = (m: Note) => !!m.ownerOnly || ownerOnlyMessage(m)
 export const privateTurn = (notes: readonly Note[]) => notes.some(privateNote)
 export const missedId = (m: Note) => (m.retrySeq ?? 0) > 0 ? `missed-${m.id}-${m.retrySeq}` : `missed-${m.id}`
