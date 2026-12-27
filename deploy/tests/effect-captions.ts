@@ -276,16 +276,25 @@ for (const name of momentKeys as MomentName[]) {
 }
 
 // --- State headings, caption-only explanations and combined reading time ---
+// Findings, rewards and a pass without a captured destination are events only.
+const expectedHeadings: Record<MomentName, string | undefined> = {
+  posted: "Queued", taken: "Planning", task: "Done", judge: "Angel review", back: "Working",
+  asks: "Plan approval requested", delivered: "Delivered", stuck: "Stuck", vein: "Done", live: "Delivered",
+  wound: undefined, healed: undefined, level: undefined, streak: undefined, passed: undefined,
+}
 for (const name of momentKeys as MomentName[]) {
   const detail: MomentDetail = { ...full, name, count: name === "streak" ? 3 : full.count }
   const parts = captionParts(detail)
   same(parts.body, expectedFull[name], `captionParts body preserves captionFor for ${name}`)
-  need(parts.heading && parts.heading.trim().length > 0, `captionParts provides a heading for ${name}`)
-  need(parts.text.includes(parts.heading) && parts.text.includes(parts.body), `combined text includes heading and body for ${name}`)
+  const heading = expectedHeadings[name]
+  same(parts.heading, heading, `state heading for ${name}`)
+  same(parts.text, heading ? `${heading}: ${parts.body}` : parts.body, `combined text for ${name}`)
   need(captionMs(parts.text) >= captionMs(parts.body), `reading time includes heading for ${name}`)
   need(captionMs(parts.text) >= 4000, `combined reading time meets minimum for ${name}`)
   need(!/\bundefined\b|\bnull\b/.test(parts.text), `captionParts for ${name} leaks an empty field`)
 }
+
+same(captionParts({ ...full, name: "passed", stateLabel: "Finishing" }).heading, "Finishing", "pass with a captured destination")
 
 const explicitOnly = captionParts({
   ...full,
