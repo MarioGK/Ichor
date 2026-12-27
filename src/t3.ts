@@ -10,6 +10,7 @@ import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
 import { providerScript, providerSignal, type ProviderSignal } from "./provider-signal.ts"
 import * as hear from "./hear.ts"
+import { pollRental } from "./rent-status.ts"
 import { optionFor } from "./catalog.ts"
 import { disabledForProject, LIMIT, modelFailure } from "./models.ts"
 export { disabledForProject } from "./models.ts"
@@ -1199,7 +1200,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
           void (async () => {
             for (const end = Date.now() + 30 * 60_000; Date.now() < end;) {
               await new Promise<void>(r => { const t = setTimeout(r, 10_000); t.unref?.() })
-              const l = await look(stale)
+              const l = await look(stale, true)
               if (l.state === "done" || l.state === "failed") { await settle(stale, s); return }
             }
           })().catch(() => {})
@@ -1613,6 +1614,12 @@ export type Look = {
 }
 /** Gives a thread its next message. A busy thread gets it as its next turn. Carries sound attachments over MCP when given, falling back to words over CLI only after confirming the message did not arrive. */
 export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, extra?: SoundSendOptions | SendOpts) {
+  pollRental.invalidate(r.server, r.thread)
+  try { return await sendTurn(r, text, sOrOpts, extra) }
+  finally { pollRental.invalidate(r.server, r.thread) }
+}
+
+async function sendTurn(r: Run, text: string, sOrOpts?: Server | SendOpts, extra?: SoundSendOptions | SendOpts) {
   const s = sOrOpts && "id" in sOrOpts ? sOrOpts : at(r)
   const opts = sOrOpts && !("id" in sOrOpts) ? sOrOpts : extra && !("attachments" in extra) ? extra : undefined
   const sound = extra && "attachments" in extra ? extra : undefined
@@ -1661,7 +1668,15 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
 
 /** What the server has said by itself, when it can be believed, else a real look at the thread. */
 export async function look(r: Run, fresh = false): Promise<Look> {
-  if (!serverOf(r)) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
+  const server = serverOf(r)
+  if (!server) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
+  if (server.rented) {
+    if (!fresh) return pollRental(server, r, () => reallyLook(r))
+    pollRental.invalidate(r.server, r.thread)
+    if (!server.on || server.rented.state !== "awake") return { state: "unknown", text: "", link: r.link }
+    try { return await reallyLook(r) }
+    finally { pollRental.invalidate(r.server, r.thread) }
+  }
   const h = !fresh && r.link ? hear.heard(r) : undefined
   if (h) return { ...(h.provider && { provider: h.provider }), state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
   const before = hear.word(r), real = await reallyLook(r)
@@ -1673,6 +1688,9 @@ async function reallyLook(r: Run): Promise<Look> {
   const s = serverOf(r)
   if (!s) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
   const d = await show(s, r.thread, 1, 25_000, false, true)
+  if (s.rented && "thread" in d && d.thread.threadId !== undefined && d.thread.threadId !== r.thread) {
+    return { state: "unknown", text: "", link: r.link }
+  }
   if (!("thread" in d)) {
     const raw = said(d)
     const gone = GONE.test(raw)
@@ -1784,7 +1802,7 @@ export const stopTiming = { pollMs: 10_000, waitMs: 30 * 60_000 }
  */
 export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<void> {
   try {
-    const first = await look(r)
+    const first = await look(r, true)
     if (first.state === "unknown") {
       onSettled?.({ ok: false, why: first.why ?? "The server did not answer." })
       return
@@ -1811,7 +1829,7 @@ export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<
     try {
       for (const end = Date.now() + stopTiming.waitMs; Date.now() < end;) {
         await Bun.sleep(stopTiming.pollMs)
-        const l = await look(r)
+        const l = await look(r, true)
         if (l.state === "done" || l.state === "failed" || l.state === "asks") {
           const res = await settle(r)
           onSettled?.(res)
