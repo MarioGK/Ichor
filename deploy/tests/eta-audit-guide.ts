@@ -1,7 +1,5 @@
 import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { audit } from "../eta-audit.ts"
-import { readEvidence } from "../eta-evidence.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -25,6 +23,8 @@ const manifest = JSON.parse(read("deploy/eta-evidence.json")) as {
   gaps: string[]
   repairs: { cause: string, n: number }[]
 }
+const { audit } = await import("../eta-audit.ts")
+const { readEvidence } = await import("../eta-evidence.ts")
 const evidence = readEvidence()
 const report = await audit()
 
