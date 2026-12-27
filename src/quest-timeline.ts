@@ -103,6 +103,7 @@ function decisionRoleInfo(actor: { role?: unknown }): { key: DecisionRoleKey; la
     case "project-owner":
     case "project_owner":
     case "projectOwner":
+    case "project":
       return { key: "project-owner", label: "Project Owner" }
     case "member":
       return { key: "member", label: "Member" }
@@ -232,7 +233,7 @@ export function buildTimeline(
           break
         case "passed": text = e.n ? `The Angel passed it, round ${e.n}` : "The Angel passed it"; break
         case "pushing": text = "Publishing update"; break
-        case "delivered": text = q.tried?.commit ? "Verified deployment" : "Delivered"; break
+        case "delivered": text = "Delivered"; break
         case "stuck":
           text = "Stuck"
           plainWhy = eventReason(e as Happened, tasks)
