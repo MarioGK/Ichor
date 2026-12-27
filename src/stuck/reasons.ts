@@ -3,7 +3,7 @@
  */
 import { inferCause } from "../history.ts"
 import { alike } from "../leaders.ts"
-import { tasksOf } from "../quests.ts"
+import { tasksOf, type Kept } from "../quests.ts"
 import { endedStepKey, heldStep, slowTiming, type EndedStep } from "../slow.ts"
 import { openWait } from "../status.ts"
 import { all, get } from "../store.ts"
@@ -268,7 +268,8 @@ export function onQuestStuck(q: Quest, cause: StuckCause): QuestHelp {
   const matchingTries = reasons
     .filter(r => sameReason(r.key, key, cause))
     .reduce((max, r) => Math.max(max, r.tries), 0)
-  const mustAsk = matchingTries >= REASON_MAX_TRIES || total >= TOTAL_MAX_TRIES
+  const flash = (q as Kept).flashFailures
+  const mustAsk = (flash?.commit === q.commit && !!flash?.stop) || matchingTries >= REASON_MAX_TRIES || total >= TOTAL_MAX_TRIES
   return {
     state: "looking",
     n,

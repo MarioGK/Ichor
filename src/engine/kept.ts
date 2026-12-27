@@ -41,6 +41,7 @@ export type Kept = Quest & {
   found?: string[]
   /** Leaders or judges that gave nothing usable. */
   tries?: number
+  flashFailures?: { commit?: string; count: number; images: number; stop?: string }
   /** How many Leaders and judges were started. It names their branches, so a start repeated after a crash finds the first one. */
   starts?: number
   /** The Leader has its points and is free; then the threads and branches are cleared away. */

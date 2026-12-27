@@ -17,7 +17,7 @@ import { riderFaults } from "../train.ts"
 import type { Project, Quest, Shot } from "../types.ts"
 import { extractBlock, forbiddenSmall, normalizePath, parseNameStatusZ } from "../small.ts"
 import { FINDING_MAX, FINDINGS_MAX, type Kept, message, clean, list, texts, tasksOf, branchOf, fresh, parseFiles, unchanged } from "./kept.ts"
-import { builtFrom, LINE_MAX, oneLine, short, fitSentences, about, mainFrom, numbers } from "./say.ts"
+import { builtFrom, LINE_MAX, oneLine, short, fitSentences, about, stuck, mainFrom, numbers } from "./say.ts"
 import { type Event, move, record, stepEvent, closeWait, judgeOpen, times, withThread } from "./record.ts"
 import { sending, runSince, tellRun, settle, halt, over, limitReason, agent, keepJudge, unusable } from "./threads.ts"
 import { wait, gitWait } from "./waits.ts"
@@ -29,6 +29,7 @@ import { readShots } from "./part.ts"
 import { FETCH_COMMIT } from "./part-join.ts"
 import { changedFiles, partFiles, shareOut, testing } from "./together.ts"
 import { readRawFindings, readMissingAsked, readGone, askedUsable, applyFindings } from "./findings.ts"
+import { flashStop } from "./flash-recovery.ts"
 import { repair } from "./repair.ts"
 
 export function readAsked(raw: unknown, knownIds: Set<string>): Quest["asked"] {
@@ -82,6 +83,8 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
   }
   const B = branchOf(q)
   if (!q.judge) {
+    const stopped = flashStop(q)
+    if (stopped && q.provedCommit === q.commit) return stuck(q, stopped, "answer")
     if (stepIsHeld(q, "judge")) return
     let cur = q
     let smallRawDiff: string | undefined
@@ -179,6 +182,8 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     }
     const beforeJudge = fresh(cur)
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
+    const stop = flashStop(beforeJudge)
+    if (stop) return stuck(beforeJudge, stop, "answer")
     const starts = (beforeJudge.starts ?? 0) + 1
     const godNote = beforeJudge.godNote?.step === "judge" ? beforeJudge.godNote.text : undefined
     const r = await agent(p, "judge", q.id, {

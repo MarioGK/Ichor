@@ -73,6 +73,7 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
   }
   const flash = target.who === "judge" && isFlash(r.model)
   return patientAnswer(r, {
+    flashReview: flash,
     followUp: flash ? FLASH_CORRECTION : undefined,
     requireFresh: target.who === "leader" && quest()?.absentAsked,
     answer: text => {

@@ -92,7 +92,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
 
   const helpUpdate = {
-    ...(opts.clearHelp ? { help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined } : opts.help ? { help: opts.help } : {}),
+    ...(opts.clearHelp ? { flashFailures: undefined, help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined } : opts.help ? { help: opts.help } : {}),
     stepFails: undefined,
     finishFails: undefined,
   }
