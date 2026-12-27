@@ -1,5 +1,6 @@
 /** Threads of T3 Code, on any server, over its own command line. */
 import { isFlash } from "./model-sets.ts"
+import { flashImageDiagnostic, type ErrorActivity } from "./flash-image-failure.ts"
 import { reviewBranch } from "./angel-review.ts"
 import { mcpEndpointScript } from "./t3-mcp.ts"
 import { forGods, worker } from "./server-role.ts"
@@ -249,6 +250,7 @@ export type ThreadMessage = {
 }
 
 type ShownThread = {
+  latestRunId?: string | null
   threadId?: string
   projectId?: string
   title?: string
@@ -275,6 +277,8 @@ type ShownThread = {
 export type ThreadShown = {
   thread: ShownThread
   messages?: ThreadMessage[]
+  items?: ErrorActivity[]
+  activity?: ErrorActivity[]
   error?: unknown
 }
 
@@ -1602,6 +1606,8 @@ async function reallyLook(r: Run): Promise<Look> {
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
   if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt }
   if (status !== "completed" && status !== "idle") {
+    const image = isFlash(r.model) && flashImageDiagnostic(d)
+    if (image) return { state: "failed", text: "", link, runCount, updatedAt, why: "The agent failed.", diagnostic: image }
     const rawErr = errorText(d.error)
     if (GONE.test(rawErr)) {
       return { state: "failed", text, link, runCount, updatedAt, gone: "agent", why: "The agent is gone.", diagnostic: rawErr.slice(0, 300) }
