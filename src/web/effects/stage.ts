@@ -3,6 +3,8 @@ import { liveSnapshot } from "../live.ts"
 import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
 import { vibrateMoment } from "./feel.ts"
+import { showInboxMoment, clearInboxMoments } from "./inbox-moment.ts"
+import { inboxAccess, inboxCandidate, inboxCaption } from "./inbox-routing.ts"
 import { mapOpen, mapReplayFallback } from "./map-place.ts"
 import { bloom, combineMap, edgeRect, glow, mapDuration, mapTime, mapWords, volume, type MapBox } from "./map-stage.ts"
 import { metMoment, type Missed } from "./met.ts"
@@ -20,6 +22,7 @@ const R = (a = 1, b?: number) => (b === undefined ? Math.random() * a : a + Math
 const scenes = new Set<Stage>()
 subscribePrefs(() => {
   if (POWER[prefs().strength] === 0) {
+    clearInboxMoments()
     for (const scene of [...scenes]) scene.end(true)
   }
 })
@@ -907,6 +910,25 @@ export function takeWaiting(): MomentDetail[] {
   return waiting.sort((a, b) => (arrival.get(a) ?? 0) - (arrival.get(b) ?? 0))
 }
 
+// The Inbox presenter owns both picture and announcement. Hand it each
+// occurrence before the foreground queue can replace or combine small events.
+function presentInbox(detail: MomentDetail) {
+  if (!inboxAccess(detail)) {
+    metMoment(detail.name, "away")
+    return true
+  }
+  const p = prefs()
+  // Use the existing sound-only path without advancing another scene's pump.
+  if (!POWER[p.strength]) return launch(detail, middlePlace(), true)
+  const { state, caption, durationMs } = inboxCaption(detail)
+  showInboxMoment({ ...detail }, state, caption, durationMs)
+  recordStart(detail, reducedMotion(), p.sound)
+  metMoment(detail.name, "seen")
+  if (!detail.silent) playMomentSound(detail.name)
+  vibrateMoment(detail.name)
+  return true
+}
+
 /** The caller owns replay order, timing and delivery receipts. Never enter the foreground pump. */
 export function playReplay(detail: MomentDetail): boolean {
   if (document.hidden || !document.hasFocus()) return false
@@ -930,6 +952,7 @@ export function playReplay(detail: MomentDetail): boolean {
   }
   const place = findPlace(detail)
   if (place && launch(detail, place, true)) return true
+  if (!place && inboxCandidate(detail)) return presentInbox(detail)
   return launch(detail, middlePlace(), true)
 }
 
@@ -958,6 +981,10 @@ export function triggerMoment(detail: MomentDetail) {
   }
   // A different God has no destination on this Atlas and must not delay its queue.
   if (mapOpen()) return dropped([detail], "away")
+  if (inboxCandidate(detail) && !findPlace(detail)) {
+    presentInbox(detail)
+    return
+  }
   // On its own page a quest goes live in a way of its own.
   if (detail.name === "delivered" && detail.questId && (detail.count ?? 1) === 1 && questElement(detail.questId)?.matches(".gq-page")) detail = { ...detail, name: "live" }
   enqueue(detail)
@@ -984,6 +1011,7 @@ export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
 }
 
 export function cancelActive() {
+  clearInboxMoments()
   cancelAnimationFrame(batch)
   batch = 0
   queue.length = 0
