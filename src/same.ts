@@ -2,6 +2,8 @@
  * One wish, one quest. What the God is told about the quests near to a message, the guard that holds back a second quest for the
  * same wish once, and how a quest gets better by new words instead of getting a twin.
  */
+import type { QuestDecision } from "./quest-decision.ts"
+import { happened } from "./engine/record.ts"
 import type { Kept } from "./engine/kept.ts"
 import { requesterRoutes } from "./engine/requesters.ts"
 import { nextCampaign } from "./additions.ts"
@@ -138,7 +140,8 @@ export function alsoFor(q: Quest, by: string | undefined, note?: string) {
 // --- Two quests that want the same ---
 
 /** Puts everything of `from` into `into`. `from` ends as joined, not as failed, and `apart` takes it out again. */
-export function joinInto(from: Quest, into: Quest, stop: (q: Quest) => void): boolean {
+export function joinInto(from: Quest, into: Quest, stop: (q: Quest) => void, decision?: QuestDecision): boolean {
+  if (decision && (get("quest", from.id) !== from || get("quest", into.id) !== into)) return false
   if (from.id === into.id || from.project !== into.project || stage(from) !== "open" || stage(into) !== "open") return false
   const name = canCopyQuest(from) ? `Quest ${from.n} ("${from.title}")` : `Quest ${from.n}`
   const joinedGoal = (goal: string) => `${name} is now part of this one. It wants:\n${goal}`
@@ -148,7 +151,9 @@ export function joinInto(from: Quest, into: Quest, stop: (q: Quest) => void): bo
   const now = get("quest", into.id)!, better = now.better!.map(b => b.from === from.id ? { ...b, text: joinedGoal(from.goal) } : b)
   save("quest", { ...now, better, goal: whole(now.wish!, better) })
   stop(from)
-  save("quest", { ...get("quest", from.id)!, joined: into.n, why: `Joined with quest ${into.n}.` })
+  const joined = get("quest", from.id)!
+  save("quest", { ...joined, joined: into.n, why: `Joined with quest ${into.n}.`,
+    ...(decision && { events: happened(joined, { what: "decision", decision }) }) })
   return true
 }
 export function apart(from: Quest) {

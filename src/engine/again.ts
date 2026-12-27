@@ -1,4 +1,5 @@
 /** A quest or a task starts again and keeps what is finished. */
+import type { QuestDecision } from "../quest-decision.ts"
 import { closeQuestions } from "../ask.ts"
 import { nextHour } from "../clock.ts"
 import { clearLimits } from "../models.ts"
@@ -85,6 +86,7 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
 }
 
 export type ReopenOpts = {
+  decision?: QuestDecision
   clearHelp?: boolean
   keepReplanned?: boolean
   parkStuck?: boolean
@@ -99,7 +101,7 @@ export type ReopenOpts = {
 /** Shared reopening logic used by both owner Try again and the God's stuck-quest repairs. */
 export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   const q = fresh(quest)
-  if (!q) return
+  if (!q || (opts.decision && q !== quest)) return
   // Only the owner’s explicit retry resets provider and capacity limits.
   if (opts.clearHelp) clearLimits()
   for (const t of tasksOf(q)) taskWaits.delete(t.id)
@@ -114,17 +116,18 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   // Whoever starts it again gives it a new hour. With the old one it would end again at once.
   const set = (change: Partial<Kept>, ...events: Event[]) => writeQuest(q, { clock: nextHour(q.clock), ...change }, ...events)
 
+  const resumed: Event = { what: "resumed", decision: opts.decision }
   if (q.pushed && q.commit) {
-    if (p.live) set({ ...helpUpdate, state: "going", pushed: Date.now(), resuming: undefined, broke: undefined, backWanted: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed" }, { what: "pushing" })
+    if (p.live) set({ ...helpUpdate, state: "going", pushed: Date.now(), resuming: undefined, broke: undefined, backWanted: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, resumed, { what: "pushing" })
     else {
       if (opts.clearHelp || opts.help) writeQuest(q, helpUpdate)
-      deliver(p, fresh(q) ?? q)
+      deliver(p, fresh(q) ?? q, undefined, opts.decision)
     }
     closeQuestions(q, "Trying the quest again.")
     return
   }
 
-  if (resumePendingPlan(q, helpUpdate)) return
+  if (resumePendingPlan(q, helpUpdate, opts.decision)) return
 
   if (opts.forSmaller && !tasksOf(q).some(t => (t as KeptTask).providerRecovery)) {
     for (const t of tasksOf(q)) if (t.state !== "done") {
@@ -153,7 +156,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
       closed: false,
       cleaned: false,
       cleanup: undefined,
-    }, { what: "resumed" }, { what: "step", step: "branch" })
+    }, resumed, { what: "step", step: "branch" })
     closeQuestions(reset, "Trying the quest again.")
     return
   }
@@ -210,7 +213,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
       closed: false,
       cleaned: false,
       cleanup: undefined,
-    }, { what: "resumed" })
+    }, resumed)
     closeRetryQuestions(reset)
     claim(p, fresh(reset) ?? reset)
     return
@@ -272,7 +275,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     closed: false,
     cleaned: false,
     cleanup: undefined,
-  }, { what: "resumed" })
+  }, resumed)
   closeRetryQuestions(reset)
   claim(p, fresh(reset) ?? reset)
 }
