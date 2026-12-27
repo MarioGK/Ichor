@@ -52,6 +52,11 @@ export type Prefs = {
 
 export type MomentDetail = {
   name: MomentName
+  /** Public destination captured before later updates or replay. */
+  stateLabel?: string
+  stateExplanation?: string
+  /** No scene or sound belongs to this transition. */
+  captionOnly?: boolean
   questId?: string
   /** The God it belongs to: its city is where it plays when the quest itself is not in sight. */
   project?: string

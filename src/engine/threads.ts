@@ -463,10 +463,8 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       if (!(submission ? submission.guard() : allowed())) return { wait: "Model availability changed. Choosing again." }
       const starting = t3.start(s, p, { questId: quest, title: x.title, base, branch, model: runModel, message: prompt(files, extra), sound: soundOpt,
         ...(submission && { guard: submission.guard, beforeSubmit: async () => {
-          // The intent is written synchronously, before durable confirmation.
-          const confirming = submission.beforeSubmit()
+          await submission.beforeSubmit()
           x.onIntent?.(slot?.pending()?.token)
-          await confirming
         } }) })
       hold(); hold = undefined
       const r = await starting

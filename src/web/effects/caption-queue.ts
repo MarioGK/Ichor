@@ -1,7 +1,7 @@
 import { leaderHeard, onLive, projectHeard, questHeard } from "../live.ts"
 import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
-import { captionFor, captionMs } from "./captions.ts"
+import { captionMs, captionParts } from "./captions.ts"
 import { captionQueue } from "./caption-clock.ts"
 import type { News } from "./happened.ts"
 import { prefs, subscribePrefs } from "./prefs.ts"
@@ -39,7 +39,7 @@ const highlights = new Map<string, number>()
 
 export function captionMoment(detail: MomentDetail) {
   if (prefs().strength === "none") return false
-  const delivery = detail.name === "delivered" || detail.name === "live"
+  const delivery = !detail.captionOnly && (detail.name === "delivered" || detail.name === "live")
   const ids = delivery && detail.questIds?.length ? new Set(detail.questIds) : [detail.questId]
   let covered = false
   for (const questId of ids) {
@@ -55,25 +55,41 @@ export function captionMoment(detail: MomentDetail) {
       if (deliveries.get(questId) === ended) { covered = true; continue }
       deliveries.set(questId, ended)
     }
-    if (!delivery && q && document.hidden) {
+    if (!detail.captionOnly && !delivery && q && document.hidden) {
       const last = q.events?.findLast(e => e.what !== "step")
       if (last && (last.what === detail.name || (last.what === "done" && (detail.name === "task" || detail.name === "vein"))
         || (detail.name === "asks" && (q.state === "asking" || q.state === "push?")))) highlights.set(q.id, last.at)
     }
-    const text = captionFor({
+    const parts = captionParts({
       ...detail, project, questId, leaderId,
       questN: (primary ? detail.questN : undefined) ?? q?.n,
       questTitle: (primary ? detail.questTitle : undefined) ?? q?.title,
       leaderName: (primary ? detail.leaderName : undefined) ?? leader?.name,
       count: delivery && questId ? 1 : detail.count,
+      report: delivery && questId ? (primary ? (detail.report ?? !!q?.report) : (q ? !!q.report : detail.report)) : detail.report,
+      stateLabel: delivery && ids.size > 1 ? undefined : (primary ? detail.stateLabel : undefined),
+      stateExplanation: primary ? detail.stateExplanation : undefined,
       questIds: undefined,
     })
     const node = document.createElement("p")
     node.dataset.effectCaption = ""
     node.dataset.moment = detail.name
     if (questId) node.dataset.quest = questId
-    node.textContent = text
-    queue.push({ node, project, questId, leaderId: leader?.id }, captionMs(text))
+    if (parts.heading) {
+      const heading = document.createElement("strong")
+      heading.dataset.effectState = ""
+      heading.textContent = parts.heading
+      node.append(heading)
+      if (parts.body) {
+        const body = document.createElement("span")
+        body.dataset.effectText = ""
+        body.textContent = parts.body
+        node.append(" ", body)
+      }
+    } else {
+      node.textContent = parts.body
+    }
+    queue.push({ node, project, questId, leaderId: leader?.id }, captionMs(parts.text))
     covered = true
   }
   return covered
@@ -86,7 +102,17 @@ export function captionNews(n: News) {
   const what = event?.what
   const name = n.kind === "live" ? "delivered" : n.kind === "you" ? q.state === "stuck" ? "stuck" : "asks"
     : what === "taken" || what === "passed" || what === "back" ? what : "vein"
-  if (captionMoment({ name, questId: q.id, project: q.project, ended: n.at, taskN: n.kind === "part" ? event?.n : undefined }))
+  const decision = name === "asks" ? (q.state === "push?" ? "release" : q.state === "asking" ? "plan" : undefined) : undefined
+  const why = name === "stuck" || name === "asks" ? q.why : undefined
+  if (captionMoment({
+    name,
+    questId: q.id,
+    project: q.project,
+    ended: n.at,
+    taskN: n.kind === "part" ? event?.n : undefined,
+    ...(decision ? { decision } : {}),
+    ...(why ? { why } : {}),
+  }))
     highlights.set(q.id, n.at)
 }
 
