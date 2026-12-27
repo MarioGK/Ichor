@@ -1051,8 +1051,10 @@ export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
   return POWER[prefs().strength] === 0 ? SOUND_LENGTH[name] * 1000 + 200 : reducedMotion() ? 3100 : SCENES[name].length * 1000 + 200
 }
 
-export function cancelActive() {
-  clearInboxMoments()
+export function cancelActive(reason?: "foreground-pause") {
+  // Inbox owns its reading clock and FIFO after dispatch. Replaying those
+  // entries on focus would announce the current caption twice.
+  if (reason !== "foreground-pause") clearInboxMoments()
   cancelAnimationFrame(batch)
   batch = 0
   for (const d of [...(looking ? [looking] : []), ...queue]) if (!deferred.has(d)) explain(d)
@@ -1069,7 +1071,7 @@ export function cancelActive() {
 
 // effects.tsx takes waiting work before cancelling on visibility or focus loss.
 if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", cancelActive)
+  window.addEventListener("pagehide", () => cancelActive())
   window.addEventListener("hashchange", () => {
     dropped([...(looking ? [looking] : []), ...queue.splice(0)], "left")
     clearPendingLookup()

@@ -6,6 +6,10 @@ import { execFileSync } from "node:child_process"
 import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { resolve } from "node:path"
+import type { Quest } from "../../src/types.ts"
+import { questMoments } from "../../src/web/effects/happened.ts"
+import { captionFor, captionMs } from "../../src/web/effects/captions.ts"
+import { MOMENT_INFO } from "../../src/web/effects/types.ts"
 import { fakeLive, god, leader, quest } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
@@ -27,11 +31,11 @@ const widths = [360, 390, 1440]
 const failures: string[] = []
 type Box = { x: number; y: number; width: number; height: number }
 type Sample = {
-  id: string; at: number; still: boolean; art?: Box; caption?: Box; words: string
+  id: string; paintedAt: number; still: boolean; art?: Box; caption?: Box; words: string
   visibleMs: number; pairedMs: number; changes: number; errors: string[]
 }
-type Report = { events: Sample[]; announcements: string[] }
-const baseline = new Map<string, Box>()
+type Report = { events: Sample[]; announcements: string[]; dispatches: { id: string; at: number }[] }
+const baseline = new Map<string, { art: Box; path: string }>()
 
 // Sample the backing bitmap, scaled back to CSS pixels. The old dashed stalled
 // perimeter surrounds the veil. Track its path without changing a single draw.
@@ -60,22 +64,34 @@ const probe = String.raw`
       borders.set(this.canvas,paths.get(this))
     return stroke.apply(this,args)
   }
-  const seen = new WeakMap(), announced = new WeakMap(), drawn = new WeakMap()
+  const seen = new WeakMap(), announced = new WeakMap(), drawn = new WeakSet()
   const clear = proto.clearRect
   proto.clearRect = function(...args) {
     if (!drawn.has(this.canvas) && this.canvas.parentElement?.matches(".effect-scene"))
-      drawn.set(this.canvas,performance.now())
+      drawn.add(this.canvas)
     return clear.apply(this,args)
   }
+  let playedCount = 0
   window.resetProbe = () => {
-    window.report = {events:[],announcements:[]}
+    playedCount = window.__ichorEffects?.status().played.length ?? 0
+    window.report = {events:[],announcements:[],dispatches:[]}
     window.originTime = performance.now()
   }
   resetProbe()
   const area = b => b ? b.width*b.height : 0
   const overlaps = (a,b) => a.x < b.x+b.width-1 && b.x < a.x+a.width-1 && a.y < b.y+b.height-1 && b.y < a.y+a.height-1
+  window.readyFrame = id => [...document.querySelectorAll(".effect-scene canvas")].some(c => {
+    const s = seen.get(c)
+    return s?.id === id && s.art && performance.now()-originTime-s.paintedAt >= 360
+  })
   function sample() {
     const now = performance.now(), vv = visualViewport
+    // Fewer than 30 launches per page, so the stage log cannot wrap.
+    const played = window.__ichorEffects?.status().played ?? []
+    for (const d of played.slice(playedCount))
+      report.dispatches.push({id:d.name+"/"+d.questId,at:Math.round(now-originTime)})
+    playedCount = played.length
+    const foreground = document.hasFocus() && !document.hidden
     const bottom = Math.min(vv.offsetTop+vv.height,document.querySelector(".tabbar")?.getBoundingClientRect().top || Infinity)
     const outside = b => b.x < vv.offsetLeft-1 || b.y < vv.offsetTop-1 || b.x+b.width > vv.offsetLeft+vv.width+1 || b.y+b.height > bottom+1
     const captions = []
@@ -88,11 +104,14 @@ const probe = String.raw`
       const box = c.parentElement, style = getComputedStyle(box), r = c.getBoundingClientRect()
       if (!drawn.has(c) || !c.width || !c.height || !r.width || !r.height || +style.opacity === 0) continue
       let s = seen.get(c)
+      if (!foreground) {
+        if (s) s.lastVisible = s.lastPaired = 0
+        continue
+      }
       if (!s) {
-        s = {id:box.dataset.name+"/"+box.dataset.questId,at:Math.round(drawn.get(c)-originTime),still:!!box.dataset.still,
+        s = {id:box.dataset.name+"/"+box.dataset.questId,still:!!box.dataset.still,
           words:"",visibleMs:0,pairedMs:0,changes:0,errors:[]}
         seen.set(c,s)
-        report.events.push(s)
       }
       const fail = why => { if (!s.errors.includes(why)) s.errors.push(why) }
       if (getComputedStyle(c).pointerEvents !== "none") fail("canvas intercepts taps")
@@ -117,6 +136,10 @@ const probe = String.raw`
       if (dark*dx*dy > vv.width*vv.height*.24) fail("large dark veil")
       const art = ink >= 8 && {x:r.x+left*dx,y:r.y+top*dy,width:(right-left+1)*dx,height:(low-top+1)*dy}
       if (art) {
+        if (s.paintedAt === undefined) {
+          s.paintedAt = Math.round(now-originTime)
+          report.events.push(s)
+        }
         if (outside(art)) fail("art outside viewport")
         if (area(art)>area(s.art)) s.art=art
         if (s.hash !== undefined && s.hash !== hash) s.changes++
@@ -133,10 +156,10 @@ const probe = String.raw`
         captions.push(b)
         s.caption={x:b.x,y:b.y,width:b.width,height:b.height}
         s.words=p.innerText.trim()
-        if (s.lastVisible) s.visibleMs+=Math.round(now-s.lastVisible)
+        if (s.lastVisible) s.visibleMs+=now-s.lastVisible
         if (art) {
           const gap=Math.max(art.x-b.right,b.left-art.x-art.width,art.y-b.bottom,b.top-art.y-art.height)
-          if (gap<=64 && s.lastPaired) s.pairedMs+=Math.round(now-s.lastPaired)
+          if (gap<=64 && s.lastPaired) s.pairedMs+=now-s.lastPaired
           s.lastPaired=gap<=64 ? now : 0
         } else s.lastPaired=0
       } else s.lastPaired=0
@@ -179,6 +202,7 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
     key:"effects",newValue:JSON.stringify({strength:"${strength}",offered:true,anyway:${anyway}})}))`)
   async function batch(name: string, entries: [Kind,number][], replay=false, interact?: () => Promise<void>) {
     const expected = entries.map(([kind,n]) => kind+"/q"+n)
+    const captions = new Map<string,string>()
     const count = await page.eval<number>("resetProbe(); received")
     if (replay) await page.eval('Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false}); dispatchEvent(new Event("blur"))')
     const ids = new Set(entries.map(([,n])=>n))
@@ -186,8 +210,16 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
       const patch = {}
       for (const [kind,id] of entries) if (id === n) Object.assign(patch,
         kind === "wound" ? finding : kind === "back" ? {state:"working"} : {state:"stuck",why:"Worker timeout"})
+      const prior = live.get("quest","q"+n) as Quest
+      const next = { ...prior, ...patch }
+      for (const d of questMoments(prior,next,[next],"Ash")) {
+        const state = ("stateLabel" in d && d.stateLabel) || MOMENT_INFO[d.name].label
+        captions.set(d.name+"/"+d.questId,state+" "+captionFor(d))
+      }
       live.change("quest","q"+n,patch)
     }
+    const durations = expected.map(id=>captionMs(captions.get(id)!))
+    const budget = durations.reduce((sum,ms)=>sum+ms,0) + 5000
     await page.waitFor("received >= " + (count+ids.size))
     const visibleSources = await page.eval<string[]>(`[...document.querySelectorAll(".ib-item[data-quest]")].filter(el=>{
       const r=el.getBoundingClientRect()
@@ -200,61 +232,87 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
       await page.eval('originTime=performance.now(); delete document.hasFocus; dispatchEvent(new Event("focus"))')
     }
     const file = `${shots}/${label}-${width}-${name}.png`
-    await Bun.sleep(360)
-    await page.shot(file)
-    if (interact) {
-      const active = await page.eval("!!document.querySelector('.effect-scene')")
-      check(active, name+" interaction had no active scene")
-      if (active) await interact()
+    const paths = new Map<string,string>()
+    // The archive can omit a foreground entirely. Save the bare Inbox in
+    // that case, without claiming it as a matched frame for a missing ID.
+    if ((old && !replay) || name==="none") {
+      await Bun.sleep(280)
+      await page.shot(file)
     }
-    if (replay) {
-      for (let i=1;i<entries.length;i++) {
-        await page.waitFor(`performance.now()-originTime >= ${360+i*700}`)
-        const frame = file.replace(".png","-"+(i+1)+".png")
-        await page.shot(frame)
-        console.log(frame)
+    let pausedMs = 0
+    if (name!=="none") for (const [i,id] of expected.entries()) {
+      const ready = `readyFrame("${id}")`
+      const absent = old && !replay ? ` || (${idle})` : ""
+      await page.waitFor(ready+absent,{timeout:budget,label:name+" painted "+id})
+      if (!await page.eval(ready)) continue
+      const frame = i ? file.replace(".png","-"+(i+1)+".png") : file
+      await page.shot(frame)
+      if (await page.eval(ready)) paths.set(id,frame)
+      if (interact) await interact()
+      if (!old && replay && i===0) {
+        // Interrupt only after both following scenes belong to the FIFO.
+        await page.waitFor("report.dispatches.length>=3 && report.events[0].visibleMs>=1600")
+        const before = await page.eval<number>(`Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false})
+          dispatchEvent(new Event("blur")); performance.now()`)
+        await Bun.sleep(durations[0]!)
+        check(await page.eval('report.events.length===1 && report.announcements.length===1'),"advanced while blurred")
+        pausedMs = await page.eval<number>(`delete document.hasFocus; dispatchEvent(new Event("focus")); performance.now()-${before}`)
+        await page.waitFor(ready,{timeout:1000,label:"resume "+id})
       }
     }
-    await page.waitFor(idle,{timeout:22000,label:name+" idle"})
+    await page.waitFor(idle,{timeout:budget,label:name+" idle"})
     await Bun.sleep(130)
-    const {events,announcements} = await page.eval<Report>(`({
+    const {events,announcements,dispatches} = await page.eval<Report>(`({
       events:report.events.map(({hash,lastVisible,lastPaired,...sample})=>sample),
-      announcements:report.announcements
+      announcements:report.announcements,dispatches:report.dispatches
     })`)
     const missing = expected.filter(id=>!events.some(e=>e.id===id && e.art))
-    console.log(JSON.stringify({width,name,file,events,announcements,missing}))
+    console.log(JSON.stringify({width,name,file,events,announcements,dispatches,pausedMs,missing,
+      captures:expected.map((id,i)=>({id,path:paths.get(id),captionMs:durations[i]}))}))
     if (name==="none") {
       check(!events.length && announcements.length===1 && /stuck/i.test(announcements[0]!), "None must only announce once")
       return
     }
     check(events.map(e=>e.id).join()===expected.join(), name+" lost, duplicated or reordered "+expected)
+    check(dispatches.map(d=>d.id).join()===expected.join(),name+" dispatch order")
     check(announcements.length===entries.length, name+" expected one announcement per event")
     for (const [i,[kind,n]] of entries.entries()) {
       const e = events.find(s=>s.id===expected[i])
       const key = width+"-"+kind
-      if (old && replay && e?.art) baseline.set(key,e.art)
+      const path = paths.get(expected[i]!)
+      if (old && replay && e?.art && path) baseline.set(key,{art:e.art,path})
       if (!e) continue
       const tag = name+" "+e.id
+      check(path,tag+" no matched frame")
+      const duration = durations[i]!
+      const announcement = announcements[i] ?? ""
+      check(announcement.includes(titles[n-1]!) && states[kind].test(announcement),tag+" wrong announcement")
+      const previous = events[i-1]
+      if (previous) {
+        const elapsed = e.paintedAt-previous.paintedAt-(i===1 ? pausedMs : 0)
+        check(Math.abs(elapsed-durations[i-1]!)<300,tag+" previous reading interval "+elapsed)
+      }
       check(!e.errors.length,tag+" "+e.errors)
       if (replay) {
-        const delta = e.at-(events[i-1]?.at ?? 0)
-        check(i===0 ? e.at<350 : delta>=600 && delta<=850,tag+" replay start "+delta)
+        const delta = (dispatches[i]?.at ?? NaN)-(dispatches[i-1]?.at ?? 0)
+        check(i===0 ? delta<350 : delta>=600 && delta<=850,tag+" replay dispatch "+delta)
       }
       check(e.still===(name==="reduced") && (e.still ? e.changes===0 : e.changes>0),tag+" motion")
+      const ref = baseline.get(key)
+      if (!old && ref && e.art) {
+        const ratio = e.art.width*e.art.height/(ref.art.width*ref.art.height)
+        console.log(JSON.stringify({tag,width,ratio,before:ref,after:{path,art:e.art,caption:e.caption}}))
+        if (replay || name===kind) check(ratio>=1.25,tag+" less than 25% larger than original replay")
+      }
       if (interact) continue
+      check(Math.abs(e.visibleMs-duration)<300,tag+" visible "+e.visibleMs+" expected "+duration)
       check(e.art && e.caption && e.visibleMs>=2000 && e.pairedMs>=450,tag+" short or unpaired")
+      check(e.words.replace(/\s+/g,"")===captions.get(e.id)?.replace(/\s+/g,""),tag+" shared state or caption differs: "+e.words)
       check(states[kind].test(e.words) && explains[kind].test(e.words) && e.words.includes(titles[n-1]!) &&
         new RegExp("(?:#|Quest\\s*)"+n+"\\b","i").test(e.words),tag+" incomplete caption "+e.words)
       if (!e.art) continue
-      const ref = baseline.get(key)
-      const area = e.art.width*e.art.height
       check(e.art.width>=120 && e.art.height>=60,tag+" tiny foreground")
       if (required && replay) check(ref,tag+" no original replay measurement")
-      if (ref && (replay || name===kind)) {
-        const ratio = area/(ref.width*ref.height)
-        console.log(tag,width,"painted bounds area ratio",ratio)
-        check(ratio>=1.25,tag+" less than 25% larger than original replay")
-      }
     }
   }
   try {
@@ -325,6 +383,37 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
     })
     await prefs("none")
     await batch("none",[["stuck",16]])
+    if (old) return
+
+    // Keep Inbox mounted through revocation so route teardown cannot mask
+    // a missing live access check. Both occurrences have been dispatched.
+    live.quietly("user","me",{role:"member"})
+    live.quietly("project","Lantern",{projectOwner:true})
+    for (let n=51;n<=58;n++) live.quietly("quest","q"+n,{may:["say","push"]})
+    live.say("project",god("Harbour",{projectOwner:true}))
+    for (const n of [20,21,22,23]) live.say("quest",quest(n,"Harbour","working"))
+    await page.reload()
+    const inbox = 'document.hasFocus() && document.querySelectorAll(".ib-item .gask-part-input").length>=6'
+    await page.waitFor(inbox)
+    for (const reason of ["navigation","access"]) {
+      const n = reason==="navigation" ? 20 : 22
+      await page.eval("resetProbe()")
+      live.change("quest","q"+n,finding)
+      live.change("quest","q"+(n+1),finding)
+      await page.waitFor(`readyFrame("wound/q${n}") && report.dispatches.length===2`)
+      if (reason==="navigation") {
+        await page.goto(live.url+"/#menu")
+        await page.waitFor('!document.querySelector(".ib-page")')
+      } else live.change("project","Harbour",{projectOwner:false})
+      await page.waitFor(idle,{timeout:1500,label:reason+" did not clear active Inbox scene"})
+      if (reason==="navigation") await page.goto(live.url+"/#inbox")
+      await page.waitFor(inbox)
+      await page.eval('dispatchEvent(new Event("focus"))')
+      await Bun.sleep(captionMs(MOMENT_INFO.wound.label+" "+captionFor({name:"wound",questN:n,questTitle:"Quest "+n}))+500)
+      const result = await page.eval<Report>("report")
+      console.log(JSON.stringify({width,reason,dispatches:result.dispatches,announcements:result.announcements}))
+      check(result.events.length===1 && result.announcements.length===1 && await page.eval(idle),reason+" stale Inbox scene")
+    }
   } finally { live.close() }
 }
 
