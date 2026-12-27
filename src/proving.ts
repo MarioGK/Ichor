@@ -1341,7 +1341,8 @@ export async function prove(
       spec: RunSpec
     }
     type EntryResult = { proof: Proof; retry?: RetrySpec } | { wait: string; cause?: WaitCause }
-    const cutoff = (w: Prove) => w.run && w.minutes && x.fullMinutes?.has(w.run) ? Infinity : x.most ?? Infinity
+    const extended = (w: Prove) => !!w.run && !!w.minutes && !!x.fullMinutes?.has(w.run)
+    const cutoff = (w: Prove) => extended(w) ? Infinity : x.most ?? Infinity
     const bounded = (w: Prove) => cutoff(w) <= limitSeconds(w)
     const tooLong = (w: Prove, ...runs: (ProofRun | undefined)[]) => bounded(w) && runs.some(o => o?.late)
     // A workshop cutoff cannot establish that the old code fails, even if a retry now passes.
@@ -1587,7 +1588,9 @@ export async function prove(
     // An own server can confirm rented-machine failures unless the caller asked to stay on this machine or no own server is available.
     const canConfirmOwn = !!server.rented && !x.stay && all("server").some(s => s.on && !s.rented && takes(p, s))
     // On another one what ran for long is not run a second time: with four slow trials that failed, one test took half an hour (quest 14).
-    const long_ = canConfirmOwn && !alike ? retries.filter(slow) : []
+    // A matching image does not imply matching memory. Q36 spent 23 minutes
+    // compiling before csc was killed. Confirm a slow Angel retry elsewhere.
+    const onOwn = canConfirmOwn ? retries.filter(r => slow(r) && (!alike || extended(r.what))) : []
     const asksMain = (r: RetrySpec, tree: string | undefined) => !!main && !!tree && !r.what.before && !x.news?.includes(r.index)
     const onMain = (at: Server, tree: string, r: RetrySpec, beside: boolean) => {
       const mainSha = prep.baseShas.get(main!) ?? main!
@@ -1611,9 +1614,9 @@ export async function prove(
       publish(r.index, proofs[r.index]!)
       return true
     }
-    if (canConfirmOwn && retries.length > long_.length) {
+    if (canConfirmOwn && retries.length > onOwn.length) {
       const tree = main && prep.baseTrees.get(main)
-      const tried = await Promise.all(retries.filter(r => !long_.includes(r)).map(async r => {
+      const tried = await Promise.all(retries.filter(r => !onOwn.includes(r)).map(async r => {
         const there = alike && slow(r) && asksMain(r, tree) ? onMain(server, tree!, r, false) : undefined
         return { r, first: proofs[r.index]?.now, there, x: await executeRun(server, p, r.spec, job, true) }
       }))
@@ -1629,7 +1632,7 @@ export async function prove(
         proofs[r.index] = { id: r.id, ...taskN, what: r.what, state: v.state, now: res.run, ...(r.before ? { before: r.before } : {}), ...(v.why ? { why: v.why } : {}) }
         publish(r.index, proofs[r.index]!)
       }
-      retries = [...tried.filter(({ r, x: res }) => !sure.has(r) && (!("run" in res) || nowFailed(r.what, res.run))).map(({ r }) => r), ...long_]
+      retries = [...tried.filter(({ r, x: res }) => !sure.has(r) && (!("run" in res) || nowFailed(r.what, res.run))).map(({ r }) => r), ...onOwn]
     }
     if (retries.length) {
     const judged = canConfirmOwn
