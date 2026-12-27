@@ -97,6 +97,7 @@ try {
   console.log("Evidence arriving during screenshot collection blocked the stale pass.")
 
   save("quest", base)
+  const beforeNotes = structuredClone(current())
   const add = (text: string, extra: Partial<Parameters<typeof wish>[1]> = {}) =>
     wish(p, { by: "owner", text, about: base.id, ...extra })
   for (const m of [
@@ -106,7 +107,7 @@ try {
     add(report + " Update Q52."), add("No scope change. Tests look good, ship it."),
     add("I would like a new page."), add("The build failed. Can we add a calendar?"),
   ]) assert.equal(m.note, "open", m.text)
-  assert.deepEqual(current(), base)
+  assert.deepEqual(current(), beforeNotes)
   const recovered = save("message", { id: "before-crash", project: p.id, by: "owner", from: "you",
     text: report, about: base.id, note: "open", at })
   assert.equal(fallbackAbout(p, recovered), true)
