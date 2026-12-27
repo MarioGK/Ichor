@@ -20,6 +20,7 @@ import { pendingPrompts } from "./project-prompts.ts"
 import { previewDoc } from "./report-preview.ts"
 import { matchesProof } from "./proof-passages.ts"
 import { matchesTimeline } from "./quest-timeline.ts"
+import { noteTarget } from "./question-target.ts"
 import { snippet } from "./reply.ts"
 import { hide } from "./secret.ts"
 import { all, get, listen, newId } from "./store.ts"
@@ -637,9 +638,18 @@ export async function say(me: Me, x: { id?: string; questChat?: string; project:
   if (old) return
   if (x.media.some(id => !mayRead(me, id) || (!me.owner && get("media", id)!.project !== p.id))) throw new Error("That file is not there.")
   const re = resolveReply(me, x.re, p.id, x.questChat)
+  // Citation reads can yield while another session changes the question or corrects a repeat.
+  const questionReply = re?.message && get("message", re.message)?.question
+  const snapshot = () => noteTarget(p.id, x.text, re?.message, re?.quest)
+  const before = questionReply && x.cites?.length ? snapshot() : undefined
   const cites = x.cites?.length ? await resolveCites(me, x.cites, p.id, x.questChat) : undefined
   checkQuestChat(me, p.id, x.questChat)
   if (x.id && get("message", x.id)) return
+  if (before !== undefined && before !== snapshot()) throw new Error(BAD_REPLY)
+  if (questionReply && me.owner) {
+    const actor = live(me.session)
+    if (!actor?.owner || actor.trying || actor.id !== me.id) throw new Error(BAD_REPLY)
+  }
   const current = myGod(me, p.id)
   const id = x.id ?? newId()
   const target = re?.message && acceptProjectReply(me, p.id, re.message, x.text, id)
