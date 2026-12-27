@@ -1,18 +1,20 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
-import type { Message, Project, Run } from "../../src/types.ts"
+import type { Message, Project, Quest, Run } from "../../src/types.ts"
 
 const home = mkdtempSync("/tmp/ichor-refinement-")
 process.env.ICHOR_HOME = home
 delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 try {
-  const { all, get, save } = await import("../../src/store.ts")
+  const { all, get, listen, save } = await import("../../src/store.ts")
   const { apply, wish } = await import("../../src/god.ts")
   const { removePerson } = await import("../../src/access.ts")
   const { improve } = await import("../../src/same.ts")
   const { publicQuest } = await import("../../src/member.ts")
-  const { buildsOnNumbers } = await import("../../src/quests.ts")
+  const { fallbackAbout } = await import("../../src/god/notes.ts")
+  const { formatNote } = await import("../../src/god/prompt.ts")
+  const { act, buildsOnNumbers } = await import("../../src/quests.ts")
   for (const role of ["owner", "guest"] as const) {
     save("user", { id: role, role, name: role, email: role + "@example.invalid", at: 1 })
   }
@@ -263,7 +265,98 @@ try {
     assert.equal(parts.length, 2)
     assert.ok(parts[0]?.campaign && parts[0].campaign.id === parts[1]?.campaign?.id)
   }
-  for (const state of ["judging", "delivered", "stopped"] as const) {
+  for (const mode of ["number", "reply", "addition", "paused", "fallback", "chat"] as const) {
+    const { p, q, send, reply, current, quests } = setup()
+    const paused = mode === "paused"
+    const review = save("quest", { ...q, state: paused ? "paused" : "judging", before: paused ? "judging" : undefined })
+    const text = "also cover Safari"
+    const request = () => {
+      if (mode === "number") return send(update, { media: ["screen"] })
+      if (mode === "reply") return send(text, { re: reply() })
+      if (mode === "chat") return send("Add Safari coverage", { questChat: q.id })
+      const result = act(current(), "say", text, "owner")
+      assert.ok(result?.note)
+      return get("message", result.note)!
+    }
+    const submit = (m: Message) => {
+      if (mode === "fallback") return fallbackAbout(p, m)
+      if (mode === "chat") return apply(p, [m], {
+        notes: [{ id: m.id, became: "steer", quest: q.n }],
+        steer: [{ note: m.id, quest: q.n, do: "add", text: "Model invention" }],
+      }, run)
+      return apply(p, [m], proposal(m), run)
+    }
+    const m = request()
+    if (m.about) assert.match(formatNote(p, m), /same topic: steer add/)
+    const writes: Quest[] = []
+    const off = listen(c => {
+      if (c.kind === "quest" && "doc" in c && c.doc.id === q.id && c.doc.better?.some(b => b.notes?.includes(m.id))) writes.push(c.doc)
+    })
+    try { submit(m) } finally { off() }
+    const now = current()
+    const work = () => all("task").filter(t => t.quest === q.id)
+    console.log(JSON.stringify({ mode, before: review.state, after: now.state, resume: now.before, quests: quests().length,
+      revision: now.better?.at(-1), assignments: work().map(t => t.brief) }))
+    assert.equal(quests().length, 1)
+    assert.equal(now.state, paused ? "paused" : "working")
+    if (paused) assert.equal(now.before, "working")
+    assert.equal(now.wish, original)
+    assert.equal(now.by, "guest")
+    assert.deepEqual(now.better?.slice(0, -1), q.better)
+    assert.equal(now.better?.at(-1)?.by, "owner")
+    assert.deepEqual(now.better?.at(-1)?.notes, [m.id])
+    assert.equal(now.better?.at(-1)?.words.split("\n")[0], m.text)
+    assert.equal(outcome(m)?.quest, q.id)
+    assert.equal(outcome(m)?.kind, "steer")
+    assert.equal(writes[0]?.state === "paused" ? writes[0].before : writes[0]?.state, "working", "First revision write must supersede review")
+    assert.equal(writes[0]?.words?.at(-1), now.better?.at(-1)?.words)
+    if (mode === "number") assert.deepEqual(now.media, ["screen"])
+    if (mode === "chat") assert.doesNotMatch(publicQuest(now).goal, /Safari/)
+    assert.equal(work().length, 1)
+    assert.ok(work()[0]!.brief.includes(m.text))
+    // Simulate a restart after the quest write but before the source note settled.
+    submit(save("message", m))
+    assert.equal(outcome(m)?.quest, q.id)
+    assert.equal(outcome(m)?.kind, "steer")
+    submit(request())
+    assert.equal(quests().length, 1)
+    assert.deepEqual(current().better, now.better)
+    assert.deepEqual(current().words, now.words)
+    assert.equal(work().length, 1)
+  }
+  {
+    const { p, q, send, current, quests, reply } = setup()
+    const review = save("quest", { ...q, state: "judging" })
+    const denied = send(update, { by: "missing-user" })
+    apply(p, [denied], proposal(denied), run)
+    const ambiguous = send("Update Q42 or Q80 to cover Safari", { about: q.id })
+    assert.equal(fallbackAbout(p, ambiguous), false)
+    const unrelated = send("Map the coast", { about: q.id })
+    assert.equal(fallbackAbout(p, unrelated), false)
+    assert.deepEqual(quests(), [review])
+    const separate = send("Create a separate quest to map the coast", { re: reply() })
+    apply(p, [separate], proposal(separate), run)
+    assert.equal(quests().length, 2)
+    assert.notEqual(outcome(separate)?.quest, q.id)
+    assert.equal(current().state, "judging")
+    assert.deepEqual(current().better, review.better)
+    assert.equal(all("task").filter(t => t.quest === q.id).length, 0)
+  }
+  for (const chat of [true, false]) {
+    const { p, q, send, quests } = setup()
+    save("quest", { ...q, state: "pushing" })
+    const request = () => {
+      const m = send("Add Safari coverage", chat ? { questChat: q.id } : { about: q.id })
+      if (chat) apply(p, [m], { notes: [{ id: m.id, became: "steer", quest: q.n }] }, run)
+      else assert.ok(fallbackAbout(p, m))
+      return outcome(m)?.quest
+    }
+    const follow = request()
+    assert.ok(follow && follow !== q.id)
+    assert.equal(request(), follow)
+    assert.equal(quests().length, 2)
+  }
+  for (const state of ["pushing", "going", "delivered", "stopped"] as const) {
     const { p, q, send, current, quests } = setup()
     const m = send()
     save("quest", { ...q, state })

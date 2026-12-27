@@ -96,6 +96,31 @@ try {
   assert.equal(current().passed, undefined)
   console.log("Evidence arriving during screenshot collection blocked the stale pass.")
 
+  onPicture = undefined
+  save("quest", base)
+  const auto = save("project", { ...p, push: "alone" })
+  for (const source of [
+    { text: "Update Q84 to also cover Safari" },
+    { text: "Also cover Safari", re: { quest: base.id, from: "quest" as const, text: base.title } },
+    { text: "Add Safari coverage", about: base.id },
+    { text: "Add Safari coverage", questChat: base.id },
+  ]) {
+    const pending = wish(auto, { ...source, by: "owner" })
+    await judging(auto, current())
+    assert.equal(current().state, "judging", pending.text)
+    assert.equal(current().passed, undefined)
+    save("message", { ...pending, note: "done" })
+  }
+  for (const text of ["Status Q84", "Update Q85 to cover Safari", "Update Q84 and Q85 to cover Safari", "Create a separate quest for Q84"]) {
+    wish(auto, { by: "owner", text })
+  }
+  const failed = wish(auto, { by: "owner", text: "Update Q84 to cover Safari" })
+  save("message", { ...failed, state: "failed" })
+  await judging(auto, current())
+  assert.equal(current().state, "pushing")
+  console.log("Automatic release waited for the targeted update. Unrelated, ambiguous, separate and failed notes did not block it.")
+
+  save("project", p)
   save("quest", base)
   const beforeNotes = structuredClone(current())
   const add = (text: string, extra: Partial<Parameters<typeof wish>[1]> = {}) =>

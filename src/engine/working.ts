@@ -15,6 +15,7 @@ import { taskWaits, wait, gitWait } from "./waits.ts"
 import { leaveLane } from "./lane.ts"
 import { addTask } from "./orders.ts"
 import { describeTried } from "./plan.ts"
+import { restoreReviewTask } from "./review-refinement.ts"
 import { readyTasks } from "./ready-tasks.ts"
 import { taskStep } from "./part.ts"
 import { deliver } from "./land.ts"
@@ -78,6 +79,10 @@ export function onlyTries(t: KeptTask, tasks: Task[], q: Kept) {
 
 export async function working(p: Project, q: Kept) {
   if (get("project", p.id)?.archived || q.resuming) return
+  restoreReviewTask(q)
+  // Retiring the Angel neither answers nor dismisses its owner decisions.
+  if (q.reviewAddition && (q.questions?.some(item => item.who === "judge" && item.state === "open") ||
+      (q.help?.state === "asked" && q.help.mustAsk))) return
   const tasks = tasksOf(q)
   const left = tasks.filter(t => t.state !== "done")
   const current = left.length && left.length < tasks.length ? fresh(q) : undefined
@@ -154,7 +159,7 @@ export async function working(p: Project, q: Kept) {
     if (curQ.reviewOnly) return void deliver(p, curQ)
     const last = curQ.events?.at(-1)
     const joinEv: Event[] = last?.what === "step" && last.step === "join" && last.n === undefined ? [] : [{ what: "step", step: "join" }]
-    return void move(q, { state: "judging", judge: undefined, short: undefined, commit: undefined, smallChecked: undefined, provedCommit: undefined, tries: 0, why: undefined }, ...closeWait(curQ), ...joinEv)
+    return void move(q, { state: "judging", reviewAddition: undefined, judge: undefined, short: undefined, commit: undefined, smallChecked: undefined, provedCommit: undefined, tries: 0, why: undefined }, ...closeWait(curQ), ...joinEv)
   }
   const failed = now.filter(t => t.state === "stuck")
   const nowDone = (n: number) => now.find(t => t.n === n)?.state === "done"

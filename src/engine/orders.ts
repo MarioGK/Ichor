@@ -28,6 +28,7 @@ import { type Kept, type KeptTask, message, clean, tasksOf, fresh, highestTask, 
 import { type Event, happened, writeQuest, move, alreadyTaken, closeWait } from "./record.ts"
 import { oneLine, stuck } from "./say.ts"
 import { halt, over, withWord } from "./threads.ts"
+import { reopenReview, restoreReviewTask } from "./review-refinement.ts"
 import { taskWaits } from "./waits.ts"
 import { tickQuest } from "./turn.ts"
 import { retryVoice } from "./voice-hold.ts"
@@ -211,9 +212,10 @@ export function archiveProject(project: Project) {
  * What a person adds to a quest. It reaches the agents at once, stays with the quest, and the judge checks it.
  * A quest that is over gets a follow-up. Gives back the quest that now holds the words.
  */
-export function add(quest: Quest, text: string, media?: string[], x: { by?: string; change?: string; note?: boolean; direct?: boolean } = {}): Quest {
-  const q = fresh(quest), p = q && get("project", q.project)
-  if (!q || !p) return quest
+export function add(quest: Quest, text: string, media?: string[], x: { by?: string; change?: string; note?: boolean; direct?: boolean; refinement?: Pick<Quest, "wish" | "better" | "goal" | "joinedFrom" | "notes"> } = {}): Quest {
+  const current = fresh(quest), p = current && get("project", current.project)
+  if (!current || !p) return quest
+  const q = x.refinement ? { ...current, ...x.refinement } : current
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
   text = fitAddText(hide(text).trim(), 20_000)
   const newMedia = media?.some(id => !q.media?.includes(id))
@@ -236,6 +238,10 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
     }, x.direct ? x.by : undefined)
   }
   const askedQuestion = !!askedCase || (q.state === "stuck" && q.help?.state === "asked" && !!q.help.question)
+  const reviewing = q.state === "judging" || (q.state === "paused" && q.before === "judging")
+  if (q.reviewAddition) restoreReviewTask(q)
+  const revising = q.reviewTask !== undefined && (q.state === "paused" ? q.before : q.state) === "working"
+  if (!askedQuestion && !newMedia && !x.refinement && (reviewing || revising) && q.words?.includes(text)) return q
   const sender = x.by ? get("user", x.by) : undefined
   const isNote = !!x.note || sender?.role === "guest"
   const direct = !!x.direct && !!sender
@@ -245,7 +251,7 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
       && last.why === clean(text, 300) && q.words?.includes(word)) return q.events
     return happened(q, { what: "added", why: text, ...(x.by && { who: x.by }), ...(direct && { direct: true }) })
   }
-  if (askedQuestion && isNote) {
+  if (askedQuestion && isNote && !(reviewing && x.refinement)) {
     const name = oneLine(sender?.name ?? "").slice(0, 60).trim() || "a member"
     const word = !x.note && sender?.role === "guest" ? `Note from ${name}: ${text}` : text
     const attachments = addMedia(q, media)
@@ -257,6 +263,10 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
       if (next.judge && !next.judge.ended) wakeQuest(next.id)
     }
     return next
+  }
+  if (reviewing && (!askedCase || x.refinement)) {
+    const events = happened(q, { what: "added", why: text, ...(x.by && { who: x.by }), ...(direct && { direct: true }) })
+    return reopenReview({ ...q, reviewOnly: reviewDecision(q, tasksOf(q)), ...withWord(q, text, newMedia), ...addMedia(q, media), events }, text)
   }
   if ((q.state === "stuck" || askedCase) && q.help?.question) text = formatOwnerAnswer(q.help.question, text)
   clearQuestHelp(q.id)

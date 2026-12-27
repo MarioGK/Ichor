@@ -1,6 +1,7 @@
 /** Unfinished work of a run, parked in the repository and picked up again. */
 import { run, type Ran } from "./servers.ts"
 import { all, get } from "./store.ts"
+import { recoveryPass } from "./parked-rental.ts"
 import { backupCandidates, type Backup } from "./worker-backup.ts"
 import { fileVersions, terminal } from "./worker-terminal-probe.ts"
 import type { Run, Server } from "./types.ts"
@@ -46,13 +47,13 @@ const SCAN_COMMITS = `  # Everything that the repository does not have yet, also
 
 // Match the raw project URL before allowing exactly the rewrite installed by
 // elastic.ts. The worker's Git configuration cannot select its own relay.
-function relayUrl(s: Server, id: string, url: string) {
+export function relayUrl(s: Server, id: string, url: string) {
   const repo = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+)$/.exec(url)?.[1]
   if (!repo || s.rented?.project !== id || !process.env.ICHOR_ORIGIN) return ""
   return new URL(process.env.ICHOR_ORIGIN).origin + "/relay/git/" + repo
 }
 
-const ORIGIN = `origin_ok() {
+export const ORIGIN = `origin_ok() {
   [ -n "$URL" ] && [ "$(git config --get-all remote.origin.url)" = "$URL" ] || return 1
   local push fetch raw
   if raw=$(git config --get-all remote.origin.pushurl); then [ "$raw" = "$URL" ] || return 1
@@ -62,14 +63,34 @@ const ORIGIN = `origin_ok() {
   [ "$fetch" = "$push" ] && { [ "$fetch" = "$URL" ] || { [ -n "$RELAY" ] && [ "$fetch" = "$RELAY" ]; }; }
 }`
 
-const PARK = `export GIT_TERMINAL_PROMPT=0 GIT_AUTHOR_NAME=Ichor GIT_AUTHOR_EMAIL=ichor@localhost GIT_COMMITTER_NAME=Ichor GIT_COMMITTER_EMAIL=ichor@localhost
-no() { echo "@no \${w##*/}: $1"; }
-# With a pass of Ichor's relay, that one is the password, and the stored one of the machine is left alone.
+// A park pass cannot fetch. Git advertises existing refs before a push,
+// including the current tip needed for a compare-and-swap update.
+export const parkCommands = `# With a pass of Ichor's relay, that one is the password, and the stored one of the machine is left alone.
 helper='!f() { [ "$1" != get ] || printf "username=ichor\\npassword=%s\\n" "$PARK_TOKEN"; }; f'
 upload() {
   [ -n "$PARK_TOKEN" ] || { git push "$@"; return; }
   git -c "credential.$ICHOR_ORIGIN.helper=" -c "credential.$ICHOR_ORIGIN.helper=$helper" push "$@"
 }
+park_refs() (
+  set -o pipefail
+  [ -n "$PARK_TOKEN" ] || { git ls-remote --refs origin "$@"; return; }
+  [ -n "$RELAY" ] && [ "$(git remote get-url --push --all origin)" = "$RELAY" ] || return 1
+  printf 'list for-push\\n\\n' | git -c "credential.$ICHOR_ORIGIN.helper=" -c "credential.$ICHOR_ORIGIN.helper=$helper" remote-http origin "$RELAY" |
+    while read -r tip name rest; do
+      [ -n "$name" ] || continue
+      for pattern in "$@"; do
+        if [[ "$name" == $pattern ]]; then
+          [[ "$tip" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]] || exit 1
+          printf '%s\\t%s\\n' "$tip" "$name"
+          break
+        fi
+      done
+    done
+)`
+
+const PARK = `export GIT_TERMINAL_PROMPT=0 GIT_AUTHOR_NAME=Ichor GIT_AUTHOR_EMAIL=ichor@localhost GIT_COMMITTER_NAME=Ichor GIT_COMMITTER_EMAIL=ichor@localhost
+no() { echo "@no \${w##*/}: $1"; }
+${parkCommands}
 ${ORIGIN}
 finished() {
   VERIFY_WORK="$w"
@@ -108,7 +129,7 @@ ${SCAN_COMMITS}
   force=-f
   if [ -n "$REVISION" ]; then
     [ "$(finished)" = "$revision" ] && origin_ok || { no "Edits changed during backup"; return; }
-    previous=$(git ls-remote --refs origin "$ref") || { no "Cannot check the earlier backup"; return; }
+    previous=$(park_refs "$ref") || { no "Cannot check the earlier backup"; return; }
     force="--force-with-lease=$ref:\${previous%%[[:space:]]*}"
   fi
   out=$(upload -q "$force" origin "$c:$ref" 2>&1) || { no "it could not be pushed: $(printf %s "$out" | tail -n 2 | tr '\\n' ' ')"; return; }
@@ -134,7 +155,7 @@ type Pass = { origin: string; token: string }
 /** Saves the uncommitted and unpushed work of every ichor worktree of a server, or only `only`'s, to refs/ichor/parked/<thread>. */
 export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass, verify?: { project: string; revision: string }): Promise<{ ok: boolean; why?: string; copies?: Backup[]; commit?: string }> {
   const only = onlyOrPass && "thread" in onlyOrPass ? onlyOrPass : undefined
-  const pass = onlyOrPass && "token" in onlyOrPass ? onlyOrPass : maybePass
+  const pass = onlyOrPass && "token" in onlyOrPass ? onlyOrPass : maybePass ?? (verify && recoveryPass(s, verify.project))
   const project = verify && get("project", verify.project)
   if (verify && (!only?.branch || !project || !/^[a-f0-9]{16}$/.test(verify.revision))) return { ok: false }
   if (only && !only.branch) return { ok: true }
@@ -319,6 +340,7 @@ d="$HOME/ichor/projects/$ID"
 cd "$WORK"
 no() { exit 1; }
 ${ORIGIN}
+${parkCommands}
 identity() {
   [ "$(pwd -P)" = "$WORK" ] || return 1
   [ "$(git rev-parse --show-toplevel)" = "$WORK" ] || return 1
@@ -346,7 +368,7 @@ if [ -z "$SAVE" ]; then
   saved=none
   if [ "$VERIFY" = yes ]; then
     # An old remote-tracking ref alone cannot establish recoverability.
-    refs=$(git ls-remote --refs origin 'refs/heads/*' '${PARKED_PREFIX}writer-*')
+    refs=$(park_refs 'refs/heads/*' '${PARKED_PREFIX}writer-*')
     while read -r oid ref; do
       if [ "$oid" = "$head" ] && [ -z "$status" ]; then saved=$head; continue; fi
       [ "$ref" = "${PARKED_PREFIX}writer-$oid" ] || continue
@@ -381,13 +403,15 @@ unset GIT_INDEX_FILE
 ${SCAN_COMMITS}
 [ "$(fingerprint | sha256sum)" = "$before" ]
 ref="${PARKED_PREFIX}writer-$c"
-git push -q origin "$c:$ref"
-[ "$(git ls-remote --refs origin "$ref")" = "$(printf '%s\\t%s' "$c" "$ref")" ]
+upload -q origin "$c:$ref"
+[ "$(park_refs "$ref")" = "$(printf '%s\\t%s' "$c" "$ref")" ]
 [ "$(fingerprint | sha256sum)" = "$before" ]
 echo "@saved $c"`
 
 export async function writerSnapshot(s: Server, id: string, url: string, branch: string, work: string, save = "", verify = false) {
-  const r = await run(s, WRITER, { ID: id, URL: url, RELAY: relayUrl(s, id, url), BRANCH: branch, WORK: work, SAVE: save, VERIFY: verify ? "yes" : "no", KEYS }, "", 90_000)
+  const pass = save || verify ? recoveryPass(s, id, !!save) : undefined
+  const r = await run(s, WRITER, { ID: id, URL: url, ICHOR_ORIGIN: pass?.origin ?? "", PARK_TOKEN: pass?.token ?? "",
+    RELAY: relayUrl(s, id, url), BRANCH: branch, WORK: work, SAVE: save, VERIFY: verify ? "yes" : "no", KEYS }, "", 90_000)
   if (!r.ok || r.lost) return
   const line = r.out.trim()
   const found = /^@writer ([a-f0-9]{64}) (changed|clean) (none|[a-f0-9]{40,64})$/.exec(line)

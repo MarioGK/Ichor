@@ -36,6 +36,8 @@ The [stage strip](../../src/web/game/quest/journey.tsx) shows the current step a
 | `stuck` | Read the diagnosis and [recovery options](recovery.md) before retrying. |
 | `stopped` | Work has ended. Check the reason and permissions before starting again. |
 
+A new requirement during Angel review [returns the same quest to the builders](../../src/engine/review-refinement.ts). The quest keeps its number, original wish, authors, history and completed tasks. Look in **Details** for the added task. A paused quest stays paused and resumes with the new work. If Ichor restarts while saving the task, it restores the missing assignment once. See the [pause and recovery trial](../../deploy/trials/review-refinement.ts).
+
 When one part stalls a quest, **Try again** or adding instructions keeps [other running tasks and checks](../../src/engine/again.ts) and their [open questions and pending replies](../../src/engine/retry-flight.ts). Ichor checks the original worker before replacing a pending launch. If a replan timed out during launch, the Leader resumes first, even when tasks from the previous plan are still listed. See the [retry checks](../../deploy/tests/worker-retry.ts).
 
 A [completed earlier attempt](../../src/prior-worker.ts) with the same title on a different branch can be ruled out when the quest history and worker agree and no work or questions are pending. An active writer still blocks a replacement. The [same-title recovery checks](../../deploy/tests/worker-prior-attempt.ts) also verify that an unacknowledged submission stays protected.

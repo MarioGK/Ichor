@@ -431,6 +431,7 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     if (tier === "party") return { wait: "The task is missing." }
     if (tier === "judge") {
       if (q && !now) return { wait: "The quest is missing." }
+      if (q && (now?.state !== "judging" || now.reviewTask !== q.reviewTask)) return { wait: "The review candidate changed." }
       return routeAngel(project, now ?? {}, now ? builtWith(now.id) : [], skip)
     }
     return pickFor(project, tier, now, x.model, now ? now.instead : x.instead, x.fit, x.avoid, skip)
