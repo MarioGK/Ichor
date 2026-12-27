@@ -112,6 +112,7 @@ try {
   }
   assert.equal((await read(U_NORTH)).state, "asking")
   assert.equal((await read(U_SOUTH)).state, "asking")
+  assert.match(await cli(3, "watch", U_NORTH, "--details"), /Why: Thinking in North/)
   await cli(0, "pause", U_NORTH)
   assert.equal((await read("--project", "north", "Q2")).state, "paused")
   await cli(0, "resume", "--project", "north", U_NORTH)
@@ -125,7 +126,6 @@ try {
   assert.equal((await read("q7")).id, "Q-old")
   await cli(0, "pause", "7")
   assert.equal((await read("Q-old")).state, "paused")
-  assert.match(await cli(3, "watch", U_NORTH, "--details"), /Why: Thinking in North/)
 
   const record = run(recorder.url.origin)
   for (const args of [[], [""], ["North East"], ["North East", "--project", "a", "Q1"]]) {
