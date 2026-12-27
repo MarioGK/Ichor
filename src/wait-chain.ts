@@ -1,6 +1,6 @@
 import type { Quest } from "./types.ts"
 
-export type WaitQuest = Pick<Quest, "id" | "n" | "project" | "state" | "help" | "fault">
+export type WaitQuest = Pick<Quest, "id" | "n" | "project" | "state" | "help" | "fault" | "repairFor">
 
 export type WaitLookup<Q extends WaitQuest = WaitQuest> = {
   byId: (id: string) => Q | undefined
@@ -17,7 +17,7 @@ export type WaitWalkResult =
   | { ok: true; visited: string[] }
   | { ok: false; cycle?: WaitCycle; why: string }
 
-/** An explicit identity is authoritative. Only old urgent repairs can cross workspaces. */
+/** An explicit identity is authoritative. Cross-workspace repairs must identify the source. */
 export function resolveWaitDependency<Q extends WaitQuest>(
   q: Pick<Quest, "id" | "project" | "help">,
   lookup: WaitLookup<Q>,
@@ -27,6 +27,10 @@ export function resolveWaitDependency<Q extends WaitQuest>(
   if (help.afterId !== undefined) {
     const target = lookup.byId(help.afterId)
     if (!target) return
+    if (help.repairKey) {
+      return target.repairFor?.key === help.repairKey && target.repairFor.sources.includes(q.id)
+        && (help.forIchor || target.project === q.project) ? target : undefined
+    }
     if (help.forIchor) return target.fault === q.id ? target : undefined
     return target.project === q.project ? target : undefined
   }

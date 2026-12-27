@@ -721,6 +721,8 @@ export type QuestHelp = {
   after?: number
   /** Quest id matching `after`, when known. */
   afterId?: string
+  /** Cause authenticated against the reverse link on a generated repair quest. */
+  repairKey?: string
   /** True when waiting on an urgent Ichor fault quest. */
   forIchor?: boolean
   /** Timestamp until which this stuck quest waits. */
@@ -900,6 +902,8 @@ export type Quest = {
   advice?: string
   /** Id of the stuck quest that this urgent Ichor quest was made for. */
   fault?: string
+  /** Set at posting time, before a Leader or another report can see the repair. */
+  repairFor?: { key: string; sources: string[] }
   shots?: Shot[]
   /** The lasting Leader who took it, and whether the God gave it. */
   hero?: string

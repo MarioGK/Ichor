@@ -341,7 +341,7 @@ function canReopen(p: Project, q: Kept, m: Message) {
   return true
 }
 
-function allowedRepairModels(p: Project, q: Kept) {
+export function allowedRepairModels(p: Project, q: Kept) {
   const angel = q.own?.judge ?? q.instead?.judge ?? q.plan?.judge ?? p.models.judge
   const party = q.own?.party ?? q.instead?.party ?? p.models.party
   return !q.pushed && isFlash(angel) && !!allow(p, "judge", angel) && !!allow(p, "party", party)

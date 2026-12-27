@@ -104,6 +104,10 @@ function ready(q: Quest, tasks: Task[], task?: Task) {
     || ((h?.state === "waiting" || h?.until !== undefined) && !dueReconnect(q))
     || h?.forIchor || h?.then || h?.pending || h?.blocked || h?.mustAsk
     || "workerStart" in q && q.workerStart || tasks.some(t => "workerStart" in t && t.workerStart)) return false
+  return repairDependenciesReady(q, tasks, task)
+}
+
+export function repairDependenciesReady(q: Quest, tasks: Task[], task?: Task) {
   const deps = [...q.after ?? [], ...q.behind ?? [], ...q.behindOwner ?? [], ...q.behindStopped ?? [], ...q.behindStuck ?? []]
   for (const n of new Set(deps)) {
     const matches = all("quest").filter(o => o.project === q.project && o.n === n)
@@ -116,6 +120,20 @@ function ready(q: Quest, tasks: Task[], task?: Task) {
       if (matches.length !== 1 || matches[0]?.state !== "done") return false
     }
   }
+  return true
+}
+
+export function withinRepairScope(q: Quest, task?: Task, question?: Question) {
+  const n = task?.n
+  // Past replies can constrain this step, never authorize a new action.
+  // A bare "No" on another task is not an instruction to stop this one.
+  const replies = q.questions?.filter(x => x.by === "owner" && x.state === "answered" && x.task === n
+    && (!question || x.who === question.who)).map(x => x.correction?.text ?? x.answer) ?? []
+  if (replies.some(s => !s || negative.test(s.trim()) || /^(?:no|wait|cancel)\b/i.test(s.trim()))) return false
+  const instructions = [...q.words ?? [], q.advice, q.godNote?.text, ...task?.notes ?? [], ...replies]
+  if (instructions.some(s => s && /\b(?:do not|don[’']t|never|avoid|stop|pause|hold off|ask (?:me|first)|wait for|only (?:i|the owner))\b/i.test(s))) return false
+  const conflict = /\b(?:do not|don[’']t|never|avoid|must not|ask (?:me|first) before|no)\s+(?:automatically )?(?:retry|retries|repair|restart|continue|resume|fix)\b/i
+  if ([q.goal, task?.brief, ...instructions].some(s => s && conflict.test(s))) return false
   return true
 }
 
@@ -162,15 +180,7 @@ export function diagnoseRepair(q: Quest, question?: Question): RepairDiagnosis |
   const runs = [q.leader, q.judge, c?.run, ...tasks.flatMap(t => [t.run, t.check])]
   if (runs.some(r => r?.toolAsking || r?.toolAsked?.length)) return
 
-  // Past replies can constrain this step, never authorize a new action.
-  // A bare "No" on another task is not an instruction to stop this one.
-  const replies = q.questions?.filter(x => x.by === "owner" && x.state === "answered" && x.task === n
-    && (!question || x.who === question.who)).map(x => x.correction?.text ?? x.answer) ?? []
-  if (replies.some(s => !s || negative.test(s.trim()) || /^(?:no|wait|cancel)\b/i.test(s.trim()))) return
-  const instructions = [...q.words ?? [], q.advice, q.godNote?.text, ...task?.notes ?? [], ...replies]
-  if (instructions.some(s => s && /\b(?:do not|don[’']t|never|avoid|stop|pause|hold off|ask (?:me|first)|wait for|only (?:i|the owner))\b/i.test(s))) return
-  const conflict = /\b(?:do not|don[’']t|never|avoid|must not|ask (?:me|first) before|no)\s+(?:automatically )?(?:retry|retries|repair|restart|continue|resume|fix)\b/i
-  if ([q.goal, task?.brief, ...instructions].some(s => s && conflict.test(s))) return
+  if (!withinRepairScope(q, task, question)) return
   const diagnostics = [q.why, task?.why]
   let step: string
   if (question) {

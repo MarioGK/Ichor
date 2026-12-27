@@ -74,6 +74,12 @@ The owner explicitly delegates only routine, clear technical recovery decisions 
 
 Implementation: [repair policy](../../src/repair-policy.ts), [repair ledger](../../src/repair-ledger.ts), [repair questions](../../src/engine/repair-questions.ts), [repair delivery](../../src/engine/repair-delivery.ts) and [stuck repair](../../src/stuck/repair.ts). Focused proof: [repair policy checks](../../deploy/tests/repair-policy.ts), [repair delivery checks](../../deploy/tests/repair-delivery.ts), [stuck repair checks](../../deploy/tests/repair-stuck.ts), [decision checks](../../deploy/tests/project-owner-decisions.ts), [answer race tests](../../deploy/tests/answer-delivery-races.ts) and the [guide regression](../../deploy/tests/repair-guide.ts).
 
+## When several quests hit the same defect
+
+Ichor [checks saved failures](../../src/stuck/root-diagnosis.ts) on existing stuck quests and new incidents. An oversized dispatch, an unavailable worker agent list or a missing engine function can open a focused repair in Ichor. A repeated failing test with a matching saved command, commit and finding opens a repair in the affected workspace. Ordinary transport errors still use the bounded retry above. Model errors remain with the owner and workspace model settings stay unchanged.
+
+The [repair coordinator](../../src/stuck/root-repair.ts) links matching incidents to one open repair. The original quests keep their evidence and wait while the repair goes through planning, checks, Angel review and normal release approval. A repair cannot create another repair. Automatic resumption requires delivery, a regression that failed before and passes now, and a passing rerun of any original failing command. Missing links, stopped repairs, inconclusive delivery evidence and exhausted attempts leave one owner decision per affected quest. [Recovery checks](../../deploy/tests/root-repair.ts) cover overlapping reports, reloads and the three-attempt limit.
+
 ## Work appears stationary
 
 | Observation | Check first |

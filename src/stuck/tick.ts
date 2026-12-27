@@ -1,6 +1,7 @@
 /**
  * Wake notes, fallback owner questions, waiting-quest resumption, and the synchronous stuck tick.
  */
+import { rootRepairTick } from "./root-repair.ts"
 import { technicalRecovery } from "./technical.ts"
 import { isFlash } from "../model-sets.ts"
 import { allow } from "../models.ts"
@@ -218,6 +219,8 @@ export function stuckTick(q: Quest): void {
     cur = save("quest", { ...cur, help }) as Kept
     if (get("quest", cur.id) !== cur) return
   }
+
+  if (rootRepairTick(p, cur)) return
 
   if (help.state === "looking") {
     const wake = help.n
