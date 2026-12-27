@@ -24,6 +24,9 @@ import {
   type WorldLayout,
   type WorldModel,
 } from "../../src/web/atlas/cities.ts"
+import { growth } from "../../src/web/atlas/growth.ts"
+import { landmarkLayout } from "../../src/web/atlas/landmarks.ts"
+import { tradeRoads } from "../../src/web/atlas/trade-roads.ts"
 import { atlasModel } from "../../src/web/atlas/model.ts"
 import { counts } from "../../src/web/counts.ts"
 import { NOW } from "../made-up.ts"
@@ -390,6 +393,21 @@ function checkLayoutInvariants(
 // ============================================================================
 // 2. Matrix: 0, 1, 7, 8, 20 cities x 3, 32, 150 quests x viewport and map sizes
 // ============================================================================
+// Give each requested field actual work, even in the small three-quest fixtures.
+function populated(cities: number, quests: number) {
+  const data = madeUpWorld({ cities, quests })
+  for (const [i, q] of data.quests.entries()) q.hero ??= data.leaders[i % cities]!.id
+  for (const leader of data.leaders.slice(0, cities)) {
+    if (data.quests.some(q => q.hero === leader.id && q.state !== "delivered")) continue
+    const n = data.quests.length + 1
+    data.quests.push({
+      id: `queued-${n}`, n, project: data.project.id, hero: leader.id, state: "posted",
+      title: leader.field, goal: "Queued work", round: 1, at: NOW,
+    })
+  }
+  return data
+}
+
 const CITY_COUNTS = [0, 1, 7, 8, 20] as const
 const QUEST_COUNTS = [3, 32, 150] as const
 const STAGES: readonly { width: number; height: number }[] = [
@@ -408,11 +426,11 @@ const STAGES: readonly { width: number; height: number }[] = [
 // Exercise the original public geometry before loading the new measurement
 // helper or inspecting new fields. Even one caption line must fit below
 // centred art together with every number row, before accounting for gaps.
-const busy = buildWorld(madeUpWorld({ cities: 7, quests: 150 })).world
+const busy = buildWorld(populated(7, 150)).world
 busy.citadel = { ...busy.citadel, tone: "you", needs: 2, running: 10, waiting: 3, eta: "~45 min", stuck: 2 }
 busy.cities[0]!.name = "Authentication"
 {
-  const crowded = buildWorld(madeUpWorld({ cities: 20, quests: 150 })).world
+  const crowded = buildWorld(populated(20, 150)).world
   const city = crowded.cities.find(c => c.name === "Conversations")
   // Allow for the taller Needs you strip on the full 360×640 page.
   for (const height of [393, 414]) {
@@ -436,7 +454,7 @@ busy.cities[0]!.name = "Authentication"
 
 const { textWidth } = await import("../../src/web/atlas/text-width.ts")
 for (const name of ["Ichor", "North Atlantic Observatory and Coastal Research Station"]) {
-  const data = madeUpWorld({ cities: 7, quests: 32 })
+  const data = populated(7, 32)
   data.project.name = name
   const { world } = buildWorld(data)
   for (const stage of STAGES.slice(0, 3)) {
@@ -476,7 +494,7 @@ for (const stuck of [2, 0]) {
 // A time can fit across the card but be too wide beside the picture.
 {
   const stage = { width: 360, height: 414 }
-  const { world } = buildWorld(madeUpWorld({ cities: 1, quests: 150 }))
+  const { world } = buildWorld(populated(1, 150))
   world.citadel.eta = "<12h 50m"
   world.cities[0]!.eta = "<12h 50m"
   const layout = worldLayout(world, stage)
@@ -486,7 +504,7 @@ for (const stuck of [2, 0]) {
 
 for (const nCities of CITY_COUNTS) {
   for (const nQuests of QUEST_COUNTS) {
-    const data = madeUpWorld({ cities: nCities, quests: nQuests })
+    const data = nCities ? populated(nCities, nQuests) : madeUpWorld({ cities: 0, quests: nQuests })
 
     // Verify madeUpWorld basics.
     need(data.project.id === "lantern", `madeUpWorld project id must be lantern`)
@@ -522,11 +540,11 @@ for (const nCities of CITY_COUNTS) {
     const withStopped = { ...data, quests: [...data.quests, stoppedQuest] }
     const { world, scope } = buildWorld(withStopped)
 
-    need(world.cities.length === nCities, `expected ${nCities} cities, got ${world.cities.length}`)
+    if (nCities) need(world.cities.length === nCities, `expected ${nCities} cities, got ${world.cities.length}`)
 
     // Every non-stopped quest is in exactly one place; stopped quest is in none.
     const seenQuests = new Set<string>()
-    for (const c of world.cities) {
+    for (const c of world.historyCities ?? world.cities) {
       for (const qid of c.quests) {
         need(!seenQuests.has(qid), `quest ${qid} appeared in more than one place`)
         seenQuests.add(qid)
@@ -584,7 +602,7 @@ for (const nCities of CITY_COUNTS) {
 {
   const smallPhone = { width: 360, height: 414 }
   // 3a. Too many cities (26 cities = 9 rows on 360x414).
-  const huge = madeUpWorld({ cities: 26, quests: 150 })
+  const huge = populated(26, 150)
   const { world: hugeWorld } = buildWorld(huge)
   const hugeLayout = worldLayout(hugeWorld, smallPhone)
   need(hugeLayout.whole === false, "26 cities on 360x414 must have whole === false")
@@ -601,7 +619,7 @@ for (const nCities of CITY_COUNTS) {
   checkLayoutInvariants(hugeWorld, hugeLayout, smallPhone, "26 cities overflow")
 
   // 3b. 80-character names on small phone.
-  const longNames = madeUpWorld({ cities: 20, quests: 60 })
+  const longNames = populated(20, 60)
   const eighty = "Very long field name that stretches across eighty full characters for stress test"
   longNames.leaders = longNames.leaders.map((l, i) => ({ ...l, field: `${eighty.slice(0, 76)} ${String(i + 1).padStart(2, "0")}` }))
   const { world: longWorld } = buildWorld(longNames)
@@ -614,7 +632,7 @@ for (const nCities of CITY_COUNTS) {
 // 4. Slot stability: quest adds/finishes/shuffles, leader add, rename, absence/return, broken memory
 // ============================================================================
 {
-  const base = madeUpWorld({ cities: 8, quests: 32 })
+  const base = populated(8, 32)
   const { world: w0 } = buildWorld(base)
   const mem0 = remember(w0)
   const slotsOf = (w: WorldModel) => Object.fromEntries(w.cities.map(c => [c.key, c.slot]))
@@ -670,12 +688,17 @@ for (const nCities of CITY_COUNTS) {
       at: NOW - 1_000,
     },
   ]
-  const { world: w2 } = buildWorld({ ...base, leaders: addedLeaders }, { memory: mem0 })
+  const idle = buildWorld({ ...base, leaders: addedLeaders }, { memory: mem0 }).world
+  need(!idle.cities.some(c => c.key === "analytics"), "adding an idle Leader must not create a destination")
+  const analytics: Quest = {
+    id: "analytics-work", n: 501, project: base.project.id, hero: "lead-brand-new",
+    title: "Analytics", goal: "Measure usage", state: "working", round: 1, at: NOW,
+  }
+  const { world: w2 } = buildWorld({ ...base, leaders: addedLeaders, quests: [...base.quests, analytics] }, { memory: mem0 })
   for (const [k, s] of Object.entries(initialSlots)) {
     need(slotsOf(w2)[k] === s, `existing city ${k} moved from ${s} to ${slotsOf(w2)[k]} after adding leaders`)
   }
   need(slotsOf(w2)["analytics"] === 8, `new city analytics expected slot 8, got ${slotsOf(w2)["analytics"]}`)
-  const mem2 = remember(w2, mem0)
 
   // 4c. Renaming a field: founder of "reach" (slot 2) changes field to "Growth" -> takes slot 2.
   const reachSlot = initialSlots["reach"]!
@@ -686,50 +709,63 @@ for (const nCities of CITY_COUNTS) {
   const mem3 = remember(w3, mem0)
   need(mem3["growth"]?.slot === reachSlot && mem3["reach"] === undefined, "remember() must move renamed slot cleanly")
 
-  // 4d. City goes away (all leaders archived and all its quests finished) and later comes back.
-  const upkeepSlot = initialSlots["upkeep"]!
-  const upkeepLeaderIds = new Set(base.leaders.filter(l => l.field === "Upkeep").map(l => l.id))
-  // While it still has an unfinished quest, archived-only city stays shown.
-  const archivedLeaders = base.leaders.map(l => (upkeepLeaderIds.has(l.id) ? { ...l, archived: NOW - 10_000 } : l))
-  const activeUpkeepQuests = base.quests.map((q, idx) =>
-    idx === base.quests.length - 1 ? { ...q, hero: [...upkeepLeaderIds][0], state: "working" as const } : q,
-  )
-  const { world: wArchShown } = buildWorld({ ...base, leaders: archivedLeaders, quests: activeUpkeepQuests }, { memory: mem2 })
-  need(slotsOf(wArchShown)["upkeep"] === upkeepSlot, "archived-only city with unfinished quest must remain shown in same slot")
+  // 4d. A sparse saved slot survives retirement, a cold reload, new neighbours and revival.
+  const data = madeUpWorld({ cities: 3, quests: 0 })
+  const [founder, neighbour, newcomer] = data.leaders
+  need(founder && neighbour && newcomer, "missing lifecycle fixture Leaders")
+  const empty = buildWorld(data).world
+  need(empty.cities.length === 0 && empty.nextExpiry === undefined, "idle Leaders alone lit the map")
+  for (const stage of STAGES) checkLayoutInvariants(empty, worldLayout(empty, stage), stage, "empty")
 
-  // Once all its quests are delivered, archived-only city hides, its slot stays reserved, and its delivered quests stand at citadel.
-  const finishedUpkeepQuests = activeUpkeepQuests.map(q =>
-    q.hero && upkeepLeaderIds.has(q.hero) ? { ...q, state: "delivered" as const, ended: NOW - 5_000 } : q,
-  )
-  const { world: wAway } = buildWorld({ ...base, leaders: archivedLeaders, quests: finishedUpkeepQuests }, { memory: mem2 })
-  need(slotsOf(wAway)["upkeep"] === undefined, "archived-only city with no unfinished quests must hide")
-  const memAway = remember(wAway, mem2)
-  need(memAway["upkeep"]?.slot === upkeepSlot, "hidden city slot must stay reserved in memory")
-
-  // Another brand-new city must NOT steal upkeep's reserved slot.
-  const withOther = [
-    ...archivedLeaders,
-    {
-      id: "lead-other",
-      project: base.project.id,
-      name: "Tova",
-      field: "Docs",
-      avatar: 6,
-      xp: 0,
-      level: 1,
-      delivered: 0,
-      memory: [],
-      skills: [],
-      at: NOW - 500,
-    },
-  ]
-  const { world: wOther } = buildWorld({ ...base, leaders: withOther, quests: finishedUpkeepQuests }, { memory: memAway })
-  need(slotsOf(wOther)["docs"] !== upkeepSlot, "new city must not steal reserved slot of hidden city")
-  const memAfterOther = remember(wOther, memAway)
-
-  // When Upkeep returns (leader unarchived), it returns to its exact original slot.
-  const { world: wBack } = buildWorld({ ...base, leaders: [...base.leaders, withOther[withOther.length - 1]!] }, { memory: memAfterOther })
-  need(slotsOf(wBack)["upkeep"] === upkeepSlot, `returning city upkeep expected slot ${upkeepSlot}, got ${slotsOf(wBack)["upkeep"]}`)
+  const end = NOW - 60_000
+  const expires = end + 86_400_000
+  const deliveries: Quest[] = Array.from({ length: 5 }, (_, i) => ({
+    ...analytics, id: `delivery-${i}`, n: i + 1, hero: founder.id, state: "delivered",
+    at: end - 10_000, ended: end - i,
+  }))
+  const active = { ...analytics, id: "active", hero: neighbour.id }
+  const saved = {
+    interface: { slot: 2, founder: founder.id },
+    "quest page": { slot: 12, founder: neighbour.id },
+  }
+  const finished = {
+    ...data, project: { ...data.project, places: saved }, quests: [...deliveries, active],
+    leaders: data.leaders.map(l => l.field === founder.field ? { ...l, archived: NOW } : l),
+  }
+  const before = buildWorld(finished, { now: expires - 1 }).world
+  const original = before.cities.find(c => c.id === "city:interface")
+  need(original?.slot === 2 && original.stage === 3 && original.party?.id === deliveries[0]!.id, "lost archived city before expiry")
+  need(before.nextExpiry === expires, "wrong next retirement")
+  const away = buildWorld(finished, { now: expires }).world
+  const retired = away.historyCities?.find(c => c.id === original.id)
+  need(retired && retired.quests.join() === original.quests.join(), "retirement lost historical membership")
+  need(!retired.party && !retired.parties.length && !retired.holds.length, "retired city still has a party or hold")
+  need(away.cities.length === 1 && away.cities[0]!.slot === 12 && away.nextExpiry === undefined, "neighbour moved or expiry remained")
+  need(away.cities[0]!.parties[0]?.id === active.id, "neighbour lost its working party")
+  need(away.citadel.delivered === 5 && !away.citadel.quests.length, "retired deliveries counted twice or moved")
+  const ledger = growth(away, data.project)
+  need(ledger.specialty === neighbour.field && ledger.cityLevels.find(c => c.id === retired.id)?.level === 3, "lost growth or promoted retired city")
+  for (const stage of STAGES) {
+    checkLayoutInvariants(away, worldLayout(away, stage), stage, "sparse retirement")
+    const map = landmarkLayout(away, stage)
+    need(map.roads.length === 1 && map.roads[0]!.id === away.cities[0]!.id && !tradeRoads(map).length, "retired road remained")
+  }
+  const cold = buildWorld({ ...finished, project: data.project }, { now: expires }).world
+  const coldSlots = remember(cold)
+  need(coldSlots.interface?.slot === 0 && slotsOf(cold)["quest page"] === 1, "cold start compacted away a retired city")
+  const reserved = remember(away)
+  need(reserved.interface?.slot === 2, "cold reload dropped retired slot")
+  const added = { ...analytics, id: "new", n: 502, hero: newcomer.id, at: expires }
+  const more = { ...finished, project: data.project, quests: [...finished.quests, added] }
+  const other = buildWorld(more, { now: expires, memory: reserved }).world
+  need(slotsOf(other).reach === 0 && slotsOf(other)["quest page"] === 12, "new city displaced a reservation")
+  const returning = { ...analytics, id: "return", n: 503, hero: founder.id, at: expires + 1 }
+  const back = buildWorld({ ...more, quests: [...more.quests, returning] }, { now: expires + 1, memory: remember(other) }).world
+  const revived = back.cities.find(c => c.id === original.id)
+  need(revived?.slot === original.slot && revived.founder === original.founder, "revival changed identity")
+  need(revived.stage === original.stage && revived.delivered === 5 && revived.party?.id === returning.id, "revival lost progress or party")
+  need(revived.quests.length === 6 && retired.quests.every(id => revived.quests.includes(id)), "revival lost or duplicated quests")
+  need(slotsOf(back).reach === 0 && slotsOf(back)["quest page"] === 12, "revival displaced neighbours")
 
   // 4e. Broken memory (duplicate slots, negative slot, NaN slot): no two cities ever share a slot.
   const brokenMem: SlotMemory = {
@@ -767,7 +803,7 @@ for (const nCities of CITY_COUNTS) {
     n: 801,
     project: base.project.id,
     title: "Quest with fieldless leader",
-    goal: "Belongs at citadel.",
+    goal: "Keep this quest reachable.",
     state: "working",
     hero: fieldlessLeader.id,
     round: 1,
@@ -818,8 +854,11 @@ for (const nCities of CITY_COUNTS) {
     { ...base, leaders: [...base.leaders, fieldlessLeader], quests: [...base.quests, qFieldless, qRecentDeliv, qOldDeliv] },
     { messages: [godQuestion, openWish] },
   )
-  need(world.cities.length === 2, "leader without a field must not found a city")
-  need(world.citadel.quests.includes(qFieldless.id), "quest of fieldless leader must stand at citadel")
+  need([...world.cities, world.citadel].flatMap(c => c.quests).filter(id => id === qFieldless.id).length === 1,
+    "fieldless quest must be reachable exactly once")
+  const missing = buildWorld({ ...base, quests: [qFieldless] }).world
+  need([...missing.cities, missing.citadel].flatMap(c => c.quests).join() === qFieldless.id, "missing Leader lost work")
+  need(missing.cities.every(c => !c.party && !c.parties.length), "missing Leader produced a fictional party")
   need(world.citadel.wishes.includes("wish-msg-wish-1"), "citadel.wishes must include open wish from model.byId")
 
   const sumNeeds = world.citadel.needs + world.cities.reduce((s, c) => s + c.needs, 0)
@@ -845,7 +884,8 @@ for (const nCities of CITY_COUNTS) {
       at: NOW - (i + 10) * 60_000,
       ended: NOW - (i + 5) * 60_000,
     }))
-    const { world: sw } = buildWorld({ ...stageData, quests: delivs })
+    const queued = { ...qFieldless, hero: stageData.leaders[0]!.id }
+    const { world: sw } = buildWorld({ ...stageData, quests: [...delivs, queued] })
     need(sw.cities[0]!.stage === expectedStage, `delivered=${count}: expected stage ${expectedStage}, got ${sw.cities[0]!.stage}`)
   }
 
@@ -868,7 +908,7 @@ for (const nCities of CITY_COUNTS) {
 // 6. Performance: worldLayout under 5 ms for 20 cities
 // ============================================================================
 {
-  const data20 = madeUpWorld({ cities: 20, quests: 150 })
+  const data20 = populated(20, 150)
   const { world: world20 } = buildWorld(data20)
   // Warm up JIT once.
   worldLayout(world20, { width: 360, height: 414 })
