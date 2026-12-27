@@ -4,17 +4,22 @@
  * and every tab on 360, 390 and 1440 px, for the owner and a member, with a "?" for every field.
  */
 import { findChromium, withPage, type Page } from "../page-kit.ts"
-import { enter, made, start, stored } from "../settings-kit.ts"
+import { enter, populatePeople, start, stored } from "../settings-kit.ts"
 import { AUDIT, PAGES, size } from "../settings-shots.ts"
+import { exercisePeople } from "../settings-people.ts"
+import { peopleFirstView } from "./people-first-view.ts"
 import { testVoiceDeliveryInteractions } from "./voice-delivery-controls.ts"
 
 let passed = 0, seenRent = ""
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
-if (!findChromium()) { console.log("Settings page: no browser here, skipped."); process.exit(0) }
+if (!findChromium()) {
+  if (process.env.ICHOR_REQUIRE_WEBKIT) throw new Error("People requires both Chromium and WebKit")
+  console.log("Settings page: no browser here, skipped.")
+  process.exit(0)
+}
 await testVoiceDeliveryInteractions()
-// The parallel access check needs Mika to remain a member of Harbor alone.
-const invitee = { id: "invitee", name: "Ari", email: "ari@example.invalid", role: "guest", at: 1 }
-made.user!.push(invitee)
+await peopleFirstView()
+populatePeople()
 const q = JSON.stringify, ichor = await start()
 const row = (id: string) => `document.querySelector('.st-main [data-setting="${id}"]')`
 const state = (page: Page, id: string) => page.eval<string>(`${row(id)}?.dataset.state`)
@@ -97,6 +102,7 @@ const oneGod = () => withPage({}, async page => {
   // Default Member invite is acknowledged and stored without owner role.
   await write(page, "add", "new@example.invalid", false); await click(page, "add", "Add")
   await until("somebody let in", () => P().expected?.includes("new@example.invalid") && !P().expectedOwners?.includes("new@example.invalid"))
+  await page.waitFor(`!!document.querySelector('[data-invite="new@example.invalid"][data-role="member"]')`, { label: "pending Member" })
   // Cancel invitation confirmation leaves the pending invite intact.
   await click(page, "people", "Take back")
   await page.waitFor(`document.querySelector('.gk-sheet[role="dialog"]')?.innerText.includes("new@example.invalid") && document.querySelector('.gk-sheet[role="dialog"]')?.innerText.includes("Ember")`, { label: "uninvite dialog details" })
@@ -114,29 +120,15 @@ const oneGod = () => withPage({}, async page => {
   need(await page.eval(`${row("add")}.querySelector('input[type="email"]').value`) === "coowner@example.invalid", "Cancelled Owner invite must preserve email input")
   await click(page, "add", "Add"); await dialogBtn("Invite Owner")
   await until("owner invitation saved", () => P().expected?.includes("coowner@example.invalid") && P().expectedOwners?.includes("coowner@example.invalid"))
+  await page.waitFor(`!!document.querySelector('[data-invite="coowner@example.invalid"][data-role="owner"]')`, { label: "pending Owner" })
   await click(page, "people", "Take back"); await dialogBtn("Take back")
   await until("owner invitation taken back", () => !P().expected?.length)
   // Failed invite request shows refusal and preserves input.
   await write(page, "add", "o@example.invalid", false); await roleSelect("member"); await click(page, "add", "Add")
   await page.waitFor(`${row("add")}.querySelector('[role="alert"]')?.innerText.includes("The owner is always in.")`, { label: "invite refusal shown" })
   need(await page.eval(`${row("add")}.querySelector('input[type="email"]').value`) === "o@example.invalid", "Refused invite must preserve email input")
-  // Promote, cancel demote, demote, cancel remove, and remove an existing member on Cinder.
-  await write(page, "add", invitee.email, false); await click(page, "add", "Add")
-  await until("invitee joined cinder", () => P().members?.includes(invitee.id))
-  await click(page, "people", "Make owner")
-  await page.waitFor(`document.querySelector('.gk-sheet[role="dialog"]')?.innerText.includes(${q(invitee.name)}) && document.querySelector('.gk-sheet[role="dialog"]')?.innerText.includes("Ember")`, { label: "promote dialog details" })
-  await dialogBtn("Make owner")
-  await until("invitee promoted on cinder", () => P().owners?.includes(invitee.id))
-  await click(page, "people", "Make member"); await dialogBtn("Cancel")
-  need(P().owners?.includes(invitee.id), "Cancelled demotion must keep Owner role")
-  await click(page, "people", "Make member"); await dialogBtn("Make member")
-  await until("invitee demoted on cinder", () => !P().owners?.includes(invitee.id) && P().members?.includes(invitee.id))
-  // The store can lead the page. Take out also exists on the old Owner row.
-  await page.waitFor(`!!document.querySelector('[data-person="${invitee.id}"][data-role="member"]')`, { label: "demotion visible before removal" })
-  await click(page, "people", "Take out"); await dialogBtn("Cancel")
-  need(P().members?.includes(invitee.id), "Cancelled removal must keep member")
-  await click(page, "people", "Take out"); await dialogBtn("Take out")
-  await until("invitee removed from cinder", () => !P().members?.includes(invitee.id))
+  await exercisePeople(page, ichor.url, P)
+  await size(page, 1440)
   const own = () => main().rents?.cinder?.own
   await open(page, "w/cinder/setup/rent"); await write(page, "day_usd", "0.5"); await until("its own limit", () => own()?.day_usd === 0.5); await click(page, "on"); await until("nothing rented for it", () => own()?.on === false)
   await click(page, "on"); await until("it may again", () => own()?.on === undefined && own()?.day_usd === 0.5)
@@ -226,6 +218,11 @@ const fits = () => withPage({}, async page => {
       const tab = /set(?:up|tings)\/(\w+)$/.exec(hash)?.[1]
       await page.eval(`location.hash = ${q(hash)}`)
       await page.waitFor(`!!document.querySelector(${q(tab ? `.st-main[data-tab="${tab}"]` : w < 1000 ? ".st-side" : ".st-main")})`, { label: `${name} at ${w} for ${user}` })
+      if (user === "mem" && name === "god-people") {
+        need(await page.eval(`!!document.querySelector('[data-person="mem"]') && !${row("add")} &&
+          !document.querySelector('[data-invite], [data-person] button[aria-pressed]') &&
+          !${row("people")}.innerText.match(/o@example|later@example|Take out|Take back/)`), "Member sees private People details or controls")
+      }
       await Bun.sleep(80)
       const bad = [...await page.eval<string[]>(AUDIT), ...(name.includes("github") ? [] : (await page.eval<string[]>(FIELDS)).map(x => `no "?": ${x}`))]
       need(!bad.length, `${name} at ${w} px for ${user}: ${bad.slice(0, 6).join("; ")}`)

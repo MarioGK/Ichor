@@ -1,7 +1,7 @@
 /** bun deploy/settings-shots.ts OUT [WIDTHS]: a picture of every tab, and what does not fit. Three browsers at most. */
 import { mkdirSync } from "node:fs"
 import { withPage, type Page } from "./page-kit.ts"
-import { enter, start } from "./settings-kit.ts"
+import { enter, populatePeople, start } from "./settings-kit.ts"
 
 const out = process.argv[2]!, widths = (process.argv[3] ?? "360,390,1440").split(",").map(Number)
 export const PAGES: [name: string, hash: string][] = [
@@ -29,20 +29,28 @@ export const size = (page: Page, w: number) => page.setViewport({ width: w, heig
 
 if (import.meta.main) {
   mkdirSync(out, { recursive: true })
+  // bun deploy/settings-shots.ts OUT 360,390,1440 --people (also works against the previous UI).
+  const peopleOnly = process.argv.includes("--people")
+  const pages: typeof PAGES = peopleOnly ? [["people", "w/cinder/setup/people"]] : PAGES
+  if (peopleOnly) populatePeople(true)
   const ichor = await start()
   let n = 0
   try {
     await Promise.all(widths.map(w => withPage({}, async page => {
       await size(page, w)
       await enter(page, ichor.url, "owner", "settings")
-      for (const [name, hash] of PAGES) {
+      for (const [name, hash] of pages) {
         await page.eval(`location.hash = ${JSON.stringify(hash)}`)
-const tab = /set(?:up|tings)\/(\w+)$/.exec(hash)?.[1], there = tab ? `.st-main[data-tab="${tab}"]` : w < 1000 ? ".st-side" : ".st-main"
+        const tab = /set(?:up|tings)\/(\w+)$/.exec(hash)?.[1], there = tab ? `.st-main[data-tab="${tab}"]` : w < 1000 ? ".st-side" : ".st-main"
         await page.waitFor(`!!document.querySelector(${JSON.stringify(there)})`, { label: `${name} at ${w}` })
         await Bun.sleep(name.includes("github") ? 700 : 200)
         const bad = await page.eval<string[]>(AUDIT)
         if (bad.length) { n += bad.length; console.log(w, name, bad.slice(0, 8)) }
         await page.shot(`${out}/${name}-${w}.png`)
+        if (peopleOnly) {
+          await page.eval(`document.querySelector('[data-person="invitee"]').scrollIntoView({block:"start", behavior:"instant"})`)
+          await page.shot(`${out}/roster-${w}.png`)
+        }
       }
     })))
   } finally { await ichor.close() }
