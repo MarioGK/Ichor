@@ -24,7 +24,6 @@ try {
   await import("../../src/quests.ts")
   const { save } = await import("../../src/store.ts")
   const { byAgent } = await import("../../src/servers.ts")
-  const { scheduleModel, pickScheduleModel } = await import("../../src/schedule-model.ts")
   const { start, findRoutineLaunch, WorkerStartUnknown, WorkerStartRefused, SendCancelled } = await import("../../src/t3.ts")
   const { spent, clearLimits, pick } = await import("../../src/models.ts")
   const { overloaded } = await import("../../src/model-capacity.ts")
@@ -34,6 +33,14 @@ try {
   }
   const beta = save("server", { id: "beta-gods", ssh: "beta-gods", only: "gods", on: true })
   const worker = save("server", { id: "worker", ssh: "worker.invalid", on: true })
+  // Exercise the existing launch path before importing the new routine helpers.
+  byAgent.run = async () => assert.fail("A saved routine contacted a worker excluded by the workspace")
+  await assert.rejects(start(worker, { ...p, servers: [] }, {
+    exactRoutine: true, title: "[CARE] Nightly 42", message: "Tidy stale notes.", model: flash,
+    base: "origin/main", branch: "ichor/nightly-42",
+  }), WorkerStartRefused)
+
+  const { scheduleModel, pickScheduleModel } = await import("../../src/schedule-model.ts")
   assert.equal(scheduleModel(undefined, flash), flash)
   assert.equal(scheduleModel(null, flash), undefined)
   for (const route of routes) assert.equal(scheduleModel(route), route)
