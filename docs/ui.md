@@ -45,6 +45,8 @@ In the writing box, the same dictation button stays directly to the left of Send
 ### Effects, for whoever changes a page
 
 - A moment starts in one place, `src/web/effects/happened.ts`, from what changed. A page never starts one by itself. It plays where the quest is seen: give a card `data-quest`, a line of news `data-news-quest`, a sign on the map `data-place`, a city `data-city`.
+- In Inbox, keep wound, back and stuck distinct when the quest card is out of view. The [stage](../src/web/effects/stage.ts) pairs the picture with the shared [caption](../src/web/effects/types.ts), including the state, quest number, title and what happened. Leave each readable through overlapping updates and [replay](../src/web/effects/replay.ts). Fit the scene inside the visual viewport above the phone bar, without a page veil, hit targets or changes to the active reply. When space runs out, protect the editor and keep one accessible announcement. Respect strength, still pictures and the device override.
+- Run [the Inbox reproduction](../deploy/tests/inbox-moments-page.ts) with `bun deploy/tests/inbox-moments-page.ts --require-browser`. For a single checkout use `--capture=before` or `--capture=after`. Compare the matching frames under `$HOME/ichor/shots/inbox-moments` at 360, 390 and 1440 px. Inspect the foreground bounds in CSS pixels separately from the veil and caption, and check the caption against the quest in each frame.
 - Everything that moves is in `src/web/effects/catalogue.ts` and can be played under Settings, Effects.
 - A rule for less motion stands inside `:root:not([data-motion="anyway"])`, and code asks `reducedMotion()`, never the device.
 - One sign of life for each quest. A tap is answered by `feel()`, a number that changes stands in `<CountUp>`.
