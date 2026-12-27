@@ -44,6 +44,7 @@ const makeQuest = (id: string, n: number, state: Quest["state"], overrides: Part
   goal: `Goal for quest ${n}`,
   words: [`Ask for quest ${n}`],
   state,
+  round: 1,
   at: NOW - 60_000 * (20 - n),
   ...overrides,
 })

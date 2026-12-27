@@ -150,7 +150,7 @@ export async function resolvePublic(host: string, deadline: number): Promise<Add
   }
 }
 
-function parseCommit(body: string): Going {
+export function parseCommit(body: string): Going {
   const raw = body.trim()
   if (!raw) return { why: "The answer was empty." }
   if (COMMIT.test(raw)) return { commit: raw.toLowerCase() }
@@ -158,15 +158,18 @@ function parseCommit(body: string): Going {
   try { parsed = JSON.parse(raw) } catch { return { why: `That is not a commit: "${raw.slice(0, 60)}".` } }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { why: `That is not a commit: "${raw.slice(0, 60)}".` }
   const obj = parsed as Record<string, unknown>
-  let seen: string | undefined
+  let seen: string | undefined, commit: string | undefined
   for (const key of ["version", "commit", "sha", "revision"]) {
     const v = obj[key]
     if (typeof v !== "string") continue
     const s = v.trim()
     if (!s) continue
-    if (COMMIT.test(s)) return { commit: s.toLowerCase() }
-    seen ??= s
+    if (!COMMIT.test(s)) { seen ??= s; continue }
+    const id = s.toLowerCase()
+    if (commit && !commit.startsWith(id) && !id.startsWith(commit)) return { why: "The address reported conflicting commits." }
+    if (!commit || id.length > commit.length) commit = id
   }
+  if (commit) return { commit }
   return { why: seen ? `That is not a commit: "${seen.slice(0, 60)}".` : "No commit was found in the JSON answer." }
 }
 
@@ -290,7 +293,9 @@ export async function guardedGet(url: string, opts: GuardedOpts = {}): Promise<G
 /** Asks the address which commit runs there. Never throws. */
 export async function running(url: string): Promise<Going> {
   const r = await guardedGet(url)
-  return "why" in r ? r : parseCommit(r.body)
+  if ("why" in r) return r
+  if (r.status < 200 || r.status >= 300) return { why: `The address answered with HTTP ${r.status}.` }
+  return parseCommit(r.body)
 }
 
 function fetchStatus(u: URL, addrs: Addr[], deadline: number): Promise<Hop> {

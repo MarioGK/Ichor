@@ -29,7 +29,7 @@ export function messageProgress(input: {
   messages: readonly Message[]
   quests: readonly Quest[]
   outbox: readonly OutboxItem[]
-  questionIds: readonly string[]
+  questionIds: Iterable<string>
   sendingId?: string
 }): MessageProgress[] {
   const { project, person, messages, quests, outbox, questionIds, sendingId } = input
@@ -84,6 +84,7 @@ export function messageProgress(input: {
 
     const row: MessageProgress = { ...source, id, at, stage, quests: linked, preview: "", reply }
     if (stage === "failed") row.reason = "queued" in source ? "Could not send" : "Not answered"
+    if (stage === "dropped" && outcome?.why) row.reason = hide(outcome.why).trim()
     if (stage === "sending" || stage === "waiting" || stage === "processing" || stage === "failed" || stage === "clarification") {
       active.push(row)
     } else {

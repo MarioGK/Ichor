@@ -26,7 +26,7 @@ export function resolveView({
   route,
   seen,
   guest,
-  member,
+  member, scopedInbox,
   project,
   lastViews,
   world,
@@ -36,13 +36,14 @@ export function resolveView({
   guest: boolean
   /** Somebody who belongs to some Gods: the pages of the owner, without the God's folder. */
   member?: boolean
+  scopedInbox?: boolean
   project?: Project
   lastViews: Map<string, string>
   /** The home page shows every God when there is more than one. */
   world?: boolean
 }): ResolvedView {
   const id = project?.id
-  const activeRoute = resolveRouteName(route, guest, { project: !!project }, member)
+  const activeRoute = resolveRouteName(route, guest, { project: !!project, scopedInbox }, member)
   const def = routeByName[activeRoute]
   // The home page shows every God when there is more than one.
   const page: AppPage = route.at === "home" && activeRoute === "home" && world && !guest ? "world" : def.page

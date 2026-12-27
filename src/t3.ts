@@ -1,6 +1,7 @@
 /** Threads of T3 Code, on any server, over its own command line. */
 import { isFlash } from "./model-sets.ts"
 import { reviewBranch } from "./angel-review.ts"
+import { onlyEarlierWorkers } from "./prior-worker.ts"
 import { mcpEndpointScript } from "./t3-mcp.ts"
 import { forGods, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
@@ -11,7 +12,7 @@ import { disabledForProject, LIMIT, modelFailure } from "./models.ts"
 export { disabledForProject } from "./models.ts"
 import { modelRouteAllowed, OPEN_CODE_CHOICE, pickLevel, splitModel } from "./model-list.ts"
 import { reserve, run, wave, type Ran } from "./servers.ts"
-import { all } from "./store.ts"
+import { all, get } from "./store.ts"
 import { tellShape } from "./shapes.ts"
 import { STRUCTURE } from "./structure.ts"
 import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
@@ -338,11 +339,11 @@ export class WorkerStartUnknown extends Error {
   }
 }
 
-type WorkerIdentity = { title: string; branch: string; model: string }
+type WorkerIdentity = { title: string; branch: string; model: string; questId?: string; key?: string }
 
 /** T3 scopes the list by checkout path. Its internal project UUID is not Ichor's project id. */
 export async function findWorkerStart(s: Server, p: Project, x: WorkerIdentity): Promise<Run | null | undefined> {
-  return probeWorker(s, p, x, Date.now() + 5_000)
+  return probeWorker(s, p, x, Date.now() + 20_000)
 }
 
 async function probeWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number): Promise<Run | null | undefined> {
@@ -353,11 +354,28 @@ async function probeWorker(s: Server, p: Project, x: WorkerIdentity, deadline: n
   finally { clearTimeout(timer) }
 }
 
+// Share only an outstanding read of the same worker and checkout. Hundreds of
+// historical threads can make a list take seconds. Never cache a negative reply.
+const readingWorkers = new Map<string, Promise<Listed[] | undefined>>()
+function workerList(s: Server, p: Project, ms: number) {
+  const key = JSON.stringify([s.id, s.ssh, s.rented?.instance, p.id, p.url, p.branch])
+  const current = readingWorkers.get(key)
+  if (current) return current
+  const read = listThreads(s, p, ms, true).finally(() => readingWorkers.delete(key))
+  readingWorkers.set(key, read)
+  return read
+}
+
 async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number): Promise<Run | null | undefined> {
   const left = () => Math.max(1, deadline - Date.now())
   if (!worker(s) || (s.rented?.project && s.rented.project !== p.id)) return
-  const list = await listThreads(s, p, left(), true)
+  const list = await workerList(s, p, left())
   if (!list || Date.now() >= deadline) return
+  if (await onlyEarlierWorkers(p, x, list, async id => {
+    if (Date.now() >= deadline) return
+    const d = await show(s, id, 0, left(), true)
+    if ("thread" in d && Date.now() < deadline) return d.thread
+  })) return null
   let match: Listed | undefined
   let projectId: string | undefined
   for (const t of list) {
@@ -1018,14 +1036,15 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
 
 const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"`
 
-export async function start(s: Server, p: Project, x: { title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
+export async function start(s: Server, p: Project, x: { questId?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
   if (!modelRouteAllowed(x.model)) throw new Error(OPEN_CODE_CHOICE)
+  if (x.questId !== undefined && get("quest", x.questId)?.project !== p.id) throw new Error("The quest is missing from this workspace.")
   const review = /^\[Q\d+\]\[ANGEL R\d+\]/.test(x.title)
   const flashReview = review && isFlash(x.model)
   if ((x.title.startsWith("[GOD] ") || review) ? !forGods(s) : !worker(s)) throw new Error(`This thread cannot run on ${s.id}.`)
   const message = groupLine(p, x.title) + tellShape(x.message, p)
   fits(message)
-  const free = reserve(s.id, x.title), begun = await wave(s.id)
+  const free = reserve(s.id, x.questId), begun = await wave(s.id)
   try {
     const guarded = worker(s) && !!(x.guard || x.beforeSubmit)
     const check = () => { if (guarded && x.guard && !x.guard()) throw new SendCancelled() }
