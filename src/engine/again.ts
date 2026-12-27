@@ -126,7 +126,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
 
   if (resumePendingPlan(q, helpUpdate)) return
 
-  if (opts.forSmaller) {
+  if (opts.forSmaller && !tasksOf(q).some(t => (t as KeptTask).providerRecovery)) {
     for (const t of tasksOf(q)) if (t.state !== "done") {
       if (t.run && !t.run.ended) void halt(t.run)
       if (t.check && !t.check.ended) void halt(t.check)
@@ -256,7 +256,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     provedCommit: undefined,
     round: nextRound,
     merges: 0,
-    ...(opts.keepReplanned ? {} : { found: [], replanned: undefined, lostTasks: undefined }),
+    ...(opts.keepReplanned ? {} : { found: [], replanned: undefined, lostTasks: tasks.some(t => t.providerRecovery) ? q.lostTasks : undefined }),
     left: undefined,
     tries: 0,
     starts,

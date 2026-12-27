@@ -58,6 +58,11 @@ byAgent.run = async (_, script, env, input) => {
     const runId = row.runCount > 1 || fault === "wrong terminal" ? row.threadId + ":ordinal:2" :
       row.activeRunId ?? turn(row.threadId)
     const messages = [{ role: "user", text: "work", runId }]
+    if (fault === "missing active ID") return reply(JSON.stringify({ thread: { ...row, activeRunId: undefined },
+      latestRun: { runId, status: row.status }, messages }))
+    if (fault === "STOP") return reply(JSON.stringify({ thread: { ...row, queuedMessages: ["STOP"] }, messages }))
+    if (fault === "stale") row.updatedAt = "2026-01-01"
+    if (fault === "pending") row.pendingRequestCount++
     const signal = { kind: fault === "progress" || (fault === "resuming" && shows > 1) ? "progress" : "stalled",
       runId: fault === "wrong signal" ? turn("other") : row.activeRunId, runCount: row.runCount,
       at, repeats: 3, retryAt: at + 1_799_992 }
@@ -110,6 +115,7 @@ try {
   const recover = () => reconcileWriter(p, q, t, "recover")
   const overlap = await inspect()
   assert.equal(overlap.state, "blocked")
+  for (const e of overlap.evidence) assert.equal(e.runId, turn(e.thread))
   assert.equal(overlap.evidence.filter(e => e.active).length, 2)
   save("quest", { ...q, questions: [{ id: "ask", n: 1, who: "task", task: t.n, thread: old.thread,
     server: old.server, at: 401, parts: [], about: "other", kind: "asked", state: "open" }] })
@@ -135,6 +141,8 @@ try {
   fault = "uncertain"
   const pending = await recover()
   assert.equal(pending.state, "blocked", pending.why)
+  assert.equal(pending.stop, "unconfirmed")
+  assert.equal(pending.runId, turn("old"))
   assert.equal(interrupts, 1, pending.why)
   const tip = pending.evidence.find(e => e.thread === "old")!.saved!
   const ref = "refs/ichor/parked/writer-" + tip
@@ -191,7 +199,7 @@ try {
     token: "claim", why: "Provider retry", thread: current.thread, started: current.started } }
   save("task", claim)
   const stalled = () => reconcileWriter(p, one, claim, "recover-stalled")
-  for (fault of ["queued", "no active", "changed", "progress", "wrong signal", "resuming", "backup", "new writer"]) {
+  for (fault of ["queued", "STOP", "missing active ID", "stale", "pending", "no active", "changed", "progress", "wrong signal", "resuming", "backup", "new writer"]) {
     shows = 0
     const check = await stalled()
     assert.equal(check.state, "blocked", fault)
@@ -206,11 +214,12 @@ try {
   fault = "denied"
   const denied = await stalled()
   assert.equal(denied.state, "blocked")
+  assert.equal(denied.stop, "unconfirmed")
   assert.match(denied.why, /denied/)
   assert.equal(interrupts, before + 1)
   console.log("denied", denied.state, "stop requests", interrupts - before)
   fault = "late queue"
-  assert.equal((await stalled()).state, "blocked")
+  assert.equal((await stalled()).stop, "unconfirmed")
   assert.equal(interrupts, before + 2)
   terminal = false
   fault = ""
@@ -233,6 +242,18 @@ try {
   assert.ok(saved)
   assert.equal(git(origin, "show", "refs/ichor/parked/writer-" + saved + ":file"), "finished before polling")
   assert.equal((await reconcileWriter(p, one, t, "inspect")).state, "clear")
+  const held: KeptTask = { ...claim, providerRecovery: { ...claim.providerRecovery!, runId: turn("current"), stop: "denied" } }
+  save("task", held)
+  const recheck = () => reconcileWriter(p, one, held, "recover")
+  const savedBefore = backups
+  terminal = false
+  assert.equal((await recheck()).state, "owned")
+  terminal = true
+  assert.equal((await recheck()).state, "clear")
+  writeFileSync(currentFile, "new late edit")
+  assert.equal((await recheck()).state, "blocked")
+  assert.equal(backups, savedBefore)
+  writeFileSync(currentFile, "finished before polling")
   const parked: KeptTask = { ...t, state: "waiting", run: { ...current, ended: Date.now() },
     parked: { thread: current.thread, branch: current.branch, from: server.id, why: "Provider retry" } }
   save("task", parked)

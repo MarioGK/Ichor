@@ -31,7 +31,8 @@ import { landmarkLayout } from "./landmarks.ts"
 import { fortParts } from "./fort-parts.ts"
 import { pixelFort } from "./pixel-fort.ts"
 import { useCamera } from "./camera.ts"
-import { Cathedral, cathedralLayout, type CathedralReview } from "./cathedral.tsx"
+import { cathedralRoad, cathedralSite } from "./cathedral-road.ts"
+import { Cathedral, cathedralGate, type CathedralReview } from "./cathedral.tsx"
 import { CathedralPanel } from "./cathedral-panel.tsx"
 import { Citadel, PlaceBody, boxStyle } from "./citadel.tsx"
 import {
@@ -50,7 +51,19 @@ const ROAD_ORDER: Record<"calm" | "run" | "you", number> = {
   you: 2,
 }
 
-type RoadNetwork = ReturnType<typeof roadNetwork>
+export function worldRoadNetwork(layout: WorldLayout, land: ReturnType<typeof territory>) {
+  const cathedral = cathedralSite(layout)
+  const { box, art } = cathedral
+  const top = box.y + art.y
+  const path = cathedralRoad(layout, cathedral)
+  const height = Math.max(layout.height, box.y + box.h + 4)
+  const walls = [box, { ...art, x: box.x + art.x, y: top, h: cathedralGate(cathedral).y - top }]
+  const network = roadNetwork(layout, land, [...tradeRoads(layout), path],
+    outpostRoads(layout, land.width, land.height, land.offset), { path, walls, height })
+  return { ...network, cathedral, height }
+}
+
+type RoadNetwork = ReturnType<typeof worldRoadNetwork>
 
 const WorldGroundAndRoads = memo(function WorldGroundAndRoads({
   width,
@@ -263,16 +276,10 @@ export const WorldView = memo(function WorldView({
     [landProp, layoutProp, world.citadel.delivered],
   )
   const network = useMemo(
-    () => networkProp ?? roadNetwork(
-      layoutProp,
-      land,
-      tradeRoads(layoutProp),
-      outpostRoads(layoutProp, land.width, land.height, land.offset),
-    ),
+    () => networkProp ?? worldRoadNetwork(layoutProp, land),
     [networkProp, layoutProp, land],
   )
-  const layout = network.layout
-  const cathedral = useMemo(() => cathedralLayout(layout), [layout])
+  const { layout, cathedral } = network
   const worldStyle: CSSProperties = {
     width: land.width, height: land.height,
     transform: layerRef ? undefined : `translate(${layout.fit.x}px, ${layout.fit.y}px) scale(${layout.fit.z})`,
@@ -290,8 +297,8 @@ export const WorldView = memo(function WorldView({
             <Outposts world={world} layout={layout} width={land.width} height={land.height} offset={land.offset} roads={network.outer} bridges={network.outerBridges} />
           </div>
           <Weather width={land.width} offset={land.offset} height={land.homeland.height} />
-          <div className="atlas-heartland" style={{ width: layout.width, height: layout.height }}>
-            <WorldGroundAndRoads width={layout.width} height={layout.height} roads={layout.roads} links={network.links} bridges={network.bridges} />
+          <div className="atlas-heartland" style={{ width: layout.width, height: network.height }}>
+            <WorldGroundAndRoads width={layout.width} height={network.height} roads={layout.roads} links={network.links} bridges={network.bridges} />
 
             <Citadel
               identity={project.id}
@@ -630,12 +637,7 @@ const MapSurface = memo(function MapSurface({
     [layout, world.citadel.delivered],
   )
   const network = useMemo(
-    () => roadNetwork(
-      layout,
-      land,
-      tradeRoads(layout),
-      outpostRoads(layout, land.width, land.height, land.offset),
-    ),
+    () => worldRoadNetwork(layout, land),
     [layout, land],
   )
   const cam = useCamera({

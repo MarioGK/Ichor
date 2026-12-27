@@ -1,7 +1,7 @@
 /** Retrying one failure must not stop other writers or change a pending launch identity. */
 import { closeQuestions } from "../ask.ts"
 import { nextHour } from "../clock.ts"
-import { fresh, tasksOf, type Kept } from "./kept.ts"
+import { fresh, tasksOf, type Kept, type KeptTask } from "./kept.ts"
 import { writeQuest } from "./record.ts"
 
 /** A timed-out replan still has the previous plan's tasks. Reconcile the Leader first. */
@@ -19,7 +19,9 @@ export function resumePendingPlan(q: Kept, change: Partial<Kept>) {
 /** Keep unanswered questions and unsent replies attached to the threads we resume. */
 export function closeRetryQuestions(q: Kept) {
   const active = new Set<string>()
-  for (const t of tasksOf(q)) if (t.state === "running") {
+  for (const t of tasksOf(q) as KeptTask[]) {
+    if (t.providerRecovery) active.add(t.providerRecovery.thread)
+    if (t.state !== "running") continue
     if (t.run && !t.run.ended) active.add(t.run.thread)
     if (t.check && !t.check.ended) active.add(t.check.thread)
   }
