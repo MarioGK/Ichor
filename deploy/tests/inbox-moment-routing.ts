@@ -64,10 +64,13 @@ assert.equal(events[0]!.d.questTitle, "Original 1")
 assert.match(events[0]!.text, /problem/i)
 assert.match(events[2]!.text, /Angel/)
 assert.doesNotMatch(events[3]!.text, /private diagnostics/)
+focused = false
+assert.deepEqual(takeWaiting(), [])
+cancelActive("foreground-pause")
+assert.equal(visible, 4, "blur must preserve the current Inbox caption and all waiting occurrences")
 cancelActive()
 assert.equal(visible, 0)
 
-focused = false
 assert.equal(playReplay(first), false)
 focused = true
 route = "inbox/entry"
@@ -94,6 +97,8 @@ for (const [i, e] of events.entries()) {
   if (i > 4) assert.ok(e.at - events[i - 1]!.at >= 690)
 }
 assert.equal(feastUiSnapshot().status, undefined)
+cancelActive("foreground-pause")
+assert.equal(visible, 3)
 route = "menu"
 win.dispatchEvent(new Event("hashchange"))
 assert.equal(visible, 0)
@@ -117,12 +122,16 @@ assert.equal(visible, 1)
 assert.equal(events.at(-1)?.state, waiting.stateLabel)
 assert.ok(events.at(-1)?.text.includes(waiting.stateExplanation))
 assert.doesNotMatch(events.at(-1)!.text, /is stuck/i)
+win.dispatchEvent(new Event("pagehide"))
+assert.equal(visible, 0)
+triggerMoment(waiting)
+assert.equal(visible, 1)
 savePrefs({ strength: "none" })
 assert.equal(visible, 0)
 triggerMoment(detail("wound", 2))
 assert.ok(playReplay(detail("stuck", 3)))
 assert.equal(feastUiSnapshot().status?.text, "Quest 3 is stuck")
-assert.equal(events.length, 8)
+assert.equal(events.length, 9)
 assert.equal(visible, 0)
 cancelActive()
 console.log("Inbox routing: foreground identities, silent replay cadence, reading time, cancellation, access, None and other routes")
