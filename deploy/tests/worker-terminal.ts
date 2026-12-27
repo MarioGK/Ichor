@@ -49,13 +49,14 @@ try {
   db.run("INSERT INTO orchestration_v2_projection_threads VALUES('old','project',NULL,?)", [JSON.stringify({ branch, worktreePath: tree })])
   let reads = 0, parks = 0, pickups = 0, sends = 0, backup = false, enqueue = "", commit = ""
   const bases: string[] = []
-  let asleep = false, sleepingCalls = 0, unexpected = false, status = "completed"
+  let asleep = false, sleepingCalls = 0, unexpected = false, status = "completed", errorTurn = "second"
   byAgent.run = async (server, script, env) => {
     if (asleep && server.id === s.id) { sleepingCalls++; throw Error("Sleeping server") }
     const row = { threadId: "old", title: "[Q45][T8][BUILDER] Part", projectId: "project", worktreePath: tree, branch,
       createdAt: "2026-01-01", updatedAt: "2026-01-02", status, latestRunId: "second", runCount: 2 }
     if (script.includes("thread list")) return { ok: true, out: JSON.stringify(asleep && !unexpected ? [] : [row]), err: "" }
-    if (script.includes("thread show")) return { ok: true, out: JSON.stringify({ thread: row }), err: "" }
+    if (script.includes("thread show")) return { ok: true, out: JSON.stringify({ thread: row,
+      ...(status === "failed" && { error: { runId: errorTurn, message: "Provider quota reached" } }) }), err: "" }
     if (script.includes("statev2.sqlite") || script.includes("@writer")) {
       if (script.includes("statev2.sqlite")) reads++
       const r = Bun.spawnSync(["bash", "-c", script], { env: { ...process.env, ...env, HOME: home, T3CODE_HOME: home + "/.t3" } })
@@ -147,6 +148,11 @@ try {
   assert.equal(part().state, "running")
   assert.equal(part().providerRecovery?.phase, "blocked")
   status = "failed"
+  errorTurn = "first"
+  save("task", { ...part(), providerRecovery: { ...part().providerRecovery!, retryAt: 1 } } as KeptTask)
+  await recoverProvider(p, fresh(q)!, part(), "Provider retry")
+  assert.equal(part().state, "running", "a different turn’s error cannot release a writer")
+  errorTurn = "second"
   writeFileSync(tree + "/edit", "late change")
   save("task", { ...part(), providerRecovery: { ...part().providerRecovery!, retryAt: 1 } } as KeptTask)
   await recoverProvider(p, fresh(q)!, part(), "Provider retry")

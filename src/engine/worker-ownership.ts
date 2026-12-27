@@ -125,7 +125,12 @@ async function details(s: Server, id: string) {
   if (!r.ok || r.lost) return
   try {
     const d = JSON.parse(r.out) as Detail
-    if (!d.error && d.thread?.threadId === id) return d
+    if (d.thread?.threadId !== id) return
+    // T3 includes the provider error in a successful show of a failed turn.
+    // An unrelated error or a diagnostic from another turn is not evidence.
+    if (d.error && (d.thread.status !== "failed" || (typeof d.error === "object" &&
+        "runId" in d.error && d.error.runId !== turnId(d)))) return
+    return d
   } catch {}
 }
 
