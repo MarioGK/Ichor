@@ -80,8 +80,11 @@ try {
         return left >= stage.left && right <= stage.right && top >= stage.top && bottom <= stage.bottom
       })()`))
       if (process.env.SHOTS) await page.shot(process.env.SHOTS + "/party-" + width + ".png")
-      if (width < 600) await page.tap(center)
-      else {
+      if (width < 600) {
+        // The checker advances the party. Its old center can now hit a different control.
+        await page.waitFor(`${party}.getAnimations().length === 0`, { label: "party settled at " + width })
+        await page.tap(await point())
+      } else {
         await page.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 })
         await page.waitFor(`!${tip}`)
         await page.press("Tab")
@@ -91,7 +94,7 @@ try {
       }
       await page.waitFor(`!${tip}`, { label: "dismiss party details" })
       live.change("task", "t1-2", { state: "waiting" })
-      await page.waitFor(`${companions} === 1`)
+      await page.waitFor(`${party} && ${companions} === 1`, { label: "party back to one worker at " + width })
     }
     await page.setViewport("phone")
     // Reload after the simulated check. Retries retain their furthest checkpoint until a fresh visit.

@@ -115,10 +115,13 @@ function PartyDetail({
         onClose()
       }}
       onKeyDown={e => {
-        if (e.key === "Tab" && e.shiftKey) {
-          e.preventDefault()
-          target.focus({ preventScroll: true })
-        }
+        if (e.key !== "Tab") return
+        // The portal bubbles to Journey, whose Tab handler would refocus this link.
+        e.stopPropagation()
+        const next = e.shiftKey ? target : target.nextElementSibling
+        if (!(next instanceof HTMLButtonElement)) return
+        e.preventDefault()
+        next.focus({ preventScroll: true })
       }}
       onBlur={e => {
         const next = e.relatedTarget as Node | null
