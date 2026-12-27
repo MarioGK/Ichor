@@ -509,13 +509,15 @@ export function wishesOf(q: Pick<Quest, "goal" | "words" | "part" | "whole">): {
   return out
 }
 
+const flashBlockers = (q: Quest) => q.findings?.filter(f => f.open && f.weight === "must").map(f => `#${f.n}: ${f.text}`).join("\n")
+
 export const judge = (p: Project, q: Quest, x: { model?: string; tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[]; with?: number[]; passed?: string; early?: boolean; cars?: Car[]; righted?: string[] }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   if (isFlash(x.model ?? p.models?.judge)) {
     const campaign = q.part
       ? campaignContext(q, x.siblings ?? [], { showWholeGoal: false })
       : campaignForJudge(q, peersOf(x))
-    const earlier = q.findings?.filter(f => f.open && f.weight === "must").map(f => `#${f.n}: ${f.text}`).join("\n")
+    const earlier = flashBlockers(q)
     const recheck = x.passed
       ? `Already passed at ${x.passed}. Review git diff ${x.passed}..HEAD for join regressions only. Reuse earlier wish evidence where the join changed nothing.`
       : earlier ? "Recheck the prior blockers and affected paths. Reuse proof for unchanged wishes." : undefined
@@ -591,7 +593,7 @@ export const look = (p: Project, q: Quest, x: { model?: string; files: string; p
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   if (isFlash(x.model ?? p.models?.judge)) return `You are the Angel, doing a quick look at small quest ${q.n} in "${p.name}". Review only. Edit, commit and push nothing. Take at most three minutes.
 Quest: ${q.title}
-${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part("Ichor proof (do not rerun):", x.proofs)}${part("Files:", x.files)}
+${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part("Ichor proof (do not rerun):", x.proofs)}${part("Files:", x.files)}${part("Recheck the prior blockers:", flashBlockers(q))}
 Use git diff origin/${p.branch}...HEAD. Answer "small":false only if the diff falls outside the fast lane's clear riskless scope.
 ${FLASH_REVIEW}
 ${ASK_RULE}
