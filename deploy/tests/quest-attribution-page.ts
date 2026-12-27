@@ -12,7 +12,6 @@ import assert from "node:assert/strict"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Quest, QuestAttribution, User } from "../../src/types.ts"
-import { formatAttributionTime, QuestAttributionList } from "../../src/web/game/quest/attribution.tsx"
 import { QuestPageView, synthQuestAgents, type QuestPageViewProps } from "../../src/web/game/quest.tsx"
 import { leaders, NOW, project, titleOf } from "../made-up.ts"
 
@@ -157,6 +156,30 @@ function askedRegion(html: string, label: string): string {
   return m[0]!
 }
 
+const baseQuest: Quest = {
+  id: "q-attrib-93",
+  n: 93,
+  project: project.id,
+  at: EARLIER_AT,
+  round: 1,
+  state: "working",
+  hero: "lead-sable",
+  title: "Show verified human attribution in quest Details",
+  wish: "Original wish: show who requested and updated the quest.",
+  goal: "Original wish: show who requested and updated the quest.",
+  words: ["First wording from the requester", "Follow-up wording from a refinement"],
+  better: [
+    { at: EQUAL_AT, text: "Include repeated refinements.", words: "Keep every refinement visible.", by: "u-long" },
+    { at: EQUAL_AT, text: "Keep long names readable.", words: "Wrap without clipping on phones.", by: "u-member" },
+  ],
+  attribution: ATTRIBUTION_FIXTURE_ROWS,
+}
+
+// Exercise Details before importing the standalone component, which is absent on the old checkout.
+const activeAsked = askedRegion(renderPage(baseQuest, {}, "active-details"), "active-details")
+assert.ok(activeAsked.includes('data-target="attribution"'), "active-details: attribution container present")
+const { formatAttributionTime, QuestAttributionList } = await import("../../src/web/game/quest/attribution.tsx")
+
 // 1. Standalone QuestAttributionList: minimal Pick<User, "id" | "name">[], no quest dependency.
 {
   const minimalUsers: readonly Pick<User, "id" | "name">[] = [
@@ -184,31 +207,10 @@ function askedRegion(html: string, label: string): string {
   }
 }
 
-const baseQuest: Quest = {
-  id: "q-attrib-93",
-  n: 93,
-  project: project.id,
-  at: EARLIER_AT,
-  round: 1,
-  state: "working",
-  hero: "lead-sable",
-  title: "Show verified human attribution in quest Details",
-  wish: "Original wish: show who requested and updated the quest.",
-  goal: "Original wish: show who requested and updated the quest.",
-  words: ["First wording from the requester", "Follow-up wording from a refinement"],
-  better: [
-    { at: EQUAL_AT, text: "Include repeated refinements.", words: "Keep every refinement visible.", by: "u-long" },
-    { at: EQUAL_AT, text: "Keep long names readable.", words: "Wrap without clipping on phones.", by: "u-member" },
-  ],
-  attribution: ATTRIBUTION_FIXTURE_ROWS,
-}
-
 // 2. Active quest Details: attribution visible, amendments/original wording/citations preserved, no duplicate author label.
 {
-  const html = renderPage(baseQuest, {}, "active-details")
-  const asked = askedRegion(html, "active-details")
+  const asked = activeAsked
   assertExpectedRows(asked, "active-details")
-  assert.ok(asked.includes('data-target="attribution"'), "active-details: attribution container present")
   assert.ok(asked.includes('data-target="better"'), "active-details: amendments preserved")
   assert.ok(asked.includes("Include repeated refinements."), "active-details: first amendment text preserved")
   assert.ok(asked.includes("Keep long names readable."), "active-details: second amendment text preserved")
