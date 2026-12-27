@@ -83,6 +83,10 @@ export async function run(server: Server, script: string, env: Record<string, st
       return { ok: false, out: "", err: "This rented machine sleeps." }
     }
   }
+  // An explicit exit in a login shell runs ~/.bash_logout. With set -e, a
+  // failing clear_console there turns successful pickups into silent failures.
+  // Keep the login environment but let the command own its exit status.
+  if (/\bexit\b/.test(script)) script = `(\n:\n${script}\n)`
   const viaAgent = byAgent.run ? await byAgent.run(server, script, env, input, ms) : undefined
   if (viaAgent !== undefined) return viaAgent
   if (server.agent?.only || get("server", server.id)?.agent?.only || server.ssh?.endsWith(".invalid")) {
@@ -204,7 +208,9 @@ export async function watchServers(): Promise<never> {
       measuring.add(s.id)
       void measure(s).then(load => {
         const now = get("server", s.id)
-        if (!now) return
+        if (!now?.on || now.ssh !== s.ssh || now.rented?.instance !== s.rented?.instance) return
+        // A live reading may have arrived while this fallback probe was in flight.
+        if (now.load && now.load !== s.load && now.load.at >= load.at) return
         // measure() stamps the start of the probe, before any remote reads.
         if (!observe(s.id, now.load, load, true)) load.online = false
         const missed = load.online ? 0 : (misses.get(s.id) ?? 0) + 1
@@ -303,9 +309,8 @@ function crowds(quest?: string, only?: string, load?: Load) {
   return result
 }
 /** Holds a place while a thread is being started, so that work that starts side by side spreads out. */
-export function reserve(server: string, title: string, quest?: string) {
-  const n = Number(title.match(/^\[Q(\d+)\]/)?.[1])
-  const r = { server, quest: quest ?? all("quest").find(q => q.n === n)?.id }
+export function reserve(server: string, questId?: string): () => void {
+  const r = { server, quest: questId }
   reserved.add(r)
   return () => void reserved.delete(r)
 }
@@ -417,10 +422,10 @@ type PlacementWait = { full: string; cause?: WaitCause; none?: boolean }
 
 /** Select and hold the slot in one turn, before the caller starts any asynchronous work. */
 export function claimWorker(p: Project, quest: string | undefined, model: string, can: (s: Server) => boolean,
-  title: string, exclude: ReadonlySet<string>): { server: Server; release: () => void } | PlacementWait {
+  _title: string, exclude: ReadonlySet<string>): { server: Server; release: () => void } | PlacementWait {
   const server = place(p, quest, model, can, false, exclude)
   if ("full" in server) return server
-  return { server, release: reserve(server.id, title, quest) }
+  return { server, release: reserve(server.id, quest) }
 }
 
 const STILL_ASKS = { full: "The rented machine still checks whether the model answers there.", cause: "room" as const }

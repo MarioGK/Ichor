@@ -164,3 +164,29 @@ for (const [topic, re] of [
 ] as const) {
   need(re.test(afterSend), `What happens after Send must explain ${topic}`)
 }
+
+const access = read("docs/product/access.md")
+const recovery = read("docs/product/recovery.md")
+const delivery = read("docs/product/delivery.md")
+const reference = read("docs/product/reference.md")
+assert.match(access, /Only the permanent global owner can grant or revoke/)
+assert.match(access, /cannot remove themselves, another Owner or the global owner/)
+assert.match(access, /Bryta.*Rafael.*sensitive approvals.*Q32/)
+assert.match(access, /Demotion.*Member access.*Removal.*reconnect or server restart/)
+assert.match(access, /deploy\/tests\/project-owner-controls\.ts/)
+assert.match(recovery, /pending and new questions.*sensitive approvals/)
+assert.match(recovery, /first valid answer wins.*stale reply/)
+assert.match(delivery, /Only the global owner sets the policy.*project Owner.*Update repository/)
+for (const row of [
+  "| `inbox` | `#inbox` | Owner, project Owner |",
+  "| `inbox-entry` | `#inbox/:entry` | Owner, project Owner |",
+  "| `push` | projectOwner |",
+  "| `join` | owner |",
+  "| `first` | owner |",
+  "| `back` | owner |",
+  "| `people.role` | owner |  |  |",
+  "| `people.add` | projectOwner | project | `project`, `email` |",
+  "| `people.unadd` | projectOwner | project | `project`, `email` |",
+  "| `people.remove` | projectOwner | project | `project`, `user` |",
+  "| `answer` | projectOwner | quest | `quest`, `question`, `text` |",
+]) assert.ok(reference.includes(row), `Missing permission row: ${row}`)

@@ -49,7 +49,7 @@ try {
   const at = Date.now()
   const seed = (n: number, commit: string, change: Partial<Quest> = {}) => save("quest", {
     id: String(n), n, project: p.id, title: "Release", goal: "Ship", state: "stuck", at, round: 1,
-    commit, events: [{ what: "stuck", cause: "send", at }], ...change,
+    commit, events: [{ what: "pushing", at }, { what: "stuck", cause: "send", at }], ...change,
   })
   seed(8, a, { state: "pushing", events: [] })
   await land(p)
@@ -59,27 +59,28 @@ try {
 
   const { going, goingState, liveTiming } = await import("../../src/engine/live.ts")
   const overdue = seed(7, a, { state: "going", pushed: at - liveTiming.waitMs })
-  goingState.set(overdue.id, { at: at - liveTiming.waitMs, seen: release })
+  goingState.set(overdue.id, { at: at - liveTiming.waitMs, seen: release, checked: Date.now() })
   probe.running = async () => ({ commit: release })
   await going(p, overdue)
   assert.equal(get("quest", overdue.id)?.state, "delivered", "recheck cached ancestry before timing out")
 
-  const { reconcileDelivery, deliveryDue } = await import("../../src/engine/reconcile-delivery.ts")
-  const timedOut: Partial<Quest> = { pushed: at, events: [{ what: "stuck", cause: "live", at }] }
+  const { recoverDeliveries, recoveryBatch } = await import("../../src/engine/delivery-recovery.ts")
+  const deliveryDue = (q: Quest) => recoveryBatch([q]).has(p.id)
+  const timedOut: Partial<Quest> = { pushed: at, why: "It is on main, but app.example.com still runs an older version.", events: [{ what: "stuck", cause: "live", at }] }
   const group = [seed(8, a), seed(11, b), seed(13, release, timedOut)]
   probe.running = async () => ({ commit: base })
-  await reconcileDelivery(group[0]!)
+  assert.deepEqual(recoveryBatch(group).get(p.id), group)
+  await recoverDeliveries(p, [group[0]!])
+  assert.equal(deliveryDue(group[0]!), false)
   assert.equal(get("quest", "8")?.state, "stuck")
   const side = commit("side")
   probe.running = async () => ({ commit: side })
-  await reconcileDelivery(group[1]!)
+  await recoverDeliveries(p, [group[1]!])
   assert.equal(get("quest", "11")?.state, "stuck")
   probe.running = async () => ({ commit: release.slice(0, 9) })
   for (const q of group) {
-    assert.equal(deliveryDue(q), true)
-    assert.equal(deliveryDue(q), false)
-    await reconcileDelivery(q)
-    await reconcileDelivery(q)
+    await recoverDeliveries(p, [q])
+    await recoverDeliveries(p, [q])
     const done = get("quest", q.id)!
     assert.equal(done.state, "delivered")
     assert.equal(done.events?.filter(e => e.what === "delivered").length, 1)
@@ -92,7 +93,7 @@ try {
     save("quest", { ...late, state: "stopped" })
     return { commit: release }
   }
-  await reconcileDelivery(late)
+  await recoverDeliveries(p, [late])
   assert.equal(get("quest", late.id)?.state, "stopped")
   console.log("Lost push response recovered. Quests 8, 11 and 13 delivered once. Side branch, page fault and owner stop preserved.")
 } finally {
