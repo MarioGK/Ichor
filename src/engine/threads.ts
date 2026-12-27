@@ -623,6 +623,7 @@ export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, wha
   }
   if (l.gone === "agent") {
     const why = l.why ?? "The agent is gone."
+    if (flash) return failedFlash(q, over(r, l.link), false, why)
     return move(q, { [tier]: undefined, ...clearAsked, why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "answer", why })
   }
   if (flash) return failedFlash(q, over(r, l.link), false, what)

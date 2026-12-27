@@ -3,7 +3,7 @@ import { FLASH_ANGEL } from "../../src/model-sets.ts"
 import type { Kept } from "../../src/engine/kept.ts"
 import { need } from "../trial-root.ts"
 import { byRole, json, type Agent, type Turn } from "../trial-t3.ts"
-import { catalogMod, defaultModels, dropAfterSend, freshLoad, scenario, type ScenarioContext, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
+import { catalogMod, defaultModels, dropAfterSend, freshLoad, scenario, type ScenarioContext, stuckMod, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
 
 const image = { status: "failed" as const, error: 'unsupported tool output part type "input_image"; tool messages carry text only' }
 const proof = { run: "grep -qx Hello greeting.txt", why: "Check the greeting" }
@@ -66,6 +66,15 @@ await scenario("Flash verdict bounded recovery stops repeated image failures on 
   need(end.commit === first.commit && end.tested?.commit === first.tested?.commit && end.provedCommit === first.provedCommit, "Tested work changed")
   need(JSON.stringify(end.proofs) === JSON.stringify(first.proofs) && end.findings?.[0]?.text === "Earlier note" && end.shots?.[0]?.id === "prior", "Lost evidence")
   need(calls.every(t => end.threads?.includes(t.thread)), "Lost review history")
+})
+
+await scenario("Flash verdict bounded recovery counts vanished reviews toward the same commit limit", async c => {
+  const { first, calls } = await review(c, false, () => ({ status: "failed", error: "The thread is no longer available." }))
+  const end = await c.waitFor(first.id, q => q.state === "stuck" || calls.length > 3) as Kept
+  need(calls.length === 3 && new Set(calls.map(t => t.thread)).size === 3, "Vanished Flash reviews exceeded the budget or reused a thread")
+  need(end.state === "stuck" && !end.passed && end.flashFailures?.commit === first.commit &&
+    end.flashFailures?.count === 3 && !!end.flashFailures.stop && end.flashFailures.stop === end.why, "Missing persistent stop for vanished reviews")
+  need(stuckMod.onQuestStuck(end, "answer").mustAsk, "Automatic recovery could start a fourth review")
 })
 
 await scenario("Flash verdict bounded recovery rejects empty malformed and proofless replies across restart", async c => {
