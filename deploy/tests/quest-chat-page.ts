@@ -44,6 +44,7 @@ const makeQuest = (id: string, n: number, state: Quest["state"], overrides: Part
   goal: `Goal for quest ${n}`,
   words: [`Ask for quest ${n}`],
   state,
+  round: 1,
   at: NOW - 60_000 * (20 - n),
   ...overrides,
 })
@@ -168,6 +169,10 @@ try {
   onHello(owner.id)
 
   const qcKey = questChatKey(owner.id, "proj-a", "q-open")
+  for (const chat of ["proj-a", questChatKey(owner.id, "proj-a", "q-other"), questChatKey("u-other", "proj-a", "q-open")]) {
+    need(!enqueue({ person: owner.id, chat, target: () => questChatTarget("proj-a", "q-open"),
+      text: "Wrong destination", files: [] }).ok, "a mismatched chat cannot send to the quest")
+  }
   const resQuest = enqueue({
     person: owner.id,
     chat: qcKey,
@@ -188,6 +193,13 @@ try {
   sent.length = 0
   onHello(owner.id)
   need(sent.length === 1 && sent[0]!.questChat === "q-open", "reloaded outbox re-sends questChat intact")
+  onGot(rawSaved[0]!.id)
+
+  onClose()
+  storeMap.set("ichor.outbox", JSON.stringify([{ ...rawSaved[0]!, target: questChatTarget("proj-a", "q-other") }]))
+  sent.length = 0
+  onHello(owner.id)
+  need(sent.length === 0, "reloading a mismatched quest cannot redirect the queued message")
   onGot(rawSaved[0]!.id)
 
   // Ordinary workspace send must omit questChat.

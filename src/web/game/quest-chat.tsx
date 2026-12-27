@@ -8,7 +8,7 @@ import type { Media, Message as MessageDoc, Project, Quest, Task, User } from ".
 import { attachMarked, Composer, Outbox } from "../composer.tsx"
 import { order, useConnectionState, useLiveSlice, useMe, useMessages, useProjects, useQuests, useUsers, type State } from "../live.ts"
 import { useWithMine } from "../mine.ts"
-import type { Target } from "../outbox.ts"
+import { questChatKey, type Target } from "../outbox.ts"
 import { EtaLine } from "../now.tsx"
 import { questHref, type PlaceScope } from "../places.ts"
 import { useSaying, type Said } from "../saying.ts"
@@ -29,10 +29,7 @@ const EMPTY_QUESTS: Quest[] = []
 const EMPTY_TASKS: Task[] = []
 const EMPTY_USERS: User[] = []
 
-/** Stable draft/outbox/composer identity per person, workspace and quest. */
-export function questChatKey(person: string, projectId: string, questId: string): string {
-  return `quest-chat:${person}:${projectId}:${questId}`
-}
+export { questChatKey }
 
 /** Hash href for a quest's direct God chat. */
 export function questChatHref(scope: PlaceScope, questId: string): string {
