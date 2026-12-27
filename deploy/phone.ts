@@ -309,7 +309,7 @@ export function buildAuditScript(opts: {
 
     const isHidden = el => {
       if (!el || el.nodeType !== 1) return true;
-      if (inClosedDetails(el) || el.closest(".sr-only, .atlas-sr-only, [hidden]")) return true;
+      if (inClosedDetails(el) || el.closest(".sr-only, [hidden]")) return true;
       const cs = getComputedStyle(el);
       if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) === 0) return true;
       const r = el.getBoundingClientRect();
@@ -704,7 +704,7 @@ const FIND_FIELDS_SCRIPT = `(() => {
   let idx = 0;
   for (const el of els) {
     const myIdx = idx++;
-    if (inClosed(el) || el.closest(".sr-only, .atlas-sr-only, [hidden]") || el.disabled || el.readOnly) continue;
+    if (inClosed(el) || el.closest(".sr-only, [hidden]") || el.disabled || el.readOnly) continue;
     const cs = getComputedStyle(el);
     if (cs.display === "none" || cs.visibility === "hidden") continue;
     const r = el.getBoundingClientRect();
@@ -1455,9 +1455,8 @@ export function waitExprForRoute(
   const base = `document.querySelector(".app")?.getAttribute("data-page") === ${JSON.stringify(def.page)} && document.querySelector(".app")?.getAttribute("data-view") === ${JSON.stringify(def.view)}`
   switch (def.name) {
     case "home":
-      return `Boolean(document.querySelector(".app[data-page=world] .wd-page")) || document.querySelector(".app")?.getAttribute("data-page") === "chat" && ((document.querySelector(".app")?.getAttribute("data-view") === "atlas" && Boolean(document.querySelector(".atlas .atlas-svg"))) || (document.querySelector(".app")?.getAttribute("data-view") === "chat" && Boolean(document.querySelector(".chatpane, .hello, .gt-inline-wrap"))))`
-    case "workspace-atlas":
-      return `${base} && Boolean(document.querySelector(".atlas .atlas-svg"))`
+      return `Boolean(document.querySelector(".app[data-page=world] .wd-page")) || ${base} && Boolean(document.querySelector(".chatpane, .hello, .gt-inline-wrap"))`
+    case "workspace-home":
     case "workspace-chat":
       return `${base} && Boolean(document.querySelector(".chatpane, .hello, .gt-inline-wrap"))`
     case "menu":
@@ -1820,7 +1819,7 @@ async function runRoutedMatrix(opts: {
       const hash = hashForRoute(def, server.seeded)
       await page.eval(`location.hash = ${JSON.stringify(hash)}`)
       await Bun.sleep(80)
-      const state = await page.eval<{ page: string | null; view: string | null; hasLogo: boolean; hasServers: boolean; hasFolder: boolean; hasInbox: boolean; hasQuestPage: boolean; hasAgentPage: boolean; hasHistory: boolean; hasAtlas: boolean }>(`({
+      const state = await page.eval<{ page: string | null; view: string | null; hasLogo: boolean; hasServers: boolean; hasFolder: boolean; hasInbox: boolean; hasQuestPage: boolean; hasAgentPage: boolean; hasHistory: boolean; hasChat: boolean }>(`({
         page: document.querySelector(".app")?.getAttribute("data-page") ?? null,
         view: document.querySelector(".app")?.getAttribute("data-view") ?? null,
         hasLogo: Boolean(document.querySelector(".logo-section")),
@@ -1830,10 +1829,10 @@ async function runRoutedMatrix(opts: {
         hasQuestPage: Boolean(document.querySelector(".gq-page")),
         hasAgentPage: Boolean(document.querySelector(".agentpage, [data-agent-view]")),
         hasHistory: Boolean(document.querySelector(".hist-page, .ghist-column")),
-        hasAtlas: Boolean(document.querySelector(".atlas, .atlas-placeholder")),
+        hasChat: Boolean(document.querySelector(".chatpane")),
       })`)
       const leaked =
-        (def.name === "workspace-atlas" && (state.view === "atlas" || state.hasAtlas)) ||
+        ((def.name === "workspace-home" || def.name === "workspace-chat") && state.hasChat) ||
         (def.name === "servers" && (state.page === "servers" || state.hasServers)) ||
         (def.page === "inbox" && (state.page === "inbox" || state.hasInbox)) ||
         ((def.name === "folder" || def.name === "folder-file") && (state.page === "folder" || state.hasFolder)) ||

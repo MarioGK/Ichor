@@ -23,7 +23,7 @@ try {
   assert.ok(enqueue(input).ok)
   const id = sent[0]!
   assert.ok(id)
-  assert.equal(sending(), id, "The map must identify the message actually sent to the socket")
+  assert.equal(sending(), id, "Chat must identify the message actually sent to the socket")
   onRefused(id, "busy", true)
   assert.equal(sending(), "")
   onHello(person)
@@ -53,7 +53,7 @@ try {
   onClose()
 }
 
-const { messageProgress } = await import("../../src/web/atlas/message-progress.ts")
+const { messageProgress } = await import("../../src/web/game/chat/message-progress.ts")
 const first: OutboxItem = { id: "a", person, chat: project.id, target, text, at: 1 }
 const second = { ...first, id: "b", at: 2 }
 const note: Message = { id: first.id, project: project.id, from: "you", by: person, text, at: 3, note: "open" }
@@ -121,8 +121,24 @@ for (const [kind, stage] of [["steer", "updated"], ["same", "matched"], ["answer
 }
 
 const dropped = (why: string) => rows({ messages: [{ ...done, became: { kind: "dropped", why } }] })[0]!
-assert.equal(dropped("Already covered").reason, "Already covered", "The map must explain why a message was dropped")
+assert.equal(dropped("Already covered").reason, "Already covered", "Progress must explain why a message was dropped")
 assert.doesNotMatch(dropped("Already covered token=secret1234").reason!, /secret1234/)
+
+// History is optional. Verify the links and redaction independently of the active-only chat list.
+const { MessageProgressList } = await import("../../src/web/game/chat/message-progress.tsx")
+const recent = renderToStaticMarkup(createElement(MessageProgressList, {
+  project, projects: [project], open: true, guest: false, person, showRecent: true, onEdit() {},
+  rows: [
+    { ...replay[0]!, id: "created", at: 4 },
+    { ...rows({ messages: [done, reply] })[0]!, id: "answered", at: 3 },
+    { ...dropped("Already covered token=secret1234"), id: "dropped", at: 2 },
+    { ...dropped("Outside the latest three"), id: "older", at: 1 },
+  ],
+}))
+assert.match(recent, /Recent \(3\)/)
+assert.match(recent, /Already covered/)
+assert.doesNotMatch(recent, /secret1234|Outside the latest three/)
+for (const path of ["quest/one", "quest/two", "chat/reply"]) assert.ok(recent.includes(`href="#w/${project.id}/${path}"`), path)
 
 const history = Array.from({ length: 8 }, (_, at) => ({ ...done, id: String(at), at }))
 assert.deepEqual(stages({ messages: [...history, note], outbox: [second] }), [

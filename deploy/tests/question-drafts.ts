@@ -341,7 +341,7 @@ try {
 
   // Sign in once via /open/<key>
   await cdp.send("Page.navigate", { url: `${baseUrl}/open/${key}` })
-  await waitFor(`document.querySelector(".rail, .gchat, .gb-shell, .atlas-shell")`, "app loaded")
+  await waitFor(`document.querySelector(".rail, .gchat, .gb-shell")`, "app loaded")
 
   // 2a. Secret draft in single-part answer field: erases any prior prefix in sessionStorage, never kept, cleared on rejection, empty after reload.
   await cdp.send("Page.navigate", { url: `${baseUrl}/#w/${project.id}/board/${qChoices.id}` })

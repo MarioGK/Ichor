@@ -400,7 +400,7 @@ try {
 
     await ctx.setViewport(1280, 900, false, "dark")
     await ctx.cdp("Page.navigate", { url: `${url}/open/${encodeURIComponent(ownerKey)}` })
-    await ctx.waitFor(`!!document.querySelector(".rail") && (document.querySelector(".atlas") || document.querySelector(".gchat-head-title")?.textContent === "Lantern")`, "owner Lantern loaded")
+    await ctx.waitFor(`!!document.querySelector(".rail") && document.querySelector(".gchat-head-title")?.textContent === "Lantern"`, "owner Lantern loaded")
     await Bun.sleep(200)
 
     // 1. First page must load ZERO diff-worker or @pierre/diffs chunks

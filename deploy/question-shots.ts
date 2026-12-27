@@ -301,7 +301,7 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
     // Sign in once via /open/<key>
     await setView(390, 844, "dark")
     await nav(`${baseUrl}/open/${key}`)
-    await waitFor(`document.querySelector(".rail, .gchat, .gb-shell, .atlas-shell")`, "app loaded")
+    await waitFor(`document.querySelector(".rail, .gchat, .gb-shell")`, "app loaded")
 
     const saved: string[] = []
     for (const width of [360, 390, 1440]) {
@@ -364,24 +364,22 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
       }
     }
 
-    const atlasQuestions = [
-      { id: multipart.id, panel: `[data-question="${multipart.questions![0]!.id}"]`, mark: ".gask-recommended", label: "Agent" },
-      { id: "ask:" + godQuestionIds[0], panel: `[data-question="god:${godQuestionIds[0]}"]`, mark: ".gask-recommended", label: "God" },
+    const pendingQuestions = [
+      { panel: `[data-question="${multipart.questions![0]!.id}"]`, label: "Agent" },
+      { panel: `[data-question="god:${godQuestionIds[0]}"]`, label: "God" },
     ]
     for (const width of [360, 390, 1440]) {
       const touch = width < 900
       await setView(width, width === 360 ? 800 : width === 390 ? 844 : 900, "dark")
       await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: touch })
-      for (const { id, panel, mark, label } of atlasQuestions) {
-        await nav(`${baseUrl}/#w/${project.id}`)
-        await waitFor('document.querySelector(".atlas-needs-bar")', "Atlas with pending questions")
-        const action = `.atlas-need[data-place="${id}"] .atlas-need-act`
-        const visible = `[...document.querySelectorAll(${JSON.stringify(action)})].some(el => el.getClientRects().length)`
-        if (!await cdp.eval(visible)) await press(".atlas-needs-more", touch)
-        await waitFor(visible, `${label} question action in Atlas`)
-        await press(action, touch)
-        const active = `.atlas-sheet-body ${panel}`
-        await waitFor(`document.querySelector(${JSON.stringify(active + " " + mark)})?.getClientRects().length`, `${label} recommendation in Atlas`)
+      await nav(`${baseUrl}/#w/${project.id}/chat`)
+      const action = '[data-nav="inbox"]'
+      await waitFor(`document.querySelector(".gchat") && [...document.querySelectorAll('${action}')].some(el => el.getClientRects().length)`, "Inbox from chat")
+      await press(action, touch)
+      for (const { panel, label } of pendingQuestions) {
+        const active = `.ib-page ${panel}`, mark = ".gask-recommended"
+        await waitFor(`document.querySelector(${JSON.stringify(active + " " + mark)})?.getClientRects().length`, `${label} recommendation in Inbox`)
+        await cdp.eval(`document.querySelector(${JSON.stringify(active)}).scrollIntoView({ block: "center" })`)
         const fits = await cdp.eval(`(() => {
           const card = document.querySelector(${JSON.stringify(active)})
           const r = card.getBoundingClientRect()
@@ -399,9 +397,7 @@ export async function verifyQuestionsInBrowser(opts: { writeShots?: boolean; sho
           await cdp.shot(path)
           saved.push(path)
         }
-        await press(".atlas-sheet-close", touch)
-        await waitFor(`!document.querySelector(${JSON.stringify(active)})`, `${label} question closed in Atlas`)
-        console.log(`${width}px Atlas opened ${label} question with the recommended answer and reply controls.`)
+        console.log(`${width}px Inbox opened ${label} question with the recommended answer and reply controls.`)
       }
     }
     await setView(390, 844, "dark")

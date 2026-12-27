@@ -15,14 +15,10 @@ export const part = (q: number, n: number, state: string, more: object = {}) => 
 export const leader = (id: string, project: string, more: object = {}) => ({ id, project, name: id, field: "pages", avatar: 3, xp: 0, level: 3, delivered: 2, memory: [], skills: [], at: 1, ...more })
 
 let built: Map<string, Blob> | undefined
-export async function fakeLive(docs: Docs) {
+export async function fakeLive(docs: Docs, observe?: (path: string, asset?: Blob) => void) {
   if (!built) {
     const b = await Bun.build({ entrypoints: [join(import.meta.dir, "../src/web/index.html")], splitting: true, minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
     built = new Map(b.outputs.map(o => [o.path.replace(/^\.?\/?/, "/"), o as Blob]))
-    built.set("/party-v1.png", Bun.file(join(import.meta.dir, "../src/web/atlas/party-journey.png")))
-    built.set("/companions-v1.png", Bun.file(join(import.meta.dir, "../src/web/atlas/companions.png")))
-    built.set("/weather-v1.webp", Bun.file(join(import.meta.dir, "../src/web/atlas/weather.webp")))
-    built.set("/realm-v1.webp", Bun.file(join(import.meta.dir, "../src/web/atlas/realm.webp")))
   }
   const all: Docs = { user: [{ id: "me", name: "Olive", email: "o@example.invalid", role: "owner", at: 1, feast: 1 }], ...docs }
   const open = new Set<Bun.ServerWebSocket<unknown>>(), orders: Record<string, unknown>[] = [], port = await freePort()
@@ -33,6 +29,7 @@ export async function fakeLive(docs: Docs) {
       const path = new URL(req.url).pathname
       if (path === "/live") return s.upgrade(req, { data: undefined }) ? undefined : new Response("no", { status: 400 })
       const f = built!.get(isPage(path) ? "/index.html" : path)
+      observe?.(path, f)
       return f ? new Response(f) : new Response("not here", { status: 404 })
     },
     websocket: {
@@ -64,6 +61,7 @@ export async function fakeLive(docs: Docs) {
   }
   const get = (kind: string, id: string) => all[kind]!.find(d => d.id === id)!
   return {
+    acknowledge(id: string) { for (const ws of open) ws.send(JSON.stringify({ got: id })) },
     url: `http://127.0.0.1:${port}`, orders, say, drop, get,
     change: (kind: string, id: string, more: object) => say(kind, { ...get(kind, id), ...more }),
     /** Kept, but no page hears of it: it happened while the page was away. */

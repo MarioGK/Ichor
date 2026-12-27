@@ -44,15 +44,15 @@ try {
     }
     const cue = [156, 312]
     await page.goto(live.url)
-    await page.waitFor("!!document.querySelector('.wd-place')")
+    await page.waitFor("!!document.querySelector('.wd-god-row')")
     await heard([], "startup")
-    await tap('.wd-place[data-god="Lantern"]')
+    await tap('.wd-god-row[data-god="Lantern"]')
     await heard(cue, "first God from home")
     await tap(".mn-ptab")
     await heard([185], "Gods menu")
     await tap('.mn-row[data-god="Quill"]')
     await heard(cue, "change God on phone")
-    await tap(".mn-ptab:nth-child(3)")
+    await tap(".mn-ptab[data-nav='w/Quill/board']")
     await heard([185], "within the same God")
     console.log("Phone taps played one cue per move. God changes sounded different from tabs.")
     await page.setViewport({width: 1440, height: 900})

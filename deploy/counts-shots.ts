@@ -2,7 +2,7 @@
  * Real-browser proof script for "One count everywhere":
  * Starts one throwaway Ichor with startIchor and headless Chromium from deploy/page.ts,
  * seeds one made-up data set (including long God names, three-part count lines, and stale
- * server load.turns), captures Menu, Start page, Board, Chat head, Map (with Citadel panel)
+ * server load.turns), captures Menu, Start page, Board, Chat head, workspace Inbox
  * and Servers at the same moment at 360 & 390 px (touch, dark & light) and at 1440 px,
  * verifies zero horizontal overflow and identical numbers across all pages, and composes
  * proof sheets below 5 MB.
@@ -324,13 +324,13 @@ async function readStartDom(page: BrowserPage): Promise<{ all: ReadCounts; lante
     const placeText = sel => {
       const el = document.querySelector(sel);
       if (!el) return "";
-      return [...el.querySelectorAll(".wd-place-line, .wd-place-meta")].map(clean).join(" · ");
+      return clean(el);
     };
     const headEl = document.querySelector(".wd-head");
     const head = clean(document.querySelector(".wd-head-summary"));
     const agentsSec = clean(document.querySelector('section[aria-label="Agents at work"] .wd-sec-count'));
-    const lantern = placeText('.wd-place[data-god="lantern"]');
-    const forge = placeText('.wd-place[data-god="forge"]');
+    const lantern = placeText('main [data-god="lantern"]');
+    const forge = placeText('main [data-god="forge"]');
     const headOverflow = headEl ? headEl.scrollWidth > headEl.clientWidth + 1 : false;
     return { head, agentsHeader: Number(agentsSec) || 0, lantern, forge, headOverflow };
   })()`)
@@ -393,36 +393,15 @@ async function readChatBarDom(page: BrowserPage): Promise<{ present: boolean; co
   return { present: true, count, label: raw.full || raw.short }
 }
 
-async function readMapDom(page: BrowserPage): Promise<{ headText: string; running: number; needs: number; agents?: number; northAgents?: number; southAgents?: number }> {
-  const raw = await page.eval<{ head: string; needs: number; sheet: string; agentsStat: number; north: string; south: string }>(`(() => {
-    const clean = el => (el?.innerText || el?.textContent || "").replace(/\\s+/g, " ").trim();
-    const head = clean(document.querySelector(".atlas-head"));
-    const needs = Number(clean(document.querySelector(".atlas-needs-count"))) || 0;
-    const sheet = clean(document.querySelector(".atlas-sheet"));
-    let agentsStat = -1;
-    for (const st of document.querySelectorAll(".atlas-sheet .gk-stat")) {
-      const k = clean(st.querySelector(".gk-stat-name")).toLowerCase();
-      if (k === "agents") agentsStat = Number(clean(st.querySelector(".gk-stat-val"))) || 0;
-    }
-    const srv = name => {
-      for (const li of document.querySelectorAll(".atlas-srv-chip")) {
-        if (clean(li.querySelector(".atlas-srv-name")).toLowerCase() === name) return clean(li.querySelector(".atlas-srv-meta"));
-      }
-      return "";
-    };
-    return { head, needs, sheet, agentsStat, north: srv("north"), south: srv("south") };
-  })()`)
-  need(!/\b\d+\s+active\b/i.test(raw.head), `Map head must say "N running", not "N active": "${raw.head}"`)
-  need(!/\b\d+\s+active\b/i.test(raw.sheet), `Map Citadel sheet must say "N agents", not "N active": "${raw.sheet}"`)
-  const hc = parseCountsFromText(raw.head)
-  return {
-    headText: raw.head,
-    running: hc.running,
-    needs: raw.needs,
-    ...(raw.agentsStat >= 0 ? { agents: raw.agentsStat } : {}),
-    ...(raw.north ? { northAgents: parseCountsFromText(raw.north).agents ?? 0 } : {}),
-    ...(raw.south ? { southAgents: parseCountsFromText(raw.south).agents ?? 0 } : {}),
+async function readInbox(page: BrowserPage, tag: string) {
+  await page.eval(`location.hash = "#inbox"`)
+  await page.waitFor(`document.querySelector(".ib-item")`, tag + " Inbox")
+  await checkNoOverflow(page, tag + " Inbox")
+  const items = await page.eval<number>('document.querySelectorAll(".ib-item").length')
+  for (const id of ["q-l-asking", "q-l-push"]) {
+    need(await page.eval<boolean>(`!!document.querySelector('.ib-item[data-quest="${id}"]')`), tag + " missing decision " + id)
   }
+  return items
 }
 
 async function readServersDom(page: BrowserPage): Promise<{ totalAgents: number; northAgents: number; southAgents: number }> {
@@ -556,7 +535,7 @@ try {
 
     // 2. Start page (World)
     await page.eval(`history.pushState(null, "", "/"); dispatchEvent(new PopStateEvent("popstate"))`)
-    await page.waitFor(`document.querySelector('[data-world] .wd-place[data-god="lantern"]')`, `${tag} start`)
+    await page.waitFor(`document.querySelector('main [data-god="lantern"]')`, `${tag} start`)
     await Bun.sleep(100)
     await checkNoOverflow(page, `${tag} start`)
     const startCounts = await readStartDom(page)
@@ -592,16 +571,9 @@ try {
     const chatFile = join(tmpDir, `${tag}-chat.png`)
     await page.screenshot(chatFile)
 
-    // 5. Map of Lantern (head "4 running" + Needs strip "6 Needs you")
-    await page.eval(`location.hash = "#w/lantern"`)
-    await page.waitFor(`document.querySelector('.atlas-head') && document.querySelector('.atlas-needs-count')`, `${tag} map`)
-    await Bun.sleep(150)
-    await checkNoOverflow(page, `${tag} map`)
-    const mapRead = await readMapDom(page)
-    need(mapRead.running === EXPECTED_LANTERN.running, `${tag} Map head running=${mapRead.running}, expected ${EXPECTED_LANTERN.running}`)
-    need(mapRead.needs === EXPECTED_LANTERN.needs, `${tag} Map needs strip=${mapRead.needs}, expected ${EXPECTED_LANTERN.needs}`)
-    const mapFile = join(tmpDir, `${tag}-map.png`)
-    await page.screenshot(mapFile)
+    const inboxCount = await readInbox(page, tag)
+    const inboxFile = join(tmpDir, `${tag}-inbox.png`)
+    await page.screenshot(inboxFile)
 
     // 6. Servers (head "8 agents", north "5 agents", south "3 agents")
     await page.eval(`location.hash = "#servers"`)
@@ -623,15 +595,15 @@ try {
       { title: `${spec.width}px ${spec.theme} · Start`, caption: `All: ${fmtLine(startCounts.all)}`, file: startFile, width: tw, height: th },
       { title: `${spec.width}px ${spec.theme} · Board (Lantern)`, caption: `Lantern: ${fmtLine(boardCounts)}`, file: boardFile, width: tw, height: th },
       { title: `${spec.width}px ${spec.theme} · Chat head (Forge)`, caption: `Forge: ${fmtLine(chatRead.counts)}`, file: chatFile, width: tw, height: th },
-      { title: `${spec.width}px ${spec.theme} · Map (Lantern)`, caption: `Lantern: ${mapRead.needs} need you · ${mapRead.running} running`, file: mapFile, width: tw, height: th },
+      { title: `${spec.width}px ${spec.theme} · Inbox`, caption: `${inboxCount} pending items shown`, file: inboxFile, width: tw, height: th },
       { title: `${spec.width}px ${spec.theme} · Servers`, caption: `${srvRead.totalAgents} agents (north ${srvRead.northAgents}, south ${srvRead.southAgents})`, file: srvFile, width: tw, height: th },
     ])
   }
 
-  // 1440px desktop: Menu rail sits beside Start, Board, Chat, Map (with Citadel panel), and Servers
+  // 1440px desktop: Menu rail sits beside Start, Board, Chat, workspace Inbox, and Servers
   await page.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
   await page.eval(`history.pushState(null, "", "/"); dispatchEvent(new PopStateEvent("popstate"))`)
-  await page.waitFor(`document.querySelector('[data-world] .wd-place[data-god="lantern"]') && document.querySelector('.mn-row[data-god="lantern"]')`, "1440 start + menu")
+  await page.waitFor(`document.querySelector('main [data-god="lantern"]') && document.querySelector('.mn-row[data-god="lantern"]')`, "1440 start + menu")
   await Bun.sleep(120)
   await checkNoOverflow(page, "1440 start")
   const deskMenuCounts = await readMenuDom(page)
@@ -670,20 +642,9 @@ try {
   const deskChatFile = join(tmpDir, "1440-chat.png")
   await page.screenshot(deskChatFile)
 
-  await page.eval(`location.hash = "#w/lantern"`)
-  await page.waitFor(`document.querySelector('.atlas-head') && document.querySelector('.atlas-citadel')`, "1440 map")
-  await Bun.sleep(150)
-  await page.eval(`document.querySelector('.atlas-citadel')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
-  await page.waitFor(`document.querySelector('.atlas-sheet[data-kind="citadel"]')`, "1440 map citadel panel")
-  await Bun.sleep(120)
-  await checkNoOverflow(page, "1440 map")
-  const deskMap = await readMapDom(page)
-  need(deskMap.running === EXPECTED_LANTERN.running, `1440 Map head running=${deskMap.running}, expected ${EXPECTED_LANTERN.running}`)
-  need(deskMap.needs === EXPECTED_LANTERN.needs, `1440 Map needs=${deskMap.needs}, expected ${EXPECTED_LANTERN.needs}`)
-  need(deskMap.agents === EXPECTED_LANTERN.agents, `1440 Map Citadel agents=${deskMap.agents}, expected ${EXPECTED_LANTERN.agents}`)
-  need(deskMap.northAgents === 4 && deskMap.southAgents === 2, `1440 Map Citadel server agents mismatch: north=${deskMap.northAgents}, south=${deskMap.southAgents}`)
-  const deskMapFile = join(tmpDir, "1440-map.png")
-  await page.screenshot(deskMapFile)
+  const deskInbox = await readInbox(page, "1440")
+  const deskInboxFile = join(tmpDir, "1440-inbox.png")
+  await page.screenshot(deskInboxFile)
 
   await page.eval(`location.hash = "#servers"`)
   await page.waitFor(`document.querySelector('[data-servers] .sv-machine')`, "1440 servers")
@@ -735,9 +696,9 @@ try {
       ],
       [
         {
-          title: "1440px · Menu + Lantern Map & Citadel",
-          caption: `Map: ${deskMap.needs} need you · ${deskMap.running} running · Citadel: ${deskMap.agents} agents (north ${deskMap.northAgents}, south ${deskMap.southAgents})`,
-          file: deskMapFile,
+          title: "1440px · Menu + Inbox",
+          caption: `${deskInbox} pending items shown`,
+          file: deskInboxFile,
           width: 906,
           height: 566,
         },

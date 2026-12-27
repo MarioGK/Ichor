@@ -1,7 +1,7 @@
 /**
  * Repeatable browser regression verifying that an active answer stays steady across
  * live updates, insertions, reordering, quest transitions, unrelated removals,
- * remote resolution, and socket reconnects on map, Inbox, board, quest, and chat
+ * remote resolution, and socket reconnects on Inbox, board, quest, and chat
  * at 360, 390, and 1440 px in Chromium and WebKit (when installed).
  *
  * Uses isolated throwaway storage via `startIchor` (page-kit.ts), real WebSocket
@@ -191,7 +191,7 @@ function makeSeed(now: number, tag: string) {
   }))
   const mainQuest: Quest = {
     id: `quest-main-${tag}`,
-    n: 12, // First question in the collapsed Atlas strip.
+    n: 12,
     project: project.id,
     round: 1,
     state: "working",
@@ -469,23 +469,19 @@ async function runMatrixForEngine(
     }
     console.log(`ok ${label} Inbox steady (same node, focus, sel ${afterInbox.selStart}-${afterInbox.selEnd} ${afterInbox.selDir}, choices=${afterInbox.choices}, scrollTop=${afterInbox.scrollTop})`)
 
-    // 2. MAP (Atlas): open quest sheet with question, run live storm, verify steady
-    await page.gotoHash(origin, `w/${seed.project.id}`)
-    const opener = `.atlas-need[data-place="${seed.mainQuest.id}"] .atlas-need-act`
-    await page.waitFor(`!!document.querySelector(${JSON.stringify(opener)})`, `${label} Atlas answer button`)
-    await page.eval(`document.querySelector(${JSON.stringify(opener)}).click()`)
-    await page.waitFor(`!!document.querySelector(${JSON.stringify(`.atlas-sheet ${qInput}`)})`, `${label} Atlas question`)
-    await checkProtected(page, ".atlas-sheet", seed.protectedQs, label)
-    assert.equal(await page.eval(`${el(".atlas-sheet " + qInput)}.value`), draft, label + " cross-view draft")
-    await simulateInputAndComposition(page, ".atlas-sheet " + qInput, "On the map.", 0, 4, "forward")
-    const mapDraft = await insert(page, ".atlas-sheet " + qCard, ".atlas-sheet " + qInput, "key", label + " Atlas")
-    await simulateInputAndComposition(page, `.atlas-sheet ${qInput}`, mapDraft, 0, 10, "forward")
-    const beforeMap = await page.eval<Snapshot>(captureJs(`.atlas-sheet ${qCard}`, `.atlas-sheet ${qInput}`, ".atlas-sheet-body"))
-    assert.equal(beforeMap.choices, 2, label + " cross-view choices")
+    // 2. Open the same question from its quest, with the Inbox draft and choices.
+    await page.gotoHash(origin, `w/${seed.project.id}/quest/${seed.mainQuest.id}`)
+    const card = ".gq-scroll " + qCard, input = ".gq-scroll " + qInput
+    await page.waitFor(`!!${el(input)}`, label + " quest question")
+    await checkProtected(page, ".gq-scroll", seed.protectedQs, label)
+    assert.equal(await page.eval(`${el(input)}.value`), draft, label + " cross-view draft")
+    await simulateInputAndComposition(page, input, "On the quest.", 0, 4, "forward")
+    const editedDraft = await insert(page, card, input, "key", label + " quest")
+    await simulateInputAndComposition(page, input, editedDraft, 0, 10, "forward")
+    const beforeQuestEdit = await page.eval<Snapshot>(captureJs(card, input, ".gq-scroll"))
+    assert.equal(beforeQuestEdit.choices, 2, label + " cross-view choices")
     await runStorm(app, seed, vp.width + 2)
-    const afterMap = await page.eval<Snapshot>(verifyJs(`.atlas-sheet ${qCard}`, `.atlas-sheet ${qInput}`, ".atlas-sheet-body"))
-    assertSteady(`${label} Map sheet`, beforeMap, afterMap)
-    console.log(`ok ${label} Map sheet steady`)
+    assertSteady(label + " quest question", beforeQuestEdit, await page.eval<Snapshot>(verifyJs(card, input, ".gq-scroll")))
 
     // 3. BOARD: edit in the expanded quest row, then explicitly send the edited draft.
     await page.gotoHash(origin, `w/${seed.project.id}/board`)
