@@ -453,6 +453,14 @@ try {
   need(!FORBIDDEN.test(ownerStatus.now) && !FORBIDDEN.test(ownerStatus.next) && !FORBIDDEN.test(ownerStatus.you) && line(ownerStatus).length <= 160,
     `owner status clean: ${JSON.stringify(ownerStatus)}`)
 
+  const answerHint = "Answer in God chat, in Inbox or on the quest."
+  eq(ownerStatus.you, answerHint, "open question answer locations")
+  const help: NonNullable<Quest["help"]> = { state: "asked", n: 1, total: 1, reasons: [], question: "Retry?" }
+  eq(say({ ...qBase, state: "stuck", help }, [], { now }).you, answerHint, "stuck quest answer locations")
+  eq(say({ ...qBase, state: "working", help: {
+    ...help, case: { what: "slow", step: "build", key: "build:1", since: now, line: "Taking longer." },
+  } }, [task1], { now }).you, answerHint, "active help answer locations")
+
   // Exact visible wording across message and status for all four roles.
   const roleCases: { who: Question["who"]; task?: number; phrase: string }[] = [
     { who: "task", task: 2, phrase: "The builder of task 2 asks" },
@@ -471,10 +479,9 @@ try {
     need(msg.includes(`${rc.phrase}:`), `message for ${rc.who} must include "${rc.phrase}:", got:\n${msg}`)
     need(st.now.startsWith(`${rc.phrase} `), `status for ${rc.who} must start with "${rc.phrase} ", got: ${st.now}`)
     need(!/\bchat\b|\bthread\b|t3 code|https?:\/\/|t3:\/\//i.test(msg), `message must have no chat/thread/T3 Code/link:\n${msg}`)
-    need(!/\bchat\b|\bthread\b|t3 code|https?:\/\/|t3:\/\//i.test(`${st.now} ${st.next} ${st.you}`), `status must have no chat/thread/T3 Code/link: ${JSON.stringify(st)}`)
+    need(!/\bchat\b|\bthread\b|t3 code|https?:\/\/|t3:\/\//i.test(`${st.now} ${st.next}`), `status must have no chat/thread/T3 Code/link: ${JSON.stringify(st)}`)
+    eq(st.you, answerHint, `answer locations for ${rc.who}`)
   }
-  need(!/\bchat\b/i.test(ownerStatus.you) && /map.*Inbox.*quest/.test(ownerStatus.you),
-    `owner status must name the map, Inbox and quest, never chat: ${ownerStatus.you}`)
   need(!/\bchat\b/i.test(SECRET_NOTICE), `SECRET_NOTICE must never say chat: ${SECRET_NOTICE}`)
   need(prompts.steer("extra").includes("not an answer to a question"), "prompts.steer must say added words are not an answer to a question")
   eq(badge(qWithOpen, { now }), "Question", "badge shows Question")
