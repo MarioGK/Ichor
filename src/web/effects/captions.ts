@@ -62,6 +62,10 @@ export function captionFor(d: MomentDetail): string {
     }
     case "back": {
       const q = questPhrase(d), who = leaderPhrase(d)
+      if (d.repairCount) {
+        const what = d.repairCount === 1 ? "a problem" : `${d.repairCount} problems`
+        return `The Angel found ${what} and sent ${q || "the work"} back${who ? ` to ${who}` : ""} for repairs.`
+      }
       return `The Angel sent ${q || "the work"} back${who ? ` to ${who}` : ""} for repairs.`
     }
     case "asks": {

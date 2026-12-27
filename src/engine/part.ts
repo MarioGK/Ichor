@@ -5,6 +5,7 @@ import { replacedWhy, writeTime } from "../clock.ts"
 import { readCommandFixes, withCommands } from "../command-fix.ts"
 import { TranscriptUnavailable } from "../transcript-unavailable.ts"
 import { git } from "../git.ts"
+import { sleepingCopy } from "../worker-backup.ts"
 import { known } from "../leaders.ts"
 import { modelList } from "../catalog.ts"
 import { atLimit, recordModelError, recordModelFailure } from "../models.ts"
@@ -38,6 +39,7 @@ import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
 import { partRefs } from "./part-refs.ts"
 import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-start.ts"
+import { terminalRevision, previousWorkerWait } from "./worker-terminal.ts"
 import { wakeTask } from "../quests.ts"
 
 function taskBranch(base: string, q: Kept, t: KeptTask) {
@@ -225,7 +227,7 @@ export async function tooSlow(q: Kept, t: KeptTask, r: KeptRun) {
   void halt(r)
   taskWaits.delete(t.id)
   const why = replacedWhy("task")
-  save("task", { ...now, state: "waiting", slow: true, run: over(r), tries: Math.max(0, now.tries - 1), parked: { thread: r.thread, branch: r.branch }, retryRun: undefined, together: undefined } as KeptTask)
+  save("task", { ...now, state: "waiting", slow: true, run: over(r), tries: Math.max(0, now.tries - 1), parked: { thread: r.thread, branch: r.branch, from: r.server, verifyTerminal: true }, retryRun: undefined, together: undefined } as KeptTask)
   record(nq, { what: "lost", who: "task", n: now.n, server: r.server, model: r.model, cause: "answer", why })
 }
 
@@ -271,7 +273,7 @@ export async function taskStep(questId: string, id: string) {
       let taskRun = hear(r, pending?.had ?? had)
       if (cur.parked?.from && cur.parked.from !== taskRun.server) taskRun = { ...taskRun, from: cur.parked.from }
       if (taskRun.from && cur.parked?.why) taskRun = { ...taskRun, here: `${cur.parked.why} ${taskRun.here ?? ""}`.trim() }
-      save("task", { ...now, ...fields, workerStart: undefined, state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
+      save("task", { ...now, ...fields, workerStart: undefined, sleepCopy: undefined, state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
       rememberThread(q.id, r.thread)
       taskWaits.delete(id)
       const ev: Event[] = taskOpen(nq, now.n) ? [] : [{ what: "begun", n: now.n, server: r.server, model: r.model, why: fields.modelWhy }]
@@ -282,8 +284,15 @@ export async function taskStep(questId: string, id: string) {
       const intent = t.workerStart
       return adopt(t, await recoverWorker(p, q, intent, t), intent.had, intent.fields ?? { model: intent.model })
     }
+    let revision: string | undefined
+    if (t.parked?.verifyTerminal) {
+      revision = await terminalRevision(p, t)
+      if (!workerSlot(p, q, t).unchanged()) return
+      if (!revision) return wait(q, previousWorkerWait, id)
+      if (taskWaits.get(id)?.wait === previousWorkerWait.wait) taskWaits.delete(id)
+    }
     // A new name for each try that was stored, the same one when a crash lost the answer of a start.
-    const branch = taskBranch(B, q, t)
+    const branch = taskBranch(B, q, t) + (revision ?? "")
     const choice = decisionFor(p, q, t)
     if ("wait" in choice) {
       if (t.modelWhy !== choice.wait) save("task", { ...t, modelWhy: choice.wait })
@@ -303,19 +312,22 @@ export async function taskStep(questId: string, id: string) {
     let base = `origin/${B}`, parked = false, conflict: string | undefined
     const pickup = async () => {
       if (!cur.parked) return base
-      if (cur.run && cur.parked.thread === cur.run.thread) {
+      const expected = cur.parked.verifyTerminal && sleepingCopy(p, cur) || ""
+      if (!expected && cur.run && cur.parked.thread === cur.run.thread) {
         const s = serverOf(cur.run)
-        if (s?.load?.online && (!s.rented || s.rented.state === "awake"))
-          await Promise.race([t3.park(s, cur.run).catch(() => {}), Bun.sleep(60_000)])
+        const saved = s?.load?.online && (!s.rented || s.rented.state === "awake")
+          && await Promise.race([t3.park(s, cur.run).then(r => r.ok).catch(() => false), Bun.sleep(60_000).then(() => false)])
+        if (cur.parked.verifyTerminal && !saved) return previousWorkerWait
         const afterPark = taskForQuest(questId, id) as KeptTask | undefined
         const current = fresh(q)
         if (afterPark !== cur || current?.project !== p.id || !eligibleBuilder(current, cur)) return { wait: "The task changed." }
       }
       const parkedBranch = `${branch}-parked`
       stepEvent(q, "branch", cur.n)
-      const pk = await git(p, t3.PICKUP, { B, NEW: parkedBranch, PARKED: t3.parkedRef(cur.parked), OLD: cur.parked.branch ?? "" })
+      const pk = await git(p, t3.PICKUP, { B, NEW: parkedBranch, EXPECTED_COPY: expected, PARKED: t3.parkedRef(cur.parked), OLD: cur.parked.branch ?? "" })
       if (taskForQuest(questId, id) !== cur) return { wait: "The task changed." }
       if (!pk.ready) return gitWait(pk.err)
+      if (expected && (!pk.ok || !/^@from /m.test(pk.out))) return previousWorkerWait
       if (!pk.ok) throw new Error(`Parked work could not be picked up: ${pk.err}`)
       if (/^@from /m.test(pk.out)) {
         base = `origin/${parkedBranch}`
@@ -439,7 +451,7 @@ export async function taskStep(questId: string, id: string) {
     return void leaveLane(nqSmall, rawSummary || "The builder found this is not a small change.", r.branch)
   }
   // A command of the plan was wrong itself, and here is the right one: no new plan for that.
-  const fixes = now.tested ? readCommandFixes(a.commands, (fresh(q)?.proofs ?? []).flatMap(pr => pr.state === "bad" && pr.what.run ? [pr.what.run] : [])) : []
+  const fixes = now.tested ? readCommandFixes(a.commands, (fresh(q)?.proofs ?? []).flatMap(pr => pr.state === "bad" && pr.what.run ? [pr.what] : [])) : []
   if (fixes.length) { rightCommands(q, fixes); Object.assign(now, withCommands(now, fixes)) }
   saidNo = a.done !== true && !fixes.length
   // Not a failed try: it cannot go on without newer work, so it gets that and goes on.

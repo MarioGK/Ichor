@@ -1,0 +1,89 @@
+/** Exercise the strict worker protocol and process receipts without installing a compiler. */
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { join } from "node:path"
+
+const home = mkdtempSync("/tmp/ichor-tsc-ids-")
+const url = join(home, "candidate")
+Object.assign(process.env, { HOME: home, ICHOR_HOME: home, ICHOR_REPO: url, ICHOR_TEST: "1", T3CODE_HOME: join(home, "t3") })
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+
+try {
+  const { sameGitObjectFormat: same, runIchorTypecheck: check, validIchorTypecheck: valid } = await import("../../src/ichor-typecheck.ts")
+  const { save } = await import("../../src/store.ts")
+  const { byAgent } = await import("../../src/servers.ts")
+  const p = save("project", { id: "ids", name: "Ichor", url, branch: "main", rule: "any", servers: [], push: "ask",
+    models: { god: "", leader: "", party: "", judge: "", helper: "" } })
+  const on = save("server", { id: "local", ssh: null, on: true })
+  assert(!same())
+  for (const width of [40, 64]) {
+    const commit = "a".repeat(width), tree = "b".repeat(width), other = "c".repeat(width)
+    const mixed = "d".repeat(width === 40 ? 64 : 40)
+    assert(same(commit) && same(commit, tree, other.toUpperCase()))
+    for (const invalid of [undefined, "", mixed, commit.slice(1), commit + "0", "g" + commit.slice(1), commit.slice(1) + "\n"]) {
+      assert(!same(invalid, commit, tree))
+      assert(!same(commit, invalid, tree))
+      assert(!same(commit, commit, invalid))
+    }
+
+    let edit = (answer: string) => answer
+    let calls = 0
+    byAgent.run = async (_, __, env) => {
+      calls++
+      const answer = env.COMMIT ? `@commit-sha ${commit}\n@commit-tree ${tree}\n@prep-ok\n`
+        : `@prepared ${env.KEY}\n@executed ${env.KEY}\n@prov 3\n@commit ${commit}\n@tree ${tree}\n`
+          + "@code 0\n@late 0\n@ms 10\n@size 0\n@all \n@proof-done\n"
+      return { ok: true, out: edit(answer), err: "" }
+    }
+    assert("wait" in await check(p, on, mixed, tree))
+    assert("wait" in await check(p, on, commit, mixed))
+    assert.equal(calls, 0)
+    const proof = await check(p, on, commit, tree)
+    assert("now" in proof && proof.now && valid([proof], commit, tree), JSON.stringify(proof))
+    const now = proof.now
+    assert(valid(JSON.parse(JSON.stringify([proof])), commit, tree))
+    assert(!valid([proof, proof], commit, tree))
+    assert(!valid([proof], other, tree))
+    assert(!valid([proof], commit, other))
+    assert(!valid([proof], mixed, tree))
+    assert(!valid([proof], commit, mixed))
+    for (const patch of [{ key: "fake" }, { cache: "store" }, { reused: true }, { last: "changed" }, { out: "another" },
+      { server: "another" }, { at: now.at + 1 }, { ms: now.ms + 1 }, { code: 1 }, { late: true }, { error: "lost" }]) {
+      assert(!valid(JSON.parse(JSON.stringify([{ ...proof, now: { ...now, ...patch } }])), commit, tree))
+    }
+    for (const id of [mixed, other, undefined, commit.slice(1)]) {
+      for (const field of ["requested", "commit", "tree"]) {
+        assert(!valid(JSON.parse(JSON.stringify([{ ...proof, now: { ...now, [field]: id } }])), commit, tree))
+      }
+    }
+    assert(!valid([{ ...proof, now: { ...now, requested: other, commit: other } }], other, tree))
+    assert(!valid([{ ...proof, now: { ...now, tree: other } }], commit, other))
+    for (const field of ["commit-sha", "commit-tree", "commit", "tree"]) {
+      for (const id of [mixed, other, ""]) {
+        edit = answer => answer.replace(new RegExp("^@" + field + " .*", "m"), "@" + field + " " + id)
+        assert("wait" in await check(p, on, commit, tree), field)
+      }
+    }
+    for (const mutation of ["@cached 1\n", "@executed stale\n", ""]) {
+      edit = answer => answer.replace(/^@executed .*\n/m, mutation)
+      assert("wait" in await check(p, on, commit, tree))
+    }
+    const body = Buffer.from("TypeScript configuration: Remove noCheck from tsconfig.json.")
+    const invalid = (answer: string) => answer.replace(/^@prepared .*\n@executed /, "@invalid ")
+      .replace("@code 0", "@code 1").replace("@ms 10", "@ms 0")
+      .replace("@size 0\n@all ", `@size ${body.length}\n@all ${body.toString("base64")}`)
+    edit = invalid
+    const bad = await check(p, on, commit, tree)
+    assert("now" in bad && bad.state === "bad" && bad.why?.includes("noCheck") && bad.now?.code === 1)
+    assert(!valid([{ ...bad, state: "ok", why: undefined, now: { ...bad.now, code: 0 } }], commit, tree))
+    edit = answer => invalid(answer).replace("@code 1", "@code 0")
+    assert("wait" in await check(p, on, commit, tree))
+    edit = answer => invalid(answer).replace("@tree " + tree, "@tree " + other)
+    assert("wait" in await check(p, on, commit, tree))
+    console.log(width, "hex digits confirmed, mixed or stale evidence rejected, configuration failures bound to checkout")
+  }
+  delete byAgent.run
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}

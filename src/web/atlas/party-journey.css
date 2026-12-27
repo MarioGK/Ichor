@@ -45,11 +45,11 @@
   left: 50%;
   bottom: -10px;
   translate: -50% 0;
-  padding: 1px 4px;
+  padding: var(--space-hair) var(--space-1);
   border: 1px solid var(--seam-2);
   background: color-mix(in srgb, var(--ground) 90%, transparent);
   color: var(--text);
-  font: bold 10px/1.1 var(--mono);
+  font: bold var(--size-1)/1.1 var(--mono);
   white-space: nowrap;
   pointer-events: none;
   font-variant-numeric: tabular-nums;

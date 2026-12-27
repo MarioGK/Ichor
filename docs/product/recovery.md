@@ -74,4 +74,24 @@ Saved work stays protected while an attempt is pending. Scheduled [thread cleanu
 
 A [recovery turn](../../src/god/prompt.ts) points to the stalled quest’s diagnostic files. The next conversation still gets all pending updates. See the [recovery prompt check](../../deploy/tests/recovery-prompt.ts). Owner waits are reported immediately. Ordinary uninterrupted waits generally reach chat after ten minutes and related waits can be grouped. A dropped connection gets one automatic retry after 15 seconds. The quest clock targets an hour excluding owner waits. A replacement can continue from the first agent’s work. Preserve the saved branch and evidence before restarting. Optional Angel findings remain available through **Make a quest of it**.
 
+## Technical recovery in the Inbox
+
+Ichor [handles routine recovery](../../src/stuck/technical.ts) when the only question is whether to retry a failed Flash review or how to check a timed-out worker. An eligible review returns to the Angel with the existing evidence. The [recovery checks](../../deploy/tests/technical-recovery.ts) cover existing Inbox items and new questions. Decisions about access, spending, approving work or discarding changes still wait for you.
+
+When all servers are busy, [the original request stays queued](../../deploy/tests/wake-block.ts). Ichor can resume a failed command with its open finding before asking the God to investigate. Each repair uses the existing retry allowance. Existing unanswered capacity notices return to recovery without creating an owner reply.
+
+A timeout can leave an agent running. Before retrying that task, Ichor [checks the original worker](../../src/engine/worker-terminal.ts) for active or queued work and checks the branch and saved edits. If the machine is unavailable or a reply is still queued, the task waits. A sleeping machine can supply a [verified backup](../../src/worker-backup.ts) only when the original run finished and its saved revision matches. The other finished tasks keep their results. See the [worker handoff tests](../../deploy/tests/worker-terminal.ts).
+
+## Flash Angel review stops without a verdict
+
+A short or full review can ask once in its own thread for missing evidence or a complete answer. If DeepSeek Flash rejects an image tool result (`input_image`), Ichor retires that thread immediately. A fresh Angel checks the work independently using text-only tools. A second image failure or three unsuccessful reviews of the same commit stop automatic review. A restart or automatic repair cannot renew that allowance. The quest keeps the earlier threads, findings, screenshots and proof. See [review recovery](../../src/engine/flash-recovery.ts) and the [bounded recovery trials](../../deploy/trials/flash-verdict-bounded.ts).
+
+Before choosing **Try again**, check the cause in the review history, confirm the fix is live and verify there is no running review or unanswered owner decision. This explicit retry allows a fresh review. Delivery still requires an independent Angel verdict with evidence.
+
+### Live verification for the God and independent Flash Angel
+
+1. Inspect all six Quest 7 attempts, including the activity errors after PNG reads. Record each thread, model and outcome. Preserve the branch, tested commit, proof records, findings and screenshot paths.
+2. After the fix is live, check for active work and pending decisions again. If clear, resume Quest 7 through normal recovery. Repeat these checks on another affected quest. Leave an active review alone and wait for any required owner answer.
+3. For each quest record the actual DeepSeek Flash model and thread, reviewed commit, number of review attempts and corrections, independent DOM measurements or shell pixel observations returned as text, and screenshot paths for the owner. Check the new activity for the absence of `unsupported tool output part type "input_image"; tool messages carry text only`. Record the verdict accepted by Ichor and its evidence. If no verdict arrives, record the stop reason. Never supply a verdict for the Angel or mark a quest passed manually.
+
 See [question delivery](../questions.md), [push counts](../push-count.md), [stuck handling](../../src/stuck.ts), [answer race tests](../../deploy/tests/answer-delivery-races.ts) and [Inbox approvals](../../deploy/tests/inbox-golive.ts).

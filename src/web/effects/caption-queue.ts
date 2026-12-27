@@ -9,6 +9,7 @@ import type { MomentDetail } from "./types.ts"
 
 type Caption = { node: HTMLElement; project?: string; questId?: string; leaderId?: string }
 let strip: HTMLElement | undefined
+let place: (() => void) | undefined
 const announced = new WeakSet<HTMLElement>()
 const queue = captionQueue<Caption>(rows => {
   if (!strip) return
@@ -20,7 +21,7 @@ const queue = captionQueue<Caption>(rows => {
     strip.append(row.node)
     announced.add(row.node)
   }
-  reserve()
+  place?.()
 })
 
 function allowed({ project, questId, leaderId }: Omit<Caption, "node">) {
@@ -39,6 +40,7 @@ const highlights = new Map<string, number>()
 
 export function captionMoment(detail: MomentDetail) {
   if (prefs().strength === "none") return false
+  if (detail.name === "wound" && detail.repairCount) return true
   const delivery = detail.name === "delivered" || detail.name === "live"
   const ids = delivery && detail.questIds?.length ? new Set(detail.questIds) : [detail.questId]
   let covered = false
@@ -90,13 +92,6 @@ export function captionNews(n: News) {
     highlights.set(q.id, n.at)
 }
 
-function reserve() {
-  const app = strip?.parentElement
-  if (!strip || !app) return
-  if (strip.childElementCount) app.style.setProperty("--caption-height", strip.offsetHeight + "px")
-  else app.style.removeProperty("--caption-height")
-}
-
 export function mountCaptions(host: HTMLElement) {
   strip = host
   const viewport = window.visualViewport
@@ -105,26 +100,39 @@ export function mountCaptions(host: HTMLElement) {
   const full = "dialog.atlas-full[open]"
   const watched = modal + ", .atlas-full"
   const home = host.parentElement!
+  // Position only the floating notice. The workspace and fullscreen map keep
+  // their original coordinates, even when a long title wraps or the keyboard opens.
+  const position = () => {
+    if (!host.childElementCount) return
+    const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0
+    const width = viewport?.width ?? innerWidth
+    let bottom = top + (viewport?.height ?? innerHeight)
+    host.style.width = width + "px"
+    host.style.left = left + "px"
+    const box = host.firstElementChild!.getBoundingClientRect()
+    for (const el of document.querySelectorAll(".mn-phonebar, .write, .toast, :focus")) {
+      if (host.contains(el)) continue
+      const r = el.getBoundingClientRect()
+      if (r.height && r.left < box.right && r.right > box.left && r.top < bottom &&
+          r.bottom > bottom - host.offsetHeight && r.top >= top + host.offsetHeight) bottom = r.top
+    }
+    host.style.top = Math.max(top, bottom - host.offsetHeight) + "px"
+  }
+  place = position
   const refresh = () => {
     filter()
     const parent = document.querySelector(full) ?? home
-    if (host.parentElement !== parent) {
-      host.parentElement?.style.removeProperty("--caption-height")
-      parent.append(host)
-      reserve()
-    }
-    const height = viewport?.height ?? innerHeight
-    host.style.top = (viewport?.offsetTop ?? 0) + "px"
-    host.style.left = (viewport?.offsetLeft ?? 0) + "px"
-    host.style.width = (viewport?.width ?? innerWidth) + "px"
+    if (host.parentElement !== parent) parent.append(host)
     const paused = document.hidden || !document.hasFocus() || document.querySelector(modal)
-    queue.capacity(paused ? 0 : height < 560 ? 1 : 2)
+    queue.capacity(paused ? 0 : 1)
+    position()
   }
   const preference = () => { if (prefs().strength === "none") queue.clear() }
   const off = subscribePrefs(preference)
   const stop = onLive(filter)
-  const size = new ResizeObserver(reserve)
+  const size = new ResizeObserver(position)
   size.observe(host)
+  document.addEventListener("focusin", position)
   const dialogs = new MutationObserver(records => {
     for (const r of records) {
       if (r.type === "attributes" || [...r.addedNodes, ...r.removedNodes].some(n =>
@@ -141,6 +149,8 @@ export function mountCaptions(host: HTMLElement) {
     off()
     stop()
     size.disconnect()
+    document.removeEventListener("focusin", position)
+    place = undefined
     dialogs.disconnect()
     document.removeEventListener("visibilitychange", refresh)
     for (const event of ["hashchange", "focus", "blur", "pageshow"]) window.removeEventListener(event, refresh)

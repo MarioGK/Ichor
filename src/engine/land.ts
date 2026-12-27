@@ -4,6 +4,7 @@ import { finishAfter } from "../after.ts"
 import { closeQuestions } from "../ask.ts"
 import { cleanQuest, due } from "../cleanup.ts"
 import { git } from "../git.ts"
+import { needsIchorTypecheck, validIchorTypecheck } from "../ichor-typecheck.ts"
 import { recordPlan } from "../home.ts"
 import { delivered, rested } from "../leaders.ts"
 import * as liveTry from "../live-try.ts"
@@ -90,10 +91,15 @@ export async function land(p: Project) {
   const easy = ready.filter(q => !q.alone)
   const smallReady = easy.filter(q => q.small)
   const group = (smallReady.length ? smallReady : easy.length ? easy : ready.slice(0, 1)).slice(0, TOGETHER_MOST)
+  const ichor = needsIchorTypecheck(p)
+  // A different passenger or a replacement tip invalidates the candidate, even when the count is unchanged.
+  const train = (q: Kept) => JSON.stringify(riding(q).map(o => [o.id, o.commit, o.passed, o.tip]))
+  const trains = new Map(group.map(q => [q.id, train(q)]))
   const same = (q: Kept) => {
     const now = fresh(q), project = get("project", p.id)
     return !!project && !project.archived && project.branch === p.branch && project.url === p.url && project.live === p.live &&
-      now?.state === "pushing" && !now.reviewOnly && now.commit === q.commit && now.tip === q.tip && now.passed === q.passed && now.base === q.base
+      now?.state === "pushing" && !now.reviewOnly && now.commit === q.commit && now.tip === q.tip && now.passed === q.passed && now.base === q.base &&
+      (!ichor || train(now) === trains.get(q.id))
   }
   async function reconcile(members: Kept[], joined?: Joined, released?: number[]) {
     const ranges = new Map<string, { commit: string; base?: string; members: { q: Kept; tip: string }[] }>()
@@ -128,9 +134,11 @@ export async function land(p: Project) {
   for (const q of group) if (j.clash.has(q.n) && same(q)) clashed(p, q, j)
   const inside = group.filter(q => j.in.includes(q.n))
   if (!inside.length || !inside.every(same)) return
-  if (!inside.every(q => q.tested?.tree === j.tree) && !(await testLanding(p, inside, j, same))) return
+  const checked = (q: Kept) => q.tested?.tree === j.tree &&
+    (!ichor || (q.tested.commit === j.head && validIchorTypecheck(q.proofs, j.head, j.tree)))
+  if (!inside.every(checked) && !(await testLanding(p, inside, j, same))) return
   // Somebody stopped or paused one of them meanwhile: the others go without it, the next time.
-  if (!inside.every(same)) return
+  if (!inside.every(same) || (ichor && !inside.every(q => checked(fresh(q)!)))) return
   for (const q of inside) {
     const cur = fresh(q)
     if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
@@ -171,9 +179,10 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
   const merged = j.newer || group.some(q => q.joinedMain)
   const extra = merged && (j.checks?.length || p.after?.run)
   const planned = group.some(q => collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants.length)
-  if (j.starts || extra || planned) {
+  const ichor = needsIchorTypecheck(p)
+  if (ichor || j.starts || extra || planned) {
     // That it starts takes seconds, so it waits for no workshop.
-    const shop = j.starts && !(merged && (extra || planned)) ? { server: undefined, leave: () => {} } : takeShop(p, `Going live: ${numbers(nums)}`)
+    const shop = !ichor && j.starts && !(merged && (extra || planned)) ? { server: undefined, leave: () => {} } : takeShop(p, `Going live: ${numbers(nums)}`)
     if (!shop) {
       landWaits.set(p.id, Date.now())
       for (const q of group) if (same(q)) wait(fresh(q), shopWait(p))
@@ -188,7 +197,7 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
       const proofs = await proveAll(p, shop.server, group, j, same, true)
       if ("wait" in proofs) { for (const q of group) if (same(q)) wait(fresh(q), proofs); return false }
       if (group.some(q => proofs.get(q.id)!.some(pr => pr.state === "bad"))) {
-        if (group.length === 1) { if (same(group[0]!)) await testFailed(p, fresh(group[0]!)!, proofs.get(group[0]!.id)!, true, j.newer); return false }
+        if (group.length === 1) { if (same(group[0]!)) await testFailed(p, fresh(group[0]!)!, proofs.get(group[0]!.id)!, true, j.newer, () => same(group[0]!)); return false }
         // The others go live first. Each of these is tried by itself after that.
         const [likely] = halves(group, await suspectsOf(proofs, group, j.files))
         for (const q of group) if (same(q)) save("quest", { ...fresh(q)!, proofs: q.proofs, ...(likely.includes(q) && { alone: true }) } as Kept)

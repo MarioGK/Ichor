@@ -31,7 +31,7 @@ During a delivery, [the map pauses background motion](../../deploy/tests/atlas-e
 
 With effects enabled, every animation on the map or a quest card, including progress, Angel reviews, failures, deliveries and rewards, shows a plain-language [caption](../../src/web/effects/captions.ts) explaining what happened and who was involved. Quest captions include the quest number and title, even when the card is offscreen. With reduced motion, scenes stand still and their captions remain. The [caption browser check](../../deploy/tests/effect-caption-page.ts) covers the whole catalogue in Chromium and WebKit at 360, 390 and 1440 px.
 
-[Queued captions](../../src/web/effects/caption-queue.ts) give you [time to read each event](../../deploy/tests/effect-caption-queue.ts) even when animations start just 700 ms apart. If you switch tabs or the window loses focus, the reading timer pauses until you return. You can keep working as the next animation starts.
+[Queued captions](../../src/web/effects/caption-queue.ts) give you [time to read each event](../../deploy/tests/effect-caption-queue.ts) even when animations start just 700 ms apart. If you switch tabs or the window loses focus, the reading timer pauses until you return. One [floating notice](../../src/web/effects.css) appears above the bottom controls. The map, sidebar and header [stay in place](../../deploy/tests/caption-position.ts). When the Angel returns work and reports problems at the same time, one notice describes both.
 
 ## Quick actions
 

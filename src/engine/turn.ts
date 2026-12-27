@@ -1,4 +1,6 @@
 /** Who may join with main now, and who hears that main moved on. */
+import { currentReview } from "../ichor-review-proof.ts"
+import { needsIchorTypecheck } from "../ichor-typecheck.ts"
 import { FLASH_CORRECTION } from "../angel-review.ts"
 import { isFlash } from "../model-sets.ts"
 import { flashAnswered } from "./flash-verdict.ts"
@@ -72,7 +74,14 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
     return q && !get("project", q.project)?.archived ? q : undefined
   }
   const flash = target.who === "judge" && isFlash(r.model)
+  const project = target.who === "judge" ? get("project", quest()?.project ?? "") : undefined
+  const correctionGuard = project && needsIchorTypecheck(project) ? () => {
+    const q = quest()
+    return !!q && q.state === "judging" && unchanged(q.judge, r) && currentReview(q, r)
+  } : undefined
   return patientAnswer(r, {
+    flashReview: flash,
+    correctionGuard,
     followUp: flash ? FLASH_CORRECTION : undefined,
     requireFresh: target.who === "leader" && quest()?.absentAsked,
     answer: text => {
@@ -86,7 +95,7 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
     paused: () => quest()?.state === "paused",
     keep: next => {
       const q = quest()
-      if (!q) return false
+      if (!q || (correctionGuard && !correctionGuard())) return false
       const at = q.state === "paused" ? q.before : q.state
       if (target.who === "leader" || target.who === "judge") {
         const cur = q[target.who]

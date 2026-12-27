@@ -1,6 +1,7 @@
 /** Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs. */
 import { checkKey, coveredChecks, mergedPlan } from "../merged-checks.ts"
 import { ichorRepo, repoKey } from "../suggest.ts"
+import { ICHOR_TSC_ID, needsIchorTypecheck, runIchorTypecheck, sameGitObjectFormat, validIchorTypecheck } from "../ichor-typecheck.ts"
 import { isLeftover } from "../leftovers.ts"
 import { comparisonMain } from "./comparison-main.ts"
 import { git } from "../git.ts"
@@ -50,7 +51,7 @@ export async function partFiles(p: Project, q: Kept): Promise<Map<number, string
 export type Fix = { problems: string[]; files?: string[]; owner?: KeptTask }
 
 /** Gives each failure to the one who wrote that part. They all repair at the same time. After two rounds new eyes look at it. */
-export function shareOut(q: Kept, items: { text: string; n?: number; output?: boolean }[], parts: Map<number, string[]>): Fix[] {
+export function shareOut(q: Kept, items: { text: string; n?: number; output?: boolean; sharedCompiler?: boolean }[], parts: Map<number, string[]>): Fix[] {
   const done = (tasksOf(q) as KeptTask[]).filter(t => t.state === "done" && t.role !== "scout" && t.run && !t.merge)
   // One thread may have written several parts: its newest one stands for all.
   const newest = new Map<string, KeptTask>(), files = new Map<string, Set<string>>()
@@ -71,6 +72,8 @@ export function shareOut(q: Kept, items: { text: string; n?: number; output?: bo
     if (!x.output) { give((bestOwner(x.text, owners) ?? biggest).n, x.text); continue }
     const lines = blame(x.text, owners)
     const named = [...lines.keys()].filter(n => n)
+    // A compiler error outside every task's files needs a fresh repair, not the largest task's thread.
+    if (!named.length && x.sharedCompiler) { give(0, x.text); continue }
     if (named.length < 2) { give(named[0] ?? biggest.n, x.text); continue }
     const head = x.text.split("\n", 1)[0]!
     const rest = lines.get(0) ?? []
@@ -78,7 +81,7 @@ export function shareOut(q: Kept, items: { text: string; n?: number; output?: bo
   }
   const again = q.round < ROUNDS || (q.testRounds ?? 0) % 3 !== 2
   return [...problems].slice(0, 8).map(([n, list]) => ({
-    problems: list, files: owners.find(o => o.n === n)!.files.slice(0, 40),
+    problems: list, files: owners.find(o => o.n === n)?.files.slice(0, 40),
     ...(again && { owner: done.find(t => t.n === n) }),
   }))
 }
@@ -121,13 +124,19 @@ export async function ownVersion(p: Project, q: Kept): Promise<Joined | Wait> {
 
 /** Compiles and tests exactly this version, with the proofs of every quest in it. What two quests prove alike runs once. */
 export async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false): Promise<Wait | Map<string, Proof[]>> {
+  const typecheck = needsIchorTypecheck(p)
+  if (typecheck && !sameGitObjectFormat(j.head, j.tree, ...group.map(q => q.commit ?? (q.ride ? q.passed : undefined)))) {
+    return { wait: "Waiting for matching Git object IDs for TypeScript verification." }
+  }
   const merged = j.newer || group.some(q => q.joinedMain && !q.clash)
   const quests = await Promise.all(group.map(async q => {
     const now = fresh(q) ?? q
     const tasks = tasksOf(now)
-    const plan = collectQuestProofs(tasks, now.proofs, now.scope)
+    // The independent run must never lend its ID or coverage to a planned command.
+    const proofs = typecheck ? now.proofs?.filter(pr => pr.id !== ICHOR_TSC_ID) : now.proofs
+    const plan = collectQuestProofs(tasks, proofs, now.scope)
     const compare = (!landing || merged) && plan.runWants.some((w, i) => w.before && plan.runBases[i] === OLD_MAIN)
-    return { id: q.id, tasks, proofs: now.proofs, scope: now.scope,
+    return { id: q.id, tasks, proofs, scope: now.scope,
       comparisonMain: compare ? await comparisonMain(p, now, tasks, j) : undefined }
   }))
   const { plans, wants, bases, first, news } = planProveAll(quests, {
@@ -156,27 +165,39 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   }
   show()
   const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main, news }), onUpdate: show })
-  return "wait" in res ? res : share(res.proofs)
+  if ("wait" in res) return res
+  const shared = share(res.proofs)
+  if (typecheck) {
+    show(res.proofs)
+    if (!on) return shopWait(p)
+    const check = await runIchorTypecheck(p, on, j.head, j.tree)
+    if ("wait" in check) return check
+    if (check.now?.requested !== j.head || check.now.commit !== j.head || check.now.tree !== j.tree || (check.state !== "bad" && !validIchorTypecheck([check], j.head, j.tree))) {
+      return { wait: "Waiting for TypeScript evidence from the combined commit." }
+    }
+    for (const proofs of shared.values()) proofs.push(check)
+  }
+  return shared
 }
 
 /** The parts show what the shared test said about them. */
 export function tellParts(q: Kept, proofs: Proof[]) {
   for (const t of tasksOf(q)) if (t.proofs?.some(pr => pr.what.run)) {
     const next = t.proofs.map(pr => {
-      const got = pr.what.run && required(q.scope, t.n, [pr.what]).length ? proofs.find(o => o.what.run && proveKey(o.what) === proveKey(pr.what)) : undefined
+      const got = pr.what.run && required(q.scope, t.n, [pr.what]).length ? proofs.find(o => o.id !== ICHOR_TSC_ID && o.what.run && proveKey(o.what) === proveKey(pr.what)) : undefined
       return got ? { ...got, id: pr.id, n: t.n, what: pr.what } : pr
     })
     save("task", { ...t, proofs: next })
   }
 }
 
-export async function testFailed(p: Project, q: Kept, proofs: Proof[], landing: boolean, newer = false) {
+export async function testFailed(p: Project, q: Kept, proofs: Proof[], landing: boolean, newer = false, current = () => true) {
   const bad = proofs.filter(pr => pr.state === "bad")
   const budget = Math.max(400, Math.floor(6_000 / bad.length))
-  const texts_ = await Promise.all(bad.map(async pr => await proofText(pr, budget) || pr.why || "Proof failed."))
+  const texts_ = await Promise.all(bad.map(async pr => await proofText(pr, pr.id === ICHOR_TSC_ID ? 6_000 : budget) || pr.why || "Proof failed."))
   const [parts, files] = await Promise.all([partFiles(p, q), changedFiles(p, q, branchOf(q))])
   const now = fresh(q)
-  if (get("project", p.id)?.archived || now?.state !== q.state || now.commit !== q.commit) return
+  if (!current() || get("project", p.id)?.archived || now?.state !== q.state || now.commit !== q.commit || (!landing && now.judge && needsIchorTypecheck(p))) return
   tellParts(now, proofs)
   const kept = save("quest", { ...now, proofs, ...(newer && { joinedMain: true }) } as Kept) as Kept
   const applied = applyFindings(kept.findings, texts_.map(text => ({ text, weight: "must" as const, was: proofWas(text, kept.findings) })), kept.round, new Set(), !landing)
@@ -188,7 +209,10 @@ export async function testFailed(p: Project, q: Kept, proofs: Proof[], landing: 
     findingNums: applied.musts.map(m => m.n),
     allNew: applied.musts.every(m => m.isNew),
     tested: true,
-    fixes: shareOut(kept, bad.map((pr, i) => ({ text: texts_[i]!, output: true, ...(!checksAll(pr.what.run ?? "") && { n: pr.n }) })), parts),
+    fixes: shareOut(kept, bad.map((pr, i) => ({
+      text: texts_[i]!, output: true, sharedCompiler: pr.id === ICHOR_TSC_ID,
+      n: pr.id === ICHOR_TSC_ID || checksAll(pr.what.run ?? "") ? undefined : pr.n,
+    })), parts),
   })
 }
 
@@ -207,35 +231,61 @@ export async function suspectsOf(proofs: Map<string, Proof[]>, group: Kept[], fi
 /** Tests these quests together in a workshop that is held. When it fails, the guilty one is found by files or by halving, and only that one goes back. */
 export async function sift(p: Project, on: Server, group: Kept[], quick = false): Promise<void> {
   const same = (q: Kept) => { const now = fresh(q); return !get("project", p.id)?.archived && now?.state === "judging" && !now.judge && now.commit === q.commit }
-  const ready = group.filter(same)
+  const typecheck = needsIchorTypecheck(p)
+  const waitForIds = (q: Kept) => {
+    save("quest", { ...fresh(q)!, trying: undefined, provedCommit: undefined, tested: undefined } as Kept)
+    wait(fresh(q), "Waiting for matching Git object IDs for TypeScript verification.")
+  }
+  const ready = group.filter(q => {
+    if (!same(q)) return false
+    if (!typecheck || sameGitObjectFormat(q.commit)) return true
+    waitForIds(q)
+    return false
+  })
   if (!ready.length) return
+  // A clashing rider can have only its passed tip until the lead rejoins main.
+  const train = typecheck && ready.length === 1 ? riding(ready[0]!) : []
+  const unchanged = (lead: Kept) => {
+    const cars = riding(lead)
+    return cars.length === train.length && cars.length === (fresh(lead)?.turn?.with?.length ?? 0)
+      && train.every(q => cars.some(o => o.id === q.id && o.commit === q.commit && o.passed === q.passed))
+  }
   const commits = ready.map(q => `${q.n} ${q.commit}`).join("\n")
   // What one quest is by itself is read anew each time: it costs nothing, and what Ichor makes of it may have changed.
-  const was = !(ready.length === 1 && ready[0]!.clash) && ready.every(q => q.trying?.commits === commits && q.trying.join === ready[0]!.trying?.join) ? readJoin(ready[0]!.trying!.join) : undefined
+  // Saved joins record only the lead tip, so refresh them when riders are present.
+  const was = !train.length && !(ready.length === 1 && ready[0]!.clash) && ready.every(q => q.trying?.commits === commits && q.trying.join === ready[0]!.trying?.join) ? readJoin(ready[0]!.trying!.join) : undefined
   const j = was ?? (ready.length === 1 && ready[0]!.clash ? await ownVersion(p, ready[0]!) : await joinAll(p, ready))
+  if (typecheck && (!ready.every(same) || !ready.every(unchanged))) return
   if ("wait" in j) { for (const q of ready) if (same(q)) wait(q, j); return }
+  if (typecheck && !sameGitObjectFormat(j.head, j.tree, ...ready.map(q => q.commit))) {
+    for (const q of ready) waitForIds(q)
+    return
+  }
   if (!was && j.said) for (const q of ready) if (same(q)) save("quest", { ...fresh(q)!, trying: { join: j.said, commits, server: on.id } } as Kept)
   if (was) for (const q of ready) if (same(q) && fresh(q)!.trying && fresh(q)!.trying!.server !== on.id) save("quest", { ...fresh(q)!, trying: { ...fresh(q)!.trying!, server: on.id } } as Kept)
   // It clashes with the main branch: judging() joins it again and finds the same, so it is solved there.
   for (const q of ready) if (j.clash.has(q.n) && same(q)) clashed(p, q, j)
   const inside = ready.filter(q => (j.in.includes(q.n) || j.there.includes(q.n)) && same(q))
-  if (!inside.length) return
+  if (!inside.length || (typecheck && inside.length !== j.in.length + j.there.length)) return
   // The saved join goes through the normal workshop queue on the next tick.
   if (quick && j.newer) return
   const nums = inside.map(q => q.n)
   for (const q of inside) {
     const now = fresh(q)!, others = nums.filter(n => n !== q.n)
-    move(now, { why: undefined }, ...closeWait(now), { what: "step", step: "test", server: on.id, ...(others.length && { why: `Together with ${numbers(others)}.` }) })
+    move(now, { why: undefined, ...(typecheck && { provedCommit: undefined, tested: undefined }) }, ...closeWait(now), { what: "step", step: "test", server: on.id, ...(others.length && { why: `Together with ${numbers(others)}.` }) })
   }
   // Who rides with it is tested in the same run.
   const lead = inside.length === 1 ? inside[0]! : undefined, cars = lead ? riding(lead) : []
-  const there = (q: Kept) => cars.includes(q) ? riding(lead!).some(o => o.id === q.id) : same(q)
+  const current = () => !typecheck || (inside.every(same) && inside.every(unchanged))
+  const there = (q: Kept) => typecheck ? current() : cars.includes(q) ? riding(lead!).some(o => o.id === q.id) : same(q)
   const proofs = await proveAll(p, on, [...inside, ...cars], j, there)
+  if (!current()) return
   if ("wait" in proofs) { for (const q of inside) if (same(q)) wait(fresh(q), proofs); return }
   const failed = [...inside, ...cars].some(q => proofs.get(q.id)!.some(pr => pr.state === "bad"))
   if (failed && cars.length && same(lead!)) {
     const files = new Map([...j.files, ...cars.map(o => [o.n, o.files ?? []] as const)])
     const out = (await suspectsOf(proofs, [lead!, ...cars], files)).filter(o => o.id !== lead!.id).map(o => o.n)
+    if (!current()) return
     if (out.length) return leaveTrain(lead!, out, `The shared test failed over ${numbers(out)}, which left the train.`)
   }
   for (const o of cars) if (!failed && there(o)) save("quest", { ...fresh(o)!, proofs: proofs.get(o.id) } as Kept)
@@ -247,8 +297,9 @@ export async function sift(p: Project, on: Server, group: Kept[], quick = false)
     }
     return
   }
-  if (inside.length === 1) { if (same(inside[0]!)) await testFailed(p, fresh(inside[0]!)!, proofs.get(inside[0]!.id)!, false, j.newer); return }
+  if (inside.length === 1) { if (same(inside[0]!)) await testFailed(p, fresh(inside[0]!)!, proofs.get(inside[0]!.id)!, false, j.newer, current); return }
   const [likely, others] = halves(inside, await suspectsOf(proofs, inside, j.files))
+  if (!current()) return
   // What they said together says nothing about each one yet.
   for (const q of inside) if (same(q)) save("quest", { ...fresh(q)!, proofs: q.proofs, trying: undefined } as Kept)
   await sift(p, on, others, quick)
@@ -258,15 +309,18 @@ export async function sift(p: Project, on: Server, group: Kept[], quick = false)
 /** Gives a free workshop to all quests of a workspace that are built and joined, at most TOGETHER_MOST at once. */
 export function testTick(p: Project) {
   const now = Date.now()
+  const typecheck = needsIchorTypecheck(p)
   const ready = (all("quest") as Kept[]).filter(q =>
-    q.project === p.id && q.state === "judging" && !q.judge && !q.short && !!q.commit && (!q.small || q.smallChecked === q.commit) && (!q.moved || !!q.trying || !!q.clash) && !(q.clash && q.passed) && q.provedCommit !== q.commit
-    && !testing.has(q.id) && (fails.get(`test ${q.id}`)?.until ?? 0) <= now && collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants.length > 0)
+    q.project === p.id && q.state === "judging" && !q.judge && !q.short && !!q.commit && (!q.small || q.smallChecked === q.commit) && (!q.moved || !!q.trying || !!q.clash) && !(q.clash && q.passed)
+    && (q.provedCommit !== q.commit || (typecheck && (!sameGitObjectFormat(q.commit, q.tested?.commit, q.tested?.tree)
+      || !validIchorTypecheck(q.proofs, q.tested?.commit, q.tested?.tree))))
+    && !testing.has(q.id) && (fails.get(`test ${q.id}`)?.until ?? 0) <= now && (typecheck || collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants.length > 0))
     // Nearest to live first: what the Angel has passed (a train above all), then more rounds, then the oldest.
     .sort((a, b) => Number(!!b.small) - Number(!!a.small) || Number(isLeftover(a)) - Number(isLeftover(b)) || (b.turn?.with?.length ?? 0) - (a.turn?.with?.length ?? 0) || Number(!!b.passed) - Number(!!a.passed) || b.round - a.round || a.at - b.at)
   if (!ready.length) return
   // Spread short proofs over eligible workers so an unrelated check cannot hold up every Angel.
   // With one worker, keep batching so a shared check still runs only once.
-  const small = ready.filter(q => q.small && !q.joinedMain && !q.trying && !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
+  const small = typecheck ? [] : ready.filter(q => q.small && !q.joinedMain && !q.trying && !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
   const workers = small.length ? lightServers(p).filter((s, i) => i === 0 || (shopOpen(s) && !hot(s))).slice(0, small.length) : []
   if (workers.length) {
     for (const [i, server] of workers.entries()) {

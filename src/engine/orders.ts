@@ -129,6 +129,18 @@ export function leftProblems(q: Kept): string[] {
   return q.left.findings.map(n => byN.get(n)).filter((s): s is string => !!s)
 }
 
+/** Older saved quests lack the origin flag. Match their open finding to a failed command exactly. */
+export function leftRepair(q: Kept) {
+  const left = q.left
+  const tested = left?.tested ?? !!left?.findings.some(n => {
+    const finding = q.findings?.find(f => f.n === n && f.open)
+    if (!finding) return false
+    const line = finding.text.split("\n", 1)[0]
+    return q.proofs?.some(p => p.state === "bad" && p.what.run && line === `$ ${hide(p.what.run).replace(/\r?\n/g, " ")}`)
+  })
+  return { files: left?.files, tested }
+}
+
 /** Stops everything running for an archived workspace and marks the runs ended in the documents. */
 export function archiveProject(project: Project) {
   const cur = get("project", project.id)
@@ -294,8 +306,10 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
     const tasks = tasksOf(q)
     for (const t of tasks) if (t.state !== "done") resetTaskForRetry(t as KeptTask)
     const leftTexts = base.reviewOnly ? [] : leftProblems(q)
-    if (leftTexts.length) addRepairTask(base, leftTexts, { files: q.left?.files })
-    if (tasks.length && tasks.every(t => t.state === "done")) addTask(base, added(text, base))
+    const repair = leftRepair(q)
+    const guidingRepair = leftTexts.length && repair.tested
+    if (leftTexts.length) addRepairTask(base, guidingRepair ? [...leftTexts, text] : leftTexts, repair)
+    if (!guidingRepair && tasks.length && tasks.every(t => t.state === "done")) addTask(base, added(text, base))
     const next = writeQuest(base, { state: "posted", resuming: undefined, leader: tasks.length || leftTexts.length ? q.leader : undefined, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], left: undefined, tries: 0, replanned: undefined, lostTasks: undefined, advice: undefined, help: undefined, godNote: undefined, pushed: undefined, commit: undefined, provedCommit: undefined, stepFails: undefined, finishFails: undefined, why: undefined, clock: nextHour(q.clock) })
     closeRetryQuestions(next)
     return fresh(next) ?? next

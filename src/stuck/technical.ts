@@ -1,0 +1,100 @@
+/** A missing verdict and checking a timed-out writer are engine work. Never turn
+ * the question into instructions, an owner answer or permission to skip a check. */
+import { nextHour } from "../clock.ts"
+import { buildOnBlockers } from "../engine/builds-on.ts"
+import { hasLiveAgent, tasksOf, type Kept, type KeptTask } from "../engine/kept.ts"
+import { leftProblems, leftRepair } from "../engine/orders.ts"
+import { writeQuest } from "../engine/record.ts"
+import { isFlash } from "../model-sets.ts"
+import { reopenQuest } from "../quests.ts"
+import { inferStuckCause } from "../status.ts"
+import { all, get, save } from "../store.ts"
+import type { QuestHelp } from "../types.ts"
+import { bumpReasons, caseReasonKey, reasonKey, sameReason, twiceResetMark } from "./reasons.ts"
+import { clearedCaseHelp, closeWakeNote, fixChatId, matchesWake, REASON_MAX_TRIES, slowHelp, stuckHelp, TOTAL_MAX_TRIES, wakeNoteId } from "./shared.ts"
+
+// Limit automatic handling to a single question about the recorded failure.
+// An unfamiliar choice (including a model change) stays with the owner.
+const workerWords = new Set(`can has is did are could you we confirm confirmed whether if task the original previous earlier
+  helium worker on terminated terminal finished stopped and any all its edits changes unsaved or queued follow ups
+  preserved safe saved parked before resuming retrying only with be s was work`.split(/\s+/))
+const flashWords = new Set(`should can could we i quest remain stay on hold until the flash review failure is diagnosed and
+  fixed or retry later s fix verified then mandatory angel with existing work preserved wait for verdict now again
+  to be this a deepseek`.split(/\s+/))
+
+function technicalQuestion(text: string, worker: KeptTask | undefined) {
+  const parts = text.toLowerCase().split("?")
+  if (parts.length !== 2 || /\b(?:approv\w*|authoriz\w*|release|deploy|pay|spend|delete|discard|access|password|token|key|secret|permission)\b/i.test(text)) return false
+  const question = parts[0]!.split(/[.!]\s+/).at(-1)!.trim()
+  const clean = (worker ? question.replace(worker.run!.server.toLowerCase(), "") : question).replace(/\bq\d+\b/g, "")
+  const words = worker ? workerWords : flashWords
+  if (clean.match(/\p{L}+/gu)?.some(word => !words.has(word))) return false
+  if (!worker) return /\b(?:flash|angel)\b/.test(question) && /\b(?:retry|wait|hold)\b/.test(question)
+  const task = /\btask\s+(\d+)/.exec(question)
+  return (!task || Number(task[1]) === worker.n) && /\bworker\b/.test(question)
+    && /\b(?:stopped|terminated|terminal|finished)\b/.test(question)
+    && /\b(?:preserved|saved|safe|parked)\b/.test(question)
+    && /^(?:can|has|is|did|are|could)\b/.test(question)
+}
+
+export function technicalRecovery(q: Kept, text?: string, capacity = false): boolean {
+  const p = get("project", q.project), h = q.help
+  if (!p || p.archived || get("quest", q.id) !== q || !h || h.state === "waiting" || (text !== undefined && !text)
+    || (h.state === "asked" && (!text || h.question !== text)) || h.mustAsk || h.total >= TOTAL_MAX_TRIES
+    || h.pending || h.blocked || h.after !== undefined || h.afterId || h.forIchor || h.until || h.then
+    || q.undo || q.broke || q.pushed || q.landing || q.passed || q.short || q.workerStart || q.wants
+    || q.questions?.some(x => x.state === "open" || (x.state === "answered" && !x.sent) || (x.correction && !x.correction.sent))) return false
+
+  const c = h.case
+  if (c ? !slowHelp.on || q.state !== "judging" || c.what !== "twice" || c.step !== "judge" || q.judge
+    || !c.causes?.every(cause => cause === "answer") : !stuckHelp.on || q.state !== "stuck") return false
+  const tasks = tasksOf(q) as KeptTask[]
+  if (hasLiveAgent(q, tasks) || buildOnBlockers(q).length || tasks.some(t => t.workerStart || (t.check && !t.check.ended))) return false
+  const unfinished = tasks.filter(t => t.state !== "done")
+  const worker = unfinished[0]
+  const cause = c ? "answer" : inferStuckCause(q)
+  const proof = !c && cause === "rounds" && !unfinished.length && tasks.length > 0 &&
+    !!q.left && leftRepair(q).tested && leftProblems(q).length > 0
+  if (q.left && !proof) return false
+  if (proof) {
+    if (text !== undefined && !capacity) return false
+  } else if (worker) {
+    if (c || cause !== "plans" || unfinished.length !== 1 || worker.state !== "stuck" || worker.why !== "Not done in time."
+      || !worker.run?.ended || !worker.run.branch || worker.parked || worker.commit || worker.check) return false
+  } else {
+    const run = c ? c.run : q.judge
+    if (cause !== "answer" || !run?.ended || !isFlash(run.model) || !q.commit
+      || !/^The Angel gave no verdict with proof\b/.test(q.why ?? "")
+      || (q.flashFailures?.commit === q.commit && q.flashFailures.stop)) return false
+  }
+  if (text !== undefined && !capacity && !technicalQuestion(text, worker)) return false
+  const key = c ? caseReasonKey(c) : reasonKey(q, cause, tasks)
+  if (h.reasons.some(r => sameReason(r.key, key, cause) && r.tries >= REASON_MAX_TRIES)) return false
+
+  const id = wakeNoteId(q.id, h.n), wake = get("message", id)
+  if (text === undefined && (wake || get("message", fixChatId(q.id, h.n)))) return false
+  if (wake && !matchesWake(wake, q, h.n)) return false
+  const chat = get("message", fixChatId(q.id, h.n))
+  if (chat && (chat.project !== p.id || chat.quest !== q.id || chat.from !== "god" || !chat.asks || chat.to
+    || all("message").some(m => m.project === p.id && m.from === "you" && (m.projectAnswerTo === chat.id || m.re?.message === chat.id)))) return false
+
+  const reason = proof ? "Repair the failing command and run the checks again." : worker ? "Check the original worker and preserve its edits before retrying." : "Retry the mandatory Flash review with the checked work."
+  const help: QuestHelp = {
+    ...clearedCaseHelp(h)!, reasons: bumpReasons(h.reasons, key, cause), total: h.total + 1,
+    tried: [...h.tried ?? [], { n: h.n, do: "repair", key, at: Date.now(), text: reason }].slice(-12),
+  }
+  if (worker || proof) {
+    // Normal retry keeps the exact thread and branch. Dispatch verifies the
+    // original writer and saves its work before allowing a replacement.
+    reopenQuest(p, q, { parkStuck: true, keepReplanned: true, help })
+  } else {
+    writeQuest(q, {
+      state: "judging", help, judge: undefined, why: undefined,
+      ...(c ? { twiceReset: { ...q.twiceReset, judge: twiceResetMark(q, "judge", undefined, c.since) } }
+        : { clock: nextHour(q.clock), ended: undefined, stepFails: undefined }),
+    }, { what: "resumed", why: reason })
+  }
+  if (chat) save("message", { ...chat, asks: false })
+  closeWakeNote(id, q.id, "answer", reason)
+  return true
+}

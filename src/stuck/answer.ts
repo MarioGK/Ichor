@@ -1,6 +1,7 @@
 /**
  * Entry point for executing the God's decision on a wake note.
  */
+import { technicalRecovery } from "./technical.ts"
 import { allow } from "../models.ts"
 import { clean, reopenQuest, type Kept } from "../quests.ts"
 import { hide } from "../secret.ts"
@@ -63,6 +64,8 @@ export function applyWakeAnswer(
   }
   const fix = raw as RawFix
   const replyRaw = typeof a.reply === "string" ? a.reply : ""
+
+  if (fix.do === "ask" && technicalRecovery(q, clean(fix.text, 10_000) || replyRaw)) return { ok: true }
 
   if (hCase) {
     return hCase.what === "twice"

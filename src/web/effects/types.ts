@@ -64,6 +64,8 @@ export type MomentDetail = {
   level?: number
   ended?: number
   count?: number
+  /** One Angel return and its simultaneous findings share a single caption. */
+  repairCount?: number
   why?: string
   /** Set when triggered from the Settings sample plate. */
   sample?: HTMLElement

@@ -1,0 +1,136 @@
+/** Replay missing Flash verdicts and timed-out builder questions through the real recovery ticks. */
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { Kept, KeptTask } from "../../src/engine/kept.ts"
+import { FLASH_ANGEL } from "../../src/model-sets.ts"
+import type { QuestHelp, Run } from "../../src/types.ts"
+
+const home = mkdtempSync(join(tmpdir(), "technical-recovery-"))
+process.env.ICHOR_HOME = home
+process.env.ICHOR_TEST = "1"
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+try {
+  const { save, get, all } = await import("../../src/store.ts")
+  const { applyWakeAnswer, fixChatId, stuckTick, slowWatchTick, wakeNoteId, onQuestStuck, stuckHelp, slowHelp } = await import("../../src/stuck.ts")
+  stuckHelp.on = slowHelp.on = true
+  const p = save("project", { id: "a", name: "App", url: home, branch: "main", push: "ask", servers: [], rule: "any",
+    models: { party: "worker", helper: "helper", judge: FLASH_ANGEL, leader: "leader", god: "god" } })
+  const at = Date.now() - 3000
+  const failure = "The Angel gave no verdict with proof: The agent failed."
+  const review = "Flash has failed six times without an Angel verdict. Should Quest 7 remain on hold until the Flash review failure is diagnosed and fixed, or retry Flash later?"
+  const twice = "Should Quest 20 remain on hold until Quest 49’s Flash review fix is verified, then retry the mandatory Angel review with the existing work preserved?"
+  const worker = "Can you confirm whether Q45 task 8’s original Helium worker on a37-f57684 has terminated and any edits or queued follow-ups are preserved? Its last recorded…"
+  const run = (n: number): Run => ({ thread: "thread-" + n, server: "beta-gods", started: at - 100, ended: at, model: FLASH_ANGEL, link: "" })
+  const current = (q: Kept) => get("quest", q.id)! as Kept
+  const make = (n: number, question: string, patch: Partial<Kept> = {}) => {
+    const help: QuestHelp = { state: "asked", question, n: 3, total: 0, reasons: [] }
+    const commit = "a".repeat(64)
+    const q = save("quest", { id: "q" + n, n, title: "Changes", goal: "Fix", project: p.id, state: "stuck", at,
+      why: failure, help, round: 2, commit, provedCommit: commit, judge: run(n), ...patch } as Kept) as Kept
+    if (q.help?.state === "asked") save("message", { id: fixChatId(q.id, 3), at, project: q.project, from: "god", quest: q.id, asks: true, text: question })
+    return q
+  }
+  const check = (q: Kept) => {
+    const next = current(q)
+    assert.equal(next.state, "judging")
+    assert.equal(next.provedCommit, q.commit)
+    assert(!next.judge && !next.passed && !next.help?.case && !next.help?.question)
+    assert.equal(next.help?.total, 1)
+    assert(!get("message", fixChatId(q.id, 3))?.asks)
+  }
+  const seven = make(7, review)
+  stuckTick(seven)
+  stuckTick(seven)
+  check(seven)
+  const twenty = make(20, twice, { state: "judging", judge: undefined, tries: 2, looked: ["judge:twice"],
+    help: { state: "asked", question: twice, n: 3, total: 0, reasons: [], case: {
+      what: "twice", step: "judge", since: at, line: failure, key: "judge:twice", run: run(20),
+      causes: ["answer", "answer"], reasons: [failure, failure],
+    } } })
+  slowWatchTick(() => {})
+  check(twenty)
+  assert.equal(current(twenty).tries, 2)
+  console.log("Both stored Flash questions returned to mandatory review once with the checked commit intact")
+
+  function timeout(n: number, task: number, question: string) {
+    const q = make(n, question, { judge: undefined, why: "Not done in time for the second time.",
+      events: [{ at, what: "stuck", cause: "plans" }] })
+    const t = save("task", { id: q.id + "-timed", n: task, quest: q.id, title: "Editor", brief: "Edit", role: "builder",
+      state: "stuck", tries: 1, after: [], why: "Not done in time.",
+      run: { ...run(n), model: "worker", server: "a37-f57684", branch: "ichor/q" + n + "-" + task + "-try" } })
+    const sibling = save("task", { ...t, id: q.id + "-done", n: task + 1, state: "done", run: undefined, commit: q.commit })
+    return { q, t, sibling }
+  }
+  for (const { q, t, sibling } of [
+    timeout(45, 8, worker),
+    timeout(50, 5, "Can the original worker on a37-f57684 be confirmed terminal, with any unsaved edits preserved, before resuming only task 5? Quest 79 already covers the…"),
+  ]) {
+    stuckTick(q)
+    const queued = get("task", t.id)! as KeptTask
+    assert.equal(current(q).state, "working")
+    assert.equal(queued.state, "waiting")
+    assert.equal(queued.run?.thread, t.run?.thread)
+    assert.equal(queued.parked?.thread, t.run!.thread)
+    assert.equal(queued.parked?.branch, t.run!.branch)
+    assert.equal(queued.parked?.from, t.run!.server)
+    assert.equal(queued.parked?.verifyTerminal, true)
+    assert.deepEqual(get("task", sibling.id), sibling)
+    assert(!get("message", fixChatId(q.id, 3))?.asks)
+  }
+  console.log("Only the timed-out task was queued, retaining its original worker, branch and finished siblings")
+
+  const looking: QuestHelp = { n: 3, state: "looking", total: 0, reasons: [] }
+  function ask(q: Kept, text: string) {
+    const wake = save("message", { id: wakeNoteId(q.id, 3), at, project: q.project, from: "you", text: "wake",
+      note: "open", wake: { quest: q.id, n: 3 } })
+    assert(applyWakeAnswer(p, wake, { fix: { do: "ask", text } }).ok)
+    assert.equal(get("message", wake.id)?.note, "done")
+  }
+  const noRoom = 'Quest 29 "Changes" is stuck; the God could not look: No server has room for the God right now. Try once more? Yes or no.'
+  const delayed = make(29, noRoom, { judge: undefined, why: "It did not pass in 7 rounds.", left: { findings: [5], tested: true },
+    findings: [{ n: 5, text: "Command failed", open: true, weight: "must", rounds: [7] }],
+    events: [{ at, what: "stuck", cause: "rounds" }] })
+  save("task", { id: "done29", n: 1, quest: delayed.id, title: "Completed", role: "builder", state: "done", brief: "test", after: [], tries: 1 })
+  stuckTick(delayed)
+  stuckTick(delayed)
+  assert.equal(current(delayed).state, "working")
+  assert.equal(all("task").filter(t => t.quest === delayed.id && t.role === "repair").length, 1)
+  assert(!get("message", fixChatId(delayed.id, 3))?.asks)
+  const direct = make(21, "", { help: looking })
+  stuckTick(direct)
+  check(direct)
+  assert(!get("message", wakeNoteId(direct.id, 3)))
+  console.log("A full server triggered one proof repair. A failed Flash review resumed before asking the God")
+  const fresh = make(8, "", { help: looking })
+  ask(fresh, "Should we retry Flash or wait for the Angel verdict fix?")
+  check(fresh)
+  assert.equal(get("message", fixChatId(fresh.id, 3)), undefined)
+  const protect = make(9, "", { help: looking })
+  ask(protect, "Should we retry Flash or approve a paid model for the Angel review?")
+  assert.equal(current(protect).help?.state, "asked")
+  const exhausted = make(10, review, { flashFailures: { commit: seven.commit, count: 3, images: 0, stop: "No verdict" } })
+  assert.equal(onQuestStuck(exhausted, "answer").mustAsk, true)
+  const answered = make(13, review)
+  save("message", { id: "reply", at: Date.now(), project: p.id, from: "you", text: "Pause", projectAnswerTo: fixChatId(answered.id, 3) })
+  const ambiguous = timeout(55, 8, worker)
+  save("task", { ...ambiguous.t, id: "second", n: 10 })
+  for (const q of [exhausted, current(protect), answered, ambiguous.q,
+    make(11, review, { help: { ...looking, state: "asked", question: review, total: 6 } }),
+    make(12, review, { judge: { ...run(12), ended: undefined } }),
+    make(14, review, { pushed: at }), make(15, review, { why: "Merge failed" }),
+    make(16, review, { help: { ...looking, state: "asked", question: review, reasons: [{ key: "answer", tries: 2 }] } }),
+    make(18, review + " Please approve the release."), make(19, review + " Delete the old work?"),
+    make(17, review, { judge: { ...run(17), model: "other" } }),
+  ]) {
+    stuckTick(q)
+    assert.equal(current(q).help?.state, "asked", q.id)
+    assert(get("message", fixChatId(q.id, 3))?.asks, q.id)
+  }
+  assert.equal(all("task").filter(t => t.state === "waiting" && t.role === "builder").length, 2)
+  console.log("New technical asks avoided alerts. Approval, reply, budget, active worker and ambiguous task guards passed")
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}

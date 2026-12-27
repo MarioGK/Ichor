@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto"
 import { agentWorkshop } from "./agent-workshop.ts"
 import { agentFailure, agentFinish, agentProof, agentSetup, agentWait, providerWait } from "./agent-proof.ts"
+import { sameGitObjectFormat } from "./git-object-format.ts"
 import { keep, read } from "./media.ts"
 import { checksAll, parseTrialFilter, proveKey, readScenarioName, resolveBeforeFiles, type TrialCandidate } from "./proof-comparison.ts"
 import {
@@ -155,7 +156,12 @@ type RunSpec = {
   limitSec: number
   expectedExit?: number
   bounded?: boolean
+  coverage?: string
+  comparisonMain?: string
 }
+
+// History-sensitive checks can change even when two commits share a tree.
+const comparisonKey = (p: Project, checkout: string, main?: string) => main ? [p.branch, main, checkout] : []
 
 /** Looks up a reusable finished `ProofRun` with the same key and valid provenance already stored on a task or quest of this project. */
 function findCachedRun(
@@ -426,7 +432,7 @@ fi
 printf '@prep-ok\\n'`
 
 /** Runs one command in its own fresh detached worktree with timeout, ICHOR_PROOF cleanup, and capped output. */
-const RUN_SCRIPT = (agent: boolean) => `set -e
+const RUN_SCRIPT = (agent: boolean, strict = false) => `set -e
 ${GIT_ENV}
 root="$HOME/ichor/proofs"
 mkdir -p "$root"
@@ -549,7 +555,7 @@ cleanup() {
   [ "\${cleaned_procs:-0}" -eq 1 ] || kill_proof_procs
   rm -f -- "$shop/run-$$" 2>/dev/null || true
   if [ -n "\${wt:-}" ]; then
-    git -C "$d" worktree remove --force "$wt" 2>/dev/null || true
+    [ -n "$COMPARISON_MAIN" ] || git -C "$d" worktree remove --force "$wt" 2>/dev/null || true
     rm -rf -- "$wt" 2>/dev/null || true
   fi
   [ -z "\${td:-}" ] || rm -rf -- "$td" 2>/dev/null || true
@@ -558,13 +564,26 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if ! git -C "$d" worktree add -q --detach "$wt" "$CHECKOUT" 2>"$out"; then
+checkout() {
+  if [ -z "$COMPARISON_MAIN" ]; then
+    git -C "$d" worktree add -q --detach "$wt" "$CHECKOUT"
+    return
+  fi
+  # A bare clone has no origin/main by default. Linked worktrees share
+  # remote-tracking refs, so give each comparison private refs and borrow
+  # just the local object store. Never fetch a moving tip for this proof.
+  git check-ref-format "refs/heads/$MAIN_BRANCH" &&
+    git clone -q --shared --no-checkout -- "$d" "$wt" &&
+    git -C "$wt" update-ref --no-deref "refs/remotes/origin/$MAIN_BRANCH" "$COMPARISON_MAIN" &&
+    git -C "$wt" checkout -q --detach "$CHECKOUT"
+}
+if ! checkout 2>"$out"; then
   printf '@bad-checkout '
   base64 < "$out" | tr -d '\\n\\r'
   printf '\\n@proof-done\\n'
   exit 0
 fi
-head_sha=$(git -C "$wt" rev-parse HEAD 2>/dev/null || printf '%s' "$CHECKOUT")
+head_sha=$(git -C "$wt" rev-parse HEAD 2>/dev/null ${strict ? "" : `|| printf '%s' "$CHECKOUT"`})
 head_tree=$(git -C "$wt" rev-parse 'HEAD^{tree}' 2>/dev/null || true)
 copied=()
 if [ -n "\${FILES:-}" ]; then
@@ -606,7 +625,56 @@ packages() {
   command -v "$1" >/dev/null 2>&1 || return 0
   own env CI=1 ICHOR_PROOF="$mark" timeout -k 5 60 "$@" </dev/null >/dev/null 2>&1 || true
 }
-( cd "$wt" && packages ) || true
+${strict ? `[ "$head_sha" = "$CHECKOUT" ] && [ "$head_tree" = "$EXPECTED_TREE" ] || exit 1
+cd "$wt"
+git diff --quiet HEAD --
+# Only explicit repository diagnostics can finish without executing the compiler.
+invalid_config() {
+  cd "$root"
+  printf 'TypeScript configuration: %s' "$1" >"$out"
+  printf '@invalid %s\\n@prov 3\\n@commit %s\\n@tree %s\\n' "$KEY" "$head_sha" "$head_tree"
+  printf '@code 1\\n@late 0\\n@ms 0\\n@size %s\\n@all ' "$(wc -c < "$out" | tr -d '[:space:]')"
+  base64 < "$out" | tr -d '\\n\\r'
+  printf '\\n@proof-done\\n'
+  exit 0
+}
+for file in package.json tsconfig.json; do
+  [ -f "$file" ] || invalid_config "Restore $file."
+done
+[ -f bun.lock ] || [ -f bun.lockb ] || invalid_config "Commit a Bun lockfile."
+[ ! -e node_modules ] || invalid_config "Remove tracked node_modules before the locked install."
+own env CI=1 ICHOR_PROOF="$mark" timeout -k 5 15 bun -e '
+  import { existsSync, readFileSync } from "node:fs"
+  for (const file of ["package.json", "bun.lock"]) {
+    if (!existsSync(file)) continue
+    const source = readFileSync(file, "utf8")
+    try {
+      const data = Bun.JSONC.parse(source)
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw new SyntaxError()
+      if (file === "bun.lock" && (!data.workspaces || !data.packages)) throw new SyntaxError()
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      console.log(file)
+      break
+    }
+  }' </dev/null >"$hf"
+case "$(cat "$hf")" in
+  package.json|bun.lock) invalid_config "Repair invalid $(cat "$hf") before installing dependencies." ;;
+  "") ;;
+  *) exit 1 ;;
+esac
+own env CI=1 ICHOR_PROOF="$mark" timeout -k 5 90 bun install --frozen-lockfile --ignore-scripts </dev/null >/dev/null
+[ -x node_modules/.bin/tsc ]
+git diff --quiet HEAD --
+own env CI=1 ICHOR_PROOF="$mark" timeout -k 5 30 bun -e "$COVERAGE" </dev/null >"$hf"
+info=$(cat "$hf")
+case "$info" in
+  "invalid "*) invalid_config "\${info#invalid }" ;;
+  no-incremental|"$wt"/*) ;;
+  *) exit 1 ;;
+esac
+cd - >/dev/null
+printf '@prepared %s\\n' "$KEY"` : '( cd "$wt" && packages ) || true'}
 
 # A home of its own for each run: nothing of another run is read there, and nothing is written into the real one. Tools and what they have
 # fetched are still found where they are.
@@ -621,7 +689,7 @@ ${agent ? agentSetup : 'set_if GIT_CONFIG_GLOBAL "$real/.gitconfig"'}
 t0=$(date +%s%3N)
 set +e
 (
-  cd "$wt"
+  cd "$wt" ${strict ? "|| exit 1" : ""}
   own env ${agent ? "-i" : ""} CI=1 NO_COLOR=1 ICHOR_PROOF="$mark" "\${keep[@]}" timeout -k 5 "$LIMIT" bash -c 'got_term=0; trap "got_term=1" TERM; bash -c "$1"; rc=$?; [ "$got_term" -eq 0 ] && printf "%d" "$rc" > "$2"' _ "$CMD" "$rcf" </dev/null ${agent ? ">>" : ">"}"$out" 2>&1
 )
 trc=$?
@@ -633,6 +701,11 @@ cleaned_procs=1
 ms=$((t1 - t0))
 [ "$ms" -lt 0 ] && ms=0
 got=$(cat "$rcf" 2>/dev/null || true)
+${strict ? `[ "$trc" -eq 0 ] && [ -n "$got" ] || exit 1
+[ "$(git -C "$wt" rev-parse HEAD)" = "$head_sha" ] || exit 1
+git -C "$wt" diff --quiet HEAD --
+if [ "$got" = 0 ] && [ "$info" != no-incremental ]; then [ -s "$info" ]; fi
+printf '@executed %s\\n' "$KEY"` : ""}
 late=0
 code="$got"
 # Killed before its time was over: somebody needed the place. That says nothing about the test, so it waits for its turn again.
@@ -694,7 +767,7 @@ else
 fi
 printf '@proof-done\\n'
 }
-${agent ? "answer; exit 0" : ""}
+${agent || strict ? "answer; exit 0" : ""}
 # What was cut off says nothing for one that gives it longer. But it is kept for now runs: tests that were cut off at four minutes began again after each release
 # of Ichor and never came to an end (quests 38 and 57, 26 December 2026). Inconclusive before runs are never cached on disk.
 inconclusive=0
@@ -742,6 +815,7 @@ async function prepRepo(
   bases: string[],
   filesToCheck: string[],
   trialFilters: readonly string[] = [],
+  expectedTree?: string,
 ): Promise<PrepInfo | { wait: string; cause?: WaitCause; owner?: boolean }> {
   const scanTrials = trialFilters.length > 0
   const pruneMin = Math.max(1, Math.round(timing.pruneHours * 60))
@@ -765,8 +839,12 @@ async function prepRepo(
       ...(isAuth && { owner: true }),
     }
   }
-  const commitSha = /^@commit-sha ([0-9a-f]+)$/m.exec(r.out)?.[1] ?? commit
-  const commitTree = /^@commit-tree ([0-9a-f]+)$/m.exec(r.out)?.[1]
+  if (expectedTree !== undefined && (("lost" in r && r.lost) || !sameGitObjectFormat(commit, expectedTree)
+    || r.out.replace(/\n$/, "") !== `@commit-sha ${commit}\n@commit-tree ${expectedTree}\n@prep-ok`)) {
+    return { wait: "The worker did not confirm the requested commit and tree.", cause: "room" }
+  }
+  const commitSha = /^@commit-sha ([0-9a-fA-F]+)$/m.exec(r.out)?.[1] ?? commit
+  const commitTree = /^@commit-tree ([0-9a-fA-F]+)$/m.exec(r.out)?.[1]
   if (!commitTree) return { wait: `Server ${server.id} gave no commit tree.`, cause: "room" }
   const baseShas = new Map([...r.out.matchAll(/^@base-sha (\S+) ([0-9a-f]+)$/gm)].map(m => [m[1]!, m[2]!]))
   const baseTrees = new Map([...r.out.matchAll(/^@base-tree (\S+) ([0-9a-f]+)$/gm)].map(m => [m[1]!, m[2]!]))
@@ -859,6 +937,41 @@ async function makeErrorRun(
   }
 }
 
+/** The caller holds this worker's workshop. Never use the ordinary tree cache or retry policies. */
+export async function independentTypecheck(p: Project, server: Server, commit: string, tree: string, cmd: string, coverage: string): Promise<RunResult> {
+  if (!sameGitObjectFormat(commit, tree) || !coverage.trim() || !cmd.trim()) return { wait: "Incomplete TypeScript request.", cause: "room" }
+  if (!worker(server) || !worker(get("server", server.id) ?? server)) return { wait: "TypeScript needs a worker.", cause: "room" }
+  const prep = await prepRepo(server, p, commit, [], [], [], tree)
+  if ("wait" in prep) return prep
+  return executeRun(server, p, {
+    role: "now", key: crypto.randomUUID(), checkout: prep.commitSha, requested: commit, tree: prep.commitTree,
+    newCommit: commit, files: [], fileManifest: [], cmd, coverage, limitSec: limitSeconds({ minutes: 5 }),
+  }, `${repoId(p.id)}:${commit}`, true)
+}
+
+// Bind both stages to this invocation. Reject duplicate, missing and cached fields,
+// including an empty exit code (Number("") would silently turn it into success).
+function completeTypecheck(answer: string, spec: RunSpec): boolean {
+  if (!sameGitObjectFormat(spec.requested, spec.checkout, spec.tree) || spec.requested !== spec.checkout) return false
+  const invalid = answer.startsWith("@invalid ")
+  const stage = invalid ? `@invalid ${spec.key}` : `@prepared ${spec.key}\n@executed ${spec.key}`
+  const prefix = `${stage}\n@prov 3\n@commit ${spec.checkout}\n@tree ${spec.tree}\n`
+  if (!answer.startsWith(prefix)) return false
+  const match = /^@code ([012])\n@late 0\n@ms (\d+)\n@size (\d+)\n(?:@all (\S*)|@omitted (\d+)\n@head (\S*)\n@tail (\S*))\n@proof-done\n?$/.exec(answer.slice(prefix.length))
+  if (!match || !Number.isSafeInteger(Number(match[2])) || Number(match[2]) >= spec.limitSec * 1000) return false
+  let size = Number(match[5] ?? 0)
+  for (const text of [match[4], match[6], match[7]]) {
+    if (text === undefined) continue
+    const bytes = Buffer.from(text, "base64")
+    if (bytes.toString("base64") !== text) return false
+    size += bytes.length
+  }
+  if (!Number.isSafeInteger(size) || size !== Number(match[3])) return false
+  if (invalid) return match[1] === "1" && match[2] === "0" && !!match[4]
+    && /^TypeScript configuration: .+$/.test(Buffer.from(match[4], "base64").toString())
+  return match[1] !== "0" || match[4] === ""
+}
+
 async function executeRun(
   server: Server,
   p: Project,
@@ -873,6 +986,9 @@ async function executeRun(
     const env: Record<string, string> = {
       ID: repoId(p.id),
       ROLE: spec.role,
+      COMPARISON_MAIN: spec.comparisonMain ?? "",
+      MAIN_BRANCH: p.branch,
+      ...(spec.coverage && { COVERAGE: spec.coverage, EXPECTED_TREE: spec.tree, FILES: "" }),
       CHECKOUT: spec.checkout,
       NEW_COMMIT: spec.newCommit,
       CMD: spec.cmd,
@@ -890,16 +1006,25 @@ async function executeRun(
     }
     const outerMs = spec.limitSec * 1000 + 300_000
     const probe = agentProof(p, spec.cmd)
-    const r = await run(server, RUN_SCRIPT(!!probe), env, "", outerMs).catch(e => ({ ok: false, out: "", err: String(e) }))
+    const r = await run(server, RUN_SCRIPT(!!probe, !!spec.coverage), env, "", outerMs).catch(e => ({ ok: false, out: "", err: String(e) }))
     if (probe && (!r.ok || /^@agent-unavailable$/m.test(r.out) || !/^@proof-done$/m.test(r.out))) return agentWait
     if (/^@busy$/m.test(r.out)) return { wait: `Server ${server.id} still ends its last job.`, cause: "room" }
     if (!r.ok || !/^@proof-done$/m.test(r.out)) {
       const detail = r.err || "The connection ended before the command finished."
       return { wait: `Server ${server.id} failed: ${detail}`, cause: "room" }
     }
+    if (spec.coverage && (("lost" in r && r.lost) || !completeTypecheck(r.out, spec))) {
+      return { wait: "The worker did not confirm a fresh TypeScript run.", cause: "room" }
+    }
     const decodeB64 = (b64: string) => new TextDecoder("utf-8", { fatal: false }).decode(Buffer.from(b64, "base64"))
-    const actualCommit = /^@commit ([0-9a-f]+)$/m.exec(r.out)?.[1] || spec.checkout
-    const actualTree = /^@tree ([0-9a-f]+)$/m.exec(r.out)?.[1] || spec.tree
+    const observedCommit = /^@commit ([0-9a-fA-F]+)$/m.exec(r.out)?.[1]
+    const observedTree = /^@tree ([0-9a-fA-F]+)$/m.exec(r.out)?.[1]
+    if (spec.coverage && (!sameGitObjectFormat(spec.requested, spec.tree, observedCommit, observedTree)
+      || observedCommit !== spec.requested || observedTree !== spec.tree)) {
+      return { wait: "The TypeScript checkout did not match the request.", cause: "room" }
+    }
+    const actualCommit = observedCommit ?? spec.checkout
+    const actualTree = observedTree ?? spec.tree
 
     const badCheckout = /^@bad-checkout (.*)$/m.exec(r.out)?.[1]
     if (badCheckout !== undefined) {
@@ -969,12 +1094,15 @@ async function executeRun(
     const evidence = probe ? decodeB64(/^@agent (.*)$/m.exec(r.out)?.[1] ?? "") : ""
     const unavailable = probe && code === 0 && providerWait(probe, evidence)
     if (unavailable) return unavailable
-    const failure = !probe || late ? undefined
+    const invalidConfig = spec.coverage && r.out.startsWith("@invalid ")
+    const failure = invalidConfig ? outputText
+      : spec.coverage ? outputText.split("\n").find(line => /\berror TS\d+:/.test(line))
+      : !probe || late ? undefined
       : code !== 0 ? `Agent proof exited with ${code}, expected 0.` : agentFailure(probe, evidence)
     if (probe) outputText = cutMiddle([outputText, sanitizeOutput({ all: evidence }), failure].filter(Boolean).join("\n"), undefined)
     const hiddenCmd = hide(spec.cmd).replace(/\r?\n/g, " ")
     const header = [
-      `$ ${hiddenCmd}`,
+      invalidConfig ? "TypeScript configuration check failed before compilation" : `$ ${hiddenCmd}`,
       `exit ${code === null ? "timeout" : code} · ${(ms / 1000).toFixed(1)}s · ${server.id} · ${actualCommit.slice(0, 8)}`,
     ].join("\n")
     const docText = outputText ? `${header}\n\n${outputText}` : `${header}\n`
@@ -1172,6 +1300,10 @@ export async function prove(
     const trialFilterList = [...trialFilters]
     const prep = await prepRepo(server, p, x.commit, bases, [...uniqueFiles], trialFilterList)
     if ("wait" in prep) return onlyAgents && prep.cause === "room" ? agentWait : prep
+    const comparisonMain = main ? prep.baseShas.get(main) : x.main === x.commit ? prep.commitSha : undefined
+    if (x.main && !sameGitObjectFormat(prep.commitSha, comparisonMain)) {
+      return { wait: "Waiting for the verified main commit for this comparison.", cause: "git" }
+    }
 
     // A mixed batch keeps its ordinary workshop. Acquire at most one other
     // reservation, and only if the live check actually reaches its turn.
@@ -1258,9 +1390,10 @@ export async function prove(
         const probe = probes[i]
         const target = probe && !onlyAgents ? await (agent ??= prepareAgent()) : { server }
         if ("wait" in target) return target
-        const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, cmd, limitSeconds(w)]))
+        const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, cmd, limitSeconds(w), ...comparisonKey(p, prep.commitSha, comparisonMain)]))
         const nowSpec: RunSpec = {
           role: "now",
+          comparisonMain,
           key: nowKey,
           checkout: prep.commitSha,
           requested: x.commit,
@@ -1346,9 +1479,10 @@ export async function prove(
           const fileEntries = files.map(f => [f, blobOf(f)!] as const)
           const fileManifest: ProofFile[] = fileEntries.map(([path, blob]) => ({ path, blob }))
           // Earlier store and server entries may hide a trial timeout behind its summary.
-          const beforeKey = sha256(JSON.stringify(["before-v2", p.id, baseTree, fileEntries, cmd, lim]))
+          const beforeKey = sha256(JSON.stringify(["before-v2", p.id, baseTree, fileEntries, cmd, lim, ...comparisonKey(p, actualBase, comparisonMain)]))
           const beforeSpec: RunSpec = {
             role: "before",
+            comparisonMain,
             key: beforeKey,
             checkout: actualBase,
             requested: prepBase,
@@ -1453,7 +1587,7 @@ export async function prove(
       return executeRun(at, p, {
         ...r.spec,
         role: "now",
-        key: sha256(JSON.stringify(["now", p.id, tree, r.spec.cmd, r.spec.limitSec])),
+        key: sha256(JSON.stringify(["now", p.id, tree, r.spec.cmd, r.spec.limitSec, ...comparisonKey(p, mainSha, r.spec.comparisonMain)])),
         checkout: mainSha,
         requested: main!,
         tree,

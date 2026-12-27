@@ -1,6 +1,7 @@
 /** The owner's recurring wishes ("habits"): validation, due-time dispatch with idempotent message IDs, and background loop. */
 import { createHash } from "node:crypto"
 import { wish } from "./god.ts"
+import { scheduleModel } from "./schedule-model.ts"
 import { looksSecret } from "./leaders.ts"
 import { all, get, newId, remove, save } from "./store.ts"
 import type { Habit, Message, Project, When } from "./types.ts"
@@ -79,7 +80,7 @@ export function setHabit(x: Record<string, unknown>, ownerId: string, now = Date
     const turnedOn = !old.on && on
     const next = !on ? undefined : (turnedOn || scheduleChanged || old.next === undefined) ? nextRun(when, tz, now) : old.next
     const skipped = !on || turnedOn || scheduleChanged ? undefined : old.skipped
-    return save("habit", { ...old, text, on, tz, when, next, skipped })
+    return save("habit", { ...old, model: scheduleModel(x.model, old.model), text, on, tz, when, next, skipped })
   }
   if (typeof x.project !== "string" || !ID.test(x.project)) return no("There is no such workspace.")
   const p = get("project", x.project) ?? no("There is no such workspace.")
@@ -89,7 +90,7 @@ export function setHabit(x: Record<string, unknown>, ownerId: string, now = Date
   const when = parseWhen(x.when)
   const on = x.on !== undefined ? (typeof x.on === "boolean" ? x.on : no("That is a yes or a no.")) : true
   const next = on ? nextRun(when, tz, now) : undefined
-  return save("habit", { id: newId(), project: p.id, text, by: ownerId, on, tz, when, at: now, next })
+  return save("habit", { id: newId(), project: p.id, model: scheduleModel(x.model), text, by: ownerId, on, tz, when, at: now, next })
 }
 
 export function removeHabit(habitId: string) {
@@ -160,7 +161,7 @@ export function habitsDue(now = Date.now()): Message[] {
       continue
     }
 
-    const msg = wish(p, { id: msgId, text: h.text, by: h.by, habit: h.id })
+    const msg = wish(p, { id: msgId, text: h.text, by: h.by, habit: h.id, routineModel: h.model })
     save("habit", { ...h, last: latestDue, next, skipped: undefined })
     sent.push(msg)
   }
