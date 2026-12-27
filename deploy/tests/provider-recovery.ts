@@ -82,6 +82,7 @@ try {
   const backoff = restart(read())
   assert.equal(await recoverProvider(p, q, backoff, "429", clear), undefined)
   const ready = restart({ ...backoff, providerRecovery: { ...backoff.providerRecovery!, retryAt: 1 } })
+  save("server", { id: run.server, on: true, ssh: "worker.invalid" })
   const launch = async () => {
     const task = await recoverProvider(p, q, read(), "429", clear)
     if (!task) return

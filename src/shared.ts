@@ -276,11 +276,11 @@ type ResolvedTarget =
   | { kind: "quest"; quest: Quest; visible: Quest; project: string; from: "quest" }
 
 /** Shared pointer resolver used by both `re` and `cites`: enforces God scope and member visibility in one place. */
-export function resolveTarget(me: Me, input: ReplyInput, project: string, badError: string): ResolvedTarget {
+export function resolveTarget(me: Me, input: ReplyInput, project: string, badError: string, questChat?: string): ResolvedTarget {
   const s = me.owner ? undefined : seen(me)
   if (input.message !== undefined) {
     const m = get("message", input.message)
-    const visible = m && !m.wake && m.project === project ? (s ? partOf(s, "message", m) as Message | undefined : m) : undefined
+    const visible = m && !m.wake && m.project === project && m.questChat === questChat ? (s ? partOf(s, "message", m) as Message | undefined : m) : undefined
     if (!m || !visible || input.quest !== undefined || !localOutcomes(m)) throw new Error(badError)
     const q = m.quest && !m.became?.also?.length ? get("quest", m.quest) : undefined
     return { kind: "message", message: m, visible, questId: q?.project === project ? q.id : undefined, project: m.project, from: m.from, by: m.by }
@@ -292,9 +292,9 @@ export function resolveTarget(me: Me, input: ReplyInput, project: string, badErr
 }
 
 /** Looks up what is replied to within the chat of a God, as this user sees it, and builds the snapshot that all trust. */
-export function resolveReply(me: Me, input: ReplyInput | undefined, project: string): ReplyRef | undefined {
+export function resolveReply(me: Me, input: ReplyInput | undefined, project: string, questChat?: string): ReplyRef | undefined {
   if (!input) return undefined
-  const t = resolveTarget(me, input, project, BAD_REPLY)
+  const t = resolveTarget(me, input, project, BAD_REPLY, questChat)
   if (t.kind === "message") {
     return {
       message: t.message.id,
@@ -505,7 +505,7 @@ function resolveChangeCite(q: Quest, ch: Omit<CiteChange, "commit">): CiteChange
 }
 
 /** Resolves and validates cited passages within a God's scope as this user sees it, building server-trusted snapshots and hiding secrets. */
-export async function resolveCites(me: Me, inputs: readonly CiteInput[] | undefined, project: string): Promise<Cite[] | undefined> {
+export async function resolveCites(me: Me, inputs: readonly CiteInput[] | undefined, project: string, questChat?: string): Promise<Cite[] | undefined> {
   if (!inputs?.length) return undefined
   if (inputs.length > MAX_CITES) throw new Error("At most 10 passages can be cited in one message.")
   const s = me.owner ? undefined : seen(me)
@@ -539,7 +539,7 @@ export async function resolveCites(me: Me, inputs: readonly CiteInput[] | undefi
       if (input.quest !== undefined || input.part !== undefined || input.task !== undefined || input.agent !== undefined || input.change !== undefined) {
         throw new Error(BAD_CITE)
       }
-      const t = resolveTarget(me, { message: input.message }, project, BAD_CITE)
+      const t = resolveTarget(me, { message: input.message }, project, BAD_CITE, questChat)
       if (t.kind !== "message") throw new Error(BAD_CITE)
       if (!me.owner && !standsInMarkdown(rawText, t.visible.text)) throw new Error(BAD_CITE)
       base = {
@@ -635,8 +635,8 @@ export async function say(me: Me, x: { id?: string; questChat?: string; project:
   // Also an id of somebody else: nothing is written over, and nothing is said about it.
   if (old) return
   if (x.media.some(id => !mayRead(me, id) || (!me.owner && get("media", id)!.project !== p.id))) throw new Error("That file is not there.")
-  const re = resolveReply(me, x.re, p.id)
-  const cites = x.cites?.length ? await resolveCites(me, x.cites, p.id) : undefined
+  const re = resolveReply(me, x.re, p.id, x.questChat)
+  const cites = x.cites?.length ? await resolveCites(me, x.cites, p.id, x.questChat) : undefined
   checkQuestChat(me, p.id, x.questChat)
   if (x.id && get("message", x.id)) return
   const current = myGod(me, p.id)

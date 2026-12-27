@@ -40,6 +40,7 @@ if (!phase) {
     for (const boundary of ["barrier", "submitted", "returned", "unknown"]) {
       writeFileSync(writers, "")
       writeFileSync(changes, "owner edit\n")
+      ts.remove("task", "part99")
       ts.seed("project", p)
       ts.seed("quest", { ...q, state: boundary === "returned" ? "planning" : "working" })
       ts.seed("task", { ...task(1), parked: { thread: "previous", branch: "original" } })
@@ -62,6 +63,8 @@ if (!phase) {
         continue
       }
       await child("visible")
+      await child("adopted")
+      await child("adopted")
       assert.equal(intent(), undefined)
       assert.equal(readFileSync(writers, "utf8"), saved.server + "\n")
       assert.equal(git("show", saved.branch + ":parked.txt"), "owner edit\n")
@@ -171,12 +174,44 @@ if (phase === "dispatch") {
   const before = launch.mock.calls.length
   assert.ok("wait" in await start(4))
   const uncertain = (get("task", "part4") as KeptTask).workerStart
+  assert.equal(uncertain?.phase, "lookup")
   assert.ok(uncertain)
   const lookup = spyOn(t3, "findWorkerStart").mockResolvedValue(null)
   assert.ok("wait" in await start(4))
   assert.equal(launch.mock.calls.length, before + 1)
   assert.equal(lookup.mock.calls[0]?.[0].id, uncertain.server)
+  assert.equal((get("task", "part4") as KeptTask).workerStart, undefined)
+  const stop = spyOn(t3, "stop").mockResolvedValue(undefined)
+  const submitted = Promise.withResolvers<void>(), ack = Promise.withResolvers<void>()
+  launch.mockImplementation(async (s, _, x) => {
+    await x.beforeSubmit!()
+    submitted.resolve()
+    await ack.promise
+    return { ...run(s, x), thread: "after-lookup" }
+  })
+  lookup.mockImplementation(async (s, _, x) => ({ ...run(s, x), thread: "after-lookup" }))
+  const original = taskStep(q.id, "part4")
+  await submitted.promise
+  await taskStep(q.id, "part4")
+  const adopted = get("task", "part4")
+  assert.equal(adopted?.run?.thread, "after-lookup")
+  ack.resolve()
+  await original
+  assert.deepEqual(get("task", "part4"), adopted)
+  assert.equal(stop.mock.calls.length, 0)
+  assert.equal((get("task", "part4") as KeptTask).tries, 1)
+  assert.equal(launch.mock.calls.length, before + 2)
   console.log("Concurrent claims, delayed refusal, offline worker, exhausted pool, immediate retry and stale guards")
+  process.exit(0)
+}
+
+if (phase === "adopted") {
+  const leader = current().state === "planning"
+  assert.equal((leader ? current().leader : part().run)?.thread, "same-thread")
+  assert.equal(leader ? current().starts : part().tries, 1)
+  assert.equal(current().events?.filter(e => e.what === (leader ? "leader" : "begun")).length, 1)
+  assert.equal(current().threads?.filter(id => id === "same-thread").length, 1)
+  assert.doesNotMatch(current().why ?? "", /Checking whether/)
   process.exit(0)
 }
 
@@ -184,18 +219,44 @@ if (phase === "absent" || phase === "visible") {
   launch.mockImplementation(async () => { throw Error("Duplicate writer") })
   const leader = current().state === "planning"
   const intent = leader ? current().workerStart! : part().workerStart!
+  const stop = spyOn(t3, "stop").mockResolvedValue(undefined)
+  const late = Promise.withResolvers<void>()
   const lookup = spyOn(t3, "findWorkerStart").mockImplementation(async (s, project, x) => {
     calls.push(s.id)
     assert.equal(project.id, p.id)
     assert.equal(x.title, params.title)
     assert.equal(x.branch, params.branch)
     assert.equal(x.model, model)
-    return phase === "visible" ? run(s, x) : calls.length === 1 ? null : undefined
+    if (phase === "absent") return calls.length === 1 ? null : undefined
+    if (calls.length === 1) await late.promise
+    return run(s, x)
   })
   const tick = () => leader ? planning(get("project", p.id)!, current()) : taskStep(q.id, "part1")
-  await tick()
-  if (phase === "absent") await tick()
-  assert.equal(lookup.mock.calls.length, phase === "visible" ? 1 : 2)
+  const first = tick()
+  if (phase === "visible") {
+    if (!leader) {
+      const blocked = tick()
+      save("task", { ...part(), after: [99] })
+      await blocked
+      assert.equal(part().tries, 0)
+      assert.equal(part().workerStart?.token, intent.token)
+      assert.equal(part().parked?.thread, "previous")
+      await tick()
+      assert.equal(lookup.mock.calls.length, 2)
+      save("task", { ...task(99), state: "done", summary: "Kept" })
+    }
+    await Promise.all([tick(), tick()])
+    const snapshot = current()
+    late.resolve()
+    await first
+    assert.deepEqual(current(), snapshot, "a stale wait must not overwrite adoption")
+    assert.equal(stop.mock.calls.length, 0)
+    if (!leader) assert.equal(get("task", "part99")?.summary, "Kept")
+  } else {
+    await first
+    await tick()
+  }
+  assert.equal(lookup.mock.calls.length, phase === "absent" ? 2 : leader ? 3 : 4)
   assert.ok(calls.every(id => id === intent.server))
   assert.equal(launch.mock.calls.length, 0)
   if (phase === "visible") {
@@ -207,8 +268,8 @@ if (phase === "absent" || phase === "visible") {
     assert.equal(leader ? current().starts ?? 0 : part().tries, 0)
     if (!leader) assert.equal(part().parked?.thread, "previous")
   }
-  if (leader) await confirmWrite("quest", q.id)
-  else await confirmWrite("task", "part1")
+  await confirmWrite("quest", q.id)
+  if (!leader) await confirmWrite("task", "part1")
   process.exit(0)
 }
 

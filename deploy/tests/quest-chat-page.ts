@@ -238,6 +238,15 @@ need(sayingKeys().includes("s-q2"), "unrelated questChat stream remains untouche
 endSaying(["s-q2"])
 forgetSaying()
 
+// On reconnect a saved reply can arrive before its stream. Only suppress replays in that chat.
+const turn = NOW + 20
+replaces({ id: "saved-ws", project: projectA.id, turn, text: "Workspace reply" })
+takePiece({ key: "live-quest", project: projectA.id, questChat: qOpen.id, at: turn, text: "Quest reply" })
+need(sayingKeys().includes("live-quest"), "a saved workspace reply must not suppress a simultaneous quest stream")
+takePiece({ key: "replay-ws", project: projectA.id, at: turn, text: "Workspace reply" })
+need(!sayingKeys().includes("replay-ws"), "the saved workspace reply still suppresses its own replay")
+forgetSaying()
+
 // 7. QuestChatView renders only scoped messages, reachable summary toggle, composer when active, archived notice when locked.
 const glance = questGlance(qOpen, { tasks: [], project: projectA, quests: [qOpen], leaders: [], servers: [], now: NOW })
 const chatHtml = renderToStaticMarkup(createElement(QuestChatView, {
