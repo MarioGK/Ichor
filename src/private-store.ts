@@ -4,7 +4,8 @@
  * stored here can ever enter `docsFor`, WebSockets, `/api/state`, or member views.
  */
 import { defineCollection, field, type CollectionChangeEvent, type SdkError } from "@terrascale/sdk"
-import { freshRead, missing, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
+import type { Verify } from "./store-sync.ts"
+import { confirmed, freshRead, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
 import { db, storageFailure } from "./store.ts"
 
 export const PRIVATE_COLLECTION = "private_kv"
@@ -132,12 +133,13 @@ export async function createPrivateOnce<T extends Record<string, unknown>>(ns: s
     const previous = revs.get(docId)
     const row = { ns, k: id, v: candidate, rev: newRev() }
     // Same explicit-ID Create and duplicate status as the SDK's jobs queue.
-    const result = await db.transaction(tx => { tx.create(PRIVATE_COLLECTION, row, { id: docId }) })
+    const result = await db.transaction(tx => { tx.create(PRIVATE_COLLECTION, row, { id: docId }) }, { returnDocuments: false })
     let winner: Record<string, unknown> = row
-    if (!result.ok) {
-      if (result.error.status !== 409) throw new Error(wrong(result.error))
+    if (!result.ok || !confirmed(result.data, [{ collection: PRIVATE_COLLECTION, id: docId }], "Create")) {
+      if (!result.ok && result.error.status !== 409 && !result.error.outcomeUnknown) throw new Error(wrong(result.error))
       const stored = await db.collection(PRIVATE_COLLECTION).get(docId, freshRead)
       if (!stored.ok) throw new Error(wrong(stored.error))
+      if (stored.data.id !== docId) throw new Error("Unexpected private document")
       winner = stored.data.data
     }
     const v = winner.v
@@ -174,7 +176,7 @@ function forget(docId: string) {
   tables.get(ref.ns)?.delete(ref.id)
 }
 
-export function takePrivateEvent(e: CollectionChangeEvent<Record<string, unknown>>) {
+export function takePrivateEvent(e: CollectionChangeEvent<Record<string, unknown>>, verify: Verify) {
   if (e.collection !== PRIVATE_COLLECTION || !e.documentId) return
   const docId = e.documentId
   if (e.eventType !== "delete" && e.document) return take(docId, e.document)
@@ -184,14 +186,11 @@ export function takePrivateEvent(e: CollectionChangeEvent<Record<string, unknown
     return
   }
   const before = revs.get(docId)
-  void db.collection(PRIVATE_COLLECTION).get(docId, freshRead).then(r => {
-    if (pending.has(docId) || revs.get(docId) !== before) return
-    if (r.ok) take(docId, r.data.data)
-    else if (missing(r.error)) forget(docId)
-  })
+  verify(PRIVATE_COLLECTION, docId, () => !pending.has(docId) && revs.get(docId) === before,
+    data => take(docId, data), () => forget(docId))
 }
 
-export async function loadPrivate() {
+export async function loadPrivate(removed?: ReadonlySet<string>) {
   if (!db) return
   // Only evict entries unchanged since this scan began, regardless of writer clock.
   const unseen = new Map(keyOfDoc)
@@ -199,6 +198,7 @@ export async function loadPrivate() {
   for (const docId of writing) unseen.delete(docId)
   for await (const r of db.collection(PRIVATE_COLLECTION).query().limit(500).includeTotal(false).streamItems()) {
     if (!r.ok) throw new Error(`TerraScale does not give ${PRIVATE_COLLECTION}: ${wrong(r.error)}`)
+    if (removed?.has(PRIVATE_COLLECTION + "/" + r.data.id)) continue
     unseen.delete(r.data.id)
     if (!writing.has(r.data.id) || pending.has(r.data.id)) take(r.data.id, r.data.data)
   }
@@ -219,7 +219,11 @@ export async function openPrivateStore() {
     await Bun.sleep(1_000)
   }
   await loadPrivate()
-  pending.start(terraStorage(db))
+  startPrivateWrites()
+}
+
+export function startPrivateWrites() {
+  if (db) pending.start(terraStorage(db))
 }
 
 export const privateWritesPending = () => pending.size > 0 || creating > 0

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
-import type { DatabaseClient, SdkError } from "@terrascale/sdk"
+import type { DatabaseClient, SdkError, TransactionResponse } from "@terrascale/sdk"
 
 // One slot owns a key until its latest immutable snapshot is durable. Replacing
 // the snapshot never releases the lock or discards an uncertain predecessor.
@@ -34,6 +34,18 @@ export const missing = (e: SdkError) => e.status === 404 && (e.code === "not_fou
 const unknown: Failure = { kind: "network", status: null, outcomeUnknown: true }
 const conflict: Failure = { kind: "http", status: 412 }
 
+/** Current servers return ordered receipts even when document echoes are off.
+ * Older servers can acknowledge the whole transaction with a count. */
+export function confirmed(reply: TransactionResponse & { committed?: boolean; operations?: number },
+  rows: readonly Pick<Write, "collection" | "id">[], op: "Upsert" | "Create") {
+  if (!reply || reply.committed === false) return false
+  if (reply.results === undefined) return reply.committed === true && reply.operations === rows.length
+  return Array.isArray(reply.results) && reply.results.length === rows.length && rows.every((row, i) => {
+    const item = reply.results[i]
+    return item?.op === op && item.collection === row.collection && item.id === row.id && !item.missing
+  })
+}
+
 export function terraStorage(db: DatabaseClient): Storage {
   return {
     async read(row) {
@@ -61,14 +73,9 @@ export function terraStorage(db: DatabaseClient): Storage {
           if (guard === null) tx.create(row.collection, data, { id: row.id })
           else tx.upsert(row.collection, row.id, data)
         }
-      }, request)
+      }, { ...request, returnDocuments: false })
       if (!r.ok) return r.error
-      // Older endpoints return a commit flag instead of per-operation results.
-      const reply = r.data as { committed?: boolean; results?: typeof r.data.results }
-      if (reply.committed === false) return unknown
-      if (reply.results) return reply.results.length === rows.length && rows.every(row =>
-        reply.results!.some(item => item.collection === row.collection && item.id === row.id)) ? undefined : unknown
-      return reply.committed === true ? undefined : unknown
+      return confirmed(r.data, rows, guard === null ? "Create" : "Upsert") ? undefined : unknown
     },
   }
 }

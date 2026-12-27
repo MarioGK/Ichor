@@ -5,8 +5,9 @@
  */
 import { mkdirSync, existsSync, readFileSync } from "node:fs"
 import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sdk"
-import { freshRead, missing, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
-import { loadPrivate, openPrivateStore, PRIVATE_COLLECTION, privateWritesPending, takePrivateEvent } from "./private-store.ts"
+import { startSync } from "./store-sync.ts"
+import { terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
+import { loadPrivate, privateCollection, startPrivateWrites, PRIVATE_COLLECTION, privateWritesPending, takePrivateEvent } from "./private-store.ts"
 import { deletedQuests } from "./deleted-quests.ts"
 import { rememberQuestNumber } from "./quest-numbers.ts"
 import { collections, kinds } from "./schema.ts"
@@ -235,31 +236,6 @@ export async function confirmWrite(kind: Kind, id: string) {
 }
 
 const kindOf = new Map(kinds.map(k => [collections[k].name as string, k]))
-async function follow() {
-  if (!db) return
-  for (;;) {
-    // The subscription opens with the first step of the loop. Each time it opens, what changed meanwhile is loaded.
-    const sub = db.subscribe({ onOpen: () => void Promise.all([...kinds.map(load), loadPrivate()]).catch(e => console.error(e)) })
-    for await (const e of sub) {
-      if (e.collection === PRIVATE_COLLECTION) { takePrivateEvent(e); continue }
-      const kind = kindOf.get(e.collection), id = e.documentId
-      if (!kind || !id) continue
-      if (e.eventType !== "delete" && e.document) { take(kind, id, e.document); continue }
-      // A late delete event has no revision. Verify it before removing a recreation.
-      const key = `${kind} ${id}`, before = revs.get(key)
-      if (pending.has(key)) {
-        if (!tombstones.has(key) || e.eventType !== "delete") pending.changed(key)
-        continue
-      }
-      const r = await db.collection(e.collection).get(id, freshRead)
-      if (pending.has(key) || revs.get(key) !== before) continue
-      if (r.ok) take(kind, id, r.data.data)
-      else if (missing(r.error)) forget(kind, id)
-    }
-    if (sub.error) console.error("The live connection to TerraScale ended:", wrong(sub.error))
-    await Bun.sleep(2_000)
-  }
-}
 function forget(kind: Kind, id: string) {
   if (kind === "quest") rememberQuestNumber(maps.quest.get(id))
   if (!maps[kind].delete(id)) return
@@ -267,36 +243,78 @@ function forget(kind: Kind, id: string) {
   tell({ kind, gone: id })
 }
 
-async function load(kind: Kind) {
-  const seen = new Set<string>(), began = last, writing = pending.keys()
+async function load(kind: Kind, removed: ReadonlySet<string>) {
+  const unseen = new Map(maps[kind] as Map<string, Docs[Kind]>), writing = pending.keys()
   for await (const r of db!.collection(collections[kind].name).query().limit(500).includeTotal(false).streamItems()) {
     if (!r.ok) throw new Error(`TerraScale does not give ${collections[kind].name}: ${wrong(r.error)}`)
-    seen.add(r.data.id)
+    if (removed.has(collections[kind].name + "/" + r.data.id)) continue
+    unseen.delete(r.data.id)
     const key = `${kind} ${r.data.id}`
     if (!writing.has(key) || pending.has(key)) take(kind, r.data.id, r.data.data)
   }
-  // What was removed meanwhile, but not what was made here since.
-  for (const id of maps[kind].keys()) if (!seen.has(id) && !writing.has(`${kind} ${id}`) && !pending.has(`${kind} ${id}`) && (revs.get(`${kind} ${id}`) ?? 0) <= began) forget(kind, id)
+  // A newer event can have a lower clock than another writer. Compare the actual entry.
+  for (const [id, doc] of unseen) {
+    const key = `${kind} ${id}`
+    if (maps[kind].get(id) === doc && !writing.has(key) && !pending.has(key)) forget(kind, id)
+  }
+}
+
+async function setup() {
+  const definitions = [...kinds.map(k => collections[k]), privateCollection]
+  let legacy = false
+  for (let n = 1; ; n++) {
+    let error: SdkError | undefined
+    if (!legacy) {
+      const r = await db!.createCollections(definitions, { skipExisting: true })
+      if (r.ok) {
+        const names = new Set([...r.data.created, ...r.data.existing].map(c => c.name))
+        if (!definitions.every(c => names.has(c.name))) throw new Error("Incomplete TerraScale collection setup")
+        return
+      }
+      legacy = r.error.status === 404 || r.error.status === 405
+      error = r.error
+    }
+    if (legacy) {
+      const made = await Promise.all(definitions.map(c => db!.createCollection(c)))
+      const bad = made.find(r => !r.ok && r.error.status !== 409)
+      if (!bad || bad.ok) return
+      error = bad.error
+    }
+    if (error && (n > 30 || (!error.retryable && error.kind === "http" && !error.outcomeUnknown))) {
+      throw new Error(`TerraScale is not ready: ${wrong(error)}`)
+    }
+    await Bun.sleep(1_000)
+  }
+}
+
+async function snapshot(removed: ReadonlySet<string>) {
+  const results = await Promise.allSettled([...kinds.map(kind => load(kind, removed)), loadPrivate(removed)])
+  for (const result of results) if (result.status === "rejected") throw result.reason
 }
 
 /** Before anything else runs: the collections exist, and every document is here. */
 export async function openStore() {
   if (!db) return
-  for (let n = 1; ; n++) {
-    const made = await Promise.all(kinds.map(k => db.createCollection(collections[k])))
-    const bad = made.find(r => !r.ok && r.error.status !== 409)
-    if (!bad) break
-    if (n > 30 || (!bad.ok && !bad.error.retryable && bad.error.kind === "http")) throw new Error(`TerraScale is not ready: ${bad.ok ? "" : wrong(bad.error)}`)
-    await Bun.sleep(1_000)
-  }
-  await Promise.all([...kinds.map(load), openPrivateStore()])
+  await startSync(db, setup, snapshot, (e, verify) => {
+    if (e.collection === PRIVATE_COLLECTION) return takePrivateEvent(e, verify)
+    const kind = kindOf.get(e.collection), id = e.documentId
+    if (!kind || !id) return
+    if (e.eventType !== "delete" && e.document) return take(kind, id, e.document)
+    const key = `${kind} ${id}`, before = revs.get(key)
+    if (pending.has(key)) {
+      if (!tombstones.has(key) || e.eventType !== "delete") pending.changed(key)
+      return
+    }
+    verify(e.collection, id, () => !pending.has(key) && revs.get(key) === before,
+      data => take(kind, id, data), () => forget(kind, id))
+  })
   // Private and public collections load concurrently. Finish any interrupted removal.
   for (const kind of ["task", "quest"] as const) {
     for (const doc of all(kind)) if (deleted(kind, doc)) remove(kind, doc.id)
   }
   state.ok = !failures.size
   pending.start(terraStorage(db))
-  void follow()
+  startPrivateWrites()
 }
 /** Waits until TerraScale has everything, for a clean end. */
 export async function settled(ms = 5_000) {
