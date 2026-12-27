@@ -44,15 +44,38 @@ function Sources({ reply }: { reply: PlanReply }) {
   </details>
 }
 
+function Choices({ reply, choose, disabled }: { reply: PlanReply; choose: (label: string) => void; disabled: boolean }) {
+  return <>{reply.choices?.map((choice, i) => <Button full className="brain-row" key={i} disabled={disabled}
+    data-recommend={choice.recommended || undefined} onClick={() => choose(choice.label)}>
+    <strong>{choice.label}</strong>{choice.recommended && <em>Suggested</em>}
+    {choice.detail && <small>{choice.detail}</small>}
+  </Button>)}</>
+}
+
 export function PlanQuestion({ reply, choose, disabled }: { reply: PlanReply; choose: (label: string) => void; disabled: boolean }) {
+  if (reply.phase !== "research") {
+    return <>
+      <p>{reply.text}</p>
+      {reply.question && <h3>{reply.question}</h3>}
+      <Choices reply={reply} choose={choose} disabled={disabled} />
+      <Sources reply={reply} />
+    </>
+  }
+  const tradeoff = reply.tradeoff?.trim()
+  const fullText = reply.text.trim()
+  const longText = fullText.length > 240 || fullText.includes("\n")
+  const hasSeparateText = !!fullText && fullText !== tradeoff
   return <>
-    <p>{reply.text}</p>
     {reply.question && <h3>{reply.question}</h3>}
-    {reply.choices?.map((choice, i) => <Button full className="brain-row" key={i} disabled={disabled}
-      data-recommend={choice.recommended || undefined} onClick={() => choose(choice.label)}>
-      <strong>{choice.label}</strong>{choice.recommended && <em>Suggested</em>}
-      {choice.detail && <small>{choice.detail}</small>}
-    </Button>)}
+    {tradeoff && <p className="brain-tradeoff">{tradeoff}</p>}
+    {!tradeoff && hasSeparateText && !longText && <p>{reply.text}</p>}
+    <Choices reply={reply} choose={choose} disabled={disabled} />
+    {hasSeparateText && (longText
+      ? <details className="brain-reasoning">
+        <summary><Icon name="file" />Reasoning</summary>
+        <div className="brain-reading"><p>{reply.text}</p></div>
+      </details>
+      : tradeoff && <p>{reply.text}</p>)}
     <Sources reply={reply} />
   </>
 }
