@@ -54,7 +54,7 @@ See [chat scrolling](../../src/web/game/chat/scroll.tsx), [viewport changes](../
 
 When you reply directly to a written God or quest question, the [composer](../../src/web/composer.tsx) can show the owner a suggested answer and a short reason. Tap **Use suggestion** or press **Ctrl/Command+Shift+Period** in the message field. It appends the words to your draft and keeps the attachments and reply target. Edit the text or write your own, then press **Send**. Space still types a space. Approvals, spending, deletion and security decisions have no suggested answer.
 
-The [reply check](../../src/web/game/reply-suggestion.ts) matches the exact question in this workspace and chat. You cannot insert a suggestion while offline or dictating. After reconnecting, your draft and target stay in place. If the question changed or closed elsewhere, the old suggestion stays unavailable. See [targeted reply checks](../../deploy/tests/god-question-view.ts) and [chat and reconnect checks](../../deploy/tests/answer-suggestion-chat.ts).
+The [reply check](../../src/web/game/reply-suggestion.ts) matches the exact question in this workspace and chat. You cannot insert a suggestion while offline or dictating. During a disconnect and reconnect, your draft, target and [reading position](../../src/web/game/chat/use-reply-position.ts) stay in place. If the question changed or closed elsewhere, the old suggestion stays unavailable. See [targeted reply checks](../../deploy/tests/god-question-view.ts) and [chat and reconnect checks](../../deploy/tests/answer-suggestion-chat.ts).
 
 ## One wish, one place to follow it
 

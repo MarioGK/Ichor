@@ -139,6 +139,8 @@ export async function checkSuggestedChat({ page, app, seed, vp, origin }: Answer
   })()`)
   await wait(`${button}?.disabled === true`, "offline")
   await blocked("offline")
+  assert.ok(await page.eval('Math.abs(document.querySelector(".chat").scrollTop - window.__writtenScroll) <= 2'),
+    `${tag} connection banner moved the conversation while editing`)
   await page.eval('window.dispatchEvent(new Event("online"))')
   await ready()
   assert.ok(await page.eval(`window.__written === ${field} && document.activeElement === window.__written &&
