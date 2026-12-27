@@ -91,7 +91,7 @@ const observe = String.raw`(() => {
         if (!node.getClientRects().length || css.visibility !== "visible" || Number(css.opacity) < .99)
           fail("invisible text")
       }
-      for (const control of document.querySelectorAll(".atlas-controls button,.gb-actions button,.tabbar,textarea,input:not([type=hidden]),.app > header button")) {
+      for (const control of document.querySelectorAll(".gchat-head-actions button,.gb-actions button,.tabbar,textarea,input:not([type=hidden]),.app > header button")) {
         const r = control.getBoundingClientRect()
         const x = Math.max(0, r.left) + Math.min(r.width / 2, 8)
         const y = Math.max(rect.top, r.top) + 1
@@ -120,7 +120,7 @@ export async function transitionProof(driver: Browser, tag: string, width: numbe
   async function open(board: boolean) {
     await driver.goto(live.url + (board ? "/?cards#w/Lantern/board" : "/#w/Lantern"))
     await driver.setMotion("normal")
-    await driver.waitFor(`document.hasFocus() && innerWidth === ${width} && !!document.querySelector('${board ? '.gb-row[data-quest="q1"]' : ".atlas-world"}')`, tag + " surface")
+    await driver.waitFor(`document.hasFocus() && innerWidth === ${width} && !!document.querySelector('${board ? '.gb-row[data-quest="q1"]' : ".gchat .write textarea"}')`, tag + " surface")
     await driver.eval(observe)
   }
   async function batch(scenario: string, expected: Expected[]) {
@@ -163,10 +163,10 @@ export async function transitionProof(driver: Browser, tag: string, width: numbe
     change(4, { questions: [{ id: "clarify", n: 1, who: "leader", server: "local", thread: "PRIVATE", at,
       state: "open", kind: "asked", about: "other", parts: [{ text: "Which lens?", choices: ["Blue","Clear"] }] }] })
     change(5, { wait: { n: 1, key: "room", cause: "room", at }, events: [{ at, what: "waits", cause: "room" }] })
-    await batch("map", [[4,"Question requested",/answer|ask|question|reply|input/i], [5,"Waiting",/server|room|wait|available|continue|capacity/i]])
+    await batch("chat", [[4,"Question requested",/answer|ask|question|reply|input/i], [5,"Waiting",/server|room|wait|available|continue|capacity/i]])
     change(2, { state: "stuck", broke: { at, saw: ["PRIVATE trace"] }, events: [{ at, what: "stuck", cause: "live" }] })
     change(3, { state: "stuck", why: "PRIVATE diagnostic", events: [{ at, what: "stuck", cause: "merge" }] })
-    await batch("map-failure", [[2,"Broken",/live|fail|broke|problem|check|repair|page/i], [3,"Stuck",/stuck|block|help|merge|join|stop|continue|attention|intervention/i]])
+    await batch("chat-failure", [[2,"Broken",/live|fail|broke|problem|check|repair|page/i], [3,"Stuck",/stuck|block|help|merge|join|stop|continue|attention|intervention/i]])
     await open(true)
     change(6, { state: "asking", plan: { summary: "Trace the shore", assumed: [], risks: [] } })
     change(7, { state: "push?" })

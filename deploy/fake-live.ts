@@ -15,7 +15,7 @@ export const part = (q: number, n: number, state: string, more: object = {}) => 
 export const leader = (id: string, project: string, more: object = {}) => ({ id, project, name: id, field: "pages", avatar: 3, xp: 0, level: 3, delivered: 2, memory: [], skills: [], at: 1, ...more })
 
 let built: Map<string, Blob> | undefined
-export async function fakeLive(docs: Docs) {
+export async function fakeLive(docs: Docs, observe?: (path: string, asset?: Blob) => void) {
   if (!built) {
     const b = await Bun.build({ entrypoints: [join(import.meta.dir, "../src/web/index.html")], splitting: true, minify: true, publicPath: "/", define: { "process.env.NODE_ENV": '"production"' } })
     built = new Map(b.outputs.map(o => [o.path.replace(/^\.?\/?/, "/"), o as Blob]))
@@ -29,6 +29,7 @@ export async function fakeLive(docs: Docs) {
       const path = new URL(req.url).pathname
       if (path === "/live") return s.upgrade(req, { data: undefined }) ? undefined : new Response("no", { status: 400 })
       const f = built!.get(isPage(path) ? "/index.html" : path)
+      observe?.(path, f)
       return f ? new Response(f) : new Response("not here", { status: 404 })
     },
     websocket: {
@@ -60,6 +61,7 @@ export async function fakeLive(docs: Docs) {
   }
   const get = (kind: string, id: string) => all[kind]!.find(d => d.id === id)!
   return {
+    acknowledge(id: string) { for (const ws of open) ws.send(JSON.stringify({ got: id })) },
     url: `http://127.0.0.1:${port}`, orders, say, drop, get,
     change: (kind: string, id: string, more: object) => say(kind, { ...get(kind, id), ...more }),
     /** Kept, but no page hears of it: it happened while the page was away. */

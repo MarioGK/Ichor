@@ -23,40 +23,40 @@ try {
       try {
         await page.goto(app.url + "/open/" + app.key)
         await page.waitFor('document.querySelector(".app")', "sign-in")
-        await page.eval(`location.hash = "#w/${p.id}"`)
-        await page.waitFor('document.querySelector(".atlas-need-open")', "two approvals")
-        const head = await page.eval<string>('document.querySelector(".atlas-head small").textContent')
-        assert.match(head, /2 need you/)
-        assert.doesNotMatch(head, /0 waiting/)
-        await page.eval('document.querySelector(".atlas-need-open").click()')
-        await page.waitFor('document.querySelector(".atlas-sheet [data-main-button]")', "approval")
-        await page.eval('document.querySelector(".atlas textarea").focus()')
+        await page.waitFor('document.querySelector(".gchat .write textarea")', "workspace composer")
+        await page.eval('document.querySelector(".gchat .write textarea").focus()')
         await page.type("Please keep this draft")
+        await page.eval('location.hash = "inbox"')
+        const approvals = '.ib-item .gl-moves [data-main-button]'
+        await page.waitFor(`document.querySelectorAll("${approvals}:enabled").length === 2`, "two approvals")
+        assert.doesNotMatch(await page.eval<string>('document.querySelector(".ib-page").innerText'), /0 waiting/)
         await app.stop()
         await page.waitFor('document.querySelector(".gt-connection time")', "last update")
-        await page.waitFor('!document.querySelector(".atlas-need-act:enabled") && !document.querySelector(".atlas-sheet [data-main-button]")', "offline approvals blocked")
-        await page.waitFor('document.querySelector(".atlas-sheet .nownext-you")?.textContent.includes("Reconnect")', "reason")
+        await page.waitFor(`document.querySelectorAll("${approvals}:disabled").length === 2 && !document.querySelector(".ib-item .gl-moves button:enabled")`, "offline approvals blocked")
+        await page.waitFor('document.querySelector(".ib-page")?.innerText.includes("Offline")', "reason")
         const box = await page.eval<{ x: number; y: number }>(`(() => {
           const bar = document.querySelector(".gt-connection")
           const button = bar.querySelector("button")
           const r = button.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2
           if (!button.contains(document.elementFromPoint(x, y)) || r.height < 44 || r.width < 44 ||
-              bar.getBoundingClientRect().bottom > document.querySelector(".atlas-head").getBoundingClientRect().top + 1 ||
+              bar.getBoundingClientRect().bottom > document.querySelector(".ib-page").getBoundingClientRect().top + 1 ||
               bar.scrollWidth > innerWidth || document.documentElement.scrollWidth > innerWidth) throw Error("connection bar overlap or overflow")
           return { x, y }
         })()`)
         if (process.env.ICHOR_OUTAGE_SHOTS) await page.screenshot(process.env.ICHOR_OUTAGE_SHOTS + "/outage-" + width + ".png")
         if (mobile) {
           // Verify touch hit-testing while the bar is guaranteed up; after restart, auto-reconnect
-          // can dismiss the bar mid-tap and shift .atlas-progress under these coordinates.
+          // can dismiss the bar mid-tap and shift the decision under these coordinates.
           await page.eval('(() => { window.__retryTapped = false; document.querySelector(".gt-connection button")?.addEventListener("click", () => { window.__retryTapped = true }, { once: true }) })()')
           await page.touchTap(box.x, box.y)
           assert.equal(await page.eval('window.__retryTapped'), true)
         }
         await app.restart()
         await page.eval('document.querySelector(".gt-connection button")?.click()')
-        await page.waitFor('!document.querySelector(".gt-connection") && document.querySelector(".atlas-sheet [data-main-button]")', "reconnected to fresh approvals", 20_000)
-        assert.equal(await page.eval('document.querySelector(".atlas textarea").value'), "Please keep this draft")
+        await page.waitFor('!document.querySelector(".gt-connection") && document.querySelectorAll(".ib-item .gl-moves [data-main-button]:enabled").length === 2', "reconnected to fresh approvals", 20_000)
+        await page.eval("history.back()")
+        await page.waitFor('document.querySelector(".gchat .write textarea")', "back to chat")
+        assert.equal(await page.eval('document.querySelector(".gchat .write textarea").value'), "Please keep this draft")
         console.log(`${width}px: 2 approvals, stopped server, reachable retry, restored approvals and draft.`)
       } finally { await page.close() }
     }

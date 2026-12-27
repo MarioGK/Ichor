@@ -187,7 +187,7 @@ assert.equal(q.getQuestionDraft(south), "South answer")
 assert.ok(!session.values().includes(secret))
 endAnswer(north)
 
-const { messageProgress } = await import("../../src/web/atlas/message-progress.ts")
+const { messageProgress } = await import("../../src/web/game/chat/message-progress.ts")
 const note: Message = { id: "elm", project: a.project, by: owner, from: "you", text: "North", at: 1,
   became: { kind: "quest", quest: a.id, also: [{ kind: "quest", quest: b.id }] } }
 const progress = { project: { ...project, id: a.project }, messages: [note, note], quests: [b, a], outbox: [], questionIds: [] }

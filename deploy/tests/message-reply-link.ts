@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import type { Message, Project, Run } from "../../src/types.ts"
-import { messageProgress } from "../../src/web/atlas/message-progress.ts"
+import { messageProgress } from "../../src/web/game/chat/message-progress.ts"
 
 const home = mkdtempSync("/tmp/ichor-message-reply-")
 process.env.ICHOR_HOME = home

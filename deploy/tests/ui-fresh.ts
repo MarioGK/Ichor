@@ -267,17 +267,17 @@ try {
 
     // Owner has 3 total across Lantern (2) + Design Review (1) + Cinder Notes (0), shown once on Inbox.
     await evalPage(`location.hash = "#w/cinder"`)
-    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Cinder Notes"`, "Cinder atlas")
+    await waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Cinder Notes"`, "Cinder chat")
     const cinderTab = await tabState()
     need(cinderTab.badge === null && !cinderTab.godsElsewhere && cinderTab.inbox === "3", `Cinder Notes owner tabbar must count 3 once on Inbox, got ${JSON.stringify(cinderTab)}`)
 
     await evalPage(`location.hash = "#w/design/chat"`)
-    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Design Review"`, "Design Review chat")
+    await waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Design Review"`, "Design Review chat")
     const designTab = await tabState()
     need(designTab.badge === null && !designTab.godsElsewhere && designTab.inbox === "3", `Design Review owner tabbar must count 3 once on Inbox, got ${JSON.stringify(designTab)}`)
 
     await evalPage(`location.hash = "#w/lantern"`)
-    await waitFor(`document.querySelector(".who h1, .gchat-head-title")?.textContent === "Lantern"`, "Lantern atlas")
+    await waitFor(`document.querySelector(".gchat-head-title")?.textContent === "Lantern"`, "Lantern chat")
     const lanternTab = await tabState()
     need(lanternTab.badge === null && !lanternTab.godsElsewhere && lanternTab.inbox === "3", `Lantern owner tabbar must count 3 once on Inbox, got ${JSON.stringify(lanternTab)}`)
   }
@@ -324,7 +324,7 @@ try {
   }
 
   await checkPhoneTargets("#menu", `document.querySelector(".mn-list")`, "phone menu")
-  await checkPhoneTargets("#w/lantern", `document.querySelector(".atlas-svg")`, "phone atlas")
+  await checkPhoneTargets("#w/lantern", `document.querySelector(".gchat .write textarea")`, "phone workspace home")
   await checkPhoneTargets("#w/lantern/chat", `document.querySelector(".chatpane .say")`, "phone chat")
   await checkPhoneTargets("#w/lantern/board", `document.querySelector(".board-quests")`, "phone board")
   await checkPhoneTargets(`#w/lantern/quest/${byKey.working_tasks!.id}`, `document.querySelector(".gq-page .gq-parts")`, "phone quest page")
@@ -520,7 +520,7 @@ try {
     need(Number(lead.name) >= 600 && Number(lead.field) < Number(lead.name), `A Leader's name is bold and the field is not, got ${JSON.stringify(lead)}`)
 
     await evalPage(`location.hash = "#w/quill"`)
-    await waitFor(`document.querySelector(".atlas-head .who h1")?.textContent.startsWith("Quill")`, "Quill map after leaving Heroes")
+    await waitFor(`document.querySelector(".gchat-head-title")?.textContent.startsWith("Quill")`, "Quill chat after leaving Heroes")
     await evalPage(`location.hash = "#menu"`)
     await waitFor(`document.querySelector(".sr-trigger")`, "search trigger")
     await evalPage(`document.querySelector(".sr-trigger").click()`)
