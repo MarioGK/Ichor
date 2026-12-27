@@ -43,10 +43,16 @@ function recurringCheck(q: Kept) {
     || protectedText.test(command.replace("deploy/tests/", "") + " " + run.last) || looksSecret(run.last)) return
   const signature = [...failedParts(run.last)].sort()
   if (!signature.length || !/^(?:FAIL\b|Failed: |\(fail\)|✗|×|\w*error:)/im.test(run.last)) return
-  const finding = q.findings?.find(f => f.open && f.weight === "must" && q.left?.findings?.includes(f.n)
-    && f.text.startsWith("$ " + command + "\n") && f.rounds.includes(q.round) && new Set(f.rounds).size >= 2
-    && signature.every(part => failedParts(f.text).has(part)))
-  if (!finding || protectedText.test(finding.text.slice(command.length + 2)) || looksSecret(finding.text)) return
+  // Each run's elapsed time and commit can give the same failing assertion
+  // a new finding number. Compare the tested command and failure signatures.
+  const matching = q.findings?.filter(f => {
+    if (f.weight !== "must" || !f.text.startsWith("$ " + command + "\nNow: ")
+      || protectedText.test(f.text.slice(command.length + 2)) || looksSecret(f.text)) return false
+    const parts = failedParts(f.text)
+    return parts.size === signature.length && signature.every(part => parts.has(part))
+  })
+  const finding = matching?.find(f => f.open && q.left?.findings?.includes(f.n) && f.rounds.includes(q.round))
+  if (!finding || !matching?.some(f => f.rounds.some(n => n > 0 && n < q.round))) return
   return {
     key: "check:" + digest(JSON.stringify([command, signature])), command,
     cause: `Repair recurring failure in ${command}`,

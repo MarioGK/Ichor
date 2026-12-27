@@ -12,7 +12,7 @@ import { reopenQuest, type Kept } from "../quests.ts"
 import { matchesReconnect, reconnect, reconnectWait } from "../recovery.ts"
 import { hide } from "../secret.ts"
 import { inferStuckCause } from "../status.ts"
-import { all, get, save } from "../store.ts"
+import { all, automationPaused, get, manualOnly, save } from "../store.ts"
 import type { Message, Project, Quest, QuestHelp, QuestHelpCase } from "../types.ts"
 import { wakeReason } from "../wake-block.ts"
 import { resolveWaitDependency } from "../wait-chain.ts"
@@ -206,7 +206,7 @@ function resumeAfterWait(q: Kept) {
 
 /** One small, restart-safe step for a stuck quest, called from `tick()`. */
 export function stuckTick(q: Quest): void {
-  if (!stuckHelp.on) return
+  if (!stuckHelp.on || automationPaused || manualOnly) return
   let cur = get("quest", q.id) as Kept | undefined
   // What is live and broken waits for the owner, not for the God.
   if (!cur || cur.project !== q.project || cur.state !== "stuck" || cur.broke) return

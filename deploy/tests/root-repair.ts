@@ -37,6 +37,22 @@ try {
     events: [...r.events ?? [], { what: "passed", at: Date.now() }, { what: "delivered", at: Date.now() }],
   } as Kept)
 
+  if (process.argv[2] === "restart") {
+    // Rehydrate only the saved quest documents into a fresh engine.
+    const snapshot: Kept[] = await Bun.file(process.argv[3]!).json()
+    for (const row of snapshot) save("quest", row)
+    const original = get("quest", "source-1")!
+    stuckTick(original)
+    assert.equal(repairs().length, 1)
+    assert.equal(current(original).state, "stuck")
+    tested(target(original))
+    stuckTick(original)
+    assert.equal(current(original).state, "planning")
+    assert.equal(current(original).help?.total, 1)
+    rmSync(home, { recursive: true, force: true })
+    process.exit(0)
+  }
+
   const old = issue(1, symptom(), { help: { ...help, state: "asked", question: "Try once more? Yes or no." } })
   save("message", { id: "fix-source-1-1", project: p.id, quest: old.id, asks: true, text: old.help!.question!, from: "god", at: 2 })
   const peer = issue(2, symptom(150000))
@@ -60,6 +76,12 @@ try {
   stuckTick(reload(peer))
   assert.equal(repairs().length, 1)
   assert.equal(current(old).state, "stuck")
+  const snapshot = home + "/quests.json"
+  await Bun.write(snapshot, JSON.stringify([current(old), target(old)]))
+  const child = Bun.spawnSync([process.execPath, import.meta.path, "restart", snapshot])
+  assert.equal(child.exitCode, 0, child.stderr.toString())
+  console.log("A fresh process restored the original wait, reused its repair and resumed once.")
+
   const held = issue(4, "Task 1 failed after 6 errors: " + symptom())
   const task = save("task", { id: "saved", n: 1, quest: held.id, title: "Step", brief: "Finish step", state: "stuck",
     tries: 1, tried: [symptom()], why: symptom(), notes: ["Saved instructions"], after: [] })
@@ -109,6 +131,9 @@ try {
   stuckTick(issue(22, "The server a37-1 started nothing: model unavailable"))
   assert.equal(repairs().length, 2)
 
+  const { formatProofText } = await import("../../src/proof-evidence.ts")
+  const { applyFindings, proofWas } = await import("../../src/engine/findings.ts")
+  const { repair } = await import("../../src/engine/repair.ts")
   const command = "bun deploy/tests/wake.ts"
   const check = (n: number, last: string, commit = sha) => {
     const why = "It did not pass in 7 rounds. Tried: saved. Still wrong: " + last
@@ -124,6 +149,18 @@ try {
   const a = check(31, "FAIL wake recovery"), b = check(32, "FAIL wake recovery"), c = check(33, "FAIL wake lease")
   for (const q of [a, b, c, check(34, "FAIL wake recovery", base), check(35, "FAIL model unavailable")]) stuckTick(q)
   assert.equal(repairs().length, 4)
+  // Real formatted output includes the changing duration and short commit.
+  // The finding numbers differ even though the command and failed test match.
+  const checkRun = (commit: string, ms: number) => ({ id: "check", state: "bad" as const, what: { run: command },
+    now: { ...run(1, "FAIL wake recovery", commit), ms } })
+  const earlier = await formatProofText(checkRun(base, 10))
+  const next = await formatProofText(checkRun(sha, 39))
+  const initial = applyFindings([], [{ text: earlier, weight: "must" }], 6, new Set(), true)
+  const findings = applyFindings(initial.findings, [{ text: next, weight: "must", was: proofWas(next, initial.findings) }], 7, new Set(), true)
+  const entered = issue(36, "", { state: "judging", round: 7, testRounds: 6, proofs: [checkRun(sha, 39)], commit: sha, events: [] })
+  repair(entered, [next], undefined, false, { tested: true, findings: findings.findings, findingNums: findings.musts.map(x => x.n) })
+  stuckTick(entered)
+  assert.equal(target(entered)?.id, target(a).id, "real repeated runs with different durations must match")
   assert.equal(target(a).project, p.id)
   assert.equal(target(a).id, target(b).id)
   assert.notEqual(target(a).id, target(c).id)

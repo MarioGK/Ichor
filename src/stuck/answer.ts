@@ -9,7 +9,7 @@ import { clean, reopenQuest, type Kept } from "../quests.ts"
 import { finishRepair, repairExhausted, reserveRepair } from "../repair-ledger.ts"
 import { hide } from "../secret.ts"
 import { inferStuckCause } from "../status.ts"
-import { all, get, save } from "../store.ts"
+import { all, automationPaused, get, manualOnly, save } from "../store.ts"
 import type { Message, Project, QuestHelp } from "../types.ts"
 import { checkWaitChain } from "../wait-chain.ts"
 import { applySlowCaseAnswer, applyTwiceCaseAnswer } from "./answer-cases.ts"
@@ -46,6 +46,7 @@ export function applyWakeAnswer(
   a: { fix?: unknown; reply?: unknown },
 ): { ok: true } | { ok: false; why: string } {
   if (!m.wake) return { ok: false, why: "Not a wake note." }
+  if (automationPaused || manualOnly) return { ok: true }
   const q = get("quest", m.wake.quest) as Kept | undefined
   if (!q || !ownsWake(p.id, m, q)) return { ok: true }
   if (!q.help || q.help.n !== m.wake.n || q.help.state !== "looking") {
