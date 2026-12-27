@@ -13,7 +13,7 @@ import { bringFilesWithSound, type BringSoundOptions } from "../files.ts"
 import { getHearing, needsTry } from "../hearing.ts"
 import { rentedName } from "../rent-models.ts"
 import { decideSound } from "../sound.ts"
-import { FLASH_ANGEL } from "../model-sets.ts"
+import { FLASH_ANGEL, isFlash } from "../model-sets.ts"
 import { atLimit, modelFailure, limitHit, noServer, pick, recordModelError, recordModelFailure, type Wait } from "../models.ts"
 import * as prompts from "../prompts.ts"
 import { leftBehind } from "../behind.ts"
@@ -57,6 +57,7 @@ export type WaitAnswer = {
   /** Whether `text` holds the asked answer for this role. */
   answer: (text: string) => boolean
   followUp?: string
+  correctionGuard?: () => boolean
   /** Stores an updated Run (mark before/after asking). Returns false when the run is no longer current. */
   keep: (r: KeptRun) => boolean
   /** While true, hold any new question until the quest works again. */
@@ -193,7 +194,7 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
     await tellRun(marked, () => opts.followUp ?? prompts.askAnswer(), next => {
       const sent: KeptRun = { ...next, asked: { state: "sent", count, since: marked.asked!.since } }
       if (!opts.keep(sent)) void halt(sent)
-    })
+    }, opts.correctionGuard ? { guard: opts.correctionGuard } : undefined)
     return busy(look)
   } catch (e) {
     if (e instanceof t3.AgentFailure && e.gone === "agent") {
@@ -316,7 +317,7 @@ export const placeFlashAngel = (p: Project, quest?: string) => reviewServer(p, F
 
 type Prompt = { branch: string; message: (files: string, extra?: string) => string }
 const dispatching = new Set<string>()
-type Start = { onIntent?: (token?: string) => void; had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
+type Start = { reviewGuard?: () => boolean; onIntent?: (token?: string) => void; had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
   & (Prompt | { review: (model: string) => Promise<Prompt> })
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
@@ -399,6 +400,7 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     if ("wait" in m) return waiting ?? m
     if (waiting && skip.has(m.model)) return waiting
     const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
+    if (x.reviewGuard && !isFlash(runModel)) return { wait: "Waiting for a Flash Angel." }
     const seat = await angelPlace(p, quest, runModel)
     if ("wait" in seat) {
       if (get("project", p.id)?.archived) return seat
@@ -462,6 +464,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     try {
       if (!(submission ? submission.guard() : allowed())) return { wait: "Model availability changed. Choosing again." }
       const starting = t3.start(s, p, { questId: quest, title: x.title, base, branch, model: runModel, message: prompt(files, extra), sound: soundOpt,
+        guard: x.reviewGuard,
         ...(submission && { guard: submission.guard, beforeSubmit: async () => {
           // The intent is written synchronously, before durable confirmation.
           const confirming = submission.beforeSubmit()
@@ -480,6 +483,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     } catch (e) {
       if (x.task && get("task", x.task.id)?.quest !== quest) return { wait: "The task changed." }
       if (missing()) return changed
+      if (x.reviewGuard && e instanceof t3.SendCancelled) return { wait: "The review candidate changed." }
       const refused = submission && e instanceof t3.WorkerStartRefused
       const failure = modelFailure(message(e), runModel)
       if (submission) {
