@@ -28,7 +28,7 @@ import type { Message, Project, Quest, User } from "../../src/types.ts"
 import { citeAllowedInChat, citeAttr, placeFloatButton, readCiteSource } from "../../src/web/cite.tsx"
 import { parseDraftCite, parseDraftCites, toWireCite } from "../../src/web/outbox.ts"
 import { coldCitations } from "../cite-cold.ts"
-import { contrastScript, eq, need, parseShotsDir, selectSubstring, seen } from "../cite-helpers.ts"
+import { contrastScript, eq, need, parseShotsDir, selectSubstring } from "../cite-helpers.ts"
 import { tapVisible, touchPoint } from "../cite-touch.ts"
 import { byKey, project as sampleProject } from "../made-up.ts"
 import { findChromium, startBrowser, startIchor, type SeedDoc } from "../page.ts"
@@ -611,16 +611,22 @@ try {
         eq(await page.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-msg="m-deep-005"]'))`), false, "m-deep-005 must not be loaded initially")
         const hashBefore = await page.eval<string>(`location.pathname + location.hash`)
         await page.eval(`document.querySelector('.gchat-item[data-msg="m-deep-cite-old"] .cite-card-main').click()`)
-        await page.waitFor(`Boolean(document.querySelector('.gchat-item[data-msg="m-deep-005"]')) && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "older >300 message loaded and lit up")
-        const oldLit = await seen(page, `[...(CSS.highlights.get("ichor-cite") ?? [])].map(r => r.toString()).join(" ")`, "the lit words")
-        need(oldLit.includes("cobalt-star-7731"), `old message highlight wrong: ${oldLit}`)
+        await page.waitFor(`(() => {
+          const target = document.querySelector('.gchat-item[data-msg="m-deep-005"]')
+          const ranges = [...(CSS.highlights?.get("ichor-cite") ?? [])]
+          return target && ranges.some(r => target.contains(r.startContainer)) &&
+            ranges.map(r => r.toString()).join(" ").includes("cobalt-star-7731")
+        })()`, "Highlight cobalt-star-7731 in the newly opened message")
         eq(await page.eval<string>(`location.pathname + location.hash`), hashBefore, "local cite jump must keep hash so Back works")
 
         // 2e. Jump to quest card `built` -> unfolds quest card and lights up exact words!
         await page.eval(`document.querySelector('.gchat-item[data-msg="m-deep-cite-built"] .cite-card-main').click()`)
-        await page.waitFor(`Boolean(document.querySelector('.gchat-qrow[data-quest="q-deep-done"] .gchat-qfold-built')) && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "quest card unfolded and built passage lit")
-        const builtLit = await seen(page, `[...(CSS.highlights.get("ichor-cite") ?? [])].map(r => r.toString()).join(" ")`, "the lit words")
-        need(builtLit.includes("Shipped the forged iron rail cleanly."), `quest built highlight wrong: ${builtLit}`)
+        await page.waitFor(`(() => {
+          const target = document.querySelector('.gchat-qrow[data-quest="q-deep-done"] .gchat-qfold-built')
+          const ranges = [...(CSS.highlights?.get("ichor-cite") ?? [])]
+          return target && ranges.some(r => target.contains(r.startContainer)) &&
+            ranges.map(r => r.toString()).join(" ").includes("Shipped the forged iron rail cleanly.")
+        })()`, "Highlight Shipped the forged iron rail cleanly. in the newly opened quest card")
 
         // 2f. Fallback when CSS Custom Highlight API is missing -> uses data-flash="true" on whole item!
         await page.eval(`(() => { window.__origHighlight = window.Highlight; window.Highlight = undefined; })()`)

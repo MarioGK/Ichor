@@ -66,7 +66,15 @@ async function exercise(page: PageHandle, width: number, height: number, serve: 
     requests.add(path)
     if (asset && /\.(js|css)$/.test(path) && !chunks.has(path)) chunks.set(path, asset.text())
   })
-  const wait = (expr: string, label = expr) => page.waitFor(expr, tag + " " + label)
+  const wait = async (expr: string, label = expr) => {
+    // A navigation can replace the execution context during the first DOM poll.
+    // Only retry the observation, never the click or history operation.
+    try { await page.waitFor(expr, tag + " " + label) }
+    catch (error) {
+      if (!(error instanceof Error) || !error.message.includes("Inspected target navigated or closed")) throw error
+      await page.waitFor(expr, tag + " " + label)
+    }
+  }
   const ready = (selector: string) => wait(`[...document.querySelectorAll(${JSON.stringify(selector)})].some(el => el.getClientRects().length)`, selector)
   const click = async (selector: string, text = "") => {
     const button = `[...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.getClientRects().length && !b.disabled && b.textContent.includes(${JSON.stringify(text)}))`
@@ -127,6 +135,15 @@ async function exercise(page: PageHandle, width: number, height: number, serve: 
       assert.ok(await page.eval(`(() => { const el = ${select(chat)}, r = el.getBoundingClientRect()
         return r.top >= 0 && r.bottom <= innerHeight && el === document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
           && parseFloat(getComputedStyle(el).fontSize) >= 16 })()`), tag + " composer")
+      assert.ok(await page.eval(`(() => {
+        const field = ${select(chat)}, style = getComputedStyle(field)
+        const ctx = document.createElement("canvas").getContext("2d")
+        ctx.font = style.fontSize + " " + style.fontFamily
+        // The file picker and microphone leave a 96px field on a 360px phone.
+        const width = innerWidth === 360 ? Math.min(96, field.clientWidth) : field.clientWidth
+        return field.placeholder && ctx.measureText(field.placeholder).width <=
+          width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      })()`), tag + " full message prompt fits on one line")
     }
     live.say("project", god("beacon", { name: "Beacon" }))
     live.say("message", { id: "unread", project: "beacon", from: "god", text: "New beacon report", at: now })
@@ -222,13 +239,13 @@ async function exercise(page: PageHandle, width: number, height: number, serve: 
     live.say("quest", quest(3, "beacon", "working", { id: "foreign", title: "Other workspace" }))
     await open("/harbor/1/proof", proof)
     for (const path of [...bookmarks, "/#w/harbor/city/old/q1", "/harbor/city/old/q1"]) {
-      await page.eval(`location.assign(${JSON.stringify(path)})`)
+      await page.navigate(live.url + path)
       const linked = path.endsWith("/q1")
       const destination = linked ? "/harbor/1" : "/harbor/chat"
       const surface = linked ? '.gq-page[data-quest=q1][data-tab=quest]' : chat
       await wait(`!location.hash && location.pathname === "${destination}" && ${select(surface)} && !${select(proof)}`, path)
       await inspect()
-      await page.eval("history.back()")
+      await page.eval("setTimeout(() => history.back(), 0)")
       await wait(`location.pathname === "/harbor/1/proof" && ${select(proof)}`, path + " one Back")
     }
     await open("/harbor/chat/welcome", ".gchat-item[data-msg=welcome]")
