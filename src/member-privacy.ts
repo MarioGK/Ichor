@@ -2,6 +2,7 @@
 import { fallbackMessage, stopped } from "./leftovers.ts"
 import { fitAddText, standsInMarkdown } from "./cite.ts"
 import { clean, questFormatter, whole } from "./quest-text.ts"
+import { decisionEvent } from "./quest-decision-view.ts"
 import { hide } from "./secret.ts"
 import { all, get } from "./store.ts"
 import type { Cite, Message, Quest } from "./types.ts"
@@ -314,7 +315,12 @@ export function memberText(q: Quest): SharedText {
     words: q.words?.map(w => pieces.words.get(w) ?? neutral),
     notes: q.notes?.filter(id => knownNote(id, q.project)),
     better,
-    events: q.events?.map(({ direct: _, ...e }) => e.what === "added" && e.why ? { ...e, why: pieces.events.get(e.why) ?? neutral } : e),
+    events: q.events?.map(({ direct: _, ...e }) => {
+      if (e.what !== "added") return decisionEvent(e, false)
+      if (!e.why) return decisionEvent(e, false, true)
+      const why = pieces.events.get(e.why)
+      return decisionEvent({ ...e, why: why ?? neutral }, false, why !== e.why)
+    }),
   }
   projected.set(q, result)
   return result
