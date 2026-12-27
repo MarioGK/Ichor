@@ -617,6 +617,49 @@
   white-space: nowrap;
 }
 
+.gchat-msg-author:has(.gchat-msg-answer) {
+  flex-wrap: wrap;
+  align-items: baseline;
+  row-gap: var(--space-hair);
+}
+
+.gchat-msg-author:has(.gchat-msg-answer) > :first-child {
+  align-self: center;
+}
+
+.gchat-msg-answer {
+  display: inline;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text-2);
+  font-size: var(--size-2);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.gchat-msg-author .gchat-msg-answer-name,
+.gchat-msg-answer-name {
+  display: inline;
+  font: 700 var(--size-2)/1.35 var(--font-body);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+.gchat-msg-answer-role {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.gchat-msg-answer-action {
+  color: var(--done-ink);
+  font-weight: 650;
+}
+
 .gchat-msg-time {
   margin-left: auto;
   font-family: var(--mono);

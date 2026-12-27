@@ -10,6 +10,7 @@ import { quickAnswers } from "./quick-answer.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
+import { conversationAnswerOf } from "./conversation-answer.ts"
 import { localOutcomes, localReference } from "./conversation-target.ts"
 import { all, get, listen } from "./store.ts"
 import type { VoiceMedia } from "./voice-intent.ts"
@@ -386,6 +387,14 @@ function visibleMessage(s: Seen, m: Message) {
     && ![m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))
 }
 
+function visibleConversationEntry(s: Seen, m: Message) {
+  if (!visibleMessage(s, m) || !localOutcomes(m)) return false
+  for (const ref of [...(m.re ? [m.re] : []), ...(m.cites ?? [])]) {
+    if (!localReference(m.project, ref) || (ref.message && !visibleMessage(s, get("message", ref.message)!))) return false
+  }
+  return true
+}
+
 /** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
 function messageOf(s: Seen, m: Message): Message {
   // A reply must survive both privacy filters unchanged, even when an earlier choice disappears.
@@ -506,13 +515,18 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
         const text = openPrompt(s, q.project, item).parts.map(part => part.text).join("\n")
         return { ...pick(m, "id", "project", "from", "quest", "question", "at"), asks: true, text } as Message
       }
-      if (!visibleMessage(s, m) || !localOutcomes(m)) return
-      for (const ref of [...(m.re ? [m.re] : []), ...(m.cites ?? [])]) {
-        if (!localReference(m.project, ref) || (ref.message && !visibleMessage(s, get("message", ref.message)!))) return
-      }
+      if (!visibleConversationEntry(s, m)) return
       // One's own words stay as one wrote them.
       const base = m.by === s.me.id ? messageOf(s, m) : once(s, "message", m, () => messageOf(s, m), m.re?.quest || m.cites?.length ? questMade : made)
-      const shown = m.projectAnswerTo && s.owned?.has(m.project) ? { ...base, projectAnswerTo: m.projectAnswerTo } : base
+      // Evidence and question visibility can change independently of this cached message.
+      const answer = conversationAnswerOf(m)
+      const ask = answer && m.re?.message && get("message", m.re.message)
+      let shown = base
+      if (answer && ask && visibleConversationEntry(s, ask)) {
+        const name = withoutCopiedTitles(m.project, unname(s, clean(answer.name)))
+        shown = { ...shown, conversationAnswer: { name, role: answer.role } }
+      }
+      if (m.projectAnswerTo && s.owned?.has(m.project)) shown = { ...shown, projectAnswerTo: m.projectAnswerTo }
       // Check the target outside the shared projection cache, including after access changes.
       if (!shown.became?.replyId) return shown
       const reply = get("message", shown.became.replyId)

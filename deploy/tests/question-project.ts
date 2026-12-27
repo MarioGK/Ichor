@@ -94,7 +94,10 @@ try {
     assert.equal(ownerAnswer(left, first(right).id, "wrong").ok, false)
     assert.equal(runWithOwnerSocket(me, "answer", { project: b.id, quest: left, question: first(left).id, text: "wrong" },
       () => answerQuestion(left, first(left).id, "wrong", "owner")).ok, false)
-    const member = { id: "member", owner: false, session: "" }
+    const member = { id: "member", owner: false, session: "member-session" }
+    privateTable<Record<string, unknown>>("sessions").set(member.session, {
+      hash: member.session, user: member.id, email: "m@example.invalid", via: "ts", until: Date.now() + 60_000,
+    })
     save("user", { id: member.id, role: "guest", name: "M", email: "m@example.invalid", at: 1 })
     savePeople(a.id, [member.id], [])
     const personal = save("message", { id: "personal", project: a.id, from: "god", to: member.id, asks: true, text: "Tea?", at: 2 })

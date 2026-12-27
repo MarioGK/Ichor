@@ -1,6 +1,7 @@
-/** Engine wording shared with browser schedules. */
+/** Engine wording shared by the server and the schedules page. */
 
-const LEGACY_ENGINE_RE = /t3\s*code|t3\.codes|t3(?:code)?:\/\/|\bthread\b|messages are gone|did not take the message:|did not answer for three minutes|did not take the question for three minutes|did not answer\.|open the thread|permission approval|waiting on (?:\d+|a) question|server [\w.-]+ is gone/i
+
+export const LEGACY_ENGINE_RE = /t3\s*code|t3\.codes|t3(?:code)?:\/\/|\bthread\b|messages are gone|did not take the message:|did not answer for three minutes|did not take the question for three minutes|did not answer\.|open the thread|permission approval|waiting on (?:\d+|a) question|server [\w.-]+ is gone/i
 
 /** Rewrites legacy engine-written mentions or links of T3 Code and raw provider failure wording in stored documents without touching a person's words. */
 export function scrubEngineText(text: string): string {

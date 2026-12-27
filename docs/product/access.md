@@ -27,7 +27,9 @@ Keep secrets in the appropriate settings. Each person has their own drafts and r
 
 Several people can be Owners of the same project. Only the permanent global owner can grant or revoke that role. The global owner always has access and cannot be demoted or removed, so every project keeps at least one Owner. Project ownership gives no authority over other workspaces, credentials, infrastructure or global administration.
 
-In **Settings → People**, the global owner sees **Member** and **Owner** beside each person who has joined. The selected button shows the saved role. The global owner’s own row is permanent. Pending invitations show the intended role and grant no access until the person joins.
+In **Settings → People**, the compact summary above the roster says Owners answer all questions including sensitive ones, approve releases and manage Members. Expand **Role details** (closed initially) for shared history, Member access, project boundaries, invitation powers, global-only role changes and permanent protection.
+
+The global owner sees **Member** and **Owner** beside each person who has joined. The selected button shows the saved role. The global owner’s own row stays compact with a single **Owner · Permanent** designation and no role or removal controls. Pending invitations show the intended role and grant no access until the person joins.
 
 - Choose **Owner** to let someone answer **all project questions**, including sensitive ones, alongside the global owner. They can also approve releases and manage Members in this project.
 - Choose **Member** to end those permissions while keeping access to shared chat and quests.
@@ -43,6 +45,14 @@ Promotion makes [pending and new questions](recovery.md#work-needs-a-person) ava
 
 Reinviting a former Owner defaults to Member. To restore ownership, the global owner must choose Owner again. To change a pending role, cancel the invitation and invite the person again. If they have already joined, change their role in People.
 
+### Visibility of conversation answers
+
+For a shared question from the God, the server accepts the first valid direct reply from a project Owner or the global owner, whether sent in chat or through **Inbox**. If the God asks a Member directly, only that Member can answer. Stale replies and submissions made with revoked permissions receive no credit. If someone else answers first, your draft stays saved.
+
+The [Answered label](../../src/web/game/chat.tsx) beside the reply identifies the person by name, distinguishes each project Owner from the global owner and shows the reply time. Only readers who can already see both messages see the label. It grants no additional Inbox access and reveals no private questions, hidden answer text, credentials or account emails.
+
+The [server](../../src/conversation-answer.ts) verifies the signed-in author and the link to the question the reply resolved. Ordinary messages, automated responses and older replies with ambiguous evidence stay unlabeled. See [answering in chat](conversation.md#who-answered-a-gods-question), [answer checks](../../deploy/tests/conversation-answer.ts) and [privacy checks](../../deploy/tests/conversation-answer-privacy.ts).
+
 ### How the server checks a role change
 
 The server checks each change against the current project. Invitations, cancellations and removals accept the current `peopleRev`. An Owner invitation requires it. With `people.add`, omitting `role` means Member. The server stores pending Owner addresses in `expectedOwners` until verified sign-in or cancellation. Older invitations without this field grant Member access.
@@ -53,7 +63,7 @@ The `people.role` order takes exactly the workspace ID (`project`), an existing 
 
 An old Owner entry for someone who has left gives them no access. The next membership or role change drops that entry in the same write, advancing the revision once. Rejected requests and choosing the current role leave the record untouched.
 
-See [PeopleView](../../src/web/settings/tabs/people.tsx), [server orders](../../src/orders/people.ts) and [access rules](../../src/access.ts). Focused checks cover the [browser role flow](../../deploy/tests/settings-page.ts), [invitations and membership](../../deploy/tests/people.ts), [People and release controls](../../deploy/tests/project-owner-controls.ts), [conflicting requests](../../deploy/tests/rights.ts) and [live revocation and restart](../../deploy/tests/project-owner-live.ts).
+See [PeopleView](../../src/web/settings/tabs/people.tsx), [server orders](../../src/orders/people.ts) and [access rules](../../src/access.ts). Focused checks cover the [browser role flow](../../deploy/tests/settings-page.ts), the [initial-viewport regression](../../deploy/tests/people-first-view.ts), [invitations and membership](../../deploy/tests/people.ts), [People and release controls](../../deploy/tests/project-owner-controls.ts), [conflicting requests](../../deploy/tests/rights.ts) and [live revocation and restart](../../deploy/tests/project-owner-live.ts).
 
 ## When a control is missing
 

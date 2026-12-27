@@ -1697,6 +1697,27 @@ async function reconcileSend(s: Server, r: Run, prior: ThreadShown, text: string
   })
 }
 
+/** Agent 37 freezes its T3 queue when the rental sleeps. Keep additions on
+ * the quest until the builder can receive them in a new turn. */
+export function rentalTask(r: Run, s = serverOf(r)) {
+  return !!s?.rented && !!r.branch && /^ichor\/q\d+-\d+-[a-z0-9]+$/.test(r.branch)
+}
+
+function pendingTurn(t: ShownThread) {
+  return t.queuedMessageCount || t.pendingMessageCount || t.pendingApprovalCount ||
+    [t.queuedMessages, t.pendingMessages, t.pendingRequests, t.pendingQuestionRequestIds, t.pendingApprovalRequestIds]
+      .some(items => items != null && (!Array.isArray(items) || items.length))
+}
+
+function guardFollowup(r: Run, s: Server, t: ShownThread, answers: boolean) {
+  if (answers || !rentalTask(r, s)) return
+  // A failed or completed first turn can hide a queued second run in 'thread show'.
+  if (t.threadId !== r.thread || t.branch !== r.branch || t.activeRunId !== null ||
+      t.runCount !== (r.seenCount ?? 0) + 1 ||
+      !["completed", "idle"].includes(t.status) || !endedWorker(t) || pendingTurn(t))
+    throw new SendCancelled("Waiting for the original worker turn to finish.")
+}
+
 async function sendCli(r: Run, text: string, s: Server, answers: boolean, initialBefore?: number, guard?: SendOpts["guard"], soundRequestId?: string, initialPending?: number, initialQIds?: string[]) {
   fits(text)
   let before = initialBefore
@@ -1708,6 +1729,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
     if ("thread" in d) {
       if (didArrive(d.thread, before, beforePending, beforeQIds)) return hear.unsure(r)
       throwIfAsking(d.thread, answers)
+      guardFollowup(r, s, d.thread, answers)
       if (guard && !(await guard(freshRunCount(d.thread)))) throw new SendCancelled()
       const { curPending, curQIds } = pendingInfo(d.thread)
       before ??= d.thread.runCount ?? 0
@@ -1784,6 +1806,7 @@ async function sendTurn(r: Run, text: string, sOrOpts?: Server | SendOpts, extra
     const d = await show(s, r.thread, 12)
     if ("thread" in d) {
       throwIfAsking(d.thread, !!opts?.answers)
+      guardFollowup(r, s, d.thread, !!opts?.answers)
       if (opts?.guard && !(await opts.guard(freshRunCount(d.thread)))) throw new SendCancelled()
       const { curPending, curQIds } = pendingInfo(d.thread)
       const before = d.thread.runCount
@@ -1967,15 +1990,59 @@ export async function retireReview(r: Run): Promise<void> {
 const STOP = "Stop now. The work was stopped by its owner. Do not go on with it, start nothing new, push nothing, and answer with one short sentence."
 /** Timings for waiting on a stopped thread to settle; replaceable in trials. */
 export const stopTiming = { pollMs: 10_000, waitMs: 30 * 60_000 }
-/**
- * T3 Code's command line cannot end a running turn, and cannot settle a running thread. So the thread is told to
- * stop, which it reads when its present turn ends, and it is settled once it is quiet.
- */
+/** STOP would be a second provider turn and could stay queued forever after
+ * a quota failure. Target only the exact active turn. Refusal keeps its disk. */
+async function stopRentalTask(r: Run, s: Server): Promise<Settled> {
+  const uncertain = { ok: false, why: "The worker turn could not be confirmed stopped." }
+  const same = () => {
+    const now = serverOf(r)
+    return now?.rented?.state === "awake" && now.rented.instance === s.rented?.instance &&
+      now.rented.made === s.rented?.made && now.agent?.joined === s.agent?.joined
+  }
+  if (!same()) return uncertain
+  const d = await writerDetails(s, r.thread), t = d?.thread
+  const count = (r.seenCount ?? 0) + 1
+  const id = t?.activeRunId
+  if (!same() || !t || !id || t.status !== "running" || t.branch !== r.branch || t.runCount !== count ||
+      !id.endsWith(`:ordinal:${count}`) || d?.messages?.at(-1)?.runId !== id ||
+      (t.latestRunId != null && t.latestRunId !== id) || t.pendingRequestCount !== 0 || pendingTurn(t) ||
+      !endedWorker({ ...t, status: "completed" })) return uncertain
+  const stop = await interruptWriter(s, r.thread, id)
+  if (stop.state !== "requested" || !same()) return { ...uncertain, why: stop.reason ?? uncertain.why }
+  const final = await writerDetails(s, r.thread), after = final?.thread
+  if (!same() || !after || after.branch !== r.branch || after.activeRunId !== null || after.runCount !== count ||
+      final?.messages?.at(-1)?.runId !== id || (after.latestRunId != null && after.latestRunId !== id) ||
+      after.pendingRequestCount !== 0 || pendingTurn(after) || !endedWorker(after)) return uncertain
+  return settle(r, s)
+}
+
+/** Other conversations request a stop, then wait for the thread to become quiet. */
 export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<void> {
   try {
     const first = await look(r, true)
     if (first.state === "unknown") {
       onSettled?.({ ok: false, why: first.why ?? "The server did not answer." })
+      return
+    }
+    const server = serverOf(r)
+    if (server && rentalTask(r, server)) {
+      if (first.state !== "busy" && first.state !== "asks") {
+        // A failed turn may have a queued STOP or an owner instruction behind it.
+        // Leave those records available to the original session and normal cleanup.
+        const d = await writerDetails(server, r.thread)
+        const t = d?.thread
+        if (!t || t.branch !== r.branch || t.activeRunId !== null || t.runCount !== (r.seenCount ?? 0) + 1 ||
+            t.status !== "completed" || !endedWorker(t) || pendingTurn(t) || d?.messages?.at(-1)?.role !== "assistant") {
+          onSettled?.({ ok: false, why: "The original worker still needs verification." })
+          return
+        }
+        const result = await settle(r, server)
+        onSettled?.(result)
+        return
+      }
+      const result = await stopRentalTask(r, server)
+      if (!result.ok) console.warn("Not stopped:", result.why)
+      onSettled?.(result)
       return
     }
     const canSend = first.state === "busy"
