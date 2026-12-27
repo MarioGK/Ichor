@@ -24,6 +24,20 @@ try {
     const party = "document.querySelector('.atlas-journey')"
     const distance = `parseFloat(getComputedStyle(${party}).offsetDistance)`
     const position = () => page.eval<number>(distance)
+    // Use the browser's native path length and the transformed button rect,
+    // independent of the placement sampler. This also catches CSS translations.
+    const footError = () => page.eval<number>(`(() => {
+      const button = ${party}
+      const map = button.closest(".atlas-heartland")
+      const bounds = map.getBoundingClientRect()
+      const scale = bounds.width / map.offsetWidth
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path")
+      path.setAttribute("d", JSON.parse(button.style.offsetPath.slice(5, -1)))
+      const foot = path.getPointAtLength(path.getTotalLength() * ${distance} / 100)
+      const r = button.getBoundingClientRect()
+      return Math.hypot(r.left + r.width / 2 - bounds.left - foot.x * scale,
+        r.top + r.height * 42 / 52 - bounds.top - foot.y * scale)
+    })()`)
     await page.waitFor("!!document.querySelector('.atlas-focus')")
     assert.equal(await page.eval(`!!${party}`), true, "a working party must travel on the map")
     // The Leader stays with the party, even while it waits for a worker.
@@ -48,6 +62,7 @@ try {
     }
     for (const width of [390, 360, 1440]) {
       await resize(width)
+      assert.ok(await footError() < 1, "feet stay on the rendered path at " + width)
       const center = await point()
       const hit = await page.eval(`document.elementFromPoint(${center.x}, ${center.y})?.closest("button")?.className`)
       assert.equal(hit, "atlas-journey", "party center at " + width)
@@ -91,6 +106,7 @@ try {
 
     live.change("task", "t1-1", { state: "done" })
     await page.waitFor(`${party}.hasAttribute('data-walking') && ${distance} > ${start}`, { interval: 20, label: "walk on part completion" })
+    assert.ok(await footError() < 1, "walking follows the rendered path")
     await page.waitFor(`!${party}.hasAttribute('data-walking')`, { label: "stop at checkpoint" })
     const built = await position()
     assert.ok(built > start)
@@ -166,7 +182,8 @@ try {
     live.change("quest", "q1", { state: "judging", judge: run("angel") })
     await page.waitFor(`${party}.querySelector('[data-role="angel"]') && ${distance} > ${built}`)
     live.change("quest", "q1", { state: "delivered", ended: Date.now() })
-    await page.waitFor(`${party}.dataset.state === 'delivered' && ${distance} === 84 && !${party}.hasAttribute('data-walking')`)
+    await page.waitFor(`${party}.dataset.state === 'delivered' && ${party}.dataset.checkpoint === '1' && Math.abs(${distance} - Number(${party}.dataset.slot)) < .001 && !${party}.hasAttribute('data-walking')`)
+    assert.ok(await footError() < 1, "delivered at a safe gate approach")
     const end = await position()
     assert.ok(end > built)
     await Bun.sleep(500)
