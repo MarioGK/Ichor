@@ -31,6 +31,7 @@ import { shopServers, shopBusy, shopJobs, shopOpen, shopWaiting } from "./shop.t
 import * as skills from "./skills.ts"
 import { all, get, remove, save, secret } from "./store.ts"
 import { park, stop } from "./t3.ts"
+import { protectedDisk, recordCopies, type Backup } from "./worker-backup.ts"
 import type { Project, Server, Settings } from "./types.ts"
 
 export { defaults } from "./rent-money.ts"
@@ -717,12 +718,14 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
   if (!s?.rented?.instance) return
   change(id, { on: false })
   // A machine that was never ready has nothing new to save, and keeps what was known before.
+  let copies: Backup[] = []
   let unsaved = s.rented.why
   if (s.rented.state === "awake") {
     // Saving the work is Ichor's own step, also when the machine's token is refused already.
     const pass = { origin, token: relay.issue(s.rented.instance, "park", patience + 60_000) }
     const r = await Promise.race([park(s, pass).catch(e => ({ ok: false, why: why(e) })), Bun.sleep(patience).then(() => ({ ok: false, why: "Saving the work took too long." }))])
     relay.revoke(s.rented.instance, "park")
+    if (r.ok && "copies" in r && r.copies) copies = r.copies
     unsaved = r.ok ? undefined : `It is kept: ${r.why ?? "its work could not be saved."}`
     if (how === "idle" && inUse(id)) return change(id, { on: true }, { idle_since: undefined })
   }
@@ -738,6 +741,7 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
     throw e
   }
   relay.revoke(s.rented.instance)
+  if (copies.length) recordCopies(s, copies)
 }
 
 async function leave(s: Machine) {
@@ -963,7 +967,7 @@ function laneTick(l: Lane, { p, upcomingWork, request }: Shortage, now: number, 
     }
   }
   // With its work saved an outdated one is ended at once, unless somebody still has a thread or open question there.
-  const old = list.find(s => s.rented.state === "leaving" || (s.rented.state === "asleep" && !s.rented.why && !busyRuns(s.id).length && !hasOpenQuestions(s.id)
+  const old = list.find(s => s.rented.state === "leaving" || (s.rented.state === "asleep" && !s.rented.why && !busyRuns(s.id).length && !hasOpenQuestions(s.id) && !protectedDisk(s.id)
     && (now - (s.rented.idle_since ?? now) > r.delete_days * 86_400_000 || ((outdated(s) || (otherSize(s) && !s.rented.recovered)) && !running(s.id).length))))
   if (old && ready) return step(l, () => leave(old))
 

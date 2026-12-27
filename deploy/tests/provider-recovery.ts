@@ -29,11 +29,16 @@ mkdirSync(join(home, "userdata"))
 const db = new Database(join(home, "userdata/statev2.sqlite"), { create: true })
 const prefix = "orchestration_v2_projection_"
 db.exec(`
+  CREATE TABLE projection_projects(project_id, workspace_root, deleted_at);
+  CREATE TABLE ${prefix}threads(thread_id, project_id, deleted_at, payload_json);
+  CREATE TABLE ${prefix}runtime_requests(thread_id, status);
+  CREATE TABLE ${prefix}provider_threads(thread_id, payload_json);
   CREATE TABLE ${prefix}runs(thread_id,run_id,ordinal,status);
   CREATE TABLE ${prefix}run_attempts(thread_id,run_id,attempt_id,root_node_id,status,provider_turn_id);
   CREATE TABLE ${prefix}provider_turns(thread_id,run_attempt_id,node_id,provider_turn_id,status);
   CREATE TABLE ${prefix}turn_items(thread_id,run_id,provider_turn_id,turn_item_id,ordinal,type,status,updated_at,payload_json);
 `)
+db.run("INSERT INTO projection_projects VALUES('project',?,NULL)", [root])
 const model = "codex/gpt-6.3-astra:medium"
 const server = save("server", { id: "one", ssh: "worker.invalid", on: true,
   load: { online: true, at: Date.now(), cores: 8, load1: 0, freeGb: 12, totalGb: 16, diskGb: 100 } })
@@ -104,7 +109,7 @@ byAgent.run = async (_, script, env, input) => {
     assert.equal(git(origin, "show", env.BASE!.replace(/^origin\//, "") + ":file"), "edit " + thread)
     return reply(JSON.stringify({ threadId: "replacement" }))
   }
-  assert.ok(script.includes("@writer") || script.includes("has_parked"), script.slice(-150))
+  assert.ok(script.includes("@writer") || script.includes("has_parked") || script.includes("statev2.sqlite"), script.slice(-150))
   if (env.SAVE) saves++
   const proc = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...process.env, ...env, HOME: home } })
   assert.equal(proc.status, 0, proc.stderr)
@@ -137,6 +142,7 @@ function setup(n: number, task: number, attempt: number, delay = 1_800_000, pend
   else t.run = { thread, server: server.id, model, started, branch, link: "", heard: 1 }
   save("quest", q)
   restart(t)
+  db.run(`INSERT INTO ${prefix}threads VALUES (?,'project',NULL,?)`, [thread, JSON.stringify({ branch, worktreePath: work })])
   db.run(`INSERT INTO ${prefix}runs VALUES (?,?,1,'running')`, [thread, turn(thread)])
   if (queued) db.run(`INSERT INTO ${prefix}runs VALUES (?,?,2,'queued')`, [thread, turn(thread, 2)])
   db.run(`INSERT INTO ${prefix}run_attempts VALUES (?,?,?,'root','running',?)`, [thread, turn(thread), thread, thread])
@@ -312,6 +318,73 @@ try {
   assert.equal(quest().why, undefined)
   assert.equal(interrupts + dispatches, 0)
   console.log("Quota deadline retained, then cleared on progress", reset)
+  // A completed assistant response can be a pure quota error. Re-read the
+  // exact message, inventory, terminal state and files before releasing it.
+  const t = setup(57, 2, 0)
+  const run = t.run!, q = quest(), revision = "a".repeat(16)
+  const draining = save("server", { ...get("server", run.server)!, on: false, agent: { joined: 1, connected: true },
+    rented: { project: p.id, instance: "draining", state: "awake", made: 1, drain: true } })
+  const observed = "You hit your usage limit."
+  let fault = "", copies = 0, confirmations = 0
+  const quotaRow = { threadId: run.thread, projectId: "workspace", title,
+    worktreePath: "/work", status: "completed", runCount: 1, latestRunId: turn(thread), activeRunId: null,
+    branch: run.branch, createdAt: "2026-01-01", updatedAt: "2026-01-02", pendingRequestCount: 0 }
+  const ok = (out: string) => ({ ok: true, out, err: "" })
+  byAgent.run = async (s, script, env) => {
+    assert.equal(s.id, run.server)
+    if (script.includes("thread list")) return ok(JSON.stringify([quotaRow]))
+    if (script.includes("thread show")) {
+      const first = !!env.PROVIDER_SIGNAL
+      const text = !first && (fault === "answer" || (fault === "late" && copies))
+        ? '{"done":true}' : observed
+      const message = { role: !first && fault === "user" ? "user" : "assistant", text,
+        runId: !first && fault === "old" ? "older" : turn(thread) }
+      return ok(JSON.stringify({ thread: { ...quotaRow,
+        ...(!first && fault === "pending" && { pendingApprovalCount: 1 }),
+        ...(!first && fault === "active" && { activeRunId: "other" }),
+        ...(!first && fault === "rerun" && { runCount: 2 }) }, messages: [message] }))
+    }
+    if (script.includes("statev2.sqlite")) {
+      confirmations++
+      if (fault === "queued") return ok("")
+      return ok("@terminal " + (fault === "revision" && copies ? "f".repeat(16) : revision))
+    }
+    if (script.includes("@writer")) {
+      if (env.SAVE) {
+        copies++
+        return ok(fault === "backup" ? "" : "@saved " + "b".repeat(40))
+      }
+      return ok("@writer " + "c".repeat(64) + " changed " + (copies ? "b".repeat(40) : "none"))
+    }
+    throw Error("Recovery must not dispatch or interrupt a worker")
+  }
+  const checkQuota = async () => {
+    copies = confirmations = 0
+    looks.delete(run.thread)
+    save("task", t)
+    await tick()
+    return read()
+  }
+  for (fault of ["old", "user", "answer", "active", "pending", "rerun", "backup", "late", "queued", "revision"]) {
+    const task = await checkQuota()
+    assert.equal(task.state, "running", fault)
+    assert.equal(task.providerRecovery?.attempts, 0, fault)
+  }
+  fault = ""
+  const released = await checkQuota()
+  assert.equal(released.state, "waiting", released.providerRecovery?.why)
+  assert.equal(released.providerRecovery?.attempts, 1)
+  assert.equal(released.parked?.verifyTerminal, true)
+  assert.equal(copies, 1)
+  assert.equal(confirmations, 3)
+  assert.equal(workerSlot(p, q, released).eligible(draining, model), false)
+  save("server", { ...draining, agent: { ...draining.agent!, connected: false } })
+  assert.equal((await checkQuota()).state, "running")
+  assert.equal(copies, 0)
+  save("server", { ...draining, on: true, rented: undefined, agent: undefined })
+  assert.equal((await checkQuota()).state, "waiting")
+  assert.equal(copies, 1)
+  console.log("A completed quota-only turn on a connected draining worker was saved and requeued once. Changed answers, pending work and disconnects stayed protected.")
 } finally {
   byAgent.run = undefined
   db.close()

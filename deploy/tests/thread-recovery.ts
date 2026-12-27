@@ -95,11 +95,11 @@ if (child) {
 
 const { care } = await import("../../src/care.ts")
 const restored: string[] = []
-let allowOwner = false
+let allowOwner = false, allowCare = false
 byAgent.run = async (_, script, env) => {
   if (!script.includes("thread unsettle")) throw new Error("Unexpected operation")
   restored.push(env.ID!)
-  return allowOwner && env.ID === "owner" ? success() : failure
+  return (env.ID === "owner" ? allowOwner : allowCare) ? success() : failure
 }
 
 assert.equal(current().state, "running")
@@ -143,6 +143,22 @@ assert.deepEqual(retryOnly.threads, expected.slice(0, 1))
 assert.deepEqual(restored, ["care"])
 assert.match(retryOnly.why!, /^Ichor restarted during this run\. Could not bring back: .*care.*busy/)
 assert.match(retryOnly.why!, /Removed folders do not come back\.$/)
+
+for (const state of ["done", "failed"] as const) {
+  const r = save("routine", { id: state, project: "", kind: "threads", state, at: now, threads: expected })
+  restored.length = 0
+  allowCare = false
+  const partial = await takeBackThreads(r)
+  assert.equal(partial.state, state, "Partial Take back must remain retryable")
+  assert.deepEqual(partial.threads, expected.slice(0, 1))
+  assert.deepEqual(restored, ["care", "owner"])
+  restored.length = 0
+  allowCare = true
+  const complete = await takeBackThreads(partial)
+  assert.deepEqual(restored, ["care"])
+  assert.equal(complete.state, "undone")
+  await assert.rejects(takeBackThreads(complete), /nothing to take back/)
+}
 
 // The restored owner thread still looks quiet on the next pass.
 const attempts: string[] = []

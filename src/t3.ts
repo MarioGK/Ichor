@@ -2,6 +2,7 @@
 import { pickScheduleModel, supportedRoutineModel } from "./schedule-model.ts"
 import { projectProvider } from "./project-providers.ts"
 import { isFlash } from "./model-sets.ts"
+import { flashImageDiagnostic, type ErrorActivity } from "./flash-image-failure.ts"
 import { reviewBranch } from "./angel-review.ts"
 import { onlyEarlierWorkers } from "./prior-worker.ts"
 import { mcpEndpointScript } from "./t3-mcp.ts"
@@ -254,6 +255,7 @@ export type ThreadMessage = {
 }
 
 type ShownThread = {
+  latestRunId?: string | null
   activeRunId?: string | null
   threadId?: string
   projectId?: string
@@ -282,16 +284,18 @@ export type ThreadShown = {
   provider?: ProviderSignal
   thread: ShownThread
   messages?: ThreadMessage[]
+  items?: ErrorActivity[]
+  activity?: ErrorActivity[]
   error?: unknown
 }
 
 /** Ownership needs a fresh, strict show, never the cached worker feed. */
 export async function writerDetails(s: Server, id: string, observe = false) {
-  const d = await show(s, id, 1, 20_000, true, observe)
+  const d = await show(s, id, 1, 20_000, "writer", observe)
   if ("thread" in d && d.thread.threadId === id && Array.isArray(d.messages)) return d
 }
 
-async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict = false, observe = false): Promise<ThreadShown | Ran> {
+async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict: boolean | "writer" = false, observe = false): Promise<ThreadShown | Ran> {
   // One remote request, with optional read-only evidence after a successful show.
   const command = `"$T3" thread show "$ID" --messages "$N" --json`
   const env: Record<string, string> = { ID: thread, N: `${messages}` }
@@ -306,7 +310,12 @@ async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict
     if (strict && evidence?.runId !== undefined && evidence.runId !== d.thread.activeRunId) return r
     d.provider = !d.thread.threadId || d.thread.threadId === thread ? providerSignal(evidence, d.thread.runCount) : undefined
   }
-  return d?.thread && (!strict || (r.ok && !r.lost && !d.error)) ? d : r
+  // A successful writer lookup can include the last failed turn’s provider error.
+  // A CLI error or evidence for another turn cannot authorize a handoff.
+  const failedTurn = strict === "writer" && d?.thread?.status === "failed" && !d.thread.activeRunId
+    && !!d.error && typeof d.error === "object" && !Array.isArray(d.error)
+    && (!("runId" in d.error) || (!!d.thread.latestRunId && d.error.runId === d.thread.latestRunId))
+  return d?.thread && (!strict || (r.ok && !r.lost && (!d.error || failedTurn))) ? d : r
 }
 
 /** Strict, uncached observation for the read-only worker audit. */
@@ -1351,12 +1360,16 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
       return await recover(undefined, routine && modelFailure(res.err, there) !== "other" ? res.err : undefined)
     }
 
+    let submittedReview = false
     let why = `The server ${s.id} does not list its threads.`
     for (let n = 1; n <= 3; n++) {
       // A start whose answer was lost may have worked. It is never repeated before the server has said that it did not.
       const there = await started(s, p, x.title, x.branch, replaceOld?.threadId, recoveredModel)
+      // Only recover a guarded review after this invocation actually sent its proof.
+      if (review && x.guard && (!x.guard() || (there && !submittedReview))) throw new SendCancelled()
       if (there) return finish(made(there.thread, there.link))
       if (there === null) {
+        submittedReview = true
         if (!hasSound || fallback !== undefined) {
           const res = await cliStart(fallback ?? message)
           if ("thread" in res) return res
@@ -1393,6 +1406,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
               // Only an explicit missing-project refusal permits another CLI start.
               // Keep the built words and delivery record across registration.
               fallback = groupLine(p, x.title) + tellShape(fbBody, p)
+              if (review && x.guard && !x.guard()) throw new SendCancelled()
               const cliRes = await cliStart(fallback)
               if ("thread" in cliRes) return cliRes
               why = cliRes.err
@@ -1693,9 +1707,13 @@ export async function look(r: Run, fresh = false): Promise<Look> {
   const server = serverOf(r)
   if (!server) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
   if (server.rented) {
-    if (!fresh) return pollRental(server, r, () => reallyLook(r))
+    // Draining turns off placement while the original writer still needs
+    // observation. Only use an established connection, never wake the rental.
+    const draining = server.rented.drain && server.rented.state === "awake" &&
+      server.load?.online && server.agent?.connected && !server.agent.revoked
+    if (!fresh && !draining) return pollRental(server, r, () => reallyLook(r))
     pollRental.invalidate(r.server, r.thread)
-    if (!server.on || server.rented.state !== "awake") return { state: "unknown", text: "", link: r.link }
+    if ((!server.on && !draining) || server.rented.state !== "awake") return { state: "unknown", text: "", link: r.link }
     try { return await reallyLook(r) }
     finally { pollRental.invalidate(r.server, r.thread) }
   }
@@ -1750,6 +1768,8 @@ async function reallyLook(r: Run): Promise<Look> {
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
   if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt, ...(d.provider && { provider: d.provider }) }
   if (status !== "completed" && status !== "idle") {
+    const image = isFlash(r.model) && flashImageDiagnostic(d)
+    if (image) return { state: "failed", text: "", link, runCount, updatedAt, why: "The agent failed.", diagnostic: image }
     const rawErr = errorText(d.error)
     if (GONE.test(rawErr)) {
       return { state: "failed", text, link, runCount, updatedAt, gone: "agent", why: "The agent is gone.", diagnostic: rawErr.slice(0, 300) }

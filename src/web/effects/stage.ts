@@ -1,4 +1,5 @@
 /** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
+import { inboxAccess, inboxCandidate, illustrateInbox } from "./inbox-moment.ts"
 import { captionMoment } from "./caption-queue.ts"
 import { liveSnapshot } from "../live.ts"
 import { parseRoute } from "../routes.ts"
@@ -947,6 +948,24 @@ export function takeWaiting(): MomentDetail[] {
   return waiting.flatMap(d => originals.get(d) ?? [d]).sort((a, b) => (arrival.get(a) ?? 0) - (arrival.get(b) ?? 0))
 }
 
+// Keep the picture and words together, even when the card is in view.
+// Neither the card nor the editor should receive a separate scene or mask.
+function presentInbox(detail: MomentDetail) {
+  if (!inboxAccess(detail)) {
+    metMoment(detail.name, "away")
+    return true
+  }
+  if (detail.name === "wound" && detail.repairCount) return true
+  const p = prefs()
+  if (!POWER[p.strength]) return launch(detail, middlePlace(), true)
+  captionMoment(detail, illustrateInbox)
+  recordStart(detail, reducedMotion(), p.sound)
+  metMoment(detail.name, "seen")
+  if (!detail.silent) playMomentSound(detail.name)
+  vibrateMoment(detail.name)
+  return true
+}
+
 /** The caller owns replay order, timing and delivery receipts. Never enter the foreground pump. */
 export function playReplay(detail: MomentDetail): boolean {
   if (document.hidden || !document.hasFocus()) return false
@@ -972,6 +991,7 @@ export function playReplay(detail: MomentDetail): boolean {
   if (detail.name === "delivered" && questElement(detail.questId)?.matches(".gq-page")) {
     detail = { ...detail, name: "live" }
   }
+  if (inboxCandidate(detail)) return presentInbox(detail)
   const place = findPlace(detail)
   if (place && launch(detail, place, true)) return true
   return launch(detail, middlePlace(), true)
@@ -1008,6 +1028,10 @@ export function triggerMoment(detail: MomentDetail) {
   }
   // A different God has no destination on this Atlas and must not delay its queue.
   if (mapOpen()) return dropped([detail], "away")
+  if (inboxCandidate(detail)) {
+    presentInbox(detail)
+    return
+  }
   // On its own page a quest goes live in a way of its own.
   if (detail.name === "delivered" && detail.questId && (detail.count ?? 1) === 1 && questElement(detail.questId)?.matches(".gq-page")) detail = { ...detail, name: "live" }
   enqueue(detail)

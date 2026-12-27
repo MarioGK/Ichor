@@ -1282,7 +1282,7 @@ try {
       inp.dispatchEvent(new Event("input", { bubbles: true }));
     })()`)
     await Bun.sleep(80)
-    const searchCount = await evalPage<number>(`document.querySelectorAll("[data-quest]").length`)
+    const searchCount = await evalPage<number>(`document.querySelectorAll(".gb-deck [data-quest]:not([data-motion-caption])").length`)
     need(searchCount === 1, `Search for 'chime' expected 1 quest, got ${searchCount}`)
     await evalPage(`document.querySelector(".gb-search-clear").click()`)
     await Bun.sleep(60)
@@ -1293,7 +1293,7 @@ try {
       sel.dispatchEvent(new Event("change", { bubbles: true }));
     })()`)
     await Bun.sleep(80)
-    const kestrelCount = await evalPage<number>(`document.querySelectorAll("[data-quest]").length`)
+    const kestrelCount = await evalPage<number>(`document.querySelectorAll(".gb-deck [data-quest]:not([data-motion-caption])").length`)
     need(kestrelCount >= 1 && kestrelCount < 20, `Leader filter Kestrel expected subset, got ${kestrelCount}`)
     await evalPage(`(() => {
       const sel = document.querySelector(".gb-select");

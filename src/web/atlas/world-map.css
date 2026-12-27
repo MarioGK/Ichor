@@ -217,6 +217,11 @@
   pointer-events: none;
 }
 
+/* Use compact metrics so system font descenders fit the measured line height. */
+.atlas-map[data-size="tight"] :is(.atlas-city-body, .atlas-citadel-body) {
+  font-family: Arial, "Liberation Sans", sans-serif;
+}
+
 .atlas-city-name,
 .atlas-citadel-name,
 .atlas-citadel-caption,
@@ -283,6 +288,17 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.atlas-flow-note[data-grid] {
+  padding: 0 var(--space-1);
+  left: calc(var(--tap) + var(--space-4));
+  right: calc(3 * var(--tap) + var(--space-4));
+  bottom: var(--space-1);
+  min-height: var(--tap);
+  display: grid;
+  align-items: center;
+  white-space: normal;
+  text-align: center;
 }
 .atlas-flow-note[data-tone="you"] {
   border-left-color: var(--gold);
@@ -385,6 +401,7 @@
 .atlas-controls .atlas-ctrl-zoom {
   font-size: var(--size-5);
   font-weight: 700;
+  line-height: 1.35;
 }
 
 .atlas-controls .atlas-ctrl[data-kind]:disabled {
@@ -598,8 +615,8 @@
 }
 
 .atlas-cathedral[data-tone="wait"] {
-  border-color: var(--gold-border);
-  border-top-color: var(--ask);
+  border-color: var(--wait-border);
+  border-top-color: var(--wait);
 }
 
 .atlas-cathedral[data-tone="failed"] {
@@ -637,7 +654,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: var(--space-hair);
   padding: 0;
   white-space: nowrap;
   pointer-events: none;
@@ -654,15 +671,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: calc(var(--space-1) + var(--space-hair));
   font-variant-numeric: tabular-nums;
 }
 
 .atlas-cathedral-cue {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  font-size: 12px;
+  gap: var(--space-half);
+  font-size: inherit;
   font-weight: 650;
   line-height: 1;
 }
@@ -677,7 +694,7 @@
 }
 
 .atlas-cathedral-cue[data-kind="waiting"] {
-  color: var(--ask);
+  color: var(--wait);
 }
 
 .atlas-cathedral-cue[data-kind="failed"] {

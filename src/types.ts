@@ -377,7 +377,7 @@ export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
   routineModel?: string
-  routineLaunch?: { server: string; branch: string; title: string; model: string }
+  routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
   id: string
   /** The workspace whose God is meant. */
   project: string
@@ -428,6 +428,8 @@ export type Message = {
   questChat?: string
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string
+  /** Snapshot of the cleanup restriction when this occurrence was queued. */
+  tidyOnly?: true
   /** The owner explicitly started this routine with Run now. */
   manualHabit?: true
   /** A suggestion from nightly care. Only for the owner. */
@@ -510,6 +512,8 @@ export type ProofCache = "fresh" | "store" | "inflight" | "server"
 /** One command run made by Ichor itself at a commit. */
 export type ProofRun = {
   key: string
+  /** Exact main revision exposed as origin/<branch> in this checkout. */
+  comparisonMain?: string
   /** Actual checked-out commit SHA (or ref if unresolved). */
   commit: string
   /** Requested checkout ref or commit before git resolution. */
@@ -933,7 +937,7 @@ export type Quest = {
   /** Findings from the Judge and short check, kept in full with lasting numbers. */
   findings?: Finding[]
   /** Must findings that no repair task has got yet (kept when stuck on rounds). */
-  left?: { findings: number[]; files?: string[] }
+  left?: { findings: number[]; files?: string[]; tested?: boolean }
   /** Number of the quest made from open "later" findings. */
   laterQuest?: number
   /** What a quest that only looks found. `built` is `short`. */
@@ -1039,7 +1043,7 @@ export type Media = { id: string; name: string; type: string; size: number; by: 
 /** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
 export type Routine = {
   routineModel?: string
-  routineLaunch?: { server: string; branch: string; title: string; model: string }
+  routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
   id: string
   project: string
   kind: "tidy" | "improve" | "fresh" | "threads"
@@ -1064,7 +1068,7 @@ export type Routine = {
 
 export type When = { days: number[]; at: string } | { days: number[]; every: number; from?: string; to?: string }
 /** One recurring wish of the owner, sent to the workspace's God on schedule. */
-export type Habit = { model?: string; id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
+export type Habit = { tidyOnly?: true; model?: string; id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
 
 export type TodoWhen = { now: true } | { at: number } | { after: string } | { with: string }
 export type TodoDueWhy = "now" | "time" | "live" | "stopped" | "old"

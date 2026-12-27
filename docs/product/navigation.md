@@ -33,7 +33,9 @@ With effects enabled, every animation on the map or a quest card, including prog
 
 **Question requested** means someone needs an answer. **Plan approval requested** asks whether work can begin. **Release approval requested** asks whether it can go live. **Broken** signals a failure, **Stuck** means work is blocked and **Waiting** means a prerequisite such as a free server is pending. Open the quest for the next step available to you. See the [state mapping checks](../../deploy/tests/effect-transition-labels.ts) and [caption recordings](../../deploy/tests/effect-caption-page.ts) for Chromium and WebKit at 360, 390 and 1440 px.
 
-[Queued captions](../../src/web/effects/caption-queue.ts) give you [time to read each event](../../deploy/tests/effect-caption-queue.ts) even when animations start just 700 ms apart. If you switch tabs or the window loses focus, the reading timer pauses until you return. You can keep working as the next animation starts.
+[Queued captions](../../src/web/effects/caption-queue.ts) give you [time to read each event](../../deploy/tests/effect-caption-queue.ts) even when animations start just 700 ms apart. If you switch tabs or the window loses focus, the reading timer pauses until you return. One [floating notice](../../src/web/effects.css) appears above the bottom controls. The map, sidebar and header [stay in place](../../deploy/tests/caption-position.ts). When the Angel returns work and reports problems at the same time, one notice describes both.
+
+In the Inbox, a finding, return for repair or stalled quest shows one [illustrated notice](../../src/web/effects/inbox-moment.ts) with its state, quest and explanation, whether its card is visible or offscreen. [Phone and desktop checks](../../deploy/tests/inbox-moments-page.ts) cover an open draft, focus, reduced motion and overlapping arrivals.
 
 ## Quick actions
 

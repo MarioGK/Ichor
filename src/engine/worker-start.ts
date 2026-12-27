@@ -2,6 +2,7 @@ import { interruptLegacyCheck, legacyUnclaimed, lookupReceipt, originOf } from "
 import { openQuestionForThread, unsentAnswerForThread, wordsTotal } from "../ask.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { sending } from "../thread-sending.ts"
+import { sleepingCopy } from "../worker-backup.ts"
 import { reconcileWriter } from "./worker-ownership.ts"
 import { isIll } from "../ill.ts"
 import type { Wait } from "../models.ts"
@@ -12,6 +13,7 @@ import { stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Run, Server, Task } from "../types.ts"
 import type { Kept, KeptTask } from "./kept.ts"
+import { terminalRevision, previousWorkerWait } from "./worker-terminal.ts"
 
 export type Selection = Pick<Task, "model" | "modelSource" | "modelWhy" | "rule" | "stands">
 export type WorkerStart = Pick<Run, "server" | "model" | "here" | "picked" | "went"> & {
@@ -93,7 +95,8 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       if (recovery && t?.run) {
         const now = quest(), thread = t.run.thread
         if (!now || !t.run.ended || recovery.stop || recovery.thread !== thread || recovery.started !== t.run.started ||
-            recovery.server !== t.run.server || recovery.branch !== t.run.branch || !recovery.runId ||
+            recovery.server !== t.run.server || recovery.branch !== t.run.branch ||
+            (!recovery.runId && !(t.parked?.verifyTerminal && sleepingCopy(p, t))) ||
             wordsTotal(now) !== data.had || sending.has(thread) || openQuestionForThread(now, thread) ||
             unsentAnswerForThread(now, thread) || unsentCorrectionForThread(now, thread)) return false
       }
@@ -129,6 +132,10 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       record.phase = "submit"
       write(record)
       try { await confirm() } catch { throw new t3.SendCancelled("Waiting for storage to confirm the worker start.") }
+      if (t?.parked?.verifyTerminal) {
+        const revision = await terminalRevision(p, t, true)
+        if (!revision || !record.branch.endsWith(revision)) throw new t3.SendCancelled(previousWorkerWait.wait)
+      }
       if (!owns() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
       submitted = true
     }

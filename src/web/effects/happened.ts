@@ -50,7 +50,11 @@ export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<
     const before = open(old.findings), after = open(q.findings)
     const found = [...after].filter(n => !before.has(n)).length, healed = [...before].filter(n => !after.has(n)).length
     if (healed) list.push({ ...at, name: "healed", count: healed })
-    if (found) list.push({ ...at, name: "wound", count: found })
+    if (found) {
+      const back = list.find(m => m.name === "back")
+      if (back) back.repairCount = found
+      list.push({ ...at, name: "wound", count: found, ...(back && { repairCount: found }) })
+    }
   }
   if (q.state === "delivered" && old?.state !== "delivered") {
     list.push({ ...at, name: "delivered", ended: q.ended, delivery: true, ...(q.report ? { report: true } : {}) })

@@ -1,6 +1,7 @@
 /**
  * Slow-step and silent-end watching, plus asynchronous execution of pending slow-case decisions.
  */
+import { technicalRecovery } from "./technical.ts"
 import { recoverProvider } from "../engine/provider-recovery.ts"
 import { reopenQuest, tasksOf, type Kept, type KeptTask } from "../quests.ts"
 import { endedTwice, limitWords, quietFor, readLife, slowSteps, slowTiming, usualOf, type EndedStep, type SlowKind, type UsualSample } from "../slow.ts"
@@ -297,7 +298,7 @@ export function maybeOpenTwiceCase(
   const nextLooked = [...(cur.looked ?? []), picked.key].slice(-50)
   // Save help.case and looked in the SAME write so a restart never wakes twice for this case.
   const saved = save("quest", { ...cur, help: nextHelp, looked: nextLooked }) as Kept
-  ensureCaseWakeNote(p, saved, nextHelp, hCase)
+  if (!technicalRecovery(saved)) ensureCaseWakeNote(p, saved, nextHelp, hCase)
   return true
 }
 
@@ -368,11 +369,12 @@ export function slowWatchTick(
       }
       continue
     }
+    if (q.help.state === "asked" && q.help.question && technicalRecovery(q, q.help.question)) continue
     if (q.help.state === "looking") {
       const id = wakeNoteId(q.id, q.help.n)
       const note = get("message", id)
       if (!note) {
-        ensureCaseWakeNote(p, q, q.help, hCase)
+        if (!technicalRecovery(q)) ensureCaseWakeNote(p, q, q.help, hCase)
       } else if (note.note === "done" || (note.missed ?? 0) >= 3) {
         fallbackAsk(q.id, q.help.n)
       }

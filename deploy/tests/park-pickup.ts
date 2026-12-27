@@ -12,9 +12,10 @@ function git(...args: string[]) {
   assert.equal(r.exitCode, 0, r.stderr.toString())
   return r.stdout.toString().trim()
 }
-function pickup(lookup: string) {
+function pickup(lookup: string, race = "") {
   const script = `set -e
 git() {
+  ${race}
   if [ "$1" = ls-remote ]; then shift; ${lookup}; else command git "$@"; fi
 }
 ${PICKUP}`
@@ -46,12 +47,21 @@ try {
   assert.equal(git("--git-dir=remote.git", "rev-parse", "refs/heads/retry-parked"), git("rev-parse", "HEAD"))
   git("commit", "--allow-empty", "-m", "parked changes")
   git("push", "origin", "HEAD:refs/ichor/parked/thread")
+  const stale = pickup(lookup)
+  assert.notEqual(stale.exitCode, 0, "an existing pickup cannot swallow a newer parked change")
+  assert.equal(git("--git-dir=remote.git", "rev-parse", env.PARKED), git("rev-parse", "HEAD"))
   git("push", "origin", "--delete", "retry-parked")
   const snapshot = pickup(lookup)
   assert.equal(snapshot.exitCode, 0, snapshot.stderr.toString())
   assert.equal(snapshot.stdout.toString().trim(), "@from " + git("rev-parse", "HEAD"))
   assert.equal(git("ls-remote", "origin", env.PARKED), "")
-  console.log("Recovered merged, pushed and parked work. Failed remote stopped recovery.")
+  // A later save may win between checking the old pickup and retiring its ref.
+  git("push", "origin", "HEAD:" + env.PARKED)
+  git("commit", "--allow-empty", "-m", "late parked work")
+  const race = pickup(lookup, 'if [ "$1" = push ]; then command git push -q origin "HEAD:$PARKED"; fi')
+  assert.notEqual(race.exitCode, 0)
+  assert.equal(git("--git-dir=remote.git", "rev-parse", env.PARKED), git("rev-parse", "HEAD"))
+  console.log("Recovered merged, pushed and parked work. A failed remote, stale pickup and concurrent save all preserved the later ref.")
 } finally {
   rmSync(home, { recursive: true, force: true })
 }

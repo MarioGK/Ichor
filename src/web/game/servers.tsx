@@ -17,7 +17,7 @@ import type { Server, Settings, Task } from "../../types.ts"
 import { liveCounts, type AgentEntry } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { Icon } from "../icons.tsx"
-import { onAgent, order, useAllTasks, useLiveSlice, type AgentCode, type State } from "../live.ts"
+import { onAgent, order, useAllTasks, useLiveSlice, useOwn, type AgentCode, type State } from "../live.ts"
 
 type ServersLive = Pick<State, "me" | "wrong" | "project" | "quest" | "user" | "leader" | "routine" | "server" | "habit" | "message" | "settings">
 import { clock, day, go, money, questPath, span } from "../ui.tsx"
@@ -379,6 +379,8 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   }))
   const tasksStore = useAllTasks()
   const live = propLive ?? liveStore
+  const liveOwn = useOwn()
+  const ownUse = propOwn === undefined ? liveOwn : propOwn
   const tasks = propTasks ?? tasksStore
   const now = useClock(propNow)
   const tone = useArtTone()
@@ -717,7 +719,8 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
                     onOpenAgent={a => nav(a.href)}
                   />
                 ))}
-                <OwnServerCard own={propOwn} now={now} />
+                <OwnServerCard own={ownUse} now={now} />
+                {rented.length > 0 && (own.length > 0 || !!ownUse) && <div className="sv-rental-divider" aria-hidden="true" />}
                 {rented.map(s => (
                   <ForgeCard
                     key={s.id}

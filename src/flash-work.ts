@@ -3,7 +3,7 @@ import type { Quest, Task } from "./types.ts"
 
 // Workers on CLI Proxy can read text tool results only. Proof commands and
 // pictures collected independently by Ichor and the Angel aren't worker tools.
-const media = /\b(?:images?|screenshots?|pictures?|photos?|audio|recordings?|videos?|movies?|binar(?:y|ies)|multimodal|visual(?:ly)?|browser screenshots?|screen shots?|watch video|listen to|view[-_]image|pixels?|preview_screenshot|pdf|png|jpe?g|webp|gif|wav|mp[34]|webm|non[- ]text)\b/i
+const media = /\b(?:images?|screenshots?|pictures?|photos?|audio|recordings?|videos?|movies?|binar(?:y|ies)|multimodal|visual(?:ly)?|browser screenshots?|screen shots?|watch video|listen to|view[-_]image|input_image|pixels?|preview_screenshot|pdf|png|jpe?g|webp|gif|wav|mp[34]|webm|non[- ]text)\b/i
 const broad = /\b(?:repo(?:sitory)?[- ]wide|codebase|(?:entire|whole) (?:repo(?:sitory)?|project|system)|(?:all|every) (?:files?|modules?|components?|packages?)|unbounded|everything|across (?:the )?(?:repo(?:sitory)?|project))\b/i
 const difficult = /\b(?:complex|difficult|architecture|redesign|rewrite|overhaul|cross[- ](?:cutting|server)|concurren\w*|deadlocks?|race(?: conditions?)?|persistence|migrat\w*|security|auth(?:entication|orization)?|permissions?|secrets?|credentials?|billing|payments?|deployments?|production|merge(?: conflicts?| repairs?)?|rebase|benchmarks?|responsive layout|keyboard navigation)\b/i
 const research = /\b(?:research|investigate|trace|find|locate|list|inspect|read|review|summari[sz]e|compare|identify|document|explain|map|report|check|audit|scout)\b/i
@@ -17,7 +17,8 @@ export function safeFlashPath(path: string): boolean {
 export function textWork(t: Partial<Task>, q: Partial<Quest>): boolean {
   if (t.role === "repair" || ("merge" in t && t.merge) || ("retryMerge" in t && t.retryMerge)) return false
   if (q.media?.length) return false
-  const work = [t.title, t.brief, t.done_means].filter(Boolean).join("\n") || [q.title, q.goal].join("\n")
+  const scope = [t.title, t.brief, t.done_means].filter(Boolean).join("\n") || [q.title, q.goal].join("\n")
+  const work = [scope, t.why].join("\n")
   return !media.test(work.replace(/\b(?:the )?Angel (?:will |can |to )?(?:verify|check|review|inspect|capture|collect)\b[^.;\n]*/gi, ""))
 }
 

@@ -4,6 +4,7 @@
  */
 import { existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { touchFakeThread } from "../trial-kit.ts"
 
 export default async function (kit: any) {
   const {
@@ -483,11 +484,16 @@ export default async function (kit: any) {
       title: `[CARE] ${p.name}: Tidy up`, status: "completed", branch: "ichor/care-tb1", worktree: wtCare,
       createdAt: oldAt, updatedAt: oldAt,
     })
+    gitCmd(["branch", "ichor/care-tb2", "origin/main"], projDir)
     const tGoneLater = seedThread({
       threadId: "thr-tb-gone", projectId: t3Proj.id, projectDir: projDir,
       title: `[CARE] ${p.name}: Will vanish`, status: "completed", branch: "ichor/care-tb2",
       createdAt: oldAt, updatedAt: oldAt,
     })
+    for (const t of [tCare, tGoneLater]) {
+      store.save("routine", { id: t.threadId, project: p.id, kind: "tidy", state: "done", at: oldAt, ended: oldAt,
+        run: { server: "alpha", thread: t.threadId, link: t.link, branch: t.branch, model: t.model, started: oldAt, ended: oldAt } })
+    }
     const tOwn = seedThread({
       threadId: "thr-tb-own", projectId: t3Proj.id, projectDir: projDir,
       title: "PRIVATE_OWNER_TAKEBACK_TITLE", status: "completed",
@@ -498,13 +504,17 @@ export default async function (kit: any) {
 
     const res1 = await runThreadsNow()
     need(res1.state === "done" && res1.threads?.length === 3, `Expected 3 settled threads, got ${JSON.stringify(res1)}`)
+    // T3 updates the thread on settlement. Its folder is eligible on a later quiet pass.
+    touchFakeThread(tCare.threadId, new Date(oldAt).toISOString())
+    await runThreadsNow()
     need(!existsSync(wtCare), "Safe care worktree should be removed.")
 
     // Delete one settled thread file so unsettle fails for it and takeBack must report the failure.
     rmSync(`${t3Home}/threads/${tGoneLater.threadId}.json`)
 
     const undone = await schedules.takeBack(res1.id)
-    need(undone.state === "undone", `Expected undone routine, got ${JSON.stringify(undone)}`)
+    need(undone.state === "done" && undone.threads?.length === 1 && undone.threads[0]?.thread === tGoneLater.threadId,
+      `Only the failed restore must remain available for retry, got ${JSON.stringify(undone)}`)
     need(readFakeThread(tCare.threadId)?.settled === false, "Care thread must be unsettled by takeBack.")
     need(readFakeThread(tOwn.threadId)?.settled === false, "Owner thread must be unsettled by takeBack.")
     need(undone.why?.includes(tGoneLater.threadId) && /no longer available/i.test(undone.why), `takeBack must name failed thread and reason: ${undone.why}`)

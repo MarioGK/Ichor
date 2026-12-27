@@ -30,7 +30,7 @@ import { PartsMap } from "./parts-map.tsx"
 import { QuestPriorityLine } from "./priority.tsx"
 import { QuestLeft, QuestNow, QuietDevLine, type DevChip } from "./pulse.tsx"
 import { StepBreakdown } from "./shared.tsx"
-import { questSummary } from "./summary.ts"
+import { questSummary, RELEASE_APPROVAL } from "./summary.ts"
 import { QuestSummary } from "./summary.tsx"
 
 export function QuestActiveView({
@@ -198,6 +198,10 @@ export function QuestActiveView({
   const hasPulse = !isGoLive && (glance.now.length > 0 || glance.left.length > 0)
   const hasBattlefield = showFight || tasks.length > 0 || !!proofSection
   const liveSummary = questSummary({ q, tasks, glance, status, guest, connected })
+  const summary = <QuestSummary q={q} tasks={tasks} glance={glance} status={status} guest={guest} connected={connected} shown={[q.title]} variant="hud" />
+  const priority = <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
+  // Keep a failed check or an offline warning above the approval controls.
+  const decisionFirst = isGoLive && narrow && connected && liveSummary.blocker === RELEASE_APPROVAL
   const answeringHelp = canAct && !guest && hasHelpAnswer(q)
   const ordersProps = {
     q, status, youMoves: answeringHelp ? undefined : isGoLive ? goLiveMoves : glance.you?.moves, tell, canAct,
@@ -244,7 +248,7 @@ export function QuestActiveView({
               <QuestSigilArt q={q} size={46} className="face" />
               <div className="gq-hud-titles">
                 <h1 ref={headingRef} tabIndex={-1} className="gq-title" {...questCiteAttr(q, { disabled: citeDisabled })}>{q.title}</h1>
-                <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
+                {!decisionFirst && priority}
                 {!isGoLive && glance.gets && normProse(angelWords(glance.gets)) !== normProse(q.title) && (() => {
                   const getsText = angelWords(glance.gets)
                   const getsPart = q.plan?.summary && normProse(getsText) === normProse(q.plan.summary) ? ["plan", "plan"] : q.built && normProse(getsText) === normProse(q.built) ? ["built", "what was built"] : ["asked", "what was asked"]
@@ -257,7 +261,7 @@ export function QuestActiveView({
                 })()}
               </div>
             </div>
-            <QuestSummary q={q} tasks={tasks} glance={glance} status={status} guest={guest} connected={connected} shown={[q.title]} variant="hud" />
+            {!decisionFirst && summary}
             {(() => {
               const firstLine = q.state !== "paused" && (isFirst || isMovedUp) && status.group === "wait" ? status.now : undefined
               const rawWhy = firstLine ?? glance.why
@@ -324,6 +328,7 @@ export function QuestActiveView({
                   onMove={m => rejectPlan && m.id === "stop" ? requestRejection(q) : onMove(m)} />
               ) : null}
 
+              {decisionFirst && <>{summary}{priority}</>}
               {pastQuestions.length > 0 && <QuestDetails label={`${pastQuestions.length} past ${pastQuestions.length === 1 ? "question" : "questions"}`}>
                 {pastQuestions.map(item => (
                   <QuestionCard key={item.id} question={item} quest={q} projectName={undefined} questHref={questSelfHref}

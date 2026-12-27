@@ -28,7 +28,9 @@ def current_signal(db, thread, runs):
     # Keep unmatched active runs and attempts in the ambiguity check. A queued
     # follow-up has a newer ordinal but does not own the provider turn.
     current = db.execute(f"""
-        SELECT r.run_id, t.provider_turn_id, a.provider_turn_id FROM {p}runs r
+        SELECT r.run_id, t.provider_turn_id, a.provider_turn_id, r.ordinal,
+               (SELECT MAX(ordinal) FROM {p}runs WHERE thread_id=r.thread_id AND status!='queued')
+        FROM {p}runs r
         LEFT JOIN {p}run_attempts a ON a.thread_id=r.thread_id AND a.run_id=r.run_id
             AND a.status IN ('running','waiting')
         LEFT JOIN {p}provider_turns t ON t.thread_id=r.thread_id AND t.run_attempt_id=a.attempt_id
@@ -37,8 +39,8 @@ def current_signal(db, thread, runs):
         LIMIT 2""", (thread,)).fetchall()
     if len(current) != 1:
         return None
-    run, turn, recorded = current[0]
-    if not turn or (recorded is not None and recorded != turn):
+    run, turn, recorded, ordinal, latest = current[0]
+    if ordinal != latest or not turn or (recorded is not None and recorded != turn):
         return None
     # Bound work on a busy feed. Never load tool output, user input or assistant text.
     rows = db.execute(f"""
@@ -48,6 +50,7 @@ def current_signal(db, thread, runs):
     # Streaming items can be updated after an error with a higher ordinal.
     recent = sorted(rows, key=lambda row: epoch(row[2]), reverse=True)
     waits = []
+    retry_started = None
     for index, (kind, status, updated, payload) in enumerate(recent):
         if status in ("cancelled", "interrupted"):
             continue
@@ -60,7 +63,8 @@ def current_signal(db, thread, runs):
                 return dict(kind="progress", at=at, runCount=runs)
             # A counter spanning earlier errors and resumed work cannot prove
             # how many waits occurred since that work. Count distinct rows only.
-            if any(row[0] == "error" for row in recent[index + 1:]):
+            if (at >= retry_started if retry_started is not None else
+                    any(row[0] == "error" for row in recent[index + 1:])):
                 counter = 1
             break
         if kind != "error":
@@ -93,6 +97,10 @@ def current_signal(db, thread, runs):
             # T3 overwrites one error item. Its counter includes any earlier
             # samples, so never add the row count to it.
             counter = attempt if valid_delay and delay <= BACKOFF else 1
+            if status == "running" and item.get("startedAt"):
+                retry_started = epoch(item["startedAt"])
+                if retry_started <= 0 or retry_started > at - (BACKOFF - SKEW):
+                    counter = 1
         if not long_wait:
             break
         if waits and (at >= waits[-1][0] or attempt >= waits[-1][1] or until >= waits[-1][2]):

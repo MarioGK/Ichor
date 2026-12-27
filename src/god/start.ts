@@ -11,6 +11,7 @@ import { scrubEngineText } from "../owner-view.ts"
 import * as prompts from "../prompts.ts"
 import { bringWithSound, tellChat, tellRun } from "../quests.ts"
 import { pickScheduleModel } from "../schedule-model.ts"
+import { reserve, room } from "../servers.ts"
 import { forGods, GOD_HOME } from "../server-role.ts"
 import { all, confirmWrite, get, newId, remove, save } from "../store.ts"
 import { writeWakeFiles } from "../stuck.ts"
@@ -273,6 +274,7 @@ export async function starting(p: Kept, snapshot: Project) {
     if (priorRetry && Date.now() < priorRetry.retryAt && Date.now() - priorRetry.first <= retryTiming.timeoutMs) return
     let stopped: Run | undefined
     let leftRun: Run | undefined
+    const release = reserve(server.id)
     try {
       let nextTold: RunTold | undefined
       let turnWent: Went[] = []
@@ -378,9 +380,9 @@ export async function starting(p: Kept, snapshot: Project) {
           return
         }
       }
-    }
+    } finally { release() }
   }
-  const s = canStay ? server! : placeGod(p, chosen.model, can)
+  const s = placeGod(p, chosen.model, can)
   if ("full" in s) {
     const owner = s.cause === "owner"
     if (pin !== undefined) return recordGodWait(p.id, notes, "routine:server", s.full, owner)
@@ -400,6 +402,9 @@ export async function starting(p: Kept, snapshot: Project) {
   if (changed()) return
   const now = project(p.id)
   if (!now || !stillDue(now)) return
+  // Preparation yielded to other launches. Check the current reading again.
+  const latest = get("server", s.id)
+  if (!latest?.on || !forGods(latest) || latest.ssh !== s.ssh || !room(latest)) return
   let built = buildTurn(now, notes, brought?.text ?? "", folder, undefined, carry, wakeDir)
   const title = theirs
     ? `${t3.titles.god(now).slice(0, 100).trimEnd()} · members${lineAtStart && ` #${lineAtStart.slice(-6)}`}`
@@ -435,12 +440,13 @@ export async function starting(p: Kept, snapshot: Project) {
         if (launch.server !== s.id || launch.model !== pin) return deliveryWait()
         recovered = await t3.findRoutineLaunch(s, now, launch).catch(() => undefined)
         if (!ownsLaunch()) return
-        if (recovered === undefined) return deliveryWait()
+        // An empty list after a possible submission is not evidence of refusal.
+        if (recovered === undefined || (!recovered && launch.submitted !== false)) return deliveryWait()
       }
       if (!launch) {
         // A new attempt is possible only after the previous turn definitively ended.
         const key = first.id + "-" + newId().slice(-8)
-        launch = { server: s.id, model: pin, branch: "ichor/god-routine-" + key, title: title.slice(0, 74) + " · routine " + key }
+        launch = { submitted: false, server: s.id, model: pin, branch: "ichor/god-routine-" + key, title: title.slice(0, 74) + " · routine " + key }
         save("message", { ...get("message", first.id)!, routineLaunch: launch })
       }
       const guard = () => {
@@ -450,9 +456,16 @@ export async function starting(p: Kept, snapshot: Project) {
       }
       await confirmWrite("message", first.id)
       if (!guard()) return
+      // start() reserves synchronously. No await between checking and reserving.
+      if (!recovered && !room(get("server", s.id)!)) return
       run = recovered ?? await t3.start(s, now, {
         ...launch, base: `origin/${now.branch}`, message: built.message, exactRoutine: true, guard,
-        beforeSubmit: () => confirmWrite("message", first.id),
+        beforeSubmit: async () => {
+          if (!guard() || !launch) throw new t3.SendCancelled()
+          launch = { ...launch, submitted: true }
+          save("message", { ...get("message", first.id)!, routineLaunch: launch })
+          await confirmWrite("message", first.id)
+        },
       })
       if (!ownsLaunch()) return
       if (run.model !== pin || run.server !== launch.server || (run.branch && run.branch !== launch.branch)) return deliveryWait()
@@ -480,6 +493,8 @@ export async function starting(p: Kept, snapshot: Project) {
     if (pin !== undefined) {
       if (!ownsLaunch()) return
       if (!(e instanceof t3.WorkerStartRefused)) return deliveryWait()
+      // A definitive refusal is safe to retry under the regular retry budget.
+      save("message", { ...get("message", first.id)!, routineLaunch: undefined })
       const failure = recordModelError(pin, e)
       if (failure) return recordGodWait(p.id, notes, "routine:model", failure.why, false)
       return miss(p, notes, e.message)
