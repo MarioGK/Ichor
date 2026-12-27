@@ -28,12 +28,18 @@ export function illustrateInbox(node: HTMLElement, d: MomentDetail) {
   canvas.width = 80
   canvas.height = 32
   canvas.setAttribute("aria-hidden", "true")
-  const title = document.createElement("strong")
-  title.textContent = MOMENT_INFO[d.name].label
-  const text = document.createElement("span")
-  text.textContent = node.textContent
+  // Keep the destination and body from the shared caption. A finding
+  // without a state change gets its event name in the same heading slot.
+  if (!node.querySelector("[data-effect-state]")) {
+    const title = document.createElement("strong")
+    title.textContent = MOMENT_INFO[d.name].label
+    const text = document.createElement("span")
+    text.dataset.effectText = ""
+    text.textContent = node.textContent
+    node.replaceChildren(title, text)
+  }
   node.className = "inbox-moment"
-  node.replaceChildren(canvas, title, text)
+  node.prepend(canvas)
   const c = canvas.getContext("2d")
   if (!c) return
   const palette = getComputedStyle(document.documentElement)

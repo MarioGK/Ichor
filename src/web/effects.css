@@ -372,6 +372,54 @@
 [data-effect-caption]:is([data-moment="back"], [data-moment="stuck"], [data-moment="wound"]) { --accent: var(--bad-bright) }
 [data-effect-caption]:is([data-moment="passed"], [data-moment="delivered"], [data-moment="live"]) { --accent: var(--done-ink) }
 [data-effect-caption][data-moment="asks"] { --accent: var(--gold) }
+[data-effect-caption] [data-effect-state] {
+  display: inline-block;
+  margin-inline-end: var(--space-1);
+  max-width: 100%;
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  color: var(--text);
+  font: 700 var(--size-2)/1.25 var(--font-head);
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+[data-effect-caption] [data-effect-text] {
+  min-width: 0;
+  color: var(--text-2);
+}
+[data-effect-caption][data-moment="asks"] [data-effect-state] {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+[data-effect-caption][data-moment="stuck"] [data-effect-state],
+[data-effect-caption][data-moment="wound"] [data-effect-state],
+[data-effect-caption][data-moment="back"] [data-effect-state] {
+  border-color: var(--bad-border);
+  background: var(--bad-soft);
+  color: var(--bad-bright);
+}
+[data-effect-caption][data-moment="taken"] [data-effect-state],
+[data-effect-caption][data-moment="judge"] [data-effect-state],
+[data-effect-caption][data-moment="task"] [data-effect-state],
+[data-effect-caption][data-moment="vein"] [data-effect-state] {
+  border-color: var(--blood-border);
+  background: var(--blood-soft);
+  color: var(--blood-bright);
+}
+[data-effect-caption][data-moment="passed"] [data-effect-state],
+[data-effect-caption][data-moment="delivered"] [data-effect-state],
+[data-effect-caption][data-moment="live"] [data-effect-state],
+[data-effect-caption][data-moment="healed"] [data-effect-state],
+[data-effect-caption][data-moment="level"] [data-effect-state],
+[data-effect-caption][data-moment="streak"] [data-effect-state] {
+  border-color: var(--done-border);
+  background: var(--done-soft);
+  color: var(--done-ink);
+}
+
 /* Overlapping replays finish behind the newest scene without stacking captions. */
 .effect-scene:not(#effect) {
   opacity: 0.35;
@@ -392,7 +440,14 @@
   border-inline-start-color: var(--bad-bright);
   font-size: var(--size-4);
 }
-.inbox-moment strong { color: var(--bad-bright); font: 600 var(--size-5)/1.2 var(--font-head) }
+[data-effect-caption].inbox-moment strong {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--bad-bright);
+  font: 600 var(--size-5)/1.2 var(--font-head);
+}
 .inbox-moment canvas { width: min(100%, 11rem); height: auto; image-rendering: pixelated; justify-self: center }
 .inbox-moment[data-strength="calm"] { --beat: 1.02 }
 .inbox-moment[data-strength="strong"] { --beat: 1.07 }

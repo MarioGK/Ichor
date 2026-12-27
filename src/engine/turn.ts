@@ -92,7 +92,13 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
       if (target.who === "leader") return "tasks" in a || "waits" in a || !!hasSplit(a)
       return typeof a[target.who === "judge" ? "passed" : "done"] === "boolean"
     },
-    paused: () => quest()?.state === "paused",
+    paused: () => {
+      if (quest()?.state === "paused") return true
+      if (target.who !== "task") return false
+      // Do not send a missing-answer prompt while verifying a possible stop.
+      const recovery = (taskForQuest(target.questId, target.taskId) as KeptTask | undefined)?.providerRecovery
+      return !!recovery && (recovery.phase !== "waiting" || !!recovery.stop)
+    },
     keep: next => {
       const q = quest()
       if (!q || (correctionGuard && !correctionGuard())) return false

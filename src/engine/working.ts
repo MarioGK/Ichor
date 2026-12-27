@@ -64,6 +64,7 @@ const plannedFields = new Set([
 ])
 
 export function onlyTries(t: KeptTask, tasks: Task[], q: Kept) {
+  if (t.workerStart || t.providerRecovery) return false
   if (t.role !== "tester" || t.optionalMeasurement !== true || t.state !== "waiting" || t.tries !== 0) return false
   if (t.files?.length || t.after.length || t.held?.length || tasks.some(o => o.after.includes(t.n) || o.held?.some(h => h.n === t.n))) return false
   if (Object.entries(t).some(([key, value]) => value !== undefined && !plannedFields.has(key))) return false

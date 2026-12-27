@@ -1,7 +1,7 @@
 import { leaderHeard, onLive, projectHeard, questHeard } from "../live.ts"
 import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
-import { captionFor, captionMs } from "./captions.ts"
+import { captionMs, captionParts } from "./captions.ts"
 import { captionQueue } from "./caption-clock.ts"
 import type { News } from "./happened.ts"
 import { inboxNoticeTop } from "./inbox-position.ts"
@@ -42,7 +42,7 @@ const highlights = new Map<string, number>()
 export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElement, d: MomentDetail) => void) {
   if (prefs().strength === "none") return false
   if (detail.name === "wound" && detail.repairCount) return true
-  const delivery = detail.name === "delivered" || detail.name === "live"
+  const delivery = !detail.captionOnly && (detail.name === "delivered" || detail.name === "live")
   const ids = delivery && detail.questIds?.length ? new Set(detail.questIds) : [detail.questId]
   let covered = false
   for (const questId of ids) {
@@ -58,26 +58,42 @@ export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElem
       if (deliveries.get(questId) === ended) { covered = true; continue }
       deliveries.set(questId, ended)
     }
-    if (!delivery && q && document.hidden) {
+    if (!detail.captionOnly && !delivery && q && document.hidden) {
       const last = q.events?.findLast(e => e.what !== "step")
       if (last && (last.what === detail.name || (last.what === "done" && (detail.name === "task" || detail.name === "vein"))
         || (detail.name === "asks" && (q.state === "asking" || q.state === "push?")))) highlights.set(q.id, last.at)
     }
-    const text = captionFor({
+    const parts = captionParts({
       ...detail, project, questId, leaderId,
       questN: (primary ? detail.questN : undefined) ?? q?.n,
       questTitle: (primary ? detail.questTitle : undefined) ?? q?.title,
       leaderName: (primary ? detail.leaderName : undefined) ?? leader?.name,
       count: delivery && questId ? 1 : detail.count,
+      report: delivery && questId ? (primary ? (detail.report ?? !!q?.report) : (q ? !!q.report : detail.report)) : detail.report,
+      stateLabel: delivery && ids.size > 1 ? undefined : (primary ? detail.stateLabel : undefined),
+      stateExplanation: primary ? detail.stateExplanation : undefined,
       questIds: undefined,
     })
     const node = document.createElement("p")
     node.dataset.effectCaption = ""
     node.dataset.moment = detail.name
     if (questId) node.dataset.quest = questId
-    node.textContent = text
+    if (parts.heading) {
+      const heading = document.createElement("strong")
+      heading.dataset.effectState = ""
+      heading.textContent = parts.heading
+      node.append(heading)
+      if (parts.body) {
+        const body = document.createElement("span")
+        body.dataset.effectText = ""
+        body.textContent = parts.body
+        node.append(" ", body)
+      }
+    } else {
+      node.textContent = parts.body
+    }
     illustrate?.(node, detail)
-    queue.push({ node, project, questId, leaderId: leader?.id }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : text))
+    queue.push({ node, project, questId, leaderId: leader?.id }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : parts.text))
     covered = true
   }
   return covered
@@ -90,7 +106,17 @@ export function captionNews(n: News) {
   const what = event?.what
   const name = n.kind === "live" ? "delivered" : n.kind === "you" ? q.state === "stuck" ? "stuck" : "asks"
     : what === "taken" || what === "passed" || what === "back" ? what : "vein"
-  if (captionMoment({ name, questId: q.id, project: q.project, ended: n.at, taskN: n.kind === "part" ? event?.n : undefined }))
+  const decision = name === "asks" ? (q.state === "push?" ? "release" : q.state === "asking" ? "plan" : undefined) : undefined
+  const why = name === "stuck" || name === "asks" ? q.why : undefined
+  if (captionMoment({
+    name,
+    questId: q.id,
+    project: q.project,
+    ended: n.at,
+    taskN: n.kind === "part" ? event?.n : undefined,
+    ...(decision ? { decision } : {}),
+    ...(why ? { why } : {}),
+  }))
     highlights.set(q.id, n.at)
 }
 
@@ -101,6 +127,7 @@ export function mountCaptions(host: HTMLElement) {
   const modal = 'dialog[open]:not(.atlas-full), [aria-modal="true"]'
   const full = "dialog.atlas-full[open]"
   const watched = modal + ", .atlas-full"
+  const obstacles = ".mn-phonebar, .tabbar, .atlas-controls, .gb-actions, .write, .toast, textarea, input:not([type=hidden])"
   const home = host.parentElement!
   // Position only the floating notice. The workspace and fullscreen map keep
   // their original coordinates, even when a long title wraps or the keyboard opens.
@@ -112,12 +139,12 @@ export function mountCaptions(host: HTMLElement) {
     host.style.width = width + "px"
     host.style.left = left + "px"
     const box = host.firstElementChild!.getBoundingClientRect()
-    for (const el of document.querySelectorAll(".mn-phonebar, .write, .toast, :focus")) {
-      if (host.contains(el)) continue
-      const r = el.getBoundingClientRect()
-      if (r.height && r.left < box.right && r.right > box.left && r.top < bottom &&
-          r.bottom > bottom - host.offsetHeight && r.top >= top + host.offsetHeight) bottom = r.top
-    }
+    // Move above stacked controls from the bottom up, independent of DOM order.
+    const controls = document.querySelectorAll(obstacles + ", :focus")
+    const rects = [...controls].filter(el => !host.contains(el)).map(el => el.getBoundingClientRect())
+      .filter(r => r.height && r.width && r.left < box.right && r.right > box.left && r.top >= top + host.offsetHeight)
+      .sort((a, b) => b.top - a.top)
+    for (const r of rects) if (r.top < bottom && r.bottom > bottom - host.offsetHeight) bottom = r.top
     let y = Math.max(top, bottom - host.offsetHeight)
     if (host.firstElementChild!.matches(".inbox-moment")) {
       const inset = box.top - host.getBoundingClientRect().top
@@ -145,6 +172,8 @@ export function mountCaptions(host: HTMLElement) {
       if (r.type === "attributes" || [...r.addedNodes, ...r.removedNodes].some(n =>
         n instanceof Element && (n.matches(watched) || n.querySelector(watched)))) return refresh()
     }
+    if (host.childElementCount && records.some(r => [...r.addedNodes, ...r.removedNodes].some(n =>
+      n instanceof Element && (n.matches(obstacles) || n.querySelector(obstacles))))) position()
   })
   dialogs.observe(document.body, { childList: true, subtree: true, attributeFilter: ["open", "aria-modal"] })
   document.addEventListener("visibilitychange", refresh)

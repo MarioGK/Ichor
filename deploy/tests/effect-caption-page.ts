@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { transitionProof } from "../effect-transition-proof.ts"
 import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { findWebKit, WebKitBrowser, type PageHandle } from "../phone.ts"
@@ -59,6 +60,8 @@ type CoverageReport = {
     offscreenVisible: boolean
     visibilityRecovered: boolean
   }
+  transitions: Awaited<ReturnType<typeof transitionProof>>[]
+  frames: string[]
   recordings: string[]
   uncoveredSurfaces: string[]
   failures: string[]
@@ -67,6 +70,7 @@ type CoverageReport = {
 const failures: string[] = []
 const uncoveredSurfaces = new Set<string>()
 const recordings: string[] = []
+const framesForReview: string[] = []
 let checks = 0
 
 function need(ok: unknown, what: string): asserts ok {
@@ -75,14 +79,6 @@ function need(ok: unknown, what: string): asserts ok {
     throw new Error(what)
   }
   checks++
-}
-
-function softCheck(ok: unknown, surface: string, note: string) {
-  if (!ok) {
-    uncoveredSurfaces.add(`${surface}: ${note}`)
-  } else {
-    checks++
-  }
 }
 
 class FrameRecorder {
@@ -98,6 +94,12 @@ class FrameRecorder {
     const png = await this.driver.capturePng()
     const file = join(this.dir, `${String(this.frames.length).padStart(4, "0")}${label ? "-" + label.replace(/[^a-z0-9_-]/gi, "_") : ""}.png`)
     writeFileSync(file, png)
+    if (label.startsWith("transition-")) {
+      mkdirSync(OUT_DIR, { recursive: true })
+      const path = join(OUT_DIR, this.name + "-" + label.replaceAll(" ", "-") + ".png")
+      writeFileSync(path, png)
+      framesForReview.push(path)
+    }
     this.frames.push({ t: Date.now() - this.start, file })
   }
   async encode(outPath: string): Promise<string> {
@@ -109,44 +111,48 @@ class FrameRecorder {
     })
     if (!ffmpeg) {
       // WebKit supplies its own screenshots too. Chromium only encodes the captured pixels.
-      const video = await withPage(async page => page.eval<string>(`(async () => {
-        const images = await Promise.all(${JSON.stringify(frames.map(f => ({
-          src: "data:image/png;base64," + readFileSync(f.file).toString("base64"), ms: f.ms,
-        })))}.map(async ({ src, ms }) => {
-          const image = new Image()
-          image.src = src
-          await image.decode()
-          return { image, ms }
-        }))
-        const canvas = document.createElement("canvas")
-        canvas.width = images[0].image.width
-        canvas.height = images[0].image.height
-        const ctx = canvas.getContext("2d")
-        const recorder = new MediaRecorder(canvas.captureStream(20), { mimeType: "video/webm;codecs=vp8" })
-        const encoded = new Promise((resolve, reject) => {
-          recorder.onerror = () => reject(new Error("Video encoding failed"))
-          recorder.ondataavailable = e => resolve(e.data)
-        })
-        recorder.start()
-        for (const { image, ms } of images) {
-          ctx.drawImage(image, 0, 0)
-          await new Promise(done => setTimeout(done, ms))
+      // Decode one frame at a time. A full run of desktop PNGs exceeds a single CDP message.
+      const video = await withPage(async page => {
+        await page.eval(`(() => {
+          window.canvas = document.createElement("canvas")
+          window.paint = async (src, ms) => {
+            const image = new Image()
+            image.src = src
+            await image.decode()
+            if (!window.encoder) {
+              canvas.width = image.width
+              canvas.height = image.height
+              window.encoder = new MediaRecorder(canvas.captureStream(20), { mimeType: "video/webm;codecs=vp8" })
+              window.encoded = new Promise((resolve, reject) => {
+                encoder.onerror = () => reject(new Error("Video encoding failed"))
+                encoder.ondataavailable = e => resolve(e.data)
+              })
+              encoder.start()
+            }
+            canvas.getContext("2d").drawImage(image, 0, 0)
+            await new Promise(done => setTimeout(done, ms))
+          }
+        })()`)
+        for (const { file, ms } of frames) {
+          await page.eval(`paint("data:image/png;base64,${readFileSync(file).toString("base64")}", ${ms})`)
         }
-        recorder.stop()
-        const blob = await encoded
-        const player = document.createElement("video")
-        player.muted = true
-        player.src = URL.createObjectURL(blob)
-        await player.play()
-        if (player.videoWidth !== canvas.width || player.videoHeight !== canvas.height)
-          throw new Error("Recording dimensions changed")
-        return await new Promise((resolve, reject) => {
-          const reader = new FileReader()
-          reader.onload = () => resolve(reader.result.split(",")[1])
-          reader.onerror = () => reject(reader.error)
-          reader.readAsDataURL(blob)
-        })
-      })()`))
+        return page.eval<string>(`(async () => {
+          encoder.stop()
+          const blob = await encoded
+          const player = document.createElement("video")
+          player.muted = true
+          player.src = URL.createObjectURL(blob)
+          await player.play()
+          if (player.videoWidth !== canvas.width || player.videoHeight !== canvas.height)
+            throw new Error("Recording dimensions changed")
+          return await new Promise((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => resolve(reader.result.split(",")[1])
+            reader.onerror = () => reject(reader.error)
+            reader.readAsDataURL(blob)
+          })
+        })()`)
+      })
       const bytes = Buffer.from(video, "base64")
       need(bytes.length >= 1024, `Empty recording for ${this.name}`)
       const webm = outPath.replace(/\.mp4$/, ".webm")
@@ -425,7 +431,6 @@ async function runScenario(
   const tag = `${driver.engine}-${vp.width}x${vp.height}`
   const live = await fakeLive(makeSeedDocs())
   const recorder = new FrameRecorder(tag, driver)
-  const isPrimary = driver.engine === "chromium" && vp.width === 390
   try {
     await driver.setViewport(vp.width, vp.height, vp.mobile)
     await driver.goto(`${live.url}/#w/Lantern`)
@@ -485,7 +490,6 @@ async function runScenario(
     await recorder.snap("board-live-update")
 
     // Trigger Angel, stuck/failure, asking, delivered/reward & level moments
-    const t0 = Date.now()
     live.change("quest", "q1", { state: "judging" })
     await Bun.sleep(150)
     live.change("quest", "q3", { state: "stuck", why: "Tests timed out" })
@@ -512,7 +516,7 @@ async function runScenario(
     if (afterVis) report.captionContract.visibilityRecovered = true
     need(afterVis, `${tag} failed visibility recovery`)
 
-    // Collect caption telemetry on primary run (and check presence everywhere)
+    // Collect caption telemetry on each surface.
     const telemetry = await driver.eval<{
       maxCaptions: number
       captions: { t: number; text: string; moment: string; quest: string; isDataAttr: boolean; rect: { x: number; y: number; w: number; h: number } }[]
@@ -525,17 +529,7 @@ async function runScenario(
     if (telemetry.captions.some(c => c.quest.length > 0)) report.captionContract.sawDataQuest = true
     report.captionContract.simultaneousObserved = Math.max(report.captionContract.simultaneousObserved, telemetry.maxCaptions)
     need(telemetry.maxCaptions === 1, `${tag} expected one floating caption at a time, saw ${telemetry.maxCaptions}`)
-    const gaps: number[] = []
-    for (let i = 1; i < telemetry.starts.length; i++) {
-      gaps.push(Math.round(telemetry.starts[i]!.t - telemetry.starts[i - 1]!.t))
-    }
-    if (gaps.length > 0) report.captionContract.replayGapMs.push(...gaps)
-    const elapsed = Date.now() - t0
-    if (isPrimary) {
-      report.captionContract.minReadingDurationMs = elapsed
-      softCheck(dataAttrCaptions.length > 0, "[data-effect-caption]", "no [data-effect-caption] element observed yet (check Task 1 integration)")
-      softCheck(gaps.every(g => g >= 620), "replay-spacing", `observed replay start gaps < 700ms target: ${gaps.join(", ")}`)
-    }
+    need(dataAttrCaptions.length > 0, tag + " missing caption telemetry")
 
     // --- 4. Settings -> Effects exhaustive list ---
     await driver.goto(`${live.url}/#settings/effects`)
@@ -558,6 +552,12 @@ async function runScenario(
     need(counts.motions === MOTION_FACTS.length, `${tag} Settings/Effects motions ${counts.motions} !== ${MOTION_FACTS.length}`)
     await recorder.snap("settings-effects")
 
+    const transitions = await transitionProof(driver, tag, vp.width, name =>
+      recorder.snap(name ? "transition-" + name : ""))
+    report.transitions.push(transitions)
+    report.captionContract.replayGapMs.push(transitions.replayGapMs)
+    const durations = transitions.results.flatMap(batch => batch.rows.map(row => row.ms))
+    report.captionContract.minReadingDurationMs = Math.min(report.captionContract.minReadingDurationMs, ...durations)
     if (RECORD) {
       mkdirSync(OUT_DIR, { recursive: true })
       const outFile = join(OUT_DIR, `${tag}.mp4`)
@@ -586,12 +586,14 @@ async function main() {
       sawDataEffectCaption: false,
       sawDataMoment: false,
       sawDataQuest: false,
-      minReadingDurationMs: 0,
+      minReadingDurationMs: Infinity,
       replayGapMs: [],
       simultaneousObserved: 0,
       offscreenVisible: true,
       visibilityRecovered: false,
     },
+    transitions: [],
+    frames: framesForReview,
     recordings,
     uncoveredSurfaces: [],
     failures,
@@ -657,6 +659,15 @@ async function main() {
   }
 
   if (RECORD) {
+    for (const engine of ["chromium", "webkit"]) for (const width of [360, 390, 1440]) {
+      const run = report.transitions.find(t => t.tag.startsWith(engine + "-" + width + "x"))
+      need(run, "Missing transition coverage for " + engine + " " + width)
+      const stem = join(OUT_DIR, run.tag)
+      need(recordings.some(file => (file === stem + ".mp4" || file === stem + ".webm") && statSync(file).size >= 1024),
+        "Missing recording " + stem)
+      need(framesForReview.filter(file => file.startsWith(stem + "-transition-") && statSync(file).size > 0).length >= 10,
+        "Missing transition frames " + stem)
+    }
     need(recordings.length === 6, `Expected 6 playable recordings (Chromium + WebKit x 360/390/1440), got ${recordings.length}`)
   }
 
@@ -667,6 +678,9 @@ async function main() {
 
   console.log(`Effect captions: ${checks} checks passed across [${report.engines.join(", ")}] at [${report.viewports.join(", ")}].`)
   console.log(`Catalogue: MOMENTS ${report.moments.foundInSettings}/${report.moments.expected}, MOVE_FEELS ${report.moveFeels.foundInSettings}/${report.moveFeels.expected}, MOTION_FACTS ${report.motions.foundInSettings}/${report.motions.expected}.`)
+  for (const run of report.transitions) for (const { scenario, rows } of run.results) {
+    console.log(run.tag, scenario, rows.map(r => r.label + " " + Math.round(r.ms) + "ms " + r.contrast.toFixed(1) + ":1").join(", "))
+  }
   console.log(`Report: ${reportPath}`)
   for (const r of recordings) console.log(`Recording: ${r}`)
   if (report.uncoveredSurfaces.length > 0) {

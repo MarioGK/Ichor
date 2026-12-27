@@ -193,7 +193,7 @@ has_parked() {
   printf '%s\\n' "$parked_ls" | awk -v r="$PARKED" '$2 == r { found=1 } END { exit !found }'
 }
 del_parked() {
-  [ -z "$EXPECTED_COPY" ] || return 0
+  [ -z "$EXPECTED_COPY" ] && [ -z "\${SNAPSHOT:-}" ] || return 0
   has_parked || return 0
   if ! git push -q --force-with-lease="$PARKED:$parked" origin ":$PARKED" 2>/dev/null; then
     list_parked
@@ -206,15 +206,20 @@ del_parked() {
 parked_ls=
 if [ -n "\${PARKED:-}" ]; then
   list_parked
+  if [ -n "\${SNAPSHOT:-}" ] && ! has_parked; then
+    # Clean checkouts can be backed by an advertised branch tip.
+    git for-each-ref --format='%(objectname)' refs/remotes/origin | grep -Fx "$SNAPSHOT" >/dev/null || exit 1
+  fi
 fi
 old=
 if [ -n "\${OLD:-}" ]; then
   old=$(git rev-parse -q --verify "refs/remotes/origin/$OLD" 2>/dev/null) || old=
 fi
-parked=
+parked="\${SNAPSHOT:-}"
 if has_parked; then
   git fetch -q origin "$PARKED"
   parked=$(git rev-parse FETCH_HEAD)
+  [ -z "\${SNAPSHOT:-}" ] || [ "$parked" = "$SNAPSHOT" ] || exit 1
   [ -z "$EXPECTED_COPY" ] || [ "$parked" = "$EXPECTED_COPY" ] || exit 1
 fi
 if commit=$(git rev-parse -q --verify "refs/remotes/origin/$NEW" 2>/dev/null); then
