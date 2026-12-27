@@ -7,6 +7,7 @@ import type { Quest, QuestState } from "../../types.ts"
 import { Icon } from "../icons.tsx"
 import { useAnswerEditor, useAnswerState, type AnswerState } from "./answer-editor.ts"
 import { change, liveSnapshot, useLiveSlice, type State } from "../live.ts"
+import { readerKey } from "../reply-draft.ts"
 import { Button, Field } from "./kit.tsx"
 import { getQuestionDraft, setQuestionDraft } from "./question.tsx"
 import css from "./help-answer.css" with { type: "text" }
@@ -26,7 +27,7 @@ export function HelpAnswer({ quest }: { quest: Quest }) {
 }
 
 function HelpReply({ quest: current }: { quest: Quest }) {
-  const key = `help:${current.id}:${current.help!.n}`
+  const key = readerKey(`help:${current.id}:${current.help!.n}`)
   const session = useAnswerEditor(key, current)
   const quest = session.original
   const help = quest.help!

@@ -25,7 +25,9 @@ Promotion makes [pending and new questions](recovery.md#work-needs-a-person) ava
 
 Send `people.role` with exactly the workspace ID (`project`), an existing Member’s account ID (`user`), `role` (`owner` or `member`) and the current `peopleRev` (a nonnegative safe integer). The global owner’s project record holds the private `owners` list and revision. Missing values mean an empty list and revision zero. If the revision is stale, reload the project, review who still belongs and submit the intended change with the new revision.
 
-Choosing `member` removes ownership and keeps membership. Only the global owner can remove a project Owner, ending both roles. Inviting them back restores membership only. The [access rules](../../src/access.ts) and [socket tests](../../deploy/tests/rights.ts) cover these changes and conflicting requests.
+Choosing `member` removes ownership and keeps membership. Only the global owner can remove a project Owner, ending both roles. Inviting them back restores membership only.
+
+An old Owner entry for someone who has left gives them no access. The next membership or role change drops that entry in the same write, advancing the revision once. Rejected requests and choosing the current role leave the record untouched. The [access rules](../../src/access.ts) and [socket tests](../../deploy/tests/rights.ts) cover these changes and conflicting requests.
 
 ## When a control is missing
 
