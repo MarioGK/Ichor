@@ -139,7 +139,7 @@ export function memberCite(c: Cite): Cite {
   return q && !canCopyQuest(q) ? { ...c, where: `Quest ${q.n}` } : c
 }
 
-function knownNote(id: string, project: string): boolean {
+export function knownNote(id: string, project: string): boolean {
   let m = get("message", id)
   if (!m || ownerOnlyMessage(m)) return false
   while (m) {

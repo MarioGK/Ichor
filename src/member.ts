@@ -5,7 +5,8 @@ import { godsOf } from "./access.ts"
 import { secretQuestion } from "./ask-risk.ts"
 import { scrubEngineText } from "./owner-view.ts"
 import { formerly } from "./address.ts"
-import { canCopyQuest, clearPrivacyCache, copiedTitles, memberBrief, memberCite, memberText, ownerOnlyMessage, safeQuestTitle } from "./member-privacy.ts"
+import { canCopyQuest, clearPrivacyCache, copiedTitles, knownNote, memberBrief, memberCite, memberText, ownerOnlyMessage, safeQuestTitle } from "./member-privacy.ts"
+import { questAttribution } from "./quest-attribution.ts"
 import { quickAnswers } from "./quick-answer.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
@@ -381,6 +382,14 @@ export function replyTitle(id: string, text: string) {
   return q ? withoutCopiedTitles(q.project, canCopyQuest(q) ? text : safeQuestTitle(q)) : "Quest"
 }
 
+function readableSource(s: Seen, m: Message) {
+  if (!visibleMessage(s, m) || !localOutcomes(m)) return false
+  for (const ref of [...(m.re ? [m.re] : []), ...(m.cites ?? [])]) {
+    if (!localReference(m.project, ref) || (ref.message && !visibleMessage(s, get("message", ref.message)!))) return false
+  }
+  return true
+}
+
 function visibleMessage(s: Seen, m: Message) {
   return s.gods.has(m.project) && !m.wake && !ownerOnlyMessage(m)
     && ![m.other, m.by].some(x => x && get("project", x) && !s.gods.has(x))
@@ -461,7 +470,22 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
         : undefined
       const projectOwner = !!s.owned?.has(q.project)
       const questions = projectOwner ? q.questions?.filter(x => x.state === "open").map(x => openPrompt(s, q.project, x)) : undefined
-      return { ...base, ...(better && { better }), ...(by && { by }), ...(questions?.length && { questions }), may: moves(q, s.me.id, projectOwner) } as Quest
+      // The shared text cache has no viewer identity. Resolve each row after access checks.
+      const project = get("project", q.project)
+      const canRead = (m: Message) => m.project === q.project && !m.questChat && !m.habit && !m.notice
+        && readableSource(s, m) && knownNote(m.id, q.project)
+      const attribution = !project?.archived && project?.members?.includes(s.me.id)
+        ? questAttribution(q, canRead, id => s.people.has(id)
+          && (get("user", id)?.role === "owner" || !!project.members?.includes(id)))
+        : []
+      const shown = { ...base, ...(attribution.length && { attribution }), ...(better && { better }), ...(by && { by }),
+        ...(questions?.length && { questions }), may: moves(q, s.me.id, projectOwner) } as Quest
+      if (base.notes) shown.notes = base.notes.filter(id => {
+        const m = get("message", id)
+        return m && canRead(m)
+      })
+      if (q.wished !== undefined && q.notes?.length && !shown.notes?.some(id => get("message", id)?.at === q.wished)) delete shown.wished
+      return shown
     }
     case "task": {
       const t = doc as Task
@@ -506,10 +530,7 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
         const text = openPrompt(s, q.project, item).parts.map(part => part.text).join("\n")
         return { ...pick(m, "id", "project", "from", "quest", "question", "at"), asks: true, text } as Message
       }
-      if (!visibleMessage(s, m) || !localOutcomes(m)) return
-      for (const ref of [...(m.re ? [m.re] : []), ...(m.cites ?? [])]) {
-        if (!localReference(m.project, ref) || (ref.message && !visibleMessage(s, get("message", ref.message)!))) return
-      }
+      if (!readableSource(s, m)) return
       // One's own words stay as one wrote them.
       const base = m.by === s.me.id ? messageOf(s, m) : once(s, "message", m, () => messageOf(s, m), m.re?.quest || m.cites?.length ? questMade : made)
       const shown = m.projectAnswerTo && s.owned?.has(m.project) ? { ...base, projectAnswerTo: m.projectAnswerTo } : base

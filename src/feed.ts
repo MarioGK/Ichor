@@ -18,6 +18,7 @@ export function told(kind: Kind, doc: { id: string }, old: string | undefined, n
 }
 
 const last = new Map<string, string>()
+export const unchangedOwnerQuest = (q: { id: string }) => last.get("quest " + q.id) === JSON.stringify(q)
 /** The same for all pages of the owner, who sees every document whole. */
 export function toldOwner(c: Change): string {
   if ("gone" in c) { last.delete(`${c.kind} ${c.gone}`); return JSON.stringify(c) }
@@ -32,6 +33,9 @@ export function toldOwner(c: Change): string {
 const boot = Bun.randomUUIDv7().slice(-12)
 let seq = 0
 const changed = new Map<string, number>()
+/** A source write also changes the quest preview at the same sequence number. */
+export const changedQuest = (id: string) => changed.set("quest " + id, seq)
+
 /** The newest of what went away. A page that is older than the oldest of these gets everything. */
 const gone: { seq: number; kind: Kind; id: string }[] = []
 let forgotten = 0
