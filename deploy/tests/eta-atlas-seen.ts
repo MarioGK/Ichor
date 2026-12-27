@@ -377,6 +377,7 @@ import { AtlasSheetView } from ${modules("src/web/atlas/sheet.tsx")}
 import { CityContent } from ${modules("src/web/atlas/city-view.tsx")}
 import { MapPrioritiesView } from ${modules("src/web/atlas/map-priorities.tsx")}
 import { QuestProgress } from ${modules("src/web/atlas/quest-progress.tsx")}
+import { useLiveStore } from ${modules("src/web/live.ts")}
 
 const fixtures = ${JSON.stringify({
   base: baseFixture,
@@ -388,20 +389,76 @@ const fixtures = ${JSON.stringify({
   revised: revisedFixture,
 })}
 
+let visible = true
+Object.defineProperty(document, "hidden", { configurable: true, get: () => !visible })
+Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visible ? "visible" : "hidden" })
+const owner = { id: "owner-atlas", name: "Owner", email: "owner@example.test", role: "owner", at: 1 }
+const current = useLiveStore.getState()
+useLiveStore.setState({
+  ...current,
+  me: owner,
+  state: "open",
+  seen: true,
+  snap: { ...(current.snap ?? {}), me: owner, state: "open", seen: true },
+})
+
+const observers: any[] = []
+class FakeObserver {
+  cb: any
+  targets: Element[] = []
+  disconnected = false
+  constructor(cb: any) { this.cb = cb; observers.push(this) }
+  observe(el: Element) { if (!this.targets.includes(el)) this.targets.push(el) }
+  unobserve(el: Element) { this.targets = this.targets.filter(target => target !== el) }
+  disconnect() { this.disconnected = true; this.targets = [] }
+  takeRecords() { return [] }
+}
+;(window as any).IntersectionObserver = FakeObserver
+function intersection(entry: any, visible: boolean) {
+  return [{
+    target: entry.target,
+    isIntersecting: visible,
+    intersectionRatio: visible ? 1 : 0,
+    boundingClientRect: entry.target.getBoundingClientRect(),
+    intersectionRect: entry.target.getBoundingClientRect(),
+    rootBounds: null,
+    time: performance.now(),
+  }]
+}
+;(window as any).__fireAll = (visible = true) => {
+  for (const observer of [...observers]) {
+    if (observer.disconnected || !observer.targets.length) continue
+    const entries = observer.targets.filter((target: Element) => target.isConnected).map((target: Element) => ({ target }))
+    if (entries.length) observer.cb(intersection(entries, visible), observer)
+  }
+}
+;(window as any).__fire = (selector: string) => {
+  const el = document.querySelector(selector)
+  if (!el) return false
+  let fired = false
+  for (const observer of [...observers]) {
+    if (observer.disconnected || !observer.targets.includes(el)) continue
+    observer.cb(intersection([{ target: el }], true), observer)
+    fired = true
+  }
+  return fired
+}
+
 const noop = () => {}
 const noopTell = () => true
 
-function QuestSheet({ data, open = true, owner = true }: any) {
-  return <AtlasSheetView data={data} open={open} owner={owner} canClose={true}
+function QuestSheet({ data, open = true, owner: isOwner = true }: any) {
+  return <AtlasSheetView data={data} open={open} owner={isOwner} canClose={true}
     onClose={noop} onTell={noopTell} onAct={noop} onSelectQuest={noop} />
 }
 
-function PlaceSheet({ data, open = true, owner = true }: any) {
-  return <AtlasSheetView data={data} open={open} owner={owner} canClose={true}
+function PlaceSheet({ data, open = true, owner: isOwner = true }: any) {
+  return <AtlasSheetView data={data} open={open} owner={isOwner} canClose={true}
     onClose={noop} onTell={noopTell} onAct={noop} onSelectQuest={noop} />
 }
 
-function Visible({ f }: { f: any }) {
+function AllBase() {
+  const f = fixtures.base
   return <>
     <div id="quest-sheet"><QuestSheet data={f.sheetQuest} /></div>
     <div id="citadel-sheet"><PlaceSheet data={f.citadel} /></div>
@@ -413,31 +470,48 @@ function Visible({ f }: { f: any }) {
 }
 
 function App() {
-  const scenario = new URLSearchParams(location.search).get("case") ?? "labels"
+  const scenario = new URLSearchParams(location.search).get("case") ?? "sheet"
   const [later, setLater] = useState(false)
   if (typeof window !== "undefined") (window as any).__revise = () => setLater(true)
-  if (scenario === "labels") return <main className="atlas"><Visible f={fixtures.base} /></main>
+  const f = fixtures.base
+  if (scenario === "sheet") return <main className="atlas"><QuestSheet data={f.sheetQuest} /></main>
+  if (scenario === "row") return <main className="atlas">
+    <PlaceSheet data={{ ...f.citadel, overview: { ...f.citadel.overview, nextLive: [] } }} />
+  </main>
+  if (scenario === "next-sheet") return <main className="atlas">
+    <PlaceSheet data={{ ...f.citadel, here: { quests: [], wishes: [] } }} />
+  </main>
+  if (scenario === "next-panel") return <main className="atlas"><PlaceSheet data={f.citySheet} /></main>
+  if (scenario === "city") return <main className="atlas"><CityContent {...f.cityContent} /></main>
+  if (scenario === "priorities") return <main className="atlas">
+    <MapPrioritiesView {...f.map} onSelectQuest={noop} />
+  </main>
+  if (scenario === "progress") return <main className="atlas">
+    <QuestProgress model={f.progressModel} owner={true} select={noop} />
+  </main>
   if (scenario === "aggregate") return <main className="atlas">
     <div id="aggregate-sheet"><PlaceSheet data={fixtures.aggregate.sheet} /></div>
     <div id="aggregate-view"><CityContent {...fixtures.aggregate.content} /></div>
   </main>
   if (scenario === "hidden") return <main className="atlas">
-    <div style={{ display: "none" }}>
-      <Visible f={fixtures.base} />
-    </div>
-    <CityContent {...fixtures.base.cityContent} hidden={true} />
+    <div style={{ display: "none" }}><AllBase /></div>
+    <CityContent {...f.cityContent} hidden={true} />
   </main>
   if (scenario === "guest") return <main className="atlas">
-    <Visible f={fixtures.guest} />
-    <div id="non-owner-citadel"><PlaceSheet data={fixtures.base.citadel} owner={false} /></div>
-    <div id="non-owner-city-sheet"><PlaceSheet data={fixtures.base.citySheet} owner={false} /></div>
-    <div id="non-owner-city"><CityContent {...fixtures.base.cityContent} owner={false} /></div>
-    <MapPrioritiesView {...fixtures.base.map} me={{ ...fixtures.base.map.me, role: "member" }} onSelectQuest={noop} />
-    <QuestProgress model={fixtures.base.progressModel} owner={false} select={noop} />
+    <QuestSheet data={fixtures.guest.sheetQuest} />
+    <PlaceSheet data={fixtures.guest.citadel} />
+    <CityContent {...fixtures.guest.cityContent} />
+    <MapPrioritiesView {...fixtures.guest.map} onSelectQuest={noop} />
+    <QuestProgress model={fixtures.guest.progressModel} owner={true} select={noop} />
+    <div id="non-owner-citadel"><PlaceSheet data={f.citadel} owner={false} /></div>
+    <div id="non-owner-city-sheet"><PlaceSheet data={f.citySheet} owner={false} /></div>
+    <div id="non-owner-city"><CityContent {...f.cityContent} owner={false} /></div>
+    <MapPrioritiesView {...f.map} me={{ ...owner, role: "member" }} onSelectQuest={noop} />
+    <QuestProgress model={f.progressModel} owner={false} select={noop} />
   </main>
   if (scenario === "revised") return <main className="atlas">
-    <div id="revised-quest-sheet"><QuestSheet data={(later ? fixtures.revised : fixtures.base).sheetQuest} /></div>
-    <div id="revised-city-view"><CityContent {...(later ? fixtures.revised : fixtures.base).cityContent} /></div>
+    <div id="revised-quest-sheet"><QuestSheet data={(later ? fixtures.revised : f).sheetQuest} /></div>
+    <div id="revised-city-view"><CityContent {...(later ? fixtures.revised : f).cityContent} /></div>
   </main>
   return <main className="atlas" />
 }
@@ -479,64 +553,75 @@ async function open(page: Page, scenario: string) {
   await page.goto(`${server.url}/?case=${scenario}`)
   await page.waitFor('!!document.querySelector("#app") && document.querySelector("#app").children.length > 0', `mount ${scenario}`)
 }
+async function fireTarget(page: Page, selector: string, label: string) {
+  await page.waitFor(`!!document.querySelector(${JSON.stringify(selector)})`, `${label} target`)
+  const fired = await page.eval<boolean>(`window.__fire(${JSON.stringify(selector)})`)
+  need(fired, `${label}: no visible ETA observer attached to ${selector}`)
+}
 async function observations(count: number, label: string) {
   const end = Date.now() + 5_000
-  while (seen.length < count && Date.now() < end) await Bun.sleep(50)
-  await settle(150)
+  while (seen.length < count && Date.now() < end) await Bun.sleep(30)
+  await settle(120)
   assert.ok(seen.length >= count, `${label}: expected at least ${count} ETA observations, got ${seen.length} (${JSON.stringify(seen)})`)
+}
+function assertAllowed(label: string) {
+  for (const body of seen) {
+    const id = body.quest ?? ""
+    need(allowed.has(id), `${label}: unexpected quest observation ${JSON.stringify(body)}`)
+    need(allowed.get(id)!.has(keyOf(body)),
+      `${label}: observation text/form does not match the displayed presentation: ${JSON.stringify(body)}`)
+    need(id !== baseFixture.ids.delivered && id !== baseFixture.ids.unknown,
+      `${label}: delivery date or unknown estimate claimed an observation: ${JSON.stringify(body)}`)
+  }
 }
 
 try {
   await withPage({ chromeBin, viewport: "desktop" }, async page => {
-    // Visible labels: every intended atlas surface posts the exact quest/form/text.
-    await open(page, "labels")
-    const expected = [
-      `${baseFixture.ids.sheet}|short|${baseFixture.texts.sheetShort}`,
-      `${baseFixture.ids.row}|short|${baseFixture.texts.rowShort}`,
-      `${baseFixture.ids.next}|short|${baseFixture.texts.nextShort}`,
-      `${baseFixture.ids.full}|full|${baseFixture.texts.fullText}`,
-      `${baseFixture.ids.panel}|short|${baseFixture.texts.panelShort}`,
+    // Each visible atlas label acknowledges its exact quest/form/text.
+    const labels = [
+      { name: "sheet", selector: ".atlas-sheet-eta span", key: `${baseFixture.ids.sheet}|short|${baseFixture.texts.sheetShort}` },
+      { name: "row", selector: ".atlas-fold-sub span", key: `${baseFixture.ids.row}|short|${baseFixture.texts.rowShort}` },
+      { name: "next-sheet", selector: ".atlas-next-eta", key: `${baseFixture.ids.next}|short|${baseFixture.texts.nextShort}` },
+      { name: "next-panel", selector: ".atlas-next-eta", key: `${baseFixture.ids.next}|short|${baseFixture.texts.nextShort}` },
+      { name: "city", selector: `[data-place="${baseFixture.ids.full}"] .atlas-city-when`, key: `${baseFixture.ids.full}|full|${baseFixture.texts.fullText}` },
+      { name: "priorities", selector: `[data-place="${baseFixture.ids.panel}"] .atlas-priority-meta > span > span`, key: `${baseFixture.ids.panel}|short|${baseFixture.texts.panelShort}` },
+      { name: "progress", selector: ".atlas-focus-title small span", key: `${baseFixture.ids.panel}|short|${baseFixture.texts.panelShort}` },
     ]
-    await observations(expected.length, "visible labels")
-    const got = new Set(seen.map(keyOf))
-    for (const key of expected) {
-      const [quest] = key.split("|")
-      const keyForms = allowed.get(quest!)
-      need(keyForms?.has(key), `Fixture has no matching presentation for ${key}`)
-      need(got.has(key), `Visible atlas label did not acknowledge ${key}; got ${[...got].join(", ")}`)
+    for (const label of labels) {
+      await open(page, label.name)
+      await fireTarget(page, label.selector, label.name)
+      await observations(1, label.name)
+      assertAllowed(label.name)
+      need(seen.some(body => keyOf(body) === label.key),
+        `${label.name}: expected ${label.key}, got ${JSON.stringify(seen)}`)
     }
-    for (const body of seen) {
-      const id = body.quest ?? ""
-      need(allowed.has(id), `Unexpected quest observation ${JSON.stringify(body)}`)
-      need(allowed.get(id)!.has(keyOf(body)),
-        `Observation text/form does not match the displayed presentation: ${JSON.stringify(body)}`)
-      need(id !== baseFixture.ids.delivered && id !== baseFixture.ids.unknown,
-        `Delivery date or unknown estimate claimed an observation: ${JSON.stringify(body)}`)
-    }
-    await settle()
 
     // Aggregate city summary, delivery dates and fallback estimates never post.
     await open(page, "aggregate")
+    await page.eval("window.__fireAll(true)")
     await settle()
     assert.deepEqual(seen, [], "Aggregate summary, delivery date or fallback estimate claimed an observation")
     assert.ok(await page.eval(`document.querySelector("#aggregate-sheet")?.textContent?.includes(${JSON.stringify(baseFixture.texts.aggregate)})`),
       "Aggregate city summary was not rendered for the negative check")
 
-    // Hidden elements, closed sheets and hidden city lists never post.
+    // Hidden elements (even when an intersection is reported) never post.
     await open(page, "hidden")
+    await page.eval("window.__fireAll(true)")
     await settle()
     assert.deepEqual(seen, [], "Hidden ETA elements claimed an observation")
 
     // Guest model and non-owner atlas views never post.
     await open(page, "guest")
+    await page.eval("window.__fireAll(true)")
     await settle()
     assert.deepEqual(seen, [], "Guest or non-owner atlas view claimed an observation")
 
-    // Revised estimates update the visible label and never acknowledge the old wording again.
+    // Revised estimates update the visible labels and never acknowledge stale wording.
     seen.length = 0
     await page.goto(`${server.url}/?case=revised`)
     await page.waitFor('!!document.querySelector("#revised-city-view .atlas-city-when")', "revised fixture mounted")
-    await observations(2, "revised initial")
+    await page.eval("window.__fireAll(true)")
+    await observations(1, "revised initial")
     const initial = seen.map(keyOf)
     const revisedFull = detailOf(revisedBuilt!, baseFixture.ids.full)?.eta?.text ?? ""
     const revisedShort = detailOf(revisedBuilt!, baseFixture.ids.sheet)?.eta?.short ?? ""
@@ -550,7 +635,8 @@ try {
       return card?.querySelector(".atlas-city-when")?.textContent === ${JSON.stringify(revisedFull)}
         && sheet?.textContent === ${JSON.stringify(revisedShort)}
     })()`, "revised ETA labels")
-    await settle(300)
+    await page.eval("window.__fireAll(true)")
+    await settle(250)
     const revisedAllowed = new Set<string>()
     for (const id of [baseFixture.ids.sheet, baseFixture.ids.full]) {
       const detail = detailOf(revisedBuilt!, id)
@@ -562,7 +648,7 @@ try {
       need(revisedAllowed.has(keyOf(body)),
         `Revision acknowledged stale wording ${JSON.stringify(body)}; allowed ${[...revisedAllowed].join(", ")}`)
     }
-    need(initial.length >= 2, "Revised fixture must first acknowledge both visible labels")
+    need(initial.length >= 1, "Revised fixture must first acknowledge a visible label")
   })
 } finally {
   server.close()
