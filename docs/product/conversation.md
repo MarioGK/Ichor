@@ -32,7 +32,7 @@ A number such as Q1 means the one matching quest in this workspace. Replies and 
 
 ## Reading a conversation
 
-Opening chat, returning to it or reconnecting takes you to the latest message. The end stays visible as a reply streams, content expands or the keyboard changes the space available. The conversation fits above the phone keyboard, follows the visible viewport when Safari pans it, keeps the composer above the safe area and follows a growing multiline draft; dismissing the keyboard restores the full chat without losing the draft, focus or selection. While you edit an answer, chat keeps the line you’re editing visible above the keyboard and preserves your draft, focus and selection.
+Opening chat, returning to it or reconnecting takes you to the latest message. On phones, [recent rows appear first](../../src/web/game/chat/use-opening-rows.ts) in long chats. Earlier rows fill in automatically, and a link to an older message opens its target directly. The end stays visible as a reply streams, content expands or the keyboard changes the space available. The conversation fits above the phone keyboard, follows the visible viewport when Safari pans it, keeps the composer above the safe area and follows a growing multiline draft; dismissing the keyboard restores the full chat without losing the draft, focus or selection. While you edit an answer, chat keeps the line you’re editing visible above the keyboard and preserves your draft, focus and selection.
 
 Scroll up to read earlier messages, or jump to a quote, search result, notification or question. Loading older history and updates to existing messages keep your place. Sending or receiving a new message resumes following the end. You can also scroll back down or tap **To the end**.
 

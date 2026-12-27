@@ -86,6 +86,9 @@ export function toneToSigilState(tone?: Tone, stateText?: string): SigilQuestSta
   return "building"
 }
 
+// A title appears in chat, the board and the map. Cache only its artwork, never its live state.
+const titleArt = new Map<string, Omit<QuestSigilSpec, "state">>()
+
 /** Picks a fitting deterministic (subject, act, ground, state) for any quest from its title/gets/id. */
 export function pickQuestSigil(q: {
   id?: string
@@ -104,6 +107,10 @@ export function pickQuestSigil(q: {
   if (q.sigil && SUBJECT_IDS.includes(q.sigil.subject) && ACT_IDS.includes(q.sigil.act) && GROUND_IDS.includes(q.sigil.ground)) {
     return { ...q.sigil, state: q.sigilState ?? toneToSigilState(q.tone, q.state) }
   }
+  const state = q.sigilState ?? toneToSigilState(q.tone, q.state)
+  const title = !q.subject && !q.act && !q.ground ? q.title : undefined
+  const cached = title && titleArt.get(title)
+  if (cached) return { ...cached, state }
   // Else only the title counts: every page knows it, so a quest has the same picture everywhere.
   const auto = q.subject && q.act && q.ground ? "none" : chooseFor(q.title ?? "")
   const picked = auto !== "none" ? auto : undefined
@@ -146,7 +153,10 @@ export function pickQuestSigil(q: {
   }
 
   const ground: GroundId = q.ground ?? picked?.ground ?? GROUND_IDS[(seed >>> 9) % GROUND_IDS.length]!
-  const state: SigilQuestState = q.sigilState ?? toneToSigilState(q.tone, q.state)
+  if (title) {
+    if (titleArt.size >= 256) titleArt.delete(titleArt.keys().next().value!)
+    titleArt.set(title, { subject, act, ground })
+  }
   return { subject, act, ground, state }
 }
 
