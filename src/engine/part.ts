@@ -37,6 +37,7 @@ import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
 import { partRefs } from "./part-refs.ts"
 import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-start.ts"
+import { providerWait, quotaDeadline } from "./provider-wait.ts"
 import { progress, quotaWait, recoverProvider } from "./provider-recovery.ts"
 import { wakeTask } from "../quests.ts"
 
@@ -219,8 +220,8 @@ export async function tooSlow(q: Kept, t: KeptTask, r: KeptRun, signal?: t3.Look
   const p = get("project", q.project)
   if (!p || !unchanged(t.run, r) || signal?.kind !== "stalled" || signal.at < r.started) return
   // A stalled signal's next unbounded backoff is not a quota reset.
-  const why = `${signal.reason || "Provider retry"} repeated ${signal.repeats ?? 2} times without progress.`
-  await recoverProvider(p, q, t, why)
+  const { why, retryAt } = providerWait(signal)
+  await recoverProvider(p, q, t, why, undefined, retryAt)
 }
 
 /** Says on the task that another model does it because its own is at its limit, and takes that away when its own runs it again. */
@@ -384,22 +385,27 @@ async function step(questId: string, id: string) {
     return
   }
   const completed = l.state === "done" && typeof t3.answer<{ done?: unknown }>(l.text)?.done === "boolean"
-  if (!completed && old?.retryAt && old.retryAt > Date.now() && !(signal?.kind === "quota" && (signal.retryAt ?? 0) > old.retryAt))
+  if (!completed && old && (old.stop || old.phase !== "waiting")) {
+    await recoverProvider(p, latest, now, old.why)
+    return
+  }
+  const quota = signal?.kind === "quota" ? providerWait(signal) : undefined
+  const deadline = quotaDeadline(old)
+  if (!completed && old && deadline && deadline > Date.now() && (quota?.retryAt ?? 0) <= deadline)
     return wait(latest, old.why, id)
-  if (!completed && signal?.kind === "quota" && (l.state === "busy" || (signal.retryAt ?? 0) > Date.now()))
-    return quotaWait(p, latest, now, signal.reason || "Waiting for the provider quota to reset.", signal.retryAt)
+  if (!completed && quota && (l.state === "busy" || (quota.retryAt ?? 0) > Date.now()))
+    return quotaWait(p, latest, now, quota.why, quota.retryAt)
   if (!completed && signal?.kind === "stalled") return tooSlow(latest, now, r, signal)
   if (l.state === "busy") {
-    if (old?.phase === "preserving" || old?.phase === "checking") { await recoverProvider(p, latest, now, old.why); return }
     if (old?.why) wait(latest, old.why, id)
     return
   }
   const done = over(r, l.link)
-  const failure = completed ? undefined : old?.retryAt && limitHit(l, limitModelOf(r))
+  const failure = completed ? undefined : deadline && old && limitHit(l, limitModelOf(r))
     ? { cause: "limit", why: old.why } : recordModelFailure(limitModelOf(r), l)
   if (failure || l.lost || l.gone || l.state === "unknown") {
     const why = signal?.reason || failure?.why || l.why || "Waiting for the original worker."
-    const reset = failure?.cause === "limit" && !old?.retryAt ? resetAt(limitSaid(l)) : undefined
+    const reset = failure?.cause === "limit" && !deadline ? resetAt(limitSaid(l)) : undefined
     if (reset && reset > Date.now()) return quotaWait(p, latest, now, why, reset)
     await recoverProvider(p, latest, now, why)
     return

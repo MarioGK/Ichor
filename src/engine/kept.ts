@@ -113,6 +113,12 @@ export type KeptTask = Task & Preference & {
     thread: string
     started: number
     retryAt?: number
+    providerRetryAt?: number
+    providerWhy?: string
+    server?: string
+    branch?: string
+    stop?: "denied" | "unconfirmed"
+    runId?: string
     token?: string
   }
   workerStart?: WorkerStart

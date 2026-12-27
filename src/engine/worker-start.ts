@@ -1,3 +1,6 @@
+import { openQuestionForThread, unsentAnswerForThread } from "../ask.ts"
+import { unsentCorrectionForThread } from "../answer-delivery.ts"
+import { sending } from "../thread-sending.ts"
 import { interruptLegacyCheck, legacyUnclaimed, lookupReceipt, originOf } from "./legacy-start.ts"
 import { isIll } from "../ill.ts"
 import type { Wait } from "../models.ts"
@@ -84,6 +87,13 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     const valid = () => {
       const recovery = task()?.providerRecovery
       if (t?.run && !recovery) return false
+      if (recovery) {
+        const now = quest(), r = task()?.run
+        if (!now || !r?.ended || recovery.stop || recovery.thread !== r.thread || recovery.started !== r.started ||
+            recovery.server !== r.server || recovery.branch !== r.branch || !recovery.runId ||
+            sending.has(r.thread) || openQuestionForThread(now, r.thread) || unsentAnswerForThread(now, r.thread) ||
+            unsentCorrectionForThread(now, r.thread)) return false
+      }
       if (recovery && (!recovery.token || recovery.token !== t?.providerRecovery?.token ||
           recovery.phase !== "waiting" || recovery.why || (recovery.retryAt ?? 0) > Date.now())) return false
       const latest = get("server", record.server)
