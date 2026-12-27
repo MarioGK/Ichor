@@ -11,6 +11,7 @@ import { close, freshAt, tag, type Answer, type Note } from "./shared.ts"
 function refinement(text: string, q: Quest) {
   const words = text.trim().replace(/[.!]$/, "").trim()
   if (/[?？"'“”‘’`\n\r;.!]/u.test(words)
+    || /\bfor\s+(?:discussion|brainstorming)\s+only\b/i.test(words)
     || /\b(if|unless|when|once|after|before|later|tomorrow|eventually|maybe|perhaps|would|could|should|might|whether|or|not|never|instead of|example|suppose|imagine|brainstorm|discuss|consider|explore|outline|analysis|draft|hypothetical|ideas?|pros and cons|plans?|planning|proposals?|options?|alternatives?|approve|push|deploy|delete|pause|resume|stop|schedule|another quest|new quest|other quest|pending|provided|assuming|without implementing)\b/i.test(words)) return false
   for (const ref of words.matchAll(/(?:\b(?:quest\s*#?|q)|#)\s*(\d+)/gi)) if (Number(ref[1]) !== q.n) return false
   const change = /^(?:please[ ,]+)?(?:implement|apply|add|change|update|make|fix|replace|remove|increase|reduce|rename)\s+(.+)$/i.exec(words)?.[1]?.trim()
