@@ -45,3 +45,15 @@ export function stored(home: string, kind: string, id: string): any {
   if (!ts) throw new Error(`No fake TerraScale store registered for ${home}`)
   return ts.get(kind, id)
 }
+
+// Only the People flow and its matching screenshots use this roster. Mika stays in Harbor.
+export const invitee = { id: "invitee", name: "Ari", email: "ari@example.invalid", role: "guest", at: 1 }
+export function populatePeople(forPictures = false) {
+  const colleague = { id: "lea", name: "Lea Fernandes de Albuquerque", email: "lea.fernandes.de.albuquerque@example.invalid", role: "guest", at: 1 }
+  made.user!.push(invitee, colleague)
+  Object.assign(made.project!.find(p => p.id === "cinder")!, {
+    members: forPictures ? [invitee.id, colleague.id] : [colleague.id],
+    owners: [colleague.id],
+    ...(forPictures && { expected: ["jo@example.invalid", "sam@example.invalid"], expectedOwners: ["sam@example.invalid"] }),
+  })
+}
