@@ -3,7 +3,7 @@ import { git } from "../git.ts"
 import { currentTarget, releaseVersion, versionKey } from "./release-version.ts"
 import { hide } from "../secret.ts"
 import { clearQuestHelp } from "../stuck.ts"
-import { lateMates, timedOut } from "./reconcile-live.ts"
+import { lateMates, recoverIncluded, timedOut } from "./reconcile-live.ts"
 import { probe } from "../going.ts"
 import * as liveTry from "../live-try.ts"
 import { apart as partAgain, bringBack, takeBack } from "../takeback.ts"
@@ -42,7 +42,7 @@ function tracking(p: Project, q: Quest) {
 }
 
 /** It is live: the page is opened once for all that went live with this version, and what is seen decides how it goes on. */
-export function afterLive(p: Project, q: Kept, historical = false): Promise<void> {
+export function afterLive(p: Project, q: Kept, historical = false, verify = git): Promise<void> {
   const commit = q.commit ?? "", key = versionKey(p, commit)
   let run = liveTries.get(key)
   if (!run) {
@@ -73,6 +73,10 @@ export function afterLive(p: Project, q: Kept, historical = false): Promise<void
       }
       if (active && r && now.tried === p.tried && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit }, backs: undefined })
       for (const o of all_) await checkPagesAndDeliver(now, o)
+      if (r && all_.length && currentTarget(now)) {
+        const recovered = await recoverIncluded(now, commit, r.tried, verify)
+        for (const o of recovered ?? []) await checkPagesAndDeliver(now, o)
+      }
       if (r?.soft.length && currentTarget(now) && all_.some(o => fresh(o)?.state === "delivered")) {
         tellChat(`live-check-${p.id}-${commit}`, p.id, hide(liveTry.softNotice(all_, r.soft)), { ownerOnly: true })
       }
@@ -177,7 +181,7 @@ export async function reconcileLive(p: Project, q: Kept, run = git) {
   const cur = currentTarget(p)
   if (!cur) return
   const late = lateMates(cur, q.commit)[0]
-  if (late) await afterLive(cur, late, true)
+  if (late) await afterLive(cur, late, true, run)
   if (!lateMates(cur, q.commit).length) retryAt.delete(key)
 }
 
@@ -209,7 +213,7 @@ export async function going(p: Project, q: Kept, run = git) {
   if (!now || !curProj) { goingState.delete(q.id); return }
   if (included) {
     if (!curProj.live) return void deliver(curProj, now)
-    return afterLive(curProj, now, later)
+    return afterLive(curProj, now, later, run)
   }
   if (!curProj.live) return
 

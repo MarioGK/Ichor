@@ -153,7 +153,7 @@ function sendOnce(conn: Conn, script: string, env: Record<string, string>, input
       resolvePending(id, { ok: false, out: "", err: "The agent timed out before answering.", lost: true })
     }, ms + 30_000)
 
-    pending.set(id, { id, server: conn.server, install: conn.install, ackedAll: false, timer, resolve })
+    pending.set(id, { id, server: conn.server, install: conn.install, sentAll: false, timer, resolve })
     conn.outbound.set(id, out)
     sendFrame(conn, { t: "run.start", id, ms, parts })
     pumpOutbound(conn, out)
