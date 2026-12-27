@@ -169,7 +169,7 @@ export function startFresh(x: { project: string; after: string; drop?: string[];
   return line
 }
 
-export function wish(p: Project, m: { id?: string; projectAnswerTo?: string; conversationAnswer?: Message["conversationAnswer"]; text: string; by?: string; media?: string[]; re?: ReplyRef; cites?: Cite[]; questChat?: string; about?: string; hops?: number; back?: boolean; habit?: string; routineModel?: string; manualHabit?: true; todo?: Message["todo"]; at?: number }): Message {
+export function wish(p: Project, m: { id?: string; inferredSender?: boolean; projectAnswerTo?: string; conversationAnswer?: Message["conversationAnswer"]; text: string; by?: string; media?: string[]; re?: ReplyRef; cites?: Cite[]; questChat?: string; about?: string; hops?: number; back?: boolean; habit?: string; routineModel?: string; manualHabit?: true; todo?: Message["todo"]; at?: number }): Message {
   if (m.questChat !== undefined) {
     requireChatQuest(p.id, m.questChat, m.by)
     if (m.about || m.habit || m.todo || m.back || m.hops) throw new Error("Invalid quest chat message.")
@@ -190,7 +190,7 @@ export function wish(p: Project, m: { id?: string; projectAnswerTo?: string; con
   const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message, m.re?.quest, m.about)
   const routine = m.habit && get("habit", m.habit)
   const restricted = routine && routine.project === p.id && routine.tidyOnly
-  const note = { id, ...(restricted && { tidyOnly: true }), ...(m.projectAnswerTo && { projectAnswerTo: m.projectAnswerTo }), ...(m.questChat && { questChat: m.questChat, ownerOnly: true }), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.habit && m.routineModel !== undefined && { routineModel: m.routineModel }), ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
+  const note = { id, ...(m.inferredSender && { inferredSender: true }), ...(restricted && { tidyOnly: true }), ...(m.projectAnswerTo && { projectAnswerTo: m.projectAnswerTo }), ...(m.questChat && { questChat: m.questChat, ownerOnly: true }), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.habit && m.routineModel !== undefined && { routineModel: m.routineModel }), ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
   if (m.conversationAnswer && !hidden) note.conversationAnswer = m.conversationAnswer
   const saved = (!note.questChat ? directStatus(p, note) : undefined) ?? save("message", note)
   const evidence = !hidden && routeReviewEvidence(p, saved)

@@ -18,7 +18,7 @@ import { fails, once } from "../quests.ts"
 // --- The owner takes a live quest back ---
 
 /** The orders about a quest that is live. Nothing is taken out without the owner's "yes" to what was found, and "quest" only posts a new one. */
-export function takeItBack(q: Kept, text: string) {
+export function takeItBack(q: Kept, text: string, creator?: string) {
   const u = q.undo
   const go = (undo: Undo | undefined) => { fails.delete(`undo ${q.id}`); writeQuest(q, { undo }) }
   if (text.startsWith("repair\n")) {
@@ -34,7 +34,7 @@ export function takeItBack(q: Kept, text: string) {
     const p = get("project", q.project), quests_ = all("quest") as Kept[]
     if (!p || p.archived || madeOf(q, quests_)) return
     const named = (o: Kept) => canCopyQuest(o) ? o : { ...o, title: "" }
-    const made = post(p, { ...outQuest(named(q), liveMates(q, quests_.map(named))), by: q.by, hero: q.hero })
+    const made = post(p, { ...outQuest(named(q), liveMates(q, quests_.map(named))), by: q.by, hero: q.hero }, creator)
     writeQuest(fresh(q) ?? q, { train: { ...q.train, made: made.n }, undo: { ...u, made: made.n } })
   }
 }

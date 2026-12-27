@@ -7,7 +7,7 @@ import { verifiedAnswerAttribution } from "./owner-action.ts"
 
 export { scrubEngineText } from "./engine-text.ts"
 
-const INTERNAL_PROVENANCE_KEYS = ["conversationAnswer", "ownerAction", "answerActions", "answerAttribution", "repeat", "answerRevision", "correction", "repeatEligible", "routineLaunch"] as const
+const INTERNAL_PROVENANCE_KEYS = ["posting", "inferredSender", "conversationAnswer", "ownerAction", "answerActions", "answerAttribution", "repeat", "answerRevision", "correction", "repeatEligible", "routineLaunch"] as const
 
 /** Strips internal owner-action and repeat metadata from a question or message. */
 export function stripInternalProvenance<T extends object>(item: T): T {
@@ -39,15 +39,15 @@ export function forOwnerApi<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
   if (kind === "user") return personalView(doc as Docs["user"]) as Docs[K]
   if (kind === "message") return ownerMessage(doc as Docs["message"]) as Docs[K]
   if (kind === "quest") {
-    const q = doc as Docs["quest"]
-    if (!q.questions?.length) return doc
+    const q = stripInternalProvenance(doc as Docs["quest"])
+    if (!q.questions?.length) return q as Docs[K]
     let changed = false
     const questions = q.questions.map(item => {
       const cleaned = stripInternalProvenance(item)
       if (cleaned !== item) changed = true
       return cleaned
     })
-    return (changed ? { ...q, questions } : doc) as Docs[K]
+    return (changed ? { ...q, questions } : q) as Docs[K]
   }
   return doc
 }
@@ -80,7 +80,7 @@ export function forOwner<K extends Kind>(kind: K, doc: Docs[K], viewer?: string)
     }
     case "quest": {
       const q = doc as Docs["quest"]
-      const { agents: _, ...rest } = q
+      const { agents: _, ...rest } = stripInternalProvenance(q)
       const out: Docs["quest"] = { ...rest }
       if (q.leader) out.leader = stripRun(q.leader)
       if (q.judge) out.judge = stripRun(q.judge)

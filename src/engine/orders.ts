@@ -46,7 +46,9 @@ import { allOf } from "../leftovers.ts"
 // --- Posting and steering ---
 
 export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; repairFor?: Quest["repairFor"]; small?: boolean; wished?: number },
-  staged?: { id: string; release: string; reviewOnly?: boolean }): Quest {
+  creatorOrStage?: string | { id: string; release: string; reviewOnly?: boolean }): Quest {
+  const creator = typeof creatorOrStage === "string" ? creatorOrStage : undefined
+  const staged = typeof creatorOrStage === "object" ? creatorOrStage : undefined
   const id = staged?.id ?? newQuestId()
   const n = nextQuestNumber(p.id, all("quest")), at = Date.now()
   const small = x.small === true && !x.hero
@@ -60,6 +62,7 @@ export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> &
     id, n, project: p.id,
     ...(staged && { planHold: staged.release, reviewOnly: staged.reviewOnly || undefined }),
     ...requesterRoutes(p.id, x.notes),
+    ...(!x.part && { posting: { notes: x.notes?.length ?? 0, ...(creator && get("user", creator) && { creator }) } }),
     ...(x.priority && { priority: x.priority, priorityReason: x.priorityReason }),
     ...(x.campaign && { campaign: x.campaign }),
     ...(after?.length && { after }),
@@ -249,7 +252,7 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
       media,
       by: x.by ?? q.by,
       ...(campaign && { campaign }),
-    })
+    }, x.direct ? x.by : undefined)
   }
   const askedQuestion = !!askedCase || (q.state === "stuck" && q.help?.state === "asked" && !!q.help.question)
   const reviewing = q.state === "judging" || (q.state === "paused" && q.before === "judging")
@@ -258,15 +261,18 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
   if (!askedQuestion && !newMedia && !x.refinement && (reviewing || revising) && q.words?.includes(text)) return q
   const sender = x.by ? get("user", x.by) : undefined
   const isNote = !!x.note || sender?.role === "guest"
-  const direct = !!x.direct && sender?.role === "guest"
+  const direct = !!x.direct && !!sender
+  const additionEvents = (word: string) => {
+    const last = q.events?.at(-1)
+    if (!newMedia && last?.what === "added" && last.who === x.by && !!last.direct === direct
+      && last.why === clean(text, 300) && q.words?.includes(word)) return q.events
+    return happened(q, { what: "added", why: text, ...(x.by && { who: x.by }), ...(direct && { direct: true }) })
+  }
   if (askedQuestion && isNote && !(reviewing && x.refinement)) {
     const name = oneLine(sender?.name ?? "").slice(0, 60).trim() || "a member"
     const word = !x.note && sender?.role === "guest" ? `Note from ${name}: ${text}` : text
     const attachments = addMedia(q, media)
-    const last = q.events?.at(-1)
-    const events = last?.what === "added" && last.why === clean(text, 300) && last.who === x.by
-      ? q.events
-      : happened(q, { what: "added", why: text, ...(x.by && { who: x.by }), ...(direct && { direct: true }) })
+    const events = additionEvents(word)
     const next = save("quest", { ...q, ...withWord(q, word, newMedia), ...attachments, events, passed: undefined } as Kept) as Kept
     if (next.state !== "paused") {
       if (next.leader && !next.leader.ended) wakeQuest(next.id)
@@ -282,8 +288,7 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
   if ((q.state === "stuck" || askedCase) && q.help?.question) text = formatOwnerAnswer(q.help.question, text)
   clearQuestHelp(q.id)
   const attachments = addMedia(q, media)
-  const last = q.events?.at(-1)
-  const events = last?.what === "added" && last.why === clean(text, 300) ? q.events : happened(q, { what: "added", why: text, ...(x.by && { who: x.by }), ...(direct && { direct: true }) })
+  const events = additionEvents(text)
   const nextHelp: QuestHelp | undefined = askedCase
     ? askedCase.what === "twice" || askedCase.step === "prepare"
       ? clearedCaseHelp(q.help)
@@ -450,13 +455,13 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
   } else if (what === "back" && q.state === "stuck" && q.broke) {
     // Everything that went live as this version goes back with it.
     for (const o of all("quest") as Kept[]) if (o.project === q.project && o.state === "stuck" && o.broke && o.commit === q.commit) writeQuest(o, { state: "going", backWanted: true, why: "It is being taken back.", ended: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed" })
-  } else if (what === "back") takeItBack(q, text)
+  } else if (what === "back") takeItBack(q, text, by)
   else if (what === "join") {
     const into = all("quest").find(o => o.project === p.id && o.n === Number(text))
     if (into) joinInto(q, into, o => act(o, "stop"))
   } else if (what === "later" && (q.state === "going" || q.state === "delivered") && q.laterQuest === undefined) {
     const left = allOf(q)
-    if (left.length) makeLeft(p, left)
+    if (left.length) makeLeft(p, left, by)
   } else if (what === "make" && q.state === "delivered" && q.report) {
     const i = /^\d$/.test(text) ? Number(text) : -1
     const s = q.report.suggests[i]
@@ -464,7 +469,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     // What an open quest surely wants already goes into it. Nobody is asked here, so a doubt makes a quest of its own.
     const open = all("quest").filter(o => o.project === p.id && o.id !== q.id && ["posted", "planning", "asking", "working"].includes(o.state))
     const near = doubleOf(s, open, SURE)?.q
-    const made = near ? add(near, `${s.title}: ${s.goal}`, undefined, { note: true }) : post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by ${questName(q)}.`, words: [s.goal], by: q.by, hero: q.hero })
+    const made = near ? add(near, `${s.title}: ${s.goal}`, undefined, { note: true }) : post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by ${questName(q)}.`, words: [s.goal], by: q.by, hero: q.hero }, by)
     set({ report: { ...q.report, suggests: q.report.suggests.map((o, n) => n === i ? { ...o, quest: made.n } : o) } })
   } else if (what === "anyway" && q.planHold) {
     return { note: planWait(q) ?? "This quest will start automatically." }
@@ -498,7 +503,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
       const writer = by
         ?? all("user").find(u => u.role === "owner")?.id
         ?? (q.by && get("user", q.by)?.role !== "guest" ? q.by : undefined)
-      const note = wish(p, { text, by: writer, about: q.id })
+      const note = wish(p, { text, by: writer, about: q.id, inferredSender: !by })
       return { note: note.id }
     }
     add(q, text, undefined, { by, direct: true })

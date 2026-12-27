@@ -48,6 +48,14 @@ When a [recurring defect](recovery.md#when-several-quests-hit-the-same-defect) b
 
 A [new request](../../src/god/notes.ts), a finished task or a [change of stage](../../src/engine/record.ts) wakes the engine. It checks the normal queue, file locks and approvals before continuing. Repeated status updates leave the timer alone. See the [wakeup test](../../deploy/tests/quest-wakeup.ts) and [request-to-live benchmark](../../deploy/trials/wish-to-live.ts), which runs the production scheduler locally with simulated model replies and deployment.
 
+### Who requested and refined the quest
+
+On an active or delivered quest, expand **Details** to see who was involved. The **original requester** appears with the time they sent the wish. The **verified human creator** appears separately with the time the quest was created. Each **contributor** appears with the time their refinement was recorded.
+
+Edits, retries and restarts preserve the recorded times. Replaying a message adds no duplicate credit. Splitting a campaign keeps the original request and its time with each part. Ichor never credits a person for automated work, including the split itself.
+
+[Attribution](../../src/quest-attribution.ts) follows your existing permissions. [Details](../../src/web/game/quest/attribution.tsx) omits entries when evidence is missing or private to someone else. Ichor never guesses who acted on an older quest. See the [record checks](../../deploy/tests/quest-attribution.ts), [access checks](../../deploy/tests/quest-attribution-access.ts) and [page checks](../../deploy/tests/quest-attribution-page.ts).
+
 ## Read the delivery estimate
 
 Use the **first estimate** Ichor showed you as the baseline. Compare delivery with that original deadline. A **revised estimate** answers “How much longer from here?” after a change such as a retry or a new dependency. It never resets the comparison. Q53 saves the [first numeric display](#first-and-current-estimates) through revisions. The [reliability report](operations.md#track-first-estimate-reliability) uses that saved promise even if delivery crosses an estimator release.

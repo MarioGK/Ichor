@@ -12,7 +12,9 @@ import { cut, fitCites, formatChangeWhere, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CI
 import { CHAT_PAGE as PAGE, REACH_MAX } from "./chat-history.ts"
 import { freshNote } from "./fresh-notes.ts"
 import { wish } from "./god.ts"
-import { mark, missed, told, toldOwner } from "./feed.ts"
+import { affectedQuests } from "./attribution-feed.ts"
+import { questAttribution } from "./quest-attribution.ts"
+import { changedQuest, mark, missed, told, toldOwner, unchangedOwnerQuest } from "./feed.ts"
 import { read as readMedia } from "./media.ts"
 import { forOwner } from "./owner-view.ts"
 import { inside, member, roleOf, seen, type Seen } from "./member.ts"
@@ -55,8 +57,9 @@ export function maySeeLogo(me: Me, projectId: string, logoId: string): LogoFile 
 export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | undefined {
   // What Ichor tells the God about a stuck quest never leaves the server, not even for the owner.
   if (kind === "message" && (doc as Message).wake) return
-  if (me.owner && (kind === "quest" || kind === "message" || kind === "user")) return forOwner(kind, doc, me.id)
-  return me.owner ? doc : partOf(seen(me), kind, doc) as Docs[K] | undefined
+  if (!me.owner) return partOf(seen(me), kind, doc) as Docs[K] | undefined
+  if (kind === "quest" || kind === "message" || kind === "user") return forOwner(kind, doc, me.id)
+  return kind === "quest" ? ownerQuest(doc as Quest) as Docs[K] : doc
 }
 
 function newest(messages: Message[], owner: boolean, owned?: ReadonlySet<string>) {
@@ -71,7 +74,15 @@ function newest(messages: Message[], owner: boolean, owned?: ReadonlySet<string>
   }).reverse()
 }
 
-const ownerDoc = <K extends Kind>(kind: K, doc: Docs[K], viewer?: string): Docs[K] => previewDoc(kind, forOwner(kind, doc, viewer))
+function ownerQuest(q: Quest): Quest {
+  const { attribution: _, ...shown } = forOwner("quest", q)
+  const attribution = questAttribution(q, m => m.project === q.project && !m.wake, id => !!get("user", id))
+  return attribution.length ? { ...shown, attribution } : shown
+}
+
+function ownerDoc<K extends Kind>(kind: K, doc: Docs[K], viewer?: string): Docs[K] {
+  return previewDoc(kind, kind === "quest" ? ownerQuest(doc as Quest) as Docs[K] : forOwner(kind, doc, viewer))
+}
 
 /** Every document that somebody starts with. */
 export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
@@ -142,7 +153,7 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean) {
     view ? tell(kind, view) : gone(kind, id)
   }
   // Which Gods and people they have. When that changes, all that was told is looked at again.
-  const reach = (s: Seen) => JSON.stringify([me.id, [...s.gods], [...(s.owned ?? [])], [...s.people], s.unnamed?.source])
+  const reach = (s: Seen) => JSON.stringify([me.id, [...s.gods].map(id => [id, get("project", id)?.members]), [...(s.owned ?? [])], [...s.people], s.unnamed?.source])
   let previous = seen(me), had = reach(previous), role = roleOf(me)
   return {
     // A page can hold a promotion received after its last mark, even if demoted before returning.
@@ -229,19 +240,24 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
   }
 }
 
-function broadcast(c: Change) {
+function broadcast(c: Change, derived = false) {
   if (c.kind === "message" && (!peers.size || ("doc" in c && c.doc.wake) || ("gone" in c && c.gone.startsWith("wake-")))) return
   let text: string | undefined
   const owners = "gone" in c ? c : { kind: c.kind, doc: ownerDoc(c.kind, c.doc) } as Change
   const whole = () => (text ??= toldOwner(owners))
   // What was told before has to be right, also while no page of the owner is open.
-  whole()
-  for (const p of [...peers]) try { p.see(c, whole) } catch (e) { console.error("A socket missed a change", e); p.close() }
+  const unchanged = derived && "doc" in owners && unchangedOwnerQuest(owners.doc)
+  if (!unchanged) whole()
+  for (const p of [...peers]) try { if (!unchanged || !p.me.owner) p.see(c, whole) } catch (e) { console.error("A socket missed a change", e); p.close() }
 }
 
 const people = new Map<string, string>()
 listen(c => {
   const answers = affectedAnswers(c)
+  for (const q of affectedQuests(c)) {
+    changedQuest(q.id)
+    broadcast({ kind: "quest", doc: q }, true)
+  }
   broadcast(c)
   for (const doc of answers) broadcast({ kind: "message", doc })
   if (c.kind === "project" && "doc" in c) {
