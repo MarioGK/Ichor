@@ -47,6 +47,7 @@ export function Inbox({ focus }: { focus?: string }) {
     settings: s.settings,
   }))
   const priorityProjects = useSyncExternalStore(onLive, () => liveSnapshot().project, () => live.project)
+  const priorityOwner = useSyncExternalStore(onLive, () => liveSnapshot().me, () => live.me)
   const tasks = useAllTasks()
   const needs = useMemo(
     () => liveNeeds({ ...live, task: tasks }),
@@ -54,7 +55,8 @@ export function Inbox({ focus }: { focus?: string }) {
   )
   const outbox = useOutbox()
   const now = useSlowClock()
-  return <InboxView live={live} priorityProjects={priorityProjects} needs={needs} focus={focus} now={now} outbox={outbox}
+  return <InboxView live={isOwner(priorityOwner) && priorityOwner?.id === live.me?.id ? { ...live, me: priorityOwner } : live}
+    priorityProjects={priorityProjects} needs={needs} focus={focus} now={now} outbox={outbox}
     answer={(quest, question, text) => order("answer", { quest, question, text })}
     reply={replyToGod}
     act={(id, what, text) => order("quest", { id, what, text })} />
