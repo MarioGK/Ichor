@@ -86,7 +86,7 @@ export function threadFixture() {
         await tap("button[aria-label='Jump to latest']")
         const atBottom = "((el) => el.scrollTop > 0 && el.scrollHeight - el.clientHeight - el.scrollTop < 2)(document.querySelector('.full-thread'))"
         await wait(atBottom, "jump to newest message")
-        const beforeToggle = requests
+        const beforeToggle: number = requests
         for (const show of [false, true, false]) {
           await tap("[data-thread-tools]")
           const expected = show ? "user,assistant,user,assistant,tool,assistant" : "user,assistant,user,assistant,assistant"
