@@ -399,7 +399,101 @@ for (const q of quests) {
     "victory mode must link to the next quest made from an addition")
 }
 
-console.log(`SSR checks passed (${quests.length + 4} quests, zero repetition, zero T3 links, red-stitch repairs, Victory red-lit, guest isolation).`)
+const LONG_PRIORITY_REASON = "Blocks tomorrow's customer release across phone and desktop sign-in flows until the shared session queue clears after tonight's deployment check."
+const UPDATED_PRIORITY_REASON = "Owner escalated after confirming the login retry banner blocks release."
+const PRIVATE_PRIORITY_REASON = "Private owner billing escalation reason that must never appear to members or guests."
+
+const priorityWaitQuest: Quest = {
+  ...byKey.working_behind!,
+  id: "q-priority-wait",
+  n: 41,
+  priority: "high",
+  priorityReason: LONG_PRIORITY_REASON,
+  first: undefined,
+}
+const priorityWaitTasks: Task[] = tasks
+  .filter(t => t.quest === byKey.working_behind!.id)
+  .map(t => ({ ...t, quest: priorityWaitQuest.id }))
+
+const priorityDefaultQuest: Quest = {
+  ...byKey.working_behind!,
+  id: "q-priority-default",
+  n: 42,
+  priority: undefined,
+  priorityReason: undefined,
+  first: undefined,
+}
+const priorityDefaultTasks: Task[] = tasks
+  .filter(t => t.quest === byKey.working_behind!.id)
+  .map(t => ({ ...t, quest: priorityDefaultQuest.id }))
+
+const priorityDeliveredQuest: Quest = {
+  ...victoryQuest,
+  id: "q-priority-delivered",
+  n: 43,
+  priority: "critical",
+  priorityReason: "Security fix shipped ahead of older queued work.",
+}
+const priorityDeliveredTasks: Task[] = victoryTasks.map(t => ({ ...t, quest: priorityDeliveredQuest.id }))
+
+const priorityRestrictedQuest: Quest = {
+  ...priorityWaitQuest,
+  id: "q-priority-restricted",
+  n: 44,
+  priority: "high",
+  priorityReason: PRIVATE_PRIORITY_REASON,
+}
+const priorityRestrictedMemberQuest: Quest = {
+  ...priorityRestrictedQuest,
+  id: "q-priority-member",
+  n: 45,
+  may: [],
+}
+
+// Priority display: four levels, legacy default, long wrapping reason, delivered view, and restricted isolation
+{
+  const defaultHtml = renderPage(priorityDefaultQuest, { tasks: priorityDefaultTasks })
+  need(defaultHtml.includes('data-priority="normal"') && hasText(defaultHtml, "Normal")
+    && hasText(defaultHtml, "Default priority. Starts after higher-priority quests, ordered by age."),
+    "priority default: legacy owner quest must show Normal with plain default explanation")
+
+  const waitHtml = renderPage(priorityWaitQuest, { tasks: priorityWaitTasks })
+  need(waitHtml.includes('data-priority="high"') && hasText(waitHtml, "High") && hasText(waitHtml, LONG_PRIORITY_REASON),
+    "priority wait: active quest heading must show High and full long reason")
+  need(hasText(waitHtml, "This one first"),
+    "priority wait: This one first button must remain separate and reachable")
+
+  for (const [level, label] of [["critical", "Critical"], ["high", "High"], ["normal", "Normal"], ["low", "Low"]] as const) {
+    const levelReason = `Reason for ${label} level`
+    const html = renderPage({ ...priorityWaitQuest, priority: level, priorityReason: levelReason }, { tasks: priorityWaitTasks })
+    need(html.includes(`data-priority="${level}"`) && html.includes(`aria-label="Priority: ${label}"`) && hasText(html, label) && hasText(html, levelReason),
+      `priority[${level}]: must render accessible label and reason`)
+  }
+
+  const deliveredHtml = renderPage(priorityDeliveredQuest, { tasks: priorityDeliveredTasks })
+  need(deliveredHtml.includes('data-priority="critical"') && hasText(deliveredHtml, "Critical")
+    && hasText(deliveredHtml, "Security fix shipped ahead of older queued work."),
+    "priority delivered: delivered quest view must show priority level and reason")
+
+  const legacyDeliveredHtml = renderPage({ ...victoryQuest, priority: undefined, priorityReason: undefined }, { tasks: victoryTasks })
+  need(legacyDeliveredHtml.includes('data-priority="normal"') && hasText(legacyDeliveredHtml, "Normal")
+    && hasText(legacyDeliveredHtml, "Default priority."),
+    "priority delivered legacy: delivered legacy owner quest must show Normal with default explanation")
+
+  const guestRestrictedHtml = renderPage(priorityRestrictedQuest, { tasks: priorityWaitTasks, guest: true })
+  need(!guestRestrictedHtml.includes("gq-priority") && !guestRestrictedHtml.includes(PRIVATE_PRIORITY_REASON) && !guestRestrictedHtml.includes("Default priority."),
+    "priority guest: restricted guest view must hide priority reason and never invent a default")
+
+  const memberRestrictedHtml = renderPage(priorityRestrictedMemberQuest, { tasks: priorityWaitTasks })
+  need(!memberRestrictedHtml.includes("gq-priority") && !memberRestrictedHtml.includes(PRIVATE_PRIORITY_REASON) && !memberRestrictedHtml.includes("Default priority."),
+    "priority member: member-projected quest with may must hide priority reason and never invent a default")
+
+  const memberRedactedDefaultHtml = renderPage({ ...priorityDefaultQuest, id: "q-priority-member-redacted", may: [] }, { tasks: priorityDefaultTasks })
+  need(!memberRedactedDefaultHtml.includes("gq-priority") && !memberRedactedDefaultHtml.includes("Default priority."),
+    "priority member redacted: redacted record without priority must not invent a Normal default")
+}
+
+console.log(`SSR checks passed (${quests.length + 4} quests, zero repetition, zero T3 links, red-stitch repairs, Victory red-lit, guest isolation, priority & privacy).`)
 
 // ==========================================================================
 // 2. LIVE HEADLESS CHROMIUM CHECKS & ROUND 2 SCREENSHOTS
@@ -462,6 +556,14 @@ const judgeQuest: Quest = ${JSON.stringify(judgeFightQuest)}
 const judgeTasks: Task[] = ${JSON.stringify(judgeFightTasks)}
 const victoryQuest: Quest = ${JSON.stringify(victoryQuest)}
 const victoryTasks: Task[] = ${JSON.stringify(victoryTasks)}
+const priorityWaitQuest: Quest = ${JSON.stringify(priorityWaitQuest)}
+const priorityWaitTasks: Task[] = ${JSON.stringify(priorityWaitTasks)}
+const priorityDefaultQuest: Quest = ${JSON.stringify(priorityDefaultQuest)}
+const priorityDefaultTasks: Task[] = ${JSON.stringify(priorityDefaultTasks)}
+const priorityDeliveredQuest: Quest = ${JSON.stringify(priorityDeliveredQuest)}
+const priorityDeliveredTasks: Task[] = ${JSON.stringify(priorityDeliveredTasks)}
+const priorityRestrictedQuest: Quest = ${JSON.stringify(priorityRestrictedQuest)}
+const priorityRestrictedMemberQuest: Quest = ${JSON.stringify(priorityRestrictedMemberQuest)}
 
 const scenarios: Record<string, { q: Quest; ts: Task[]; guest?: boolean; locked?: boolean }> = {
   heavy19: { q: heavyQuest, ts: heavyTasks },
@@ -473,6 +575,11 @@ const scenarios: Record<string, { q: Quest; ts: Task[]; guest?: boolean; locked?
   stuck: { q: byKey.stuck_rounds!, ts: tasks.filter(t => t.quest === byKey.stuck_rounds!.id) },
   victory: { q: victoryQuest, ts: victoryTasks },
   guest: { q: judgeQuest, ts: judgeTasks, guest: true },
+  priority_wait: { q: priorityWaitQuest, ts: priorityWaitTasks },
+  priority_default: { q: priorityDefaultQuest, ts: priorityDefaultTasks },
+  priority_delivered: { q: priorityDeliveredQuest, ts: priorityDeliveredTasks },
+  priority_restricted_guest: { q: priorityRestrictedQuest, ts: priorityWaitTasks, guest: true },
+  priority_restricted_member: { q: priorityRestrictedMemberQuest, ts: priorityWaitTasks },
 }
 
 const sixtyQuests: Quest[] = Array.from({ length: 60 }, (_, i) => ({
@@ -485,6 +592,7 @@ const sixtyQuests: Quest[] = Array.from({ length: 60 }, (_, i) => ({
 declare global {
   interface Window {
     __tells: { what: string; text?: string }[]
+    __setQuestPatch?: (patch: Partial<Quest>) => void
   }
 }
 window.__tells = []
@@ -493,7 +601,22 @@ function Harness() {
   const params = new URLSearchParams(location.search)
   const [name] = useState(params.get("s") || "heavy19")
   const [stress] = useState(params.get("stress") === "1")
+  const patchKey = "ichor-priority-patch:" + name
+  const [patch, setPatch] = useState<Partial<Quest>>(() => {
+    try {
+      const saved = sessionStorage.getItem(patchKey)
+      return saved ? (JSON.parse(saved) as Partial<Quest>) : {}
+    } catch {
+      return {}
+    }
+  })
+  window.__setQuestPatch = next => {
+    const merged = { ...patch, ...next }
+    try { sessionStorage.setItem(patchKey, JSON.stringify(merged)) } catch {}
+    setPatch(merged)
+  }
   const cur = scenarios[name] ?? scenarios.heavy19!
+  const effectiveQ = Object.keys(patch).length ? { ...cur.q, ...patch } : cur.q
 
   return (
     <div style={{ display: "flex", height: "100dvh", width: "100%", overflow: "hidden" }}>
@@ -509,7 +632,7 @@ function Harness() {
       {params.has("rail") && <div style={{ flex: "0 0 268px" }} aria-hidden="true" />}
       <QuestPageView
         key={name}
-        q={cur.q}
+        q={effectiveQ}
         tasks={cur.ts}
         quests={quests}
         allTasks={tasks}
@@ -823,6 +946,137 @@ try {
   await evalPage(`document.querySelector('.jf-round-face').click()`)
   await Bun.sleep(80)
   need(await evalPage<boolean>(`Boolean(document.querySelector('.jf-round-detail'))`), "Clicking Judge round face must open round verdict")
+
+  // Priority display, live updates, reload persistence, wrapping, touch targets, focus, overlap, and restricted privacy at 360, 390, and 1440
+  for (const vp of [
+    { w: 360, h: 800, mobile: true, shot: "r2-priority-wait-360-dark" },
+    { w: 390, h: 844, mobile: true, shot: "r2-priority-wait-390-dark" },
+    { w: 1440, h: 900, mobile: false, shot: "r2-priority-wait-1440-dark" },
+  ]) {
+    await setView(vp.w, vp.h, vp.mobile, "dark")
+    await loadScenario("priority_wait")
+    await evalPage(`sessionStorage.clear()`)
+    await loadScenario("priority_wait")
+
+    const initial = await evalPage<{
+      level: string | null
+      text: string
+      reasonText: string
+      docOverflow: number
+      scrollOverflow: number
+      reasonClipped: boolean
+      firstFound: boolean
+      firstHeight: number
+      firstFocusable: boolean
+      overlaps: boolean
+      inPriority: boolean
+    }>(`(() => {
+      const pr = document.querySelector(".gq-priority");
+      const reason = document.querySelector(".gq-priority-reason");
+      const btn = [...document.querySelectorAll(".gq-orders button")].find(el =>
+        el.textContent?.trim() === "This one first" && el.getClientRects().length > 0
+      );
+      const sc = document.querySelector(".gq-scroll");
+      const docOverflow = Math.round(document.documentElement.scrollWidth - window.innerWidth);
+      const scrollOverflow = sc ? Math.round(sc.scrollWidth - sc.clientWidth) : 0;
+      const reasonClipped = reason ? reason.scrollWidth > reason.clientWidth + 1 : true;
+      let overlaps = false;
+      let firstHeight = 0;
+      let firstFocusable = false;
+      let inPriority = false;
+      if (btn && pr) {
+        const a = pr.getBoundingClientRect();
+        const b = btn.getBoundingClientRect();
+        firstHeight = Math.round(b.height);
+        overlaps = !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+        inPriority = pr.contains(btn);
+        btn.focus();
+        firstFocusable = document.activeElement === btn;
+      }
+      return {
+        level: pr?.getAttribute("data-priority") ?? null,
+        text: pr?.textContent ?? "",
+        reasonText: reason?.textContent ?? "",
+        docOverflow,
+        scrollOverflow,
+        reasonClipped,
+        firstFound: Boolean(btn),
+        firstHeight,
+        firstFocusable,
+        overlaps,
+        inPriority,
+      };
+    })()`)
+    const tag = `priority_wait@${vp.w}x${vp.h}`
+    need(initial.level === "high" && initial.text.includes("High") && initial.reasonText.includes(LONG_PRIORITY_REASON),
+      `${tag}: expected High with full long reason, got ${JSON.stringify(initial)}`)
+    need(initial.docOverflow <= 1 && initial.scrollOverflow <= 1,
+      `${tag}: horizontal overflow (doc=${initial.docOverflow}px, scroll=${initial.scrollOverflow}px)`)
+    need(!initial.reasonClipped, `${tag}: long priority reason clipped sideways`)
+    need(initial.firstFound && initial.firstHeight >= 44 && initial.firstFocusable && !initial.overlaps && !initial.inPriority,
+      `${tag}: This one first control must be visible, separate, >=44px, focusable and non-overlapping: ${JSON.stringify(initial)}`)
+
+    if (SAVE_SHOTS) {
+      const { data } = await cdp<{ data: string }>("Page.captureScreenshot", { format: "png" })
+      writeFileSync(join(SHOTS_DIR, `${vp.shot}.png`), Buffer.from(data, "base64"))
+    }
+
+    // Live update without reloading
+    await evalPage(`window.__setQuestPatch({ priority: "critical", priorityReason: ${JSON.stringify(UPDATED_PRIORITY_REASON)} })`)
+    await Bun.sleep(80)
+    const liveUpdated = await evalPage<{ level: string | null; text: string }>(`({
+      level: document.querySelector(".gq-priority")?.getAttribute("data-priority") ?? null,
+      text: document.querySelector(".gq-priority")?.textContent ?? "",
+    })`)
+    need(liveUpdated.level === "critical" && liveUpdated.text.includes("Critical") && liveUpdated.text.includes(UPDATED_PRIORITY_REASON),
+      `${tag}: live priority update did not appear without reloading: ${JSON.stringify(liveUpdated)}`)
+
+    // Persist after reload
+    await cdp("Page.reload")
+    let reloaded = false
+    for (const end = Date.now() + 15_000; Date.now() < end;) {
+      const ok = await evalPage<boolean>(`Boolean(document.querySelector(".gq-priority"))`).catch(() => false)
+      if (ok) { reloaded = true; break }
+      await Bun.sleep(30)
+    }
+    need(reloaded, `${tag}: page did not remount after reload`)
+    const afterReload = await evalPage<{ level: string | null; text: string }>(`({
+      level: document.querySelector(".gq-priority")?.getAttribute("data-priority") ?? null,
+      text: document.querySelector(".gq-priority")?.textContent ?? "",
+    })`)
+    need(afterReload.level === "critical" && afterReload.text.includes("Critical") && afterReload.text.includes(UPDATED_PRIORITY_REASON),
+      `${tag}: updated priority did not persist after reload: ${JSON.stringify(afterReload)}`)
+
+    // Default legacy owner record
+    await loadScenario("priority_default")
+    const defView = await evalPage<{ level: string | null; text: string }>(`({
+      level: document.querySelector(".gq-priority")?.getAttribute("data-priority") ?? null,
+      text: document.querySelector(".gq-priority")?.textContent ?? "",
+    })`)
+    need(defView.level === "normal" && defView.text.includes("Normal") && defView.text.includes("Default priority."),
+      `priority_default@${vp.w}x${vp.h}: expected Normal with default explanation: ${JSON.stringify(defView)}`)
+
+    // Delivered quest view
+    await loadScenario("priority_delivered")
+    const delivView = await evalPage<{ level: string | null; text: string }>(`({
+      level: document.querySelector(".gq-priority")?.getAttribute("data-priority") ?? null,
+      text: document.querySelector(".gq-priority")?.textContent ?? "",
+    })`)
+    need(delivView.level === "critical" && delivView.text.includes("Critical") && delivView.text.includes("Security fix shipped"),
+      `priority_delivered@${vp.w}x${vp.h}: expected Critical priority in delivered view: ${JSON.stringify(delivView)}`)
+
+    // Restricted guest & member views
+    for (const rs of ["priority_restricted_guest", "priority_restricted_member"]) {
+      await loadScenario(rs)
+      const restricted = await evalPage<{ hasPriority: boolean; bodyText: string }>(`({
+        hasPriority: Boolean(document.querySelector(".gq-priority")),
+        bodyText: document.body.innerText,
+      })`)
+      need(!restricted.hasPriority && !restricted.bodyText.includes(PRIVATE_PRIORITY_REASON) && !restricted.bodyText.includes("Default priority."),
+        `${rs}@${vp.w}x${vp.h}: restricted view leaked priority or invented default`)
+    }
+  }
+  console.log("Priority browser checks passed at 360, 390 and 1440 px (live updates, reload, defaults, long wrapping, This one first reachability/focus/no-overlap, restricted privacy).")
 
   // 60-quest 4x-CPU smoothness
   await setView(390, 844, true, "dark")

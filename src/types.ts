@@ -154,6 +154,7 @@ export type RunTold = {
   recoveryOnly?: true
   /** Marks of the fixed prompt and of the ability lines that stand in this thread. When they change, the new ones are sent once. */
   rules?: string
+  priorityRule?: string
   lines?: string
   abilities: AbilityKey[]
   quests: Record<string, string>
@@ -191,7 +192,7 @@ export type FollowUp =
   | { kind: "near"; what: string[] }
 
 /** A quest that Ichor held back once, because it looks like one that is open. */
-export type Held = { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; small?: boolean; wished?: number; near: number; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
+export type Held = Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; small?: boolean; wished?: number; near: number; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
 
 export type PendingFollow = {
   follow: FollowUp
@@ -768,6 +769,8 @@ export type Undo = {
   words?: string
 }
 
+export type QuestPriority = "critical" | "high" | "normal" | "low"
+
 export type Quest = {
   id: string
   n: number
@@ -846,6 +849,9 @@ export type Quest = {
   /** True once the current Leader thread was already asked once to cut a big plan. */
   cutAsked?: boolean
   anyway?: boolean
+  /** Missing on older quests means normal. */
+  priority?: QuestPriority
+  priorityReason?: string
   /** Marked "This one first": when it was marked, and numbers of unbegun quests that moved up with it. */
   first?: { at: number; with: number[] }
   /** Number of the marked quest that this quest moved up for. */
