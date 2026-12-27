@@ -2,6 +2,7 @@
 import datetime, json, os, re, sqlite3
 
 PROJECTION = "orchestration_v2_projection_"
+BACKOFF, SKEW = 1_800_000, 1_000
 
 
 def epoch(value):
@@ -24,18 +25,23 @@ def provider_signal(db, thread, runs):
 
 def current_signal(db, thread, runs):
     p = PROJECTION
+    # Keep unmatched active runs and attempts in the ambiguity check. A queued
+    # follow-up has a newer ordinal but does not own the provider turn.
     current = db.execute(f"""
-        SELECT r.run_id, t.provider_turn_id FROM {p}runs r
-        JOIN {p}run_attempts a ON a.thread_id=r.thread_id AND a.run_id=r.run_id
-        JOIN {p}provider_turns t ON t.thread_id=r.thread_id AND t.run_attempt_id=a.attempt_id
-            AND t.node_id=a.root_node_id
+        SELECT r.run_id, t.provider_turn_id, a.provider_turn_id, r.ordinal,
+               (SELECT MAX(ordinal) FROM {p}runs WHERE thread_id=r.thread_id AND status!='queued')
+        FROM {p}runs r
+        LEFT JOIN {p}run_attempts a ON a.thread_id=r.thread_id AND a.run_id=r.run_id
+            AND a.status IN ('running','waiting')
+        LEFT JOIN {p}provider_turns t ON t.thread_id=r.thread_id AND t.run_attempt_id=a.attempt_id
+            AND t.node_id=a.root_node_id AND t.status IN ('running','waiting')
         WHERE r.thread_id=? AND r.status IN ('running','waiting')
-          AND r.ordinal=(SELECT MAX(ordinal) FROM {p}runs WHERE thread_id=?)
-          AND a.status IN ('running','waiting') AND t.status IN ('running','waiting')
-        LIMIT 2""", (thread, thread)).fetchall()
+        LIMIT 2""", (thread,)).fetchall()
     if len(current) != 1:
         return None
-    run, turn = current[0]
+    run, turn, recorded, ordinal, latest = current[0]
+    if ordinal != latest or not turn or (recorded is not None and recorded != turn):
+        return None
     # Bound work on a busy feed. Never load tool output, user input or assistant text.
     rows = db.execute(f"""
         SELECT type, status, updated_at, CASE WHEN type='error' THEN payload_json END
@@ -44,7 +50,8 @@ def current_signal(db, thread, runs):
     # Streaming items can be updated after an error with a higher ordinal.
     recent = sorted(rows, key=lambda row: epoch(row[2]), reverse=True)
     waits = []
-    for kind, status, updated, payload in recent:
+    retry_started = None
+    for index, (kind, status, updated, payload) in enumerate(recent):
         if status in ("cancelled", "interrupted"):
             continue
         at = epoch(updated)
@@ -54,6 +61,11 @@ def current_signal(db, thread, runs):
                 continue
             if not waits or at >= waits[0][0]:
                 return dict(kind="progress", at=at, runCount=runs)
+            # A counter spanning earlier errors and resumed work cannot prove
+            # how many waits occurred since that work. Count distinct rows only.
+            if (at >= retry_started if retry_started is not None else
+                    any(row[0] == "error" for row in recent[index + 1:])):
+                counter = 1
             break
         if kind != "error":
             continue
@@ -62,14 +74,19 @@ def current_signal(db, thread, runs):
         http = str(failure.get("code")) == "429" or re.search(r"\b429\b|too many requests", str(failure.get("message")), re.I)
         quota = http or failure.get("class") in ("usage_limit", "rate_limit", "quota_exceeded")
         delay, attempt = retry.get("retryDelayMs"), retry.get("attempt")
-        deadline = retry.get("retryAt") or failure.get("resetAt")
-        until = epoch(deadline) if deadline else at + delay if type(delay) is int and delay > 0 else None
-        if failure.get("resetAt") and until and until > at:
+        reset, deadline = failure.get("resetAt"), retry.get("retryAt")
+        due = epoch(deadline) if deadline is not None else None
+        valid_delay = type(delay) is int and delay > 0
+        until = epoch(reset) if reset is not None else at + delay if valid_delay else due
+        if reset is not None and until > at:
             quota = True
         if not quota and not (until and retry):
             break
         unlimited = "maxAttempts" in retry and retry["maxAttempts"] is None
-        long_wait = unlimited and until and until - at >= 1_800_000 and type(attempt) is int and attempt > 0
+        consistent = due is None or (due - at >= BACKOFF - SKEW and abs(due - until) <= SKEW)
+        long_wait = (unlimited and reset is None and type(attempt) is int and 0 < attempt <= 2**53 - 1
+                     and (valid_delay or "retryDelayMs" not in retry)
+                     and until and until - at >= BACKOFF - SKEW and consistent)
         if not waits:
             signal = dict(kind="quota" if quota else "unknown", at=at, runCount=runs,
                           reason="HTTP 429" if http else "Provider quota" if quota else "Provider retry")
@@ -77,14 +94,21 @@ def current_signal(db, thread, runs):
                 signal["retryAt"] = until
             if not long_wait:
                 return signal
+            # T3 overwrites one error item. Its counter includes any earlier
+            # samples, so never add the row count to it.
+            counter = attempt if valid_delay and delay <= BACKOFF else 1
+            if status == "running" and item.get("startedAt"):
+                retry_started = epoch(item["startedAt"])
+                if retry_started <= 0 or retry_started > at - (BACKOFF - SKEW):
+                    counter = 1
         if not long_wait:
             break
         if waits and (at >= waits[-1][0] or attempt >= waits[-1][1] or until >= waits[-1][2]):
             continue
         waits.append((at, attempt, until))
     if waits:
-        signal["repeats"] = len(waits)
-        if len(waits) > 1:
+        signal["repeats"] = max(counter, len(waits))
+        if signal["repeats"] > 1:
             signal["kind"] = "stalled"
         return signal
 

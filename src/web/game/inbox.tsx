@@ -12,6 +12,7 @@ import { Button, Empty, Plate, Tabs, useSlowClock } from "./kit.tsx"
 import { clearQuestionDraft, questionDraftKey, QuestionCard } from "./question.tsx"
 import { GodQuestionView, replyToGod } from "./god-question.tsx"
 import { hasHelpAnswer, HelpAnswer } from "./help-answer.tsx"
+import { useJumpSeq } from "./search.tsx"
 import css from "./inbox.css" with { type: "text" }
 
 const PAGE = 30
@@ -68,6 +69,9 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
   const deferred = useRef(false)
   const lastSessionKey = useRef<string | undefined>(undefined)
   const prevFilterDeps = useRef({ focus: undefined as string | undefined, mixed: undefined as boolean | undefined })
+  const jumpSeq = useJumpSeq()
+  const lastJump = useRef(jumpSeq)
+  const pendingJump = useRef(false)
   const [sessionTick, setSessionTick] = useState(0)
   const [limit, setLimit] = useState(PAGE)
   const [filter, setFilter] = useState("all")
@@ -110,22 +114,28 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
   }, [focus, mixed, sessionTick])
 
   useEffect(() => {
+    const freshJump = jumpSeq !== lastJump.current
+    if (freshJump) lastJump.current = jumpSeq
     const root = page.current
     const session = activeAnswer()
     const guarded = !!root && !!session && root.contains(session.root)
     if (guarded) {
+      if (freshJump) pendingJump.current = false
       lastSessionKey.current = session.key
       deferred.current = true
       return
     }
+    const jumping = freshJump || pendingJump.current
+    pendingJump.current = false
     const catchingUp = deferred.current
     deferred.current = false
     const protectedKey = catchingUp ? lastSessionKey.current : undefined
     if (catchingUp) lastSessionKey.current = undefined
     const before = previous.current
-    const arriving = (!catchingUp || before.focus !== focus) && focus && index >= 0 && (before.focus !== focus ||
+    const arriving = (jumping || !catchingUp || before.focus !== focus) && focus && index >= 0 && (jumping || before.focus !== focus ||
       !before.needs.some(n => entry(n) === focus || n.key === focus))
     if (arriving && selected !== "all") {
+      if (jumping) pendingJump.current = true
       setFilter("all")
       return
     }
@@ -154,7 +164,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     next?.focus({ preventScroll: true })
     if (slot <= 0) root.scrollTop = 0
     else item?.scrollIntoView({ block: "start" })
-  }, [focus, needs, connected, selected, limit, sessionTick])
+  }, [focus, needs, connected, selected, limit, sessionTick, jumpSeq])
 
   // Safari shrinks the visual viewport while the layout viewport can stay tall.
   useEffect(() => {

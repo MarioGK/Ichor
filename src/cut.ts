@@ -70,7 +70,7 @@ Slow, several topics:
 export const QUEST_SCOPE = `Split requested outcomes that can ship independently, smallest useful result first. Keep one outcome together with parallel builders. Honor "one quest" and keep reviews together.`
 
 export const PARALLEL_BUILDERS = `Builders only write. Ichor checks the joined work once so nobody compiles or tests a single task. Use one builder per independent change with "after":[] and a self-contained brief. Combine tiny edits. Start the longest dependency chain first.
-Give each file one writer, including wiring and tests. Fix shared types, names and formats word for word in each brief so both sides can start together. List edited files. Tasks with a shared file run one after the other. Use "after" only when a builder needs another's actual output.`
+Where it fits, put new code in new files. Give each file one writer, including wiring and tests. Fix shared types, names and formats word for word in each brief so both sides can start together. List edited files. Tasks with a shared file run one after the other. Use "after" only when a builder needs another's actual output.`
 
 export function splitInstructions(maxParts: number) {
   const range = maxParts === 2 ? "exactly 2" : `2 to ${maxParts}`

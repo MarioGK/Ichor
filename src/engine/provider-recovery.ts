@@ -3,6 +3,9 @@ import { effectiveHeard } from "../ask-run.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { confirmWrite, get, newId, save, taskForQuest } from "../store.ts"
 import { stepIsHeld } from "../stuck.ts"
+import { sleepingCopy } from "../worker-backup.ts"
+import { look, type Look } from "../t3.ts"
+import type { ProviderSignal } from "../provider-signal.ts"
 import type { Project } from "../types.ts"
 import { fresh, type Kept, type KeptTask } from "./kept.ts"
 import { record } from "./record.ts"
@@ -11,6 +14,7 @@ import { taskWaits, updateQuestWait, wait } from "./waits.ts"
 import { reconcileWriter } from "./worker-ownership.ts"
 
 type Recovery = NonNullable<KeptTask["providerRecovery"]>
+type Report = Awaited<ReturnType<typeof reconcileWriter>> & Pick<Recovery, "stop" | "runId">
 const backoff = (attempts: number) => 15_000 * 2 ** Math.max(0, attempts - 1)
 const active = new Set<string>()
 
@@ -35,40 +39,48 @@ function store(t: KeptTask, providerRecovery: Recovery) {
   return save("task", { ...t, providerRecovery } as KeptTask) as KeptTask
 }
 
-export function quotaWait(p: Project, q: Kept, t: KeptTask, why: string, retryAt?: number) {
+export function quotaWait(p: Project, q: Kept, t: KeptTask, why: string, retryAt?: number, rolling = false) {
   if (!current(p, q, t) || !t.run) return
   const old = t.providerRecovery
+  if (old?.stop || (old && old.phase !== "waiting")) return wait(q, old.why, t.id)
   if (retryAt && Number.isFinite(new Date(retryAt).getTime())) {
     const deadline = new Date(retryAt).toISOString()
     if (!why.includes(deadline)) why += ` Retry at ${deadline}.`
   }
-  if (old?.thread === t.run.thread && old.phase === "waiting" && old.why === why && old.retryAt === retryAt)
+  if (old?.thread === t.run.thread && old.phase === "waiting" && old.why === why && old.retryAt === retryAt && !!old.rolling === rolling)
     return wait(q, why, t.id)
-  store(t, { attempts: old?.attempts ?? 0, phase: "waiting", why, retryAt, thread: t.run.thread, started: t.run.started })
+  store(t, { attempts: old?.attempts ?? 0, phase: "waiting", why, retryAt, rolling, providerRetryAt: retryAt, providerWhy: why, thread: t.run.thread, started: t.run.started })
   wait(q, why, t.id)
 }
 
 /** The task snapshot is the in-process compare-and-set. Only a confirmed claim
  * may touch the worker. A crash after preservation requires a fresh inspection. */
-export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: string, reconcile = reconcileWriter) {
+export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: string, signal?: ProviderSignal, quota?: Look) {
   const r = t.run, old = t.providerRecovery
   if (!r || active.has(t.id) || !current(p, q, t)) return
-  const queued = t.state === "waiting"
+  const queued = t.state === "waiting" && !!r.ended
   if (!queued && (t.state !== "running" || r.ended)) return
-  if (old && old.thread !== r.thread) return
-  if (old?.retryAt && old.retryAt > Date.now()) return void wait(q, old.why, t.id)
+  if (old && (old.thread !== r.thread || old.started !== r.started ||
+      (old.server && old.server !== r.server) || (old.branch && old.branch !== r.branch))) return
+  const stalled = !queued && signal?.kind === "stalled" && signal.at >= r.started && signal.runCount > (r.seenCount ?? 0)
+  const deadline = old?.retryAt ?? (!queued && old?.phase === "waiting" ? old.providerRetryAt : undefined)
+  if (old && deadline && deadline > Date.now() && !(old.rolling && stalled)) return void wait(q, old.why, t.id)
   const attempts = old?.attempts ?? 0
-  const interrupted = old?.phase === "preserving" && old.started === r.started
-  if (!queued && attempts >= 3) {
+  // A lost reply may mean that the stop was sent. Never send it again.
+  const previousStop = old?.stop ?? (old?.phase === "preserving" ? "unconfirmed" : undefined)
+  if (!Number.isSafeInteger(attempts) || attempts < 0 || attempts > 3 || (!queued && attempts === 3)) {
     const reason = why.startsWith("Automatic recovery stopped") ? why : `Automatic recovery stopped after three attempts. ${why}`
     if (old?.why !== reason) store(t, { attempts, phase: "blocked", why: reason, thread: r.thread, started: r.started })
     return void wait(q, reason, t.id)
   }
   active.add(t.id)
   try {
-    const claim: Recovery = { attempts, phase: interrupted ? "preserving" : "checking", why,
-      thread: r.thread, started: r.started, token: newId() }
-    let task = store(t, claim)
+    const claim: Recovery = { attempts, phase: "checking", why, stop: previousStop,
+      server: r.server, branch: r.branch, runId: old?.runId,
+      providerWhy: previousStop ? old?.providerWhy : stalled ? why : old?.providerWhy,
+      providerRetryAt: previousStop ? old?.providerRetryAt : stalled ? signal.retryAt : old?.providerRetryAt,
+      thread: r.thread, started: r.started, token: old?.token ?? newId() }
+    let task = store(t, { ...claim })
     const owns = () => current(p, q, task) && task.providerRecovery?.token === claim.token
     const confirm = async () => {
       try { await confirmWrite("task", t.id) }
@@ -80,38 +92,72 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
     }
     const block = (reason: string) => {
       if (!owns()) return
+      if (previousStop && old?.phase === "blocked") reason = old.why
+      else if (claim.stop) {
+        const stop = claim.stop === "denied" ? "Interruption denied (runtime_mode_escalation_denied)." : "Interruption unconfirmed."
+        reason = [claim.providerWhy, stop, reason].filter(Boolean).join(" ")
+      }
       store(task, { ...claim, phase: "blocked", why: reason, retryAt: Date.now() + backoff(attempts) })
       wait(q, reason, t.id)
     }
-    const checkWriter = async (mode: "inspect" | "recover") => {
-      try { return await reconcile(p, fresh(q)!, task, mode) }
-      catch { return { state: "blocked" as const, why: "Could not verify the original worker. Its work remains protected." } }
+    const refresh = async () => {
+      if (!owns()) throw new Error("Worker recovery changed.")
     }
     if (!await confirm() || !owns()) return
-    // A queued replacement must pass inspection again, including after restart.
-    // Never replay an interrupted preservation without checking the original.
-    if (queued || interrupted || old?.phase === "checking" || old?.phase === "blocked") {
-      const check = await checkWriter("inspect")
-      if (!owns()) return
-      if (check.state !== "clear") return block(check.why)
-      if (queued) {
-        task = store(task, { ...claim, phase: "waiting", why: "" })
-        if (await confirm() && owns()) return task
-        return
-      }
+    let report: Report = await reconcileWriter(p, fresh(q)!, task, "inspect", refresh, quota)
+    if (!owns()) return
+    if (report.stop) {
+      claim.stop = report.stop
+      return block(report.why)
     }
-    if (!interrupted) {
+    const original = report.evidence.find(e => e.thread === r.thread && e.server === r.server)
+    // A timed-out task can have a completed follow-up. It must pass a fresh
+    // terminal check and gets a new pickup branch for the exact revision.
+    if (queued && !attempts && task.parked?.verifyTerminal && original?.active === false) claim.runId = original.runId
+    if (claim.runId && original?.runId && claim.runId !== original.runId) return block("The worker turn changed.")
+    claim.runId ??= original?.runId
+    // Inspection can identify a terminal worker whose files still need saving.
+    // Only reconciliation itself can grant clearance, including after a crash.
+    const terminal = original?.active === false && original.runId && !original.saved &&
+      ["completed", "interrupted", "failed", "cancelled", "stopped"].includes(original.status)
+    if (report.state !== "clear" && !terminal && !(stalled && report.state === "owned" && !previousStop))
+      return block(report.why)
+    if (report.state !== "clear") {
+      const stop = stalled && !previousStop && original?.active === true
+      if (stop) {
+        const live = await look(r, true).catch(() => undefined)
+        if (!owns()) return
+        if (live?.state !== "busy" || live.provider?.kind !== "stalled" ||
+            live.provider.runCount !== signal.runCount || live.provider.at < signal.at)
+          return block("The provider retry changed. Checking the worker again.")
+      }
       task = store(task, { ...claim, phase: "preserving" })
       if (!await confirm() || !owns()) return
-      const result = await checkWriter("recover")
+      report = await reconcileWriter(p, fresh(q)!, task, stop ? "recover-stalled" : "recover", refresh, quota)
       if (!owns()) return
-      if (result.state !== "clear") return block(result.why)
+      if (report.stop || report.state !== "clear") {
+        claim.stop = report.stop ?? (stop ? "unconfirmed" : previousStop)
+        return block(report.why)
+      }
     }
-    if (!owns()) return
+    const writer = report.evidence.find(e => e.thread === r.thread && e.server === r.server)
+    const receipt = queued && task.parked?.verifyTerminal && writer?.status === "asleep" && sleepingCopy(p, task)
+    if (!writer?.saved || writer.active !== false || writer.blocker || writer.started !== r.started ||
+        writer.branch !== r.branch || (receipt ? writer.saved !== receipt : !writer.runId || writer.runId !== claim.runId) ||
+        (report.runId && report.runId !== writer.runId)) return block("Waiting for verified termination and saved edits on the original turn.")
+    const saved = writer.saved
+    claim.stop = undefined
+    if (queued) {
+      if (task.parked?.snapshot && task.parked.snapshot !== saved)
+        return block("The saved worker edits changed. Checking the original checkout.")
+      task = store(task, { ...claim, phase: "waiting", why: "" })
+      if (await confirm() && owns()) return task
+      return
+    }
     const retryAt = Date.now() + backoff(attempts + 1)
     const reason = `${why} Waiting to retry (attempt ${attempts + 1} of 3).`
     task = save("task", { ...task, state: "waiting", run: over(r), tries: Math.max(0, task.tries - 1),
-      parked: { thread: r.thread, branch: r.branch, from: r.server, why }, retryRun: undefined,
+      parked: { thread: r.thread, branch: r.branch, from: r.server, why, snapshot: saved, verifyTerminal: true }, retryRun: undefined,
       providerRecovery: { ...claim, phase: "waiting", attempts: attempts + 1, why: reason, retryAt } } as KeptTask) as KeptTask
     if (!await confirm() || !owns()) return
     // Provider retries have their own budget. Do not open an unrelated missing-answer case.

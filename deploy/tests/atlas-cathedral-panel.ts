@@ -10,6 +10,7 @@ import { project, quests } from "../made-up.ts"
 const panel = "../../src/web/atlas/cathedral-panel.tsx"
 assert.ok(await Bun.file(new URL(panel, import.meta.url)).exists(), "The Atlas must provide a Cathedral review panel")
 const { CathedralPanel } = await import("../../src/web/atlas/cathedral-panel.tsx")
+const { cathedralReviews } = await import("../../src/web/atlas/cathedral-model.ts")
 
 function render(reviews: readonly CathedralReview[], target: Project = project) {
   return renderToStaticMarkup(createElement(CathedralPanel, {
@@ -56,6 +57,23 @@ assert.match(emptyText, /Lantern Cathedral/)
 assert.match(emptyText, /No Angels are reviewing quests right now\./)
 assert.doesNotMatch(emptyHtml, /class="[^"]*\batlas-cathedral-row\b[^"]*"/)
 assert.doesNotMatch(emptyText, /\bjudge\b|\bjudging\b/i)
+
+// A failed deployment with retained proof must not crowd out a real failed review.
+const release: Quest = {
+  id: "release", n: 105, project: project.id, title: "Deployment stalled", goal: "", at: 1,
+  state: "stuck", round: 2, pushed: 2, events: [{ what: "stuck", cause: "live", at: 3 }],
+  proofs: [{ id: "old", what: { run: "check" }, state: "bad" }],
+}
+const failedReview: Quest = {
+  ...release, id: "review", n: 106, title: "Review stalled", pushed: undefined,
+  events: [{ what: "stuck", cause: "rounds", at: 3 }],
+}
+assert.match(render(cathedralReviews(project.id, [release], [])), /data-state="empty"/)
+const mixed = render(cathedralReviews(project.id, [release, failedReview], []))
+assert.match(visible(mixed), /1 quest in the Cathedral\./)
+assert.match(visible(mixed), /#106 Review stalled/)
+assert.doesNotMatch(mixed, /Deployment stalled|Proof for quest #105/)
+assert.match(mixed, /Proof for quest #106/)
 
 // 2. Single active review with correct workspace-scoped quest and proof links
 const scopedProject: Project = { ...project, id: "lantern/west" }

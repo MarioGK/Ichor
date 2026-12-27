@@ -35,6 +35,12 @@ const inboxUrl = (id: string) => `/#inbox/${encodeURIComponent(id)}`
 
 export function settlesAsk(answer: Message, ask: Message, byId: ReadonlyMap<string, Message>): boolean {
   if (answer.project !== ask.project) return false
+  // Private requests never use the shared project-answer receipt or implicit chat settlement.
+  if (ask.notice) {
+    return ask.notice.kind === "request" && answer.from === "you" && !answer.projectAnswerTo
+      && !answer.hops && !answer.other && answer.at > ask.at && answer.re?.from === "god"
+      && answer.re.message === ask.id && (answer.re.project === undefined || answer.re.project === ask.project)
+  }
   if (answer.projectAnswerTo) return answer.projectAnswerTo === ask.id
   if (answer.at <= ask.at) return false
   const ref = answer.re?.message
@@ -396,9 +402,9 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
   if (RULE.doc.message.yes && x.messages.length > 0) {
     // Group person messages per chat in chronological order for fast settling & last-person checks.
     const personByChat = new Map<string, Message[]>()
-    for (const m of x.messages) {
+    for (const m of messageById.values()) {
       const status = messageById.get("status-" + m.id)
-      if (!isPerson(m) || (!m.projectAnswerTo && status?.project === m.project && status.from === "god")) continue
+      if (m.notice || !isPerson(m) || (!m.projectAnswerTo && status?.project === m.project && status.from === "god")) continue
       const ck = m.project
       const list = personByChat.get(ck)
       if (list) list.push(m)
@@ -409,9 +415,11 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
     const emittedNotes = new Set<string>()
     const waitsByNote = new Map<string, { firstAt: number; latest: Message }>()
 
-    for (const m of x.messages) {
+    for (const m of messageById.values()) {
       if (isArchivedPlace(m.project)) continue
       if (x.member && (m.ownerOnly || !projectById.has(m.project))) continue
+      if (m.notice && (m.from !== "god" || m.ownerOnly !== true || m.notice.kind !== "request"
+        || m.asks !== true || m.to || m.about || m.other)) continue
 
       // Unread failed person note
       if (isPerson(m) && m.note === "open" && m.state === "failed") {

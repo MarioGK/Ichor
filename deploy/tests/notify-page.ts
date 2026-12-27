@@ -470,6 +470,36 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
   eq(h.fetchCalls[0]!.body.old, "https://fcm.googleapis.com/fcm/send/old-1", "pushsubscriptionchange must include old endpoint")
 }
 
+// 1h. Encoded Inbox message IDs stay exact on existing-tab postMessage and new-tab openWindow.
+{
+  const specialId = "msg/with spaces?a=1#frag"
+  const encodedUrl = `/#inbox/${encodeURIComponent(specialId)}`
+  const expectedHref = `https://ichor.example${encodedUrl}`
+  const win = mkWin("https://ichor.example/#inbox", "visible")
+  const hExisting = makeSwHarness({ windows: [win] })
+  await hExisting.push({ title: "God asks", body: "Pick one", tag: "need-enc", url: encodedUrl, badge: 1, kind: "needs", keys: [`ask:${specialId}`] })
+  await hExisting.click(hExisting.shown[0]!)
+  eq(JSON.stringify(win.messages), JSON.stringify([{ go: expectedHref }]), "Encoded Inbox ID must survive postMessage unchanged")
+  eq(hExisting.openedWindows.length, 0, "Existing tab must be reused for encoded Inbox tap")
+
+  const hNewTab = makeSwHarness({ windows: [] })
+  await hNewTab.push({ title: "God asks", body: "Pick one", tag: "need-enc-new", url: encodedUrl, badge: 1, kind: "needs", keys: [`ask:${specialId}`] })
+  await hNewTab.click(hNewTab.shown[0]!)
+  eq(hNewTab.openedWindows.join(","), expectedHref, "Encoded Inbox ID must survive openWindow unchanged")
+}
+
+// 1i. Multiple concurrent God requests keep separate notifications; settling one closes only that one.
+{
+  const h = makeSwHarness()
+  await h.push({ title: "First God question", body: "Q1", tag: "need-g1", url: "/#inbox/g1", badge: 2, kind: "needs", keys: ["ask:g1"] })
+  await h.push({ title: "Second God question", body: "Q2", tag: "need-g2", url: "/#inbox/g2", badge: 2, kind: "needs", keys: ["ask:g2"] })
+  eq(h.active().map(n => n.tag).join(","), "need-g1,need-g2", "Both God question alerts stay visible")
+  await h.push({ close: true, tags: ["need-g1"], badge: 1 })
+  eq(h.active().map(n => n.tag).join(","), "need-g2", "Closing g1 must leave g2 open")
+  eq(h.active()[0]!.data.url, "/#inbox/g2", "Remaining alert must keep its exact destination")
+  eq(h.badgeCalls.at(-1), 1, "Badge decrements to remaining open request")
+}
+
 // =========================================================================
 // 2. Settings UI SSR for owner and guest + no old pref names in notify.tsx
 // =========================================================================

@@ -4,6 +4,7 @@ import { effectiveHeard } from "../ask-run.ts"
 import { readCommandFixes, withCommands } from "../command-fix.ts"
 import { TranscriptUnavailable } from "../transcript-unavailable.ts"
 import { git } from "../git.ts"
+import { sleepingCopy } from "../worker-backup.ts"
 import { known } from "../leaders.ts"
 import { modelList } from "../catalog.ts"
 import { atLimit, limitHit, limitSaid, recordModelError, recordModelFailure, resetAt } from "../models.ts"
@@ -14,12 +15,13 @@ import { leftBehind } from "../behind.ts"
 import { leaves } from "../spread.ts"
 import { takes } from "../servers.ts"
 import { WORKER_QUEUE } from "../status/shared.ts"
-import { all, get, taskForQuest, save } from "../store.ts"
+import { all, confirmWrite, get, taskForQuest, save } from "../store.ts"
 import { maybeOpenTwiceCase } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { FailCause, Project, Proof, Quest, Run, Task } from "../types.ts"
 import { limitModelOf } from "../small.ts"
-import { splitModel } from "../model-list.ts"
+import { isFlash, splitModel } from "../model-list.ts"
+import { flashImageFailure } from "../flash-image-failure.ts"
 import { label } from "../model-words.ts"
 import { chosenFields, supportsTask } from "../task-dispatch.ts"
 import { reviewProblem } from "../review-only.ts"
@@ -33,10 +35,12 @@ import { leaveLane } from "./lane.ts"
 import { keepSendBack, handleSendBackAsking, attend } from "./turn.ts"
 import { campaignSiblings } from "./cut.ts"
 import { eligibleBuilder } from "./builder-dispatch.ts"
+import { detachBorrowedRun } from "./borrowed-run.ts"
 import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
 import { partRefs } from "./part-refs.ts"
 import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-start.ts"
+import { terminalRevision, previousWorkerWait, readableWorker } from "./worker-terminal.ts"
 import { progress, quotaWait, recoverProvider } from "./provider-recovery.ts"
 import { wakeTask } from "../quests.ts"
 
@@ -168,7 +172,8 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
   if (r) void settle(r)
   if (after.state === "waiting") {
     const why = away ?? (s?.on === false ? `${s.id} was switched off.` : !reach ? `${r?.server} did not answer.` : undefined)
-    const parked = r && after.retryRun ? { thread: r.thread, branch: r.branch, from: r.server, why, said: said && clean(said, 1_500) } : after.parked
+    const parked = r && after.retryRun ? { thread: r.thread, branch: r.branch, from: r.server, why, said: said && clean(said, 1_500),
+      ...(after.together && !after.tries && (!stays || away) && { unsentRepair: true as const }) } : after.parked
     save("task", { ...after, retryRun: undefined, parked, ...(away && { moves: (after.moves ?? 0) + 1 }) } as KeptTask)
   }
   return false
@@ -217,10 +222,10 @@ export const stood = (t: KeptTask, prompt: string) => t.parked?.said
 /** Clock expiry alone says nothing about who is still writing. */
 export async function tooSlow(q: Kept, t: KeptTask, r: KeptRun, signal?: t3.Look["provider"]) {
   const p = get("project", q.project)
-  if (!p || !unchanged(t.run, r) || signal?.kind !== "stalled" || signal.at < r.started) return
+  if (!p || !unchanged(t.run, r) || signal?.kind !== "stalled" || signal.at < r.started || signal.runCount <= (r.seenCount ?? 0)) return
   // A stalled signal's next unbounded backoff is not a quota reset.
   const why = `${signal.reason || "Provider retry"} repeated ${signal.repeats ?? 2} times without progress.`
-  await recoverProvider(p, q, t, why)
+  await recoverProvider(p, q, t, why, signal)
 }
 
 /** Says on the task that another model does it because its own is at its limit, and takes that away when its own runs it again. */
@@ -254,13 +259,14 @@ async function step(questId: string, id: string) {
   if (t.state === "waiting") {
     if (!eligibleBuilder(q, t)) return
     let token = t.workerStart?.token
-    const adopt = (cur: KeptTask, r: Awaited<ReturnType<typeof agent>>, had: number, fields: Selection) => {
+    const adopt = async (cur: KeptTask, r: Awaited<ReturnType<typeof agent>>, had: number, fields: Selection) => {
       const now = taskForQuest(questId, id) as KeptTask | undefined, nq = fresh(q)
       if (!now && get("task", id)) return
       if (now?.providerRecovery?.token !== cur.providerRecovery?.token) return
       if (!("wait" in r) && (now?.run?.thread === r.thread || nq?.threads?.includes(r.thread))) return
       // A read can finish after another callback consumed or replaced its intent.
       const pending = now?.workerStart
+      if (!("wait" in r) && cur.providerRecovery && !pending) return
       // A proven empty lookup clears its own intent before reporting the queue.
       if (pending?.token !== token && (pending || !("wait" in r) || r.wait !== WORKER_QUEUE)) return
       if (!nq || !now || !workerSlot(p, q, cur).current() || !eligibleBuilder(nq, now)) {
@@ -280,20 +286,39 @@ async function step(questId: string, id: string) {
       const recovery = now.providerRecovery
       const providerRecovery = recovery?.attempts ? { attempts: recovery.attempts, phase: "waiting" as const,
         why: "", thread: taskRun.thread, started: taskRun.started } : undefined
-      save("task", { ...now, ...fields, workerStart: undefined, providerRecovery, state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
+      const adopted = save("task", { ...now, ...fields, workerStart: undefined, sleepCopy: undefined, providerRecovery, state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
+      if (pending) {
+        await confirmWrite("task", id)
+        const latest = fresh(q)
+        if (taskForQuest(questId, id) !== adopted || latest?.project !== p.id || latest.starts !== q.starts) return
+      }
       rememberThread(q.id, r.thread)
       taskWaits.delete(id)
       const ev: Event[] = taskOpen(nq, now.n) ? [] : [{ what: "begun", n: now.n, server: r.server, model: r.model, why: fields.modelWhy }]
       updateQuestWait(p, nq, ...ev)
       if (unheard(fresh(q) ?? nq, taskRun).length > 0) wakeTask(q.id, id)
+      else if (cur.workerStart && taskForQuest(questId, id) === adopted && fresh(q)?.state === "working") {
+        // Read only provider evidence here. Delivery and terminal answers still
+        // belong to attend(), including when the last message is a queued turn.
+        const observed = await t3.look(taskRun, true).catch(() => undefined)
+        if (observed?.state === "busy" && taskForQuest(questId, id) === adopted)
+          await tooSlow(q, adopted, taskRun, observed.provider)
+      }
     }
     if (t.workerStart) {
       const intent = t.workerStart
       return adopt(t, await recoverWorker(p, q, intent, t), intent.had, intent.fields ?? { model: intent.model })
     }
+    let revision: string | undefined
+    if (t.parked?.verifyTerminal) {
+      revision = await terminalRevision(p, t)
+      if (!workerSlot(p, q, t).unchanged()) return
+      if (!revision) return wait(q, previousWorkerWait, id)
+      if (taskWaits.get(id)?.wait === previousWorkerWait.wait) taskWaits.delete(id)
+    }
     if (t.providerRecovery?.retryAt && t.providerRecovery.retryAt > Date.now()) return wait(q, t.providerRecovery.why, id)
     // A new name for each try that was stored, the same one when a crash lost the answer of a start.
-    const branch = taskBranch(B, q, t)
+    const branch = taskBranch(B, q, t) + (revision ?? "")
     const choice = decisionFor(p, q, t)
     if ("wait" in choice) {
       if (t.modelWhy !== choice.wait) save("task", { ...t, modelWhy: choice.wait })
@@ -312,6 +337,7 @@ async function step(questId: string, id: string) {
     if (!candidate || candidate.state !== "waiting" || candidate.workerStart || fresh(q)?.state !== "working" || fresh(q)?.resuming) return
     if (attemptKey(fresh(q)!, candidate) !== attemptKey(q, t)) return
     if (candidate.run || candidate.providerRecovery) {
+      if (await detachBorrowedRun(p, q, candidate)) return
       const cleared = await recoverProvider(p, q, candidate, candidate.providerRecovery?.why || "Checking the previous worker.")
       if (!cleared || taskForQuest(questId, id) !== cleared || !eligibleBuilder(fresh(q) ?? q, cleared)) return
       candidate = cleared
@@ -320,19 +346,29 @@ async function step(questId: string, id: string) {
     let base = `origin/${B}`, parked = false, conflict: string | undefined
     const pickup = async () => {
       if (!cur.parked) return base
-      if (!cur.providerRecovery?.attempts && cur.run && cur.parked.thread === cur.run.thread) {
+      let expected = cur.parked.verifyTerminal && sleepingCopy(p, cur) || ""
+      if (!cur.parked.snapshot && !expected && (cur.parked.verifyTerminal || !cur.providerRecovery?.attempts) && cur.run && cur.parked.thread === cur.run.thread) {
         const s = serverOf(cur.run)
-        if (s?.load?.online && (!s.rented || s.rented.state === "awake"))
-          await Promise.race([t3.park(s, cur.run).catch(() => {}), Bun.sleep(60_000)])
+        const verify = cur.parked.verifyTerminal && revision ? { project: p.id, revision } : undefined
+        if (cur.parked.verifyTerminal && (!verify || !s || !readableWorker(s, p))) return previousWorkerWait
+        const saved = s?.load?.online && (!s.rented || s.rented.state === "awake")
+          && await Promise.race([t3.park(s, cur.run, undefined, verify).catch(() => undefined), Bun.sleep(60_000).then(() => undefined)])
+        if (verify) {
+          if (!saved || !saved.ok || !saved.commit) return previousWorkerWait
+          expected = saved.commit
+        }
         const afterPark = taskForQuest(questId, id) as KeptTask | undefined
         const current = fresh(q)
         if (afterPark !== cur || current?.project !== p.id || !eligibleBuilder(current, cur)) return { wait: "The task changed." }
       }
       const parkedBranch = `${branch}-parked`
       stepEvent(q, "branch", cur.n)
-      const pk = await git(p, t3.PICKUP, { B, NEW: parkedBranch, PARKED: t3.parkedRef(cur.parked), OLD: cur.parked.branch ?? "" })
+      const pk = await git(p, t3.PICKUP, { B, NEW: parkedBranch, EXPECTED_COPY: expected, PARKED: cur.parked.snapshot
+        ? t3.parkedRef({ thread: "writer-" + cur.parked.snapshot }) : t3.parkedRef(cur.parked),
+        SNAPSHOT: cur.parked.snapshot ?? "", OLD: cur.parked.branch ?? "" })
       if (taskForQuest(questId, id) !== cur) return { wait: "The task changed." }
       if (!pk.ready) return gitWait(pk.err)
+      if (expected && (!pk.ok || !/^@from /m.test(pk.out))) return previousWorkerWait
       if (!pk.ok) throw new Error(`Parked work could not be picked up: ${pk.err}`)
       if (/^@from /m.test(pk.out)) {
         base = `origin/${parkedBranch}`
@@ -350,7 +386,11 @@ async function step(questId: string, id: string) {
     const had = wordsTotal(q)
     const isRepair = cur.role === "repair"
     const addedWords = isRepair ? unheard(q, { heard: cur.wordsAt }) : undefined
-    const r = await agent(p, cur.merge ? "leader" : "party", q.id, { onIntent: id => { token = id }, title: t3.titles.party(q, cur), base, branch, had, fields, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, task: cur, model: choice.model, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed,
+    // Interrupted threads remain visible. Give this verified retry a stable
+    // identity so the ordinary same-title ambiguity rules still apply.
+    const title = t3.titles.party(q, cur.providerRecovery?.attempts
+      ? { ...cur, title: `Retry ${cur.providerRecovery.attempts} · ${cur.title}` } : cur)
+    const r = await agent(p, cur.merge ? "leader" : "party", q.id, { onIntent: id => { token = id }, title, base, branch, had, fields, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, task: cur, model: choice.model, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed,
       ...(cur.parked && { prepare: pickup }),
       ...(cur.role === "scout" && { extra: s => bringHistory(s, q) }),
       message: (files, history) => stood(cur, isRepair
@@ -376,21 +416,27 @@ async function step(questId: string, id: string) {
   }
   let now = current()
   if (!now) return
-  const signal = l.provider && l.provider.at >= r.started ? l.provider : undefined
+  const signal = l.provider && l.provider.at >= r.started && l.provider.runCount > (r.seenCount ?? 0) ? l.provider : undefined
   const old = now.providerRecovery
   const latest = fresh(q)!
-  if (l.state === "busy" && signal?.kind === "progress") {
+  if (l.state === "busy" && signal?.kind === "progress" && signal.runCount === (r.seenCount ?? 0) + 1) {
     progress(p, latest, now)
     return
   }
   const completed = l.state === "done" && typeof t3.answer<{ done?: unknown }>(l.text)?.done === "boolean"
-  if (!completed && old?.retryAt && old.retryAt > Date.now() && !(signal?.kind === "quota" && (signal.retryAt ?? 0) > old.retryAt))
+  const deadline = old?.retryAt ?? (old?.phase === "waiting" ? old.providerRetryAt : undefined)
+  if (!completed && old && deadline && deadline > Date.now() &&
+      !(old.rolling && (signal?.kind === "stalled" || signal?.kind === "quota")) &&
+      !(signal?.kind === "quota" && !signal.repeats && (signal.retryAt ?? 0) > deadline))
     return wait(latest, old.why, id)
-  if (!completed && signal?.kind === "quota" && (l.state === "busy" || (signal.retryAt ?? 0) > Date.now()))
-    return quotaWait(p, latest, now, signal.reason || "Waiting for the provider quota to reset.", signal.retryAt)
   if (!completed && signal?.kind === "stalled") return tooSlow(latest, now, r, signal)
+  if (!completed && old && (old.phase !== "waiting" || old.stop)) {
+    await recoverProvider(p, latest, now, old.why, undefined, l.state === "done" && limitHit(l, limitModelOf(r)) ? l : undefined)
+    return
+  }
+  if (!completed && signal?.kind === "quota" && (l.state === "busy" || (signal.retryAt ?? 0) > Date.now()))
+    return quotaWait(p, latest, now, signal.reason || "Waiting for the provider quota to reset.", signal.retryAt, !!signal.repeats)
   if (l.state === "busy") {
-    if (old?.phase === "preserving" || old?.phase === "checking") { await recoverProvider(p, latest, now, old.why); return }
     if (old?.why) wait(latest, old.why, id)
     return
   }
@@ -401,7 +447,8 @@ async function step(questId: string, id: string) {
     const why = signal?.reason || failure?.why || l.why || "Waiting for the original worker."
     const reset = failure?.cause === "limit" && !old?.retryAt ? resetAt(limitSaid(l)) : undefined
     if (reset && reset > Date.now()) return quotaWait(p, latest, now, why, reset)
-    await recoverProvider(p, latest, now, why)
+    const quota = failure?.cause === "limit" && l.state === "done" ? l : undefined
+    await recoverProvider(p, latest, now, why, undefined, quota)
     return
   }
   if (completed && latest.state === "working") now = progress(p, latest, now)
@@ -434,6 +481,8 @@ async function step(questId: string, id: string) {
     if (cause === "answer" || cause === "server") maybeOpenTwiceCase(q.id, { step: "task", n: cur.n, run: done })
   }
   const a = l.state === "done" ? t3.answer<{ done?: unknown; small?: unknown; result?: unknown; summary?: unknown; suggests?: unknown; proof?: unknown; shots?: unknown; test?: unknown; commands?: unknown; needs_main?: unknown }>(l.text) : undefined
+  if (l.state === "failed" && isFlash(r.model) && flashImageFailure(l))
+    return await again("Flash could not read an image returned by a tool. This task needs a worker that can inspect images.", "answer")
   if (!a || typeof a.done !== "boolean") return await again(l.why ?? "It ended without a result.", "answer")
   const rawSummary = clean(a.summary, 2_000)
   const full = now.role === "scout" ? clean(a.summary, REPORT_MAX + 1) : ""
@@ -445,7 +494,7 @@ async function step(questId: string, id: string) {
     return void leaveLane(nqSmall, rawSummary || "The builder found this is not a small change.", r.branch)
   }
   // A command of the plan was wrong itself, and here is the right one: no new plan for that.
-  const fixes = now.tested ? readCommandFixes(a.commands, (fresh(q)?.proofs ?? []).flatMap(pr => pr.state === "bad" && pr.what.run ? [pr.what.run] : [])) : []
+  const fixes = now.tested ? readCommandFixes(a.commands, (fresh(q)?.proofs ?? []).flatMap(pr => pr.state === "bad" && pr.what.run ? [pr.what] : [])) : []
   if (fixes.length) { rightCommands(q, fixes); Object.assign(now, withCommands(now, fixes)) }
   saidNo = a.done !== true && !fixes.length
   // Not a failed try: it cannot go on without newer work, so it gets that and goes on.

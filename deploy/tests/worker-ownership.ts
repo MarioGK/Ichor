@@ -31,25 +31,47 @@ const t: KeptTask = { id: "task", n: 4, quest: q.id, state: "running", title: "B
 const folder = (id: string) => join(home, id)
 const file = join(folder("old"), "file")
 let fault = "", stopped = false, interrupts = 0, backups = 0
+let solo = false, terminal = false, shows = 0
+const turn = (id: string) => id + ":ordinal:1"
+const at = Date.now()
 const reply = (out: string) => ({ out, err: "", ok: true })
 const thread = (r: Run) => ({ threadId: r.thread, title: "[Q30][T4][BUILDER] Build", branch: r.branch,
   projectId: "uuid", worktreePath: folder(r.thread), createdAt: "2026-01-01", updatedAt: "2026-01-02",
-  runCount: 1, status: r === old && stopped ? "interrupted" : "running" })
+  runCount: 1, pendingRequestCount: 0, pendingRequests: [],
+  activeRunId: (r === old ? stopped : terminal) ? null : turn(r.thread),
+  status: (r === old ? stopped : terminal) ? "interrupted" : "running" })
 byAgent.run = async (_, script, env, input) => {
-  if (script.includes("thread list")) return reply(JSON.stringify((fault === "missing" ? [current] : [old, current]).map(thread)))
+  if (script.includes("thread list")) {
+    const rows = (solo || fault === "missing" ? [current] : [old, current]).map(thread)
+    if (fault === "new writer" && shows > 0) rows.push(thread(old))
+    return reply(JSON.stringify(rows))
+  }
   if (script.includes("thread show")) {
     const row = thread(env.ID === "old" ? old : current)
     if (fault === "project") row.projectId = "foreign"
     if (fault === "ownership") save("task", { ...t, run: old })
     if (fault === "resumed" && row.threadId === "old") row.runCount++
-    return reply(JSON.stringify({ thread: row, latestRun: { runId: "turn-" + row.threadId, status: row.status } }))
+    shows++
+    if (fault === "changed" && shows > 1) row.activeRunId = turn("replacement")
+    if (fault === "queued" || (fault === "late queue" && terminal)) row.runCount++
+    if (fault === "no active") row.activeRunId = null
+    const runId = row.runCount > 1 || fault === "wrong terminal" ? row.threadId + ":ordinal:2" :
+      row.activeRunId ?? turn(row.threadId)
+    const messages = [{ role: "user", text: "work", runId }]
+    const signal = { kind: fault === "progress" || (fault === "resuming" && shows > 1) ? "progress" : "stalled",
+      runId: fault === "wrong signal" ? turn("other") : row.activeRunId, runCount: row.runCount,
+      at, repeats: 3, retryAt: at + 1_799_992 }
+    return reply(JSON.stringify({ thread: row, messages, error: null }) +
+      (env.PROVIDER_SIGNAL ? "\nICHOR_PROVIDER=" + JSON.stringify(signal) : ""))
   }
   if (script.includes("t3_thread_interrupt")) {
     const request = JSON.parse(input)
-    assert.equal(request.runId, "turn-old")
-    assert.equal(request.threadId, "old")
     interrupts++
-    stopped = fault !== "uncertain"
+    assert.equal(request.runId, turn(solo ? "current" : "old"))
+    assert.equal(request.threadId, solo ? "current" : "old")
+    if (fault === "denied") return { ok: false, err: "", out: "@err approval" }
+    if (solo) terminal = true
+    else stopped = fault !== "uncertain"
     if (fault === "late") writeFileSync(file, "late")
     return reply('@ichor-mcp-ok {"ok":true}')
   }
@@ -135,6 +157,17 @@ try {
   assert.notEqual(next, tip)
   assert.equal(git(origin, "show", next + ":file"), "late")
   assert.equal(git(origin, "show", ref + ":file"), "disk")
+  const currentFile = join(folder("current"), "file")
+  writeFileSync(currentFile, "conflict")
+  const conflict = await recover()
+  assert.equal(conflict.state, "blocked")
+  assert.match(conflict.why, /Divergent/)
+  for (const e of conflict.evidence) {
+    assert.ok(e.saved)
+    assert.equal(git(origin, "show", "refs/ichor/parked/writer-" + e.saved + ":file"),
+      e.thread === "old" ? "late" : "conflict")
+  }
+  writeFileSync(currentFile, "base")
   const copies = backups
   const reopened = await inspect()
   assert.equal(reopened.state, "owned", reopened.why)
@@ -145,7 +178,67 @@ try {
   save("server", { ...server, on: false })
   assert.equal((await recover()).state, "blocked")
   assert.equal(backups, copies)
-  console.log("Ownership checked across overlapping turns, saved layers, late writes and uncertain stops.")
+  console.log("overlap", result.state, "stops", interrupts, "saved refs", tip, next, "conflict", conflict.state)
+
+  save("server", server)
+  solo = true
+  const one = { ...q, threads: ["current"], agents: q.agents!.filter(a => a.thread === "current") }
+  save("quest", one)
+  const before = interrupts
+  assert.equal((await reconcileWriter(p, one, t, "recover")).state, "owned")
+  assert.equal((await reconcileWriter(p, one, t, "recover-stalled")).state, "blocked")
+  const claim: KeptTask = { ...t, providerRecovery: { phase: "preserving", attempts: 0,
+    token: "claim", why: "Provider retry", thread: current.thread, started: current.started } }
+  save("task", claim)
+  const stalled = () => reconcileWriter(p, one, claim, "recover-stalled")
+  for (fault of ["queued", "no active", "changed", "progress", "wrong signal", "resuming", "backup", "new writer"]) {
+    shows = 0
+    const check = await stalled()
+    assert.equal(check.state, "blocked", fault)
+    if (fault === "queued") assert.equal(check.evidence[0]?.runId, turn("current"))
+    assert.equal(interrupts, before, fault)
+  }
+  fault = ""
+  const stolen = await reconcileWriter(p, one, claim, "recover-stalled", async () => { save("task", t) })
+  assert.equal(stolen.state, "blocked")
+  assert.equal(interrupts, before)
+  save("task", claim)
+  fault = "denied"
+  const denied = await stalled()
+  assert.equal(denied.state, "blocked")
+  assert.match(denied.why, /denied/)
+  assert.equal(interrupts, before + 1)
+  console.log("denied", denied.state, "stop requests", interrupts - before)
+  fault = "late queue"
+  assert.equal((await stalled()).state, "blocked")
+  assert.equal(interrupts, before + 2)
+  terminal = false
+  fault = ""
+  const recovered = await stalled()
+  assert.equal(recovered.state, "clear", recovered.why)
+  assert.equal(interrupts, before + 3)
+  console.log("stalled", recovered.state, "confirmed stop", recovered.evidence[0]?.status)
+
+  save("task", t)
+  fault = "wrong terminal"
+  assert.equal((await reconcileWriter(p, one, t, "recover")).state, "blocked")
+  fault = ""
+  writeFileSync(currentFile, "finished before polling")
+  const reads = backups
+  assert.equal((await reconcileWriter(p, one, t, "inspect")).state, "blocked")
+  assert.equal(backups, reads)
+  const finished = await reconcileWriter(p, one, t, "recover")
+  assert.equal(finished.state, "clear", finished.why)
+  const saved = finished.evidence[0]?.saved
+  assert.ok(saved)
+  assert.equal(git(origin, "show", "refs/ichor/parked/writer-" + saved + ":file"), "finished before polling")
+  assert.equal((await reconcileWriter(p, one, t, "inspect")).state, "clear")
+  const parked: KeptTask = { ...t, state: "waiting", run: { ...current, ended: Date.now() },
+    parked: { thread: current.thread, branch: current.branch, from: server.id, why: "Provider retry" } }
+  save("task", parked)
+  assert.equal((await reconcileWriter(p, one, parked, "inspect")).state, "clear")
+  assert.equal(interrupts, before + 3)
+  console.log("unended record", finished.state, "additional stops", interrupts - before - 3, "saved ref", saved)
 } finally {
   byAgent.run = undefined
   rmSync(home, { recursive: true, force: true })
