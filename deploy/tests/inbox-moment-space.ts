@@ -4,17 +4,18 @@
  * text-only fallback, fully occupied deferral (never overlapping), restored
  * space after reservation, and strength scaling (none, calm, strong, wild). */
 import assert from "node:assert/strict"
-import {
+import type { InboxLayoutInput, InboxPlacementMode, InboxRect } from "../../src/web/effects/inbox-moment.ts"
+import type { Strength } from "../../src/web/effects/types.ts"
+
+// The pre-change Inbox module only illustrates a caption. Load it without
+// requiring named exports so the first case can check for a placement.
+const {
   estimateCaptionSize,
   planInboxPlacement,
   rectGap,
   rectInside,
   rectsOverlap,
-  type InboxLayoutInput,
-  type InboxPlacementMode,
-  type InboxRect,
-} from "../../src/web/effects/inbox-moment.ts"
-import type { Strength } from "../../src/web/effects/types.ts"
+} = await import("../../src/web/effects/inbox-moment.ts")
 
 const NO_SAFE = { top: 0, right: 0, bottom: 0, left: 0 }
 
@@ -295,10 +296,11 @@ const cases: Case[] = [
 const area = (r: InboxRect | null) => (r ? r.width * r.height : 0)
 
 for (const c of cases) {
-  const result = planInboxPlacement({
+  const result = planInboxPlacement?.({
     ...c.input,
     measureText: maxW => estimateCaptionSize(c.state, c.caption, maxW),
   })
+  assert.ok(result, `${c.name}: expected a viewport placement for the offscreen Inbox moment`)
   console.log(
     JSON.stringify({
       case: c.name,
