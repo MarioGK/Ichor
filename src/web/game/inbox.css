@@ -43,6 +43,30 @@
   font: 700 var(--size-5)/1.2 var(--pixel, var(--font-head));
   margin: 0;
 }
+.ib-project {
+  flex: 0 1 220px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--tap);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  color: var(--text);
+  font: 400 var(--size-4)/1.2 var(--font-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+.ib-project:hover { border-color: var(--silver); }
+.ib-project:focus {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+  border-color: var(--gold-border);
+}
+.ib-project option { background: var(--plate); color: var(--text); }
 .ib-head span, .ib-page .gask-since { font-variant-numeric: tabular-nums; }
 .ib-page:has(.ib-item) .ib-total {
   color: var(--gold);
