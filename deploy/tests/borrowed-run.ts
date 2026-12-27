@@ -184,6 +184,20 @@ try {
     return original(server, ...args)
   }
   assert.equal(await detachBorrowedRun(p, sleeping.q, pending), false, "Sleep alone cannot prove the checkout")
+  const later = save("quest", { ...sleeping.q, events: [{ what: "back", at: at + 120 }] } as Kept)
+  const offerAfterSleep = save("task", { ...pending, run: { ...pending.run!, ended: at + 125 },
+    parked: { ...pending.parked!, why: machine.id + " was switched off." } } as KeptTask) as KeptTask
+  for (const change of [{ why: "Backup failed" }, { idle_since: at + 121 }, { made: at + 1 }, { project: "other" }]) {
+    save("server", { ...machine, rented: { ...machine.rented!, ...change } })
+    assert.equal(await detachBorrowedRun(p, later, offerAfterSleep), false)
+  }
+  save("server", machine)
+  assert.equal(await detachBorrowedRun(p, later, offerAfterSleep), true, "A repair created during sleep cannot have a pre-sleep backup")
+  assert.equal(read().run, undefined)
+  assert.equal(get("task", source.id), source)
+  console.log("An offer created after sleep stayed on the merged quest without waking or reassigning its author.")
+  save("quest", sleeping.q)
+  save("task", pending)
   const { backupCandidates, recordCopies } = await import("../../src/worker-backup.ts")
   const copies = backupCandidates(machine)
   assert.equal(copies.length, 1, "Sleep missed the completed builder of an unsent repair")

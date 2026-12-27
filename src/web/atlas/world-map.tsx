@@ -28,7 +28,7 @@ import { tradeRoads } from "./trade-roads.ts"
 import { roadNetwork } from "./road-geometry.ts"
 import { RoadLayers } from "./road-surface.tsx"
 import { landmarkLayout } from "./landmarks.ts"
-import { fortParts } from "./fort-parts.ts"
+import { cityParts } from "./city-parts.ts"
 import { pixelFort } from "./pixel-fort.ts"
 import { useCamera } from "./camera.ts"
 import { cathedralRoad, cathedralSite } from "./cathedral-road.ts"
@@ -114,7 +114,7 @@ const CityCard = memo(function CityCard({
 }) {
   const { box, art, border } = item
   const buildingSrc = useMemo(
-    () => svgUrl(pixelFort(city.slot, city.stage, city.tone, false, false, city.delivered, fortParts(city.founder, realmStyle))),
+    () => svgUrl(pixelFort(city.slot, city.stage, city.tone, false, false, city.delivered, cityParts(city.founder, realmStyle))),
     [city.slot, city.stage, city.tone, city.delivered, city.founder, realmStyle],
   )
   const glowSrc = useMemo(

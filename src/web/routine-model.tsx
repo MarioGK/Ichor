@@ -8,7 +8,7 @@ import { Button, Tag } from "./game/kit.tsx"
 import { useLiveSlice } from "./live.ts"
 import { limitFor, limitNotice, ModelPick, useModels, type CatalogModel, type ModelsHook } from "./models.tsx"
 import { injectStyleOnce } from "./style-once.ts"
-import { questPath } from "./ui.tsx"
+import { Icon, questPath } from "./ui.tsx"
 import css from "./routine-model.css" with { type: "text" }
 
 function formatInvocationTime(at: number, tz: string): string {
@@ -556,7 +556,7 @@ export function HabitInvocationHistory({
       {renderEntry(latest!, true)}
       {recentOlder.length > 0 && (
         <details className="rm-history">
-          <summary className="fold-sum">Recent runs ({recentOlder.length})</summary>
+          <summary className="fold-sum"><Icon name="down" size={14} />Recent runs ({recentOlder.length})</summary>
           <ul className="rm-history-list">
             {recentOlder.map(m => (
               <li key={m.id} className="rm-history-item">
