@@ -469,6 +469,10 @@ export function Journeys({
   const [inspection, inspect] = useState<Inspection>()
   const active = visible.find(item => item.party.id === inspection?.id) ? inspection : undefined
 
+  useEffect(() => {
+    if (inspection && !active) inspect(undefined)
+  }, [inspection, active])
+
   const cancelHoverClose = () => {
     if (hoverTimerRef.current !== undefined) {
       clearTimeout(hoverTimerRef.current)

@@ -50,9 +50,15 @@ const WIDE_QUERY = "(min-width: 1180px)"
 export { activateCity, cityDestination, questSheet } from "./city-activation.ts"
 
 /** A missing city is still a city page with a way back. */
-export function atlasStage(route: Route, projectId: string, cities: readonly City[]) {
+export function atlasStage(
+  route: Route,
+  projectId: string,
+  cities: readonly City[],
+  historyCities?: readonly City[],
+) {
   if (route.name !== "workspace-atlas" || route.id !== projectId || route.view !== "city") return { kind: "world", city: undefined } as const
-  return { kind: "city", city: cities.find(c => c.key === route.cityKey) } as const
+  const city = cities.find(c => c.key === route.cityKey) ?? historyCities?.find(c => c.key === route.cityKey)
+  return { kind: "city", city } as const
 }
 
 export function dismissAtlasSheet(event: KeyboardEvent, open: boolean, close: () => void) {
@@ -416,7 +422,22 @@ export default function Atlas({ project }: { project: Project }) {
     [outbox, live.me?.id, project.id],
   )
 
-  const allCounts = liveCounts({ ...live, task: tasks }, tasks, clockNow)
+  const [expiryTick, setExpiryTick] = useState(() => Date.now())
+  const lastFiredExpiryRef = useRef<number | undefined>(undefined)
+
+  const worldNow = useMemo(() => Date.now(), [
+    clockNow,
+    expiryTick,
+    project.id,
+    live.quest,
+    live.leader,
+    live.state,
+    live.hellos,
+    live.seen,
+    pageHidden,
+  ])
+
+  const allCounts = liveCounts({ ...live, task: tasks }, tasks, worldNow)
   const scope = allCounts.forProject(project.id)
 
   const model = useMemo(
@@ -449,12 +470,35 @@ export default function Atlas({ project }: { project: Project }) {
       scope,
       model,
       memory,
-      now: clockNow,
+      now: worldNow,
     }),
-    [project, live.quest, live.leader, scope, model, memory, clockNow],
+    [project, live.quest, live.leader, scope, model, memory, worldNow],
   )
 
-  const stage = atlasStage(route, project.id, world.cities)
+  useEffect(() => {
+    const next = world.nextExpiry
+    if (next === undefined || !Number.isFinite(next) || pageHidden || live.state !== "open" || !live.seen) {
+      lastFiredExpiryRef.current = undefined
+      return
+    }
+    const delay = next - Date.now()
+    if (delay <= 0) {
+      if (lastFiredExpiryRef.current === next) return
+      const timer = setTimeout(() => {
+        lastFiredExpiryRef.current = next
+        setExpiryTick(Date.now())
+      }, 0)
+      return () => clearTimeout(timer)
+    }
+    lastFiredExpiryRef.current = undefined
+    const wait = Math.min(delay, 2_147_483_647)
+    const timer = setTimeout(() => {
+      setExpiryTick(Date.now())
+    }, wait)
+    return () => clearTimeout(timer)
+  }, [world.nextExpiry, expiryTick, project.id, pageHidden, live.state, live.seen])
+
+  const stage = atlasStage(route, project.id, world.cities, world.historyCities)
   const inCity = stage.kind === "city"
   const city = stage.city
   useEffect(() => {
@@ -485,8 +529,8 @@ export default function Atlas({ project }: { project: Project }) {
   }, [project.id, project.places, localMemory, nextMemory, slotState.projectId])
 
   useEffect(() => {
-    if (live.state !== "open" || project.archived) return
-    const proposal = proposePlaces(project, nextMemory, live.leader)
+    if (live.state !== "open" || !live.seen || project.archived) return
+    const proposal = proposePlaces(project, nextMemory, live.leader, live.quest)
     if (!proposal) return
 
     if (placesHello !== live.hellos) {
@@ -502,7 +546,7 @@ export default function Atlas({ project }: { project: Project }) {
     sentPlaces.add(key)
     // Only the live project updates the map. A late reply or refusal changes nothing.
     void change("places", { project: project.id, places: proposal })
-  }, [project, nextMemory, live.leader, live.state, live.hellos])
+  }, [project, nextMemory, live.leader, live.quest, live.state, live.seen, live.hellos])
 
   const needs = useMemo(
     () => needsEntries(project, live.quest, tasks, clockNow, {
