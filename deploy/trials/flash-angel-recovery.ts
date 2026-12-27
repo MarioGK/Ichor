@@ -1,6 +1,7 @@
 import { FLASH_BRANCH } from "../../src/angel-review.ts"
 import { FLASH_ANGEL } from "../../src/model-sets.ts"
 import { branchOf } from "../../src/engine/kept.ts"
+import { flashAnswered } from "../../src/engine/flash-verdict.ts"
 import { ready, start, titles } from "../../src/t3.ts"
 import { need } from "../trial-root.ts"
 import { byRole, json } from "../trial-t3.ts"
@@ -86,8 +87,10 @@ await scenario("Flash Angel recovers a bare verdict in the same review", async c
 })
 
 await scenario("Flash Angel replaces copied sample proof with a single observation", async c => {
-  await checkCorrection(c,
-    { passed: true, evidence: ["one specific result"] },
-    { passed: true, evidence: "hello.txt contains Hello followed by a newline." },
-  )
+  const initial = { passed: true, evidence: ["one specific result"] }
+  const corrected = { passed: true, evidence: "hello.txt contains Hello followed by a newline." }
+  // Fail before waiting for delivery if the review cannot recognize the correction.
+  need(!flashAnswered(initial, false), "Flash accepted copied sample proof.")
+  need(flashAnswered(corrected, false), "Flash rejected a single observation supplied as text.")
+  await checkCorrection(c, initial, corrected)
 })
