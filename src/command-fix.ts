@@ -4,6 +4,7 @@
  * quest had the right command after 67 seconds and lost more than 15 minutes. Pure: what was said, and what it changes.
  */
 import { PROOF_COMMAND_MAX, tooLongCommand } from "./proof-command.ts"
+import { proveKey } from "./proof-scope.ts"
 import type { Proof, Prove, Task } from "./types.ts"
 
 export type CommandFix = { was: string; use: string; why: string; files?: string[] }
@@ -46,6 +47,20 @@ export function withCommands<T extends Pick<Task, "prove" | "proofs">>(t: T, fix
   const hit = (w: Prove) => fixes.some(f => f.was === w.run)
   if (!t.prove?.some(hit) && !t.proofs?.some(p => hit(p.what))) return
   return { ...t, prove: t.prove?.map(w => swap(w, fixes)), proofs: t.proofs?.map((p): Proof => hit(p.what) ? { id: p.id, ...(p.n !== undefined && { n: p.n }), what: swap(p.what, fixes), state: "waits" } : p) }
+}
+
+/** Keep the IDs cited by the Angel. If two checks become one, prefer the unchanged check and its evidence. */
+export function correctedQuestProofs(proofs: Proof[] | undefined, fixes: readonly CommandFix[]) {
+  const next = withCommands({ proofs }, fixes)?.proofs
+  if (!proofs || !next) return proofs
+  const claimed = new Set(next.filter((p, i) => p === proofs[i]).map(p => proveKey(p.what, p.n)))
+  return next.filter((p, i) => {
+    if (p === proofs[i]) return true
+    const key = proveKey(p.what, p.n)
+    if (claimed.has(key)) return false
+    claimed.add(key)
+    return true
+  })
 }
 
 /** What the Angel reads, so that it looks at exactly this. */
