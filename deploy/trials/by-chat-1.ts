@@ -314,7 +314,7 @@ export default async (t: Trial) => {
 
     // 2. Owner performs EVERY decision -> each works and note closes as steer with its quest.
     const runOwnerDecision = (q: Quest, action: string, text: string) => {
-      const m = god.wish(p, { text, by: owner.id })
+      const m = ownerWish(p, { text })
       god.apply(p, [m], {
         reply: `Done ${action}.`, asks: false,
         notes: [{ id: m.id.slice(-6), became: "steer", quest: q.n }],
@@ -326,9 +326,9 @@ export default async (t: Trial) => {
     const mGo = runOwnerDecision(qGo, "go", "Go ahead with quest 10.")
     need(c.store.get("quest", qGo.id)!.state === "working" && c.store.get("message", mGo.id)?.became?.kind === "steer", "Owner go must start quest.")
 
-    const mChange = runOwnerDecision(qChange, "change", "Use SQLite without pausing writes.")
+    const mChange = runOwnerDecision(qChange, "change", "Change quest 11: Use SQLite without pausing writes.")
     const chgAfter = c.store.get("quest", qChange.id)!
-    need(chgAfter.state === "planning" && chgAfter.words?.includes("Use SQLite without pausing writes.") && !chgAfter.words?.includes("NEVER_USE_GOD_SUMMARY"),
+    need(chgAfter.state === "planning" && chgAfter.words?.includes("Change quest 11: Use SQLite without pausing writes.") && !chgAfter.words?.includes("NEVER_USE_GOD_SUMMARY"),
       `Owner change must use exact note words and replan: ${JSON.stringify(chgAfter)}`)
     need(c.store.get("message", mChange.id)?.became?.kind === "steer", "change note must close as steer.")
 

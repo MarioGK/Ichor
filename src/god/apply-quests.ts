@@ -1,3 +1,4 @@
+import { chatDecision } from "./decision.ts"
 import { localNumber, localQuest } from "../conversation-target.ts"
 import { explicitRefs } from "./refinement.ts"
 import { putProjectFirst } from "../engine/project-first.ts"
@@ -208,7 +209,8 @@ export function applyQuestsAndSteers(x: {
     if (!globalFirst && !local) result = { ok: false, text: refused }
     else if (!canMarkFirst(q)) result = { ok: false, text: cannotFirstReason(p, q) }
     else if (globalFirst) {
-      act(q, "first")
+      const verified = created ? undefined : chatDecision(q, "first", from, turn.done, turn.notes)
+      act(q, "first", "", verified?.by, verified?.decision)
       result = { ok: true, text: firstStatusSentence(p, q) }
     } else if (localAuthor && putProjectFirst(q, localAuthor)) {
       result = { ok: true, text: `Quest ${q.n} is first in this workspace.` }
@@ -609,6 +611,7 @@ export function applyQuestsAndSteers(x: {
           ownerTurn,
           hasExplicitNote: s.hasNote,
           explicitNote,
+          turnIds: turn.notes,
           steerNotes: steerNotesAll,
           turnDone: turn.done,
           media: noteMedia(p, mediaFrom),
@@ -684,7 +687,14 @@ export function applyQuestsAndSteers(x: {
           tellChat(`may-not-${first.id}-${n}-${what}`, p.id, `Quest ${n} goes on: only the owner, or whoever wished for it, can ${what} it.`)
           continue
         }
-        act(now, s.do)
+        const verified = chatDecision(now, what, from, turn.done, turn.notes)
+        if (!verified && from.some(m => m.ownerAction)) {
+          decideRefused = true
+          addDecideNotice(`I couldn't verify this decision. Please decide on quest ${n}.`)
+          for (const m of from) doneNote(m, "answer")
+          continue
+        }
+        act(now, what, "", verified?.by, verified?.decision)
         turn.done.steers = [...(turn.done.steers ?? []), { quest: n, questId: q.id, do: s.do, notes: from.map(m => m.id) }]
         ranBasicSteer = true
         otherAccepted = true
@@ -697,7 +707,8 @@ export function applyQuestsAndSteers(x: {
       } else if (s.do === "add" && steerText) {
         // The person's exact words travel with the quest, and the God's only when there are none.
         const privateSource = (from.length ? from : notePool).some(m => !m.wake && ownerOnlyMessage(m))
-        now = improve(now, { text: steerText, change: s.text, media: noteMedia(p, from), by: from.find(m => m.by)?.by, note: from.length > 0 && from.every(m => m.about === q.id && !guest(m)), ...(from.length && { notes: from.map(m => m.id) }), ...(privateSource && { privateSource: true }) })
+        const verified = steerText === from[0]?.text ? chatDecision(now, "add", from, turn.done, turn.notes) : undefined
+        now = improve(now, { text: steerText, change: verified ? undefined : s.text, decision: verified?.decision, media: noteMedia(p, from), by: from.find(m => m.by)?.by, note: from.length > 0 && from.every(m => m.about === q.id && !guest(m)), ...(from.length && { notes: from.map(m => m.id) }), ...(privateSource && { privateSource: true }) })
         turn.done.steers = [...(turn.done.steers ?? []), { quest: n, questId: q.id, resultId: now.id, do: "add", text: steerText, notes: from.map(m => m.id) }]
         ranBasicSteer = true
         otherAccepted = true

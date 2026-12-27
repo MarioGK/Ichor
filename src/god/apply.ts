@@ -238,7 +238,10 @@ export function applyStep(
     return { left, turn, nextNotes: left, newlySaved: false, unhandled: true }
   }
   if (!original.length || !validTurn(p, turn) || original.some(m => !validSource(p, m))
-    || notes.some(m => m.project !== p.id || !turn.notes.includes(m.id))) return reject()
+    || notes.some(m => {
+      const current = original.find(o => o.id === m.id)
+      return m.project !== p.id || !current || current.retrySeq !== m.retrySeq || current.by !== m.by || current.text !== m.text
+    })) return reject()
   if (original.some(isGodTidy)) {
     if (original.length !== 1 || notes.length !== 1) return reject()
     return applyGodTidy(p, original[0]!, a, turn, now)
