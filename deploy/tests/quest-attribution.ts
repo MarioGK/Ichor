@@ -31,15 +31,13 @@ const { act, add, post } = await import("../../src/quests.ts")
 const { applySplit } = await import("../../src/engine/cut.ts")
 const { happened } = await import("../../src/engine/record.ts")
 const { improve } = await import("../../src/same.ts")
-const { questAttribution } = await import("../../src/quest-attribution.ts")
+const { view } = await import("../../src/shared.ts")
 const { forOwner, forOwnerApi } = await import("../../src/owner-view.ts")
 await openStore()
 
 const project = "orchard"
 const yes = () => true
 const quest = (n: number) => all("quest").find(q => q.project === project && q.n === n)!
-const rows = (q: Quest, read: (m: Message) => boolean = yes, name: (id: string) => boolean = yes) =>
-  questAttribution(q, read, name).map(r => [r.role, r.by, r.at])
 const expected = [
   ["requester", "bea", 100], ["creator", "ada", 200],
   ["contributor", "cy", 300], ["contributor", "ada", 300],
@@ -74,7 +72,17 @@ if (phase === "post") {
   act(quest(1), "say", "Wash", "bea")
   act(quest(1), "say", "Dry", "bea")
   act(quest(1), "say", "Dry", "ada")
-  const current = quest(1)
+  // Exercise the existing outgoing view before loading the new resolver directly.
+  const shown = view({ id: "ada", owner: true, session: "fixture" }, "quest", quest(1))
+  assert.deepEqual(shown?.attribution?.map(r => [r.role, r.by, r.at]), expected)
+}
+
+const { questAttribution } = await import("../../src/quest-attribution.ts")
+const rows = (q: Quest, read: (m: Message) => boolean = yes, name: (id: string) => boolean = yes) =>
+  questAttribution(q, read, name).map(r => [r.role, r.by, r.at])
+
+if (phase === "post") {
+  const p = get("project", project)!, current = quest(1)
   assert.deepEqual(rows(current), expected)
   const last = current.events!.at(-1)!
   assert.deepEqual(rows({ ...current, events: [...current.events!, last] }), expected)
@@ -87,7 +95,7 @@ if (phase === "post") {
   at(400)
   // Crash after the second part was saved but before rewriting the parent.
   post(p, { ...base, by: current.by, notes: current.notes, campaign: { ...campaign, order: 2 },
-    part: { from: root.id, goal: current.goal, words: current.words!.length } })
+    part: { from: current.id, goal: current.goal, words: current.words!.length } })
   post(p, { ...base, campaign: { ...campaign, order: 3 }, notes: ["context"] })
 }
 if (phase === "resume") {
