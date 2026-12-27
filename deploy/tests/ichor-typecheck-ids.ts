@@ -10,6 +10,7 @@ delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 
 try {
+  assert(await Bun.file(join(import.meta.dir, "../../src/ichor-typecheck.ts")).exists(), "Ichor lacks independent Git commit and tree verification")
   const { sameGitObjectFormat: same, runIchorTypecheck: check, validIchorTypecheck: valid } = await import("../../src/ichor-typecheck.ts")
   const { save } = await import("../../src/store.ts")
   const { byAgent } = await import("../../src/servers.ts")
