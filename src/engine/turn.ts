@@ -1,4 +1,5 @@
 /** Who may join with main now, and who hears that main moved on. */
+import { holdVoice } from "./voice-hold.ts"
 import { currentReview } from "../ichor-review-proof.ts"
 import { needsIchorTypecheck } from "../ichor-typecheck.ts"
 import { FLASH_CORRECTION } from "../angel-review.ts"
@@ -15,10 +16,10 @@ import { turns, turnWhy, type Clash } from "../turn.ts"
 import type { Joined } from "../together.ts"
 import type { Project, Quest } from "../types.ts"
 import { isLeftover } from "../leftovers.ts"
-import { QUIET_MS, looks, type Seen, patientAnswer, tellRun, settle, halt, over, serverOf, bring } from "./threads.ts"
+import { QUIET_MS, looks, type Seen, patientAnswer, tellRun, settle, halt, over, serverOf, voiceTurn } from "./threads.ts"
 import { type Kept, type KeptRun, type KeptTask, message, hash, clean, tasksOf, branchOf, fresh, unchanged } from "./kept.ts"
 import { writeQuest, move, closeWait } from "./record.ts"
-import { mainFrom, questLine, numbers, stuck } from "./say.ts"
+import { mainFrom, questLine, numbers } from "./say.ts"
 import { taskWaits, wait } from "./waits.ts"
 import { questFilesOf } from "./lane.ts"
 import { testing } from "./together.ts"
@@ -80,6 +81,7 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
     return !!q && q.state === "judging" && unchanged(q.judge, r) && currentReview(q, r)
   } : undefined
   return patientAnswer(r, {
+    flashReview: flash,
     correctionGuard,
     followUp: flash ? FLASH_CORRECTION : undefined,
     requireFresh: target.who === "leader" && quest()?.absentAsked,
@@ -91,7 +93,13 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
       if (target.who === "leader") return "tasks" in a || "waits" in a || !!hasSplit(a)
       return typeof a[target.who === "judge" ? "passed" : "done"] === "boolean"
     },
-    paused: () => quest()?.state === "paused",
+    paused: () => {
+      if (quest()?.state === "paused") return true
+      if (target.who !== "task") return false
+      // Do not send a missing-answer prompt while verifying a possible stop.
+      const recovery = (taskForQuest(target.questId, target.taskId) as KeptTask | undefined)?.providerRecovery
+      return !!recovery && (recovery.phase !== "waiting" || !!recovery.stop)
+    },
     keep: next => {
       const q = quest()
       if (!q || (correctionGuard && !correctionGuard())) return false
@@ -112,8 +120,8 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
 }
 
 export const askRun = createAskRunner<Kept, KeptTask>({
-  transcriptFailed: (q, why) => stuck(q, why, "error"),
-  patient: attendLook, tellRun, bring, halt, settle, over, fresh, tasksOf, serverOf,
+  deliveryFailed: holdVoice,
+  patient: attendLook, tellRun, voiceTurn, halt, settle, over, fresh, tasksOf, serverOf,
   wakeQuest: id => wakeQuest(id),
   wakeTask: (questId, taskId) => wakeTask(questId, taskId),
   clearLook: thread => { looks.delete(thread) },

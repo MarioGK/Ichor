@@ -331,6 +331,7 @@ async function runBatch(
     await withPage({}, async page => {
       const wait = page.waitFor.bind(page)
       page.waitFor = ((x, o) => wait(x, { timeout: 40_000, interval: 25, ...o })) as Page["waitFor"]
+      await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true })
       await page.setViewport({ width: vp.width, height: vp.height, scale: vp.scale, mobile: vp.mobile, touch: vp.touch })
       await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] })
       await page.goto(`${live.url}/#w/Lantern/board`)

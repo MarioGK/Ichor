@@ -324,7 +324,7 @@ try {
         await page.goto(`${ichorMain.url}/open/${encodeURIComponent(ichorMain.key)}`)
         await page.waitFor(`document.querySelector(".mn-scroll .mn-row")`, "s1 owner ready")
         await page.eval(`location.hash = "#w/lantern/chat"`)
-        await page.waitFor(`document.querySelector('.gchat-item[data-msg="m-lantern-god"]')`, "s1 lantern chat loaded")
+        await page.waitFor(`document.querySelector('.gchat-item[data-msg="m-lantern-god"] .md p')`, "s1 lantern chat loaded")
 
         // 1a. Real mouse drag on God message: float button must NOT appear while mouse is down, ONLY after mouseup!
         await page.eval(`document.querySelector('.gchat-item[data-msg="m-lantern-god"] .md p').scrollIntoView({ block: "center" })`)
@@ -393,16 +393,23 @@ try {
           ta.blur();
         })()`)
 
-        // 1d. Neighbor-whitespace trim: range starts at end of neighbor time node above (empty slice) and ends at offset 0 of next message below -> trims cleanly and shows Cite!
-        await page.eval(`(() => {
-          const godItem = document.querySelector('.gchat-item[data-msg="m-lantern-god"]');
-          const prevNeighbor = godItem.querySelector(".gchat-msg-time").firstChild;
-          const nextNeighbor = document.querySelector('.gchat-item[data-msg="m-lantern-long"] [data-cite] p').firstChild;
+        // 1d. Select empty slices in both neighboring text nodes, even if controls sit between messages.
+        const trimmed = await page.eval<string>(`(() => {
+          const source = document.querySelector('.gchat-item[data-msg="m-lantern-god"] .gchat-msg-text[data-cite]');
+          const walker = document.createTreeWalker(document.querySelector(".chat"), NodeFilter.SHOW_TEXT);
+          walker.currentNode = source;
+          const prevNeighbor = walker.previousNode();
+          walker.currentNode = source;
+          let nextNeighbor;
+          do { nextNeighbor = walker.nextNode() } while (nextNeighbor && source.contains(nextNeighbor));
+          if (!prevNeighbor || !nextNeighbor) throw Error("Missing neighboring text nodes");
           const r = document.createRange();
           r.setStart(prevNeighbor, prevNeighbor.data.length);
           r.setEnd(nextNeighbor, 0);
           const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+          return s.toString().trim();
         })()`)
+        eq(trimmed, "Header spacing is currently 14px and footer padding is 8px.", "neighbor range includes one message only")
         await page.waitFor(`Boolean(document.querySelector(".cite-float"))`, "neighbor empty-space trim shows Cite")
 
         // Escape closes Cite button
@@ -632,7 +639,9 @@ try {
 
         for (const [width, height, theme] of [[390, 844, "dark"], [360, 800, "light"]] as const) {
           await page.setViewport({ width, height, mobile: true, theme })
-          await Bun.sleep(60)
+          // A compatibility click after the previous hold can fold the message.
+          await page.eval(`document.querySelector('.gchat-item[data-msg="m-lantern-god"] .gchat-fold-btn[aria-expanded="false"]')?.click()`)
+          await page.waitFor(`document.querySelector('.gchat-item[data-msg="m-lantern-god"] .md p')`, `message rendered at ${width}px`)
 
           // Real touch hold on message text + system selection -> ONE bar (.hold-bar), NO .cite-float, Cite beside Reply & Copy >= 48px
           const pt = await page.eval<{ x: number; y: number }>(`(() => {
@@ -641,10 +650,9 @@ try {
             const r = p.getBoundingClientRect();
             return { x: Math.round(r.left + 20), y: Math.round(r.top + 10) };
           })()`)
-          await page.touchStart(pt.x, pt.y)
-          await Bun.sleep(500)
+          // Chrome's compatibility click on release clears any scripted selection.
+          await page.touchHold(pt.x, pt.y, { ms: 500 })
           await selectSubstring(page, '.gchat-item[data-msg="m-lantern-god"] [data-cite]', "Header spacing")
-          await page.touchEnd()
           await page.waitFor(`Boolean(document.querySelector(".hold-bar .hold-btn-cite"))`, `touch HoldBar got Cite at ${width}px`)
 
           const touchBar = await page.eval<{

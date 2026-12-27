@@ -1,4 +1,5 @@
 /** Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs. */
+import { angelProofMinutes } from "../angel-proof-minutes.ts"
 import { checkKey, coveredChecks, mergedPlan } from "../merged-checks.ts"
 import { ichorRepo, repoKey } from "../suggest.ts"
 import { ICHOR_TSC_ID, needsIchorTypecheck, runIchorTypecheck, sameGitObjectFormat, validIchorTypecheck } from "../ichor-typecheck.ts"
@@ -124,7 +125,7 @@ export async function ownVersion(p: Project, q: Kept): Promise<Joined | Wait> {
 
 /** Compiles and tests exactly this version, with the proofs of every quest in it. What two quests prove alike runs once. */
 export async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false): Promise<Wait | Map<string, Proof[]>> {
-  const typecheck = !landing && needsIchorTypecheck(p)
+  const typecheck = needsIchorTypecheck(p)
   if (typecheck && !sameGitObjectFormat(j.head, j.tree, ...group.map(q => q.commit ?? (q.ride ? q.passed : undefined)))) {
     return { wait: "Waiting for matching Git object IDs for TypeScript verification." }
   }
@@ -163,8 +164,11 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
       if (live(q)) save("quest", { ...fresh(q)!, proofs: all_.get(id) } as Kept)
     }
   }
+  const fullMinutes = angelProofMinutes(group, landing)
   show()
-  const res = await prove(p, { quest: group[0]!.id, commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main, news }), onUpdate: show })
+  const retry = !landing && group.length === 1 ? group[0]?.mainProofRetry : undefined
+  const freshRun = retry?.commit === j.head ? retry.run : undefined
+  const res = await prove(p, { freshRun, quest: group[0]!.id, commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show })
   if ("wait" in res) return res
   const shared = share(res.proofs)
   if (typecheck) {
@@ -293,7 +297,7 @@ export async function sift(p: Project, on: Server, group: Kept[], quick = false)
     for (const q of inside) if (same(q)) {
       const got = proofs.get(q.id)!
       tellParts(q, got)
-      move(fresh(q)!, { proofs: got, provedCommit: q.commit, trying: undefined, tested: { commit: j.head, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums }, why: undefined }, { what: "step", step: "start" })
+      move(fresh(q)!, { proofs: got, provedCommit: q.commit, trying: undefined, tested: { commit: j.head, base: j.main, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums }, why: undefined }, { what: "step", step: "start" })
     }
     return
   }

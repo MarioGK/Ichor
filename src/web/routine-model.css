@@ -1,0 +1,326 @@
+/* Dark-only token-based styles for routine model selection and invocation history. */
+
+.rm-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid var(--seam);
+  border-radius: var(--round);
+  background: var(--ground);
+  min-width: 0;
+}
+
+.rm-field[data-dirty] {
+  border-color: var(--blood-border);
+}
+
+.rm-field-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.rm-field-label {
+  font-size: var(--size-2);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rm-picker-trigger.mp-trigger {
+  width: 100%;
+  min-height: var(--tap);
+  background: var(--plate);
+  border-color: var(--seam-2);
+  color: var(--text);
+  font-size: var(--size-3);
+}
+
+.rm-route-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-half);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--round);
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  min-width: 0;
+}
+
+.rm-route-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.rm-route-name {
+  font-size: var(--size-2);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.rm-route-account {
+  font-size: var(--size-1);
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.rm-route-code,
+.rm-route-inline {
+  font-family: var(--mono);
+  font-size: var(--size-1);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.rm-route-inline {
+  display: inline-block;
+  padding: 0 var(--space-1);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  margin-inline-start: var(--space-1);
+  max-width: 100%;
+}
+
+.rm-default-note {
+  font-size: var(--size-1);
+  color: var(--dim);
+  line-height: 1.4;
+}
+
+.rm-warn {
+  font-size: var(--size-2);
+  line-height: 1.4;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--round);
+  border: 1px solid var(--gold-border);
+  background: var(--gold-soft);
+  color: var(--gold);
+  overflow-wrap: anywhere;
+}
+
+.rm-field-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.rm-field-actions .gk-btn {
+  min-height: var(--tap);
+}
+
+.rm-saved-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-half) var(--space-1);
+  font-size: var(--size-2);
+  color: var(--dim);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.rm-saved-line b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.rm-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-half);
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--round);
+  border: 1px solid var(--seam);
+  background: var(--plate-2);
+  font-size: var(--size-1);
+  min-width: 0;
+}
+
+.rm-fact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-half) var(--space-2);
+  min-width: 0;
+}
+
+.rm-fact dt {
+  color: var(--dim);
+  font-weight: 600;
+  min-width: 68px;
+}
+
+.rm-fact dd {
+  margin: 0;
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rm-muted {
+  color: var(--dim);
+}
+
+.rm-pending {
+  color: var(--wait);
+  font-weight: 560;
+}
+
+.rm-wait {
+  display: grid;
+  gap: var(--space-half);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--round);
+  border: 1px solid var(--wait-border);
+  background: var(--wait-soft);
+  color: var(--wait);
+  font-size: var(--size-2);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.rm-wait[data-owner] {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+  color: var(--text);
+}
+
+.rm-wait[data-owner] b {
+  color: var(--gold);
+}
+
+.rm-error {
+  display: grid;
+  gap: var(--space-half);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--round);
+  border: 1px solid var(--bad-border);
+  background: var(--bad-soft);
+  color: var(--bad-bright);
+  font-size: var(--size-2);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.rm-error[data-tone="wait"] {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+
+.rm-error-why {
+  margin: 0;
+  font-weight: 560;
+}
+
+.rm-error-hint {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--size-1);
+}
+
+.rm-history-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.rm-invocation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.rm-invocation-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--size-2);
+  color: var(--dim);
+  min-width: 0;
+}
+
+.rm-invocation-when {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.rm-invocation-when b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.rm-outcome a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  color: var(--text);
+  font-weight: 560;
+  text-decoration: underline;
+  text-decoration-color: var(--blood);
+  text-underline-offset: 2px;
+}
+
+.rm-history {
+  border-top: 1px solid var(--seam);
+  padding-top: var(--space-1);
+  min-width: 0;
+}
+
+.rm-history > summary {
+  min-height: var(--tap);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--size-2);
+  font-weight: 560;
+  color: var(--dim);
+  padding: var(--space-1) 0;
+  user-select: none;
+}
+
+.rm-history > summary:hover {
+  color: var(--text);
+}
+
+.rm-history-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  margin: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.rm-history-item {
+  padding: var(--space-2);
+  border-radius: var(--round);
+  border: 1px solid var(--seam);
+  background: var(--ground);
+  min-width: 0;
+}
+
+@media (max-width: 759px), (pointer: coarse) {
+  .rm-picker-trigger.mp-trigger,
+  .rm-field-actions .gk-btn,
+  .rm-history > summary,
+  .rm-outcome a {
+    min-height: var(--tap);
+  }
+}

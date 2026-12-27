@@ -3,7 +3,7 @@ import { modelList } from "./catalog.ts"
 import { soundSummary } from "./hearing.ts"
 import { inside, isMember, seen, seesServer } from "./member.ts"
 import { deepSeekWork, type OwnerModelList } from "./deepseek.ts"
-import { modelChoices, type ModelServer } from "./model-list.ts"
+import { isFlash, modelChoices, type ModelServer } from "./model-list.ts"
 import { rentedCan } from "./rent-models.ts"
 import { all, get } from "./store.ts"
 
@@ -29,7 +29,9 @@ export function modelsFor(me: { id: string; owner: boolean }): OwnerModelList | 
       }
       if (changed) model.sound = soundSummary(model.key, soundIds(model.servers))
     }
-    return { ...list, models: modelChoices(list.models), deepseekWork: deepSeekWork(all("task"), all("quest")) }
+    const models = modelChoices(list.models)
+    const routineRoutes = list.models.filter(m => isFlash(m.key) && !models.includes(m))
+    return { ...list, models, routineRoutes, deepseekWork: deepSeekWork(all("task"), all("quest")) }
   }
   if (!isMember(me)) return
   const { gods } = seen(me), sees = (x: { id: string }) => { const s = get("server", x.id); return !!s && seesServer(s, gods) }

@@ -1,5 +1,5 @@
 /** Step 4: the Angel tries it. */
-import { closeQuestions } from "../ask.ts"
+import { closeQuestions, hear, wordsTotal } from "../ask.ts"
 import { HOUR, replacedWhy } from "../clock.ts"
 import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW, canResumeReview } from "../angel-review.ts"
 import { candidate, currentReview, ichorReviewProof } from "../ichor-review-proof.ts"
@@ -19,7 +19,7 @@ import { riderFaults } from "../train.ts"
 import type { Project, Quest, Shot } from "../types.ts"
 import { extractBlock, forbiddenSmall, normalizePath, parseNameStatusZ } from "../small.ts"
 import { FINDING_MAX, FINDINGS_MAX, type Kept, message, clean, list, texts, tasksOf, branchOf, fresh, parseFiles, unchanged } from "./kept.ts"
-import { builtFrom, LINE_MAX, oneLine, short, fitSentences, about, mainFrom, numbers } from "./say.ts"
+import { builtFrom, LINE_MAX, oneLine, short, fitSentences, about, stuck, mainFrom, numbers } from "./say.ts"
 import { type Event, move, record, stepEvent, closeWait, judgeOpen, times, withThread } from "./record.ts"
 import { sending, runSince, tellRun, settle, halt, over, limitReason, agent, keepJudge, unusable } from "./threads.ts"
 import { wait, gitWait } from "./waits.ts"
@@ -31,6 +31,8 @@ import { readShots } from "./part.ts"
 import { FETCH_COMMIT } from "./part-join.ts"
 import { changedFiles, partFiles, shareOut, testing } from "./together.ts"
 import { readRawFindings, readMissingAsked, readGone, askedUsable, applyFindings } from "./findings.ts"
+import { flashStop } from "./flash-recovery.ts"
+import { flashObservation } from "./flash-verdict.ts"
 import { repair } from "./repair.ts"
 
 export function readAsked(raw: unknown, knownIds: Set<string>): Quest["asked"] {
@@ -102,6 +104,8 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
   }
   const B = branchOf(q)
   if (!q.judge) {
+    const stopped = flashStop(q)
+    if (stopped && q.provedCommit === q.commit) return stuck(q, stopped, "answer")
     if (stepIsHeld(q, "judge")) return
     let cur = q
     let smallRawDiff: string | undefined
@@ -200,6 +204,8 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     }
     const beforeJudge = fresh(cur)
     if (get("project", p.id)?.archived || !beforeJudge || beforeJudge.state !== "judging" || beforeJudge.judge) return
+    const stop = flashStop(beforeJudge)
+    if (stop) return stuck(beforeJudge, stop, "answer")
     const checked = ichor ? candidate(beforeJudge) : undefined
     if (ichor && !checked) return
     const starts = (beforeJudge.starts ?? 0) + 1
@@ -250,7 +256,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     if (ichor && (!canStart() || !isFlash(r.model) || !canResumeReview(r))) return t3.retireReview(r)
     const judge = ichor ? { ...r, candidate: checked, reviewedThread: r.thread } : r
     const ev: Event[] = now && !judgeOpen(now, now.round) ? [{ what: "judge", n: now.round, server: r.server, model: r.model, why: limitReason(p, now, "judge", r.model) }] : []
-    if (get("project", p.id)?.archived || !move(beforeJudge, { judge, commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined,
+    if (get("project", p.id)?.archived || !move(beforeJudge, { judge: hear(judge, r.heard ?? wordsTotal(beforeJudge)), commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined,
       ...(isFlash(r.model) && now?.slow?.told && { slow: { ...now.slow, told: undefined } }),
     }, ...closeWait(now ?? beforeJudge), ...ev)) return halt(r)
     return
@@ -295,7 +301,10 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     return void leaveLane(now, reasons.join("; ") || "The Angel found this is not a small change.", lastTryBranch(now))
   }
   const evidence = texts(a?.evidence, 20, 500)
-  if (!a || typeof a.passed !== "boolean") return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
+  if (!a || typeof a.passed !== "boolean") {
+    const missing = !a || (a.passed === undefined && !readRawFindings(a).length && !readMissingAsked(a.asked).length)
+    return unusable(now, "judge", r, l, "The Angel gave no verdict with proof", missing ? now.commit : undefined)
+  }
   const gone = readGone(a.gone)
   let rawFindings = [...readRawFindings(a), ...readMissingAsked(a.asked)]
   let applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
@@ -309,7 +318,8 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   const hasLater = applied.hasLaterGiven || applied.findings.some(f => f.weight === "later" && f.open)
   const asked = readAsked(a.asked, new Set((now.proofs ?? []).map(pr => pr.id)))
   if (!applied.musts.length) {
-    if (!evidence.length && !asked?.some(x => x.saw)) return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
+    const observed = flash ? flashObservation : Boolean
+    if (!evidence.some(observed) && !asked?.some(x => observed(x.saw))) return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
     // Flash can provide useful proof in evidence without filling out every optional field.
     if (!flash && hasLater && !askedUsable(a.asked, prompts.wishesOf(now))) return unusable(now, "judge", r, l, "The Angel gave no usable check of what was asked")
   }

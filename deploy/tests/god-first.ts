@@ -150,7 +150,7 @@ try {
 
   // 4. Owner asks for a new quest ("make X, and this one first"); when several entries carry "first":true, only the first counts.
   {
-    const note = god.wish(alpha, { id: "a00000000000000000000003", text: "Build CSV export on quest 1, and this one first", by: owner.id })
+    const note = god.wish(alpha, { id: "a00000000000000000000003", text: "Create a separate quest for CSV export building on quest 1, and put this one first", by: owner.id })
     const run: Run = { server: "local", thread: "thr-3", link: "t3://3", model: models.god, started: NOW + 3 }
     const left = god.apply(alpha, [note], {
       reply: "Started a quest for CSV export.",

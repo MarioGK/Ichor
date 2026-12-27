@@ -39,6 +39,7 @@ const onOnline = () => {
   const now = Date.now()
   state.globalRetryUntil = 0
   for (const t of state.takes.values()) {
+    if (t.recordingOnly && t.state === "waits") reconcileState(t)
     for (const p of t.pieces) {
       if (!p.done && !p.inFlight) p.nextTryAt = Math.min(p.nextTryAt, now)
     }
@@ -57,6 +58,7 @@ const onVisibilityChange = () => {
     }
     const now = Date.now()
     for (const t of state.takes.values()) {
+      if (t.recordingOnly && t.state === "waits" && navigator.onLine) reconcileState(t)
       for (const p of t.pieces) {
         if (!p.done && !p.inFlight) p.nextTryAt = Math.min(p.nextTryAt, now)
       }
@@ -144,7 +146,7 @@ export async function finishSession(sess: ActiveSession, reasonWhy?: string) {
   void flushSessionPcm(sess)
 
   // Flush final speech piece immediately so Stop finishes quickly.
-  if (!rec.whole) {
+  if (!rec.recordingOnly && !rec.whole) {
     const tailPieces = sess.cutter.flush()
     for (const cut of tailPieces) {
       rec.pieces.push({

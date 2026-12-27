@@ -1,5 +1,10 @@
 /** Threads of T3 Code, on any server, over its own command line. */
+import { AudioUnavailable } from "./transcript-unavailable.ts"
+import { requireAudioFormat } from "./required-audio.ts"
+import { pickScheduleModel, supportedRoutineModel } from "./schedule-model.ts"
+import { projectProvider } from "./project-providers.ts"
 import { isFlash } from "./model-sets.ts"
+import { flashImageDiagnostic, type ErrorActivity } from "./flash-image-failure.ts"
 import { reviewBranch } from "./angel-review.ts"
 import { onlyEarlierWorkers } from "./prior-worker.ts"
 import { mcpEndpointScript } from "./t3-mcp.ts"
@@ -8,15 +13,16 @@ import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
 import { providerScript, providerSignal, type ProviderSignal } from "./provider-signal.ts"
 import * as hear from "./hear.ts"
+import { pollRental } from "./rent-status.ts"
 import { optionFor } from "./catalog.ts"
 import { disabledForProject, LIMIT, modelFailure } from "./models.ts"
 export { disabledForProject } from "./models.ts"
 import { modelRouteAllowed, OPEN_CODE_CHOICE, pickLevel, splitModel } from "./model-list.ts"
-import { reserve, run, wave, type Ran } from "./servers.ts"
+import { allowed, reserve, run, wave, type Ran } from "./servers.ts"
 import { all, get } from "./store.ts"
 import { tellShape } from "./shapes.ts"
 import { STRUCTURE } from "./structure.ts"
-import type { Leader, Project, Quest, Run, Server, Task } from "./types.ts"
+import type { Leader, Message, Project, Quest, Run, Server, Task } from "./types.ts"
 import { rentedName } from "./rent-models.ts"
 
 /**
@@ -251,6 +257,8 @@ export type ThreadMessage = {
 }
 
 type ShownThread = {
+  latestRunId?: string | null
+  activeRunId?: string | null
   threadId?: string
   projectId?: string
   title?: string
@@ -272,16 +280,29 @@ type ShownThread = {
   pendingApprovalCount?: number
   pendingApprovalRequestIds?: string[] | null
   pendingRequests?: unknown[]
+  queuedMessageCount?: number
+  pendingMessageCount?: number
+  queuedMessages?: unknown[]
+  pendingMessages?: unknown[]
 }
 
 export type ThreadShown = {
+  latestRun?: { runId?: string; status?: string }
   provider?: ProviderSignal
   thread: ShownThread
   messages?: ThreadMessage[]
+  items?: ErrorActivity[]
+  activity?: ErrorActivity[]
   error?: unknown
 }
 
-async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict = false, observe = false): Promise<ThreadShown | Ran> {
+/** Ownership needs a fresh, strict show, never the cached worker feed. */
+export async function writerDetails(s: Server, id: string, observe = false) {
+  const d = await show(s, id, 1, 20_000, "writer", observe)
+  if ("thread" in d && d.thread.threadId === id && Array.isArray(d.messages)) return d
+}
+
+async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict: boolean | "writer" = false, observe = false): Promise<ThreadShown | Ran> {
   // One remote request, with optional read-only evidence after a successful show.
   const command = `"$T3" thread show "$ID" --messages "$N" --json`
   const env: Record<string, string> = { ID: thread, N: `${messages}` }
@@ -292,9 +313,22 @@ async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict
   const d = read(split < 0 ? r.out : r.out.slice(0, split)) as ThreadShown | undefined
   if (d?.thread && observe) {
     const evidence = split < 0 ? undefined : read(r.out.slice(split + marker.length))
+    // Check identity before the allowlist drops projection-only fields.
+    if (strict && evidence?.runId !== undefined && evidence.runId !== d.thread.activeRunId) return r
     d.provider = !d.thread.threadId || d.thread.threadId === thread ? providerSignal(evidence, d.thread.runCount) : undefined
   }
-  return d?.thread && (!strict || (r.ok && !r.lost && !d.error)) ? d : r
+  // A successful writer lookup can include the last failed turn’s provider error.
+  // A CLI error or evidence for another turn cannot authorize a handoff.
+  const failedTurn = strict === "writer" && d?.thread?.status === "failed" && !d.thread.activeRunId
+    && !!d.error && typeof d.error === "object" && !Array.isArray(d.error)
+    && (!("runId" in d.error) || (!!d.thread.latestRunId && d.error.runId === d.thread.latestRunId))
+  return d?.thread && (!strict || (r.ok && !r.lost && (!d.error || failedTurn))) ? d : r
+}
+
+/** Strict, uncached observation for the read-only worker audit. */
+export async function inspectWorkerTurn(s: Server, thread: string) {
+  const d = await show(s, thread, 1, 20_000, true, true)
+  if ("thread" in d && d.thread.threadId === thread) return d
 }
 
 export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: boolean; why: string }
@@ -351,18 +385,25 @@ export class WorkerStartUnknown extends Error {
   }
 }
 
-type WorkerIdentity = { title: string; branch: string; model: string; questId?: string; key?: string }
+type WorkerIdentity = { title: string; branch: string; model: string; questId?: string; key?: string; phase?: string; token?: string }
 
 /** T3 scopes the list by checkout path. Its internal project UUID is not Ichor's project id. */
 export async function findWorkerStart(s: Server, p: Project, x: WorkerIdentity): Promise<Run | null | undefined> {
   return probeWorker(s, p, x, Date.now() + 20_000)
 }
 
-async function probeWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number): Promise<Run | null | undefined> {
+type RoutineLaunch = NonNullable<Message["routineLaunch"]>
+
+export async function findRoutineLaunch(s: Server, p: Project, launch: RoutineLaunch): Promise<Run | null | undefined> {
+  if (launch.server !== s.id) return
+  return probeWorker(s, p, launch, Date.now() + 20_000, true)
+}
+
+async function probeWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number, routine = false): Promise<Run | null | undefined> {
   // Transport timeouts can include SSH cleanup. Never hold the caller through that grace period.
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), Math.max(1, deadline - Date.now())) })
-  try { return await Promise.race([readWorker(s, p, x, deadline), timeout]) }
+  try { return await Promise.race([readWorker(s, p, x, deadline, routine), timeout]) }
   finally { clearTimeout(timer) }
 }
 
@@ -396,9 +437,12 @@ function endedWorker(t: ShownThread) {
   return background == null || background === 0 || (Array.isArray(background) && !background.length)
 }
 
-async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number): Promise<Run | null | undefined> {
+async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number, routine: boolean): Promise<Run | null | undefined> {
   const left = () => Math.max(1, deadline - Date.now())
-  if (!worker(s) || (s.rented?.project && s.rented.project !== p.id)) return
+  if (routine) {
+    if (s.rented || !(x.title.startsWith("[GOD] ") ? forGods(s) : allowed(p, s))) return
+    if (!supportedRoutineModel(x.model) || serverModel(s, x.model) !== x.model) return
+  } else if (!worker(s) || (s.rented?.project && s.rented.project !== p.id)) return
   const list = await workerList(s, p, left())
   if (!list || Date.now() >= deadline) return
   const candidates: Listed[] = []
@@ -426,13 +470,13 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
         !valid(t.branch) || t.threadId !== row.threadId || t.title !== x.title || t.projectId !== row.projectId ||
         ("branch" in row && row.branch !== t.branch)) return
     if (t.branch !== x.branch) {
-      if (!endedWorker(row) || !endedWorker(t)) return
+      if (routine || !endedWorker(row) || !endedWorker(t)) return
       // Quest launches also need proof that this sibling belongs to an earlier attempt.
       if ((x.questId !== undefined || x.key !== undefined) &&
           !await onlyEarlierWorkers(p, x, [row], async () => t)) return
       continue
     }
-    if (match || row.settled || t.settled || retired.has(`${s.id} ${row.threadId}`)) return
+    if (match || (!routine && (row.settled || t.settled || retired.has(`${s.id} ${row.threadId}`)))) return
     match = { ...t, link: t.link || row.link || "" }
   }
   if (!match) return null
@@ -445,6 +489,14 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
       value.error || (value.threadId !== undefined && value.threadId !== id) ||
       (value.projectId !== undefined && value.projectId !== projectId)) return
   const opt = optionFor(s.id, there)
+  if (routine) {
+    // A catalog refresh must never round a saved effort or hide missing evidence.
+    if (expected.effort) {
+      const options = Array.isArray(value.options) ? value.options.filter((o: { id?: string }) => o?.id === opt.id) : []
+      if (options.length !== 1 || options[0].value !== expected.effort) return
+    }
+    return { server: s.id, thread: id, link: match.link, branch: x.branch, model: x.model, started: Date.now() }
+  }
   const level = pickLevel(expected.effort, opt.levels)
   if (level) {
     if (!Array.isArray(value.options)) return
@@ -453,8 +505,15 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
   }
   const effort = ((s.rented || s.proxied) && rentedName(x.model)?.effort) || level
   const { key } = splitModel(x.model)
+  // Use the original worker clock for an exact durable launch match. This
+  // bounds first-turn evidence even on legacy intents without a dated token.
+  const now = Date.now(), task = x.key && /^ichor\/q\d+-\d+-/.test(x.branch)
+  const created = task && Date.parse(match.createdAt ?? "") || 0
+  const submitted = task && x.phase === "submit" && x.token && /^[a-f0-9]{24}$/.test(x.token)
+    ? Number.parseInt(x.token.slice(0, 12), 16) : 0
+  const since = Math.max(created, submitted)
   return { server: s.id, thread: id, link: match.link, branch: x.branch,
-    model: effort ? `${key}:${effort}` : key, started: Date.now() }
+    model: effort ? `${key}:${effort}` : key, started: since > 0 && since <= now ? since : now }
 }
 
 /** A thread with this title on this branch: the start of an earlier try that did get through. */
@@ -504,9 +563,11 @@ export type SoundAttachment = {
   name: string
   mimeType: string
   sizeBytes: number
+  sha256?: string
 }
 
 export type SoundSendOptions = {
+  audioRequired?: boolean
   attachments: SoundAttachment[]
   /** Words-only message to send via the old CLI route if sound upload/send fails and we confirmed nothing arrived. */
   fallbackMessage?: string
@@ -560,7 +621,9 @@ if [ -z "$rt" ]; then
 fi
 [ -n "$rt" ] || { echo "@err nort"; exit 1; }
 
-out=$("$T3" auth session issue --scope orchestration:read --scope orchestration:operate --subject mcp-client --ttl 5m --label ichor-sound --json 2>/dev/null) || { echo "@err auth"; exit 1; }
+scopes=(--scope orchestration:read)
+if [ "\${ICHOR_STATUS_ONLY:-}" != 1 ]; then scopes+=(--scope orchestration:operate); fi
+out=$("$T3" auth session issue "\${scopes[@]}" --subject mcp-client --ttl 5m --label ichor-sound --json 2>/dev/null) || { echo "@err auth"; exit 1; }
 re_sid='"sessionId"[[:space:]]*:[[:space:]]*"([^"]+)"'
 re_tok='"token"[[:space:]]*:[[:space:]]*"([^"]+)"'
 [[ "$out" =~ $re_sid ]] && sid="\${BASH_REMATCH[1]}"
@@ -593,7 +656,10 @@ const id = v => typeof v === "string" && v.trim().length > 0;
 function refusal(value) {
   const text = String(value || "");
   const error = (() => { try { return JSON.parse(text); } catch { return null; } })();
-  if (object(error) && error.code === "usage_limit_reached") {
+  if (error?.code === "runtime_mode_escalation_denied") {
+    const mismatch = /runs in full-access[/](default|plan), above this caller's approval-required[/](default|plan) limit/.test(error.message);
+    console.log(mismatch ? "runtime_mode_escalation_denied mismatch" : "runtime_mode_escalation_denied");
+  } else if (object(error) && error.code === "usage_limit_reached") {
     const provider = error.providerInstanceId ?? error.provider;
     if (typeof provider === "string" && /^[a-z0-9_-]{1,64}$/i.test(provider) && (!error.provider || error.provider === provider)) console.log("limit " + provider);
   } else if (/is waiting on a permission approval/i.test(text)) console.log("approval");
@@ -611,11 +677,14 @@ function result(raw) {
   const rpc = matches[0];
   if (matches.length !== 1 || rpc.jsonrpc !== "2.0") process.exit(1);
   if (expected === 500 && "error" in rpc && !("result" in rpc)) {
+    if (rpc.error?.data?.code === "runtime_mode_escalation_denied") refusal(JSON.stringify(rpc.error.data));
+    if (rpc.error?.code === "runtime_mode_escalation_denied") refusal(JSON.stringify(rpc.error));
     if ([-32700, -32600, -32601, -32602].includes(rpc.error?.code)) console.log("rejected");
     process.exit(1);
   }
   if ("error" in rpc || !object(rpc.result)) process.exit(1);
-  if (expected === 500 && rpc.result.isError === true) refusal(rpc.result.content?.[0]?.text);
+  if (expected === 500 && rpc.result.isError === true) refusal(rpc.result.structuredContent?.code
+    ? JSON.stringify(rpc.result.structuredContent) : rpc.result.content?.[0]?.text);
   if ("isError" in rpc.result && rpc.result.isError !== false) process.exit(1);
   return rpc.result;
 }
@@ -676,10 +745,17 @@ if (cmd === "prep_req") {
   const idx = Number(a3);
   const req = readJson("req.json");
   const att = req.attachments[idx];
-  const fpath = att.path;
+  let fpath = att.path;
   if (!fs.existsSync(fpath) || !fs.statSync(fpath).isFile()) { console.log("MISSING"); process.exit(2); }
   const size = fs.statSync(fpath).size;
   if (size <= 0) { console.log("EMPTY"); process.exit(2); }
+  if (req.audioRequired) {
+    if (size !== att.sizeBytes) process.exit(2);
+    const bytes = fs.readFileSync(fpath);
+    if (bytes.length !== size || (att.sha256 && require("crypto").createHash("sha256").update(bytes).digest("hex") !== att.sha256)) process.exit(2);
+    fpath = path.join(tmp, "original-" + idx);
+    fs.writeFileSync(fpath, bytes);
+  }
   writeJson("body.json", { jsonrpc: "2.0", id: 100 + idx, method: "tools/call", params: { name: "t3_attachment_prepare_upload", arguments: { upload: { type: "file", name: att.name, mimeType: att.mimeType, sizeBytes: size } } } });
   console.log(fpath);
   console.log(att.mimeType);
@@ -709,9 +785,14 @@ if (cmd === "final_req") {
   const projectId = a3;
   const req = readJson("req.json");
   const mode = req.mode;
-  const prepared = mode === "interrupt" ? [] : readJson("prepared.json");
+  const prepared = ["interrupt", "status"].includes(mode) ? [] : readJson("prepared.json");
+  if (req.audioRequired && (!prepared.length || prepared.length !== req.attachments.length ||
+      new Set(prepared.map(a => a.id)).size !== prepared.length)) { console.log("prepare"); process.exit(1); }
   let tool, args;
-  if (mode === "interrupt") {
+  if (mode === "status") {
+    tool = "t3_thread_read";
+    args = { threadId: req.threadId, runLimit: 1, limit: 1, maxCharsPerItem: 1 };
+  } else if (mode === "interrupt") {
     tool = "t3_thread_interrupt";
     args = req.runId ? { threadId: req.threadId, runId: req.runId, reason: "Superseded builder turn." } : { threadId: req.threadId, reason: "Angel review moved to a new thread on beta." };
   } else if (mode === "send") {
@@ -733,7 +814,14 @@ if (cmd === "final_err") refusal(fs.readFileSync(path.join(tmp, "res.out"), "utf
 if (cmd === "final_parse") {
   const req = readJson("req.json");
   const data = toolResult();
-  if (req.mode === "launch") {
+  if (req.mode === "status") {
+    const th = data.thread, runs = data.recentRuns;
+    if (th?.threadId !== req.threadId || th.activeRunId !== null || th.pendingRequestCount !== 0 ||
+        !Array.isArray(runs) || runs.length !== 1 || !id(runs[0]?.runId) || !runs[0].completedAt ||
+        (th.latestRunId != null && th.latestRunId !== runs[0].runId) || th.runCount !== runs[0].ordinal ||
+        th.status !== runs[0].status) process.exit(1);
+    console.log(JSON.stringify({ ok: true, runId: runs[0].runId, count: th.runCount, status: th.status }));
+  } else if (req.mode === "launch") {
     const th = data.thread && typeof data.thread === "object" ? data.thread : {};
     const tid = data.threadId || th.threadId || th.id || data.id || "";
     const link = data.link || th.link || "";
@@ -764,7 +852,10 @@ def refusal(value):
         error = json.loads(text)
     except ValueError:
         error = None
-    if isinstance(error, dict) and error.get("code") == "usage_limit_reached":
+    if isinstance(error, dict) and error.get("code") == "runtime_mode_escalation_denied":
+        mismatch = re.search("runs in full-access/(default|plan), above this caller's approval-required/(default|plan) limit", str(error.get("message")))
+        print("runtime_mode_escalation_denied mismatch" if mismatch else "runtime_mode_escalation_denied")
+    elif isinstance(error, dict) and error.get("code") == "usage_limit_reached":
         provider = error.get("providerInstanceId", error.get("provider"))
         if isinstance(provider, str) and re.fullmatch("[a-z0-9_-]{1,64}", provider, re.I) and error.get("provider", provider) == provider:
             print("limit " + provider)
@@ -796,12 +887,18 @@ def result():
     if rpc.get("jsonrpc") != "2.0":
         sys.exit(1)
     if expected == 500 and isinstance(rpc.get("error"), dict) and "result" not in rpc:
+        for detail in (rpc["error"].get("data"), rpc["error"]):
+            if isinstance(detail, dict) and detail.get("code") == "runtime_mode_escalation_denied":
+                refusal(json.dumps(detail))
         if rpc["error"].get("code") in (-32700, -32600, -32601, -32602):
             print("rejected")
         sys.exit(1)
     if "error" in rpc or not isinstance(rpc.get("result"), dict):
         sys.exit(1)
     if expected == 500 and rpc["result"].get("isError") is True:
+        detail = rpc["result"].get("structuredContent")
+        if isinstance(detail, dict) and detail.get("code"):
+            refusal(json.dumps(detail))
         content = rpc["result"].get("content")
         if isinstance(content, list) and content and isinstance(content[0], dict):
             refusal(content[0].get("text"))
@@ -877,6 +974,17 @@ if cmd == "prep_req":
     if size <= 0:
         print("EMPTY")
         sys.exit(2)
+    if req.get("audioRequired"):
+        import hashlib
+        if size != att["sizeBytes"]:
+            sys.exit(2)
+        with open(path, "rb") as source:
+            data = source.read()
+        if len(data) != size or (att.get("sha256") and hashlib.sha256(data).hexdigest() != att["sha256"]):
+            sys.exit(2)
+        path = os.path.join(tmp, "original-" + str(idx))
+        with open(path, "wb") as snapshot:
+            snapshot.write(data)
     body = {"jsonrpc": "2.0", "id": 100 + idx, "method": "tools/call", "params": {"name": "t3_attachment_prepare_upload", "arguments": {"upload": {"type": "file", "name": att["name"], "mimeType": att["mimeType"], "sizeBytes": size}}}}
     json.dump(body, open(os.path.join(tmp, "body.json"), "w"))
     print(path)
@@ -909,8 +1017,14 @@ if cmd == "final_req":
     project_id = sys.argv[3]
     req = json.load(open(os.path.join(tmp, "req.json")))
     mode = req["mode"]
-    prepared = [] if mode == "interrupt" else json.load(open(os.path.join(tmp, "prepared.json")))
-    if mode == "interrupt":
+    prepared = [] if mode in ("interrupt", "status") else json.load(open(os.path.join(tmp, "prepared.json")))
+    if req.get("audioRequired") and (not prepared or len(prepared) != len(req["attachments"]) or len(set(a["id"] for a in prepared)) != len(prepared)):
+        print("prepare")
+        sys.exit(1)
+    if mode == "status":
+        tool = "t3_thread_read"
+        args = {"threadId": req["threadId"], "runLimit": 1, "limit": 1, "maxCharsPerItem": 1}
+    elif mode == "interrupt":
         tool = "t3_thread_interrupt"
         args = {"threadId": req["threadId"], "runId": req["runId"], "reason": "Superseded builder turn."} if req.get("runId") else {"threadId": req["threadId"], "reason": "Angel review moved to a new thread on beta."}
     elif mode == "send":
@@ -934,7 +1048,15 @@ if cmd == "final_err":
 if cmd == "final_parse":
     req = json.load(open(os.path.join(tmp, "req.json")))
     data = tool_result()
-    if req["mode"] == "launch":
+    if req["mode"] == "status":
+        th, runs = data["thread"], data["recentRuns"]
+        if (th["threadId"] != req["threadId"] or th["activeRunId"] is not None or th["pendingRequestCount"] != 0 or
+            len(runs) != 1 or not valid_id(runs[0]["runId"]) or not runs[0]["completedAt"] or
+            th.get("latestRunId") not in (None, runs[0]["runId"]) or th["runCount"] != runs[0]["ordinal"] or
+            th["status"] != runs[0]["status"]):
+            sys.exit(1)
+        print(json.dumps({"ok": True, "runId": runs[0]["runId"], "count": th["runCount"], "status": th["status"]}))
+    elif req["mode"] == "launch":
         th = data.get("thread") if isinstance(data.get("thread"), dict) else {}
         tid = data.get("threadId") or th.get("threadId") or th.get("id") or data.get("id") or ""
         link = data.get("link") or th.get("link") or ""
@@ -1027,7 +1149,7 @@ while [ "$i" -lt "$att_count" ]; do
   i=$((i + 1))
 done
 
-helper final_req "$tmp" "$project_id" || { echo "@err $mode"; exit 1; }
+final_req=$(helper final_req "$tmp" "$project_id") || { echo "@err \${final_req:-$mode}"; exit 1; }
 rm -f "$tmp/res.code" "$tmp/res.out"
 if ! mcp_post "$tmp/body.json"; then
   reason=""
@@ -1052,6 +1174,31 @@ function sanitizeAttachments(atts: readonly SoundAttachment[]): SoundAttachment[
   }))
 }
 
+function soundPayload(sound: SoundSendOptions, model: string) {
+  if (!sound.audioRequired) return { attachments: sanitizeAttachments(sound.attachments) }
+  if (!sound.attachments.length) throw new AudioUnavailable("The recording is missing.")
+  let total = 0
+  const attachments = Array.from(sound.attachments, (a, index) => {
+    if (!a || !a.path?.startsWith("/") || /[\x00-\x1f\x7f]/.test(a.path) || !a.name || !a.mimeType) {
+      throw new AudioUnavailable("An audio attachment is invalid.")
+    }
+    requireAudioFormat({ name: a.name, type: a.mimeType, size: a.sizeBytes }, model, index, total)
+    const clean = sanitizeAttachments([a])[0]!
+    if (clean.name !== a.name || clean.mimeType !== a.mimeType.split(";")[0]!.trim()) {
+      throw new AudioUnavailable("An audio attachment could not be prepared safely.")
+    }
+    total += a.sizeBytes
+    return { ...clean, sha256: a.sha256 }
+  })
+  return { attachments, audioRequired: true }
+}
+
+function audioFailure(tag: string) {
+  if (tag === "sound rejected") return new AudioUnavailable("The server rejected the audio message.")
+  if (tag === "sound missing") return new AudioUnavailable("A copied recording is missing or changed.")
+  return new AudioUnavailable("The server could not upload the audio message.")
+}
+
 async function runMcpSound(s: Server, env: Record<string, string>, payload: Record<string, unknown>, ms = 180_000): Promise<McpSoundResult> {
   const fullEnv = s.ssh ? env : { ICHOR_RT: process.execPath, ...env }
   const r = await cli(s, MCP_SOUND_SCRIPT, fullEnv, JSON.stringify(payload), ms)
@@ -1063,6 +1210,8 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
         return { ok: true, threadId: parsed.threadId, link: parsed.link }
     } catch {}
   }
+  if (payload.mode === "interrupt" && /^@err runtime_mode_escalation_denied( mismatch)?$/.test(r.out.trim()))
+    return { ok: false, preSend: false, err: r.out.trim().slice(5) }
   const refusal = /^@err (limit [a-zA-Z0-9_-]{1,64}|gone|approval|disabled)$/.exec(r.out.trim())?.[1]
   if (refusal === "gone") throw new AgentFailure("The agent is gone.", { gone: "agent" })
   if (refusal === "approval") throw new AgentFailure("The agent waits for a permission that Ichor cannot give.", { refusal: "approval" })
@@ -1083,17 +1232,28 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
 
 const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"`
 
-export async function start(s: Server, p: Project, x: { questId?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
+const startingRoutines = new Set<string>()
+
+export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; questId?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
   if (!modelRouteAllowed(x.model)) throw new Error(OPEN_CODE_CHOICE)
   if (x.questId !== undefined && get("quest", x.questId)?.project !== p.id) throw new Error("The quest is missing from this workspace.")
   const review = /^\[Q\d+\]\[ANGEL R\d+\]/.test(x.title)
   const flashReview = review && isFlash(x.model)
   if ((x.title.startsWith("[GOD] ") || review) ? !forGods(s) : !worker(s)) throw new Error(`This thread cannot run on ${s.id}.`)
+  const routine = x.exactRoutine === true
+  if (routine && !supportedRoutineModel(x.model)) throw new WorkerStartRefused("Unsupported routine model.")
+  if (routine && (review || x.questId !== undefined || x.sound || s.rented || (!forGods(s) && !allowed(p, s))))
+    throw new WorkerStartRefused("This routine needs an approved own server and a separate text thread.")
   const message = groupLine(p, x.title) + tellShape(x.message, p)
   fits(message)
+  const claim = routine ? JSON.stringify([p.id, x.branch]) : undefined
+  if (claim) {
+    if (startingRoutines.has(claim)) throw new WorkerStartUnknown()
+    startingRoutines.add(claim)
+  }
   const free = reserve(s.id, x.questId), begun = await wave(s.id)
   try {
-    const guarded = worker(s) && !!(x.guard || x.beforeSubmit)
+    const guarded = routine || worker(s) && !!(x.guard || x.beforeSubmit)
     const check = () => { if (guarded && x.guard && !x.guard()) throw new SendCancelled() }
     check()
     try { await ready(s, p, false, guarded ? 1 : 3) }
@@ -1105,6 +1265,7 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
     // A machine without logins has the same model under another name. The run keeps the name that everybody knows.
     const rented = !flashReview && (s.rented || s.proxied) ? rentedName(x.model) : undefined
     const there = rented?.model ?? x.model
+    const launchPayload = x.sound && soundPayload(x.sound, there)
     const m = model(there)
     const opt = optionFor(s.id, there)
     const level = pickLevel(m.effort, opt.levels)
@@ -1117,7 +1278,7 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
     let replaceOld: Listed | undefined
 
     // A workspace has one God, and its God stays in one thread unless configure does not take effect.
-    if (x.title.startsWith("[GOD] ")) {
+    if (!routine && x.title.startsWith("[GOD] ")) {
       const list = await titled(s, p, x.title)
       if (!list) throw new Error(`The server ${s.id} does not list its agents.`)
       const old = list[0]
@@ -1168,7 +1329,7 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
           void (async () => {
             for (const end = Date.now() + 30 * 60_000; Date.now() < end;) {
               await new Promise<void>(r => { const t = setTimeout(r, 10_000); t.unref?.() })
-              const l = await look(stale)
+              const l = await look(stale, true)
               if (l.state === "done" || l.state === "failed") { await settle(stale, s); return }
             }
           })().catch(() => {})
@@ -1183,12 +1344,14 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
         { ID: p.id, TITLE: x.title, PROVIDER: m.provider, MODEL: m.name, ...optEnv, BASE: x.base, BRANCH: x.branch }, msg, 120_000)
       const id = read(r.out)?.threadId
       if (typeof id === "string" && (!guarded || id.trim())) {
+        if (routine) return made(id, "") // Verify the branch and configuration below.
         const d = await show(s, id)
         return finish(made(id, "thread" in d ? d.thread.link : ""))
       }
       if (guarded) {
         const raw = said(r), err = cliError(r, there, x.model)
-        if (!r.lost && modelFailure(raw, there) !== "other") throw new Error(err)
+        if (!r.lost && !routine && modelFailure(raw, there) !== "other") throw new Error(err)
+        if (routine && !r.lost && disabledForProject.test(raw)) throw new WorkerStartRefused(err)
         const noProject = !r.lost && /^(?:error: )?no t3 code project\b/i.test(raw)
         const none = !r.lost && /\bNo thread was created\.(?:\s|$)/.test(raw)
         const offline = /^(?:This rented machine sleeps|The Ichor agent there is not connected)\.$/.test(raw)
@@ -1221,27 +1384,37 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
       clientRequestId,
       modelSelection,
       workspaceStrategy: { type: "worktree", baseRef: x.base, branch: x.branch, startFromOrigin: false },
-      attachments: sanitizeAttachments(x.sound!.attachments),
+      ...launchPayload,
     }, 180_000)
 
     if (guarded) {
-      const lookup = () => findWorkerStart(s, p, x)
+      const lookup = () => routine ? findRoutineLaunch(s, p, { ...x, server: s.id }) : findWorkerStart(s, p, x)
       const prior = await lookup()
       check()
       if (prior) return prior
       if (prior === undefined) throw new WorkerStartUnknown()
+      if (routine) {
+        const choice = pickScheduleModel(p, forGods(s) ? "god" : "helper", x.model,
+          () => there === x.model && effectiveModel === x.model, s)
+        if ("wait" in choice) throw new WorkerStartRefused(choice.wait)
+        const permission = await projectProvider(s, p, x.model)
+        if (permission !== "enabled") throw new WorkerStartRefused(permission === "disabled"
+          ? "Enable the routine provider for this workspace." : "Could not verify the routine provider for this workspace.")
+        check()
+      }
       await x.beforeSubmit?.()
       check()
       // A negative read cannot rule out a launch still becoming visible.
-      const recover = async () => {
+      const recover = async (expectedId?: string, diagnostic?: string) => {
         const deadline = Date.now() + 8_000
         for (const delay of [0, 250, 750, 1_500]) {
           if (Date.now() + delay >= deadline) break
           if (delay) await Bun.sleep(delay)
-          const found = await probeWorker(s, p, x, deadline)
+          const found = await probeWorker(s, p, x, deadline, routine)
+          if (found && expectedId && found.thread !== expectedId) throw new WorkerStartUnknown()
           if (found) return found
         }
-        throw new WorkerStartUnknown()
+        throw new WorkerStartUnknown(diagnostic)
       }
       // A list begun during persistence or transmission can predate the send.
       const submit = async <T>(send: () => Promise<T>) => {
@@ -1261,6 +1434,7 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
           known.delete(`${s.id} ${p.id}`)
           throw new WorkerStartRefused(res.err)
         }
+        if (x.sound?.audioRequired) throw audioFailure(res.err)
         const after = await lookup()
         if (after) return after
         if (after === undefined) throw new WorkerStartUnknown()
@@ -1272,7 +1446,7 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
       }
       check()
       const res = await submit(() => cliStart(fallback ?? message))
-      if ("thread" in res) return res
+      if ("thread" in res) return routine ? await recover(res.thread) : res
       if (res.noProject) known.delete(`${s.id} ${p.id}`)
       if (res.collision) {
         const after = await lookup()
@@ -1281,7 +1455,8 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
         throw new WorkerStartUnknown()
       }
       if (res.refused) throw new WorkerStartRefused(`The server ${s.id} started nothing: ${res.err}`)
-      return await recover()
+      // A gateway capacity error alone does not prove that nothing was submitted.
+      return await recover(undefined, routine && modelFailure(res.err, there) !== "other" ? res.err : undefined)
     }
 
     let submittedReview = false
@@ -1316,6 +1491,7 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
           }
           why = res.ok ? "sound launch returned no thread" : res.err
           if (res.ok || !res.preSend) return await recoverLaunch()
+          if (x.sound?.audioRequired && (!res.noProject || n === 3)) throw audioFailure(why)
           if (res.noProject) {
             known.delete(`${s.id} ${p.id}`)
             await ready(s, p)
@@ -1344,7 +1520,11 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
       if (n < 3) await Bun.sleep(n * 5_000)
     }
     throw new Error(`The server ${s.id} started nothing: ${why}`)
-  } finally { free(); begun() }
+  } finally {
+    if (claim) startingRoutines.delete(claim)
+    free()
+    begun()
+  }
 }
 
 /** Starts a throwaway scratch thread with sound attachments through the exact same MCP upload + launch code (used for hearing probes). */
@@ -1570,6 +1750,12 @@ export type Look = {
 }
 /** Gives a thread its next message. A busy thread gets it as its next turn. Carries sound attachments over MCP when given, falling back to words over CLI only after confirming the message did not arrive. */
 export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, extra?: SoundSendOptions | SendOpts) {
+  pollRental.invalidate(r.server, r.thread)
+  try { return await sendTurn(r, text, sOrOpts, extra) }
+  finally { pollRental.invalidate(r.server, r.thread) }
+}
+
+async function sendTurn(r: Run, text: string, sOrOpts?: Server | SendOpts, extra?: SoundSendOptions | SendOpts) {
   const s = sOrOpts && "id" in sOrOpts ? sOrOpts : at(r)
   const opts = sOrOpts && !("id" in sOrOpts) ? sOrOpts : extra && !("attachments" in extra) ? extra : undefined
   const sound = extra && "attachments" in extra ? extra : undefined
@@ -1579,8 +1765,9 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
   }
   const plain = text
   text = tellShape(text)
-  if (!sound?.attachments.length) return sendCli(r, text, s, !!opts?.answers, undefined, opts?.guard)
+  if (!sound || (!sound.audioRequired && !sound.attachments.length)) return sendCli(r, text, s, !!opts?.answers, undefined, opts?.guard)
   fits(text)
+  const payload = soundPayload(sound, (s.rented || s.proxied ? rentedName(r.model)?.model : undefined) ?? r.model)
   const clientRequestId = `ichor-send-${crypto.randomUUID()}`
   let diag = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
@@ -1595,12 +1782,13 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
         threadId: r.thread,
         message: text,
         clientRequestId,
-        attachments: sanitizeAttachments(sound.attachments),
+        ...payload,
       }, 180_000)
       if (res.ok) return hear.unsure(r)
       if (!res.preSend) {
         return reconcileSend(s, r, d, text, clientRequestId)
       }
+      if (sound.audioRequired) throw audioFailure(res.err)
       const fb = tellShape(sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? plain))
       sound.onFallback?.("Could not send sound; sent words instead")
       return sendCli(r, fb, s, !!opts?.answers, before, opts?.guard, clientRequestId, curPending, curQIds)
@@ -1618,7 +1806,19 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
 
 /** What the server has said by itself, when it can be believed, else a real look at the thread. */
 export async function look(r: Run, fresh = false): Promise<Look> {
-  if (!serverOf(r)) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
+  const server = serverOf(r)
+  if (!server) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
+  if (server.rented) {
+    // Draining turns off placement while the original writer still needs
+    // observation. Only use an established connection, never wake the rental.
+    const draining = server.rented.drain && server.rented.state === "awake" &&
+      server.load?.online && server.agent?.connected && !server.agent.revoked
+    if (!fresh && !draining) return pollRental(server, r, () => reallyLook(r))
+    pollRental.invalidate(r.server, r.thread)
+    if ((!server.on && !draining) || server.rented.state !== "awake") return { state: "unknown", text: "", link: r.link }
+    try { return await reallyLook(r) }
+    finally { pollRental.invalidate(r.server, r.thread) }
+  }
   const h = !fresh && r.link ? hear.heard(r) : undefined
   if (h) return { ...(h.provider && { provider: h.provider }), state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
   const before = hear.word(r), real = await reallyLook(r)
@@ -1630,6 +1830,9 @@ async function reallyLook(r: Run): Promise<Look> {
   const s = serverOf(r)
   if (!s) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
   const d = await show(s, r.thread, 1, 25_000, false, true)
+  if (s.rented && "thread" in d && d.thread.threadId !== undefined && d.thread.threadId !== r.thread) {
+    return { state: "unknown", text: "", link: r.link }
+  }
   if (!("thread" in d)) {
     const raw = said(d)
     const gone = GONE.test(raw)
@@ -1667,6 +1870,8 @@ async function reallyLook(r: Run): Promise<Look> {
   // Without a question, "waiting" is a turn that waits for its own background work and goes on by itself.
   if (["running", "starting", "queued", "preparing", "waiting"].includes(status)) return { state: "busy", text, link, runCount, updatedAt, ...(d.provider && { provider: d.provider }) }
   if (status !== "completed" && status !== "idle") {
+    const image = isFlash(r.model) && flashImageDiagnostic(d)
+    if (image) return { state: "failed", text: "", link, runCount, updatedAt, why: "The agent failed.", diagnostic: image }
     const rawErr = errorText(d.error)
     if (GONE.test(rawErr)) {
       return { state: "failed", text, link, runCount, updatedAt, gone: "agent", why: "The agent is gone.", diagnostic: rawErr.slice(0, 300) }
@@ -1741,7 +1946,7 @@ export const stopTiming = { pollMs: 10_000, waitMs: 30 * 60_000 }
  */
 export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<void> {
   try {
-    const first = await look(r)
+    const first = await look(r, true)
     if (first.state === "unknown") {
       onSettled?.({ ok: false, why: first.why ?? "The server did not answer." })
       return
@@ -1768,7 +1973,7 @@ export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<
     try {
       for (const end = Date.now() + stopTiming.waitMs; Date.now() < end;) {
         await Bun.sleep(stopTiming.pollMs)
-        const l = await look(r)
+        const l = await look(r, true)
         if (l.state === "done" || l.state === "failed" || l.state === "asks") {
           const res = await settle(r)
           onSettled?.(res)
@@ -1812,7 +2017,29 @@ export function answer<T>(text: string): T | undefined {
 }
 
 /** Acknowledgement alone never proves that the worker stopped. */
-export async function interruptWriter(s: Server, threadId: string, runId: string) {
-  if (!threadId || !runId) return false
-  return (await runMcpSound(s, {}, { mode: "interrupt", threadId, runId }, 20_000)).ok
+export async function interruptWriter(s: Server, threadId: string, runId: string):
+  Promise<{ state: "requested" | "denied" | "unknown"; reason?: string }> {
+  if (!threadId.trim() || !runId.trim()) return { state: "unknown" }
+  try {
+    const result = await runMcpSound(s, {}, { mode: "interrupt", threadId, runId }, 20_000)
+    if (result.ok) return { state: "requested" }
+    const code = "runtime_mode_escalation_denied"
+    if (result.err === code || result.err === code + " mismatch")
+      return { state: "denied", reason: result.err === code ? code :
+        code + " (approval-required client cannot interrupt a full-access worker)" }
+  } catch {}
+  return { state: "unknown" }
+}
+
+/** Older CLI responses omit latestRunId. Read the actual terminal run, never synthesize its ID. */
+export async function terminalWriter(s: Server, threadId: string, count: number, status: string) {
+  const env: Record<string, string> = { ICHOR_STATUS_ONLY: "1" }
+  if (!s.ssh) env.ICHOR_RT = process.execPath
+  const r = await cli(s, MCP_SOUND_SCRIPT, env, JSON.stringify({ mode: "status", threadId }), 20_000)
+  if (!r.ok || r.lost || !r.out.startsWith("@ichor-mcp-ok ")) return
+  try {
+    const data = JSON.parse(r.out.slice("@ichor-mcp-ok ".length))
+    if (data?.ok === true && data.count === count && data.status === status && typeof data.runId === "string")
+      return data.runId as string
+  } catch {}
 }

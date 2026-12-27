@@ -51,6 +51,33 @@ export type AtlasModelInput = {
   leaders: Leader[]
   servers?: Server[]
   now?: number
+  guest?: boolean
+}
+
+export type AtlasEtaSeen = {
+  quest: string
+  form: "full" | "short"
+  text: string
+}
+
+function hasShownAmount(presentation: { middleMin?: number; upperMin?: number } | undefined): boolean {
+  return !!presentation && (presentation.middleMin !== undefined || presentation.upperMin !== undefined)
+}
+
+export function fullEtaSeen(est: QuestEta | undefined, quest?: string): AtlasEtaSeen | undefined {
+  if (!est?.known || !est.text) return undefined
+  const presentation = est.presentation
+  if (!hasShownAmount(presentation) || !presentation) return undefined
+  if (quest !== undefined && presentation.quest !== quest) return undefined
+  return { quest: presentation.quest, form: "full", text: est.text }
+}
+
+export function shortEtaSeen(est: QuestEta | undefined, quest?: string): AtlasEtaSeen | undefined {
+  if (!est?.known || !est.short) return undefined
+  const presentation = est.shortPresentation
+  if (!hasShownAmount(presentation) || !presentation) return undefined
+  if (quest !== undefined && presentation.quest !== quest) return undefined
+  return { quest: presentation.quest, form: "short", text: est.short }
 }
 
 export type WishSub = "Sending" | "With the God" | "Not answered"
@@ -261,8 +288,9 @@ export function modelKey(m: Pick<AtlasModel, "campaigns" | "places" | "links" | 
 /** Builds the Blood Atlas model for a workspace from live Ichor documents. */
 export function atlasModel(input: AtlasModelInput): AtlasModel {
   const { project, quests, tasks, messages, sending, leaders, servers, now } = input
+  const guest = !!input.guest
   const archived = !!project.archived
-  const allCounts = counts({ projects: [project], quests, tasks, guest: false, now })
+  const allCounts = counts({ projects: [project], quests, tasks, guest, now })
   const scope = allCounts.forProject(project.id)
 
   const projectQuests = quests.filter(q => q.project === project.id)
@@ -323,6 +351,7 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
       ask: project.push === "ask",
       live: !!project.live,
       archived,
+      guest,
       title: n => titleByN.get(n),
       now,
     })
@@ -341,13 +370,14 @@ export function atlasModel(input: AtlasModelInput): AtlasModel {
       servers,
       etaModel: projectEtaModel,
       now,
-      guest: false,
+      guest,
     })
 
     const questEta = eta(q, qTasks, projectUsual, {
       now,
       live: !!project.live,
       archived,
+      guest,
     })
 
     const sub = placeSubFromEta(q, state, glance, questEta)

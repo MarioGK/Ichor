@@ -148,7 +148,11 @@ need(questNumberFromThread("Owner thread", "main") === undefined, "Non-quest ret
   need(!checkQuiet(mkThread({ snoozed: true, updatedAt: VERY_OLD_ISO, createdAt: VERY_OLD_ISO }), { ...opts, minUpdatedMs: 7 * DAY_MS, checkSnoozed: true }).ok, "Owner check skips snoozed")
   need(!checkQuiet(mkThread({ createdAt: YOUNG_ISO, updatedAt: OLD_ISO }), opts).ok, "Created < 30m must skip")
   need(!checkQuiet(mkThread({ createdAt: OLD_ISO, updatedAt: YOUNG_ISO }), opts).ok, "Updated < 30m must skip")
-  need(!checkQuiet(mkThread({ createdAt: new Date(NOW - MIN_AGE_MS).toISOString(), updatedAt: OLD_ISO }), opts).ok, "Exactly 30m must skip (needs > 30m)")
+  const boundary = new Date(NOW - MIN_AGE_MS).toISOString()
+  const recent = new Date(NOW - MIN_AGE_MS + 1).toISOString()
+  need(checkQuiet(mkThread({ createdAt: boundary, updatedAt: boundary }), opts).ok, "Exactly 30m is eligible")
+  need(!checkQuiet(mkThread({ createdAt: recent }), opts).ok, "Created one millisecond too recently")
+  need(!checkQuiet(mkThread({ updatedAt: recent }), opts).ok, "Updated one millisecond too recently")
   need(!checkQuiet(mkThread({ threadId: "t-keep" }), { ...opts, keepIds: new Set(["t-keep"]) }).ok, "Keep ID must skip")
   need(!checkQuiet(mkThread({ threadId: "t-act" }), { ...opts, activeRunIds: new Set(["t-act"]) }).ok, "Active run ID must skip")
 

@@ -12,9 +12,22 @@ const COLLECTION_OF = new Map<string, string>(
   Object.entries(collections).map(([kind, def]) => [kind, (def as { name: string }).name]),
 )
 
+export type FakeTsMutation = {
+  op: "upsert" | "delete"
+  collection: string
+  id: string
+  source: "transaction" | "delete"
+  atMs: number
+  count: number
+  tx: number
+}
+
 export type FakeTsOptions = {
   apiKey?: string
   database?: string
+  beforeCreate?: (collection: string, id: string) => Promise<Response | void>
+  trackMutations?: boolean
+  onMutation?: (event: FakeTsMutation) => void
 }
 
 export type FakeTs = {
@@ -32,6 +45,8 @@ export type FakeTs = {
   objectBytes: (bucket: string, key: string) => Uint8Array | undefined
   rawCollection: (name: string) => Map<string, Record<string, unknown>>
   txCount: () => number
+  mutationCount: (collection: string, id: string) => number
+  mutations: (collection?: string, id?: string) => FakeTsMutation[]
   close: () => Promise<void>
 }
 
@@ -64,6 +79,25 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
   let lastRev = 0
   let seq = 0
   let txs = 0
+  const trackingMutations = Boolean(opts.trackMutations || opts.onMutation)
+  const mutationCounts = new Map<string, number>()
+  const mutationLog: FakeTsMutation[] = []
+
+  const recordMutation = (
+    op: "upsert" | "delete",
+    collection: string,
+    id: string,
+    source: "transaction" | "delete",
+    tx: number,
+  ) => {
+    if (!trackingMutations) return
+    const key = `${collection}\0${id}`
+    const count = (mutationCounts.get(key) ?? 0) + 1
+    mutationCounts.set(key, count)
+    const event: FakeTsMutation = { op, collection, id, source, atMs: performance.now(), count, tx }
+    mutationLog.push(event)
+    opts.onMutation?.(event)
+  }
 
   const nextRev = () => (lastRev = Math.max(Date.now() * 1000, lastRev + 1))
 
@@ -143,15 +177,38 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
           operations: Array<{ op: string; collection: string; id: string; data?: Record<string, unknown> }>
         }
         for (const op of body.operations) {
+          if (op.op !== "Create" || !opts.beforeCreate) continue
+          const failure = await opts.beforeCreate(op.collection, op.id)
+          if (failure) return failure
+        }
+        // Preflight the entire transaction without yielding between the check and commit.
+        const present = new Map<string, boolean>()
+        for (const op of body.operations) {
+          const key = JSON.stringify([op.collection, op.id])
+          if (op.op === "Create" && (present.get(key) ?? col(op.collection).has(op.id))) {
+            return Response.json({ error: { code: "conflict", message: "Document already exists" } }, { status: 409 })
+          }
+          present.set(key, op.op !== "Delete")
+        }
+        const results = body.operations.map(({ op, collection, id, data }) => {
+          const now = new Date().toISOString()
+          return op === "Delete" ? { op, collection, id }
+            : { op, collection, id, document: { id, collection, data, createdAt: now, updatedAt: now } }
+        })
+        for (const op of body.operations) {
           if (op.op === "Upsert" || op.op === "Create" || op.op === "Update") {
             const copy = structuredClone(op.data ?? {})
             col(op.collection).set(op.id, copy)
+            recordMutation("upsert", op.collection, op.id, "transaction", txs)
             broadcast("upsert", op.collection, op.id, copy)
           } else if (op.op === "Delete") {
-            if (col(op.collection).delete(op.id)) broadcast("delete", op.collection, op.id)
+            if (col(op.collection).delete(op.id)) {
+              recordMutation("delete", op.collection, op.id, "transaction", txs)
+              broadcast("delete", op.collection, op.id)
+            }
           }
         }
-        return Response.json({ committed: true, operations: body.operations.length })
+        return Response.json({ results })
       }
 
       const prefix = `${base}/collections/`
@@ -183,6 +240,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
             if (!col(name).delete(id)) {
               return Response.json({ error: { code: "not_found", message: "missing" } }, { status: 404 })
             }
+            recordMutation("delete", name, id, "delete", 0)
             broadcast("delete", name, id)
             return Response.json({ deleted: true, id })
           }
@@ -328,6 +386,16 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
     objectBytes: (bucket, key) => buckets.get(bucket)?.get(key)?.bytes.slice(),
     rawCollection: name => col(name),
     txCount: () => txs,
+    mutationCount(collection, id) {
+      return mutationCounts.get(`${collectionName(collection)}\0${id}`) ?? 0
+    },
+    mutations(collection, id) {
+      const targetCol = collection !== undefined ? collectionName(collection) : undefined
+      return mutationLog.filter(m =>
+        (targetCol === undefined || m.collection === targetCol)
+        && (id === undefined || m.id === id),
+      )
+    },
     async close() {
       for (const c of [...subscribers]) {
         subscribers.delete(c)

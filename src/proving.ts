@@ -14,6 +14,8 @@ import {
   formatProofText,
   verdict,
 } from "./proof-evidence.ts"
+import { proofCommandLimit, tooLongCommand } from "./proof-command.ts"
+import { proofShell } from "./proof-shell.ts"
 import { orderProofs } from "./proof-order.ts"
 import { worker } from "./server-role.ts"
 import { hide } from "./secret.ts"
@@ -157,7 +159,11 @@ type RunSpec = {
   expectedExit?: number
   bounded?: boolean
   coverage?: string
+  comparisonMain?: string
 }
+
+// History-sensitive checks can change even when two commits share a tree.
+const comparisonKey = (p: Project, checkout: string, main?: string) => main ? [p.branch, main, checkout] : []
 
 /** Looks up a reusable finished `ProofRun` with the same key and valid provenance already stored on a task or quest of this project. */
 function findCachedRun(
@@ -551,7 +557,7 @@ cleanup() {
   [ "\${cleaned_procs:-0}" -eq 1 ] || kill_proof_procs
   rm -f -- "$shop/run-$$" 2>/dev/null || true
   if [ -n "\${wt:-}" ]; then
-    git -C "$d" worktree remove --force "$wt" 2>/dev/null || true
+    [ -n "$COMPARISON_MAIN" ] || git -C "$d" worktree remove --force "$wt" 2>/dev/null || true
     rm -rf -- "$wt" 2>/dev/null || true
   fi
   [ -z "\${td:-}" ] || rm -rf -- "$td" 2>/dev/null || true
@@ -560,7 +566,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if ! git -C "$d" worktree add -q --detach "$wt" "$CHECKOUT" 2>"$out"; then
+checkout() {
+  if [ -z "$COMPARISON_MAIN" ]; then
+    git -C "$d" worktree add -q --detach "$wt" "$CHECKOUT"
+    return
+  fi
+  # A bare clone has no origin/main by default. Linked worktrees share
+  # remote-tracking refs, so give each comparison private refs and borrow
+  # just the local object store. Never fetch a moving tip for this proof.
+  git check-ref-format "refs/heads/$MAIN_BRANCH" &&
+    git clone -q --shared --no-checkout -- "$d" "$wt" &&
+    git -C "$wt" update-ref --no-deref "refs/remotes/origin/$MAIN_BRANCH" "$COMPARISON_MAIN" &&
+    git -C "$wt" checkout -q --detach "$CHECKOUT"
+}
+if ! checkout 2>"$out"; then
   printf '@bad-checkout '
   base64 < "$out" | tr -d '\\n\\r'
   printf '\\n@proof-done\\n'
@@ -969,10 +988,12 @@ async function executeRun(
     const env: Record<string, string> = {
       ID: repoId(p.id),
       ROLE: spec.role,
+      COMPARISON_MAIN: spec.comparisonMain ?? "",
+      MAIN_BRANCH: p.branch,
       ...(spec.coverage && { COVERAGE: spec.coverage, EXPECTED_TREE: spec.tree, FILES: "" }),
       CHECKOUT: spec.checkout,
       NEW_COMMIT: spec.newCommit,
-      CMD: spec.cmd,
+      CMD: proofShell(spec.cmd),
       KEY: spec.key,
       LIMIT: String(spec.limitSec),
       EXPECT: String(spec.expectedExit ?? 0),
@@ -1104,6 +1125,7 @@ async function executeRun(
     const proofRun: ProofRun = {
       key: spec.key,
       commit: actualCommit,
+      ...(spec.comparisonMain && { comparisonMain: spec.comparisonMain }),
       requested: spec.requested,
       tree: actualTree,
       code,
@@ -1213,7 +1235,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { freshRun?: string; quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause; owner?: boolean } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -1281,6 +1303,10 @@ export async function prove(
     const trialFilterList = [...trialFilters]
     const prep = await prepRepo(server, p, x.commit, bases, [...uniqueFiles], trialFilterList)
     if ("wait" in prep) return onlyAgents && prep.cause === "room" ? agentWait : prep
+    const comparisonMain = main ? prep.baseShas.get(main) : x.main === x.commit ? prep.commitSha : undefined
+    if (x.main && !sameGitObjectFormat(prep.commitSha, comparisonMain)) {
+      return { wait: "Waiting for the verified main commit for this comparison.", cause: "git" }
+    }
 
     // A mixed batch keeps its ordinary workshop. Acquire at most one other
     // reservation, and only if the live check actually reaches its turn.
@@ -1315,7 +1341,9 @@ export async function prove(
       spec: RunSpec
     }
     type EntryResult = { proof: Proof; retry?: RetrySpec } | { wait: string; cause?: WaitCause }
-    const tooLong = (w: Prove, ...runs: (ProofRun | undefined)[]) => x.most !== undefined && x.most <= limitSeconds(w) && runs.some(o => o?.late)
+    const cutoff = (w: Prove) => w.run && w.minutes && x.fullMinutes?.has(w.run) ? Infinity : x.most ?? Infinity
+    const bounded = (w: Prove) => cutoff(w) <= limitSeconds(w)
+    const tooLong = (w: Prove, ...runs: (ProofRun | undefined)[]) => bounded(w) && runs.some(o => o?.late)
     // A workshop cutoff cannot establish that the old code fails, even if a retry now passes.
     const assess = (what: Prove, now: ProofRun, before?: ProofRun) =>
       !nowFailed(what, now) && tooLong(what, before)
@@ -1334,7 +1362,7 @@ export async function prove(
           return { proof }
         }
         const cmd = w.run
-        const lim = Math.min(x.most ?? Infinity, limitSeconds(w))
+        const lim = Math.min(cutoff(w), limitSeconds(w))
         const expectedExit = w.exit ?? 0
         const pathErr = pathErrors.get(i)
         if (pathErr) {
@@ -1367,9 +1395,12 @@ export async function prove(
         const probe = probes[i]
         const target = probe && !onlyAgents ? await (agent ??= prepareAgent()) : { server }
         if ("wait" in target) return target
-        const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, cmd, limitSeconds(w)]))
+        const recheck = x.freshRun === cmd
+        const check = (spec: RunSpec) => recheck ? executeRun(target.server, p, spec, job, true) : runOrReuse(target.server, p, spec, job)
+        const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, proofShell(cmd), limitSeconds(w), ...comparisonKey(p, prep.commitSha, comparisonMain)]))
         const nowSpec: RunSpec = {
           role: "now",
+          comparisonMain,
           key: nowKey,
           checkout: prep.commitSha,
           requested: x.commit,
@@ -1380,11 +1411,11 @@ export async function prove(
           cmd,
           limitSec: lim,
           expectedExit,
-          bounded: x.most !== undefined && x.most <= limitSeconds(w),
+          bounded: bounded(w),
         }
 
         if (w.before && x.bases?.[i] === "") {
-          const result = await runOrReuse(target.server, p, nowSpec, job)
+          const result = await check(nowSpec)
           if ("wait" in result) return result
           const proof: Proof = { id, ...taskN, what, state: "bad", ...("run" in result && { now: result.run }),
             why: "bad" in result ? result.bad : "Not proven: no verified version from before this change was found." }
@@ -1455,9 +1486,10 @@ export async function prove(
           const fileEntries = files.map(f => [f, blobOf(f)!] as const)
           const fileManifest: ProofFile[] = fileEntries.map(([path, blob]) => ({ path, blob }))
           // Earlier store and server entries may hide a trial timeout behind its summary.
-          const beforeKey = sha256(JSON.stringify(["before-v2", p.id, baseTree, fileEntries, cmd, lim]))
+          const beforeKey = sha256(JSON.stringify(["before-v2", p.id, baseTree, fileEntries, proofShell(cmd), lim, ...comparisonKey(p, actualBase, comparisonMain)]))
           const beforeSpec: RunSpec = {
             role: "before",
+            comparisonMain,
             key: beforeKey,
             checkout: actualBase,
             requested: prepBase,
@@ -1471,8 +1503,8 @@ export async function prove(
           }
 
           const [nowRes, beforeRes] = await Promise.all([
-            runOrReuse(target.server, p, nowSpec, job),
-            runOrReuse(target.server, p, beforeSpec, job),
+            check(nowSpec),
+            check(beforeSpec),
           ])
           if ("wait" in nowRes) return nowRes
           if ("wait" in beforeRes) return beforeRes
@@ -1498,14 +1530,14 @@ export async function prove(
             before: beforeRes.run,
             ...(v.why ? { why: v.why } : {}),
           }
-          if (!x.noRetry && !probe && nowFailed(resolvedWhat, nowRes.run) && !nowRes.run.error) {
+          if (!recheck && !x.noRetry && !probe && nowFailed(resolvedWhat, nowRes.run) && !nowRes.run.error) {
             return { proof, retry: { index: i, id, what: resolvedWhat, before: beforeRes.run, spec: nowSpec } }
           }
           publish(i, proof)
           return { proof }
         }
 
-        const nowRes = await runOrReuse(target.server, p, nowSpec, job)
+        const nowRes = await check(nowSpec)
         if ("wait" in nowRes) return nowRes
         if ("bad" in nowRes) {
           const proof: Proof = { id, ...taskN, what, state: "bad", why: nowRes.bad }
@@ -1523,7 +1555,7 @@ export async function prove(
           now: nowRes.run,
           ...(v.why ? { why: v.why } : {}),
         }
-        if (!x.noRetry && !probe && nowFailed(what, nowRes.run) && !nowRes.run.error) {
+        if (!recheck && !x.noRetry && !probe && nowFailed(what, nowRes.run) && !nowRes.run.error) {
           return { proof, retry: { index: i, id, what, spec: nowSpec } }
         }
         publish(i, proof)
@@ -1562,7 +1594,7 @@ export async function prove(
       return executeRun(at, p, {
         ...r.spec,
         role: "now",
-        key: sha256(JSON.stringify(["now", p.id, tree, r.spec.cmd, r.spec.limitSec])),
+        key: sha256(JSON.stringify(["now", p.id, tree, proofShell(r.spec.cmd), r.spec.limitSec, ...comparisonKey(p, mainSha, r.spec.comparisonMain)])),
         checkout: mainSha,
         requested: main!,
         tree,
@@ -1685,10 +1717,12 @@ function cleanStr(x: unknown, max: number): string {
   return hide(x.trim().slice(0, max * 2)).trim().slice(0, max)
 }
 
-function parseProveEntry(raw: unknown): { ok: true; entry: Prove } | { ok: false } {
+function parseProveEntry(raw: unknown): { ok: true; entry: Prove } | { ok: false; why?: string } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false }
   const r = raw as Record<string, unknown>
-  const runCmd = cleanStr(r.run, 2_000)
+  if (tooLongCommand(r.run)) return { ok: false, why: proofCommandLimit }
+  const runCmd = typeof r.run === "string" ? hide(r.run.trim()).trim() : ""
+  if (tooLongCommand(runCmd)) return { ok: false, why: proofCommandLimit }
   const picture = cleanStr(r.picture, 300)
   const page = cleanStr(r.page, 500)
   const kinds = Number(!!runCmd) + Number(!!picture) + Number(!!page)
@@ -1786,7 +1820,7 @@ export function planProofProblems(rawTasks: unknown, maxTasks = 20, rawTests?: u
       for (let j = 0; j < Math.min(rawProof.length, PROOF_MAX); j++) {
         const parsed = parseProveEntry(rawProof[j])
         if (!parsed.ok) {
-          problems.push(`task ${num}, proof ${j + 1}: must have exactly one of run, picture, or page`)
+          problems.push(`task ${num}, proof ${j + 1}: ${parsed.why ?? "must have exactly one of run, picture, or page"}`)
         } else if (parsed.entry.run && changesHome(parsed.entry.run)) {
           problems.push(`task ${num}, proof ${j + 1}: must not change HOME (then mise does not find bun)`)
         }
@@ -1804,7 +1838,7 @@ export function planProofProblems(rawTasks: unknown, maxTasks = 20, rawTests?: u
     for (let j = 0; j < Math.min(rawProof.length, PROOF_MAX); j++) {
       const parsed = parseProveEntry(rawProof[j])
       if (!parsed.ok) {
-        problems.push(`task ${num}, proof ${j + 1}: must have exactly one of run, picture, or page`)
+        problems.push(`task ${num}, proof ${j + 1}: ${parsed.why ?? "must have exactly one of run, picture, or page"}`)
       } else {
         if (parsed.entry.run && changesHome(parsed.entry.run)) {
           problems.push(`task ${num}, proof ${j + 1}: must not change HOME (then mise does not find bun)`)

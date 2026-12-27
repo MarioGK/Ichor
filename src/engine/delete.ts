@@ -2,6 +2,7 @@ import { closeQuestions } from "../ask.ts"
 import { cleanupTiming, sweepQuestServers } from "../cleanup.ts"
 import { deletedQuests } from "../deleted-quests.ts"
 import { buildsOnNumbers } from "../first.ts"
+import { forgetDeletedEta } from "../first-eta.ts"
 import { rested } from "../leaders.ts"
 import { canRejectQuest } from "../reject-quest.ts"
 import { all, get, remove } from "../store.ts"
@@ -31,7 +32,10 @@ export function deleteQuest(projectId: string, questId: string, ownerId: string)
   if (!p || p.archived || get("user", ownerId)?.role !== "owner")
     return { ok: false, why: "Only the owner of an active workspace can delete a quest." }
   const q = get("quest", questId) as Kept | undefined
-  if (!q && deletedQuests().get(questId)?.project === projectId) return { ok: true }
+  if (!q && deletedQuests().get(questId)?.project === projectId) {
+    forgetDeletedEta(questId)
+    return { ok: true }
+  }
   if (!q || q.project !== projectId) return { ok: false, why: "Quest not found in this workspace." }
   if (!Number.isSafeInteger(q.n) || q.n <= 0 || all("quest").some(o => o.id !== q.id && o.project === projectId && o.n === q.n))
     return { ok: false, why: "The quest number is missing or ambiguous." }
@@ -58,6 +62,7 @@ export function deleteQuest(projectId: string, questId: string, ownerId: string)
   const tasks = tasksOf(stopped)
   const runs = [stopped.leader, stopped.judge, stopped.short?.by, ...tasks.flatMap(t => [t.run, t.check])]
   deletedQuests().set(questId, { project: projectId, n: stopped.n })
+  forgetDeletedEta(questId)
   for (const task of tasks) {
     taskWaits.delete(task.id)
     remove("task", task.id)

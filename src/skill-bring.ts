@@ -261,6 +261,22 @@ while IFS=' ' read -r cmd a1 a2 a3 a4 a5; do
   elif [ "$cmd" = "RECOVER" ]; then
     desired["$a1"]="$a2"
     revision["$a1"]="$a3"
+  elif [ "$cmd" = "MISSING" ]; then
+    # Only a manifest entry without a pending swap can vouch for dangling links.
+    # Recheck every location under the lock before freeing the name for a fresh install.
+    name="$a1"
+    target="$base/$name"
+    l1="$HOME/.claude/skills/$name"
+    l2="$HOME/.gemini/config/skills/$name"
+    if [ ! -e "$target" ] && [ ! -L "$target" ] && ! in_lock_file "$name" && ! exists_in_extra "$name" &&
+      compatible "$l1" "../../.agents/skills/$name" && compatible "$l2" "../../../.agents/skills/$name"; then
+      if [ -L "$l1" ]; then rm -- "$l1"; fi
+      if [ -L "$l2" ]; then rm -- "$l2"; fi
+      dirty=1
+    else
+      state_hash["$name"]="$a2"
+      state_commit["$name"]="$a3"
+    fi
   elif [ "$cmd" = "PRE" ]; then
     # Previous manifest entry for skills we are about to update or remove (kept until processed).
     state_hash["$a1"]="$a2"
