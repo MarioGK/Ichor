@@ -1,9 +1,12 @@
 /** Static contract for the Inbox project picker. */
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { InboxProjectPicker } from "../../src/web/game/inbox-project-picker.tsx"
+
+assert.ok(existsSync(new URL("../../src/web/game/inbox-project-picker.tsx", import.meta.url)),
+  "Inbox project picker is missing")
+const { InboxProjectPicker } = await import("../../src/web/game/inbox-project-picker.tsx")
 
 const longName = ("Long project name with spaces " + "VeryLongSegment").repeat(8)
 const options = [
