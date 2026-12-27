@@ -122,6 +122,8 @@ export type KeptTask = Task & Preference & {
     runId?: string
     token?: string
   }
+  /** Explicit opt-in for a measurement-only tester. Absence always means required. */
+  optionalMeasurement?: true
   workerStart?: WorkerStart
   /** Bump only after a definitive branch collision, never for a lost launch response. */
   branchRetry?: number
