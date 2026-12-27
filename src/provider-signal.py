@@ -30,9 +30,10 @@ def current_signal(db, thread, runs):
         JOIN {p}provider_turns t ON t.thread_id=r.thread_id AND t.run_attempt_id=a.attempt_id
             AND t.node_id=a.root_node_id
         WHERE r.thread_id=? AND r.status IN ('running','waiting')
-          AND r.ordinal=(SELECT MAX(ordinal) FROM {p}runs WHERE thread_id=?)
+          AND r.ordinal=(SELECT MAX(ordinal) FROM {p}runs WHERE thread_id=r.thread_id AND status!='queued')
+          AND 1=(SELECT COUNT(*) FROM {p}runs WHERE thread_id=r.thread_id AND status IN ('running','waiting'))
           AND a.status IN ('running','waiting') AND t.status IN ('running','waiting')
-        LIMIT 2""", (thread, thread)).fetchall()
+        LIMIT 2""", (thread,)).fetchall()
     if len(current) != 1:
         return None
     run, turn = current[0]
@@ -44,6 +45,7 @@ def current_signal(db, thread, runs):
     # Streaming items can be updated after an error with a higher ordinal.
     recent = sorted(rows, key=lambda row: epoch(row[2]), reverse=True)
     waits = []
+    inplace_started = None
     for kind, status, updated, payload in recent:
         if status in ("cancelled", "interrupted"):
             continue
@@ -54,6 +56,8 @@ def current_signal(db, thread, runs):
                 continue
             if not waits or at >= waits[0][0]:
                 return dict(kind="progress", at=at, runCount=runs)
+            if inplace_started is not None and at >= inplace_started:
+                inplace_started = None
             break
         if kind != "error":
             continue
@@ -69,7 +73,12 @@ def current_signal(db, thread, runs):
         if not quota and not (until and retry):
             break
         unlimited = "maxAttempts" in retry and retry["maxAttempts"] is None
-        long_wait = unlimited and until and until - at >= 1_800_000 and type(attempt) is int and attempt > 0
+        # Some usage-limit retries jitter just below 30 minutes. An explicit
+        # quota reset is always a deadline, never a reason to treat it as stuck.
+        usage = failure.get("class") == "usage_limit"
+        minimum = 1_500_000 if usage else 1_800_000
+        long_wait = (unlimited and not failure.get("resetAt") and until and until - at >= minimum
+                     and type(attempt) is int and attempt > 0)
         if not waits:
             signal = dict(kind="quota" if quota else "unknown", at=at, runCount=runs,
                           reason="HTTP 429" if http else "Provider quota" if quota else "Provider retry")
@@ -77,14 +86,20 @@ def current_signal(db, thread, runs):
                 signal["retryAt"] = until
             if not long_wait:
                 return signal
+            # A provider may update one running error instead of inserting a
+            # second one. Require elapsed time and no progress since it began.
+            if usage and status == "running" and attempt >= 2 and item.get("startedAt"):
+                started = epoch(item["startedAt"])
+                if 0 < started <= at - minimum:
+                    inplace_started = started
         if not long_wait:
             break
         if waits and (at >= waits[-1][0] or attempt >= waits[-1][1] or until >= waits[-1][2]):
             continue
         waits.append((at, attempt, until))
     if waits:
-        signal["repeats"] = len(waits)
-        if len(waits) > 1:
+        signal["repeats"] = max(len(waits), 2 if inplace_started is not None else 1)
+        if signal["repeats"] > 1:
             signal["kind"] = "stalled"
         return signal
 

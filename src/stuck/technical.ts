@@ -1,5 +1,6 @@
 /** A missing verdict and checking a timed-out writer are engine work. Never turn
  * the question into instructions, an owner answer or permission to skip a check. */
+import { missingMainRetry } from "./missing-main.ts"
 import { nextHour } from "../clock.ts"
 import { buildOnBlockers } from "../engine/builds-on.ts"
 import { hasLiveAgent, tasksOf, type Kept, type KeptTask } from "../engine/kept.ts"
@@ -78,12 +79,17 @@ export function technicalRecovery(q: Kept, text?: string, capacity = false): boo
   if (chat && (chat.project !== p.id || chat.quest !== q.id || chat.from !== "god" || !chat.asks || chat.to
     || all("message").some(m => m.project === p.id && m.from === "you" && (m.projectAnswerTo === chat.id || m.re?.message === chat.id)))) return false
 
-  const reason = proof ? "Repair the failing command and run the checks again." : worker ? "Check the original worker and preserve its edits before retrying." : "Retry the mandatory Flash review with the checked work."
+  const retry = proof && missingMainRetry(q, tasks, p.branch)
+  const reason = retry ? "Run the proof again with the original main revision." : proof ? "Repair the failing command and run the checks again." : worker ? "Check the original worker and preserve its edits before retrying." : "Retry the mandatory Flash review with the checked work."
   const help: QuestHelp = {
     ...clearedCaseHelp(h)!, reasons: bumpReasons(h.reasons, key, cause), total: h.total + 1,
     tried: [...h.tried ?? [], { n: h.n, do: "repair", key, at: Date.now(), text: reason }].slice(-12),
   }
-  if (worker || proof) {
+  if (retry) {
+    // Keep the failed evidence and saved join. The normal proof gate must pass before the Angel can start.
+    writeQuest(q, { state: "judging", mainProofRetry: retry, help, why: undefined, left: undefined, judge: undefined,
+      provedCommit: undefined, tested: undefined, ended: undefined, clock: nextHour(q.clock) }, { what: "resumed", why: reason })
+  } else if (worker || proof) {
     // Normal retry keeps the exact thread and branch. Dispatch verifies the
     // original writer and saves its work before allowing a replacement.
     reopenQuest(p, q, { parkStuck: true, keepReplanned: true, help })

@@ -1,4 +1,5 @@
 import { writerSnapshot } from "../park.ts"
+import { sleepingCopy } from "../worker-backup.ts"
 import { worker } from "../server-role.ts"
 import { all, get } from "../store.ts"
 import * as t3 from "../t3.ts"
@@ -19,7 +20,7 @@ export type WriterEvidence = {
   saved?: string
   blocker?: string
 }
-type Report = { state: "owned" | "clear" | "blocked"; why: string; evidence: WriterEvidence[] }
+type Report = { needsPreservation?: boolean; state: "owned" | "clear" | "blocked"; why: string; evidence: WriterEvidence[] }
 type Candidate = WriterEvidence & { obsolete?: boolean; current?: boolean }
 type Checked = {
   item: Candidate
@@ -68,14 +69,17 @@ function records(q: Kept, t: KeptTask) {
 
 function stamp(p: Project, q: Kept, t: KeptTask) {
   const hosts = all("server").filter(s => worker(s) && (!s.rented || s.rented.project === p.id))
-    .map(s => [s.id, s.ssh, s.proxied, s.rented?.instance, awake(s, p)]).sort()
+    .map(s => [s.id, s.ssh, s.proxied, s.rented?.instance, s.rented?.made, s.rented?.idle_since, s.rented?.state, s.rented?.why, awake(s, p)]).sort()
   return JSON.stringify([p.id, p.url, p.branch, p.archived, q.n, q.state, q.resuming, q.threads,
     q.agents?.filter(a => a.n === t.n).map(a => [a.thread, a.server, a.branch, a.role, a.started, a.ended, a.state]), q.lostTasks,
-    attemptKey(q, t), t.quest, t.n, t.state, t.workerStart, t.run, t.parked, hosts])
+    attemptKey(q, t), t.quest, t.n, t.state, t.workerStart, t.run, t.parked, t.sleepCopy, t.providerRecovery, hosts])
 }
 
 function protectedElsewhere(p: Project, q: Kept, t: KeptTask, item: Candidate) {
   const tasks = all("task") as KeptTask[]
+  const ended = t.run?.ended && t.run.thread === item.thread && t.run.branch === item.branch && t.run.server === item.server
+  const ownPark = ended && t.parked?.thread === item.thread && t.parked.branch === item.branch &&
+    (!t.parked.from || t.parked.from === item.server)
   // Cleanup reserves even lost agents. Exclude only this attempt's own history
   // from the competing-claims lookup, leaving the stored cleanup evidence intact.
   const quests = all("quest").map(other => other.id !== q.id ? other : {
@@ -83,18 +87,28 @@ function protectedElsewhere(p: Project, q: Kept, t: KeptTask, item: Candidate) {
       if (a.n !== t.n || a.role !== (t.role ?? "builder") || a.thread !== item.thread ||
           a.server !== item.server || a.branch !== item.branch) return true
       if (item.current && a.state === "running" && !a.ended) return false
-      if (item.obsolete && a.state === "lost" && a.ended) return false
+      if ((item.obsolete || ended) && a.state === "lost" && a.ended) return false
+      if (ended && a.state === "running" && a.started === item.started && !a.ended) return false
       return true
     }),
   })
   const index = collectStoreThreads({ projects: all("project"), quests, routines: all("routine"),
-    tasks: tasks.map(other => other.id === t.id ? { ...other, run: undefined } : other) })
+    tasks: tasks.map(other => other.id === t.id ? { ...other, run: undefined, parked: ownPark ? undefined : other.parked } : other) })
   const owner = index.threadQuestMap.get(item.thread)
   return (owner && owner.questId !== q.id) || index.blocked.has(item.thread) || index.activeRunIds.has(item.thread) ||
     index.godPresentIds.has(item.thread) || index.activeBranchesByProject.get(p.id)?.has(item.branch) ||
     index.unknownActiveBranchProjects.has(p.id) ||
     tasks.some(other => other.id !== t.id && (other.run?.thread === item.thread || other.parked?.thread === item.thread)) ||
     all("quest").some(other => other.id !== q.id && (other as Kept).threads?.includes(item.thread))
+}
+
+function turnId(d: Detail) {
+  const th = d.thread
+  const last = d.messages?.at(-1)?.runId
+  const id = d.latestRun?.runId ?? d.latestRun?.id ?? th.latestRunId ??
+    (last?.endsWith(`:ordinal:${th.runCount}`) ? last : undefined)
+  if (th.latestRunId && th.latestRunId !== id) return
+  return id
 }
 
 function safeStatus(th: Detail["thread"], active: boolean, runStatus?: string) {
@@ -136,6 +150,11 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
     const branch = new RegExp(`^ichor/q${q.n}-${t.n}-[a-z0-9]+$`)
     const hosts = all("server").filter(s => awake(s, p))
     const checked: Checked[] = []
+    // A provider recovery can release the exact failed turn only after saving
+    // its checkout. A completed result still belongs to the normal reader.
+    const releasing = (item: Candidate) => item.current && t.state === "running" &&
+      t.providerRecovery?.token && t.providerRecovery.thread === item.thread &&
+      t.providerRecovery.started === item.started && ["failed", "interrupted", "cancelled", "stopped"].includes(item.status)
     const inventories = new Map<Server, string>()
     const relevant = (row: t3.Listed) => ids.has(row.threadId) ||
       (row.title.startsWith(prefix) && !row.title.startsWith(prefix + "[CHECK]")) ||
@@ -151,8 +170,15 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       }
       return true
     }
-    for (const item of evidence) if (!hosts.some(s => s.id === item.server))
-      item.blocker = "Original worker is unavailable."
+    const copy = t.state === "waiting" && t.parked?.verifyTerminal && t.run?.ended && t.parked.thread === t.run.thread &&
+      t.parked.from === t.run.server && t.parked.branch === t.run.branch && sleepingCopy(p, t)
+    for (const item of evidence) if (!hosts.some(s => s.id === item.server)) {
+      if (!item.blocker && copy && item.thread === t.run!.thread && branch.test(item.branch) && !protectedElsewhere(p, q, t, item)) {
+        item.active = false
+        item.status = "asleep"
+        item.saved = copy
+      } else item.blocker = "Original worker is unavailable."
+    }
     for (const s of hosts) {
       if (!same()) return blocked(changed)
       const pending = t.workerStart
@@ -196,8 +222,7 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
         }
         const count = th.runCount ?? 0
         const run = d.latestRun
-        const last = d.messages?.at(-1)?.runId
-        const runId = run?.runId ?? run?.id ?? (last?.endsWith(`:ordinal:${count}`) ? last : undefined)
+        const runId = turnId(d)
         item.status = th.status
         item.active = th.status === "running"
         item.runId = runId
@@ -207,7 +232,7 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
           item.blocker = "Current turn or safe stop cannot be verified."
           continue
         }
-        const snapshot = await writerSnapshot(s, p.id, p.url, item.branch, th.worktreePath, "", !recover && !item.current && !item.active)
+        const snapshot = await writerSnapshot(s, p.id, p.url, item.branch, th.worktreePath, "", !recover && (!item.current || !!releasing(item)) && !item.active)
         if (!same()) return blocked(changed)
         if (!snapshot || snapshot.changed === undefined) {
           item.blocker = "Cannot verify checkout and file versions."
@@ -224,10 +249,10 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
     if (!hosts.length || (t.state === "running" && !t.run) || (t.tries > 0 && !evidence.length) ||
         began.some(e => !evidence.some(item => !e.server || item.server === e.server)))
       return blocked("No verifiable worker history.")
-    const stale = checked.filter(c => !c.item.current)
+    const stale = checked.filter(c => !c.item.current || releasing(c.item))
     const live = stale.filter(c => c.item.active)
-    const owner = checked.find(c => c.item.current)
-    if (new Set(checked.map(c => c.item.branch)).size !== checked.length)
+    const owner = checked.find(c => c.item.current && !releasing(c.item))
+    if (new Set(evidence.map(item => item.branch)).size !== evidence.length)
       return blocked("Multiple attempts claim the same branch.")
     if (!recover) {
       if (checked.filter(c => c.changed).length > 1) return blocked("Divergent edits require reconciliation.")
@@ -236,7 +261,7 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
         else if (!c.item.saved) c.item.blocker = "Earlier edits need verified preservation."
       }
       const unresolved = stale.find(c => c.item.blocker)
-      if (unresolved) return blocked(unresolved.item.blocker!)
+      if (unresolved) return { ...blocked(unresolved.item.blocker!), needsPreservation: !live.length && !owner }
     }
     if (recover && (p.archived || q.resuming || q.state !== "working" || live.length > 1 ||
         (live.length && (!owner?.item.active || t.state !== "running"))))
@@ -247,7 +272,7 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       if (!same() || protectedElsewhere(p, q, t, item)) return false
       const d = await details(server, item.thread), th = d?.thread
       if (!same() || !d || !th || th.projectId !== c.projectId || th.branch !== item.branch || th.worktreePath !== work || th.runCount !== c.count ||
-          (d.latestRun?.runId ?? d.latestRun?.id ?? d.messages?.at(-1)?.runId) !== item.runId ||
+          turnId(d) !== item.runId ||
           (!stopped && th.status !== item.status)) return false
       if (!safeStatus(th, !stopped && !!item.active, d.latestRun?.status)) return false
       if (stopped) {
@@ -275,7 +300,7 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
     if (recover) {
       if (refresh) await refresh()
       for (const c of checked) {
-        if (c.item.current && (!live.length || !c.changed)) continue
+        if (owner === c && (!live.length || !c.changed)) continue
         if (!await verify(c) || !await preserve(c)) return blocked(c.item.blocker ?? changed)
       }
       if (checked.filter(c => c.changed).length > 1) return blocked("Divergent edits require reconciliation.")
@@ -294,10 +319,10 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
     if (!await unchangedInventory()) return blocked(changed)
     if (refresh) await refresh()
     for (const c of checked) {
-      if (!c.item.current && !await unchangedFiles(c)) return blocked("Late edits need preservation.")
+      if (owner !== c && !await unchangedFiles(c)) return blocked("Late edits need preservation.")
       if (!await verify(c)) return blocked(changed)
     }
-    if (!same() || checked.some(c => protectedElsewhere(p, q, t, c.item))) return blocked(changed)
+    if (!same() || evidence.some(item => protectedElsewhere(p, q, t, item))) return blocked(changed)
     return owner ? { state: "owned", why: "The recorded task run owns this checkout.", evidence }
       : { state: "clear", why: "No outstanding writer among the verified attempts.", evidence }
   } catch {

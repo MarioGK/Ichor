@@ -107,6 +107,25 @@ try {
   await both({ kind: "quota", at: start + 5 * delay, runCount: 2, reason: "HTTP 429", retryAt: start + 6 * delay })
   item("assistant_message", { text: "done" }, start + 6 * delay)
   await both({ kind: "progress", at: start + 6 * delay, runCount: 2 })
+  // On a real worker the provider can update one retry item in place. A
+  // queued follow-up behind it changes the run count but is not the active turn.
+  const since = start + 7 * delay, at = since + delay
+  const inplace = { startedAt: new Date(since).toISOString(), failure: { class: "usage_limit" },
+    retry: { attempt: 2, maxAttempts: null, retryDelayMs: 1_799_995 } }
+  item("error", inplace, at)
+  db.exec(`UPDATE ${p}turn_items SET status='running' WHERE ordinal=${n};
+           INSERT INTO ${p}runs VALUES ('t','queued',3,'queued')`)
+  shown({ runCount: 3 })
+  await both({ kind: "stalled", at, runCount: 3, reason: "Provider quota", repeats: 2, retryAt: at + 1_799_995 })
+  item("command_execution", {}, at + 1)
+  await both({ kind: "progress", at: at + 1, runCount: 3 })
+  item("error", inplace, at + 2)
+  db.exec(`UPDATE ${p}turn_items SET status='running' WHERE ordinal=${n}`)
+  await both({ kind: "quota", at: at + 2, runCount: 3, reason: "Provider quota", repeats: 1, retryAt: at + 2 + 1_799_995 })
+  db.exec(`UPDATE ${p}runs SET status='running' WHERE run_id='queued'`)
+  assert.equal((await look(r, true)).provider, undefined)
+  db.exec(`DELETE FROM ${p}runs WHERE run_id='queued'`)
+  shown()
   db.run(`INSERT INTO ${p}runtime_requests VALUES ('t','pending')`)
   await until(() => hear.word(r)?.state === "ask")
   for (const approval of [false, true]) {

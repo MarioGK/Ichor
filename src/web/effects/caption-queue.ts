@@ -38,7 +38,7 @@ function allowed({ project, questId, leaderId }: Omit<Caption, "node">) {
 const deliveries = new Map<string, number>()
 const highlights = new Map<string, number>()
 
-export function captionMoment(detail: MomentDetail) {
+export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElement, d: MomentDetail) => void) {
   if (prefs().strength === "none") return false
   if (detail.name === "wound" && detail.repairCount) return true
   const delivery = detail.name === "delivered" || detail.name === "live"
@@ -75,7 +75,8 @@ export function captionMoment(detail: MomentDetail) {
     node.dataset.moment = detail.name
     if (questId) node.dataset.quest = questId
     node.textContent = text
-    queue.push({ node, project, questId, leaderId: leader?.id }, captionMs(text))
+    illustrate?.(node, detail)
+    queue.push({ node, project, questId, leaderId: leader?.id }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : text))
     covered = true
   }
   return covered

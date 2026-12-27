@@ -11,6 +11,7 @@ import { scrubEngineText } from "../owner-view.ts"
 import * as prompts from "../prompts.ts"
 import { bringWithSound, tellChat, tellRun } from "../quests.ts"
 import { pickScheduleModel } from "../schedule-model.ts"
+import { reserve, room } from "../servers.ts"
 import { forGods, GOD_HOME } from "../server-role.ts"
 import { all, confirmWrite, get, newId, remove, save } from "../store.ts"
 import { writeWakeFiles } from "../stuck.ts"
@@ -273,6 +274,7 @@ export async function starting(p: Kept, snapshot: Project) {
     if (priorRetry && Date.now() < priorRetry.retryAt && Date.now() - priorRetry.first <= retryTiming.timeoutMs) return
     let stopped: Run | undefined
     let leftRun: Run | undefined
+    const release = reserve(server.id)
     try {
       let nextTold: RunTold | undefined
       let turnWent: Went[] = []
@@ -378,9 +380,9 @@ export async function starting(p: Kept, snapshot: Project) {
           return
         }
       }
-    }
+    } finally { release() }
   }
-  const s = canStay ? server! : placeGod(p, chosen.model, can)
+  const s = placeGod(p, chosen.model, can)
   if ("full" in s) {
     const owner = s.cause === "owner"
     if (pin !== undefined) return recordGodWait(p.id, notes, "routine:server", s.full, owner)
@@ -400,6 +402,9 @@ export async function starting(p: Kept, snapshot: Project) {
   if (changed()) return
   const now = project(p.id)
   if (!now || !stillDue(now)) return
+  // Preparation yielded to other launches. Check the current reading again.
+  const latest = get("server", s.id)
+  if (!latest?.on || !forGods(latest) || latest.ssh !== s.ssh || !room(latest)) return
   let built = buildTurn(now, notes, brought?.text ?? "", folder, undefined, carry, wakeDir)
   const title = theirs
     ? `${t3.titles.god(now).slice(0, 100).trimEnd()} · members${lineAtStart && ` #${lineAtStart.slice(-6)}`}`

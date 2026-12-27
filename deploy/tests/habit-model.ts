@@ -128,7 +128,7 @@ if (!phase) {
     assert.equal(isOwnerNote(timed), false)
     assert.equal(canChangeSchedules([timed]), false)
     assert.equal(saveForbiddenWhy([timed], true), "routine notes cannot save")
-    const active = save("todo", { id: "active", project: "p", text: "Owner's active task", by: "you", state: "open", at: 1, changed: 1 })
+    const active = save("todo", { id: "active", project: "p", text: "Owner's active task", by: "you", state: "open", order: 1, at: 1, changed: 1 })
     await overlap()
     assert.equal(probes, 1)
     assert.ok(current().godWait?.notes.includes(timed.id))

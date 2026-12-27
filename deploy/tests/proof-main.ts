@@ -33,8 +33,8 @@ try {
   const p: Project = { id: "test", name: "Proof", url: repo, branch: "main", servers: [], rule: "any",
     push: "ask", models: { god: "", leader: "", party: "", judge: "", helper: "" } }
   const on: Server = { id: "local", ssh: null, on: true }
-  const check = async (main: string, run: string, before = false) => {
-    const result = await prove(p, { commit: head, main, base: main, wants: [{ run, before }], on, light: true, noRetry: true })
+  const check = async (main: string, run: string, before = false, freshRun?: string) => {
+    const result = await prove(p, { commit: head, main, base: main, wants: [{ run, before }], on, light: true, noRetry: true, freshRun })
     assert.ok("proofs" in result, JSON.stringify(result))
     const proof = result.proofs[0]!
     assert.equal(proof.state, "ok", proof.now?.last ?? proof.why)
@@ -43,6 +43,13 @@ try {
   const diff = await check(old, "git diff --name-only origin/main...HEAD | grep -qx edit && git log --oneline origin/main..HEAD | grep -q 'add feature'", true)
   assert.equal(diff.before?.code, 1)
   assert.equal(diff.now?.code, 0)
+  const again = await check(old, diff.what.run!, true, diff.what.run!)
+  assert.equal(again.now?.cache, "fresh")
+  assert.equal(again.before?.cache, "fresh")
+  assert.equal(again.now?.commit, head)
+  assert.equal(again.before?.commit, old)
+  assert.equal(again.before?.code, 1)
+  assert.equal(again.now?.code, 0)
   const show = "git rev-parse --verify origin/main && sleep 0.1 && git rev-parse --verify origin/main"
   const [one, two] = await Promise.all([check(old, show), check(recent, show)])
   assert.equal(one.now?.last, old)

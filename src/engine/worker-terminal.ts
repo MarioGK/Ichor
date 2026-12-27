@@ -29,11 +29,12 @@ export async function terminalRevision(p: Project, t: KeptTask, fresh = false): 
   const origin = originOf(s, p)
   const last = probes.get(r)
   if (!fresh && last?.origin === origin && last.until > Date.now()) return last.read
+  let timer: ReturnType<typeof setTimeout>
   const read: Promise<string | undefined> = Promise.race([
     run(s, terminal, { ID: p.id, BRANCH: r.branch, THREAD: r.thread }, "", 30_000)
       .then(result => result.ok ? /^@terminal ([a-f0-9]{16})$/.exec(result.out.trim())?.[1] : undefined).catch(() => undefined),
-    Bun.sleep(32_000).then(() => undefined),
-  ]).then(revision => {
+    new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 32_000) }),
+  ]).finally(() => clearTimeout(timer)).then(revision => {
     const now = get("server", r.server)
     if (probes.get(r)?.read !== read || !revision || !available(now, p) || originOf(now, p) !== origin) return undefined
     probes.delete(r)

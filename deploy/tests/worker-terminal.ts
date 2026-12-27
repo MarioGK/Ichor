@@ -19,7 +19,7 @@ try {
   const { taskWaits } = await import("../../src/engine/waits.ts")
   const t3 = await import("../../src/t3.ts")
   const model = "codex/gpt-6.3-astra:medium", branch = "ichor/q45-8-36gpu"
-  const p = save("project", { id: "p", name: "Retry", url: "https://example.invalid/test", branch: "main", servers: [], rule: "any",
+  const p = save("project", { id: "p", name: "Retry", url: home + "/remote", branch: "main", servers: [], rule: "any",
     push: "ask", models: { god: model, leader: model, party: model, judge: model, helper: model } })
   const s = save("server", { id: "one", ssh: "one.invalid", on: true,
     load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 4, totalGb: 8, diskGb: 100 } })
@@ -32,6 +32,9 @@ try {
   const git = (...args: string[]) => execFileSync("git", args, { cwd: home, stdio: "pipe" })
   git("init", "-q", "-b", "main", checkout)
   git("-C", checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Base")
+  git("init", "--bare", "-q", home + "/remote")
+  git("-C", checkout, "remote", "add", "origin", home + "/remote")
+  git("-C", checkout, "push", "origin", "main")
   git("-C", checkout, "worktree", "add", "-qb", branch, tree)
   writeFileSync(tree + "/edit", "keep me")
   const db = new Database(data + "/statev2.sqlite", { create: true })
@@ -46,9 +49,15 @@ try {
   db.run("INSERT INTO orchestration_v2_projection_threads VALUES('old','project',NULL,?)", [JSON.stringify({ branch, worktreePath: tree })])
   let reads = 0, parks = 0, pickups = 0, sends = 0, backup = false, enqueue = ""
   const bases: string[] = []
-  byAgent.run = async (_, script, env) => {
-    if (script.includes("statev2.sqlite")) {
-      reads++
+  let asleep = false, sleepingCalls = 0, unexpected = false, status = "completed"
+  byAgent.run = async (server, script, env) => {
+    if (asleep && server.id === s.id) { sleepingCalls++; throw Error("Sleeping server") }
+    const row = { threadId: "old", title: "[Q45][T8][BUILDER] Part", projectId: "project", worktreePath: tree, branch,
+      createdAt: "2026-01-01", updatedAt: "2026-01-02", status, latestRunId: "second", runCount: 2 }
+    if (script.includes("thread list")) return { ok: true, out: JSON.stringify(asleep && !unexpected ? [] : [row]), err: "" }
+    if (script.includes("thread show")) return { ok: true, out: JSON.stringify({ thread: row }), err: "" }
+    if (script.includes("statev2.sqlite") || script.includes("@writer")) {
+      if (script.includes("statev2.sqlite")) reads++
       const r = Bun.spawnSync(["bash", "-c", script], { env: { ...process.env, ...env, HOME: home, T3CODE_HOME: home + "/.t3" } })
       return { ok: r.success, out: r.stdout.toString(), err: r.stderr.toString() }
     }
@@ -60,11 +69,11 @@ try {
     throw Error("Unexpected command")
   }
   const parking = spyOn(t3, "park").mockImplementation(async () => { parks++; return { ok: backup } })
-  spyOn(t3, "start").mockImplementation(async (_, __, x) => {
+  spyOn(t3, "start").mockImplementation(async (host, __, x) => {
     if (enqueue) db.run("INSERT INTO orchestration_v2_projection_runs VALUES('old',?,'followup')", [enqueue])
     await x.beforeSubmit!()
     sends++
-    return { ...t.run!, branch: x.branch, thread: "replacement", ended: undefined }
+    return { ...t.run!, server: host.id, branch: x.branch, thread: asleep ? "awake-replacement" : "replacement", ended: undefined }
   })
   save("task", t)
   resetTaskForRetry(t, { parkWork: true })
@@ -121,15 +130,30 @@ try {
   assert.equal(readFileSync(tree + "/edit", "utf8"), "keep me")
   console.log("Failed backup and a follow-up queued just before submission blocked replacement. After completion one worker started, with the original edit intact.")
 
+  const { recoverProvider } = await import("../../src/engine/provider-recovery.ts")
+  const { fresh } = await import("../../src/engine/kept.ts")
+  status = "running"
+  const running = save("task", { ...t, state: "running", run: { ...t.run!, ended: undefined, seenCount: 1 } })
+  await recoverProvider(p, fresh(q)!, running, "Provider retry")
+  assert.equal(part().state, "running")
+  assert.equal(part().providerRecovery?.phase, "blocked")
+  status = "failed"
+  writeFileSync(tree + "/edit", "late change")
+  save("task", { ...part(), providerRecovery: { ...part().providerRecovery!, retryAt: 1 } } as KeptTask)
+  await recoverProvider(p, fresh(q)!, part(), "Provider retry")
+  assert.equal(part().state, "waiting", part().providerRecovery?.why)
+  assert.equal(part().providerRecovery?.attempts, 1)
+  assert.equal(part().parked?.verifyTerminal, true)
+  assert.equal(readFileSync(tree + "/edit", "utf8"), "late change")
+  writeFileSync(tree + "/edit", "keep me")
+  status = "completed"
+  console.log("The running turn stayed owned. Once failed, its late edit was preserved and one retry was queued.")
   parking.mockRestore()
   const { recordCopies, protectedDisk } = await import("../../src/worker-backup.ts")
   const { terminalRevision } = await import("../../src/engine/worker-terminal.ts")
   const rental = save("server", { ...s, rented: { instance: "fake", state: "awake", made: 1, project: p.id } })
   save("task", t)
   assert.ok(protectedDisk(s.id))
-  git("init", "--bare", "-q", home + "/remote")
-  git("-C", checkout, "remote", "add", "origin", home + "/remote")
-  git("-C", checkout, "push", "origin", "main")
   db.exec("INSERT INTO orchestration_v2_projection_runs VALUES('old','queued','pending')")
   const blocked = await t3.park(rental)
   assert.equal(blocked.ok, true, blocked.why)
@@ -141,6 +165,7 @@ try {
   const sleeping = save("server", { ...rental, on: false, load: undefined, rented: { ...rental.rented!, state: "asleep", idle_since: 42 } })
   recordCopies(rental, done.copies!)
   resetTaskForRetry(t)
+  asleep = true
   const calls = reads
   assert.equal(await terminalRevision(p, part()), done.copies![0]!.commit)
   assert.equal(reads, calls, "a sleeping worker must not be contacted")
@@ -150,6 +175,20 @@ try {
   const correct = pickup(done.copies![0]!.commit)
   assert.ok(correct.success, correct.stderr.toString())
   assert.equal(execFileSync("git", ["-C", home + "/remote", "show", "retry-parked:edit"], { encoding: "utf8" }), "keep me")
+  const queued = part()
+  save("server", { ...s, id: "awake", ssh: "awake.invalid" })
+  const { reconcileWriter } = await import("../../src/engine/worker-ownership.ts")
+  unexpected = true
+  assert.equal((await reconcileWriter(p, q, queued, "inspect")).state, "blocked", "same thread on the wrong server")
+  unexpected = false
+  save("task", { ...t, id: "other", n: 9 })
+  assert.equal((await reconcileWriter(p, q, queued, "inspect")).state, "blocked", "another task owns the same run")
+  save("task", { ...t, id: "other", n: 9, state: "done", run: undefined })
+  await step()
+  assert.equal(part().run?.thread, "awake-replacement")
+  assert.equal(sleepingCalls, 0)
+  assert.equal(sends, 2)
+  save("task", queued)
   save("server", { ...sleeping, rented: { ...sleeping.rented!, idle_since: 43 } })
   assert.equal(await terminalRevision(p, part()), undefined, "receipt must not survive another sleep")
   save("task", { ...part(), state: "done" })

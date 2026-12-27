@@ -82,12 +82,23 @@ try {
   const backoff = restart(read())
   assert.equal(await recoverProvider(p, q, backoff, "429", clear), undefined)
   const ready = restart({ ...backoff, providerRecovery: { ...backoff.providerRecovery!, retryAt: 1 } })
-  save("server", { id: run.server, on: true, ssh: "worker.invalid" })
+  const { byAgent } = await import("../../src/servers.ts")
+  const revision = "a".repeat(16)
+  save("server", { id: run.server, on: true, ssh: "worker.invalid",
+    load: { at: Date.now(), online: true, cores: 4, load1: 0, freeGb: 4, totalGb: 8, diskGb: 100 } })
+  byAgent.run = async (s, script, env) => {
+    assert.equal(s.id, run.server)
+    assert.ok(script.includes("statev2.sqlite"))
+    assert.equal(env.THREAD, run.thread)
+    assert.equal(env.BRANCH, run.branch)
+    assert.equal(writers, 0)
+    return { ok: true, out: "@terminal " + revision, err: "" }
+  }
   const launch = async () => {
     const task = await recoverProvider(p, q, read(), "429", clear)
     if (!task) return
     const slot = workerSlot(p, q, task)
-    const intent = slot.submission({ title: "Replacement", model, server: run.server, branch: "replacement", base: "origin/main", had: 0 }, () => true)
+    const intent = slot.submission({ title: "Replacement", model, server: run.server, branch: "replacement" + revision, base: "origin/main", had: 0 }, () => true)
     await intent.beforeSubmit()
     assert.equal(writers, 0)
     writers++

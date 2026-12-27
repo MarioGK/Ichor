@@ -1,5 +1,5 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
-import { worker } from "./server-role.ts"
+import { forGods, worker } from "./server-role.ts"
 import { answers, readModelSupport, rentedCan, wished } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
 import { firstGroup } from "./first.ts"
@@ -340,6 +340,15 @@ function serverHeadroom(s: Server, quest?: string, occupancy?: Crowd, now = Date
   const headroom = memoryHeadroom(l)
   if (headroom < 0 || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB)) return undefined
   const c = occupancy ?? crowd(s.id, quest, l)
+  // A provider child on beta reached 1.1 GiB before the kernel killed it.
+  // T3 and OpenCode share this small home. Reserve their baseline once and
+  // keep room for each turn's peak even after startup readings stabilize.
+  if (forGods(s)) {
+    const peak = 1.1
+    const available = Math.min(headroom - c.memoryPending * peak, l.totalGb - 0.85 - c.agents * peak)
+    if (available < peak) return undefined
+    return { l, memHead: available, siblings: c.siblings }
+  }
   return { l, memHead: headroom - c.memoryPending * AGENT_GB, siblings: c.siblings }
 }
 

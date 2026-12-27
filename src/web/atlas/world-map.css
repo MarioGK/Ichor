@@ -610,8 +610,8 @@
 }
 
 .atlas-cathedral[data-tone="wait"] {
-  border-color: var(--gold-border);
-  border-top-color: var(--ask);
+  border-color: var(--wait-border);
+  border-top-color: var(--wait);
 }
 
 .atlas-cathedral[data-tone="failed"] {
@@ -689,7 +689,7 @@
 }
 
 .atlas-cathedral-cue[data-kind="waiting"] {
-  color: var(--ask);
+  color: var(--wait);
 }
 
 .atlas-cathedral-cue[data-kind="failed"] {

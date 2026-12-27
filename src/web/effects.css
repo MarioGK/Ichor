@@ -379,3 +379,33 @@
 .effect-scene:not(#effect) .effect-words {
   visibility: hidden;
 }
+
+/* The Inbox artwork moves inside the existing notice, never over the page. */
+[data-effect-caption].inbox-moment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  max-width: 32rem;
+  background: var(--plate);
+  border-color: var(--bad-border);
+  border-inline-start-color: var(--bad-bright);
+  font-size: var(--size-4);
+}
+.inbox-moment strong { color: var(--bad-bright); font: 600 var(--size-5)/1.2 var(--font-head) }
+.inbox-moment canvas { width: min(100%, 11rem); height: auto; image-rendering: pixelated; justify-self: center }
+.inbox-moment[data-strength="calm"] { --beat: 1.02 }
+.inbox-moment[data-strength="strong"] { --beat: 1.07 }
+.inbox-moment[data-strength="wild"] { --beat: 1.12 }
+.inbox-moment:not([data-still]) canvas { animation: inbox-beat var(--pulse) 2 }
+@keyframes inbox-beat {
+  0% { opacity: .6; transform: scale(.92) }
+  25% { opacity: 1; transform: scale(var(--beat)) }
+  100% { opacity: 1; transform: scale(1) }
+}
+@media (min-width: 620px) {
+  [data-effect-caption].inbox-moment { grid-template-columns: 12rem minmax(0,1fr); column-gap: var(--space-3) }
+  .inbox-moment canvas { grid-row: span 2; align-self: center }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) .inbox-moment canvas { animation: none }
+}

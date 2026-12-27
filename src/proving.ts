@@ -1232,7 +1232,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { freshRun?: string; quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause; owner?: boolean } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -1390,6 +1390,8 @@ export async function prove(
         const probe = probes[i]
         const target = probe && !onlyAgents ? await (agent ??= prepareAgent()) : { server }
         if ("wait" in target) return target
+        const recheck = x.freshRun === cmd
+        const check = (spec: RunSpec) => recheck ? executeRun(target.server, p, spec, job, true) : runOrReuse(target.server, p, spec, job)
         const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, cmd, limitSeconds(w), ...comparisonKey(p, prep.commitSha, comparisonMain)]))
         const nowSpec: RunSpec = {
           role: "now",
@@ -1408,7 +1410,7 @@ export async function prove(
         }
 
         if (w.before && x.bases?.[i] === "") {
-          const result = await runOrReuse(target.server, p, nowSpec, job)
+          const result = await check(nowSpec)
           if ("wait" in result) return result
           const proof: Proof = { id, ...taskN, what, state: "bad", ...("run" in result && { now: result.run }),
             why: "bad" in result ? result.bad : "Not proven: no verified version from before this change was found." }
@@ -1496,8 +1498,8 @@ export async function prove(
           }
 
           const [nowRes, beforeRes] = await Promise.all([
-            runOrReuse(target.server, p, nowSpec, job),
-            runOrReuse(target.server, p, beforeSpec, job),
+            check(nowSpec),
+            check(beforeSpec),
           ])
           if ("wait" in nowRes) return nowRes
           if ("wait" in beforeRes) return beforeRes
@@ -1523,14 +1525,14 @@ export async function prove(
             before: beforeRes.run,
             ...(v.why ? { why: v.why } : {}),
           }
-          if (!x.noRetry && !probe && nowFailed(resolvedWhat, nowRes.run) && !nowRes.run.error) {
+          if (!recheck && !x.noRetry && !probe && nowFailed(resolvedWhat, nowRes.run) && !nowRes.run.error) {
             return { proof, retry: { index: i, id, what: resolvedWhat, before: beforeRes.run, spec: nowSpec } }
           }
           publish(i, proof)
           return { proof }
         }
 
-        const nowRes = await runOrReuse(target.server, p, nowSpec, job)
+        const nowRes = await check(nowSpec)
         if ("wait" in nowRes) return nowRes
         if ("bad" in nowRes) {
           const proof: Proof = { id, ...taskN, what, state: "bad", why: nowRes.bad }
@@ -1548,7 +1550,7 @@ export async function prove(
           now: nowRes.run,
           ...(v.why ? { why: v.why } : {}),
         }
-        if (!x.noRetry && !probe && nowFailed(what, nowRes.run) && !nowRes.run.error) {
+        if (!recheck && !x.noRetry && !probe && nowFailed(what, nowRes.run) && !nowRes.run.error) {
           return { proof, retry: { index: i, id, what, spec: nowSpec } }
         }
         publish(i, proof)

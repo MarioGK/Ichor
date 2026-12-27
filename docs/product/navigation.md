@@ -33,6 +33,8 @@ With effects enabled, every animation on the map or a quest card, including prog
 
 [Queued captions](../../src/web/effects/caption-queue.ts) give you [time to read each event](../../deploy/tests/effect-caption-queue.ts) even when animations start just 700 ms apart. If you switch tabs or the window loses focus, the reading timer pauses until you return. One [floating notice](../../src/web/effects.css) appears above the bottom controls. The map, sidebar and header [stay in place](../../deploy/tests/caption-position.ts). When the Angel returns work and reports problems at the same time, one notice describes both.
 
+In the Inbox, a finding, return for repair or stalled quest outside your view shows one [illustrated notice](../../src/web/effects/inbox-moment.ts) with its state, quest and explanation. [Phone and desktop checks](../../deploy/tests/inbox-moments-page.ts) cover an open draft, focus, reduced motion and overlapping arrivals.
+
 ## Quick actions
 
 Right-click a party or quest to open it, view proof or copy its link. [Actions](../../src/web/game/context-menu.tsx) depend on the item and your access. Hold a party, city or navigation item on a phone, or press Shift+F10 on a focused item. Shift+right-click keeps the browser menu. [Text selections and input fields](../../deploy/tests/context-menu.ts) keep their usual menus. The [icon guide](../sigils/icons.md) lists the [tested command icons](../../deploy/tests/icons.ts).

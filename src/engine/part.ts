@@ -330,7 +330,7 @@ async function step(questId: string, id: string) {
     const pickup = async () => {
       if (!cur.parked) return base
       const expected = cur.parked.verifyTerminal && sleepingCopy(p, cur) || ""
-      if (!expected && !cur.providerRecovery?.attempts && cur.run && cur.parked.thread === cur.run.thread) {
+      if (!expected && (cur.parked.verifyTerminal || !cur.providerRecovery?.attempts) && cur.run && cur.parked.thread === cur.run.thread) {
         const s = serverOf(cur.run)
         const saved = s?.load?.online && (!s.rented || s.rented.state === "awake")
           && await Promise.race([t3.park(s, cur.run).then(r => r.ok).catch(() => false), Bun.sleep(60_000).then(() => false)])

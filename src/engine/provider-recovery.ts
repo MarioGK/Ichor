@@ -91,8 +91,19 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
     // A queued replacement must pass inspection again, including after restart.
     // Never replay an interrupted preservation without checking the original.
     if (queued || interrupted || old?.phase === "checking" || old?.phase === "blocked") {
-      const check = await checkWriter("inspect")
+      let check = await checkWriter("inspect")
       if (!owns()) return
+      // A returned builder may have local-only edits. Never launch from a
+      // preservation result alone: verify the saved layers in a fresh inventory.
+      if ((!queued || r.ended) && "needsPreservation" in check && check.needsPreservation) {
+        task = store(task, { ...claim, phase: "preserving" })
+        if (!await confirm() || !owns()) return
+        const result = await checkWriter("recover")
+        if (!owns()) return
+        if (result.state !== "clear") return block(result.why)
+        check = await checkWriter("inspect")
+        if (!owns()) return
+      }
       if (check.state !== "clear") return block(check.why)
       if (queued) {
         task = store(task, { ...claim, phase: "waiting", why: "" })
@@ -100,7 +111,7 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
         return
       }
     }
-    if (!interrupted) {
+    if (!interrupted && task.providerRecovery?.phase !== "preserving") {
       task = store(task, { ...claim, phase: "preserving" })
       if (!await confirm() || !owns()) return
       const result = await checkWriter("recover")
@@ -111,7 +122,7 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
     const retryAt = Date.now() + backoff(attempts + 1)
     const reason = `${why} Waiting to retry (attempt ${attempts + 1} of 3).`
     task = save("task", { ...task, state: "waiting", run: over(r), tries: Math.max(0, task.tries - 1),
-      parked: { thread: r.thread, branch: r.branch, from: r.server, why }, retryRun: undefined,
+      parked: { thread: r.thread, branch: r.branch, from: r.server, why, verifyTerminal: true }, retryRun: undefined,
       providerRecovery: { ...claim, phase: "waiting", attempts: attempts + 1, why: reason, retryAt } } as KeptTask) as KeptTask
     if (!await confirm() || !owns()) return
     // Provider retries have their own budget. Do not open an unrelated missing-answer case.
