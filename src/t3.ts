@@ -368,6 +368,21 @@ function workerList(s: Server, p: Project, ms: number) {
   return read
 }
 
+// Ichor can have ended an attempt while T3 is still writing its old branch.
+// Both the listing and the fresh details must rule out work that can resume.
+const endedWorkerStates = new Set(["completed", "idle", "failed", "stopped", "interrupted", "cancelled"])
+function endedWorker(t: ShownThread) {
+  if (!endedWorkerStates.has(t.status) || t.waitingForInput || t.blockedOnThreadWait) return false
+  for (const count of [t.pendingRequestCount, t.pendingApprovalCount]) {
+    if (count != null && count !== 0) return false
+  }
+  for (const items of [t.pendingRequests, t.pendingQuestionRequestIds, t.pendingApprovalRequestIds]) {
+    if (items != null && (!Array.isArray(items) || items.length)) return false
+  }
+  const background = t.pendingBackgroundTasks
+  return background == null || background === 0 || (Array.isArray(background) && !background.length)
+}
+
 async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number): Promise<Run | null | undefined> {
   const left = () => Math.max(1, deadline - Date.now())
   if (!worker(s) || (s.rented?.project && s.rented.project !== p.id)) return
@@ -383,7 +398,7 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
         (row.settled !== undefined && typeof row.settled !== "boolean")) return
     ids.add(row.threadId)
     projectId = row.projectId
-    if (row.title !== x.title || row.settled || retired.has(`${s.id} ${row.threadId}`)) continue
+    if (row.title !== x.title) continue
     if (row.status === "preparing" || candidates.length >= 16) return
     candidates.push(row)
   }
@@ -394,15 +409,18 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
     const d = await show(s, row.threadId, 0, left(), true)
     if (!("thread" in d) || Date.now() >= deadline) return
     const t = d.thread
-    if (!valid(t.status) || t.status === "preparing" || (t.settled !== undefined && t.settled !== false) ||
+    if (!valid(t.status) || t.status === "preparing" || (t.settled !== undefined && typeof t.settled !== "boolean") ||
         !valid(t.branch) || t.threadId !== row.threadId || t.title !== x.title || t.projectId !== row.projectId ||
         ("branch" in row && row.branch !== t.branch)) return
-    if (t.branch !== x.branch) continue
-    if (match) return
+    if (t.branch !== x.branch) {
+      if (!endedWorker(row) || !endedWorker(t)) return
+      continue
+    }
+    if (match || row.settled || t.settled || retired.has(`${s.id} ${row.threadId}`)) return
     match = { ...t, link: t.link || row.link || "" }
   }
-  // A title collision alone is insufficient evidence to authorize a send.
-  if (!match?.threadId || typeof match.link !== "string") return
+  if (!match) return null
+  if (!match.threadId || typeof match.link !== "string") return
   const id = match.threadId
   const cfg = await cli(s, `"$T3" thread configure "$ID" --json`, { ID: id }, "", left())
   const value = cfg.ok && !cfg.lost ? read(cfg.out) : undefined

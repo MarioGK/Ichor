@@ -26,7 +26,7 @@ try {
   const detail = { ...row, branch: x.branch, link: "fake-link" }
   const identity = { instanceId: "codex", model: "gpt-6.3-astra", options: [{ id: "reasoningEffort", value: "medium" }] }
   const second = { ...row, threadId: "second" }
-  let otherBranch = x.branch
+  let otherBranch = x.branch, otherStatus = "running"
   let blockList: Promise<void> | undefined
   const ok = (value: unknown) => ({ ok: true, out: JSON.stringify(value), err: "" })
   const fail = (err: string, out = "") => ({ ok: false, out, err })
@@ -46,7 +46,7 @@ try {
       return ok(rows)
     }
     if (script.includes("thread show") && env.ID === second.threadId)
-      return otherBranch ? ok({ thread: { ...detail, ...second, branch: otherBranch } }) : fail("unreadable")
+      return otherBranch ? ok({ thread: { ...detail, ...second, branch: otherBranch, status: otherStatus } }) : fail("unreadable")
     if (script.includes("thread show") && env.ID === row.threadId) return ok({ thread: shown })
     if (script.includes("thread configure") && !script.includes("--model") && env.ID === row.threadId) return ok(config)
     if (script.includes("thread start") && env.BRANCH === x.branch) {
@@ -116,8 +116,33 @@ try {
     assert.equal(await findWorkerStart(s, p, x), undefined)
     await assert.rejects(start(s, p, x), WorkerStartUnknown)
   }
+  const q44 = { ...x, title: "[Q44][T6][BUILDER] Write", branch: "ichor/q44-6-12q4a" }
+  const prior = { ...row, title: q44.title }
+  listing = [prior]
+  shown = { ...prior, branch: "ichor/q44-6-36gpu" }
+  assert.equal(await findWorkerStart(s, p, q44), undefined)
+  await assert.rejects(start(s, p, q44), WorkerStartUnknown)
+  const q43 = { ...x, title: "[Q43][LEADER] Plan", branch: "ichor/q43-plan-2" }
+  const completed = { ...row, title: q43.title, status: "completed" }
+  listing = [completed]
+  shown = { ...completed, branch: "ichor/q43-plan-1" }
+  assert.equal(await findWorkerStart(s, p, q43), null)
+  await assert.rejects(start(s, p, { ...q43, beforeSubmit: async () => {
+    throw new SendCancelled("Q43 reached the durable barrier")
+  } }), /Q43 reached the durable barrier/)
+  for (const pending of [{ status: "running" }, { pendingBackgroundTasks: 1 }, { waitingForInput: true },
+    { pendingRequestCount: 1 }, { blockedOnThreadWait: true }, { status: "unknown" }]) {
+    shown = { ...completed, branch: "ichor/q43-plan-1", ...pending }
+    assert.equal(await findWorkerStart(s, p, q43), undefined)
+    await assert.rejects(start(s, p, q43), WorkerStartUnknown)
+  }
+  shown = detail
   otherBranch = "previous-try"
-  for (listing of [[row, second], [second, row]]) {
+  listing = [row, second]
+  await assert.rejects(start(s, p, x), WorkerStartUnknown)
+  otherStatus = "completed"
+  const historical = { ...second, status: otherStatus }
+  for (listing of [[row, historical], [historical, row]]) {
     assert.equal((await findWorkerStart(s, p, x))?.thread, row.threadId)
     assert.equal((await start(s, p, x)).thread, row.threadId)
   }
