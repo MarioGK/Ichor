@@ -1,5 +1,6 @@
 /** Fit a castle and a readable label together, with a road from each gate. */
-import { CONTROLS_H, wrapName, worldLayout, type Box, type City, type CitadelPlace, type NumberPart, type WorldLayout, type WorldModel } from "./cities.ts"
+import { CONTROLS_H, wrapName, renderedGrid, type Box, type City, type CitadelPlace, type NumberPart, type WorldLayout, type WorldModel } from "./cities.ts"
+import { spreadSites } from "./city-spacing.ts"
 import { skyline } from "./sky.ts"
 import { textWidth } from "./text-width.ts"
 
@@ -113,7 +114,7 @@ function roadTo(home: { box: Box; art: Box }, city: { box: Box; art: Box }, widt
 /** Use the nearest free label position. Large worlds retain the fully measured, pannable layout. */
 export function landmarkLayout(world: WorldModel, stage: { width: number; height: number }): WorldLayout {
   const width = stage.width, height = stage.height - CONTROLS_H
-  const fallback = () => worldLayout(world, stage)
+  const fallback = () => renderedGrid(world, stage)
   if (width < 300 || height < 190 || world.cities.length > sites.length) return fallback()
   const { ground, sun } = skyline(width, stage.height)
   const compact = width < 580
@@ -161,6 +162,7 @@ export function landmarkLayout(world: WorldModel, stage: { width: number; height
       cities.push({ ...item, id: p.id })
     }
     if (cities.length === world.cities.length) {
+      spreadSites(cities, used, width, height, ground)
       for (const [i, city] of cities.entries()) {
         roads.push({ id: city.id, tone: world.cities[i]!.tone, d: roadTo(citadel, city, width, height, used) })
       }
