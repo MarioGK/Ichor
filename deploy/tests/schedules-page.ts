@@ -14,9 +14,11 @@
  *   9. Phone layout at 360px and 390px in dark & light: zero sideways scroll, every button/switch/field >= 44px, fields >= 16px,
  *      first card with switch & Run now visible without scrolling, long names, 20 routines, no workspace, offline, and 1440px desktop
  */
+import assert from "node:assert/strict"
+import { API_FLASH, FLASH_ANGEL, OPEN_CODE_FLASH } from "../../src/model-list.ts"
 import { fakeTs } from "../fake-ts.ts"
 import { createHash, randomBytes } from "node:crypto"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
@@ -173,7 +175,7 @@ const REPO = resolve(import.meta.dir, "../..")
 
 const chromeBin = findChromium()
 if (!chromeBin) {
-  console.log("Chromium not installed; skipping browser checks in schedules-page.ts.")
+  console.log("SKIP schedules-page browser checks: Chromium missing. No model workflow proof at 360, 390 or 1440px.")
   process.exit(0)
 }
 
@@ -804,7 +806,7 @@ try {
       const tz = document.querySelector('[data-schedule="memory"] .sched-editor input[list="ichor-zones"]');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(tz, "UTC");
       tz.dispatchEvent(new Event("input", { bubbles: true }));
-      const sel = document.querySelector('[data-schedule="memory"] .sched-editor select');
+      const sel = document.querySelector('[data-schedule="memory"] .sched-editor select:has(option[value="hours"])');
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(sel, "hours");
       sel.dispatchEvent(new Event("change", { bubbles: true }));
     })()`)
@@ -823,7 +825,7 @@ try {
 
     // Now set a valid time (At a time: 04:15), save, reload, and verify it persisted!
     await browser.evalPage(`(() => {
-      const sel = document.querySelector('[data-schedule="memory"] .sched-editor select');
+      const sel = document.querySelector('[data-schedule="memory"] .sched-editor select:has(option[value="hours"])');
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(sel, "at");
       sel.dispatchEvent(new Event("change", { bubbles: true }));
     })()`)
@@ -877,11 +879,10 @@ try {
     await browser.waitFor(`!!document.querySelector(".routine-create[open]")`, "new routine dialog opens")
     await browser.evalPage(`(() => {
       const form = document.querySelector(".routine-create[open] .habit-form");
-      const sel = form.querySelector("select");
+      const sel = form.querySelector('select:has(option[value="northbridge"])');
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(sel, "northbridge");
       sel.dispatchEvent(new Event("change", { bubbles: true }));
-      const inputs = [...form.querySelectorAll('input:not([type="time"]):not([type="number"]):not([list])')];
-      const wishInput = inputs[1];
+      const wishInput = form.querySelector('input[placeholder="Tell me what is open"]');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(wishInput, "Summarize open PR checks");
       wishInput.dispatchEvent(new Event("input", { bubbles: true }));
     })()`)
@@ -897,7 +898,7 @@ try {
     })()`)
     await browser.waitFor(`(() => {
       const li = [...document.querySelectorAll(".sched-page .habit")].find(el => (el.textContent || "").includes("Summarize open PR checks"));
-      return Boolean(li && (li.textContent || "").includes("waiting for the God"));
+      return Boolean(li && /waiting for the God/i.test(li.textContent || ""));
     })()`, "owner routine Run now sent message")
 
     // Filter failed runs, then reach the creation form from the header.
@@ -1048,6 +1049,8 @@ try {
     const deskOverflow = await browser.evalPage<boolean>(`document.documentElement.scrollWidth > window.innerWidth + 1`)
     need(!deskOverflow, "Desktop 1440px Schedules page must not scroll sideways")
 
+    for (const width of [360, 390, 1440]) await modelWorkflow(browser, width)
+
     for (const state of ["waiting", "queued", "failed", "success", "independent"] as const) {
       const fixture = recoveryFixture(state)
       const srv = await startTestServer(join(tmp, state), tmp, procs, put => {
@@ -1115,4 +1118,330 @@ try {
   }
 } finally {
   await cleanup()
+}
+
+/** Real orders and persistence, with cached provider listings and no background engine.
+ * Only the refused acknowledgement and historical worker evidence are simulated. */
+async function modelWorkflow(browser: BrowserSession, width: number) {
+  const home = join(tmp, "models-" + width)
+  const now = Date.now()
+  const high = FLASH_ANGEL + ":high"
+  const direct = OPEN_CODE_FLASH + ":low"
+  const api = API_FLASH + ":high"
+  const missing = "codex/retired:high"
+  const days = [1, 2, 3, 4, 5]
+  const when = { days, at: "08:00" }
+  const tz = "UTC"
+  const text = "Review overnight deliveries"
+  const oldText = "Check the previous delivery"
+  const reason = "The selected routine model and effort need a current listing on an approved server."
+  const workspaces = ["ichor", "bryta"]
+  const allowed = { god: ["atelier/quill:medium"] }
+  const srv = await startTestServer(home, tmp, procs, put => {
+    put("user", { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: now })
+    put("user", { id: "guest-1", name: "Guest", email: "guest@example.invalid", role: "guest", at: now })
+    for (const id of workspaces) put("project", {
+      id, name: id === "ichor" ? "Ichor" : "Bryta", url: "https://example.invalid/" + id + ".git",
+      branch: "main", push: "ask", rule: "any", servers: [], models, allowed, fallback: "auto", members: ["guest-1"],
+    } satisfies Project)
+    const servers = ["beta-gods", "worker"]
+    for (const id of servers) put("server", { id, ssh: null, on: true, ...(id === "beta-gods" && { only: "gods" }) })
+    writeFileSync(join(home, "models.json"), JSON.stringify({ v: 1, servers: servers.map(id => ({
+      id, at: now, ok: true, more: 0, providers: [{
+        id: "opencode", driver: "opencode", canRun: true, more: 0,
+        models: [FLASH_ANGEL, OPEN_CODE_FLASH, API_FLASH].map(key => ({
+          key, id: key.slice(9), name: "DeepSeek V4.1 Flash", maker: "DeepSeek",
+          levels: ["low", "high"], optionId: "variant", favorite: false,
+        })),
+      }],
+    })) }))
+    for (const id of ["memory", "learn"] as const) put("schedule", {
+      id, on: false, tz, when, from: now, ...(id === "memory" && { model: missing }),
+    } satisfies Schedule)
+    put("habit", {
+      id: "previous", project: "ichor", text: oldText, by: "owner", on: false, tz, when,
+      model: missing, at: now - 60000, last: now - 10000,
+    } satisfies Habit)
+    const note = { project: "ichor", habit: "previous", text: oldText, from: "you", by: "owner", note: "done" } as const
+    put("message", { ...note, id: "legacy", at: now - 40000 } satisfies Message)
+    put("message", { ...note, id: "accepted", at: now - 30000, routineUsedModel: direct } satisfies Message)
+    put("message", { ...note, id: "blocked", at: now - 10000, routineModel: high,
+      became: { kind: "dropped", why: reason } } satisfies Message)
+    const at = now - 30000
+    put("routine", { id: "confirmed", project: "ichor", kind: "tidy", at, ended: at + 1000, state: "done",
+      run: { model: api, thread: "confirmed", server: "worker", link: "", started: at, ended: at + 1000 },
+    } satisfies Routine)
+    put("routine", { id: "blocked", project: "bryta", kind: "tidy", at, ended: at + 1000,
+      state: "failed", routineModel: high, why: reason } satisfies Routine)
+    put("routine", { id: "legacy", project: "bryta", kind: "tidy", at: at - 5000, state: "done" } satisfies Routine)
+  })
+  const { ts } = srv
+  const { evalPage, waitFor } = browser
+  const card = (id: string) => `document.querySelector('[data-schedule="${id}"]')`
+  const habit = (wish: string) => `[...document.querySelectorAll(".habit")].find(h => h.querySelector(".habit-text")?.textContent === "${wish}")`
+  const form = 'document.querySelector(".habit .habit-form, .routine-create[open] .habit-form")'
+  const editor = (id: string) => `${card(id)}.querySelector(".sched-editor")`
+  const read = (row: string) => evalPage<string>(`(${row}).innerText`)
+  const button = (row: string, name: string) => `[...(${row}).querySelectorAll("button")].find(b => b.textContent.trim() === "${name}")`
+  const expectOrder = async (expected: object) => {
+    assert.deepEqual(await evalPage("window.ordersSent.splice(0)"), [expected], width + "px orders")
+  }
+  async function ready() {
+    await waitFor(habit(oldText), "model fixture loaded")
+    await evalPage(`(() => {
+      window.ordersSent = [];
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function(data) {
+        if (typeof data === "string" && data.startsWith("{")) {
+          const { ack, ...body } = JSON.parse(data);
+          if (["habit", "schedule", "schedule.run", "project"].includes(body.order)) {
+            window.ordersSent.push(body);
+            if (window.refuseSave) {
+              const wrong = window.refuseSave;
+              window.refuseSave = "";
+              this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ ack, wrong }) }));
+              return;
+            }
+          }
+        }
+        return send.call(this, data);
+      };
+      window.fillField = (el, value) => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, value);
+        el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+      };
+    })()`)
+  }
+  async function reload() {
+    await browser.reload()
+    await ready()
+  }
+  async function fit(row: string) {
+    const issues = await evalPage<string[]>(`(() => {
+      const root = (${row}), errors = [];
+      for (const el of [document.documentElement, document.querySelector(".sched-page"), root]) {
+        if (el.scrollWidth > el.clientWidth + 1) errors.push(el.className + " overflows");
+      }
+      for (const el of root.querySelectorAll("button, input, select, textarea, summary")) {
+        const box = el.getBoundingClientRect();
+        if (!box.width || !box.height || el.matches('[role="switch"]')) continue;
+        if (box.left < -1 || box.right > innerWidth + 1 ||
+            ((innerWidth < 760 || el.matches(".rm-picker-trigger") || el.closest(".habit-form")) && (box.height < 43.5 ||
+              (el.matches("select,input,textarea") && parseFloat(getComputedStyle(el).fontSize) < 16))))
+          errors.push(el.outerHTML.slice(0, 100));
+      }
+      return errors;
+    })()`)
+    assert.deepEqual(issues, [], width + "px " + row)
+  }
+  async function choose(root: string, value: string | null) {
+    if (value === null) {
+      await evalPage(`${button(root, "Use ordinary default")}.click()`)
+      await waitFor(`${root}.innerText.toLowerCase().includes("will use default")`, "clear draft")
+    } else {
+      const accounts = new Map([[high, "CLI Proxy"], [direct, "direct"], [api, "CLI Proxy API"]])
+      await evalPage(`${root}.querySelector(".rm-picker-trigger").click()`)
+      await waitFor('document.querySelector(".mp-row .mp-provider")', "Flash picker")
+      const labels = await evalPage<string[]>('[...document.querySelectorAll(".mp-row .mp-provider")].map(p => p.textContent.trim())')
+      for (const account of accounts.values()) {
+        need(labels.includes("via OpenCode Go (" + account + ")"), "Missing Flash account " + account + " in " + JSON.stringify(labels))
+      }
+      await evalPage(`[...document.querySelectorAll(".mp-row .mp-provider")]
+        .find(p => p.textContent.trim() === "via OpenCode Go (${accounts.get(value)})").closest(".mp-row").click()`)
+      const level = `document.querySelector('.mp-level-btn[data-level="${value.split(":")[1]}"]')`
+      await waitFor(level, "Flash thinking level")
+      await evalPage(`${level}.click()`)
+      await waitFor(`!document.querySelector(".mp-panel") && ${root}.querySelector(".rm-route-code")?.textContent === "${value}"`, "exact draft " + value)
+    }
+    await fit(root)
+  }
+  async function edit(id: string) {
+    await evalPage(`${card(id)}.querySelector(".sched-actions button[aria-expanded]").click()`)
+    await waitFor(editor(id), id + " editor")
+  }
+  async function submit(root: string, expected: object, refused = false) {
+    const failure = "The routine model or effort is unavailable. Check its provider or choose another model."
+    if (refused) await evalPage(`window.refuseSave = "${failure}"`)
+    await evalPage(`(() => {
+      const save = ${root}.querySelector('button[type="submit"]');
+      save.click();
+      save.click();
+    })()`)
+    if (refused) {
+      await waitFor(`[...document.querySelectorAll(".rm-error")].some(e =>
+        e.innerText.includes("${failure}") && e.innerText.includes("Choose an effort listed"))`, "actionable model refusal")
+      await fit(root)
+    } else await waitFor(`!${root}`, "saved editor closed")
+    await expectOrder(expected)
+  }
+  async function run(row: string, id: string, done: string) {
+    await waitFor(`(${row}).hasAttribute("data-off") && ${button(row, "Run now")}?.disabled === false`, "paused Run now")
+    await evalPage(`(() => { const b = ${button(row, "Run now")}; b.click(); b.click() })()`)
+    await waitFor(done, id + " manual dispatch")
+    if (!id.startsWith("habit:")) await waitFor(`(${row}).innerText.includes("Run requested")`, id + " acknowledged")
+    await expectOrder({ order: "schedule.run", id })
+    need(await evalPage(`(${row}).hasAttribute("data-off")`), id + " resumed on manual run")
+  }
+  const previous = habit(oldText)
+  const created = habit(text)
+  const later = { days, at: "09:15" }
+  const setTime = (root: string) => evalPage(`fillField(${root}.querySelector('input[type="time"]'), "09:15")`)
+  const stored = (id: string) => ts.get<Schedule>("schedule", id)!
+  const expand = (root: string) => evalPage(`(${root}).querySelectorAll("details").forEach(d => d.open = true)`)
+  async function evidence(row: string, requested: string, confirmed: string) {
+    const facts = await evalPage(`[...(${row}).querySelectorAll(".rm-fact")].map(f => [
+      f.querySelector("dt").textContent, f.querySelector("code")?.innerText ?? f.querySelector("dd").innerText.trim()
+    ])`)
+    assert.deepEqual(facts, [["Requested", requested], ["Confirmed", confirmed]], row)
+  }
+  const invocation = (row: string, index = 0) => `(${row}).querySelectorAll(".rm-invocation")[${index}]`
+  const savedRoute = (row: string) => evalPage(`(${row}).querySelector(".rm-saved-line code")?.innerText`)
+
+  await browser.clearCookies()
+  await browser.setViewport(width, width === 360 ? 640 : width === 390 ? 844 : 900, width < 760)
+  await browser.setCookie("ichor", srv.guestToken, srv.url)
+  await browser.navigate(srv.url + "/#schedules")
+  await waitFor('document.querySelector(".mn-rail, .tabbar, [data-page-root]")', "guest shell")
+  need(await evalPage(`!document.querySelector(".sched-page, .sched-create, [href='#schedules']") &&
+    !document.body.innerText.includes("${oldText}") && !document.body.innerText.includes("${missing}")`), "Guest saw owner controls or model details")
+
+  await browser.clearCookies()
+  await browser.setCookie("ichor", srv.ownerToken, srv.url)
+  await browser.navigate(srv.url + "/#schedules")
+  await ready()
+  await edit("threads")
+  assert.doesNotMatch(await read(card("threads")), /model|effort|deepseek/i)
+  need(await evalPage(`!${card("threads")}.querySelector(".rm-field, .rm-facts, .rm-saved-line")`), "Cleanup has model controls")
+  assert.equal(await evalPage(`${editor("threads")}.querySelectorAll("select").length`), 1)
+  await evalPage(`${button(card("threads"), "Close")}.click()`)
+
+  await evalPage('document.querySelector(".sched-create").click()')
+  await waitFor(form, "new routine")
+  await evalPage(`fillField(${form}.querySelector('select:has(option[value="ichor"])'), "ichor")`)
+  await evalPage(`fillField(${form}.querySelector('input[placeholder="Tell me what is open"]'), "${text}")`)
+  await evalPage(`fillField(${form}.querySelector("input[list]"), "UTC")`)
+  await choose(form, high)
+  const create = { order: "habit", project: "ichor", on: true, text, tz, when, model: high }
+  await submit(form, create, true)
+  assert.equal(ts.docs<Habit>("habit").length, 1)
+  assert.equal(await evalPage(`${form}.querySelector('input[placeholder="Tell me what is open"]').value`), text)
+  await submit(form, create)
+  await waitFor(created, "created wish")
+  await reload()
+  await waitFor(created, "persisted wish")
+  const added = ts.docs<Habit>("habit").filter(h => h.text === text)
+  assert.equal(added.length, 1)
+  const { id } = added[0]!
+  assert.equal(added[0]!.model, high)
+  assert.equal(await savedRoute(created), high)
+  await evalPage(`${created}.querySelector('[role="switch"]').click()`)
+  await waitFor(`${created}.hasAttribute("data-off")`, "paused wish")
+  await expectOrder({ order: "habit", id, on: false })
+  await run(created, "habit:" + id, `${created}.innerText.includes("Waiting for the God")`)
+  await expand(created)
+  await evidence(invocation(created), high, "Pending confirmation")
+  await waitFor(`${button(created, "Edit")}?.disabled === false`, "manual dispatch acknowledged")
+  const sent = ts.docs<Message>("message").filter(m => m.habit === id)
+  assert.equal(sent.length, 1)
+  need(sent[0]?.manualHabit && sent[0].routineModel === high && !sent[0].routineUsedModel, "Wrong manual request or invented confirmation")
+
+  await evalPage(`${button(created, "Edit")}.click()`)
+  await waitFor(form, "edit wish")
+  await choose(form, api)
+  const change = { order: "habit", id, text, tz, when }
+  await submit(form, { ...change, model: api })
+  await reload()
+  await expand(created)
+  assert.equal(await savedRoute(created), api)
+  await evidence(invocation(created), high, "Pending confirmation")
+  await evalPage(`${button(previous, "Edit")}.click()`)
+  await waitFor(form, "unavailable wish")
+  await waitFor(`/not currently listed/i.test(${form}.innerText)`, "missing wish route")
+  await setTime(form)
+  await submit(form, { order: "habit", id: "previous", text: oldText, tz, when: later })
+  assert.equal(ts.get<Habit>("habit", "previous")?.model, missing)
+
+  await edit("memory")
+  await waitFor(`/not currently listed/i.test(${editor("memory")}.innerText)`, "missing memory route")
+  await setTime(editor("memory"))
+  const memory = { order: "schedule", id: "memory", tz, when: later }
+  await submit(editor("memory"), memory)
+  await reload()
+  assert.equal(stored("memory").model, missing)
+  for (const row of [previous, card("memory")]) {
+    const saved = await read(row)
+    need(saved.includes(missing) && saved.includes("09:15"), "Time edit lost unavailable choice: " + saved)
+  }
+  await expand(previous)
+  await evidence(invocation(previous), high, "Not recorded")
+  await evidence(invocation(previous, 1), "Ordinary default", direct)
+  await evidence(invocation(previous, 2), "Not recorded", "Not recorded")
+  const history = await read(previous)
+  need(history.includes(reason) && history.includes("Choose an effort listed"), "Blocked wish needs recovery guidance")
+
+  await edit("memory")
+  await choose(editor("memory"), direct)
+  await submit(editor("memory"), { ...memory, model: direct }, true)
+  assert.equal(stored("memory").model, missing)
+  await submit(editor("memory"), { ...memory, model: direct })
+  await edit("learn")
+  await choose(editor("learn"), high)
+  await submit(editor("learn"), { order: "schedule", id: "learn", tz, when, model: high })
+  await reload()
+  for (const [key, model] of [["memory", direct], ["learn", high]] as const) {
+    assert.equal(stored(key).model, model)
+    assert.equal(await savedRoute(card(key)), model)
+  }
+  assert.equal(ts.get<Habit>("habit", id)?.model, api)
+  await expand(card("memory"))
+  const record = (key: string) => `document.querySelector('[data-routine="${key}"]')`
+  await evidence(record("confirmed"), "Ordinary default", api)
+  await evidence(record("blocked"), high, "Not recorded")
+  await evidence(record("legacy"), "Not recorded", "Not recorded")
+  const blocked = await read(record("blocked"))
+  need(blocked.includes(reason) && blocked.includes("Choose an effort listed"), "Blocked care needs recovery guidance")
+  await fit(card("memory"))
+  // No notes or fresh learning sources. Both real orders record the requested
+  // route for each workspace without ever starting a worker.
+  for (const [key, kind, model] of [["memory", "tidy", direct], ["learn", "improve", high]] as const) {
+    const before = ts.docs<Routine>("routine").filter(r => r.kind === kind).length
+    await run(card(key), key, `${card(key)}.querySelectorAll("[data-routine]").length === ${before + 2}`)
+    await reload()
+    const manual = ts.docs<Routine>("routine").filter(r => r.manual && r.kind === kind)
+    assert.deepEqual(manual.map(r => r.project).sort(), ["bryta", "ichor"])
+    await expand(card(key))
+    for (const r of manual) {
+      need(r.routineModel === model && !r.run, "Empty workspace substituted a model")
+      const group = await evalPage(`${record(r.id)}.closest(".sched-runs-ws").querySelector("h4").textContent`)
+      assert.equal(group.toLowerCase(), r.project)
+      await evidence(record(r.id), model, "Not recorded")
+    }
+  }
+  await edit("memory")
+  await choose(editor("memory"), null)
+  await submit(editor("memory"), { ...memory, model: null })
+  await evalPage(`${button(created, "Edit")}.click()`)
+  await waitFor(form, "clear wish")
+  await choose(form, null)
+  await submit(form, { ...change, model: null })
+  await reload()
+  assert.equal(stored("memory").model, undefined)
+  assert.equal(stored("learn").model, high)
+  assert.equal(stored("threads").model, undefined)
+  assert.equal(ts.get<Habit>("habit", id)?.model, undefined)
+  for (const row of [created, card("memory")]) {
+    assert.equal(await evalPage(`(${row}).querySelector(".rm-saved-line span").innerText`), "Ordinary default")
+    await expand(row)
+    await fit(row)
+  }
+  await evidence(record("confirmed"), "Ordinary default", api)
+  await evidence(invocation(created), high, "Pending confirmation")
+  for (const project of workspaces) {
+    const saved = ts.get<Project>("project", project)!
+    assert.deepEqual(saved.models, models)
+    assert.deepEqual(saved.allowed, allowed)
+    assert.equal(saved.fallback, "auto")
+  }
+  srv.app.kill("SIGTERM")
+  console.log(`PASS Schedules ${width}px browser: create, refused saves, edit, reload, clear, unavailable time edits, independent Flash accounts and effort, unchanged workspace defaults, paused manual wish, memory and Learn dispatch, confirmed/blocked/unconfirmed/legacy history fixtures, cleanup exclusion, guest isolation and layout.`)
 }
