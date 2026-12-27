@@ -72,10 +72,13 @@ export function afterLive(p: Project, q: Kept, historical = false, verify = git)
         }
       }
       if (active && r && now.tried === p.tried && liveTry.clear(r.tried, trying.own(now))) save("project", { ...now, tried: { ...r.tried, commit }, backs: undefined })
-      for (const o of all_) await checkPagesAndDeliver(now, o)
+      const opened = !!r && r.tried.checks.some(c => c.what === "page" && c.ok)
+        && r.tried.checks.every(c => (c.what !== "page" && c.what !== "signin") || c.ok)
+        && (!trying.own(now) || (r.tried.how === "browser" && r.tried.checks.some(c => c.what === "signin")))
+      for (const o of all_) await checkPagesAndDeliver(now, o, opened)
       if (r && all_.length && currentTarget(now)) {
         const recovered = await recoverIncluded(now, commit, r.tried, verify)
-        for (const o of recovered ?? []) await checkPagesAndDeliver(now, o)
+        for (const o of recovered ?? []) await checkPagesAndDeliver(now, o, true)
       }
       if (r?.soft.length && currentTarget(now) && all_.some(o => fresh(o)?.state === "delivered")) {
         tellChat(`live-check-${p.id}-${commit}`, p.id, hide(liveTry.softNotice(all_, r.soft)), { ownerOnly: true })
@@ -143,7 +146,7 @@ export async function baseline(p: Project) {
 }
 
 /** Opens any `page` proofs on the workspace's live host (at most 10s, never stops delivery), then delivers. */
-export async function checkPagesAndDeliver(p: Project, q: Quest): Promise<Kept | undefined> {
+export async function checkPagesAndDeliver(p: Project, q: Quest, verified = false): Promise<Kept | undefined> {
   const now = tracking(p, q)
   if (!now) return
   const proofs = now.proofs ?? []
@@ -165,7 +168,7 @@ export async function checkPagesAndDeliver(p: Project, q: Quest): Promise<Kept |
     if (!after || after.proofs !== proofs) return
     save("quest", { ...after, proofs: updated } as Kept)
   }
-  return deliver(p, now)
+  return deliver(p, now, verified ? "live" : undefined)
 }
 
 const retryAt = new Map<string, number>()
@@ -212,7 +215,7 @@ export async function going(p: Project, q: Kept, run = git) {
   const now = tracking(proj, q), curProj = currentTarget(proj)
   if (!now || !curProj) { goingState.delete(q.id); return }
   if (included) {
-    if (!curProj.live) return void deliver(curProj, now)
+    if (!curProj.live) return void deliver(curProj, now, "repository")
     return afterLive(curProj, now, later, run)
   }
   if (!curProj.live) return

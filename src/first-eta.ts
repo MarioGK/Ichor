@@ -1,3 +1,4 @@
+import { forgetEtaReceipts } from "./eta-release.ts"
 import { deletedQuests } from "./deleted-quests.ts"
 import { createPrivateOnce, privateTable } from "./private-store.ts"
 import type { EtaPresentation } from "./status/eta.ts"
@@ -40,7 +41,10 @@ export function firstEta(quest: string): FirstEta | undefined {
 }
 
 export function forgetDeletedEta(quest: string) {
-  if (deletedQuests().has(quest)) observations().del(quest)
+  if (deletedQuests().has(quest)) {
+    observations().del(quest)
+    forgetEtaReceipts(quest)
+  }
 }
 
 export async function recordFirstEta(value: FirstEta): Promise<FirstEta | undefined> {

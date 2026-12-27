@@ -10,8 +10,8 @@ import { STEP_LABELS } from "./steps.ts"
 const TEN_MIN_MS = 10 * 60_000
 const TOO_EARLY = "Too early to say"
 
-/** Version of the displayed-estimate promise; bump when rounding, clipping or wording rules change. */
-export const ETA_ESTIMATOR_VERSION = "eta-1"
+/** Bump when the estimator or its displayed promise changes. */
+export const ETA_ESTIMATOR_VERSION = "eta-2"
 
 export type EtaPresentation = {
   quest: string
@@ -255,7 +255,7 @@ export function eta(
     MAX_SENTENCE,
   )
   const short = est.atMostOnly ? `at most ${highStr}` : `about ${midStr}`
-  const version = `${ETA_ESTIMATOR_VERSION}:${est.way}`
+  const version = `${forecast.estimationVersion === "baseline" ? "eta-1" : ETA_ESTIMATOR_VERSION}:${est.way}`
   const presentation = presentationFor({
     quest: q.id,
     text,
