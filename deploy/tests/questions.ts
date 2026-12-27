@@ -226,6 +226,11 @@ function mkQ(over: Partial<Question>): Question {
   }
 }
 
+function hasAttributionTime(html: string, ts: number): boolean {
+  // React can serialize the HTML datetime attribute as dateTime.
+  return html.replaceAll(" dateTime=", " datetime=").includes(`<time class="gask-attribution-time" datetime="${new Date(ts).toISOString()}">`)
+}
+
 function drawCard(qItem: QuestionCardProps["question"], over: Partial<QuestionCardProps> = {}): string {
   return renderToStaticMarkup(createElement(QuestionCard, {
     question: qItem,
@@ -371,7 +376,7 @@ function drawCard(qItem: QuestionCardProps["question"], over: Partial<QuestionCa
   need(hasText(html, "Global owner") && hasText(html, "Project Owner"), "answered-attributed-multi: missing distinct role labels")
   need(hasText(html, "Answered") && hasText(html, "Corrected"), "answered-attributed-multi: missing action labels")
   for (const ts of [t1, t2, t3]) {
-    need(html.includes(`<time class="gask-attribution-time" datetime="${new Date(ts).toISOString()}">`),
+    need(hasAttributionTime(html, ts),
       `answered-attributed-multi: missing semantic <time> for ${ts}`)
   }
   need(!html.includes("<button") && !html.includes("<textarea"), "answered-attributed-multi: must have no buttons or field")
@@ -692,7 +697,7 @@ need(gaskQuestPx >= 44, `The full quest anchor must be at least 44px high (got $
   need(pageCompleted.indexOf("Alice Mercer") < pageCompleted.indexOf("Nadia Benali"), "questpage-completed-attribution: entries must keep accepted order")
   need(hasText(pageCompleted, "Global owner") && hasText(pageCompleted, "Project Owner"), "questpage-completed-attribution: missing roles")
   need(hasText(pageCompleted, "Answered") && hasText(pageCompleted, "Corrected"), "questpage-completed-attribution: missing actions")
-  need(pageCompleted.includes(`datetime="${new Date(completedAttr1).toISOString()}"`) && pageCompleted.includes(`datetime="${new Date(completedAttr2).toISOString()}"`),
+  need(hasAttributionTime(pageCompleted, completedAttr1) && hasAttributionTime(pageCompleted, completedAttr2),
     "questpage-completed-attribution: missing semantic timestamps")
 
   const pageOpen = renderToStaticMarkup(createElement(QuestPageView, {
