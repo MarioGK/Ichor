@@ -12,11 +12,25 @@ function need(ok: unknown, what: string): asserts ok {
 }
 
 const navigation = read("docs/product/navigation.md")
-const cathedral = navigation.split(/\n\n/).find(p => p.includes("](../../src/web/atlas/cathedral-panel.tsx)"))
-need(cathedral, "Getting around must explain the Cathedral panel")
-assert.match(cathedral, /failed (push|deployment).*delivery/i)
-assert.ok(cathedral.includes("](../../src/web/atlas/cathedral-model.ts)"), "Link the rules for Angel review membership")
-assert.ok(cathedral.includes("](../../deploy/tests/atlas-cathedral-panel.ts)"), "Link the Cathedral panel proof")
+function requireLinks(page: string, body: string, paths: string[]) {
+  for (const path of paths) {
+    need(body.includes(`](../../${path})`), `${page} must link ${path}`)
+    need(read(path).trim(), `${path} must contain the implementation or proof linked from ${page}`)
+  }
+}
+
+requireLinks("Getting around", navigation, [
+  "src/web/game/world.tsx", "deploy/tests/gods-directory.ts",
+  "src/web/effects/stage.ts", "deploy/tests/retained-effects.ts",
+  "src/web/workspace-view.ts", "src/web/chat-seen.ts", "deploy/tests/workspace-home.ts",
+  "src/web/game/board/priorities.tsx", "deploy/tests/workspace-priorities.ts",
+  "src/web/game/board/progress.tsx", "src/web/game/board/reviews.ts", "deploy/tests/workspace-reviews.ts",
+])
+assert.match(navigation, /workspace opens in \*\*God chat\*\*/i)
+assert.match(navigation, /bookmark.*accessible quest.*workspace.*chat/i)
+assert.match(navigation, /private priorities.*late save.*draft/i)
+assert.match(navigation, /estimated finish.*release|release policy.*estimated finish/i)
+assert.match(navigation, /Angel review.*check totals.*missing evidence.*Proof.*failed (push|deployment).*delivery/i)
 
 const guide = read("docs/product/conversation.md")
 function guideSection(heading: string) {
@@ -193,28 +207,23 @@ for (const [page, text, phrases] of [
 
 const afterSend = guideSection("## What happens after Send")
 
-// Implementation and proof links for the live map message list.
-for (const href of [
-  "../../src/web/atlas/message-progress.tsx",
-  "../../deploy/tests/atlas-message-progress.ts",
-]) {
-  need(afterSend.includes(`](${href})`), `What happens after Send must link ${href}`)
-  need(existsSync(resolve(root, "docs/product", href)), `What happens after Send link target is missing: ${href}`)
-}
-need(read("src/web/atlas/message-progress.tsx").trim().length > 0, "src/web/atlas/message-progress.tsx must contain the map message list")
-need(read("deploy/tests/atlas-message-progress.ts").trim().length > 0, "deploy/tests/atlas-message-progress.ts must contain the map message list proof")
+requireLinks("What happens after Send", afterSend, [
+  "src/web/game/chat/message-progress.ts", "src/web/game/chat/message-progress.tsx",
+  "src/web/game/chat/requests.tsx", "deploy/tests/chat-home-progress.ts",
+])
 
 for (const [topic, re] of [
-  ["the signed-in person's map list", /signed-in person[\s\S]*own pending messages/i],
-  ["real sending, waiting, processing, clarification and failure states", /\*\*Sending\*\*[\s\S]*\*\*Waiting\*\*[\s\S]*\*\*Processing\*\*[\s\S]*\*\*Clarification\*\*[\s\S]*\*\*Failed\*\*/],
+  ["the signed-in person's chat list", /signed-in person[\s\S]*own pending messages/i],
+  ["real sending, waiting, processing, clarification and failure states", /\*\*Sending\*\*[\s\S]*\*\*Waiting\*\*[\s\S]*\*\*Processing\*\*[\s\S]*\*\*Needs answer\*\*[\s\S]*\*\*Failed\*\*/],
   ["no invented percentages", /never invents percentages/i],
-  ["clarification through the existing requests strip", /requests strip[\s\S]*\*\*Answer\*\*[\s\S]*(?:does not add a second answer form|existing question controls)/i],
+  ["clarification through chat requests", /chat requests[\s\S]*\*\*Answer\*\*[\s\S]*(?:does not add a second answer form|existing question controls)/i],
+  ["completion preserves the reply and next draft", /completion.*leaves the pending list.*reply.*next draft/i],
   ["offline recovery across reloads", /slow or offline[\s\S]*across reloads[\s\S]*when the connection returns/i],
   ["eligible Try again versus rejected Edit and Delete", /\*\*Try again\*\*[\s\S]*\*\*Edit\*\*[\s\S]*\*\*Delete\*\*/],
   ["direct answers", /direct answer[\s\S]*answered/i],
   ["existing quest matches and updates", /created, matched or updated/i],
   ["multiple quest links", /multiple quests from one message/i],
-  ["folded latest three outcomes", /latest three outcomes stay visible[\s\S]*older outcomes are folded/i],
+  ["terminal outcomes", /answered, converted and dropped messages no longer count as pending/i],
   ["privacy of the list", /only the signed-in person’s own messages|No other member’s outgoing messages/i],
 ] as const) {
   need(re.test(afterSend), `What happens after Send must explain ${topic}`)
@@ -224,6 +233,18 @@ const access = read("docs/product/access.md")
 const recovery = read("docs/product/recovery.md")
 const delivery = read("docs/product/delivery.md")
 const reference = read("docs/product/reference.md")
+const planning = read("docs/product/planning.md")
+requireLinks("Planning", planning, ["src/web/game/brainstorm.tsx", "deploy/tests/gods-directory.ts", "deploy/tests/planning-page.ts"])
+requireLinks("Access", access, ["src/web/routes.ts", "deploy/tests/workspace-home.ts", "deploy/tests/workspace-priorities.ts", "src/member.ts", "deploy/tests/retired-city-storage.ts"])
+requireLinks("Recovery", recovery, ["src/web/game/chat/requests.tsx", "deploy/tests/chat-home-progress.ts", "deploy/tests/answer-stability.ts"])
+requireLinks("Delivery", delivery, [
+  "src/web/game/board/reviews.ts", "deploy/tests/workspace-reviews.ts", "deploy/tests/delivery-recovery.ts",
+  "deploy/tests/map-retirement.ts", "deploy/tests/chat-home-coverage.ts", "deploy/tests/chat-home-page.ts",
+])
+assert.match(planning, /Gods directory.*global owner.*Grand God[\s\S]*Plan first.*God chat/)
+assert.match(access, /Only the global owner.*private priorities/)
+assert.match(recovery, /God chat.*pending clarification.*same answer form/)
+assert.match(delivery, /failed push or deployment.*release history/i)
 assert.match(access, /Only the permanent global owner can grant or revoke/)
 assert.match(access, /cannot remove themselves, another Owner or the global owner/)
 assert.match(access, /Bryta.*Rafael.*sensitive approvals.*Q32/)
@@ -233,6 +254,10 @@ assert.match(recovery, /pending and new questions.*sensitive approvals/)
 assert.match(recovery, /first valid answer wins.*stale reply/)
 assert.match(delivery, /Only the global owner sets the policy.*project Owner.*Update repository/)
 for (const row of [
+  "| `workspace-home` | `#w/:workspace` | Owner, member |",
+  "| `workspace-chat` | `#w/:workspace/chat` | Owner, member |",
+  "| `workspace-board` | `#w/:workspace/board` | Owner, member |",
+  "| `workspace-todo` | `#w/:workspace/todo` | Owner |",
   "| `inbox` | `#inbox` | Owner, project Owner |",
   "| `inbox-entry` | `#inbox/:entry` | Owner, project Owner |",
   "| `push` | projectOwner |",

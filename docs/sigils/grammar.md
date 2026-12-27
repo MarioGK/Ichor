@@ -1,6 +1,6 @@
 # Ichor quest sigils
 
-A quest keeps its saved subject, act and ground as it moves through the game. The frame shows the current state. The sidebar, map, board, chat and quest page use the same [renderer](../../src/web/game/sigil/quest.ts).
+A quest keeps its saved subject, act and ground as it moves through the game. The frame shows the current state. The sidebar, board, chat and quest page use the same [renderer](../../src/web/game/sigil/quest.ts).
 
 ## 1. Pixel grid and sizing
 

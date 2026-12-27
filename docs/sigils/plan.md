@@ -14,7 +14,7 @@ Status tags: **(R1)** = Round 1 (upgraded in R2), **(R2)** = Round 2 shipped, **
 ## 1. The 120 Subjects (15 Fields × 8 Pieces)
 
 ### 1. Pages & Layout (4 shipped, 4 Artist A)
-1. `map` **(R1)** — Folded three-panel war-atlas for navigation, layouts, routes, and the Blood Atlas board.
+1. `map` **(R1)** — Folded three-panel war-atlas for navigation, layouts and routes.
 2. `slate` **(R1)** — Forged obsidian handheld scrying-slate for phone screens, touch ergonomics, and mobile controls.
 3. `grid` **(R2)** — Four sharp chamfered tiles for dashboards, tables, galleries, and column layouts.
 4. `window` **(R2)** — Divided forged browser pane for web pages, modals, overlays, and desktop views.
@@ -185,5 +185,5 @@ Status tags: **(R1)** = Round 1 (upgraded in R2), **(R2)** = Round 2 shipped, **
 2. `hex` **(R1)** — Pointy-top hexagon for system, engine, infra, or multi-part quests.
 3. `shield` **(R1)** — Forged heater shield for core user features, UX, and safety guarantees.
 4. `crest` **(R2)** — Winged sovereign citadel honour-crest for flagship and identity milestones.
-5. `diamond` **(R2)** — Blood Atlas lozenge for research spikes, audits, and investigative reviews.
+5. `diamond` **(R2)** — Lozenge for research spikes, audits, and investigative reviews.
 6. `arch` **(R2)** — Forged gothic archway for shared rooms, team spaces, and guest access.
