@@ -148,7 +148,6 @@ These are the [server permission rules](../../src/rights.ts) for the live connec
 | `skills.look` | owner |  |  |
 | `skills.take` | owner |  |  |
 | `skills.text` | owner |  |  |
-| `skills.where` | owner |  |  |
 | `suggestion` | owner |  |  |
 | `tavern` | member | project | `project`, `text` |
 | `teach` | owner |  |  |
