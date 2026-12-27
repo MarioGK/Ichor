@@ -125,20 +125,34 @@ async function journey(page: BrowserPage, app: IchorServer, width: number) {
     editor.selectionStart === 5 && editor.selectionEnd === 9 && picker.value === "p0"`
   const incoming = quest(6, "p0", true)
   app.ts.seed("quest", incoming)
-  await badge(6)
-  await items([1, 6], [3, 2, 1], 1)
+  // The background count sees the new item while an answer is active; the page keeps its
+  // snapshot until the editor lets go, so its node, focus, selection and filters stay.
+  await wait('document.title === "(6) Ichor"', "live count 6 behind the active editor")
+  await badge(5)
+  await items([1], mixed, 1)
   await wait(steady, "live insertion preserves editor, focus and selection")
+  await choose("p1")
+  await items([3], mixed, 1)
+  await badge(6)
+  await choose("p0")
+  await items([1, 6], [3, 2, 1], 1)
+  await wait(draft, "draft after switching projects")
+  await run(`window.original = editor; editor.focus(); editor.setSelectionRange(5, 9);`)
+  await wait(`editor === window.original && document.activeElement === editor &&
+    editor.selectionStart === 5 && editor.selectionEnd === 9`, "ready for live resolution")
   app.ts.seed("quest", { ...incoming, questions: incoming.questions!.map(q => ({
     ...q, state: "answered", answer: "Done", by: "owner", ended: Date.now(),
   })) })
-  await badge(5)
-  await items([1], mixed, 1)
+  await wait('document.title === "(5) Ichor"', "live resolution behind the active editor")
+  await badge(6)
+  await items([1, 6], [3, 2, 1], 1)
   await wait(steady, "live resolution preserves editor, focus and selection")
   await choose("p1")
   await items([3], mixed, 1)
+  await badge(5)
   await choose("p0")
   await items([1], mixed, 1)
-  await wait(draft, "draft after switching projects")
+  await wait(draft, "draft after switching projects and live resolution")
   await key("End", 2)
   await items([2], mixed, 2)
   await key("ArrowLeft", 1)
@@ -227,19 +241,20 @@ async function matrix(engine: "chromium" | "webkit", browser?: WebKitBrowser) {
   }
 }
 
-const requested = process.argv[2]
+const args = process.argv.slice(2)
+const requested = args.find(arg => !arg.startsWith("--"))
 if (requested && requested !== "chromium" && requested !== "webkit") throw new Error("Expected chromium or webkit")
-function unavailable(reason: string) {
-  if (requested) throw new Error(reason)
+function unavailable(reason: string, required: boolean) {
+  if (required) throw new Error(reason)
   console.log("skipped", reason)
 }
 if (!requested || requested === "chromium") {
   if (findChromium()) await matrix("chromium")
-  else unavailable("Chromium unavailable")
+  else unavailable("Chromium unavailable", args.includes("--require-chromium"))
 }
 if (!requested || requested === "webkit") {
   const wk = findWebKit()
-  if (!wk.bin) unavailable("WebKit unavailable: " + wk.why)
+  if (!wk.bin) unavailable("WebKit unavailable: " + wk.why, args.includes("--require-webkit"))
   else {
     const browser = await WebKitBrowser.launch(wk.bin)
     try { await matrix("webkit", browser) } finally { await browser.close() }
