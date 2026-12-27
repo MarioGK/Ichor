@@ -29,7 +29,8 @@ writeFileSync(runtime, JSON.stringify({ port: server.port, serverVersion: "fixtu
 
 async function check(input: string, expected: unknown[] = []) {
   const before = readFileSync(file)
-  const child = Bun.spawn(["python3", "-I", "-c", script], {
+  // Skip host site-packages startup hooks so stderr belongs to the helper.
+  const child = Bun.spawn(["python3", "-I", "-S", "-c", script], {
     env: { PATH: process.env.PATH!, HOME: home, T3CODE_HOME: t3 },
     stdin: Buffer.from(input), stdout: "pipe", stderr: "pipe",
   })
