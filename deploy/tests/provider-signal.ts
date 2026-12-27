@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
+import { isDeepStrictEqual } from "node:util"
 import { Database } from "bun:sqlite"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import type { ProviderSignal } from "../../src/provider-signal.ts"
+import { providerSignal, type ProviderSignal } from "../../src/provider-signal.ts"
 
 // As in hear.ts, isolate even login shells from the real worker and its T3 database.
 const dir = process.env.PROVIDER_FIXTURE
@@ -29,19 +30,19 @@ const db = new Database(home + "/userdata/statev2.sqlite", { create: true })
 const p = "orchestration_v2_projection_"
 db.exec(`
   PRAGMA journal_mode=WAL;
-  CREATE TABLE ${p}runs(thread_id,run_id,ordinal,status);
-  CREATE TABLE ${p}run_attempts(thread_id,run_id,attempt_id,root_node_id,status);
-  CREATE TABLE ${p}provider_turns(thread_id,run_attempt_id,node_id,provider_turn_id,status);
+  CREATE TABLE ${p}runs(thread_id TEXT,run_id TEXT PRIMARY KEY,ordinal INTEGER,status TEXT);
+  CREATE TABLE ${p}run_attempts(thread_id TEXT,run_id TEXT,attempt_id TEXT PRIMARY KEY,root_node_id TEXT,status TEXT,provider_turn_id TEXT);
+  CREATE TABLE ${p}provider_turns(thread_id TEXT,run_attempt_id TEXT,node_id TEXT,provider_turn_id TEXT PRIMARY KEY,status TEXT);
   CREATE TABLE ${p}runtime_requests(thread_id,status);
   CREATE TABLE ${p}provider_threads(thread_id,payload_json);
-  CREATE TABLE ${p}turn_items(thread_id,run_id,provider_turn_id,turn_item_id,ordinal,type,status,updated_at,payload_json);
+  CREATE TABLE ${p}turn_items(thread_id TEXT,run_id TEXT,provider_turn_id TEXT,turn_item_id TEXT PRIMARY KEY,ordinal INTEGER,type TEXT,status TEXT,updated_at TEXT,payload_json TEXT);
   INSERT INTO ${p}runs VALUES ('t','old',1,'completed'),('t','r',2,'running');
-  INSERT INTO ${p}run_attempts VALUES ('t','r','a','root','running');
+  INSERT INTO ${p}run_attempts VALUES ('t','r','a','root','running',NULL);
   INSERT INTO ${p}provider_turns VALUES ('t','a','root','turn','running');
 `)
 const start = Date.parse("2035-01-01T00:00:00Z"), delay = 1_800_000
 let n = 0
-function item(type: string, data: object, at: number, turn = "turn", thread = "t", run = "r") {
+function item(type: string, data: object, at: number, turn: string | null = "turn", thread = "t", run = "r") {
   db.run(`INSERT INTO ${p}turn_items VALUES (?,?,?,?,?,?,?,?,?)`,
     [thread, run, turn, String(++n), n, type, "completed", new Date(at).toISOString(), JSON.stringify(data)])
 }
@@ -50,9 +51,11 @@ const retry = (attempt: number, maxAttempts: number | null = null) => ({
   retry: { attempt, maxAttempts, retryDelayMs: delay },
 })
 const r = { server: "here", thread: "t", link: "http://x/t", model: "m/m", branch: "b", started: start }
-function shown(extra = {}) {
+function shown(extra: { status?: string; [key: string]: unknown } = {}, lastRun = "r") {
+  const done = extra.status === "completed"
   writeFileSync(dir + "/show", JSON.stringify({ thread: { threadId: "t", status: "running", link: r.link,
-    runCount: 2, updatedAt: new Date(start).toISOString(), ...extra } }))
+    activeRunId: done ? null : "r", runCount: 2, updatedAt: new Date(start).toISOString(), ...extra },
+    messages: [{ runId: lastRun, role: done ? "assistant" : "user", text: done ? "done" : "follow-up" }], error: null }))
 }
 const { save } = await import("../../src/store.ts")
 const hear = await import("../../src/hear.ts")
@@ -64,24 +67,111 @@ async function until(check: () => boolean) {
     await Bun.sleep(10)
   }
 }
-async function both(expected?: ProviderSignal) {
-  await until(() => hear.word(r)?.state === "busy")
+async function both(expected?: ProviderSignal, label = "feed + direct") {
+  await until(() => hear.word(r)?.state === "busy" && isDeepStrictEqual(hear.word(r)?.provider, expected))
   const direct = await look(r, true)
   assert.equal(direct.state, "busy")
   assert.deepEqual(direct.provider, expected)
-  await until(() => hear.word(r)?.state === "busy" && hear.word(r)?.provider?.at === expected?.at)
-  assert.deepEqual(hear.heard(r)?.provider, expected)
+  const feed = hear.heard(r)
+  assert.equal(feed?.state, "busy")
+  assert.deepEqual(feed?.provider, expected)
   assert.deepEqual((await look(r)).provider, expected)
+  console.log(label, JSON.stringify(direct.provider ?? null))
+}
+async function activeTurnCases() {
+  // One mutable error item, as projected by T3. Other turns and child nodes
+  // contain newer evidence that must never be attributed to this root.
+  db.exec(`INSERT INTO ${p}run_attempts VALUES ('t','r','before','root','completed','old-turn');
+    INSERT INTO ${p}provider_turns VALUES ('t','before','root','old-turn','completed'),
+      ('t','a','child','child-turn','running')`)
+  item("error", retry(8), start + 100 * delay, "old-turn")
+  item("assistant_message", { text: "child" }, start + 100 * delay, "child-turn")
+  item("error", retry(1), start)
+  const id = String(n)
+  let at = start, runCount = 2
+  function update(data: object) {
+    at += delay
+    db.run(`UPDATE ${p}turn_items SET updated_at=?,payload_json=? WHERE turn_item_id=?`,
+      [new Date(at).toISOString(), JSON.stringify(data), id])
+  }
+  function quota(ms: number): ProviderSignal {
+    return { kind: "quota", reason: "HTTP 429", at, runCount, retryAt: at + ms }
+  }
+  async function stall(label: string, attempt: number, ms: number, extra = {}) {
+    update({ ...retry(attempt), retry: { ...retry(attempt).retry, retryDelayMs: ms, ...extra } })
+    await both({ ...quota(ms), kind: "stalled", repeats: attempt }, label)
+  }
+  await both({ ...quota(delay), repeats: 1 }, "single retry")
+  await both({ ...quota(delay), repeats: 1 }, "same row read twice")
+  await stall("Q30 T4", 3, 1_799_992)
+  await stall("Q50 T5", 2, 1_799_995)
+  db.run(`INSERT INTO ${p}runs VALUES ('t','next',3,'queued')`)
+  item("user_message", { text: "follow-up" }, start + 100 * delay, null, "t", "next")
+  runCount = 3
+  shown({ runCount }, "next")
+  await stall("Q44 T6 queued follow-up", 4, delay)
+  await stall("Q45 T8 queued follow-up", 2, delay)
+  await stall("inclusive shortfall and consistent retryAt", 2, delay - 1000, { retryAt: at + 2 * delay })
+  for (const [label, fields] of [
+    ["outside shortfall", { retryDelayMs: delay - 1001 }],
+    ["short delay", { retryDelayMs: 2000 }],
+    ["finite limit", { maxAttempts: 5 }],
+    ["missing limit", { maxAttempts: undefined }],
+    ["string counter", { attempt: "3" }],
+    ["fractional counter", { attempt: 2.5 }],
+    ["boolean counter", { attempt: true }],
+  ] as const) {
+    const evidence = { ...retry(3).retry, ...fields }
+    update({ ...retry(3), retry: evidence })
+    await both(quota(evidence.retryDelayMs), label)
+  }
+  update({ ...retry(3), retry: { ...retry(3).retry, retryAt: at + 2 * delay + 1001 } })
+  await both(quota(delay), "inconsistent retryAt")
+  update({ ...retry(3), failure: { ...retry(3).failure, resetAt: at + 3 * delay } })
+  await both(quota(2 * delay), "reset overrides retry counter")
+  update({ ...retry(3), retry: { ...retry(3).retry, retryDelayMs: "1800000" } })
+  await both({ kind: "quota", reason: "HTTP 429", at, runCount }, "malformed delay")
+  await stall("one updated item", 3, delay)
+  const active = { ...quota(delay), kind: "stalled", repeats: 3 } as const
+  assert.equal(providerSignal({ ...active, retryAt: at + delay - 1001 }, runCount), undefined)
+  db.run(`UPDATE ${p}run_attempts SET provider_turn_id='old-turn' WHERE attempt_id='a'`)
+  await both(undefined, "conflicting root turn")
+  db.run(`UPDATE ${p}run_attempts SET provider_turn_id='turn' WHERE attempt_id='a'`)
+  await both(active, "matching root turn")
+  db.run(`UPDATE ${p}runs SET status='running' WHERE run_id='next'`)
+  await both(undefined, "two active runs even without a second attempt")
+  db.run(`UPDATE ${p}runs SET status='queued' WHERE run_id='next'`)
+  await both(active, "queued ordinal ignored")
+  db.run(`UPDATE ${p}run_attempts SET status='waiting' WHERE attempt_id='before'`)
+  await both(undefined, "two active attempts")
+  db.run(`UPDATE ${p}run_attempts SET status='completed' WHERE attempt_id='before'`)
+  await both(active, "completed attempt ignored")
+  db.run(`UPDATE ${p}provider_turns SET node_id='root' WHERE provider_turn_id='child-turn'`)
+  await both(undefined, "two active root turns")
+  db.run(`UPDATE ${p}provider_turns SET node_id='child' WHERE provider_turn_id='child-turn'`)
+  await both(active, "child ignored")
+  item("command_execution", {}, at + 1)
+  await both({ kind: "progress", at: at + 1, runCount }, "later work")
+  for (const attempt of [1, 2]) {
+    at += delay
+    item("error", { failure: retry(attempt).failure, retry: { attempt, maxAttempts: null, retryAt: at + delay } }, at)
+    await both({ ...quota(delay), kind: attempt === 1 ? "quota" : "stalled", repeats: attempt }, "distinct deadlines")
+  }
+  db.exec(`DELETE FROM ${p}turn_items; DELETE FROM ${p}runs WHERE run_id='next';
+    DELETE FROM ${p}run_attempts WHERE attempt_id='before';
+    DELETE FROM ${p}provider_turns WHERE provider_turn_id!='turn'`)
+  shown()
 }
 try {
   save("server", { id: "here", ssh: null, on: true })
   shown()
+  void hear.hearing()
+  hear.heard(r)
+  await activeTurnCases()
   item("user_message", { text: "HTTP 429 retry forever" }, start)
   item("error", retry(1), start, "old-turn")
   item("error", retry(2), start, "turn", "other")
   item("error", retry(3), start, "turn", "t", "old")
-  void hear.hearing()
-  hear.heard(r)
   await both()
   item("error", { failure: { class: "usage_limit", resetAt: start + delay } }, start)
   await both({ kind: "quota", reason: "Provider quota", at: start, runCount: 2, retryAt: start + delay })
