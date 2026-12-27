@@ -55,6 +55,7 @@ export type CitadelPlace = {
 }
 
 export type WorldModel = {
+  journeys: Map<string, { party: Party; cityId: string; quest: Quest }>
   cities: City[]
   /** Includes retired cities for history, growth and slot reservations. */
   historyCities?: City[]
@@ -359,29 +360,51 @@ export function worldModel(input: {
     return ids
   }
 
+  const journeys: WorldModel["journeys"] = new Map()
+  function partyFor(q: Quest): Party | undefined {
+    const detail = model.byId[q.id]
+    if (detail?.kind !== "quest") return
+    const hero = q.hero ? leaderById.get(q.hero) : undefined
+    if (q.hero && !hero) return
+    return {
+      id: q.id, n: q.n, hero: hero?.name ?? "Unassigned", avatar: hero?.avatar ?? 0, state: q.state,
+      title: detail.title, status: detail.sub, progress: detail.glance.progress, needs: detail.needs,
+      workers: !hero || detail.state === "waiting" ? [] : detail.glance.now.filter(member => member.kind !== "ichor"),
+    }
+  }
+
+  // Keep the latest delivery (including a shared release) alongside active work.
+  // City captions and selection still use only assigned parties.
+  function partiesAt(sorted: Quest[], cityId: string) {
+    const parties: Party[] = []
+    let delivered: Party | undefined
+    let latest = holdCutoff
+    for (const q of sorted) {
+      if (q.state === "delivered") latest = Math.max(latest, q.ended ?? q.at)
+    }
+    for (const q of sorted) {
+      const finished = q.state === "delivered"
+      const returning = finished && latest > holdCutoff && (q.ended ?? q.at) === latest
+      if (finished && !returning && (delivered || parties.length)) continue
+      const party = partyFor(q)
+      if (!party) continue
+      if (!finished || returning) journeys.set(q.id, { party, cityId: q.hero ? cityId : "citadel", quest: q })
+      if (!q.hero) continue
+      if (finished) delivered ??= party
+      else parties.push(party)
+    }
+    return { parties, delivered }
+  }
+
   // Build final City list (ordered by slot) and CitadelPlace.
   const historyCities: City[] = orderedDrafts
     .sort((a, b) => a.slot - b.slot)
     .map(d => {
       const sorted = sortQuests(d.quests)
       const eta = bestEtaFor(d.runningIds, model)
-      const parties: Party[] = []
-      let delivered: Party | undefined
-      for (const q of d.visible ? sorted : []) {
-        if (q.state === "delivered" && (delivered || d.delivered < sorted.length)) continue
-        const detail = model.byId[q.id]
-        const hero = q.hero && leaderById.get(q.hero)
-        if (!hero || detail?.kind !== "quest") continue
-        const group: Party = {
-          id: q.id, n: q.n, hero: hero.name, avatar: hero.avatar, state: q.state,
-          title: detail.title, status: detail.sub, progress: detail.glance.progress, needs: detail.needs,
-          workers: detail.state === "waiting" ? [] : detail.glance.now.filter(member => member.kind !== "ichor"),
-        }
-        if (q.state === "delivered") delivered = group
-        else parties.push(group)
-      }
+      const { parties, delivered } = partiesAt(d.visible ? sorted : [], `city:${d.key}`)
       // Keep a working party on the caption while another quest awaits the owner.
-      const party = parties.find(p => runningQuestIds.has(p.id)) ?? parties[0] ?? delivered
+      const party = parties.find(p => runningQuestIds.has(p.id)) ?? parties[0] ?? (d.delivered === sorted.length ? delivered : undefined)
       return {
         id: `city:${d.key}`,
         key: d.key,
@@ -404,6 +427,7 @@ export function worldModel(input: {
     })
 
   const sortedCitadelQuests = sortQuests(citadelQuests)
+  partiesAt(sortedCitadelQuests, "citadel")
   const citadelEta = bestEtaFor(citadelRunningIds, model)
 
   const wishEntries: { id: string; at: number }[] = []
@@ -427,7 +451,7 @@ export function worldModel(input: {
   }
 
   const cities = historyCities.filter(c => byKey.get(c.key)!.visible)
-  return { cities, historyCities, citadel, nextExpiry: life.nextExpiry }
+  return { cities, historyCities, journeys, citadel, nextExpiry: life.nextExpiry }
 }
 
 /** Returns updated slot memory, keeping reserved slots of hidden cities while dropping reclaimed/broken duplicates. */

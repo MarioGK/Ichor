@@ -7,6 +7,7 @@ const city = (name: string, delivered: number, stage: City["stage"]): City => ({
   tone: "calm", running: 0, waiting: 0, needs: 0, leaders: [], quests: [], parties: [], holds: [],
 })
 const world: WorldModel = {
+  journeys: new Map(),
   cities: [city("Interface", 5, 3), city("Database", 20, 5)],
   citadel: {
     name: "Citadel", tone: "calm", running: 0, waiting: 0, needs: 0, delivered: 100,
