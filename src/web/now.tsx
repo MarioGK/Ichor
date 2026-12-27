@@ -2,6 +2,7 @@
 import { memo, useId } from "react"
 import { eta, steps, type QuestEta, type QuestStep, type Status, type Usual } from "../status.ts"
 import type { Quest, Task } from "../types.ts"
+import { etaSeenRef } from "./eta-seen.ts"
 import { Button, useSlowClock } from "./game/kit.tsx"
 import { LimitModels } from "./model-places.tsx"
 import { Icon, over, span, useNow } from "./ui.tsx"
@@ -45,6 +46,7 @@ export const EtaLine = memo(function EtaLine({
   id?: string
 }) {
   if (!est) return null
+  const seenRef = etaSeenRef(est.presentation?.quest, "full", est.text)
   return <div
     id={id}
     className="eta-line"
@@ -52,7 +54,7 @@ export const EtaLine = memo(function EtaLine({
     data-known={est.known ? "true" : "false"}
     data-longer={est.longer ? "true" : undefined}
   >
-    <p className="eta-line-main">{est.text}</p>
+    <p className="eta-line-main" ref={seenRef}>{est.text}</p>
     {est.stepText && <p className="eta-line-step">{est.stepText}</p>}
     {est.longer && <p className="eta-line-longer">
       <span className="eta-line-mark" aria-hidden="true">!</span>
@@ -64,6 +66,7 @@ export const EtaLine = memo(function EtaLine({
   && a.id === b.id
   && a.eta?.known === b.eta?.known
   && a.eta?.text === b.eta?.text
+  && a.eta?.presentation?.quest === b.eta?.presentation?.quest
   && a.eta?.stepText === b.eta?.stepText
   && a.eta?.longer === b.eta?.longer,
 )
