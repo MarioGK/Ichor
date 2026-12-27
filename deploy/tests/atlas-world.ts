@@ -528,7 +528,10 @@ for (const tone of ["you", "run", "calm"] as const) {
   const outerBridge = "M 20 260 C 60 250 100 270 140 260"
   const tradeLink = "M 180 120 C 260 108 340 108 420 120"
   const cathedralLink = "M 420 120 C 460 114 500 102 540 96"
+  // The pre-quest map computed Cathedral placement inside WorldView.
+  const { worldRoadNetwork } = await import("../../src/web/atlas/world-map.tsx")
   const crossingNetwork = {
+    ...worldRoadNetwork?.(layout, crossingLand),
     layout,
     links: [tradeLink, cathedralLink],
     outer: ["M 10 260 C 60 248 110 272 160 260"],
