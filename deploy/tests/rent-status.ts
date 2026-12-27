@@ -157,6 +157,7 @@ async function checkTransport(r: Run) {
   const { readLife } = await import("../../src/slow.ts")
   save("server", s)
   const updatedAt = new Date(Date.now() - 1000).toISOString()
+  const identity = { projectId: "t3-project", title: "work" }
   let status = "running", pendingRequestCount = 0, lists = 0, sent = 0, settled = 0
   let strictLost = false
   const reading = gate(), reply = gate()
@@ -176,11 +177,11 @@ async function checkTransport(r: Run) {
     }
     if (script.includes("thread list")) {
       lists++
-      return { ...ok([{ threadId: "t", title: "work", status }]), lost: strictLost }
+      return { ...ok([{ threadId: "t", ...identity, status }]), lost: strictLost }
     }
     if (script.includes("thread show")) {
       messages.push(env.N!)
-      return ok({ thread: { threadId: env.ID, status, link: r.link, runCount: 2, updatedAt, pendingRequestCount },
+      return ok({ thread: { threadId: env.ID, ...identity, status, link: r.link, runCount: 2, updatedAt, pendingRequestCount },
         messages: [{ role: "assistant", text: "answer" }] })
     }
     if (script.includes("thread send")) sent++
@@ -196,6 +197,7 @@ async function checkTransport(r: Run) {
   const match = { title: "work", branch: "work", model: r.model }
   strictLost = true
   assert.equal(await t3.findWorkerStart(s, p, match), undefined)
+  assert.deepEqual(messages, ["1"], "a lost list cannot supply recovery candidates")
   strictLost = false
   assert.equal(await t3.findWorkerStart(s, p, match), undefined)
   assert.equal(lists, 2)
