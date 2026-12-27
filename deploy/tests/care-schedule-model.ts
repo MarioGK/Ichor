@@ -37,7 +37,7 @@ const worker = save("server", { id: "worker", ssh: "worker", on: true,
   load: { at: now, online: true, cores: 8, freeGb: 32, totalGb: 64, load1: 0, diskGb: 100 } })
 const models = { ...BALANCED, helper: "codex/gpt-6.3-astra:medium" }
 const project: Project = { id: "p", name: "Care", branch: "main", url: "https://example.invalid/p", push: "ask",
-  rule: "only", servers: ["worker"], fallback: "auto", models, allowed: { helper: [flash] },
+  rule: "only", servers: ["worker"], fallback: "auto", models, allowed: { helper: [models.helper] },
   memory: [{ id: "000001", at: now, text: "Old planning note" }, { id: "000002", at: now, text: "Owner text", said: true }] }
 const accepted = home + "/accepted.json"
 const starts: string[] = []
@@ -136,8 +136,9 @@ for (const [id, kind] of [["learn", "improve"], ["memory", "tidy"]] as const) {
     state: "delivered", round: 1, at: slot - 1, ended: slot })
   setSchedule({ id, model: flash, on: true, when, tz: "UTC" }, slot - 1)
   starts.length = 0
-  for (const denied of [{ servers: ["disabled", "rented"] }, { allowed: { helper: [models.helper] } }]) {
-    save("project", { ...project, ...denied })
+  // The pin is independent of helper fallback choices. Revoke actual worker access.
+  for (const servers of [["disabled", "rented"], []]) {
+    save("project", { ...project, servers })
     await look(slot)
     assert.ok(get("schedule", id)?.places?.p?.waits?.why.includes(flash))
     assert.deepEqual(starts, [])
