@@ -56,6 +56,8 @@ See [open requests](../../src/needs.ts), [delivery and answers](../../src/push.t
 | Already pushed | Compare the live version with the target commit before attempting another release. |
 | Stuck | Inspect the last task, findings, diff and prior answers. Check whether the God is already repairing or replanning it. |
 
+If [Flash recovery](../../src/engine/flash-recovery.ts) records three attempts without an Angel verdict for the same commit, the owner can answer the stalled quest’s current question with **If no verdict approve automatically**. Ichor [records the owner’s approval](../../src/engine/no-verdict.ts) for that checked commit only. All proof commands must have passed and no required finding can remain open. An explicit rejection still requires review. **Ask me first** still waits for release approval. See the [recovery checks](../../deploy/tests/no-verdict.ts).
+
 A [saved wait](../../src/wait-chain.ts) follows the original quest ID even if its displayed number changed. Older waits with only a number need exactly one match in the same workspace. If an ordinary link is missing, ambiguous or points outside the workspace, the [recovery check](../../src/stuck/tick.ts) retries the waiting quest. Timed waits keep their deadline. Older urgent Ichor repairs can cross workspaces when both quests identify each other. Delivery resumes work. A stopped or unverifiable repair asks the owner what to do.
 
 Ichor checks the workspace, quest and open request before [preparing diagnostics](../../src/stuck/files.ts) or [applying a recovery answer](../../src/stuck/answer.ts). An expired answer cannot restart work. See the [workspace recovery checks](../../deploy/tests/project-recovery-waits.ts) and [circular wait checks](../../deploy/tests/wake-chain.ts).

@@ -10,7 +10,7 @@ export function flashStop(q: Kept) {
   return saved && saved.commit === q.commit ? saved.stop : undefined
 }
 
-export function failedFlash(q: Kept, r: Run, image: boolean, what: string) {
+export function failedFlash(q: Kept, r: Run, image: boolean, what: string, noVerdictFor?: string) {
   const prior = q.flashFailures?.commit === q.commit ? q.flashFailures : undefined
   const count = (prior?.count ?? (q.flashFailures ? 0 : q.tries ?? 0)) + 1
   const images = (prior?.images ?? 0) + Number(image)
@@ -20,7 +20,7 @@ export function failedFlash(q: Kept, r: Run, image: boolean, what: string) {
   const stop = images >= 2 || count >= TRIES
     ? `${why} Stopped after ${count} Flash reviews of this commit. Check the review threads and fix the cause before choosing Try again.`
     : undefined
-  const lost: Event = { what: "lost", who: "judge", server: r.server, model: r.model, cause: "answer", why }
+  const lost: Event = { what: "lost", who: "judge", server: r.server, model: r.model, cause: "answer", why, noVerdictFor }
   const change = {
     flashFailures: { commit: q.commit, count, images, stop },
     threads: withThread(q, r.thread),
