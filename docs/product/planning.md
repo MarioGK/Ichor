@@ -4,8 +4,8 @@
 
 ## Start with a wish
 
-- On **All Gods**, the global owner can open **Grand God**, select the projects that might help and describe the outcome. For example, “What could we add to TerraScale or its SDK to make Ichor faster or easier to use?”
-- In a workspace, Members, project Owners and the global owner can tap **Plan first** (**Plan** on compact phones) beside the map or chat composer. A new wish you already typed comes with you. Once **Brainstorm** saves that wish, the matching text and files clear from chat. Separate edits stay in place. Replies and citations stay in ordinary chat.
+- In the [Gods directory](../../src/web/game/world.tsx), the global owner can open **Grand God**, select the projects that might help and describe the outcome. For example, “What could we add to TerraScale or its SDK to make Ichor faster or easier to use?”
+- In a workspace, Members, project Owners and the global owner can tap **Plan first** in the God chat header. A new wish you already typed comes with you. Once **Brainstorm** saves that wish, the matching text and files clear from chat. Separate edits stay in place. Replies and citations stay in ordinary chat.
 - The global owner can **Add projects** to a local plan or change **Projects** later. Choose up to 12 active projects. **Update plan** keeps the conversation and checks the new scope.
 
 The [planner](../../src/web/game/brainstorm.tsx) keeps your draft private to your Ichor account. Ordinary **Send** still asks the workspace God to handle the wish immediately. No planning reply, including “start”, opens a quest, posts to chat or adds a to-do.
@@ -36,6 +36,7 @@ Open the saved plan again to follow each quest. Independent quests can begin tog
 
 ## Verify the flow
 
+- [Directory checks](../../deploy/tests/gods-directory.ts) cover access to Grand God.
 - [Phone and desktop](../../deploy/tests/planning-page.ts) exercise both entry points, a saved wish with no model available, reload and a three-quest launch across two workspaces.
 - [Planning turns](../../deploy/tests/brainstorm-god.ts) drive all five phases through a local provider fixture and change repository evidence before Start.
 - [Private drafts](../../deploy/tests/planning.ts) check the [access and version rules](../../src/planning.ts), interrupted turns and duplicate Start.

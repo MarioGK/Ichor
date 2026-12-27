@@ -6,7 +6,7 @@ For a [Grand Quest](planning.md), check each brief’s required proof and the in
 
 ## Build and prove
 
-In **Proof** and the Cathedral, a passing check cannot hide another linked failure or missing result. Each planned check needs [matching evidence](../../src/proven.ts). A saved picture can satisfy a picture request. [Proven](../../deploy/tests/quest-summary.ts) also requires a verified command or page.
+In **Quests**, open a quest and inspect **Proof**. The global owner can also expand **Lv** and choose **Proof** from an [Angel review](../../src/web/game/board/reviews.ts). A [passing check](../../deploy/tests/workspace-reviews.ts) cannot hide another linked failure or missing result. Each planned check needs [matching evidence](../../src/proven.ts). A saved picture can satisfy a picture request. [Proven](../../deploy/tests/quest-summary.ts) also requires a verified command or page.
 
 1. Each task specifies a result and a way to demonstrate it. Ichor collects the branches against current main and resolves conflicts before review. Builders finishing together can [share a fresh fetch](../../src/engine/part-refs.ts). Each result still uses its [own commit and merge base](../../deploy/tests/part-refs.ts). A builder needing new upstream work can receive it earlier.
 2. A [workshop](../../src/shop.ts) serializes heavy installs, builds, tests and browsers per server across workspaces, including after a restart. Release work takes priority. Up to six finished quests in a workspace can be [checked together](../../src/together.ts). When a batch fails, file names or smaller batches isolate the cause. The responsible agents get the failure in their own threads.
@@ -43,6 +43,14 @@ When an Angel reports a missing requirement and cites its proof, a [solo retry](
 
 Previously failing checks run first. If more commands remain than the worker can run at once, [recent timings from this workspace](../../src/proof-order.ts) help start longer checks earlier. [Slow retries](../../src/proving.ts) can run alongside short retries within the same capacity. The [ordering](../../deploy/tests/proof-order.ts) and [retry](../../deploy/tests/proof-retry-overlap.ts) tests check the limits and result order.
 
+### Quest 98 release evidence
+
+On December 27, 2026 the owner approved retiring the workspace map, its controls, settings, rendering and dedicated assets, and making God chat the workspace home. The decision preserves shared artwork and effects, drafts, historical records, owner data, access and release rules. It authorizes no data deletion or additional release privileges.
+
+1. After joining the tasks, regenerate the [reference](reference.md) with `bun deploy/product-docs.ts --write`. Record the joined commit, exact commands, exits and output for `bun x tsc --noEmit`, `bun run starts`, `bun deploy/tests/product-docs.ts`, `bun run check` and `bun run phone`.
+2. Run the [coverage check](../../deploy/tests/chat-home-coverage.ts) and [browser scenario](../../deploy/tests/chat-home-page.ts). Use `bun deploy/tests/chat-home-page.ts --capture=before` with the previous code and `bun deploy/tests/chat-home-page.ts --capture=after` on the joined version with identical fixtures. Run `bun deploy/tests/chat-home-page.ts` for assertions. Cover Chromium and WebKit at 360, 390 and 1440 px. Keep the old failures, paired captures and actual resource logs with the [source audit](../../deploy/tests/map-retirement.ts). Inspect requests during entry, idle loading, navigation, reconnect and old link redirects. Check Back, decisions, draft recovery, private priorities, estimates, review evidence and release recovery.
+3. An authorized worker who can view images inspects the pairs and `$HOME/ichor/shots/phone-sheet.png`. Record observations and gaps in real-device coverage. The Flash Angel independently exercises the flows and permission boundaries, using the recorded observations with the command evidence before the normal release gate.
+
 ## Compare estimates and completion time
 
 To check a [first estimate](quests.md#read-the-delivery-estimate), match the original deadline to the promised finish. Verified outcomes require evidence of live verification, a repository update or report publication as applicable. Keep those kinds separate. A push alone cannot establish a live finish.
@@ -68,7 +76,7 @@ In **Details**, a manual release approval shows who authorized the reviewed vers
 
 On a phone, the [release choices](../../src/web/game/quest/active.tsx) appear above the summary and priority when only approval remains. An offline warning or a failed or pending check stays above the choices. The [release card checks](../../deploy/tests/golive-card.ts) cover touch and desktop layouts.
 
-**Go live automatically** publishes after the Angel passes the quest. Set **Live version address** to verify deployment. The [Citadel](../../src/web/atlas/sheet.tsx) distinguishes automatic branch updates from verified deployments. A clean, passed quest can land immediately. When work conflicts, [release ordering](../../src/train.ts) coordinates the affected quests. Check the final combined commit, including any newer work that landed during review.
+**Go live automatically** publishes after the Angel passes the quest. Set **Live version address** to verify deployment. Check the release policy in [workspace progress](../../src/web/game/board/progress.tsx). For a failed push or deployment, open the quest’s **Details** and check the release history before retrying. The global owner can reach the same quest from **Lv → Delivery recovery → Recover delivery**. A passed review alone cannot confirm publication. A clean, passed quest can land immediately. When work conflicts, [release ordering](../../src/train.ts) coordinates the affected quests. Check the final combined commit, including any newer work that landed during review.
 
 For a repository with `deploy/starts.ts` or `scripts/starts.sh`, the start check and relevant tests run before review. The exact release commit must start. The [full check](../../src/after.ts) follows delivery and failures go privately to the owner. A failed background check does not automatically create a repair quest. Without a start check the full check stays before release.
 
