@@ -71,7 +71,13 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     const record = { ...data, key, token: newId() }
     let submitted = false
     const owns = () => pending()?.token === record.token
-    const guard = () => unchanged() && (owns() || (!submitted && !pending())) && allowed()
+    const guard = () => {
+      const recovery = task()?.providerRecovery
+      if (t?.run && !recovery) return false
+      if (recovery && (!recovery.token || recovery.token !== t?.providerRecovery?.token ||
+          recovery.phase !== "waiting" || recovery.why || (recovery.retryAt ?? 0) > Date.now())) return false
+      return unchanged() && (owns() || (!submitted && !pending())) && allowed()
+    }
     // A preflight lookup can itself be ambiguous. Pin that identity too.
     const uncertain = async () => {
       if (!pending() && current()) {
