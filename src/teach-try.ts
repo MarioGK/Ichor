@@ -57,7 +57,7 @@ export function readTryOutcome(p: Project, _wish: string, text: string):
     const what = typeof x?.what === "string" ? hide(x.what.replace(/\s+/g, " ").trim()).slice(0, MOST_WHAT) : ""
     if (!what) continue
     const files = Array.isArray(x?.files) ? x.files.filter((f): f is string => typeof f === "string").slice(0, 200) : []
-    const result = routeTask(p, { role: "builder", files, rule: plannedRule(rules, x?.rule) }, { small })
+    const result = routeTask(p, { role: "builder", title: what, files, rule: plannedRule(rules, x?.rule) }, { small })
     if ("wait" in result) return { kind: "wait", wait: result }
     parts.push({ what, model: result.model, rule: result.rule, stands: result.stands })
   }
