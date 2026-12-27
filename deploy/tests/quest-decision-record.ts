@@ -11,7 +11,6 @@ import { fakeTs } from "../fake-ts.ts"
 async function exercise(reload: boolean) {
   const { openStore, get, save, savePeople, listen, settled } = await import("../../src/store.ts")
   const { act, setQuestModel } = await import("../../src/quests.ts")
-  const { decisionActor } = await import("../../src/engine/decision-actor.ts")
   const { EVENTS } = await import("../../src/engine/record.ts")
   await openStore()
   const current = (id: string) => get("quest", id)!
@@ -19,6 +18,7 @@ async function exercise(reload: boolean) {
   const actions = (id: string) => entries(id).map(e => e.decision!.action)
   const original = { id: "pat", name: "Pat Lee", role: "project" }
   if (reload) {
+    const { decisionActor } = await import("../../src/engine/decision-actor.ts")
     assert.equal(current("release").state, "pushing")
     assert.deepEqual(entries("release"), [{
       what: "pushing", at: Number(process.env.ACCEPTED_AT), decision: { actor: original, action: "push" },
@@ -36,6 +36,18 @@ async function exercise(reload: boolean) {
     save("user", { id, name, role: id === "owner" ? "owner" : "guest", email: id + "@example.invalid", at: 1 })
   }
   savePeople("p", ["pat", "lee"], [], ["pat"])
+  let n = 0
+  const quest = (id: string, state: Quest["state"], events?: Quest["events"]) =>
+    save("quest", { id, project: "p", n: ++n, by: "lee", title: id, goal: id, state, at: Date.now(), round: 1, events })
+
+  // Exercise the same order on both revisions before loading the new snapshot helper.
+  const { orders } = await import("../../src/orders/quest.ts")
+  const approval = quest("approval", "asking")
+  orders.quest({ id: approval.id, what: "go" }, { id: "owner", owner: true, session: "fixture" })
+  assert.equal(current(approval.id).state, "working")
+  assert.deepEqual(actions(approval.id), ["go"], "Accepted plan approval must carry a human decision")
+
+  const { decisionActor } = await import("../../src/engine/decision-actor.ts")
   assert.equal(decisionActor("p", "missing"), undefined)
   assert.equal(decisionActor("other", "owner"), undefined)
   assert.equal(decisionActor("p", "other"), undefined)
@@ -47,9 +59,6 @@ async function exercise(reload: boolean) {
     assert.ok(actor)
     return { actor, action }
   }
-  let n = 0
-  const quest = (id: string, state: Quest["state"], events?: Quest["events"]) =>
-    save("quest", { id, project: "p", n: ++n, by: "lee", title: id, goal: id, state, at: Date.now(), round: 1, events })
   const plan = quest("plan", "asking", Array.from({ length: EVENTS }, () => ({ at: 1, what: "waits" })))
   const writes: Quest[] = []
   const off = listen(c => { if (c.kind === "quest" && "doc" in c && c.doc.id === plan.id) writes.push(c.doc) })
