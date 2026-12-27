@@ -86,11 +86,21 @@ await scenario("going live delivers on matching or later main commit, ignores no
     if (phase === "at timeout") gitCmd(["push", "-q", "origin", "HEAD:refs/heads/candidate"], tmpLater)
     const laterCommit = gitCmd(["rev-parse", "HEAD"], tmpLater).trim()
     runningCommit = laterCommit.slice(0, 9)
+    if (phase === "at timeout") {
+      // Cross the deadline inside the probe. Hold the next poll until main catches up.
+      const probe = c.probe.running
+      c.probe.running = async url => {
+        c.probe.running = probe
+        quests.liveTiming.pollMs = 30_000
+        quests.liveTiming.waitMs = 0
+        return probe(url)
+      }
+    }
     await c.waitUntil("the live host is ahead of main", () => !!c.store.get("quest", q2.id)?.why?.includes(runningCommit))
-    need(c.store.get("quest", q2.id)?.state === "going", "An unpublished descendant cannot confirm delivery.")
+    need(c.store.get("quest", q2.id)?.state === "going", "An unpublished descendant must remain pending until a poll starts at or after the deadline.")
     gitCmd(["push", "-q", "origin", "HEAD:refs/heads/main"], tmpLater)
     rmSync(tmpLater, { recursive: true, force: true })
-    if (phase === "at timeout") quests.liveTiming.waitMs = 0
+    quests.liveTiming.pollMs = 20
     const published = probes
     await c.waitUntil("rechecked the same live version", () => probes >= published + 5 || c.store.get("quest", q2.id)?.state === "delivered")
     need(c.store.get("quest", q2.id)?.state === "delivered", "The live commit reached main but verification kept the earlier negative result.")
