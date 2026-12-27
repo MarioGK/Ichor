@@ -9,7 +9,8 @@ import { useKeptText } from "../kept-text.ts"
 import { change, useLiveSlice } from "../live.ts"
 import { formatTodoDueWhyUi, formatTodoWhenUi, MAX_OPEN_TODOS, MAX_TODO_TEXT } from "../todo-display.ts"
 import { go } from "../ui.tsx"
-import type { AtlasModel, AtlasQuestPlace } from "./model.ts"
+import { etaSeenRef } from "../eta-seen.ts"
+import { shortEtaSeen, type AtlasModel, type AtlasQuestPlace } from "./model.ts"
 import type { NeedEntry } from "./needs.tsx"
 import css from "./map-priorities.css" with { type: "text" }
 
@@ -123,11 +124,16 @@ export function MapPrioritiesView({ project, model, needs, onSelectQuest, me, ..
         const status = needs.some(need => need.id === id && need.kind === "question") ? "Question"
           : project.archived || q.needs ? glance.state : q.sub
         const percent = Math.round(glance.progress * 100)
+        const seen = isOwner(me) && status === q.sub ? shortEtaSeen(q.eta, id) : undefined
+        const shown = seen && status.endsWith(seen.text) ? seen : undefined
+        const statusText = shown
+          ? <>{status.slice(0, status.length - shown.text.length)}<span ref={etaSeenRef(shown.quest, shown.form, shown.text)}>{shown.text}</span></>
+          : status
         return <Button key={id} full data-panel-row={id} data-priority-id={id} data-place={id} data-tone={glance.tone}
           title={title} feelKind="open" onClick={() => onSelectQuest(id)}
           icon={<SigilFrame kind="quest" size={36} quest={glance} tone={glance.tone} />}>
           <span className="atlas-priority-title">{title}</span>
-          <span className="atlas-priority-meta"><b>#{n}</b><span>{status}</span><strong>{percent}%</strong></span>
+          <span className="atlas-priority-meta"><b>#{n}</b><span>{statusText}</span><strong>{percent}%</strong></span>
           <Meter size="sm" value={glance.progress} tone={glance.tone} />
         </Button>
       })}

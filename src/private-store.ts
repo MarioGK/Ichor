@@ -38,6 +38,7 @@ const revs = new Map<string, number>()
 
 let last = 0
 const newRev = () => (last = Math.max(Date.now() * 1000, last + 1))
+let creating = 0
 const wrong = (e: SdkError) => `${e.code}: ${e.message}`
 
 function tableMap(ns: string): Map<string, Record<string, unknown>> {
@@ -107,6 +108,52 @@ export function privateTable<T extends Record<string, unknown>>(ns: string): Pri
   }
 }
 
+/** Use a dedicated key for immutable records. Ordinary set/del remain explicit replacements/removals. */
+export async function createPrivateOnce<T extends Record<string, unknown>>(ns: string, id: string, value: T): Promise<T> {
+  const table = privateTable<T>(ns)
+  const docId = docIdOf(ns, id)
+  const candidate = JSON.parse(JSON.stringify(value)) as T
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) throw new Error("Invalid private value")
+  if (!db) {
+    const existing = table.get(id)
+    if (existing) return structuredClone(existing)
+    take(docId, { ns, k: id, v: candidate, rev: newRev() })
+    return structuredClone(candidate)
+  }
+
+  creating++
+  try {
+    // A queued put is still speculative, and a queued delete must finish before reuse.
+    const deadline = Date.now() + 5_000
+    while (pending.has(docId)) {
+      if (Date.now() >= deadline) throw new Error("Pending private write did not settle")
+      await Bun.sleep(20)
+    }
+    const previous = revs.get(docId)
+    const row = { ns, k: id, v: candidate, rev: newRev() }
+    // Same explicit-ID Create and duplicate status as the SDK's jobs queue.
+    const result = await db.transaction(tx => { tx.create(PRIVATE_COLLECTION, row, { id: docId }) })
+    let winner: Record<string, unknown> = row
+    if (!result.ok) {
+      if (result.error.status !== 409) throw new Error(wrong(result.error))
+      const stored = await db.collection(PRIVATE_COLLECTION).get(docId, freshRead)
+      if (!stored.ok) throw new Error(wrong(stored.error))
+      winner = stored.data.data
+    }
+    const v = winner.v
+    if (winner.ns !== ns || winner.k !== id || !v || typeof v !== "object" || Array.isArray(v)
+      || typeof winner.rev !== "number" || !(winner.rev > 0)) throw new Error("Invalid private document")
+    // A remote winner can predate a local tombstone. Respect mutations made during the request.
+    if (revs.get(docId) === previous && !pending.has(docId)) {
+      revs.delete(docId)
+      take(docId, winner)
+    }
+    return structuredClone(v) as T
+  } finally {
+    creating--
+  }
+}
+
 function take(docId: string, data: Record<string, unknown>) {
   const ns = data.ns, k = data.k, v = data.v
   if (typeof ns !== "string" || typeof k !== "string" || typeof v !== "object" || v === null || Array.isArray(v)) return
@@ -146,14 +193,17 @@ export function takePrivateEvent(e: CollectionChangeEvent<Record<string, unknown
 
 export async function loadPrivate() {
   if (!db) return
-  const seen = new Set<string>(), began = last, writing = pending.keys()
+  // Only evict entries unchanged since this scan began, regardless of writer clock.
+  const unseen = new Map(keyOfDoc)
+  const writing = pending.keys()
+  for (const docId of writing) unseen.delete(docId)
   for await (const r of db.collection(PRIVATE_COLLECTION).query().limit(500).includeTotal(false).streamItems()) {
     if (!r.ok) throw new Error(`TerraScale does not give ${PRIVATE_COLLECTION}: ${wrong(r.error)}`)
-    seen.add(r.data.id)
+    unseen.delete(r.data.id)
     if (!writing.has(r.data.id) || pending.has(r.data.id)) take(r.data.id, r.data.data)
   }
-  for (const docId of [...keyOfDoc.keys()]) {
-    if (!seen.has(docId) && !writing.has(docId) && !pending.has(docId) && (revs.get(docId) ?? 0) <= began) forget(docId)
+  for (const [docId, ref] of unseen) {
+    if (keyOfDoc.get(docId) === ref && !pending.has(docId)) forget(docId)
   }
 }
 
@@ -172,7 +222,7 @@ export async function openPrivateStore() {
   pending.start(terraStorage(db))
 }
 
-export const privateWritesPending = () => pending.size > 0
+export const privateWritesPending = () => pending.size > 0 || creating > 0
 
 /** Waits until all pending private writes have been flushed to TerraScale. */
 export async function settledPrivate(ms = 5_000) {

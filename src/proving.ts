@@ -1235,7 +1235,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { freshRun?: string; quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { freshRun?: string; quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause; owner?: boolean } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -1341,7 +1341,9 @@ export async function prove(
       spec: RunSpec
     }
     type EntryResult = { proof: Proof; retry?: RetrySpec } | { wait: string; cause?: WaitCause }
-    const tooLong = (w: Prove, ...runs: (ProofRun | undefined)[]) => x.most !== undefined && x.most <= limitSeconds(w) && runs.some(o => o?.late)
+    const cutoff = (w: Prove) => w.run && w.minutes && x.fullMinutes?.has(w.run) ? Infinity : x.most ?? Infinity
+    const bounded = (w: Prove) => cutoff(w) <= limitSeconds(w)
+    const tooLong = (w: Prove, ...runs: (ProofRun | undefined)[]) => bounded(w) && runs.some(o => o?.late)
     // A workshop cutoff cannot establish that the old code fails, even if a retry now passes.
     const assess = (what: Prove, now: ProofRun, before?: ProofRun) =>
       !nowFailed(what, now) && tooLong(what, before)
@@ -1360,7 +1362,7 @@ export async function prove(
           return { proof }
         }
         const cmd = w.run
-        const lim = Math.min(x.most ?? Infinity, limitSeconds(w))
+        const lim = Math.min(cutoff(w), limitSeconds(w))
         const expectedExit = w.exit ?? 0
         const pathErr = pathErrors.get(i)
         if (pathErr) {
@@ -1409,7 +1411,7 @@ export async function prove(
           cmd,
           limitSec: lim,
           expectedExit,
-          bounded: x.most !== undefined && x.most <= limitSeconds(w),
+          bounded: bounded(w),
         }
 
         if (w.before && x.bases?.[i] === "") {

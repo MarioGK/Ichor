@@ -1,4 +1,5 @@
 /** Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs. */
+import { angelProofMinutes } from "../angel-proof-minutes.ts"
 import { checkKey, coveredChecks, mergedPlan } from "../merged-checks.ts"
 import { ichorRepo, repoKey } from "../suggest.ts"
 import { ICHOR_TSC_ID, needsIchorTypecheck, runIchorTypecheck, sameGitObjectFormat, validIchorTypecheck } from "../ichor-typecheck.ts"
@@ -163,10 +164,11 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
       if (live(q)) save("quest", { ...fresh(q)!, proofs: all_.get(id) } as Kept)
     }
   }
+  const fullMinutes = angelProofMinutes(group, landing)
   show()
   const retry = !landing && group.length === 1 ? group[0]?.mainProofRetry : undefined
   const freshRun = retry?.commit === j.head ? retry.run : undefined
-  const res = await prove(p, { freshRun, quest: group[0]!.id, commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, ...(j.main && { main: j.main, news }), onUpdate: show })
+  const res = await prove(p, { freshRun, quest: group[0]!.id, commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show })
   if ("wait" in res) return res
   const shared = share(res.proofs)
   if (typecheck) {
