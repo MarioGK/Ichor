@@ -146,6 +146,11 @@ const allPrompts = {
   judge: prompts.judge(project, quest, { tasks: [builder], files: "", proofs: formatted }),
 }
 
+for (const plan of [allPrompts.leader, allPrompts.replan]) {
+  need(plan.includes("approval required before implementation") && plan.includes("Release approval is separate"),
+    "A later release decision must not block an authorized repair plan")
+}
+
 // 3. No prompt asks for checks written by an agent.
 for (const [name, text] of Object.entries(allPrompts)) {
   need(!text.includes('"checks":'), `Prompt "${name}" must not ask for agent-written "checks":\n${text}`)

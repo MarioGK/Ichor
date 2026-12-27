@@ -69,6 +69,8 @@ export function parseWhen(v: unknown): When {
 
 /** Creates or updates a habit from a trusted owner order or God action. */
 export function setHabit(x: Record<string, unknown>, ownerId: string, now = Date.now()): Habit {
+  // Once restricted, editing a schedule must never grant it general God commands.
+  const guard = x.tidyOnly === true ? { tidyOnly: true as const } : {}
   if (x.id !== undefined) {
     if (typeof x.id !== "string" || !ID.test(x.id)) return no("There is no such routine.")
     const old = get("habit", x.id) ?? no("There is no such routine.")
@@ -80,7 +82,7 @@ export function setHabit(x: Record<string, unknown>, ownerId: string, now = Date
     const turnedOn = !old.on && on
     const next = !on ? undefined : (turnedOn || scheduleChanged || old.next === undefined) ? nextRun(when, tz, now) : old.next
     const skipped = !on || turnedOn || scheduleChanged ? undefined : old.skipped
-    return save("habit", { ...old, model: scheduleModel(x.model, old.model), text, on, tz, when, next, skipped })
+    return save("habit", { ...old, ...guard, model: scheduleModel(x.model, old.model), text, on, tz, when, next, skipped })
   }
   if (typeof x.project !== "string" || !ID.test(x.project)) return no("There is no such workspace.")
   const p = get("project", x.project) ?? no("There is no such workspace.")
@@ -90,7 +92,7 @@ export function setHabit(x: Record<string, unknown>, ownerId: string, now = Date
   const when = parseWhen(x.when)
   const on = x.on !== undefined ? (typeof x.on === "boolean" ? x.on : no("That is a yes or a no.")) : true
   const next = on ? nextRun(when, tz, now) : undefined
-  return save("habit", { id: newId(), project: p.id, model: scheduleModel(x.model), text, by: ownerId, on, tz, when, at: now, next })
+  return save("habit", { ...guard, id: newId(), project: p.id, model: scheduleModel(x.model), text, by: ownerId, on, tz, when, at: now, next })
 }
 
 export function removeHabit(habitId: string) {

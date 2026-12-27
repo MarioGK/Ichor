@@ -46,6 +46,7 @@ When you refine an open quest, by number or by replying to it, the change belong
 | “Update Q42 to cover Safari, don't create a new quest” | Add “cover Safari” to quest 42. Keep the full message in its history. |
 | “Add a page for Q3 results” or “Build a dashboard similar to Q42” | Handle the new request normally. The number identifies results or an example. |
 | “Make this button larger” without a reply | Handle the button request without asking which quest you mean. |
+| Reply “Make this one bigger” to your own single picture | The [request check](../../src/god/apply-refinement.ts) can use the picture directly. [Reply checks](../../deploy/tests/reply.ts) keep clarification for competing attachments. |
 | Reply to quest 42 with “also cover Safari” or “update it to cover Safari” | Apply the addition to quest 42, not a new quest. |
 | “Make the search button bigger” again | Point back to the matching quest; a repeat does not create a twin. |
 | “Also make its tap area taller” while work is open | Improve the existing wish once and preserve the previous wording and author. |
