@@ -220,10 +220,10 @@ export function useBoardData(input: UseBoardDataInput) {
 
   const telemetry = useMemo(() => {
     if (guest) return undefined
+    const scopedQuests = project ? quests.filter(q => q.project === project.id) : quests
     return computeBoardTelemetry({
-      quests,
+      quests: scopedQuests,
       tasksByQuest,
-      servers,
       project,
       notes,
       usualMap: project ? usualByProject.get(project.id) : undefined,
@@ -233,7 +233,7 @@ export function useBoardData(input: UseBoardDataInput) {
       routines,
       now: refNow,
     })
-  }, [guest, quests, tasksByQuest, servers, project, notes, usualByProject, etaModelByProject, scope.agents, scope.runningQuests, routines, refNow])
+  }, [guest, quests, tasksByQuest, project, notes, usualByProject, etaModelByProject, scope.agents, scope.runningQuests, routines, refNow])
 
   const leaderOptions = useMemo(() => {
     if (guest) return []
