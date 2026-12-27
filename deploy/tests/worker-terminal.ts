@@ -175,8 +175,8 @@ try {
   status = "completed"
   console.log("The running turn stayed owned. Once failed, its late edit was preserved and one retry was queued.")
   parking.mockRestore()
-  const { recordCopies, protectedDisk } = await import("../../src/worker-backup.ts")
-  const { terminalRevision } = await import("../../src/engine/worker-terminal.ts")
+  const { backupBeforeSleep, recordCopies, protectedDisk } = await import("../../src/worker-backup.ts")
+  const { queuedWait, terminalRevision } = await import("../../src/engine/worker-terminal.ts")
   const rental = save("server", { ...s, rented: { instance: "fake", state: "awake", made: 1, project: p.id } })
   save("task", t)
   assert.ok(protectedDisk(s.id))
@@ -185,12 +185,25 @@ try {
   assert.equal(blocked.ok, true, blocked.why)
   assert.equal(blocked.copies, undefined, "queued follow-up still owns the work, even after a successful backup")
   db.exec("DELETE FROM orchestration_v2_projection_runs WHERE run_id='pending'")
-  const done = await t3.park(rental)
+  let callsToSave = 0
+  const saveWork = () => ++callsToSave === 1 ? Promise.resolve(blocked) : t3.park(rental)
+  assert.equal(await backupBeforeSleep(rental, saveWork, () => false), blocked)
+  assert.equal(callsToSave, 1, "forced sleep never waits for a queued provider")
+  callsToSave = 0
+  const done = await backupBeforeSleep(rental, saveWork, () => true)
+  assert.equal(callsToSave, 2)
+  callsToSave = 0
+  assert.equal(await backupBeforeSleep(rental, async () => { callsToSave++; return blocked }, () => true), blocked)
+  assert.equal(callsToSave, 2, "a stuck queue must not keep a paid machine awake")
   assert.equal(done.ok, true, done.why)
   assert.equal(done.copies?.length, 1)
   const sleeping = save("server", { ...rental, on: false, load: undefined, rented: { ...rental.rented!, state: "asleep", idle_since: 42 } })
-  recordCopies(rental, done.copies!)
   resetTaskForRetry(t)
+  assert.match(queuedWait(part())!.wait, /asleep without a verified backup/)
+  assert.ok(protectedDisk(s.id))
+  recordCopies(rental, done.copies!)
+  assert.equal(queuedWait(part()), undefined)
+  console.log("One bounded idle recheck. Forced sleep never delayed. Missing receipt kept the disk and exposed the wait.")
   asleep = true
   const calls = reads
   assert.equal(await terminalRevision(p, part()), done.copies![0]!.commit)

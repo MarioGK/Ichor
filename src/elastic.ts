@@ -32,7 +32,7 @@ import { shopServers, shopBusy, shopJobs, shopOpen, shopWaiting } from "./shop.t
 import * as skills from "./skills.ts"
 import { all, get, remove, save, secret } from "./store.ts"
 import { park, stop } from "./t3.ts"
-import { protectedDisk, recordCopies, type Backup } from "./worker-backup.ts"
+import { backupBeforeSleep, protectedDisk, recordCopies, type Backup } from "./worker-backup.ts"
 import type { Project, Server, Settings } from "./types.ts"
 
 export { defaults } from "./rent-money.ts"
@@ -743,7 +743,10 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
   if (s.rented.state === "awake") {
     // Saving the work is Ichor's own step, also when the machine's token is refused already.
     const pass = { origin, token: relay.issue(s.rented.instance, "park", patience + 60_000) }
-    const r = await Promise.race([park(s, pass).catch(e => ({ ok: false, why: why(e) })), Bun.sleep(patience).then(() => ({ ok: false, why: "Saving the work took too long." }))])
+    const deadline = Date.now() + patience
+    const backup = backupBeforeSleep(s, () => park(s, pass), () =>
+      how === "idle" && !halted && Date.now() < deadline && !inUse(id))
+    const r = await Promise.race([backup.catch(e => ({ ok: false, why: why(e) })), Bun.sleep(patience).then(() => ({ ok: false, why: "Saving the work took too long." }))])
     relay.revoke(s.rented.instance, "park")
     if (r.ok && "copies" in r && r.copies) copies = r.copies
     unsaved = r.ok ? undefined : `It is kept: ${r.why ?? "its work could not be saved."}`

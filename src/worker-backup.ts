@@ -25,6 +25,23 @@ export function backupCandidates(s: Server) {
 }
 
 export type Backup = { task: string; branch: string; thread: string; commit: string }
+
+/** A successful Git upload can precede the final turn ending. Allow one
+ * recheck inside the existing sleep deadline. Never wake the worker. */
+export async function backupBeforeSleep<T extends { ok: boolean; copies?: Backup[] }>(
+  s: Server, saveWork: () => Promise<T>, recheck: () => boolean,
+) {
+  const missing = (r: T) => backupCandidates(s).some(t =>
+    !r.copies?.some(c => c.task === t.task && c.thread === t.thread && c.branch === t.branch))
+  const first = await saveWork()
+  if (!first.ok || !missing(first) || !recheck()) return first
+  await Bun.sleep(2_000)
+  const now = get("server", s.id)?.rented
+  if (!recheck() || now?.state !== "awake" || now.instance !== s.rented?.instance ||
+      now.made !== s.rented?.made || !missing(first)) return first
+  return saveWork()
+}
+
 export function recordCopies(s: Server, copies: Backup[]) {
   const rental = get("server", s.id)?.rented
   if (!rental?.idle_since || rental.state !== "asleep" || rental.instance !== s.rented?.instance || rental.made !== s.rented.made) return
