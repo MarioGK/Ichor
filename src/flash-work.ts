@@ -15,13 +15,13 @@ export function safeFlashPath(path: string): boolean {
 }
 
 export function textWork(t: Partial<Task>, q: Partial<Quest>): boolean {
+  if (t.role === "repair" || ("merge" in t && t.merge) || ("retryMerge" in t && t.retryMerge)) return false
   if (q.media?.length) return false
   const work = [t.title, t.brief, t.done_means].filter(Boolean).join("\n") || [q.title, q.goal].join("\n")
   return !media.test(work.replace(/\b(?:the )?Angel (?:will |can |to )?(?:verify|check|review|inspect|capture|collect)\b[^.;\n]*/gi, ""))
 }
 
 export function flashWork(t: Partial<Task>, q: Partial<Quest>): boolean {
-  if (t.role === "repair" || ("merge" in t && t.merge) || ("retryMerge" in t && t.retryMerge)) return false
   if (!textWork(t, q)) return false
   const files = t.files ?? []
   if (files.length > 4 || !files.every(safeFlashPath)) return false
