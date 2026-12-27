@@ -49,6 +49,11 @@ try {
     assert(!valid([proof], commit, other))
     assert(!valid([proof], mixed, tree))
     assert(!valid([proof], commit, mixed))
+    // Independent compiler runs never check out a comparison main.
+    for (const comparisonMain of [mixed, other]) {
+      assert(!valid([{ ...proof, now: { ...now, comparisonMain } }], commit, tree),
+        `Accepted a ${width}-digit compiler receipt with an unrelated ${comparisonMain.length}-digit comparison commit`)
+    }
     for (const patch of [{ key: "fake" }, { cache: "store" }, { reused: true }, { last: "changed" }, { out: "another" },
       { server: "another" }, { at: now.at + 1 }, { ms: now.ms + 1 }, { code: 1 }, { late: true }, { error: "lost" }]) {
       assert(!valid(JSON.parse(JSON.stringify([{ ...proof, now: { ...now, ...patch } }])), commit, tree))
