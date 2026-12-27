@@ -51,6 +51,7 @@ export const ORDERS = {
   "people.unadd": projectOwner("project", "project", "email"),
   "people.remove": projectOwner("project", "project", "user"),
   "people.role": owner,
+  "people.inviteOwner": owner,
 } as const satisfies Record<string, Right>
 export type OrderName = keyof typeof ORDERS
 

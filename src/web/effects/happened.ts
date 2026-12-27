@@ -23,8 +23,15 @@ export function streakOf(q: Quest, quests: Iterable<Quest>): number {
 export const tellsStreak = (n: number) => n === 3 || (n > 3 && n % 5 === 0)
 
 export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<Quest>, leaderName?: string): MomentDetail[] {
-  const at = { questId: q.id, project: q.project, questN: q.n, questTitle: q.title }, list: MomentDetail[] = []
-  const taken = () => list.push({ ...at, name: "taken", leaderId: q.hero, leaderName })
+  const at = {
+    questId: q.id,
+    project: q.project,
+    questN: q.n,
+    questTitle: q.title,
+    ...(q.hero ? { leaderId: q.hero } : {}),
+    ...(leaderName ? { leaderName } : {}),
+  }, list: MomentDetail[] = []
+  const taken = () => list.push({ ...at, name: "taken" })
   if (!old) {
     // Already-running and completed quests can arrive in a backfill.
     if (q.state === "posted") list.push({ ...at, name: "posted" })
@@ -34,7 +41,9 @@ export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<
     if (old.state !== "judging" && q.state === "judging") list.push({ ...at, name: "judge" })
     if (old.state === "judging" && q.state === "working") list.push({ ...at, name: "back" })
     if (old.state === "judging" && (q.state === "push?" || q.state === "pushing")) list.push({ ...at, name: "passed" })
-    if ((old.state !== "asking" && q.state === "asking") || (old.state !== "push?" && q.state === "push?")) list.push({ ...at, name: "asks", why: q.why })
+    if ((old.state !== "asking" && q.state === "asking") || (old.state !== "push?" && q.state === "push?")) {
+      list.push({ ...at, name: "asks", why: q.why, decision: q.state === "push?" ? "release" : "plan" })
+    }
     if (old.state !== "stuck" && q.state === "stuck") list.push({ ...at, name: "stuck", why: q.why })
     // What was open and is not any more is healed; what is open now and was not is a new wound.
     const before = open(old.findings), after = open(q.findings)
@@ -43,7 +52,7 @@ export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<
     if (found) list.push({ ...at, name: "wound", count: found })
   }
   if (q.state === "delivered" && old?.state !== "delivered") {
-    list.push({ ...at, name: "delivered", ended: q.ended, delivery: true })
+    list.push({ ...at, name: "delivered", ended: q.ended, delivery: true, ...(q.report ? { report: true } : {}) })
     const n = q.report ? 0 : streakOf(q, quests)
     if (tellsStreak(n)) list.push({ ...at, name: "streak", count: n })
   }
@@ -54,7 +63,15 @@ export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<
 export function taskMoments(old: Task | undefined, t: Task, q: Quest | undefined, parts: readonly Task[]): MomentDetail[] {
   if (old?.state === "done" || t.state !== "done") return []
   const last = parts.length > 1 && parts.every(p => p.id === t.id || p.state === "done")
-  return [{ name: last ? "task" : "vein", questId: t.quest, project: q?.project, questN: q?.n, taskN: t.n, taskTitle: t.title }]
+  return [{
+    name: last ? "task" : "vein",
+    questId: t.quest,
+    project: q?.project,
+    questN: q?.n,
+    ...(q?.title ? { questTitle: q.title } : {}),
+    taskN: t.n,
+    taskTitle: t.title,
+  }]
 }
 
 export function leaderMoments(old: Leader | undefined, l: Leader): MomentDetail[] {
