@@ -180,17 +180,89 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .people-guide { display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: 1px solid var(--seam); border-radius: var(--round); background: var(--plate-2); font-size: var(--size-2); color: var(--text-2); line-height: 1.4; overflow-wrap: anywhere }
 .people-guide p { margin: 0 }
 .people-guide strong { color: var(--text) }
-.people-identity { min-width: 0; overflow-wrap: anywhere }
+.st-list.people-section > li.people-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) minmax(0, auto);
+  grid-template-areas: "avatar identity role remove";
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--seam);
+  border-radius: var(--round);
+  background: var(--ground);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.people-avatar { grid-area: avatar; display: inline-flex; align-items: center; justify-content: center; flex: none }
+.people-identity { grid-area: identity; display: grid; gap: var(--space-half); min-width: 0; overflow-wrap: anywhere }
 .people-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0 }
-.people-name-row b { overflow-wrap: anywhere; min-width: 0 }
+.people-name-row b { overflow-wrap: anywhere; min-width: 0; font-size: var(--size-3); font-weight: 600; color: var(--text); line-height: 1.3 }
+.people-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-half) var(--space-2); font-size: var(--size-2); color: var(--text-2); line-height: 1.35; min-width: 0; overflow-wrap: anywhere }
+.people-email { color: var(--text-2); overflow-wrap: anywhere; min-width: 0 }
+.people-presence { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--done); font-weight: 600; white-space: nowrap }
+.people-presence-dot { width: 8px; height: 8px; border-radius: var(--round); background: var(--done); flex: none }
+.people-meta-note { color: var(--dim) }
 .people-section > li[data-global-owner] { border-color: var(--seam-2); background: var(--plate-2) }
-.people-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0 }
-.people-actions :is(button, .button) { min-height: var(--tap); min-width: var(--tap) }
+.people-section > li[data-invite] { border-style: dashed; border-color: var(--seam-2); background: var(--plate) }
+.people-role-col { grid-area: role; display: flex; align-items: center; justify-content: flex-end; min-width: 0 }
+.people-role-group {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: var(--space-half);
+  gap: var(--space-half);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  min-width: 0;
+}
+.people-role-choice {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap);
+  min-width: calc(var(--tap) + var(--space-4));
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--round);
+  background: transparent;
+  color: var(--text-2);
+  font: 600 var(--size-2)/1 var(--font-body);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--move-fast), border-color var(--move-fast), color var(--move-fast);
+}
+.people-role-choice:hover:not([aria-pressed="true"], :disabled) { background: var(--raise); color: var(--text) }
+.people-role-choice[aria-pressed="true"] {
+  background: var(--mine);
+  border-color: var(--mine-seam);
+  color: var(--text);
+  cursor: default;
+  box-shadow: inset 0 -2px var(--bright);
+}
+.people-role-choice[aria-pressed="true"][data-role-option="owner"] {
+  background: var(--raise);
+  border-color: var(--seam-2);
+  color: var(--text);
+  box-shadow: inset 0 -2px var(--text);
+}
+.people-role-choice:disabled { opacity: 0.6; cursor: not-allowed }
+.people-remove {
+  grid-area: remove;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 112px;
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--seam);
+}
+.people-remove-empty { visibility: hidden; pointer-events: none; border-left-color: transparent }
+.people-remove :is(button, .button) { min-height: var(--tap); min-width: var(--tap); white-space: nowrap }
 .people-invite-form { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--space-2) }
 .people-invite-form input[type="email"] { flex: 1 1 200px; min-width: 0; min-height: var(--tap); font-size: var(--size-4) }
 .people-role-select { flex: 0 0 auto; min-width: 112px; min-height: var(--tap); font-size: var(--size-4) }
 .people-invite-form .go { flex: 0 0 auto; min-height: var(--tap); min-width: var(--tap) }
-.people-invite-form :is(input, select, button):focus-visible, .people-actions :is(button, .button):focus-visible { outline: 2px solid var(--bright); outline-offset: 2px }
+.people-invite-form :is(input, select, button):focus-visible, .people-role-choice:focus-visible, .people-remove :is(button, .button):focus-visible { outline: 2px solid var(--bright); outline-offset: 2px }
 .people-confirm-body { display: grid; gap: var(--space-3); min-width: 0; overflow-wrap: anywhere }
 .people-confirm-facts { display: grid; gap: var(--space-2); margin: 0 }
 .people-confirm-facts > div { display: grid; gap: var(--space-half); padding: var(--space-2) var(--space-3); border: 1px solid var(--seam); border-radius: var(--round); background: var(--ground); min-width: 0 }
@@ -198,3 +270,27 @@ a.st-hit:hover, a.st-hit:focus-visible { border-color: var(--seam-2); background
 .people-confirm-facts dd { margin: 0; font-size: var(--size-3); color: var(--text); overflow-wrap: anywhere; line-height: 1.4 }
 .people-confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2) }
 .people-confirm-actions :is(button, .button) { min-height: var(--tap); min-width: var(--tap) }
+@media (max-width: 720px) {
+  .st-list.people-section > li.people-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "avatar identity"
+      "role role"
+      "remove remove";
+    align-items: start;
+    gap: var(--space-2) var(--space-2);
+  }
+  .people-avatar { padding-top: var(--space-half) }
+  .people-role-col { justify-content: flex-start }
+  .people-role-group { width: 100% }
+  .people-role-choice { min-width: var(--tap); padding-inline: var(--space-2) }
+  .people-remove {
+    min-width: 0;
+    justify-content: flex-end;
+    padding-left: 0;
+    padding-top: var(--space-2);
+    border-left: 0;
+    border-top: 1px solid var(--seam);
+  }
+  .people-remove-empty { display: none }
+}
