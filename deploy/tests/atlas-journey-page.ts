@@ -55,6 +55,24 @@ async function film(page: Page, name: string, scenario: () => Promise<void>) {
     const recorder = new MediaRecorder(canvas.captureStream(15), {mimeType:"video/webm;codecs=vp8",videoBitsPerSecond:4000000})
     const parts = []
     recorder.ondataavailable = e => parts.push(e.data)
+    // Screenshot transport can outlast a short walk. Measure one continuous
+    // transition in browser frames so three stationary updates cannot pass.
+    window.walks = []
+    document.addEventListener("transitionrun", e => {
+      const party = e.target
+      if (e.propertyName !== "offset-distance" || !party.matches(".atlas-journey")) return
+      const positions = new Set()
+      walks.push(positions)
+      const sample = () => {
+        if (!party.isConnected || !party.hasAttribute("data-walking")) return
+        const box = party.getBoundingClientRect()
+        const area = party.closest(".atlas-stage").getBoundingClientRect()
+        if (box.left >= area.left && box.right <= area.right && box.top >= area.top && box.bottom <= area.bottom)
+          positions.add(Math.round(box.x)+","+Math.round(box.y))
+        requestAnimationFrame(sample)
+      }
+      sample()
+    })
     window.frame = async src => {
       const img = new Image()
       img.src = "data:image/jpeg;base64," + src
@@ -92,24 +110,17 @@ async function film(page: Page, name: string, scenario: () => Promise<void>) {
     recorder.start()
   })()`)
   let done = false, frames = 0
-  const walked = new Map<string,Set<string>>()
   const capture = async () => {
     while (!done) {
       const { data } = await page.cdp("Page.captureScreenshot", { format: "jpeg", quality: 89 })
       await page.eval(`frame("${data}")`)
-      if (frames++ % 2 === 0) {
-        for (const row of await audit(page)) {
-          const key = row.id+"/"+row.leg
-          const positions = walked.get(key) ?? new Set<string>()
-          positions.add(Math.round(row.x)+","+Math.round(row.y))
-          walked.set(key,positions)
-        }
-      }
+      if (frames++ % 2 === 0) await audit(page)
       await Bun.sleep(55)
     }
   }
   await Promise.all([capture(), scenario().finally(() => { done = true })])
-  assert.ok([...walked.values()].some(positions=>positions.size>=3), name+" no visible walk between updates")
+  const walks = await page.eval<number[]>("walks.map(positions=>positions.size)")
+  assert.ok(walks.some(count=>count>=3), name+" no visible walk between updates "+JSON.stringify(walks))
   assert.ok(frames >= 20, name + " too few captured frames")
   const length = await page.eval<number>("finish()")
   const chunks: Buffer[] = []
@@ -339,16 +350,29 @@ async function journeys(page: Page, width: number) {
           await page.press("Escape")
         }
         if (record) await Bun.sleep(900)
+        // On short approaches the last work updates can share the same safe stop.
+        // Finish the first pair before starting the next, so the crew can advance
+        // without needing extra space behind it on the narrow part of the road.
         live.say("task",part(n,1,"running",{run:run("builder-"+n)}))
         live.say("task",part(n,2,"running",{run:run("helper-"+n)}))
+        live.say("task",part(n,3,"waiting"))
+        live.say("task",part(n,4,"waiting"))
         change("working","begun",{hero:"Ada"})
-        const start = await expect("working","outbound",35)
+        const start = await expect("working","outbound",24)
         assert.ok(start.feet.length>=3,name+" Leader and two builders")
         await caption("Working")
         live.change("task","t"+n+"-1",{state:"done"})
-        await expect("working","outbound",57)
+        await expect("working","outbound",34)
         if (record) await Bun.sleep(1300)
         live.change("task","t"+n+"-2",{state:"done"})
+        await expect("working","outbound",45)
+        if (record) await Bun.sleep(1300)
+        live.change("task","t"+n+"-3",{state:"running",run:run("second-builder-"+n)})
+        live.change("task","t"+n+"-4",{state:"running",run:run("second-helper-"+n)})
+        await expect("working","outbound",57)
+        if (record) await Bun.sleep(1300)
+        live.change("task","t"+n+"-3",{state:"done"})
+        live.change("task","t"+n+"-4",{state:"done"})
         await expect("working","outbound",78)
         if (record) await Bun.sleep(1500)
         const review = async (round: number) => {
@@ -361,11 +385,11 @@ async function journeys(page: Page, width: number) {
         if (repair) {
           const finding = {n:1,weight:"must",rounds:[1],open:true,text:"Beacon is dark"}
           change("working","back",{round:2,judge:undefined,findings:[finding]})
-          live.say("task",part(n,3,"running",{role:"repair",run:run("repair")}))
+          live.say("task",part(n,5,"running",{role:"repair",run:run("repair")}))
           await expect("working","repair")
           await page.waitFor('document.querySelector(".atlas-cathedral")?.dataset.failed==="1"')
           await caption("Working",2)
-          live.change("task","t2-3",{state:"done"})
+          live.change("task","t2-5",{state:"done"})
           await review(2)
           live.change("quest",id,{findings:[{...finding,open:false}]})
         }
@@ -403,7 +427,7 @@ async function journeys(page: Page, width: number) {
       await Bun.sleep(500)
       assert.equal(await page.eval(arrivals),0)
       live.drop("quest",id)
-      for (let i=1;i<=(repair?3:2);i++) live.drop("task","t"+n+"-"+i)
+      for (let i=1;i<=(repair?5:4);i++) live.drop("task","t"+n+"-"+i)
     }
   } finally { live.close() }
 }
