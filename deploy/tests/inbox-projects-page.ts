@@ -57,8 +57,11 @@ async function journey(page: BrowserPage, app: IchorServer, width: number) {
          tabs.map(t => t.querySelector(".gk-tab-count")?.textContent).join() === "${counts.join()}"`
       : '!one(".ib-filters")'}`, `cards [${expected}], tabs [${counts ?? ""}], selected ${selected}`)
   }
-  const badge = (n: number) => wait(`option("") === "All projects (${n})" && ${n
-    ? `badges.some(b => b.getClientRects().length) && badges.every(b => b.textContent === "${n}")`
+  // On phones the bottom bar and rail hide while a text field has focus, so the badge
+  // elements stay in the DOM with their counts but have no visible rect.
+  const badge = (n: number, whileTyping = false) => wait(`option("") === "All projects (${n})" && ${n
+    ? `${whileTyping ? "badges.length > 0" : "badges.some(b => b.getClientRects().length)"} &&
+       badges.every(b => b.textContent === "${n}")`
     : "badges.length === 0"}`, "global Inbox count " + n)
   const key = async (key: string, index: number) => {
     await run(`const tab = one('.ib-filters [aria-selected=true]'); tab.focus();
@@ -128,7 +131,7 @@ async function journey(page: BrowserPage, app: IchorServer, width: number) {
   // The background count sees the new item while an answer is active; the page keeps its
   // snapshot until the editor lets go, so its node, focus, selection and filters stay.
   await wait('document.title === "(6) Ichor"', "live count 6 behind the active editor")
-  await badge(5)
+  await badge(5, true)
   await items([1], mixed, 1)
   await wait(steady, "live insertion preserves editor, focus and selection")
   await choose("p1")
@@ -144,7 +147,7 @@ async function journey(page: BrowserPage, app: IchorServer, width: number) {
     ...q, state: "answered", answer: "Done", by: "owner", ended: Date.now(),
   })) })
   await wait('document.title === "(5) Ichor"', "live resolution behind the active editor")
-  await badge(6)
+  await badge(6, true)
   await items([1, 6], [3, 2, 1], 1)
   await wait(steady, "live resolution preserves editor, focus and selection")
   await choose("p1")
