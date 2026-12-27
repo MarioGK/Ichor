@@ -3,7 +3,6 @@ import { live, type Me } from "./auth.ts"
 import { ownerOnlyMessage } from "./member-privacy.ts"
 import { settlesAsk } from "./needs.ts"
 import { conversationOwner } from "./owner-action.ts"
-import { acceptProjectReply } from "./project-answer.ts"
 import { snippet } from "./reply.ts"
 import { looksSecret } from "./secret.ts"
 import { all, get, listen } from "./store.ts"
@@ -25,8 +24,7 @@ function question(m: Message) {
 
 // No awaits between this check and wish's idempotent write. Shared answers keep
 // their existing settlement record. A personal reply settles by author and time.
-export function acceptConversationReply(me: Me, ask: Message, text: string, id: string) {
-  const projectAnswerTo = acceptProjectReply(me, ask.project, ask.id, text, id)
+export function acceptConversationReply(me: Me, ask: Message, projectAnswerTo: string | undefined) {
   if (!question(ask)) return projectAnswerTo ? { projectAnswerTo } : undefined
   const actor = live(me.session)
   const p = get("project", ask.project)
@@ -34,7 +32,7 @@ export function acceptConversationReply(me: Me, ask: Message, text: string, id: 
   const user = actor && get("user", actor.id)
   if (get("message", ask.id) !== ask || !actor || actor.trying || me.trying || actor.id !== me.id || actor.owner !== me.owner ||
       !access || !user || get("project", actor.id) || !p || p.archived || ask.at < (p.fresh?.at(-1)?.at ?? 0) ||
-      (ask.to && ask.to !== actor.id)) throw new Error("This question is unavailable.")
+      (ask.to ? ask.to !== actor.id : projectAnswerTo !== ask.id)) throw new Error("This question is unavailable.")
   if (ask.to && firstAnswer(ask) !== undefined) throw new Error("This question was already answered.")
   const role = actor.owner ? "global-owner" : access === "owner" ? "project-owner" : "member"
   const conversationAnswer: Identity = { name: displayName(user.name, role), role }
