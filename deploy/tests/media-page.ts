@@ -925,13 +925,21 @@ async function main() {
 
     // Bring connection back online -> resumes and finishes!
     await page.setNetwork("online")
-    await page.waitFor(`(() => {
+    // Reconnecting can briefly remove the progress bar before the upload is ready.
+    // Verify the exact item in the tray and wait for the store's asynchronous write.
+    const deadline = Date.now() + 30_000
+    const resumedId = await page.waitFor<string>(`(() => {
       const items = [...document.querySelectorAll(".tray li")];
-      return items.length === 3 && items.every(li => !li.querySelector(".chip-bar") && !li.hasAttribute("data-wrong"));
+      return items.length === 3 && items.every(li => li.dataset.state === "ready" && li.dataset.mediaId &&
+        !li.querySelector(".chip-bar") && !li.hasAttribute("data-wrong")) && items[2].dataset.mediaId;
     })()`, { timeout: 30_000, label: "5 MB upload resumed and finished" })
-
-    const st5mb = readDbDocs<Media>(server, "media").find(m => m.name === "notes-5mb.txt")
-    need(st5mb, "notes-5mb.txt not stored after offline resume")
+    const resumed = () => readDbDocs<Media>(server, "media").find(m => m.id === resumedId)
+    let st5mb = resumed()
+    while (!st5mb && Date.now() < deadline) {
+      await Bun.sleep(25)
+      st5mb = resumed()
+    }
+    need(st5mb?.name === "notes-5mb.txt", "notes-5mb.txt not stored after offline resume")
     need(sha256Hex(storedBytes(server, st5mb.id)) === sha256Hex(chunked5MbBytes), "Resumed 5 MB file hash mismatch")
 
     // --- 8b. Ten files with an offline waiting upload: waiting text & Send stay inside 360/390px and 420px height ---

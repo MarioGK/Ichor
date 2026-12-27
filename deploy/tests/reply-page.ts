@@ -463,6 +463,9 @@ const contrastScript = (theme: "dark" | "light", selector: string) => `(() => {
   return fails;
 })()`
 
+// A composer resize or new arrival queues a scroll on the frame after ResizeObserver runs.
+const chatLayout = `new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`
+
 try {
   const ownerPage = await browser.newPage({ width: 1440, height: 900, mobile: false, theme: "dark" })
   await ownerPage.goto(`${ichor.url}/open/${encodeURIComponent(ichor.key)}`)
@@ -745,6 +748,7 @@ try {
     await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-god-1"]').focus()`)
     await ownerPage.key("r")
     await ownerPage.waitFor(`document.querySelector(".composer-reply")`, "composer reply open for contrast")
+    await ownerPage.eval(chatLayout)
     const pos = await ownerPage.eval<{ x: number; y: number }>(`(() => {
       const item = document.querySelector('.gchat-item[data-msg="m-god-1"]');
       item.scrollIntoView({ block: "center" });
@@ -755,7 +759,7 @@ try {
     await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-god-1"] .msg-actions')`, "actions visible for contrast")
     for (const theme of ["dark", "light"] as const) {
       await ownerPage.setViewport({ width: 1440, height: 900, mobile: false, theme })
-      await Bun.sleep(60)
+      await ownerPage.waitFor(`document.querySelector('.gchat-item[data-msg="m-god-1"] .msg-actions button')?.getBoundingClientRect().height > 0`, `visible toolbar for ${theme} contrast`)
       const fails = await ownerPage.eval<{ text: string; ratio: number }[]>(contrastScript(theme, ".composer-reply, .reply-quote, .msg-actions"))
       need(fails.length === 0, `desktop reply contrast < 4.5:1 (${theme}): ${JSON.stringify(fails)}`)
     }
@@ -1234,6 +1238,7 @@ try {
     }
     await waitVisibleEnd("new owner message did not follow to the end after guest quote jump")
 
+    await guestDeep.eval(chatLayout)
     await guestDeep.eval(`document.querySelector(".chat").scrollTop -= 500`)
     await guestDeep.waitFor(`document.querySelector(".fresh")?.textContent.includes("To the end")`, "guest browsed up again")
     await guestDeep.eval(`document.querySelector(".fresh").click()`)

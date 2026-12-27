@@ -549,13 +549,15 @@
 /* A short message comes below one that stays. */
 #app:has(.gt-notice) .gk-toast-stack { top: calc(146px + env(safe-area-inset-top)) }
 
-/* A persistent warning takes its own space, leaving the map and its decisions reachable. */
-#app:has(> .gt-connection) {
+/* Give the warning its own row. Keep the grid mounted in Inbox so WebKit
+   preserves the active editor's scroll position across a reconnect. */
+#app:has(> .gt-connection, > .app[data-page=inbox]) {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   height: var(--vv-height, 100dvh);
 }
+#app > .app[data-page=inbox] { grid-row: 2; }
 #app > .gt-connection ~ .app { min-height: 0; height: 100%; }
 .gt-connection {
   display: flex;

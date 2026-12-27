@@ -4,7 +4,7 @@
  * and every tab on 360, 390 and 1440 px, for the owner and a member, with a "?" for every field.
  */
 import { findChromium, withPage, type Page } from "../page-kit.ts"
-import { enter, start, stored } from "../settings-kit.ts"
+import { enter, made, start, stored } from "../settings-kit.ts"
 import { AUDIT, PAGES, size } from "../settings-shots.ts"
 import { testVoiceDeliveryInteractions } from "./voice-delivery-controls.ts"
 
@@ -12,6 +12,9 @@ let passed = 0, seenRent = ""
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
 if (!findChromium()) { console.log("Settings page: no browser here, skipped."); process.exit(0) }
 await testVoiceDeliveryInteractions()
+// The parallel access check needs Mika to remain a member of Harbor alone.
+const invitee = { id: "invitee", name: "Ari", email: "ari@example.invalid", role: "guest", at: 1 }
+made.user!.push(invitee)
 const q = JSON.stringify, ichor = await start()
 const row = (id: string) => `document.querySelector('.st-main [data-setting="${id}"]')`
 const state = (page: Page, id: string) => page.eval<string>(`${row(id)}?.dataset.state`)
@@ -20,7 +23,7 @@ async function open(page: Page, hash: string) {
   await page.waitFor(`!!document.querySelector('.st-main[data-tab="${hash.split("/").at(-1)}"]')`, { label: hash })
 }
 const write = (page: Page, id: string, value: string, leave = true) => page.eval(`(() => { const e = ${row(id)}.querySelector("textarea, select, input:not([type=radio], [type=checkbox])"); e.focus(); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), "value").set.call(e, ${q(value)}); e.dispatchEvent(new Event(e.tagName === "SELECT" ? "change" : "input", { bubbles: true })); ${leave ? "e.blur()" : ""} })()`)
-const click = (page: Page, id: string, words?: string) => page.waitFor(`(() => { const e = [...(${row(id)}?.querySelectorAll("input[type=radio], input[type=checkbox], button:not(.gk-tip-btn)") ?? [])].find(e => ${words ? `(e.closest("label")?.textContent ?? e.textContent ?? "").trim().startsWith(${q(words)}) || e.ariaLabel?.includes(${q(words)})` : "true"}); if (!e) return false; e.click(); return true })()`, { label: `${id} ${words ?? ""}` })
+const click = (page: Page, id: string, words?: string) => page.waitFor(`(() => { const e = [...(${row(id)}?.querySelectorAll("input[type=radio], input[type=checkbox], button:not(.gk-tip-btn)") ?? [])].find(e => ${words ? `(e.closest("label")?.textContent ?? e.textContent ?? "").trim().startsWith(${q(words)}) || e.ariaLabel?.includes(${q(words)})` : "true"}); if (!e || e.disabled) return false; e.click(); return true })()`, { label: `${id} ${words ?? ""}` })
 /** Chooses a model by writing it, because no list can be read here. */
 async function model(page: Page, id: string, m: string) {
   await page.waitFor(`(() => { const t = ${row(id)}?.querySelector(".mp-trigger"); if (!t) return false; t.click(); return true })()`, { label: `the model of ${id}` })
@@ -89,7 +92,7 @@ const oneGod = () => withPage({}, async page => {
   for (const [k, v] of [["url", "git@github.com:made-up/ember.git"], ["branch", "trunk"]] as const) { await write(page, k, v); await click(page, k, "Yes"); await until(k, () => P()[k] === v) }
   await click(page, "logo", "No picture"); await until("the picture", () => P().logo?.pick === "none")
   await open(page, "w/cinder/setup/people")
-  const dialogBtn = (words: string) => page.waitFor(`(() => { const b = [...document.querySelectorAll('.gk-sheet[role="dialog"] button')].find(e => e.textContent.trim().startsWith(${q(words)})); if (!b) return false; b.click(); return true })()`, { label: `dialog ${words}` })
+  const dialogBtn = (words: string) => page.waitFor(`(() => { const b = [...document.querySelectorAll('.gk-sheet[role="dialog"] button')].find(e => e.textContent.trim().startsWith(${q(words)})); if (!b || b.disabled) return false; b.click(); return true })()`, { label: `dialog ${words}` })
   const roleSelect = (role: "member" | "owner") => page.eval(`(() => { const s = ${row("add")}.querySelector('select[name="role"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, ${q(role)}); s.dispatchEvent(new Event("change", { bubbles: true })) })()`)
   // Default Member invite is acknowledged and stored without owner role.
   await write(page, "add", "new@example.invalid", false); await click(page, "add", "Add")
@@ -118,20 +121,22 @@ const oneGod = () => withPage({}, async page => {
   await page.waitFor(`${row("add")}.querySelector('[role="alert"]')?.innerText.includes("The owner is always in.")`, { label: "invite refusal shown" })
   need(await page.eval(`${row("add")}.querySelector('input[type="email"]').value`) === "o@example.invalid", "Refused invite must preserve email input")
   // Promote, cancel demote, demote, cancel remove, and remove an existing member on Cinder.
-  await write(page, "add", "mika@example.invalid", false); await click(page, "add", "Add")
-  await until("mika joined cinder", () => P().members?.includes("mem"))
+  await write(page, "add", invitee.email, false); await click(page, "add", "Add")
+  await until("invitee joined cinder", () => P().members?.includes(invitee.id))
   await click(page, "people", "Make owner")
-  await page.waitFor(`document.querySelector('.gk-sheet[role="dialog"]')?.innerText.includes("Mika") && document.querySelector('.gk-sheet[role="dialog"]')?.innerText.includes("Ember")`, { label: "promote dialog details" })
+  await page.waitFor(`document.querySelector('.gk-sheet[role="dialog"]')?.innerText.includes(${q(invitee.name)}) && document.querySelector('.gk-sheet[role="dialog"]')?.innerText.includes("Ember")`, { label: "promote dialog details" })
   await dialogBtn("Make owner")
-  await until("mika promoted on cinder", () => P().owners?.includes("mem"))
+  await until("invitee promoted on cinder", () => P().owners?.includes(invitee.id))
   await click(page, "people", "Make member"); await dialogBtn("Cancel")
-  need(P().owners?.includes("mem"), "Cancelled demotion must keep Owner role")
+  need(P().owners?.includes(invitee.id), "Cancelled demotion must keep Owner role")
   await click(page, "people", "Make member"); await dialogBtn("Make member")
-  await until("mika demoted on cinder", () => !P().owners?.includes("mem") && P().members?.includes("mem"))
+  await until("invitee demoted on cinder", () => !P().owners?.includes(invitee.id) && P().members?.includes(invitee.id))
+  // The store can lead the page. Take out also exists on the old Owner row.
+  await page.waitFor(`!!document.querySelector('[data-person="${invitee.id}"][data-role="member"]')`, { label: "demotion visible before removal" })
   await click(page, "people", "Take out"); await dialogBtn("Cancel")
-  need(P().members?.includes("mem"), "Cancelled removal must keep member")
+  need(P().members?.includes(invitee.id), "Cancelled removal must keep member")
   await click(page, "people", "Take out"); await dialogBtn("Take out")
-  await until("mika removed from cinder", () => !P().members?.includes("mem"))
+  await until("invitee removed from cinder", () => !P().members?.includes(invitee.id))
   const own = () => main().rents?.cinder?.own
   await open(page, "w/cinder/setup/rent"); await write(page, "day_usd", "0.5"); await until("its own limit", () => own()?.day_usd === 0.5); await click(page, "on"); await until("nothing rented for it", () => own()?.on === false)
   await click(page, "on"); await until("it may again", () => own()?.on === undefined && own()?.day_usd === 0.5)

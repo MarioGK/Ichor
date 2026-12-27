@@ -36,6 +36,9 @@ try {
       })()`))
     }
     const heard = async (expected: number[], name: string) => {
+      // Navigation schedules its cue after click dispatch. Give a busy browser
+      // time to start it, then keep the full window for duplicates and silence.
+      if (expected.length) await page.waitFor("heard.length > 0", { timeout: 2_000, label: name })
       await Bun.sleep(180)
       assert.deepEqual(await page.eval("heard.splice(0)"), expected, name)
     }

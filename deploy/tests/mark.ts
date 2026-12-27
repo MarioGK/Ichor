@@ -396,6 +396,12 @@ try {
       await page.tap([pt.x, pt.y])
     }
 
+    // Closing the dialog also schedules history.back(). Its popstate must precede the next editor.
+    const waitMarkClosed = () => page.waitFor(
+      `!document.querySelector(".mark-dialog") && !history.state?.ichorMark`,
+      { label: "mark dialog and history entry closed" },
+    )
+
     const waitMarkReady = async () => {
       await page.waitFor(`Boolean(document.querySelector(".mark-photo") && window.__api.getPhotoBox()?.width > 20)`, { label: "mark image ready" })
       await Bun.sleep(40)
@@ -563,6 +569,7 @@ try {
     await Bun.sleep(40)
     await clickBtn('button[aria-label="Attach marked copy"]')
     await page.waitFor(`window.__api.getAttached() !== null`, { timeout: 10_000, label: "fallback attach finished" })
+    await waitMarkClosed()
     const fbAttached = await page.eval<any>(`window.__api.getAttached()`)
     need(fbAttached.size > 5000 && fbAttached.w * fbAttached.h <= 8_050_000 && fbAttached.w < fbAttached.h, `Fallback resize wrong: ${JSON.stringify(fbAttached)}`)
 
@@ -579,7 +586,7 @@ try {
     await page.waitFor(`Boolean(document.querySelector(".mark-banner[role=alert]"))`, { label: "all-canvas-fail error shown" })
     need((await page.eval<any>(`window.__api.getAttached()`)) === null, "Must never attach an empty picture when canvas fails")
     await page.eval(`HTMLCanvasElement.prototype.toBlob = window.__origToBlob; window.__api.closeMark()`)
-    await Bun.sleep(40)
+    await waitMarkClosed()
 
     // =========================================================================
     // 2. All 5 colours on white.png AND black.png (contrasting edges make every
@@ -600,6 +607,7 @@ try {
       }
       await clickBtn('button[aria-label="Attach marked copy"]')
       await page.waitFor(`window.__api.getAttached() !== null`, { label: `${bg}.png attached` })
+      await waitMarkClosed()
       const meta = await page.eval<any>(`window.__api.getAttached()`)
       need(meta.name === `${bg}-marked.png` && meta.type === "image/png", `PNG should stay PNG: ${JSON.stringify(meta)}`)
       need(meta.w === 600 && meta.h === 400, `${bg}.png dimensions changed: ${meta.w}x${meta.h}`)
