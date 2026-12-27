@@ -25,6 +25,7 @@ export type FakeTsMutation = {
 export type FakeTsOptions = {
   apiKey?: string
   database?: string
+  beforeCreate?: (collection: string, id: string) => Promise<Response | void>
   trackMutations?: boolean
   onMutation?: (event: FakeTsMutation) => void
 }
@@ -176,6 +177,25 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
           operations: Array<{ op: string; collection: string; id: string; data?: Record<string, unknown> }>
         }
         for (const op of body.operations) {
+          if (op.op !== "Create" || !opts.beforeCreate) continue
+          const failure = await opts.beforeCreate(op.collection, op.id)
+          if (failure) return failure
+        }
+        // Preflight the entire transaction without yielding between the check and commit.
+        const present = new Map<string, boolean>()
+        for (const op of body.operations) {
+          const key = JSON.stringify([op.collection, op.id])
+          if (op.op === "Create" && (present.get(key) ?? col(op.collection).has(op.id))) {
+            return Response.json({ error: { code: "conflict", message: "Document already exists" } }, { status: 409 })
+          }
+          present.set(key, op.op !== "Delete")
+        }
+        const results = body.operations.map(({ op, collection, id, data }) => {
+          const now = new Date().toISOString()
+          return op === "Delete" ? { op, collection, id }
+            : { op, collection, id, document: { id, collection, data, createdAt: now, updatedAt: now } }
+        })
+        for (const op of body.operations) {
           if (op.op === "Upsert" || op.op === "Create" || op.op === "Update") {
             const copy = structuredClone(op.data ?? {})
             col(op.collection).set(op.id, copy)
@@ -188,7 +208,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
             }
           }
         }
-        return Response.json({ committed: true, operations: body.operations.length })
+        return Response.json({ results })
       }
 
       const prefix = `${base}/collections/`

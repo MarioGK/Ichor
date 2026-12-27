@@ -569,11 +569,6 @@
   margin-top: 10px;
 }
 
-/* Hide stream silently while fetching older(since) so opening at an old unread line never jumps visibly. */
-.chat[data-placing] .gchat-stream {
-  visibility: hidden;
-}
-
 /* Scroll manages anchoring itself so inserting the unread line never fires a false user scroll event. */
 .gchat .chat {
   overflow-anchor: none;

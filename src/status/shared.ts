@@ -10,6 +10,7 @@ import { can } from "../rights.ts"
 import { isRentWait } from "../rent-words.ts"
 import { caseLookingLine } from "../slow-words.ts"
 import type { Cause, Who } from "../history.ts"
+import type { EtaPresentation } from "./eta.ts"
 import type {
   Happened,
   MergeFrom,
@@ -107,6 +108,8 @@ export type QuestEta = {
   text: string
   stepText?: string
   short?: string
+  presentation?: EtaPresentation
+  shortPresentation?: EtaPresentation
   longer?: string
 }
 
