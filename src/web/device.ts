@@ -1,14 +1,14 @@
-/** What this device keeps for itself: what Enter does, where Ichor opens, and how large the words are that one reads. */
+/** What this device keeps for itself: what Enter does, and how large the words are that one reads. */
 import { useSyncExternalStore } from "react"
 
-export type Device = { enter: "send" | "line"; start: "map" | "chat"; read: "usual" | "large" | "largest" }
-export const usualDevice: Device = { enter: "send", start: "map", read: "usual" }
+export type Device = { enter: "send" | "line"; read: "usual" | "large" | "largest" }
+export const usualDevice: Device = { enter: "send", read: "usual" }
 const KEY = "device", LARGER = { usual: "", large: "1.14", largest: "1.3" } as const
 
 export function readDevice(raw: string | null | undefined): Device {
   let x: Partial<Device> = {}
   try { x = JSON.parse(raw ?? "{}") ?? {} } catch {}
-  return { enter: x.enter === "line" ? "line" : "send", start: x.start === "chat" ? "chat" : "map", read: x.read === "large" || x.read === "largest" ? x.read : "usual" }
+  return { enter: x.enter === "line" ? "line" : "send", read: x.read === "large" || x.read === "largest" ? x.read : "usual" }
 }
 const stored = () => { try { return localStorage.getItem(KEY) } catch { return null } }
 let now = readDevice(stored())
@@ -34,4 +34,4 @@ type Key = { key: string; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean;
 /** Whether this key sends what one writes. Ctrl or Cmd with Enter always does. */
 export const sends = (e: Key) => e.key === "Enter" && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey || (now.enter === "send" && !e.shiftKey))
 /** Where a tap on a God leads. */
-export const godAt = (id: string) => now.start === "chat" ? `w/${id}/chat` : `w/${id}`
+export const godAt = (id: string) => `w/${encodeURIComponent(id)}/chat`

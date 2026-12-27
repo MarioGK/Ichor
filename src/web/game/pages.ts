@@ -7,7 +7,7 @@ import { POWER, prefs, reducedMotion } from "../effects/prefs.ts"
 
 export type Where = { page: string; view: string; id?: string; tab?: string; quest?: string }
 /** How deep a page lies, and its place from left to right among those beside it (the bar of the phone). */
-const PLACES: Record<string, [number, number]> = { menu: [0, 0], world: [0, 0], atlas: [1, 1], chat: [1, 2], board: [1, 3], page: [2, 0], quest: [3, 0] }
+const PLACES: Record<string, [number, number]> = { menu: [0, 0], world: [0, 0], chat: [1, 1], board: [1, 2], page: [2, 0], quest: [3, 0] }
 const placeOf = (w: Where) => PLACES[w.page === "world" ? "world" : w.view] ?? [2, 0]
 
 /** Which way the new page comes: 1 from the right, -1 from the left, 0 when it is the same page. */

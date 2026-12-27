@@ -300,7 +300,6 @@ export function ChatView({
         countsScope={data.chatScope} usualMap={project ? data.usualByProject.get(project.id) : undefined}
         thinking={thinking} guest={guest} archived={archived}
         onBack={() => go("menu")} onBoard={() => go(`w/${project!.id}/board`)}
-        onMap={project && !guest ? () => go(`w/${project.id}`) : undefined}
         onSettings={!guest ? () => go(`w/${project!.id}/setup`) : undefined}
         actions={<FreshHeadActions project={project} guest={guest} archived={archived} openNotes={data.openNotes} />}
       />

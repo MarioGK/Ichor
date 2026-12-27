@@ -68,13 +68,14 @@ const everything = () => withPage({}, async page => {
   await click(page, "sound"); await page.waitFor(`!!${row("volume")}`, { label: "loudness" })
   await click(page, "read", "Largest"); await saved(page, "read")
   need(await page.eval(`parseFloat(getComputedStyle(document.querySelector(".st-sample")).fontSize) > 18`), "What one reads does not grow.")
-  await open(page, "settings/you"); await click(page, "enter", "New line"); await saved(page, "enter"); await click(page, "start", "The chat"); await saved(page, "start")
+  await open(page, "settings/you"); await click(page, "enter", "New line"); await saved(page, "enter")
+  need(await page.eval(`!${row("start")}`), "Obsolete start preference is still visible.")
   await page.eval(`location.hash = "w/harbor/chat"`); await page.waitFor(`!!document.querySelector(".write textarea")`, { label: "the chat" })
   await page.eval(`document.querySelector(".write textarea").focus()`); await page.keys("Two"); await page.press("Enter"); await page.keys("lines")
   need(await page.eval(`document.querySelector(".write textarea").value`) === "Two\nlines", "Enter still sends.")
   await page.press("Enter", { ctrl: true }); await page.waitFor(`document.querySelector(".write textarea").value === ""`, { label: "Ctrl and Enter sends" }); passed++
   // Harbor gets another name meanwhile, and so another address.
-  await page.goto(ichor.url + "/?again"); await page.waitFor(`/^\\/[a-z-]+\\/chat$/.test(location.pathname)`, { label: "Ichor opens with the chat", timeout: 30_000 }); passed++
+  await page.goto(ichor.url + "/#w/harbor"); await page.waitFor(`/^\\/[a-z-]+\\/chat$/.test(location.pathname)`, { label: "Ichor opens with the chat", timeout: 30_000 }); passed++
   await open(page, "settings/you"); await click(page, "enter", "Sends"); await saved(page, "enter")
   await open(page, "settings/about"); await page.waitFor(`${row("keys")}?.innerText.includes("Missing")`, { label: "which keys are there" })
   need(await page.eval(`${row("version")}.innerText.includes("Ichor learned to fly")`), "What is new does not show.")

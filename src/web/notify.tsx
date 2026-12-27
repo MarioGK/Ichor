@@ -549,7 +549,8 @@ async function clearSettled(needsList: readonly Need[], quests: readonly Quest[]
 }
 
 /** Runs in App: background refresh after hello, visibility heartbeats, app badge, and closing settled notifications. */
-export function useNotify({ live, route, page, view, project, asks }: {
+export function useNotify({ live, route, page, view, project, asks, chatShown }: {
+  chatShown: boolean
   live: State
   route: Route
   page: string
@@ -611,7 +612,7 @@ export function useNotify({ live, route, page, view, project, asks }: {
       ? {
         project: project?.id,
         quest: (route.view === "board" || route.view === "quest") && route.quest ? route.quest : undefined,
-        chat: view === "chat" || (view !== "atlas" && typeof innerWidth === "number" && innerWidth >= 1180) ? project?.id : undefined,
+        chat: chatShown ? project?.id : undefined,
       }
       : {}
   const latest = useRef({ needs: openNeedList, quests: live.quest, open, active: signedIn })

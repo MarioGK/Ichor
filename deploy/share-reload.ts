@@ -209,7 +209,6 @@ export async function exerciseReloads(page: Page, server: IchorServer, bytes: st
   try {
     await page.setViewport({ width: 390, height: 844, scale: 3, mobile: true, touch: true })
     await page.waitFor(`${chat} && localStorage.getItem("last") === "w/p-lantern"`)
-    await page.eval('localStorage.setItem("device", JSON.stringify({start:"chat"}))')
     try {
       await bypass(page, server.url, form(bytes, 0), shots)
     } catch (error) {
@@ -243,7 +242,6 @@ export async function exerciseReloads(page: Page, server: IchorServer, bytes: st
     }
     assert.deepEqual(messages(), before)
     if (failures.length) throw new AggregateError(failures, "Share navigation checks failed")
-    await page.eval('localStorage.removeItem("device")')
   } finally {
     console.log(`390px viewer → reload → native share: ${successes}/${attempts} succeeded (30 planned). Server bypass counted separately. Historical cause unconfirmed.`)
   }

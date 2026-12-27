@@ -64,9 +64,23 @@ const split = (s: string) => {
   return { parts: path.split("/").filter(Boolean), query: at < 0 ? "" : s.slice(at) }
 }
 
+/** Old workspace entries become chat links. City bookmarks carried an internal quest id. */
+export function workspaceDestination(path: string, projects: readonly Space[], quests: readonly Numbered[]): string | undefined {
+  if (!path.startsWith("w/")) return
+  const [, ref, view, key, rawTarget, extra] = path.split("?", 1)[0]!.replace(/\/+$/, "").split("/")
+  if (!ref || (view && !["atlas", "map", "citadel", "city"].includes(view))) return
+  const id = decode(ref)
+  if (!projects.some(p => p.id === id)) return
+  const base = "w/" + encodeURIComponent(id)
+  const target = view === "city" && key && rawTarget && extra === undefined ? decode(rawTarget) : undefined
+  if (target && quests.some(q => q.project === id && q.id === target)) return base + "/quest/" + encodeURIComponent(target)
+  return base + "/chat"
+}
+
 /** An inner address in words, or undefined for a place that has none, such as a workspace that is not there. */
 export function words(inner: string, projects: readonly Space[], quests: readonly Numbered[]): string | undefined {
-  const { parts: [at = "", ref = "", view = "", ...rest], query } = split(inner.replace(/^#/, ""))
+  const path = inner.replace(/^#/, "")
+  const { parts: [at = "", ref = "", view = "", ...rest], query } = split(workspaceDestination(path, projects, quests) ?? path)
   const say = (...parts: string[]) => `/${parts.filter(Boolean).join("/")}`
   if (!at) return "/"
   if (at === "folder") return say(at, ...spread([ref, view, ...rest]))
@@ -84,11 +98,11 @@ export function words(inner: string, projects: readonly Space[], quests: readonl
   return say(name, ...quest, ...tail.slice(1)) + query
 }
 
-function find(name: string, projects: readonly Space[]): Space | undefined {
+function find(name: string, projects: readonly Space[], allowSuffix = true): Space | undefined {
   const said = plain(name), now = spaces(projects)
   const called = (s: string) => projects.find(p => now.get(p.id) === s) ?? projects.find(p => p.names?.includes(s))
   // A number may be missing for somebody who sees only one of two workspaces with the same name.
-  return called(said) ?? projects.find(p => p.id === name) ?? called(said.replace(/-\d+$/, ""))
+  return called(said) ?? projects.find(p => p.id === name) ?? (allowSuffix ? called(said.replace(/-\d+$/, "")) : undefined)
 }
 
 /** The inner address of words. `found` is false as long as something in them is not known: it may come later, or never. */
@@ -97,8 +111,15 @@ export function inner(address: string, projects: readonly Space[], quests: reado
   const here = (found: boolean, ...to: string[]) => ({ to: to.filter(Boolean).join("/"), found })
   if (!first) return here(true)
   if (first === "folder") return here(true, first, parts.length > 1 ? gather(parts.slice(1)) : "")
-  if (PAGES.includes(first) || first === "w" || first === "r") return here(true, ...parts)
-  const p = find(decode(first), projects), id = encodeURIComponent(p?.id ?? decode(first)), found = !!p
+  if (first === "w") return fromHash(parts.join("/") + query, projects, quests)
+  if (PAGES.includes(first) || first === "r") return here(true, ...parts)
+  // An omitted duplicate-name suffix is safe for chat, never for picking a quest.
+  const scopedQuest = second === "city" || second === "quest" || /^\d+(?=-|$)/.test(second)
+  const p = find(decode(first), projects, !scopedQuest), id = encodeURIComponent(p?.id ?? decode(first)), found = !!p
+  if (p) {
+    const destination = workspaceDestination(["w", id, second, ...rest].join("/"), projects, quests)
+    if (destination) return here(true, destination)
+  }
   if (second === "settings") return here(found, "w", id, "setup", ...rest)
   const n = /^\d+(?=-|$)/.exec(second)?.[0], numbered = second === "quest" && !!rest[0]
   if (!n && !numbered) return here(found, "w", id, second, ...rest)
@@ -110,10 +131,16 @@ export function inner(address: string, projects: readonly Space[], quests: reado
   return { ...to, to: to.to + query }
 }
 
+function fromHash(path: string, projects: readonly Space[], quests: readonly Numbered[]) {
+  const to = workspaceDestination(path, projects, quests) ?? path
+  const ref = /^w\/([^/?]+)/.exec(path)?.[1]
+  return { to, found: !ref || projects.some(p => p.id === decode(ref)) }
+}
+
 /** Any address of Ichor, new or old, as an inner one: "/lantern/chat", "/#w/ID/chat", "#menu". */
 export function within(address: string, projects: readonly Space[], quests: readonly Numbered[]): { to: string; found: boolean } {
   const at = address.indexOf("#")
-  return at < 0 ? inner(address, projects, quests) : { to: address.slice(at + 1), found: true }
+  return at < 0 ? inner(address, projects, quests) : fromHash(address.slice(at + 1), projects, quests)
 }
 
 /** Any address of Ichor in words. What has none stays as it is. */

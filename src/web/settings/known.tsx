@@ -1,4 +1,4 @@
-/** Only the memory tab needs Markdown here. Keep its parser out of the initial map. */
+/** Only the memory tab needs Markdown here. Keep its parser out of the initial page. */
 import { Markdown } from "../markdown.tsx"
 import { Icon, Sure } from "../ui.tsx"
 

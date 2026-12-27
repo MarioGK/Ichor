@@ -1,11 +1,12 @@
 /** Tracks when this device last showed a workspace's chat, and picks the newest unseen God answer. */
-import type { Message } from "../../types.ts"
+import type { Message } from "../types.ts"
 
-const keyOf = (projectId: string) => `atlas-chat-seen:${projectId}`
+// Keep the existing device timestamps across the change of home page.
+const keyOf = (projectId: string) => `chat-seen:${projectId}`
 
 export function chatSeenAt(projectId: string): number {
   try {
-    const raw = localStorage.getItem(keyOf(projectId))
+    const raw = localStorage.getItem(keyOf(projectId)) ?? localStorage.getItem(`atlas-chat-seen:${projectId}`)
     const n = raw ? Number(raw) : 0
     return Number.isFinite(n) && n > 0 ? n : 0
   } catch {
@@ -25,7 +26,7 @@ export function markChatSeen(projectId: string, at = Date.now()): void {
 export function latestUnseenReply(projectId: string, messages: Message[], seenAt: number): Message | undefined {
   let newest: Message | undefined
   for (const m of messages) {
-    if (m.project !== projectId || m.from !== "god" || m.quest || m.todos) continue
+    if (m.project !== projectId || m.from !== "god" || m.quest || m.questChat || m.todos) continue
     if (!m.text.trim() && !m.suggest) continue
     if (!newest || m.at > newest.at || (m.at === newest.at && m.id.localeCompare(newest.id) > 0)) {
       newest = m
@@ -84,7 +85,7 @@ function flattenMarkdownTables(text: string): string {
   return out.join(" ")
 }
 
-/** Plain one-line preview of a God answer for the Atlas banner (tables converted to words, never raw pipes). */
+/** One-line preview of a God answer (tables converted to words, never raw pipes). */
 export function oneLineReply(m: Message): string {
   const raw = m.text.trim() || m.suggest?.why || "New answer from the God"
   const noCode = raw.replace(/```[\s\S]*?```/g, " ")

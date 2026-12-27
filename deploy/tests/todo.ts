@@ -30,7 +30,7 @@ try {
   const pushMod = await import("../../src/push.ts")
   const needsMod = await import("../../src/needs.ts")
   const seenMod = await import("../../src/web/seen.ts")
-  const atlasSeen = await import("../../src/web/atlas/seen.ts")
+  const chatSeen = await import("../../src/web/chat-seen.ts")
   const { setHabit } = await import("../../src/habits.ts")
   type Project = import("../../src/types.ts").Project
   type Quest = import("../../src/types.ts").Quest
@@ -600,7 +600,7 @@ try {
     // Excluded from unread logic (firstNew & latestUnseenReply)
     const unread = seenMod.firstNew([{ key: line3.id, at: line3.at, message: line3 }], base, owner, [owner])
     eq(unread.count, 0, "to-do chat lines must stay out of firstNew unread logic")
-    eq(atlasSeen.latestUnseenReply(pChat.id, [line2, line3], base - 1), undefined, "to-do chat lines must stay out of latestUnseenReply")
+    eq(chatSeen.latestUnseenReply(pChat.id, [line2, line3], base - 1), undefined, "to-do chat lines must stay out of latestUnseenReply")
   }
 
   // --- 12. Members & guests: zero visibility, ability, news, or write access ---

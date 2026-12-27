@@ -8,12 +8,12 @@ import { actionsFor, type Context } from "./context-actions.ts"
 import { Button } from "./kit.tsx"
 import css from "./context-menu.css" with { type: "text" }
 
-const holds = "[data-god],[data-nav],[data-party],.atlas-city,.atlas-citadel,[data-quest]:not(main),[data-leader],.ib-item,a[data-place],button[data-place]"
-const native = "input,textarea,select,[contenteditable]:not([contenteditable=false]),video,audio,iframe,[role=textbox],dialog:not(.atlas-full),[role=dialog],[role=menu],a[download]"
+const holds = "[data-god],[data-nav],[data-quest]:not(main),[data-leader],.ib-item,a[data-place],button[data-place]"
+const native = "input,textarea,select,[contenteditable]:not([contenteditable=false]),video,audio,iframe,[role=textbox],dialog,[role=dialog],[role=menu],a[download]"
 type Popup = Context & { x: number; y: number; target: Element; user?: string; role?: string }
 
 function eligible(target: EventTarget | null): target is Element {
-  if (!(target instanceof Element) || !target.closest(".app,.atlas-full") || target.closest(native)) return false
+  if (!(target instanceof Element) || !target.closest(".app") || target.closest(native)) return false
   if (target.closest("img") && !target.closest(holds)) return false
   return !getSelection()?.toString()
 }

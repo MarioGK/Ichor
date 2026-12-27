@@ -1,7 +1,7 @@
 /* ==========================================================================
    ICHOR GAME — Side Menu & Bottom Phone Bar (Round 2)
    Entries sit calmly on the ground. Gold appears ONLY on waiting counts.
-   Phone bar: Gods, Map, God, Quests and an optional fifth action.
+   Phone bar: Gods, God, Quests and optional Inbox.
    ========================================================================== */
 
 .mn-rail {
@@ -391,10 +391,6 @@
 
 .mn-phonebar[data-cols="4"] {
   grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-.mn-phonebar[data-cols="5"] {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 /* On a phone the menu is a page of its own. */

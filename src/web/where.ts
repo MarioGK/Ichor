@@ -2,7 +2,7 @@
  *  (`../address.ts`). Links in the page keep their "#w/ID/...", and so do links from before: they turn into words here. */
 import { createElement, useSyncExternalStore } from "react"
 import { Router, type BaseLocationHook, type RouterProps } from "wouter"
-import { inner, isPage, words } from "../address.ts"
+import { isPage, within, words, workspaceDestination } from "../address.ts"
 import { routeSound } from "./effects/feel.ts"
 import { liveSnapshot, onLive } from "./live.ts"
 
@@ -14,8 +14,8 @@ let told = browser ? location.href : ""
 
 /** The inner address of any link to Ichor. */
 export function innerOf(address: string): string {
-  const cut = address.indexOf("#")
-  return cut >= 0 ? address.slice(cut + 1) : inner(address, liveSnapshot().project, liveSnapshot().quest).to
+  const live = liveSnapshot()
+  return within(address, live.project, live.quest).to
 }
 
 /** The inner address of the page, without "#". A name that is not known yet is looked for again. */
@@ -23,9 +23,10 @@ export function where(): string {
   if (!browser || (sure && from === location.href)) return at
   from = location.href
   const cut = from.indexOf("#")
-  if (cut >= 0) { sure = true; return at = from.slice(cut + 1) }
-  const live = liveSnapshot(), read = inner(location.pathname + location.search, live.project, live.quest)
-  sure = read.found
+  const live = liveSnapshot()
+  const read = within(cut >= 0 ? from.slice(cut) : location.pathname + location.search, live.project, live.quest)
+  // A cold hash bookmark needs the first accessible snapshot before it can be canonicalized.
+  sure = live.seen && read.found
   return at = read.to
 }
 
@@ -45,6 +46,8 @@ const tell = () => dispatchEvent(new HashChangeEvent("hashchange"))
 /** Goes to an inner address, or puts it in place of the present one. */
 export function go(to: string, instead = false) {
   to = to.replace(/^#/, "")
+  const live = liveSnapshot()
+  to = workspaceDestination(to, live.project, live.quest) ?? to
   const previous = where()
   if (to === previous && sure) return tidy()
   // A place without words, such as a workspace that was made a moment ago, gets them as soon as they are known.

@@ -28,7 +28,7 @@ const back = (x: string) => inner(x, gods, quests).to
 
 // --- Names ---
 same([...spaces(gods)].sort(), [[L, "lantern"], [L2, "lantern-2"], [S, "sao-joao-cia"], [K, "workspace"], [V, "settings-2"]].sort(), "The names of the workspaces")
-same(words(`w/${L}`, [{ id: L, name: "ETA" }], []), "/eta-2", "A workspace cannot take the ETA reporting address")
+same(words(`w/${L}`, [{ id: L, name: "ETA" }], []), "/eta-2/chat", "A workspace cannot take the ETA reporting address")
 same(plain("Größe, Łódź & Ærø's"), "grosse-lodz-aeros", "Odd letters")
 const long = plain("Every address in the browser says in words where one is and which quest one looks at right now")
 need(long.length <= 60 && !long.endsWith("-") && "every-address-in-the-browser-says-in-words-where-one-is-and-which-quest".startsWith(`${long}-`), `A long title is cut at a word: ${long}`)
@@ -42,10 +42,10 @@ for (const r of routes) {
   need(said.startsWith("/") && !said.includes("#") && !said.includes(L) && !said.includes("q83"), `${r.name} has no words: ${said}. A page that lies in no workspace goes into PAGES in src/address.ts.`)
   need(isPage(said), `${said} does not open the app`)
   const { raw: _, ...a } = parseRoute(back(said)), { raw: __, ...b } = parseRoute(at)
-  same(a, b, `${r.name} through ${said}`)
+  same(a, r.name === "workspace-home" ? { ...b, name: "workspace-chat" } : b, `${r.name} through ${said}`)
 }
 for (const [at, said] of [
-  ["", "/"], [`w/${L}`, "/lantern"], [`w/${L}/chat`, "/lantern/chat"], [`w/${L}/board`, "/lantern/board"], [`w/${L}/setup`, "/lantern/settings"], [`w/${L}/setup/models/god`, "/lantern/settings/models/god"],
+  ["", "/"], [`w/${L}/chat`, "/lantern/chat"], [`w/${L}/board`, "/lantern/board"], [`w/${L}/setup`, "/lantern/settings"], [`w/${L}/setup/models/god`, "/lantern/settings/models/god"],
   [`w/${L}/chat/0123456789abcdef01234567`, "/lantern/chat/0123456789abcdef01234567"], [`w/${L}/leaders/l1`, "/lantern/leaders/l1"], [`w/${L}/history/notes`, "/lantern/history/notes"],
   [`w/${L}/quest/q83`, "/lantern/83"], [`w/${L}/quest/q83/agents`, "/lantern/83/agents"], [`w/${L}/quest/q83/note/n1`, "/lantern/83/note/n1"],
   [`w/${L}/quest/q85`, "/lantern/85"], [`w/${S}/quest/q84`, "/sao-joao-cia/84"], [`w/${L}/quest/gone`, "/lantern/quest/gone"],
@@ -118,14 +118,14 @@ same(back(spoken("/lantern/86-old-title/changes/quest/a/b.ts?line=4", gods, ques
   same(spoken("/lantern/1-old/proof", now, quests), "/beacon/1/proof", "Former name keeps its own Q1")
   same(inner("/lantern/84", now, quests), { to: `w/${L}/quest/84`, found: false }, "Former name cannot borrow a number")
   const later = [...now, { id: "0190000000100000000000ff", name: "Lantern" }]
-  same(inner("/lantern", later, quests).to, `w/${L}`, "A later one does not take the old address away")
+  same(inner("/lantern", later, quests).to, `w/${L}/chat`, "A later one does not take the old address away")
   const third = [...now, { id: "0190000000100000000000ff", name: "Beacon" }]
   same(spaces(third).get(L), "beacon", "Who had the name first keeps it")
   same(spaces(now.map(p => p.id === L ? { ...p, name: "Lantern", ...renamed(p, "Lantern", now) } : p)).get(L), "lantern", "Back to the first name")
   same(renamed(old, "LANTERN!", gods), {}, "The same words")
   // Somebody who sees only one of two learns nothing of the other one, and the owner's link still works.
   const one = [{ ...gods[0]!, names: formerly(["harbor-2"]) }]
-  same([spaces(one).get(L2), inner("/lantern-2/chat", one, []).to, inner("/harbor-2", one, []).to, one[0]!.names], ["lantern", `w/${L2}/chat`, `w/${L2}`, ["harbor"]], "One of two")
+  same([spaces(one).get(L2), inner("/lantern-2/chat", one, []).to, inner("/harbor-2", one, []).to, one[0]!.names], ["lantern", `w/${L2}/chat`, `w/${L2}/chat`, ["harbor"]], "One of two")
 }
 
 // --- What is not there and what one may not see are the same ---
@@ -139,7 +139,7 @@ same(words(`w/${L}`, guest, []), undefined, "No words for a workspace that is no
 
 // --- Links from before ---
 for (const [was, said] of [
-  [`/#w/${L}`, "/lantern"], [`#w/${L}/quest/q83/agent/th1`, "/lantern/83/agent/th1"], [`/#w/${L}/quest/q83/changes/quest/a%2Fb.ts?line=4`, "/lantern/83/changes/quest/a/b.ts?line=4"],
+  [`/#w/${L}`, "/lantern/chat"], [`#w/${L}/quest/q83/agent/th1`, "/lantern/83/agent/th1"], [`/#w/${L}/quest/q83/changes/quest/a%2Fb.ts?line=4`, "/lantern/83/changes/quest/a/b.ts?line=4"],
   [`/#w/${S}/quest/${U2}`, "/sao-joao-cia/86"], [`/#w/${K}/quest/${U3}/proof`, "/workspace/1/proof"], [`/#r/room-1/quest/${U1}`, "/lantern/86"],
   ["/#r/room-1", "/lantern/chat"], ["/#r/room-1/quest/q83", "/lantern/83"], ["/#menu", "/menu"], ["/#", "/"], ["/", "/"], ["/#settings/github", "/settings/github"],
   [`/#w/gone/chat`, "/#w/gone/chat"], ["/lantern/83", "/lantern/83"],

@@ -1667,9 +1667,8 @@ a .gchat-qtitle-text {
   }
 }
 
-/* On a phone the bar at the bottom has the map. */
+/* Leave room for the phone keyboard. */
 @media (max-width: 759px) {
-  .gchat-map { display: none }
 
   /* WebKit does not always invalidate :has(:focus-within), so the viewport hook marks focus directly. */
   .app[data-chat-focus] .tabbar { display: none }

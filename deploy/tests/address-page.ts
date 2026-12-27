@@ -135,6 +135,16 @@ async function tryIt(name: string, page: PageHandle, width: number) {
     }
   }
   await checkScope(true)
+  await open(url + "/harbor")
+  await at("/harbor/chat", 'document.querySelector(".gchat")')
+  await page.eval(`location.hash = "#w/${HARBOR}/city/old%2Fname/q-83"`)
+  await at("/harbor/83", QUEST)
+  await page.eval("history.back()")
+  await at("/harbor/chat", 'document.querySelector(".gchat")')
+  await page.eval("history.forward()")
+  await at("/harbor/83", QUEST)
+  await open(url + "/harbor/city/old%2Fname/quarry-one")
+  await at("/harbor/chat", 'document.querySelector(".gchat")')
   await open(url + "/#r/old-room/quest/harbor-one")
   await at("/harbor/1", harborOne)
 

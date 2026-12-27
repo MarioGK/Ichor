@@ -47,8 +47,6 @@ export type GodHeadProps = {
   glance?: GodGlance
   onBack: () => void
   onBoard: () => void
-  /** Opens the map of the workspace. */
-  onMap?: () => void
   onSettings?: () => void
   onSelectStat?: (stat: Stat) => void
   /** Buttons at the end, instead of the settings button. */
@@ -75,7 +73,6 @@ export const GodHead = memo(function GodHead({
   archived = false,
   onBack,
   onBoard,
-  onMap,
   onSettings,
   onSelectStat,
   actions,
@@ -320,19 +317,6 @@ export const GodHead = memo(function GodHead({
         )}
 
         <div className="gchat-head-actions">
-          {onMap && (
-            <button
-              type="button"
-              className="gchat-icon-btn gchat-map"
-              onClick={e => {
-                feel("open", { el: e.currentTarget })
-                onMap()
-              }}
-            >
-              <Glyph name="map" size={16} />
-              <span>Map</span>
-            </button>
-          )}
           <button
             type="button"
             className="gchat-icon-btn gchat-board"

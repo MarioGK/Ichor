@@ -1,4 +1,4 @@
-:is([data-god], [data-nav], [data-party], .atlas-city, .atlas-citadel, [data-quest]:not(main), [data-leader], a[data-place], button[data-place]) {
+:is([data-god], [data-nav], [data-quest]:not(main), [data-leader], a[data-place], button[data-place]) {
   -webkit-touch-callout: none;
 }
 

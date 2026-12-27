@@ -1,6 +1,19 @@
-/** Pure route resolution for Atlas, Chat, Board, QuestPage, and Escape/back navigation. */
-import type { Project } from "../../types.ts"
-import { canSee, cityPath, resolveRouteName, routeByName, type PageKind, type Route, type RouteName, type ViewKind } from "../routes.ts"
+/** Pure route resolution for Chat, Board, QuestPage, and Escape/back navigation. */
+import type { Project } from "../types.ts"
+import { canSee, resolveRouteName, routeByName, type PageKind, type Route, type RouteName, type ViewKind } from "./routes.ts"
+
+/** An explicit inaccessible workspace never falls through to the last one. */
+export function chooseWorkspace(projects: readonly Project[], guest: boolean, route: Route, last: string) {
+  if (guest) return
+  if (route.at === "w") return projects.find(p => p.id === route.id)
+  const active = projects.filter(p => !p.archived)
+  return active.find(p => `w/${p.id}` === last) ?? active.sort((a, b) => a.name.localeCompare(b.name))[0]
+}
+
+/** A wide board shares its screen with chat. A God turn occupies the main pane on its own. */
+export function showsChat(view: AppView, godOpen: boolean, wide: boolean) {
+  return !godOpen && (view === "chat" || (view === "board" && wide))
+}
 
 export type AppPage = PageKind
 export type AppView = ViewKind
@@ -13,9 +26,7 @@ export type ResolvedView = {
   questOpen: boolean
   agentOpen: boolean
   godOpen: boolean
-  atlas: boolean
   view: AppView
-  showAtlas: boolean
   showBoard: boolean
   backTo: string
   backLabel: string
@@ -43,18 +54,17 @@ export function resolveView({
   world?: boolean
 }): ResolvedView {
   const id = project?.id
-  const activeRoute = resolveRouteName(route, guest, { project: !!project, scopedInbox }, member)
+  const activeRoute = resolveRouteName(route, guest, { project: !!project && project.id === route.id, scopedInbox }, member)
   const def = routeByName[activeRoute]
   // The home page shows every God when there is more than one.
   const page: AppPage = route.at === "home" && activeRoute === "home" && world && !guest ? "world" : def.page
-  const base = project ? `w/${project.id}` : ""
+  const base = project ? `w/${encodeURIComponent(project.id)}` : ""
 
   if (seen && base && activeRoute === route.name) {
     if (route.at === "home" && page !== "world") {
-      lastViews.set(base, "atlas")
+      lastViews.set(base, "chat")
     } else if (route.at === "w" && route.id === id && route.view !== "quest" && route.view !== "setup" && route.view !== "god") {
-      if (route.view === "city" && route.cityKey) lastViews.set(base, cityPath(route.id, route.cityKey, route.quest))
-      else lastViews.set(base, route.view === "citadel" ? "atlas" : route.view || "atlas")
+      lastViews.set(base, route.view || "chat")
     }
   }
 
@@ -63,32 +73,25 @@ export function resolveView({
   const godOpen = seen && activeRoute === "workspace-god"
   const saved = base ? lastViews.get(base) : undefined
   const prevView = saved === "todo" && !canSee("workspace-todo", guest, member) ? undefined : saved
-  const city = questOpen && prevView?.startsWith(`w/${encodeURIComponent(route.id)}/city/`) ? prevView : undefined
-  const backTo = city ?? (prevView === "board" || prevView === "todo" || prevView === "leaders" || prevView === "trophies" || prevView === "history" || prevView === "chat"
+  const backTo = prevView === "board" || prevView === "todo" || prevView === "leaders" || prevView === "trophies" || prevView === "history"
     ? `${base}/${prevView}`
-    : base)
-  const backLabel = city ? "Back to the city"
-    : prevView === "board" ? "Back to the quest board"
+    : base ? `${base}/chat` : ""
+  const backLabel = prevView === "board" ? "Back to the quest board"
     : prevView === "todo" ? "Back to To-do"
     : prevView === "leaders" ? "Back to the Heroes"
     : prevView === "trophies" ? "Back to the Trophy hall"
     : prevView === "history" ? "Back to History"
-    : prevView === "chat" ? "Back to the God"
-    : "Back to the map"
-  const backShort = city ? "City"
-    : prevView === "board" ? "Board"
+    : "Back to the God"
+  const backShort = prevView === "board" ? "Board"
     : prevView === "todo" ? "To-do"
     : prevView === "leaders" ? "Heroes"
     : prevView === "trophies" ? "Trophies"
     : prevView === "history" ? "History"
-    : prevView === "chat" ? "God"
-    : "Map"
+    : "God"
 
-  const atlas = !guest && !!project && page === "chat" && (activeRoute === "workspace-atlas" || activeRoute === "home" || activeRoute === "menu")
   const view: AppView = activeRoute === "menu" ? "menu"
     : page !== "chat" ? "page"
     : def.view === "quest" && !questOpen && !agentOpen ? "chat"
-    : activeRoute === "home" && atlas ? "atlas"
     : def.view
 
   return {
@@ -99,10 +102,8 @@ export function resolveView({
     questOpen,
     agentOpen,
     godOpen,
-    atlas,
     view,
-    showAtlas: view === "atlas",
-    showBoard: page === "chat" && !!project && !atlas && !questOpen && !agentOpen && !godOpen,
+    showBoard: page === "chat" && !!project && !guest && view !== "menu" && !questOpen && !agentOpen && !godOpen,
     backTo,
     backLabel,
     backShort,
@@ -114,13 +115,9 @@ export function escapeTarget(route: Route, questOpen: boolean, backTo: string): 
   if (questOpen) return backTo
   if (route.at === "folder") return route.id ? "folder" : ""
   // From a tab of the settings to their list, and from there away.
-  if (route.view === "setup" && route.quest) return `w/${route.id}/setup`
+  if (route.view === "setup" && route.quest) return `w/${encodeURIComponent(route.id)}/setup`
   if (route.at === "settings" && route.id) return "settings"
-  if (route.at === "w") {
-    if (route.view === "city" || route.view === "citadel") return `w/${encodeURIComponent(route.id)}`
-    if (route.view && route.view !== "atlas") return `w/${route.id}`
-    return undefined
-  }
+  if (route.at === "w" && (route.view !== "chat" || route.quest)) return `w/${encodeURIComponent(route.id)}/chat`
   if (route.at === "inbox" || route.at === "servers" || route.at === "quota" || route.at === "skills" || route.at === "schedules" || route.at === "settings") return ""
   return undefined
 }

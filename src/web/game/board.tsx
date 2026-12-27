@@ -470,8 +470,8 @@ export function Board({ project, view, quest, live: propLive, tasks: propTasks, 
       {tab === "leaders" && <style>{heroesCss}</style>}
       {tab === "trophies" && <style>{trophiesCss}</style>}
       <header className="gb-topbar bar-top">
-        <Button kind="quiet" size="sm" className="back" aria-label="Back to the map" icon={<Glyph name="back" size={16} />} onClick={() => startTabTransition(() => nav(base))}>
-          Map
+        <Button kind="quiet" size="sm" className="back" aria-label="Back to the God" icon={<Glyph name="back" size={16} />} onClick={() => startTabTransition(() => nav(`${base}/chat`))}>
+          God
         </Button>
         {!guest && project && (
           <span className="board-brand" role="img" aria-label={project.name} title={project.name}>

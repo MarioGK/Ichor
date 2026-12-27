@@ -6,9 +6,8 @@ import { isOwner } from "../rights.ts"
 import type { Project, Quest, Task } from "../types.ts"
 import { addIsOpen, clearWaitingProject, isWaitingProject, openAdd, subscribeOpen } from "./add-state.ts"
 import { BackgroundLive } from "./answer-view.ts"
-import { AtlasHost } from "./atlas/host.tsx"
-import { escapeTarget, resolveView } from "./atlas/route.ts"
-import { markChatSeen } from "./atlas/seen.ts"
+import { chooseWorkspace, escapeTarget, resolveView, showsChat } from "./workspace-view.ts"
+import { markChatSeen } from "./chat-seen.ts"
 import { CiteGoneBanner, CiteLayer, registerCiteHandler, type CiteTarget } from "./cite.tsx"
 import { Feast } from "./effects.tsx"
 import { Files } from "./file-host.tsx"
@@ -19,7 +18,7 @@ import { Menu, PhoneBar } from "./game/menu.tsx"
 import { usePageGlide } from "./game/pages.ts"
 import { RejectQuestHost } from "./game/reject-quest.tsx"
 import { openSearch, SearchPanel, useJumpSeq } from "./game/search.tsx"
-import { WorkspacePane } from "./game/workspace-pane.tsx"
+import { useWideWorkspace, WorkspacePane } from "./game/workspace-pane.tsx"
 import { World } from "./game/world.tsx"
 import { liveSnapshot, useAllTasks, useLeader, useLiveSlice, useLiveStore, useProject, useTasks, type State } from "./live.ts"
 import { scheduleMediaPrefetch } from "./media-chunks.ts"
@@ -29,7 +28,7 @@ import { Pictures } from "./picture-host.tsx"
 import { agentsHref, parsePlace, questHref, type ParsedPlace, type PlaceScope } from "./places.ts"
 import { oldLink, resolveNoteRoute, type RouteName } from "./routes.ts"
 import { go, Icon, mark, questPath, Tile, useNow, useRoute, WorkspaceLogo, type Route } from "./ui.tsx"
-import { device, godAt } from "./device.ts"
+import { godAt } from "./device.ts"
 import { IchorRouter, where } from "./where.ts"
 import "./worker.ts"
 import pixelFont from "./design/pixelify-sans.woff2" with { type: "file" }
@@ -43,9 +42,7 @@ if (typeof FontFace !== "undefined") {
 const lastViews = new Map<string, string>()
 // Remember the previous hash when opening an agent page or God's turn so Back returns to the exact origin.
 const backOrigin = new Map<string, string>()
-const loadAtlas = () => import("./atlas/index.tsx")
 
-// The map comes first. Every other page is a file of its own, fetched quietly when the first page stands.
 const AddWorkspace = later(async () => (await import("./add.tsx")).AddWorkspace, "div")
 
 function AddWorkspaceHost() {
@@ -87,8 +84,7 @@ function labelForBack(to: string, quests: readonly Quest[]): string {
   if (segs[2] === "leaders") return "Back to Heroes"
   if (segs[2] === "trophies") return "Back to the Trophy hall"
   if (segs[2] === "history" || segs[2] === "tavern") return "Back to History"
-  if (segs[2] === "chat") return "Back to the God"
-  if (segs[0] === "w") return "Back to the map"
+  if (segs[0] === "w") return "Back to the God"
   return "Back"
 }
 
@@ -97,19 +93,8 @@ const ContextMenu = quiet(async () => (await import("./game/context-menu.tsx")).
 /** The word about waiting recordings: not part of the first page, and tried again when the connection is back. */
 const WaitingVoice = quiet(async () => (await import("./dictation.tsx")).WaitingVoiceBanner)
 
-/** The chat that shows: the one in the address, else the last one, else the first. */
-function chosen(projects: readonly Project[], guest: boolean, route: Route) {
-  const explicit = route.at === "w"
-  let at = route.at, id = route.id
-  if (!explicit) {
-    let last = ""
-    try { last = localStorage.getItem("last") ?? "" } catch {}
-    ;[at = "home", id = ""] = last.split("/") as [Route["at"]?, string?]
-  }
-  const project = !guest && at === "w" ? projects.find(p => p.id === id && (explicit || !p.archived)) : undefined
-  if (project || (explicit && id)) return { project }
-  const first = guest ? undefined : projects.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))[0]
-  return { project: first }
+function lastWorkspace() {
+  try { return localStorage.getItem("last") ?? "" } catch { return "" }
 }
 
 type PageContext = {
@@ -119,9 +104,7 @@ type PageContext = {
   project?: Project
   id?: string
   view: string
-  showAtlas: boolean
   page: string
-  atlas: boolean
   backTo: string
   backLabel: string
   backShort: string
@@ -153,12 +136,6 @@ function MenuOverview() {
   return shown ? <main className="center"><World autoRedirectSingle={false} /></main> : null
 }
 
-const renderHomeOrAtlas = (ctx: PageContext): ReactNode =>
-  ctx.page === "world" ? <main><World /></main>
-    : ctx.showAtlas && ctx.project ? <AtlasHost key={ctx.project.id} project={ctx.project} load={loadAtlas} />
-    : ctx.atlas ? <MenuOverview />
-    : renderChatOrEmpty(ctx)
-
 const renderAgent = ({ route, place, agentBackTo, agentBackLabel }: PageContext): ReactNode => {
   const scope: PlaceScope = place?.kind === "agent" ? place.scope : { at: "w", id: route.id }
   const questId = place?.kind === "agent" ? place.questId : route.quest
@@ -175,9 +152,9 @@ const renderAgent = ({ route, place, agentBackTo, agentBackLabel }: PageContext)
 
 /** Every routed page is chosen strictly through a Record keyed by the names in `routes.ts`. */
 const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
-  home: renderHomeOrAtlas,
-  menu: renderHomeOrAtlas,
-  "workspace-atlas": renderHomeOrAtlas,
+  home: ctx => ctx.page === "world" ? <main><World /></main> : renderChatOrEmpty(ctx),
+  menu: ctx => ctx.project ? <MenuOverview /> : renderChatOrEmpty(ctx),
+  "workspace-home": renderChatOrEmpty,
   "workspace-chat": renderChatOrEmpty,
   "workspace-board": renderChatOrEmpty,
   "workspace-todo": renderChatOrEmpty,
@@ -233,20 +210,26 @@ function ShareHost() {
 function ChatSeenTracker({ projectId, active }: { projectId?: string; active: boolean }) {
   const lastGodAt = useLiveStore(s =>
     active && projectId
-      ? s.message.reduce((max, m) => (m.project === projectId && m.from === "god" && !m.quest && !m.todos?.length && m.at > max ? m.at : max), 0)
+      ? s.message.reduce((max, m) => (m.project === projectId && m.from === "god" && !m.quest && !m.questChat && !m.todos?.length && m.at > max ? m.at : max), 0)
       : 0,
   )
-  useEffect(() => { if (active && projectId) markChatSeen(projectId, lastGodAt) }, [active, projectId, lastGodAt])
+  useEffect(() => {
+    if (!active || !projectId) return
+    const markVisible = () => { if (!document.hidden) markChatSeen(projectId, lastGodAt) }
+    markVisible()
+    document.addEventListener("visibilitychange", markVisible)
+    return () => document.removeEventListener("visibilitychange", markVisible)
+  }, [active, projectId, lastGodAt])
   return null
 }
 
-function NotifyHost({ route, page, view, project }: { route: Route; page: string; view: string; project?: Project }) {
+function NotifyHost({ route, page, view, project, chatShown = false }: { chatShown?: boolean; route: Route; page: string; view: string; project?: Project }) {
   const slice = useLiveSlice(s => ({
     seen: s.seen, state: s.state, hellos: s.hellos, me: s.me,
     quest: s.quest, task: s.task, message: s.message, project: s.project, user: s.user, settings: s.settings,
   }))
   const asks = useMemo(() => liveNeeds(slice).length, [slice.me?.id, slice.me?.role, slice.quest, slice.task, slice.message, slice.project, slice.user, slice.settings])
-  useNotify({ live: slice as State, route, page, view, project, asks })
+  useNotify({ live: slice as State, route, page, view, project, asks, chatShown })
   useEffect(() => { document.title = asks ? `(${asks}) Ichor` : "Ichor" }, [asks])
   return null
 }
@@ -264,22 +247,20 @@ function App() {
   }))
   const route = useRoute()
   const deferredRoute = useDeferredValue(route)
-  // Atlas reads the current city route directly. Record its Back destination
-  // in the same render so a quick quest tap can't inherit the map's route.
   // Never render the old chat against a newly selected workspace and mark its messages read.
   const changedWorkspace = route.at !== deferredRoute.at || route.id !== deferredRoute.id
-  const viewRoute = changedWorkspace || route.view === "city" || route.view === "quest" ? route : deferredRoute
+  const viewRoute = changedWorkspace || route.view === "quest" ? route : deferredRoute
   const [switching, startSwitch] = useTransition()
   const guest = me?.role === "guest", member = me?.role === "member", owner = isOwner(me)
   const waitingNew = !guest && route.at === "w" && !!route.id
     && !projects.some(p => p.id === route.id)
     && isWaitingProject(route.id)
-  const { project } = chosen(projects, guest, route)
+  const project = chooseWorkspace(projects, guest, route, route.at === "w" ? "" : lastWorkspace())
   const rawHash = route.raw ?? ""
   const place = !guest ? parsePlace(rawHash) : undefined
   // An address that names a God that is not there says so, instead of showing another one.
   const missing = seen && route.at === "w" && !!route.id && !project && !guest
-  const { id, activeRoute, page, questOpen, agentOpen, godOpen: godRouteOpen, atlas, view, showAtlas, showBoard, backTo, backLabel, backShort } = resolveView({
+  const { id, activeRoute, page, questOpen, agentOpen, godOpen: godRouteOpen, view, showBoard, backTo, backLabel, backShort } = resolveView({
     route: viewRoute, seen, guest, member, scopedInbox: hasInbox(me, projects), project, lastViews,
     world: projects.filter(p => !p.archived).length > 1,
   })
@@ -308,7 +289,8 @@ function App() {
   const godBackLabel = useLiveStore(s => godRouteOpen ? labelForBack(godBackTo, s.quest) : "Back")
 
   const workspaceTabs = !guest && !!project && !waitingNew
-  const chatShown = seen && workspaceTabs && !godRouteOpen && (view === "chat" || (view === "board" && typeof innerWidth === "number" && innerWidth >= 1180))
+  const wide = useWideWorkspace()
+  const chatShown = seen && workspaceTabs && showsChat(view, godRouteOpen, wide)
 
   const historyNoteDest = useLiveStore(s =>
     // A deferred History view can outlive its link. Never redirect a newer navigation.
@@ -324,6 +306,12 @@ function App() {
   const redirectingNoteToQuest = !!historyNoteDest && !!project && !historyNoteDest.startsWith(`w/${project.id}/history`)
 
   usePageGlide({ page: seen ? page : "", view, id, tab: route.at === "settings" ? route.id : route.view, quest: route.quest })
+  // Native shares arrive at the root. Restore only a workspace this account can still open.
+  useEffect(() => {
+    if (!seen || route.at !== "home" || !project || where()) return
+    const query = new URLSearchParams(location.search)
+    if (query.has("share") || query.has("share_err")) go(godAt(project.id), true)
+  }, [seen, route, project])
   // A link from before leads to the God that has taken the room in.
   useEffect(() => {
     const to = seen ? oldLink(where(), projects) : undefined
@@ -379,7 +367,7 @@ function App() {
   const mainContent = waitingNew ? <main className="center"><div className="hello"><img src={mark} alt="" width={88} height={88} /><p role="status">Opening your new workspace…</p></div></main>
     : missing ? <main className="center"><NotFound kind="workspace" onSearch={openSearch} /></main>
     : redirectingNoteToQuest ? null
-    : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, project, id, page, view, showAtlas, atlas, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
+    : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, project, id, page, view, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
 
   return <>
   <NoticesHost />
@@ -395,7 +383,7 @@ function App() {
       onOpenInbox={hasInbox(me, projects) ? () => startSwitch(() => go("inbox")) : undefined} inboxActive={page === "inbox"} />
     <ChatSeenTracker projectId={project?.id} active={chatShown} />
     <BackgroundLive value={true}>
-      <NotifyHost route={route} page={page} view={view} project={project} />
+      <NotifyHost route={viewRoute} page={page} view={view} project={project} chatShown={chatShown} />
       <Pictures />
       {speech && <WaitingVoice route={route} project={project} view={view} />}
       <ShareHost />
@@ -574,13 +562,6 @@ function HistoryRoute({ project, noteTarget }: { project: Project; noteTarget?: 
     questHref={q => `#${questPath(q as Parameters<typeof questPath>[0])}`}
     guest={guest}
   />
-}
-
-// Who wants to begin in the chat comes to the one they were in last.
-if (!where() && device().start === "chat") {
-  let last = ""
-  try { last = localStorage.getItem("last") ?? "" } catch {}
-  if (/^w\/[\w.-]+$/.test(last)) go(`${last}/chat`, true)
 }
 
 createRoot(document.getElementById("app")!).render(

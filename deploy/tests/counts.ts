@@ -15,7 +15,7 @@ import type { Leader, Message, Project, Quest, Routine, Server, Task, User } fro
 import * as AtlasMod from "../../src/web/atlas/index.tsx"
 import { atlasModel } from "../../src/web/atlas/model.ts"
 import { needsEntries, NeedsStripView } from "../../src/web/atlas/needs.tsx"
-import { resolveView } from "../../src/web/atlas/route.ts"
+import { resolveView } from "../../src/web/workspace-view.ts"
 import { AtlasSheetView, type CitadelOverview } from "../../src/web/atlas/sheet.tsx"
 import * as BoardMod from "../../src/web/game/board.tsx"
 import { collectGoldItems, GodHead, NeedsBar } from "../../src/web/game/chat.tsx"

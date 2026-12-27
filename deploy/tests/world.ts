@@ -303,7 +303,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const guestMenuHtml = renderToStaticMarkup(createElement(Menu, { route: parseRoute("menu"), live: guestLive, tasks, now: NOW }))
   need(!guestMenuHtml.includes(">Quota<") && !guestMenuHtml.includes(">Servers<"), "Who belongs to nothing must see neither quota nor servers")
 
-  // 2c. The owner has Inbox in both layouts. Members keep four tabs.
+  // 2c. The owner has Inbox in both layouts. Members without Inbox keep three tabs.
   need(menuHtml.includes(">Inbox<") && !memberMenuHtml.includes(">Inbox<") && !guestMenuHtml.includes(">Inbox<"), "Only the owner has the Inbox row")
   const ownerBar = renderToStaticMarkup(createElement(PhoneBar, {
     route: parseRoute("inbox/question-1"),
@@ -314,12 +314,12 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     inboxCount: 2,
     inboxActive: true,
   }))
-  need(ownerBar.includes('data-cols="5"') && ownerBar.includes(">Map<") && ownerBar.includes(">Inbox<"), "Owner phone bar must include Map and Inbox")
+  need(ownerBar.includes('data-cols="4"') && ownerBar.includes(">God<") && ownerBar.includes(">Quests<") && ownerBar.includes(">Inbox<"), "Owner phone bar must include God, Quests and Inbox")
   need(ownerBar.includes('aria-label="2 need you"') && ownerBar.match(/aria-current="page"/g)?.length === 1, "Inbox alone is current and labels the count")
   need(!ownerBar.includes("Servers") && !ownerBar.includes("Search"), "Phone bar must not duplicate Servers or Search from Menu")
 
   const memberBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("w/lantern/chat"), view: "chat", project: memberLive.project[0], live: memberLive }))
-  need(memberBar.includes('data-cols="4"') && memberBar.includes(">God<") && memberBar.includes(">Map<") && !memberBar.includes(">Inbox<"), "Members keep four tabs without Inbox")
+  need(memberBar.includes('data-cols="3"') && memberBar.includes(">God<") && memberBar.includes(">Quests<") && !memberBar.includes(">Inbox<"), "Members keep three tabs without Inbox")
 
   // 2d. World: map of citadels, compact needs on top, no model choice when none is free, beings strip, no Live today
   await loadAllBeings()

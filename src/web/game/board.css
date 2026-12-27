@@ -1608,7 +1608,7 @@ a.gb-win-item:hover {
   .app[data-view="board"] .gb-topbar > .back { display: none }
 }
 
-/* On a phone the bar at the bottom has the map and the God. */
+/* The phone bar already links to God chat. */
 @media (max-width: 759px) {
   .gb-topbar > .back { display: none }
 }

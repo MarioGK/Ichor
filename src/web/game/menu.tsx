@@ -7,7 +7,7 @@ import { hasInbox, inboxNeeds } from "../decisions.ts"
  * - Entries stay calmly on the dark ground (no gold plates on rows).
  * - Gold is ONLY the small waiting count badge.
  * - Footer: Servers, Quota, Settings.
- * - The owner has Inbox in the fifth phone slot. Model rules are in Settings.
+ * - The owner has Inbox in the fourth phone slot. Model rules are in Settings.
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react"
@@ -23,11 +23,9 @@ import { feel } from "../effects/feel.ts"
 import { useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { projectSummary, useRailOrder } from "../order.ts"
 import { scheduleStatus } from "../schedule-status.ts"
-import { go, short, WorkspaceLogo, type Route } from "../ui.tsx"
-import { useArtTone } from "./gate.tsx"
+import { go, Icon, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { Tag } from "./kit.tsx"
 import { SearchTrigger } from "./search.tsx"
-import { ArtIcon, citadelStageFor, GodFort } from "./world.tsx"
 import "./menu.css"
 
 /** Half-minute clock for "Delivered N min ago" lines without ticking every second. */
@@ -62,20 +60,6 @@ function Wordmark() {
       <img src={dark} alt="Ichor" width={104} height={30} />
     </picture>
   )
-}
-
-function GodPicture({ p, active, surface, quests, needs }: {
-  p: Project
-  active: boolean
-  surface: "ground" | "raise"
-  quests: State["quest"]
-  needs: boolean
-}) {
-  if (p.logo?.show?.id) {
-    return <WorkspaceLogo projectId={p.id} logoId={p.logo.show.id} size={36} surface={surface} />
-  }
-  const stage = citadelStageFor(quests.filter(q => q.state === "delivered").length)
-  return <GodFort id={p.id} stage={stage} damaged={quests.some(q => q.state === "stuck")} working={active} needs={needs} size={36} />
 }
 
 // ==========================================================================
@@ -125,7 +109,6 @@ function MenuView({
   onGo,
 }: Omit<MenuProps, "live" | "tasks"> & { live: MenuLiveState; tasks: Task[] }) {
   const now = useHalfMinute(propNow)
-  const tone = useArtTone()
   const [, startTransition] = useTransition()
   const rawNav = onGo ?? go
   const nav = useCallback((to: string) => startTransition(() => rawNav(to)), [rawNav, startTransition])
@@ -178,12 +161,11 @@ function MenuView({
       <SearchTrigger />
       {hasInbox(live.me, live.project) && <button type="button" className="mn-foot-btn mn-inbox" data-nav="inbox" aria-current={route.at === "inbox" ? "page" : undefined}
         onClick={() => { feel("switch"); nav("inbox") }}>
-        <ArtIcon name="inbox" size={18} tone={tone} /><span>Inbox</span>
+        <Icon name="inbox" size={18} /><span>Inbox</span>
         {inboxCount > 0 && <span className="mn-badge mn-foot-badge" data-tone="you" aria-label={needsLabel(inboxCount)}>{inboxCount}</span>}
       </button>}
 
       <div className="mn-scroll" {...listProps}>
-        {/* World map button — calm on ground, gold ONLY on waiting count */}
         {!guest && orderedProjects.length > 1 && (
           <button
             type="button"
@@ -194,7 +176,7 @@ function MenuView({
               nav("")
             }}
           >
-            <ArtIcon name="map" size={18} tone={tone} />
+            <Icon name="home" size={18} />
             <span className="mn-world-body">
               <span>All Gods</span>
               <span className="mn-world-sub">
@@ -248,7 +230,6 @@ function MenuView({
                     ? `${waitingQuests} waiting`
                     : ""
                 const isSelected = current === p.id
-                const isRunning = runningQuests > 0 || s.reading
                 const lastAt = s.lastAt || undefined
                 const shortcut = i < 9 ? i + 1 : undefined
                 return (
@@ -264,7 +245,7 @@ function MenuView({
                         nav(godAt(p.id))
                       }}
                     >
-                      <GodPicture p={p} quests={s.quests} needs={ask > 0} active={isRunning} surface={isSelected ? "raise" : "ground"} />
+                      <WorkspaceLogo projectId={p.id} logoId={p.logo?.show?.id} size={36} surface={isSelected ? "raise" : "ground"} />
                       <span className="mn-row-body">
                         <span className="mn-row-top">
                           <span className="mn-row-name">{p.name}</span>
@@ -298,7 +279,7 @@ function MenuView({
                 openAdd()
               }}
             >
-              <ArtIcon name="plus" size={14} tone={tone} />
+              <Icon name="plus" size={14} />
               <span>Add a workspace</span>
             </button>}
           </>
@@ -317,7 +298,7 @@ function MenuView({
               nav("servers")
             }}
           >
-            <ArtIcon name="server" size={17} tone={tone} />
+            <Icon name="server" size={17} />
             <span>Servers</span>
             <span
               className="mn-foot-meta"
@@ -346,7 +327,7 @@ function MenuView({
               nav("skills")
             }}
           >
-            <ArtIcon name="repo" size={17} tone={tone} />
+            <Icon name="repo" size={17} />
             <span>Skills</span>
             {(live.skillsWaiting ?? 0) > 0 && (
               <span className="mn-badge mn-foot-badge" data-tone="you" aria-label={`${live.skillsWaiting} waiting`}>
@@ -366,7 +347,7 @@ function MenuView({
               nav(route.at === "w" ? `folder/local/${route.id}` : "folder/local")
             }}
           >
-            <ArtIcon name="store" size={17} tone={tone} />
+            <Icon name="store" size={17} />
             <span>God’s folder</span>
             <span className="mn-foot-meta" data-tone={live.home?.state === "offline" ? "bad" : undefined}>
               {live.home?.pending ? `${live.home.pending} waiting` : live.home?.state === "offline" ? "Offline" : ""}
@@ -384,7 +365,7 @@ function MenuView({
               nav("schedules")
             }}
           >
-            <ArtIcon name="schedule" size={17} tone={tone} />
+            <Icon name="schedule" size={17} />
             <span>Schedules</span>
             {scheduleMark && (
               <span className="mn-foot-meta" data-tone={scheduleMark.tone} data-mark="">
@@ -404,7 +385,7 @@ function MenuView({
               nav("quota")
             }}
           >
-            <ArtIcon name="cost" size={17} tone={tone} />
+            <Icon name="cost" size={17} />
             <span>Quota</span>
           </button>
         )}
@@ -418,7 +399,7 @@ function MenuView({
             nav("settings")
           }}
         >
-          <ArtIcon name="gear" size={17} tone={tone} />
+          <Icon name="gear" size={17} />
           <span>Settings</span>
         </button>
 
@@ -436,7 +417,7 @@ function MenuView({
 export const Rail = Menu
 
 // ==========================================================================
-// 2. PHONE BOTTOM BAR — Gods, Map, God, Quests and Inbox
+// 2. PHONE BOTTOM BAR — Gods, God, Quests and Inbox
 // ==========================================================================
 
 export type PhoneBarProps = {
@@ -472,7 +453,6 @@ function PhoneBarConnected(props: PhoneBarProps) {
 }
 
 function PhoneBarView({
-  route,
   view,
   project,
   live,
@@ -482,7 +462,6 @@ function PhoneBarView({
   inboxActive,
   onGo,
 }: Omit<PhoneBarProps, "live" | "tasks"> & { live: BarLiveState; tasks: Task[] }) {
-  const tone = useArtTone()
   const [, startTransition] = useTransition()
   const rawNav = onGo ?? go
   const nav = useCallback((to: string) => startTransition(() => rawNav(to)), [rawNav, startTransition])
@@ -495,15 +474,14 @@ function PhoneBarView({
   const hereAsks = id ? needs.filter(n => n.project === id).length : 0
   const hereRunning = id ? allCounts.forProject(id).running : 0
 
-  // A single workspace opens its Atlas directly on the home route.
-  const inSpace = view === "atlas" || (route.at === "w" && (view === "chat" || view === "board" || view === "quest"))
+  const inSpace = !!id && (view === "chat" || view === "board" || view === "quest")
   const worldBadge = inSpace ? needs.length - hereAsks : needs.length
 
   const godReading =
     [project?.god, project?.memberGod].some(run => run && !run.ended)
 
-  const base = `w/${id}`
-  const cols = onOpenInbox ? 5 : 4
+  const base = `w/${encodeURIComponent(id ?? "")}`
+  const cols = onOpenInbox ? 4 : 3
 
   return (
     <footer className="tabbar mn-phonebar" data-cols={cols} aria-label="Navigation">
@@ -513,7 +491,7 @@ function PhoneBarView({
         aria-current={view === "menu" || (view === "page" && !inboxActive) ? "page" : undefined}
         onClick={() => { feel("switch"); nav("menu") }}
       >
-        <ArtIcon name="citadel" size={18} tone={tone} />
+        <Icon name="home" size={18} />
         <span className="mn-ptab-label">Gods</span>
         {worldBadge > 0 && (
           <span
@@ -528,23 +506,12 @@ function PhoneBarView({
 
       <button
         type="button"
-        className="mn-ptab" data-nav={base}
-        aria-current={view === "atlas" ? "page" : undefined}
-        disabled={!id}
-        onClick={() => { feel("switch"); nav(base) }}
-      >
-        <ArtIcon name="map" size={18} tone={tone} />
-        <span className="mn-ptab-label">Map</span>
-      </button>
-
-      <button
-        type="button"
         className="mn-ptab" data-nav={`${base}/chat`}
         aria-current={view === "chat" && !!id ? "page" : undefined}
         disabled={!id}
         onClick={() => { feel("switch"); nav(`${base}/chat`) }}
       >
-        <ArtIcon name="chat" size={18} tone={tone} />
+        <Icon name="chat" size={18} />
         <span className="mn-ptab-label">God</span>
         {godReading && <span className="mn-ptab-dot" aria-label="God is reading" />}
       </button>
@@ -556,7 +523,7 @@ function PhoneBarView({
         disabled={!id}
         onClick={() => { feel("switch"); nav(`${base}/board`) }}
       >
-        <ArtIcon name="quests" size={18} tone={tone} />
+        <Icon name="quests" size={18} />
         <span className="mn-ptab-label">Quests</span>
         {hereAsks > 0 ? (
           <span className="mn-ptab-badge" data-tone="you" aria-label={needsLabel(hereAsks)}>{hereAsks}</span>
@@ -572,7 +539,7 @@ function PhoneBarView({
           aria-current={inboxActive ? "page" : undefined}
           onClick={() => { feel("switch"); startTransition(() => onOpenInbox()) }}
         >
-          <ArtIcon name="inbox" size={18} tone={tone} />
+          <Icon name="inbox" size={18} />
           <span className="mn-ptab-label">Inbox</span>
           {inboxCount > 0 && (
             <span className="mn-ptab-badge" data-tone="you" aria-label={needsLabel(inboxCount)}>{inboxCount}</span>

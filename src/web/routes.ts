@@ -4,12 +4,12 @@ import type { Quest, Tavern } from "../types.ts"
 
 export type Who = "owner" | "guest" | "both"
 export type PageKind = "chat" | "servers" | "quota" | "inbox" | "skills" | "folder" | "schedules" | "settings" | "setup" | "history" | "world" | "effects"
-export type ViewKind = "chat" | "atlas" | "menu" | "board" | "quest" | "page"
+export type ViewKind = "chat" | "menu" | "board" | "quest" | "page"
 
 export const routes = [
   { name: "home", pattern: "", who: "both", page: "chat", view: "chat" },
   { name: "menu", pattern: "menu", who: "both", page: "chat", view: "menu" },
-  { name: "workspace-atlas", pattern: "w/:workspace", who: "owner", page: "chat", view: "atlas" },
+  { name: "workspace-home", pattern: "w/:workspace", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-chat", pattern: "w/:workspace/chat", who: "owner", page: "chat", view: "chat" },
   { name: "workspace-board", pattern: "w/:workspace/board", who: "owner", page: "chat", view: "board" },
   { name: "workspace-todo", pattern: "w/:workspace/todo", who: "owner", page: "chat", view: "board" },
@@ -49,20 +49,9 @@ export type Route = {
   id: string
   view: string
   quest: string
-  cityKey?: string
   target?: string
   raw?: string
   matched: boolean
-}
-
-/** Shared with the eager router so returning to a city does not load the Atlas model. */
-export function cityPath(projectId: string, key: string, questId?: string): string {
-  const path = `w/${encodeURIComponent(projectId)}/city/${encodeURIComponent(key)}`
-  return questId ? `${path}/${encodeURIComponent(questId)}` : path
-}
-
-export function citadelPath(projectId: string): string {
-  return `w/${encodeURIComponent(projectId)}/citadel`
 }
 
 /** Encodes a folder file path so its slashes survive the hash route reader. */
@@ -157,7 +146,7 @@ export function parseRoute(hash: string): Route {
     const head = segs[0]?.toLowerCase()
     if (head === "w") {
       const id = decodeSeg(params.workspace ?? "")
-      const view = segs[2]?.toLowerCase() || "atlas"
+      const view = segs[2]?.toLowerCase() || "chat"
       const quest = decodeSeg(params.quest ?? params.turn ?? "")
       const target = params.thread !== undefined ? `agent/${params.thread}${queryPart}` : undefined
       return { name: def.name, at: head, id, view, quest, ...(target ? { target } : {}), raw, matched: true }
@@ -170,17 +159,12 @@ export function parseRoute(hash: string): Route {
 
   // 2. Recognized sub-paths of table routes (message focus, board/leader/trophies jump, history notes, old tavern links, quest target, settings section).
   const [at = "", rawId = "", view = "", rawQuest = "", ...rest] = segs
-  if (at === "w" && rawId && view === "city" && rawQuest && rest.length <= 1) {
-    return {
-      name: "workspace-atlas", at, view, id: decodeSeg(rawId), cityKey: decodeSeg(rawQuest),
-      quest: decodeSeg(rest[0] ?? ""), raw, matched: true,
-    }
-  }
   const id = at === "w" ? decodeSeg(rawId) : rawId
   const quest = at === "w" ? decodeSeg(rawQuest) : rawQuest
   if (at === "w" && id) {
-    if (view === "citadel" && segs.length === 3) {
-      return { name: "workspace-atlas", at, id, view, quest, raw, matched: true }
+    if (["atlas", "map", "city", "citadel"].includes(view)) {
+      // Only the address resolver has the accessible quests needed to retain a target.
+      return { name: "workspace-home", at, id, view: "chat", quest: "", raw, matched: true }
     }
     if (view === "chat" && segs.length <= 4) {
       const name = "workspace-chat" as RouteName
