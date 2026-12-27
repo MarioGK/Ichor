@@ -27,9 +27,15 @@ Run the [startup memory checks](../../deploy/tests/startup-memory.ts) with `bun 
 
 ## Automatic agent setup
 
-Owners can open **Servers → Add server** and enter a short name and, if different, the SSH destination. Ichor [installs the agent automatically](../../src/agents/machine-auto.ts) on enabled SSH and local workers, including the dedicated God server. SSH setup needs a reachable HTTPS Ichor address and a non-root account with Bun and curl. Disconnected agents get time to reconnect with their existing key. On failure, Ichor shows the reason, keeps the shell available and retries with increasing delays up to five minutes. Rentals use their own setup when they wake.
+Owners can open **Servers → Add server** and enter a short name and, if different, the SSH destination. Ichor [installs the agent automatically](../../src/agents/machine-auto.ts) on enabled SSH and local workers, including the dedicated God server. SSH setup needs a reachable HTTPS Ichor address and a non-root account with Bun and curl. Disconnected agents get time to reconnect with their existing key. On failure, Ichor shows the reason and keeps the shell available. Automatic setup stops after three attempts for the same outage. Monitoring and ordinary reconnects continue. A successful handshake, a changed destination or disabling and re-enabling setup starts a new allowance. Rentals use their own setup when they wake.
 
 **Who joined** identifies automatic setups. **Take the key back** disconnects the agent and stops automatic pairing for that server. The owner can use **Pair again** to restore access. For a machine without SSH, use **Add server → Pair without SSH** and run its one-time command there. Verify [setup and retry safeguards](../../deploy/tests/agent-auto.ts) and the [phone flow](../../deploy/tests/skills-page.ts).
+
+## Checking a reconnect
+
+The [agent connection](../../src/agents/machine-socket.ts) follows a running command or requests its saved result from the same installation. If the entire request could have arrived and the journal cannot account for it, Ichor reports a lost outcome. Check the original work before retrying. Only a request known to be incomplete can fall back automatically after that disconnect. The [reconnect replay](../../deploy/tests/delta-reconnect.ts) checks clock differences, expired readings, silence, command recovery and setup limits.
+
+For each machine separately, retain anonymized UTC records from beta before and after release. Match observation duration, sampling cadence and workload, starting with three busy hours and extending across several recurrences. Compare Delta and Husk with gamma. Count away readings with a connected agent and healthy T3 separately from socket losses. Record verified coverage, disconnects with deployment causes, heartbeat gaps and work with a stable anonymous ID and confirmed completion count in the [comparison format](../../deploy/delta-stability.ts). Run `bun deploy/delta-stability.ts BEFORE.jsonl AFTER.jsonl` per machine. Check coverage gaps, outage rates and durations, deployment and other losses, longest heartbeat gap and duplicate completions. Confirm one durable result and preserved files for a real job spanning a reconnect. Missing coverage or no such reconnect leaves that evidence open.
 
 ## Thread continuity
 
