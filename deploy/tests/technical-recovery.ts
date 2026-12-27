@@ -74,7 +74,16 @@ I confirmed the audio regression at aaaaaaaaa. Should Q${n} resume Flash review 
     return q
   }
   const recovered = mixed(4), purchase = mixed(40, " Approve a purchase?")
+  const reset = mixed(41)
+  const since = reset.help!.case!.since
+  save("quest", { ...reset, provedCommit: undefined, tested: undefined,
+    why: "The Angel needs current TypeScript proof and a fresh review.",
+    events: [{ at: since, what: "lost", who: "judge", cause: "answer", why: failure }] } as Kept)
   slowWatchTick(() => {})
+  assert.equal(current(reset).help?.question, undefined)
+  assert.equal(current(reset).provedCommit, undefined)
+  assert.equal(current(reset).state, "judging")
+  assert(!get("message", fixChatId(reset.id, 3))?.asks)
   check(recovered)
   assert.equal(current(purchase).help?.state, "asked")
   console.log("An interrupted server followed by a failed review resumed. A separate approval stayed open.")
