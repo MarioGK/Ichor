@@ -104,7 +104,7 @@ try {
     await say(member, response)
     assert.equal(get("message", response.id)?.re?.message, personal.id)
     assert.equal(submit(left, get("message", response.id)!).ok, false)
-    removePerson(a.id, member.id)
+    removePerson(me, a.id, member.id)
     assert.equal(view(member, "message", personal), undefined)
     await assert.rejects(say(member, { ...response, id: "after-removal" }))
     const revoked = ownerWish(a, { text: "expired", re: reply(askA) })
