@@ -1,6 +1,10 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import type { QuestionCardProps } from "../../src/web/game/question.tsx"
+import type { Message, Quest, Question } from "../../src/types.ts"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import type { Message } from "../../src/types.ts"
+import { questionVersion } from "../../src/web/decisions.ts"
 import { GodQuestionView, replyToGod } from "../../src/web/game/god-question.tsx"
 
 const note: Message = {
@@ -22,3 +26,146 @@ must(!view("Which export format?\nRecommended: Export as PDF").includes('>Recomm
 must(!view("Please paste your API key.").includes("<textarea"), "Credential questions must go to Settings.")
 must(view("Which export format?", false).includes("Your draft is kept"), "A disconnected question must explain its behavior.")
 console.log("God questions render the recommended choice, preserve exact answers and protect credentials and spending decisions.")
+
+const home = mkdtempSync("/tmp/ichor-written-god-")
+process.env.ICHOR_HOME = home
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+process.env.ICHOR_TEST = "1"
+try {
+  const { get, openStore, save } = await import("../../src/store.ts")
+  const { apply, wish } = await import("../../src/god.ts")
+  await openStore()
+  const p = save("project", {
+    id: "forge", name: "Forge", url: "https://example.invalid/f.git", branch: "main",
+    rule: "any", servers: [], push: "ask",
+    models: { god: "", leader: "a/b", party: "a/b", judge: "a/b", helper: "a/b" },
+  })
+  const me = save("user", { id: "owner", name: "Owner", role: "owner", email: "owner@example.invalid", at: 1 })
+  const q = save("quest", { id: "export", n: 1, project: p.id, state: "working", title: "Export",
+    goal: "Export notes", at: 1, round: 1, events: [] } as Quest)
+  let started = Date.now()
+  function ask(reply: string, answers: unknown, asks = true, questChat?: string) {
+    const input = wish(p, { text: "Discuss the export format", by: me.id, questChat })
+    const run = { server: "s1", thread: "t1", link: "", model: "a/b", started: started++ }
+    apply(p, [input], { reply, asks, answers, notes: [{ id: input.id.slice(-6), became: "answer" }] }, run)
+    const saved = get("message", `reply-${input.id}-${run.started}`)
+    assert.ok(saved)
+    return saved
+  }
+
+  const text = "Which format fits these notes?"
+  const suggestion = { text: "Use Markdown.", why: "It keeps the headings." }
+  const written = ask(text, [suggestion])
+  assert.deepEqual(written.suggestion, suggestion)
+  assert.equal(written.answers, undefined)
+  const render = (note: Message) => renderToStaticMarkup(createElement(GodQuestionView, {
+    note, connected: true, projects: [p], quests: [q], reply: replyToGod,
+  }))
+  const html = render(written)
+  for (const phrase of [suggestion.text, suggestion.why, "Use suggestion", "<textarea"]) assert.ok(html.includes(phrase), phrase)
+  for (const question of ["Approve this?", "Spend $10?", "Delete the notes?", "Grant access?"]) {
+    assert.equal(ask(question, [suggestion]).suggestion, undefined)
+    assert.ok(!render({ ...written, text: question }).includes("Use suggestion"))
+  }
+  for (const answers of [suggestion, [suggestion, suggestion], [suggestion, "Markdown"], [{ text: "Delete everything." }]]) {
+    assert.equal(ask(text, answers).suggestion, undefined)
+  }
+  assert.equal(ask(text, [suggestion], false).suggestion, undefined)
+  const scoped = ask(text, [suggestion], true, q.id)
+  assert.deepEqual(scoped.suggestion, suggestion)
+  assert.equal(scoped.questChat, q.id)
+  assert.equal(scoped.ownerOnly, true)
+  const rewritten = ask("I changed the format.", [suggestion], true, q.id)
+  assert.notEqual(rewritten.text, "I changed the format.")
+  assert.equal(rewritten.suggestion, undefined)
+
+  const choices = ["Markdown (Recommended)", "Plain  text"]
+  const choice = ask(text, choices)
+  assert.deepEqual(choice.answers, choices)
+  assert.ok(!render({ ...choice, suggestion }).includes("Use suggestion"))
+  const sent: string[] = []
+  function answer(note: Message, value: string) {
+    const card = GodQuestionView({ note, connected: true, projects: [p], quests: [q],
+      reply: (_, original, _who, text) => { assert.equal(original, note); sent.push(text); return true } })
+    const props = card.props as QuestionCardProps
+    assert.equal(props.onAnswer(props.question.id, value), true)
+  }
+  answer(choice, "Markdown")
+  answer(choice, "Plain  text")
+  answer(written, "Use plain text, with headings.")
+  assert.deepEqual(sent, [...choices, "Use plain text, with headings."])
+
+  const { queuedReply, removeQueued } = await import("../../src/web/outbox.ts")
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
+  const data = new Map<string, string>()
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => data.set(key, value),
+    removeItem: (key: string) => data.delete(key),
+  } })
+  try {
+    assert.equal(replyToGod(me.id, scoped, "God", "Use plain text."), true)
+    const queued = queuedReply(me.id, p.id, scoped.id)
+    assert.ok(queued)
+    assert.equal(queued.chat, `quest-chat:${me.id}:${p.id}:${q.id}`)
+    assert.deepEqual(queued.target, { project: p.id, questChat: q.id })
+    assert.deepEqual(queued.re, { message: scoped.id, who: "God", text: "Question", question: questionVersion(scoped) })
+    assert.equal(queued.text, "Use plain text.")
+    assert.ok(!JSON.stringify(queued).includes(suggestion.why))
+    removeQueued(queued.id)
+  } finally {
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage)
+    else Reflect.deleteProperty(globalThis, "localStorage")
+  }
+
+  const { replySuggestion } = await import("../../src/web/game/reply-suggestion.ts")
+  const live = { project: [p], me, user: [me], quest: [q], message: [written, scoped] }
+  const re = { message: written.id, who: "God", text }
+  const target = { project: p.id }
+  assert.deepEqual(replySuggestion(live, re, target)?.suggestion, suggestion)
+  assert.equal(replySuggestion(live, { ...re, message: scoped.id }, target), undefined)
+  assert.deepEqual(replySuggestion(live, { ...re, message: scoped.id }, { ...target, questChat: q.id })?.suggestion, suggestion)
+  const restored = { ...re, text: "", question: questionVersion(written) }
+  assert.deepEqual(replySuggestion(live, restored, target)?.suggestion, suggestion)
+  assert.equal(replySuggestion({ ...live, message: [{ ...written, suggestion: { text: "Different." } }] }, restored, target), undefined)
+  const original = replySuggestion(live, re, target)
+  assert.ok(original)
+  assert.equal(replySuggestion(live, { ...re, text: "An earlier question" }, target), undefined)
+  assert.equal(replySuggestion(live, re, { project: "elsewhere" }), undefined)
+  assert.equal(replySuggestion(live, re, { ...target, questChat: q.id }), undefined)
+  assert.equal(replySuggestion(live, { ...re, message: scoped.id }, { ...target, questChat: "other" }), undefined)
+  assert.equal(replySuggestion({ ...live, project: [{ ...p, archived: 1 }] }, re, target), undefined)
+  assert.equal(replySuggestion({ ...live, me: { ...me, role: "member" } }, re, target), undefined)
+  assert.equal(replySuggestion({ ...live, message: [choice] }, { ...re, message: choice.id }, target), undefined)
+  for (const text of ["Approve this?", "Spend $10?", "Delete the notes?", "Grant access?"]) {
+    assert.equal(replySuggestion({ ...live, message: [{ ...written, text }] }, { ...re, text }, target), undefined)
+  }
+  const revised = replySuggestion({ ...live, message: [{ ...written, suggestion: { text: "Use plain text." } }] }, re, target)
+  assert.ok(revised)
+  assert.notEqual(revised.identity, original.identity)
+  const settled: Message = { id: "later", from: "you", project: p.id, by: me.id, text: "Plain text", at: written.at + 1 }
+  assert.equal(replySuggestion({ ...live, message: [written, settled] }, re, target), undefined)
+  assert.equal(replySuggestion({ ...live, message: [written, { ...settled, questChat: q.id }] }, re, target)?.identity, original.identity)
+  const part = { text, choices: [], suggestion }
+  const question: Question = { id: "format", kind: "asked", about: "other", state: "open", parts: [part],
+    n: 1, at: 1, who: "leader", server: "s", thread: "t" }
+  const linked = { ...written, suggestion: undefined, quest: q.id, question: question.id }
+  const resolve = (item: Question) => replySuggestion({ ...live, message: [linked], quest: [{ ...q, questions: [item] }] }, re, target)
+  assert.deepEqual(resolve(question)?.suggestion, suggestion)
+  assert.equal(resolve({ ...question, state: "answered" }), undefined)
+  assert.equal(resolve({ ...question, parts: [part, part] }), undefined)
+  assert.equal(resolve({ ...question, kind: "approval" }), undefined)
+  assert.equal(resolve({ ...question, id: "replacement" }), undefined)
+  assert.equal(resolve({ ...question, secret: true }), undefined)
+  assert.equal(resolve({ ...question, parts: [{ ...part, choices }] }), undefined)
+  for (const about of ["delete", "money", "keys", "live"] as const) {
+    assert.equal(resolve({ ...question, about }), undefined)
+  }
+  const changed = resolve({ ...question, thread: "replacement" })
+  assert.ok(changed)
+  assert.notEqual(changed.identity, resolve(question)?.identity)
+  console.log("Written God replies keep safe suggestions, exact choice labels, manual edits and the current question target.")
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}

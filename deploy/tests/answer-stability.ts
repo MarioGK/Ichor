@@ -14,6 +14,7 @@ import { join } from "node:path"
 import type { Message, Quest, Question } from "../../src/types.ts"
 import { findChromium, startIchor, withPage, type Page } from "../page-kit.ts"
 import { findWebKit, WebKitBrowser } from "../phone.ts"
+import { checkSuggestedChat } from "./answer-suggestion-chat.ts"
 
 const WIDTHS = [
   { width: 360, height: 740, mobile: true, label: "360px" },
@@ -29,6 +30,7 @@ type EnginePage = {
   waitFor(expr: string, label: string, ms?: number): Promise<void>
   setViewport(w: number, h: number, mobile: boolean): Promise<void>
   gotoHash(origin: string, hash: string): Promise<void>
+  tap?(point: [number, number]): Promise<void>
   shot(name: string): Promise<void>
 }
 
@@ -141,6 +143,8 @@ async function simulateInputAndComposition(page: EnginePage, inputSel: string, t
   })()`)
 }
 
+const suggestion = { text: "Keep the headings.", why: "They make notes easier to scan." }
+
 function makeSeed(now: number, tag: string) {
   const project = {
     id: `proj-${tag}`,
@@ -163,9 +167,9 @@ function makeSeed(now: number, tag: string) {
     about: "other",
     state: "open",
     parts: [
-      { text: "Which layout should ship first?", choices: ["Compact", "Spacious"], recommended: "Compact" },
+      { text: "Which layout fits best?", choices: ["Compact", "Spacious"], recommended: "Compact" },
       { text: "Which checks should stay enabled?", choices: ["Smoke", "Phone", "WebKit"], multi: true },
-      { text: "Any constraint to keep?", choices: [] },
+      { text: "Any constraint to keep?", choices: [], suggestion },
     ],
   }
   const otherQ: Question = {
@@ -181,6 +185,10 @@ function makeSeed(now: number, tag: string) {
     state: "open",
     parts: [{ text: "Which color token?", choices: ["Amber", "Blue"] }],
   }
+  const protectedQs: Question[] = ["Approve this plan?", "Spend ten dollars?", "Delete the notes?", "Grant access?", "Paste the API key."].map((text, i) => ({
+    ...multiQ, id: `protected-${tag}-${i}`, n: 3 + i, thread: `risk-${tag}-${i}`,
+    secret: i === 4, parts: [{ text, choices: [], suggestion }],
+  }))
   const mainQuest: Quest = {
     id: `quest-main-${tag}`,
     n: 12, // First question in the collapsed Atlas strip.
@@ -190,7 +198,7 @@ function makeSeed(now: number, tag: string) {
     at: now - 200_000,
     title: "Keep answers steady",
     goal: "Never interrupt an active answer",
-    questions: [multiQ, otherQ],
+    questions: [multiQ, otherQ, ...protectedQs],
   }
   const helpQuest: Quest = {
     id: `quest-help-${tag}`,
@@ -236,7 +244,7 @@ function makeSeed(now: number, tag: string) {
     at: now - 30_000,
     text: "Background progress note before live updates.",
   }
-  return { project, multiQ, otherQ, mainQuest, helpQuest, askMsg, qMsg, normalMsg }
+  return { project, multiQ, otherQ, protectedQs, mainQuest, helpQuest, askMsg, qMsg, normalMsg }
 }
 
 async function runStorm(
@@ -302,6 +310,92 @@ async function runStorm(
   await Bun.sleep(150)
 }
 
+export type AnswerSuggestionChatContext = {
+  page: EnginePage
+  app: Parameters<typeof runStorm>[0]
+  seed: ReturnType<typeof makeSeed>
+  vp: (typeof WIDTHS)[number]
+  origin: string
+}
+
+const el = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`
+
+async function showInbox(page: EnginePage, origin: string, entry: string) {
+  await page.gotoHash(origin, "inbox/" + entry)
+  await page.waitFor(`!!${el(`.ib-item[data-entry="${entry}"]`)}`, "Inbox entry " + entry)
+  // Earlier widths and engines can leave enough open questions to paginate the Inbox.
+  await page.eval('document.querySelector(".ib-body > button")?.click()')
+}
+
+async function checkProtected(page: EnginePage, scope: string, questions: Question[], label: string) {
+  for (const question of questions) {
+    const card = el(`${scope} [data-question="${question.id}"]`)
+    await page.waitFor(`!!${card}`, `${label} protected question ${question.id}`)
+    assert.equal(await page.eval(`${card}.textContent.includes("Use suggestion") || ${card}.textContent.includes("${suggestion.text}")`), false, label)
+    assert.ok(await page.eval(`!!${card}.querySelector("${question.secret ? ".gask-settings-link" : "textarea"}")`), label)
+  }
+}
+
+// Drive the shortcut advertised to assistive technology, including while composing.
+async function insert(page: EnginePage, card: string, input: string, mode: "tap" | "key", label: string) {
+  const field = el(input)
+  const button = `Array.from(${el(card)}.querySelectorAll("button")).find(b => b.textContent.includes("Use suggestion"))`
+  await page.waitFor(`${button} && !${button}.disabled`, `${label} enabled suggestion`)
+  const draft = await page.eval<string>(`${field}.value`)
+  const shortcut = `(() => {
+    const b = ${button};
+    const chord = b.closest("[aria-keyshortcuts]")?.getAttribute("aria-keyshortcuts")?.split(" ")[0];
+    if (!chord) throw Error("Missing accessible shortcut");
+    const keys = chord.split("+"), key = keys.pop();
+    const letter = /^[a-z]$/i.test(key);
+    return { bubbles: true, cancelable: true, key: key === "Space" ? " " : letter ? key.toLowerCase() : key,
+      code: letter ? "Key" + key.toUpperCase() : key,
+      ctrlKey: keys.includes("Control"), metaKey: keys.includes("Meta"),
+      altKey: keys.includes("Alt"), shiftKey: keys.includes("Shift") };
+  })()`
+  await page.eval(`(() => {
+    const field = ${field}, b = ${button}, options = ${shortcut};
+    if (!${el(card)}.textContent.includes("${suggestion.text}") || !${el(card)}.textContent.includes("${suggestion.why}"))
+      throw Error("Missing answer or reason");
+    window.__suggestField = field;
+    for (const key of [" ", "j", "k"]) {
+      if (!field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })))
+        throw Error("Ordinary typing intercepted");
+    }
+    field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent("keydown", { ...options, isComposing: true }));
+    b.click();
+    field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+  })()`)
+  assert.equal(await page.eval(`${field}.value`), draft, `${label} composition`)
+  if (mode === "key") {
+    assert.equal(await page.eval(`${field}.dispatchEvent(new KeyboardEvent("keydown", ${shortcut}))`), false, label)
+  } else {
+    const point = await page.eval<[number, number]>(`(() => {
+      const b = ${button};
+      b.scrollIntoView({ block: "center", behavior: "instant" });
+      const {x, y, height, width} = b.getBoundingClientRect();
+      const point = [x + width / 2, y + height / 2];
+      if (height < 44 || width < 44 || !b.contains(document.elementFromPoint(...point))) throw Error("Unreachable suggestion");
+      return point;
+    })()`)
+    if (page.tap) await page.tap(point)
+    else await page.eval(`(() => {
+      const b = ${button};
+      for (const type of ["pointerdown", "pointerup"])
+        b.dispatchEvent(new PointerEvent(type, { pointerType: "touch", isPrimary: true, bubbles: true }));
+      b.click();
+    })()`)
+  }
+  await page.waitFor(`${field}.value.includes("${suggestion.text}") && ${button}.disabled`, `${label} inserted once`)
+  const value = await page.eval<string>(`${field}.value`)
+  assert.ok(value.startsWith(draft) && value.endsWith(suggestion.text), `${label} existing draft`)
+  assert.equal(value.split(suggestion.text).length, 2, label)
+  assert.ok(await page.eval(`window.__suggestField === ${field} && document.activeElement === ${field} &&
+    ${field}.selectionStart === ${value.length} && ${field}.selectionEnd === ${value.length}`), `${label} caret`)
+  return value
+}
+
 async function runMatrixForEngine(
   engine: "chromium" | "webkit",
   page: EnginePage,
@@ -318,10 +412,21 @@ async function runMatrixForEngine(
     const label = `[${engine} ${vp.label}]`
     await page.setViewport(vp.width, vp.height, vp.mobile)
 
+    const written = (surface: string, n: number): Question => ({
+      ...seed.multiQ, id: `${surface}-${engine}-${vp.width}`, n, thread: `${surface}-${vp.width}`,
+      parts: [{ text: "How should the notes look?", choices: [], suggestion }],
+    })
+    const board = written("board", 8)
+    const quest = written("quest", 9)
+    const current = () => app.ts.get<Quest>("quest", seed.mainQuest.id)!
+    const stored = (id: string) => current().questions?.find(q => q.id === id)
+    app.ts.seed("quest", { ...current(), questions: [...current().questions!.filter(q => q.n < 8), board, quest] })
+
     // 1. INBOX: multi-part selections, simulated composition/dictation, live storm, unrelated removal, reconnect
-    await page.gotoHash(origin, "inbox")
+    await showInbox(page, origin, seed.multiQ.id)
     await page.waitFor(`document.querySelector(${JSON.stringify(qInput)}) &&
       document.querySelector(".app > main")?.getAnimations().length === 0`, `${label} Inbox question input`)
+    await checkProtected(page, ".ib-page", seed.protectedQs, label)
     // Each tap must reach a visible choice. Later widths can restore saved picks.
     for (const part of [1, 2]) {
       const choice = `document.querySelector(${JSON.stringify(`${qCard} .gask-part:nth-child(${part}) .gask-choice:first-child`)})`
@@ -335,7 +440,10 @@ async function runMatrixForEngine(
       await page.eval(`if (${choice}.getAttribute("aria-pressed") === "false") ${choice}.click()`)
       await page.waitFor(`${choice}.getAttribute("aria-pressed") === "true"`, `${label} Inbox part ${part} selected`)
     }
-    const draft = "Keep focus steady while live updates arrive"
+    await simulateInputAndComposition(page, qInput, "Keep focus steady while live updates arrive", 5, 19, "backward")
+    const draft = await insert(page, qCard, qInput, "tap", label + " Inbox")
+    assert.ok(await page.eval(`!!${el(qCard + " .gask-recommended")}`), label)
+    assert.equal(stored(seed.multiQ.id)?.state, "open", label)
     await simulateInputAndComposition(page, qInput, draft, 5, 19, "backward")
     await page.waitFor(`document.querySelector(${JSON.stringify(qCard)})?.querySelectorAll('.gask-choice[aria-pressed="true"]').length === 2`, `${label} Inbox choices selected`)
     const beforeInbox = await page.eval<Snapshot>(captureJs(qCard, qInput, ".ib-page"))
@@ -349,9 +457,11 @@ async function runMatrixForEngine(
     // Observe both transitions before comparing the two connected layouts.
     const offline = JSON.stringify(`${qCard} [data-answer-offline]`)
     await page.eval('window.dispatchEvent(new Event("offline"))')
-    await page.waitFor(`!!document.querySelector(".gt-connection") && !!document.querySelector(${offline})`, `${label} Inbox offline`)
+    await page.waitFor(`!!document.querySelector(".gt-connection") && !!document.querySelector(${offline}) &&
+      ${el(qCard + ' [aria-label="Send all answers"]')}?.disabled === true`, `${label} Inbox offline`)
     await page.eval('window.dispatchEvent(new Event("online"))')
-    await page.waitFor(`!document.querySelector(".gt-connection") && !document.querySelector(${offline})`, `${label} Inbox reconnected`, 20_000)
+    await page.waitFor(`!document.querySelector(".gt-connection") && !document.querySelector(${offline}) &&
+      ${el(qCard + ' [aria-label="Send all answers"]')}?.disabled === false`, `${label} Inbox reconnected`, 20_000)
     const afterInbox = await page.eval<Snapshot>(verifyJs(qCard, qInput, ".ib-page"))
     assertSteady(`${label} Inbox`, beforeInbox, afterInbox)
     if (SHOTS && engine === "chromium" && vp.width === 390) {
@@ -365,18 +475,64 @@ async function runMatrixForEngine(
     await page.waitFor(`!!document.querySelector(${JSON.stringify(opener)})`, `${label} Atlas answer button`)
     await page.eval(`document.querySelector(${JSON.stringify(opener)}).click()`)
     await page.waitFor(`!!document.querySelector(${JSON.stringify(`.atlas-sheet ${qInput}`)})`, `${label} Atlas question`)
-    await simulateInputAndComposition(page, `.atlas-sheet ${qInput}`, draft, 0, 10, "forward")
+    await checkProtected(page, ".atlas-sheet", seed.protectedQs, label)
+    assert.equal(await page.eval(`${el(".atlas-sheet " + qInput)}.value`), draft, label + " cross-view draft")
+    await simulateInputAndComposition(page, ".atlas-sheet " + qInput, "On the map.", 0, 4, "forward")
+    const mapDraft = await insert(page, ".atlas-sheet " + qCard, ".atlas-sheet " + qInput, "key", label + " Atlas")
+    await simulateInputAndComposition(page, `.atlas-sheet ${qInput}`, mapDraft, 0, 10, "forward")
     const beforeMap = await page.eval<Snapshot>(captureJs(`.atlas-sheet ${qCard}`, `.atlas-sheet ${qInput}`, ".atlas-sheet-body"))
+    assert.equal(beforeMap.choices, 2, label + " cross-view choices")
     await runStorm(app, seed, vp.width + 2)
     const afterMap = await page.eval<Snapshot>(verifyJs(`.atlas-sheet ${qCard}`, `.atlas-sheet ${qInput}`, ".atlas-sheet-body"))
     assertSteady(`${label} Map sheet`, beforeMap, afterMap)
     console.log(`ok ${label} Map sheet steady`)
 
-    // 3. BOARD: verify board loads and keeps active question steady if inline card present
+    // 3. BOARD: edit in the expanded quest row, then explicitly send the edited draft.
     await page.gotoHash(origin, `w/${seed.project.id}/board`)
     await page.waitFor(`!!document.querySelector(".board-quests")`, `${label} Board loaded`)
+    const boardCard = `.board-quests .gb-questions [data-question="${board.id}"]`
+    const boardInput = boardCard + " textarea"
+    await page.waitFor(`!!${el(boardInput)}`, label + " board answer")
+    await checkProtected(page, ".board-quests", seed.protectedQs, label)
+    await simulateInputAndComposition(page, boardInput, "Note. ".repeat(3333), 0, 3, "forward")
+    assert.ok(await page.eval(`Array.from(${el(boardCard)}.querySelectorAll("button")).some(b => b.textContent.includes("Use suggestion") && b.disabled)`), label + " over limit")
+    await simulateInputAndComposition(page, boardInput, "For this week.", 2, 7, "forward")
+    const edited = (await insert(page, boardCard, boardInput, "key", label + " board")) + " Add dates."
+    await simulateInputAndComposition(page, boardInput, edited, 1, 8, "backward")
+    const beforeBoard = await page.eval<Snapshot>(captureJs(boardCard, boardInput, ".gb-panel"))
     await runStorm(app, seed, vp.width + 3)
-    console.log(`ok ${label} Board survived live storm`)
+    assertSteady(label + " board", beforeBoard, await page.eval<Snapshot>(verifyJs(boardCard, boardInput, ".gb-panel")))
+    assert.equal(stored(board.id)?.state, "open", label + " insertion must not send")
+    await page.eval(`${el(boardCard + ' button[type="submit"]')}.click()`)
+    await page.waitFor(`!!${el(boardCard + " .gask-answered")}`, label + " board acknowledged")
+    assert.equal(stored(board.id)?.by, "owner", label)
+    assert.equal(stored(board.id)?.answer, edited, label)
+    console.log(`ok ${label} Board survived live storm and stored only the edited answer`)
+
+    // Resolve a different written answer remotely while the quest page still holds the editor.
+    await page.gotoHash(origin, `w/${seed.project.id}/quest/${seed.mainQuest.id}`)
+    const questCard = `.gq-scroll [data-question="${quest.id}"]`
+    const questInput = questCard + " textarea"
+    await page.waitFor(`!!${el(questInput)}`, label + " quest answer")
+    await checkProtected(page, ".gq-scroll", seed.protectedQs, label)
+    await simulateInputAndComposition(page, questInput, "My notes.", 1, 4, "forward")
+    const local = await insert(page, questCard, questInput, "tap", label + " quest")
+    // Remove the suggestion so duplicate detection cannot mask a stale control.
+    await simulateInputAndComposition(page, questInput, local.replace(suggestion.text, "Use shorter headings."), 2, 6, "backward")
+    const beforeRemote = await page.eval<Snapshot>(captureJs(questCard, questInput, ".gq-scroll"))
+    app.ts.seed("quest", { ...current(), questions: current().questions!.map(q => q.id !== quest.id ? q :
+      { ...q, state: "answered", answer: "Remote notes", by: "owner", ended: Date.now() }) })
+    await page.waitFor(`${el(questCard + " .gask-status")}?.textContent.includes("changed or closed")`, label + " quest stale")
+    await page.eval(`(() => {
+      const card = ${el(questCard)};
+      const use = Array.from(card.querySelectorAll("button")).find(b => b.textContent.includes("Use suggestion"));
+      const send = card.querySelector('button[type="submit"]');
+      if (!use?.disabled || !send.disabled) throw Error("Stale actions enabled");
+      use.click();
+      send.click();
+    })()`)
+    assertSteady(label + " remote", beforeRemote, await page.eval<Snapshot>(verifyJs(questCard, questInput, ".gq-scroll")))
+    assert.equal(stored(quest.id)?.answer, "Remote notes", label)
 
     // 4. QUEST page: open HelpAnswer details ("Write a different answer"), type/compose, run storm
     await page.gotoHash(origin, `w/${seed.project.id}/quest/${seed.helpQuest.id}`)
@@ -405,10 +561,35 @@ async function runMatrixForEngine(
     const afterChat = await page.eval<Snapshot>(verifyJs(".say", ".say textarea", ".chat"))
     assertSteady(`${label} Chat composer reply`, beforeChat, afterChat, { checkReply: true })
     console.log(`ok ${label} Chat composer reply steady (target retained, scrollTop=${afterChat.scrollTop})`)
+    await checkSuggestedChat({ page, app, seed, vp, origin })
+
+    const god: Message = {
+      ...seed.askMsg, id: `written-${engine}-${vp.width}`, at: Date.now(),
+      text: "How should the notes look?", answers: undefined, suggestion,
+    }
+    const risk = { ...god, id: god.id + "-risk", text: "Approve this plan?" }
+    app.ts.seed("message", god)
+    app.ts.seed("message", risk)
+    await showInbox(page, origin, risk.id)
+    const godCard = `.ib-page [data-question="god:${god.id}"]`
+    const godInput = godCard + " textarea"
+    const riskCard = el(`.ib-page [data-question="god:${risk.id}"]`)
+    await page.waitFor(`!!${el(godInput)} && !!${riskCard}`, label + " God questions")
+    assert.equal(await page.eval(`${riskCard}.textContent.includes("Use suggestion")`), false, label)
+    await simulateInputAndComposition(page, godInput, "My outline.", 1, 5, "forward")
+    const reply = (await insert(page, godCard, godInput, "key", label + " God")) + " Group by week."
+    await simulateInputAndComposition(page, godInput, reply, 3, 6, "forward")
+    const replies = () => app.ts.docs<Message>("message").filter(m => m.from === "you" && m.re?.message === god.id)
+    assert.equal(replies().length, 0, label)
+    await page.eval(`${el(godCard + ' button[type="submit"]')}.click()`)
+    for (let i = 0; i < 100 && !replies().length; i++) await Bun.sleep(40)
+    assert.deepEqual(replies().map(m => m.text), [reply], label + " edited God reply")
+    await page.waitFor(`!${el(godCard)}`, label + " God reply acknowledged")
+    console.log(`ok ${label} written suggestions, protected omissions, reconnect, remote refusal and edited God reply`)
   }
 
   // 6. Remote resolution & stale-answer refusal + draft preservation check
-  await page.gotoHash(origin, "inbox")
+  await showInbox(page, origin, seed.multiQ.id)
   await page.waitFor(`!!document.querySelector(${JSON.stringify(qInput)})`, `[${engine}] Remote resolution setup`)
   await simulateInputAndComposition(page, qInput, "Draft kept across remote resolution", 0, 5, "forward")
   await runStorm(app, seed, 999, { resolveTarget: true })
@@ -423,14 +604,15 @@ async function runMatrixForEngine(
   console.log(`ok [${engine}] Draft preserved and remote resolution protected against stale overwrite`)
 }
 
-if (!findChromium()) {
-  console.log("answer-stability skipped (Chromium unavailable).")
-  process.exit(0)
-}
+const chromium = findChromium()
+const wk = findWebKit()
+if (!chromium) console.log("info [chromium] skipped (unavailable)")
+if (!wk.bin) console.log(`info [webkit] skipped (unavailable: ${wk.why})`)
+if (!chromium && !wk.bin) process.exit(0)
 
 if (SHOTS) mkdirSync(SHOTS, { recursive: true })
 
-console.log("NOTE: Speech composition (CompositionEvent/insertCompositionText), keyboard focus/selection, and viewport sizes are SIMULATED in headless engines. Physical iOS Safari keyboard, hardware microphone dictation, and touch haptics are NOT verified by this script.")
+console.log("NOTE: Speech composition (CompositionEvent/insertCompositionText), WebKit touch pointers, keyboard focus/selection, and viewport sizes are SIMULATED in headless engines. Physical iOS Safari keyboard, hardware microphone dictation, and touch haptics are NOT verified by this script.")
 
 // Fresh proof trees without a lockfile skip package setup. The browser build
 // needs local packages, including the diff worker loaded directly from disk.
@@ -455,13 +637,14 @@ const app = await startIchor({
 })
 
 try {
-  await withPage({ viewport: "phone" }, async (rawPage: Page) => {
+  if (chromium) await withPage({ viewport: "phone" }, async (rawPage: Page) => {
     await app.signIn(rawPage, "inbox")
     const page: EnginePage = {
       engine: "chromium",
       eval: <T>(expr: string) => rawPage.eval<T>(expr),
       waitFor: (expr, label, ms) => rawPage.waitFor(expr, { label, timeout: ms }).then(() => undefined),
-      setViewport: (width, height, mobile) => rawPage.setViewport({ width, height, mobile, touch: mobile }),
+      setViewport: (width, height, mobile) => rawPage.setViewport({ width, height, mobile, touch: true }),
+      tap: point => rawPage.tap(point),
       gotoHash: async (origin, hash) => {
         await rawPage.eval(`location.hash = ${JSON.stringify(hash)};`)
         await Bun.sleep(100)
@@ -474,10 +657,7 @@ try {
     await runMatrixForEngine("chromium", page, app, seed)
   })
 
-  const wk = findWebKit()
-  if (!wk.bin) {
-    console.log(`info [webkit] skipped (unavailable: ${wk.why})`)
-  } else {
+  if (wk.bin) {
     const wkSeed = makeSeed(Date.now(), "wk")
     app.ts.seed("project", wkSeed.project)
     app.ts.seed("quest", wkSeed.mainQuest)

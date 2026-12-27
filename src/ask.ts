@@ -6,6 +6,7 @@ import { appendQuestionEvent as appendEvent, buildAnsweredUpdate, classifyRepeat
 import { commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer } from "./owner-action.ts"
 import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
 import { currentQuestion, questionCard, uniqueQuestion } from "./question-target.ts"
+import { safeSuggestion } from "./answer-suggestion.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { shownQuestions, waitsForOwner, whoLabel } from "./status.ts"
@@ -72,10 +73,13 @@ function choiceText(raw: unknown): string | undefined {
   return undefined
 }
 
-function parsePart(item: unknown, allowExtraTextKeys = false): QuestionPart | undefined {
+type ParsedPart = QuestionPart & { candidate?: unknown }
+
+function parsePart(item: unknown, allowExtraTextKeys = false): ParsedPart | undefined {
   let text: string | undefined
   const choices: string[] = []
   let multi = false
+  let candidate: unknown
   let recommended: string | undefined
   if (typeof item === "string") {
     text = fullCleanText(item, MAX_QUESTION_TEXT)
@@ -88,6 +92,7 @@ function parsePart(item: unknown, allowExtraTextKeys = false): QuestionPart | un
       title?: unknown
       choices?: unknown
       options?: unknown
+      suggestion?: unknown
       recommended?: unknown
       multi?: unknown
       multiSelect?: unknown
@@ -129,24 +134,45 @@ function parsePart(item: unknown, allowExtraTextKeys = false): QuestionPart | un
         }
       }
     }
+    if (!choices.length) candidate = obj.suggestion
     const explicit = fullCleanText(obj.recommended, MAX_CHOICE_TEXT)
     if (explicit && choices.includes(explicit)) recommended = explicit
   }
   if (!text) return undefined
-  return { text, choices, ...(multi && choices.length > 0 && { multi: true }), ...(recommended && { recommended }) }
+  return { text, choices, candidate, ...(multi && choices.length > 0 && { multi: true }), ...(recommended && { recommended }) }
 }
 
 function finalizeParsedAsk(
-  parts: QuestionPart[],
+  parsed: ParsedPart[],
   rawAbout: unknown,
+  raw: unknown,
 ): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } {
+  const parts = parsed.map(({ candidate, ...part }) => part)
   const normAbout = typeof rawAbout === "string" ? rawAbout.trim().toLowerCase() : ""
   const said: QuestionAbout = (ABOUT_VALUES as readonly string[]).includes(normAbout)
     ? (normAbout as QuestionAbout)
     : "unknown"
-  return secretQuestion({ about: said, parts })
-    ? { parts: settingsParts(parts), about: "keys", secret: true }
-    : { parts, about: said }
+  if (secretQuestion({ about: said, parts })) return { parts: settingsParts(parts), about: "keys", secret: true }
+  if (parsed.some(p => p.candidate !== undefined) && !restrictedMetadata(raw)) {
+    const context = { kind: "asked", about: said, parts }
+    parsed.forEach(({ candidate }, i) => {
+      const suggestion = safeSuggestion(candidate, context)
+      if (suggestion) parts[i]!.suggestion = suggestion
+    })
+  }
+  return { parts, about: said }
+}
+
+// A later provider envelope or option can carry a restriction absent from the first request.
+function restrictedMetadata(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(restrictedMetadata)
+  if (!value || typeof value !== "object") return false
+  const obj = value as Record<string, unknown>
+  return isApprovalRequest(obj)
+    || (obj.about !== undefined && (typeof obj.about !== "string" || obj.about.trim().toLowerCase() !== "other"))
+    || (obj.kind !== undefined && (typeof obj.kind !== "string" || !/^(asked|question|ask|request_user_input|AskUserQuestion)$/i.test(obj.kind)))
+    || (typeof obj.type === "string" && /approval|permission|security|access|unread|secret|money|delete|release/i.test(obj.type))
+    || ["ask", "questions", "choices", "options", "input", "args", "arguments", "payload", "params"].some(k => restrictedMetadata(obj[k]))
 }
 
 // Providers may put the flag on the request, its input, a part or an option.
@@ -167,14 +193,14 @@ export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: Question
   const rec = raw as { ask?: unknown; about?: unknown }
   if (!Array.isArray(rec.ask) || rec.ask.length === 0) return undefined
 
-  const parts: QuestionPart[] = []
+  const parts: ParsedPart[] = []
   for (const item of rec.ask) {
     const part = parsePart(item)
     if (!part) return undefined
     parts.push(part)
   }
 
-  return finalizeParsedAsk(parts, markedSecret(raw) ? "keys" : rec.about)
+  return finalizeParsedAsk(parts, markedSecret(raw) ? "keys" : rec.about, raw)
 }
 
 function nestedQuestionsOf(rec: Record<string, unknown>): unknown[] | undefined {
@@ -201,7 +227,7 @@ export function parsePendingRequests(
   expectedMinParts = 1,
 ): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined
-  const parts: QuestionPart[] = []
+  const parts: ParsedPart[] = []
   let rawAbout: unknown
 
   for (const entry of raw) {
@@ -252,7 +278,7 @@ export function parsePendingRequests(
 
   const minParts = Math.max(1, Number.isFinite(expectedMinParts) ? Math.floor(expectedMinParts) : 1)
   if (parts.length < minParts) return undefined
-  return finalizeParsedAsk(parts, markedSecret(raw) ? "keys" : rawAbout)
+  return finalizeParsedAsk(parts, markedSecret(raw) ? "keys" : rawAbout, raw)
 }
 
 /** True when a parsed JSON turn holds an unread ask and not a finished role answer (a finished answer beats an ask). */

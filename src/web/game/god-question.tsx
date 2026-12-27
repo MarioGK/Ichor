@@ -1,3 +1,4 @@
+import { suggestedReply } from "../../god-suggestion.ts"
 import { asksForSecret } from "../../ask-risk.ts"
 import { looksSecret } from "../../secret.ts"
 import { plain } from "../../blocks.ts"
@@ -17,7 +18,8 @@ const ownerDecision = /\b(?:approv\w*|confirm\w*|rent\w*|buy|purchas\w*|spend\w*
 
 export function replyToGod(person: string | undefined, message: Message, who: string, text: string) {
   const result = enqueue({
-    person, chat: message.project, target: () => ({ project: message.project }),
+    person, chat: message.questChat ? `quest-chat:${person}:${message.project}:${message.questChat}` : message.project,
+    target: () => ({ project: message.project, questChat: message.questChat }),
     text, files: [], re: { message: message.id, question: questionVersion(message), who, text: message.text },
   })
   return result.ok ? true : result.note
@@ -59,6 +61,7 @@ export function GodQuestionView({ note, connected, person, projects, quests, pen
       const current = live.message.find(m => m.id === note.id)
       if (!current || current.project !== note.project || current.at !== note.at || current.to !== note.to ||
         current.text !== note.text || JSON.stringify(current.answers) !== JSON.stringify(note.answers) ||
+        current.questChat !== note.questChat || JSON.stringify(current.suggestion) !== JSON.stringify(note.suggestion) ||
         person !== live.me?.id || live.me?.role === "guest" ||
         !live.project.some(p => p.id === note.project && !p.archived)) return "stale"
       if (sentId && live.message.some(m => m.id === sentId && m.from === "you" && m.by === person &&
@@ -66,9 +69,9 @@ export function GodQuestionView({ note, connected, person, projects, quests, pen
       return openGodQuestion(live.me, live.project, live.user, live.message, current) ? "open" : "stale"
     }}
     question={{ id: "god:" + note.id, state: "open", kind: "asked", about: "other",
-      parts: [{ text: note.text, choices, recommended }] }}
+      parts: [{ text: note.text, choices, recommended, suggestion: suggestedReply(note) }] }}
     asker={who + " asks"} since={since} project={note.project} archived={!!project?.archived}
-    questHref={`#w/${note.project}/chat/${note.id}`}
+    questHref={note.questChat ? `#w/${note.project}/quest/${note.questChat}/chat` : `#w/${note.project}/chat/${note.id}`}
     body={<div className="ib-message">
       <style>{css}</style>
       {head && rest ? <>
