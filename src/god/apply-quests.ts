@@ -267,7 +267,10 @@ export function applyQuestsAndSteers(x: {
       resolved.add(m.id)
       continue
     }
-    const result = applyRefinement(p, m, turn, questWords)
+    const newQuestOnly = !!m.re?.message && notePool.length === 1 && !actions.length && wanted.length === 1 && proposals.has(m.id)
+      && entries.every(s => s.kind === "quest" && !(s.quest > 0)) && wanted[0]?.first !== true && !priorityTurn
+      && !explicitRefs(clean(wanted[0]?.title, 120) + " " + clean(wanted[0]?.goal, 6_000)).length
+    const result = applyRefinement(p, m, turn, questWords, newQuestOnly)
     if (!result) continue
     resolved.add(m.id)
     if (result.kind === "skip") {
