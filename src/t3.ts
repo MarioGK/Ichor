@@ -1,6 +1,7 @@
 /** Threads of T3 Code, on any server, over its own command line. */
 import { isFlash } from "./model-sets.ts"
 import { reviewBranch } from "./angel-review.ts"
+import { onlyEarlierWorkers } from "./prior-worker.ts"
 import { mcpEndpointScript } from "./t3-mcp.ts"
 import { forGods, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
@@ -339,7 +340,7 @@ export class WorkerStartUnknown extends Error {
   }
 }
 
-type WorkerIdentity = { title: string; branch: string; model: string }
+type WorkerIdentity = { title: string; branch: string; model: string; questId?: string; key?: string }
 
 /** T3 scopes the list by checkout path. Its internal project UUID is not Ichor's project id. */
 export async function findWorkerStart(s: Server, p: Project, x: WorkerIdentity): Promise<Run | null | undefined> {
@@ -371,6 +372,11 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
   if (!worker(s) || (s.rented?.project && s.rented.project !== p.id)) return
   const list = await workerList(s, p, left())
   if (!list || Date.now() >= deadline) return
+  if (await onlyEarlierWorkers(p, x, list, async id => {
+    if (Date.now() >= deadline) return
+    const d = await show(s, id, 0, left(), true)
+    if ("thread" in d && Date.now() < deadline) return d.thread
+  })) return null
   let match: Listed | undefined
   let projectId: string | undefined
   for (const t of list) {
