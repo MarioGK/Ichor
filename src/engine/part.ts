@@ -14,6 +14,7 @@ import { changesHome, hasRequiredTaskProof, mergeProve, readProve } from "../pro
 import { leftBehind } from "../behind.ts"
 import { leaves } from "../spread.ts"
 import { takes } from "../servers.ts"
+import { WORKER_QUEUE } from "../status/shared.ts"
 import { all, get, taskForQuest, save } from "../store.ts"
 import { clockMayReplace, maybeOpenTwiceCase } from "../stuck.ts"
 import * as t3 from "../t3.ts"
@@ -254,7 +255,8 @@ export async function taskStep(questId: string, id: string) {
       if (!("wait" in r) && (now?.run?.thread === r.thread || nq?.threads?.includes(r.thread))) return
       // A read can finish after another callback consumed or replaced its intent.
       const pending = now?.workerStart
-      if (pending?.token !== token) return
+      // A proven empty lookup clears its own intent before reporting the queue.
+      if (pending?.token !== token && (pending || !("wait" in r) || r.wait !== WORKER_QUEUE)) return
       if (!nq || !now || !workerSlot(p, q, cur).current() || !eligibleBuilder(nq, now)) {
         if (!("wait" in r) && !pending && !token) return halt(r)
         return

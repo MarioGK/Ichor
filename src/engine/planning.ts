@@ -12,6 +12,7 @@ import { planProofProblems } from "../proving.ts"
 import { cutScope, keepProblem, scopeChange } from "../proof-scope.ts"
 import { questsWait } from "../shop.ts"
 import { lookOnly } from "../status.ts"
+import { WORKER_QUEUE } from "../status/shared.ts"
 import { all, get, remove, save } from "../store.ts"
 import { clockMayReplace, stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
@@ -53,7 +54,8 @@ export async function planning(p: Project, q: Kept) {
       const now = fresh(q)
       if (!("wait" in r) && (now?.leader?.thread === r.thread || now?.threads?.includes(r.thread))) return
       const pending = now?.workerStart
-      if (pending?.token !== token) return
+      // A proven empty lookup clears its own intent before reporting the queue.
+      if (pending?.token !== token && (pending || !("wait" in r) || r.wait !== WORKER_QUEUE)) return
       if (!now || !workerSlot(p, q).current() || planBlockers(now).length) {
         if (!("wait" in r) && !pending && !token) return halt(r)
         return
