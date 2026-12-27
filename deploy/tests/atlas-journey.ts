@@ -144,12 +144,24 @@ try {
     if (process.env.SHOTS) await page.shot(process.env.SHOTS + "/journey.png")
 
     live.change("task", "t1-1", { state: "done" })
-    await page.waitFor(`${party}.hasAttribute('data-walking') && ${distance} > ${start}`, { interval: 20, label: "walk on part completion" })
+    // Hold a real intermediate frame while another live update renders the same checkpoint.
+    await page.waitFor(`(() => {
+      const button = ${party}
+      const walk = button.getAnimations().find(a => a.transitionProperty === "offset-distance")
+      if (!walk || !button.hasAttribute("data-walking") || !(${distance} > ${start} && ${distance} < Number(button.dataset.slot))) return false
+      walk.pause()
+      return true
+    })()`, { interval: 20, label: "walk on part completion" })
+    live.change("quest", "q1", { title: "Make search faster again" })
+    await page.waitFor(`${party}.ariaLabel.includes("Make search faster again")`)
+    assert.ok(await page.eval(`${party}.hasAttribute("data-walking") && ${distance} < Number(${party}.dataset.slot)`),
+      "a live title update must not snap the party to its destination")
     assert.ok(await footError() < 1.5, "walking quest target follows the rendered path mid-walk")
     const midMembers = await memberFootErrors()
     for (const m of midMembers) {
       assert.ok(m.err < 2.5, `mid-walk ${m.role} feet drift ${m.err.toFixed(2)}px`)
     }
+    await page.eval(`${party}.getAnimations().find(a => a.transitionProperty === "offset-distance").play()`)
     await page.waitFor(`!${party}.hasAttribute('data-walking')`, { label: "stop at checkpoint" })
     await assertAllFeet("settled after walk")
     const built = await position()
@@ -171,22 +183,34 @@ try {
       assert.equal(await page.eval(`${party}.querySelectorAll('.atlas-traveler:not([data-role="${role}"])').length`), 0)
       assert.doesNotMatch(await page.eval<string>(`${party}.getAttribute("aria-label")`), /[1-9]\d* workers?\b/, state + " has no active workers")
     }
+    // A status change can reflow the gates. The checkpoint stays fixed even
+    // when the corresponding safe spot on the redrawn road changes.
+    const checkpoint = () => page.eval<string>(`${party}.dataset.checkpoint`)
+    const heldAt = async (expected: string, state: string) => {
+      assert.equal(await checkpoint(), expected, state + " retained its checkpoint")
+      assert.equal(await page.eval(`${party}.hasAttribute("data-walking")`), false)
+      const stopped = await position()
+      await assertAllFeet(state)
+      await Bun.sleep(400)
+      assert.equal(await position(), stopped, state + " stayed put after reflow")
+    }
+    const builtCheckpoint = await checkpoint()
+    assert.equal(Number(builtCheckpoint), .45 / .78, "one of two parts complete")
     await waitingParty("idle")
     live.change("quest", "q1", { state: "paused", before: "working" })
     await page.waitFor(`${party}.dataset.state === 'paused' && ${party}.hasAttribute('data-held')`)
-    assert.equal(await position(), built)
+    await heldAt(builtCheckpoint, "paused")
     await waitingParty("paused")
     assert.equal(await page.eval(`${party}.getAnimations({subtree:true}).length`), 0)
     live.change("quest", "q1", { state: "planning", leader: run("replan") })
     await page.waitFor(`${party}.dataset.state === 'planning' && ${party}.getAttribute("aria-label").includes("1 worker")`)
     assert.equal(await page.eval(leaders), 1, "the planning Leader is counted exactly once")
     assert.equal(await page.eval(companions), 0)
-    assert.equal(await position(), built)
+    await heldAt(builtCheckpoint, "planning")
     live.change("task", "t1-1", { state: "running" })
     live.change("quest", "q1", { state: "working" })
     await page.waitFor(`${party}.dataset.state === 'working'`)
-    await Bun.sleep(400)
-    assert.equal(await position(), built, "no backtracking on retries")
+    await heldAt(builtCheckpoint, "retry")
     for (let n = 2; n <= 6; ++n) {
       live.say("task", part(1, n, "running", { run: run("builder-" + n) }))
       await page.waitFor(`${companions} === ${n} && ${party}.getAttribute("aria-label").includes("${n} workers")`, { label: n + " active builders" })
@@ -219,10 +243,10 @@ try {
     await page.tap(await point())
     await page.waitFor(`!${tip}`)
     console.log("Six distinct builder rows", rows.join(", "), "and a Leader alongside six of nine workers")
-    const beforeBlock = await position()
+    const beforeBlock = await checkpoint()
     live.change("quest", "q1", { state: "stuck" })
     await page.waitFor(`${party}.dataset.state === 'stuck' && ${party}.hasAttribute('data-held')`)
-    assert.equal(await position(), beforeBlock, "blocked party stayed put")
+    await heldAt(beforeBlock, "blocked")
     await waitingParty("blocked")
 
     // Complete build tasks and enter Angel review at the Cathedral.
@@ -245,7 +269,20 @@ try {
     live.change("quest", "q1", { state: "judging", judge: run("angel-2") })
     await page.waitFor(`${party}.dataset.leg === 'review'`, { label: "renewed review" })
     live.change("quest", "q1", { state: "push?" })
-    await page.waitFor(`${party}.dataset.leg === 'home' && !${party}.hasAttribute('data-confirmed')`, { label: "unconfirmed home leg" })
+    const overflow = "document.querySelector('.atlas-overflow-toggle')"
+    await page.waitFor(`${party}?.dataset.state === 'push?' || !!${overflow}`, { label: "release approval" })
+    if (!await page.eval(`!!${party}`)) {
+      await page.eval(`${overflow}.click()`)
+      const item = `document.querySelector('.atlas-overflow-item[data-party="q1"]')`
+      await page.waitFor(`${item}?.querySelector(".atlas-overflow-pct").innerText === "88%"`)
+      assert.equal(await page.eval(`${item}.getAttribute("href")`), "#w/Lantern/quest/q1")
+      assert.ok(await page.eval(`${item}.getBoundingClientRect().height >= 44`))
+      if (process.env.SHOTS) await page.shot(process.env.SHOTS + "/party-approval-overflow.png")
+      console.log("Release approval in the phone party list", await page.eval(`${item}.ariaLabel`))
+      await page.press("Escape")
+      await resize(1440)
+    }
+    await page.waitFor(`${party}?.dataset.leg === 'home' && ${party}.hasAttribute('data-held') && !${party}.hasAttribute('data-confirmed')`, { label: "unconfirmed home leg" })
     assert.equal(await page.eval(`${party}.querySelector(':scope > .atlas-traveler')?.dataset.role`), "angel", "Angel leads delivery home")
     assert.ok(await page.eval(`Number(${party}.dataset.checkpoint) < 1`), "unconfirmed return holds short of arrival")
     await assertAllFeet("unconfirmed home leg")
@@ -266,6 +303,7 @@ try {
     assert.equal(await page.eval(`${party}.getAnimations({subtree:true}).length`), 0, "reduced motion keeps journey still")
     await page.cdp("Emulation.setEmulatedMedia", { features: [] })
 
+    await resize(390, 3)
     await page.eval('location.hash = "menu"')
     await page.waitFor('!!document.querySelector(".app[data-view=menu]")')
     assert.equal(await page.eval('!!document.querySelector(".wd-page, .atlas")'), false)
