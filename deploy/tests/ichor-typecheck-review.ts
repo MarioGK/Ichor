@@ -100,6 +100,7 @@ try {
     const invalid: Partial<Kept>[] = [
       {}, { proofs: [bad] }, { proofs: [good, good] }, { proofs: [cached] }, { proofs: [fabricated] },
       { proofs: [good], tested: undefined }, { proofs: [good], provedCommit: broken },
+      { proofs: [good], tested: { ...base.tested!, with: [15] } },
       { proofs: [good], commit: mixed, provedCommit: mixed },
       ...[broken, mixed, "g".repeat(width), "a".repeat(41), ""].flatMap(id => [
         { proofs: [good], tested: { ...base.tested!, commit: id } },
@@ -140,6 +141,9 @@ try {
     for (const patch of invalid) await blocked({ ...started, ...patch, proofs: patch.proofs })
     await blocked({ ...started, judge: { ...started.judge!, thread: "different-review" } })
     await blocked({ ...started, commit: broken, provedCommit: broken })
+    // The same compiler receipt cannot carry Flash approval across a different batch.
+    await blocked({ ...started, tested: { ...started.tested!, with: [14, 16] } })
+    await blocked({ ...started, tested: { ...started.tested!, base: broken } })
     await blocked({ ...started, judge: { ...started.judge!, model: "codex/other" } })
     await blocked({ ...started, judge: { ...started.judge!, asked: { state: "sent" } }, proofs: [cached] })
     // A second authentic receipt for identical Git objects supersedes the first.
