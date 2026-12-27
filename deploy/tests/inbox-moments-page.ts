@@ -245,7 +245,13 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
     if (name!=="none") for (const [i,id] of expected.entries()) {
       const ready = `readyFrame("${id}")`
       const absent = old && !replay ? ` || (${idle})` : ""
-      await page.waitFor(ready+absent,{timeout:budget,label:name+" painted "+id})
+      // The intermediate Inbox implementation put even offscreen events in
+      // the visible-card row. Report that render instead of timing out.
+      const [moment,questId] = id.split("/")
+      const row = `[data-effect-caption][data-moment="${moment}"][data-quest="${questId}"] canvas`
+      const rendered = await page.waitFor(`${ready}${absent} || (document.querySelector('${row}') && "caption row")`,
+        {timeout:budget,label:name+" painted "+id})
+      assert.notEqual(rendered,"caption row",`${width} ${name} offscreen ${id} used the visible-card row instead of its own scene`)
       if (!await page.eval(ready)) continue
       const frame = i ? file.replace(".png","-"+(i+1)+".png") : file
       await page.shot(frame)
