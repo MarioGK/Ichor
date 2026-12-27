@@ -5,6 +5,7 @@ import { join } from "node:path"
 import type { FirstEta } from "../../src/first-eta.ts"
 import { fakeTs } from "../fake-ts.ts"
 
+assert.ok(await Bun.file(new URL("../../src/first-eta.ts", import.meta.url)).exists(), "The first ETA must be recorded privately")
 const role = process.argv[2]
 const home = mkdtempSync(join(tmpdir(), "ichor-first-eta-"))
 process.on("exit", () => rmSync(home, { recursive: true, force: true }))
