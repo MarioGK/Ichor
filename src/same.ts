@@ -4,6 +4,7 @@
  */
 import type { QuestDecision } from "./quest-decision.ts"
 import { happened } from "./engine/record.ts"
+import { planNeeds } from "./engine/plan-release.ts"
 import type { Kept } from "./engine/kept.ts"
 import { requesterRoutes } from "./engine/requesters.ts"
 import { nextCampaign } from "./additions.ts"
@@ -161,6 +162,7 @@ export function alsoFor(q: Quest, by: string | undefined, note?: string) {
 export function joinInto(from: Quest, into: Quest, stop: (q: Quest) => void, decision?: QuestDecision): boolean {
   if (decision && (get("quest", from.id) !== from || get("quest", into.id) !== into)) return false
   if (from.id === into.id || from.project !== into.project || stage(from) !== "open" || stage(into) !== "open") return false
+  if ((from as Kept).planHold || (into as Kept).planHold || planNeeds(from)) return false
   const name = canCopyQuest(from) ? `Quest ${from.n} ("${from.title}")` : `Quest ${from.n}`
   const joinedGoal = (goal: string) => `${name} is now part of this one. It wants:\n${goal}`
   const change = joinedGoal(short(from.goal, 6_000))

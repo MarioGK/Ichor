@@ -2,6 +2,8 @@
 
 [Handbook](README.md) · [Voice and attachments](media.md)
 
+For a private discussion before committing to work, tap [Plan first](planning.md) beside a new wish. The God challenges the approach, asks questions and proposes quests for your review. Only **Start** creates them.
+
 ## What happens after Send
 
 Send from the [map](../../src/web/atlas/index.tsx) or from chat. When a God’s question already leads the [requests strip](../../deploy/tests/atlas-actions.ts), it appears there once. Open **Answer** to respond or follow the link to chat.
@@ -29,6 +31,16 @@ A [saved chat reply](../../src/web/reply-draft.ts) keeps its words and target to
 In a shared chat, use a reply to identify the message you mean. A mention or answer can notify the person addressed. A member and the owner see the same conversation through [different agent contexts](access.md). Name the destination God explicitly when asking the God to contact another workspace.
 
 A number such as Q1 means the one matching quest in this workspace. Replies and citations keep their original links, including when two workspaces both have a Q1. If the source is missing, belongs elsewhere or conflicts with the requested quest, open the intended quest and send a fresh message there. A retry uses the saved result of an earlier action. See [reference checks](../../src/god/targets.ts) and [two workspaces and restart](../../deploy/tests/conversation-project.ts).
+
+### Who answered a God’s question
+
+Use **Reply** on the God’s question in chat, or answer that same question in **Inbox** if it appears there. For a shared project question, the first valid reply from the global owner or a project Owner wins. If the God asks a Member directly, only that Member can answer. If someone else answers first, you keep your draft. A stale reply or one sent after permission ends cannot replace the answer.
+
+Beside the accepted reply, **Answered** shows the sender’s name, role and reply time. Each project Owner appears under their own name, distinct from the global owner. Retries, reconnects and restarts keep one label. You see it only when you can see both the question and the reply under the [existing access rules](access.md#project-ownership).
+
+Ordinary messages and automated responses have no **Answered** label. Older replies get one only when the server can verify who sent the reply and which question it resolved. A nearby message or similar wording is never enough.
+
+See [answer verification](../../src/conversation-answer.ts), the [chat label](../../src/web/game/chat.tsx), [acceptance and history checks](../../deploy/tests/conversation-answer.ts), [rendering checks](../../deploy/tests/conversation-answer-view.ts) and [browser checks](../../deploy/tests/conversation-answer-page.ts).
 
 ## Reading a conversation
 

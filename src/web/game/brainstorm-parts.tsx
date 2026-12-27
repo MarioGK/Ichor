@@ -1,0 +1,115 @@
+import { useState } from "react"
+import type { PlanDraft, PlanReply, PlanTurn } from "../../plan-draft.ts"
+import type { Project } from "../../types.ts"
+import { PixelTerrain } from "../atlas/pixel-terrain.tsx"
+import { useQuests } from "../live.ts"
+import { Icon, State, go, questPath, safeLink } from "../ui.tsx"
+import { Button, Field } from "./kit.tsx"
+import { GodFort } from "./world.tsx"
+
+export function ProjectPicker({ projects, selected, disabled, toggle }: {
+  projects: Project[]
+  selected: string[]
+  disabled: boolean
+  toggle: (id: string) => void
+}) {
+  const [query, search] = useState("")
+  const shown = projects.filter(p => p.name.toLowerCase().includes(query.trim().toLowerCase()))
+  const missing = selected.filter(id => !projects.some(p => p.id === id))
+  return <div className="brain-picker">
+    {projects.length > 6 && <Field label={"Projects · " + selected.length + " selected"}>
+      <input type="search" value={query} placeholder="Find a project" onChange={e => search(e.currentTarget.value)} />
+    </Field>}
+    {missing.map(id => <Button key={id} onClick={() => toggle(id)}>Remove unavailable project</Button>)}
+    {shown.length ? <div className="brain-realm" data-many={projects.length > 4 || undefined}>
+      {projects.length <= 4 && <PixelTerrain width={460} height={175} seed="home" />}
+      {shown.map(project => {
+        const on = selected.includes(project.id)
+        return <Button key={project.id} data-plan-project={project.id} aria-pressed={on}
+          disabled={disabled || !on && selected.length >= 12} onClick={() => toggle(project.id)} feelKind="switch">
+          <GodFort id={project.id} stage={5} size={projects.length > 4 ? 30 : 60} working={false} damaged={false} needs={false} />
+          <span className="brain-project"><Icon name={on ? "check" : "plus"} size={14} />{project.name}</span>
+        </Button>
+      })}
+    </div> : <small>No matching projects.</small>}
+    {selected.length >= 12 && <small>Up to 12 projects can plan together.</small>}
+  </div>
+}
+
+function Sources({ reply }: { reply: PlanReply }) {
+  if (!reply.sources?.length) return null
+  return <details>
+    <summary><Icon name="link" />Sources ({reply.sources.length})</summary>
+    {reply.sources.map((s, i) => <div className="brain-reading" key={i}>
+      {safeLink(s.url) ? <a href={s.url} rel="noopener noreferrer" target="_blank">{s.title} <Icon name="out" size={14} /></a> : <b>{s.title}</b>}
+      <p>{s.finding}</p>
+    </div>)}
+  </details>
+}
+
+export function PlanQuestion({ reply, choose, disabled }: { reply: PlanReply; choose: (label: string) => void; disabled: boolean }) {
+  return <>
+    <p>{reply.text}</p>
+    {reply.question && <h3>{reply.question}</h3>}
+    {reply.choices?.map((choice, i) => <Button full className="brain-row" key={i} disabled={disabled}
+      data-recommend={choice.recommended || undefined} onClick={() => choose(choice.label)}>
+      <strong>{choice.label}</strong>{choice.recommended && <em>Suggested</em>}
+      {choice.detail && <small>{choice.detail}</small>}
+    </Button>)}
+    <Sources reply={reply} />
+  </>
+}
+
+export function PlanReview({ draft, reply, projects, close }: { draft: PlanDraft; reply: PlanReply; projects: Project[]; close: () => void }) {
+  const quests = useQuests()
+  const briefs = reply.briefs ?? []
+  const started = !!draft.quests?.length
+  const count = briefs.length
+  const ready = briefs.filter(b => !b.after.length).length
+  return <>
+    <p>{reply.text}</p>
+    <div className="brain-line">
+      <b>{count} {count === 1 ? "quest" : "quests"}</b>
+      {!started && <small>{ready} can begin{ready < count && " · " + (count - ready) + " waiting"}</small>}
+    </div>
+    {briefs.map((brief, index) => {
+      const p = projects.find(p => p.id === brief.project)
+      const q = quests.find(q => q.id === draft.quests?.[index] && q.project === brief.project)
+      return <details key={index} className="brain-brief">
+        <summary>
+          <GodFort id={brief.project} stage={5} size={36} working={false} damaged={false} needs={false} />
+          <span>
+            <small>{p?.name ?? "Unavailable"}{q && " · Q" + q.n}</small>
+            <strong>{brief.title}</strong>
+            {q ? <State q={q} /> : <small>{brief.reviewOnly ? "Research only · No release" :
+              p?.push === "ask" ? "Approval before release" : p?.push === "alone" ? "Automatic release" : "Workspace release rules apply"}</small>}
+            {brief.after.length > 0 && <small>After {brief.after.map(i => briefs[i]?.title).join(", ")}</small>}
+          </span>
+        </summary>
+        <div className="brain-reading">
+          <p>{brief.goal}</p><b>Proof</b><p>{brief.proof}</p>
+          {q && <Button onClick={() => { close(); go(questPath(q)) }} full>Open Q{q.n}</Button>}
+        </div>
+      </details>
+    })}
+    <details><summary><Icon name="tests" />How we’ll prove it</summary><p>{reply.proof}</p></details>
+    <Sources reply={reply} />
+    {!started && <small>Each workspace receives only its own briefs. Members can see those quests. The conversation stays private.</small>}
+  </>
+}
+
+export function AnswerHistory({ turns, revise }: { turns: PlanTurn[]; revise?: (text: string) => void }) {
+  return <details>
+    <summary><Icon name="chat" />{revise ? "Revisit choices" : "Conversation"} ({turns.length})</summary>
+    {turns.map((turn, i) => <div className="brain-reading" key={i}>
+      <b>You</b><p>{turn.text}</p>
+      {!!turn.media?.length && <small>{turn.media.length} attached</small>}
+      {turn.reply && <><b>God</b><p>{turn.reply.text}</p><p>{turn.reply.question}</p><Sources reply={turn.reply} />
+        {revise && turn.reply.choices?.filter(c => c.label !== turns[i + 1]?.text).map(c =>
+          <Button key={c.label} full className="brain-row" onClick={() => revise(
+            "For “" + turn.reply!.question + "” please compare my current plan with “" + c.label + "”. Keep the other decisions."
+          )}><strong>Compare with {c.label}</strong><small>{c.detail}</small></Button>)}
+      </>}
+    </div>)}
+  </details>
+}

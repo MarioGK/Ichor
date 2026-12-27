@@ -9,6 +9,7 @@ A workspace brings together a project, the people who can use it and its God. A 
 | Find a workspace, city, quest, diff or history | [Getting around](navigation.md) |
 | Invite someone or check what they can see and change | [Access and privacy](access.md) |
 | Ask the God, refine a wish or track a follow-up | [Conversations](conversation.md) |
+| Brainstorm privately or coordinate several projects before Start | [Plan first and Grand Quests](planning.md) |
 | Dictate, share a file or mark a screenshot | [Voice and attachments](media.md) |
 | Understand a plan, queue, campaign or state change | [Quest lifecycle](quests.md) |
 | Answer a question, manage alerts or recover stalled work | [Decisions and recovery](recovery.md) |

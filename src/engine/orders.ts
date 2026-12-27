@@ -30,6 +30,7 @@ import { type Event, happened, writeQuest, move, alreadyTaken, closeWait } from 
 import { oneLine, stuck } from "./say.ts"
 import { halt, over, withWord } from "./threads.ts"
 import { reopenReview, restoreReviewTask } from "./review-refinement.ts"
+import { planWait, staging, stagingMessage } from "./plan-release.ts"
 import { taskWaits } from "./waits.ts"
 import { tickQuest } from "./turn.ts"
 import { retryVoice } from "./voice-hold.ts"
@@ -52,9 +53,10 @@ function decisionEvent(decision?: QuestDecision): Event[] {
   return decision ? [{ what: "decision", decision }] : []
 }
 
-export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; small?: boolean; wished?: number; [followUpDecision]?: QuestDecision }): Quest {
+export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; small?: boolean; wished?: number; [followUpDecision]?: QuestDecision },
+  staged?: { id: string; release: string; reviewOnly?: boolean }): Quest {
   const decision = x[followUpDecision]
-  const id = newQuestId()
+  const id = staged?.id ?? newQuestId()
   const n = nextQuestNumber(p.id, all("quest")), at = Date.now()
   const small = x.small === true && !x.hero
   const after = x.after?.length
@@ -65,6 +67,7 @@ export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> &
     : undefined
   const q = save("quest", {
     id, n, project: p.id,
+    ...(staged && { planHold: staged.release, reviewOnly: staged.reviewOnly || undefined }),
     ...requesterRoutes(p.id, x.notes),
     ...(x.priority && { priority: x.priority, priorityReason: x.priorityReason }),
     ...(x.campaign && { campaign: x.campaign }),
@@ -77,12 +80,20 @@ export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> &
     ...(small && { small: true }), ...(x.wished !== undefined && { wished: x.wished }),
     state: "posted", round: 1, at, clock: { from: at }, events: [{ at, what: "posted", ...(decision && { decision }) }],
   } as Kept)
+  if (staged) return q
   // A Leader takes it at once (or a small quest enters the fast lane). When that fails, the engine tries again.
   try { return claim(p, q) ?? q } catch (e) { console.error("No Leader took quest", n, message(e)); return q }
 }
 
 export function claim(p: Project, q: Quest) {
   const now = (fresh(q) ?? q) as Kept
+  if (now.planHold) {
+    const why = planWait(now)
+    if (why) {
+      if (now.why !== why) move(now, { why }, { what: "waits", cause: "quest", why })
+      return
+    }
+  }
   const tasks = tasksOf(now)
   if (now.small && !now.reviewOnly) {
     const ev: Event[] = !tasks.length ? [{ what: "step", step: "branch" }] : tasks.every(t => t.state === "done") ? [{ what: "step", step: "join" }] : []
@@ -105,7 +116,9 @@ export function claim(p: Project, q: Quest) {
   else if (now.moved || tasks.every(t => t.state === "done")) ev.push({ what: "step", step: "join" })
   const nextState: QuestState = tasks.length ? "working" : "planning"
   const resuming = nextState === "working" && (now.began !== undefined || hasBegun(now, tasks)) && !hasLiveAgent({ ...now, leader: undefined, judge: undefined }, tasks)
-  return move(q, { hero: hero.id, state: nextState, resuming: resuming || undefined, why: undefined }, ...ev)
+  const released = now.planHold && { planHold: undefined, clock: { from: Date.now() } }
+  return move(q, { ...released, hero: hero.id, state: nextState, resuming: resuming || undefined, why: undefined },
+    ...(released ? closeWait(now) : []), ...ev)
 }
 
 export function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_means" | "files" | "held" | "prove"> & { after?: number[]; merge?: { other?: string }; wordsAt?: number; needsProof?: boolean; tested?: boolean }): KeptTask {
@@ -223,6 +236,7 @@ export function archiveProject(project: Project) {
 export function add(quest: Quest, text: string, media?: string[], x: { by?: string; change?: string; note?: boolean; direct?: boolean; decision?: QuestDecision; refinement?: Pick<Quest, "wish" | "better" | "goal" | "joinedFrom" | "notes"> } = {}): Quest {
   const current = fresh(quest), p = current && get("project", current.project)
   if (!current || !p || (x.decision && current !== quest)) return quest
+  if (staging(current)) throw new Error(stagingMessage)
   const q = x.refinement ? { ...current, ...x.refinement } : current
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
   text = fitAddText(hide(text).trim(), 20_000)
@@ -404,6 +418,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
   const q = fresh(quest), p = q && get("project", q.project)
   if (!q || !p || (decision && q !== quest)) return
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
+  if (staging(q)) throw new Error(stagingMessage)
   text = hide(text).trim().slice(0, what === "say" ? 20_000 : 8_000)
   const set = (change: Partial<Kept>, ...events: Event[]) => writeQuest(q, change, ...events)
   const dropWaits = () => { for (const t of tasksOf(q)) taskWaits.delete(t.id) }
@@ -467,6 +482,8 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const near = doubleOf(s, open, SURE)?.q
     const made = near ? add(near, `${s.title}: ${s.goal}`, undefined, { note: true }) : post(p, { title: s.title, goal: `${s.goal}\n\nSuggested by ${questName(q)}.`, words: [s.goal], by: q.by, hero: q.hero })
     set({ report: { ...q.report, suggests: q.report.suggests.map((o, n) => n === i ? { ...o, quest: made.n } : o) } }, ...decisionEvent(decision))
+  } else if (what === "anyway" && q.planHold) {
+    return { note: planWait(q) ?? "This quest will start automatically." }
   } else if (what === "anyway" && restOf(q)) {
     return { note: `This is the rest of quest ${restOf(q)!.n} and needs its code. It begins by itself as soon as that is live.` }
   } else if (what === "anyway" && !q.anyway && q.state !== "delivered" && q.state !== "stopped") {
@@ -513,6 +530,7 @@ export function setQuestModel(quest: Quest, tier: Exclude<Tier, "god">, chosen: 
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
   if (decision && q !== quest) throw new Error("This quest has changed. Open it again to review it.")
   if (q.state === "delivered" || q.state === "stopped") throw new Error("This quest is already finished.")
+  if (staging(q)) throw new Error(stagingMessage)
   if (tier === "judge" && chosen) checkAngelModels([chosen])
   const own = { ...q.own }
   if (chosen === null) delete own[tier]

@@ -1,0 +1,4 @@
+/* Leave room for typing beside dictation and voice messages. */
+@media (max-width: 420px) {
+  .write:has(.voice-btn, [aria-label="Record voice message"]) .plan-wide { display: none }
+}

@@ -1,0 +1,180 @@
+/** Drive a real planning turn through the MCP transport against an isolated local provider fixture. */
+import assert from "node:assert/strict"
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import type { PlanDraft, PlanReply } from "../../src/plan-draft.ts"
+
+const home = process.env.ICHOR_PLAN_FIXTURE
+if (!home) {
+  const root = mkdtempSync("/tmp/ichor-plan-")
+  try {
+    const child = Bun.spawn([process.execPath, import.meta.path], {
+      env: { HOME: root, ICHOR_HOME: root + "/data", ICHOR_PLAN_FIXTURE: root, T3CODE_HOME: root + "/t3-data",
+        PATH: root + "/bin:" + process.env.PATH, ICHOR_TEST: "1", GIT_CONFIG_NOSYSTEM: "1" },
+      stdout: "inherit", stderr: "inherit",
+    })
+    process.exitCode = await child.exited
+  } finally { rmSync(root, { recursive: true, force: true }) }
+} else {
+  const { save, all } = await import("../../src/store.ts")
+  const { privateTable } = await import("../../src/private-store.ts")
+  const { BALANCED } = await import("../../src/model-sets.ts")
+  const { splitModel, defaultOptionId } = await import("../../src/model-list.ts")
+  const { startPlanning } = await import("../../src/t3.ts")
+  const { brainstorm } = await import("../../src/god/brainstorm.ts")
+  const { readPlanReply, planningPrompt } = await import("../../src/god/brainstorm-turn.ts")
+  const owner = { id: "owner", owner: true, session: "owner" }
+  const member = { id: "alice", owner: false, session: "alice" }
+  const models = BALANCED
+  const project = (id: string) => save("project", { id, name: id, url: "https://example.invalid/private-" + id, branch: "main",
+    rule: "any", push: "ask", servers: [], models, memory: [{ id: "secret", text: "unrelated-memory", at: 10, from: "owner" }],
+    members: id === "harbor" ? [member.id] : [] })
+  const a = project("harbor"), b = project("quarry")
+  project("outsider")
+  project("ideas")
+  const server = save("server", { id: "beta-gods", only: "gods", on: true, ssh: null,
+    load: { at: Date.now(), online: true, freeGb: 16, totalGb: 32, cores: 8, load1: 0.2, diskGb: 200 } })
+  for (const p of [a, b]) privateTable("gods_home_ready").set(server.id + " " + p.id, { at: Date.now() })
+
+  const draft: PlanDraft = { id: "first", by: owner.id, version: 1, updated: Date.now(),
+    projects: [a.id, b.id], turns: [{ text: "Speed up reconnects. start and create quests." }] }
+  const ideas: PlanReply = { phase: "ideas", text: "First check how long it takes.", question: "Which matters?",
+    choices: [{ label: "Measure", detail: "A baseline", recommended: true }, { label: "Simplify", detail: "Fewer steps" }] }
+  const one = { title: "Measure", project: a.id, after: [], goal: "Record the baseline", proof: "Inspect timings", reviewOnly: true }
+  const two = { ...one, title: "Verify integration", project: b.id, after: [0] }
+  const review: PlanReply = { phase: "review", text: "Two checks", proof: "A round trip", briefs: [one, two] }
+  const parse = (reply: Partial<PlanReply>, d = draft) => readPlanReply(d, JSON.stringify(reply))
+  assert.equal(parse(review), undefined)
+  assert.equal(parse({ ...ideas, briefs: [one] }), undefined)
+  assert.equal(parse({ ...ideas, choices: [] }), undefined)
+  assert.equal(readPlanReply(draft, JSON.stringify({ ...ideas, quests: [one] })), undefined)
+  assert.equal(parse({ ...ideas, sources: [{ title: "x", url: "javascript:bad()", finding: "y" }] }), undefined)
+  assert.equal(parse({ ...ideas, sources: [{ title: "x", url: "https://127.0.0.1/private", finding: "y" }] }), undefined)
+  const ready: PlanDraft = { ...draft, turns: [
+    ...(["ideas", "research", "doubts", "proof"] as const).map(phase => ({ text: "Please continue", reply: { ...ideas, phase } })),
+    { text: "I chose the original option." },
+  ] }
+  assert.equal(parse(review, ready)?.briefs?.[0]?.reviewOnly, true)
+  for (const briefs of [[], [one, one], [two], [{ ...one, project: "outsider" }], [one, { ...two, after: [0, 0] }]]) {
+    assert.equal(parse({ ...review, briefs }, ready), undefined)
+  }
+  const prompt = planningPrompt(ready, [a, b], true, [], "")
+  assert.match(prompt, /Next phase: review/)
+  assert.match(prompt, /user has the final say/)
+  assert.match(prompt, /I chose the original option/)
+  assert.match(prompt, /integration check/)
+  assert.match(prompt, /explicit confirmation before dropping its work/)
+  assert.match(prompt, /reviewOnly=true/)
+  const long = planningPrompt({ ...ready, turns: [
+    ...ready.turns.slice(0, -1).map(t => ({ ...t, text: "x".repeat(18_000) })), ready.turns.at(-1)!,
+  ] }, [a, b], true, ["x".repeat(8000), "x".repeat(8000)], "t".repeat(59_900) + "final spoken choice")
+  assert.ok(long.length <= 120_000, String(long.length))
+  assert.match(long, /I chose the original option/)
+  assert.match(long, /final spoken choice/)
+  await assert.rejects(brainstorm({ ...draft, by: member.id }, member))
+  await assert.rejects(brainstorm({ ...draft, by: member.id, projects: [b.id] }, member))
+  await assert.rejects(startPlanning({ ...server, id: "worker" }, { title: "x", model: models.god, message: "x", attachments: [] }))
+  console.log("Planning rejected early review, action payloads, unsafe sources, foreign projects, invalid dependencies and an ineligible server.")
+
+  const launches: { message: string; modelSelection: { model: string }; interactionMode: string; runtimeMode: string; scratch: boolean }[] = []
+  const api = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(req) {
+      const rpc = await req.json() as { method: string; id: number; params: { name: string; arguments: typeof launches[number] } }
+      const ok = (result: object) => Response.json({ jsonrpc: "2.0", id: rpc.id, result })
+      if (rpc.method === "initialize") return ok({ protocolVersion: "2025-06-18", capabilities: {} })
+      if (rpc.method === "notifications/initialized") return new Response(null, { status: 202 })
+      if (rpc.params.name !== "t3_thread_launch") return new Response(null, { status: 400 })
+      launches.push(rpc.params.arguments)
+      return ok({ structuredContent: { threadId: "planning-" + launches.length, link: "" } })
+    },
+  })
+  try {
+    mkdirSync(home + "/bin")
+    writeFileSync(home + "/.bash_profile", 'export PATH="$HOME/bin:$PATH"\n')
+    writeFileSync(home + "/bin/t3", `#!/bin/bash
+case "$1 $2" in
+ "auth session") echo '{"sessionId":"test","token":"local-only"}' ;;
+ "mcp url") echo '{"url":"http://127.0.0.1:${api.port}/mcp"}' ;;
+ "thread show") cat "$HOME/answer" ;;
+ "thread settle") exit 0 ;;
+ *) exit 1 ;;
+esac
+`, { mode: 0o755 })
+    const sources = [
+      { title: "Research", finding: "Example", url: "https://ideas.example.com" },
+      { title: "Docs", finding: "Example", url: "https://docs.example.com" },
+    ]
+    writeFileSync(home + "/answer", JSON.stringify({ thread: { status: "completed", runCount: 1, link: "", updatedAt: new Date().toISOString() },
+      messages: [{ role: "assistant", text: JSON.stringify({ ...ideas, sources }) }] }))
+    for (const p of [a, b]) {
+      const cwd: string = home + "/ichor/projects/" + p.id
+      mkdirSync(cwd, { recursive: true })
+      writeFileSync(cwd + "/README.md", "local-evidence-" + p.id + " reconnects")
+      assert.equal(Bun.spawnSync(["bash", "-ec", "git init -q --object-format=sha256 -b main && git add README.md && git -c user.name=test -c user.email=test@example.invalid commit -qm test && git update-ref refs/remotes/origin/main HEAD"], { cwd }).exitCode, 0)
+    }
+    assert.equal((await brainstorm(draft, owner)).question, ideas.question)
+    const reply = await brainstorm({ ...draft, projects: [a.id], by: member.id }, member)
+    assert.equal(reply.phase, "ideas")
+    assert.equal(reply.sources?.[0]?.url, undefined)
+    assert.equal(reply.sources?.[1]?.url, sources[1]!.url)
+    assert.equal(launches.length, 2)
+    for (const l of launches) {
+      assert.equal(l.scratch, true)
+      assert.equal(l.interactionMode, "plan")
+      assert.equal(l.runtimeMode, "approval-required")
+      const chosen = splitModel(BALANCED.god)
+      assert.deepEqual(l.modelSelection, { instanceId: chosen.provider, model: chosen.id, options: { [defaultOptionId(chosen.provider)]: chosen.level } })
+      assert.ok(!("projectId" in l))
+      assert.doesNotMatch(l.message, /outsider|unrelated-memory|example\.invalid\/private-/)
+      assert.match(l.message, /Challenge assumptions by default/)
+      assert.match(l.message, /Next phase: ideas/)
+    }
+    assert.match(launches[0]!.message, /local-evidence-harbor/)
+    assert.match(launches[0]!.message, /local-evidence-quarry/)
+    assert.doesNotMatch(launches[1]!.message, /local-evidence|quarry/)
+    assert.equal(all("quest").length + all("message").length + all("todo").length, 0)
+    assert.equal(a.god, undefined)
+    console.log("Two private plan-mode launches used the God model, scoped evidence and zero quests, messages or to-dos.")
+
+    // Follow a complete owner interview through the real service and engine.
+    const { planning } = await import("../../src/planning.ts")
+    const id = "9".repeat(24)
+    let version = 0
+    async function turn(text: string, response: PlanReply) {
+      writeFileSync(home + "/answer", JSON.stringify({ thread: { status: "completed", runCount: 1, link: "", updatedAt: new Date().toISOString() },
+        messages: [{ role: "assistant", text: JSON.stringify(response) }] }))
+      let result = await planning({ action: "send", id, version, text, projects: [a.id, b.id] }, owner) as PlanDraft
+      const deadline = Date.now() + 15_000
+      while (result.busy && Date.now() < deadline) {
+        await Bun.sleep(50)
+        result = await planning({ action: "get", id }, owner) as PlanDraft
+      }
+      assert.equal(result.error, undefined)
+      assert.equal(result.turns.at(-1)?.reply?.phase, response.phase)
+      assert.match(launches.at(-1)!.message, new RegExp("Next phase: " + response.phase))
+      assert.ok(!("evidenceKeys" in result))
+      version = result.version
+      return result
+    }
+    await turn("Speed up reconnects", ideas)
+    await turn("Simplify", { ...ideas, phase: "research", sources })
+    await turn("Keep my original idea", { ...ideas, phase: "doubts" })
+    await turn("Recover safely", { ...ideas, phase: "proof" })
+    const reviewed = await turn("Prove both projects work together", review)
+    assert.match(launches.at(-1)!.message, /Keep my original idea/)
+    const start = (d: PlanDraft) => planning({ action: "start", id, version: d.version, scopeKey: d.scopeKey }, owner)
+    const cwd: string = home + "/ichor/projects/" + b.id
+    writeFileSync(cwd + "/README.md", "changed project evidence")
+    assert.equal(Bun.spawnSync(["bash", "-ec", "git add README.md && git -c user.name=test -c user.email=test@example.invalid commit -qm changed && git update-ref refs/remotes/origin/main HEAD"], { cwd }).exitCode, 0)
+    await assert.rejects(start(reviewed), /evidence changed/)
+    assert.equal(all("quest").length, 0)
+    const fresh = await turn("Update the review", review)
+    assert.match(launches.at(-1)!.message, /changed project evidence/)
+    // Ichor uses 64-character Git IDs. They must not leak into matching lines or invalidate unchanged evidence.
+    assert.equal(Bun.spawnSync(["bash", "-ec", "git -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm unrelated && git update-ref refs/remotes/origin/main HEAD"],
+      { cwd: home + "/ichor/projects/" + a.id }).exitCode, 0)
+    await start(fresh)
+    assert.equal(all("quest").length, 2)
+    console.log("All five phases retained the user's choice. Changed project evidence blocked Start until a fresh review launched two quests.")
+  } finally { api.stop(true) }
+}

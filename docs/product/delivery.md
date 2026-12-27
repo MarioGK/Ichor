@@ -2,6 +2,8 @@
 
 [Handbook](README.md) · [Quest lifecycle](quests.md)
 
+For a [Grand Quest](planning.md), check each brief’s required proof and the integration test in the final dependent quest. Start leaves each workspace’s release policy in effect. Research-only quests return findings without a release.
+
 ## Build and prove
 
 In **Proof** and the Cathedral, a passing check cannot hide another linked failure or missing result. Each planned check needs [matching evidence](../../src/proven.ts). A saved picture can satisfy a picture request. [Proven](../../deploy/tests/quest-summary.ts) also requires a verified command or page.

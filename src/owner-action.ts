@@ -328,6 +328,14 @@ export function verifiedOwnerNote(noteId: string, projectId: string): boolean {
   return true
 }
 
+/** A historical global answer needs the authenticated author and original reply target. */
+export function conversationOwner(m: Message): boolean {
+  const r = m.ownerAction && receiptById(m.ownerAction)
+  if (!r || r.action !== "say" || r.actor !== m.by || r.target_id !== m.id ||
+      r.project !== m.project || r.value_hash !== contentHash(m.text)) return false
+  try { return originalTarget(r, m) } catch { return false }
+}
+
 /** A destructive reply must still point to the original server-resolved target. */
 export function deletionAuthor(m: Message): string | undefined {
   if (!verifiedOwnerNote(m.id, m.project) || answerByNote(m.id) || m.other) return
