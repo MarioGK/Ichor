@@ -460,6 +460,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         ...(submission && { guard: submission.guard, beforeSubmit: submission.beforeSubmit }) })
       hold(); hold = undefined
       const r = await starting
+      if (submission && !submission.valid()) return checking(s.id)
       const run: Run = { ...r, ...metadata }
       if (get("project", p.id)?.archived) {
         await halt(run)
@@ -473,16 +474,18 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       const failure = modelFailure(message(e), runModel)
       if (submission) {
         if (e instanceof t3.WorkerStartUnknown) {
-          await submission.uncertain()
+          if (!await submission.uncertain()) return { wait: "The worker assignment changed." }
           return checking(s.id)
         }
+        // T3 only raises SendCancelled at a guard before sending. An interrupted
+        // transport (even one reporting a model limit) gives no such guarantee.
         if (e instanceof t3.SendCancelled) {
+          if (!submission.cancelledBeforeSend()) return checking(s.id)
           submission.cancel()
           return { wait: e.message, cause: "room" }
         }
-        // The adapter reports explicit model rejections separately. An
-        // unclassified exception after the barrier cannot authorize a retry.
-        if (refused || e instanceof t3.BranchTaken || failure !== "other" || !submission.submitted()) submission.cancel()
+        if (!submission.valid()) return checking(s.id)
+        if (refused || e instanceof t3.BranchTaken || !submission.submitted()) submission.cancel()
         else if (!(e instanceof t3.SoundDeliveryUnknown)) return checking(s.id)
       }
       if (e instanceof t3.SoundDeliveryUnknown && quest) {
