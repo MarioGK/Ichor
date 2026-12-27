@@ -96,6 +96,8 @@ try {
 
   const edit = send("Please implement keyboard navigation now.")
   const step = applyStep(p, [edit], change(edit), run(), true)
+  assert.equal(step.turn.done.steers?.[0]?.questId, q.id)
+  assert.equal(step.turn.done.steers?.[0]?.resultId, q.id)
   applyStep(p, [edit], change(edit), { ...run(), turn: step.turn }, true)
   assert.equal(get("quest", q.id)?.better?.length, 1)
   assert.equal(get("quest", q.id)?.better?.[0]?.words, edit.text)
@@ -106,13 +108,14 @@ try {
   reply(edit)
 
   const next = send("Add search filters now", live.id)
-  applyStep(p, [next], change(next, live), run(), true)
+  const follow = applyStep(p, [next], change(next, live), run(), true)
   save("message", next) // interrupted between recording the follow-up and closing the note
   applyStep(p, [next], change(next, live), run(), true)
   reply(next)
   assert.equal(all("quest").length, 5)
   assert.equal(get("quest", live.id)?.goal, live.goal)
   const linked = all("quest").find(x => x.notes?.includes(next.id))!
+  assert.equal(follow.turn.done.quests?.[0]?.questId, linked.id)
   assert.match(linked.goal, /Builds on quest 3/)
   assert.equal(get("message", next.id)?.became?.quest, linked.id)
 

@@ -1,3 +1,4 @@
+import { validSource, validTurn } from "./targets.ts"
 import { GOD_HOME } from "../server-role.ts"
 import { noteGodEnd } from "../agents.ts"
 import { citePreview } from "../cite.ts"
@@ -136,6 +137,7 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
   const follow = pending.follow
   const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
   const nextNotes = pending.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
+  if (!validTurn(p, turn) || allTurnNotes.some(m => !validSource(p, m)) || pending.notes.some(id => !turn.notes.includes(id))) return
   const notesForPrompt = nextNotes.length ? nextNotes : allTurnNotes
   const lane = turnLane(p, turn, allTurnNotes[0] ?? notesForPrompt[0]!)
   const folderReady = home.status().state !== "off"
@@ -231,12 +233,16 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
 async function reading(p: Kept) {
   if (p.archived) return
   const rawNotes = (p.reading ?? []).map(id => get("message", id)).filter((m): m is Note => !!m)
-  if (!rawNotes.length) return void save("project", { ...p, reading: undefined })
+  if (!rawNotes.length || rawNotes.length !== p.reading?.length || rawNotes.some(m => !validSource(p, m))) return void save("project", { ...p, reading: undefined })
   const theirs = ofMembers(rawNotes)
   const lineAtStart = freshId(p)
   const changed = () => freshId(p) !== lineAtStart
   let run = runOf(p, theirs)
   if (!run || run.ended) return void save("project", { ...p, reading: undefined })
+  if (run.turn && (!validTurn(p, run.turn) || run.turn.notes.some(id => !validSource(p, get("message", id)!))
+    || run.turn.pending?.notes.some(id => !run.turn!.notes.includes(id)))) {
+    return void setTurn(p, theirs, { ...run, ended: Date.now() }, undefined)
+  }
   // Fresh turns read only open notes; follow-up turns keep notes that closed as quest/steer while waiting for their answer.
   const notes = run.turn ? rawNotes : rawNotes.filter(m => m.note === "open")
   if (!notes.length) return void setTurn(p, theirs, { ...run, ended: Date.now() }, undefined)
