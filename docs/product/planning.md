@@ -28,7 +28,9 @@ Type or dictate a reply where speech is enabled. The global owner can add [priva
 
 ## Start or return later
 
-**Save for later** closes the planner. Reopen **Saved plans** from Grand God or a participating workspace to continue, even after a reload. Sent turns are saved on the server. Keep unsent input on the same device. If the God is unavailable, use **Try again** or send another reply. Losing membership hides the draft. Restore archived workspaces or update the selection before continuing.
+**Save for later** closes the planner. In **All Gods**, look beside a participating God for **Continue your plan**. It shows the latest unanswered question from your most recently updated draft awaiting a reply in that workspace. Tap the link to reopen that exact conversation with your earlier decisions. The server saves sent turns. An unsent reply stays with your account in the same browser on the same device.
+
+For another draft, a plan ready for review or recovery when the shortcut is missing, open **Plan first** in a participating workspace or **Grand God** as the global owner, then choose **Saved plans**. If the God is unavailable, use **Try again** or send another reply. Losing membership [hides the draft](access.md#private-plans). Restore archived workspaces or update the selection before continuing.
 
 Only the draft author can press **Start**. Send or clear outstanding edits first. Review any changes to the workspace audience or release policy. If the local excerpts used at review changed, ask for an updated review. Start records up to 12 quests. Each workspace sees its own briefs and applies its normal [release rules](delivery.md). Include the end-to-end check in the relevant brief so the team can run it. The overall planning conversation stays private.
 
@@ -37,6 +39,7 @@ Open the saved plan again to see the delivery count, current status and short re
 ## Verify the flow
 
 - [Directory checks](../../deploy/tests/gods-directory.ts) cover access to Grand God.
+- [Private return](../../deploy/tests/plan-resume-page.ts) checks the question, resumed conversation and unsent reply when switching accounts on one device.
 - [Phone and desktop](../../deploy/tests/planning-page.ts) exercise both entry points, a saved wish with no model available, reload and a three-quest launch across two workspaces.
 - [Planning turns](../../deploy/tests/brainstorm-god.ts) drive all five phases through a local provider fixture and change repository evidence before Start.
 - [Private uploads](../../deploy/tests/plan-files.ts) check owner uploads, retry, resume and member isolation.
