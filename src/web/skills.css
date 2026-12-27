@@ -513,59 +513,6 @@
   .sk-shell { --dot-target: 40px }
 }
 
-/* --- Where it may go choice --- */
-
-.sk-where {
-  display: grid;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.sk-where-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-
-.sk-where-btn {
-  min-height: 36px;
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--round);
-  border: 1px solid var(--seam-2);
-  background: var(--ground);
-  color: var(--dim);
-  font-size: var(--size-2);
-  font-weight: 600;
-}
-
-.sk-where-btn:hover:not(:disabled) {
-  color: var(--text);
-  border-color: var(--silver-mid);
-}
-
-.sk-where-btn[aria-pressed="true"] {
-  background: var(--raise);
-  border-color: var(--silver);
-  color: var(--text);
-}
-
-.sk-where-confirm {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--round);
-  border: 1px solid var(--gold-border);
-  background: var(--gold-soft);
-  font-size: var(--size-2);
-  line-height: 1.4;
-  color: var(--text);
-}
-
-.sk-where-note {
-  font-size: var(--size-2);
-  color: var(--dim);
-}
-
 /* --- Take into the library --- */
 
 .sk-take {
@@ -680,7 +627,7 @@
 }
 
 .sk-table .sk-th-servers { text-align: center }
-.sk-th-where { width: 324px }
+.sk-th-take { width: 240px }
 
 .sk-table tbody td {
   padding: var(--space-2) var(--space-3);
@@ -699,8 +646,7 @@
 }
 
 .sk-td-state .sk-dots { justify-content: center }
-.sk-td-where .sk-where-btn { padding-inline: var(--space-2) }
-.sk-td-where .sk-take-pick select { max-width: 100% }
+.sk-td-take .sk-take-pick select { max-width: 100% }
 
 /* --- Phone & touch rules (360px, 390px) --- */
 
@@ -729,7 +675,6 @@
 }
 
 @media (max-width: 759px), (pointer: coarse) {
-  .sk-where-btn,
   .sk-actions button,
   .sk-actions .gk-btn,
   .sk-take button,

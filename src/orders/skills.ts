@@ -1,8 +1,8 @@
 /** Orders of the page: skills. */
 import type { Orders } from "../orders.ts"
 import * as skills from "../skills.ts"
-import { no, match, one, opt, SERVER } from "../asked.ts"
-import { SKILL_NAME, SKILL_ANY_NAME, SKILL_HASH, SKILL_TO, fitSkillText } from "./home.ts"
+import { no, match, SERVER } from "../asked.ts"
+import { SKILL_NAME, SKILL_ANY_NAME, SKILL_HASH, fitSkillText } from "./home.ts"
 
 export const orders = {
   "skills.list"() {
@@ -20,15 +20,7 @@ export const orders = {
   "skills.accept"(x) {
     const name = match(x.name, SKILL_NAME, "That is no skill name.")
     const hash = match(x.hash, SKILL_HASH, "That is no skill hash.")
-    const to = opt(x.to, v => one(v, SKILL_TO))
-    const res = skills.accept(name, hash, to)
-    if (!res.ok) no(res.error)
-    return { skills: skills.view() }
-  },
-  "skills.where"(x) {
-    const name = match(x.name, SKILL_NAME, "That is no skill name.")
-    const to = one(x.to, SKILL_TO)
-    const res = skills.where(name, to)
+    const res = skills.accept(name, hash)
     if (!res.ok) no(res.error)
     return { skills: skills.view() }
   },
