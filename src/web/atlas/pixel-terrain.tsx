@@ -127,7 +127,7 @@ export const PixelTerrain = memo(function PixelTerrain({ width, height, homeland
     const context = canvas.current?.getContext("2d")
     if (context) paint(context, w, h, seed, realmStyle, sky, homeW, homeH)
   }, [w, h, seed, realmStyle, sky, homeW, homeH])
-  return <canvas ref={canvas} className={className} width={w} height={h} data-home-height={homeH} aria-hidden="true" />
+  return <canvas ref={canvas} className={className} width={w} height={h} data-home-width={homeW} data-home-height={homeH} aria-hidden="true" />
 })
 
 function paint(g: CanvasRenderingContext2D, w: number, h: number, seed: string, style: RealmStyle, sky: boolean, homeW: number, homeH: number) {
@@ -148,7 +148,40 @@ function paint(g: CanvasRenderingContext2D, w: number, h: number, seed: string, 
   }
   const pal = palettes[style]
   const mid = w/2
-  const { horizon, base, river, bank, rows, branches } = riverShape({ w, h, homeW, homeH }, sky)
+  const { horizon, base, river, rows, branches } = riverShape({ w, h, homeW, homeH }, sky)
+  const [west, east] = branches
+  const contains = (span: { start: number; length: number } | undefined, pixel: number) =>
+    !!span && span.length > 0 && pixel >= span.start && pixel < span.start + span.length
+  const spanOverlaps = (span: { start: number; length: number } | undefined, from: number, to: number) =>
+    !!span && span.length > 0 && to >= span.start && from < span.start + span.length
+  const isMainWet = (x: number, y: number) => y >= base && y < h && contains(rows[y], x)
+  const isBranchWet = (x: number, y: number) =>
+    x >= 0 && x < w && y >= base && y < h && (contains(west?.[x], y) || contains(east?.[x], y))
+  const nearWater = (x0: number, x1: number, y0: number, y1: number) => {
+    const r0 = Math.max(base, Math.floor(y0)), r1 = Math.min(h - 1, Math.ceil(y1))
+    const c0 = Math.max(0, Math.floor(x0)), c1 = Math.min(w - 1, Math.ceil(x1))
+    for (let y = r0; y <= r1; y++) {
+      if (spanOverlaps(rows[y], c0, c1)) return true
+    }
+    for (let x = c0; x <= c1; x++) {
+      if (spanOverlaps(west?.[x], r0, r1) || spanOverlaps(east?.[x], r0, r1)) return true
+    }
+    return false
+  }
+  const hSpan = (x0: number, x1: number, y: number, color: string) => {
+    if (y < base || y >= h) return
+    const left = Math.max(0, Math.round(x0)), right = Math.min(w, Math.round(x1))
+    if (right <= left) return
+    g.fillStyle = color
+    g.fillRect(left, Math.round(y), right - left, 1)
+  }
+  const vSpan = (x: number, y0: number, y1: number, color: string) => {
+    if (x < 0 || x >= w) return
+    const top = Math.max(base, Math.round(y0)), bottom = Math.min(h, Math.round(y1))
+    if (bottom <= top) return
+    g.fillStyle = color
+    g.fillRect(Math.round(x), top, 1, bottom - top)
+  }
   if (sky) {
     gradient(0, base, [INK, "#240a16", "#581124", "#9e1c36"])
     for (let i = 0; i < w/2; i++) rect(pick(w), pick(horizon), 1, 1, pick(3) ? "#f2c6cc66" : "#f5d7dcbb")
@@ -183,62 +216,135 @@ function paint(g: CanvasRenderingContext2D, w: number, h: number, seed: string, 
     })
   }
   gradient(base, h, pal.land)
-  // Vary the inner rim while keeping both shores aligned with bridge spans.
-  for (const columns of branches) columns.forEach(({ start, length }, x) => {
-    const rim = 1 + pick(2)
-    rect(x, start-2, 1, length+4, INK)
-    rect(x, start-1, 1, length+2, pal.bankLip)
-    rect(x, start, 1, length, pal.deep)
-    rect(x, start+rim, 1, length-2*rim, pal.blood)
-    const crest = start + Math.floor(length/2) + Math.round(Math.sin(x/8) * length/6)
-    rect(x, crest, 1, length >= 7 ? 2 : 1, pal.current)
-    if (Math.sin(x/11) > 0.76) rect(x, crest, 1, 1, pal.glint)
+  // Pass 1: Irregular dark recessed banks and damp shelves outside all channels
+  // so no bank stripe can ever cross a tributary-to-main join.
+  for (const columns of branches) columns.forEach((span, x) => {
+    if (!span || span.length <= 0) return
+    const end = span.start + span.length
+    const topBank = 2 + Math.max(0, Math.round(1 + Math.sin(x / 5.8 + 0.7) * 0.8 + Math.sin(x / 2.9 + 2.1) * 0.5))
+    const botBank = 2 + Math.max(0, Math.round(1 + Math.sin(x / 6.4 + 2.5) * 0.8 + Math.sin(x / 3.2 + 0.8) * 0.5))
+    const topLip = Math.sin(x / 4.7 + 1.4) > 0.25 ? 2 : 1
+    const botLip = Math.sin(x / 5.1 + 3.1) > 0.2 ? 2 : 1
+    vSpan(x, span.start - topBank, end + botBank, INK)
+    vSpan(x, span.start - topLip, end + botLip, pal.bankLip)
   })
-  rows.forEach(({ start, length }, y) => {
-    const a = (length-1)/2, x = start+a
-    const inner = Math.max(2, a - 1 - pick(3))
-    const slope = (river(y+1) - river(y-1))/2
+  rows.forEach((span, y) => {
+    if (!span || span.length <= 0) return
+    const end = span.start + span.length
+    const leftBank = 2 + Math.max(0, Math.round(1.6 + Math.sin(y / 6.3 + 0.4) * 1.1 + Math.sin(y / 2.7 + 1.2) * 0.7))
+    const rightBank = 2 + Math.max(0, Math.round(1.6 + Math.sin(y / 7.1 + 2.3) * 1.1 + Math.sin(y / 3.1 + 0.5) * 0.7))
+    const leftLip = Math.sin(y / 5.4 + 0.9) > 0.1 ? 2 : 1
+    const rightLip = Math.sin(y / 5.9 + 2.7) > 0.15 ? 2 : 1
+    hSpan(span.start - leftBank, end + rightBank, y, INK)
+    hSpan(span.start - leftLip, end + rightLip, y, pal.bankLip)
+  })
+  // Pass 2: Full wet water base for both channels using shared integer spans.
+  for (const columns of branches) columns.forEach((span, x) => {
+    if (!span || span.length <= 0) return
+    vSpan(x, span.start, span.start + span.length, pal.deep)
+  })
+  rows.forEach((span, y) => {
+    if (!span || span.length <= 0) return
+    hSpan(span.start, span.start + span.length, y, pal.deep)
+  })
+  // Pass 3: Tributary interiors, suppressing recessed rims where they meet the main river.
+  for (const columns of branches) columns.forEach((span, x) => {
+    if (!span || span.length <= 0) return
+    const start = span.start, len = span.length, end = start + len
+    const rim = len >= 11 ? 2 : 1
+    const topJoin = isMainWet(x, start - 1) || isMainWet(x, start - 2)
+    const botJoin = isMainWet(x, end) || isMainWet(x, end + 1)
+    const bodyStart = start + (topJoin ? 0 : rim)
+    const bodyEnd = end - (botJoin ? 0 : rim)
+    const bodyLen = bodyEnd - bodyStart
+    if (bodyLen <= 0) return
+    vSpan(x, bodyStart, bodyEnd, pal.blood)
+    if (len >= 9) {
+      if (!topJoin) vSpan(x, bodyStart, Math.min(bodyStart + 1, bodyEnd), pal.edge)
+      if (!botJoin && bodyEnd - 1 > bodyStart) vSpan(x, bodyEnd - 1, bodyEnd, pal.edge)
+    }
+    const midY = bodyStart + (bodyLen - 1) / 2
+    const half = (bodyLen - 1) / 2
+    const cw = bodyLen >= 7 ? 2 : 1
+    const crestRaw = Math.round(midY + Math.sin(x / 8.5) * half * 0.45)
+    const crest = Math.max(bodyStart, Math.min(bodyEnd - cw, crestRaw))
+    vSpan(x, crest, crest + cw, pal.current)
+    if (bodyLen >= 8) {
+      const braidRaw = Math.round(midY + Math.sin(x / 11 + 2.2) * half * 0.65)
+      const braid = Math.max(bodyStart, Math.min(bodyEnd - 1, braidRaw))
+      vSpan(x, braid, braid + 1, Math.sin(x / 14 + 0.8) > -0.2 ? pal.current : pal.edge)
+    }
+    if (Math.sin(x / 11.5) > 0.78) vSpan(x, crest, crest + 1, pal.glint)
+  })
+  // Pass 4: Main river interior, depth steps, continuous braided currents and confluence blend.
+  rows.forEach((span, y) => {
+    if (!span || span.length <= 0) return
+    const start = span.start, len = span.length, end = start + len
+    const slope = (river(y + 1) - river(y - 1)) / 2
     const flow = Math.max(-1, Math.min(1, slope * 0.65))
-    // Near-black bank, damp burgundy shelf, deep burgundy edge and rich blood body.
-    rect(x-a-3, y, 2*a+7, 1, INK)
-    rect(x-a-1, y, 2*a+3, 1, pal.bankLip)
-    rect(x-a, y, 2*a+1, 1, pal.deep)
-    rect(x-inner, y, 2*inner+1, 1, pal.blood)
-    // Continuous braided crimson currents follow each curve of the river.
-    const c1 = Math.round((Math.sin(y/8.5)*0.42 - flow*0.22) * inner)
-    rect(x+c1, y, inner >= 3 ? 2 : 1, 1, pal.current)
-    if (inner >= 3) {
-      const c2 = Math.round((Math.sin(y/11+2.5)*0.58 + flow*0.14) * inner)
-      rect(x+c2, y, 1, 1, Math.sin(y/15+1.1) > -0.35 ? pal.current : pal.edge)
+    const leftJoin = isBranchWet(start - 1, y) || isBranchWet(start - 2, y)
+    const rightJoin = isBranchWet(end, y) || isBranchWet(end + 1, y)
+    const maxRim = len >= 18 ? 3 : len >= 10 ? 2 : 1
+    const leftRim = leftJoin ? 0 : Math.min(maxRim, Math.max(1, Math.round(1 + (len >= 12 ? 0.6 : 0) + Math.sin(y / 5.7 + 0.3) * 0.65)))
+    const rightRim = rightJoin ? 0 : Math.min(maxRim, Math.max(1, Math.round(1 + (len >= 12 ? 0.6 : 0) + Math.sin(y / 6.1 + 2.1) * 0.65)))
+    const bodyStart = Math.min(end, start + leftRim)
+    const bodyEnd = Math.max(bodyStart, end - rightRim)
+    const bodyLen = bodyEnd - bodyStart
+    if (bodyLen <= 0) return
+    hSpan(bodyStart, bodyEnd, y, pal.blood)
+    // Transitional edge shelves inside non-joining recessed rims for deeper water gradation.
+    if (len >= 10) {
+      const shelf = len >= 24 ? 2 : 1
+      if (!leftJoin) hSpan(bodyStart, Math.min(bodyStart + shelf, bodyEnd), y, pal.edge)
+      if (!rightJoin) hSpan(Math.max(bodyEnd - shelf, bodyStart), bodyEnd, y, pal.edge)
     }
-    if (inner >= 5) {
-      const c3 = Math.round(Math.sin(y/13.5-1.9) * (inner - 1) * 0.72)
-      rect(x+c3, y, 1, 1, pal.edge)
+    const bodyCenter = bodyStart + (bodyLen - 1) / 2
+    const halfBody = (bodyLen - 1) / 2
+    // Connected crimson current ribbons following local bend direction.
+    const c1w = len >= 32 ? 3 : len >= 12 ? 2 : 1
+    const c1Raw = Math.round(bodyCenter + (Math.sin(y / 9.2) * 0.30 - flow * 0.24) * halfBody)
+    const c1 = Math.max(bodyStart, Math.min(bodyEnd - c1w, c1Raw))
+    hSpan(c1, c1 + c1w, y, pal.current)
+    let c2 = c1
+    if (bodyLen >= 8) {
+      const c2w = len >= 28 ? 2 : 1
+      const c2Raw = Math.round(bodyCenter + (Math.sin(y / 12.5 + 2.4) * 0.52 + flow * 0.16) * halfBody)
+      c2 = Math.max(bodyStart, Math.min(bodyEnd - c2w, c2Raw))
+      hSpan(c2, c2 + c2w, y, Math.sin(y / 15 + 1.1) > -0.35 ? pal.current : pal.edge)
     }
-    // Sparse narrow pale-red reflections ride the current crest instead of horizontal glitter.
-    if (Math.sin(y/6.8+0.5) > 0.72 && Math.sin(y/23) > -0.25) {
-      rect(x+c1, y, 1, 1, pal.glint)
+    if (bodyLen >= 12) {
+      const c3Raw = Math.round(bodyCenter + (Math.sin(y / 15.0 - 1.8) * 0.70 - flow * 0.10) * halfBody)
+      const c3 = Math.max(bodyStart, Math.min(bodyEnd - 1, c3Raw))
+      hSpan(c3, c3 + 1, y, pal.edge)
     }
-    if (y > h*.64 && Math.sin(y/9.2+2.1) > 0.8) {
-      const gOff = inner >= 3 ? Math.round((Math.sin(y/11+2.5)*0.58 + flow*0.14) * inner) : c1
-      rect(x+gOff, y, 1, 1, pal.glint)
+    if (bodyLen >= 22) {
+      const c4Raw = Math.round(bodyCenter + (Math.sin(y / 10.7 + 4.1) * 0.64 + flow * 0.12) * halfBody)
+      const c4 = Math.max(bodyStart, Math.min(bodyEnd - 1, c4Raw))
+      hSpan(c4, c4 + 1, y, Math.sin(y / 17 + 0.4) > 0.2 ? pal.current : pal.edge)
+    }
+    // Bridge tributary mouths smoothly into the main crimson body.
+    if (leftJoin) hSpan(start, Math.min(start + 2, bodyEnd), y, pal.edge)
+    if (rightJoin) hSpan(Math.max(end - 2, bodyStart), end, y, pal.edge)
+    // Sparse restrained reflections ride the current crests.
+    if (Math.sin(y / 7.2 + 0.5) > 0.78 && Math.sin(y / 23) > -0.25) {
+      hSpan(c1, c1 + 1, y, pal.glint)
+    }
+    if (y > h * 0.6 && Math.sin(y / 9.8 + 2.1) > 0.84) {
+      hSpan(c2, c2 + 1, y, pal.glint)
     }
   })
-  // Dark ground tufts and shale flecks away from the carved river banks.
+  // Dark ground tufts and shale flecks away from both channels and their banks.
   const area = w * (h-base) * (homeH < h ? .56 : 1)
   for (let i = 0; i < area/46; i++) {
-    const x = pick(w), y = base+pick(h-base)
-    if (Math.abs(x-river(y)) > bank(y)+5) rect(x, y, 1+pick(3), 1, pal.grass[pick(3)]!)
+    const x = pick(w), y = base+pick(h-base), gw = 1+pick(3)
+    if (!nearWater(x - 4, x + gw + 3, y - 3, y + 3)) rect(x, y, gw, 1, pal.grass[pick(3)]!)
   }
   function pine(x: number, y: number, size: number, depth = 0) {
     if (size < 3) return
     // Choose the tree before checking the bend so the rest of the forest stays put.
     const snag = pick(5) === 0 && size >= 8
     const halfWidth = Math.ceil(size/4)
-    for (let row = y-size; row < y; row++) {
-      const span = rows[row]
-      if (span && x+halfWidth >= span.start && x-halfWidth < span.start+span.length) return
-    }
+    if (nearWater(x - halfWidth - 1, x + halfWidth + 1, y - size, y + 1)) return
     const col = pal.trees[depth]!
     const rim = depth === 2 ? pal.treeRimFar : pal.treeRim
     rect(x, y-size, 1, size, INK)
@@ -281,7 +387,7 @@ function paint(g: CanvasRenderingContext2D, w: number, h: number, seed: string, 
   }
   for (let i = 0; i < area/650; i++) {
     const x = pick(w), y = base+9+pick(h-base), d = 6+pick(12)
-    if (Math.abs(x-river(y)) < bank(y)+7) continue
+    if (nearWater(x - 4, x + 4, y - 4, y + 4)) continue
     for (let j = 0; j < 6; j++) pine(x+pick(14), y+pick(5), d-3+pick(10), pick(2))
   }
   // Subdued static mist bands integrate with the animated Weather layer.
