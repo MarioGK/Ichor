@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { isDeepStrictEqual } from "node:util"
 import { Database } from "bun:sqlite"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { providerSignal, type ProviderSignal } from "../../src/provider-signal.ts"
@@ -68,13 +67,16 @@ async function until(check: () => boolean) {
   }
 }
 async function both(expected?: ProviderSignal, label = "feed + direct") {
-  await until(() => hear.word(r)?.state === "busy" && isDeepStrictEqual(hear.word(r)?.provider, expected))
+  // Wait for the reply to this request, even if the signal hasn't changed.
+  // An incorrect signal must reach the assertions instead of timing out.
+  hear.unsure(r)
+  await until(() => hear.word(r) !== undefined)
   const direct = await look(r, true)
   assert.equal(direct.state, "busy")
-  assert.deepEqual(direct.provider, expected)
+  assert.deepEqual(direct.provider, expected, label + " direct")
   const feed = hear.heard(r)
   assert.equal(feed?.state, "busy")
-  assert.deepEqual(feed?.provider, expected)
+  assert.deepEqual(feed?.provider, expected, label + " feed")
   assert.deepEqual((await look(r)).provider, expected)
   console.log(label, JSON.stringify(direct.provider ?? null))
 }
@@ -103,7 +105,12 @@ async function activeTurnCases() {
   }
   await both({ ...quota(delay), repeats: 1 }, "single retry")
   await both({ ...quota(delay), repeats: 1 }, "same row read twice")
-  await stall("Q30 T4", 3, 1_799_992)
+  update({ ...retry(3), retry: { ...retry(3).retry, retryDelayMs: 1_799_992 } })
+  // Also prove the feed publishes an in-place UPDATE without a new request.
+  await until(() => hear.word(r)?.provider?.at === at)
+  const q30 = { ...quota(1_799_992), kind: "stalled", repeats: 3 } as const
+  assert.deepEqual(hear.word(r)?.provider, q30)
+  await both(q30, "Q30 T4")
   await stall("Q50 T5", 2, 1_799_995)
   db.run(`INSERT INTO ${p}runs VALUES ('t','next',3,'queued')`)
   item("user_message", { text: "follow-up" }, start + 100 * delay, null, "t", "next")
