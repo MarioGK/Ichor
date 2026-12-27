@@ -307,3 +307,18 @@ export async function settled(ms = 5_000) {
   while (db && (pending.size > 0 || flushing) && Date.now() < end) await Bun.sleep(20)
   await settledPrivate(Math.max(0, end - Date.now()))
 }
+
+/** Standalone diagnostics only. No collection creation, deletion replay, listeners or writes. */
+export async function readWorkerStore() {
+  if (!db) throw new Error("Worker inspection requires the persistent store.")
+  for (const kind of ["project", "quest", "task", "routine", "server"] as const) {
+    const rows = new Map<string, unknown>()
+    for await (const r of db.collection(collections[kind].name).query().limit(500).includeTotal(false).streamItems()) {
+      if (!r.ok) throw new Error("Worker records unavailable.")
+      rows.set(r.data.id, fromStorage(r.data.id, r.data.data).doc)
+    }
+    const map = maps[kind] as Map<string, unknown>
+    map.clear()
+    for (const [id, doc] of rows) map.set(id, doc)
+  }
+}

@@ -187,3 +187,9 @@ Follow the [branch rules](../../AGENTS.md). Quest tasks push only their assigned
 Documentation and test changes can advance the reported version without restarting the application. Wait with `bun deploy/ichor.ts live COMMIT` using the full commit ID. Check health, then exercise the changed path on the live service. If the release is broken, revert the offending commit through Git and verify the replacement. For individual quest reversals see [delivery](delivery.md).
 
 The [full check](../../deploy/check.ts) discovers [the handbook check](../../deploy/tests/product-docs.ts). Run it directly as `bun deploy/tests/product-docs.ts` when editing these pages. See the [handbook workflow](README.md) for handling concurrent changes.
+
+### Inspect overlapping builders
+
+On the controller with store access, run [the read-only diagnostic](../../deploy/worker-ownership.ts) with `bun deploy/worker-ownership.ts 30:4 22:2 44:6 44:3 50:3`. Add `--project ID` before the pairs for ambiguous quest numbers. The count covers confirmed running writers only. A blocked report means the count cannot authorize a replacement.
+
+For one task, `bun deploy/worker-ownership.ts --recover --project ID 30:4` can interrupt a verified superseded turn while the recorded writer remains active. [Reconciliation](../../src/engine/worker-ownership.ts) leaves uncertain launches, conflicting edits and unconfirmed stops blocked. It never launches a replacement or removes a checkout. Fetch `refs/ichor/parked/writer-REVISION` using the saved revision in the report. Its tip includes untracked files, and its first three ancestors preserve tracked working files, staged files and the original commit respectively. See the [ownership fixtures](../../deploy/tests/worker-ownership.ts).
