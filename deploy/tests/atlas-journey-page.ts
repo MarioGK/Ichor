@@ -60,7 +60,7 @@ async function film(page: Page, name: string, scenario: () => Promise<void>) {
     window.walks = []
     document.addEventListener("transitionrun", e => {
       const party = e.target
-      if (e.propertyName !== "offset-distance" || !party.matches(".atlas-journey")) return
+      if (e.propertyName !== "offset-distance" || !party.matches('.atlas-journey[data-leg="outbound"]')) return
       const positions = new Set()
       walks.push(positions)
       const sample = () => {
@@ -350,31 +350,31 @@ async function journeys(page: Page, width: number) {
           await page.press("Escape")
         }
         if (record) await Bun.sleep(900)
-        // On short approaches the last work updates can share the same safe stop.
-        // Finish the first pair before starting the next, so the crew can advance
-        // without needing extra space behind it on the narrow part of the road.
         live.say("task",part(n,1,"running",{run:run("builder-"+n)}))
         live.say("task",part(n,2,"running",{run:run("helper-"+n)}))
-        live.say("task",part(n,3,"waiting"))
-        live.say("task",part(n,4,"waiting"))
         change("working","begun",{hero:"Ada"})
-        const start = await expect("working","outbound",24)
+        const start = await expect("working","outbound",35)
         assert.ok(start.feet.length>=3,name+" Leader and two builders")
         await caption("Working")
+        const stops = [start]
+        const checkStop = async (pct: number) => {
+          await page.waitFor(`${party}.getAnimations().length===0`,{label:name+" settled at "+pct})
+          const row = await expect("working","outbound",pct)
+          assert.ok(stops.every(p=>Math.hypot(p.x-row.x,p.y-row.y)>=1),name+" repeated road stop at "+pct)
+          stops.push(row)
+        }
         live.change("task","t"+n+"-1",{state:"done"})
-        await expect("working","outbound",34)
-        if (record) await Bun.sleep(1300)
-        live.change("task","t"+n+"-2",{state:"done"})
-        await expect("working","outbound",45)
-        if (record) await Bun.sleep(1300)
-        live.change("task","t"+n+"-3",{state:"running",run:run("second-builder-"+n)})
-        live.change("task","t"+n+"-4",{state:"running",run:run("second-helper-"+n)})
         await expect("working","outbound",57)
-        if (record) await Bun.sleep(1300)
-        live.change("task","t"+n+"-3",{state:"done"})
-        live.change("task","t"+n+"-4",{state:"done"})
+        if (record) {
+          await Bun.sleep(1300)
+          await checkStop(57)
+        }
+        live.change("task","t"+n+"-2",{state:"done"})
         await expect("working","outbound",78)
-        if (record) await Bun.sleep(1500)
+        if (record) {
+          await Bun.sleep(1500)
+          await checkStop(78)
+        }
         const review = async (round: number) => {
           change("judging","judge",{round,judge:run("review-"+n+"-"+round)})
           await expect("judging","review",80)
@@ -385,11 +385,11 @@ async function journeys(page: Page, width: number) {
         if (repair) {
           const finding = {n:1,weight:"must",rounds:[1],open:true,text:"Beacon is dark"}
           change("working","back",{round:2,judge:undefined,findings:[finding]})
-          live.say("task",part(n,5,"running",{role:"repair",run:run("repair")}))
+          live.say("task",part(n,3,"running",{role:"repair",run:run("repair")}))
           await expect("working","repair")
           await page.waitFor('document.querySelector(".atlas-cathedral")?.dataset.failed==="1"')
           await caption("Working",2)
-          live.change("task","t2-5",{state:"done"})
+          live.change("task","t2-3",{state:"done"})
           await review(2)
           live.change("quest",id,{findings:[{...finding,open:false}]})
         }
@@ -427,7 +427,7 @@ async function journeys(page: Page, width: number) {
       await Bun.sleep(500)
       assert.equal(await page.eval(arrivals),0)
       live.drop("quest",id)
-      for (let i=1;i<=(repair?5:4);i++) live.drop("task","t"+n+"-"+i)
+      for (let i=1;i<=(repair?3:2);i++) live.drop("task","t"+n+"-"+i)
     }
   } finally { live.close() }
 }
@@ -438,15 +438,24 @@ async function recovery(page: Page,width: number) {
   const el = button(3)
   try {
     await visit(page,live)
-    const position = () => page.eval<number>(`${el}.getBoundingClientRect().x`)
-    const before = await position()
+    const checkpoint = () => page.eval<number>(`Number(${el}.dataset.checkpoint)`)
+    const before = await checkpoint()
+    assert.ok(before > 0 && before < 1)
     live.change("quest","q3",{state:"paused",before:"working"})
     await page.waitFor(`${el}?.dataset.state==="paused" && ${el}.hasAttribute("data-held")`)
+    // A pause can reflow the landmarks. Hold progress across that reflow,
+    // then check both coordinates on the newly painted road.
+    await settle(page)
+    assert.equal(await checkpoint(),before,"Pause changed the work checkpoint")
+    const paused = (await audit(page)).find(r=>r.id==="q3")
+    assert.ok(paused?.inside)
     await Bun.sleep(300)
-    assert.ok(Math.abs(await position()-before)<1,"Paused party moved")
+    const held = (await audit(page)).find(r=>r.id==="q3")
+    assert.ok(held?.inside && Math.hypot(held.x-paused.x,held.y-paused.y)<1,"Paused party moved")
     live.change("quest","q3",{state:"working"})
     live.change("task","t3-1",{state:"running",tries:2,run:run("retry")})
     await page.waitFor(`${el}?.querySelector(".atlas-party-tag").innerText==="#3 24%"`)
+    assert.equal(await checkpoint(),before,"Retry lost the held checkpoint")
     live.cut()
     live.quietly("task","t3-1",{state:"done"})
     await page.waitFor(`${el}?.querySelector(".atlas-party-tag").innerText==="#3 45%"`,{label:"reconnected snapshot"})
