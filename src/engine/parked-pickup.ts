@@ -1,0 +1,121 @@
+import { unsentCorrectionForThread } from "../answer-delivery.ts"
+import { openQuestionForThread, unsentAnswerForThread, wordsTotal } from "../ask.ts"
+import { git } from "../git.ts"
+import { sameGitObjectFormat } from "../git-object-format.ts"
+import type { Wait } from "../models.ts"
+import { confirmWrite, get, save, taskForQuest } from "../store.ts"
+import * as t3 from "../t3.ts"
+import { sending } from "../thread-sending.ts"
+import type { Project } from "../types.ts"
+import { sleepingCopy } from "../worker-backup.ts"
+import { failBackoffMs } from "../waits.ts"
+import { eligibleBuilder } from "./builder-dispatch.ts"
+import { branchOf, fresh, tasksOf, type Kept, type KeptTask } from "./kept.ts"
+import { originOf } from "./legacy-start.ts"
+import { stepEvent } from "./record.ts"
+import { attemptKey, workerSlot } from "./worker-start.ts"
+import { previousWorkerWait, readableWorker, terminalRevision } from "./worker-terminal.ts"
+import { gitWait } from "./waits.ts"
+
+const stopped = "Automatic recovery stopped after three attempts. Saved work could not be verified."
+const changed = { wait: "The task changed." }
+const commit = (id: string) => sameGitObjectFormat(id) && !/^0+$/.test(id)
+
+export function workerRepairs(q: Kept, t: KeptTask) {
+  return t.workerRepairs?.key === attemptKey(q, t) ? t.workerRepairs.count : 0
+}
+
+export function pickupHold(q: Kept, t: KeptTask): Wait | undefined {
+  if (!t.parked || t.workerStart) return
+  const repairs = t.workerRepairs
+  const count = workerRepairs(q, t)
+  const prior = t.providerRecovery?.attempts ?? 0
+  if (![count, prior].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      count + prior >= 3 && (count > 0 || prior > 3 || t.providerRecovery?.phase !== "waiting" || !t.providerRecovery.token))
+    return { wait: stopped, cause: "room" }
+  if (count && repairs?.pickup && repairs.pickup.retryAt > Date.now())
+    return { wait: repairs.pickup.why, cause: "room" }
+}
+
+export function pickupAllowed(q: Kept, t: KeptTask) {
+  const thread = t.parked?.thread
+  if (!thread || (q.behind?.length && !q.anyway) || !eligibleBuilder(q, t)) return false
+  if (tasksOf(q).some(other => other.id !== t.id && other.run && !other.run.ended &&
+      (other.run.thread === thread || (other.run.branch && other.run.branch === t.parked?.branch)))) return false
+  return !sending.has(thread) && !openQuestionForThread(q, thread) &&
+    !unsentAnswerForThread(q, thread) && !unsentCorrectionForThread(q, thread)
+}
+
+// NEW is stable across process restarts. PICKUP checks an existing publication
+// against the required source before attempting another merge or push.
+export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: string, revision?: string):
+  Promise<Wait | { base: string; parked: boolean; conflict?: string }> {
+  const old = t.parked, r = t.run, B = branchOf(q), NEW = branch + "-parked"
+  if (!old) return changed
+  const slot = workerSlot(p, q, t)
+  const sleep = sleepingCopy(p, t)
+  const server = r && get("server", r.server)
+  const current = () => {
+    const now = fresh(q), s = r && get("server", r.server)
+    return now && branchOf(now) === B && slot.unchanged() && !slot.pending() && pickupAllowed(now, t) &&
+      wordsTotal(now) === wordsTotal(q) && sleepingCopy(p, t) === sleep &&
+      (!server || (s && originOf(s, p) === originOf(server, p)))
+  }
+  if (!current()) return changed
+  const hold = pickupHold(q, t)
+  if (hold) return hold
+  const failed = async (why: string): Promise<Wait> => {
+    if (!current()) return changed
+    // Share the attempt's durable repair count with preflight recovery.
+    const count = slot.repairs() + 1
+    if (count + (t.providerRecovery?.attempts ?? 0) >= 3) why = stopped
+    const pickup = { why, retryAt: Date.now() + failBackoffMs(count) }
+    const saved = save("task", { ...t, workerRepairs: { key: attemptKey(q, t), count, pickup } } as KeptTask)
+    await confirmWrite("task", t.id)
+    return taskForQuest(q.id, t.id) === saved ? { wait: why, cause: "room" } : changed
+  }
+  if ((!r && t.sleepCopy) || (old.snapshot !== undefined && !commit(old.snapshot)) || (sleep && old.snapshot && sleep !== old.snapshot) ||
+      (old.verifyTerminal && (!revision || !r)) || (r && (r.thread !== old.thread || !r.ended ||
+        (old.branch && old.branch !== r.branch) || (old.from && old.from !== r.server)))) return previousWorkerWait
+
+  let expected = sleep ?? ""
+  if (r && !old.snapshot && !expected) {
+    if (!server || !readableWorker(server, p) || !server.load?.online) return previousWorkerWait
+    // Legacy records lack the terminal flag and sometimes the original host.
+    // Keep their original NEW name so an interrupted publication is found.
+    revision ??= await terminalRevision(p, { ...t, parked: { ...old, from: r.server, branch: r.branch } }, true)
+    if (!current()) return changed
+    if (!revision) return previousWorkerWait
+    const copy = await Promise.race([
+      t3.park(server, r, undefined, { project: p.id, revision }).catch(() => undefined),
+      Bun.sleep(60_000).then(() => undefined),
+    ])
+    if (!current()) return changed
+    if (!copy?.ok || !copy.commit || !commit(copy.commit)) return failed(previousWorkerWait.wait)
+    expected = copy.commit
+  }
+  stepEvent(q, "branch", t.n)
+  const result = await git(p, t3.PICKUP, { B, NEW, OLD: old.branch ?? r?.branch ?? "",
+    PARKED: t3.parkedRef(old.snapshot ? { thread: "writer-" + old.snapshot } : old),
+    SNAPSHOT: old.snapshot ?? "", EXPECTED_COPY: expected }).catch(() => undefined)
+  if (!current()) return changed
+  if (!result) return failed("Git did not confirm the saved work.")
+  if (!result.ready) {
+    const reason = gitWait(result.err)
+    return reason.cause === "git" ? { wait: "Waiting for Git to check the saved work.", cause: "git" }
+      : reason.owner ? { wait: "Git needs repository access to check the saved work.", cause: "owner", owner: true } : reason
+  }
+  if (!result.ok || result.lost) {
+    // Never pass arbitrary Git or transport diagnostics through to the task.
+    const stage = /^Pickup (lookup|fetch|merge-base|merge-tree|commit-tree|push|verification|retirement) failed\b/m.exec(result.err)?.[1]
+    return failed(stage ? "Saved work pickup failed during " + stage + "." : "Git could not verify the saved work.")
+  }
+  const lines = result.out.replace(/^@ready\r?\n/, "").trim().split(/\r?\n/)
+  const required = expected || old.snapshot
+  if (!required && lines.length === 1 && lines[0] === "@none") return { base: "origin/" + B, parked: false }
+  const conflict = lines.length === 2 && old.branch && lines.includes("@conflict " + old.branch) ? old.branch : undefined
+  const from = lines.find(line => line.startsWith("@from "))?.slice(6)
+  if (!from || !commit(from) || (required && !sameGitObjectFormat(required, from)) || lines.length !== (conflict ? 2 : 1))
+    return failed("The saved work did not have a verified pickup commit.")
+  return { base: "origin/" + NEW, parked: true, conflict }
+}
