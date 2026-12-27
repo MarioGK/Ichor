@@ -1,4 +1,6 @@
 /** Step 5: onto main, and told to the chat. */
+import { recordEtaReceipt } from "../eta-release.ts"
+import { bodyRef } from "../report-preview.ts"
 import { checkKey } from "../merged-checks.ts"
 import { finishAfter } from "../after.ts"
 import { closeQuestions } from "../ask.ts"
@@ -33,7 +35,7 @@ import { goingState } from "./live.ts"
 import { busy, fails, once } from "../quests.ts"
 
 /** Marks a quest delivered, tells its chat and any God that asked for it. */
-export function deliver(p: Project, q: Quest): Kept | undefined {
+export function deliver(p: Project, q: Quest, verified?: "live" | "repository"): Kept | undefined {
   const now = fresh(q)
   if (!now || now.state === "delivered") return
   goingState.delete(now.id)
@@ -47,11 +49,15 @@ export function deliver(p: Project, q: Quest): Kept | undefined {
       return
     }
   }
+  if (report) report.ref = bodyRef(report.text)
   const built = report?.short || now.built || builtFrom(tasks)
   const proofs = !p.live && now.proofs?.some(pr => pr.what.page && pr.state === "none" && !pr.why)
     ? now.proofs.map(pr => pr.what.page && pr.state === "none" && !pr.why ? { ...pr, why: "The workspace has no live address." } : pr)
     : undefined
   const done = writeQuest(now, { built, ...(report && { report }), ...(proofs && { proofs }), state: "delivered", before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, ended: Date.now(), why: undefined, closed: false, cleaned: false }, { what: "delivered" })
+  const kind = report ? "report" : verified
+  if (kind && (report || (now.commit === q.commit && now.state === "going" && !!p.live === (kind === "live"))))
+    void recordEtaReceipt(done, kind).catch(e => console.error("ETA receipt:", e))
   closeQuestions(done, "The quest is delivered.")
   const pic = (done.shots?.find(s => s.by === "judge" && s.pair !== "before") ?? done.shots?.find(s => s.by === "judge") ?? done.shots?.find(s => s.by === "builder"))?.id
   // Optional findings stay on the quest until the owner chooses to start a follow-up.
@@ -78,7 +84,7 @@ export function landed(p: Project, group: Kept[], commit?: string, base?: string
   const current = get("project", p.id) ?? proj
   const after = !manualOnly && last && on.length && deliveryChecks(current, last, on.flatMap(q => q.proofs ?? []), joined)
   if (after) save("project", { ...current, after })
-  if (!proj.live) for (const q of on) deliver(proj, q)
+  if (!proj.live) for (const q of on) deliver(proj, q, commit ? "repository" : undefined)
 }
 
 /**

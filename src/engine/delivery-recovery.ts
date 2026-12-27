@@ -84,7 +84,7 @@ export async function recoverDeliveries(p: Project, batch: Kept[]) {
           help: undefined, advice: undefined, godNote: undefined, stepFails: undefined, why: undefined,
         }, ...closeWait(q)))
       }
-      if (!now.live) for (const q of on) deliver(now, q)
+      if (!now.live) for (const q of on) deliver(now, q, "repository")
       else if (on[0]) await afterLive(now, on[0], true)
     }
   } finally {
