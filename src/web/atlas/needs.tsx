@@ -1,3 +1,4 @@
+import { reviewed } from "../../quest-confirmation.ts"
 /** What needs the owner at the top of the Blood Atlas, using kit.tsx (Button, Glyph, Tag). Gold lives ONLY here and on waiting places. */
 import { memo, useMemo, useState } from "react"
 import { noticeOf } from "../../notice.ts"
@@ -238,7 +239,7 @@ export function NeedsStrip({
     [entriesProp, project, quest, message, user, setting, tasks, me],
   )
   const onAct = (id: string, act: StatusAction) => {
-    order("quest", { id, what: act.what, ...(act.text !== undefined ? { text: act.text } : {}) })
+    order("quest", { id, what: act.what, ...reviewed(quest.find(q => q.id === id), project), ...(act.text !== undefined ? { text: act.text } : {}) })
   }
   return <NeedsStripView entries={computed} onOpen={onOpen} onAct={onAct} onOpenHref={onOpenHref} onMore={onMore} moreOpen={moreOpen} />
 }

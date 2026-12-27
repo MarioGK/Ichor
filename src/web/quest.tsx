@@ -1,3 +1,4 @@
+import { reviewed } from "../quest-confirmation.ts"
 /** A quest as a card: title with Leader sigil, NowNext, StepLine, one main button, quiet other actions, link to the quest, and closed Details. */
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { sends } from "./device.ts"
@@ -326,7 +327,7 @@ export const QuestCard = memo(function QuestCard({
     const byN = new Map(liveQuests.filter(x => x.project === q.project && x.n !== undefined).map(x => [x.n!, x.title]))
     return (n: number) => byN.get(n)
   }, [titleProp, liveQuests, q.project])
-  const tell = useCallback((what: string, text?: string) => order("quest", { id: q.id, what, text }), [q.id])
+  const tell = useCallback((what: string, text?: string) => order("quest", { id: q.id, what, text, ...reviewed(q, project) }), [q, project])
 
   return <QuestCardView
     q={q}

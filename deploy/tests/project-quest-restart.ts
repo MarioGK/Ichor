@@ -47,6 +47,7 @@ await openStore()
 const now = Date.now()
 const me = { id: "reader", session: "test", owner: false }
 const owner = { id: "owner", session: "test", owner: true }
+if (phase === "before") save("user", { id: owner.id, name: "Owner", role: "owner", email: "owner@example.invalid", at: 1 })
 const model = "a/b:low"
 const project = (id: string) => get("project", id)!
 const quest = (id: string, n = 1) => get("quest", id + "-quest-" + n)!
@@ -193,6 +194,8 @@ for (const life of ["before", "after"]) for (const action of cases) {
   }
 
   assert.equal(quest(a).state, action === "deliver" ? "delivered" : action === "stop" ? "stopped" : "working")
+  const decisions = quest(a).events?.flatMap(e => e.decision ? [[e.decision.actor.id, e.decision.action]] : []) ?? []
+  assert.deepEqual(decisions, action === "deliver" ? [] : action === "stop" ? [["owner", "stop"]] : [["owner", "stop"], ["owner", "again"]])
   assert.equal(quest(b).state, "working")
   assert.deepEqual(quest(a, 5).after, [3, 4])
   assert.equal(quest(a, 5).campaign?.order, 3)

@@ -6,7 +6,7 @@ import { citePreview } from "./cite.ts"
 import { wish } from "./god.ts"
 import { inInbox, openNeeds, type Need, type NeedAnswer, type NeedKind } from "./needs.ts"
 import { privateTable } from "./private-store.ts"
-import { act } from "./quests.ts"
+import { orders as questOrders } from "./orders/quest.ts"
 import { quickAnswers } from "./quick-answer.ts"
 import { belongs, godsOf } from "./access.ts"
 import { seen } from "./member.ts"
@@ -912,14 +912,14 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
     if (!need.quest || !chosen.text) return { ok: false, url: need.url }
     const q = get("quest", need.quest)
     if (!q || q.project !== need.project || !q.wants || !mayDo(me, q, "model")) return { ok: false, url: need.url }
-    act(q, "model", chosen.text)
+    questOrders.quest({ id: q.id, what: "model", text: chosen.text }, me)
     return { ok: true }
   }
   if (chosen.do === "again") {
     if (!need.quest) return { ok: false, url: need.url }
     const q = get("quest", need.quest)
     if (!q || q.project !== need.project || q.state !== "stuck" || !mayDo(me, q, "again")) return { ok: false, url: need.url }
-    act(q, "again")
+    questOrders.quest({ id: q.id, what: "again" }, me)
     return { ok: true }
   }
   if (chosen.do === "say") {
@@ -1509,6 +1509,9 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
     return Response.json({ ok: true })
   }
   if (action === "answer") {
+    const current = live(me.session)
+    if (!current || current.trying || current.id !== me.id || current.owner !== me.owner) return wrong(403, "Sign in again.")
+    if (Object.keys(x).some(k => !["endpoint", "key", "action"].includes(k))) return wrong(400, "Unexpected answer field.")
     if (tooMany(`push.answer ${me.id}`, 60)) return wrong(429, "That was too much at once. Wait a moment.")
     const key = asString(x.key, 300)
     const actStr = asString(x.action, 20)
