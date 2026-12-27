@@ -50,7 +50,7 @@ const { QuestPageView } = await import("../../src/web/game/quest.tsx")
 const { freePort } = await import("../side.ts")
 const madeUp = await import("../made-up.ts")
 import type { Message as MessageDoc, Project, Quest, Question, User } from "../../src/types.ts"
-import type { QuestionCardProps } from "../../src/web/game/question.tsx"
+import type { QuestionAnswerAttribution, QuestionCardProps } from "../../src/web/game/question.tsx"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -226,7 +226,7 @@ function mkQ(over: Partial<Question>): Question {
   }
 }
 
-function drawCard(qItem: Question, over: Partial<QuestionCardProps> = {}): string {
+function drawCard(qItem: QuestionCardProps["question"], over: Partial<QuestionCardProps> = {}): string {
   return renderToStaticMarkup(createElement(QuestionCard, {
     question: qItem,
     quest: baseQuest,
@@ -327,7 +327,7 @@ function drawCard(qItem: Question, over: Partial<QuestionCardProps> = {}): strin
   need(hasText(html, "Send answer"), "no-choices: missing submit button")
 }
 
-// 1d. Answered by owner
+// 1d. Answered by owner (no verified attribution -> neutral "Answered")
 {
   const html = drawCard(mkQ({
     state: "answered",
@@ -336,34 +336,98 @@ function drawCard(qItem: Question, over: Partial<QuestionCardProps> = {}): strin
     ended: NOW - 10_000,
   }))
   assertNoLeak(html, "answered-owner")
-  need(hasText(html, "Answered by you") && hasText(html, "Top banner"), "answered-owner: missing answer or attribution")
+  need(hasText(html, "Answered") && !hasText(html, "Answered by you") && hasText(html, "Top banner"), "answered-owner: missing neutral answer or attribution")
+  need(!html.includes("gask-attribution"), "answered-owner: must not render attribution list without verified entries")
   need(!html.includes("<button") && !html.includes("<textarea"), "answered-owner: must have no buttons or field")
 }
 
-// 1e. Answered by God (with reason)
+// 1d-attr. Answered with multiple verified people and successive corrections in accepted order
 {
-  const html = drawCard(mkQ({
-    state: "answered",
-    answer: "Newest first",
-    by: "god",
-    why: "Your workspace notes say lists always open newest first.",
-    ended: NOW - 10_000,
-  }))
+  const t1 = NOW - 3 * 3600_000
+  const t2 = NOW - 2 * 3600_000
+  const t3 = NOW - 30 * 60_000
+  const entries: QuestionAnswerAttribution[] = [
+    { name: "Alice Mercer", role: "global", action: "answered", at: t1 },
+    { name: "Bob Delgado", role: "project", action: "corrected", at: t2 },
+    { name: "Clara Okafor-Lindqvist", role: "global", action: "corrected", at: t3 },
+  ]
+  const html = drawCard({
+    ...mkQ({
+      state: "answered",
+      answer: "Use the compact banner with a quiet close control",
+      by: "owner",
+      ended: t3,
+    }),
+    answerAttribution: entries,
+  })
+  assertNoLeak(html, "answered-attributed-multi")
+  need(hasText(html, "Use the compact banner with a quiet close control"), "answered-attributed-multi: missing current answer")
+  need(!hasText(html, "Answered by you"), "answered-attributed-multi: must not use viewer-based label")
+  need(html.includes('class="gask-attribution"') && html.includes('aria-label="Answer history"'), "answered-attributed-multi: missing ordered history list")
+  const pos1 = html.indexOf("Alice Mercer")
+  const pos2 = html.indexOf("Bob Delgado")
+  const pos3 = html.indexOf("Clara Okafor-Lindqvist")
+  need(pos1 > 0 && pos2 > pos1 && pos3 > pos2, "answered-attributed-multi: entries must stay in accepted order")
+  need(hasText(html, "Global owner") && hasText(html, "Project Owner"), "answered-attributed-multi: missing distinct role labels")
+  need(hasText(html, "Answered") && hasText(html, "Corrected"), "answered-attributed-multi: missing action labels")
+  for (const ts of [t1, t2, t3]) {
+    need(html.includes(`<time class="gask-attribution-time" datetime="${new Date(ts).toISOString()}">`),
+      `answered-attributed-multi: missing semantic <time> for ${ts}`)
+  }
+  need(!html.includes("<button") && !html.includes("<textarea"), "answered-attributed-multi: must have no buttons or field")
+}
+
+// 1d-unknown. Empty or blank attribution falls back to neutral "Answered"
+{
+  const emptyHtml = drawCard({
+    ...mkQ({ state: "answered", answer: "Keep dark borders", by: "owner", ended: NOW - 10_000 }),
+    answerAttribution: [],
+  })
+  assertNoLeak(emptyHtml, "answered-empty-attribution")
+  need(hasText(emptyHtml, "Answered") && !hasText(emptyHtml, "Answered by you") && !emptyHtml.includes("gask-attribution"),
+    "answered-empty-attribution: must fall back to neutral Answered")
+
+  const blankHtml = drawCard({
+    ...mkQ({ state: "answered", answer: "Keep dark borders", by: "owner", ended: NOW - 10_000 }),
+    answerAttribution: [{ name: "   ", role: "global", action: "answered", at: NOW - 10_000 }],
+  })
+  assertNoLeak(blankHtml, "answered-blank-attribution")
+  need(hasText(blankHtml, "Answered") && !hasText(blankHtml, "Answered by you") && !blankHtml.includes("gask-attribution"),
+    "answered-blank-attribution: blank name must fall back to neutral Answered")
+}
+
+// 1e. Answered by God (with reason, ignoring any human attribution list)
+{
+  const html = drawCard({
+    ...mkQ({
+      state: "answered",
+      answer: "Newest first",
+      by: "god",
+      why: "Your workspace notes say lists always open newest first.",
+      ended: NOW - 10_000,
+    }),
+    answerAttribution: [{ name: "Should Not Show", role: "global", action: "answered", at: NOW - 10_000 }],
+  })
   assertNoLeak(html, "answered-god")
   need(hasText(html, "Answered by the God") && hasText(html, "Newest first"), "answered-god: missing God attribution or answer")
   need(hasText(html, "Your workspace notes say lists always open newest first."), "answered-god: missing God reason")
+  need(!hasText(html, "Should Not Show") && !html.includes("gask-attribution"), "answered-god: must preserve God attribution")
   need(!html.includes("<button") && !html.includes("<textarea"), "answered-god: must have no buttons or field")
 }
 
 // 1f. Closed
 {
-  const html = drawCard(mkQ({
-    state: "closed",
-    why: "The quest was stopped.",
-    ended: NOW - 5_000,
-  }))
+  const html = drawCard({
+    ...mkQ({
+      state: "closed",
+      why: "The quest was stopped.",
+      ended: NOW - 5_000,
+    }),
+    answerAttribution: [{ name: "Closed Unused", role: "project", action: "answered", at: NOW - 5_000 }],
+  })
   assertNoLeak(html, "closed")
   need(hasText(html, "Closed: The quest was stopped."), "closed: missing closed reason line")
+  need(!hasText(html, "Closed Unused") && !html.includes("gask-attribution"), "closed: must not render attribution list")
   need(!html.includes("<button") && !html.includes("<textarea"), "closed: must have no buttons or field")
 }
 
@@ -582,9 +646,54 @@ need(gaskQuestPx >= 44, `The full quest anchor must be at least 44px high (got $
     now: NOW,
   }))
   assertNoLeak(cardAnswered, "card-answered")
-  need(cardAnswered.includes(`data-question="${qAns.questions![0]!.id}"`) && hasText(cardAnswered, "Answered by you"),
+  need(cardAnswered.includes(`data-question="${qAns.questions![0]!.id}"`) && hasText(cardAnswered, "Answered") && !hasText(cardAnswered, "Answered by you"),
     "card-answered: QuestCardView must show answered question")
   need(!cardAnswered.includes("gask-choice"), "card-answered: choice buttons must be gone after answering")
+
+  const completedAttr1 = NOW - 4 * 3600_000
+  const completedAttr2 = NOW - 2 * 3600_000
+  const completedQuestion = {
+    ...qAns.questions![0]!,
+    state: "answered" as const,
+    by: "owner" as const,
+    answer: "Keep the archive banner compact",
+    ended: completedAttr2,
+    answerAttribution: [
+      { name: "Alice Mercer", role: "global", action: "answered", at: completedAttr1 },
+      { name: "Nadia Benali", role: "project", action: "corrected", at: completedAttr2 },
+    ] satisfies QuestionAnswerAttribution[],
+  } as Question
+  const qCompleted: Quest = {
+    ...qAns,
+    id: "q-completed-attr",
+    state: "delivered",
+    ended: NOW - 60_000,
+    questions: [completedQuestion],
+  }
+  const pageCompleted = renderToStaticMarkup(createElement(QuestPageView, {
+    q: qCompleted,
+    tasks: [],
+    quests: [...madeUp.quests, qCompleted],
+    allTasks: madeUp.tasks,
+    project: madeUp.project,
+    leaders: madeUp.leaders,
+    users: [],
+    media: [],
+    backTo: `w/${madeUp.project.id}/board`,
+    backLabel: "Back to board",
+    backShort: "Board",
+    target: "details",
+    now: NOW,
+    tell: noopTell,
+  }))
+  assertNoLeak(pageCompleted, "questpage-completed-attribution")
+  need(pageCompleted.includes(`data-question="${completedQuestion.id}"`), "questpage-completed-attribution: must render past QuestionCard")
+  need(hasText(pageCompleted, "Alice Mercer") && hasText(pageCompleted, "Nadia Benali"), "questpage-completed-attribution: missing owner names")
+  need(pageCompleted.indexOf("Alice Mercer") < pageCompleted.indexOf("Nadia Benali"), "questpage-completed-attribution: entries must keep accepted order")
+  need(hasText(pageCompleted, "Global owner") && hasText(pageCompleted, "Project Owner"), "questpage-completed-attribution: missing roles")
+  need(hasText(pageCompleted, "Answered") && hasText(pageCompleted, "Corrected"), "questpage-completed-attribution: missing actions")
+  need(pageCompleted.includes(`datetime="${new Date(completedAttr1).toISOString()}"`) && pageCompleted.includes(`datetime="${new Date(completedAttr2).toISOString()}"`),
+    "questpage-completed-attribution: missing semantic timestamps")
 
   const pageOpen = renderToStaticMarkup(createElement(QuestPageView, {
     q: qOpen,

@@ -19,6 +19,7 @@ import { feel } from "../effects/feel.ts"
 import { Button, Glyph, Plate, Tag } from "./kit.tsx"
 import { RejectQuest } from "./reject-quest.tsx"
 import { injectStyleOnce } from "../style-once.ts"
+import { clock, day } from "../ui.tsx"
 import questionCss from "./question.css" with { type: "text" }
 
 injectStyleOnce("question", questionCss)
@@ -226,9 +227,27 @@ function safeInternalHref(href?: string): string | undefined {
   return href.startsWith("#") || /^\/(?![\/\\])/.test(href) && !/[\t\r\n]/.test(href) ? href : undefined
 }
 
+function formatAttributionTime(at: number): { iso?: string; label: string } {
+  const date = new Date(at)
+  if (!Number.isFinite(date.getTime())) return { label: "" }
+  return {
+    iso: date.toISOString(),
+    label: `${day(at)}, ${clock(at)}`,
+  }
+}
+
+export type QuestionAnswerAttribution = {
+  name: string
+  role: "global" | "project"
+  action: "answered" | "corrected"
+  at: number
+}
+
 export type QuestionCardProps = {
   question: Pick<Question, "id" | "state" | "kind" | "parts" | "about" | "secret" |
-    "answer" | "ended" | "by" | "why" | "task"> & Partial<Pick<Question, "who" | "at" | "thread" | "server" | "n">>
+    "answer" | "ended" | "by" | "why" | "task">
+    & Partial<Pick<Question, "who" | "at" | "thread" | "server" | "n">>
+    & { answerAttribution?: QuestionAnswerAttribution[] }
   asker?: string
   since?: string
   body?: ReactNode
@@ -389,6 +408,11 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
   const isOpen = question.state === "open"
   const isAnswered = question.state === "answered"
   const isClosed = question.state === "closed"
+  const attribution = question.by === "god"
+    ? []
+    : (question.answerAttribution ?? []).filter(entry =>
+        Boolean(entry && entry.name.trim() && (entry.role === "global" || entry.role === "project") && (entry.action === "answered" || entry.action === "corrected"))
+      )
   const isFallbackKind = !isSecret && (question.kind === "unread" || question.kind === "approval")
   const who = question.who ? whoLabel(question.who, question.task) : "The God"
   const parts: readonly QuestionPart[] = question.parts.length > 0
@@ -828,16 +852,41 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
           ) : null
         )}
 
-        {/* Answered state: exact answer, who gave it (you, or the God with its reason), zero buttons */}
+        {/* Answered state: exact answer, verified history or neutral/God label, zero buttons */}
         {isAnswered && (
           <div className="gask-answered" role="status">
-            <p className="gask-answered-by">
-              {question.by === "god"
-                ? "Answered by the God"
-                : owner
-                  ? "Answered by you"
-                  : "Answered by the owner"}
-            </p>
+            {question.by === "god" ? (
+              <p className="gask-answered-by">Answered by the God</p>
+            ) : attribution.length > 0 ? (
+              <ol className="gask-attribution" aria-label="Answer history">
+                {attribution.map((entry, index) => {
+                  const stamp = formatAttributionTime(entry.at)
+                  return (
+                    <li key={`${entry.at}-${entry.action}-${index}`} className="gask-attribution-item">
+                      <span className="gask-attribution-action">
+                        {entry.action === "corrected" ? "Corrected" : "Answered"}
+                      </span>
+                      {" by "}
+                      <span className="gask-attribution-name">{entry.name}</span>
+                      {" · "}
+                      <span className="gask-attribution-role">
+                        {entry.role === "global" ? "Global owner" : "Project Owner"}
+                      </span>
+                      {stamp.label && (
+                        <>
+                          {" · "}
+                          <time className="gask-attribution-time" dateTime={stamp.iso}>
+                            {stamp.label}
+                          </time>
+                        </>
+                      )}
+                    </li>
+                  )
+                })}
+              </ol>
+            ) : (
+              <p className="gask-answered-by">{owner ? "Answered" : "Answered by the owner"}</p>
+            )}
             {question.answer && <p className="gask-answered-text">{question.answer}</p>}
             {owner && question.by === "god" && question.why && (
               <p className="gask-answered-why">{question.why}</p>
