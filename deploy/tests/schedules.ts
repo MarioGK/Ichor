@@ -27,15 +27,58 @@ function eq<T>(got: T, want: T, what: string) {
   if (got !== want) throw new Error(`${what}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`)
 }
 
+const fixtureChild = process.argv[2] === "--saved-threads-fixture"
 const tmp = mkdtempSync("/tmp/ichor-schedules-test-")
 process.env.HOME = tmp
 process.env.ICHOR_HOME = `${tmp}/ichor`
 process.env.T3CODE_HOME = `${tmp}/t3`
-delete process.env.TS_KEY
+if (!fixtureChild) delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 process.on("exit", () => {
   try { rmSync(tmp, { recursive: true, force: true }) } catch {}
 })
+
+if (fixtureChild) {
+  const phase = process.argv[3]!
+  const now = Number(process.argv[4])
+  const { all, get, openStore, settled } = await import("../../src/store.ts")
+  await openStore()
+  const schedules = await import("../../src/schedules.ts")
+  schedules.scheduleHooks.clearThreads = async () => ({ changes: ["Cleaned one."] })
+  const threadsSchedule = () => get("schedule", "threads")
+  const runs = () => all("routine").filter(r => r.kind === "threads")
+  const check = (on: boolean) => {
+    const s = threadsSchedule()
+    need(s, `${phase}: threads schedule was removed`)
+    need(s.on === on, `${phase}: expected threads on=${on}, got ${JSON.stringify(s)}`)
+    need("every" in s.when && s.when.every === 30, `${phase}: saved 30-minute interval was not kept: ${JSON.stringify(s.when)}`)
+    need(all("schedule").length === 3, `${phase}: initialization created or lost a built-in schedule: ${JSON.stringify(all("schedule").map(s => s.id))}`)
+  }
+  schedules.ensureDefaults(now)
+  check(phase !== "paused" && phase !== "paused-restart")
+  await schedules.look(now)
+  if (phase === "enabled-early") {
+    need(runs().length === 0, `early look dispatched ${runs().length} routines`)
+    need(threadsSchedule()?.next === Date.parse("2026-12-20T00:30:00Z"), `early look changed next: ${JSON.stringify(threadsSchedule())}`)
+    await schedules.look(now + 10 * 60_000)
+    need(runs().length === 0, "second early look dispatched a routine")
+  } else if (phase === "enabled-due") {
+    need(runs().length === 1, `due look should create exactly one routine, got ${runs().length}`)
+    need(runs()[0]!.slot === Date.parse("2026-12-20T00:30:00Z"), `wrong slot on routine: ${JSON.stringify(runs()[0])}`)
+    need(threadsSchedule()?.next === Date.parse("2026-12-20T01:00:00Z"), `next 30-minute slot missing: ${JSON.stringify(threadsSchedule())}`)
+  } else if (phase === "enabled-restart") {
+    need(runs().length === 1, `restart repeated or lost the routine: ${runs().length}`)
+    need(threadsSchedule()?.slot === Date.parse("2026-12-20T00:30:00Z"), `restart lost the due slot: ${JSON.stringify(threadsSchedule())}`)
+  } else if (phase === "paused" || phase === "paused-restart") {
+    need(runs().length === 0, `paused schedule dispatched ${runs().length} routines`)
+    need(threadsSchedule()?.next === undefined, `paused schedule got next: ${JSON.stringify(threadsSchedule())}`)
+  } else {
+    throw new Error(`Unknown saved schedule fixture phase: ${phase}`)
+  }
+  check(phase !== "paused" && phase !== "paused-restart")
+  await settled()
+  process.exit(0)
+}
 
 const store = await import("../../src/store.ts")
 const care = await import("../../src/care.ts")
@@ -437,6 +480,51 @@ show("server", { id: "alpha", ssh: null, on: true, load: ONLINE_LOAD() })
   try { suggest.answer(mSkill.id, "do") } catch (e) { skillErr = e instanceof Error ? e.message : String(e) }
   need(/turned off/i.test(skillErr), `Expected folder-off refusal for ${mSkill.id}, got: ${skillErr}`)
   need(suggest.answer(mSkill.id, "no").suggest?.state === "no", `Declining ${mSkill.id} should work.`)
+}
+
+// 12b. A saved 30-minute threads schedule keeps its interval and enabled or paused state through initialization and restart.
+{
+  const t0 = Date.parse("2026-12-20T00:00:00Z")
+  const every30 = { days: [0, 1, 2, 3, 4, 5, 6], every: 30 }
+  const activeTs = fakeTs()
+  const pausedTs = fakeTs()
+  const runFixture = async (ts: ReturnType<typeof fakeTs>, phase: string, now: number) => {
+    const res = Bun.spawn([process.execPath, import.meta.path, "--saved-threads-fixture", phase, String(now)], {
+      env: { ...process.env, ...ts.env },
+      stdout: "inherit", stderr: "inherit",
+    })
+    const code = await res.exited
+    need(code === 0, `Saved schedule fixture ${phase} exited with ${code}`)
+  }
+  const scheduleDoc = (ts: ReturnType<typeof fakeTs>) =>
+    ts.docs("schedule").find(d => d.id === "threads") as { on?: boolean; when?: { every?: number }; next?: number; slot?: number } | undefined
+  const routineDocs = (ts: ReturnType<typeof fakeTs>) =>
+    ts.docs("routine").filter(d => d.kind === "threads") as { state?: string; slot?: number }[]
+  try {
+    activeTs.seed("schedule", { id: "threads", on: true, tz: "UTC", when: every30, from: t0, next: t0 + 30 * 60_000 })
+    await runFixture(activeTs, "enabled-early", t0 + 5 * 60_000)
+    need(routineDocs(activeTs).length === 0, "Saved enabled schedule dispatched before its slot.")
+    need(scheduleDoc(activeTs)?.on === true && scheduleDoc(activeTs)?.when?.every === 30, `Initialization did not keep the saved 30-minute enabled schedule: ${JSON.stringify(scheduleDoc(activeTs))}`)
+    need(scheduleDoc(activeTs)?.next === t0 + 30 * 60_000, `Initialization changed the saved next slot: ${JSON.stringify(scheduleDoc(activeTs))}`)
+
+    await runFixture(activeTs, "enabled-due", t0 + 30 * 60_000)
+    need(routineDocs(activeTs).length === 1 && routineDocs(activeTs)[0]!.state === "done", `Due slot did not create exactly one done routine: ${JSON.stringify(routineDocs(activeTs))}`)
+    need(scheduleDoc(activeTs)?.next === t0 + 60 * 60_000, `Due slot did not advance by 30 minutes: ${JSON.stringify(scheduleDoc(activeTs))}`)
+
+    await runFixture(activeTs, "enabled-restart", t0 + 32 * 60_000)
+    need(routineDocs(activeTs).length === 1, `Restart created a duplicate routine: ${JSON.stringify(routineDocs(activeTs))}`)
+    need(scheduleDoc(activeTs)?.on === true && scheduleDoc(activeTs)?.when?.every === 30, `Restart lost the saved 30-minute enabled schedule: ${JSON.stringify(scheduleDoc(activeTs))}`)
+    need(scheduleDoc(activeTs)?.next === t0 + 60 * 60_000, `Restart changed the next 30-minute slot: ${JSON.stringify(scheduleDoc(activeTs))}`)
+
+    pausedTs.seed("schedule", { id: "threads", on: false, tz: "UTC", when: every30, from: t0 })
+    await runFixture(pausedTs, "paused", t0 + 2 * 60 * 60_000)
+    await runFixture(pausedTs, "paused-restart", t0 + 3 * 60 * 60_000)
+    need(routineDocs(pausedTs).length === 0, `Paused schedule dispatched a routine: ${JSON.stringify(routineDocs(pausedTs))}`)
+    need(scheduleDoc(pausedTs)?.on === false && scheduleDoc(pausedTs)?.when?.every === 30, `Paused 30-minute schedule changed across initialization and restart: ${JSON.stringify(scheduleDoc(pausedTs))}`)
+  } finally {
+    await activeTs.close()
+    await pausedTs.close()
+  }
 }
 
 // 13. member() hides schedule, routine and habit documents from workspace members, and live server enforces owner-only orders + server.quiet + memory.add said:true.

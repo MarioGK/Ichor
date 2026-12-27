@@ -11,6 +11,7 @@ import {
   pumpOutbound,
   resolvePending,
   sendFrame,
+  setupAttempts,
   showAgent,
   VALID_ID,
   type AgentSocketData,
@@ -71,6 +72,7 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
     conn.install = install
     conn.version = version
     conn.welcomed = true
+    setupAttempts.del(server)
     conn.updating = false
 
     const badWhy = msg.bad && typeof msg.bad === "object" && typeof (msg.bad as { why?: unknown }).why === "string"
@@ -100,8 +102,11 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
         // Still running or result about to stream via `want`.
       } else if (lostSet.has(id)) {
         resolvePending(id, { ok: false, out: "", err: "Connection closed while command was running.", lost: true })
+      } else if (p.sentAll) {
+        // A missing journal entry cannot rule out execution after a complete send.
+        resolvePending(id, { ok: false, out: "", err: "Connection closed without a command record.", lost: true })
       } else {
-        // Unknown on the same install id: guaranteed never started.
+        // Only an incomplete request proves that this command could not start.
         resolvePending(id, "never-started")
       }
     }
@@ -134,8 +139,6 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
     pumpOutbound(conn, o)
     if (o.sentAll && o.inFlight.size === 0) {
       conn.outbound.delete(id)
-      const p = pending.get(id)
-      if (p) p.ackedAll = true
     }
     return
   }
