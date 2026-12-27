@@ -18,6 +18,10 @@ import { Icon } from "../icons.tsx"
 import { feel } from "../effects/feel.ts"
 import { Button, Glyph, Plate, Tag } from "./kit.tsx"
 import { RejectQuest } from "./reject-quest.tsx"
+import { injectStyleOnce } from "../style-once.ts"
+import questionCss from "./question.css" with { type: "text" }
+
+injectStyleOnce("question", questionCss)
 
 export { SECRET_CHOICES, SECRET_NOTICE }
 const WARNING = "Never type keys or passwords here. Put them in Settings."

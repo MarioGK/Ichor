@@ -1,6 +1,7 @@
 import { applySettledCorrection, hideSecretReply, isOwnerNote } from "../decide.ts"
 import { consumeDeletion } from "./delete-quest.ts"
 import { validSource } from "./targets.ts"
+import { routeReviewEvidence } from "./review-evidence.ts"
 import { directStatus } from "../direct-status.ts"
 import { chatQuest, requireChatQuest } from "./quest-chat.ts"
 import { freshNote } from "../fresh-notes.ts"
@@ -189,6 +190,8 @@ export function wish(p: Project, m: { id?: string; projectAnswerTo?: string; tex
   const restricted = routine && routine.project === p.id && routine.tidyOnly
   const note = { id, ...(restricted && { tidyOnly: true }), ...(m.projectAnswerTo && { projectAnswerTo: m.projectAnswerTo }), ...(m.questChat && { questChat: m.questChat, ownerOnly: true }), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.habit && m.routineModel !== undefined && { routineModel: m.routineModel }), ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
   const saved = (!note.questChat ? directStatus(p, note) : undefined) ?? save("message", note)
+  const evidence = !hidden && routeReviewEvidence(p, saved)
+  if (evidence) return evidence
   if (clarifyLostReply(p, saved)) return get("message", saved.id) ?? saved
   if (!saved.questChat && saved.note === "open" && saved.re?.message?.startsWith("settled-") && validSource(p, saved)) {
     applySettledCorrection(p, [saved], close)
@@ -228,7 +231,7 @@ export function fallbackAbout(p: Project, m: Note): boolean {
   if (project(p.id)?.archived) return false
   if (!validSource(p, cur)) return false
   if (consumeDeletion(p, cur)) return true
-  if (closeLinked(cur)) return true
+  if (closeLinked(cur) || routeReviewEvidence(p, cur)) return true
   const q = aboutQuestOf(p, cur)
   if (!q) return false
   // Written when nothing was asked, so it is never the answer to a question that the God has asked the owner since.

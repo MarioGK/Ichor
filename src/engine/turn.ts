@@ -84,7 +84,7 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
     flashReview: flash,
     correctionGuard,
     followUp: flash ? FLASH_CORRECTION : undefined,
-    requireFresh: target.who === "leader" && quest()?.absentAsked,
+    requireFresh: target.who === "judge" || (target.who === "leader" && quest()?.absentAsked),
     answer: text => {
       const a = t3.answer<Record<string, unknown>>(text)
       if (!a) return false
@@ -121,12 +121,23 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
 
 export const askRun = createAskRunner<Kept, KeptTask>({
   deliveryFailed: holdVoice,
-  patient: attendLook, tellRun, voiceTurn, halt, settle, over, fresh, tasksOf, serverOf,
+  patient: attendLook, tellRun, voiceTurn,
+  // Workers can load this module before threads.ts and kept.ts finish initializing.
+  // Read their bindings when a question is handled, after the engine is ready.
+  get halt() { return halt },
+  get settle() { return settle },
+  get over() { return over },
+  get fresh() { return fresh },
+  get tasksOf() { return tasksOf },
+  get serverOf() { return serverOf },
   wakeQuest: id => wakeQuest(id),
   wakeTask: (questId, taskId) => wakeTask(questId, taskId),
   clearLook: thread => { looks.delete(thread) },
   clearTaskWait: id => { taskWaits.delete(id) },
-  branchOf, hash, message, quietMs: QUIET_MS,
+  get branchOf() { return branchOf },
+  get hash() { return hash },
+  get message() { return message },
+  get quietMs() { return QUIET_MS },
 })
 export const { attend, keepSlot, keepSendBack, handleToolAsk, handleSendBackAsking, handleShorterAsking, tickQuest } = askRun
 

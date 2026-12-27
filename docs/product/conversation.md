@@ -10,6 +10,8 @@ The workspace God receives the speaker’s identity, the conversation and releva
 
 In Ichor and Bryta, the [God](../../src/god/prompt.ts) checks the conversation, quest history, evidence and available [recovery steps](recovery.md) before asking. It handles routine technical choices and reuses a current answer for the same decision. If two quests still fit “update it”, expect one focused question about which quest you mean. See the [God prompt checks](../../deploy/tests/human-input-god.ts).
 
+When the owner adds a [failed check](../../src/god/review-evidence.ts) to a quest under review and explicitly keeps the scope unchanged, the Angel verifies it in the same review. [A verdict from before that report](../../deploy/tests/god-review-evidence.ts) cannot approve the quest. Separate work and ambiguous requests still go to the God.
+
 Directly above the map’s chat composer, the signed-in person sees a compact live list of their own pending messages for that workspace ([message progress](../../src/web/atlas/message-progress.tsx)). Each row shows a preview and only real state from the outbox and workspace: **Sending** until the server confirms the message, **Waiting** while it is an open note with the God, **Processing** while the workspace is actually reading it, **Clarification** when the God’s question is open, and **Failed** when sending or handling failed. It never invents percentages or estimated progress. Drafts, reply targets, citations and existing question controls remain in place, and only the signed-in person’s own messages appear.
 
 Clarification uses the existing [requests strip](../../deploy/tests/atlas-actions.ts): the God’s question appears there once with **Answer**, and the list does not add a second answer form. When a message becomes work, its row links to every quest it created, matched or updated, including multiple quests from one message. A direct answer is marked answered instead of pointing to a quest, and a dropped message shows why. The latest three outcomes stay visible and older outcomes are folded away, so many messages or an open keyboard keep the map and composer usable.
@@ -45,6 +47,7 @@ When you refine an open quest, by number or by replying to it, the change belong
 | “Update Q42 to also cover Safari”, “quest 42 should cover Safari” or “quest #42: add Safari support” | Apply the requirement to quest 42 under the same number. |
 | “Update Q42 to cover Safari, don't create a new quest” | Add “cover Safari” to quest 42. Keep the full message in its history. |
 | “Add a page for Q3 results” or “Build a dashboard similar to Q42” | Handle the new request normally. The number identifies results or an example. |
+| “Open a repair quest for the quota bug affecting Q43 and Q62” | The [request check](../../src/god/refinement.ts) treats the numbers as examples for one repair. You do not need to choose one quest to edit. See the [routing checks](../../deploy/tests/refinement.ts). |
 | “Make this button larger” without a reply | Handle the button request without asking which quest you mean. |
 | Reply “Make this one bigger” to your own single picture | The [request check](../../src/god/apply-refinement.ts) can use the picture directly. [Reply checks](../../deploy/tests/reply.ts) keep clarification for competing attachments. |
 | Reply to quest 42 with “also cover Safari” or “update it to cover Safari” | Apply the addition to quest 42, not a new quest. |
@@ -86,6 +89,8 @@ Use the owner-only **To-do** tab beside Quests for the God’s own follow-ups. I
 ### Proactive follow-ups and owner corrections
 
 When you send a wish, it appears on your private To-do list while the God handles it or waits for clarification. Reply to the question to keep the request connected. Posting a quest removes the temporary entry without marking the work done. A direct answer clears it too. Separate follow-ups and entries you edited stay on the list. See [wish intake](../../src/god/notes.ts) and [handoff checks](../../deploy/tests/todo-progress.ts).
+
+If Ichor replays the same message while you’re answering a question, the wish keeps a single entry. If Ichor restarts after posting the quest but before removing the temporary entry, the next to-do scan removes it.
 
 The God consults the list during relevant conversations and quest updates. Without waiting for “remind me”, it captures implicit commitments, one-off reminders and deferred parts of a wish that are not yet a quest; it updates entries when instructions change and settles them only from real progress. Examples:
 

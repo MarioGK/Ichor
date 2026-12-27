@@ -13,8 +13,9 @@ import type { Quest } from "../../src/types.ts"
 import type { CathedralReview } from "../../src/web/atlas/cathedral.tsx"
 import { worldLayout, worldModel, type Box, type WorldLayout } from "../../src/web/atlas/cities.ts"
 import { landmarkLayout } from "../../src/web/atlas/landmarks.ts"
+import { territory } from "../../src/web/atlas/territory.ts"
 import { atlasModel } from "../../src/web/atlas/model.ts"
-import { WorldView } from "../../src/web/atlas/world-map.tsx"
+import { WorldView, worldRoadNetwork } from "../../src/web/atlas/world-map.tsx"
 import { counts } from "../../src/web/counts.ts"
 import { leaders, NOW, project, quests, tasks } from "../made-up.ts"
 import { madeUpWorld } from "../made-up-worlds.ts"
@@ -153,7 +154,22 @@ const { cathedralReviews } = await import("../../src/web/atlas/cathedral-model.t
 // =========================================================================
 {
   const emptyWorld = makeWorld([])
-  const normalWorld = makeWorld(quests)
+  // Keep the ordinary four specializations distinct from the full grid.
+  // Unassigned legacy work now founds four additional Outposts.
+  const normalWorld = makeWorld(quests.filter(q => q.hero))
+  assert.equal(normalWorld.cities.length, 4)
+  const full = makeWorld(quests)
+  assert.equal(full.cities.length, 8)
+  for (const stage of [{ width: 360, height: 414 }, { width: 390, height: 560 }]) {
+    const layout = landmarkLayout(full, stage)
+    const { cathedral } = worldRoadNetwork(layout, territory(layout, full.citadel.delivered))
+    const foot = cardBounds(cathedral)
+    const { x, y, z } = layout.fit
+    assert.ok(foot.x * z + x >= 104 && (foot.x + foot.w) * z + x <= stage.width - 142)
+    assert.ok(foot.y * z + y >= stage.height - 52 && (foot.y + foot.h) * z + y <= stage.height)
+    assert.ok(cathedral.box.h * z >= 44 && cathedral.box.w * z >= 44)
+    for (const city of layout.cities) assert.ok(!overlaps(foot, cardBounds(city)))
+  }
   const denseData = madeUpWorld({ cities: 20, quests: 36 })
   const denseScope = counts({
     projects: [denseData.project],
@@ -181,7 +197,20 @@ const { cathedralReviews } = await import("../../src/web/atlas/cathedral-model.t
     now: NOW,
   })
 
+  // A four-city phone map used to put the Cathedral below the controls,
+  // even when the measured grid left a clear 44px northern row.
+  const crowded = {
+    citadel: { ...normalWorld.citadel, name: "Lantern Reading Studio Citadel", needs: 14, running: 19, waiting: 42, stuck: 15, eta: undefined },
+    cities: ["Interface", "Data", "Checks", "Layout"].map((name, slot) => ({
+      ...denseWorld.cities[slot]!, slot, name, party: undefined,
+      needs: [6, 1, 0, 0][slot]!, running: [1, 5, 5, 3][slot]!, waiting: slot === 1 ? 2 : 0,
+      eta: slot < 2 ? "~4m" : undefined,
+    })),
+  }
   const cases = [
+    { name: "member-360", world: crowded, stage: { width: 360, height: 350 }, expectClean: true },
+    { name: "owner-390", world: crowded, stage: { width: 390, height: 320 }, expectClean: true },
+    { name: "short-grid-360", world: crowded, stage: { width: 360, height: 241 }, expectClean: true },
     { name: "empty-360", world: emptyWorld, stage: { width: 360, height: 414 }, expectClean: true },
     { name: "empty-390", world: emptyWorld, stage: { width: 390, height: 560 }, expectClean: true },
     { name: "empty-1440", world: emptyWorld, stage: { width: 1440, height: 900 }, expectClean: true },
@@ -220,6 +249,10 @@ const { cathedralReviews } = await import("../../src/web/atlas/cathedral-model.t
     assert.ok(foot.x >= 0 && foot.x + foot.w <= layout.width + 1, `${c.name}: Cathedral X out of bounds (${foot.x}..${foot.x + foot.w} vs ${layout.width})`)
     assert.ok(foot.y >= 0 && foot.y + foot.h <= layout.height + 1, `${c.name}: Cathedral Y out of bounds (${foot.y}..${foot.y + foot.h} vs ${layout.height})`)
 
+    if (c.world === crowded) {
+      assert.ok(foot.x * layout.fit.z + layout.fit.x >= 80 || foot.y * layout.fit.z + layout.fit.y >= 56,
+        c.name + ": the party overflow button covers the Cathedral")
+    }
     if (c.expectClean) {
       assert.equal(cath.fallback, false, `${c.name}: expected free-space placement without crowded fallback`)
       assert.ok(!overlaps(foot, cardBounds(layout.citadel)), `${c.name}: Cathedral overlaps Citadel`)

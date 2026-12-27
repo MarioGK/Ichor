@@ -42,6 +42,7 @@ for (const path of initial) {
 if (![...direct].some(path => path.endsWith(".js"))) throw new Error("Missing first-page script")
 
 const markers = [
+  ".gask-recommended", ".stepline-wrap",
   ".fresh-desktop-actions", ".composer-reply", ".tb-open",
   ".gchat-icon-btn", ".todo-root", ".gn-wrap", ".gl-card", ".proof-section",
   ".gb-row-top", ".gb-win-body", ".gq-folded-strip", ".gq-dev-block",

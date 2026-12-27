@@ -11,6 +11,7 @@ import type { Wait } from "../models.ts"
 import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, prove, proveKey } from "../proving.ts"
 import { required } from "../proof-scope.ts"
 import { began, hot, shopOpen, shopServers, shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
+import { WAIT_SHOP } from "../status.ts"
 import { all, get, save } from "../store.ts"
 import { blame, bestOwner, halves, JOIN_ALL, OWN, readJoin, type Joined, type Owner } from "../together.ts"
 import type { Project, Proof, Server } from "../types.ts"
@@ -351,8 +352,9 @@ export function testTick(p: Project) {
   const shop = landWaits.size && !shopSpare(p) ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, preferOwned ? "own" : undefined, preferOwned ? undefined : previous)
   if (!shop) {
     for (const q of ready) {
-      if (!preferOwned || q.id !== lead.id) shopWaits(p, `Test of quest ${q.n}`)
-      wait(q, shopWait(p))
+      const holding = preferOwned && q.id === lead.id
+      if (!holding) shopWaits(p, `Test of quest ${q.n}`)
+      wait(q, holding ? { wait: WAIT_SHOP, cause: "room" } : shopWait(p))
     }
     return
   }

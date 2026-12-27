@@ -15,7 +15,7 @@ import {
   verdict,
 } from "./proof-evidence.ts"
 import { proofCommandLimit, tooLongCommand } from "./proof-command.ts"
-import { proofShell } from "./proof-shell.ts"
+import { proofCachePrefix, proofShell } from "./proof-shell.ts"
 import { orderProofs } from "./proof-order.ts"
 import { worker } from "./server-role.ts"
 import { hide } from "./secret.ts"
@@ -164,6 +164,11 @@ type RunSpec = {
 
 // History-sensitive checks can change even when two commits share a tree.
 const comparisonKey = (p: Project, checkout: string, main?: string) => main ? [p.branch, main, checkout] : []
+
+function executionKey(inputs: unknown[], command: string, seconds: number, history: string[]) {
+  const program = proofShell(command)
+  return proofCachePrefix(program) + sha256(JSON.stringify([...inputs, program, seconds, ...history]))
+}
 
 /** Looks up a reusable finished `ProofRun` with the same key and valid provenance already stored on a task or quest of this project. */
 function findCachedRun(
@@ -611,8 +616,10 @@ fi
 # A /tmp of its own: every start of bun or node reads the folders above it, and a /tmp with 58,000 left-overs made that take up to 50 seconds
 # instead of 0.3 (gamma, 25 December 2026). It also goes away with the job.
 # Somebody waits for this, so it goes before what else runs on the server.
-fast=()
-if systemd-run --user --scope -q -p CPUWeight=5000 true >/dev/null 2>&1; then fast=(systemd-run --user --scope -q -p CPUWeight=5000); fi
+# Bash alone expands the command and its pipeline status trap. Older systemd
+# versions without literal arguments fall back to normal scheduling.
+fast=(systemd-run --user --scope -q --expand-environment=no -p CPUWeight=5000)
+if ! "\${fast[@]}" true >/dev/null 2>&1; then fast=(); fi
 own() { "\${fast[@]}" "$@"; }
 if [[ "$root" != /tmp/* ]] && td=$(mktemp -d "$root/tmp-$$-XXXXXX") && unshare --user --map-current-user --keep-caps --mount bash -c 'mount --bind "$0" /tmp' "$td" 2>/dev/null; then
   own() { "\${fast[@]}" unshare --user --map-current-user --keep-caps --mount bash -c 'mount --bind "$0" /tmp && exec "$@"' "$td" "$@"; }
@@ -1398,7 +1405,7 @@ export async function prove(
         if ("wait" in target) return target
         const recheck = x.freshRun === cmd
         const check = (spec: RunSpec) => recheck ? executeRun(target.server, p, spec, job, true) : runOrReuse(target.server, p, spec, job)
-        const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, proofShell(cmd), limitSeconds(w), ...comparisonKey(p, prep.commitSha, comparisonMain)]))
+        const nowKey = executionKey(["now", p.id, prep.commitTree], cmd, limitSeconds(w), comparisonKey(p, prep.commitSha, comparisonMain))
         const nowSpec: RunSpec = {
           role: "now",
           comparisonMain,
@@ -1487,7 +1494,7 @@ export async function prove(
           const fileEntries = files.map(f => [f, blobOf(f)!] as const)
           const fileManifest: ProofFile[] = fileEntries.map(([path, blob]) => ({ path, blob }))
           // Earlier store and server entries may hide a trial timeout behind its summary.
-          const beforeKey = sha256(JSON.stringify(["before-v2", p.id, baseTree, fileEntries, proofShell(cmd), lim, ...comparisonKey(p, actualBase, comparisonMain)]))
+          const beforeKey = executionKey(["before-v2", p.id, baseTree, fileEntries], cmd, lim, comparisonKey(p, actualBase, comparisonMain))
           const beforeSpec: RunSpec = {
             role: "before",
             comparisonMain,
@@ -1597,7 +1604,7 @@ export async function prove(
       return executeRun(at, p, {
         ...r.spec,
         role: "now",
-        key: sha256(JSON.stringify(["now", p.id, tree, proofShell(r.spec.cmd), r.spec.limitSec, ...comparisonKey(p, mainSha, r.spec.comparisonMain)])),
+        key: executionKey(["now", p.id, tree], r.spec.cmd, r.spec.limitSec, comparisonKey(p, mainSha, r.spec.comparisonMain)),
         checkout: mainSha,
         requested: main!,
         tree,

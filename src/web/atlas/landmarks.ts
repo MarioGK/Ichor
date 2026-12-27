@@ -1,4 +1,5 @@
 /** Fit a castle and a readable label together, with a road from each gate. */
+import { cathedralLayout } from "./cathedral.tsx"
 import { CONTROLS_H, wrapName, worldLayout, type Box, type City, type CitadelPlace, type NumberPart, type WorldLayout, type WorldModel } from "./cities.ts"
 import { skyline } from "./sky.ts"
 import { textWidth } from "./text-width.ts"
@@ -121,7 +122,8 @@ export function landmarkLayout(world: WorldModel, stage: { width: number; height
   const font = compact ? 12 : 14
   const clamp = (v: number, end: number) => Math.round(Math.min(end, Math.max(6, v)))
   // Try progressively smaller buildings before switching to the scrollable grid.
-  const showParties = height >= 410 && world.cities.length <= 6
+  const short = height < 410
+  const showParties = !short && world.cities.length <= 6
   const full = Math.min(compact ? 78 : 106, Math.round(height * .18))
   for (const size of [full, Math.round(full * .82), Math.round(full * .7), Math.round(full * .55), 32]) {
     const cities: WorldLayout["cities"] = [], roads: WorldLayout["roads"] = []
@@ -164,7 +166,14 @@ export function landmarkLayout(world: WorldModel, stage: { width: number; height
       for (const [i, city] of cities.entries()) {
         roads.push({ id: city.id, tone: world.cities[i]!.tone, d: roadTo(citadel, city, width, height, used) })
       }
-      return { width, height, fit: { x: 0, y: 0, z: 1 }, whole: true, size: compact ? "tight" : "normal", cities, citadel, roads }
+      const layout: WorldLayout = { width, height, fit: { x: 0, y: 0, z: 1 }, whole: true, size: compact ? "tight" : "normal", cities, citadel, roads }
+      // On short maps, try fitting every landmark in the grid before sending
+      // the Cathedral south. Roomy maps keep their trade roads and party labels.
+      if (short && cathedralLayout(layout).fallback) {
+        const grid = fallback()
+        if (grid.whole && !cathedralLayout(grid).fallback) return grid
+      }
+      return layout
     }
   }
   return fallback()

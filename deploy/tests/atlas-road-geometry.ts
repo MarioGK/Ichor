@@ -174,3 +174,71 @@ for (const [paths,offset] of [[spans.bridges,0],[spans.outerBridges,land.offset]
 const touch = `M ${first.left-8} ${first.y} H${first.left+1} H${first.left-8}`
 assert.deepEqual(roadNetwork(layout,land,[touch],[]).bridges,[])
 console.log("Repeated crossings in both coordinate systems, duplicate spans and a same-bank return checked.")
+
+// Compare the entire emitted road with its deck in both directions. A chord
+// across a bend or a missing last strip of water must fail this check.
+function covered(road: string, decks: string[], water: (x:number,y:number) => boolean, offset: number) {
+  assert.equal(decks.length,1,"one crossing even when the lane is repeated")
+  const lane = sample(road), deck = sample(decks[0]!)
+  const inWater = (p: Point) => water(p.x+offset,p.y)
+  const channel = lane.filter(inWater)
+  assert.ok(channel.length > 30)
+  assert.ok(!inWater(deck[0]!) && !inWater(deck.at(-1)!),"both abutments are dry")
+  assert.ok(channel.every(p => deck.some(q => dist(p,q) < .6)),"deck spans every wet road sample")
+  assert.ok(deck.every(p => lane.some(q => dist(p,q) < .6)),"deck follows the road")
+}
+
+function both(map: typeof layout, area: typeof land, path: (shift:number) => string) {
+  const home = path(0), outer = path(area.offset)
+  const network = roadNetwork!(map,area,[home,home],[outer,outer])
+  const water = riverField(area,map.citadel.art.y < 0)
+  check(home,network.links[0]!,[])
+  check(outer,network.outer[0]!,[])
+  covered(network.links[0]!,network.bridges,water,area.offset)
+  covered(network.outer[0]!,network.outerBridges,water,0)
+}
+
+// Enter from the west, turn downstream inside the channel and exit east.
+// Keep each leg short enough that the router retains these exact knots.
+function bend(shift: number) {
+  const knots: Point[] = []
+  for (let y = first.y; y <= first.y+96; y += 6) {
+    const xs = Array.from({length:layout.width},(_,x) => x).filter(x => wet(x+land.offset,y))
+    const middle = xs[Math.floor(xs.length/2)]!
+    if (!knots.length) for (let x = xs[0]!-12; x < middle; x += 10) knots.push({x,y})
+    knots.push({x:middle,y})
+    if (y === first.y+96) for (let x = middle+10; x <= xs.at(-1)!+16; x += 10) knots.push({x,y})
+  }
+  return knots.map(({x,y},i) => (i ? "L" : "M")+(x+shift)+" "+y).join(" ")
+}
+both(layout,land,bend)
+
+// A shallow panorama brings both tributaries into the homeland. Scan for
+// isolated vertical runs far from the main channel and the Citadel.
+const wide = landmarkLayout({...world,cities:[]},{width:4400,height:550})
+const valley = territory(wide,0)
+const stream = riverField(valley,wide.citadel.art.y < 0)
+for (const side of [-1,1]) {
+  let found = false
+  for (let i = 20; i < wide.width*.36; i += 4) {
+    const x = side < 0 ? i : wide.width-i
+    const ys = Array.from({length:wide.height},(_,y) => y).filter(y => stream(x+valley.offset,y))
+    if (ys.length < 40 || ys[0]! < 180 || ys.at(-1)! > wide.height-20) continue
+    if (stream(x+valley.offset,ys[0]!-1) || stream(x+valley.offset,ys.at(-1)!+1)) continue
+    both(wide,valley,shift => {
+      let path = `M${x+shift} ${ys[0]!-12}`
+      for (let y = ys[0]!-2; y <= ys.at(-1)!+16; y += 10) path += " V"+y
+      return path
+    })
+    found = true
+    break
+  }
+  assert.ok(found,"expected a tributary crossing on side "+side)
+}
+
+// A village lane beyond the homeland also needs a dry approach on each side.
+const outpost = "M150 400 V1400"
+const abroad = roadNetwork(layout,land,[],[outpost,outpost])
+check(outpost,abroad.outer[0]!,[])
+covered(abroad.outer[0]!,abroad.outerBridges,wet,0)
+console.log("Downstream bend, both tributaries and an outpost crossing have continuous decks and dry abutments.")

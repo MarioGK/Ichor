@@ -14,7 +14,7 @@ import { stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Run, Server, Task } from "../types.ts"
 import type { Kept, KeptTask } from "./kept.ts"
-import { terminalRevision, previousWorkerWait } from "./worker-terminal.ts"
+import { readableWorker, terminalRevision, previousWorkerWait } from "./worker-terminal.ts"
 
 export type Selection = Pick<Task, "model" | "modelSource" | "modelWhy" | "rule" | "stands">
 export type WorkerStart = Pick<Run, "server" | "model" | "here" | "picked" | "went"> & {
@@ -130,8 +130,13 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
         const report = await reconcileWriter(p, quest()!, t, "inspect")
         if (report.state !== "clear") throw new t3.SendCancelled(report.why)
         const saved = t.parked?.snapshot ?? t.providerRecovery.saved
-        if (pending() || !guard() || (saved &&
-            !report.evidence.some(e => e.thread === t.run?.thread && e.saved === saved && e.runId === t.providerRecovery?.runId)))
+        // A sleeping worker cannot report a live run ID. Use the same verified
+        // receipt as pickup, then recheck the revision after persisting intent.
+        const verified = !saved || report.evidence.some(e => e.thread === t.run?.thread && e.saved === saved &&
+          (e.status === "asleep" ? t.parked?.verifyTerminal && e.active === false && e.server === t.run.server &&
+            e.branch === t.run.branch && e.started === t.run.started && sleepingCopy(p, t) === saved
+            : e.runId === t.providerRecovery?.runId))
+        if (pending() || !guard() || !verified)
           throw new t3.SendCancelled("The worker assignment changed.")
       }
       record.phase = "submit"
@@ -161,7 +166,7 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   if (!saved || record.key !== attemptKey(q, t) || JSON.stringify(saved) !== JSON.stringify(record)) return wait
   const probe = Symbol()
   probes.set(saved, probe)
-  if (!server || !slot.current() || (saved.origin !== undefined && saved.origin !== originOf(server, p))) {
+  if (!server || (server.rented && !readableWorker(server, p)) || !slot.current() || (saved.origin !== undefined && saved.origin !== originOf(server, p))) {
     interruptLegacyCheck(saved)
     return wait
   }
@@ -170,7 +175,7 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   const same = () => {
     const latest = get("server", saved.server)
     return probes.get(saved) === probe && slot.pending() === saved && slot.current() &&
-      !!latest && originOf(latest, p) === origin
+      !!latest && (!latest.rented || readableWorker(latest, p)) && originOf(latest, p) === origin
   }
   const run = await t3.findWorkerStart(server, p, saved).catch(() => undefined)
   if (!same()) {

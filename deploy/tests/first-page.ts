@@ -447,10 +447,13 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
   need(hasText(boardHtml, expectedFirstSentence), "board (14 waiting): missing first sentence")
   need(hasText(boardHtml, expectedMovedSentence), "board (14 waiting): missing moved-up sentence")
 
+  // A progress caption also carries its quest ID. Only the row owns a waiting group.
+  const waitingRows = (html: string) =>
+    [...html.matchAll(/<(?:article|div)\b(?=[^>]*\bdata-group="wait")[^>]*\bdata-quest="([^"]+)"/g)].map(m => m[1]!)
   const waitIdx = boardHtml.indexOf('aria-label="Waiting"')
   need(waitIdx > 0, "board (14 waiting): missing Waiting section")
   const waitSection = boardHtml.slice(waitIdx)
-  const waitIds = [...waitSection.matchAll(/data-quest="([^"]+)"/g)].map(m => m[1]!)
+  const waitIds = waitingRows(waitSection)
   need(waitIds.length === 14, `board (14 waiting): expected 14 waiting rows, got ${waitIds.length}`)
   need(waitIds[0] === qFirst.id, `board (14 waiting): chosen quest must be first, got ${waitIds[0]}`)
   need(waitIds[1] === qMoved1.id && waitIds[2] === qMoved2.id,
@@ -486,7 +489,7 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
   need(!chainBoardHtml.includes(">Start anyway<"), "chain board: Start anyway must not appear in waiting group rows")
   const chainStart = chainBoardHtml.indexOf('data-chain="14"')
   const chainSlice = chainBoardHtml.slice(chainStart)
-  const visibleChainIds = [...chainSlice.matchAll(/data-quest="([^"]+)"/g)].map(m => m[1]!)
+  const visibleChainIds = waitingRows(chainSlice)
   need(visibleChainIds.length === 3, `chain board: expected 3 visible preview rows when collapsed, got ${visibleChainIds.length}`)
   need(visibleChainIds[0] === "qch-5" && visibleChainIds[1] === "qch-2",
     `chain board: first (qch-5) and moved-up (qch-2) must stay visible on top of collapsed group, got ${visibleChainIds.join(", ")}`)

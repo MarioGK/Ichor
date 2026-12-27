@@ -1111,9 +1111,6 @@
     font-size: var(--size-2);
     padding: var(--space-2) var(--space-1);
   }
-  .qp-scroll {
-    padding: var(--space-3) var(--space-3) var(--space-5);
-  }
   .stepline-wrap {
     padding: var(--space-2);
   }

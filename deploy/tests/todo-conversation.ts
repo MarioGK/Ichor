@@ -97,6 +97,28 @@ try {
   assert.equal(all("todo").length, 2)
   assert.equal(all("quest").length, 1)
 
+  // Reply to the God’s promise after a newer commitment has taken its place in the conversation.
+  const layout = note("Send the print preview once I supply the layout.")
+  god.apply(project(), [layout], { reply: "I’ll send it then.", notes: [answer(layout)],
+    todo: [{ note: tag(layout), text: "Send print preview" }] }, prompt([layout]).run, ++now)
+  const preview = all("todo").find(t => t.from === layout.id)!
+  const promise = get("message", get("message", layout.id)!.became!.replyId!)!
+  const later = note("Wait for my figures before preparing the budget.")
+  god.apply(project(), [later], { reply: "I’ll wait.", notes: [answer(later)],
+    todo: [{ note: tag(later), text: "Prepare budget" }] }, prompt([later]).run, ++now)
+  const status = note("How is the export going?")
+  god.apply(project(), [status], { reply: "In progress.", notes: [answer(status)] }, prompt([status]).run, ++now)
+  const defer = god.wish(project(), { text: "Defer that until March 1, 2099 at 09:00.", by: owner.id, at: ++now,
+    re: { from: "god", message: promise.id, text: promise.text } })
+  const continuation = prompt([defer])
+  assert(!continuation.full)
+  assert(continuation.message.includes(preview.id.slice(-6)) && continuation.message.includes(preview.text), continuation.message)
+  god.apply(project(), [defer], { reply: "Deferred.", notes: [answer(defer)],
+    todo: [{ note: tag(defer), id: preview.id.slice(-6), when: "2099-03-01 09:00" }] }, continuation.run, ++now)
+  const schedule = get("todo", preview.id)?.when
+  assert(schedule && "at" in schedule)
+  assert.equal(all("todo").find(t => t.from === later.id)!.when, undefined)
+
   savePeople(p.id, [guest.id], [])
   for (const by of [owner.id, guest.id, peer.id]) {
     const m = note("Any news?", by)

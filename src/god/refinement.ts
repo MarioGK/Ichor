@@ -69,8 +69,10 @@ const ROUTING_START = String.raw`(?:^|[,;.!?]\s*(?:(?:and|but)\s+)?|\s+(?:and|bu
 const NEW_WORK = String.raw`(?:me\s+)?(?:an?\s+)?(?:(?:brand[- ]new|new|separate|another|different|second|independent)\s+)*(?:quest|wish|request|ticket)`
 const NO_CREATION = new RegExp(String.raw`${ROUTING_START}${NEGATION}\s+(?:${CREATE}|add|track|log)\s+${NEW_WORK}(?=$|[,;.!?])`, "gi")
 
-function separateRequest(raw: string): boolean {
+export function separateRequest(raw: string): boolean {
   return [
+    // The numbered quests in a repair request describe where the bug occurred.
+    new RegExp(String.raw`(?<!\b${NEGATION} )\b${CREATE}\s+(?:a\s+)?(?:(?:new|separate|focused|dedicated|single)\s+)*(?:self[- ]?)?repair\s+quest\b${UI_AFTER}`, "i"),
     new RegExp(String.raw`(?<!\b${NEGATION} )\b(?:${CREATE}|add|track|log)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:(?:brand[- ])?new|separate|another|different|second|independent|own|its\s+own)\s+(?:separate\s+|new\s+)?(?:quest|wish|request|ticket)\b${UI_AFTER}`, "i"),
     new RegExp(String.raw`(?:^|[.!?]\s*)(?:new|separate|another|different|second)\s+(?:quest|wish|request)\b${UI_AFTER}`, "i"),
     new RegExp(String.raw`(?<!\b${NEGATION} )\b${CREATE}\s+(?:me\s+)?(?:a\s+|an\s+)?(?:quest|wish|request)\b${UI_AFTER}`, "i"),

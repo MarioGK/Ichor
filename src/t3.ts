@@ -138,6 +138,7 @@ export type Listed = {
   createdAt?: string
   updatedAt: string
   settled?: boolean
+  settledAt?: string | null
   snoozed?: boolean
   pinned?: boolean
   blockedOnThreadWait?: boolean
@@ -269,6 +270,7 @@ type ShownThread = {
   createdAt?: string
   updatedAt: string
   settled?: boolean
+  settledAt?: string | null
   snoozed?: boolean
   pinned?: boolean
   waitingForInput?: boolean
@@ -320,8 +322,11 @@ async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict
   // A successful writer lookup can include the last failed turn’s provider error.
   // A CLI error or evidence for another turn cannot authorize a handoff.
   const failedTurn = strict === "writer" && d?.thread?.status === "failed" && !d.thread.activeRunId
-    && !!d.error && typeof d.error === "object" && !Array.isArray(d.error)
-    && (!("runId" in d.error) || (!!d.thread.latestRunId && d.error.runId === d.thread.latestRunId))
+    && !!d.error && (typeof d.error === "string"
+      ? d.thread.activeRunId === null && !!d.thread.latestRunId && Array.isArray(d.messages)
+        && d.thread.latestRunId === d.messages.at(-1)?.runId
+      : typeof d.error === "object" && !Array.isArray(d.error)
+        && (!("runId" in d.error) || (!!d.thread.latestRunId && d.error.runId === d.thread.latestRunId)))
   return d?.thread && (!strict || (r.ok && !r.lost && (!d.error || failedTurn))) ? d : r
 }
 
@@ -443,6 +448,9 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
     if (s.rented || !(x.title.startsWith("[GOD] ") ? forGods(s) : allowed(p, s))) return
     if (!supportedRoutineModel(x.model) || serverModel(s, x.model) !== x.model) return
   } else if (!worker(s) || (s.rented?.project && s.rented.project !== p.id)) return
+  // A lookup may outlive the rental. A command after sleep requests a paid wake.
+  const awake = () => !s.rented || (get("server", s.id)?.rented ?? s.rented).state === "awake"
+  if (!awake()) return
   const list = await workerList(s, p, left())
   if (!list || Date.now() >= deadline) return
   const candidates: Listed[] = []
@@ -462,8 +470,8 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
   if (!candidates.length) return null
   let match: ShownThread | undefined
   for (const row of candidates) {
-    if (Date.now() >= deadline) return
-    const d = await show(s, row.threadId, 0, left(), true)
+    if (Date.now() >= deadline || !awake()) return
+    const d = await show(s, row.threadId, !routine && row.settled ? 1 : 0, left(), true)
     if (!("thread" in d) || Date.now() >= deadline) return
     const t = d.thread
     if (!valid(t.status) || t.status === "preparing" || (t.settled !== undefined && typeof t.settled !== "boolean") ||
@@ -473,14 +481,14 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
       if (routine || !endedWorker(row) || !endedWorker(t)) return
       // Quest launches also need proof that this sibling belongs to an earlier attempt.
       if ((x.questId !== undefined || x.key !== undefined) &&
-          !await onlyEarlierWorkers(p, x, [row], async () => t)) return
+          !await onlyEarlierWorkers(p, x, [row], async () => d)) return
       continue
     }
     if (match || (!routine && (row.settled || t.settled || retired.has(`${s.id} ${row.threadId}`)))) return
     match = { ...t, link: t.link || row.link || "" }
   }
   if (!match) return null
-  if (!match.threadId || typeof match.link !== "string") return
+  if (!match.threadId || typeof match.link !== "string" || !awake()) return
   const id = match.threadId
   const cfg = await cli(s, `"$T3" thread configure "$ID" --json`, { ID: id }, "", left())
   const value = cfg.ok && !cfg.lost ? read(cfg.out) : undefined

@@ -8,12 +8,14 @@ import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { sending } from "../thread-sending.ts"
 import { stepIsHeld } from "../stuck.ts"
 import { writerSnapshot } from "../park.ts"
+import { clean } from "../quest-text.ts"
 import { worker } from "../server-role.ts"
 import { all, confirmWrite, get } from "../store.ts"
 import * as t3 from "../t3.ts"
 import { checkQuiet, collectStoreThreads } from "../threads.ts"
 import type { Project, Server } from "../types.ts"
 import type { Kept, KeptTask } from "./kept.ts"
+import { settledHistory } from "./settled-history.ts"
 import { attemptKey } from "./worker-start.ts"
 
 export type WriterEvidence = {
@@ -42,6 +44,23 @@ type Checked = {
   updated: number
 }
 const recovering = new Set<string>()
+const lastFailure = (q: Kept, t: KeptTask) => q.events?.findLast(e => e.n === t.n && e.what === "again")
+
+// T3 can continue a single request across several ordinals. A later ordinal
+// is ours only if the task already consumed its exact failure before retrying.
+function consumedFault(q: Kept, t: KeptTask, d: t3.ThreadShown) {
+  const r = t.run, th = d.thread, last = d.messages?.at(-1)
+  if (!r?.ended || r.thread !== th.threadId || t.state !== "waiting" || !t.tries || t.retryRun || t.parked ||
+      t.providerRecovery?.stop || t.providerRecovery?.attempts || th.status !== "completed" ||
+      th.pendingRequestCount !== 0 || last?.role !== "assistant" || !last.text || !th.latestRunId ||
+      th.latestRunId !== last.runId || !(Date.parse(th.updatedAt) <= r.ended)) return false
+  const failure = lastFailure(q, t)
+  if (!t.why || t.why !== t.tried?.at(-1) || failure?.cause !== "fault" || failure.at < r.ended ||
+      failure.server !== r.server || failure.model !== r.model || failure.why !== clean(t.why, 300)) return false
+  const answer = t3.answer<{ done?: unknown; summary?: unknown }>(last.text)
+  return answer?.done === false && clean(answer.summary, 2_000) === t.why
+}
+
 function records(q: Kept, t: KeptTask) {
   const ids = new Map<string, Candidate>()
   const add = (r: Pick<WriterEvidence, "server" | "thread" | "started"> & { branch?: string }, ownership: string,
@@ -76,9 +95,10 @@ function records(q: Kept, t: KeptTask) {
 function stamp(p: Project, q: Kept, t: KeptTask) {
   const hosts = all("server").filter(s => worker(s) && (!s.rented || s.rented.project === p.id))
     .map(s => [s.id, s.ssh, s.proxied, s.rented?.instance, s.rented?.made, s.rented?.idle_since, s.rented?.state, s.rented?.why, s.rented?.drain, s.agent?.joined, readableWorker(s, p)]).sort()
-  return JSON.stringify([p.id, p.url, p.branch, p.archived, q.n, q.state, q.resuming, q.threads,
+  return JSON.stringify([p.id, p.url, p.branch, p.archived, q.n, q.at, q.wished, q.state, q.resuming, q.threads,
     q.agents?.filter(a => a.n === t.n).map(a => [a.thread, a.server, a.branch, a.role, a.started, a.ended, a.state]), q.lostTasks,
-    attemptKey(q, t), t.quest, t.n, t.state, t.workerStart, t.run, t.parked, t.sleepCopy, t.providerRecovery, q.words, q.wordsCut, q.questions, hosts])
+    attemptKey(q, t), t.quest, t.n, t.state, t.workerStart, t.run, t.parked, t.sleepCopy, t.providerRecovery,
+    t.why, t.tried?.at(-1), lastFailure(q, t), q.words, q.wordsCut, q.questions, hosts])
 }
 
 function protectedElsewhere(p: Project, q: Kept, t: KeptTask, item: Candidate) {
@@ -176,14 +196,14 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
     }
     const terminal = (item: Candidate) => terminalRevision(p, { ...t, sleepCopy: undefined,
       parked: { thread: item.thread, branch: item.branch, from: item.server } }, true)
-    let limited: Candidate | undefined, revision: string | undefined
+    let limited: Candidate | undefined, revision: string | undefined, faultText: string | undefined
     const inventories = new Map<Server, string>()
     const relevant = (row: t3.Listed) => ids.has(row.threadId) ||
       (row.title.startsWith(prefix) && !row.title.startsWith(prefix + "[CHECK]")) ||
       (q.threads?.includes(row.threadId) && !q.agents?.some(a => a.thread === row.threadId)) ||
       branch.test((row as t3.Listed & { branch?: string }).branch ?? "")
     const inventory = (rows: t3.Listed[]) => JSON.stringify(rows.filter(relevant)
-      .map(r => [r.threadId, r.projectId, r.parentThreadId]).sort())
+      .map(r => r.settled ? [r.threadId, r] : [r.threadId, r.projectId, r.parentThreadId]).sort())
     async function unchangedInventory() {
       for (const [s, before] of inventories) {
         if (!same()) return false
@@ -239,6 +259,9 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
         let item = ids.get(id)
         if (!item || item.server !== s.id) {
           if (!item && th?.branch && !branch.test(th.branch) && !row?.title.startsWith(prefix)) continue
+          if (!item && row && d && th?.branch && branch.test(th.branch) && !q.threads?.includes(id) &&
+              !q.agents?.some(a => a.thread === id) && !evidence.some(e => e.server === s.id && e.branch === th.branch) &&
+              settledHistory(row, d, Math.min(q.at, q.wished ?? q.at)) && await turn(s, d, th.runCount ?? 0, true)) continue
           item = { server: s.id, thread: id, started: Date.parse(th?.createdAt ?? "") || 0, branch: th?.branch ?? "",
             status: "unknown", ownership: "Unconfirmed candidate", blocker: "No matching task record on this worker." }
           evidence.push(item)
@@ -254,7 +277,9 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
         }
         const count = th.runCount ?? 0
         const timeout = t.run?.ended && t.parked?.verifyTerminal && !t.providerRecovery?.attempts && id === t.run.thread
-        const expected = id === t.run?.thread ? Math.max((t.run.seenCount ?? 0) + 1, timeout ? count : 0) : 1
+        const ordinal = id === t.run?.thread ? (t.run.seenCount ?? 0) + 1 : 1
+        const consumed = count > ordinal && consumedFault(q, t, d)
+        const expected = timeout || consumed ? Math.max(ordinal, count) : ordinal
         item.status = th.status
         item.active = th.status === "running"
         item.runId = th.activeRunId ?? undefined
@@ -272,6 +297,19 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
           continue
         }
         item.runId = runId
+        if (consumed) {
+          revision = await terminal(item)
+          if (!same() || !revision) return blocked("The completed worker has not confirmed its end.")
+          faultText = d.messages!.at(-1)!.text
+          limited = item
+        }
+        // A string diagnostic carries no run ID of its own. Check the actual
+        // run history and checkout twice, including queued turns omitted by show.
+        if (item.current && th.status === "failed" && typeof d.error === "string") {
+          revision = await terminal(item)
+          if (!same() || !revision) return blocked("The failed turn has not confirmed its end.")
+          limited = item
+        }
         if (item.current && quota) {
           if (!matchesQuota(d)) return blocked("The provider response changed or does not match the current turn.")
           revision = await terminal(item)
@@ -336,8 +374,9 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       const d = await t3.writerDetails(server, item.thread, observe), th = d?.thread
       if (!same() || !d || !th || th.projectId !== c.projectId || th.branch !== item.branch || th.worktreePath !== work || th.runCount !== c.count ||
           Date.parse(th.updatedAt) < c.updated ||
+          (faultText && limited === item && (!consumedFault(q, t, d) || d.messages?.at(-1)?.text !== faultText)) ||
           await turn(server, d, c.count, !!claim?.stop || stalled) !== item.runId ||
-          !same() || (limited === item && !matchesQuota(d)) || (observe && stall(d, item.started) !== c.stall) ||
+          !same() || (quota && limited === item && !matchesQuota(d)) || (observe && stall(d, item.started) !== c.stall) ||
           (stopped ? th.status === "running" : th.status !== item.status)) return false
       c.updated = Date.parse(th.updatedAt)
       if (stopped) {
