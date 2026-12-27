@@ -644,19 +644,24 @@ async function crowded(page:Page,width:number) {
     await Bun.sleep(400)
     const zoomed = await camera()
     assert.notEqual(zoomed,original)
-    await capture("zoom")
+    const tracked = (await capture("zoom")).find(row=>row.inside)!
     const start = await page.eval<{x:number;y:number}>(`(() => {
       const r=${stage}.getBoundingClientRect()
       for(let y=r.y+70;y<r.bottom-100;y+=20) for(let x=r.x+70;x<r.right-80;x+=20)
         if(!document.elementFromPoint(x,y).closest("button,a,.atlas-controls")) return {x,y}
       throw Error("No clear panning surface")
     })()`)
-    const points = [start,{x:start.x+38,y:start.y+22}]
+    // Pan a visible party toward the middle, even when zoom left it at the right edge.
+    const center = await page.eval<number>(`${stage}.getBoundingClientRect().left + ${stage}.clientWidth/2`)
+    const dx = tracked.x < center ? 38 : -38
+    const points = [start,{x:start.x+dx,y:start.y}]
     if (mobile) await page.drag(points)
     else await page.mouseDrag(points)
     await Bun.sleep(350)
     assert.notEqual(await camera(),zoomed,"Pan had no effect")
-    await capture("pan")
+    const panned = (await capture("pan")).find(row=>row.id===tracked.id)
+    assert.ok(panned?.inside && (panned.x-tracked.x)*Math.sign(dx)>8,
+      tracked.id+" must move with the pan and stay fully visible at "+width)
     await click('[aria-label="Whole world"]')
     await Bun.sleep(450)
     await capture("reset")
