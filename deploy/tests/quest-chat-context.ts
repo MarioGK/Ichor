@@ -47,7 +47,7 @@ try {
     settle: async () => {},
   }))
   const { orders } = await import("../../src/orders/say.ts")
-  const { say, view } = await import("../../src/shared.ts")
+  const { say, view, BAD_REPLY, BAD_CITE } = await import("../../src/shared.ts")
   const { buildTurn, godStep, wish, startFresh } = await import("../../src/god.ts")
   const { noteLane } = await import("../../src/god/shared.ts")
   const input = { project: p.id, questChat: old.id, text: "Can we brainstorm?", media: [] }
@@ -153,7 +153,17 @@ try {
   assert.equal(note(6).cites?.[0]?.text, old.goal)
   const fresh = buildTurn(current(), [note(6)], "", { on: false, skills: [] }, undefined)
   assert.doesNotMatch(fresh.message, /Copper history|Discussed 1/)
-  console.log("Quest Chat owner access, storage, scope switches, retry, fresh start and ordinary replay passed")
+  for (const [questChat, source] of [[undefined, 6], ["q12", 6], [old.id, 4]] as const) {
+    const target = { ...input, questChat, id: id(7) }
+    const message = id(source)
+    await assert.rejects(orders.say({ ...target, re: { message } }, owner), { message: BAD_REPLY })
+    await assert.rejects(orders.say({ ...target, cites: [{ message, text: note(source).text }] }, owner), { message: BAD_CITE })
+    assert.ok(!get("message", id(7)))
+  }
+  await orders.say({ ...input, id: id(7), re: { message: id(6) }, cites: [{ message: id(6), text: note(6).text }] }, owner)
+  assert.equal(note(7).re?.message, id(6))
+  assert.equal(note(7).cites?.[0]?.message, id(6))
+  console.log("Quest Chat owner access, storage, scoped replies and citations, scope switches, retry, fresh start and ordinary replay passed")
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

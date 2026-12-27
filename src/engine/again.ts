@@ -36,7 +36,12 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
   if (t.workerStart) return t.state === "stuck"
     ? save("task", { ...t, state: "waiting", stepFails: undefined } as KeptTask) as KeptTask
     : t
-  if (t.run) void (t.run.ended ? settle(t.run) : halt(t.run))
+  // A retry cannot revoke a writer or forget a recovery in progress.
+  if (t.providerRecovery || (t.run && !t.run.ended)) {
+    if (t.state !== "stuck") return t
+    return save("task", { ...t, state: t.run && !t.run.ended ? "running" : "waiting", stepFails: undefined } as KeptTask) as KeptTask
+  }
+  if (t.run) void settle(t.run)
   if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
   taskWaits.delete(t.id)
   const repairText = opts.repairText?.trim() || ""
@@ -151,7 +156,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
 
   const tasks = tasksOf(q) as KeptTask[]
   // The start counter is part of every saved worker's attempt key.
-  const starts = tasks.some(t => t.workerStart) ? q.starts : (q.starts ?? 0) + 1
+  const starts = tasks.some(t => t.workerStart || t.providerRecovery) ? q.starts : (q.starts ?? 0) + 1
   const cause = opts.cause ?? inferStuckCause(q)
   const repairText = opts.repairText?.trim() || ""
 

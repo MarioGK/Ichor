@@ -46,9 +46,10 @@ In the writing box, the same dictation button stays directly to the left of Send
 
 - A moment starts in one place, `src/web/effects/happened.ts`, from what changed. A page never starts one by itself. It plays where the quest is seen: give a card `data-quest`, a line of news `data-news-quest`, a sign on the map `data-place`, a city `data-city`.
 - Everything that moves is in `src/web/effects/catalogue.ts` and can be played under Settings, Effects.
+- Every moment has a plain-language caption in `src/web/effects/captions.ts`: `captionFor` says what happened, who was involved, and the quest number and title, part, findings, count, decision or safe failure reason where known. Delivery and report are distinct, and raw failure diagnostics stay hidden. `captionMs` keeps a caption visible at least 4000 ms and longer at 3 words per second plus 1000 ms. Context comes from `questMoments` and `taskMoments` in `src/web/effects/happened.ts`.
 - A rule for less motion stands inside `:root:not([data-motion="anyway"])`, and code asks `reducedMotion()`, never the device.
 - One sign of life for each quest. A tap is answered by `feel()`, a number that changes stands in `<CountUp>`.
-- Tests: `moments.ts`, `effects-page.ts`, `effects-fast.ts`.
+- Tests: `moments.ts`, `effects-page.ts`, `effects-fast.ts`, `effect-captions.ts`.
 
 ## Where the pages are
 

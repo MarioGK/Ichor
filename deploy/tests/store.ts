@@ -244,7 +244,7 @@ try {
     // Coalesce rapid writes
     store.save("project", { id: "p1", name: "v1", url: "https://example.invalid/r.git", branch: "main", rule: "any", servers: [], push: "ask", models })
     store.save("project", { id: "p1", name: "v2", url: "https://example.invalid/r.git", branch: "main", rule: "any", servers: [], push: "ask", models })
-    store.savePeople("p1", ["u1"], ["owner@example.invalid"])
+    store.savePeople("p1", ["u1"], ["owner@example.invalid"], undefined, 0, { invite: "owner@example.invalid" })
     store.save("project", { id: "poison-doc", name: "poison", url: "https://example.invalid/p.git", branch: "main", rule: "any", servers: [], push: "ask", models })
     store.saveQuiet("settings", { id: "main", secretNote: "s3cr3t" })
     store.show("server", { id: "ephemeral", ssh: null, on: true })
@@ -287,6 +287,7 @@ try {
 
     need(store.get("project", "p1")?.name === "v2", "restarted store missing project v2")
     need(JSON.stringify(store.get("project", "p1")?.members) === '["u1"]', "restarted store missing members")
+    need(store.get("project", "p1").expectedOwners?.join() === "owner@example.invalid", "restart lost pending Owner invitation")
     const both = store.get("project", "legacy")
     need(both.owners?.join() === "a,b" && both.peopleRev === 2 && both.members.join() === "a,b,c" && !both.expected,
       "fresh process lost Owners or restored invitation")
