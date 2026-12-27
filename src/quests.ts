@@ -6,7 +6,7 @@ import { closeQuestions } from "./ask.ts"
 import { due, sweepOld } from "./cleanup.ts"
 import { due as illDue, mark, well } from "./ill.ts"
 import { godFailed, godStep } from "./god.ts"
-import { ended } from "./hear.ts"
+import { ended, wakeEngine } from "./hear.ts"
 import { releaseLegacyQuestions } from "./legacy-questions.ts"
 import { homeTick } from "./home.ts"
 import { all, automationPaused, get, taskForQuest, listen, manualOnly, save } from "./store.ts"
@@ -83,12 +83,14 @@ async function step(q: Kept) {
 
 export const busy = new Set<string>()
 let engineHalted = false
+const retryWakes = new Map<string, () => void>()
 const rerun = new Map<string, () => void>()
 export const fails = new Map<string, { n: number; until: number }>()
 
 /** Stops launching new engine steps during a graceful deploy restart. */
 export function haltEngine() {
   engineHalted = true
+  retryWakes.clear()
   rerun.clear()
 }
 /** Waits briefly for in-flight God/quest steps to reach their next persisted checkpoint before exit. */
@@ -116,6 +118,9 @@ export function once(key: string, f: () => unknown, failed: (why: string, n: num
   }).catch(e => console.error(key, e)).finally(() => {
     busy.delete(key)
     if (engineHalted) return
+    const retry = retryWakes.get(key)
+    retryWakes.delete(key)
+    retry?.()
     const next = rerun.get(key)
     if (next) {
       rerun.delete(key)
@@ -146,6 +151,16 @@ export function wakeQuest(id: string) {
       if (peer !== id && q?.state === "working" && q.undo?.state !== "taking" && q.undo?.state !== "bringing") runQuest(peer)
     }
   }
+}
+
+// A tick while the old step still owns the task would lose its admission turn.
+// Keep this separate from pending thread messages in rerun.
+export function wakeAfterRetry(taskId: string, ready: () => boolean) {
+  if (engineHalted) return
+  const key = `task ${taskId}`
+  const wake = () => { if (ready()) wakeEngine() }
+  if (busy.has(key)) retryWakes.set(key, wake)
+  else wake()
 }
 
 export function wakeTask(questId: string, taskId: string) {
