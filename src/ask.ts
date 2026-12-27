@@ -3,7 +3,7 @@
  * crash-safe chat messages, storing answers, and closing questions.
  */
 import { appendQuestionEvent as appendEvent, buildAnsweredUpdate, classifyRepeatOwnerReply, commitSettledRepeat, ensureRepeatMessages, evaluateDraftRepeat, matchesLiveSlot, reconcileRepeatWith } from "./answer-repeat.ts"
-import { commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer } from "./owner-action.ts"
+import { acceptedAnswerActions, commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer } from "./owner-action.ts"
 import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
 import { currentQuestion, questionCard, uniqueQuestion } from "./question-target.ts"
 import { isApprovalRequest } from "./pending.ts"
@@ -537,6 +537,7 @@ export function answerQuestion(
 
   const now = Date.now()
   const updated = buildAnsweredUpdate(question, mode, allowed.text, actionId, noteId, now)
+  updated.answerActions = acceptedAnswerActions(q, question, actionId)
   const nextQuestions = list.map((x, i) => (i === idx ? updated : x))
   const events = appendEvent(q, { what: "answered", who: question.who, ...(question.task !== undefined && { n: question.task }), why: allowed.text }, now)
   save("quest", { ...q, questions: nextQuestions, events })

@@ -31,7 +31,7 @@ const RULE_MARKER_RE = /\bichor:answer-rule\b|\breport-layout-v1\b/i
 const ALLOWED_QUESTION_KEYS = new Set([
   "id", "n", "who", "task", "thread", "server", "at", "parts", "about", "kind",
   "secret", "state", "answer", "by", "why", "sent", "ended",
-  "repeat", "ownerAction", "answerRevision", "correction", "repeatEligible",
+  "repeat", "ownerAction", "answerActions", "answerRevision", "correction", "repeatEligible",
   "atRunCount", "atTextHash", "sentHeard",
 ])
 const ALLOWED_PART_KEYS = new Set(["text", "choices", "multi"])
