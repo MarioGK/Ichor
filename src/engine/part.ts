@@ -488,6 +488,15 @@ async function step(questId: string, id: string) {
     return void leaveLane(nqSmall, rawSummary || "The builder found this is not a small change.", r.branch)
   }
   if (oversizedProofAnswer(a.proof, now.tested ? a.commands : undefined)) return await again(proofCommandLimit, "answer")
+  // A repair can have no planned commands of its own. Dropping a malformed
+  // entry would send the same missing evidence straight back to the Angel.
+  const agentProve = readProve(a.proof)
+  if (a.done && now.role !== "scout" && a.proof != null && (!Array.isArray(a.proof) || agentProve.length !== a.proof.length)) {
+    const nq = fresh(q)
+    if (!nq) return
+    return failTaskProof(p, nq, { ...now, run: done }, B,
+      'Return "proof" as an array of up to six objects, each with exactly one of "run", "picture" or "page". Put every command in its own "run" field and resend the complete list.')
+  }
   // A command of the plan was wrong itself, and here is the right one: no new plan for that.
   const fixes = now.tested ? readCommandFixes(a.commands, (fresh(q)?.proofs ?? []).flatMap(pr => pr.state === "bad" && pr.what.run ? [pr.what] : [])) : []
   if (fixes.length) { rightCommands(q, fixes); Object.assign(now, withCommands(now, fixes)) }
@@ -505,7 +514,6 @@ async function step(questId: string, id: string) {
   }
   const righted = now.tested ? clean(a.test, 600) : ""
   if (righted) { const nq = fresh(q); if (nq) save("quest", { ...nq, testsRighted: [...(nq.testsRighted ?? []), righted].slice(-10) } as Kept) }
-  const agentProve = readProve(a.proof)
   if (agentProve.some(e => !!e.run && changesHome(e.run))) {
     const nq = fresh(q)
     if (!nq) return

@@ -20,6 +20,9 @@ const founder = world.leaders[0]!
 const neighbor = world.leaders[1]!
 const active = world.quests.find(q => q.state === "working")!
 const party = `.atlas-journey[data-party="${active.id}"]`
+// The fixed historical deliveries predate the 24-hour retirement window.
+// Keep the neighbor's latest delivery recent for the entire milestone series.
+const neighborIdleAt = Date.now() - 60_000
 const places = {
   interface: { slot: 0, founder: founder.id },
   "quest page": { slot: 1, founder: neighbor.id },
@@ -31,7 +34,8 @@ export function evolutionDocs(delivered: number) {
   const leaders = [{ ...founder, delivered }, { ...neighbor, delivered: total - delivered }]
   const quests = world.quests.filter(q => q.state === "delivered" || q.id === active.id).map(q => {
     const hero = q.id === active.id || q.n > total - delivered ? founder.id : neighbor.id
-    return { ...q, hero, events: q.events?.map(e => e.what === "leader" ? { ...e, who: hero } : e) }
+    return { ...q, hero, ...(q.n === 1 ? { cityIdleAt: neighborIdleAt } : {}),
+      events: q.events?.map(e => e.what === "leader" ? { ...e, who: hero } : e) }
   })
   const tasks = world.tasks.filter(t => t.quest === active.id)
   return [

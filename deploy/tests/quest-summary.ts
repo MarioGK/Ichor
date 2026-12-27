@@ -152,6 +152,9 @@ assert.equal(report.changed, "Report delivered. · Drafts expire after a week.")
 assert.doesNotMatch(Object.values(report).join(" "), /\blive\b|repository|verified|Private/)
 assert.equal(old({ state: "paused" }).next, "Resume when ready.")
 assert.equal(old({ state: "stuck", why: "The site is down." }).blocker, "The site is down.")
+assert.match(old({ state: "stuck", why: "It did not pass in 3 rounds. Still wrong: draft lost." }).blocker, /Angel/)
+assert.equal(old({ state: "stuck", why: "Internal failure on server north.",
+  events: [{ at: 3, what: "stuck", cause: "error" }] }).blocker, "Something went wrong and the quest could not continue.")
 assert.equal(old({ state: "stopped", why: "Cancelled." }).blocker, "Cancelled.")
 
 const privateQuest: Quest = { ...base, state: "working", wish: "Private wish", goal: "Private goal",

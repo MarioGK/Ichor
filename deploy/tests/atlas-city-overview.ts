@@ -16,6 +16,7 @@ function run(n: number): Run {
 const project = { ...base, god: run(10) }
 const small = leaders[0]!
 const busy = leaders[1]!
+const idle = leaders[2]!
 function quest(n: number, state: Quest["state"], hero?: string): Quest {
   return {
     id: `q${n}`, n, project: project.id, hero, state, title: `Quest ${n}`, goal: "Ship it",
@@ -23,7 +24,7 @@ function quest(n: number, state: Quest["state"], hero?: string): Quest {
   }
 }
 
-// The small city's Angel started last. Quest 2 belongs to the citadel.
+// The small city's Angel started last. Quest 2 has its own settlement.
 const quests: Quest[] = [
   { ...quest(1, "judging", small.id), judge: run(1) },
   { ...quest(2, "judging"), judge: run(2) },
@@ -34,6 +35,8 @@ const quests: Quest[] = [
   quest(17, "push?", busy.id),
   { ...quest(18, "judging", small.id), project: "elsewhere", judge: run(18) },
   { ...quest(19, "delivered", small.id), project: "elsewhere", ended: now },
+  // The city stays on the map for 24 hours after its last work stops.
+  { ...quest(20, "stopped", idle.id), ended: now - minute },
 ]
 const live = { ...liveSnapshot(), project: [project], quest: quests, leader: leaders }
 const input = { project, quests, leaders, tasks: [], messages: [], sending: [], now }
@@ -41,8 +44,9 @@ const scope = liveCounts(live, input.tasks, now).forProject(project.id)
 const model = atlasModel(input)
 const world = worldModel({ ...input, scope, model })
 const city = world.cities.find(c => c.leaders.includes(small.id))
-const empty = world.cities.find(c => !c.quests.length)
+const empty = world.cities.find(c => c.leaders.includes(idle.id))
 assert.ok(city && empty)
+assert.deepEqual(empty.quests, [])
 
 // Fix estimates independently of historical calibration, so quest number breaks equal estimates.
 const byId = { ...model.byId }

@@ -1269,10 +1269,16 @@ createRoot(document.getElementById("app")!).render(<Harness />)
 
   const runGodExpand = async (engine: "chromium" | "webkit", p: PageHandle, w: number, h: number, mobile: boolean) => {
     const label = `god-expand-${engine}-${w}`
-    await p.setViewport(w, h, "dark", false, mobile)
+    // WebKit navigation restores fixed layout. Switching to desktop before it
+    // can leave 100dvh at zero even when innerHeight reports the requested size.
+    const desktopWebKit = engine === "webkit" && !mobile
+    if (!desktopWebKit) await p.setViewport(w, h, "dark", false, mobile)
     await openPage(p, `${baseUrl}/?mode=god-expand&e=${engine}&w=${w}`)
+    if (desktopWebKit) await p.setViewport(w, h, "dark", false, mobile)
     await p.waitFor(`Boolean(document.querySelector('[data-msg="m-god-long-a"] .gchat-fold-btn') && document.querySelector('.say textarea') && document.querySelector('.gask textarea'))`, `${label} ready`)
-    await Bun.sleep(100)
+    await p.waitFor(`innerWidth === ${w} && innerHeight === ${h} &&
+      document.querySelector(".app")?.clientHeight === ${h} && document.querySelector(".chat")?.clientHeight > 0`,
+      `${label} visible chat at ${w}x${h}`)
 
     // 1. Expanded defaults for God replies + folded default for long human wish + 44px targets + no overflow
     const defaults = await p.eval<{

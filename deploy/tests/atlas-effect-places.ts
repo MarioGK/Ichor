@@ -20,7 +20,9 @@ const live = await fakeLive({
   project: [god(project), god("Elsewhere")],
   leader: [leader("Ash", project), leader("Elm", project, { field: "Storage" })],
   quest: [
-    quest(1, project, "posted"),
+    // Legacy quests without a saved city follow their topic until a Leader takes them.
+    // Keep Storage mounted through the handoff so stale effect targets are detectable.
+    quest(1, project, "posted", { title: "Storage" }),
     quest(2, project, "delivered", { hero: "Ash", ended: 1 }),
     quest(3, project, "working", { hero: "Elm" }),
     ...Array.from({ length: 24 }, (_, i) => quest(i + 4, project, "working", { hero: "Ash" })),
@@ -37,7 +39,7 @@ try {
       }
     ` })
     await page.goto(live.url + "/#w/Lantern")
-    await page.waitFor(`document.querySelector('.atlas-citadel[data-holds~="q1"]')?.offsetWidth > 0`, { timeout: 30000 })
+    await page.waitFor(`document.querySelector('[data-place="city:storage"][data-holds~="q1"]')?.offsetWidth > 0`, { timeout: 30000 })
     await page.eval(`(async () => {
       const { findPlace } = await import("${moduleUrl}")
       window.place = (name, questId, more = {}) => findPlace({ name, questId, project: "Lantern", ...more })
@@ -53,7 +55,7 @@ try {
           m.top < v.bottom && m.bottom > v.top), "Glow overlaps a mask")
       }
       window.posted = place("posted", "q1")
-      at(posted, "citadel")
+      at(posted, "city:storage")
       at(place("delivered", "q2"), "city:pages")
       at(place("vein", "q3"), "city:storage")
       at(place("level", undefined, { leaderId: "Ash" }), "city:pages")
@@ -64,7 +66,7 @@ try {
       delete root.dataset.hidden
     })()`)
     live.change("quest", "q1", { hero: "Ash", state: "planning" })
-    await page.waitFor(`!!document.querySelector('.atlas-city[data-holds~="q1"]')`)
+    await page.waitFor(`!!document.querySelector('[data-place="city:pages"][data-holds~="q1"]')`)
     await page.eval(`(() => {
       at(posted, "city:pages")
       for (const name of ["taken", "task", "judge", "back", "passed", "asks", "stuck", "live"])
@@ -96,7 +98,7 @@ try {
       world.style.transform = original
     })()`)
     live.change("quest", "q1", { state: "delivered", hero: undefined, ended: Date.now() })
-    await page.waitFor(`!!document.querySelector('.atlas-citadel[data-holds~="q1"]')`)
+    await page.waitFor(`!!document.querySelector('[data-place="city:storage"][data-holds~="q1"]')`)
     await page.eval(`at(place("level", "q1", { leaderId: "Ash" }), "city:pages")`)
     console.log("World membership, Leader handoff and level, old delivery, four edges and camera passed")
 

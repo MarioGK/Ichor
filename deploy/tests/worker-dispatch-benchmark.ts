@@ -10,6 +10,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import type { Kept } from "../../src/engine/kept.ts"
 import type { Load, Project, Quest, Run, Server, Task } from "../../src/types.ts"
 
 const MODEL = "codex/gpt-6.3-astra:medium"
@@ -260,7 +261,7 @@ try {
     const questsByIndex = new Map<number, Quest>()
     for (let qi = 1; qi <= QUEST_COUNT; qi++) {
       const qid = `${projectId}-q${qi}`
-      const q = save("quest", {
+      const q: Kept = {
         id: qid,
         n: seq * 10 + qi,
         project: project.id,
@@ -269,7 +270,9 @@ try {
         state: "working",
         round: 1,
         at: now,
-      } satisfies Quest)
+        began: now, // Builders become eligible after the quest has begun.
+      }
+      save("quest", q)
       questIds.push(qid)
       questsByIndex.set(qi, q)
     }
@@ -297,7 +300,7 @@ try {
     }
 
     // Fake T3 worker state scoped to this repetition.
-    type FakeThread = { threadId: string; title: string; branch: string; link: string; status: string; updatedAt: string }
+    type FakeThread = { projectId: string; threadId: string; title: string; branch: string; link: string; status: string; updatedAt: string }
     const threadsByServer = new Map<ServerId, FakeThread[]>(SERVER_IDS.map(id => [id, []]))
     const threadById = new Map<string, FakeThread>()
     const successfulStartsByBranch = new Map<string, number>()
@@ -328,7 +331,7 @@ try {
         if (LIST_SHOW_MS > 0) await Bun.sleep(LIST_SHOW_MS)
         const found = env.ID ? threadById.get(env.ID) : undefined
         if (!found) return { ok: false, out: "", err: `Thread ${env.ID ?? ""} was not found.` }
-        return ok(JSON.stringify({ thread: { status: found.status, link: found.link, branch: found.branch, updatedAt: found.updatedAt } }))
+        return ok(JSON.stringify({ thread: found }))
       }
       if (script.includes("thread start")) {
         const branch = env.BRANCH ?? ""
@@ -341,6 +344,7 @@ try {
         }
         const threadId = `thr-${runTag}-${sid}-${++threadCounter}`
         const created: FakeThread = {
+          projectId,
           threadId,
           title: env.TITLE ?? "",
           branch,

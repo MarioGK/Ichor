@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Question } from "../../src/types.ts"
+import { project } from "../made-up.ts"
 
 const home = mkdtempSync(join(tmpdir(), "ichor-owner-answers-"))
 try {
@@ -20,13 +21,17 @@ try {
     kind: "asked", about: "other", state: "open",
   }
   const q = store.save("quest", {
-    id: "owner", n: 1, project: "isolated", title: "Palette", goal: "Choose", state: "working",
+    id: "owner", n: 1, project: project.id, title: "Palette", goal: "Choose", state: "working",
     round: 1, at, questions: [question],
   })
   assert.equal(needsYou({ ...q, questions: [] }), false, "Work alone needs no owner action")
   assert.equal(needsYou(q), true, "An open agent question must immediately need the owner")
   const { answerQuestion, ensureOpenMessages, openQuestions, parseAsk, SECRET_CHOICES } = await import("../../src/ask.ts")
   const { ownerAnswer } = await import("../owner-fixture.ts")
+  assert.equal(ownerAnswer(q.id, question.id, "Blue").ok, false,
+    "Even the authenticated owner cannot answer without the original workspace")
+  assert.equal(store.get("quest", q.id)?.questions?.[0]?.state, "open")
+  store.save("project", project)
   let writes = 0
   const unlisten = store.listen(() => { writes++ })
   for (const by of ["god", "guest", undefined, null]) {

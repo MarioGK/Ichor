@@ -347,13 +347,13 @@ export function QuestActiveView({
             </div>
 
             <div className="gq-col-pulse">
+              {(canAct || additions.length > 0) && <div className="gq-mobile-only"><QuestOrders {...ordersProps} shown={narrow} /></div>}
               {hasPulse && (
                 <div className="gq-pulse-stack">
                   <QuestNow items={glance.now} hero={hero} now={clockNow} onSelect={onNowSelect} />
                   <QuestLeft items={glance.left} nowItems={glance.now} nothingToDo={canAct && !glance.you} onItem={l => onLeftItem(l.key)} />
                 </div>
               )}
-              {(canAct || additions.length > 0) && <div className="gq-mobile-only"><QuestOrders {...ordersProps} shown={narrow} /></div>}
               <QuestFindings quest={q} wounds={buildWounds(q, tasks).filter(w => !guest || w.weight === "must")} />
               {hasBattlefield && (
                 <div className="gq-col-battle">

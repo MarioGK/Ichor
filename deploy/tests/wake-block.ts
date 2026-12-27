@@ -98,6 +98,10 @@ if (process.env.ICHOR_WAKE_PHASE === "seed") {
   fixture("restart")
   await ticks("restart", 2)
   waiting("restart", /server.*room/i, 2, epoch)
+  // The write queue and its flush deadline both need a ticking clock. Resume
+  // from the simulated epoch here, then restart with the same frozen fixture.
+  const flushStart = performance.now()
+  Date.now = () => now + Math.floor(performance.now() - flushStart)
   await settled()
   process.exit(0)
 }

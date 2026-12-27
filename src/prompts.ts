@@ -387,6 +387,8 @@ ${json(planJson(p, smaller ? PLAN_JSON.replace('"ask":false', '"rest":"","movedF
 }
 
 /** Writing is what agents do side by side. What fills the servers happens in one place, once. */
+const proofObjects = 'Use up to six objects in "proof". Give each command its own {"run":"command","why":"what it verifies"} object. Use [] for no additional checks.'
+
 export const ONLY_WRITE = `Only write: code and the tests that prove it. Do not install packages, compile, check types, start a server or a browser, or run any test, not even one. Other tasks are being written at the same moment; Ichor puts all of them together, then compiles and tests everything once, and tells you here what failed in your part. So read twice instead: the code you call, the types you use, and at the end your whole diff, line by line.`
 
 export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; questBranch?: string; parked?: boolean; conflict?: string; afterQuests?: number[]; before: string[]; files: string; known?: string; needsProof?: boolean; campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[]; history?: string }) => {
@@ -418,7 +420,7 @@ ${part("Proof Ichor will run, once all tasks are together:", proveList)}${part("
 ${t.role === "scout" ? `Edit and push nothing; put all findings (file:line or command+output) in summary. "suggests": up to 8 things worth doing, each its own quest; [] when none.${x.history ?? ""}`
       : `${ONLY_WRITE}
   Aim for two minutes per edit. Do only this task, commit, push: git push -u origin HEAD:${x.branch} (no other branch).
-  If you cannot go on without work that is live on ${p.branch} but not on your branch: push what you have and answer {"done":false,"needs_main":"what is missing"}; Ichor brings it. Never merge ${p.branch} yourself.${proofRule}`}
+  If you cannot go on without work that is live on ${p.branch} but not on your branch: push what you have and answer {"done":false,"needs_main":"what is missing"}; Ichor brings it. Never merge ${p.branch} yourself.${proofRule}\n${proofObjects}`}
 ${ASK_RULE}
 
 ${json(shape)}`
@@ -471,6 +473,7 @@ ${t.brief}
 Done means: ${t.done_means}
 ${part("Proof Ichor will run:", proveList)}${part("Keep these passing:", fullBullets(q.plan?.tests))}${part("Questions already answered:", answeredQuestions(q))}${part("Repaired earlier, must not come back:", fullBullets(earlier))}${part("Files:", bullets(files))}${part("What each side wanted:", wanted)}${part("Added:", bullets(x.added))}${part("Files sent:", x.mediaFiles)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why && !t.brief.includes(t.why) ? t.why : undefined)}
 ${ONLY_WRITE}
+${proofObjects}
 Smallest change only. If you change a rule or a prompt, measure again what it was measured by: name that command in "proof", and Ichor runs it.${mergeCheck}${proofLine ? `\n${proofLine}` : ""}
 Commit and push: git push -u origin HEAD:${x.branch} (no other branch).
 ${ASK_RULE}
@@ -491,6 +494,7 @@ First: git fetch origin && git merge origin/${x.questBranch}. Then repair the ca
 Where a test could have shown it, write that test too and name it in "proof" with before:true; then the Angel tries it again.` : `
 ${FEATURE_OR_TEST}`}
 Commit, push: git push -u origin HEAD:${x.branch}. Same JSON block as before.
+${proofObjects}
 ${ASK_RULE}`
 
 export const redo = (why: string, branch: string, added?: string[], files = "", byIchor = false) => `${byIchor ? "Ichor ran the proof itself at your commit and it failed:" : "Check failed:"}

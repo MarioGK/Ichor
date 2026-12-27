@@ -3,9 +3,11 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { join } from "node:path"
+import { compilerPath } from "../tests.ts"
 import type { Kept } from "../../src/engine/kept.ts"
 
 const home = mkdtempSync("/tmp/ichor-release-")
+const tools = compilerPath()
 const work = join(home, "work"), bare = join(home, "release.git")
 const git = (...args: string[]) => execFileSync("git", args, { cwd: work, encoding: "utf8" }).trim()
 const write = (path: string, body: string) => writeFileSync(join(work, path), body)
@@ -52,6 +54,7 @@ try {
   let offline = false, checks = 0
   byAgent.run = async (_, __, vars) => {
     vars.HOME = home
+    vars.PATH = tools
     if (vars.COVERAGE) {
       checks++
       if (offline) return { ok: false, out: "", err: "Worker disconnected" }

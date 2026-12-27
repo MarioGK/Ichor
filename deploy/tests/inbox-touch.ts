@@ -139,7 +139,8 @@ try {
   async function runNotifyScenario(engine: "chromium" | "webkit", page: EnginePage, origin: string) {
     for (const vp of WIDTHS) {
       const tag = `${engine}-${vp.width}`
-      const targetId = `god-ask/${tag}?v=1`
+      // Reply targets accept letters, digits, underscores, dots and hyphens.
+      const targetId = `reply-${tag}-notice`
       const siblingId = `god-sib-${tag}`
       const extraId = `god-extra-${tag}`
       const arrivalId = `god-arr-${tag}`
@@ -162,22 +163,27 @@ try {
 
       await page.setViewport(vp.width, vp.height, vp.mobile)
       await page.gotoHash(origin, "inbox")
-      await page.waitFor(`!!document.querySelector(".ib-filters [role=tab]:nth-child(3)")`, `${tag}: mixed tabs visible`)
+      const present = (id: string) => `Array.from(document.querySelectorAll(".ib-item")).some(el => el.dataset.entry === ${JSON.stringify(id)})`
+      await page.waitFor(`innerWidth === ${vp.width} && document.querySelector(".ib-filters [role=tab]:nth-child(3)")?.offsetWidth > 0 &&
+        ${present(targetId)} && ${present(extraId)} && ${present(siblingId)} &&
+        document.querySelector(".app > main")?.getAnimations().length === 0`, `${tag}: all requests and tabs visible`)
       // Filter to Decisions so the God question is hidden before the simulated notification tap.
       await page.eval(`document.querySelector(".ib-filters [role=tab]:nth-child(3)").click()`)
       await page.waitFor(
-        `!Array.from(document.querySelectorAll(".ib-item")).some(el => el.dataset.entry === ${JSON.stringify(targetId)})`,
+        `document.querySelector(".ib-filters [role=tab]:nth-child(3)")?.getAttribute("aria-selected") === "true" && !${present(targetId)}`,
         `${tag}: target hidden under Decisions filter`,
       )
 
-      // Simulated notification tap opens /#inbox/${encodeURIComponent(targetId)}.
-      await page.gotoHash(origin, `inbox/${encodeURIComponent(targetId)}`)
+      // Exercise URL decoding while keeping a valid reply target.
+      await page.gotoHash(origin, `inbox/${targetId.replaceAll("-", "%2D")}`)
       await page.waitFor(
         `document.querySelector(".ib-item")?.dataset.entry === ${JSON.stringify(targetId)} && document.querySelector(".ib-item")?.dataset.focused === "true"`,
         `${tag}: encoded target focused at index 0`,
       )
       const overflow = await page.eval<number>("document.documentElement.scrollWidth - innerWidth")
       assert.ok(overflow <= 0, `${tag}: horizontal overflow (${overflow}px)`)
+      await page.waitFor(`${present(extraId)} && ${present(siblingId)}`, `${tag}: other requests visible before editing`)
+      const count = await page.eval<number>('document.querySelectorAll(".ib-item").length')
 
       // Begin typing in the exact target textarea and hold a mid-text selection.
       const draft = `Keep typing ${tag}`
@@ -198,19 +204,18 @@ try {
         };
       })()`)
 
-      // Passive live arrival + remote settlement of an unrelated request while typing.
+      // The title follows live counts, while the active editor holds the list snapshot.
       app.ts.seed("message", {
         id: arrivalId, project: project.id, from: "god", asks: true, at: Date.now(),
         text: `Incoming unrelated ${tag}?`, answers: ["One", "Two"],
       })
+      await page.waitFor(`document.title === "(${count + 1}) Ichor"`, `${tag}: passive arrival reached the background`)
       app.ts.seed("message", {
         id: `reply-extra-${tag}`, project: project.id, from: "you", by: "owner", at: Date.now() + 1,
         text: "Settled elsewhere", re: { message: extraId },
       })
-      await page.waitFor(
-        `Array.from(document.querySelectorAll(".ib-item")).some(el => el.dataset.entry === ${JSON.stringify(arrivalId)}) && !Array.from(document.querySelectorAll(".ib-item")).some(el => el.dataset.entry === ${JSON.stringify(extraId)})`,
-        `${tag}: passive arrival landed and unrelated request settled`,
-      )
+      await page.waitFor(`document.title === "(${count}) Ichor"`, `${tag}: unrelated request settled in the background`)
+      assert.ok(await page.eval(`${present(extraId)} && !${present(arrivalId)}`), `${tag}: list changed while typing`)
 
       const after = await page.eval<{
         sameNode: boolean
@@ -252,8 +257,8 @@ try {
         btn.click();
       })()`)
       await page.waitFor(
-        `!Array.from(document.querySelectorAll(".ib-item")).some(el => el.dataset.entry === ${JSON.stringify(targetId)})`,
-        `${tag}: target settled after submit`,
+        `!${present(targetId)} && ${present(arrivalId)} && !${present(extraId)}`,
+        `${tag}: target settled and deferred requests caught up after submit`,
       )
       let replyMsg: Message | undefined
       for (let i = 0; i < 100 && !replyMsg; i++) {
@@ -268,7 +273,7 @@ try {
       assert.equal(siblingStillOpen, true, `${tag}: sibling request must remain open`)
 
       // Stale target shows explicit status without redirecting to another question.
-      await page.gotoHash(origin, `inbox/stale-${tag}`)
+      await page.gotoHash(origin, `inbox/${encodeURIComponent("stale/" + tag + "?v=1")}`)
       await page.waitFor(
         `document.body.innerText.includes("That question is already answered.") && !document.querySelector('.ib-item[data-focused="true"]')`,
         `${tag}: stale target did not redirect`,
@@ -313,11 +318,18 @@ try {
       if (!cookie) throw new Error(`WebKit sign-in failed (HTTP ${login.status})`)
       const { origin } = new URL(app.url)
       await rawWk.setCookie("ichor", cookie.slice("ichor=".length).split(";")[0]!, origin)
-      await rawWk.navigate(`${origin}/#inbox`)
       await runNotifyScenario("webkit", {
         eval: <T>(expr: string) => rawWk.eval<T>(expr),
         waitFor: (expr, label, ms) => rawWk.waitFor(expr, label, ms),
-        setViewport: (width, height, mobile) => rawWk.setViewport(width, height, "dark", false, mobile),
+        setViewport: async (width, height, mobile) => {
+          // WebKit can retain the previous fixed-layout width across a hash change.
+          await rawWk.setViewport(width, height, "dark", false, mobile)
+          await rawWk.navigate(`${origin}/#inbox`)
+          // Navigation restores fixed layout. Switch back for the desktop run.
+          if (!mobile) await rawWk.setViewport(width, height, "dark", false, mobile)
+          await rawWk.waitFor(`document.querySelector(".ib-item[data-decision]")?.offsetWidth > 0 &&
+            !document.querySelector(".app[data-pending]")`, "WebKit Inbox ready")
+        },
         gotoHash: async (_orig, hash) => {
           await rawWk.eval(`location.hash = ${JSON.stringify(hash)};`)
           await Bun.sleep(100)

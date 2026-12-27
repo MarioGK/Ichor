@@ -108,7 +108,10 @@
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-1);
   }
+}
 
+/* Let the label share the first line while there is room for the value. */
+@media (max-width: 359px) {
   .gq-summary-item {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;

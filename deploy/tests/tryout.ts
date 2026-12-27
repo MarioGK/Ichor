@@ -6,7 +6,7 @@
  * - real headless Chromium against a made-up local page: fine, script error, empty page,
  *   missing words, failed own script, signed-out page, signed-in Ichor layout, retries, and clean teardown
  */
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -242,7 +242,6 @@ const chk = (what: TryCheck["what"], ok: boolean, saw = `${what} ${ok ? "ok" : "
 
 // --- 5. Real headless Chromium against a made-up local page ---
 
-const beforeProfiles = new Set(readdirSync(tmpdir()).filter(n => n.startsWith("ichor-tryout-")))
 const port = freePort()
 let mode:
   | "fine"
@@ -400,6 +399,15 @@ const server = Bun.serve({
 const baseUrl = `http://127.0.0.1:${port}`
 const fast = { publicOnly: false, totalMs: 15_000, retryMs: 800, retries: 2, lookWaitMs: 600 }
 
+// Other live-page tests run Chromium at the same time. Give this test a
+// private profile parent even when launched directly from a shared /tmp.
+const { byAgent } = await import("../../src/servers.ts")
+const previousRunner = byAgent.run
+const profiles = mkdtempSync(join(tmpdir(), "try-"))
+byAgent.run = async (_, __, env) => {
+  env.TMPDIR = profiles
+  return undefined // Fall through to the real local browser worker.
+}
 try {
   // 5a. Fine page (+ look with case & whitespace collapsing, ignoring console.warn & other-origin failure)
   mode = "fine"
@@ -504,23 +512,20 @@ try {
     need(retryPage?.ok === true && flakyHits >= 2, `retry should recover after 503 (hits=${flakyHits}): ${JSON.stringify(retryPage)}`)
     console.log(`browser retry recovery: passed on attempt ${flakyHits}`)
   }
+
+  const leakedProfiles = readdirSync(profiles).filter(n => n.startsWith("ichor-tryout-"))
+  need(!leakedProfiles.length, `Browser temp profiles left behind: ${leakedProfiles.join(", ")}`)
+  const ps = Bun.spawnSync(["ps", "-eo", "pid,args"], { stdout: "pipe", stderr: "pipe" })
+  if (ps.exitCode === 0) {
+    const prefix = `--user-data-dir=${join(profiles, "ichor-tryout-")}`
+    const orphans = ps.stdout.toString().split("\n").filter(line => line.includes(prefix))
+    need(!orphans.length, `Browser processes left behind:\n${orphans.join("\n")}`)
+  }
 } finally {
   server.stop(true)
-}
-
-// Verify no browser temp profile or orphaned Chromium process was left behind
-// Another test beside this one may use a browser too: only what stays was left behind.
-let leakedProfiles: string[] = []
-for (const end = Date.now() + 90_000; Date.now() < end; await Bun.sleep(250)) {
-  leakedProfiles = readdirSync(tmpdir()).filter(n => n.startsWith("ichor-tryout-") && !beforeProfiles.has(n))
-  if (!leakedProfiles.length) break
-}
-need(leakedProfiles.length === 0, `Browser temp profiles left behind: ${leakedProfiles.join(", ")}`)
-
-const ps = Bun.spawnSync(["ps", "-eo", "pid,args"], { stdout: "pipe", stderr: "pipe" })
-if (ps.exitCode === 0) {
-  const orphans = new TextDecoder().decode(ps.stdout).split("\n").filter(l => l.includes("ichor-tryout-"))
-  need(orphans.length === 0, `Browser processes left behind:\n${orphans.join("\n")}`)
+  if (previousRunner) byAgent.run = previousRunner
+  else delete byAgent.run
+  rmSync(profiles, { recursive: true, force: true })
 }
 
 console.log("All tryout checks passed.")

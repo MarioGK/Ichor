@@ -19,6 +19,11 @@ function fixture(size: number) {
   const foreign = quests[size]!
   for (const q of quests) q.hero = leaders[q === foreign ? 1 : 0]!.id
   if (size) quests[size - 1]!.title = title
+  // No city exists for a Leader alone. A recently stopped quest keeps an empty city visible.
+  else quests.push({
+    id: "stopped", n: 2, project: project.id, hero: leaders[0]!.id, state: "stopped",
+    title: "Stopped work", goal: "Stopped work", at: NOW - 60_000, ended: NOW, round: 1,
+  })
   const input = { project, quests, tasks, leaders, now: NOW }
   const all = counts({ ...input, projects: [project], guest: false })
   const model = atlasModel({ ...input, messages: [], sending: [] })
