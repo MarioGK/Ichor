@@ -601,6 +601,19 @@ async function main() {
   if (!chromium) {
     throw new Error("Chromium is unavailable. Cannot run effect-caption-page.ts.")
   }
+  // Proof jobs keep the browser cache when HOME is replaced.
+  const cache = process.env.PLAYWRIGHT_BROWSERS_PATH?.trim() || "/opt/browsers"
+  let webkit = findWebKit()
+  if (!webkit.bin && existsSync(cache)) {
+    const wrappers = readdirSync(cache).filter(name => name.startsWith("webkit-"))
+      .map(name => join(cache, name, "pw_run.sh")).filter(path => existsSync(path))
+    if (wrappers.length) webkit = findWebKit(wrappers)
+  }
+  // "not found" lets Ichor retry a missing tool on a project server (src/proving.ts).
+  if (REQUIRE_WEBKIT && !webkit.bin) {
+    throw new Error(`Runnable WebKit browser not found (required). ${webkit.why}`)
+  }
+
   report.engines.push("chromium")
 
   await withPage({}, async page => {
@@ -611,18 +624,7 @@ async function main() {
     }
   })
 
-  // Proof jobs keep the browser cache when HOME is replaced.
-  const cache = process.env.PLAYWRIGHT_BROWSERS_PATH?.trim() || "/opt/browsers"
-  let webkit = findWebKit()
-  if (!webkit.bin && existsSync(cache)) {
-    const wrappers = readdirSync(cache).filter(name => name.startsWith("webkit-"))
-      .map(name => join(cache, name, "pw_run.sh")).filter(path => existsSync(path))
-    if (wrappers.length) webkit = findWebKit(wrappers)
-  }
   if (!webkit.bin) {
-    if (REQUIRE_WEBKIT) {
-      throw new Error(`WebKit is required but unavailable: ${webkit.why}`)
-    }
     console.log(`SKIP WebKit in fast mode: ${webkit.why}`)
   } else {
     report.engines.push("webkit")
