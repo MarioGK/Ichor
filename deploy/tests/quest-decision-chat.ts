@@ -16,6 +16,8 @@ try {
   const { privateTable } = await import("../../src/private-store.ts")
   const { orders } = await import("../../src/orders/say.ts")
   const { setProjectRole } = await import("../../src/access.ts")
+  const { ownerDecisionView } = await import("../../src/quest-decision-view.ts")
+  const { buildTimeline } = await import("../../src/quest-timeline.ts")
   const { live } = await import("../../src/auth.ts")
   const owner = testOwnerSession()
   const user = save("user", { ...get("user", owner.id)!, name: "Alex" })
@@ -30,7 +32,8 @@ try {
   const steer = (q: Quest, m: Message, action: string, extra: Message[] = []) => {
     apply(p, [m, ...extra], {
       notes: [{ id: m.id, became: "steer", quest: q.n }],
-      steer: [{ note: m.id, quest: q.n, do: action, text: "untrusted summary" }],
+      steer: [{ note: m.id, quest: q.n, do: action, text: "untrusted summary",
+        ...(action === "priority" && { priority: "high", priorityReason: "Release blocked" }) }],
     }, { server: "local", thread: m.id, link: "", model: models.god, started: Date.now() })
     return get("quest", q.id)!
   }
@@ -110,7 +113,7 @@ try {
   for (const id of ["sam", "lee"]) {
     const q = make("working")
     const email = id + "@example.invalid"
-    save("user", { id, email, name: id, role: "guest", at: 1 })
+    save("user", { id, email, name: id.toUpperCase(), role: "guest", at: 1 })
     if (id === "lee") setProjectRole(owner, p.id, id, "owner", 0)
     sessions.set(id, { hash: id, user: id, email, via: "ts", until: Date.now() + 60_000 })
     const mid = id === "sam" ? "a".repeat(24) : "b".repeat(24)
@@ -118,9 +121,36 @@ try {
     const m = get("message", mid)!
     assert.equal(verifiedOwnerNote(mid, p.id), false)
     assert.deepEqual(decisions(steer(q, m, "pause")), [
-      { actor: { id, name: id, role: id === "sam" ? "member" : "project" }, action: "pause" },
+      { actor: { id, name: id.toUpperCase(), role: id === "sam" ? "member" : "project" }, action: "pause" },
     ])
   }
+  const first = make("working")
+  const mid = "c".repeat(24)
+  await orders.say({ id: mid, project: p.id, text: `Q${first.n} first` }, live("lee")!)
+  const firstNote = get("message", mid)!
+  const moved = steer(first, firstNote, "first")
+  assert.equal(moved.projectFirst, true)
+  assert.equal(moved.first, undefined)
+  assert.deepEqual(decisions(moved), [{ actor: { id: "lee", name: "LEE", role: "project" }, action: "first" }])
+  save("message", firstNote)
+  assert.deepEqual(steer(first, firstNote, "first").events, moved.events)
+
+  const waiting = make("working")
+  const high = () => ownerWish(p, { text: `Set Q${waiting.n} priority to high` })
+  const raised = steer(waiting, high(), "priority")
+  assert.equal(raised.priority, "high")
+  assert.deepEqual(decisions(raised), [{ actor: { id: owner.id, name: "Alex", role: "global" }, action: "priority" }])
+  assert.deepEqual(steer(waiting, high(), "priority").events, raised.events)
+  for (const [quest, label] of [[moved, "Prioritized first"], [raised, "Changed priority"]] as const) {
+    const { items } = buildTimeline(ownerDecisionView(quest), [], [], [])
+    assert.deepEqual(items.flatMap(item => item.decision ? [item.decision.action] : []), [label])
+  }
+  const inferred = make("working")
+  const otherLevel = ownerWish(p, { text: `Set Q${inferred.n} to low` })
+  assert.deepEqual(decisions(steer(inferred, otherLevel, "priority")), [])
+  const automatic = make("working")
+  assert.deepEqual(decisions(steer(automatic, ownerWish(p, { text: `Check Q${automatic.n}` }), "first")), [])
+  console.log("Verified project first and global priority, replay, unchanged priority and unattributed model choices")
   console.log("Verified chat controls, scoped roles, confirmations, restricted refinement and refusal cases")
 } finally {
   rmSync(home, { recursive: true, force: true })

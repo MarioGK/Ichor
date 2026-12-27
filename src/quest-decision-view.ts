@@ -7,7 +7,7 @@ import type { Happened, Quest } from "./types.ts"
 function displayDecision(value: QuestDecision | undefined, owner: boolean): QuestDecision | undefined {
   if (!value?.actor) return
   const { action, actor } = value
-  if (typeof action !== "string" || !(Object.hasOwn(MOVES, action) || action === "reject" || action === "quest.model" || action === "approveMissingVerdict")) return
+  if (typeof action !== "string" || !(Object.hasOwn(MOVES, action) || action === "priority" || action === "reject" || action === "quest.model" || action === "approveMissingVerdict")) return
   if (!owner && (action === "approveMissingVerdict" || action === "back")) return
   const { id, name, role } = actor
   if (typeof id !== "string" || !id.trim() || id === name) return

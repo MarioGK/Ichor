@@ -13,5 +13,6 @@ export function decisionTarget(project: string, text: string, reply?: string, qu
   const q = n !== undefined ? localNumber(project, n) : id ? get("quest", id) : undefined
   if (!q || q.project !== project || [chat, about, quest, parent?.quest].some(x => x && x !== q.id)) return
   return JSON.stringify([chat, q.project, q.id, q.n, q.at, q.state, q.round, q.outcomeId, q.waitSeq,
-    q.plan, q.goal, q.commit, q.onto, q.built, q.behind, q.pushed, q.before, q.events?.at(-1)])
+    q.plan, q.goal, q.commit, q.onto, q.built, q.behind, q.pushed, q.before, q.events?.at(-1),
+    ...(/\b(first|priority|critical|high|normal|low)\b/i.test(words) ? [q.priority, q.priorityReason, q.projectFirst, q.first] : [])])
 }

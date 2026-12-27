@@ -5,10 +5,10 @@ import { settlesAsk } from "../needs.ts"
 import { decisionAuthor } from "../owner-action.ts"
 import type { QuestDecision } from "../quest-decision.ts"
 import { all, get } from "../store.ts"
-import type { Message, Quest, TurnDone } from "../types.ts"
+import type { Message, Quest, QuestPriority, TurnDone } from "../types.ts"
 import { refinement } from "./refinement.ts"
 
-type Control = "go" | "push" | "change" | "stop" | "again" | "anyway" | "pause" | "resume" | "add" | "first" | "reject"
+type Control = "go" | "push" | "change" | "stop" | "again" | "anyway" | "pause" | "resume" | "add" | "first" | "priority" | "reject"
 
 const commands = {
   go: /^(?:go|go ahead(?: with)?|approve(?: (?:the )?plan)?|approve (?:the )?plan for)$/i,
@@ -24,12 +24,16 @@ const commands = {
 
 // Match the whole instruction. Model summaries, quoted history and citations
 // never supply a verb or a missing quest number.
-function directs(q: Quest, action: Control, raw: string, contextual: boolean) {
+function directs(q: Quest, action: Control, raw: string, contextual: boolean, level?: QuestPriority) {
   const text = raw.trim().replace(/^please[ ,]+/i, "").replace(/[.!]$/, "").replace(/ now$/i, "").trim()
   if (/["'“”‘’`?？;\r\n]|\b(?:if|unless|maybe|perhaps|or|not|never|example|suppose|imagine|later)\b/i.test(text)) return false
   const refs = [...text.matchAll(/(?:\b(?:quest\s*#?|q)|#)\s*(\d+)\b/gi)]
   if (refs.length > 1 || (refs.length ? Number(refs[0]![1]) !== q.n : !contextual)) return false
   const command = text.replace(/(?:\b(?:quest\s*#?|q)|#)\s*\d+\b/i, " ").replace(/^[,:\s]+|[,:\s]+$/g, "").replace(/\s+/g, " ")
+  if (action === "priority") {
+    const requested = /^(?:(?:set|change|make|raise|lower|mark) )?(?:(?:the )?priority(?: of| for)?[ :]+)?(?:(?:to|as) )?(critical|high|normal|low)(?: priority)?$/i.exec(command)
+    return !!level && requested?.[1]?.toLowerCase() === level
+  }
   if (action === "change") return /^(?:change|revise|update|amend|request changes to)\b[,:\s]+(?:the plan[,:\s]+)?\S.+/i.test(command)
   if (action === "add") {
     if (contextual && /^(?:implement|apply|add|change|update|make|fix|replace|remove|increase|reduce|rename)\s+\S/i.test(command)) return true
@@ -39,7 +43,7 @@ function directs(q: Quest, action: Control, raw: string, contextual: boolean) {
   return commands[action].test(command)
 }
 
-export function chatDecision(q: Quest, action: Control, notes: Message[], done: TurnDone, turnIds: string[]) {
+export function chatDecision(q: Quest, action: Control, notes: Message[], done: TurnDone, turnIds: string[], level?: QuestPriority) {
   const source = notes[0]
   if (!source || notes.length !== 1 || !turnIds.includes(source.id)) return
   const p = get("project", q.project), m = get("message", source.id)
@@ -73,9 +77,10 @@ export function chatDecision(q: Quest, action: Control, notes: Message[], done: 
     bound = false
   }
   const accepted = action === "stop" && canRejectQuest(q) && directs(q, "reject", instruction, bound) ? "reject" : action
-  if (!directs(q, accepted, instruction, bound)) return
+  if (!directs(q, accepted, instruction, bound, level)) return
   const actor = decisionActor(p.id, by)
-  if (!actor || (actor.role !== "global" && !["pause", "resume", "add"].includes(action))) return
+  if (!actor || (actor.role !== "global" && !(actor.role === "project" && action === "first")
+    && !["pause", "resume", "add"].includes(action))) return
   const decision: QuestDecision = { actor, action: accepted === "add" ? "say" : accepted }
   return { by, decision }
 }

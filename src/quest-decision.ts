@@ -9,5 +9,5 @@ export type DecisionActor = {
 
 export type QuestDecision = {
   actor: DecisionActor
-  action: ActionWhat | "reject" | "quest.model" | "approveMissingVerdict"
+  action: ActionWhat | "priority" | "reject" | "quest.model" | "approveMissingVerdict"
 }

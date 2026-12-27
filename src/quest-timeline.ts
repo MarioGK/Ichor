@@ -1,10 +1,11 @@
 /** Pure quest timeline builder and passage matcher shared by the server and the quest page (no store or React imports). */
 import { visibleMarkdown } from "./cite.ts"
 import { overAt } from "./clock.ts"
-import { badge, eventReason, type ActionWhat } from "./status.ts"
+import type { QuestDecision } from "./quest-decision.ts"
+import { badge, eventReason } from "./status.ts"
 import type { Happened, Leader, Quest, Task, User } from "./types.ts"
 
-export type DecisionAction = ActionWhat | "reject" | "quest.model" | "approveMissingVerdict"
+export type DecisionAction = QuestDecision["action"]
 export type DecisionRoleKey = "global-owner" | "project-owner" | "member"
 
 export type TimelineDecision = {
@@ -74,6 +75,7 @@ const DECISION_ACTION_LABELS: Record<DecisionAction, string> = {
   again: "Retried the quest",
   anyway: "Started anyway",
   first: "Prioritized first",
+  priority: "Changed priority",
   change: "Requested changes",
   say: "Added a note",
   model: "Changed the model",

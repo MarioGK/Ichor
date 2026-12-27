@@ -205,14 +205,14 @@ export function applyQuestsAndSteers(x: {
     const local = localAuthor && from.length > 0 && from.every(m => openSources.has(m.id))
       && (!created || (quote.length > 0 && from.some(m => m.text.includes(quote))))
     const refused = created ? `Quest ${q.n} was created in the regular queue.` : OWNER_ONLY_FIRST
+    const verified = created ? undefined : chatDecision(q, "first", from, turn.done, turn.notes)
     let result: FirstResult
     if (!globalFirst && !local) result = { ok: false, text: refused }
     else if (!canMarkFirst(q)) result = { ok: false, text: cannotFirstReason(p, q) }
     else if (globalFirst) {
-      const verified = created ? undefined : chatDecision(q, "first", from, turn.done, turn.notes)
       act(q, "first", "", verified?.by, verified?.decision)
       result = { ok: true, text: firstStatusSentence(p, q) }
-    } else if (localAuthor && putProjectFirst(q, localAuthor)) {
+    } else if (localAuthor && putProjectFirst(q, localAuthor, verified?.decision)) {
       result = { ok: true, text: `Quest ${q.n} is first in this workspace.` }
     } else result = { ok: false, text: refused }
     turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, questId: q.id, do: "first", notes: from.map(m => m.id) }]
@@ -677,7 +677,8 @@ export function applyQuestsAndSteers(x: {
         const validSource = from.length > 0 && from.every(m => openSources.has(m.id))
           && (s.raw?.note === undefined || (source && from.includes(source)))
         const decision = canPrioritize && validSource && readPriority(s.raw)
-        const updated = decision && setPriority(now, decision)
+        const updated = decision && setPriority(now, decision,
+          chatDecision(now, "priority", from, turn.done, turn.notes, decision.priority)?.decision)
         if (!updated) {
           decideRefused = true
           addDecideNotice(canPrioritize ? "Priority unchanged. Give a valid level and a short public reason." : "Only the owner can change quest priority.")
