@@ -22,6 +22,7 @@ export function happened(q: Quest | undefined, ...added: Event[]): Happened[] {
     if (e.noVerdictFor) out.noVerdictFor = e.noVerdictFor
     if (e.planId) out.planId = e.planId
     if (e.n !== undefined) out.n = e.n
+    if (e.decision) out.decision = { action: e.decision.action, actor: { ...e.decision.actor } }
     if (e.who) out.who = e.who
     if (e.server) out.server = e.server
     if (e.model) out.model = e.model
