@@ -49,9 +49,12 @@ export function undoing(q: Quest, state: Undo["state"]) {
 }
 
 /** One that rode with another has no `tip`: its own work ends where the Angel passed it. */
-export const undoQuest = (q: Kept) => ({ n: q.n, title: q.title, base: q.base, tip: q.tip ?? q.passed, commit: q.commit })
+export const undoQuest = (q: Kept) => ({
+  n: q.n, title: q.title, base: q.base, tip: q.tip ?? q.passed, commit: q.commit,
+  delivered: q.state === "delivered", privateSource: !canCopyQuest(q),
+})
 /** Only what is taken out ends at its own version: the lead of a train has the others inside its `tip`. As newer work it keeps its whole range. */
-export const undoTarget = (q: Kept) => ({ ...undoQuest(q), tip: ownTip(q) })
+export const undoTarget = (q: Kept) => ({ ...undoQuest(q), tip: ownTip(q), customers: q.customers, built: q.built })
 
 /** What went live at the same time or later, and what is at work and builds on it. Those taken back since then come marked, only for their commits. */
 export function laterThan(q: Kept): UndoLater[] {
