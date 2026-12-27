@@ -1089,6 +1089,22 @@
   color: var(--dim);
 }
 
+/* Attribution inside expanded History rows */
+.hist-detail .gq-attrib-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-half);
+  background: var(--plate);
+}
+
+.hist-detail .gq-attrib-role {
+  white-space: normal;
+}
+
+.hist-detail .gq-attrib-time {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
 .hist-parts-list {
   display: grid;
   gap: var(--space-1);

@@ -6,6 +6,7 @@
 import { releaseMove } from "../../notice.ts"
 import agentCss from "../agent.css" with { type: "text" }
 import questCss from "./quest.css" with { type: "text" }
+import attributionCss from "./quest/attribution.css" with { type: "text" }
 import fightCss from "./fight.css" with { type: "text" }
 import {
   useCallback,
@@ -534,6 +535,7 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
       target={target} jumpSeq={jumpSeq} connected={connState === "open"} wrong={wrong} tell={tell} onAnswer={handleAnswer} onGo={go}
       changedFiles={needsFilesForPlace ? summaryInfo?.files : undefined} questChanges={summaryInfo?.count} />
     <style>{questCss}</style>
+    <style>{attributionCss}</style>
     <style>{fightCss}</style>
   </>
 }

@@ -6,6 +6,8 @@
  */
 import { passedFirstTry } from "./glance.ts"
 import historyCss from "./history.css" with { type: "text" }
+import attributionCss from "./quest/attribution.css" with { type: "text" }
+import { QuestAttributionList } from "./quest/attribution.tsx"
 import { Fragment, memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   causeWords,
@@ -20,7 +22,7 @@ import {
   type Reason,
   type Who,
 } from "../../history.ts"
-import type { Leader, Project, Quest, QuestState, Task, Tavern, User } from "../../types.ts"
+import type { Leader, Project, Quest, QuestAttribution, QuestState, Task, Tavern, User } from "../../types.ts"
 import { counts, type CountGroup } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import {
@@ -809,11 +811,31 @@ function summarizeRuns(p: Past, running: boolean): { models: string; servers: st
   }
 }
 
+function hasAttribution(
+  rows: readonly QuestAttribution[] | undefined,
+  users: readonly Pick<User, "id" | "name">[],
+): boolean {
+  if (!rows?.length || !users.length) return false
+  const visibleIds = new Set<string>()
+  for (const u of users) {
+    if (u.name.trim()) visibleIds.add(u.id)
+  }
+  if (!visibleIds.size) return false
+  return rows.some(row =>
+    (row.role === "requester" || row.role === "creator" || row.role === "contributor")
+    && visibleIds.has(row.by)
+    && Number.isFinite(row.at)
+    && !Number.isNaN(new Date(row.at).getTime()),
+  )
+}
+
 export type HistoryTableProps = {
   projectId: string
   rows: Past[]
   questGroup?: ReadonlyMap<string, CountGroup>
   questHref?: (q: { id: string; project: string; n: number }) => string
+  quests?: readonly Quest[]
+  users?: readonly Pick<User, "id" | "name">[]
   now?: number
   prefix?: string
   initialShown?: number
@@ -829,6 +851,8 @@ export function HistoryTable({
   rows,
   questGroup,
   questHref,
+  quests,
+  users,
   now = Date.now(),
   prefix,
   initialShown = PAGE_SIZE,
@@ -865,6 +889,15 @@ export function HistoryTable({
     if (onToggleRow) onToggleRow(id)
     else setLocalExpanded(prev => ({ ...prev, [id]: nextOpen }))
   }
+
+  const questById = useMemo(() => {
+    const m = new Map<string, Quest>()
+    for (const q of quests ?? []) {
+      if (q.project === projectId) m.set(q.id, q)
+    }
+    return m
+  }, [quests, projectId])
+  const visibleUsers = users ?? []
 
   const fallbackGroup = useMemo(() => {
     if (questGroup) return questGroup
@@ -904,6 +937,8 @@ export function HistoryTable({
           <tbody role="rowgroup">
             {visible.map(row => {
               const open = !!expanded[row.id]
+              const quest = questById.get(row.id)
+              const showAttribution = open && hasAttribution(quest?.attribution, visibleUsers)
               const unfinished = !isFinished(row.state)
               const group: CountGroup = fallbackGroup.get(row.id) ?? (unfinished ? "wait" : "done")
               const detailId = `hist-detail-${row.id}`
@@ -993,6 +1028,13 @@ export function HistoryTable({
                     <tr id={detailId} className="hist-detail-row" role="row">
                       <td colSpan={5} role="cell">
                         <div className="hist-detail">
+                          {showAttribution && (
+                            <div className="hist-detail-block hist-detail-attrib">
+                              <h3>Who</h3>
+                              <QuestAttributionList rows={quest?.attribution} users={visibleUsers} />
+                            </div>
+                          )}
+
                           <div className="hist-detail-block">
                             <h3>Where the time went ({fmtExactMin(bd.total)})</h3>
                             <ul className="hist-parts-list">
@@ -1151,6 +1193,7 @@ export type HistoryViewProps = {
   notes?: readonly Tavern[]
   leaders?: readonly Leader[]
   quests?: readonly Quest[]
+  users?: readonly Pick<User, "id" | "name">[]
   me?: User
   archived?: boolean
   noteTarget?: string
@@ -1172,6 +1215,7 @@ export const HistoryView = memo(function HistoryView({
   notes,
   leaders = [],
   quests,
+  users,
   me,
   archived,
   noteTarget,
@@ -1506,6 +1550,8 @@ export const HistoryView = memo(function HistoryView({
                 rows={filteredRows}
                 questGroup={questGroup}
                 questHref={questHref}
+                quests={quests}
+                users={users}
                 now={now}
                 prefix={patPrefix}
                 initialExpanded={initialExpanded}
@@ -1527,6 +1573,7 @@ export type HistoryPageProps = {
   tasks: Task[]
   notes?: readonly Tavern[]
   leaders?: readonly Leader[]
+  users?: readonly Pick<User, "id" | "name">[]
   me?: User
   noteTarget?: string
   jumpSeq?: number
@@ -1545,6 +1592,7 @@ export function HistoryPage({
   tasks,
   notes,
   leaders,
+  users,
   me,
   noteTarget,
   jumpSeq,
@@ -1596,6 +1644,7 @@ export function HistoryPage({
       </header>
       <div className="page hist-page">
         <style>{historyCss}</style>
+        <style>{attributionCss}</style>
         <HistoryView
           projectId={project.id}
           data={data}
@@ -1608,6 +1657,7 @@ export function HistoryPage({
           notes={guest ? undefined : notes}
           leaders={guest ? [] : leaders}
           quests={quests}
+          users={users}
           me={guest ? undefined : me}
           archived={!!project.archived}
           noteTarget={guest ? undefined : noteTarget}

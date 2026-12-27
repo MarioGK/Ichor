@@ -545,10 +545,11 @@ function GodTurnRoute({ projectId, startedRaw, backTo, backLabel }: {
 }
 
 function HistoryRoute({ project, noteTarget }: { project: Project; noteTarget?: string }) {
-  const { quests, notes, leaders, me } = useLiveSlice(s => ({
+  const { quests, notes, leaders, users, me } = useLiveSlice(s => ({
     quests: s.quest,
     notes: s.tavern,
     leaders: s.leader,
+    users: s.user,
     me: s.me,
   }))
   const tasks = useAllTasks()
@@ -563,6 +564,7 @@ function HistoryRoute({ project, noteTarget }: { project: Project; noteTarget?: 
     tasks={tasks}
     notes={guest ? undefined : notes}
     leaders={guest ? [] : leaders}
+    users={users}
     me={guest ? undefined : me}
     noteTarget={guest ? undefined : noteTarget}
     jumpSeq={jumpSeq}

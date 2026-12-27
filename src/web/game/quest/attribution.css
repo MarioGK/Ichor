@@ -1,0 +1,11 @@
+/* Verified human attribution */
+.gq-attrib { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); min-width: 0; }
+.gq-attrib-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: var(--space-1) var(--space-2); padding: var(--space-1) var(--space-2); border: 1px solid var(--seam); border-radius: var(--round); background: var(--plate-2); font-size: var(--size-2); min-width: 0; }
+.gq-attrib-role { font-size: var(--size-1); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--dim); white-space: nowrap; }
+.gq-attrib-name { min-width: 0; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.gq-attrib-time { font-family: var(--mono); font-size: var(--size-1); color: var(--text-2); text-align: right; overflow-wrap: anywhere; }
+
+@media (max-width: 520px) {
+  .gq-attrib-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-half); }
+  .gq-attrib-time { text-align: left; }
+}

@@ -7,8 +7,9 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { CAUSES, causeWords, history, partialNote, partWords, past } from "../../src/history.ts"
-import type { Happened, Project, Quest, Task } from "../../src/types.ts"
+import type { Happened, Project, Quest, QuestAttribution, Task, User } from "../../src/types.ts"
 import { HistoryPage, HistoryTable, HistoryView } from "../../src/web/game/history.tsx"
+import { formatAttributionTime } from "../../src/web/game/quest/attribution.tsx"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -390,6 +391,162 @@ function checkAllBarsAddUp(html: string, expectedBars: number, label: string) {
   need(html.includes("wish to live 8 min"), "History page missing wish to live time for delivered small quest.")
   need(!html.includes("Not known"), "History page must not show Not known for small or large-event quests.")
   checkAllBarsAddUp(html, 2, "small and large quests")
+}
+
+// 5. Verified human attribution inside expanded Single quests rows:
+//    exact quest association (same-project only), exact labels/names/times/order,
+//    repeated refinements, hidden/blank/invalid omission, collapsed compactness,
+//    direct History style loading, and intact table controls.
+{
+  const EQUAL_AT = Date.UTC(2026, 11, 27, 14, 15, 0)
+  const EARLIER_AT = EQUAL_AT - 2 * 60 * 60_000
+  const LATER_AT = EQUAL_AT + 45 * 60_000
+  const LONG_NAME = "Alexandria Bartholomew-Montgomery-Fitzgerald the Third of Lantern Works"
+  const HIDDEN_ID = "u-hidden-private"
+
+  const visibleUsers: readonly Pick<User, "id" | "name">[] = [
+    { id: "u-req", name: "Ada Lovelace" },
+    { id: "u-cre", name: "Grace Hopper" },
+    { id: "u-long", name: LONG_NAME },
+    { id: "u-blank", name: "   " },
+  ]
+
+  const attrRows: QuestAttribution[] = [
+    { role: "requester", by: "u-req", at: EARLIER_AT },
+    { role: "creator", by: "u-cre", at: EQUAL_AT },
+    { role: "contributor", by: "u-long", at: EQUAL_AT },
+    { role: "contributor", by: "u-long", at: LATER_AT },
+    { role: "contributor", by: HIDDEN_ID, at: LATER_AT },
+    { role: "contributor", by: "u-blank", at: LATER_AT },
+    { role: "contributor", by: "u-cre", at: Number.NaN },
+  ]
+
+  const qWithAttrib = mkQuest({
+    id: "q-hist-attrib",
+    n: 95,
+    title: "Quest with verified contributors",
+    at: EARLIER_AT,
+    ended: LATER_AT + 10 * M,
+    attribution: attrRows,
+  })
+  const qHistorical = mkQuest({
+    id: "q-hist-legacy",
+    n: 94,
+    title: "Historical quest without attribution",
+    at: EARLIER_AT - 60 * M,
+    ended: EARLIER_AT - 30 * M,
+  })
+  const qHiddenOnly = mkQuest({
+    id: "q-hist-hidden",
+    n: 93,
+    title: "Quest with unresolved attribution only",
+    at: EARLIER_AT - 120 * M,
+    ended: EARLIER_AT - 90 * M,
+    attribution: [
+      { role: "requester", by: HIDDEN_ID, at: EARLIER_AT },
+      { role: "contributor", by: "u-blank", at: EQUAL_AT },
+    ],
+  })
+  // Same id as qHistorical but in another project: must not leak into p1.
+  const qOtherProject = mkQuest({
+    id: "q-hist-legacy",
+    project: "p-other",
+    n: 1,
+    title: "Other project quest",
+    at: EARLIER_AT,
+    ended: EQUAL_AT,
+    attribution: [{ role: "requester", by: "u-req", at: EARLIER_AT }],
+  })
+
+  const quests = [qWithAttrib, qHistorical, qHiddenOnly, qOtherProject]
+  const h = history(quests, [], "p1", LATER_AT + 20 * M)
+
+  const errors: string[] = []
+  const origError = console.error
+  console.error = (...args: unknown[]) => { errors.push(args.map(String).join(" ")) }
+  let expandedHtml = ""
+  let collapsedHtml = ""
+  let pageHtml = ""
+  try {
+    expandedHtml = renderToStaticMarkup(createElement(HistoryTable, {
+      projectId: "p1",
+      rows: h.quests,
+      quests,
+      users: visibleUsers,
+      now: LATER_AT + 20 * M,
+      initialExpanded: ["q-hist-attrib", "q-hist-legacy", "q-hist-hidden"],
+    }))
+    collapsedHtml = renderToStaticMarkup(createElement(HistoryTable, {
+      projectId: "p1",
+      rows: h.quests,
+      quests,
+      users: visibleUsers,
+      now: LATER_AT + 20 * M,
+    }))
+    pageHtml = renderToStaticMarkup(createElement(HistoryPage, {
+      project,
+      quests,
+      tasks: [],
+      users: visibleUsers,
+      now: LATER_AT + 20 * M,
+    }))
+  } finally {
+    console.error = origError
+  }
+  const keyErrors = errors.filter(e => /same key|duplicate key|unique "key"/i.test(e))
+  need(keyErrors.length === 0, `History attribution produced duplicate React key warnings: ${keyErrors.join(" | ")}`)
+
+  // Collapsed table stays compact with no attribution list or empty heading.
+  need(!collapsedHtml.includes("gq-attrib"), "Collapsed History rows must not render attribution lists.")
+  need(!collapsedHtml.includes("<h3>Who</h3>"), "Collapsed History rows must not render an empty Who heading.")
+
+  // Direct HistoryPage visit loads shared attribution CSS independently of Details.
+  need(pageHtml.includes(".gq-attrib"), "HistoryPage must load shared .gq-attrib styles directly.")
+
+  // Table semantics and controls remain intact.
+  need(expandedHtml.includes('<table class="hist-table" role="table">'), "Attribution fixture: table role intact.")
+  need(expandedHtml.includes("<caption>"), "Attribution fixture: table caption intact.")
+  need(expandedHtml.includes('aria-expanded="true"') && expandedHtml.includes('aria-controls="hist-detail-q-hist-attrib"'), "Attribution fixture: row toggle ARIA intact.")
+  need(expandedHtml.includes('href="#w/p1/quest/q-hist-attrib"'), "Attribution fixture: quest link intact.")
+  need(pageHtml.includes("Filter quests"), "Attribution fixture: filter tabs intact.")
+
+  const detailOf = (id: string): string => {
+    const m = expandedHtml.match(new RegExp(`<tr id="hist-detail-${id}"[^>]*>[\\s\\S]*?<\\/tr>`))
+    need(m, `Missing expanded detail row for ${id}`)
+    return m[0]!
+  }
+
+  // Attributed quest shows exact visible entries in order with semantic <time> elements.
+  const attribDetail = detailOf("q-hist-attrib")
+  const listMatch = attribDetail.match(/<ul[^>]*class="gq-attrib"[^>]*aria-label="Attribution"[^>]*>([\s\S]*?)<\/ul>/)
+  need(listMatch, "Expanded attributed quest missing <ul class='gq-attrib' aria-label='Attribution'>.")
+  need(attribDetail.includes("<h3>Who</h3>"), "Expanded attributed quest missing Who heading.")
+  const itemMatches = [...listMatch[1]!.matchAll(/<li[^>]*data-role="([^"]+)"[^>]*>([\s\S]*?)<\/li>/g)]
+  const expected: { role: QuestAttribution["role"]; label: string; name: string; at: number }[] = [
+    { role: "requester", label: "Requested by", name: "Ada Lovelace", at: EARLIER_AT },
+    { role: "creator", label: "Created by", name: "Grace Hopper", at: EQUAL_AT },
+    { role: "contributor", label: "Contributed by", name: LONG_NAME, at: EQUAL_AT },
+    { role: "contributor", label: "Contributed by", name: LONG_NAME, at: LATER_AT },
+  ]
+  need(itemMatches.length === expected.length, `Expected ${expected.length} visible attribution rows, got ${itemMatches.length}.`)
+  for (let i = 0; i < expected.length; i++) {
+    const want = expected[i]!
+    const gotRole = itemMatches[i]![1]!
+    const body = itemMatches[i]![2]!
+    need(gotRole === want.role, `Attribution row ${i}: expected role ${want.role}, got ${gotRole}.`)
+    need(body.includes(want.label), `Attribution row ${i}: missing label "${want.label}".`)
+    need(body.includes(want.name), `Attribution row ${i}: missing name "${want.name}".`)
+    need(body.toLowerCase().includes(`datetime="${new Date(want.at).toISOString().toLowerCase()}"`), `Attribution row ${i}: missing ISO datetime.`)
+    need(body.includes(formatAttributionTime(want.at)), `Attribution row ${i}: missing formatted local time.`)
+  }
+  need(!expandedHtml.includes(HIDDEN_ID), "Hidden user id must not leak into History HTML.")
+
+  // Absent and unresolved-only quests omit the attribution list and Who heading; cross-project quest does not leak.
+  for (const id of ["q-hist-legacy", "q-hist-hidden"]) {
+    const d = detailOf(id)
+    need(!d.includes("gq-attrib"), `${id}: must not render attribution list without visible evidence.`)
+    need(!d.includes("<h3>Who</h3>"), `${id}: must not render empty Who heading without visible evidence.`)
+  }
 }
 
 console.log("All History page SSR checks passed (table+caption, bar sums, not known, 60 quests, running/stopped/multi-day, empty, comparison & small/large).")
