@@ -28,7 +28,7 @@ export function queueSince(q: Quest, now: number) {
 export function capacity(f: Forecast, tasks: readonly Task[]) {
   if (f.estimationVersion === "baseline") return 2
   const running = tasks.filter(t => t.state === "running").length
-  if (f.freeSlots !== undefined && f.freeSlots + running > 0) return f.freeSlots + running
+  if (f.freeSlots !== undefined && f.freeSlots + running > 0) return Math.min(f.slots ?? Infinity, f.freeSlots + running)
   return f.slots ?? Math.max(2, running)
 }
 

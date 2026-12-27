@@ -25,6 +25,8 @@ export type FakeTsMutation = {
 export type FakeTsOptions = {
   apiKey?: string
   database?: string
+  reconnectMs?: number
+  intercept?: (path: string, respond: () => Promise<Response>) => Promise<Response>
   beforeCreate?: (collection: string, id: string) => Promise<Response | void>
   trackMutations?: boolean
   onMutation?: (event: FakeTsMutation) => void
@@ -47,6 +49,7 @@ export type FakeTs = {
   txCount: () => number
   mutationCount: (collection: string, id: string) => number
   mutations: (collection?: string, id?: string) => FakeTsMutation[]
+  disconnect: () => void
   close: () => Promise<void>
 }
 
@@ -153,13 +156,35 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
     }
   }
 
+  function disconnect() {
+    for (const c of [...subscribers]) {
+      subscribers.delete(c)
+      try { c.close() } catch {}
+    }
+  }
+
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     idleTimeout: 0,
-    async fetch(req) {
+    fetch(req) {
+      return opts.intercept ? opts.intercept(new URL(req.url).pathname, () => handler.fetch(req)) : handler.fetch(req)
+    },
+  })
+
+  const handler = {
+    async fetch(req: Request) {
       const url = new URL(req.url)
       const p = url.pathname
+
+      if (req.method === "POST" && p === `${base}/collections/bulk/create`) {
+        const body = await req.json() as { collections: { name: string }[]; skipExisting?: boolean }
+        const existing = body.collections.filter(c => created.has(c.name))
+        if (existing.length && !body.skipExisting) return Response.json({ code: "collection_exists" }, { status: 409 })
+        const added = body.collections.filter(c => !created.has(c.name))
+        for (const { name } of added) { created.add(name); col(name) }
+        return Response.json({ created: added, existing }, { status: 201 })
+      }
 
       if (req.method === "POST" && p === `${base}/collections`) {
         const body = await req.json() as { name: string }
@@ -174,6 +199,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
       if (req.method === "POST" && p === `${base}/transactions`) {
         txs++
         const body = await req.json() as {
+          returnDocuments?: boolean
           operations: Array<{ op: string; collection: string; id: string; data?: Record<string, unknown> }>
         }
         for (const op of body.operations) {
@@ -192,7 +218,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
         }
         const results = body.operations.map(({ op, collection, id, data }) => {
           const now = new Date().toISOString()
-          return op === "Delete" ? { op, collection, id }
+          return op === "Delete" || body.returnDocuments === false ? { op, collection, id }
             : { op, collection, id, document: { id, collection, data, createdAt: now, updatedAt: now } }
         })
         for (const op of body.operations) {
@@ -316,7 +342,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
           start(c) {
             ctrl = c
             subscribers.add(c)
-            c.enqueue(enc.encode("retry: 60000\n\n"))
+            c.enqueue(enc.encode(`retry: ${opts.reconnectMs ?? 60000}\n\n`))
             req.signal.addEventListener("abort", () => {
               subscribers.delete(c)
               try { c.close() } catch {}
@@ -333,7 +359,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
 
       return Response.json({ error: { code: "not_found", message: `${req.method} ${p}` } }, { status: 404 })
     },
-  })
+  }
 
   const url = `http://127.0.0.1:${server.port}`
 
@@ -396,11 +422,9 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
         && (id === undefined || m.id === id),
       )
     },
+    disconnect,
     async close() {
-      for (const c of [...subscribers]) {
-        subscribers.delete(c)
-        try { c.close() } catch {}
-      }
+      disconnect()
       await server.stop(true)
     },
   }

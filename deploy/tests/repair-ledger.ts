@@ -54,7 +54,7 @@ try {
           eventId: k, seq: 1, hlc: "1", opId: k, originNode: "fixture", database: "test",
           timestamp: new Date().toISOString(), collection: PRIVATE_COLLECTION, documentId: ns + "__k_" + k, eventType: "update",
           document: { ns, k, v, rev: Date.now() * 1000 + 1000000 },
-        })
+        }, () => assert.fail("complete events do not require a read"))
       }
     }
     restore(JSON.parse(raw))

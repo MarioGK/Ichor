@@ -67,6 +67,8 @@ In **Schedules**, **New routine**, routine editing, and **Change time** for **Ti
 
 ## Which instructions apply
 
+Ichor includes the [parallel planning skill](../../.claude/skills/ichor-parallel-plan/SKILL.md) in Leader plans and revisions, and the [repair skill](../../.claude/skills/ichor-repair/SKILL.md) in repair tasks. These [built-in instructions](../../src/quest-skills.ts) ship with Ichor and [apply automatically](../../deploy/tests/wide-plan.ts). They do not require installing a workspace skill.
+
 The owner’s **God’s folder** keeps shared instructions, skills and saved plans in Git. **Local files** opens a separate private Git repository under `$ICHOR_HOME/gods/<project-id>`. A local `INSTRUCTIONS.md` overrides shared workspace instructions on owner turns. Member turns have a separate context. This folder is distinct from the project checkout where builders change product code.
 
 Open a file, inspect history and save against its current revision. If another editor saved first, reload and reconcile both edits before saving. Keep credentials out of these files. Review proposed skills in **Skills**. A proposed change under `skills/` waits for owner acceptance. Saving a matching `SKILL.md` yourself accepts that revision when all accompanying files still match the previous acceptance or there are none. A waiting edit leaves the last accepted version in use. See [owner saves](../../src/orders/home.ts) and [sync tests](../../deploy/tests/skills.ts).

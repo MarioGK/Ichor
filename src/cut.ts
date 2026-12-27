@@ -35,7 +35,7 @@ Cut big wishes into a campaign of small quests that finish and go live fast.
 - Before grouping a change of all pages, fields, entities or style sheets, enumerate affected items and count wiring, tests and docs too.
 - Put only the smallest useful shared base first (token, field, store, route or component), then name bounded groups of at most about 10 files each running side by side.
 - Never hide a sweep in the base, a setting or a final catch-all ("remaining", "rest").
-- Recount every group; split again above 15 files or 4 parts only within that limit.
+- Recount every group; split again above 15 files or 4 parts unless one owner outcome fits 15 disjoint builders in two waves.
 
 ## Order and dependencies
 - Put first what helps soonest or the smallest shared base; at least one quest has no "after".
@@ -69,17 +69,15 @@ Slow, several topics:
 
 export const QUEST_SCOPE = `Split requested outcomes that can ship independently, smallest useful result first. Keep one outcome together with parallel builders. Honor "one quest" and keep reviews together.`
 
-export const PARALLEL_BUILDERS = `Builders only write. Ichor checks the joined work once so nobody compiles or tests a single task. Use one builder per independent change with "after":[] and a self-contained brief. Combine tiny edits. Start the longest dependency chain first.
-Where it fits, put new code in new files. Give each file one writer, including wiring and tests. Fix shared types, names and formats word for word in each brief so both sides can start together. List edited files. Tasks with a shared file run one after the other. Use "after" only when a builder needs another's actual output.`
 
 export function splitInstructions(maxParts: number) {
   const range = maxParts === 2 ? "exactly 2" : `2 to ${maxParts}`
   return `For separate requested outcomes, split into ${range} independently useful goals even below the size limits, smallest useful result first. Honor explicit split requests. Cover the full wish with its proof and no extras. Use "after" only for required earlier results. Refer to parts by title, never as "quest 1".
-For one outcome aim for at most 8 files across parallel builders. Allow up to ${PARTS_MOST} tasks and ${FILES_MOST} files, or ${PARTS_MOST + 1}–8 disjoint builders within ${FILES_MOST} files and two waves. Beyond that, split where useful.`
+For one outcome aim for at most 8 files across parallel builders. Allow up to ${PARTS_MOST} tasks and ${FILES_MOST} files, or ${PARTS_MOST + 1}–${FILES_MOST} disjoint builders within ${FILES_MOST} files and two waves. Beyond that, split where useful.`
 }
 
 /** Fixed mechanism guide appended whenever skills/cut-a-wish/SKILL.md is given to the God, so editing the skill cannot break campaigns. */
-export const CUT_FORM = `Current limit overrides older instructions. ${QUEST_SCOPE} Up to ${SPLIT_MAX} quests per campaign. No extras. In "quests":
+export const CUT_FORM = `Current limit overrides older instructions. One owner outcome may use up to 15 disjoint builders within 15 files in two waves. ${QUEST_SCOPE} Up to ${SPLIT_MAX} quests per campaign. No extras. In "quests":
 - Add "campaign":"short name" (<=60 chars, same name for the quests of this wish) and "after":[places in this quests[] list, 1 = first] (only earlier places).
 - List them in the order to build. At least one quest must have no "after". Use "after" only for a real code dependency; sibling quests building on the same base quest both name that base quest in "after" instead of chaining after each other.
 - Put every demand, limit, edge case and proof of the wish, in its exact words, into the "goal" of exactly one quest, because the Leader and the Angel of a quest count only its goal. Never leave a demand to an uncreated quest.

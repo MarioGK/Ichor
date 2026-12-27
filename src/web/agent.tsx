@@ -9,6 +9,7 @@
  * The agent and quest pages each load agent.css for their own route.
  */
 import { Button } from "./game/kit.tsx"
+import { FullThread } from "./game/full-thread.tsx"
 import agentCss from "./agent.css" with { type: "text" }
 import {
   memo,
@@ -905,6 +906,7 @@ function QuestionPanel({
 export type AgentViewProps = {
   /** Transcript page data; omit while initially loading. */
   data?: AgentTranscriptPage
+  threadUrl?: string
   loading?: boolean
   error?: string
   onRetry?: () => void
@@ -950,6 +952,7 @@ export type AgentViewProps = {
 
 export function AgentView({
   data,
+  threadUrl,
   loading,
   error,
   onRetry,
@@ -1224,22 +1227,25 @@ export function AgentView({
             </div>
           </div>
 
-          <dl className="ag-meta">
-            {modelLabel && (
+          <div className="ag-context">
+            <dl className="ag-meta">
+              {modelLabel && (
+                <div>
+                  <dt>Model</dt>
+                  <dd><code title={agent.model}>{modelLabel}</code></dd>
+                </div>
+              )}
               <div>
-                <dt>Model</dt>
-                <dd><code title={agent.model}>{modelLabel}</code></dd>
+                <dt>Server</dt>
+                <dd>{agent.server}</dd>
               </div>
-            )}
-            <div>
-              <dt>Server</dt>
-              <dd>{agent.server}</dd>
-            </div>
-            <div>
-              <dt>Time</dt>
-              <dd><Duration started={agent.started} ended={agent.ended} now={now} /></dd>
-            </div>
-          </dl>
+              <div>
+                <dt>Time</dt>
+                <dd><Duration started={agent.started} ended={agent.ended} now={now} /></dd>
+              </div>
+            </dl>
+            {threadUrl && <FullThread key={threadUrl} url={threadUrl} title={title} />}
+          </div>
 
           {agent.why && (
             <p className="ag-why" role="status">{agent.why}</p>
@@ -1257,7 +1263,7 @@ export function AgentView({
         >
           <div ref={streamRef} className="ag-stream">
             {goneCite && onDismissGoneCite && <CiteGoneBanner cite={goneCite} onClose={onDismissGoneCite} />}
-            <p className="ag-quiet">Single commands and edits are not shown here.</p>
+            {!threadUrl && <p className="ag-quiet">Single commands and edits are not shown here.</p>}
 
             {data.gone && (
               <div className="ag-banner" data-kind="kept" role="status">
@@ -1970,6 +1976,7 @@ export function AgentPage({
   return <>
     <style>{agentCss}</style>
     <AgentView
+      threadUrl={url}
       data={data}
       loading={loading}
       error={error}

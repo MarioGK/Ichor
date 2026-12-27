@@ -5,6 +5,7 @@ import { all, get } from "../store.ts"
 import { supportsTask } from "../task-dispatch.ts"
 import { routeTask } from "../task-routing.ts"
 import type { Project, Quest, Task } from "../types.ts"
+import { uncoveredWorkers } from "../worker-demand.ts"
 import { readyTasks } from "./ready-tasks.ts"
 
 type Part = Pick<Task, "n" | "role" | "files" | "after">
@@ -12,7 +13,7 @@ type Part = Pick<Task, "n" | "role" | "files" | "after">
 /** A modest plan with distinct ownership can go directly to builders when
  * their current slots cover the ready order in at most two waves. */
 export function fitsParallelPlan(parts: readonly Part[], slots: number): boolean {
-  if (parts.length <= PARTS_MOST || parts.length > 8 || slots < 1) return false
+  if (parts.length <= PARTS_MOST || parts.length > FILES_MOST || slots < 1) return false
   const owned: string[] = []
   for (const part of parts) {
     if (part.role !== "builder" || !part.files?.length) return false
@@ -37,15 +38,44 @@ export function ownerPlanFitsWorkers(p: Project, q: Quest, parts: readonly (Part
     /\b(?:split|cut|break|divide)\b[^.!?\n]*\b(?:quests|campaign)\b/i.test(text))) return false
   if (!fitsParallelPlan(parts, parts.length)) return false
 
-  const models = new Set<string>()
+  // A prerequisite must finish in wave one and its dependents run in wave
+  // two. Independent edits can use either wave. The depth check above rules
+  // out chains that would require both waves for the same task.
+  const parents = new Set(parts.flatMap(part => part.after))
+  const workers = all("server").filter(s => !s.rented && takes(p, s))
+  const slots = new Map<string, number>()
+  for (const worker of workers) {
+    const capacity = agentsFitOn(worker)
+    slots.set("1:" + worker.id, capacity)
+    slots.set("2:" + worker.id, capacity)
+  }
+  const options: string[][] = []
+  const compatible = new Map<string, string[]>()
   for (const part of parts) {
     const route = routeTask(p, part, q)
     if ("wait" in route) return false
-    models.add(route.model)
+    let ids = compatible.get(route.model)
+    if (!ids) {
+      ids = workers.filter(s => supportsTask(s, route.model)).map(s => s.id)
+      compatible.set(route.model, ids)
+    }
+    const waves = part.after.length ? ["2:"] : parents.has(part.n) ? ["1:"] : ["1:", "2:"]
+    options.push(waves.flatMap(wave => ids.map(id => wave + id)))
   }
-  // Only currently eligible owned workers count. An available rental is a
-  // bonus at dispatch, never a reason to expect this plan to run quickly.
-  const slots = all("server").filter(s => !s.rented && takes(p, s) && [...models].every(model => supportsTask(s, model)))
-    .reduce((sum, s) => sum + agentsFitOn(s), 0)
-  return fitsParallelPlan(parts, slots)
+  return uncoveredWorkers(options, slots) === 0
+}
+
+// The general parser can recover older plans by dropping invalid entries.
+// Only use the wider first-plan path when every task and dependency survived.
+export function intactPlan(raw: unknown, parts: readonly Part[]) {
+  if (!Array.isArray(raw) || raw.length !== parts.length) return false
+  const numbers = new Map(raw.map((item, i) => [Number(item?.n), parts[i]!.n]))
+  if (numbers.size !== parts.length || [...numbers.keys()].some(n => !Number.isSafeInteger(n) || n < 1)) return false
+  return raw.every((item, i) => {
+    const after = item?.after ?? []
+    return Array.isArray(after) && after.every(n => {
+      const id = numbers.get(Number(n))
+      return id !== undefined && parts[i]!.after.includes(id)
+    })
+  })
 }

@@ -1,3 +1,4 @@
+import { parallelPlan, repairFailure } from "./quest-skills.ts"
 import { HUMAN_INPUT_RULE } from "./human-input.ts"
 import { makesNone } from "./leftovers.ts"
 /** What the agents are told. Short on purpose: they are good models. */
@@ -6,7 +7,7 @@ import { answeredQuestions } from "./answer-repeat.ts"
 export { answeredQuestions }
 import { campaignContext, canCut, SPLIT_MAX, type TooBig } from "./campaign.ts"
 import { finishedChecks, KEEP_RULE } from "./proof-scope.ts"
-import { campaignForJudge, campaignForLeader, campaignForParty, CUT_FORM, ownWords, PARALLEL_BUILDERS, QUEST_SCOPE, splitInstructions, type CampaignPeer } from "./cut.ts"
+import { campaignForJudge, campaignForLeader, campaignForParty, CUT_FORM, ownWords, QUEST_SCOPE, splitInstructions, type CampaignPeer } from "./cut.ts"
 import { allow, allowedFor, deepSeek } from "./models.ts"
 import { clip as oneLine } from "./proven.ts"
 import { formatProveList } from "./proving.ts"
@@ -255,7 +256,7 @@ const ownWordsOf = (q: Pick<Quest, "words" | "part" | "whole">): string[] | unde
 }
 
 const PLAN_RULES = `A review or question: only scouts, side by side ("after" []) if several are wanted; no own opinion in briefs; Ichor adds the summary task. For a requested model use its permitted card if available. Report any mismatch in "assumed".
-${PARALLEL_BUILDERS}
+${parallelPlan}
 Scope each scout to a specific question and sources. For every edit, including test code, list concrete repository paths in "files". State any required tool outputs in "brief" and the observable result in "done_means". Keep visual inspection separate from routine code work.
 Never forbid in a brief or done_means files that have to follow the change (tests, lists, lock files).
 For prerequisites already named in the wish or dependencies, give a complete actionable plan now. Assume their changes will land and tell builders what to inspect first. Ichor holds implementation until delivery. Only answer \`{"waits":[N]}\` without a plan for a new, unavoidable prerequisite whose files exist only on another open quest's branch (origin/ichor/qN). Name three at most, and only those without which not one task can be written. Two quests that change the same files are no reason to wait: Ichor joins them.
@@ -392,7 +393,7 @@ ${json(planJson(p, smaller ? PLAN_JSON.replace('"ask":false', '"rest":"","movedF
 /** Writing is what agents do side by side. What fills the servers happens in one place, once. */
 const proofObjects = 'Use up to six objects in "proof". Give each command its own {"run":"command","why":"what it verifies"} object. Use [] for no additional checks.'
 
-export const ONLY_WRITE = `Only write: code and the tests that prove it. Do not install packages, compile, check types, start a server or a browser, or run any test, not even one. Other tasks are being written at the same moment; Ichor puts all of them together, then compiles and tests everything once, and tells you here what failed in your part. So read twice instead: the code you call, the types you use, and at the end your whole diff, line by line.`
+export const ONLY_WRITE = `Write code and tests only. Do not install packages, compile, check types, start servers or browsers, or run tests. Ichor runs checks once after joining all edits. Verify called APIs, types and your full diff before pushing.`
 
 export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; questBranch?: string; parked?: boolean; conflict?: string; afterQuests?: number[]; before: string[]; files: string; known?: string; needsProof?: boolean; campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[]; history?: string }) => {
   const questBranch = x.questBranch ?? x.base.replace(/^origin\//, "")
@@ -477,6 +478,7 @@ Done means: ${t.done_means}
 ${part("Proof Ichor will run:", proveList)}${part("Keep these passing:", fullBullets(q.plan?.tests))}${part("Questions already answered:", answeredQuestions(q))}${part("Repaired earlier, must not come back:", fullBullets(earlier))}${part("Files:", bullets(files))}${part("What each side wanted:", wanted)}${part("Added:", bullets(x.added))}${part("Files sent:", x.mediaFiles)}${part("Unfinished work:", parked)}${part("Previous try failed:", t.why && !t.brief.includes(t.why) ? t.why : undefined)}
 ${ONLY_WRITE}
 ${proofObjects}
+${repairFailure}
 Smallest change only. If you change a rule or a prompt, measure again what it was measured by: name that command in "proof", and Ichor runs it.${mergeCheck}${proofLine ? `\n${proofLine}` : ""}
 Commit and push: git push -u origin HEAD:${x.branch} (no other branch).
 ${ASK_RULE}

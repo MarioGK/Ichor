@@ -92,8 +92,24 @@ export const titles = {
 /** How T3 Code says that it knows a project already, which is what we want. The words changed with 0.1.19: that stopped 17 quests on 26 December 2026. */
 export const THERE = `*ProjectAlreadyExists*|*"project already exists"*`
 
-/** The project is on the server, with the newest commits. Starts side by side share one clone, so one at a time fetches. */
+// Share only starts submitted together. A later start may need a commit
+// pushed during the fetch, so never cache an in-flight result across turns.
+const refreshBatch = new Map<string, Promise<void>>()
 export async function ready(s: Server, p: Project, register = false, attempts = 3) {
+  if (register) {
+    refreshBatch.clear()
+    return prepareRepository(s, p, true, attempts)
+  }
+  const batch = JSON.stringify([s.id, s.ssh, s.rented?.instance, p.id, p.url, p.name, attempts])
+  const existing = refreshBatch.get(batch)
+  if (existing) return existing
+  if (!refreshBatch.size) queueMicrotask(() => refreshBatch.clear())
+  const pending = prepareRepository(s, p, false, attempts)
+  refreshBatch.set(batch, pending)
+  return pending
+}
+
+async function prepareRepository(s: Server, p: Project, register: boolean, attempts: number) {
   const key = `${s.id} ${p.id}`
   if (register) known.delete(key)
   const script = `set -e; export GIT_TERMINAL_PROMPT=0; ${FOLDER}; mkdir -p "$HOME/ichor/projects"

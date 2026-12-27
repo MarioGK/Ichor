@@ -179,10 +179,8 @@ if (!automationPaused) {
 
 /** Checks the same workspace rights as POST /media in src/main.ts. */
 function checkTarget(me: Me, project: string | undefined): Response | undefined {
-  if (project === undefined) {
-    return me.owner ? wrong(400, "Say which workspace this file is for.") : wrong(403, access.NOT_HERE)
-  }
-  if (!access.belongs(me, project)) {
+  // Private plan attachments have no workspace. Check the owner again on every resume.
+  if (project === undefined ? !me.owner : !access.belongs(me, project)) {
     return wrong(403, access.NOT_HERE)
   }
 }

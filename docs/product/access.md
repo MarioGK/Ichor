@@ -23,6 +23,8 @@ Open the workspace you want to share, then go to **Settings → People**. The gl
 
 The [workspace routes](../../src/web/routes.ts) apply the same access checks to [old bookmarks](../../deploy/tests/workspace-home.ts) and new links. Only the global owner sees [private priorities](../../deploy/tests/workspace-priorities.ts) and God follow-ups. Each sender sees only their own [pending messages](conversation.md#what-happens-after-send) in the current workspace.
 
+Only the global owner can open [Full thread](fleet.md#reading-a-full-thread), including tool inputs and results. The [agent route](../../src/agents/route.ts) resolves a recorded quest run or God turn on the server. Knowing a thread ID, sharing the chat or owning the project does not grant access. Check [transcript permissions](../../deploy/tests/agents.ts).
+
 The global owner’s review and delivery recovery lists do not change who can open a quest, see its proof or approve release. [Historical records](../../deploy/tests/retired-city-storage.ts) keep their saved data. The [member view](../../src/member.ts) omits obsolete layout fields.
 
 Keep secrets in the appropriate settings. Each person has their own drafts and read positions. A member speaks through a separate God thread with restricted context. The shared conversation carries messages between the threads. Private instructions, machine addresses and keys stay out of member context.

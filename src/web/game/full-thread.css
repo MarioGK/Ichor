@@ -1,0 +1,99 @@
+.gk-sheet:has(.full-thread) {
+  width: min(760px, 100%);
+  height: 100%;
+}
+
+.gk-sheet-body:has(.full-thread) {
+  padding: 0;
+  overflow: hidden;
+  background: var(--ground);
+}
+
+.gk-sheet-foot:has([data-thread-tools]) {
+  justify-content: space-between;
+}
+
+.gk-sheet-foot [data-thread-tools][aria-pressed="true"] {
+  background: var(--raise);
+  border-color: var(--text-2);
+}
+
+.gk-sheet-body > .full-thread {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  padding: var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.full-thread > * + * {
+  margin-top: var(--space-4);
+}
+
+.full-thread header,
+.full-thread summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--size-3);
+}
+
+.full-thread time {
+  margin-left: auto;
+  flex: none;
+  color: var(--dim);
+  font-size: var(--size-1);
+}
+
+.full-thread article {
+  padding: var(--space-2) var(--space-3);
+}
+
+.full-thread [data-entry-role="user"] {
+  background: var(--mine);
+  border-left: 2px solid var(--mine-seam);
+}
+
+.full-thread .thread-text,
+.full-thread pre {
+  margin: var(--space-2) 0 0;
+  font: var(--size-4)/1.6 var(--font-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
+.full-thread details {
+  background: var(--plate);
+  border: 1px solid var(--seam);
+}
+
+.full-thread details + details {
+  margin-top: var(--space-1);
+}
+
+.full-thread summary {
+  padding: var(--space-2) var(--space-3);
+  min-height: var(--tap);
+  cursor: pointer;
+  list-style: none;
+}
+
+.full-thread summary::-webkit-details-marker { display: none }
+.full-thread summary svg { flex: none }
+.full-thread details[open] summary svg { transform: rotate(180deg) }
+
+.full-thread pre {
+  margin: 0;
+  padding: var(--space-3);
+  border-top: 1px solid var(--seam);
+  font: var(--size-3)/1.5 var(--mono);
+}
+
+.full-thread [role="alert"] {
+  display: grid;
+  gap: var(--space-3);
+  color: var(--bad-bright);
+}

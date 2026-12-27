@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@pierre/diffs": "1.7.3",
-    "@terrascale/sdk": "./vendor/terrascale-sdk-46f4d2440f1666fb.tgz",
+    "@terrascale/sdk": "./vendor/terrascale-sdk-847dd9fb29210f93.tgz",
     "fast-xml-parser": "^5.12.2",
     "fflate": "^0.8.4",
     "file-type": "^22.4.0",
