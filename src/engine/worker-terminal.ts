@@ -1,5 +1,5 @@
 /** A deadline ends Ichor's wait. The remote worker may still own its checkout. */
-import { QUEUED_TURN } from "../status/shared.ts"
+import { QUEUED_TURN, UNVERIFIED_SLEEP } from "../status/shared.ts"
 import type { Wait } from "../models.ts"
 import { worker } from "../server-role.ts"
 import { run } from "../servers.ts"
@@ -24,6 +24,12 @@ const available = (s: Server | undefined, p: Project): s is Server => !!s?.load?
 const probes = new WeakMap<Run, { origin: string; until: number; queued?: boolean; read: Promise<string | undefined> }>()
 
 export function queuedWait(t: KeptTask): Wait | undefined {
+  if (t.parked?.verifyTerminal && t.run?.ended && !t.workerStart) {
+    const q = get("quest", t.quest), project = q && get("project", q.project)
+    const rental = get("server", t.run.server)?.rented
+    if (project && rental?.state === "asleep" && rental.project === project.id)
+      return sleepingCopy(project, t) ? undefined : { ...previousWorkerWait, wait: UNVERIFIED_SLEEP }
+  }
   const probe = t.run && probes.get(t.run)
   if (probe?.queued && probe.until > Date.now()) return { ...previousWorkerWait, wait: QUEUED_TURN }
 }

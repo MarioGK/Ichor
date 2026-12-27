@@ -2,7 +2,7 @@ import { limitHit } from "../models.ts"
 import { limitModelOf } from "../small.ts"
 import { sleepingCopy } from "../worker-backup.ts"
 import { readableWorker, terminalRevision } from "./worker-terminal.ts"
-import { effectiveHeard } from "../ask-run.ts"
+import { canCarryWords, effectiveHeard } from "../ask-run.ts"
 import { unheard, unsentAnswerForThread } from "../ask.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { sending } from "../thread-sending.ts"
@@ -360,7 +360,8 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       if (!owner.stall || !t.run || t.state !== "running" || !claim?.token || claim.phase !== "preserving" ||
           claim.thread !== owner.item.thread || claim.started !== owner.item.started ||
           !Number.isSafeInteger(claim.attempts) || claim.attempts < 0 || claim.attempts >= 3 ||
-          t.run.toolAsking || t.run.asked?.state === "sending" || unheard(q, effectiveHeard(t, t.run)).length)
+          t.run.toolAsking || t.run.asked?.state === "sending" ||
+          (unheard(q, effectiveHeard(t, t.run)).length && !canCarryWords(q, t, t.run)))
         return blocked("No confirmed recovery claim and matching provider stall.")
       await confirmWrite("task", t.id)
       if (!same()) return blocked(changed)

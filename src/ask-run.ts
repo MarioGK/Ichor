@@ -125,6 +125,16 @@ export function effectiveHeard(t: AskEngineTask | undefined, run: Run): Run {
   return run
 }
 
+/** These words are still in the durable quest and will be included in a
+ * verified replacement's prompt. Never acknowledge them on a failed turn. */
+export function canCarryWords(q: Quest, t: AskEngineTask, r: Run) {
+  const server = get("server", r.server)
+  const heard = effectiveHeard(t, r).heard
+  return t3.rentalTask(r, server) && server?.rented?.project === q.project && server.rented.state === "awake" &&
+    heard !== undefined && heard >= (q.wordsCut ?? 0) && !r.toolAsking && r.asked?.state !== "sending" &&
+    !(q.help?.pending?.do === "owner" && q.help.case?.thread === r.thread)
+}
+
 function applyStamp(stored: KeptRun, patch: RunStamp): KeptRun {
   let next: KeptRun = {
     ...stored,
@@ -1055,6 +1065,10 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       if (pendingWords.length > 0) {
         const heldForOwner = curSlot.q.help?.pending?.do === "owner" && curSlot.q.help.case?.thread === r.thread
         if (curSlot.q.state === "paused" || curSlot.run.toolAsking || heldForOwner) return { handled: true }
+        // A queued T3 turn can be stranded behind a provider failure. Let
+        // the task process quota and progress evidence while the words wait.
+        if (target.who === "task" && l.state === "busy" && t3.rentalTask(r))
+          return { handled: false, q: curSlot.q, task: curSlot.task, run: curSlot.run, look: l }
         await sendUnheard(curSlot.q, target, curSlot.run)
         return { handled: true }
       }
