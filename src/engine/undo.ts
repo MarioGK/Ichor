@@ -1,4 +1,5 @@
 /** A live quest is taken back, or brought in again. */
+import type { QuestDecision } from "../quest-decision.ts"
 import { canCopyQuest } from "../member-privacy.ts"
 import * as liveTry from "../live-try.ts"
 import { bringBack, takeBack } from "../takeback.ts"
@@ -18,9 +19,11 @@ import { fails, once } from "../quests.ts"
 // --- The owner takes a live quest back ---
 
 /** The orders about a quest that is live. Nothing is taken out without the owner's "yes" to what was found, and "quest" only posts a new one. */
-export function takeItBack(q: Kept, text: string) {
+export function takeItBack(q: Kept, text: string, decision?: QuestDecision) {
+  if (decision && fresh(q) !== q) return
+  const events = decision ? [{ what: "decision" as const, decision }] : []
   const u = q.undo
-  const go = (undo: Undo | undefined) => { fails.delete(`undo ${q.id}`); writeQuest(q, { undo }) }
+  const go = (undo: Undo | undefined) => { fails.delete(`undo ${q.id}`); writeQuest(q, { undo }, ...events) }
   if (text.startsWith("repair\n")) {
     const words = text.slice(7).trim()
     if (u?.state === "taken" && q.state === "stopped" && words) go({ ...u, state: "bringing", at: Date.now(), why: undefined, words })
@@ -35,7 +38,7 @@ export function takeItBack(q: Kept, text: string) {
     if (!p || p.archived || madeOf(q, quests_)) return
     const named = (o: Kept) => canCopyQuest(o) ? o : { ...o, title: "" }
     const made = post(p, { ...outQuest(named(q), liveMates(q, quests_.map(named))), by: q.by, hero: q.hero })
-    writeQuest(fresh(q) ?? q, { train: { ...q.train, made: made.n }, undo: { ...u, made: made.n } })
+    writeQuest(fresh(q) ?? q, { train: { ...q.train, made: made.n }, undo: { ...u, made: made.n } }, ...events)
   }
 }
 
