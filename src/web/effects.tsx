@@ -102,7 +102,7 @@ function pauseEffects() {
   mounting?.disconnect()
   submitted = undefined
   const waiting = stage?.takeWaiting() ?? []
-  stage?.cancelActive()
+  stage?.cancelActive("foreground-pause")
   for (const m of [...waiting, ...loading.splice(0)]) {
     if (m.delivery && m.questIds?.some(id => pendingDeliveries.some(d => d.id === id))) {
       for (const id of m.questIds) {
