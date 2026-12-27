@@ -374,6 +374,8 @@ export type SavedFile = {
 export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
+  routineModel?: string
+  routineLaunch?: { server: string; branch: string; title: string; model: string }
   id: string
   /** The workspace whose God is meant. */
   project: string
@@ -1034,6 +1036,8 @@ export type Media = { id: string; name: string; type: string; size: number; by: 
 
 /** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
 export type Routine = {
+  routineModel?: string
+  routineLaunch?: { server: string; branch: string; title: string; model: string }
   id: string
   project: string
   kind: "tidy" | "improve" | "fresh" | "threads"
@@ -1058,7 +1062,7 @@ export type Routine = {
 
 export type When = { days: number[]; at: string } | { days: number[]; every: number; from?: string; to?: string }
 /** One recurring wish of the owner, sent to the workspace's God on schedule. */
-export type Habit = { id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
+export type Habit = { model?: string; id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
 
 export type TodoWhen = { now: true } | { at: number } | { after: string } | { with: string }
 export type TodoDueWhy = "now" | "time" | "live" | "stopped" | "old"
@@ -1095,6 +1099,7 @@ export type SchedulePlace = { waits?: { since: number; why: string }; skipped?: 
 export type ScheduleOwn = { at: number; quiet: number; days: number; why?: string }
 /** One built-in schedule owned by Ichor: memory tightening, learning, or clearing away threads. */
 export type Schedule = {
+  model?: string
   id: ScheduleId
   on: boolean
   tz: string
