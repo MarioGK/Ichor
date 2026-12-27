@@ -74,6 +74,11 @@ import { etaSeenRef } from "${REPO}/src/web/eta-seen.ts"
 import { counts } from "${REPO}/src/web/counts.ts"
 import { questGlance } from "${REPO}/src/web/game/glance.ts"
 import { formatEtaBrief } from "${REPO}/src/web/game/chat/helpers.ts"
+import { useLiveStore } from "${REPO}/src/web/live.ts"
+
+const owner = { id: "owner-compact", name: "Owner", email: "owner@example.invalid", role: "owner", at: 1 }
+const storeState = useLiveStore.getState()
+useLiveStore.setState({ me: owner, state: "open", snap: { ...storeState.snap, me: owner, state: "open", seen: false } })
 
 const qA = quests.find(q => q.id === "q-working")!
 const qATasks = tasks.filter(t => t.quest === qA.id)
@@ -367,23 +372,26 @@ try {
         "({ same: document.querySelector('.gb-row-eta') === window.__node, observers: window.__io.countFor(window.__node) })",
       )
       need(revised.same === true, "board revision must keep the numeric span node")
-      need(revised.observers === 1, `revised board row must replace its observer: ${JSON.stringify(revised)}`)
+      need(revised.observers === 0, `completed board quest revision must not attach another observer: ${JSON.stringify(revised)}`)
       await page.eval("window.__io.trigger(window.__node, true)")
-      await waitRequests(3, "revised board row")
-      need(requests[2]?.quest === meta.questA && requests[2]?.form === "short" && requests[2]?.text === meta.revShort,
-        `revised board row reported wrong wording: ${JSON.stringify(requests[2])}`)
+      await settle()
+      need(requests.length === 2, `completed board quest must not report a later revision: ${JSON.stringify(requests)}`)
     }
 
-    // 3. Chat row reuse and revision on the same DOM node.
+    // 3. Chat row reuse, revised wording as the first observation, and no later replacement.
     {
       const meta = await fresh()
-      await render({ mode: "chat", ids: [meta.questA], usual: "full" })
-      await page.waitFor("!!document.querySelector('.gchat-qrow-main .gchat-qrow-eta')", { label: "chat row eta" })
+      need(meta.revShort && meta.revShort !== meta.baseShort, `chat revision must change displayed short wording: ${meta.baseShort} -> ${meta.revShort}`)
+      await render({ mode: "chat", ids: [meta.questA], usual: "full", now: meta.revNow })
+      await page.waitFor(
+        `document.querySelector('.gchat-qrow-main .gchat-qrow-eta')?.textContent === ${JSON.stringify(meta.revShort)}`,
+        { label: "chat row revised eta" },
+      )
       const first = await page.eval<string>("(() => { window.__chatNode = document.querySelector('.gchat-qrow-main .gchat-qrow-eta'); return window.__chatNode.textContent })()")
-      need(first === meta.baseShort, `chat row displayed wrong wording: ${JSON.stringify(first)} vs ${JSON.stringify(meta.baseShort)}`)
+      need(first === meta.revShort, `chat row displayed wrong revised wording: ${JSON.stringify(first)} vs ${JSON.stringify(meta.revShort)}`)
       await page.eval("window.__io.trigger(window.__chatNode, true)")
       await waitRequests(1, "visible chat row")
-      need(requests[0]?.quest === meta.questA && requests[0]?.form === "short" && requests[0]?.text === meta.baseShort,
+      need(requests[0]?.quest === meta.questA && requests[0]?.form === "short" && requests[0]?.text === meta.revShort,
         `chat observation wrong: ${JSON.stringify(requests[0])}`)
 
       await render({ mode: "chat", ids: [meta.questB], usual: "full" })
@@ -401,20 +409,19 @@ try {
       need(requests[1]?.quest === meta.questB && requests[1]?.form === "short" && requests[1]?.text === meta.otherShort,
         `reused chat row reported wrong quest/text: ${JSON.stringify(requests[1])}`)
 
-      await render({ mode: "chat", ids: [meta.questA], usual: "full", now: meta.revNow })
+      await render({ mode: "chat", ids: [meta.questA], usual: "full" })
       await page.waitFor(
-        `document.querySelector('.gchat-qrow')?.dataset.quest === ${JSON.stringify(meta.questA)} && document.querySelector('.gchat-qrow-main .gchat-qrow-eta')?.textContent === ${JSON.stringify(meta.revShort)}`,
-        { label: "chat row revised wording" },
+        `document.querySelector('.gchat-qrow')?.dataset.quest === ${JSON.stringify(meta.questA)} && document.querySelector('.gchat-qrow-main .gchat-qrow-eta')?.textContent === ${JSON.stringify(meta.baseShort)}`,
+        { label: "chat row later revision wording" },
       )
       const revised = await page.eval<Rendered>(
         "({ same: document.querySelector('.gchat-qrow-main .gchat-qrow-eta') === window.__chatNode, observers: window.__io.countFor(window.__chatNode) })",
       )
       need(revised.same === true, "chat revision must keep the numeric span node")
-      need(revised.observers === 1, `revised chat row must replace its observer: ${JSON.stringify(revised)}`)
+      need(revised.observers === 0, `completed chat quest revision must not attach another observer: ${JSON.stringify(revised)}`)
       await page.eval("window.__io.trigger(window.__chatNode, true)")
-      await waitRequests(3, "revised chat row")
-      need(requests[2]?.quest === meta.questA && requests[2]?.form === "short" && requests[2]?.text === meta.revShort,
-        `revised chat row reported wrong wording: ${JSON.stringify(requests[2])}`)
+      await settle()
+      need(requests.length === 2, `completed chat quest must not report a later revision: ${JSON.stringify(requests)}`)
     }
 
     // 4. Guest, unknown, synthesized fallback, and aggregate next-live text never create observations.
@@ -492,14 +499,10 @@ try {
 
       await render({ mode: "full", full: meta.baseFull })
       await page.waitFor(`document.querySelector('#eta-full')?.textContent === ${JSON.stringify(meta.baseFull)}`, { label: "valid full node" })
-      need(await page.eval<number>("window.__io.count()") === 1, "valid full text must watch one node")
-      await page.eval("window.__io.triggerAll(true)")
-      await waitRequests(2, "full after compact")
-      need(requests[1]?.quest === meta.questA && requests[1]?.form === "full" && requests[1]?.text === meta.baseFull,
-        `full observation wrong: ${JSON.stringify(requests[1])}`)
+      need(await page.eval<number>("window.__io.count()") === 0, "a later full promise for the same quest must not attach another observer")
       await page.eval("window.__io.triggerAll(true)")
       await settle()
-      need(requests.length === 2, `duplicate full visibility must not observe again: ${JSON.stringify(requests)}`)
+      need(requests.length === 1, `a later full promise must keep the first short observation: ${JSON.stringify(requests)}`)
     }
   })
   console.log("ETA compact board and chat observations passed (visible-only, reused rows, identical wording, revisions, exclusions, compact-first then full).")
