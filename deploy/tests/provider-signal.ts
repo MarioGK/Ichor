@@ -1,12 +1,18 @@
 import assert from "node:assert/strict"
 import { Database } from "bun:sqlite"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { python } from "../live-kit.ts"
 import type { ProviderSignal } from "../../src/provider-signal.ts"
 
 // As in hear.ts, isolate even login shells from the real worker and its T3 database.
 const dir = process.env.PROVIDER_FIXTURE
 if (!dir) {
+  // Resolve home-dependent launchers before isolation. Both lookups run python3 through bash -lc.
+  const py = python()
+  assert.ok(py, "Provider signal checks require Python 3")
   const root = mkdtempSync("/tmp/ichor-provider-")
+  symlinkSync(py, root + "/python3")
+  writeFileSync(root + "/.bash_profile", 'export PATH="$HOME:$PATH"\n')
   const child = Bun.spawn([process.execPath, import.meta.path], {
     env: { HOME: root, PATH: process.env.PATH!, ICHOR_TEST: "1", ICHOR_HOME: root + "/ichor",
       PROVIDER_FIXTURE: root, T3CODE_HOME: root + "/t3" },
