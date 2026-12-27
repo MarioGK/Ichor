@@ -82,8 +82,11 @@ try {
     await page.keys(wish)
     // Open the model picker inside the native New routine dialog and choose the exact Flash route.
     await page.eval(`${modelTrigger}.click()`)
-    await page.waitFor(`!!${picker}`, "Model picker must render inside the open New routine dialog")
-    await page.waitFor(`${picker}.textContent?.includes("CLI Proxy") && ${picker}.textContent?.includes("direct")`, "Distinct OpenCode Flash account routes must stay separate")
+    await page.waitFor(`!!${picker}`, { label: "Model picker inside the open New routine dialog" })
+    await page.waitFor(`["CLI Proxy", "direct"].every(account =>
+      [...${picker}.querySelectorAll('.mp-row .mp-provider')]
+        .some(provider => provider.textContent.trim() === "via OpenCode Go (" + account + ")"))`,
+      { label: "Separate CLI Proxy and direct Flash rows in the routine picker" })
     const hasManual = await page.eval(`!!${manualInput}`)
     if (!hasManual) {
       await page.eval(`${anotherToggle}.click()`)
