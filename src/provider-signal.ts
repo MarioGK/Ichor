@@ -20,6 +20,6 @@ export function providerSignal(value: unknown, runs?: number): ProviderSignal | 
   if (reason === "HTTP 429" || reason === "Provider quota" || reason === "Provider retry") signal.reason = reason
   if (retryAt && Number.isSafeInteger(retryAt) && retryAt > at) signal.retryAt = retryAt
   if (repeats && Number.isSafeInteger(repeats) && repeats > 0) signal.repeats = repeats
-  if (kind === "stalled" && (!signal.retryAt || (signal.repeats ?? 0) < 2)) return
+  if (kind === "stalled" && (!signal.retryAt || signal.retryAt - at < 1_799_000 || (signal.repeats ?? 0) < 2)) return
   return signal
 }

@@ -10,6 +10,7 @@ import { isApprovalRequest } from "./pending.ts"
 import { groupLine } from "./groups.ts"
 import { providerScript, providerSignal, type ProviderSignal } from "./provider-signal.ts"
 import * as hear from "./hear.ts"
+import { pollRental } from "./rent-status.ts"
 import { optionFor } from "./catalog.ts"
 import { disabledForProject, LIMIT, modelFailure } from "./models.ts"
 export { disabledForProject } from "./models.ts"
@@ -253,6 +254,7 @@ export type ThreadMessage = {
 }
 
 type ShownThread = {
+  activeRunId?: string | null
   threadId?: string
   projectId?: string
   title?: string
@@ -283,6 +285,12 @@ export type ThreadShown = {
   error?: unknown
 }
 
+/** Ownership needs a fresh, strict show, never the cached worker feed. */
+export async function writerDetails(s: Server, id: string, observe = false) {
+  const d = await show(s, id, 1, 20_000, true, observe)
+  if ("thread" in d && d.thread.threadId === id && Array.isArray(d.messages)) return d
+}
+
 async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict = false, observe = false): Promise<ThreadShown | Ran> {
   // One remote request, with optional read-only evidence after a successful show.
   const command = `"$T3" thread show "$ID" --messages "$N" --json`
@@ -294,9 +302,17 @@ async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict
   const d = read(split < 0 ? r.out : r.out.slice(0, split)) as ThreadShown | undefined
   if (d?.thread && observe) {
     const evidence = split < 0 ? undefined : read(r.out.slice(split + marker.length))
+    // Check identity before the allowlist drops projection-only fields.
+    if (strict && evidence?.runId !== undefined && evidence.runId !== d.thread.activeRunId) return r
     d.provider = !d.thread.threadId || d.thread.threadId === thread ? providerSignal(evidence, d.thread.runCount) : undefined
   }
   return d?.thread && (!strict || (r.ok && !r.lost && !d.error)) ? d : r
+}
+
+/** Strict, uncached observation for the read-only worker audit. */
+export async function inspectWorkerTurn(s: Server, thread: string) {
+  const d = await show(s, thread, 1, 20_000, true, true)
+  if ("thread" in d && d.thread.threadId === thread) return d
 }
 
 export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: boolean; why: string }
@@ -353,7 +369,7 @@ export class WorkerStartUnknown extends Error {
   }
 }
 
-type WorkerIdentity = { title: string; branch: string; model: string; questId?: string; key?: string }
+type WorkerIdentity = { title: string; branch: string; model: string; questId?: string; key?: string; phase?: string; token?: string }
 
 /** T3 scopes the list by checkout path. Its internal project UUID is not Ichor's project id. */
 export async function findWorkerStart(s: Server, p: Project, x: WorkerIdentity): Promise<Run | null | undefined> {
@@ -473,8 +489,15 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
   }
   const effort = ((s.rented || s.proxied) && rentedName(x.model)?.effort) || level
   const { key } = splitModel(x.model)
+  // Use the original worker clock for an exact durable launch match. This
+  // bounds first-turn evidence even on legacy intents without a dated token.
+  const now = Date.now(), task = x.key && /^ichor\/q\d+-\d+-/.test(x.branch)
+  const created = task && Date.parse(match.createdAt ?? "") || 0
+  const submitted = task && x.phase === "submit" && x.token && /^[a-f0-9]{24}$/.test(x.token)
+    ? Number.parseInt(x.token.slice(0, 12), 16) : 0
+  const since = Math.max(created, submitted)
   return { server: s.id, thread: id, link: match.link, branch: x.branch,
-    model: effort ? `${key}:${effort}` : key, started: Date.now() }
+    model: effort ? `${key}:${effort}` : key, started: since > 0 && since <= now ? since : now }
 }
 
 /** A thread with this title on this branch: the start of an earlier try that did get through. */
@@ -1199,7 +1222,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
           void (async () => {
             for (const end = Date.now() + 30 * 60_000; Date.now() < end;) {
               await new Promise<void>(r => { const t = setTimeout(r, 10_000); t.unref?.() })
-              const l = await look(stale)
+              const l = await look(stale, true)
               if (l.state === "done" || l.state === "failed") { await settle(stale, s); return }
             }
           })().catch(() => {})
@@ -1613,6 +1636,12 @@ export type Look = {
 }
 /** Gives a thread its next message. A busy thread gets it as its next turn. Carries sound attachments over MCP when given, falling back to words over CLI only after confirming the message did not arrive. */
 export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, extra?: SoundSendOptions | SendOpts) {
+  pollRental.invalidate(r.server, r.thread)
+  try { return await sendTurn(r, text, sOrOpts, extra) }
+  finally { pollRental.invalidate(r.server, r.thread) }
+}
+
+async function sendTurn(r: Run, text: string, sOrOpts?: Server | SendOpts, extra?: SoundSendOptions | SendOpts) {
   const s = sOrOpts && "id" in sOrOpts ? sOrOpts : at(r)
   const opts = sOrOpts && !("id" in sOrOpts) ? sOrOpts : extra && !("attachments" in extra) ? extra : undefined
   const sound = extra && "attachments" in extra ? extra : undefined
@@ -1661,7 +1690,15 @@ export async function send(r: Run, text: string, sOrOpts?: Server | SendOpts, ex
 
 /** What the server has said by itself, when it can be believed, else a real look at the thread. */
 export async function look(r: Run, fresh = false): Promise<Look> {
-  if (!serverOf(r)) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
+  const server = serverOf(r)
+  if (!server) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
+  if (server.rented) {
+    if (!fresh) return pollRental(server, r, () => reallyLook(r))
+    pollRental.invalidate(r.server, r.thread)
+    if (!server.on || server.rented.state !== "awake") return { state: "unknown", text: "", link: r.link }
+    try { return await reallyLook(r) }
+    finally { pollRental.invalidate(r.server, r.thread) }
+  }
   const h = !fresh && r.link ? hear.heard(r) : undefined
   if (h) return { ...(h.provider && { provider: h.provider }), state: h.state as "busy" | "done", text: h.state === "done" ? h.text! : "", link: r.link, runCount: h.runs }
   const before = hear.word(r), real = await reallyLook(r)
@@ -1673,6 +1710,9 @@ async function reallyLook(r: Run): Promise<Look> {
   const s = serverOf(r)
   if (!s) return { state: "failed", text: "", link: r.link, gone: "server", why: `The server ${r.server} is gone.` }
   const d = await show(s, r.thread, 1, 25_000, false, true)
+  if (s.rented && "thread" in d && d.thread.threadId !== undefined && d.thread.threadId !== r.thread) {
+    return { state: "unknown", text: "", link: r.link }
+  }
   if (!("thread" in d)) {
     const raw = said(d)
     const gone = GONE.test(raw)
@@ -1784,7 +1824,7 @@ export const stopTiming = { pollMs: 10_000, waitMs: 30 * 60_000 }
  */
 export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<void> {
   try {
-    const first = await look(r)
+    const first = await look(r, true)
     if (first.state === "unknown") {
       onSettled?.({ ok: false, why: first.why ?? "The server did not answer." })
       return
@@ -1811,7 +1851,7 @@ export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<
     try {
       for (const end = Date.now() + stopTiming.waitMs; Date.now() < end;) {
         await Bun.sleep(stopTiming.pollMs)
-        const l = await look(r)
+        const l = await look(r, true)
         if (l.state === "done" || l.state === "failed" || l.state === "asks") {
           const res = await settle(r)
           onSettled?.(res)
