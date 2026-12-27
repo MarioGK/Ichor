@@ -11,11 +11,12 @@ import type { Finding, Proof, Run } from "./types.ts"
 // same checkout must also go to a fresh Angel.
 export function candidate(q: Kept) {
   const t = q.tested
-  if (q.short || !t || !q.commit || q.commit !== q.provedCommit ||
+  if (q.short || !t || !Array.isArray(t.with) || !t.with.includes(q.n) ||
+      !q.commit || q.commit !== q.provedCommit ||
       !sameGitObjectFormat(q.commit, t.commit, t.tree) ||
       !validIchorTypecheck(q.proofs, t.commit, t.tree)) return
   const receipt = q.proofs!.find(p => p.id === ICHOR_TSC_ID)!.now!.key
-  return JSON.stringify([q.id, q.round, !!q.small, q.commit, t.commit, t.tree, t.ref, receipt])
+  return JSON.stringify([q.id, q.round, !!q.small, q.commit, t.commit, t.tree, t.ref, t.base, t.with, receipt])
 }
 
 export function currentReview(q: Kept, expected: Run | undefined = q.judge) {
