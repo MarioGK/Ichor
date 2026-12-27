@@ -1,20 +1,17 @@
 import { join } from "node:path"
 import { FLASH_ANGEL } from "../../src/model-sets.ts"
 import type { Kept } from "../../src/engine/kept.ts"
+import { flashBeta } from "../trial-flash-beta.ts"
 import { need } from "../trial-root.ts"
 import { byRole, json, type Agent, type Turn } from "../trial-t3.ts"
-import { catalogMod, defaultModels, dropAfterSend, freshLoad, scenario, type ScenarioContext, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
+import { defaultModels, dropAfterSend, scenario, type ScenarioContext, stuckMod } from "../trial-kit.ts"
 
 const image = { status: "failed" as const, error: 'unsupported tool output part type "input_image"; tool messages carry text only' }
 const proof = { run: "grep -qx Hello greeting.txt", why: "Check the greeting" }
 
 async function review(c: ScenarioContext, small: boolean, answer: Agent) {
-  c.store.save("server", { ...c.store.get("server", "beta-gods")!, ssh: "beta-gods", load: freshLoad() })
-  world.serverCapabilities = { "beta-gods": { providers: TRIAL_CAPABILITIES.providers.map(p =>
-    p.providerInstanceId !== "opencode" ? p : { ...p, models: [{ id: FLASH_ANGEL.slice("opencode/".length), label: "DeepSeek V4.1 Flash" }] },
-  ) } }
-  await catalogMod.refreshModels()
   const p = c.project({ models: { ...defaultModels, judge: FLASH_ANGEL } }, { "greeting.txt": "Old\n" })
+  await flashBeta(p.id)
   const calls: Turn[] = []
   c.agent(byRole({
     leader: json({ summary: "Change greeting.", tasks: [{ n: 1, title: "Greeting", role: "builder", brief: "Write Hello", files: ["greeting.txt"], proof: [proof], after: [] }] }),
@@ -50,9 +47,10 @@ await scenario("Flash verdict bounded recovery starts a fresh text-only review a
     if (!poisoned) { poisoned = t.thread; return image }
     return supported(t)
   })
+  // An assertion inside the fake provider becomes a failed launch and the engine retries it.
+  const retry = await c.waitUntil("second Flash review", () => calls[1])
+  need(retry.thread !== poisoned && /text[- ]only|only text/i.test(retry.message), "No fresh text-only instructions")
   const done = await c.waitFor(first.id, q => q.state === "delivered") as Kept
-  // Throwing from the provider itself would turn an old prompt into a stalled pickup.
-  need(calls[1]?.thread !== poisoned && /text[- ]only|only text/i.test(calls[1]?.message ?? ""), "No fresh text-only instructions")
   need(calls.length === 2 && done.judge?.thread === calls[1]?.thread && done.threads?.includes(poisoned), "Lost or reused poisoned thread")
   need(done.evidence?.[0]?.includes("greeting.txt") && done.passed === first.commit, "Missing independent verdict")
 })
@@ -65,6 +63,15 @@ await scenario("Flash verdict bounded recovery stops repeated image failures on 
   need(end.commit === first.commit && end.tested?.commit === first.tested?.commit && end.provedCommit === first.provedCommit, "Tested work changed")
   need(JSON.stringify(end.proofs) === JSON.stringify(first.proofs) && end.findings?.[0]?.text === "Earlier note" && end.shots?.[0]?.id === "prior", "Lost evidence")
   need(calls.every(t => end.threads?.includes(t.thread)), "Lost review history")
+})
+
+await scenario("Flash verdict bounded recovery counts vanished reviews toward the same commit limit", async c => {
+  const { first, calls } = await review(c, false, () => ({ status: "failed", error: "The thread is no longer available." }))
+  const end = await c.waitFor(first.id, q => q.state === "stuck" || calls.length > 3) as Kept
+  need(calls.length === 3 && new Set(calls.map(t => t.thread)).size === 3, "Vanished Flash reviews exceeded the budget or reused a thread")
+  need(end.state === "stuck" && !end.passed && end.flashFailures?.commit === first.commit &&
+    end.flashFailures?.count === 3 && !!end.flashFailures.stop && end.flashFailures.stop === end.why, "Missing persistent stop for vanished reviews")
+  need(stuckMod.onQuestStuck(end, "answer").mustAsk, "Automatic recovery could start a fourth review")
 })
 
 await scenario("Flash verdict bounded recovery rejects empty malformed and proofless replies across restart", async c => {

@@ -1,6 +1,7 @@
 /** Sanitized thread show and t3_thread_read activity fixtures at the CLI boundary. */
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
+import type { Kept } from "../../src/engine/kept.ts"
 import { flashImageFailure } from "../../src/flash-image-failure.ts"
 import { FLASH_ANGEL } from "../../src/model-sets.ts"
 
@@ -17,6 +18,8 @@ process.env.ICHOR_TEST = "1"
 delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 try {
+  // Load the engine through its entry point before part.ts enters the threads/turn cycle.
+  await import("../../src/quests.ts")
   const { byAgent } = await import("../../src/servers.ts")
   const { save } = await import("../../src/store.ts")
   const { look } = await import("../../src/t3.ts")
@@ -89,6 +92,23 @@ try {
   assert.ok(!JSON.stringify(retry).includes("private prompt"))
   assert.equal(textWork(retry, q), false)
   console.log("A rejected image made the worker retry require image support without saving private details.")
+  // An image rejection and a missing verdict already used two reviews of this commit.
+  const { unusable } = await import("../../src/engine/threads.ts")
+  const { fresh } = await import("../../src/engine/kept.ts")
+  const commit = "a".repeat(40)
+  const review: Kept = { ...q, id: "review-quest", n: 2, state: "judging", commit, judge: run, tries: 2,
+    threads: ["image", "empty"], flashFailures: { commit, count: 2, images: 1 } }
+  save("quest", review)
+  const vanished = await read({ error: "The thread is no longer available." })
+  assert.equal(vanished.gone, "agent")
+  unusable(review, "judge", run, vanished, "No verdict")
+  const stopped = fresh(review)!
+  assert.equal(stopped.state, "stuck")
+  assert.equal(stopped.flashFailures?.count, 3)
+  assert.equal(stopped.flashFailures?.images, 1)
+  assert.ok(stopped.flashFailures?.stop)
+  assert.equal(stopped.passed, undefined)
+  assert.deepEqual(stopped.threads, ["image", "empty", run.thread])
   byAgent.run = async () => ({ ok: false, out: "", err: "connection reset by peer" })
   assert.equal((await look(run, true)).state, "unknown")
   console.log("Flash image rejection preserved for current failed runs only, stale verdict excluded")
