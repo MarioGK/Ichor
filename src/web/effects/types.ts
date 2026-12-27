@@ -73,6 +73,10 @@ export type MomentDetail = {
   delivery?: boolean
   /** All quest IDs covered by a coalesced delivery batch. */
   questIds?: string[]
+  /** The delivered quest was a report instead of a code delivery. */
+  report?: boolean
+  /** The decision an `asks` moment waits for. */
+  decision?: "plan" | "release"
 }
 
 export type MomentInfo = {
