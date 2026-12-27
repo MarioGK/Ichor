@@ -555,6 +555,30 @@ if (!capture && !replayOnly) {
         if (mobile) await page.tap(point)
         else for (const type of ["mousePressed","mouseReleased"]) await page.cdp("Input.dispatchMouseEvent", { type, x: point[0], y: point[1], button: "left", clickCount: 1 })
         await page.waitFor('choice.getAttribute("aria-pressed")==="true"')
+        // Second return on the active answer card: multiple hidden transitions keep
+        // one current result and leave draft, focus, selection and open decision intact.
+        await page.eval('Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false}); dispatchEvent(new Event("blur"))')
+        const openIdsBefore = ((live.get("quest", "q51") as Quest).questions ?? []).map(q => q.id)
+        live.change("quest", "q51", { state: "judging" })
+        live.change("quest", "q51", { state: "working" })
+        await Bun.sleep(250)
+        assert(await page.eval('!document.querySelector(".effect-scene, [data-effect-caption]")'))
+        await page.eval('delete document.hasFocus; dispatchEvent(new Event("focus"))')
+        await Bun.sleep(410)
+        const activeReturnState = await page.eval<{
+          draft: string; focused: boolean; start: number | null; end: number | null; captions: number; scene: boolean
+        }>(`({
+          draft: editor.value,
+          focused: document.activeElement === editor,
+          start: editor.selectionStart,
+          end: editor.selectionEnd,
+          captions: document.querySelectorAll("[data-effect-caption]").length,
+          scene: !!document.querySelector(".effect-scene"),
+        })`)
+        console.log(width, "active-answer-return", JSON.stringify({ ...activeReturnState, openIdsBefore }))
+        assert.ok(activeReturnState.focused && activeReturnState.draft === "keep my draft" && !activeReturnState.scene)
+        assert.deepEqual(((live.get("quest", "q51") as Quest).questions ?? []).map(q => q.id), openIdsBefore)
+        if (shots) await page.shot(shots + "/" + width + "-active-answer-return.png")
         await page.eval('dispatchEvent(new StorageEvent("storage",{key:"effects",newValue:JSON.stringify({strength:"none",offered:true})}))')
         assert(await page.eval('!document.querySelector("[data-effect-caption]")'))
     } finally { await live.close() }
