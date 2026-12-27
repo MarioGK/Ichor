@@ -67,6 +67,8 @@ export type Kept = Quest & {
   scope?: ProofScope
   /** Joined commit that already passed the fast-lane forbidden-place check. */
   smallChecked?: string
+  /** Exact release attempted for this tip, in case the push succeeds before its reply is recorded. */
+  landing?: { tip: string; head: string; base: string }
   /** The exact version that was compiled and tested, and the quests that were in it. */
   tested?: { commit: string; base?: string; tree: string; ref?: string; with: number[] }
   /** What a test that runs now is made of. After a restart of Ichor the same version is tested on, and what was finished counts. */

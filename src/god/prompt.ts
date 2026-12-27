@@ -1,3 +1,5 @@
+import { localReference } from "../conversation-target.ts"
+import { validSource } from "./targets.ts"
 import { todoReview, todoScope } from "./todo-review.ts"
 import { modelList } from "../catalog.ts"
 import { formatCites } from "../cite.ts"
@@ -51,6 +53,7 @@ function addSchedulesToRoutines(routineMap: Record<string, string>) {
 }
 
 export function formatNote(p: Project, m: Note, wakeDir?: string): string {
+  if (m.project !== p.id || (guest(m) && !validSource(p, m))) return "Unavailable message"
   const aq = m.wake ? undefined : aboutQuestOf(p, m)
   const rule = aq && stage(aq) === "open"
     ? "; same topic: steer add; a topic of its own: new quest in quests[]"
@@ -66,10 +69,11 @@ export function formatNote(p: Project, m: Note, wakeDir?: string): string {
     const quoted = exact(o.rawText)
     if (quoted) lines.push(`    > ${quoted.replaceAll("\n", "\n    > ")}`)
     if (o.fileNames.length) lines.push(`    Quoted files: ${o.fileNames.join(", ")}`)
-    if (!m.questChat && m.re.quest && (!o.origQuest || o.origQuest.project === p.id)) lines.push("    Steer that quest or answer; a new quest only when they clearly ask for something separate.")
+    if (!m.questChat && o.origQuest) lines.push("    Steer that quest or answer; a new quest only when they clearly ask for something separate.")
   }
   if (m.cites?.length) {
-    lines.push(formatCites(guest(m) ? m.cites.map(memberCite) : m.cites, { indent: "    " }))
+    const cites = m.cites.filter(c => localReference(p.id, c))
+    lines.push(formatCites(guest(m) ? cites.map(memberCite) : cites, { indent: "    " }))
   }
   // Their own words stay as they are; what they reply to or cite may name what they do not see.
   return guest(m) ? [head, ...onlyOf(p, lines.slice(1))].join("\n") : lines.join("\n")
@@ -120,7 +124,7 @@ function questEntries(p: Project, scope: ReturnType<typeof todoScope>) {
 }
 
 function reHint(p: Project, m: Message, member: boolean): string {
-  if (!m.re) return ""
+  if (!m.re || !localReference(p.id, m.re)) return ""
   let target: string
   if (m.re.quest) {
     const q = get("quest", m.re.quest)
@@ -135,7 +139,7 @@ function reHint(p: Project, m: Message, member: boolean): string {
 }
 
 function citeHint(m: Message, member: boolean): string {
-  if (!m.cites?.length) return ""
+  if (!m.cites?.length || !localReference(m.project, m.cites[0]!)) return ""
   const first = member ? memberCite(m.cites[0]!) : m.cites[0]!
   const bit = snippet(first.text, 50)
   const extra = m.cites.length > 1 ? ` +${m.cites.length - 1} more` : ""
@@ -146,7 +150,7 @@ function citeHint(m: Message, member: boolean): string {
 function answeredMembers(m: Message): boolean {
   const note = /^reply-(.+)-\d+$/.exec(m.id)?.[1]
   const first = note ? get("message", note) : undefined
-  return !!first && guest(first)
+  return first?.project === m.project && guest(first)
 }
 /** The last lines of the chat. In a turn for members without what only the owner may read. With `after`, only what others wrote since, not what this thread knows already. */
 function chatOf(p: Project, theirs: boolean, notes: Note[], after?: number) {
@@ -165,7 +169,7 @@ function chatOf(p: Project, theirs: boolean, notes: Note[], after?: number) {
 function formatTurnCarry(carry: TurnCarry | undefined): string {
   if (!carry) return ""
   const parts: string[] = []
-  if (carry.toolAsks) parts.push('Your question tool cannot reach the owner. Use the God JSON reply with asks:true and answers for the Inbox. Do not use any question or approval tool.')
+  if (carry.toolAsks) parts.push('Your question tool cannot reach the owner. Recheck context and prior answers in scope. Only if human input is still required, use the God JSON reply with asks:true and answers for the Inbox. Do not use any question or approval tool.')
   if (carry.done) parts.push(`Already done (do not repeat these):\n${carry.done}`)
   if (carry.refused?.length) {
     parts.push(`Not saved:\n${carry.refused.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}`)
@@ -218,6 +222,7 @@ export function buildTurn(
   wakeDir?: string,
   now = todoClock.now(),
 ): BuiltTurn {
+  if (notes.some(m => m.project !== p.id)) throw new Error("That message is not here.")
   const first = notes[0]
   if (prevTold?.questChat !== first?.questChat) prevTold = undefined
   if (notes.some(m => m.questChat)) {
@@ -248,7 +253,7 @@ export function buildTurn(
     const message = [
       prompts.FIX,
       `Ichor: ${formatWakeNote(notes[0]!, wakeDir, p.id)}`,
-      formatTurnCarry(carry),
+      carry?.toolAsks ? "Do not use question or approval tools. Use only the fix JSON above." : "",
     ].filter(Boolean).join("\n")
     return {
       full: !prevTold, message,

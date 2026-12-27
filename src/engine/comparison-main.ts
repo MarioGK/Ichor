@@ -17,11 +17,23 @@ while read -r b c; do
     WORK="$WORK $start"
   fi
 done <<< "$RANGES"
+# A discarded review tip can be absent from the clone. Only tolerate it
+# when another commit proves inclusion and main's history is complete.
+missing=no
+included=no
 for c in $WORK; do
-  if git merge-base --is-ancestor "$c" "$OLD"; then echo "@included $c"
+  if ! git cat-file -e "$c^{commit}" 2>/dev/null; then missing=yes
+  elif git merge-base --is-ancestor "$c" "$OLD"; then
+    echo "@included $c"
+    included=yes
   elif [ "$?" != 1 ]; then exit 2
   fi
-done`
+done
+if [ "$missing" = yes ]; then
+  [ "$included" = yes ]
+  [ "$(git rev-parse --is-shallow-repository)" = false ]
+  git rev-list --count "$OLD" >/dev/null
+fi`
 
 // Find the first commit along main containing ANY original part. The first parent
 // of a grouped merge is the old main, even when the quest entered via a side parent.
@@ -60,12 +72,13 @@ echo "@base $parent"`
 /** Undefined keeps the ordinary main. Empty explicitly blocks fallback to a contaminated main. */
 export async function comparisonMain(p: Project, q: Kept, tasks: Task[], j: Joined): Promise<string | undefined> {
   const original = tasks.filter(t => t.state === "done" && t.role !== "repair" && t.role !== "scout")
-  const work = [...new Set([q.tip, q.passed, q.commit, ...original.map(t => t.commit)].filter(sha))]
+  const required = [q.commit, ...original.map(t => t.commit)].filter(sha)
+  const work = [...new Set([q.tip, q.passed, ...required].filter(sha))]
   if (!sha(j.main) || !sha(j.head) || !work.length) return ""
   const ranges = original.flatMap(t => sha(t.base) && sha(t.commit) ? [`${t.base} ${t.commit}`] : [])
   const check = await gitRead(p, INCLUDED, {
     OLD: j.main, WORK: work.join(" "), RANGES: ranges.join("\n"),
-  }, { need: [j.main, ...work] })
+  }, { need: [j.main, ...required] })
   if (!check.ready || !check.ok) return ""
   const included = [...check.out.matchAll(/^@included (\w+)$/gm)].map(m => m[1]!)
   if (!included.length && !j.there.includes(q.n)) return undefined

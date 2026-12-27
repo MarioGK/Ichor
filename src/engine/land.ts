@@ -70,7 +70,7 @@ export function landed(p: Project, group: Kept[], commit?: string, base?: string
     const now = fresh(q)
     if (!now || now.state === "delivered" || now.state === "going") continue
     goingState.delete(now.id)
-    on.push(writeQuest(now, { state: "going", commit: commit ?? now.commit, ...(base && { base, tip: q.tip ?? now.tip ?? now.commit }), ...(now.small && base && { onto: base }), before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: Date.now(), why: undefined, train: trains.get(now.n) ?? now.train }, ...closeWait(now)))
+    on.push(writeQuest(now, { state: "going", landing: undefined, commit: commit ?? now.commit, ...(base && { base, tip: q.tip ?? now.tip ?? now.commit }), ...(now.small && base && { onto: base }), before: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, short: undefined, moved: undefined, alone: undefined, clash: undefined, turn: undefined, ride: undefined, noRide: undefined, pushed: Date.now(), why: undefined, train: trains.get(now.n) ?? now.train }, ...closeWait(now)))
   }
   for (const q of on) markMainMoved(proj, q)
   const last = commit ?? on.at(-1)?.commit
@@ -95,12 +95,16 @@ export async function land(p: Project) {
     return !!project && !project.archived && project.branch === p.branch && project.url === p.url && project.live === p.live &&
       now?.state === "pushing" && !now.reviewOnly && now.commit === q.commit && now.tip === q.tip && now.passed === q.passed && now.base === q.base
   }
-  async function reconcile(members: Kept[], joined?: Joined) {
+  async function reconcile(members: Kept[], joined?: Joined, released?: number[]) {
     const ranges = new Map<string, { commit: string; base?: string; members: { q: Kept; tip: string }[] }>()
     for (const q of members) {
       if (!same(q)) continue
       const current = fresh(q)!
-      const range = await recoverRelease(p, current)
+      // The join already verified this saved range against the freshly fetched branch.
+      const attempt = released?.includes(q.n) ? q.landing : undefined
+      const range = attempt && attempt.tip === (current.tip ?? current.passed ?? current.commit)
+        ? { commit: attempt.head, base: attempt.base, tip: attempt.tip }
+        : await recoverRelease(p, current)
       if (!range || !same(current)) continue
       const key = range.commit + "/" + range.base
       const member = { q: current, tip: range.tip }
@@ -120,7 +124,7 @@ export async function land(p: Project) {
   if ("wait" in j) { for (const q of group) if (same(q)) wait(fresh(q), j); return }
   // Ichor was started again right after the push.
   const there = group.filter(q => j.there.includes(q.n))
-  if (there.length) await reconcile(there)
+  if (there.length) await reconcile(there, undefined, j.released)
   for (const q of group) if (j.clash.has(q.n) && same(q)) clashed(p, q, j)
   const inside = group.filter(q => j.in.includes(q.n))
   if (!inside.length || !inside.every(same)) return
@@ -136,7 +140,7 @@ export async function land(p: Project) {
   if (cars.length !== inside.reduce((n, q) => n + ((fresh(q) ?? q).turn?.with?.length ?? 0), 0)) return
   // Even when a previous tree passed, this join can have a different commit.
   // Save the exact attempted range before a push can restart the engine.
-  for (const q of inside) save("quest", { ...fresh(q)!, tested: {
+  for (const q of inside) save("quest", { ...fresh(q)!, landing: { tip: q.commit!, head: j.head, base: j.main }, tested: {
     commit: j.head, base: j.main, tree: j.tree, ref: j.ref, with: inside.map(o => o.n),
   } } as Kept)
   const r = await git(p, `base=$(git rev-parse "origin/$MAIN")
@@ -145,7 +149,7 @@ git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT"
 git push -q origin "$COMMIT:refs/heads/$MAIN" && { echo "@pushed"; exit 0; }
 git fetch -q origin
 if [ "$(git rev-parse "origin/$MAIN")" != "$base" ]; then echo @moved; exit 0; fi
-exit 9`, { COMMIT: j.head, BASE: j.main })
+echo @refused; exit 9`, { COMMIT: j.head, BASE: j.main })
   if (r.ok && /^@pushed$/m.test(r.out)) {
     const on = inside.filter(same)
     if (on.length) landed(p, [...on, ...on.flatMap(riding)], j.head, j.main, j)
@@ -156,7 +160,7 @@ exit 9`, { COMMIT: j.head, BASE: j.main })
   await reconcile(inside, j)
   if (/^@moved$/m.test(r.out)) return
   for (const q of inside) if (same(q)) {
-    if (!r.ready || r.lost || r.ok) wait(fresh(q), gitWait(r.err))
+    if (!r.ready || r.lost || r.ok || !/^@refused$/m.test(r.out)) wait(fresh(q), gitWait(r.err))
     else stuck(fresh(q)!, `It could not be pushed: ${r.err}`, "send")
   }
 }
