@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { Need } from "../../needs.ts"
 import { isOwner } from "../../rights.ts"
 import { activeAnswer, subscribeAnswer } from "../answer-session.ts"
 import { hasInbox } from "../decisions.ts"
-import { order, useAllTasks, useLiveSlice, type State } from "../live.ts"
+import { liveSnapshot, onLive, order, useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { liveNeeds } from "../notify.tsx"
 import { useOutbox, type OutboxItem } from "../outbox.ts"
 import { clock, questPath, span } from "../ui.tsx"
+import { InboxPriority } from "./inbox-priority.tsx"
 import { InboxProjectPicker } from "./inbox-project-picker.tsx"
 import { entry, inboxProjects, selectInbox } from "./inbox-projects.ts"
 import { InboxDecision } from "./inbox-decision.tsx"
@@ -24,6 +25,7 @@ export { replyToGod } from "./god-question.tsx"
 
 type Props = {
   live: Pick<State, "me" | "state" | "wrong" | "quest" | "message" | "project">
+  priorityProjects?: State["project"]
   needs: Need[]
   focus?: string
   now: number
@@ -44,6 +46,7 @@ export function Inbox({ focus }: { focus?: string }) {
     user: s.user,
     settings: s.settings,
   }))
+  const priorityProjects = useSyncExternalStore(onLive, () => liveSnapshot().project, () => live.project)
   const tasks = useAllTasks()
   const needs = useMemo(
     () => liveNeeds({ ...live, task: tasks }),
@@ -51,7 +54,7 @@ export function Inbox({ focus }: { focus?: string }) {
   )
   const outbox = useOutbox()
   const now = useSlowClock()
-  return <InboxView live={live} needs={needs} focus={focus} now={now} outbox={outbox}
+  return <InboxView live={live} priorityProjects={priorityProjects} needs={needs} focus={focus} now={now} outbox={outbox}
     answer={(quest, question, text) => order("answer", { quest, question, text })}
     reply={replyToGod}
     act={(id, what, text) => order("quest", { id, what, text })} />
@@ -97,7 +100,7 @@ function ScopedInbox(props: Props) {
   return <OwnerInbox {...props} queue={queue} preference={preference} chooseProject={chooseProject} />
 }
 
-function OwnerInbox({ live, queue, preference, chooseProject, focus: routeFocus, now, outbox, answer, reply, act }: Props & {
+function OwnerInbox(props: Props & {
   queue: ReturnType<typeof inboxProjects>
   preference: string
   chooseProject: (id: string) => void
@@ -112,10 +115,19 @@ function OwnerInbox({ live, queue, preference, chooseProject, focus: routeFocus,
   const [link, setLink] = useState<{ focus?: string; handled: boolean; showAll: boolean }>({
     handled: false, showAll: false,
   })
-  const [sessionTick, setSessionTick] = useState(0)
+  const { live, preference, chooseProject, focus: routeFocus, now, outbox, answer, reply, act } = props
+  const session = useSyncExternalStore(subscribeAnswer, activeAnswer, () => undefined)
+  const guarded = !!session && !!page.current?.contains(session.root)
+  // Only freeze the owner's list. Project owners must immediately lose revoked cards.
+  const priorities = live.me?.inboxPriority
+  const last = useRef({ queue: props.queue, priorities })
+  const holding = guarded && isOwner(live.me)
+  useLayoutEffect(() => {
+    if (!holding) last.current = { queue: props.queue, priorities }
+  }, [holding, props.queue, priorities])
+  const queue = holding ? last.current.queue : props.queue
   const [limit, setLimit] = useState(PAGE)
   const [filter, setFilter] = useState("all")
-  useEffect(() => subscribeAnswer(() => setSessionTick(t => t + 1)), [])
   const connected = live.state === "open"
   const { projects, quests, messages, eligible } = queue
   const isHelp = (n: Need) => {
@@ -124,14 +136,13 @@ function OwnerInbox({ live, queue, preference, chooseProject, focus: routeFocus,
   }
   const isQuestion = (n: Need) => n.kind === "question" || isHelp(n)
   // Defer a new route while typing. Once revealed, a link yields to manual filters.
-  const session = activeAnswer()
-  const guarded = !!session && !!page.current?.contains(session.root)
   const focus = guarded ? link.focus : routeFocus
   // A second notification tap can target the same URL after a manual filter change.
   const sameLink = link.focus === focus && (guarded || jumpSeq === lastJump.current)
   const reveal = !guarded && !!focus && (!sameLink || !link.handled)
   const { preferred, project, needs, questions, decisions, mixed, selected, visible, target } =
-    selectInbox(queue, sameLink && link.showAll ? "" : preference, filter, isQuestion, focus, reveal)
+    selectInbox(queue, sameLink && link.showAll ? "" : preference, filter, isQuestion, focus, reveal,
+      holding ? last.current.priorities : isOwner(live.me) ? priorities : undefined)
   const arriving = reveal && !!target
   const tabs = [
     { id: "all", label: "All", count: needs.length },
@@ -182,7 +193,7 @@ function OwnerInbox({ live, queue, preference, chooseProject, focus: routeFocus,
     next?.focus({ preventScroll: true })
     if (slot <= 0) root.scrollTop = 0
     else item?.scrollIntoView({ block: "start" })
-  }, [focus, eligible, connected, project, selected, mixed, limit, sessionTick, arriving, guarded, jumpSeq])
+  }, [focus, eligible, connected, project, selected, mixed, limit, session, arriving, guarded, jumpSeq])
 
   // Safari shrinks the visual viewport while the layout viewport can stay tall.
   useEffect(() => {
@@ -258,6 +269,8 @@ function OwnerInbox({ live, queue, preference, chooseProject, focus: routeFocus,
           setLimit(PAGE)
           if (page.current) page.current.scrollTop = 0
         }} />
+        {isOwner(live.me) && <InboxPriority projects={(props.priorityProjects ?? live.project).filter(p => !p.archived)}
+          priorities={priorities ?? {}} connected={connected} />}
         {mixed && <Tabs className="ib-filters" label="Filter inbox" items={tabs} value={selected}
           onChange={id => {
             setFilter(id)
