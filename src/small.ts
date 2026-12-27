@@ -152,9 +152,9 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/web/game/search.tsx",
   "src/web/game/world.tsx",
   "src/web/quest.tsx",
-  "src/web/atlas/index.tsx",
-  "src/web/atlas/needs.tsx",
-  "src/web/atlas/sheet.tsx",
+  "src/web/game/chat/requests.tsx",
+  "src/web/game/board/priorities.tsx",
+  "src/web/game/board/progress.tsx",
   // Controls that can discard saved work, change access, handle keys, or start paid servers.
   "src/web/add.tsx",
   "src/web/add-branch.ts",

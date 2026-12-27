@@ -1,22 +1,16 @@
 /**
- * Verifies that the board card, the quest page, and (when present) the map all show the exact
+ * Verifies that the board card and the quest page show the exact
  * same estimate from src/status.ts eta() across building, second round, waiting for another quest,
  * and too-early cases, while staying silent for guests and closed/paused/stuck quests.
  */
-import { existsSync } from "node:fs"
-import { join } from "node:path"
-import { pathToFileURL } from "node:url"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { eta, usual, type QuestEta, type Usual } from "../../src/status.ts"
 import type { Quest } from "../../src/types.ts"
-import { counts } from "../../src/web/counts.ts"
 import { QuestCardView as GameBoardCardView } from "../../src/web/game/board.tsx"
 import { QuestPageView } from "../../src/web/game/quest.tsx"
 import { QuestCardView as PlainCardView } from "../../src/web/quest.tsx"
 import { byKey, leaders, NOW, project, quests, tasks, titleOf } from "../made-up.ts"
-
-const MAP_FAIL = "The map must show eta() from src/status.ts: add eta.short to the label and eta.text to the sheet."
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -158,136 +152,4 @@ for (const key of ["delivered", "stopped", "stuck_rounds", "paused_working"] as 
   need(!renderQuestPage(q, usualFull, false).includes('class="eta-line"'), `questpage[${key}]: must not render EtaLine`)
 }
 
-// 3. Map (src/web/atlas/model.ts) loaded by computed path when present.
-const atlasDir = join(import.meta.dir, "..", "..", "src", "web", ["at", "las"].join(""))
-const modelPath = join(atlasDir, ["mo", "del.ts"].join(""))
-const sheetPath = join(atlasDir, ["sh", "eet.tsx"].join(""))
-const mapPath = join(atlasDir, ["world", "-map.tsx"].join(""))
-const citiesPath = join(atlasDir, ["cit", "ies.ts"].join(""))
-
-if (existsSync(modelPath)) {
-  const modelMod = await import(pathToFileURL(modelPath).href)
-  const sheetMod = await import(pathToFileURL(sheetPath).href)
-  const mapMod = await import(pathToFileURL(mapPath).href)
-  const citiesMod = await import(pathToFileURL(citiesPath).href)
-
-  const mFull = modelMod.atlasModel({
-    project,
-    quests,
-    tasks,
-    messages: [],
-    sending: [],
-    leaders,
-    now: NOW,
-  })
-
-  // The map shows cities, not quests: each card carries the soonest eta() of the quests running there.
-  const scope = counts({ projects: [project], quests, tasks, leaders, now: NOW }).forProject(project.id)
-  const world = citiesMod.worldModel({ project, quests, leaders, scope, model: mFull, now: NOW })
-  const mapHtml = renderToStaticMarkup(createElement(mapMod.WorldView, {
-    project,
-    world,
-    layout: citiesMod.worldLayout(world, { width: 1172, height: 760 }),
-    selectedId: null,
-    onSelectCity: () => {},
-    onSelectCitadel: () => {},
-  }))
-  const runningIds = new Set(scope.runningQuests.map(q => q.id))
-  let placesWithEta = 0
-  for (const place of [world.citadel, ...world.cities] as { name?: string; quests: string[]; eta?: string }[]) {
-    const where = place.name ?? "citadel"
-    const soonest = quests
-      .filter(q => runningIds.has(q.id) && place.quests.includes(q.id))
-      .map(q => eta(q, tasks.filter(t => t.quest === q.id), usualFull, { now: NOW, live: !!project.live }))
-      .filter((e): e is QuestEta => !!e?.short)
-      .sort((a, b) => (a.atMostOnly ? a.high : a.middle) - (b.atMostOnly ? b.high : b.middle))[0]
-    if (!soonest) {
-      need(place.eta === undefined, `${where}: the map invented a time (${place.eta})`)
-      continue
-    }
-    placesWithEta++
-    const sign = soonest.atMostOnly ? "<" : "~"
-    const numbers = (text: string) => (text.match(/\d+/g) ?? []).join(":")
-    need(place.eta !== undefined && place.eta.startsWith(sign) && numbers(place.eta) === numbers(soonest.short!), `${where}: the map shows "${place.eta}", eta() says "${soonest.short}"`)
-    need(hasText(mapHtml, place.eta), `${where}: "${place.eta}" missing on the map`)
-  }
-  need(placesWithEta > 0, "No place on the map shows an estimate")
-
-  for (const c of cases.filter(x => x.expectKnown)) {
-    const qTasks = tasks.filter(t => t.quest === c.q.id)
-    const expected = eta(c.q, qTasks, usualFull, { now: NOW, live: !!project.live })!
-    const place = mFull.places.find((p: { id: string }) => p.id === c.q.id)
-    const detail = mFull.byId[c.q.id]
-    const listEntry = mFull.list.find((e: { id: string }) => e.id === c.q.id)
-
-    need(place && expected.short && place.sub.includes(expected.short), `${MAP_FAIL} (case=${c.name}, sub=${place?.sub})`)
-    need(detail?.kind === "quest" && detail.eta?.text === expected.text, `${MAP_FAIL} (case=${c.name}, detail.eta=${detail?.eta?.text})`)
-    if (expected.longer) {
-      need(detail.eta?.longer === expected.longer, `${MAP_FAIL} (case=${c.name}, missing longer)`)
-    }
-    need(listEntry && listEntry.summary.includes(expected.text), `${MAP_FAIL} (case=${c.name}, list missing eta.text)`)
-    if (expected.longer) {
-      need(listEntry.summary.includes(expected.longer), `${MAP_FAIL} (case=${c.name}, list missing eta.longer)`)
-    }
-
-    const sheetHtml = renderToStaticMarkup(createElement(sheetMod.AtlasSheetView, {
-      data: {
-        kind: "quest",
-        quest: c.q,
-        status: detail.status,
-        glance: detail.glance,
-        eta: detail.eta,
-        archived: false,
-      },
-      open: true,
-      canClose: true,
-      onClose: () => {},
-      onTell: noopTell,
-      onAct: () => {},
-      onSelectQuest: () => {},
-    }))
-    need(hasText(sheetHtml, expected.text), `${MAP_FAIL} (case=${c.name}, sheet missing eta.text)`)
-    if (expected.stepText) need(hasText(sheetHtml, expected.stepText), `${MAP_FAIL} (case=${c.name}, sheet missing eta.stepText)`)
-    if (expected.longer) need(hasText(sheetHtml, expected.longer), `${MAP_FAIL} (case=${c.name}, sheet missing eta.longer)`)
-  }
-
-  // Too early on map (< 5 delivered quests): label has no invented time, sheet & list show "Too early to say".
-  const mTooEarly = modelMod.atlasModel({
-    project,
-    quests: [byKey.working_tasks!, byKey.delivered!],
-    tasks,
-    messages: [],
-    sending: [],
-    leaders,
-    now: NOW,
-  })
-  const tePlace = mTooEarly.places.find((p: { id: string }) => p.id === byKey.working_tasks!.id)
-  const teDetail = mTooEarly.byId[byKey.working_tasks!.id]
-  const teEntry = mTooEarly.list.find((e: { id: string }) => e.id === byKey.working_tasks!.id)
-  need(tePlace && !tePlace.sub.includes("about ") && !tePlace.sub.includes("min"), `${MAP_FAIL} (too-early label invented time: ${tePlace?.sub})`)
-  need(teDetail?.eta?.text === "Too early to say", `${MAP_FAIL} (too-early detail missing Too early to say)`)
-  need(teEntry?.summary.includes("Too early to say"), `${MAP_FAIL} (too-early list missing Too early to say)`)
-
-  const teSheetHtml = renderToStaticMarkup(createElement(sheetMod.AtlasSheetView, {
-    data: {
-      kind: "quest",
-      quest: byKey.working_tasks!,
-      status: teDetail.status,
-      glance: teDetail.glance,
-      eta: teDetail.eta,
-      archived: false,
-    },
-    open: true,
-    canClose: true,
-    onClose: () => {},
-    onTell: noopTell,
-    onAct: () => {},
-    onSelectQuest: () => {},
-  }))
-  need(hasText(teSheetHtml, "Too early to say"), `${MAP_FAIL} (too-early sheet missing Too early to say)`)
-
-  console.log("eta-places checks passed (board card, quest page, and map all match eta() from src/status.ts).")
-} else {
-  console.log("Map skipped: src/web/atlas/model.ts not present.")
-  console.log("eta-places checks passed (board card and quest page match eta() from src/status.ts).")
-}
+console.log("eta-places checks passed (board card and quest page match eta() from src/status.ts).")

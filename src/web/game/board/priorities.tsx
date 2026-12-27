@@ -1,6 +1,5 @@
 /**
  * Private workspace priorities and decision-first quest summary for the Quest Board.
- * Replaces atlas/map-priorities.tsx with zero map or city dependencies.
  * Drafts live in useKeptText so they survive delayed saves, tab switches, and quest detours.
  */
 import { useRef, useState } from "react"

@@ -4,7 +4,6 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { needsYou, openNeeds } from "../../src/needs.ts"
 import type { Message, Project, Quest, Question, User } from "../../src/types.ts"
 import { activeAnswer, beginAnswer, endAnswer } from "../../src/web/answer-session.ts"
-import { needsEntries } from "../../src/web/atlas/needs.tsx"
 import { counts } from "../../src/web/counts.ts"
 import { buildChatStream } from "../../src/web/game/chat/stream.tsx"
 import { InboxView, replyToGod } from "../../src/web/game/inbox.tsx"
@@ -56,9 +55,8 @@ assert.equal(canSee("inbox", true, false, true), false)
 const route = parseRoute("#inbox/pending")
 assert.equal(resolveRouteName(route, false, { project: false, scopedInbox: hasInbox(me, all.projects) }, true), "inbox-entry")
 assert.equal(resolveRouteName(route, false, { project: false, scopedInbox: false }, true), "home")
-const entries = needsEntries(owned, all.quests, [], NOW, { scope, messages: all.messages })
-assert.ok(entries.some(e => e.id === q.id && e.you === question.parts[0]!.text))
-assert.ok(entries.some(e => e.messageQuestion?.note.id === incoming.id))
+assert.ok(scope.needs.some(n => n.quest === q.id && n.question === question.id && n.title.includes(question.parts[0]!.text)))
+assert.ok(scope.needs.some(n => n.message === incoming.id))
 const settled: Message = { id: "accepted", project: owned.id, at: NOW + 2, from: "you",
   by: "former-owner", text: "Decline purchase", projectAnswerTo: pending.id, re: { message: pending.id, from: "god", text: pending.text } }
 const messages = [...all.messages, settled]

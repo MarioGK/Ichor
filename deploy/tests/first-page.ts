@@ -3,7 +3,7 @@
  * - Board (QuestsView, standalone QuestCardView, collapsed waiting ChainPlate)
  * - Chat (QuestLineView, collapsed and unfolded)
  * - Quest page (QuestPageView, closed Details and opened Details)
- * - Map sheet (AtlasSheetView) & Orders (src/web/quest.tsx)
+ * - Orders (src/web/quest.tsx)
  *
  * Covers all 7 states/modes:
  *   waiting and not first, first with two that moved up, moved up,
@@ -20,7 +20,6 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { canBeFirst, say, WAIT_PLACE } from "../../src/status.ts"
 import type { Message, Project, Quest, Task } from "../../src/types.ts"
-import { AtlasSheetView, type SheetData } from "../../src/web/atlas/sheet.tsx"
 import { QuestCardView, QuestsView } from "../../src/web/game/board.tsx"
 import { QuestLineView } from "../../src/web/game/chat.tsx"
 import { QuestPageView } from "../../src/web/game/quest.tsx"
@@ -234,35 +233,8 @@ function renderQuestPage(q: Quest, opts: { guest?: boolean; locked?: boolean; ta
   }))
 }
 
-function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
-  const qTasks = allTasks.filter(t => t.quest === q.id)
-  const status = say(q, qTasks, {
-    ask: project.push === "ask",
-    live: !!project.live,
-    archived: !!opts.archived,
-    title: titleOf,
-    now: NOW,
-  })
-  const data: SheetData = {
-    kind: "quest",
-    quest: q,
-    tasks: qTasks,
-    status,
-    archived: !!opts.archived,
-  }
-  return renderToStaticMarkup(createElement(AtlasSheetView, {
-    data,
-    open: true,
-    canClose: true,
-    onClose: noop,
-    onTell: noopTell,
-    onAct: noop,
-    onSelectQuest: noop,
-  }))
-}
-
 // ==========================================================================
-// 1. ALL 7 CASES ACROSS BOARD CARD, CHAT, QUEST PAGE, AND ATLAS SHEET
+// 1. ALL 7 CASES ACROSS BOARD CARD, CHAT AND QUEST PAGE
 // ==========================================================================
 
 // 1a. Waiting behind and NOT first (qBehindBare)
@@ -306,12 +278,6 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
   need(!renderQuestPage(stopped).includes(">Start anyway<"), "stopped dependency must not add Start anyway above Details")
   need(renderQuestPage(stopped, { target: "details" }).includes('data-target="anyway"'), "stopped dependency keeps Start anyway in Details")
 
-  // Atlas sheet & Orders: exactly ONE "This one first", NO "Start anyway"
-  const sheetHtml = renderSheet(qBehindBare)
-  need(countRe(sheetHtml, />This one first</g) === 1, `sheet (behind): expected exactly 1 'This one first', got ${countRe(sheetHtml, />This one first</g)}`)
-  need(!sheetHtml.includes(">Start anyway<"), "sheet (behind): Start anyway must not appear in sheet")
-  need(!sheetHtml.includes("data-first-mark"), "sheet (behind): must not show First sign")
-
   const ordersAlone = renderToStaticMarkup(createElement(Orders, { q: qBehindBare, full: true, tell: noopTell }))
   need(countRe(ordersAlone, />This one first</g) === 1, "Orders (behind, no mainAction): expected 1 'This one first'")
   need(!ordersAlone.includes(">Start anyway<"), "Orders (behind): Start anyway must not appear in Orders")
@@ -326,7 +292,6 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
     ["board row", renderBoardCard(qFirst, { expandable: true })],
     ["chat row", renderChatCard(qFirst)],
     ["quest page closed", renderQuestPage(qFirst)],
-    ["sheet", renderSheet(qFirst)],
   ] as const) {
     need(html.includes('data-first-mark=""') && html.includes(">First<"), `${label} (first): missing First sign`)
     need(hasText(html, expectedFirstSentence), `${label} (first): missing say() sentence "${expectedFirstSentence}"`)
@@ -344,7 +309,6 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
     ["board card", renderBoardCard(qMoved1)],
     ["chat row", renderChatCard(qMoved1)],
     ["quest page closed", renderQuestPage(qMoved1)],
-    ["sheet", renderSheet(qMoved1)],
   ] as const) {
     need(!html.includes("data-first-mark"), `${label} (moved up): must NOT show a second loud First sign`)
     need(hasText(html, expectedMovedSentence), `${label} (moved up): missing say() sentence "${expectedMovedSentence}"`)
@@ -361,7 +325,6 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
     ["board card", renderBoardCard(qRoomOnly)],
     ["board row", renderBoardCard(qRoomOnly, { expandable: true, defaultExpanded: true })],
     ["chat row", renderChatCard(qRoomOnly)],
-    ["sheet", renderSheet(qRoomOnly)],
   ] as const) {
     need(countRe(html, />This one first</g) === 1, `${label} (room wait): expected exactly 1 'This one first'`)
     need(!html.includes("data-first-mark"), `${label} (room wait): must not show First sign`)
@@ -380,7 +343,6 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
     ["chat row", renderChatCard(qRunning)],
     ["quest page closed", renderQuestPage(qRunning)],
     ["quest page details", renderQuestPage(qRunning, { target: "details" })],
-    ["sheet", renderSheet(qRunning)],
   ] as const) {
     need(!html.includes(">This one first<"), `${label} (running): running quest must not show 'This one first'`)
     need(!html.includes("data-first-mark"), `${label} (running): running quest must not show First sign`)
@@ -415,7 +377,6 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
       [`chat[${q.id}]`, renderChatCard(archQ, { locked: true })],
       [`quest[${q.id}]`, renderQuestPage(archQ, { locked: true })],
       [`quest-details[${q.id}]`, renderQuestPage(archQ, { locked: true, target: "details" })],
-      [`sheet[${q.id}]`, renderSheet(archQ, { archived: true })],
     ] as const) {
       need(!html.includes(">This one first<"), `archived ${label}: must not show 'This one first'`)
       need(!html.includes("data-first-mark"), `archived ${label}: must not show First sign`)
@@ -571,10 +532,8 @@ function renderSheet(q: Quest, opts: { archived?: boolean } = {}) {
   const repo = resolve(import.meta.dir, "../..")
   const kitCss = readFileSync(join(repo, "src/web/game/kit.css"), "utf8")
   const promisesCss = readFileSync(join(repo, "src/web/promises.css"), "utf8")
-  const atlasCss = readFileSync(join(repo, "src/web/atlas/atlas.css"), "utf8")
   need(kitCss.includes('.gk-btn[data-size="sm"]') && kitCss.includes("min-height: 44px"), "kit.css missing 44px phone rule for small buttons")
   need(promisesCss.includes(".first-act") && promisesCss.includes("min-height: 44px"), "promises.css missing 44px phone rule for .first-act")
-  need(atlasCss.includes(".atlas-sheet-foot .main-btn") && atlasCss.includes("min-height: 44px"), "atlas.css missing 44px rule for sheet main button")
 }
 
-console.log("PASS deploy/tests/first-page.ts (board, chat, quest page, sheet, 7 states, 14-quest line, collapsed chain, cross-God, Details-only Start anyway).")
+console.log("PASS deploy/tests/first-page.ts (board, chat, quest page, 7 states, 14-quest line, collapsed chain, cross-God, Details-only Start anyway).")

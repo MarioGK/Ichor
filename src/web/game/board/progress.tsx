@@ -1,8 +1,6 @@
 /**
  * Workspace progress, level, specialties, release policy, stuck recovery,
  * and live Angel reviews for the Quest Board.
- * Replaces atlas/growth.tsx, atlas/cathedral-panel.tsx, and the useful parts
- * of atlas/sheet.tsx without city growth, map styles, or simulated travel.
  */
 import type { Leader, Project, Quest, Task } from "../../../types.ts"
 import { proofHref, questHref } from "../../places.ts"
