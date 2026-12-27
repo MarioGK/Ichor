@@ -68,9 +68,11 @@ function terms(text: string) {
   return new Set(words.filter(w => !common.has(w)).map(singular)
     .filter(w => !common.has(w) && (w.length > 2 || topic.has(w))))
 }
+const goalTerms = (q: Quest) => terms((q.goal ?? "").slice(0, 240))
 
 function resolve(project: Project, quests: readonly Quest[], leaders: readonly Leader[]) {
   const local = quests.filter(q => q.project === project.id).sort(oldest)
+  const needsMatch = local.some(q => !q.city)
   const crew = leaders.filter(l => l.project === project.id).sort(oldest)
   const cities = new Map<string, City>()
   const localIds = new Set(crew.map(l => l.id))
@@ -99,9 +101,15 @@ function resolve(project: Project, quests: readonly Quest[], leaders: readonly L
     city.leaders.push(l.id)
     byLeader.set(l.id, city)
   }
-  function index(q: Quest, city: City, words: Set<string>) {
+  function index(q: Quest, city: City, words?: Set<string>) {
     assigned.set(q.id, city)
+    // A map refresh with saved assignments needs no text index.
+    if (!needsMatch) return
     if (q.campaign) campaigns.set(q.campaign.id, city)
+    if (!words) {
+      words = terms(q.title ?? "")
+      if (!words.size) words = goalTerms(q)
+    }
     for (const word of words) {
       const list = related.get(word) ?? new Set<City>()
       list.add(city)
@@ -109,7 +117,7 @@ function resolve(project: Project, quests: readonly Quest[], leaders: readonly L
     }
   }
   // A simultaneous arrival may sort before the work already saved in this workspace.
-  for (const q of local) if (q.city) index(q, establish(q.city), terms(q.title ?? ""))
+  for (const q of local) if (q.city) index(q, establish(q.city))
 
   function match(q: Quest, words: Set<string>) {
     const linked = (q.part && assigned.get(q.part.from)) || (q.fault && assigned.get(q.fault))
@@ -142,7 +150,7 @@ function resolve(project: Project, quests: readonly Quest[], leaders: readonly L
       const specialty = q.hero && byLeader.get(q.hero)
       if (!specialty) {
         const generic = !words.size
-        for (const word of terms((q.goal ?? "").slice(0, 240))) {
+        for (const word of goalTerms(q)) {
           if (generic || fields.has(word) || topic.has(word)) words.add(word)
         }
       }

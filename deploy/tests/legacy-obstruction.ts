@@ -99,6 +99,24 @@ try {
   assert.equal(read().tries, 0)
   assert.equal(read().workerRepairs?.count, 1)
   assert.deepEqual(seen, [s.id,"own",s.id,s.id])
+  // Agent 37 keeps the project URL in .git/config and rewrites both directions through Ichor.
+  const { obstructionProbe } = await import("../../src/engine/legacy-obstruction.ts")
+  const upstream = "https://github.com/fixture/demo", relay = "https://ichor.example/relay/git/fixture/demo"
+  const probe = () => Bun.spawnSync(["bash","-c",obstructionProbe.replace("python3 -I -S", '"$PYTHON" -I -S')], {
+    cwd: root, env: { ...process.env, PYTHON:python, HOME:home, ID:p.id, URL:upstream, RELAY:relay,
+      TARGET:target, ORIGINAL:original, TITLE:title, THREAD:thread, SINCE:iso(0), UNTIL:iso(1000) },
+  }).exitCode
+  git("remote","set-url","origin",upstream)
+  git("config","url."+relay+".insteadOf",upstream)
+  assert.equal(probe(),0,"The exact Ichor relay rewrite blocked recovery")
+  git("remote","set-url","--push","origin","https://elsewhere.invalid/demo")
+  assert.notEqual(probe(),0,"A changed push destination must block recovery")
+  git("config","--unset-all","remote.origin.pushurl")
+  git("remote","set-url","origin",relay)
+  assert.notEqual(probe(),0,"A raw relay URL cannot stand in for the stored project URL")
+  git("config","--unset-all","url."+relay+".insteadOf")
+  git("remote","set-url","origin",url)
+  console.log("The exact Git relay rewrite passed. A different push destination and substituted origin stayed blocked.")
   for (const patch of [{ branch: "ichor/q4-1-fghij" }, { phase: "submit" }, { phase: "lookup" }, { token: "ffffffffffffabcdeffedcba" }, { origin: "changed" }])
     assert.ok(await attempt(patch))
   for (const sql of [

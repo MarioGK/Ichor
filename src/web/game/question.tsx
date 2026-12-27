@@ -3,7 +3,7 @@
  * Built on kit.tsx primitives; knows nothing of where it stands so it renders identically
  * in a God's conversation, a room, a quest card, a quest page, and a future Inbox page.
  */
-import { memo, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { memo, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { secretQuestion, SECRET_CHOICES, SECRET_NOTICE } from "../../ask-risk.ts"
 import { canRejectQuest } from "../../reject-quest.ts"
 import { looksSecret } from "../../secret.ts"
@@ -205,6 +205,25 @@ export function setStoredPicks(questionId: string, next: Record<number, string[]
   }
 }
 
+// A revision can keep the question id while replacing options or changing a multi-select to one choice.
+function visiblePicks(saved: Record<number, string[]>, parts: readonly QuestionPart[]) {
+  const next: Record<number, string[]> = {}
+  let changed = false
+  for (const [key, values] of Object.entries(saved)) {
+    const index = Number(key)
+    const part = parts[index]
+    if (!part || String(index) !== key || !Array.isArray(values)) {
+      changed = true
+      continue
+    }
+    const valid = values.filter(value => part.choices.includes(value))
+    if (valid.length > 1 && !part.multi) valid.length = 0
+    if (valid.length !== values.length) changed = true
+    if (valid.length) next[index] = valid
+  }
+  return changed ? next : saved
+}
+
 /** Formats multi-part answers as numbered lines (`1. ...`, newline, `2. ...`) so formatAnswerForAgent pairs each part. */
 export function formatMultiAnswer(
   parts: readonly Question["parts"][number][],
@@ -335,7 +354,13 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
   const [busyTag, setBusyTag] = useState<string | null>(null)
   const [localError, setLocalError] = useState(error ?? "")
   const [draft, setDraft] = useState(() => (!isSecret && question.state === "open" ? getQuestionDraft(draftId) : ""))
-  const [picks, setPicks] = useState<Record<number, string[]>>(() => (!isSecret && question.state === "open" ? getStoredPicks(draftId) : {}))
+  const [savedPicks, setPicks] = useState<Record<number, string[]>>(() => (!isSecret && question.state === "open" ? getStoredPicks(draftId) : {}))
+  const picks = useMemo(() => visiblePicks(savedPicks, question.parts), [savedPicks, question.parts])
+  useEffect(() => {
+    if (picks === savedPicks || isSecret || question.state !== "open") return
+    setPicks(picks)
+    setStoredPicks(draftId, picks)
+  }, [picks, savedPicks, draftId, isSecret, question.state])
   const [partTexts, setPartTexts] = useState<Record<number, string>>(() => (!isSecret && question.state === "open" ? getQuestionPartDrafts(draftId) : {}))
   const pendingTagRef = useRef<string | null>(null)
   const draftRef = useRef(draft)

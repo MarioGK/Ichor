@@ -207,7 +207,7 @@ type FieldEntry = {
   isRecording: () => boolean
   toggle: () => void
   cancel: () => void
-  sendWhenSpoken: () => boolean
+  sendWhenSpoken: (unchanged: (takeId: string) => boolean) => boolean
   onFieldSent: (sentText?: string) => void
 }
 
@@ -293,9 +293,9 @@ function syncShortcutListener() {
 }
 
 /** True if this take owns the Send press, including a second press to skip the wait. */
-export function sendWhenSpoken(field: string): boolean {
+export function sendWhenSpoken(field: string, unchanged: (takeId: string) => boolean): boolean {
   for (const entry of entries.values()) {
-    if (entry.field === field) return entry.sendWhenSpoken()
+    if (entry.field === field) return entry.sendWhenSpoken(unchanged)
   }
   return false
 }
@@ -519,7 +519,13 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
   }, [])
 
   const sessionRef = useRef<TextSession | null>(null)
-  const [pending, setPending] = useState<{ session: TextSession; early: boolean } | null>(null)
+  const edits = useRef(0)
+  const [pending, setPending] = useState<{
+    session: TextSession
+    early: boolean
+    edits: number
+    unchanged: (takeId: string) => boolean
+  } | null>(null)
   const [uploaded, setUploaded] = useState<TextSession | null>(null)
   const cursorRef = useRef<{ pos: number; seen: boolean }>({ pos: value.length, seen: false })
   const toggleRef = useRef<ToggleState | null>(null)
@@ -588,6 +594,8 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     const s = sessionRef.current
     if (s && value !== s.lastWritten) {
       s.userTouched = true
+      s.lastWritten = value
+      edits.current++
     }
     const tog = toggleRef.current
     if (tog && value !== tog.lastWritten) {
@@ -919,6 +927,12 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
       setPending(null)
       return
     }
+    // A press only covers the draft at that moment and its incoming speech.
+    if (pending.edits !== edits.current || !pending.unchanged(s.takeId)) {
+      setPending(null)
+      setNote("Draft changed. Review it and press Send again.")
+      return
+    }
     if (uploaded === s) {
       if (tidying && !pending.early) return
       setPending(null)
@@ -937,7 +951,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     if (voice.state !== "waits" && !(pending.early && voice.state === "ending")) return
     s.sentEarly = true
     void attachRecording(voice, s)
-  }, [pending, voice, uploaded, tidying, attachRecording, canRecord])
+  }, [pending, voice, uploaded, tidying, attachRecording, canRecord, value])
 
   // Actions: start, stop, cancel, undo, retry upload, toggle Raw/Tidied.
   const startRecording = useCallback((audio = false) => {
@@ -996,6 +1010,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     const nextShowing = tog.showing === "tidied" ? "raw" : "tidied"
     const nextSpan = nextShowing === "raw" ? tog.raw : tog.tidied
     const nextVal = spliceText(tog, nextSpan)
+    edits.current++
     tog.showing = nextShowing
     tog.lastWritten = nextVal
     if (sessionRef.current?.takeId === tog.takeId) {
@@ -1032,7 +1047,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
         else startRecording()
       },
       cancel: cancelRecording,
-      sendWhenSpoken: () => {
+      sendWhenSpoken: unchanged => {
         const v = voiceRef.current
         if (v?.state === "asking") {
           if (v.recordingOnly) return true
@@ -1045,8 +1060,10 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
         if (!s || s.uploadFailed || v?.state === "failed") return false
         // After taken(), only the upload callback or the final text may still be outstanding.
         if (!v && (!s.uploadStarted || (uploaded === s && !tidying && !pending))) return false
-        if (pending) rightAbortRef.current?.abort()
-        setPending(current => ({ session: s, early: current?.session === s }))
+        const revision = edits.current
+        const early = pending?.session === s && pending.edits === revision && pending.unchanged(s.takeId)
+        if (early) rightAbortRef.current?.abort()
+        setPending({ session: s, early, edits: revision, unchanged })
         if (v?.state === "on") stopRecording()
         return true
       },

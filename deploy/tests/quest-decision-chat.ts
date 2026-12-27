@@ -97,6 +97,15 @@ try {
   const forbidden = ownerWish(p, { text: "Stop Q" + selected.n, questChat: selected.id })
   assert.equal(steer(selected, forbidden, "stop").state, "planning")
 
+  const review = make("judging")
+  const request = ownerWish(p, { text: "Add Safari coverage", questChat: review.id })
+  const reopened = steer(review, request, "add")
+  assert.equal(reopened.state, "working")
+  assert.ok(reopened.notes?.includes(request.id))
+  assert.deepEqual(decisions(reopened), [{ actor: { id: owner.id, name: "Alex", role: "global" }, action: "say" }])
+  save("message", request)
+  assert.deepEqual(steer(review, request, "add").events, reopened.events)
+
   const sessions = privateTable<{ hash: string; user: string; email: string; via: string; until: number }>("sessions")
   for (const id of ["sam", "lee"]) {
     const q = make("working")

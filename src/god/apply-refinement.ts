@@ -3,7 +3,7 @@ import { isOwnerNote } from "../decide.ts"
 import { buildsOnNumbers } from "../first.ts"
 import { kindOf } from "../kinds.ts"
 import { ownerOnlyMessage } from "../member.ts"
-import { improve, stage } from "../same.ts"
+import { improve, refinementStage } from "../same.ts"
 import { all, get } from "../store.ts"
 import type { Project, Quest, RunTurn } from "../types.ts"
 import { explicitRefs, refinement } from "./refinement.ts"
@@ -82,7 +82,7 @@ export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m
   const posted = quests.find(other => other.notes?.includes(m.id))
   if (posted) return { kind: "quest", q: posted }
   if (turn.done.steers?.some(d => d.do === "add" && d.quest === q.n && d.notes.includes(m.id))) return { kind: "steer", q }
-  const at = stage(q)
+  const at = refinementStage(q)
   if (at !== "stopped" && covered(q, request.requirement)) return { kind: "same", q }
   // A fresh note can repeat the change after it moved to a linked follow-up.
   if (at !== "open") {

@@ -279,9 +279,6 @@ button.send:enabled { color: var(--bright) }
 
 .board-quests { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3) }
 .board-quests > .quest { content-visibility: auto; contain-intrinsic-size: auto 300px }
-.board-head-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin: 0 0 -2px; min-width: 0 }
-.board-head-row > .group-head { margin: 0; flex: 1; min-width: 0 }
-.board-head-row > .board-history { flex: none; margin: -4px -6px -4px 0 }
 .group-head { display: flex; gap: var(--space-2); align-items: baseline; margin: var(--space-3) 2px -2px; color: var(--dim); font-size: var(--size-2); letter-spacing: .04em; text-transform: uppercase }
 .group-head:first-child { margin-top: 2px }
 .group-head[data-needs] { color: var(--ask) }
@@ -297,30 +294,29 @@ button.send:enabled { color: var(--bright) }
 .chat .quest { width: min(100%, 480px); align-self: flex-start }
 
 /* Distinct look for each quest state: shape, surface, border, colour and words. */
-.quest[data-state=posted], .questpage[data-state=posted] .qp-hero { border-style: dashed; border-color: var(--seam-2) }
+.quest[data-state=posted] { border-style: dashed; border-color: var(--seam-2) }
 
-.quest[data-state=planning], .questpage[data-state=planning] .qp-hero { border-color: color-mix(in srgb, var(--blood) 38%, var(--seam-2)) }
+.quest[data-state=planning] { border-color: color-mix(in srgb, var(--blood) 38%, var(--seam-2)) }
 
-.quest[data-state=working], .questpage[data-state=working] .qp-hero { border-color: color-mix(in srgb, var(--blood) 58%, var(--seam)); box-shadow: inset 3px 0 0 var(--blood) }
+.quest[data-state=working] { border-color: color-mix(in srgb, var(--blood) 58%, var(--seam)); box-shadow: inset 3px 0 0 var(--blood) }
 
-.quest[data-state=judging], .questpage[data-state=judging] .qp-hero { border-color: var(--seam-2); box-shadow: inset 0 2px 0 color-mix(in srgb, var(--text) 40%, var(--seam-2)) }
+.quest[data-state=judging] { border-color: var(--seam-2); box-shadow: inset 0 2px 0 color-mix(in srgb, var(--text) 40%, var(--seam-2)) }
 
-.quest[data-state=pushing], .questpage[data-state=pushing] .qp-hero { border-color: color-mix(in srgb, var(--bright) 55%, var(--seam)) }
+.quest[data-state=pushing] { border-color: color-mix(in srgb, var(--bright) 55%, var(--seam)) }
 
-.quest[data-state=going], .questpage[data-state=going] .qp-hero { border-color: color-mix(in srgb, var(--done) 42%, var(--blood)) }
+.quest[data-state=going] { border-color: color-mix(in srgb, var(--done) 42%, var(--blood)) }
 
-.quest[data-state=delivered], .questpage[data-state=delivered] .qp-hero { border-color: color-mix(in srgb, var(--done) 44%, var(--seam)) }
+.quest[data-state=delivered] { border-color: color-mix(in srgb, var(--done) 44%, var(--seam)) }
 
-.quest[data-state=paused], .questpage[data-state=paused] .qp-hero { border-color: var(--seam-2) }
+.quest[data-state=paused] { border-color: var(--seam-2) }
 
-.quest[data-state=stopped], .questpage[data-state=stopped] .qp-hero { background: color-mix(in srgb, var(--plate) 65%, var(--ground)); border-color: var(--seam) }
+.quest[data-state=stopped] { background: color-mix(in srgb, var(--plate) 65%, var(--ground)); border-color: var(--seam) }
 
 /* The owner-action states stand out most. */
-.quest[data-state=asking], .quest[data-state="push?"], .quest[data-state=stuck],
-.questpage[data-state=asking] .qp-hero, .questpage[data-state="push?"] .qp-hero, .questpage[data-state=stuck] .qp-hero { border-color: color-mix(in srgb, var(--ask) 62%, var(--seam)) }
-.quest[data-needs], .questpage[data-needs] .qp-hero { border-width: 1.5px; border-color: var(--ask); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ask) 28%, transparent), 0 10px 26px -16px color-mix(in srgb, var(--ask) 55%, transparent) }
-.quest[data-state=stuck], .questpage[data-state=stuck] .qp-hero { box-shadow: inset 4px 0 0 var(--blood) }
-.quest[data-state=stuck][data-needs], .questpage[data-state=stuck][data-needs] .qp-hero { box-shadow: inset 4px 0 0 var(--blood), 0 0 0 1px color-mix(in srgb, var(--ask) 28%, transparent), 0 10px 26px -16px color-mix(in srgb, var(--ask) 55%, transparent) }
+.quest[data-state=asking], .quest[data-state="push?"], .quest[data-state=stuck] { border-color: color-mix(in srgb, var(--ask) 62%, var(--seam)) }
+.quest[data-needs] { border-width: 1.5px; border-color: var(--ask); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ask) 28%, transparent), 0 10px 26px -16px color-mix(in srgb, var(--ask) 55%, transparent) }
+.quest[data-state=stuck] { box-shadow: inset 4px 0 0 var(--blood) }
+.quest[data-state=stuck][data-needs] { box-shadow: inset 4px 0 0 var(--blood), 0 0 0 1px color-mix(in srgb, var(--ask) 28%, transparent), 0 10px 26px -16px color-mix(in srgb, var(--ask) 55%, transparent) }
 
 .age { font-variant-numeric: tabular-nums; white-space: nowrap }
 
@@ -336,15 +332,11 @@ button.send:enabled { color: var(--bright) }
 .state[data-state=posted] .state-word { color: var(--text) }
 .state[data-live]::after { content: ""; width: 5px; height: 5px; rotate: 45deg; background: var(--blood); box-shadow: 0 0 8px var(--blood); flex: none; animation: beat var(--pulse) infinite }
 
-.quest-head { display: flex; gap: var(--space-3); align-items: flex-start }
 .quest-id { flex: 1; min-width: 0; display: grid; gap: var(--space-half) }
 .quest-id h3 { font-size: var(--size-4); line-height: 1.3 }
 .quest:not([data-full]) .quest-id h3 { font-size: var(--size-3) }
 .quest-title-link { color: inherit; text-decoration: none }
 .quest-title-link:hover { text-decoration: underline; text-decoration-color: var(--blood); text-underline-offset: 3px }
-.quest-sub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-half) var(--space-2); font-size: var(--size-2); color: var(--dim) }
-.quest-sub span + span::before { content: "·"; margin-right: 10px; opacity: .55 }
-.quest-sub code { font: var(--size-1) var(--mono); background: var(--raise); padding: var(--space-hair) var(--space-1); border-radius: var(--round); color: var(--dim) }
 
 .quest .md, .quest li { font-size: var(--size-3) }
 .quest-summary { color: var(--dim) }
@@ -514,43 +506,14 @@ button.send:enabled { color: var(--bright) }
 .qp-crumb > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
 
 .qp-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-4) var(--space-4) var(--space-5); container-type: inline-size }
-.qp-body { max-width: 960px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); overflow-wrap: anywhere }
-.qp-body[data-wide] { max-width: 1320px }
 .qp-missing h1 { font: 600 var(--size-5)/1.2 var(--pixel) }
 .qp-missing h1:focus { outline: none }
-
-.qp-hero { background: var(--plate); border: 1px solid var(--seam); border-radius: var(--round); display: grid; grid-template-columns: minmax(0, 1fr); overflow: hidden }
-.qp-hero-inner { padding: var(--space-3) var(--space-4) var(--space-4); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3) }
-.qp-head { display: flex; gap: var(--space-3); align-items: flex-start }
-.qp-id { flex: 1; min-width: 0; display: grid; gap: var(--space-1) }
-.qp-id h1 { font-size: var(--size-5); font-weight: 700; line-height: 1.25; letter-spacing: -.015em; overflow-wrap: anywhere }
-.qp-id h1:focus { outline: none }
-.qp-why { font-size: var(--size-3) }
-.qp-built { display: grid; gap: var(--space-1); font-size: var(--size-3) }
-
-.qp-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start }
-@container (min-width: 660px) {
-  .qp-columns[data-split] { grid-template-columns: minmax(0, 1fr) 252px; gap: var(--space-4) }
-}
-.qp-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); min-width: 0 }
 
 .qp-section { background: var(--plate); border: 1px solid var(--seam); border-radius: var(--round); padding: var(--space-4); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); min-width: 0; overflow-wrap: anywhere }
 .qp-section > h2, .qp-section-head h2 { font-size: var(--size-2); font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--dim) }
 .qp-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3) }
 .qp-sub { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--seam) }
 .qp-sub > h3, .qp-sub .shots-wrap > h4 { margin: 0; font-size: var(--size-2); font-weight: 650; color: var(--dim) }
-
-.qp-words { display: grid; gap: var(--space-2) }
-.qp-words blockquote { border-left: 2.5px solid var(--blood); padding: var(--space-1) 0 var(--space-1) var(--space-3); font-size: var(--size-3); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text) }
-.qp-media { display: flex; flex-wrap: wrap; gap: var(--space-2) }
-.qp-media li { max-width: 100%; min-width: 0 }
-.qp-media audio { width: min(280px, 100%); height: 40px }
-.qp-media video { max-width: min(100%, 420px); max-height: 320px; border-radius: var(--round); background: var(--ground) }
-
-.qp-hard { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--size-2); color: var(--dim); font-variant-numeric: tabular-nums }
-.qp-hard-pips { display: inline-flex; gap: var(--space-1); align-items: center }
-.qp-hard-pips i { width: 7px; height: 7px; rotate: 45deg; border: 1px solid var(--seam-2); background: transparent }
-.qp-hard-pips i[data-on] { background: var(--blood); border-color: var(--blood) }
 
 .qp-list { display: grid; gap: var(--space-1) }
 .qp-list > li { position: relative; padding-left: var(--space-4); font-size: var(--size-3); min-width: 0 }
@@ -560,56 +523,8 @@ button.send:enabled { color: var(--bright) }
 .qp-task-result { border-left: 2px solid var(--seam-2); padding-left: var(--space-2) }
 .task-row[data-task=done] .qp-task-result { border-left-color: var(--blood) }
 
-.qp-commit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2) }
-.qp-commit code { font: var(--size-2) var(--mono); background: var(--ground); border: 1px solid var(--seam); padding: var(--space-1) var(--space-2); border-radius: var(--round); overflow-wrap: anywhere; word-break: break-all }
 .qp-commit-link, .quest-commit-link, .task-commit-link { text-decoration: none; color: inherit }
 .qp-commit-link:hover code, .quest-commit-link:hover code, .task-commit-link:hover code { border-color: var(--blood); color: var(--bright) }
-
-.qp-skills { display: grid; gap: var(--space-2) }
-.qp-skills li { background: var(--ground); border: 1px solid var(--seam); border-radius: var(--round); padding: var(--space-2) var(--space-3); display: grid; gap: var(--space-1); font-size: var(--size-3) }
-.qp-skills li b { font-weight: 650; color: var(--text) }
-
-/* --- Time line --- */
-
-.qp-timeline-col { min-width: 0 }
-.timeline { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 }
-.timeline-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1) }
-.timeline-day { display: flex; align-items: center; gap: var(--space-2); font-size: var(--size-1); font-weight: 650; color: var(--dim); margin: 10px 0 var(--space-1) }
-.timeline-item:first-child .timeline-day { margin-top: 0 }
-.timeline-day::after { content: ""; flex: 1; border-top: 1px solid var(--seam) }
-
-.timeline-row { position: relative; display: grid; grid-template-columns: 14px minmax(0, 1fr); column-gap: var(--space-2); padding-bottom: var(--space-3) }
-.timeline-item:last-child .timeline-row { padding-bottom: 0 }
-.timeline-row::before { content: ""; position: absolute; left: 6px; top: 12px; bottom: 0; width: 1.5px; background: var(--seam) }
-.timeline-item:last-child .timeline-row::before { display: none }
-
-.timeline-dot { width: 8px; height: 8px; rotate: 45deg; margin-top: var(--space-1); justify-self: center; position: relative; z-index: 1; background: var(--seam-2); border: 2px solid var(--plate); box-shadow: 0 0 0 1px var(--seam-2) }
-.timeline-item[data-kind=taken] .timeline-dot,
-.timeline-item[data-kind=go] .timeline-dot,
-.timeline-item[data-kind=begun] .timeline-dot,
-.timeline-item[data-kind=done] .timeline-dot,
-.timeline-item[data-kind=pushing] .timeline-dot { background: var(--blood); box-shadow: 0 0 0 1px var(--blood) }
-.timeline-item[data-kind=passed] .timeline-dot,
-.timeline-item[data-kind=delivered] .timeline-dot { background: var(--done); box-shadow: 0 0 0 1px var(--done) }
-.timeline-item[data-kind=back] .timeline-dot,
-.timeline-item[data-kind=stuck] .timeline-dot,
-.timeline-item[data-kind=again] .timeline-dot { background: var(--ask); box-shadow: 0 0 0 1px var(--ask) }
-.timeline-item[data-kind=judge] .timeline-dot { background: var(--text); box-shadow: 0 0 0 1px var(--text) }
-
-.timeline-body { min-width: 0; display: grid; gap: var(--space-half) }
-.timeline-time { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); font-size: var(--size-1); color: var(--dim); font-variant-numeric: tabular-nums }
-.timeline-time time { font-weight: 600; color: var(--dim) }
-.timeline-gap { color: var(--dim) }
-.timeline-srv { color: var(--dim) }
-.timeline-what { font-size: var(--size-3); line-height: 1.38; color: var(--text); font-weight: 500; overflow-wrap: anywhere }
-.timeline-item[data-kind=back] .timeline-what,
-.timeline-item[data-kind=stuck] .timeline-what { color: var(--ask) }
-.timeline-item[data-kind=delivered] .timeline-what,
-.timeline-item[data-kind=passed] .timeline-what { color: var(--done) }
-.timeline-why { font-size: var(--size-2); color: var(--dim); margin-top: 2px; border-left: 2px solid var(--seam-2); padding-left: var(--space-2) }
-.timeline-item[data-kind=back] .timeline-why,
-.timeline-item[data-kind=stuck] .timeline-why { border-left-color: var(--ask) }
-.timeline-note { font-size: var(--size-2); color: var(--text); margin-top: 2px; border-left: 2px solid var(--blood); padding-left: var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere }
 
 /* --- Leaders --- */
 
@@ -706,10 +621,6 @@ button.send:enabled { color: var(--bright) }
   .chat .quest { width: 100% }
   .quest { padding: 0 var(--space-3) var(--space-3) }
   .qp-scroll { padding: var(--space-3) var(--space-3) var(--space-5) }
-  .qp-body { gap: var(--space-3) }
-  .qp-hero-inner { padding: var(--space-3) var(--space-3) var(--space-3); gap: var(--space-2) }
-  .qp-head { gap: var(--space-2) }
-  .qp-id h1 { font: 600 var(--size-5)/1.2 var(--pixel) }
   .qp-section { padding: var(--space-3); gap: var(--space-2) }
   .way[data-large] { padding: var(--space-2) }
   .way[data-large] .way-node { min-width: 64px; min-height: 44px; padding: var(--space-1) var(--space-2) }

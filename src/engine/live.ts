@@ -31,6 +31,8 @@ export const hostOf = (url: string) => { try { return new URL(url).host } catch 
 /** All that reached the main branch as this one version and wait until it is live. */
 export const mates = (p: Project, commit?: string) => (all("quest") as Kept[]).filter(q => q.project === p.id && q.state === "going" && !!commit && q.commit === commit).sort((a, b) => a.n - b.n)
 export const liveTries = new Map<string, Promise<void>>()
+const requestedBack = (p: Project, commit: string) => all("quest").find(q =>
+  q.backWanted && q.state === "going" && q.project === p.id && q.commit === commit)
 
 function tracking(p: Project, q: Quest) {
   const project = currentTarget(p), now = fresh(q)
@@ -52,7 +54,7 @@ export function afterLive(p: Project, q: Kept, historical = false, verify = git)
       // Whatever keeps it from looking is no fault of the quest.
       const r = await liveTry.tryLive(p, p.tried).catch(e => { console.error("The live page could not be tried:", message(e)); return undefined })
       const now = currentTarget(p)
-      if (!now?.live) return
+      if (!now?.live || requestedBack(now, commit)) return
       const all_ = group.flatMap(o => tracking(now, o) ?? [])
       const active = all_.length > 0 && !historical && !all_.some(o => o.recoveredRelease === commit)
       if (r?.hard.length) {
@@ -152,6 +154,8 @@ export async function checkPagesAndDeliver(p: Project, q: Quest, verified = fals
   const proofs = now.proofs ?? []
   const live = p.live
   if (live && proofs.some(pr => pr.what.page && pr.state !== "ok")) {
+    const timeout = Promise.withResolvers<undefined>()
+    const timer = setTimeout(() => timeout.resolve(undefined), 10_000)
     const updated = await Promise.race([
       Promise.all(proofs.map(async (pr): Promise<Proof> => {
         if (!pr.what.page || pr.state === "ok") return pr
@@ -160,14 +164,15 @@ export async function checkPagesAndDeliver(p: Project, q: Quest, verified = fals
         if (r.status >= 200 && r.status < 300) return { ...pr, state: "ok", status: r.status, why: undefined }
         return { ...pr, state: "none", status: r.status, why: `The page answered with HTTP ${r.status}.` }
       })),
-      Bun.sleep(10_000).then(() => proofs.map(pr =>
-        pr.what.page && pr.state !== "ok" ? { ...pr, state: "none" as const, why: "It took too long." } : pr,
-      )),
-    ])
+      timeout.promise,
+    ]).finally(() => clearTimeout(timer)) ?? proofs.map(pr =>
+      pr.what.page && pr.state !== "ok" ? { ...pr, state: "none" as const, why: "It took too long." } : pr,
+    )
     const after = tracking(p, now)
     if (!after || after.proofs !== proofs) return
     save("quest", { ...after, proofs: updated } as Kept)
   }
+  if (now.commit && requestedBack(p, now.commit)) return
   return deliver(p, now, verified ? "live" : undefined)
 }
 
@@ -188,11 +193,29 @@ export async function reconcileLive(p: Project, q: Kept, run = git) {
   if (!lateMates(cur, q.commit).length) retryAt.delete(key)
 }
 
+// A shared rollback owns the release until every member has its repair branch.
+// An outstanding poll must not time out or deliver a sibling in the meantime.
+async function rollbackRelease(p: Project, commit: string | undefined, saw: string[]): Promise<void> {
+  if (!commit) return
+  const key = versionKey(p, commit)
+  const current = liveTries.get(key)
+  if (current) {
+    await current
+    const now = currentTarget(p)
+    const request = now && requestedBack(now, commit)
+    if (now && request) return rollbackRelease(now, commit, request.broke?.saw ?? [])
+    return
+  }
+  const pending = giveBack(p, mates(p, commit), saw).finally(() => liveTries.delete(key))
+  liveTries.set(key, pending)
+  return pending
+}
+
 export async function going(p: Project, q: Kept, run = git) {
   const proj = currentTarget(p)
   if (!proj || fresh(q) !== q || q.state !== "going" || q.project !== p.id) return
   const commit = q.commit
-  if (q.backWanted) return void await giveBack(proj, mates(proj, commit), q.broke?.saw ?? [])
+  if (q.backWanted) return rollbackRelease(proj, commit, q.broke?.saw ?? [])
   if (!commit) { goingState.delete(q.id); return void move(q, { state: "judging", judge: undefined, pushed: undefined }) }
   if (!tracking(proj, q)) return
   const pushed = q.pushed ?? Date.now()
@@ -216,7 +239,7 @@ export async function going(p: Project, q: Kept, run = git) {
   const cached = !overTime && started - (prev?.checked ?? 0) < cacheMs ? prev?.seen : undefined
   const { response: res, included, later, older } = await releaseVersion(proj, commit, run, cached)
   const now = tracking(proj, q), curProj = currentTarget(proj)
-  if (!now || !curProj) { goingState.delete(q.id); return }
+  if (!now || !curProj || requestedBack(curProj, commit)) { goingState.delete(q.id); return }
   if (included) {
     if (!curProj.live) return void deliver(curProj, now, "repository")
     return afterLive(curProj, now, later, run)
@@ -227,7 +250,7 @@ export async function going(p: Project, q: Kept, run = git) {
   // Ichor itself could not even start with it, twice, so the version before runs on.
   const never = trying.failed(curProj, now.commit ?? commit)
   if (never && (manualOnly || now.recoveredRelease === commit)) return stuck(now, never, "live")
-  if (never) return void await giveBack(curProj, mates(curProj, now.commit), [never])
+  if (never) return rollbackRelease(curProj, commit, [never])
 
   goingState.set(q.id, { at: Date.now(), seen: older, checked: older && older === cached ? prev?.checked : started, answered: "commit" in res })
   const host = hostOf(curProj.live)

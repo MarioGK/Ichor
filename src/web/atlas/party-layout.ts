@@ -151,7 +151,7 @@ export function partyLayout(
             const next = limit + direction*Math.min(step, Math.abs(bound-limit))
             if (next === limit) break
             const frame = boxes(next)
-            if (frame.some(b => !clear(b) || occupied.some(other => !reserved.includes(other) && overlaps(b,other)))) break
+            if (frame.some(b => !clear(b) || occupied.some(other => overlaps(b,other) && !reserved.includes(other)))) break
             if (placement.roomy && !fitsLabel(frame[0]!)) placement.roomy = false
             swept.push(...frame)
             limit = next

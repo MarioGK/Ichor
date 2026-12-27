@@ -1,13 +1,9 @@
 /** Upgrade architecture stays fixed while palette and quest signals remain independent. */
 import assert from "node:assert/strict"
-import { fortParts } from "../../src/web/atlas/fort-parts.ts"
+import { cityParts, fortParts } from "../../src/web/atlas/fort-parts.ts"
 import { pixelFort } from "../../src/web/atlas/pixel-fort.ts"
 import { realmStyles } from "../../src/web/atlas/growth.ts"
 
-// Fall back cleanly when running against an older checkout before city-parts.ts existed.
-const cityParts = await import("../../src/web/atlas/city-parts.ts")
-  .then(m => m.cityParts)
-  .catch(() => fortParts)
 const partsFor = (slot: number, id: string, realm: (typeof realmStyles)[number]["id"] = "original") =>
   slot < 0 ? fortParts(id, realm) : cityParts(id, realm)
 

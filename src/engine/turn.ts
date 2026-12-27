@@ -76,9 +76,9 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
   }
   const flash = target.who === "judge" && isFlash(r.model)
   const project = target.who === "judge" ? get("project", quest()?.project ?? "") : undefined
-  const correctionGuard = project && needsIchorTypecheck(project) ? () => {
+  const correctionGuard = project ? () => {
     const q = quest()
-    return !!q && q.state === "judging" && unchanged(q.judge, r) && currentReview(q, r)
+    return !!q && q.state === "judging" && unchanged(q.judge, r) && (!needsIchorTypecheck(project) || currentReview(q, r))
   } : undefined
   return patientAnswer(r, {
     flashReview: flash,

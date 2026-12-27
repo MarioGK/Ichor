@@ -1238,6 +1238,7 @@ body[data-mp-open="1"] .panel {
   font-weight: 650;
   color: var(--text);
 }
+.ms-backups { flex-basis: 100%; color: var(--text-2) }
 .ms-diff-from { color: var(--dim) }
 .ms-diff-arrow { color: var(--bright); font-weight: 700 }
 .ms-diff-to { color: var(--text); font-weight: 600 }

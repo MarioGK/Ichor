@@ -68,6 +68,12 @@ const asked = quest(9, {
 })
 assert.deepEqual(rows([asked], [task(asked, 1, ok)]), [[9, "failed", false, 1, 1, 4, 1, 1]])
 assert.deepEqual(rows([{ ...asked, asked: asked.asked!.slice(0, 1) }]), [[9, "waiting", false, 1, 1, 1, 0, 0]])
+const mixed = { ...asked, judge: run("checking"), asked: [{ ...asked.asked![0]!, proofs: ["ok", "extra"] }] }
+for (const extra of [bad, { ...ok, status: 503 }]) {
+  assert.deepEqual(rows([{ ...mixed, proofs: [ok, { ...extra, id: "extra" }] }]), [[9, "failed", true, 1, 0, 1, 0, 1]])
+}
+assert.deepEqual(rows([{ ...mixed, proofs: [ok, { ...pending, id: "extra" }] }]), [[9, "reviewing", true, 1, 0, 1, 1, 0]])
+assert.deepEqual(rows([{ ...mixed, proofs: [ok, bad, { ...ok, id: "extra" }] }]), [[9, "reviewing", true, 1, 1, 1, 0, 0]])
 assert.deepEqual(rows([citadel], [task(citadel, 1)]), [[3, "waiting", false, 1, 0, 1, 0, 0]])
 for (const review of cathedralReviews("home", [repair, second, asked], parts)) {
   assert.doesNotMatch(review.detail, /private|judge/i)

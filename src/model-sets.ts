@@ -1,6 +1,7 @@
 /** Pure model sets, routing example text, and model-name detection. Runs in browser and server. */
 import { familyOf, isThere, splitModel, type Family, type Pickable } from "./model-words.ts"
-import { FLASH_ANGEL } from "./model-list.ts"
+import { savingSet } from "./saving-set.ts"
+import { FLASH_ANGEL, GLM_53_FAST } from "./model-list.ts"
 export { API_FLASH, FLASH_ANGEL, isFlash, OPEN_CODE_FLASH } from "./model-list.ts"
 import type { Tier } from "./types.ts"
 
@@ -22,6 +23,7 @@ export type ModelSet = {
   name: string
   about: string
   models: Partial<Record<Tier, string>>
+  allowed?: Partial<Record<Tier, string[]>>
 }
 
 export type TierChange = {
@@ -134,17 +136,6 @@ const SET_SPECS: readonly { id: SetId; name: string; about: string; tiers: Recor
       helper: { families: ["sonnet", "gemini-neon", "gpt-sol", "gpt-terra", "haiku", "gemini-helium", "glm-flash", "deepseek-flash", "gpt-luna"], level: "medium" },
     },
   },
-  {
-    id: "saving",
-    name: "Saving",
-    about: "Light models for Party and Helpers.",
-    tiers: {
-      god: { families: ["sonnet", "gemini-helium", "gpt-terra", "glm-flash", "deepseek-flash", "gemini-hydrogen", "haiku", "gpt-luna", "gemini-neon", "opus"], level: "low" },
-      leader: { families: ["sonnet", "gemini-neon", "gpt-sol", "glm", "gpt-terra", "opus", "deepseek-pro", "gemini-helium"], level: "medium" },
-      party: { families: ["gemini-helium", "glm-flash", "deepseek-flash", "sonnet", "gpt-terra", "haiku", "gpt-luna", "gemini-hydrogen", "gemini-neon", "glm"], level: "low" },
-      helper: { families: ["haiku", "gemini-helium", "gpt-luna", "glm-flash", "deepseek-flash", "gemini-hydrogen", "gpt-terra", "sonnet"], level: "low" },
-    },
-  },
 ]
 
 function pickForTier(byFamily: Map<Family, Pickable[]>, spec: TierSpec): string | undefined {
@@ -162,9 +153,9 @@ function pickForTier(byFamily: Map<Family, Pickable[]>, spec: TierSpec): string 
 
 /** Builds the three ready sets (Balanced, Best, Saving) using only models that are available. */
 export function sets(list: readonly Pickable[]): ModelSet[] {
-  const byFamily = availableByFamily(list)
+  const byFamily = availableByFamily(list.filter(m => m.key !== GLM_53_FAST))
   const hasFlash = list.some(m => m.key === FLASH_ANGEL && isThere(m))
-  return SET_SPECS.map(spec => {
+  const presets = SET_SPECS.map<ModelSet>(spec => {
     const models: Partial<Record<Tier, string>> = {}
     for (const tier of TIERS) {
       if (tier === "judge") {
@@ -176,6 +167,7 @@ export function sets(list: readonly Pickable[]): ModelSet[] {
     }
     return { id: spec.id, name: spec.name, about: spec.about, models }
   })
+  return [...presets, savingSet(list)]
 }
 
 /** Shows what changes for each tier when applying a set to current workspace models. */
@@ -188,7 +180,7 @@ export function changes(
     : set as Partial<Record<Tier, string>>
   return TIERS.map(tier => {
     const from = current[tier] ?? ""
-    const to = tier === "judge" && "models" in set && from ? from : next[tier] ?? from
+    const to = tier === "judge" && "models" in set && set.id !== "saving" && from ? from : next[tier] ?? from
     return { tier, from, to, same: from === to }
   })
 }

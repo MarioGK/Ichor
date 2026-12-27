@@ -16,7 +16,7 @@ import { Icon, useNow } from "./ui.tsx"
 import { VoiceDeliverySettings } from "./voice-delivery-settings.tsx"
 
 export const MODEL_ITEMS = items({
-  sets: { name: "Ready sets", what: "Preview changes to the God, Leader, party and helpers.", help: "Best thinks longest, Saving uses the least of your quota, Balanced is in between. Your Angel stays the same.", words: "preset balanced best saving quick" },
+  sets: { name: "Ready sets", what: "Preview changes to workspace models and alternatives.", help: "Saving replaces the Angel and sets ordered alternatives. Balanced and Best keep your Angel and alternatives.", words: "preset balanced best saving quick" },
   god: { name: "The God", what: "Listens to you and makes quests of your wishes.", help: "Understanding you matters more here than speed.", words: "model ai claude gpt" },
   leader: { name: "The Leader", what: "Plans a quest and leads its party.", help: "A good plan saves many tries, so take a strong one.", words: "model ai plan" },
   party: { name: "The party", what: "Builds and tests. It does most of the work.", help: "This one uses most of your quota.", words: "model ai builder worker" },
@@ -92,6 +92,13 @@ export function ModelSettings({
     [previewSet, p.models],
   )
 
+  const needsFlash = previewSet?.id === "saving" && !previewSet.models.judge
+  const allowedChanged = previewDiff.some(({ tier }) => {
+    const next = previewSet?.allowed?.[tier]
+    const current = p.allowed?.[tier] ?? []
+    return next && (next.length !== current.length || next.some((m, i) => current[i] !== m))
+  })
+
   const inUse = useMemo(() => {
     const out: string[] = []
     for (const [tier] of TIERS) {
@@ -109,13 +116,13 @@ export function ModelSettings({
   }
 
   const applySet = () => {
-    if (!previewSet) return
+    if (!previewSet || needsFlash) return
     const nextModels: Partial<Record<Tier, string>> = {}
     for (const d of previewDiff) {
       if (!d.same && d.to) nextModels[d.tier] = d.to
     }
-    if (Object.keys(nextModels).length) {
-      void send({ models: nextModels as Project["models"] })
+    if (Object.keys(nextModels).length || allowedChanged) {
+      void send({ models: nextModels as Project["models"], ...(allowedChanged && { allowed: previewSet.allowed }) })
     }
     setPreviewId(undefined)
   }
@@ -259,12 +266,14 @@ export function ModelSettings({
       {previewSet && <div className="ms-preview" role="region" aria-label={`Preview of ${previewSet.name} set`}>
         <div className="ms-preview-head">
           <b>{previewSet.name}</b>
-          <small>{previewSet.about}</small>
+          <small>{previewSet.allowed ? "These backups replace your saved alternatives. Your switching policy stays the same." : previewSet.about}</small>
+          {needsFlash && <p role="alert">Saving needs DeepSeek Flash on beta for the Angel.</p>}
         </div>
         <ul className="ms-diff">
           {previewDiff.map(d => {
             const key = splitModel(d.to).key
             const model = cat.models.find(m => m.key === key)
+            const backups = previewSet.allowed?.[d.tier]?.filter(m => m !== d.to)
             return <li key={d.tier}>
               <span className="ms-diff-tier">{TIER_NAMES[d.tier]}</span>
               {!d.same && <>
@@ -272,9 +281,12 @@ export function ModelSettings({
                 <span className="ms-diff-arrow" aria-hidden="true">→</span>
               </>}
               <span className={d.same ? "ms-diff-same" : "ms-diff-to"}>
-                {displayChip(d.to) || "None"}{d.same && " — stays the same"}
+                {displayChip(d.to) || "None"}{d.same && !backups && " — stays the same"}
                 {model?.limit && <PreviewLimit model={model} />}
               </span>
+              {backups && <small className="ms-backups">{backups.length
+                ? "Then " + backups.map(displayChip).join(" → ")
+                : "No backup available"}</small>}
             </li>
           })}
         </ul>
@@ -282,7 +294,7 @@ export function ModelSettings({
           <Button kind="main"
             type="button"
             className="go"
-            disabled={previewDiff.every(d => d.same)}
+            disabled={needsFlash || (!allowedChanged && previewDiff.every(d => d.same))}
             onClick={applySet}
           >
             Use this set

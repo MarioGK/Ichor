@@ -139,7 +139,7 @@ try {
   // and postNear() preserves Held.chain without tagging unrelated twin quests.
   {
     const p2 = store.save("project", { ...proj, id: "p-same-camp", name: "SameCamp" })
-    const qLate = store.save("quest", { ...plainQuest, id: "q-late-1", n: 401, project: p2.id, title: "Invoice export", goal: "Export CSV.", state: "judging" })
+    const qLate = store.save("quest", { ...plainQuest, id: "q-late-1", n: 401, project: p2.id, title: "Invoice export", goal: "Export CSV.", state: "pushing" })
     const aboutNote = god.wish(p2, { text: "Add Slack alerts for overdue bills.", by: ownerUser.id, about: qLate.id })
     const lines = same.nearLines(p2, [aboutNote])
     need(lines.some(l => l.startsWith(`${qLate.n}. Invoice export [nearly live`)),

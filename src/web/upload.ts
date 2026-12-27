@@ -188,31 +188,28 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
     return slice
   }
 
-  function requestJson(method: string, url: string, timeoutMs: number): Promise<NetResult> {
-    if (stopped) return Promise.resolve({ kind: "cancelled" })
+  async function requestJson(method: string, url: string, timeoutMs: number): Promise<NetResult> {
+    if (stopped) return { kind: "cancelled" }
     const ac = new AbortController()
-    let timedOut = false
-    const timer = setTimeout(() => { timedOut = true; ac.abort() }, timeoutMs)
-    cancelActive = () => { clearTimeout(timer); ac.abort() }
-    return fetch(url, { method, signal: ac.signal })
-      .then(async res => {
-        clearTimeout(timer)
-        cancelActive = undefined
-        if (stopped) return { kind: "cancelled" } as const
-        const text = await res.text().catch(() => "")
-        return {
-          kind: "http" as const,
-          status: res.status,
-          data: parseJson(text),
-          retryAfter: parseRetryAfter(res.headers.get("retry-after")),
-        }
-      })
-      .catch(() => {
-        clearTimeout(timer)
-        cancelActive = undefined
-        if (stopped) return { kind: "cancelled" } as const
-        return { kind: timedOut ? "stall" : "network" } as const
-      })
+    const timer = setTimeout(() => ac.abort(), timeoutMs)
+    cancelActive = () => ac.abort()
+    try {
+      const res = await fetch(url, { method, signal: ac.signal })
+      const text = await res.text()
+      if (stopped) return { kind: "cancelled" }
+      return {
+        kind: "http",
+        status: res.status,
+        data: parseJson(text),
+        retryAfter: parseRetryAfter(res.headers.get("retry-after")),
+      }
+    } catch {
+      if (stopped) return { kind: "cancelled" }
+      return { kind: ac.signal.aborted ? "stall" : "network" }
+    } finally {
+      clearTimeout(timer)
+      cancelActive = undefined
+    }
   }
 
   function uploadBody(

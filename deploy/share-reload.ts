@@ -178,12 +178,16 @@ async function finish(page: Page, round: number, shots: string) {
 
 // Read the exact copies uploaded by picking. A stale SVG from a previous round
 // has the same name and kind, but different bytes.
-async function verifyCopies(page: Page, home: string, bytes: string, round: number) {
+async function verifyCopies(page: Page, server: IchorServer, bytes: string, round: number) {
   const ids = await page.eval<Record<string, string>>(`Object.fromEntries([...document.querySelectorAll(".tray li")]
     .map(row => [row.querySelector(".filename").title, row.dataset.mediaId]))`)
-  const file = (name: string) => Bun.file(join(home, "media", ids[name]!))
-  assert.ok(Buffer.from(await file("brief.docx").arrayBuffer()).equals(Buffer.from(bytes, "base64")), "Wrong Word contents")
-  assert.equal(await file("diagram.svg").text(), svg(round))
+  const file = (name: string) => {
+    const copy = server.ts.objectBytes("ichor_media", ids[name]!)
+    assert.ok(copy, `Missing uploaded ${name}`)
+    return Buffer.from(copy)
+  }
+  assert.ok(file("brief.docx").equals(Buffer.from(bytes, "base64")), "Wrong Word contents")
+  assert.equal(file("diagram.svg").toString(), svg(round))
 }
 
 async function clearDraft(page: Page) {
@@ -225,7 +229,7 @@ export async function exerciseReloads(page: Page, server: IchorServer, bytes: st
         assert.ok(!destinations.has(dest), "Reused share ID")
         destinations.add(dest)
         await finish(page, round, shots)
-        if (round % 2 === 1) await verifyCopies(page, server.home, bytes, round)
+        if (round % 2 === 1) await verifyCopies(page, server, bytes, round)
         assert.deepEqual(messages(), before, "Share sent a message automatically")
         successes++
       } catch (error) {

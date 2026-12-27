@@ -28,7 +28,7 @@ import { tradeRoads } from "./trade-roads.ts"
 import { roadNetwork } from "./road-geometry.ts"
 import { RoadLayers } from "./road-surface.tsx"
 import { landmarkLayout } from "./landmarks.ts"
-import { cityParts } from "./city-parts.ts"
+import { cityParts } from "./fort-parts.ts"
 import { pixelFort } from "./pixel-fort.ts"
 import { useCamera } from "./camera.ts"
 import { cathedralRoad, cathedralSite } from "./cathedral-road.ts"
@@ -253,8 +253,13 @@ export const WorldView = memo(function WorldView({
   toggleSize,
 }: WorldViewProps) {
   const cityById = useMemo(() => new Map(world.cities.map(c => [c.id, c])), [world.cities])
-  const needs = world.citadel.needs || world.cities.some(c => c.needs)
-  const working = world.citadel.running || world.cities.some(c => c.running)
+  let running = 0, needsHelp = 0
+  for (const city of world.cities) {
+    if (city.running) running++
+    if (city.needs) needsHelp++
+  }
+  const needs = world.citadel.needs || needsHelp > 0
+  const working = world.citadel.running || running > 0
     || [project.god, project.memberGod].some(run => run && !run.ended)
 
   const noCities = world.cities.length === 0
@@ -361,24 +366,14 @@ export const WorldView = memo(function WorldView({
           </p>
         )}
 
-        {!emptyNote && !noCities && (world.cities.some(c => c.running > 0 || c.needs > 0)) && (() => {
-          const runCities = world.cities.filter(c => c.running > 0).length
-          const needCities = world.cities.filter(c => c.needs > 0).length
-          const parts: string[] = []
-          if (runCities > 0) parts.push(`${runCities} ${runCities === 1 ? "city" : "cities"} working`)
-          if (needCities > 0) parts.push(`${needCities} ${needCities === 1 ? "needs" : "need"} you`)
-          return (
-            <p
-              className={cathedral.inControls ? "atlas-sr-only" : "atlas-flow-note"}
-              data-motion-caption="vein"
-              data-tone={needCities > 0 ? "you" : "run"}
-              data-grid={layout.citadel.art.y >= 0 || undefined}
-              style={layout.citadel.art.y < 0 ? { bottom: `${CONTROLS_H + 10}px` } : undefined}
-            >
-              Flowing to Citadel: {parts.join(" · ")}
-            </p>
-          )
-        })()}
+        {(running > 0 || needsHelp > 0) && (
+          <p className={cathedral.inControls ? "atlas-sr-only" : "atlas-flow-note"}
+            data-motion-caption="vein" data-tone={needsHelp ? "you" : "run"}>
+            <span>Flowing to Citadel</span>{" "}
+            {running > 0 && <span>{running} {running === 1 ? "city" : "cities"} working</span>}{" "}
+            {needsHelp > 0 && <span>{needsHelp} {needsHelp === 1 ? "city needs" : "cities need"} you</span>}
+          </p>
+        )}
 
         {toggleSize && <Button kind="quiet" className="atlas-size" onClick={toggleSize}
           aria-label={expanded ? "Exit full map" : "Expand map"} title={expanded ? "Exit full map" : "Expand map"}

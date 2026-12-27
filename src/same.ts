@@ -8,6 +8,7 @@ import type { Kept } from "./engine/kept.ts"
 import { requesterRoutes } from "./engine/requesters.ts"
 import { nextCampaign } from "./additions.ts"
 import { overAt } from "./clock.ts"
+import { buildsOnNumbers } from "./first.ts"
 import { whole } from "./quest-text.ts"
 import { canCopyQuest, publicQuest, safeQuestTitle } from "./member.ts"
 import { DOUBLE, doubleOf, nearest } from "./near.ts"
@@ -33,6 +34,13 @@ export function stage(q: Quest, tasks: readonly Task[] = tasksOf(q), now = Date.
   // With every part begun and most of its time gone, a new part would make it late. A part that still waits can take it in.
   if (state === "working" && began && now - began > FULL_MS && tasks.length && !tasks.some(t => t.state === "waiting")) return "late"
   return "open"
+}
+
+export const underReview = (q: Quest) => (q.state === "paused" ? q.before : q.state) === "judging"
+
+/** Review can reopen for a refinement. Joining still uses the stricter stage(). */
+export function refinementStage(q: Quest, tasks: readonly Task[] = tasksOf(q), now = Date.now()): Stage {
+  return underReview(q) ? "open" : stage(q, tasks, now)
 }
 
 const inPlace = (p: Project) => all("quest").filter(q => q.project === p.id)
@@ -61,7 +69,7 @@ export function nearLines(p: Project, notes: readonly { text: string; by?: strin
     : undefined
   return [...found.values()].map(q => {
     const viewQ = member ? publicQuest(q) : q
-    const tasks = tasksOf(q), at = stage(q, tasks, now)
+    const tasks = tasksOf(q), at = refinementStage(q, tasks, now)
     const wants = viewQ.better?.length ? `${viewQ.better.at(-1)!.text} ${viewQ.wish ?? viewQ.goal}` : viewQ.goal
     const doing = at === "open" || at === "late" ? ` Now: ${line(say(viewQ, tasks, { ask: p.push === "ask", live: !!p.live, title: n => titles.get(n) }))}` : ""
     const whose = member && (!q.by || get("user", q.by)?.role === "owner") && at === "open" ? " Wished by the owner: when a member wants the opposite, change nothing and ask the owner (asks:true)." : ""
@@ -103,13 +111,22 @@ export function joinCampaign(p: Project, base: Quest): Quest["campaign"] | undef
  */
 export function improve(q: Quest, x: { decision?: import("./quest-decision.ts").QuestDecision; text: string; change?: string; media?: string[]; by?: string; from?: string; note?: boolean; notes?: string[]; privateSource?: boolean }): Quest {
   const now = get("quest", q.id) ?? q, p = get("project", now.project)
-  const at = stage(now)
+  const at = refinementStage(now)
   const explicitChange = clean(x.change, 1_500)
   const newMedia = x.media?.some(id => !now.media?.includes(id))
   if (!p || (!x.text.trim() && !newMedia)) return now
   if (!x.text.trim()) x = { ...x, text: "See the attached files." }
   const change = explicitChange || clean(x.text, 1_500)
   if (at !== "open") {
+    // Quest Chat and timeout recovery can bypass the numbered request resolver.
+    // Reuse only an unambiguous linked request from this writer with the same files.
+    if (x.notes?.length && x.by) {
+      const prior = inPlace(p).filter(other => other.n > now.n && other.state !== "stopped" && other.by === x.by
+        && other.words?.[0] === x.text && (other.media?.length ?? 0) === (x.media?.length ?? 0)
+        && !x.media?.some(id => !other.media?.includes(id))
+        && buildsOnNumbers(other).includes(now.n))
+      if (prior.length === 1) return prior[0]!
+    }
     const how = at === "late" ? "is nearly live" : at === "live" ? "is live" : "was stopped"
     const copy = canCopyQuest(now)
     const title = copy ? (at === "late" ? `${now.title}: the next step` : now.title) : "Follow-up quest"
@@ -124,8 +141,9 @@ export function improve(q: Quest, x: { decision?: import("./quest-decision.ts").
   const privateNotes = x.privateSource && x.notes?.length ? [...new Set([...(now.notes ?? []), ...x.notes])] : now.notes
   const wish = now.wish ?? now.goal
   const better = [...(now.better ?? []), { at: Date.now(), text: change, words: hide(x.text).trim().slice(0, 20_000), ...(x.by && { by: x.by }), ...(x.from && { from: x.from }), ...(x.notes?.length && { notes: x.notes }) }].slice(-20)
-  const improved = save("quest", { ...now, wish, better, goal: whole(wish, better), ...(joinedFrom?.length && { joinedFrom }), ...(privateNotes !== now.notes && { notes: privateNotes }) })
-  return add(improved, x.text, x.media, { decision: x.decision, by: x.by, change, ...((x.from || x.note) && { note: true }) })
+  // A stored source note must never look settled before add has recorded the work.
+  const refinement = { wish, better, goal: whole(wish, better), joinedFrom, notes: privateNotes }
+  return add(now, x.text, x.media, { refinement, decision: x.decision, by: x.by, change, ...((x.from || x.note) && { note: true }) })
 }
 
 /** Somebody else wants the same: they hear it too when it is live. */

@@ -15,7 +15,7 @@ import { allowedFor } from "../models.ts"
 import * as prompts from "../prompts.ts"
 import { proofLine } from "../proven.ts"
 import { exact, snippet } from "../reply.ts"
-import { nearLines, stage } from "../same.ts"
+import { nearLines, refinementStage } from "../same.ts"
 import { ensureDefaults } from "../schedules.ts"
 import { line as statusLine, say, stateWord } from "../status.ts"
 import { all, get } from "../store.ts"
@@ -56,7 +56,7 @@ function addSchedulesToRoutines(routineMap: Record<string, string>) {
 export function formatNote(p: Project, m: Note, wakeDir?: string): string {
   if (m.project !== p.id || (guest(m) && !validSource(p, m))) return "Unavailable message"
   const aq = m.wake ? undefined : aboutQuestOf(p, m)
-  const rule = aq && stage(aq) === "open"
+  const rule = aq && refinementStage(aq) === "open"
     ? "; same topic: steer add; a topic of its own: new quest in quests[]"
     : ""
   const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${guest(m) ? safeQuestTitle(aq) : aq.title}"${rule})` : ""

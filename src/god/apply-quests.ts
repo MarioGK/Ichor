@@ -1,18 +1,18 @@
 import { chatDecision } from "./decision.ts"
 import { localNumber, localQuest } from "../conversation-target.ts"
-import { explicitRefs } from "./refinement.ts"
+import { explicitRefs, separateRequest } from "./refinement.ts"
 import { putProjectFirst } from "../engine/project-first.ts"
 import { projectFirstAuthor, mayPrioritize, readPriority, setPriority } from "./quest-priority.ts"
 import { openQuestions } from "../ask.ts"
 import { singleQuest, SPLIT_MAX } from "../campaign.ts"
 import { overAt } from "../clock.ts"
-import { applyAnswers, applyOwnerDecision, applySettledCorrection, isOwnerDecision, isOwnerTurn, OWNER_ONLY, parseAnswers } from "../decide.ts"
+import { applyAnswers, applyOwnerDecision, applySettledCorrection, isOwnerDecision, isOwnerNote, isOwnerTurn, OWNER_ONLY, parseAnswers } from "../decide.ts"
 import { canMarkFirst, directDeps, isOpenDep } from "../first.ts"
 import { alike } from "../leaders.ts"
 import { canCopyQuest, ownerOnlyMessage, publicQuest } from "../member.ts"
 import { act, buildsOnNumbers, clean, list, post, tellChat } from "../quests.ts"
 import { moves } from "../rights.ts"
-import { alsoFor, improve, joinCampaign, naming, pendingHeld, postNear, stage, twin } from "../same.ts"
+import { alsoFor, improve, joinCampaign, naming, pendingHeld, postNear, refinementStage, twin, underReview } from "../same.ts"
 import { hide } from "../secret.ts"
 import { openWait, say } from "../status.ts"
 import { all, get, newId } from "../store.ts"
@@ -146,7 +146,7 @@ export function pickupAnswer(p: Project, m: Note, turn: RunTurn, a: Answer, note
       || (action.note && noteOf(action.note) !== m))) return {}
     const target = localNumber(p.id, Number(note.quest))
     // add() can otherwise reopen a plan or answer a recovery question.
-    if (target && ["posted", "planning", "working"].includes(target.state) && stage(target) === "open"
+    if (target && ["posted", "planning", "working"].includes(target.state) && refinementStage(target) === "open"
       && target.help?.state !== "asked" && !openQuestions(p.id).some(x => x.quest.id === target.id)) return { notes, steer }
   }
   return { read: a.read }
@@ -504,7 +504,7 @@ export function applyQuestsAndSteers(x: {
     if (near && askable) {
       const visible = theirs ? publicQuest(near) : near
       held.push({ ...made, near: near.n, nearId: near.id })
-      ask.push(`Your quest "${title}" looks the same as quest ${near.n} "${visible.title}" (${visible.goal.replace(/\s+/g, " ").slice(0, 300)}). ${stage(near) === "late" ? `Quest ${near.n} is nearly live and takes no more: when it is about the same, send this quest again and say in its goal that it builds on quest ${near.n}.` : `When it is: "steer" quest ${near.n}, or "same" when it has all of it.`} When it is something else, send this quest again and say in "why" in one sentence what is different.`)
+      ask.push(`Your quest "${title}" looks the same as quest ${near.n} "${visible.title}" (${visible.goal.replace(/\s+/g, " ").slice(0, 300)}). ${refinementStage(near) === "late" ? `Quest ${near.n} is nearly live and takes no more: when it is about the same, send this quest again and say in its goal that it builds on quest ${near.n}.` : `When it is: "steer" quest ${near.n}, or "same" when it has all of it.`} When it is something else, send this quest again and say in "why" in one sentence what is different.`)
       continue
     }
     const before = turn.held?.find(h => h.notes.some(n => made.notes.includes(n)) && (wanted.length === 1 || alike(h.title, title)))
@@ -630,6 +630,14 @@ export function applyQuestsAndSteers(x: {
       // actually requested this change, even when the model supplied its own text.
       if (s.do === "add" && (!from.length || from.some(m => decisions.has(m.id))
         || (s.hasNote && !from.some(m => noteOf(s.note) === m)))) continue
+      if (s.do === "add" && underReview(now)) {
+        const members = get("project", p.id)?.members
+        if (from.some(m => !isOwnerNote(m) && !(guest(m) && members?.includes(m.by!)))) continue
+        if (from.some(m => separateRequest(m.text))) {
+          if (askable) ask.push("The writer asked for separate work. Send it in quests[] and leave the original quest unchanged.")
+          continue
+        }
+      }
       // Of a message with several wishes only the part that is meant goes in.
       const joined = joinQuestWords(from) || (from.some(m => m.media?.length) ? "See the attached files." : "")
       const steerText = s.do === "add" ? (from.length && !(s.text && from.some(several)) ? joined || s.text : s.text || joined) : undefined
@@ -646,8 +654,8 @@ export function applyQuestsAndSteers(x: {
           continue
         }
       }
-      if (s.do === "add" && steerText && askable && (over(q) || stage(q) !== "open")) {
-        ask.push(over(q) ? `Quest ${n} went ${q.state === "delivered" ? "live" : "off"} while you were deciding: say so when it has this, else make a new quest that names quest ${n}.` : `Quest ${n} takes no more (${stage(q) === "late" ? "nearly live" : q.state}): make a new quest that says it builds on quest ${n}, and tell why.`)
+      if (s.do === "add" && steerText && askable && (over(q) || refinementStage(q) !== "open")) {
+        ask.push(over(q) ? `Quest ${n} went ${q.state === "delivered" ? "live" : "off"} while you were deciding: say so when it has this, else make a new quest that names quest ${n}.` : `Quest ${n} takes no more (${refinementStage(q) === "late" ? "nearly live" : q.state}): make a new quest that says it builds on quest ${n}, and tell why.`)
         from.length = 0
         continue
       }
