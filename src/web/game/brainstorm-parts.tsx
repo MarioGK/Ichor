@@ -1,11 +1,9 @@
 import { useState } from "react"
 import type { PlanDraft, PlanReply, PlanTurn } from "../../plan-draft.ts"
 import type { Project } from "../../types.ts"
-import { PixelTerrain } from "../atlas/pixel-terrain.tsx"
 import { useQuests } from "../live.ts"
-import { Icon, State, go, questPath, safeLink } from "../ui.tsx"
+import { Icon, State, go, questPath, safeLink, WorkspaceLogo } from "../ui.tsx"
 import { Button, Field } from "./kit.tsx"
-import { GodFort } from "./world.tsx"
 
 export function ProjectPicker({ projects, selected, disabled, toggle }: {
   projects: Project[]
@@ -22,12 +20,11 @@ export function ProjectPicker({ projects, selected, disabled, toggle }: {
     </Field>}
     {missing.map(id => <Button key={id} onClick={() => toggle(id)}>Remove unavailable project</Button>)}
     {shown.length ? <div className="brain-realm" data-many={projects.length > 4 || undefined}>
-      {projects.length <= 4 && <PixelTerrain width={460} height={175} seed="home" />}
       {shown.map(project => {
         const on = selected.includes(project.id)
         return <Button key={project.id} data-plan-project={project.id} aria-pressed={on}
           disabled={disabled || !on && selected.length >= 12} onClick={() => toggle(project.id)} feelKind="switch">
-          <GodFort id={project.id} stage={5} size={projects.length > 4 ? 30 : 60} working={false} damaged={false} needs={false} />
+          <WorkspaceLogo projectId={project.id} logoId={project.logo?.show?.id} size={projects.length > 4 ? 28 : 40} surface="plate" />
           <span className="brain-project"><Icon name={on ? "check" : "plus"} size={14} />{project.name}</span>
         </Button>
       })}
@@ -77,7 +74,7 @@ export function PlanReview({ draft, reply, projects, close }: { draft: PlanDraft
       const q = quests.find(q => q.id === draft.quests?.[index] && q.project === brief.project)
       return <details key={index} className="brain-brief">
         <summary>
-          <GodFort id={brief.project} stage={5} size={36} working={false} damaged={false} needs={false} />
+          <WorkspaceLogo projectId={brief.project} logoId={p?.logo?.show?.id} size={32} surface="plate" />
           <span>
             <small>{p?.name ?? "Unavailable"}{q && " · Q" + q.n}</small>
             <strong>{brief.title}</strong>

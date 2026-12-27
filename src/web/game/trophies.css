@@ -215,19 +215,6 @@
   }
 }
 
-.gt-altar-rings {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  pointer-events: none;
-}
-
-.gt-altar-rings svg {
-  width: 190px;
-  height: 190px;
-}
-
 .gt-altar-relic {
   position: relative;
   z-index: 1;
@@ -275,7 +262,6 @@
     padding: 0;
     border: 0;
   }
-  .gt-altar-rings img { width: 100%; height: auto }
   .gt-altar-relic {
     width: 68px !important;
     height: 68px !important;

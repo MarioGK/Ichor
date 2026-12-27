@@ -28,36 +28,11 @@
   padding: var(--space-4);
 }
 
-.gt-screen > .gt-stage, .gt-stage:has(> .gt-citadel) {
+.gt-screen > .gt-stage {
   border: 1px solid var(--seam-2);
   border-bottom: 3px solid var(--blood);
   background: var(--plate);
   box-shadow: 4px 5px 0 var(--shadow);
-}
-
-.gt-citadel {
-  position: relative;
-  width: calc(100% + 2 * var(--space-4));
-  margin-top: calc(-1 * var(--space-4));
-  aspect-ratio: 2.3;
-  display: grid;
-  place-items: center;
-  border-bottom: 1px solid var(--seam-2);
-}
-
-.gt-citadel canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  image-rendering: pixelated;
-}
-
-.gt-citadel img {
-  position: absolute;
-  bottom: 3%;
-  height: 69%;
-  image-rendering: pixelated;
 }
 
 .gt-scene {

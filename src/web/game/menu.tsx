@@ -27,7 +27,7 @@ import { go, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { useArtTone } from "./gate.tsx"
 import { Tag } from "./kit.tsx"
 import { SearchTrigger } from "./search.tsx"
-import { ArtIcon, citadelStageFor, GodFort } from "./world.tsx"
+import { ArtIcon } from "./world.tsx"
 import "./menu.css"
 
 /** Half-minute clock for "Delivered N min ago" lines without ticking every second. */
@@ -64,18 +64,11 @@ function Wordmark() {
   )
 }
 
-function GodPicture({ p, active, surface, quests, needs }: {
+function GodPicture({ p, surface }: {
   p: Project
-  active: boolean
   surface: "ground" | "raise"
-  quests: State["quest"]
-  needs: boolean
 }) {
-  if (p.logo?.show?.id) {
-    return <WorkspaceLogo projectId={p.id} logoId={p.logo.show.id} size={36} surface={surface} />
-  }
-  const stage = citadelStageFor(quests.filter(q => q.state === "delivered").length)
-  return <GodFort id={p.id} stage={stage} damaged={quests.some(q => q.state === "stuck")} working={active} needs={needs} size={36} />
+  return <WorkspaceLogo projectId={p.id} logoId={p.logo?.show?.id} size={36} surface={surface} />
 }
 
 // ==========================================================================
@@ -194,7 +187,7 @@ function MenuView({
               nav("")
             }}
           >
-            <ArtIcon name="map" size={18} tone={tone} />
+            <ArtIcon name="citadel" size={18} tone={tone} />
             <span className="mn-world-body">
               <span>All Gods</span>
               <span className="mn-world-sub">
@@ -248,7 +241,6 @@ function MenuView({
                     ? `${waitingQuests} waiting`
                     : ""
                 const isSelected = current === p.id
-                const isRunning = runningQuests > 0 || s.reading
                 const lastAt = s.lastAt || undefined
                 const shortcut = i < 9 ? i + 1 : undefined
                 return (
@@ -264,7 +256,7 @@ function MenuView({
                         nav(godAt(p.id))
                       }}
                     >
-                      <GodPicture p={p} quests={s.quests} needs={ask > 0} active={isRunning} surface={isSelected ? "raise" : "ground"} />
+                      <GodPicture p={p} surface={isSelected ? "raise" : "ground"} />
                       <span className="mn-row-body">
                         <span className="mn-row-top">
                           <span className="mn-row-name">{p.name}</span>

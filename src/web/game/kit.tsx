@@ -45,14 +45,10 @@ import {
   emptyScene,
   judge,
   judge256,
-  mapGround,
-  mapPiece,
   type AngelState,
   type CitadelStage,
   type CitadelState,
   type EmptySceneName,
-  type MapGroundKind,
-  type MapPieceName,
 } from "./sigil/world.ts"
 import { beingSvg, loadBeings } from "./sigil/being.ts"
 import type { Doing, Eta, GodGlance, Line, Move, QuestGlance, Stat, Tone } from "./types.ts"
@@ -142,8 +138,6 @@ export type {
   LevelTier,
   Line,
   ListProps,
-  MapGroundKind,
-  MapPieceName,
   MeterProps,
   Move,
   NowProps,
@@ -194,8 +188,6 @@ export {
   levelMark,
   levelTierMark,
   loadBeings,
-  mapGround,
-  mapPiece,
   Now,
   pickQuestSigil,
   pushToast,
