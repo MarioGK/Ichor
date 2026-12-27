@@ -3,6 +3,7 @@ import { allOrders } from "./orders.ts"
 import { readFileSync } from "node:fs"
 import type { Server as Listener, ServerWebSocket } from "bun"
 import * as access from "./access.ts"
+import { verifyEtaRelease } from "./eta-release.ts"
 import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import { defaultAngelModels } from "./angel-model.ts"
@@ -676,6 +677,9 @@ if (!automationPaused) {
   }
 }
 ready = true
+if (process.env.ICHOR_RELEASES && !process.env.ICHOR_EMPTY)
+  void verifyEtaRelease(origin, version, () => fetch(local + "/health", { signal: AbortSignal.timeout(3000) }))
+    .catch(e => console.error("ETA activation:", e))
 console.log(`Ichor ${version.slice(0, 9)} listens on ${origin || server.url}`)
 if (automationPaused) {
   console.log("Ichor automation paused. Background work is disabled.")
