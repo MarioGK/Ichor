@@ -261,7 +261,7 @@ try {
     const questsByIndex = new Map<number, Quest>()
     for (let qi = 1; qi <= QUEST_COUNT; qi++) {
       const qid = `${projectId}-q${qi}`
-      const q = save("quest", {
+      const q: Kept = {
         id: qid,
         n: seq * 10 + qi,
         project: project.id,
@@ -271,7 +271,8 @@ try {
         round: 1,
         at: now,
         began: now, // Builders become eligible after the quest has begun.
-      } satisfies Kept)
+      }
+      save("quest", q)
       questIds.push(qid)
       questsByIndex.set(qi, q)
     }
