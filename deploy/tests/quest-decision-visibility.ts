@@ -12,7 +12,6 @@ process.env.ICHOR_DEV = "1"
 try {
   const { save, savePeople, get } = await import("../../src/store.ts")
   const { connect, docsFor, view } = await import("../../src/shared.ts")
-  const { decisionActor } = await import("../../src/engine/decision-actor.ts")
   const { deleteQuest } = await import("../../src/engine/delete.ts")
   const { deletedQuests } = await import("../../src/deleted-quests.ts")
   const { forOwnerApi } = await import("../../src/owner-view.ts")
@@ -30,11 +29,12 @@ try {
   savePeople("hill", [outsider.id], [])
   savePeople("bay", [local.id, member.id], [])
   savePeople("bay", [local.id, member.id], [], [local.id])
-  const actors = [global, local, member].map(me => {
-    const actor = decisionActor("bay", me.id)
-    assert(actor)
-    return { name: actor.name, role: actor.role }
-  })
+  // Supply the same historical snapshots even on revisions before the decision writer existed.
+  const actors = [
+    { name: "Mira", role: "global" },
+    { name: "Sasha", role: "project" },
+    { name: "Robin", role: "member" },
+  ] as const
   assert.equal(new Set(actors.map(a => a.role)).size, 3)
   function event(at: number, what: Happened["what"], index: number, action: NonNullable<Happened["decision"]>["action"]) {
     const actor = { ...actors[index]!, id: "PRIVATE-account", email: "PRIVATE@example.invalid" }
