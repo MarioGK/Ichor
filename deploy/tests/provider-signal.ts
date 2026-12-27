@@ -1,14 +1,21 @@
 import assert from "node:assert/strict"
 import { Database } from "bun:sqlite"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { providerSignal, type ProviderSignal } from "../../src/provider-signal.ts"
+import { python } from "../live-kit.ts"
 
 // As in hear.ts, isolate even login shells from the real worker and its T3 database.
 const dir = process.env.PROVIDER_FIXTURE
 if (!dir) {
+  // Resolve home-dependent launchers before changing HOME, as in hear.ts.
+  const py = python()
+  assert(py, "Provider projection checks require Python 3")
   const root = mkdtempSync("/tmp/ichor-provider-")
+  // The feed uses ICHOR_PYTHON. Direct lookup calls python3 in a login shell.
+  symlinkSync(py, root + "/python3")
+  writeFileSync(root + "/.bash_profile", 'export PATH="$HOME:$PATH"\n')
   const child = Bun.spawn([process.execPath, import.meta.path], {
-    env: { HOME: root, PATH: process.env.PATH!, ICHOR_TEST: "1", ICHOR_HOME: root + "/ichor",
+    env: { HOME: root, PATH: root + ":" + process.env.PATH!, ICHOR_PYTHON: py, ICHOR_TEST: "1", ICHOR_HOME: root + "/ichor",
       PROVIDER_FIXTURE: root, T3CODE_HOME: root + "/t3" },
     stdout: "inherit", stderr: "inherit",
   })
@@ -56,13 +63,13 @@ function shown(extra: { status?: string; [key: string]: unknown } = {}, lastRun 
     activeRunId: done ? null : "r", runCount: 2, updatedAt: new Date(start).toISOString(), ...extra },
     messages: [{ runId: lastRun, role: done ? "assistant" : "user", text: done ? "done" : "follow-up" }], error: null }))
 }
-const { save } = await import("../../src/store.ts")
+const { save, get } = await import("../../src/store.ts")
 const hear = await import("../../src/hear.ts")
 const { look } = await import("../../src/t3.ts")
 async function until(check: () => boolean) {
   const end = Date.now() + 5000
   while (!check()) {
-    assert(Date.now() < end, "feed did not change")
+    if (Date.now() >= end) assert.fail(get("server", r.server)?.quiet ?? (hear.hears(r.server) ? "feed did not change" : "feed did not connect"))
     await Bun.sleep(10)
   }
 }
@@ -173,6 +180,7 @@ try {
   save("server", { id: "here", ssh: null, on: true })
   shown()
   void hear.hearing()
+  await until(() => hear.hears(r.server))
   hear.heard(r)
   await activeTurnCases()
   item("user_message", { text: "HTTP 429 retry forever" }, start)
