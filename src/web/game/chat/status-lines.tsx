@@ -63,6 +63,7 @@ export function MessageOutcome({
   guest,
   reading,
   mine,
+  hideAnswered,
 }: {
   m: MessageDoc
   projects: readonly Project[]
@@ -70,6 +71,7 @@ export function MessageOutcome({
   guest: boolean
   reading?: boolean
   mine?: boolean
+  hideAnswered?: boolean
 }) {
   if (m.state === "failed") {
     return (
@@ -150,6 +152,7 @@ export function MessageOutcome({
   }
 
   if (b.kind === "answer") {
+    if (hideAnswered) return null
     return (
       <span className="gchat-signs">
         <span className="gchat-sign" data-tone="calm">

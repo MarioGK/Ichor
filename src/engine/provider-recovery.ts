@@ -1,5 +1,5 @@
 import { openQuestionForThread, unheard, unsentAnswerForThread } from "../ask.ts"
-import { effectiveHeard } from "../ask-run.ts"
+import { canCarryWords, effectiveHeard } from "../ask-run.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { confirmWrite, get, newId, save, taskForQuest } from "../store.ts"
 import { stepIsHeld } from "../stuck.ts"
@@ -24,7 +24,8 @@ function current(p: Project, q: Kept, t: KeptTask) {
     now.starts === q.starts && now.state === "working" && !now.resuming && !stepIsHeld(now, "task", t.n) &&
     project && !project.archived && project.url === p.url && project.branch === p.branch &&
     !sending.has(r.thread) && !openQuestionForThread(now, r.thread) && !unsentAnswerForThread(now, r.thread) &&
-    !unsentCorrectionForThread(now, r.thread) && (r.ended || !unheard(now, effectiveHeard(t, r)).length)
+    !unsentCorrectionForThread(now, r.thread) && (r.ended || !unheard(now, effectiveHeard(t, r)).length ||
+      (canCarryWords(now, t, r) && now.words === q.words && now.wordsCut === q.wordsCut))
 }
 
 export function progress(p: Project, q: Kept, t: KeptTask) {

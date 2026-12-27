@@ -1,7 +1,7 @@
 /** One part of a quest, from its first agent until it is on the branch of the quest. */
 import { hear, unheard, wordsTotal } from "../ask.ts"
 import { addedMedia } from "../quest-media.ts"
-import { effectiveHeard } from "../ask-run.ts"
+import { canCarryWords, effectiveHeard } from "../ask-run.ts"
 import { readCommandFixes, withCommands } from "../command-fix.ts"
 import { holdVoice } from "./voice-hold.ts"
 import { TranscriptUnavailable } from "../transcript-unavailable.ts"
@@ -16,7 +16,7 @@ import { changesHome, hasRequiredTaskProof, mergeProve, readProve } from "../pro
 import { leftBehind } from "../behind.ts"
 import { leaves } from "../spread.ts"
 import { takes } from "../servers.ts"
-import { QUEUED_TURN, WORKER_QUEUE } from "../status/shared.ts"
+import { QUEUED_TURN, UNVERIFIED_SLEEP, WORKER_QUEUE } from "../status/shared.ts"
 import { all, confirmWrite, get, taskForQuest, save } from "../store.ts"
 import { maybeOpenTwiceCase } from "../stuck.ts"
 import * as t3 from "../t3.ts"
@@ -327,7 +327,8 @@ async function step(questId: string, id: string) {
       revision = await terminalRevision(p, t)
       if (!workerSlot(p, q, t).unchanged() || !eligibleBuilder(fresh(q)!, t)) return
       if (!revision) return wait(q, queuedWait(t) ?? previousWorkerWait, id)
-      if (taskWaits.get(id)?.wait === previousWorkerWait.wait || taskWaits.get(id)?.wait === QUEUED_TURN) taskWaits.delete(id)
+      const previousWait = taskWaits.get(id)?.wait
+      if (previousWait === previousWorkerWait.wait || previousWait === QUEUED_TURN || previousWait === UNVERIFIED_SLEEP) taskWaits.delete(id)
     }
     // A new name for each try that was stored, the same one when a crash lost the answer of a start.
     const branch = taskBranch(B, q, t) + (revision ?? "")
@@ -400,7 +401,8 @@ async function step(questId: string, id: string) {
   const current = () => {
     const now = taskForQuest(questId, id) as KeptTask | undefined, nq = fresh(q), s = nq?.state
     if (get("project", q.project)?.archived || !now || now.state !== "running" || !unchanged(now.run, r) || sending.has(r.thread) || (s !== "working" && s !== "paused")) return undefined
-    if (nq && unheard(nq, effectiveHeard(now, now.run!)).length > 0) return undefined
+    if (nq && unheard(nq, effectiveHeard(now, now.run!)).length > 0 &&
+        !((l.state === "busy" || l.state === "failed" || limitHit(l, limitModelOf(r))) && canCarryWords(nq, now, r))) return undefined
     return now
   }
   let now = current()

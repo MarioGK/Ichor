@@ -55,7 +55,8 @@ const restart = (task = read()) => {
   taskWaits.clear()
   const [project, worker, q, t] = JSON.parse(readFileSync(path, "utf8"))
   save("project", project)
-  save("server", worker)
+  // This fake server has no background load monitor. Report its current load on each restart.
+  save("server", { ...worker, load: { ...worker.load, at: Date.now() } })
   save("quest", q)
   save("task", t)
   return read()
@@ -575,7 +576,11 @@ try {
     assert.equal(task.providerRecovery?.attempts, 0, fault)
   }
   fault = ""
+  save("quest", { ...q, words: ["original", "Keep the new requirement"] })
   const released = await checkQuota()
+  assert.equal(released.run?.heard, 1, "only the replacement can acknowledge the additional words")
+  assert.equal(quest().words?.at(-1), "Keep the new requirement")
+  save("quest", q)
   assert.equal(released.state, "waiting", released.providerRecovery?.why)
   assert.equal(released.providerRecovery?.attempts, 1)
   assert.equal(released.parked?.verifyTerminal, true)
