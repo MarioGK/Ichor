@@ -110,4 +110,60 @@ try {
 } finally {
   onClose()
 }
+
+// Encoded God message IDs match focus exactly, stay isolated from other drafts, and never leak foreign targets.
+const specialMessage: Message = {
+  id: "god/ask 1?x=2#h", project: project.id, from: "god", asks: true, at: NOW - 15000,
+  text: "Which archive format should we keep?", answers: ["zip", "tar.gz"],
+}
+const specialNeed: Need = { ...need(specialMessage.id, specialMessage.at), project: project.id, message: specialMessage.id }
+const multiLive: Props["live"] = {
+  ...live, message: [message, specialMessage],
+}
+const multiHtml = draw({ live: multiLive, needs: [god, specialNeed, agent], focus: specialMessage.id })
+assert.equal(entries(multiHtml)[0], specialMessage.id)
+assert.match(multiHtml, /data-entry="god\/ask 1\?x=2#h" data-focused="true"/)
+assert.ok(multiHtml.includes(`#w/${project.id}/chat/${specialMessage.id}`))
+
+// A project owner cannot see or focus a God question from another workspace.
+const scopedOwner: User = { ...me, id: "scoped-owner", role: "member" }
+const scopedProjects = [{ ...project, projectOwner: true }, { ...other, projectOwner: false }]
+const foreignAttempt = draw({
+  live: { ...multiLive, me: scopedOwner, project: scopedProjects },
+  needs: [{ ...god, project: other.id }, specialNeed],
+  focus: message.id,
+})
+assert.ok(foreignAttempt.includes("That question is already answered."))
+assert.ok(!foreignAttempt.includes(`data-entry="${message.id}"`))
+assert.equal(entries(foreignAttempt)[0], specialMessage.id)
+
+// Drafts for multiple God requests stay isolated.
+setQuestionDraft("god:" + message.id, "Draft for delivery")
+setQuestionDraft("god:" + specialMessage.id, "Draft for archive")
+assert.equal(getQuestionDraft("god:" + message.id), "Draft for delivery")
+assert.equal(getQuestionDraft("god:" + specialMessage.id), "Draft for archive")
+setQuestionDraft("god:" + specialMessage.id, "")
+assert.equal(getQuestionDraft("god:" + message.id), "Draft for delivery")
+assert.equal(getQuestionDraft("god:" + specialMessage.id), "")
+setQuestionDraft("god:" + message.id, "")
+
+// Targeted reply targets only the chosen God request when multiple are open.
+const targeted: object[] = []
+attach(payload => { targeted.push(payload); return true }, () => {})
+onHello(me.id)
+try {
+  setQuestionDraft("god:" + message.id, "Keep delivery draft")
+  assert.equal(replyToGod(me.id, specialMessage, "The God of Lantern", "tar.gz"), true)
+  assert.equal(targeted.length, 1)
+  const wire = targeted[0] as { id: string }
+  assert.deepEqual(wire, {
+    id: wire.id, order: "say", project: project.id,
+    text: "tar.gz", re: { message: specialMessage.id },
+  })
+  assert.equal(getQuestionDraft("god:" + message.id), "Keep delivery draft")
+  onGot(wire.id)
+} finally {
+  setQuestionDraft("god:" + message.id, "")
+  onClose()
+}
 console.log("Inbox page and God reply passed")

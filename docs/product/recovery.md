@@ -35,7 +35,15 @@ Open an alert to reach the quest or question in its original workspace. A quick 
 
 If a choice is stale, open the question again to see what still needs an answer. When Ichor cannot verify access, a quick action opens Home without naming the workspace. After a restart, Ichor checks queued alerts against current access, skips deliveries already recorded for that device and keeps a submitted reply from being posted twice.
 
-See [open requests](../../src/needs.ts), [delivery and answers](../../src/push.ts), [notification taps](../../src/web/sw.js), [two-workspace restart checks](../../deploy/tests/push-project.ts) and [offline tap checks](../../deploy/tests/notify-page.ts).
+### Alert eligibility, privacy, suppression and stale taps
+
+- **Eligibility**: Only proactive actionable requests (open questions and owner decisions) route through the Inbox and Web Push system. Ordinary messages, progress updates and informational warnings stay inside Ichor.
+- **Owner privacy**: Alerts are scoped to the global owner or the intended recipient (or owning project Owner for project decisions). When access cannot be verified or has ended, notification taps and quick actions fall back safely to Home without naming private workspaces or questions.
+- **Suppression and duplicate prevention**: Per-device preferences, quiet hours, visible-device suppression and settlement tracking prevent duplicate or unwanted alerts. Settled notifications are closed when their request leaves the open queue or when their destination is open and visible.
+- **Exact answer path**: Tapping an actionable alert opens `/#inbox/${encodeURIComponent(id)}` (reusing an open tab when present or opening a new tab), reveals the requested open entry even when the Inbox is filtered or paginated, and submits a targeted reply bound to that exact message or question ID. While you are actively answering inside Inbox, passive arrivals, replay, reconnects and settlement of other items do not replace the editor, reset filters, steal focus, clear drafts or jump scroll.
+- **Cancellation and stale-alert recovery**: If an alert refers to a request that is already answered, closed, revoked or belongs to another workspace or user, Inbox shows **That question is already answered.** without redirecting the tap to a different question.
+
+See [open requests](../../src/needs.ts), [delivery and answers](../../src/push.ts), [notification taps](../../src/web/sw.js), [worker navigation](../../src/web/worker.ts), [Inbox](../../src/web/game/inbox.tsx), [God questions](../../src/web/game/god-question.tsx), [answer session guard](../../src/web/answer-session.ts), [two-workspace restart checks](../../deploy/tests/push-project.ts), [offline tap checks](../../deploy/tests/notify-page.ts), [Inbox page checks](../../deploy/tests/inbox-page.ts) and [Inbox touch checks](../../deploy/tests/inbox-touch.ts).
 
 ## Work appears stationary
 
