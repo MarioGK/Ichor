@@ -84,7 +84,9 @@ if (phase === "upload") {
   await part("/" + begin.key + "?at=0", "PUT", bytes.slice(0, 500))
   const meta = { by: me.id, project, name: "voice.wav", take }
   const file = await upload(request("/media?voice=audio", "POST", bytes), { ...meta, voiceMode: "audio" })
-  await check(await voice.recorded(file, me, project, "audio"))
+  const direct = await voice.recorded(file, me, project, "audio")
+  assert.equal(calls.length, 0, "Direct audio upload must skip the speech proxy")
+  await check(direct)
   assert.equal(get("project", project)?.voiceDelivery, undefined)
   save("project", { ...p, voiceDelivery: { [model]: "audio", "other/example": "transcript" } })
   rememberPiece(me.id, project, take, 0, 0, bytes, "Cached words")
