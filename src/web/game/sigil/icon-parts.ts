@@ -82,17 +82,6 @@ export const commandSubjects = {
     ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
     ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
   `),
-  map: pixelPath(`
-    ⢀⣀⡀⠀⠀⠀⠀⠀⠀⢀⣀⡀⠀⠀⠀⠀⠀⠀
-    ⣿⣿⣿⠀⢀⣤⣤⡀⠀⣿⣿⣿⠀⠀⠀⠀⠀⠀
-    ⣿⣿⣿⠀⢸⣿⣿⡇⠀⣿⣿⣿⠀⠀⠀⠀⠀⠀
-    ⣿⣿⣿⠀⢸⣿⣿⡇⠀⠻⠿⠟⠀⠀⠀⠀⠀⠀
-    ⣿⣿⣿⠀⢸⣿⣿⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
-    ⣿⣿⣿⠀⢸⣿⣿⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
-    ⣿⣿⣿⠀⠘⠿⠿⠃⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
-    ⠙⠛⠋⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
-    ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
-  `),
   quest: pixelPath(`
     ⢀⣀⡀⠀⠀⣀⣀⣀⣀⣀⣀⣀⣀⠀⠀⠀⠀⠀
     ⣿⣿⣿⠀⢸⣿⣿⣿⣿⣿⣿⡿⠟⠁⠀⠀⠀⠀
@@ -302,14 +291,12 @@ export const COMMAND_ICONS = {
   "copy-path": commandIcon("files", "copy"),
   "open-tab": commandIcon("tab", "open"),
   "open-chat": commandIcon("chat", "open"),
-  "open-map": commandIcon("map", "open"),
   "open-quest": commandIcon("quest", "open"),
   "open-board": commandIcon("board", "open"),
   "open-settings": commandIcon("settings", "open"),
   "open-files": commandIcon("files", "open"),
   "open-inbox": commandIcon("inbox", "open"),
   "search-here": commandIcon("scope", "find"),
-  "find-map": commandIcon("map", "find"),
   "find-user": commandIcon("user", "find"),
   "find-file": commandIcon("files", "find"),
   "new-note": commandIcon("note", "add"),

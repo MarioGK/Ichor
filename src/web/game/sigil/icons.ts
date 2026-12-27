@@ -79,7 +79,7 @@ export function renderIcon(viewBox: string, shapes: readonly Shape[], opts: Sigi
 }
 
 // ============================================================================
-// 1. CORE UI ICONS (36x36 grid — 34 hand-drawn icons)
+// 1. CORE UI ICONS (36x36 grid — 33 hand-drawn icons)
 //    Rule: one colour, white (near black on a light page). The parts below are drawn solid and "k" is a hole.
 //    Settings uses `gear` (wrench removed).
 // ============================================================================
@@ -90,8 +90,8 @@ export type UiIconName =
   | "send" | "clip" | "mic" | "stop"
   | "tune" | "server" | "gear" | "out"
   | "file" | "quests" | "chat" | "list"
-  // 7 new primary destinations & media (settings = gear)
-  | "inbox" | "map" | "heroes" | "trophy"
+  // 6 new primary destinations & media (settings = gear)
+  | "inbox" | "heroes" | "trophy"
   | "search" | "voice" | "picture"
   // 10 game-kit Glyphs (from origin/ui/game-kit kit.tsx) + first
   | "check" | "bolt" | "clock" | "repair"
@@ -320,17 +320,6 @@ export const UI_SHAPES: Record<UiIconName, readonly Shape[]> = {
     ⢸⣿⣿⣿⣿⣿⣿⣦⣤⣤⣴⣿⣿⣿⣿⣿⣿⡇
     ⠘⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠃
     ⠀⠀⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠀⠀
-  `),
-  map: pixelIcon(`
-    ⠀⠀⠀⠀⢀⠀⢀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡀
-    ⠀⣀⣤⣾⣿⠀⢸⣿⣶⣤⣀⠀⠀⢀⣠⣶⣿⡇
-    ⢸⣿⣿⣿⣿⠀⢸⣿⣿⣿⣿⡇⠀⣿⣿⣿⣿⡇
-    ⢸⣿⣿⣀⣀⠀⢸⡏⠉⢹⣿⡇⠀⣿⣿⡇⠀⠀
-    ⢀⣀⣸⣿⣿⠀⢸⣷⣶⡾⠿⠇⠀⠉⠉⣿⣿⡇
-    ⢸⣿⣿⣿⣿⠀⢸⣿⣿⣧⣤⡄⠀⣶⣶⣿⣿⡇
-    ⢸⣿⣿⣿⣿⠀⢸⣿⣿⣿⣿⡇⠀⣿⣿⣿⣿⡇
-    ⢸⣿⣿⠟⠋⠀⠈⠛⠿⣿⣿⡇⠀⣿⣿⠿⠛⠁
-    ⠘⠉⠀⠀⠀⠀⠀⠀⠀⠀⠉⠃⠀⠋⠁⠀⠀⠀
   `),
   heroes: pixelIcon(`
     ⠀⠀⠀⠀⠀⠀⠀⣠⣶⣶⣄⠀⠀⠀⠀⠀⠀⠀
