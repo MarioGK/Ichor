@@ -26,6 +26,8 @@ export const PLAN_TASKS_MAX = 20
 
 /** Fields that types.ts does not name. The store keeps them with the rest of the document. */
 export type Kept = Quest & {
+  /** A recovered release must never be reverted automatically for a later page failure. */
+  recoveredRelease?: string
   workerStart?: WorkerStart
   rest?: prompts.Rest
   /** Work taken back before this quest was repaired. */
@@ -39,6 +41,7 @@ export type Kept = Quest & {
   found?: string[]
   /** Leaders or judges that gave nothing usable. */
   tries?: number
+  flashFailures?: { commit?: string; count: number; images: number; stop?: string }
   /** How many Leaders and judges were started. It names their branches, so a start repeated after a crash finds the first one. */
   starts?: number
   /** The Leader has its points and is free; then the threads and branches are cleared away. */
@@ -59,14 +62,18 @@ export type Kept = Quest & {
   resetBranch?: boolean
   /** Joined commit for which quest.proofs already passed, avoiding repeated joins and proof runs. */
   provedCommit?: string
+  /** One fresh comparison per candidate after a missing remote main ref. */
+  mainProofRetry?: { commit: string; run: string }
   /** Newer main was merged into this branch before the last join. */
   joinedMain?: boolean
   /** Which checks of finished parts a smaller cut left required. */
   scope?: ProofScope
   /** Joined commit that already passed the fast-lane forbidden-place check. */
   smallChecked?: string
+  /** Exact release attempted for this tip, in case the push succeeds before its reply is recorded. */
+  landing?: { tip: string; head: string; base: string }
   /** The exact version that was compiled and tested, and the quests that were in it. */
-  tested?: { commit: string; tree: string; ref?: string; with: number[] }
+  tested?: { commit: string; base?: string; tree: string; ref?: string; with: number[] }
   /** What a test that runs now is made of. After a restart of Ichor the same version is tested on, and what was finished counts. */
   trying?: { join: string; commits: string; server?: string }
   /** It is finished and clashes with main. It is joined once, when it has the turn. */
@@ -102,6 +109,24 @@ export type Kept = Quest & {
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
 export type KeptTask = Task & Preference & {
+  providerRecovery?: {
+    attempts: number
+    phase: "waiting" | "checking" | "preserving" | "blocked"
+    why: string
+    thread: string
+    started: number
+    retryAt?: number
+    rolling?: boolean
+    providerRetryAt?: number
+    providerWhy?: string
+    server?: string
+    branch?: string
+    stop?: "denied" | "unconfirmed"
+    runId?: string
+    token?: string
+  }
+  /** Explicit opt-in for a measurement-only tester. Absence always means required. */
+  optionalMeasurement?: true
   workerStart?: WorkerStart
   /** Bump only after a definitive branch collision, never for a lost launch response. */
   branchRetry?: number
@@ -144,8 +169,10 @@ export type KeptTask = Task & Preference & {
   mergeOk?: string
   /** Total quest words when a repair task was made, so only newer words are shown. */
   wordsAt?: number
+  /** Confirmed only after the matching rental went to sleep. */
+  sleepCopy?: { thread: string; branch: string; server: string; made: number; asleep: number; commit: string }
   /** Previous run whose unfinished work may be parked, after a limit or lost server. */
-  parked?: { thread: string; branch?: string; /** The server it left, why, and its last words, for the one who goes on. */ from?: string; why?: string; said?: string }
+  parked?: { thread: string; branch?: string; snapshot?: string; /** sendBack never submitted the repair to this earlier worker. */ unsentRepair?: true; /** A timeout may leave turns queued on the original worker. */ verifyTerminal?: boolean; /** The server it left, why, and its last words, for the one who goes on. */ from?: string; why?: string; said?: string }
   /** How often it changed its server only to make things even. */
   moves?: number
   /** Legacy word counter read once by effectiveHeard for tasks stored before Run.heard existed. */

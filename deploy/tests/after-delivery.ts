@@ -42,7 +42,7 @@ const create = (id: string) => save("project", {
 const reports = (id: string) => all("message").filter(m => m.project === id && m.id.startsWith("check-"))
 const result = (run: string, commit = first, bad = false): Proof => ({
   id: "P1", what: { run }, state: bad ? "bad" : "ok",
-  now: { key: run, commit, tree, code: bad ? 1 : 0, ms: 10, at: 1, server: "local", last: bad ? `error: ${run} broke` : "passed" },
+  now: { key: run, commit, tree, comparisonMain: second, code: bad ? 1 : 0, ms: 10, at: 1, server: "local", last: bad ? `error: ${run} broke` : "passed" },
 })
 const tasks: Task[] = [{
   id: "old", quest: "38", n: 1, state: "done", role: "builder", title: "Voice", brief: "", after: [], tries: 1,

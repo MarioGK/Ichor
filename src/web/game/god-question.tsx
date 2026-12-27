@@ -1,7 +1,7 @@
 import { asksForSecret } from "../../ask-risk.ts"
+import { looksSecret } from "../../secret.ts"
 import { plain } from "../../blocks.ts"
-import { openNeeds } from "../../needs.ts"
-import { isOwner } from "../../rights.ts"
+import { openGodQuestion, questionVersion } from "../decisions.ts"
 import { questionParts } from "../../needs-words.ts"
 import type { Message, Project, Quest } from "../../types.ts"
 import { MessageBlocks } from "../blocks.tsx"
@@ -18,7 +18,7 @@ const ownerDecision = /\b(?:approv\w*|confirm\w*|rent\w*|buy|purchas\w*|spend\w*
 export function replyToGod(person: string | undefined, message: Message, who: string, text: string) {
   const result = enqueue({
     person, chat: message.project, target: () => ({ project: message.project }),
-    text, files: [], re: { message: message.id, who, text: message.text },
+    text, files: [], re: { message: message.id, question: questionVersion(message), who, text: message.text },
   })
   return result.ok ? true : result.note
 }
@@ -40,7 +40,7 @@ export function GodQuestionView({ note, connected, person, projects, quests, pen
   const answers = new Map<string, string>()
   for (const answer of note.answers ?? []) {
     const label = answer.replace(recommendationSuffix, "").trim()
-    if (label && !answers.has(label)) answers.set(label, answer)
+    if (label && !looksSecret(answer) && !answers.has(label)) answers.set(label, answer)
   }
   const choices = [...answers.keys()]
   const marker = recommendationLine.exec(note.text)
@@ -61,13 +61,9 @@ export function GodQuestionView({ note, connected, person, projects, quests, pen
         current.text !== note.text || JSON.stringify(current.answers) !== JSON.stringify(note.answers) ||
         person !== live.me?.id || live.me?.role === "guest" ||
         !live.project.some(p => p.id === note.project && !p.archived)) return "stale"
-      if (sentId && live.message.some(m => m.id === sentId && m.from === "you" &&
+      if (sentId && live.message.some(m => m.id === sentId && m.from === "you" && m.by === person &&
         m.project === note.project && m.re?.message === note.id)) return "sent"
-      return openNeeds({
-        projects: live.project, users: live.user, quests: [],
-        messages: live.message.filter(m => m.project === note.project),
-        member: isOwner(live.me) ? undefined : person,
-      }).some(n => n.kind === "question" && n.message === note.id) ? "open" : "stale"
+      return openGodQuestion(live.me, live.project, live.user, live.message, current) ? "open" : "stale"
     }}
     question={{ id: "god:" + note.id, state: "open", kind: "asked", about: "other",
       parts: [{ text: note.text, choices, recommended }] }}
@@ -87,16 +83,16 @@ export function GodQuestionView({ note, connected, person, projects, quests, pen
     </div>}
     connected={connected} error={pending?.wrong} queued={!!pending && !pending.wrong}
     onAnswer={(_, text) => {
-      if (queuedReply(person, note.id)) return "Your reply is already queued."
+      if (queuedReply(person, note.project, note.id)) return "Your reply is already queued."
       const result = reply(person, note, who, answers.get(text) ?? text)
-      if (result === true) sentId = queuedReply(person, note.id)?.id
+      if (result === true) sentId = queuedReply(person, note.project, note.id)?.id
       return result
     }} />
 }
 
 export function GodQuestion({ note, connected }: { note: Message; connected: boolean }) {
   const { person, projects, quests } = useLiveSlice(s => ({ person: s.me?.id, projects: s.project, quests: s.quest }))
-  const pending = useOutbox().find(item => item.person === person && item.re?.message === note.id)
+  const pending = useOutbox().find(item => item.person === person && item.target.project === note.project && item.re?.message === note.id)
   return <GodQuestionView note={note} connected={connected} person={person} projects={projects}
     quests={quests} pending={pending} reply={replyToGod} />
 }

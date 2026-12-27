@@ -248,7 +248,7 @@ export type Wait = { wait: string; owner?: boolean; wants?: Quest["wants"]; caus
 const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
 
 /** The model to use for a tier, or why it waits (and which others the owner may choose). */
-export function pick(p: Project, tier: Tier, x: { small?: boolean; plannedFlash?: boolean; wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; skip?: ReadonlySet<string>; eligible?: (model: string) => boolean } = {}): { model: string } | Wait {
+export function pick(p: Project, tier: Tier, x: { small?: boolean; routineFlash?: boolean; wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; skip?: ReadonlySet<string>; eligible?: (model: string) => boolean } = {}): { model: string } | Wait {
   const now = Date.now()
   prune(now)
   const list = allowedFor(p, tier).filter(m => !deepSeek(m) || (tier === "judge" && isFlash(m)))
@@ -257,9 +257,9 @@ export function pick(p: Project, tier: Tier, x: { small?: boolean; plannedFlash?
   const want = own ?? allow(p, tier, x.wanted) ?? first
   if (!want) return { wait: `No model is chosen for the ${tierWord(tier)}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
   if (!modelRouteAllowed(want)) return { wait: `Choose an available OpenCode model for the ${tierWord(tier)}.`, owner: true, cause: "owner" }
-  const plannedFlash = x.plannedFlash && isFlash(want) && allow(p, tier, want) === want
-  if (deepSeek(want) && !(tier === "judge" && isFlash(want)) && !(tier === "party" && (x.small === true || plannedFlash)))
-    return { wait: `Choose another model for the ${tierWord(tier)}. DeepSeek needs a small everyday quest or an allowed Flash implementation card.`, cause: "owner", owner: true }
+  const routineFlash = x.routineFlash && isFlash(want) && allow(p, tier, want) === want
+  if (deepSeek(want) && !isFlash(want) && !(tier === "party" && (x.small === true || routineFlash)))
+    return { wait: `Choose another model for the ${tierWord(tier)}. DeepSeek needs a small everyday quest or eligible routine work on an allowed Flash route.`, cause: "owner", owner: true }
   const until = (m: string) => limitUntil(m, now) ?? atCapacity(m, now)
   const permitted = (m: string) => !x.skip?.has(m) && (!x.eligible || x.eligible(m))
   const free = (m: string) => !until(m) && permitted(m)
@@ -267,7 +267,11 @@ export function pick(p: Project, tier: Tier, x: { small?: boolean; plannedFlash?
   // When a stand-in is needed anyway, it is rather not the one that built it.
   const other = (m: string) => free(m) && !avoided.has(modelKey(m))
   // Only a provider quota or overload can displace the selected model.
-  if (!until(want)) return { model: want }
+  if (!until(want)) {
+    if (tier === "party" && deepSeek(want) && x.eligible && !x.eligible(want))
+      return { wait: "The selected DeepSeek model needs a current listing on an approved server.", owner: true, cause: "owner" }
+    return { model: want }
+  }
   const busy: Wait = { owner: false, cause: "room", wait: `The ${tierWord(tier)} is waiting for model capacity. I will retry shortly.` }
   // The models that the owner's rules give for this kind of work, which come before the rest.
   const fit = (x.fit ?? []).filter(m => list.includes(m))

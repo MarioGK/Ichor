@@ -306,7 +306,7 @@ const upDir = join(home, "media", "up")
   need(p1.status === 200, "guest1 part 1 failed")
 
   // Remove guest1 from the workspace mid-upload
-  access.removePerson(memberProj.id, guest1.id)
+  access.removePerson(owner, memberProj.id, guest1.id)
   const p2 = await parts(req(`/media/up/${key}?at=10000`, "PUT", data.subarray(10_000)), guest1)
   need(p2.status === 403, `removed member PUT expected 403, got ${p2.status}`)
   const gCheck = await parts(req(`/media/up/${key}`, "GET"), guest1)
@@ -956,7 +956,7 @@ try {
       faults.onPut = off => {
         if (off === 0 && !kicked) {
           kicked = true
-          access.removePerson(memberProj.id, guest1.id)
+          access.removePerson(owner, memberProj.id, guest1.id)
         }
       }
       const beforeGuestDocs = all("media").length

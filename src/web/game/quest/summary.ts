@@ -1,0 +1,179 @@
+import { clip, provenRows } from "../../../proven.ts"
+import { hide } from "../../../secret.ts"
+import { lookOnly, say, shownQuestions, type Status } from "../../../status.ts"
+import type { Proof, Quest, Task } from "../../../types.ts"
+import { cleanGoalText, cleanPlain, hasCodeWords } from "../glance/text.ts"
+import type { QuestGlance } from "../types.ts"
+
+type Input = { q: Quest; tasks: Task[]; glance?: QuestGlance; status?: Status; guest?: boolean; connected: boolean }
+
+// Use only short prose fields. Never turn command output, question bodies or transcripts into a headline.
+function plain(raw?: string): string {
+  if (!raw) return ""
+  const line = hide(raw).trim().split(/[\r\n]/, 1)[0]!
+  if (/[<>{}`\\]|:\/\/|\b(?:bearer|authorization|password|secret|token|api[_ -]?key|stdout|stderr|traceback|exit code|bun|npm)\b|\b\w+_KEY\b|(?:^|\s)[~/$]|\b(?:\d+\.){3}\d+|\(hidden\)/i.test(line)) return ""
+  const text = cleanPlain(line)
+  return hasCodeWords(text) ? "" : clip(text, 112)
+}
+
+const stages: Partial<Record<Quest["state"], string>> = {
+  posted: "Queued.", planning: "Planning.", judging: "Angel review.",
+  pushing: "Updating the repository.", going: "Checking the live update.",
+}
+
+const join = (...parts: string[]) => clip(parts.filter(Boolean).join(" · "), 148)
+
+function failed(p: Proof) {
+  return p.state === "bad" || (p.state === "ok" && (
+    (p.now && (p.now.error || p.now.late || p.now.code !== (p.what.exit ?? 0))) ||
+    (p.status !== undefined && (p.status < 200 || p.status >= 300))
+  ))
+}
+
+function evidence(q: Quest, tasks: Task[], retry: boolean, incomplete: boolean) {
+  const rows = provenRows(q, tasks)
+  // A wish row can have one good link alongside a failed, running or missing one.
+  const checks = [...(q.proofs ?? []), ...rows.flatMap(r => r.proofs)]
+  const bad = checks.some(failed)
+  const pending = checks.some(p => p.state === "waits" || p.state === "runs")
+  const pictures = !!q.shots?.length || checks.some(p => p.shot)
+  const missing = checks.some(p => p.state === "none" || (!p.now && p.status === undefined))
+  const planned = new Map(tasks.map(t => [`task-${t.n}`, t.prove?.length ?? 0]))
+  const count = rows.filter((row, i) => {
+    const links = q.asked?.[i]?.proofs
+    if ((planned.get(row.key) ?? 0) > row.proofs.length) return false
+    return row.state === "proven" && (!links || links.length === row.proofs.length) &&
+      row.proofs.every(p => p.state === "ok" && !failed(p) && (!!p.now || typeof p.status === "number"))
+  }).length
+  const complete = count > 0 && count === rows.length && !bad && !pending && !missing && !incomplete && !retry
+  const proof = complete ? `${count} of ${rows.length} verified.`
+    : join(bad ? "A check failed." : "", pending ? "Checks pending." : "",
+      pictures ? "Pictures available." : "", retry ? "New checks needed." :
+        !incomplete && count && count < rows.length ? `${count} of ${rows.length} verified.` :
+          rows.length || checks.length || pictures ? "Proof incomplete." : "No checks recorded.")
+  return { proof, bad, pending }
+}
+
+export function questSummary({ q, tasks, glance, status, guest, connected }: Input) {
+  const restricted = guest || q.may !== undefined
+  const read = (s?: string) => restricted ? "" : plain(s)
+  const own = tasks.filter(t => t.quest === q.id)
+  const done = own.filter(t => t.state === "done")
+  const open = own.filter(t => t.state !== "done")
+  const retry = open.some(t => t.tries > 1 || t.role === "repair" || !!t.tried?.length)
+  const report = !!q.report || q.reviewOnly || lookOnly(own)
+  const delivered = q.state === "delivered"
+  const stopped = q.state === "stopped"
+  const taken = q.undo?.state === "taken" || q.undo?.state === "bringing"
+  const early = q.state === "posted" || q.state === "planning" || q.state === "asking"
+  const finding = q.findings?.find(f => f.open && f.weight === "must")
+  const required = !!finding || !!q.left?.findings.length
+  const checks = evidence(q, own, retry, required || !!q.broke || early || stopped || !!open.length)
+  const view = !restricted && glance?.id === q.id ? glance : undefined
+  const s = (!restricted && status) || say(q, own, { guest: !!guest })
+  const can = (action: NonNullable<Quest["may"]>[number]) => !guest && (!q.may || q.may.includes(action))
+
+  // words may start with another campaign part, or with a later correction after truncation.
+  const specific = (text?: string) => text && text !== q.part?.goal ? read(cleanGoalText(text.split("\n")[0])) : ""
+  const wish = specific(q.wish) || specific(q.goal) || (guest ? "" : plain(q.title))
+  const amendment = read(q.better?.at(-1)?.text)
+  const plan = read(q.plan?.gets) || read(q.plan?.summary) || (q.plan ? read(view?.gets) : "")
+  const result = read(done.at(-1)?.result)
+  const outcome = report ? read(q.report?.short) || read(q.built) :
+    read(q.customers) || read(q.built)
+  const ready = delivered || q.state === "push?" || q.state === "pushing" || q.state === "going"
+  const change = taken ? "Changes taken back." :
+    delivered && report ? join("Report delivered.", outcome) :
+    ready && outcome ? join(delivered ? "Delivered" : "Prepared", outcome) :
+    !early && result ? join("Task finished", result) :
+    !stopped && !delivered && plan ? join("Planned", plan) : ""
+  const changed = join(amendment ? clip(change, 73) : change, amendment ? `Request updated · ${clip(amendment, change ? 52 : 100)}` : "")
+  const task = open.find(t => t.state === "stuck") ?? open.find(t => t.state === "running") ?? open[0]
+  const work = read(task?.plain) || read(task?.title)
+  const optional = q.findings?.find(f => f.open && f.weight === "later")
+  const later = q.rest?.quest ?? q.laterQuest ?? optional?.quest
+  const deferred = restricted ? "" : later ? `Follow-up in quest ${later}.` :
+    q.rest?.what.length ? join("Deferred", read(q.rest.what[0])) :
+      optional ? join("Optional follow-up", read(optional.plain) || read(optional.text)) : ""
+  const repair = required ? join("Required fix", read(finding?.plain) || read(finding?.text)) : ""
+  let remaining = join(repair || (delivered || stopped ? "" : work), deferred)
+  let progress = read(s.now) || stages[q.state] || "Work in progress."
+  let blocker = ""
+  let next = read(s.needs ? s.you : s.next)
+  let proof = checks.proof
+
+  if (taken) {
+    progress = q.undo?.state === "bringing" ? "Preparing a repair." : "Taken back."
+    remaining = next = ""
+    proof = "Changes removed."
+  } else if (stopped) {
+    progress = q.joined ? `Joined into quest ${q.joined}.` : "Stopped."
+    next = q.joined ? `Follow quest ${q.joined}.` : ""
+    blocker = q.joined ? "" : read(q.why)
+    remaining = ""
+  } else if (delivered) {
+    progress = report ? "Report delivered." : (status?.group === "done" && read(status.now)) || "Delivered."
+    next = ""
+    if (!restricted && q.undo) {
+      progress = q.undo.state === "taking" ? "Taking the changes back." : "Reviewing what taking it back would affect."
+      if (q.undo.state === "asks") {
+        blocker = "Waiting for confirmation."
+        next = "Review the risks before deciding."
+      }
+    } else if (!restricted && q.broke) {
+      blocker = "A problem was reported after delivery."
+      next = "Review the problem and decide whether to take it back."
+    } else if (repair || checks.bad) {
+      blocker = repair || "A check failed."
+      next = "Review the outstanding issue in Proof."
+    } else if (later && !restricted) next = `Follow quest ${later}.`
+  } else if (q.state === "paused") {
+    progress = "Paused."
+    blocker = "Work is on hold."
+    next = can("resume") ? "Resume when ready." : "Waiting for someone to resume."
+  } else if (q.state === "stuck") {
+    progress = "Stuck."
+    blocker = read(q.why) || repair || (checks.bad ? "A check failed." : read(s.now)) || "Work cannot continue."
+    next = can("again") ? next || "Review the problem before retrying." : "Waiting for the owner."
+  } else if (q.state === "asking" || q.state === "push?") {
+    const release = q.state === "push?"
+    progress = release ? "Waiting for a release decision." : "Plan ready."
+    blocker = release ? "Release approval needed." : "Plan approval needed."
+    next = !can(release ? "push" : "go") ? "Waiting for the owner." :
+      release ? "Review the proof before approving release." : "Review the plan and choose Go or request changes."
+    if (release && (repair || checks.bad || checks.pending)) {
+      blocker = repair || (checks.bad ? "A check failed." : "Checks pending.")
+      next = "Review the outstanding checks before release."
+    }
+  } else {
+    const question = shownQuestions(q)[0]
+    const waiting = s.group === "wait" && (q.state !== "posted" || !!q.why || !!status)
+    if (q.state === "working") {
+      progress = join(report ? "Researching" : retry ? "Retrying" : "In progress",
+        own.length ? `${done.length} of ${own.length} tasks done` : "")
+      if (!remaining && !report) remaining = read(view?.left.find(l => l.key !== "step-live")?.text)
+      if (work) next = "Finish the current task."
+    }
+    if (question) {
+      blocker = question.kind === "approval" ? "Permission needed." : "A question needs an answer."
+      next = restricted ? "Waiting for the owner." : "Open the question and answer it."
+    } else if (s.needs || waiting || q.wait || (!q.anyway && q.behind?.length) || view?.you) {
+      blocker = read(view?.you?.text) || read(view?.why) || (s.group === "wait" || s.needs ? read(s.now) : "") || read(q.why) || "Waiting to continue."
+      if (s.needs || q.wait?.owner || view?.you) {
+        next = restricted ? "Waiting for the owner." : (s.needs && read(s.you)) || "Review the decision."
+      } else next = "Work continues when the wait ends."
+    } else if (task?.state === "stuck" || repair || checks.bad) {
+      blocker = task?.state === "stuck" ? read(task.why) || "A task is stuck." : repair || "A check failed."
+      next = retry ? "Finish the repair and repeat the checks." : "Review the issue and repeat the checks."
+    } else if (checks.pending && !open.length) {
+      remaining = join("Finish the checks.", deferred)
+      next = "Wait for the check results."
+    }
+  }
+  if (blocker === progress && stages[q.state]) progress = stages[q.state]!
+  if (!connected) {
+    progress = join("Last known", progress)
+    next = "Reconnect for the latest update."
+  }
+  return { wish, changed, progress, remaining, blocker, next, proof }
+}

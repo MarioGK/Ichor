@@ -91,7 +91,7 @@ function unrelatedReply(raw: string): boolean {
 
 type RefHit = { numbers: number[] }
 
-function explicitRefs(raw: string): RefHit[] {
+export function explicitRefs(raw: string): RefHit[] {
   const hits: RefHit[] = []
   for (const m of raw.matchAll(new RegExp(REF, "gi"))) {
     const numbers = [...new Set([...m[0].matchAll(/\d+/g)].map(x => Number(x[0])).filter(n => Number.isInteger(n) && n > 0))]

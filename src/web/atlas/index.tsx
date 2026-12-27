@@ -410,7 +410,7 @@ export default function Atlas({ project }: { project: Project }) {
   const target = useCallback((_text: string) => ({ project: project.id }), [project.id])
 
   const sending = useMemo(
-    () => outbox.filter(m => (!live.me?.id || m.person === live.me.id) && m.target.project === project.id),
+    () => outbox.filter(m => m.person === live.me?.id && m.target.project === project.id && m.chat === project.id),
     [outbox, live.me?.id, project.id],
   )
 
@@ -749,7 +749,7 @@ export default function Atlas({ project }: { project: Project }) {
 
   const buildNeedSheet = (id: string): SheetData | null => {
     const question = stripEntries.find(e => e.id === id)?.messageQuestion
-    return question && isOwner(live.me) ? { kind: "question", ...question, workspace: project.name } : buildQuestSheet(id)
+    return question && (isOwner(live.me) || project.projectOwner) ? { kind: "question", ...question, workspace: project.name } : buildQuestSheet(id)
   }
   let sheetData: SheetData | null = null
   if (selection) {
@@ -913,7 +913,7 @@ export default function Atlas({ project }: { project: Project }) {
         data={sheetData}
         growthPanel={<GrowthPanel world={world} project={project} growth={realm} />}
         offline={live.state !== "open"}
-        owner={isOwner(live.me)}
+        owner={isOwner(live.me)} projectOwner={project.projectOwner}
         error={live.wrong}
         open={sheetOpen}
         canClose={canClose}

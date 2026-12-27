@@ -5,7 +5,7 @@
  *    - close closes matching tags, sets badge, shows nothing;
  *    - single need replaces nothing; grouped `needs` replaces older `needs` and closes matching single `need-*`;
  *    - at most two action buttons and at most Notification.maxActions;
- *    - action tap posts /push/answer (ok closes, refused/error/offline/no-sub opens url);
+ *    - action tap posts /push/answer (ok closes, refused opens verified url, errors open home);
  *    - body tap opens exact same-origin address (open tab focus+postMessage or openWindow) and refuses foreign URLs;
  *    - pushsubscriptionchange sends v: 2.
  * 2. Renders NotificationsView for owner and guest and checks exact choices and order.
@@ -379,7 +379,7 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
   await hForeignRefused.click(hForeignRefused.shown[0]!, "0")
   eq(hForeignRefused.openedWindows.join(","), "https://ichor.example/", "Foreign url from /push/answer must be refused")
 
-  // Signed out (401) -> closes and opens notification url.
+  // Signed out (401) -> closes and opens home.
   const h401 = makeSwHarness({
     fetchImpl: async () => new Response(JSON.stringify({ wrong: "Sign in first." }), { status: 401 }),
   })
@@ -395,9 +395,9 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
   })
   await h401.click(h401.shown[0]!, "0")
   eq(h401.shown[0]!.closed, true, "401 answer must close notification")
-  eq(h401.openedWindows.join(","), "https://ichor.example/#inbox/m1", "401 answer must open notification url")
+  eq(h401.openedWindows.join(","), "https://ichor.example/", "401 answer must open home")
 
-  // Offline (fetch throws) -> closes and opens notification url (never lose a tap silently).
+  // Offline (fetch throws) -> closes and opens home (never lose a tap silently).
   const hOffline = makeSwHarness({
     fetchImpl: async () => { throw new Error("Network down") },
   })
@@ -413,9 +413,9 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
   })
   await hOffline.click(hOffline.shown[0]!, "0")
   eq(hOffline.shown[0]!.closed, true, "Offline answer must close notification")
-  eq(hOffline.openedWindows.join(","), "https://ichor.example/#inbox/m2", "Offline answer must open notification url")
+  eq(hOffline.openedWindows.join(","), "https://ichor.example/", "Offline answer must open home")
 
-  // Missing push subscription -> closes and opens notification url.
+  // Missing push subscription -> closes and opens home.
   const hNoSub = makeSwHarness({ subscription: null })
   await hNoSub.push({
     title: "Stuck",
@@ -429,7 +429,7 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
   })
   await hNoSub.click(hNoSub.shown[0]!, "0")
   eq(hNoSub.fetchCalls.length, 0, "No /push/answer call without subscription")
-  eq(hNoSub.openedWindows.join(","), "https://ichor.example/#w/p1/quest/q9", "Missing sub must still open notification url")
+  eq(hNoSub.openedWindows.join(","), "https://ichor.example/", "Missing sub must open home")
 }
 
 // 1f. Body tap opens exact address (open tab focus + postMessage, or openWindow) and refuses foreign URLs.
@@ -468,6 +468,36 @@ function mkWin(url: string, visibilityState: "visible" | "hidden" = "visible"): 
   eq(h.fetchCalls[0]!.url, "/push/subscribe", "Wrong subscribe path")
   eq(h.fetchCalls[0]!.body.v, 2, "pushsubscriptionchange must send v: 2")
   eq(h.fetchCalls[0]!.body.old, "https://fcm.googleapis.com/fcm/send/old-1", "pushsubscriptionchange must include old endpoint")
+}
+
+// 1h. Encoded Inbox message IDs stay exact on existing-tab postMessage and new-tab openWindow.
+{
+  const specialId = "msg/with spaces?a=1#frag"
+  const encodedUrl = `/#inbox/${encodeURIComponent(specialId)}`
+  const expectedHref = `https://ichor.example${encodedUrl}`
+  const win = mkWin("https://ichor.example/#inbox", "visible")
+  const hExisting = makeSwHarness({ windows: [win] })
+  await hExisting.push({ title: "God asks", body: "Pick one", tag: "need-enc", url: encodedUrl, badge: 1, kind: "needs", keys: [`ask:${specialId}`] })
+  await hExisting.click(hExisting.shown[0]!)
+  eq(JSON.stringify(win.messages), JSON.stringify([{ go: expectedHref }]), "Encoded Inbox ID must survive postMessage unchanged")
+  eq(hExisting.openedWindows.length, 0, "Existing tab must be reused for encoded Inbox tap")
+
+  const hNewTab = makeSwHarness({ windows: [] })
+  await hNewTab.push({ title: "God asks", body: "Pick one", tag: "need-enc-new", url: encodedUrl, badge: 1, kind: "needs", keys: [`ask:${specialId}`] })
+  await hNewTab.click(hNewTab.shown[0]!)
+  eq(hNewTab.openedWindows.join(","), expectedHref, "Encoded Inbox ID must survive openWindow unchanged")
+}
+
+// 1i. Multiple concurrent God requests keep separate notifications; settling one closes only that one.
+{
+  const h = makeSwHarness()
+  await h.push({ title: "First God question", body: "Q1", tag: "need-g1", url: "/#inbox/g1", badge: 2, kind: "needs", keys: ["ask:g1"] })
+  await h.push({ title: "Second God question", body: "Q2", tag: "need-g2", url: "/#inbox/g2", badge: 2, kind: "needs", keys: ["ask:g2"] })
+  eq(h.active().map(n => n.tag).join(","), "need-g1,need-g2", "Both God question alerts stay visible")
+  await h.push({ close: true, tags: ["need-g1"], badge: 1 })
+  eq(h.active().map(n => n.tag).join(","), "need-g2", "Closing g1 must leave g2 open")
+  eq(h.active()[0]!.data.url, "/#inbox/g2", "Remaining alert must keep its exact destination")
+  eq(h.badgeCalls.at(-1), 1, "Badge decrements to remaining open request")
 }
 
 // =========================================================================

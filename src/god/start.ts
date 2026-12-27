@@ -1,3 +1,4 @@
+import { validSource, validTurn } from "./targets.ts"
 import { previousScope, todoScope } from "./todo-review.ts"
 import { TranscriptUnavailable } from "../transcript-unavailable.ts"
 import { canRun } from "../catalog.ts"
@@ -9,13 +10,15 @@ import { godModelLine, LIMIT, pick, recordModelError } from "../models.ts"
 import { scrubEngineText } from "../owner-view.ts"
 import * as prompts from "../prompts.ts"
 import { bringWithSound, tellChat, tellRun } from "../quests.ts"
-import { GOD_HOME } from "../server-role.ts"
-import { all, get, newId, remove, save } from "../store.ts"
+import { pickScheduleModel } from "../schedule-model.ts"
+import { reserve, room } from "../servers.ts"
+import { forGods, GOD_HOME } from "../server-role.ts"
+import { all, confirmWrite, get, newId, remove, save } from "../store.ts"
 import { writeWakeFiles } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Run, RunTold, RunTurn, TurnDone, Went } from "../types.ts"
 import { blockWake, wakeReason, wakeStarted } from "../wake-block.ts"
-import { addLeaving, saveNotesWent, settleNotes } from "./notes.ts"
+import { addLeaving, miss, saveNotesWent, settleNotes } from "./notes.ts"
 import { chatQuest } from "./quest-chat.ts"
 import { buildTurn, formatNote } from "./prompt.ts"
 import { formatTurnDone, mergeTurnDone, readHasCutSkill } from "./saves.ts"
@@ -112,7 +115,9 @@ function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; all
   const entries = Object.entries(p.turns ?? {}).sort((a, b) => a[1].started - b[1].started)
   for (const [lane, turn] of entries) {
     const allNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
-    if (!allNotes.length || allNotes.some(heldWake)) continue
+    if (!allNotes.length || !validTurn(p, turn) || allNotes.some(m => heldWake(m) || !validSource(p, m))) continue
+    // Never replay a mixed carry with another occurrence's actions or audience.
+    if (allNotes.length > 1 && allNotes.some(m => m.routineModel !== undefined)) continue
     if (allNotes.some(m => m.questChat && (allNotes.length !== 1 || !chatQuest(p.id, m.questChat, m.by)))) continue
     if ((turn.missed ?? 0) >= MISSES) continue
     const open = allNotes.filter(m => m.note === "open")
@@ -161,7 +166,7 @@ export async function starting(p: Kept, snapshot: Project) {
   if (project(p.id)?.archived) return
   settleNotes(p)
   const carried = nextCarried(project(p.id) ?? p)
-  const open = openNotes(p)
+  const open = openNotes(p).filter(m => validSource(p, m))
   let lane: string
   let notes: Note[]
   let allNotes: Note[]
@@ -178,7 +183,10 @@ export async function starting(p: Kept, snapshot: Project) {
     allClosed = carried.allClosed
     carriedTurn = { ...carried.turn, pending: undefined }
   } else {
-    const candidate = nextFreshNote(p, open)
+    // A blocked routine must not prevent a new conversation from starting.
+    const waiting = p.godWait?.notes
+    const candidate = nextFreshNote(p, open.filter(m => m.routineModel === undefined || !waiting?.includes(m.id)))
+      ?? nextFreshNote(p, open)
     if (!candidate) { clearGodWait(p.id); return }
     first = candidate
     lane = noteLane(first)
@@ -217,7 +225,7 @@ export async function starting(p: Kept, snapshot: Project) {
     if (carriedTurn || !first.todo) return true
     if (cur.models.god !== p.models.god || get("todo", first.todo.id)?.pickup !== dueAtStart?.pickup) return false
     settleNotes(cur)
-    const next = nextFreshNote(cur, openNotes(cur))
+    const next = nextFreshNote(cur, openNotes(cur).filter(m => validSource(cur, m)))
     return !nextCarried(cur) && next?.id === first.id && next.todo?.id === first.todo.id
       && next.todo.why === first.todo.why && next.text === first.text
   }
@@ -240,10 +248,13 @@ export async function starting(p: Kept, snapshot: Project) {
     clearGodWait(p.id)
     return true
   }
-  const chosen = pick(p, "god", { eligible: model => canRun(GOD_HOME, model) })
+  const pin = first.routineModel
+  const eligible = (model: string) => canRun(GOD_HOME, model)
+  const chosen = pin === undefined ? pick(p, "god", { eligible }) : pickScheduleModel(p, "god", pin, eligible)
   if ("wait" in chosen) {
     const owner = chosen.cause === "owner" && (!chosen.wants || chosen.wants.models.some(m => m.until === undefined))
     const key = chosen.wants ? (owner ? `model:choice:${chosen.wants.model}` : `model:limit:${chosen.wants.model}`) : owner ? "model:missing" : "model:limit"
+    if (pin !== undefined) return recordGodWait(p.id, notes, key, chosen.wait, owner)
     return projectWait(p, first, owner && !chosen.wants ? wakeReason.missing : wakeReason.model, owner, key, chosen.wait)
   }
 
@@ -257,12 +268,13 @@ export async function starting(p: Kept, snapshot: Project) {
   const scope = first.questChat ? "none" : todoScope(p, allNotes)
   const sameAudience = old?.told?.questChat === first.questChat
     && (theirs || (old?.told ? previousScope(old.told) === scope : scope === "private"))
-  if (canStay && sameAudience && old.model === chosen.model) {
+  if (pin === undefined && canStay && !old.branch?.startsWith("ichor/god-routine-") && sameAudience && old.model === chosen.model) {
     const retryKey = sendRetryKey(p.id, theirs, old)
     const priorRetry = godSendRetry.get(retryKey)
     if (priorRetry && Date.now() < priorRetry.retryAt && Date.now() - priorRetry.first <= retryTiming.timeoutMs) return
     let stopped: Run | undefined
     let leftRun: Run | undefined
+    const release = reserve(server.id)
     try {
       let nextTold: RunTold | undefined
       let turnWent: Went[] = []
@@ -368,11 +380,12 @@ export async function starting(p: Kept, snapshot: Project) {
           return
         }
       }
-    }
+    } finally { release() }
   }
-  const s = canStay ? server! : placeGod(p, chosen.model, can)
+  const s = placeGod(p, chosen.model, can)
   if ("full" in s) {
     const owner = s.cause === "owner"
+    if (pin !== undefined) return recordGodWait(p.id, notes, "routine:server", s.full, owner)
     return projectWait(p, first, owner ? wakeReason.server : wakeReason.room, owner, owner ? "server:owner" : "server:room", s.full)
   }
   const [brought, folder, wakeDir] = await Promise.all([
@@ -389,6 +402,9 @@ export async function starting(p: Kept, snapshot: Project) {
   if (changed()) return
   const now = project(p.id)
   if (!now || !stillDue(now)) return
+  // Preparation yielded to other launches. Check the current reading again.
+  const latest = get("server", s.id)
+  if (!latest?.on || !forGods(latest) || latest.ssh !== s.ssh || !room(latest)) return
   let built = buildTurn(now, notes, brought?.text ?? "", folder, undefined, carry, wakeDir)
   const title = theirs
     ? `${t3.titles.god(now).slice(0, 100).trimEnd()} · members${lineAtStart && ` #${lineAtStart.slice(-6)}`}`
@@ -403,8 +419,60 @@ export async function starting(p: Kept, snapshot: Project) {
         },
       }
     : undefined
+  let launch = first.routineLaunch
+  function ownsLaunch() {
+    const cur = project(p.id), note = get("message", first.id)
+    return !!cur && !changed() && stillDue(cur) && cur.turns?.[lane] === carried?.turn
+      && note?.project === cur.id && note.note === first.note && note.retrySeq === first.retrySeq
+      && note.by === first.by && note.text === first.text && note.missed === first.missed
+      && note.routineModel === pin && note.routineLaunch === launch && ofMembers([note]) === theirs
+      && todoScope(cur, [note]) === scope
+  }
+  function deliveryWait() {
+    recordGodWait(p.id, notes, "routine:delivery", "Check the original routine thread on beta. I will wait until its delivery is known.", true)
+  }
   try {
-    const run = await t3.start(s, now, { title, model: chosen.model, base: `origin/${now.branch}`, branch: `ichor/god-${newId().slice(-6)}`, message: built.message, sound: soundOpt })
+    let run: Run
+    if (pin !== undefined) {
+      if (!ownsLaunch()) return
+      let recovered: Run | null | undefined = null
+      if (launch) {
+        if (launch.server !== s.id || launch.model !== pin) return deliveryWait()
+        recovered = await t3.findRoutineLaunch(s, now, launch).catch(() => undefined)
+        if (!ownsLaunch()) return
+        // An empty list after a possible submission is not evidence of refusal.
+        if (recovered === undefined || (!recovered && launch.submitted !== false)) return deliveryWait()
+      }
+      if (!launch) {
+        // A new attempt is possible only after the previous turn definitively ended.
+        const key = first.id + "-" + newId().slice(-8)
+        launch = { submitted: false, server: s.id, model: pin, branch: "ichor/god-routine-" + key, title: title.slice(0, 74) + " · routine " + key }
+        save("message", { ...get("message", first.id)!, routineLaunch: launch })
+      }
+      const guard = () => {
+        const target = get("server", GOD_HOME)
+        return ownsLaunch() && !!target?.on && forGods(target)
+          && "model" in pickScheduleModel(project(p.id)!, "god", pin, eligible)
+      }
+      await confirmWrite("message", first.id)
+      if (!guard()) return
+      // start() reserves synchronously. No await between checking and reserving.
+      if (!recovered && !room(get("server", s.id)!)) return
+      run = recovered ?? await t3.start(s, now, {
+        ...launch, base: `origin/${now.branch}`, message: built.message, exactRoutine: true, guard,
+        beforeSubmit: async () => {
+          if (!guard() || !launch) throw new t3.SendCancelled()
+          launch = { ...launch, submitted: true }
+          save("message", { ...get("message", first.id)!, routineLaunch: launch })
+          await confirmWrite("message", first.id)
+        },
+      })
+      if (!ownsLaunch()) return
+      if (run.model !== pin || run.server !== launch.server || (run.branch && run.branch !== launch.branch)) return deliveryWait()
+      run = { ...run, branch: launch.branch }
+    } else {
+      run = await t3.start(s, now, { title, model: chosen.model, base: `origin/${now.branch}`, branch: `ichor/god-${newId().slice(-6)}`, message: built.message, sound: soundOpt })
+    }
     if (changed()) {
       addLeaving(p.id, run)
       return
@@ -416,10 +484,21 @@ export async function starting(p: Kept, snapshot: Project) {
     const turnWent = brought?.went ?? []
     saveNotesWent(now, notes, turnWent)
     setTurn(p, theirs, { ...run, told: built.told, heardNews: built.heardNews, heardMissed: built.heardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
-    if (old && (!sameAudience || old.server !== run.server)) void t3.settle(old).catch(() => {})
+    if (old && old.thread !== run.thread && (old.branch?.startsWith("ichor/god-routine-") || (pin === undefined && (!sameAudience || old.server !== run.server)))) {
+      void t3.settle(old).catch(() => {})
+    }
   } catch (e) {
     if (e instanceof t3.SoundDeliveryUnknown) return holdDelivery(e)
     if (changed() || project(p.id)?.archived) return
+    if (pin !== undefined) {
+      if (!ownsLaunch()) return
+      if (!(e instanceof t3.WorkerStartRefused)) return deliveryWait()
+      // A definitive refusal is safe to retry under the regular retry budget.
+      save("message", { ...get("message", first.id)!, routineLaunch: undefined })
+      const failure = recordModelError(pin, e)
+      if (failure) return recordGodWait(p.id, notes, "routine:model", failure.why, false)
+      return miss(p, notes, e.message)
+    }
     const failure = recordModelError(chosen.model, e)
     if (failure) return projectWait(p, first, wakeReason.model, false, failure.cause === "room" ? "model:capacity" : "model:limit", failure.why, open)
     failedStarts.set(snapshot, { first, queued: open, carried: allNotes, model: chosen.model })

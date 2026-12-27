@@ -12,7 +12,7 @@ process.env.ICHOR_HOME = dir
 
 try {
   const { save } = await import("../../src/store.ts")
-  const { place, reserve } = await import("../../src/servers.ts")
+  const { place, reserve, claimWorker } = await import("../../src/servers.ts")
   const ids = ["first", "second", "third"]
   const p = save("project", {
     id: "placement", name: "Placement", url: "https://example.invalid/placement.git",
@@ -40,7 +40,7 @@ try {
           const s = place(project, "q1")
           if ("full" in s) break
           assignments.push(s.id)
-          release.push(reserve(s.id, "[Q1] Example"))
+          release.push(reserve(s.id, "q1"))
         }
       } finally {
         for (const done of release) done()
@@ -77,15 +77,48 @@ try {
     for (let i = 0; i < 8; i++) {
       const id = next()
       burst.push(id)
-      holds.push(reserve(id, "[Q1] build"))
+      holds.push(reserve(id, "q1"))
     }
   } finally { for (const release of holds) release() }
   console.log("Adaptive burst:", burst.join(" "))
-  assert.deepEqual(burst, [...Array(6).fill("paid"), "owned", "owned"])
+  assert.deepEqual(burst, Array(8).fill("owned"))
   rental(3.5); assert.equal(next(), "owned")
   rental(0, 1.8); assert.equal(next(), "owned")
   rental(0, 7, true); assert.equal(next(), "owned")
   rental(); adaptive(false); assert.equal(next(), "owned")
+
+  adaptive(true)
+  const mixed = { ...p, servers: ["delta", "husk", "paid"] }
+  for (const id of ["delta", "husk"]) save("server", { id, ssh: null, on: true, load: { ...load, freeGb: 3 } })
+  const request = (i: number) => claimWorker(mixed, "q1", "codex/test", () => true, "Task " + i, new Set())
+  const simultaneous = await Promise.all(Array.from({ length: 12 }, async (_, i) => request(i)))
+  const claims = simultaneous.flatMap(x => "server" in x ? [x] : [])
+  try {
+    const ids = claims.map(x => x.server.id)
+    assert.deepEqual(ids.slice(0, 4).sort(), ["delta", "delta", "husk", "husk"])
+    assert.notEqual(ids[0], ids[1])
+    assert.deepEqual(ids.slice(4), Array(6).fill("paid"))
+    assert.ok("full" in request(12))
+    console.log("Mixed burst:", ids.join(" "), "waiting:", simultaneous.length - claims.length)
+  } finally { for (const x of claims) x.release() }
+
+  const paidOnly = { ...p, servers: ["paid"] }
+  rental(3.5)
+  assert.ok("full" in place(paidOnly, "q1"))
+  save("server", { ...rental(), load: { ...load, totalGb: 32, freeGb: 6.8 } })
+  assert.ok("full" in place(paidOnly))
+  rental(0, 7, true)
+  assert.ok("full" in place(paidOnly, "q1"))
+  rental()
+  const overflow = place(mixed, "q1", "codex/test", s => !!s.rented)
+  assert.ok("id" in overflow && overflow.id === "paid")
+  save("server", { id: "busier", ssh: null, on: true, load,
+    rented: { instance: "second", state: "awake", project: p.id, made: Date.now() } })
+  const release = reserve("busier", "q1")
+  try {
+    const packed = place({ ...p, servers: ["paid", "busier"] }, "q1")
+    assert.ok("id" in packed && packed.id === "busier")
+  } finally { release() }
 
 } finally {
   rmSync(dir, { recursive: true, force: true })

@@ -1,0 +1,205 @@
+import { fakeLive, god, leader, quest } from "./fake-live.ts"
+
+type Browser = {
+  goto(url: string): Promise<void>
+  setMotion(mode: "normal" | "reduced"): Promise<void>
+  eval<T>(expr: string): Promise<T>
+  waitFor(expr: string, label: string, timeout?: number): Promise<void>
+}
+type Row = {
+  id: string; label: string; body: string; start: number; ms: number
+  contrast: number; lines: number; error?: string
+}
+type Scene = { name: string; id: string; still: boolean; at: number }
+type Batch = { rows: Row[]; scenes: Scene[]; duplicates: string[] }
+type Expected = [number, string, RegExp]
+
+// Observe the app's additions and removals, including short-lived duplicates between screenshots.
+const observe = String.raw`(() => {
+  const probe = window.proof = { rows: [], scenes: [], duplicates: [] }
+  const mounted = new Map()
+  const selector = "[data-effect-caption]"
+  new MutationObserver(records => {
+    for (const r of records) {
+      for (const el of r.removedNodes) {
+        const row = mounted.get(el)
+        if (row) {
+          row.ms = performance.now() - row.start
+          mounted.delete(el)
+        }
+      }
+      for (const el of r.addedNodes) {
+        if (r.target.closest?.(".effect-live-status") && el.textContent)
+          probe.duplicates.push(el.textContent)
+        if (!(el instanceof HTMLElement)) continue
+        if (el.matches(".effect-scene")) {
+          probe.scenes.push({ id: el.dataset.questId, name: el.dataset.name, still: !!el.dataset.still, at: performance.now() })
+          for (const status of el.querySelectorAll("[role=status]"))
+            if (!status.closest("[aria-hidden=true]")) probe.duplicates.push(status.textContent)
+        }
+        if (!el.matches(selector)) continue
+        const label = el.querySelector("strong[data-effect-state]")?.textContent.trim()
+        const copy = el.cloneNode(true)
+        copy.querySelector("strong[data-effect-state]")?.remove()
+        const row = { id: el.dataset.quest, label, body: copy.textContent.trim(), start: performance.now(), ms: 0 }
+        probe.rows.push(row)
+        mounted.set(el, row)
+      }
+    }
+  }).observe(document.body.parentElement, { childList: true, subtree: true })
+
+  const luminance = color => {
+    const rgb = color.match(/[\d.]+/g).map(Number)
+    if (rgb.length > 3 && rgb[3] < 1) throw Error("Translucent caption color " + color)
+    const [r,g,b] = rgb.map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+    return .2126*r + .7152*g + .0722*b
+  }
+  const contrast = el => {
+    let bg = el
+    while (getComputedStyle(bg).backgroundColor === "rgba(0, 0, 0, 0)") bg = bg.parentElement
+    const a = luminance(getComputedStyle(el).color), b = luminance(getComputedStyle(bg).backgroundColor)
+    return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)
+  }
+  window.inspectRows = () => {
+    for (const [el,row] of mounted) {
+      const heading = el.querySelector("strong[data-effect-state]")
+      const fail = reason => row.error ??= reason
+      if (!heading || el.querySelectorAll("[data-effect-state]").length !== 1) {
+        fail("expected one strong heading")
+        continue
+      }
+      if (!el.closest('[role=log][aria-live=polite]') || el.closest("[aria-hidden=true]") ||
+          el.querySelector('[aria-live],[role=status],[aria-hidden=true]')) fail("live region")
+      if (heading.textContent.trim() !== row.label || !el.innerText.includes(row.label)) fail("stale or hidden heading")
+      const rect = el.getBoundingClientRect()
+      if (rect.left < -1 || rect.top < -1 || rect.right > innerWidth+1 || rect.bottom > innerHeight+1 ||
+          el.scrollWidth > el.clientWidth+1 || el.scrollHeight > el.clientHeight+1) fail("caption outside viewport")
+      const style = getComputedStyle(heading)
+      if (parseFloat(style.fontSize) < 13 || Number(style.fontWeight) < 600)
+        fail("heading lacks emphasis")
+      const body = el.querySelector("[data-effect-text]") ?? el
+      if (!body.innerText.includes(row.body)) fail("hidden or stale explanation")
+      row.contrast = Math.min(contrast(body), contrast(heading))
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const lines = [...range.getClientRects()].filter(r => r.width && r.height)
+      row.lines = new Set(lines.map(r => Math.round(r.top))).size
+      if (!lines.length || lines.some(r => r.left < rect.left-1 || r.right > rect.right+1 ||
+          r.top < rect.top-1 || r.bottom > rect.bottom+1)) fail("text overflow")
+      for (const node of [el.parentElement, el, ...el.querySelectorAll("*")]) {
+        const css = getComputedStyle(node)
+        if (!node.getClientRects().length || css.visibility !== "visible" || Number(css.opacity) < .99)
+          fail("invisible text")
+      }
+      for (const control of document.querySelectorAll(".atlas-controls button,.gb-actions button,.tabbar,textarea,input:not([type=hidden]),.app > header button")) {
+        const r = control.getBoundingClientRect()
+        const x = Math.max(0, r.left) + Math.min(r.width / 2, 8)
+        const y = Math.max(rect.top, r.top) + 1
+        if (r.width && r.height && r.bottom > rect.top && r.top < rect.bottom &&
+            r.left < rect.right && r.right > rect.left && control.contains(document.elementFromPoint(x,y)))
+          fail("covers " + control.outerHTML.slice(0,90))
+      }
+    }
+    return probe
+  }
+})()`
+
+export async function transitionProof(driver: Browser, tag: string, width: number, snap: (name: string) => Promise<void>) {
+  const titles = ["Raise the beacon", "Harbor lights", "Bridge repairs", "Choose a lens", "Tower foundations",
+    "Survey the coast", "Open the port", "Send the signal"]
+  const live = await fakeLive({
+    project: [god("Lantern")], leader: [leader("Sable", "Lantern")],
+    quest: titles.map((title, i) => quest(i+1, "Lantern", ["working","going","working","working","working","planning","pushing","going"][i]!, {
+      title: i ? title : title + " for the north shore " + "LongUnbrokenName".repeat(6),
+      hero: "Sable", ...(i === 2 ? { may: [] } : {}),
+    })),
+  })
+  const results: (Batch & { scenario: string })[] = []
+  const check = (ok: unknown, detail: string) => { if (!ok) throw Error(tag + " " + detail) }
+  const change = (n: number, patch: object) => live.change("quest", "q"+n, patch)
+  async function open(board: boolean) {
+    await driver.goto(live.url + (board ? "/?cards#w/Lantern/board" : "/#w/Lantern"))
+    await driver.setMotion("normal")
+    await driver.waitFor(`document.hasFocus() && innerWidth === ${width} && !!document.querySelector('${board ? '.gb-row[data-quest="q1"]' : ".atlas-world"}')`, tag + " surface")
+    await driver.eval(observe)
+  }
+  async function batch(scenario: string, expected: Expected[]) {
+    const until = Date.now() + 35000
+    let proof: Batch
+    const captured = new Set<string>()
+    do {
+      await Bun.sleep(180)
+      proof = await driver.eval<Batch>("inspectRows()")
+      const { rows, duplicates } = proof
+      check(!duplicates.length && rows.length <= expected.length, scenario + " duplicate " + JSON.stringify(proof))
+      for (const row of rows) {
+        const item = expected.find(([n,label]) => row.id === "q"+n && row.label === label)
+        if (!item || row.error) throw Error(tag + " " + scenario + " " + JSON.stringify(row))
+        const [n,label,reason] = item
+        const title = titles[n-1]!
+        const explanation = row.body.replace(title,"").replace(/#\d+/g,"")
+        check(row.body.split("#"+n).length === 2 && row.body.split(title).length === 2 &&
+          reason.test(explanation) && !row.body.startsWith(label + ":") && !/PRIVATE/.test(row.body), JSON.stringify(row))
+        check(row.contrast >= 4.5 && row.lines >= (width < 500 && n === 1 ? 3 : 1), "contrast or wrapping " + JSON.stringify(row))
+        if (!row.ms && !captured.has(label)) {
+          await snap(scenario + "-" + label)
+          captured.add(label)
+        }
+      }
+      if (rows.length === expected.length && rows.every(r => r.ms)) break
+      await snap("")
+    } while (Date.now() < until)
+    check(captured.size === expected.length && proof.rows.every(r => {
+      const words = (r.label + " " + r.body).trim().split(/\s+/).length
+      return r.ms >= Math.max(4000, 1000 + words * 1000 / 3) - 100
+    }), scenario + " duration " + JSON.stringify(proof))
+    results.push({ scenario, ...proof })
+    await driver.eval("proof.rows = []; proof.scenes = []; true")
+    return proof
+  }
+  try {
+    await open(false)
+    const at = Date.now()
+    change(4, { questions: [{ id: "clarify", n: 1, who: "leader", server: "local", thread: "PRIVATE", at,
+      state: "open", kind: "asked", about: "other", parts: [{ text: "Which lens?", choices: ["Blue","Clear"] }] }] })
+    change(5, { wait: { n: 1, key: "room", cause: "room", at }, events: [{ at, what: "waits", cause: "room" }] })
+    await batch("map", [[4,"Question requested",/answer|ask|question|reply|input/i], [5,"Waiting",/server|room|wait|available|continue|capacity/i]])
+    change(2, { state: "stuck", broke: { at, saw: ["PRIVATE trace"] }, events: [{ at, what: "stuck", cause: "live" }] })
+    change(3, { state: "stuck", why: "PRIVATE diagnostic", events: [{ at, what: "stuck", cause: "merge" }] })
+    await batch("map-failure", [[2,"Broken",/live|fail|broke|problem|check|repair|page/i], [3,"Stuck",/stuck|block|help|merge|join|stop|continue|attention|intervention/i]])
+    await open(true)
+    change(6, { state: "asking", plan: { summary: "Trace the shore", assumed: [], risks: [] } })
+    change(7, { state: "push?" })
+    await batch("cards", [[6,"Plan approval requested",/plan|approv/i], [7,"Release approval requested",/release|live|ship|publish/i]])
+
+    await driver.eval(`Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false}); dispatchEvent(new Event("blur"))`)
+    change(1, { state: "judging" })
+    await driver.waitFor(`!!document.querySelector('.gb-row[data-quest="q1"][data-state="judging"]')`, tag + " updated during blur")
+    change(1, { state: "working" })
+    await driver.waitFor(`!!document.querySelector('.gb-row[data-quest="q1"][data-state="working"]')`, tag + " rapid return")
+    await Bun.sleep(800)
+    check(await driver.eval("!proof.rows.length && !proof.scenes.length"), "played while blurred")
+    await snap("blurred")
+    const centerCard = () => driver.eval(`document.querySelector('.gb-row[data-quest="q1"]').scrollIntoView({block:"center",behavior:"instant"})`)
+    await centerCard()
+    await driver.eval(`delete document.hasFocus; dispatchEvent(new Event("focus"))`)
+    const replay = await batch("cards-rapid-replay", [[1,"Angel review",/review|check/i], [1,"Working",/repair|back|fix|work/i]])
+    const [first, second] = replay.scenes
+    check(replay.scenes.length === 2 && first?.name === "judge" && second?.name === "back" && second.at-first.at >= 620 &&
+      replay.scenes.every(s => s.id === "q1" && !s.still) && replay.rows[0]?.label === "Angel review", "replay " + JSON.stringify(replay))
+
+    await centerCard()
+    await driver.setMotion("reduced")
+    change(1, { state: "judging" })
+    await driver.waitFor(`!!document.querySelector('.gb-row[data-quest="q1"][data-state="judging"]')`, tag + " reduced card")
+    await centerCard()
+    await driver.waitFor(`proof.scenes.some(s => s.id === "q1" && s.still)`, tag + " reduced scene", 5000)
+    change(8, { state: "delivered", ended: Date.now() })
+    const reduced = await batch("cards-reduced", [[1,"Angel review",/review|check/i], [8,"Delivered",/deliver|live|ship|complete|finish/i]])
+    check(reduced.scenes.some(s => s.id === "q1" && s.name === "judge") && reduced.scenes.every(s => s.still), "missing still " + JSON.stringify(reduced))
+    return { tag, results, focusLoss: "emulated blur", replayGapMs: replay.scenes[1]!.at - replay.scenes[0]!.at,
+      reducedMotionStill: true, rapidReplayInOrder: true }
+  } finally {
+    await live.close()
+  }
+}

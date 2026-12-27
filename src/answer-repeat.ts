@@ -9,20 +9,20 @@ import {
   sameEvidence,
 } from "./answer-evidence.ts"
 import { secretQuestion, SECRET_CHOICES } from "./ask-risk.ts"
+import { currentQuestion, questionCard, uniqueQuestion } from "./question-target.ts"
 import { validOwnerAnswer } from "./owner-action.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { all, get, save } from "./store.ts"
 import type { Happened, Message, Quest, Question, QuestionAbout, QuestionKind, QuestionPart, QuestionWho, RepeatEvidence, Run } from "./types.ts"
 
 /** Answered agent questions of a quest, included in prompts. Never passes unverified automatic repeat history. */
-export function answeredQuestions(q: Pick<Quest, "questions"> & Partial<Pick<Quest, "id">>): string | undefined {
+export function answeredQuestions(q: Pick<Quest, "questions"> & Partial<Pick<Quest, "id" | "project">>): string | undefined {
   const list = (q.questions ?? []).filter(x => {
     if (x.state !== "answered" || x.kind !== "asked" || !x.answer) return false
     if (x.by !== "owner") return false
-    if (x.repeat) {
-      if (!q.id || !validOwnerAnswer(q.id, x.id)) return false
-    } else if (x.ownerAction && q.id && !validOwnerAnswer(q.id, x.id)) {
-      return false
+    if (x.repeat || x.ownerAction) {
+      const live = q.id && get("quest", q.id)
+      if (!live || (q.project && q.project !== live.project) || !currentQuestion(live, x) || !validOwnerAnswer(live.id, x.id)) return false
     }
     const effective = x.correction?.text ?? x.answer
     return !looksSecret(effective) && (!secretQuestion(x) || SECRET_CHOICES.some(c => c === effective))
@@ -138,10 +138,10 @@ export function repeatMessageText(q: Quest, question: Question): string {
  * Never creates a duplicate and never exposes private source contents.
  */
 export function ensureRepeatMessage(q: Quest, question: Question, now = Date.now()): Message | undefined {
-  if (!question.repeat) return undefined
+  if (!question.repeat || question.repeat.project !== q.project || question.repeat.quest !== q.id || !currentQuestion(q, question)) return undefined
   const id = `settled-${question.id}`
   const existing = get("message", id)
-  if (existing) return existing
+  if (existing) return questionCard(existing, q, question, true) ? existing : undefined
   const lineAt = get("project", q.project)?.fresh?.at(-1)?.at ?? 0
   return save("message", {
     id,
@@ -243,7 +243,7 @@ export function reconcileRepeatWith(
   if (!cur || get("project", cur.project)?.archived) return false
   const list = (cur.questions ?? []) as KeptQuestionRepeat[]
   const idx = list.findIndex(x => x.id === questionId)
-  if (idx < 0) return false
+  if (!uniqueQuestion(cur, questionId)) return false
   const item = list[idx]!
   if (!item.repeat) return false
 

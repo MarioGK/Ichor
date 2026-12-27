@@ -13,7 +13,6 @@ export const HOME_SHA = /^[0-9a-f]{7,64}$/i
 export const SKILL_NAME = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
 export const SKILL_ANY_NAME = /^[\w.-]{1,80}$/
 export const SKILL_HASH = /^[0-9a-f]{64}$/
-export const SKILL_TO = ["own", "rented"] as const
 export const SKILL_TEXT_MAX = 200 * 1024
 
 /** Keeps a `skills.text` answer safely under the socket payload limit while preserving `name`, `hash`, and all file names. */

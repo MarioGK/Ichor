@@ -1,3 +1,9 @@
+import { interruptLegacyCheck, legacyUnclaimed, lookupReceipt, originOf } from "./legacy-start.ts"
+import { openQuestionForThread, unsentAnswerForThread, wordsTotal } from "../ask.ts"
+import { unsentCorrectionForThread } from "../answer-delivery.ts"
+import { sending } from "../thread-sending.ts"
+import { sleepingCopy } from "../worker-backup.ts"
+import { reconcileWriter } from "./worker-ownership.ts"
 import { isIll } from "../ill.ts"
 import type { Wait } from "../models.ts"
 import { rentOf } from "../rent-money.ts"
@@ -7,9 +13,13 @@ import { stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Run, Server, Task } from "../types.ts"
 import type { Kept, KeptTask } from "./kept.ts"
+import { terminalRevision, previousWorkerWait } from "./worker-terminal.ts"
 
 export type Selection = Pick<Task, "model" | "modelSource" | "modelWhy" | "rule" | "stands">
 export type WorkerStart = Pick<Run, "server" | "model" | "here" | "picked" | "went"> & {
+  origin?: string
+  lookupReceipt?: string
+  phase?: "lookup" | "submit"
   key: string
   token: string
   title: string
@@ -49,56 +59,126 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     const project = get("project", p.id), server = get("server", s.id)
     // Placement already counted the reservation. Recheck the measurement
     // without charging the last available slot for this start a second time.
-    if (!project || !server?.on || server.ssh !== s.ssh || server.proxied !== s.proxied) return false
+    if (!project || !server?.on || originOf(server, p) !== originOf(s, p)) return false
     const load = crowd(server.id, q.id)
     return room(server, q.id, { ...load, memoryPending: Math.max(0, load.memoryPending - 1) }) > 0
-      && takes(project, server) && !isIll(server, p.id) && server.rented?.instance === s.rented?.instance
+      && takes(project, server) && !isIll(server, p.id)
       && (!server.rented || (server.rented.state === "awake" && !server.rented.drain
         && rentedCan(model) && rentOf(p.id).use !== "tests"))
   }
-  function write(workerStart?: WorkerStart) {
+  type Repairs = { workerRepairs?: { key: string; count: number } }
+  function repairs() {
+    const saved = ((t ? task() : quest()) as Repairs | undefined)?.workerRepairs
+    return saved?.key === key ? saved.count : 0
+  }
+  function write(workerStart?: WorkerStart, retry = false) {
+    const update = { workerStart, ...(retry && { workerRepairs: { key, count: repairs() + 1 } }) }
     const part = task(), now = quest()
     if (part) {
       // Only our own intent writes may advance the queued task snapshot.
-      const next = save("task", { ...part, workerStart } as KeptTask)
+      const next = save("task", { ...part, ...update } as KeptTask)
       if (part === expected) expected = next
-    } else if (!t && now) save("quest", { ...now, workerStart } as Kept)
+    } else if (!t && now) save("quest", { ...now, ...update } as Kept)
   }
   const confirm = () => t ? confirmWrite("task", t.id) : confirmWrite("quest", q.id)
-  function submission(data: Omit<WorkerStart, "key" | "token">, allowed: () => boolean) {
-    const record = { ...data, key, token: newId() }
-    let submitted = false
-    const owns = () => pending()?.token === record.token
-    const guard = () => unchanged() && (owns() || (!submitted && !pending())) && allowed()
-    // A preflight lookup can itself be ambiguous. Pin that identity too.
+  function submission(data: Omit<WorkerStart, "key" | "token" | "phase" | "origin" | "lookupReceipt">, allowed: () => boolean) {
+    const server = get("server", data.server)
+    const origin = server && originOf(server, p)
+    const record: WorkerStart = { ...data, key, token: newId(), origin }
+    let submitted = false, stoppedByGuard = false
+    const owns = () => pending() === record
+    const valid = () => {
+      const recovery = task()?.providerRecovery
+      if (t?.run && !recovery) return false
+      if (recovery && (!recovery.token || recovery.token !== t?.providerRecovery?.token ||
+          recovery.phase !== "waiting" || recovery.why || (recovery.retryAt ?? 0) > Date.now())) return false
+      if (recovery && t?.run) {
+        const now = quest(), thread = t.run.thread
+        if (!now || !t.run.ended || recovery.stop || recovery.thread !== thread || recovery.started !== t.run.started ||
+            recovery.server !== t.run.server || recovery.branch !== t.run.branch ||
+            (!recovery.runId && !(t.parked?.verifyTerminal && sleepingCopy(p, t))) ||
+            wordsTotal(now) !== data.had || sending.has(thread) || openQuestionForThread(now, thread) ||
+            unsentAnswerForThread(now, thread) || unsentCorrectionForThread(now, thread)) return false
+      }
+      const latest = get("server", record.server)
+      return !!latest && originOf(latest, p) === origin && unchanged() && (owns() || (!submitted && !pending()))
+    }
+    const guard = () => {
+      const ok = valid() && allowed()
+      if (!ok) stoppedByGuard = true
+      return ok
+    }
     const uncertain = async () => {
-      if (!pending() && current()) {
+      if (!record.phase && !pending() && unchanged()) {
+        record.phase = "lookup"
+        record.lookupReceipt = lookupReceipt(record)
         write(record)
         await confirm()
       }
+      return owns() && valid()
     }
     const cancel = () => { if (owns()) write(undefined) }
     async function beforeSubmit() {
-      if (!guard()) throw new t3.SendCancelled("The worker assignment changed.")
+      if (record.phase || pending() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
+      if (t?.providerRecovery) {
+        // Pickup and prompt preparation can outlive a change of ownership.
+        const report = await reconcileWriter(p, quest()!, t, "inspect")
+        if (report.state !== "clear") throw new t3.SendCancelled(report.why)
+        const parked = t.parked
+        if (pending() || !guard() || (parked?.snapshot &&
+            !report.evidence.some(e => e.thread === parked.thread && e.saved === parked.snapshot)))
+          throw new t3.SendCancelled("The worker assignment changed.")
+      }
+      record.phase = "submit"
       write(record)
       try { await confirm() } catch { throw new t3.SendCancelled("Waiting for storage to confirm the worker start.") }
+      if (t?.parked?.verifyTerminal) {
+        const revision = await terminalRevision(p, t, true)
+        if (!revision || !record.branch.endsWith(revision)) throw new t3.SendCancelled(previousWorkerWait.wait)
+      }
       if (!owns() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
       submitted = true
     }
-    return { guard, beforeSubmit, cancel, uncertain, submitted: () => submitted }
+    return { guard, valid, beforeSubmit, cancel, uncertain, submitted: () => submitted,
+      cancelledBeforeSend: () => !submitted || stoppedByGuard }
   }
-  return { current, unchanged, eligible, submission, pending }
+  return { current, unchanged, eligible, submission, pending, repairs, retry: () => write(undefined, true) }
 }
 
 export type WorkerSlot = ReturnType<typeof workerSlot>
 
-/** A missing list entry can be a delayed reply. Only the adapter's exact match
- * can be adopted. The caller replaces the intent and Run in one document write. */
+// A slower read must never overrule a newer probe of the same intent.
+const probes = new WeakMap<WorkerStart, symbol>()
+
 export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?: KeptTask): Promise<Run | Wait> {
-  const slot = workerSlot(p, q, t), server = get("server", record.server)
-  const same = () => slot.current() && slot.pending()?.token === record.token && attemptKey(q, t) === record.key
-  if (!server || !same()) return checking(record.server)
-  const run = await t3.findWorkerStart(server, p, record).catch(() => undefined)
-  if (!run || run.server !== record.server || run.branch !== record.branch || !same()) return checking(record.server)
-  return { ...run, here: record.here, picked: record.picked, went: record.went }
+  const slot = workerSlot(p, q, t), server = get("server", record.server), saved = slot.pending()
+  const wait = checking(record.server)
+  if (!saved || record.key !== attemptKey(q, t) || JSON.stringify(saved) !== JSON.stringify(record)) return wait
+  const probe = Symbol()
+  probes.set(saved, probe)
+  if (!server || !slot.current() || (saved.origin !== undefined && saved.origin !== originOf(server, p))) {
+    interruptLegacyCheck(saved)
+    return wait
+  }
+  const origin = originOf(server, p)
+  if (saved.phase === "lookup" && saved.lookupReceipt !== undefined && saved.lookupReceipt !== lookupReceipt(saved)) return wait
+  const same = () => {
+    const latest = get("server", saved.server)
+    return probes.get(saved) === probe && slot.pending() === saved && slot.current() &&
+      !!latest && originOf(latest, p) === origin
+  }
+  const run = await t3.findWorkerStart(server, p, saved).catch(() => undefined)
+  if (!same()) {
+    if (probes.get(saved) === probe) interruptLegacyCheck(saved)
+    return wait
+  }
+  const legacy = !saved.phase && await legacyUnclaimed(server, p, saved, run === null, same)
+  if (!same()) return wait
+  if (run === null && (saved.phase === "lookup" || legacy)) {
+    if (slot.repairs() >= 3) return { ...wait, wait: `${wait.wait} Three automatic retries have been used.` }
+    slot.retry()
+    return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
+  }
+  if (!run || run.server !== saved.server || run.branch !== saved.branch) return wait
+  return { ...run, here: saved.here, picked: saved.picked, went: saved.went }
 }

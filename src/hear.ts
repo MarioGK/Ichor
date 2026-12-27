@@ -4,6 +4,7 @@
  * Nothing is believed only because it was heard: the first word of each connection, and one now and then, is compared
  * with a real look, and whenever hearing does not work Ichor looks as before.
  */
+import { providerScript, providerSignal, type ProviderSignal } from "./provider-signal.ts"
 import { join } from "node:path"
 import { heardLoad, link, setHears } from "./servers.ts"
 import { all, get, show } from "./store.ts"
@@ -20,7 +21,7 @@ const AGAIN_MS = [1_000, 2_000, 5_000, 15_000, 60_000]
 /** More than this in one line is no news. A broken helper must not fill the memory. */
 const MOST = 16_000_000
 
-export type Word = { state: string; runs: number; role?: string; text?: string; at: number }
+export type Word = { provider?: ProviderSignal; state: string; runs: number; role?: string; text?: string; at: number }
 export type Saying = { thread: string; item: string; runs: number; text: string }
 type Watch = { n: number; say: boolean; wanted: number; checked: number; word?: Word; saying?: Saying }
 type Raw = { sampledAt?: number; average: number; cores: number; ticks: number[]; free: number; total: number; disk: number; t3: boolean }
@@ -109,15 +110,18 @@ function say(server: string, why?: string) {
 }
 
 export function take(server: string, l: Line, text: string) {
-  const x = JSON.parse(text) as { hi?: string; no?: string; load?: Raw; id?: string; n?: number; state?: string; runs?: number; role?: string; text?: string; say?: string; from?: number }
+  const x = JSON.parse(text) as { provider?: unknown; hi?: string; no?: string; load?: Raw; id?: string; n?: number; state?: string; runs?: number; role?: string; text?: string; say?: string; from?: number }
   l.last = Date.now()
   if (x.hi !== undefined) {
     l.open = true
+    l.send({ clock: Date.now() })
     for (const [id, w] of watchesOf(server)) { w.word = undefined; w.saying = undefined; l.send({ id, n: w.n, say: w.say }) }
     return
   }
   if (x.no !== undefined) { say(server, x.no.slice(0, 300)); return l.end() }
   if (x.load) {
+    // Give the next reading a fresh lower bound on this server's clock.
+    l.send({ clock: Date.now() })
     tries.delete(server)
     if (trusted(server)) say(server)
     return tell(loads, server, x.load)
@@ -133,12 +137,13 @@ export function take(server: string, l: Line, text: string) {
   }
   // An answer to an older question was on its way while a message was sent.
   if (x.n !== w.n || !x.state) return
-  w.word = { state: x.state, runs: x.runs ?? 0, role: x.role, text: x.text, at: Date.now() }
+  const provider = x.state === "busy" && providerSignal(x.provider, x.runs)
+  w.word = { ...(provider && { provider }), state: x.state, runs: x.runs ?? 0, role: x.role, text: x.text, at: Date.now() }
   if (x.state !== "busy") tell(enders, { server, thread: x.id })
 }
 
 async function connect(s: Server) {
-  const script = await Bun.file(join(import.meta.dir, "hear.py")).text()
+  const script = await providerScript() + "\n" + await Bun.file(join(import.meta.dir, "hear.py")).text()
   const p = link(s, `p=\${ICHOR_PYTHON:-python3}; "$p" -c '' 2>/dev/null || { echo '{"no":"There is no Python on this server."}'; exit 3; }\nexec "$p" -I -u -c "$HEAR"`, { HEAR: script })
   const l: Line = {
     server: s.id, last: Date.now(), open: false, proven: false, wrong: 0,

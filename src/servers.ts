@@ -1,12 +1,13 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
-import { worker } from "./server-role.ts"
-import { answers, rentedCan, wished } from "./rent-models.ts"
+import { forGods, worker } from "./server-role.ts"
+import { answers, readModelSupport, rentedCan, wished } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
 import { firstGroup } from "./first.ts"
 import { keyNow } from "./rent-keys.ts"
 import { rentOf, rentWait, settings } from "./rent-money.ts"
 import { COMING } from "./rent-words.ts"
-import { best as bestOf } from "./spread.ts"
+import { best as bestOf, paidFits } from "./spread.ts"
+import { uncoveredWorkers } from "./worker-demand.ts"
 import { privateTable } from "./private-store.ts"
 import { all, get, home, show } from "./store.ts"
 import type { Load, Project, Run, Server, WaitCause } from "./types.ts"
@@ -25,7 +26,7 @@ export const SHORT_MEMORY = "The servers are short of memory. It starts as soon 
 const WANTING_MS = 15_000
 
 export type Ran = { ok: boolean; out: string; err: string; lost?: boolean }
-export type AgentRunner = (server: Server, script: string, env: Record<string, string>, input: string, ms: number) => Promise<Ran | undefined>
+export type AgentRunner = (server: Server, script: string, env: Record<string, string>, input: string, ms: number, recheck?: () => void) => Promise<Ran | undefined>
 /** Runs a command through a connected machine agent. Set by `agents.ts`, which needs `t3.ts` -> `servers.ts`. */
 export const byAgent: { run?: AgentRunner } = {}
 
@@ -75,7 +76,7 @@ export function link(server: Server, script: string, env: Record<string, string>
  * Runs a bash script in a login shell on a server. Everything that varies goes in as `env`, never into the script.
  * A value of `env` must stay under 128 KB, because programs that the script starts inherit it; more goes into `input`.
  */
-export async function run(server: Server, script: string, env: Record<string, string> = {}, input = "", ms = 60_000): Promise<Ran> {
+export async function run(server: Server, script: string, env: Record<string, string> = {}, input = "", ms = 60_000, recheck?: () => void): Promise<Ran> {
   if (server.rented) {
     const at = get("server", server.id)?.rented?.state ?? server.rented.state
     if (at === "asleep" || at === "leaving") {
@@ -83,12 +84,17 @@ export async function run(server: Server, script: string, env: Record<string, st
       return { ok: false, out: "", err: "This rented machine sleeps." }
     }
   }
-  const viaAgent = byAgent.run ? await byAgent.run(server, script, env, input, ms) : undefined
+  // An explicit exit in a login shell runs ~/.bash_logout. With set -e, a
+  // failing clear_console there turns successful pickups into silent failures.
+  // Keep the login environment but let the command own its exit status.
+  if (/\bexit\b/.test(script)) script = `(\n:\n${script}\n)`
+  const viaAgent = byAgent.run ? await byAgent.run(server, script, env, input, ms, recheck) : undefined
   if (viaAgent !== undefined) return viaAgent
+  recheck?.()
   if (server.agent?.only || get("server", server.id)?.agent?.only || server.ssh?.endsWith(".invalid")) {
     return { ok: false, out: "", err: "The Ichor agent there is not connected." }
   }
-  if (server.rented) return exec(server.rented.instance, script, env, input, ms)
+  if (server.rented) return exec(server.rented.instance, script, env, input, ms, recheck)
   const { cmd, payload } = command(server, script, env, ms)
   const p = Bun.spawn(cmd, { stdin: new TextEncoder().encode(payload + input), stdout: "pipe", stderr: "pipe", detached: true })
   const out = drain(p.stdout), err = drain(p.stderr)
@@ -204,7 +210,9 @@ export async function watchServers(): Promise<never> {
       measuring.add(s.id)
       void measure(s).then(load => {
         const now = get("server", s.id)
-        if (!now) return
+        if (!now?.on || now.ssh !== s.ssh || now.rented?.instance !== s.rented?.instance) return
+        // A live reading may have arrived while this fallback probe was in flight.
+        if (now.load && now.load !== s.load && now.load.at >= load.at) return
         // measure() stamps the start of the probe, before any remote reads.
         if (!observe(s.id, now.load, load, true)) load.online = false
         const missed = load.online ? 0 : (misses.get(s.id) ?? 0) + 1
@@ -283,9 +291,8 @@ type Crowd = { agents: number; fresh: number; memoryPending: number; siblings: n
 const emptyCrowd: Crowd = { agents: 0, fresh: 0, memoryPending: 0, siblings: 0 }
 
 /** One snapshot per placement, shared by the capacity check and the scoring pass. */
-function crowds(quest?: string, only?: string, load?: Load) {
+function crowds(quest?: string, only?: string, load?: Load, now = Date.now(), resuming?: string) {
   const result = new Map<string, Crowd>()
-  const now = Date.now()
   const count = (server: string, started: number | undefined, theirQuest?: string) => {
     if (only && server !== only) return
     const c = result.get(server) ?? { ...emptyCrowd }
@@ -298,16 +305,30 @@ function crowds(quest?: string, only?: string, load?: Load) {
     if (quest && quest === theirQuest) c.siblings++
     result.set(server, c)
   }
-  for (const { run, quest: theirQuest } of work()) count(run.server, run.started, theirQuest)
+  for (const { run, quest: theirQuest } of work()) {
+    if (resuming && run.server === only && run.thread === resuming) continue
+    // Once answered, a paused Angel still needs a slot before we send the answer.
+    if (theirQuest && run.server === "beta-gods" && get("quest", theirQuest)?.questions?.some(
+      q => q.thread === run.thread && q.state === "answered" && !q.sent)) continue
+    count(run.server, run.started, theirQuest)
+  }
   for (const hold of reserved) count(hold.server, undefined, hold.quest)
   return result
 }
 /** Holds a place while a thread is being started, so that work that starts side by side spreads out. */
-export function reserve(server: string, title: string, quest?: string) {
-  const n = Number(title.match(/^\[Q(\d+)\]/)?.[1])
-  const r = { server, quest: quest ?? all("quest").find(q => q.n === n)?.id }
+export function reserve(server: string, questId?: string): () => void {
+  const r = { server, quest: questId }
   reserved.add(r)
   return () => void reserved.delete(r)
+}
+
+/** Answering an Angel restarts the provider. Count its slot only once. */
+export function reserveAnswer(s: Server, thread: string): (() => void) | undefined {
+  if (!forGods(s)) return () => {}
+  const latest = get("server", s.id)
+  if (!latest || !forGods(latest) || latest.ssh !== s.ssh ||
+      !room(latest, undefined, crowds(undefined, s.id, latest.load, Date.now(), thread).get(s.id) ?? emptyCrowd)) return
+  return reserve(s.id)
 }
 
 const starts = new Map<string, { now: number; next: (() => void)[] }>()
@@ -328,12 +349,22 @@ export async function wave(server: string): Promise<() => void> {
 }
 
 /** Memory for new agents. A writing agent waits for its model nearly all the time, so cores and the number of agents hold nobody back. */
-function serverHeadroom(s: Server, quest?: string, occupancy?: Crowd) {
+function serverHeadroom(s: Server, quest?: string, occupancy?: Crowd, now = Date.now()) {
   const l = s.load
-  if (!s.on || (s.rented && s.rented.state !== "awake") || !l || !usable(l, Date.now())) return undefined
+  if (!s.on || (s.rented && s.rented.state !== "awake") || !l || !usable(l, now)) return undefined
   const headroom = memoryHeadroom(l)
   if (headroom < 0 || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB)) return undefined
   const c = occupancy ?? crowd(s.id, quest, l)
+  // Two simultaneous 2.1 GiB compiler processes exhausted the 5 GiB review home.
+  // T3 and OpenCode share this small home. Reserve their baseline once and
+  // keep room for each turn's peak even after startup readings stabilize.
+  if (forGods(s)) {
+    const peak = 1.75
+    if ((c.agents + 1) * 2.25 + 0.85 > l.totalGb && c.agents > 0) return undefined
+    const available = Math.min(headroom - c.memoryPending * peak, l.totalGb - 0.85 - c.agents * peak)
+    if (available < peak) return undefined
+    return { l, memHead: available, siblings: c.siblings }
+  }
   return { l, memHead: headroom - c.memoryPending * AGENT_GB, siblings: c.siblings }
 }
 
@@ -376,14 +407,62 @@ export function agentCapacity(p: Project) {
 
 export const agentsFit = (p: Project) => agentCapacity(p).slots
 
-const waiting = new Map<string, number>()
+type Request = { at: number; quest?: string; model?: string; can?: (s: Server) => boolean }
+const waiting = new Map<string, Map<string, Request>>()
 /** Work that found no room a moment ago. */
 export function wanting(): { at: number; projects: string[] } {
-  for (const [id, at] of waiting) if (Date.now() - at > WANTING_MS || get("project", id)?.archived) waiting.delete(id)
-  return { at: Math.max(0, ...waiting.values()), projects: [...waiting.keys()] }
+  const now = Date.now()
+  let at = 0
+  for (const [id, requests] of waiting) {
+    if (get("project", id)?.archived) { waiting.delete(id); continue }
+    for (const [key, request] of requests) {
+      if (now - request.at > WANTING_MS) requests.delete(key)
+      else at = Math.max(at, request.at)
+    }
+    if (!requests.size) waiting.delete(id)
+  }
+  return { at, projects: [...waiting.keys()] }
 }
 export function forgetWaiting(project: string) {
   waiting.delete(project)
+}
+
+/** Recheck actual demand without taking slots, refreshing waits or changing priority. */
+export function outstandingWorkerDemand(project: Project, now = Date.now()): number {
+  const pending = waiting.get(project.id)
+  if (!pending || project.archived) return 0
+  const rent = rentOf(project.id)
+  if (!rent.on || rent.use === "tests" || settings().rent_state?.halted) return 0
+  const requests = [...pending.values()].filter(r => {
+    if (now - r.at > WANTING_MS || !rentedCan(r.model)) return false
+    const q = r.quest ? get("quest", r.quest) : undefined
+    return !q || (q.project === project.id && !["delivered", "stopped", "paused", "stuck"].includes(q.state))
+  })
+  if (!requests.length) return 0
+  const servers = all("server").filter(s => s.on && takes(project, s))
+  const snapshot = crowds(undefined, undefined, undefined, now)
+  const slots = new Map<string, number>()
+  for (const s of servers) {
+    const c = snapshot.get(s.id) ?? emptyCrowd
+    const h = serverHeadroom(s, undefined, c, now)
+    if (!h) continue
+    const limit = Math.min(requests.length, Math.floor(h.memHead / AGENT_GB + 1e-9))
+    let n = s.rented ? 0 : limit
+    while (n < limit && paidFits(s, { ...c, agents: c.agents + n,
+      fresh: c.fresh + n, memoryPending: c.memoryPending + n })) n++
+    if (n > 0) slots.set(s.id, n)
+  }
+  const group = firstClaim && activeFirstGroup()
+  const priority = firstClaim && group?.marked?.id === firstClaim.markedId && now - firstClaim.at <= claimTiming.ms
+    ? get("project", firstClaim.projectId) : undefined
+  const options = requests.map(({ can, quest }) => {
+    const well = servers.filter(s => !isIll(s, project.id) && (!can || readModelSupport(() => can(s))))
+    const others = well.filter(s => !shuns(s.id, project.id, quest, now))
+    return (others.length ? others : well)
+      .filter(s => !priority || !quest || group?.groupIds.has(quest) || !takes(priority, s))
+      .map(s => s.id)
+  })
+  return uncoveredWorkers(options, slots)
 }
 
 /** How long a priority group's server claim lasts after it last found all servers full; adjustable in tests. */
@@ -418,14 +497,25 @@ type PlacementWait = { full: string; cause?: WaitCause; none?: boolean }
 /** Select and hold the slot in one turn, before the caller starts any asynchronous work. */
 export function claimWorker(p: Project, quest: string | undefined, model: string, can: (s: Server) => boolean,
   title: string, exclude: ReadonlySet<string>): { server: Server; release: () => void } | PlacementWait {
-  const server = place(p, quest, model, can, false, exclude)
+  const server = place(p, quest, model, can, false, exclude, title)
   if ("full" in server) return server
-  return { server, release: reserve(server.id, title, quest) }
+  return { server, release: reserve(server.id, quest) }
 }
 
 const STILL_ASKS = { full: "The rented machine still checks whether the model answers there.", cause: "room" as const }
 /** `model` keeps work away from rented machines that do not have its agent, `can` from servers that do not have the model. `ask` only looks and is no work that waits. */
-export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean, ask = false, exclude?: ReadonlySet<string>): Server | PlacementWait {
+export function place(p: Project, quest?: string, model?: string, can?: (s: Server) => boolean, ask = false, exclude?: ReadonlySet<string>, title?: string): Server | PlacementWait {
+  const key = JSON.stringify([quest, title, model])
+  const remember = () => {
+    if (ask || exclude?.size) return
+    const requests = waiting.get(p.id) ?? new Map<string, Request>()
+    requests.set(key, { at: Date.now(), quest, model, can })
+    waiting.set(p.id, requests)
+  }
+  const placed = (server: Server) => {
+    if (!ask) waiting.get(p.id)?.delete(key)
+    return server
+  }
   const may = all("server").filter(s => s.on && takes(p, s) && (!s.rented || (rentedCan(model) && rentOf(p.id).use !== "tests")))
   const able = can ? may.filter(can) : may
   const well = able.filter(s => !exclude?.has(s.id) && !isIll(s, p.id))
@@ -439,7 +529,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
     if (!ask && quest && model && rentedCan(model) && r.on && r.adaptive && r.use !== "tests" && !p.archived &&
         !settings().rent_state?.halted && p.rule !== "only" && !may.some(s => s.rented)) {
       wished.set(p.id, (wished.get(p.id) ?? new Set()).add(model))
-      waiting.set(p.id, Date.now())
+      remember()
       return { full: rentWait(p.id) ?? COMING, cause: "room" } as const
     }
     return { full: "No server that this workspace may use has that model. Choose another one in the settings.", cause: "owner", none: true } as const
@@ -458,14 +548,11 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
   // Conversations with a God, routines and calls without a quest never wait for or alter the priority claim.
   if (!quest) {
     const best = bestOf(fit.map(candidate))
-    if (best) {
-      if (!ask) waiting.delete(p.id)
-      return best.s
-    }
+    if (best) return placed(best.s)
     const unavailable = unavailableWait()
     if (unavailable) return unavailable
     if (fit.some(s => !s.load && !s.rented)) return { full: "The servers are being measured." }
-    if (!ask && rentedCan(model) && !p.archived && (fit.length || p.rule !== "only")) waiting.set(p.id, Date.now())
+    if (!ask && rentedCan(model) && !p.archived && (fit.length || p.rule !== "only")) remember()
     const machine = !ask && p.rule !== "only" && rentedCan(model) && rentOf(p.id).on && rentOf(p.id).use !== "tests" ? rentWait(p.id) ?? COMING : undefined
     if (!may.length) return machine ? { full: machine, cause: "room" } : { full: "This project allows no server that is on.", cause: "owner" }
     if (!fit.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
@@ -485,11 +572,8 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
     if (gp && !gp.archived) {
       const unclaimed = fit.filter(s => !takes(gp, s))
       const bestFree = bestOf(unclaimed.map(candidate), quest)
-      if (bestFree) {
-        if (!ask) waiting.delete(p.id)
-        return bestFree.s
-      }
-      if (fit.some(s => candidate(s).r > 0)) {
+      if (bestFree) return placed(bestFree.s)
+      if (bestOf(fit.map(candidate), quest)) {
         return { full: SHORT_MEMORY, cause: "room" }
       }
     }
@@ -498,8 +582,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
   const best = bestOf(fit.map(candidate), quest)
   if (best) {
     if (!ask && inGroup) firstClaim = undefined
-    if (!ask) waiting.delete(p.id)
-    return best.s
+    return placed(best.s)
   }
   const unavailable = unavailableWait()
   if (unavailable) return unavailable
@@ -508,7 +591,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
   // A rented machine would not be in the list of a project that names its servers.
   const rent = rentOf(p.id)
   const canRent = !ask && !p.archived && rentedCan(model) && rent.on && rent.use !== "tests" && !settings().rent_state?.halted
-  if (canRent && (fit.length || p.rule !== "only")) waiting.set(p.id, now)
+  if (canRent && (fit.length || p.rule !== "only")) remember()
   if (!may.length) return canRent && p.rule !== "only"
     ? { full: rentWait(p.id) ?? COMING, cause: "room" }
     : { full: "This project allows no server that is on.", cause: "owner" }

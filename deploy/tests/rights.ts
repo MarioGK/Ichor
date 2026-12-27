@@ -1,5 +1,6 @@
-/** What a member of a God sees and may do, tried on a running Ichor with two Gods: Harbor is theirs, Quarry is not.
+/** What a member of a God sees and may do, tried on a running Ichor with Harbor as their God and Quarry out of reach.
  *  Nothing of Quarry may reach them by any way in, not even its name, and no key, address or account of anything. */
+import type { Project } from "../../src/types.ts"
 import { fakeTs } from "../fake-ts.ts"
 import { deepStrictEqual } from "node:assert"
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
@@ -31,9 +32,9 @@ const docs: Record<string, any[]> = {
     { id: "h2", n: 2, project: "harbor", title: "Mine to go", goal: "g", state: "asking", by: "mem", round: 1, at: now, plan: { summary: "Paint", tests: [], risks: [], assumed: [] } },
     { id: "h3", n: 3, project: "harbor", title: "Told by another God", goal: "g", state: "delivered", by: "quarry", better: [{ at: 1, text: "Now blue", words: "blue", by: "quarry" }], round: 1, at: now },
     { id: "h4", n: 4, project: "harbor", title: "Passed", goal: "g", state: "push?", by: "mem", round: 1, at: now },
-    { id: "h5", n: 6, project: "harbor", title: "Taken out", goal: "g", state: "stopped", by: "mem", round: 1, at: now, undo: { state: "taken", at: 1, seen: true, bad: true, back: "abc1234", why: "granite", words: "granite", found: { main: "abc1234", can: "yes", newer: [{ n: 5, title: "Blast granite" }], data: "no", payments: "no" } } },
+    { id: "h5", n: 6, project: "harbor", title: "Taken out", goal: "g", state: "stopped", by: "mem", round: 1, at: now, undo: { state: "taken", at: 1, seen: true, bad: true, back: "abc1234", why: "granite", words: "granite", found: { main: "abc1234", can: "yes", newer: [{ n: 1, title: "Blast granite" }], data: "no", payments: "no" } } },
     { id: "h6", n: 7, project: "harbor", title: "Asked about", goal: "g", state: "delivered", by: "mem", commit: "abc1234", round: 1, at: now, undo: { state: "asks", at: 1, found: { main: "abc1234", can: "yes", newer: [{ title: "granite" }], data: "yes", payments: "no" } } },
-    { id: "q1", n: 5, project: "quarry", title: "Blast granite", goal: "granite", state: "asking", by: "owner", round: 1, at: now, leader: run("l2") }],
+    { id: "q1", n: 1, project: "quarry", title: "Blast granite", goal: "granite", state: "asking", by: "owner", round: 1, at: now, leader: run("l2") }],
   task: [{ id: "th", quest: "h1", n: 1, title: "Brush", brief: "Brush it", after: [], state: "done", tries: 0, run: run("t1", "delta", { ended: 9 }), summary: "Brushed the pier" }, { id: "tq", quest: "q1", n: 1, title: "Drill granite", brief: "granite", after: [], state: "running", tries: 0, run: run("t2") }],
   leader: [{ id: "lh", project: "harbor", name: "Sable", field: "boats", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: 1 }, { id: "lq", project: "quarry", name: "Granite", field: "stone", avatar: 1, xp: 0, level: 1, delivered: 0, memory: [], skills: [], at: 1 }],
   tavern: [{ id: "vh", project: "harbor", from: "lh", kind: "leader", text: "Pier talk about quarry", at: 1 }, { id: "vq", project: "quarry", from: "lq", kind: "leader", text: "granite talk", at: 1 }],
@@ -46,8 +47,17 @@ const docs: Record<string, any[]> = {
     { id: "rented-2", ssh: null, on: true, rented: { instance: "box-instance-78", state: "asleep", made: 1, project: "quarry" } }],
   settings: [{ id: "main", rent: { on: false, most: 1, day_usd: 1, month_usd: 1, cpu: 1, memory_gb: 1, disk_gb: 1, idle_min: 1, delete_days: 1 }, rent_state: { at: 1, balance_usd: 5, day_usd: 1, month_usd: 1 }, home: "git@github.com:x/ichor-home.git" }],
 }
+const dock = { members: ["captain", "mate", "keeper"], owners: ["captain", "former", "keeper"], expected: ["pending@example.invalid"], peopleRev: 12 }
 const ts = fakeTs()
 {
+  // A persisted grant outlived membership. Keep these accounts separate from Harbor and Quarry.
+  for (const id of ["captain", "mate", "keeper", "former"]) {
+    docs.user!.push({ id, name: id, email: id + "@example.invalid", role: "guest", at: 1 })
+  }
+  docs.project!.push({
+    id: "dock", name: "Dock", url: "https://example.invalid/dock.git", branch: "main", rule: "any", servers: [], push: "ask", models,
+    ...dock,
+  })
   for (const u of docs.user!) ts.seedSession({ token: u.id, user: u.id, email: u.email, via: "ts", until: now + 3_600_000 })
   for (const [k, l] of Object.entries(docs)) for (const d of l) ts.seed(k, d)
   mkdirSync(`${home}/media`, { recursive: true }); mkdirSync(`${home}/logos`, { recursive: true })
@@ -80,7 +90,9 @@ try {
   await started(`${url}/health`, app.exited)
   const ONLY = "Only the owner can do that."
   const owner = live("owner"), mem = live("mem")
-  await owner.until("The owner gets nothing", m => m.docs)
+  const ownerSnapshot = await owner.until("The owner gets nothing", m => m.docs)
+  const hidden = ownerSnapshot.quest.find((q: any) => q.id === "q1")
+  need(hidden?.project === "quarry" && hidden.n === 1 && hidden.state === "asking", "Missing Quarry Q1")
   const hello = await mem.until("A member gets nothing", m => m.docs && m)
 
   // 1. What they are sent.
@@ -90,6 +102,7 @@ try {
     need(ids(k) === want, `A member gets ${k}: ${ids(k)} instead of ${want}`)
   need(hello.me.role === "member" && hello.home === undefined, "A member is not called a member, or is told of the God's folder")
   const h1 = hello.docs.quest.find((q: any) => q.id === "h1")
+  need(h1.n === 1 && h1.project === "harbor", "The member must see Harbor Q1")
   need(h1.goal.startsWith("Blue, by ssh") && h1.leader.server === "delta" && h1.leader.link === "" && h1.plan, "A member does not see the quest with its plan and Leader")
   need(hello.docs.project[0].memory.length === 1 && hello.docs.quest.find((q: any) => q.id === "h3").by === undefined, "Another God shows through the memory or a quest")
 
@@ -109,6 +122,12 @@ try {
   await mem.refused("leader", { id: "lh", archived: true }, ONLY)
   await mem.refused("rent.console", { id: "rented-1", action: "command", command: "pwd" }, ONLY)
   await mem.refused("server", { id: "delta", on: true, ssh: "x@y" }, ONLY)
+  const invite = { project: "harbor", email: "new@example.invalid" }
+  const answer = { quest: "h4", question: "pending", text: "Yes" }
+  await mem.refused("people.add", invite, ONLY)
+  await mem.refused("people.unadd", { ...invite, email: "waiting@example.invalid" }, ONLY)
+  await mem.refused("people.remove", { project: "harbor", user: "mem" }, ONLY)
+  await mem.refused("answer", answer, ONLY)
   await mem.refused("quest", { id: "h4", what: "push" }, ONLY)
   for (const id of ["h5", "h6"]) for (const text of ["", "yes", "repair\nx"]) await mem.refused("quest", { id, what: "back", text }, ONLY)
   await mem.refused("habit", { id: "bh", text: "Sweep it all" }, ONLY)
@@ -118,6 +137,7 @@ try {
   // 4. "Not yours" and "not there" sound the same.
   const same = async (order: string, theirs: object, none: object) => { const a = await mem.refused(order, theirs), b = await mem.refused(order, none); need(a === b, `${order} tells what is there: "${a}" and "${b}"`) }
   await same("quest", { id: "q1", what: "pause" }, { id: "nope", what: "pause" })
+  await same("quest", { id: "q1", what: "change", text: "Unauthorized" }, { id: "nope", what: "change", text: "Unauthorized" })
   await same("project", { id: "quarry", name: "x" }, { id: "nope", name: "x" })
   const stone = { stone: { slot: 1, founder: "lq" } }
   await same("places", { project: "quarry", places: stone }, { project: "nope", places: stone })
@@ -145,6 +165,14 @@ try {
   need(quota.status === 200 && JSON.stringify(await quota.json()) === '{"models":[]}', "A member gets no quota, or more than what is left")
   for (const a of ["login", "refresh"]) need(await status(`/quota/${a}`, { method: "POST", body: "{}" }) === 403, `A member can do quota/${a}`)
   need(await status("/api/state") === 401 && await status("/add/repos") >= 400, "The API or adding is open to a member")
+  for (const ref of ["q1", "q1?project=harbor", "1?project=quarry"]) {
+    for (const init of [{}, { method: "POST", body: JSON.stringify({ what: "pause" }) }]) {
+      const denied = await as("mem", `/api/quest/${ref}`, init)
+      need(denied.status === 401, "A member session reached the bearer quest API")
+      quiet("Denied quest request", await denied.text())
+    }
+  }
+  need(await status("/changes/q1/views") === 404, "A member can read Quarry Q1 changes")
   need((await as("out", "/live")).status === 403 && (await as("out", "/quota")).status !== 200, "Somebody in no God gets in")
 
   for (const path of ["/media/mh", "/media/mh/view", "/media/mh?download=1"]) { const t = await (await as("mem", path)).text(); need(t.includes("pier, seen from"), `${path} is empty`); quiet(path, t) }
@@ -159,6 +187,10 @@ try {
   mem.told.length = owner.told.length = 0
   mem.send("quest", { id: "h1", what: "pause" })
   await mem.until("A member cannot pause", m => m.doc?.id === "h1" && m.doc.state === "paused")
+  const check = live("owner")
+  const after = await check.until("No owner snapshot after member actions", m => m.docs)
+  deepStrictEqual(after.quest.find((q: any) => q.id === "q1"), hidden, "Member actions changed Quarry Q1")
+  check.close()
   mem.send("project", { id: "harbor", name: "Harbour" })
   await owner.until("A member cannot rename", m => m.doc?.id === "harbor" && m.doc.name === "Harbour" && m.doc.members?.[0] === "mem" && m.doc.routing === "OWNER-ROUTING")
   mem.send("server", { id: "delta", on: false })
@@ -198,12 +230,54 @@ try {
   deepStrictEqual(start.docs.project[0].places, boats)
   fresh.close()
 
+  // An unrelated former Owner must not prevent a legitimate demotion.
+  {
+    const captain = live("captain"), mate = live("mate")
+    for (const page of [captain, mate]) await page.until("Missing Dock session", m => m.docs)
+    const snapshot = async () => {
+      const page = live("owner")
+      const projects: Project[] = await page.until("Missing owner snapshot", m => m.docs?.project)
+      page.close()
+      return Object.fromEntries(projects.map(({ id, members, owners, expected, peopleRev }) =>
+        [id, { members, owners, expected, peopleRev }]))
+    }
+    const before = await snapshot()
+    deepStrictEqual(before.dock, dock)
+    const demotion = { project: "dock", user: "captain", role: "member", peopleRev: 12 }
+    for (const page of [captain, mate]) await page.refused("people.role", demotion, ONLY)
+    await owner.refused("people.role", { ...demotion, peopleRev: 11 }, "People have changed. Refresh and try again.")
+    deepStrictEqual(await snapshot(), before)
+    const accept = async (order: string, fields: object, ack: string) => {
+      owner.send(order, { ...fields, ack })
+      const reply = await owner.until("Missing " + ack, m => m.ack === ack && m)
+      need(!reply.wrong, ack + " refused: " + reply.wrong)
+    }
+    await accept("people.role", { ...demotion, role: "owner" }, "dock-noop")
+    deepStrictEqual(await snapshot(), before)
+
+    const saved = async (state: typeof dock) => {
+      deepStrictEqual(await snapshot(), { ...before, dock: state })
+      const read = () => ts.get<Project>("project", "dock")!
+      for (const end = Date.now() + 4000; read().peopleRev !== state.peopleRev && Date.now() < end;) await Bun.sleep(10)
+      const { members, owners, expected, peopleRev } = read()
+      deepStrictEqual({ members, owners, expected, peopleRev }, state)
+    }
+    await accept("people.role", demotion, "dock-demotion")
+    const demoted = { ...dock, owners: ["keeper"], peopleRev: 13 }
+    await saved(demoted)
+    await accept("people.add", { project: "dock", email: "former@example.invalid" }, "dock-reinvite")
+    await saved({ ...demoted, members: [...dock.members, "former"], peopleRev: 14 })
+    captain.close()
+    mate.close()
+  }
+
   // 8. A change in another God is not told, not even that there was one.
   mem.told.length = 0
   owner.send("project", { id: "quarry", rule: "but" }); owner.send("tavern", { project: "quarry", text: "granite again" }); owner.send("quest", { id: "q1", what: "pause" })
   await owner.until("The owner's order was lost", m => m.doc?.id === "q1" && m.doc.state === "paused")
   owner.send("quest", { id: "h1", what: "resume" })
   await mem.until("A change in their God is not told", m => m.doc?.id === "h1" && m.doc.state === "asking")
+  need(!mem.told.some(m => m.doc?.id === "q1"), "A member received a Quarry Q1 update")
   quiet("A change", mem.told); need(!mem.told.some(m => /^(quarry|q1|vq)$/.test(m.gone ?? "")), "A member hears of a God that is not theirs")
 
   // Project ownership is private to Harbor and never changes the account's global permissions.
@@ -249,21 +323,45 @@ try {
   deepStrictEqual(both.members.slice().sort(), ["mem", "out"])
   const promoted = live("mem")
   const view = await promoted.until("No project Owner session", m => m.docs && m)
-  quiet("Project Owner", view)
+  // Pending invitations belong only in the managed project's People data.
+  const { expected, owners, ...publicProject } = view.docs.project[0]
+  if (expected) deepStrictEqual(expected, ["waiting@example.invalid"])
+  if (owners) deepStrictEqual(owners.slice().sort(), ["mem", "out"])
+  const outsidePeople = { ...view, docs: { ...view.docs, project: [publicProject] } }
+  quiet("Project Owner", outsidePeople)
   need(view.me.role === "member" && view.home === undefined, "Project ownership granted global access")
   deepStrictEqual(view.docs.project.map((p: any) => p.id), ["harbor"])
   const privateFields = /"(owners|peopleRev)":/
-  need(!privateFields.test(JSON.stringify(view)), "Role metadata leaked on reconnect")
+  need(!privateFields.test(JSON.stringify(outsidePeople)), "Role metadata leaked on reconnect")
   const demote = { ...grant, user: "out", role: "member", peopleRev: 3 }
   await promoted.refused("people.role", demote, ONLY)
   await promoted.refused("people.role", { ...grant, project: "quarry", user: "other" }, ONLY)
   await promoted.refused("rent.console", { id: "rented-1", action: "command", command: "pwd" }, ONLY)
   need(await status("/media/mq1") === 404, "Project ownership opened Quarry")
+  for (const user of ["owner", "mem", "out", "other", "missing"]) await promoted.refused("people.remove", { project: "harbor", user })
+  for (const order of ["people.add", "people.unadd"]) {
+    await promoted.refused(order, { ...invite, role: "owner" }, ONLY)
+    await promoted.refused(order, { ...invite, project: "quarry" }, "There is no such workspace.")
+    await promoted.refused(order, { ...invite, project: "missing" }, "There is no such workspace.")
+  }
+  await promoted.refused("people.remove", { project: "harbor", user: "out", owner: true }, ONLY)
+  await promoted.refused("project", { id: "harbor", push: "alone" }, ONLY)
+  await promoted.refused("answer", { ...answer, project: "harbor" }, ONLY)
+  for (const id of ["q1", "missing"]) {
+    await promoted.refused("answer", { ...answer, quest: id }, "There is no such quest.")
+    await promoted.refused("quest", { id, what: "push" }, "There is no such quest.")
+  }
+  for (const what of ["join", "first", "back"]) await promoted.refused("quest", { id: "h4", what }, ONLY)
+  await promoted.refused("quest", { id: "h4", what: "push", project: "harbor" }, ONLY)
   owner.send("people.role", demote)
   const one = await changed(4)
   deepStrictEqual(one.owners, ["mem"])
   deepStrictEqual(one.members.slice().sort(), ["mem", "out"])
   await owner.refused("people.role", { ...grant, user: "out", peopleRev: 3 })
+  await watch.refused("people.add", invite, ONLY)
+  await watch.refused("quest", { id: "h4", what: "push" }, ONLY)
+  await watch.refused("answer", answer, ONLY)
+  watch.told.length = 0
   promoted.close()
 
   // 9. Taken out: all is gone at once on the open page, and nothing opens any more.
@@ -290,20 +388,49 @@ try {
   deepStrictEqual(back.owners ?? [], [])
   await owner.refused("people.role", { ...grant, peopleRev: 4 })
   await mem.refused("people.role", { ...grant, peopleRev: 6 }, ONLY)
+  // The same open socket is now Owner in Harbor and Member in Quarry.
+  owner.send("people.role", { ...grant, peopleRev: 6 })
+  await changed(7)
+  owner.send("people.role", { ...grant, project: "quarry", user: "other" })
+  const quarryChanged = (rev: number) => owner.until(`No Quarry revision ${rev}`, m => m.doc?.id === "quarry" && m.doc.peopleRev === rev && m.doc)
+  deepStrictEqual((await quarryChanged(1)).owners, ["other"])
+  const stoneOwner = live("other")
+  await stoneOwner.until("No Quarry Owner session", m => m.docs)
+  stoneOwner.send("people.add", { project: "quarry", email: "mem@example.invalid" })
+  deepStrictEqual((await quarryChanged(2)).members, ["other", "mem"])
+  await mem.refused("people.add", { ...invite, project: "quarry" }, ONLY)
+  await mem.refused("people.remove", { project: "quarry", user: "other" }, ONLY)
+  await mem.refused("answer", { ...answer, quest: "q1" }, ONLY)
+  await mem.refused("quest", { id: "q1", what: "push" }, ONLY)
+  await stoneOwner.refused("quest", { id: "h4", what: "push" }, "There is no such quest.")
+  mem.send("people.add", invite)
+  deepStrictEqual((await changed(8)).expected, ["waiting@example.invalid", invite.email])
+  mem.send("people.unadd", invite)
+  deepStrictEqual((await changed(9)).expected, ["waiting@example.invalid"])
+  mem.send("people.remove", { project: "harbor", user: "out" })
+  deepStrictEqual((await changed(10)).members, ["mem"])
+  mem.send("quest", { id: "h4", what: "push" })
+  await owner.until("Harbor Owner could not approve release", m => m.doc?.id === "h4" && m.doc.state === "pushing")
   owner.send("project", { id: "harbor", archived: true })
   await owner.until("Harbor was not archived", m => m.doc?.id === "harbor" && m.doc.archived)
   await owner.refused("places", { project: "harbor", places: moved }, "This workspace is archived. Bring it back first.")
+  await mem.refused("people.add", invite, "There is no such workspace.")
+  await mem.refused("quest", { id: "h4", what: "push" }, "There is no such quest.")
+  await mem.refused("answer", answer, "There is no such quest.")
+  stoneOwner.send("people.remove", { project: "quarry", user: "mem" })
+  deepStrictEqual((await quarryChanged(3)).members, ["other"])
+  stoneOwner.close()
   const reopened = live("owner")
   const projects = await reopened.until("No projects on reconnect", m => m.docs?.project)
   deepStrictEqual(projects.find((p: any) => p.id === "harbor").places, boats)
   need(!projects.find((p: any) => p.id === "quarry").places, "A member placed a city in Quarry")
   const restored = projects.find((p: any) => p.id === "harbor")
-  deepStrictEqual(restored.owners ?? [], [])
-  need(restored.peopleRev === 6, "A stale grant changed the revision")
+  deepStrictEqual(restored.owners, ["mem"])
+  need(restored.peopleRev === 10, "A stale grant changed the revision")
   const quarry = projects.find((p: any) => p.id === "quarry")
   deepStrictEqual(quarry.members, ["other"])
-  deepStrictEqual(quarry.owners ?? [], [])
-  need((quarry.peopleRev ?? 0) === 0, "Harbor changed Quarry's revision")
+  deepStrictEqual(quarry.owners, ["other"])
+  need(quarry.peopleRev === 3, "Harbor changed Quarry's revision")
   reopened.close()
   owner.close(); mem.close()
 
@@ -312,7 +439,9 @@ try {
   need(JSON.stringify(memberQuota([acct("k1", 20), acct("k2", 60)], 7)) === '{"at":7,"models":[{"id":"claude","name":"Claude","now":{"left":60,"more":5000},"week":{"left":60,"more":5000}}]}', "The quota of a member holds something else")
 
   // 11. The table of moves.
-  need(moves({ by: "owner", state: "stopped" }, "mem").join() === "say,change,pause,resume,anyway,later,make" && !moves({ by: "mem", state: "push?" }, "mem").includes("push") && MOVES.push === "owner", "A member may do more with a quest than decided")
+  const release = { by: "owner", state: "push?" } as const
+  deepStrictEqual(moves(release, "mem", true), [...moves(release, "mem"), "push"])
+  need(moves({ by: "owner", state: "stopped" }, "mem").join() === "say,change,pause,resume,anyway,later,make" && !moves({ by: "mem", state: "push?" }, "mem").includes("push") && MOVES.push === "projectOwner", "A member may do more with a quest than decided")
   need(!moves({ by: "mem", state: "stopped", undo: { state: "taken", at: 1 } }, "mem").includes("again") && moves({ by: "mem", state: "stopped" }, "mem").includes("again") && MOVES.back === "owner", "What was taken back can be started again the usual way")
   console.log("A member sees their God and nothing else, and may do what the table says.")
 } catch (e) { console.error(e); code = 1 }
