@@ -192,8 +192,8 @@ export const plainRoom = (why: string | undefined): why is string =>
 export const FIRST_PLACE = "First in line. Gets the next free place."
 export const FIRST_ACT: StatusAction = { what: "first", label: "This one first" }
 
-export const ANSWER_WHERE = "Answer in Inbox or on the quest."
 export const ANSWER = "The answer is here."
+export const ANSWER_HINT = "Answer in God chat, in Inbox or on the quest."
 export const MAX_SENTENCE = 160
 
 export const SMALL_NOW = "A builder is making this small change."

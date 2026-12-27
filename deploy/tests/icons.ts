@@ -369,15 +369,17 @@ for (let offset = 0; offset < 256; offset++) {
   }
 }
 
+for (const name of ["map", "open-map", "find-map"]) {
+  if (name in tables.ui || name in tables.ext || name in commandSubjects) {
+    failures.push(`Retired map icon or command subject "${name}" is still registered`)
+  }
+}
+
 // 1. Required new icons in icons-more.ts
 const copyCommands = ["copy-link", "copy-text", "copy-name", "copy-number", "copy-path", "copy-code"]
 const openCommands = ["open-tab", "open-chat", "open-quest", "open-board", "open-settings", "open-files", "open-inbox"]
 for (const req of ["folder", "more", "gauge", ...copyCommands, ...openCommands, "search-here"]) {
   if (!(req in tables.ext)) failures.push(`Missing required icon "${req}" in src/web/game/sigil/icons-more.ts`)
-}
-
-for (const name of ["map", "open-map", "find-map"]) {
-  if (name in tables.ui || name in tables.ext || name in commandSubjects) failures.push(`Retired map icon "${name}"`)
 }
 
 // Independent parts must compose into distinct silhouettes without erasing one another.
@@ -661,7 +663,7 @@ if (!existsSync(iconsTsxPath)) {
 
 // 5. Source scan over src/web/**/*.{ts,tsx,css} outside icons.tsx, game/sigil/, sigils/, brand/:
 //    Fail on:
-//    - an <svg> with a square viewBox <= 24 (charts, patterns, way-lines, 64-grid sigils and maps pass)
+//    - an <svg> with a square viewBox <= 24 (charts, patterns and 64-grid sigils pass)
 //    - a cross, tick or emoji character used as an icon
 //    - a round line cap on an icon class
 //    - a CSS `content` value (outside comments) that is only one of ▸ ▾ ▴ ◂ ► ◄ ▼ ▲ + − × ✕ ✖

@@ -9,7 +9,7 @@ import { ownerHandlers } from "./owner.ts"
 import {
   activeCase,
   ANSWER,
-  ANSWER_WHERE,
+  ANSWER_HINT,
   clip,
   joinList,
   LARGE_PLANNING,
@@ -256,7 +256,7 @@ function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
     return {
       now: nowText,
       next: "Work continues once you answer.",
-      you: ANSWER_WHERE,
+      you: ANSWER_HINT,
       needs: true,
       group: "you",
     }
@@ -269,7 +269,7 @@ function sayAll(q: Quest, tasks: Task[], opts: SayOpts): Status {
       next: hCase.what === "twice"
         ? (q.may ? "It waits for the owner's answer before going on." : "It waits for your answer before going on.")
         : (q.may ? "Work goes on while it waits for the owner's answer." : "Work goes on while it waits for your answer."),
-      you: ANSWER_WHERE,
+      you: ANSWER_HINT,
       needs: true,
       group: "you",
     }

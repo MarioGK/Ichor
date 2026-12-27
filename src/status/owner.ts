@@ -6,7 +6,7 @@ import { inferCause } from "../history.ts"
 import type { Quest, QuestState, Task } from "../types.ts"
 import { stuckNow } from "./reasons.ts"
 import {
-  ANSWER_WHERE,
+  ANSWER_HINT,
   clip,
   FIRST_ACT,
   FIRST_PLACE,
@@ -412,7 +412,7 @@ export const ownerHandlers: Record<QuestState, OwnerFn> = {
       return {
         now: clip(q.help.question || stuckText, MAX_SENTENCE),
         next: "It waits for your answer before going on.",
-        you: ANSWER_WHERE,
+        you: ANSWER_HINT,
         needs: true,
         group: "you",
       }

@@ -79,7 +79,7 @@ export function renderIcon(viewBox: string, shapes: readonly Shape[], opts: Sigi
 }
 
 // ============================================================================
-// 1. CORE UI ICONS (36x36 grid — 34 hand-drawn icons)
+// 1. CORE UI ICONS (36x36 grid — 33 hand-drawn icons)
 //    Rule: one colour, white (near black on a light page). The parts below are drawn solid and "k" is a hole.
 //    Settings uses `gear` (wrench removed).
 // ============================================================================
