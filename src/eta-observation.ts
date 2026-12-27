@@ -6,7 +6,7 @@ import { all, get } from "./store.ts"
 
 export type EtaSeen = { quest: string; form: "full" | "short"; text: string }
 
-function isSeen(body: unknown): body is EtaSeen {
+export function isSeen(body: unknown): body is EtaSeen {
   if (!body || typeof body !== "object" || Array.isArray(body)) return false
   if (Reflect.ownKeys(body).length !== 3 || !Object.hasOwn(body, "quest")
     || !Object.hasOwn(body, "form") || !Object.hasOwn(body, "text")) return false
