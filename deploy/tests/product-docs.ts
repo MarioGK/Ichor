@@ -11,6 +11,13 @@ function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
 }
 
+const navigation = read("docs/product/navigation.md")
+const cathedral = navigation.split(/\n\n/).find(p => p.includes("](../../src/web/atlas/cathedral-panel.tsx)"))
+need(cathedral, "Getting around must explain the Cathedral panel")
+assert.match(cathedral, /failed (push|deployment).*delivery/i)
+assert.ok(cathedral.includes("](../../src/web/atlas/cathedral-model.ts)"), "Link the rules for Angel review membership")
+assert.ok(cathedral.includes("](../../deploy/tests/atlas-cathedral-panel.ts)"), "Link the Cathedral panel proof")
+
 const guide = read("docs/product/conversation.md")
 function guideSection(heading: string) {
   const at = guide.indexOf(heading)
