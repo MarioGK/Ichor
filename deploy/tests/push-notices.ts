@@ -193,7 +193,7 @@ try {
     assert(!received("ask:withdrawn"))
     assert.equal(queue.all().length, 0)
 
-    const settled = notice("settled-before-retry")
+    const settled = notice("reply-settled-before-retry-notice")
     await silent()
     const pending = await flush(wait, "ask:" + settled.id)
     assert.equal(pending.length, 1)
