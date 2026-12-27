@@ -58,7 +58,7 @@ export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | u
   // What Ichor tells the God about a stuck quest never leaves the server, not even for the owner.
   if (kind === "message" && (doc as Message).wake) return
   if (!me.owner) return partOf(seen(me), kind, doc) as Docs[K] | undefined
-  if (kind === "quest" || kind === "message" || kind === "user") return forOwner(kind, doc, me.id)
+  if (kind === "message" || kind === "user") return forOwner(kind, doc, me.id)
   return kind === "quest" ? ownerQuest(doc as Quest) as Docs[K] : doc
 }
 
