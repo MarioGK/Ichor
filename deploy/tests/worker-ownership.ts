@@ -12,7 +12,8 @@ delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 const { save } = await import("../../src/store.ts")
 const { byAgent } = await import("../../src/servers.ts")
-const { reconcileWriter } = await import("../../src/engine/worker-ownership.ts")
+const ownership = await Bun.file(join(import.meta.dir, "../../src/engine/worker-ownership.ts")).exists()
+  ? await import("../../src/engine/worker-ownership.ts") : undefined
 const root = join(home, "ichor/projects/demo"), origin = join(home, "origin.git")
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture",
   "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim()
@@ -80,6 +81,8 @@ try {
   save("server", server)
   save("quest", q)
   save("task", t)
+  assert.ok(ownership?.reconcileWriter, "The engine must expose writer reconciliation for overlapping attempts.")
+  const { reconcileWriter } = ownership
   const inspect = () => reconcileWriter(p, q, t, "inspect")
   const recover = () => reconcileWriter(p, q, t, "recover")
   const overlap = await inspect()
