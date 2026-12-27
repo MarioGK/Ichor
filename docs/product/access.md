@@ -37,6 +37,14 @@ Promotion makes [pending and new questions](recovery.md#work-needs-a-person) ava
 
 Reinviting a former Owner defaults to Member. To restore ownership, the global owner must choose Owner again. To change a pending role, cancel the invitation and invite the person again. If they have already joined, change their role in People.
 
+### Visibility of conversation answers
+
+For a shared question from the God, the server accepts the first valid direct reply from a project Owner or the global owner, whether sent in chat or through **Inbox**. If the God asks a Member directly, only that Member can answer. Stale replies and submissions made with revoked permissions receive no credit. If someone else answers first, your draft stays saved.
+
+The [Answered label](../../src/web/game/chat/answer-attribution.tsx) beside the reply identifies the person by name, distinguishes each project Owner from the global owner and shows the reply time. Only readers who can already see both messages see the label. It grants no additional Inbox access and reveals no private questions, hidden answer text, credentials or account emails.
+
+The [server](../../src/conversation-answer.ts) verifies the signed-in author and the link to the question the reply resolved. Ordinary messages, automated responses and older replies with ambiguous evidence stay unlabeled. See [answering in chat](conversation.md#who-answered-a-gods-question), [answer checks](../../deploy/tests/conversation-answer.ts) and [privacy checks](../../deploy/tests/conversation-answer-privacy.ts).
+
 ### How the server checks a role change
 
 The server checks each change against the current project. Invitations, cancellations and removals accept the current `peopleRev`. An Owner invitation requires it. With `people.add`, omitting `role` means Member. The server stores pending Owner addresses in `expectedOwners` until verified sign-in or cancellation. Older invitations without this field grant Member access.
