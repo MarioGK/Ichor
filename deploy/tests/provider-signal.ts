@@ -57,6 +57,7 @@ function shown(extra = {}) {
 const { save } = await import("../../src/store.ts")
 const hear = await import("../../src/hear.ts")
 const { look } = await import("../../src/t3.ts")
+const { providerSignal } = await import("../../src/provider-signal.ts")
 async function until(check: () => boolean) {
   const end = Date.now() + 5000
   while (!check()) {
@@ -70,10 +71,23 @@ async function both(expected?: ProviderSignal) {
   assert.equal(direct.state, "busy")
   assert.deepEqual(direct.provider, expected)
   await until(() => hear.word(r)?.state === "busy" && hear.word(r)?.provider?.at === expected?.at)
-  assert.deepEqual(hear.heard(r)?.provider, expected)
+  const heard = hear.heard(r)?.provider
+  assert.deepEqual(heard, expected)
   assert.deepEqual((await look(r)).provider, expected)
+  const exposed = JSON.stringify([direct.provider, heard])
+  assert.ok(!/private@example\.org|token=secret/.test(exposed), "raw provider diagnostics leaked")
 }
 try {
+  const baseSignal = { kind: "quota", at: start, runCount: 2, reason: "Provider quota" } as const
+  assert.deepEqual(providerSignal({ ...baseSignal, failureClass: "usage_limit", retryDelayMs: delay, maxAttempts: null }, 2),
+    { ...baseSignal, failureClass: "usage_limit", retryDelayMs: delay, maxAttempts: null })
+  assert.deepEqual(providerSignal({ ...baseSignal, maxAttempts: null }, 2), { ...baseSignal, maxAttempts: null })
+  assert.deepEqual(providerSignal({ ...baseSignal }, 2), baseSignal)
+  assert.deepEqual(providerSignal({ ...baseSignal, maxAttempts: "null", retryDelayMs: "1800000", failureClass: "rate_limit" }, 2), baseSignal)
+  assert.deepEqual(providerSignal({ ...baseSignal, maxAttempts: true, retryDelayMs: Infinity }, 2), baseSignal)
+  assert.deepEqual(providerSignal({ ...baseSignal, maxAttempts: 4, failureClass: "usage_limit", raw: "private" }, 2),
+    { ...baseSignal, maxAttempts: 4, failureClass: "usage_limit" })
+  assert.equal(providerSignal({ ...baseSignal, maxAttempts: null }, 1), undefined)
   save("server", { id: "here", ssh: null, on: true })
   shown()
   item("user_message", { text: "HTTP 429 retry forever" }, start)
@@ -84,10 +98,11 @@ try {
   hear.heard(r)
   await both()
   item("error", { failure: { class: "usage_limit", resetAt: start + delay } }, start)
-  await both({ kind: "quota", reason: "Provider quota", at: start, runCount: 2, retryAt: start + delay })
+  await both({ kind: "quota", reason: "Provider quota", at: start, runCount: 2, retryAt: start + delay, failureClass: "usage_limit" })
   item("error", retry(1), start + delay)
   item("error", retry(1), start + delay)
-  const first = { kind: "quota", at: start + delay, runCount: 2, retryAt: start + 2 * delay, repeats: 1, reason: "HTTP 429" } as const
+  const first = { kind: "quota", at: start + delay, runCount: 2, retryAt: start + 2 * delay, repeats: 1,
+    reason: "HTTP 429", retryDelayMs: delay, maxAttempts: null } as const
   await both(first)
   shown({ runCount: 3 })
   const newer = await look(r, true)
@@ -104,9 +119,41 @@ try {
   item("error", retry(3), start + 4 * delay)
   await both({ ...first, at: start + 4 * delay, retryAt: start + 5 * delay })
   item("error", retry(4, 5), start + 5 * delay)
-  await both({ kind: "quota", at: start + 5 * delay, runCount: 2, reason: "HTTP 429", retryAt: start + 6 * delay })
-  item("assistant_message", { text: "done" }, start + 6 * delay)
-  await both({ kind: "progress", at: start + 6 * delay, runCount: 2 })
+  await both({ kind: "quota", at: start + 5 * delay, runCount: 2, reason: "HTTP 429", retryAt: start + 6 * delay,
+    retryDelayMs: delay, maxAttempts: 5 })
+  // The confirmed Helium shape on a37-f57684: usage_limit, a 30-minute retry and no maximum.
+  const helium = (attempt: number, retry: object = {}, failure: object = {}) => ({
+    failure: { class: "usage_limit", message: "Provider usage limit private@example.org token=secret", ...failure },
+    retry: { attempt, maxAttempts: null, retryDelayMs: delay, ...retry },
+  })
+  const heliumAt = start + 7 * delay
+  const heliumSignal = { kind: "quota", at: heliumAt, runCount: 2, reason: "Provider quota",
+    retryAt: heliumAt + delay, repeats: 1, failureClass: "usage_limit", retryDelayMs: delay, maxAttempts: null } as const
+  item("error", helium(1), heliumAt)
+  await both(heliumSignal)
+  item("error", helium(1), heliumAt)
+  await both(heliumSignal)
+  const pausedAt = heliumAt + 60_000
+  item("command_execution", { output: "private progress" }, pausedAt)
+  await both({ kind: "progress", at: pausedAt, runCount: 2 })
+  const nextHeliumAt = heliumAt + delay + 60_000
+  item("error", helium(2), nextHeliumAt)
+  await both({ ...heliumSignal, at: nextHeliumAt, retryAt: nextHeliumAt + delay })
+  const fixedAt = nextHeliumAt + delay + 60_000
+  const authoritative = fixedAt + 2 * delay
+  item("error", helium(1, { retryAt: new Date(authoritative).toISOString() }), fixedAt)
+  await both({ ...heliumSignal, at: fixedAt, retryAt: authoritative })
+  const missingAt = authoritative + 60_000
+  item("error", { failure: { class: "provider_error", message: "HTTP 429 private@example.org token=secret" },
+    retry: { attempt: 1, retryDelayMs: delay } }, missingAt)
+  await both({ kind: "quota", at: missingAt, runCount: 2, reason: "HTTP 429", retryAt: missingAt + delay, retryDelayMs: delay })
+  const malformedAt = missingAt + 60_000
+  item("error", { failure: { class: "usage_limit", message: "Provider usage limit private@example.org token=secret" },
+    retry: { attempt: 1, maxAttempts: "null", retryDelayMs: "1800000" } }, malformedAt)
+  await both({ kind: "quota", at: malformedAt, runCount: 2, reason: "Provider quota", failureClass: "usage_limit" })
+  const doneAt = malformedAt + delay
+  item("assistant_message", { text: "done" }, doneAt)
+  await both({ kind: "progress", at: doneAt, runCount: 2 })
   db.run(`INSERT INTO ${p}runtime_requests VALUES ('t','pending')`)
   await until(() => hear.word(r)?.state === "ask")
   for (const approval of [false, true]) {

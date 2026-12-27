@@ -44,6 +44,7 @@ def current_signal(db, thread, runs):
     # Streaming items can be updated after an error with a higher ordinal.
     recent = sorted(rows, key=lambda row: epoch(row[2]), reverse=True)
     waits = []
+    safe_int = 9_007_199_254_740_991
     for kind, status, updated, payload in recent:
         if status in ("cancelled", "interrupted"):
             continue
@@ -58,21 +59,39 @@ def current_signal(db, thread, runs):
         if kind != "error":
             continue
         item = json.loads(payload)
-        failure, retry = item.get("failure") or {}, item.get("retry") or {}
-        http = str(failure.get("code")) == "429" or re.search(r"\b429\b|too many requests", str(failure.get("message")), re.I)
-        quota = http or failure.get("class") in ("usage_limit", "rate_limit", "quota_exceeded")
+        if not isinstance(item, dict):
+            continue
+        failure = item.get("failure")
+        retry = item.get("retry")
+        failure = failure if isinstance(failure, dict) else {}
+        retry = retry if isinstance(retry, dict) else {}
+        http = str(failure.get("code")) == "429" or bool(re.search(r"\b429\b|too many requests", str(failure.get("message")), re.I))
+        failure_class = failure.get("class")
+        quota = http or failure_class in ("usage_limit", "rate_limit", "quota_exceeded")
         delay, attempt = retry.get("retryDelayMs"), retry.get("attempt")
+        delay_ok = type(delay) is int and 0 < delay <= safe_int
+        max_present = "maxAttempts" in retry
+        max_attempts = retry.get("maxAttempts")
+        max_valid = type(max_attempts) is int and 0 < max_attempts <= safe_int
         deadline = retry.get("retryAt") or failure.get("resetAt")
-        until = epoch(deadline) if deadline else at + delay if type(delay) is int and delay > 0 else None
+        until = epoch(deadline) if deadline else at + delay if delay_ok else None
         if failure.get("resetAt") and until and until > at:
             quota = True
         if not quota and not (until and retry):
             break
-        unlimited = "maxAttempts" in retry and retry["maxAttempts"] is None
+        unlimited = max_present and max_attempts is None
         long_wait = unlimited and until and until - at >= 1_800_000 and type(attempt) is int and attempt > 0
         if not waits:
             signal = dict(kind="quota" if quota else "unknown", at=at, runCount=runs,
                           reason="HTTP 429" if http else "Provider quota" if quota else "Provider retry")
+            if failure_class == "usage_limit":
+                signal["failureClass"] = "usage_limit"
+            if delay_ok:
+                signal["retryDelayMs"] = delay
+            if max_present and max_attempts is None:
+                signal["maxAttempts"] = None
+            elif max_valid:
+                signal["maxAttempts"] = max_attempts
             if until and until > at:
                 signal["retryAt"] = until
             if not long_wait:
