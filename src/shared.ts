@@ -52,7 +52,8 @@ export function maySeeLogo(me: Me, projectId: string, logoId: string): LogoFile 
 export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | undefined {
   // What Ichor tells the God about a stuck quest never leaves the server, not even for the owner.
   if (kind === "message" && (doc as Message).wake) return
-  return me.owner ? doc : partOf(seen(me), kind, doc) as Docs[K] | undefined
+  if (me.owner) return kind === "quest" || kind === "message" ? forOwner(kind, doc) : doc
+  return partOf(seen(me), kind, doc) as Docs[K] | undefined
 }
 
 function newest(messages: Message[], owner: boolean, owned?: ReadonlySet<string>) {

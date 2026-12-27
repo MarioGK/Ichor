@@ -1,4 +1,4 @@
-import { scrubEngineText } from "./owner-view.ts"
+import { scrubEngineText } from "./engine-text.ts"
 
 // Schedules keep the original errors. The owner view already rewrites routine reasons.
 export function threadText(text: string): string {
