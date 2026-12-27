@@ -355,9 +355,7 @@ export function startAttach(args: RunAttachArgs): () => void {
             } else if (s.state === "storing") {
               patch({
                 part: 0.99,
-                label: workFile.type.startsWith("audio/") && speechEnabled()
-                  ? "Listening to the words"
-                  : progressText(s.total, s.total),
+                label: progressText(s.total, s.total),
               })
             }
           },
@@ -409,7 +407,7 @@ export function startAttach(args: RunAttachArgs): () => void {
       }
 
       // A voice recording through /media/up still delivers its transcribed text.
-      if (media.type.startsWith("audio/") && heard) {
+      if (!media.skipVoiceSTT && media.type.startsWith("audio/") && heard) {
         heard(media.text)
       }
 

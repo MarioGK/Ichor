@@ -211,6 +211,8 @@ export const QuestCardView = memo(function QuestCardView({
     || (q.state !== "stuck" && !!q.help?.case && (q.help.state === "looking" || q.help.state === "asked"))
   ) ? q.help!.state : undefined
 
+  const etaQuest = questEta?.short && questEta.shortPresentation ? questEta.shortPresentation.quest : undefined
+
   const rowSummary = (
     <>
       <div className="gb-row-head">
@@ -225,6 +227,7 @@ export const QuestCardView = memo(function QuestCardView({
           workers={owner ? glance.now : []}
           statusNow={status.now}
           etaShort={questEta?.short}
+          etaQuest={etaQuest}
           owner={owner}
           now={overrideNow}
         />

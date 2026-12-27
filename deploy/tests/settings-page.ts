@@ -103,13 +103,13 @@ const oneGod = () => withPage({}, async page => {
   need(P().models.judge === reviewer && await page.eval(`!!${row("judge")}.querySelector(".mp-trigger")`), "The selected Angel must remain editable while other roles change.")
   await model(page, "judge", "codex/reviewer:low"); await until("Angel model", () => P().models.judge === "codex/reviewer:low")
   await click(page, "fallback", "Go on"); await until("the limit", () => P().fallback === "auto")
-  // Voice delivery: only Automatic and Transcript only are exposed; changing a route leaves roles untouched.
+  // Voice delivery: Automatic, Transcript only and Audio without transcription are exposed; changing a route leaves roles untouched.
   const modelsBefore = JSON.stringify(P().models)
   const vdRadios = await page.eval<string[]>(`[...${row("voiceDelivery")}.querySelectorAll('input[type="radio"]')].map(e => e.value)`)
-  need(vdRadios.length === 2 && vdRadios[0] === "automatic" && vdRadios[1] === "transcript", `Unexpected voice delivery choices: ${vdRadios.join(",")}`)
+  need(vdRadios.length === 3 && vdRadios[0] === "automatic" && vdRadios[1] === "transcript" && vdRadios[2] === "audio", `Unexpected voice delivery choices: ${vdRadios.join(",")}`)
   await page.eval(`(() => { const s = ${row("voiceDelivery")}.querySelector('select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'codex/god'); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
-  await click(page, "voiceDelivery", "Transcript only")
-  await until("voice delivery transcript saved", () => P().voiceDelivery?.["codex/god"] === "transcript")
+  await click(page, "voiceDelivery", "Audio without transcription")
+  await until("voice delivery audio saved", () => P().voiceDelivery?.["codex/god"] === "audio")
   need(JSON.stringify(P().models) === modelsBefore, "Changing voice delivery must not change role models.")
   await page.eval(`(() => { const s = ${row("voiceDelivery")}.querySelector('select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'codex/party'); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
   need(await page.eval(`${row("voiceDelivery")}.querySelector('input[value="automatic"]').checked`), "Another route must stay Automatic.")

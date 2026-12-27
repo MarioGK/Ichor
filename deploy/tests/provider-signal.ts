@@ -85,6 +85,7 @@ async function both(expected?: ProviderSignal, label = "feed + direct") {
   assert.equal(feed?.state, "busy")
   assert.deepEqual(feed?.provider, expected, label + " feed")
   assert.deepEqual((await look(r)).provider, expected)
+  assert.doesNotMatch(JSON.stringify([direct.provider, feed?.provider]), /private@example\.org|token=secret/)
   console.log(label, JSON.stringify(direct.provider ?? null))
 }
 async function activeTurnCases() {
@@ -104,7 +105,7 @@ async function activeTurnCases() {
       [new Date(at).toISOString(), JSON.stringify(data), id])
   }
   function quota(ms: number): ProviderSignal {
-    return { kind: "quota", reason: "HTTP 429", at, runCount, retryAt: at + ms }
+    return { kind: "quota", reason: "HTTP 429", at, runCount, retryAt: at + ms, retryDelayMs: ms, maxAttempts: null }
   }
   async function stall(label: string, attempt: number, ms: number, extra = {}) {
     update({ ...retry(attempt), retry: { ...retry(attempt).retry, retryDelayMs: ms, ...extra } })
@@ -137,14 +138,17 @@ async function activeTurnCases() {
   ] as const) {
     const evidence = { ...retry(3).retry, ...fields }
     update({ ...retry(3), retry: evidence })
-    await both(quota(evidence.retryDelayMs), label)
+    const expected = quota(evidence.retryDelayMs)
+    if (evidence.maxAttempts === undefined) delete expected.maxAttempts
+    else expected.maxAttempts = evidence.maxAttempts
+    await both(expected, label)
   }
   update({ ...retry(3), retry: { ...retry(3).retry, retryAt: at + 2 * delay + 1001 } })
   await both(quota(delay), "inconsistent retryAt")
   update({ ...retry(3), failure: { ...retry(3).failure, resetAt: at + 3 * delay } })
-  await both(quota(2 * delay), "reset overrides retry counter")
+  await both({ ...quota(2 * delay), retryDelayMs: delay }, "reset overrides retry counter")
   update({ ...retry(3), retry: { ...retry(3).retry, retryDelayMs: "1800000" } })
-  await both({ kind: "quota", reason: "HTTP 429", at, runCount }, "malformed delay")
+  await both({ kind: "quota", reason: "HTTP 429", at, runCount, maxAttempts: null }, "malformed delay")
   await stall("one updated item", 3, delay)
   const active = { ...quota(delay), kind: "stalled", repeats: 3 } as const
   assert.equal(providerSignal({ ...active, retryAt: at + delay - 1001 }, runCount), undefined)
@@ -169,7 +173,7 @@ async function activeTurnCases() {
   for (const attempt of [1, 2]) {
     at += delay
     item("error", { failure: retry(attempt).failure, retry: { attempt, maxAttempts: null, retryAt: at + delay } }, at)
-    await both({ ...quota(delay), kind: attempt === 1 ? "quota" : "stalled", repeats: attempt }, "distinct deadlines")
+    await both({ at, runCount, reason: "HTTP 429", maxAttempts: null, retryAt: at + delay, kind: attempt === 1 ? "quota" : "stalled", repeats: attempt }, "distinct deadlines")
   }
   db.exec(`DELETE FROM ${p}turn_items; DELETE FROM ${p}runs WHERE run_id='next';
     DELETE FROM ${p}run_attempts WHERE attempt_id='before';
@@ -177,6 +181,16 @@ async function activeTurnCases() {
   shown()
 }
 try {
+  const baseSignal = { kind: "quota", at: start, runCount: 2, reason: "Provider quota" } as const
+  assert.deepEqual(providerSignal({ ...baseSignal, failureClass: "usage_limit", retryDelayMs: delay, maxAttempts: null }, 2),
+    { ...baseSignal, failureClass: "usage_limit", retryDelayMs: delay, maxAttempts: null })
+  assert.deepEqual(providerSignal({ ...baseSignal, maxAttempts: null }, 2), { ...baseSignal, maxAttempts: null })
+  assert.deepEqual(providerSignal({ ...baseSignal }, 2), baseSignal)
+  assert.deepEqual(providerSignal({ ...baseSignal, maxAttempts: "null", retryDelayMs: "1800000", failureClass: "rate_limit" }, 2), baseSignal)
+  assert.deepEqual(providerSignal({ ...baseSignal, maxAttempts: true, retryDelayMs: Infinity }, 2), baseSignal)
+  assert.deepEqual(providerSignal({ ...baseSignal, maxAttempts: 4, failureClass: "usage_limit", raw: "private" }, 2),
+    { ...baseSignal, maxAttempts: 4, failureClass: "usage_limit" })
+  assert.equal(providerSignal({ ...baseSignal, maxAttempts: null }, 1), undefined)
   save("server", { id: "here", ssh: null, on: true })
   shown()
   void hear.hearing()
@@ -189,10 +203,10 @@ try {
   item("error", retry(3), start, "turn", "t", "old")
   await both()
   item("error", { failure: { class: "usage_limit", resetAt: start + delay } }, start)
-  await both({ kind: "quota", reason: "Provider quota", at: start, runCount: 2, retryAt: start + delay })
+  await both({ kind: "quota", reason: "Provider quota", at: start, runCount: 2, retryAt: start + delay, failureClass: "usage_limit" })
   item("error", retry(1), start + delay)
   item("error", retry(1), start + delay)
-  const first = { kind: "quota", at: start + delay, runCount: 2, retryAt: start + 2 * delay, repeats: 1, reason: "HTTP 429" } as const
+  const first = { kind: "quota", at: start + delay, runCount: 2, retryAt: start + 2 * delay, repeats: 1, reason: "HTTP 429", retryDelayMs: delay, maxAttempts: null } as const
   await both(first)
   shown({ runCount: 3 })
   const newer = await look(r, true)
@@ -209,7 +223,7 @@ try {
   item("error", retry(3), start + 4 * delay)
   await both({ ...first, at: start + 4 * delay, retryAt: start + 5 * delay })
   item("error", retry(4, 5), start + 5 * delay)
-  await both({ kind: "quota", at: start + 5 * delay, runCount: 2, reason: "HTTP 429", retryAt: start + 6 * delay })
+  await both({ kind: "quota", at: start + 5 * delay, runCount: 2, reason: "HTTP 429", retryAt: start + 6 * delay, retryDelayMs: delay, maxAttempts: 5 })
   item("assistant_message", { text: "done" }, start + 6 * delay)
   await both({ kind: "progress", at: start + 6 * delay, runCount: 2 })
   // On a real worker the provider can update one retry item in place. A
@@ -221,16 +235,50 @@ try {
   db.exec(`UPDATE ${p}turn_items SET status='running' WHERE ordinal=${n};
            INSERT INTO ${p}runs VALUES ('t','queued',3,'queued')`)
   shown({ runCount: 3 })
-  await both({ kind: "stalled", at, runCount: 3, reason: "Provider quota", repeats: 2, retryAt: at + 1_799_995 })
+  await both({ kind: "stalled", at, runCount: 3, reason: "Provider quota", failureClass: "usage_limit", retryDelayMs: 1_799_995, maxAttempts: null, repeats: 2, retryAt: at + 1_799_995 })
   item("command_execution", {}, at + 1)
   await both({ kind: "progress", at: at + 1, runCount: 3 })
   item("error", inplace, at + 2)
   db.exec(`UPDATE ${p}turn_items SET status='running' WHERE ordinal=${n}`)
-  await both({ kind: "quota", at: at + 2, runCount: 3, reason: "Provider quota", repeats: 1, retryAt: at + 2 + 1_799_995 })
+  await both({ kind: "quota", at: at + 2, runCount: 3, reason: "Provider quota", failureClass: "usage_limit", retryDelayMs: 1_799_995, maxAttempts: null, repeats: 1, retryAt: at + 2 + 1_799_995 })
   db.exec(`UPDATE ${p}runs SET status='running' WHERE run_id='queued'`)
   assert.equal((await look(r, true)).provider, undefined)
   db.exec(`DELETE FROM ${p}runs WHERE run_id='queued'`)
   shown()
+  // The confirmed Helium shape on a37-f57684: usage_limit, a 30-minute retry and no maximum.
+  const helium = (attempt: number, retry: object = {}, failure: object = {}) => ({
+    failure: { class: "usage_limit", message: "Provider usage limit private@example.org token=secret", ...failure },
+    retry: { attempt, maxAttempts: null, retryDelayMs: delay, ...retry },
+  })
+  const heliumAt = start + 10 * delay
+  const heliumSignal = { kind: "quota", at: heliumAt, runCount: 2, reason: "Provider quota",
+    retryAt: heliumAt + delay, repeats: 1, failureClass: "usage_limit", retryDelayMs: delay, maxAttempts: null } as const
+  item("error", helium(1), heliumAt)
+  await both(heliumSignal)
+  item("error", helium(1), heliumAt)
+  await both(heliumSignal)
+  const pausedAt = heliumAt + 60_000
+  item("command_execution", { output: "private progress" }, pausedAt)
+  await both({ kind: "progress", at: pausedAt, runCount: 2 })
+  const nextHeliumAt = heliumAt + delay + 60_000
+  item("error", helium(2), nextHeliumAt)
+  await both({ ...heliumSignal, at: nextHeliumAt, retryAt: nextHeliumAt + delay })
+  const fixedAt = nextHeliumAt + delay + 60_000
+  const authoritative = fixedAt + 2 * delay
+  item("error", helium(1, { retryAt: new Date(authoritative).toISOString() }), fixedAt)
+  const { repeats: _, ...fixed } = heliumSignal
+  await both({ ...fixed, at: fixedAt, retryAt: authoritative })
+  const missingAt = authoritative + 60_000
+  item("error", { failure: { class: "provider_error", message: "HTTP 429 private@example.org token=secret" },
+    retry: { attempt: 1, retryDelayMs: delay } }, missingAt)
+  await both({ kind: "quota", at: missingAt, runCount: 2, reason: "HTTP 429", retryAt: missingAt + delay, retryDelayMs: delay })
+  const malformedAt = missingAt + 60_000
+  item("error", { failure: { class: "usage_limit", message: "Provider usage limit private@example.org token=secret" },
+    retry: { attempt: 1, maxAttempts: "null", retryDelayMs: "1800000" } }, malformedAt)
+  await both({ kind: "quota", at: malformedAt, runCount: 2, reason: "Provider quota", failureClass: "usage_limit" })
+  const doneAt = malformedAt + delay
+  item("assistant_message", { text: "done" }, doneAt)
+  await both({ kind: "progress", at: doneAt, runCount: 2 })
   db.run(`INSERT INTO ${p}runtime_requests VALUES ('t','pending')`)
   await until(() => hear.word(r)?.state === "ask")
   for (const approval of [false, true]) {

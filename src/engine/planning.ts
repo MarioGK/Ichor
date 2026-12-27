@@ -63,7 +63,7 @@ export async function planning(p: Project, q: Kept) {
       if (pending && (pending.key !== attemptKey(now) || (!("wait" in r) &&
           (!token || pending.server !== r.server || pending.branch !== r.branch)))) return
       if ("wait" in r) return wait(now, r)
-      const leaderRun = hear(r, pending?.had ?? had)
+      const leaderRun = hear(r, r.heard ?? pending?.had ?? had)
       if (get("project", p.id)?.archived || !move(q, { leader: leaderRun, workerStart: undefined, starts: (now.starts ?? 0) + 1, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: now.hero, server: r.server, model: r.model, why: limitReason(p, now, "leader", r.model) })) return halt(r)
       const afterStart = fresh(q)
       if (afterStart && unheard(afterStart, leaderRun).length > 0) wakeQuest(q.id)
@@ -153,15 +153,20 @@ fi`
     const problem = reviewPlanProblem(a, hasSplit(a))
     if (problem) return unusable(now, "leader", r, { ...l, why: problem }, scoutsOnly)
   }
-  const handleAbsent = async (cur: Kept, hits: { quest: number; files: string[] }[], none = false): Promise<boolean> => {
+  const named = new Set([...buildsOnNumbers(now), ...(now.after ?? [])])
+  const handleAbsent = async (cur: Kept, hits: { quest: number; files: string[] }[], explicit = false): Promise<boolean> => {
     const projectQuests = all("quest").filter(o => o.project === p.id)
     const openNow = new Set(projectQuests.filter(o => o.id !== cur.id && isOpenQuest(o)).map(o => o.n))
     const active = hits.filter(h => openNow.has(h.quest))
     if (!active.length) return false
-    const { wait: waitNums, cannot } = none ? { wait: [], cannot: active } : splitWaitable(cur, active, projectQuests, buildsOnNumbers)
+    const excessive = explicit && active.filter(h => !named.has(h.quest)).length > WAITS_MOST
+    const { wait: waitNums, cannot } = excessive ? { wait: [], cannot: active } : splitWaitable(cur, active, projectQuests, buildsOnNumbers)
+    // The queue already holds builders for named work. Keep a plan that acknowledges it.
+    if (explicit && !cannot.length && waitNums.every(n => named.has(n)) && Array.isArray(a.tasks) && a.tasks.length) return false
     if (waitNums.length) {
+      // A waits-only answer must also hold the next Leader, even if the prerequisite has a plan.
       const after = [...new Set([...(cur.after ?? []), ...waitNums])].sort((a, b) => a - b)
-      const putAside = move(cur, { after, leader: undefined, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, tries: 0, state: "planning", why: undefined })
+      const putAside = move(cur, { after, leader: undefined, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, state: "planning", why: undefined })
       if (putAside) void settle(r)
       return true
     }
@@ -204,12 +209,11 @@ fi`
     }
     return false
   }
-  const named = new Set(buildsOnNumbers(now))
-  if (!now.absentAsked) {
-    const openSet = new Set(all("quest").filter(o => o.project === p.id && o.id !== now.id && isOpenQuest(o) && !named.has(o.n)).map(o => o.n))
+  // absentAsked limits correction messages, not the waits a corrected answer can name.
+  if (Array.isArray(a.waits)) {
+    const openSet = new Set(all("quest").filter(o => o.project === p.id && o.id !== now.id && isOpenQuest(o)).map(o => o.n))
     const waitNums = readWaits(a.waits, now.n, openSet)
-    // Quest 60 wanted to wait for all 21 that were open. That is no need, but fear of a join, and Ichor does the joins.
-    if (waitNums.length && await handleAbsent(now, waitNums.map(quest => ({ quest, files: [] })), waitNums.length > WAITS_MOST)) return
+    if (waitNums.length && await handleAbsent(now, waitNums.map(quest => ({ quest, files: [] })), true)) return
   }
   const existing = tasksOf(now)
   const doneTasks = existing.filter(t => t.state === "done")

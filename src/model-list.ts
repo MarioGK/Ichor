@@ -51,6 +51,8 @@ export type ServerCatalog = {
 export type ModelList = {
   at: number
   models: Model[]
+  /** Owner-only Flash accounts omitted from the ordinary picker. */
+  routineRoutes?: Model[]
   servers: ServerCatalog[]
 }
 

@@ -10,6 +10,18 @@ import { STEP_LABELS } from "./steps.ts"
 const TEN_MIN_MS = 10 * 60_000
 const TOO_EARLY = "Too early to say"
 
+/** Version of the displayed-estimate promise; bump when rounding, clipping or wording rules change. */
+export const ETA_ESTIMATOR_VERSION = "eta-1"
+
+export type EtaPresentation = {
+  quest: string
+  middleMin?: number
+  upperMin?: number
+  start: "shown" | "go" | "decision"
+  target: "live" | "done"
+  version: string
+}
+
 function roundEtaMinutes(ms: number): number {
   const raw = Math.max(1, Math.round(ms / 60_000))
   return raw >= 20 ? Math.round(raw / 5) * 5 : raw
@@ -20,6 +32,42 @@ function fmtEtaMinutes(mins: number): string {
   const h = Math.floor(mins / 60)
   const rem = mins % 60
   return rem ? `${h} h ${rem}` : `${h} h`
+}
+
+function displaysAmount(text: string, label: "about" | "at most", mins: number): boolean {
+  const token = `${label} ${fmtEtaMinutes(mins)}`
+  for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + token.length)) {
+    const before = at > 0 ? text[at - 1]! : ""
+    if (/[0-9]/.test(before)) continue
+    if (/^\s*[0-9]/.test(text.slice(at + token.length))) continue
+    return true
+  }
+  return false
+}
+
+function presentationFor(input: {
+  quest: string
+  text: string
+  middleMin?: number
+  upperMin?: number
+  start: EtaPresentation["start"]
+  target: EtaPresentation["target"]
+  version: string
+}): EtaPresentation {
+  const middleMin = input.middleMin !== undefined && displaysAmount(input.text, "about", input.middleMin)
+    ? input.middleMin
+    : undefined
+  const upperMin = input.upperMin !== undefined && displaysAmount(input.text, "at most", input.upperMin)
+    ? input.upperMin
+    : undefined
+  return {
+    quest: input.quest,
+    ...(middleMin !== undefined && { middleMin }),
+    ...(upperMin !== undefined && { upperMin }),
+    start: input.start,
+    target: input.target,
+    version: input.version,
+  }
 }
 
 function longerCauseFromEvent(e: Happened, firstPlannedAt?: number): string | undefined {
@@ -148,7 +196,8 @@ export function eta(
     return { known: false, middle: 0, low: 0, high: 0, text: TOO_EARLY }
   }
 
-  const lead = (opts.live ?? usualMap?.live) ? "Live" : "Done"
+  const target: EtaPresentation["target"] = (opts.live ?? usualMap?.live) ? "live" : "done"
+  const lead = target === "live" ? "Live" : "Done"
   const midMin = roundEtaMinutes(est.middleMs)
   const highMin = Math.max(midMin, roundEtaMinutes(est.highMs))
   const midStr = fmtEtaMinutes(midMin)
@@ -159,6 +208,8 @@ export function eta(
     || q.state === "push?"
     || !!q.wants
     || (w.open && w.cause === "owner")
+
+  const start: EtaPresentation["start"] = !ownerFirst ? "shown" : q.state === "asking" ? "go" : "decision"
 
   let text: string
   if (est.atMostOnly) {
@@ -200,6 +251,25 @@ export function eta(
     MAX_SENTENCE,
   )
   const short = est.atMostOnly ? `at most ${highStr}` : `about ${midStr}`
+  const version = `${ETA_ESTIMATOR_VERSION}:${est.way}`
+  const presentation = presentationFor({
+    quest: q.id,
+    text,
+    ...(est.atMostOnly
+      ? { upperMin: highMin }
+      : ownerFirst ? { middleMin: midMin } : { middleMin: midMin, upperMin: highMin }),
+    start,
+    target,
+    version,
+  })
+  const shortPresentation = presentationFor({
+    quest: q.id,
+    text: short,
+    ...(est.atMostOnly ? { upperMin: highMin } : { middleMin: midMin }),
+    start,
+    target,
+    version,
+  })
   // Up to the last thing that happened, which may be a moment after the cut clock.
   const longer = detectLonger(q, qTasks, forecast, est, Math.max(now, lastHappened(q, qTasks, now)))
 
@@ -214,6 +284,8 @@ export function eta(
     text,
     stepText,
     short,
+    presentation,
+    shortPresentation,
     ...(longer && { longer }),
   }
 }

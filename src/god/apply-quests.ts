@@ -618,7 +618,7 @@ export function applyQuestsAndSteers(x: {
       if (s.do === "add" && (!from.length || from.some(m => decisions.has(m.id))
         || (s.hasNote && !from.some(m => noteOf(s.note) === m)))) continue
       // Of a message with several wishes only the part that is meant goes in.
-      const joined = joinQuestWords(from)
+      const joined = joinQuestWords(from) || (from.some(m => m.media?.length) ? "See the attached files." : "")
       const steerText = s.do === "add" ? (from.length && !(s.text && from.some(several)) ? joined || s.text : s.text || joined) : undefined
       // A crash may leave the follow-up saved but its source still open.
       // Match only that source and never merge separate wishes from one note.

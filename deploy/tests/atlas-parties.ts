@@ -88,6 +88,15 @@ const layout = {
 const group = ["b", "c", "d", "e"].map((id, i) => ({ id, cityId: i < 2 ? first.id : second.id, checkpoint: .5 }))
 const initial = partyLayout(layout, group, new Map())
 assert.ok([...initial.values()].every(p => !p.overflow))
+// A gate approach followed by two bends has the same halfway point as
+// the single cubic above. Measuring just the first segment misses the Citadel.
+const winding = {
+  ...layout,
+  roads: [{ ...layout.roads[0]!, d: "M 520 440 L 540 440 C 600 440 660 380 720 440 C 780 500 840 440 900 440 L 920 440" }],
+}
+const traveler = group.slice(0, 1)
+assert.deepEqual(partyLayout(winding, traveler, new Map()), partyLayout(layout, traveler, new Map()),
+  "the full winding road must reserve the same clear target at the Citadel")
 const memory = new Map([...initial].map(([id, p]) => [id, p.slot]))
 const added = [{ ...group[0]!, id: "a" }, ...group]
 const updated = partyLayout(layout, added, memory)

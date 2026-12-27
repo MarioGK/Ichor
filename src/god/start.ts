@@ -1,3 +1,6 @@
+import { arrived, receipt, uncertainTurns } from "../voice-receipt.ts"
+import { groupLine } from "../groups.ts"
+import { tellShape } from "../shapes.ts"
 import { validSource, validTurn } from "./targets.ts"
 import { previousScope, todoScope } from "./todo-review.ts"
 import { TranscriptUnavailable } from "../transcript-unavailable.ts"
@@ -119,8 +122,8 @@ function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; all
     // Never replay a mixed carry with another occurrence's actions or audience.
     if (allNotes.length > 1 && allNotes.some(m => m.routineModel !== undefined)) continue
     if (allNotes.some(m => m.questChat && (allNotes.length !== 1 || !chatQuest(p.id, m.questChat, m.by)))) continue
-    if ((turn.missed ?? 0) >= MISSES) continue
     const open = allNotes.filter(m => m.note === "open")
+    if ((turn.missed ?? 0) >= MISSES && !open.some(m => m.retrySeq && !m.state && !m.missed)) continue
     if (open.length > 0 && !open.some(m => (m.missed ?? 0) < MISSES)) continue
     return { lane, turn, notes: open.length ? open : allNotes, allNotes, allClosed: open.length === 0 }
   }
@@ -163,7 +166,8 @@ async function buildCarry(
 }
 
 export async function starting(p: Kept, snapshot: Project) {
-  if (project(p.id)?.archived) return
+  p = project(p.id) ?? p
+  if (p.archived) return
   settleNotes(p)
   const carried = nextCarried(project(p.id) ?? p)
   const open = openNotes(p).filter(m => validSource(p, m))
@@ -193,11 +197,13 @@ export async function starting(p: Kept, snapshot: Project) {
     // Failed notes normally travel with the next note. An uncertain dispatch
     // must wait for explicit retry, even after restart or another note.
     let size = 0
-    if (first.wake || first.todo) {
+    if (first.soundUnknown) {
+      notes = open.filter(m => m.soundUnknown === first.soundUnknown && noteLane(m) === lane)
+    } else if (first.wake || first.todo) {
       notes = [first]
     } else {
       notes = []
-      for (const m of [first, ...open.filter(m => m !== first && noteLane(m) === lane && !heldTranscript(m) && !(m.soundUnknown && m.state === "failed"))]) {
+      for (const m of [first, ...open.filter(m => m !== first && noteLane(m) === lane && !heldTranscript(m) && !m.soundUnknown)]) {
         const len = formatNote(p, m).length + 1
         if (notes.length && size + len >= NOTES_CHARS) continue
         size += len
@@ -221,6 +227,10 @@ export async function starting(p: Kept, snapshot: Project) {
   // Leave the next choice to the normal engine tick if this slot changed.
   function stillDue(cur: Project) {
     if (cur.archived || cur.reading?.length) return false
+    if (media.length) {
+      const selection = pick(cur, "god", { eligible: model => canRun(GOD_HOME, model) })
+      if ("wait" in selection || "wait" in chosen || selection.model !== chosen.model) return false
+    }
     if (first.questChat && !chatQuest(cur.id, first.questChat, first.by)) return false
     if (carriedTurn || !first.todo) return true
     if (cur.models.god !== p.models.god || get("todo", first.todo.id)?.pickup !== dueAtStart?.pickup) return false
@@ -235,9 +245,9 @@ export async function starting(p: Kept, snapshot: Project) {
       if (cur?.note !== "open") continue
       const failure = error instanceof TranscriptUnavailable
         ? { transcriptFailedAtRetry: cur.retrySeq ?? 0 }
-        : { soundUnknown: error.clientRequestId }
+        : { soundUnknown: error.clientRequestId, soundCheck: uncertainTurns.get(error) ?? cur.soundCheck }
       save("message", { ...cur, missed: MISSES, state: "failed", ...failure } as Note)
-      tellChat(missedId(cur), p.id, error.message, { ownerOnly: privateNote(cur), todoOnly: !!cur.todo })
+      tellChat(missedId(cur), p.id, error.message, { ...(cur.questChat && { questChat: cur.questChat }), ownerOnly: privateNote(cur), todoOnly: !!cur.todo })
     }
     if (carriedTurn) setTurn(p, theirs, undefined, undefined, { lane, turn: { ...carriedTurn, missed: MISSES } })
   }
@@ -247,6 +257,40 @@ export async function starting(p: Kept, snapshot: Project) {
     for (const m of open) if (m.wake && m.id !== wakeNote?.id) wakeStarted(p.id, m)
     clearGodWait(p.id)
     return true
+  }
+  // Retry of an ambiguous response checks the original destination, even after
+  // a model change. A missing reply or an unrelated newer turn proves nothing.
+  if (first.soundUnknown) {
+    const run = first.soundCheck && await arrived(p, first.soundCheck).catch(() => undefined)
+    const latest = project(p.id)
+    if (!latest || latest.archived || latest.reading?.length || changed()) return
+    if (first.questChat && !chatQuest(latest.id, first.questChat, first.by)) return
+    if (!run) return holdDelivery(new t3.SoundDeliveryUnknown(first.soundUnknown))
+    if (!acceptStart()) return
+    for (const note of notes) {
+      const cur = get("message", note.id) as Note | undefined
+      if (cur?.soundUnknown === first.soundUnknown) save("message", { ...cur, state: undefined, missed: undefined, soundUnknown: undefined, soundCheck: undefined } as Note)
+    }
+    // Receipts omit prompt history. Keep the private audience when reading the recovered reply.
+    if (first.questChat) run.told = {
+      questChat: first.questChat, recoveryOnly: true, abilities: [], quests: {}, memory: {},
+      routines: {}, leaders: {}, gods: {}, routing: "", folder: "",
+    }
+    saveNotesWent(latest, notes, run.went ?? [])
+    setTurn(latest, theirs, { ...run, turn: carriedTurn }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
+    return
+  }
+  function rememberRoutineModel(run: Run) {
+    if (theirs) return
+    for (const note of notes) {
+      if (!note.habit || note.note !== "open") continue
+      const cur = get("message", note.id)
+      if (!cur || cur.project !== p.id || cur.habit !== note.habit || cur.note !== note.note
+        || cur.by !== note.by || cur.text !== note.text || cur.retrySeq !== note.retrySeq
+        || cur.missed !== note.missed || cur.routineModel !== note.routineModel
+        || cur.routineUsedModel !== note.routineUsedModel || cur.routineUsedModel === run.model) continue
+      save("message", { ...cur, routineUsedModel: run.model })
+    }
   }
   const pin = first.routineModel
   const eligible = (model: string) => canRun(GOD_HOME, model)
@@ -298,6 +342,7 @@ export async function starting(p: Kept, snapshot: Project) {
         if (changed()) throw new FreshChanged()
         const latest = project(p.id)
         if (!latest || !stillDue(latest)) return ""
+        brought?.validate()
         const suffix = current ? "" : t3.OLD_COPY
         const built = buildTurn(latest, notes, brought?.text ?? "", folder, old.told, carry, wakeDir)
         nextTold = built.told
@@ -306,10 +351,12 @@ export async function starting(p: Kept, snapshot: Project) {
         nextHeardMissed = built.heardMissed
         return {
           text: built.message + suffix,
+          validate: brought?.validate,
           went: turnWent,
           ...(brought?.attachments.length ? {
             sound: {
               attachments: brought.attachments,
+              audioRequired: brought.audioRequired,
               buildFallback: async () => {
                 const fbFiles = await brought.buildFallbackText()
                 const fbBuilt = buildTurn(after, notes, fbFiles, folder, old.told, carry, wakeDir)
@@ -327,6 +374,7 @@ export async function starting(p: Kept, snapshot: Project) {
         godSendRetry.delete(retryKey)
         saveNotesWent(p, notes, turnWent)
         setTurn(p, theirs, { ...r, told: nextTold, heardNews: nextHeardNews, heardMissed: nextHeardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
+        rememberRoutineModel(r)
       }, { god: true })
       if (leftRun) { godSendRetry.delete(retryKey); addLeaving(p.id, leftRun); return }
       if (stopped) { godSendRetry.delete(retryKey); await t3.stop(stopped).catch(() => {}) }
@@ -412,6 +460,7 @@ export async function starting(p: Kept, snapshot: Project) {
   const soundOpt: t3.SoundSendOptions | undefined = brought?.attachments.length
     ? {
         attachments: brought.attachments,
+        audioRequired: brought.audioRequired,
         buildFallback: async () => {
           const fbFiles = await brought.buildFallbackText()
           built = buildTurn(now, notes, fbFiles, folder, undefined, carry, wakeDir)
@@ -471,6 +520,7 @@ export async function starting(p: Kept, snapshot: Project) {
       if (run.model !== pin || run.server !== launch.server || (run.branch && run.branch !== launch.branch)) return deliveryWait()
       run = { ...run, branch: launch.branch }
     } else {
+      brought?.validate()
       run = await t3.start(s, now, { title, model: chosen.model, base: `origin/${now.branch}`, branch: `ichor/god-${newId().slice(-6)}`, message: built.message, sound: soundOpt })
     }
     if (changed()) {
@@ -484,11 +534,18 @@ export async function starting(p: Kept, snapshot: Project) {
     const turnWent = brought?.went ?? []
     saveNotesWent(now, notes, turnWent)
     setTurn(p, theirs, { ...run, told: built.told, heardNews: built.heardNews, heardMissed: built.heardMissed, turn: carriedTurn, ...(turnWent.length ? { went: [...turnWent] } : {}) }, ids, carriedTurn ? { lane, turn: carriedTurn } : undefined)
+    rememberRoutineModel(run)
     if (old && old.thread !== run.thread && (old.branch?.startsWith("ichor/god-routine-") || (pin === undefined && (!sameAudience || old.server !== run.server)))) {
       void t3.settle(old).catch(() => {})
     }
   } catch (e) {
-    if (e instanceof t3.SoundDeliveryUnknown) return holdDelivery(e)
+    if (e instanceof t3.SoundDeliveryUnknown) {
+      // A God start can configure and send to an existing titled thread.
+      uncertainTurns.set(e, receipt({ server: s.id, model: chosen.model, thread: "", link: "", started: Date.now(), went: brought?.went },
+        [groupLine(now, title) + tellShape(built.message, now), tellShape(built.message), tellShape(built.message + t3.OLD_COPY)], title))
+      return holdDelivery(e)
+    }
+    if (e instanceof TranscriptUnavailable) return holdDelivery(e)
     if (changed() || project(p.id)?.archived) return
     if (pin !== undefined) {
       if (!ownsLaunch()) return
