@@ -11,7 +11,7 @@ export const fileVersions = `  git rev-parse HEAD || exit 1
 
 // thread show can omit a queued turn behind a failed one. Read the same T3
 // projections as hear.py, in one snapshot, without exposing any transcript.
-export const terminal = `python3 -I -S - "\${T3CODE_HOME:-$HOME/.t3}/userdata/statev2.sqlite" "$HOME/ichor/projects/$ID" "$THREAD" "$BRANCH" "\${VERIFY_WORK:-}" 2>/dev/null <<'PY'
+const readTurns = `python3 -I -S - "\${T3CODE_HOME:-$HOME/.t3}/userdata/statev2.sqlite" "$HOME/ichor/projects/$ID" "$THREAD" "$BRANCH" "\${VERIFY_WORK:-}" 2>/dev/null <<'PY'
 import hashlib, json, sqlite3, subprocess, sys
 from pathlib import Path
 file, checkout, thread, branch, expected = sys.argv[1:]
@@ -34,7 +34,9 @@ for provider, in db.execute("SELECT payload_json FROM orchestration_v2_projectio
     if json.loads(provider).get("pendingBackgroundTasks"):
         sys.exit(1)
 db.close()
-# park() skips missing or mismatched worktrees. A skipped checkout is not a backup.
+`
+
+export const terminal = readTurns + `# park() skips missing or mismatched worktrees. A skipped checkout is not a backup.
 tree = row["worktreePath"]
 def git(*args):
     return subprocess.check_output(["git", "-C", tree, *args], text=True, timeout=2).strip()
@@ -48,4 +50,27 @@ export GIT_OPTIONAL_LOCKS=0
 ${fileVersions}
 } | sha256sum`)}], cwd=tree, timeout=20, text=True).split()[0]
 print("@terminal", hashlib.sha256(json.dumps([runs, versions]).encode()).hexdigest()[:16])
+PY`
+
+// A settled builder can lose its worktree before an offer to repair is made.
+// This is never proof for parking, interrupting or retrying a submitted turn.
+export const clearedBuilder = readTurns + `import os
+tree = row.get("worktreePath")
+commit, work = os.environ["COMMIT"], os.environ["WORK"]
+if not row.get("settledAt") or not tree or tree != work or not Path(tree).is_absolute():
+    sys.exit(1)
+if any(status != "completed" for _, status in runs):
+    sys.exit(1)
+try:
+    Path(tree).lstat()
+except FileNotFoundError:
+    pass
+else:
+    sys.exit(1)
+def git(*args):
+    return subprocess.check_output(["git", "-C", checkout, *args], text=True, timeout=5).strip()
+ref = "refs/heads/" + branch
+if git("rev-parse", "--verify", ref) != commit or "branch " + ref in git("worktree", "list", "--porcelain").splitlines():
+    sys.exit(1)
+print("@cleared", hashlib.sha256(json.dumps([runs, row["settledAt"], tree, commit]).encode()).hexdigest()[:16])
 PY`

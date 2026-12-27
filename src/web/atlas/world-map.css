@@ -217,6 +217,11 @@
   pointer-events: none;
 }
 
+/* Use compact metrics so system font descenders fit the measured line height. */
+.atlas-map[data-size="tight"] :is(.atlas-city-body, .atlas-citadel-body) {
+  font-family: Arial, "Liberation Sans", sans-serif;
+}
+
 .atlas-city-name,
 .atlas-citadel-name,
 .atlas-citadel-caption,
@@ -674,7 +679,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-half);
-  font-size: var(--size-1);
+  font-size: inherit;
   font-weight: 650;
   line-height: 1;
 }

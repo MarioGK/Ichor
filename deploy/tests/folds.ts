@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { Icon } from "../../src/web/icons.tsx"
-import { Known } from "../../src/web/ui.tsx"
+import { Known } from "../../src/web/settings/known.tsx"
 
 const REPO = join(import.meta.dir, "../..")
 const HAS_DOWN = /<(?:Icon|Glyph)\b[^>]*\bname=(?:"down"|'down'|\{"down"\}|\{'down'\})/
