@@ -15,7 +15,7 @@
 import assert from "node:assert/strict"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { buildTimeline, formatServerTime, matchesTimeline } from "../../src/quest-timeline.ts"
+import { buildTimeline, matchesTimeline } from "../../src/quest-timeline.ts"
 import type { Happened, Leader, Quest, Task, User } from "../../src/types.ts"
 import { QuestPageView, synthQuestAgents, type QuestPageViewProps } from "../../src/web/game/quest.tsx"
 import { leaders, NOW, project, titleOf } from "../made-up.ts"
@@ -138,6 +138,8 @@ function renderTimeline(q: Quest, over: Partial<QuestPageViewProps> = {}): strin
   assert.equal(goItem.decision.role, "Global owner")
   assert.equal(goItem.decision.roleKey, "global-owner")
   assert.equal(goItem.decision.action, "Approved the plan")
+  // The comparison base lacks this export. Check timeline behavior before loading it.
+  const { formatServerTime } = await import("../../src/quest-timeline.ts")
   assert.equal(goItem.decision.timeLabel, formatServerTime(min(2)))
 
   const changeItems = timeline.items.filter(i => i.at === min(3))
