@@ -138,6 +138,7 @@ export type Listed = {
   createdAt?: string
   updatedAt: string
   settled?: boolean
+  settledAt?: string | null
   snoozed?: boolean
   pinned?: boolean
   blockedOnThreadWait?: boolean
@@ -269,6 +270,7 @@ type ShownThread = {
   createdAt?: string
   updatedAt: string
   settled?: boolean
+  settledAt?: string | null
   snoozed?: boolean
   pinned?: boolean
   waitingForInput?: boolean
@@ -320,8 +322,10 @@ async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict
   // A successful writer lookup can include the last failed turn’s provider error.
   // A CLI error or evidence for another turn cannot authorize a handoff.
   const failedTurn = strict === "writer" && d?.thread?.status === "failed" && !d.thread.activeRunId
-    && !!d.error && typeof d.error === "object" && !Array.isArray(d.error)
-    && (!("runId" in d.error) || (!!d.thread.latestRunId && d.error.runId === d.thread.latestRunId))
+    && !!d.error && (typeof d.error === "string"
+      ? d.thread.activeRunId === null && !!d.thread.latestRunId && d.thread.latestRunId === d.messages?.at(-1)?.runId
+      : typeof d.error === "object" && !Array.isArray(d.error)
+        && (!("runId" in d.error) || (!!d.thread.latestRunId && d.error.runId === d.thread.latestRunId)))
   return d?.thread && (!strict || (r.ok && !r.lost && (!d.error || failedTurn))) ? d : r
 }
 

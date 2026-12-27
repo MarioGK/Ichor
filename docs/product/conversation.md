@@ -45,6 +45,7 @@ When you refine an open quest, by number or by replying to it, the change belong
 | “Update Q42 to also cover Safari”, “quest 42 should cover Safari” or “quest #42: add Safari support” | Apply the requirement to quest 42 under the same number. |
 | “Update Q42 to cover Safari, don't create a new quest” | Add “cover Safari” to quest 42. Keep the full message in its history. |
 | “Add a page for Q3 results” or “Build a dashboard similar to Q42” | Handle the new request normally. The number identifies results or an example. |
+| “Open a repair quest for the quota bug affecting Q43 and Q62” | The [request check](../../src/god/refinement.ts) treats the numbers as examples for one repair. You do not need to choose one quest to edit. See the [routing checks](../../deploy/tests/refinement.ts). |
 | “Make this button larger” without a reply | Handle the button request without asking which quest you mean. |
 | Reply “Make this one bigger” to your own single picture | The [request check](../../src/god/apply-refinement.ts) can use the picture directly. [Reply checks](../../deploy/tests/reply.ts) keep clarification for competing attachments. |
 | Reply to quest 42 with “also cover Safari” or “update it to cover Safari” | Apply the addition to quest 42, not a new quest. |
