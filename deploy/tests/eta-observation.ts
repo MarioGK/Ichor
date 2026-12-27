@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { mock } from "bun:test"
 import { ETA_STEP_MS } from "../../src/eta.ts"
-import { ETA_ESTIMATOR_VERSION, eta, usual } from "../../src/status.ts"
+import * as status from "../../src/status.ts"
 import type { Project, Quest } from "../../src/types.ts"
 
 const home = mkdtempSync("/tmp/ichor-eta-observation-")
@@ -14,6 +14,11 @@ const start = Date.parse("2026-05-01T00:00:00Z")
 const minute = 60_000
 let clock = start + 123
 try {
+  const observation = new URL("../../src/eta-observation.ts", import.meta.url)
+  assert.ok(await Bun.file(observation).exists(), "src/eta-observation.ts must exist")
+  const { eta, usual } = status
+  const ETA_ESTIMATOR_VERSION = (status as unknown as Record<string, unknown>).ETA_ESTIMATOR_VERSION
+  assert.equal(typeof ETA_ESTIMATOR_VERSION, "string", "src/status.ts must export ETA_ESTIMATOR_VERSION")
   const { save, all } = await import("../../src/store.ts")
   type Evidence = Parameters<typeof import("../../src/first-eta.ts").recordFirstEta>[0]
   const writes: Evidence[] = []
@@ -50,7 +55,7 @@ try {
   save("quest", q)
   const full = { quest: q.id, form: "full", text: "Live in about 20 min, at most 25 min" }
   const short = { quest: q.id, form: "short", text: "about 20 min" }
-  const version = ETA_ESTIMATOR_VERSION + ":kept"
+  const version = `${String(ETA_ESTIMATOR_VERSION)}:kept`
   const shown = { quest: q.id, at: clock, version, target: "live", start: "shown" }
   const estimate = eta(q, [], usual(all("quest"), [], "p"), { live: true })
   assert.equal(estimate?.middle, 22 * minute)
