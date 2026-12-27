@@ -215,6 +215,7 @@ export function buildChatStream(opts: {
     const isShortAck =
       !lk &&
       m.from === "god" &&
+      !m.notice &&
       !m.asks &&
       !m.suggest &&
       !m.media?.length &&
@@ -347,9 +348,11 @@ export function buildChatStream(opts: {
       const follows =
         !needsAnswer &&
         !m.asks &&
+        !m.notice &&
         !m.suggest &&
         !!prevBubble &&
         !prevBubble.asks &&
+        !prevBubble.notice &&
         !prevBubble.suggest &&
         prevBubble.from === m.from &&
         prevBubble.by === m.by &&
