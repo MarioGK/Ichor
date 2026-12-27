@@ -81,7 +81,7 @@ Before sleep, Ichor also [protects the original builder’s work](../../src/work
 
 ## Rented machines
 
-Set Agent 37 size, price and spending limits globally and per workspace. **Wake now** displays the price and checks wallet, memory and limits. **Sleep after work** drains active jobs. New demand can wake a machine again.
+Set Agent 37 size, price and spending limits globally and per workspace. **Wake now** displays the price and checks wallet, memory and limits. **Sleep after work** drains active jobs. An already awake draining rental can still [report load](../../src/servers.ts) over its connected agent after an Ichor restart so existing work can be verified. This [opens no slots and wakes no machines](../../deploy/tests/draining-load.ts). New demand can wake a machine again.
 
 Before waking or creating a rental, [adaptive capacity](../../src/elastic.ts) rechecks waiting work against returning owned workers, compatible awake rentals and launches already in progress. Pending launches cover part of the queue so the same work does not trigger another launch. They receive work only once ready. Only unmet demand can trigger automatic creation. Manual wakes and recovery of work on a sleeping machine follow their own paths.
 

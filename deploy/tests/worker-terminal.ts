@@ -99,10 +99,14 @@ try {
   await waiting()
   await waiting()
   assert.deepEqual([reads, parks, pickups], [1, 0, 0])
+  assert.match(taskWaits.get(t.id)!.wait, /queued turn/)
+  assert.equal(get("quest", q.id)?.wait?.key, "worker:checking")
+  console.log("A queued turn was identified separately from capacity without opening an owner question.")
   for (const status of ["running", "waiting", "unknown"]) {
     db.run("UPDATE orchestration_v2_projection_runs SET status=? WHERE status!='failed'", [status])
     restart()
     await waiting()
+    assert.doesNotMatch(taskWaits.get(t.id)!.wait, /queued turn/)
   }
   db.exec("UPDATE orchestration_v2_projection_runs SET status='completed'; INSERT INTO orchestration_v2_projection_runtime_requests VALUES('old','pending')")
   restart()

@@ -1,4 +1,5 @@
 /** A deadline ends Ichor's wait. The remote worker may still own its checkout. */
+import { QUEUED_TURN } from "../status/shared.ts"
 import type { Wait } from "../models.ts"
 import { worker } from "../server-role.ts"
 import { run } from "../servers.ts"
@@ -20,7 +21,12 @@ export const readableWorker = (s: Server, p: Project) => worker(s) && s.load?.on
 
 const available = (s: Server | undefined, p: Project): s is Server => !!s?.load?.online && readableWorker(s, p)
 
-const probes = new WeakMap<Run, { origin: string; until: number; read: Promise<string | undefined> }>()
+const probes = new WeakMap<Run, { origin: string; until: number; queued?: boolean; read: Promise<string | undefined> }>()
+
+export function queuedWait(t: KeptTask): Wait | undefined {
+  const probe = t.run && probes.get(t.run)
+  if (probe?.queued && probe.until > Date.now()) return { ...previousWorkerWait, wait: QUEUED_TURN }
+}
 
 /** The revision also names the pickup branch. A completed follow-up must not reuse an earlier snapshot. */
 export async function terminalRevision(p: Project, t: KeptTask, fresh = false): Promise<string | undefined> {
@@ -35,12 +41,20 @@ export async function terminalRevision(p: Project, t: KeptTask, fresh = false): 
   if (!fresh && last?.origin === origin && last.until > Date.now()) return last.read
   let timer: ReturnType<typeof setTimeout>
   const read: Promise<string | undefined> = Promise.race([
-    run(s, terminal, { ID: p.id, BRANCH: r.branch, THREAD: r.thread }, "", 30_000)
-      .then(result => result.ok ? /^@terminal ([a-f0-9]{16})$/.exec(result.out.trim())?.[1] : undefined).catch(() => undefined),
+    run(s, terminal, { ID: p.id, BRANCH: r.branch, THREAD: r.thread, REPORT_QUEUE: "1" }, "", 30_000)
+      .then(result => {
+        if (result.lost) return
+        if (!result.ok) return result.out.trim() === "@queued" ? "@queued" : undefined
+        return /^@terminal ([a-f0-9]{16})$/.exec(result.out.trim())?.[1]
+      }).catch(() => undefined),
     new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 32_000) }),
   ]).finally(() => clearTimeout(timer)).then(revision => {
     const now = get("server", r.server)
     if (probes.get(r)?.read !== read || !revision || !available(now, p) || originOf(now, p) !== origin) return undefined
+    if (revision === "@queued") {
+      probes.get(r)!.queued = true
+      return undefined
+    }
     probes.delete(r)
     return revision
   })
