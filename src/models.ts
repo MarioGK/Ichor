@@ -268,7 +268,7 @@ export function pick(p: Project, tier: Tier, x: { small?: boolean; routineFlash?
   const other = (m: string) => free(m) && !avoided.has(modelKey(m))
   // Only a provider quota or overload can displace the selected model.
   if (!until(want)) {
-    if (tier === "party" && deepSeek(want) && !x.eligible?.(want))
+    if (tier === "party" && deepSeek(want) && x.eligible && !x.eligible(want))
       return { wait: "The selected DeepSeek model needs a current listing on an approved server.", owner: true, cause: "owner" }
     return { model: want }
   }
