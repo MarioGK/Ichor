@@ -141,6 +141,8 @@ The [CLI](../../deploy/ichor.ts) resolves the selector through `GET /api/state`.
 
 Use this procedure to record before-and-after evidence when Ichor adopts or retries a worker launch, without changing the quest. Choose the exact workspace ID from `bun deploy/ichor.ts state` or `GET /api/state`; do not rely on a bare quest number when workspaces may share numbers. The only Ichor calls here are reads: `state`, `quest --project` and `history --json`. The worker calls are the read-only `thread list --project` and `thread show` commands used by [the worker probe](../../src/t3.ts). Do not restart Ichor, call `watch` as an action, clear `workerStart` or `workerRepairs`, settle threads, delete branches or worktrees, switch providers, or issue `again`, `resume`, `pause`, `model`, `go`, `push`, `answer`, `landed`, `thread start`, `thread send`, `thread settle`, `thread unsettle` or a mutating `thread configure`. Normal Ichor ticks alone adopt an exact launch or perform a safe retry.
 
+A failed turn can have a second turn queued even if `thread show` reports no active run. Compare the [read-only terminal check](../../src/worker-terminal-probe.ts) and queue in the original session. A [proven historical preflight obstruction](../../deploy/tests/legacy-obstruction.ts) releases only the launch check after the queue clears. Never clear a queued turn by modifying the database.
+
 Capture the before snapshot and record the workspace, quest, task, prior state, attempt or branch, original server and any already matching thread:
 
 ```sh

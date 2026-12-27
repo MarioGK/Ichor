@@ -97,15 +97,29 @@ export async function detachBorrowedRun(p: Project, q: Kept, t: KeptTask) {
   // verify that it is terminal and fully pushed before relinquishing it.
   const asleep = sleepingCopy(p, t)
   const backup = t.sleepCopy
+  // over(run) stamped the time of the offer on a copy of the finished run.
+  // A check returned after the rental went to sleep cannot have a repair
+  // checkout from that sleep. Never apply this to a submitted or earlier offer.
+  const returned = q.events?.findLast(e => e.what === "back")?.at
+  const idle = s?.rented?.idle_since
+  const offeredDuringSleep = () => {
+    const worker = get("server", r.server), rental = worker?.rented
+    return !backup && t.parked?.unsentRepair && t.parked.why === r.server + " was switched off." &&
+      owner.proved === owner.commit && !!idle && !!returned && owner.run!.ended! < idle &&
+      idle < returned && returned <= r.ended! && fresh(q)?.events?.findLast(e => e.what === "back")?.at === returned &&
+      !worker?.on && !worker?.agent?.connected && rental?.state === "asleep" && !rental.why &&
+      rental.project === p.id && rental.idle_since === idle && rental.made <= r.started
+  }
   if (backup && (backup.thread !== r.thread || backup.branch !== r.branch || backup.server !== r.server ||
       backup.commit !== owner.commit || owner.proved !== owner.commit || !s?.rented || s.rented.made !== backup.made ||
       backup.made > r.started || backup.asleep < r.ended!)) return false
-  const revision = s && !asleep && await terminalRevision(p, t, true)
+  const later = offeredDuringSleep()
+  const revision = s && !asleep && !later && await terminalRevision(p, t, true)
   let recheck: (() => Promise<boolean>) | undefined
   if (asleep) {
     if (!s || s.on || s.agent?.connected || asleep !== owner.commit) return false
     recheck = async () => sleepingCopy(p, t) === asleep
-  } else if (s) {
+  } else if (s && !later) {
     if (!revision && (!t.parked?.unsentRepair || !s.load?.online || !readableWorker(s, p))) return false
     const thread = (await writerDetails(s, r.thread).catch(() => undefined))?.thread
     if (thread?.status !== "completed" || thread.activeRunId || thread.branch !== r.branch || !thread.worktreePath) return false
@@ -125,7 +139,7 @@ export async function detachBorrowedRun(p: Project, q: Kept, t: KeptTask) {
       if (!receipt) return false
       recheck = async () => receipt === await cleared()
     }
-  } else if (!/^a37-[a-f0-9]{6}$/.test(r.server) || (!t.parked?.unsentRepair && t.parked?.why !== `${r.server} did not answer.`)) return false
+  } else if (!later && (!/^a37-[a-f0-9]{6}$/.test(r.server) || (!t.parked?.unsentRepair && t.parked?.why !== `${r.server} did not answer.`))) return false
   const B = branchOf(q), sibling = completedSibling(q, t)
   const before = t.parked?.unsentRepair && !t.branchRetry ? Math.floor(Math.min(q.at, q.wished ?? q.at) / 1000) : 0
   const next = hash(`${q.starts ?? 0} `).slice(0, 5)
@@ -173,7 +187,7 @@ done <<< "$refs"`,
       (advanced && (!sibling || !refs.includes(`${sibling.commit}\trefs/heads/${B}`)))) return false
   if (recheck && !await recheck()) return false
   const latest = get("server", r.server)
-  if (!current() || (asleep && (latest?.on || latest?.agent?.connected || sleepingCopy(p, t) !== asleep)) || (advanced && completedSibling(q, t) !== sibling) ||
+  if (!current() || (later && !offeredDuringSleep()) || (asleep && (latest?.on || latest?.agent?.connected || sleepingCopy(p, t) !== asleep)) || (advanced && completedSibling(q, t) !== sibling) ||
       (latest && originOf(latest, p)) !== (s && originOf(s, p))) return true
   // Preserve the parked reference for ordinary pickup if the remote advances.
   // Next tick recomputes the attempt key and starts on the repair's own branch.

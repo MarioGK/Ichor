@@ -237,7 +237,9 @@ export function afterTick(project: Project, run = prove) {
     save("project", { ...p, after: finishAfter(a, "bad") })
     return
   }
-  const quiet = !landWaits.size && !testing.size && !(all("quest") as Kept[]).some(q => q.state === "pushing" || (q.state === "judging" && !q.judge && !(q.clash && q.passed)))
+  const quests = all("quest") as Kept[]
+  const landing = landWaits.size > 0 || quests.some(q => q.state === "pushing")
+  const quiet = !landing && !testing.size && !quests.some(q => q.state === "judging" && !q.judge && !(q.clash && q.passed))
   const same = () => {
     const now = get("project", p.id)
     return now && !now.archived && now.after?.state === "waits" && now.after.commit === a.commit
@@ -252,14 +254,15 @@ export function afterTick(project: Project, run = prove) {
   }
   // A quest that waits goes first, on a rented machine too: on 25 December this check held one of two while 13 quests waited.
   // A rented machine that is awake with cores left is paid anyway, so there it takes nothing from anybody.
-  if (questsWait() || (!shopSpare(p) && (landWaits.size || (all("quest") as Kept[]).some(q => q.state === "pushing")))) return tell()
+  if (questsWait() || (landing && (suite || !shopSpare(p)))) return tell()
   let gone = false, over_ = false
   // It may be about to start its next command, so it is ended until it is really over.
   const end = () => { gone = true; if (!over_ && shop) void endProof(shop.server, p, a.commit).then(() => setTimeout(end, 2_000)) }
-  // The full Ichor suite outgrew the five-minute rental slot. Prefer a quiet owned worker.
-  // An interrupted attempt gets one owned retry, without requesting or holding another rental.
-  const own = () => quiet ? takeShop(p, WHOLE, "own", undefined, end) : undefined
-  const rented = () => takeShop(p, WHOLE, "rented", undefined, end)
+  // Angels reserve workshops before this tick. An Angel on one worker leaves another free
+  // for Ichor's full suite, which yields immediately if a quest needs the slot.
+  const own = () => suite || quiet ? takeShop(p, WHOLE, "own", undefined, end) : undefined
+  // A failed rental reservation signals demand to the fleet. The Ichor suite only uses existing spare capacity.
+  const rented = () => !suite || shopSpare(p) ? takeShop(p, WHOLE, "rented", undefined, end) : undefined
   const shop = retry ? own() : suite ? own() ?? rented()
     : rented() ?? (Date.now() - a.at > afterTiming.waitMs ? own() : undefined)
   if (!shop) return tell()

@@ -1,3 +1,4 @@
+import { recoverObstruction } from "./legacy-obstruction.ts"
 import { interruptLegacyCheck, legacyUnclaimed, lookupReceipt, originOf } from "./legacy-start.ts"
 import { openQuestionForThread, unsentAnswerForThread, wordsTotal } from "../ask.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
@@ -182,6 +183,8 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
     if (probes.get(saved) === probe) interruptLegacyCheck(saved)
     return wait
   }
+  if (!run && t && !saved.phase && await recoverObstruction(p, q, t, server, same))
+    return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
   const legacy = !saved.phase && await legacyUnclaimed(server, p, saved, run === null, same)
   if (!same()) return wait
   if (run === null && (saved.phase === "lookup" || legacy)) {

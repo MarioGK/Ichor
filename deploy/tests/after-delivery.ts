@@ -27,9 +27,10 @@ assert.ok(process.env.ICHOR_HOME?.startsWith("/tmp/ichor-after-delivery-") && pr
 const { all, get, save, home, openStore, settled } = await import("../../src/store.ts")
 const { busy, fails } = await import("../../src/quests.ts")
 const { afterTick, afterTiming, landed } = await import("../../src/engine/land.ts")
+const { testing, landWaits } = await import("../../src/engine/together.ts")
 const { cutScope } = await import("../../src/proof-scope.ts")
 const { collectQuestProofs, startFirst, mergeQuestProofs } = await import("../../src/proving.ts")
-const { takeShop, shopJobs } = await import("../../src/shop.ts")
+const { takeShop, shopJobs, shopWaiting } = await import("../../src/shop.ts")
 const { ichorRepo } = await import("../../src/suggest.ts")
 
 await openStore()
@@ -260,6 +261,42 @@ if (phase === "restart") {
   await tick("stale")
   assert.equal(project("stale").after?.state, "ok")
   console.log("Merged coverage, later landing, legacy retry and stale result passed.")
+
+  // The Angel holds one workshop. Another idle owned worker can take the suite and yield it.
+  release("beside", suite, 9)
+  const angel = takeShop(project("beside"), "Angel check", "own")!
+  assert.equal(await check("beside", 0), undefined)
+  assert.ok(!shopWaiting().some(w => w.project === "beside"), "a background check requested a new rental")
+  save("server", { ...get("server", "local")!, id: "idle" })
+  save("server", { ...get("server", "local")!, id: "awake", rented: {
+    project: "beside", instance: "awake", state: "awake", made: 1, shop: true,
+  } })
+  const review = save("quest", { id: "review", n: 999, project: "beside", state: "judging",
+    title: "Review", goal: "Keep the Angel running", round: 1, at: 1, commit: second })
+  testing.add(review.id)
+  let canYield = false
+  const spare = await check("beside", null, () => { canYield = !!shopJobs().find(j => j.server === "idle")?.yields })
+  assert.equal(spare?.on?.id, "idle", "an Angel on another worker forced the suite onto a rental")
+  assert.ok(canYield, "the suite must yield to a quest")
+  landWaits.set("other", Date.now())
+  assert.equal(await check("beside", 0), undefined, "an outstanding landing gets priority")
+  landWaits.clear()
+  save("quest", { ...review, state: "pushing" })
+  assert.equal(await check("beside", 0), undefined, "a release gets priority")
+  save("quest", review)
+  const recovered = await check("beside", 0)
+  assert.equal(recovered?.on?.id, "idle")
+  assert.equal(recovered?.wants[0]!.minutes, 9, "explicit check budgets survive interruption")
+  assert.deepEqual(shopJobs().map(j => j.server), [angel.server.id])
+  assert.equal(reports("beside").length, 0)
+  testing.delete(review.id)
+  release("priority")
+  const held = takeShop(project("priority"), "A second quest")!
+  assert.equal(takeShop(project("priority"), "Waiting quest"), undefined)
+  held.leave()
+  assert.equal(await check("priority", 0), undefined, "the waiting quest owns the next free workshop")
+  angel.leave()
+  console.log("The suite and its retry used spare owned capacity beside an Angel. Waiting quests and releases went first.")
 }
 await settled()
 process.exit(0)

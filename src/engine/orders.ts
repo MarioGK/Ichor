@@ -15,7 +15,8 @@ import { newQuestId } from "../quest-id.ts"
 import { nextQuestNumber } from "../quest-numbers.ts"
 import { apart, joinInto } from "../same.ts"
 import { hide } from "../secret.ts"
-import { forgetWaiting, clearFirstClaim } from "../servers.ts"
+import { forgetWaiting, clearFirstClaim, takes } from "../servers.ts"
+import { usable } from "../startup-memory.ts"
 import { all, get, remove, save } from "../store.ts"
 import { clearedCaseHelp, clearQuestHelp, formatOwnerAnswer, isCaseStillActive, twiceResetMark, twiceStepKey } from "../stuck.ts"
 import type { Project, Quest, QuestHelp, QuestState, Run, Task, Tier } from "../types.ts"
@@ -121,7 +122,13 @@ export function addRepairTask(q: Kept, problems: string[], x: { title?: string; 
     ...(x.tested && { tested: true }),
   })
   const run = x.owner?.run
-  if (!run) return t
+  if (!run?.ended || x.owner?.state !== "done" || x.owner.quest !== q.id) return t
+  // This new repair has no checkout to recover. Leave it on the joined
+  // quest branch if the author cannot take another turn right now.
+  const p = get("project", q.project), s = get("server", run.server)
+  if (!p || !s?.on || !s.load || !usable(s.load, Date.now()) || s.ill?.[p.id] || !takes(p, s) ||
+      (s.rented && (s.rented.state !== "awake" || s.rented.drain || s.rented.made > run.started)) ||
+      ((s.rented || s.agent?.only) && (!s.agent?.connected || s.agent.revoked))) return t
   // The one who wrote it knows it best, and goes on in the same thread.
   const effRun = effectiveHeard(x.owner, over(run))
   return save("task", { ...t, run: effRun, retryRun: true, together: true, why: problems.join("\n\n") } as KeptTask) as KeptTask

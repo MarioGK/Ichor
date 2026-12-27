@@ -10,7 +10,7 @@ import { type Kept, type KeptTask, tasksOf, fresh } from "./kept.ts"
 import { type Event, writeQuest, move, times } from "./record.ts"
 import { short, about } from "./say.ts"
 import { checking } from "./worker-start.ts"
-import { previousWorkerWait } from "./worker-terminal.ts"
+import { previousWorkerWait, queuedWait } from "./worker-terminal.ts"
 import { decisionFor } from "./threads.ts"
 
 export const MEASURING = "The servers are being measured."
@@ -49,6 +49,11 @@ export function currentWait(p: Project, q: Kept): Wait | undefined {
     const w = taskWaits.get(t.id)
     if (t.state === "waiting") {
       if (!t.after.every(done) || stepIsHeld(q, "task", t.n)) continue
+      const heldTurn = (t.workerStart || t.parked?.verifyTerminal) && queuedWait(t)
+      if (heldTurn) {
+        pending ??= heldTurn
+        continue
+      }
       if (t.workerStart) {
         pending ??= launchCheck(t.workerStart.server)
         continue

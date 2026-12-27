@@ -16,7 +16,7 @@ import { changesHome, hasRequiredTaskProof, mergeProve, readProve } from "../pro
 import { leftBehind } from "../behind.ts"
 import { leaves } from "../spread.ts"
 import { takes } from "../servers.ts"
-import { WORKER_QUEUE } from "../status/shared.ts"
+import { QUEUED_TURN, WORKER_QUEUE } from "../status/shared.ts"
 import { all, confirmWrite, get, taskForQuest, save } from "../store.ts"
 import { maybeOpenTwiceCase } from "../stuck.ts"
 import * as t3 from "../t3.ts"
@@ -42,7 +42,7 @@ import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
 import { partRefs } from "./part-refs.ts"
 import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-start.ts"
-import { terminalRevision, previousWorkerWait } from "./worker-terminal.ts"
+import { terminalRevision, previousWorkerWait, queuedWait } from "./worker-terminal.ts"
 import { providerWait } from "./provider-wait.ts"
 import { progress, quotaWait, recoverProvider } from "./provider-recovery.ts"
 import { wakeAfterRetry, wakeTask } from "../quests.ts"
@@ -326,8 +326,8 @@ async function step(questId: string, id: string) {
     if (t.parked?.verifyTerminal) {
       revision = await terminalRevision(p, t)
       if (!workerSlot(p, q, t).unchanged() || !eligibleBuilder(fresh(q)!, t)) return
-      if (!revision) return wait(q, previousWorkerWait, id)
-      if (taskWaits.get(id)?.wait === previousWorkerWait.wait) taskWaits.delete(id)
+      if (!revision) return wait(q, queuedWait(t) ?? previousWorkerWait, id)
+      if (taskWaits.get(id)?.wait === previousWorkerWait.wait || taskWaits.get(id)?.wait === QUEUED_TURN) taskWaits.delete(id)
     }
     // A new name for each try that was stored, the same one when a crash lost the answer of a start.
     const branch = taskBranch(B, q, t) + (revision ?? "")

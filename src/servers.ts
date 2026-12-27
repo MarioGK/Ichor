@@ -138,9 +138,13 @@ export function busyCores(cores: number, average: number, ticks: number[], befor
 }
 
 // Active turns are left out: T3 Code's command line lists threads of one project at a time, over a second for each.
-async function measure(s: Server): Promise<Load> {
+async function measure(s: Server): Promise<Load | undefined> {
   const at = Date.now()
-  const r = await run(s, MEASURE, {}, "", 12_000).catch(e => ({ ok: false, out: "", err: String(e) }))
+  // A draining worker can report over its existing connection only. Falling
+  // back to Agent 37 exec could wake a machine which has since gone to sleep.
+  const probe = s.on ? run : byAgent.run
+  const r = await probe?.(s, MEASURE, {}, "", 12_000).catch(e => ({ ok: false, out: "", err: String(e) }))
+  if (!r) return
   const line = (name: string) => r.out.match(new RegExp(`^@${name} (.*)$`, "m"))?.[1]?.split(" ") ?? []
   const [average, cores, ...ticks] = line("load"), [free, total] = line("mem"), [disk] = line("disk"), [t3] = line("t3")
   if (!r.ok || !Number(cores) || !free || !total || !disk || !average || !(Number(average) >= 0)) return { at, online: false, cores: 0, load1: 0, freeGb: 0, totalGb: 0, error: r.err || "The server does not answer." }
@@ -202,15 +206,26 @@ export const byItself = { hears: (server: string) => (hearsByItself ? hearsByIts
 
 const misses = new Map<string, number>()
 const measuring = new Set<string>()
+function canMeasure(s: Server) {
+  if (s.rented && s.rented.state !== "awake") return false
+  if (!s.rented?.drain) return s.on
+  return !s.on && worker(s) && !!s.rented.instance && !!s.rented.project &&
+    !!s.agent?.connected && !s.agent.revoked && !!s.agent.joined
+}
+
 export async function watchServers(): Promise<never> {
   for (;;) {
     for (const s of all("server")) {
       // A rented machine that sleeps must not be woken by looking at it.
-      if (!s.on || (s.rented && s.rented.state !== "awake") || measuring.has(s.id) || (byItself.hears(s.id) && fresh(s))) continue
+      if (!canMeasure(s) || measuring.has(s.id) || (byItself.hears(s.id) && fresh(s))) continue
       measuring.add(s.id)
       void measure(s).then(load => {
         const now = get("server", s.id)
-        if (!now?.on || now.ssh !== s.ssh || now.rented?.instance !== s.rented?.instance) return
+        if (!load || !now || !canMeasure(now) || now.on !== s.on || now.ssh !== s.ssh ||
+            now.rented?.instance !== s.rented?.instance) return
+        if (!s.on && (now.agent?.joined !== s.agent?.joined || now.proxied !== s.proxied ||
+            now.rented?.made !== s.rented?.made || now.rented?.project !== s.rented?.project ||
+            now.rented?.key !== s.rented?.key)) return
         // A live reading may have arrived while this fallback probe was in flight.
         if (now.load && now.load !== s.load && now.load.at >= load.at) return
         // measure() stamps the start of the probe, before any remote reads.
@@ -219,7 +234,7 @@ export async function watchServers(): Promise<never> {
         misses.set(s.id, missed)
         // One miss is not yet a server that is away.
         if (missed === 1 && now.load?.online) return
-        keepLoad(s.id, load)
+        if (s.on) keepLoad(s.id, load)
         show("server", { ...now, load })
       }).catch(e => console.error("Measuring", s.id, e)).finally(() => measuring.delete(s.id))
     }
