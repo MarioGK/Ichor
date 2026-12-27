@@ -8,6 +8,7 @@ import type { Leader, Project, Quest } from "../../types.ts"
 import type { ScopeCounts } from "../counts.ts"
 import type { CityStage } from "../game/sigil/city.ts"
 import type { Doing } from "../game/types.ts"
+import { gridSpacing } from "./city-spacing.ts"
 import type { AtlasModel } from "./model.ts"
 import { textWidth } from "./text-width.ts"
 
@@ -895,8 +896,10 @@ function rowHeights(plan: PlanAttempt, availH: number, whole: boolean) {
   return rowH
 }
 
-function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: boolean): WorldLayout {
-  const { size, zTarget, gapX, gapY, padX, padY, colW, worldW, maxAbsRow, rowCount } = plan
+function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: boolean, spread: boolean): WorldLayout {
+  const { size, zTarget, padX, padY, colW, maxAbsRow, rowCount } = plan
+  const { gapX, gapY } = spread ? gridSpacing(plan) : plan
+  const worldW = plan.worldW + 2 * (gapX - plan.gapX)
   const rowH = rowHeights(plan, availH, whole)
 
   // Compute Y offsets for each row.
@@ -948,6 +951,8 @@ function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: 
     roads.push({ id: mc.city.id, d, tone: mc.city.tone })
   }
 
+  // A larger grid can need panning even when its measured cards fit whole.
+  if (spread && (worldW * zTarget > stageW || worldH * zTarget > availH)) whole = false
   // Compute initial camera transform `fit`.
   let fit: { x: number; y: number; z: number }
   if (whole) {
@@ -959,7 +964,7 @@ function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: 
       z,
     }
   } else {
-    const z = 1
+    const z = zTarget
     const citCx = citBox.x + citBox.w / 2
     const citCy = citBox.y + citBox.h / 2
     fit = {
@@ -983,6 +988,15 @@ function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: 
 
 /** Computes world coordinates, cards, gutter roads, and initial fit transform for the stage. */
 export function worldLayout(world: WorldModel, stage: { width: number; height: number }): WorldLayout {
+  return planGrid(world, stage, false)
+}
+
+/** The Atlas can pan beyond the measured three-column frame. */
+export function renderedGrid(world: WorldModel, stage: { width: number; height: number }): WorldLayout {
+  return planGrid(world, stage, world.cities.length > 1)
+}
+
+function planGrid(world: WorldModel, stage: { width: number; height: number }, spread: boolean): WorldLayout {
   const stageW = Math.max(160, stage.width)
   const rawAvailH = stage.height - CONTROLS_H
   const availH = Math.max(44, rawAvailH)
@@ -1001,7 +1015,7 @@ export function worldLayout(world: WorldModel, stage: { width: number; height: n
       for (const font of [16, 15, 14, 13, 12]) {
         const attempt = measureAttempt(world, stageW, availH, maxAbsRow, size, font, 1)
         if (!attempt.fitsWhole) continue
-        if (!attempt.brokeWords) return finalizePlan(attempt, stageW, availH, true)
+        if (!attempt.brokeWords) return finalizePlan(attempt, stageW, availH, true, spread)
         if (!fallback || attempt.brokeWords < fallback.brokeWords) fallback = attempt
       }
     }
@@ -1011,14 +1025,14 @@ export function worldLayout(world: WorldModel, stage: { width: number; height: n
     for (const font of [12, 13, 14, 15, 16, 18]) {
       const attempt = measureAttempt(world, stageW, availH, maxAbsRow, "tight", font, 12 / font, true)
       if (!attempt.fitsWhole) continue
-      if (!attempt.brokeWords) return finalizePlan(attempt, stageW, availH, true)
+      if (!attempt.brokeWords) return finalizePlan(attempt, stageW, availH, true, spread)
       if (!fallback || attempt.brokeWords < fallback.brokeWords) fallback = attempt
     }
-    if (fallback) return finalizePlan(fallback, stageW, availH, true)
+    if (fallback) return finalizePlan(fallback, stageW, availH, true, spread)
   }
 
   // Cannot fit whole with >= 12 px text: lay out at readable 12 px and center on the citadel.
   const fallbackSize: "tight" | "normal" = stageW >= 560 ? "normal" : "tight"
   const unzoomed = measureAttempt(world, stageW, availH, maxAbsRow, fallbackSize, 12, 1)
-  return finalizePlan(unzoomed, stageW, availH, false)
+  return finalizePlan(unzoomed, stageW, availH, false, spread)
 }
