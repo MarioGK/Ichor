@@ -88,9 +88,13 @@ async function journey(page: BrowserPage, app: IchorServer, width: number) {
   await wait(`document.activeElement === picker && picker.tabIndex >= 0 &&
     (picker.getAttribute("aria-label") === "Project" || [...picker.labels].some(l => l.innerText.trim() === "Project")) &&
     parseFloat(getComputedStyle(picker).fontSize) >= 16 && ${fits} && ${clear}`, "accessible picker and first card")
-  await run("root.scrollTop = 160")
+  // Five cards fit in two desktop columns, so add temporary height to prove the
+  // sticky header against a real overflow instead of assuming the list scrolls.
+  await run(`const spacer = document.createElement("div"); spacer.dataset.proof = "sticky";
+    spacer.style.height = "1200px"; root.append(spacer); root.scrollTop = 160`)
   await wait(`root.scrollTop > 40 && getComputedStyle(head).position === "sticky" &&
     Math.abs(head.getBoundingClientRect().top - root.getBoundingClientRect().top) < 24`, "sticky filter after scrolling")
+  await run('one("[data-proof=sticky]")?.remove(); root.scrollTop = 0')
   await key("ArrowRight", 1)
   await items([1, 3, 5], total, 1)
   await key("ArrowRight", 2)
@@ -217,6 +221,9 @@ async function matrix(engine: "chromium" | "webkit", browser?: WebKitBrowser) {
           await raw.setCookie("ichor", cookie.slice("ichor=".length).split(";")[0]!, app.url)
           await raw.setViewport(width, height, "dark", false, mobile)
           await raw.navigate(app.url + "/#inbox")
+          // WebKit's navigate restores fixedLayout: true. Reapply the desktop viewport
+          // after load so the page keeps full height at 1440 instead of zero-height app layout.
+          if (!mobile) await raw.setViewport(width, height, "dark", false, mobile)
           await journey({
             ...raw,
             async reload() {
