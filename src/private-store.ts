@@ -34,7 +34,7 @@ const SAFE_KEY = /^[A-Za-z0-9._-]{1,64}$/
 
 const tables = new Map<string, Map<string, Record<string, unknown>>>()
 const keyOfDoc = new Map<string, KeyRef>()
-const pending = writeQueue(failed => storageFailure("private", failed))
+const pending = writeQueue((failed, reason, count) => storageFailure("private", failed, reason, count))
 const revs = new Map<string, number>()
 
 let last = 0

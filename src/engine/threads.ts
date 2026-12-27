@@ -402,7 +402,7 @@ type Start = { reviewGuard?: () => boolean; onIntent?: (token?: string) => void;
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
 export function agent(p: Project, tier: Tier, quest: string | undefined, x: Start): Promise<Run | Wait> {
-  if (x.task) return queueBuilder(x.task, commit => placeAgent(get("project", p.id) ?? p, tier, quest, x, commit))
+  if (x.task) return queueBuilder(x.task, commit => placeAgent(get("project", p.id) ?? p, tier, quest, x, commit), x.model)
   return placeAgent(p, tier, quest, x)
 }
 

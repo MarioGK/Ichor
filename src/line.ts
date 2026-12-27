@@ -154,15 +154,22 @@ export function decideLine(
   }
   // Until dispatch chooses a worker, count each start against every pool it
   // could use. A numeric capacity (as in a replay) means one shared pool.
+  // Capacity is fixed for this pass and reservations only grow.
+  const full = new Set<string>()
   const roomFor = (project: string) => {
+    if (full.has(project)) return false
     const fit = fitOf(project)
+    const slots = typeof fit === "number" ? fit : fit.slots
     let held = 0
     for (const [other, count] of starting) {
       const pool = fitOf(other)
       if (project === other || typeof fit === "number" || typeof pool === "number" ||
           !pool.workers.isDisjointFrom(fit.workers)) held += count
+      if (held >= slots) break
     }
-    return hasPlace(typeof fit === "number" ? fit : fit.slots, held)
+    if (hasPlace(slots, held)) return true
+    full.add(project)
+    return false
   }
 
   for (const q of candidates) {

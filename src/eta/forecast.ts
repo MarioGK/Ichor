@@ -312,8 +312,8 @@ export function estimateHeld(
   way?: WayId,
   admission?: Admission,
 ): CalibratedEstimate {
-  const slots = forecast.freeSlots === 0 && admission?.occupied?.length
-    ? admission.occupied.length : capacity(forecast, qTasks)
+  const slots = forecast.freeSlots !== undefined && admission?.occupied?.length
+    ? forecast.freeSlots + admission.occupied.length : capacity(forecast, qTasks)
   const opts = { estimationVersion: forecast.estimationVersion, admission }
   const look = (at: number) => estimateOwn(q, qTasks, forecast, at, way, undefined, slots, admission)
   const changed = lastHappened(q, qTasks, now)
@@ -373,7 +373,7 @@ function queueWait(q: Quest, tasks: readonly Task[], f: Forecast, now: number): 
     ownerCondition(q) || !f.model.taskDurs.length ||
     (q.state !== "working" && q.state !== "posted" && q.state !== "planning") ||
     tasks.some(t => t.state === "running") || (q.leader && !q.leader.ended) ||
-    (f.freeSlots !== undefined && f.freeSlots > 0)) return zero
+    (f.freeSlots !== undefined && f.slots !== undefined && f.freeSlots >= f.slots)) return zero
   const queued = queueSince(q, now)
   if (queued === undefined) return zero
   const next = { lo: Infinity, mid: Infinity, hi: Infinity }
@@ -397,6 +397,12 @@ function queueWait(q: Quest, tasks: readonly Task[], f: Forecast, now: number): 
       next.hi = Math.min(next.hi, high)
       occupied.push({ lo: Math.min(bLo, high), mid: Math.min(bMid, high), hi: high })
     }
+  }
+  // Reserve the reported free slots. Only the earliest peer releases that
+  // fit the total limit can add workers to this queue.
+  if (f.freeSlots !== undefined && f.slots !== undefined && occupied.length > f.slots - f.freeSlots) {
+    occupied.sort((a, b) => a.mid - b.mid)
+    occupied.splice(Math.max(0, f.slots - f.freeSlots))
   }
   if (!occupied.length) return zero
   // When a second worker frees later, only the first turn can start immediately.

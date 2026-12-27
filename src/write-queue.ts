@@ -22,7 +22,7 @@ type Slot = {
   after?: Slot[]
   changed?: boolean
 }
-type Failure = Pick<SdkError, "kind" | "status" | "retryable" | "outcomeUnknown" | "retryAfterSeconds">
+type Failure = Pick<SdkError, "kind" | "status" | "retryable" | "outcomeUnknown" | "retryAfterSeconds" | "cause">
 type Remote = { data: Record<string, unknown>; updatedAt: string } | null
 export type Storage = {
   read(row: Write): Promise<{ value: Remote } | { error: Failure }>
@@ -44,6 +44,20 @@ export function confirmed(reply: TransactionResponse & { committed?: boolean; op
     const item = reply.results[i]
     return item?.op === op && item.collection === row.collection && item.id === row.id && !item.missing
   })
+}
+// Retain only a bounded label. SDK messages, codes and causes can contain request data.
+function failureClass(error: Failure) {
+  if (error === unknown) return "unknown"
+  const { kind, status, cause } = error
+  switch (kind) {
+    case "network":
+      return cause && typeof cause === "object" && "code" in cause && cause.code === "ECONNRESET"
+        ? "network_reset" : "network"
+    case "http":
+      return status !== null && Number.isInteger(status) && status >= 400 && status <= 599 ? `http_${status}` : "http"
+    case "timeout": case "aborted": case "parse": case "invalid": return kind
+    default: return "unknown"
+  }
 }
 
 export function terraStorage(db: DatabaseClient): Storage {
@@ -99,8 +113,9 @@ const clock = {
   },
 }
 
-export function writeQueue(report: (failed: boolean) => void, time = clock) {
+export function writeQueue(report: (failed: boolean, reason: string, pending: number) => void, time = clock) {
   const slots = new Map<string, Slot>()
+  let firstFailure: string | undefined
   let io: Storage | undefined, cancel: (() => void) | undefined
   let fresh = 0, recovering = 0, failed = false, retryReadsAt = 0
   let armed = Infinity
@@ -161,7 +176,10 @@ export function writeQueue(report: (failed: boolean) => void, time = clock) {
         if (retry) recovering--
         else fresh--
         const unhealthy = [...slots.values()].some(s => s.failures || s.split)
-        if (unhealthy !== failed) report(failed = unhealthy)
+        if (unhealthy !== failed) {
+          report(failed = unhealthy, firstFailure ?? "changed", slots.size)
+          if (!unhealthy) firstFailure = undefined
+        }
         schedule()
       })
     }
@@ -176,6 +194,7 @@ export function writeQueue(report: (failed: boolean) => void, time = clock) {
     else slot.due = time.now()
   }
   function defer(slot: Slot, error: Failure) {
+    firstFailure ??= failureClass(error)
     slot.split = undefined
     slot.failures++
     const transient = error.outcomeUnknown || error.retryable || error.kind !== "http" || (error.status ?? 0) >= 500
@@ -233,6 +252,7 @@ export function writeQueue(report: (failed: boolean) => void, time = clock) {
     // ambiguous commit. Acknowledged deletes and puts have separate requests.
     if (batch.length > 1 && !error.outcomeUnknown && !error.retryable && !error.retryAfterSeconds &&
         (error.kind === "invalid" || [400, 409, 413, 422].includes(error.status ?? 0))) {
+      firstFailure ??= failureClass(error)
       const left = Symbol(), right = Symbol()
       batch.forEach((s, i) => {
         if (s.changed) defer(s, unknown)

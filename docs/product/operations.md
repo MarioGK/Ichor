@@ -96,6 +96,8 @@ See the [report command](../../deploy/eta-reliability.ts), [release checks](../.
 
 ## Storage, visibility and failures
 
+For unconfirmed writes, the [write queue](../../src/write-queue.ts) logs the affected store, a [bounded error class and pending count](../../deploy/tests/store-diagnostics.ts). Pending includes work awaiting confirmation. Check recovery before repeating a write. A [missing-file lookup](../../src/absent.ts) scans open branches [in batches](../../deploy/tests/absent-refs.ts). Its [failure message](../../deploy/tests/absent-diagnostic.ts) identifies the lookup stage, path and quest counts, and whether the quest branch was included. Raw Git errors are withheld because they may contain credentials.
+
 [The store](../../src/store.ts) and [private records](../../src/private-store.ts) follow the shared persistence rules in [the write queue](../../src/write-queue.ts).
 
 - **Immediate local visibility.** A saved change updates process memory and notifies local listeners or private readers synchronously, before TerraScale answers. The interface can show the change while storage is slow or unavailable; seeing it does not mean it is durable.

@@ -102,6 +102,8 @@ See [routine model selection](../../src/schedule-model.ts), [wishes](../../src/h
 
 ## Why work waits
 
+When one owner request has several independent edits, the [planner](../../src/engine/plan-parallel.ts) counts slots that support each requested model. A specialist can cover its own task without supporting every other model. Within a quest, equally long dependency chains give [scarcer models](../../src/engine/scarcity.ts) first choice of a slot. The [mixed-worker check](../../deploy/tests/plan-specialists.ts) covers two rounds and quota exhaustion. Actual availability can change before dispatch.
+
 1. Check which server can perform the role. A successful worker probe does not prove that the dedicated review environment can use the same provider.
 2. Check provider access for that project. When a provider reports overload, Ichor skips that model for [one minute](../../src/model-capacity.ts). Disabled access and project setup errors still require attention.
 3. Check the quota page. Owners can inspect account details. Members receive a filtered summary. A usage limit lasts until its reset. All thinking levels of one model share that limit.

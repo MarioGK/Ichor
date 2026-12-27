@@ -76,45 +76,107 @@ while IFS= read -r p; do
 done <<< "\${PATHS:-}"
 [ \${#paths[@]} -gt 0 ] || exit 0
 
-# cat-file answers once per input, in order. Keep the original names verbatim.
-select_paths() {
-  local tree=$1 want=$2 types p kind state
-  shift 2
-  selected=()
-  types=$(for p in "$@"; do printf '%s:%s\\n' "$tree" "$p"; done | git cat-file --batch-check='%(objecttype)')
-  while IFS= read -r kind; do
-    case "$kind" in
-      blob|tree|commit) state=present ;;
-      *" missing") state=missing ;;
-      *) echo "Unexpected tree lookup for $tree: $kind" >&2; exit 1 ;;
-    esac
-    if [ "$state" = "$want" ]; then selected+=("$1"); fi
-    shift
-  done <<< "$types"
-  [ "$#" -eq 0 ]
+# Batch one stage at a time. Only numeric path indexes are split on spaces.
+# Check the tree itself too: cat-file reports an unknown ref as a missing path.
+lookup() {
+  local want=$1 i j kind input types
+  local queries=()
+  matches=()
+  for i in "\${!trees[@]}"; do
+    queries+=("\${trees[i]}^{tree}")
+    for j in \${candidates[i]}; do queries+=("\${trees[i]}:\${paths[j]}"); done
+  done
+  printf -v input '%s\\n' "\${queries[@]}"
+  types=$(git cat-file --batch-check='%(objecttype)' <<< "\${input%$'\\n'}") || exit 1
+  {
+    for i in "\${!trees[@]}"; do
+      IFS= read -r kind && [ "$kind" = tree ] || exit 1
+      matches[i]=""
+      for j in \${candidates[i]}; do
+        IFS= read -r kind || exit 1
+        case "$kind" in
+          blob|tree|commit) kind=present ;;
+          "\${trees[i]}:\${paths[j]} missing") kind=missing ;;
+          *) exit 1 ;;
+        esac
+        if [ "$kind" = "$want" ]; then matches[i]+=" $j"; fi
+      done
+    done
+    if IFS= read -r kind; then exit 1; fi
+  } <<< "$types"
 }
 
-select_paths "origin/$MAIN" missing "\${paths[@]}"
-if [ \${#selected[@]} -gt 0 ] && [ -n "\${OWN:-}" ] && git rev-parse -q --verify "refs/remotes/origin/$OWN" >/dev/null 2>&1; then
-  select_paths "origin/$OWN" missing "\${selected[@]}"
+trees=("origin/$MAIN")
+candidates=("\${!paths[*]}")
+lookup missing
+missing=\${matches[0]}
+[ -n "$missing" ] || exit 0
+if [ -n "\${OWN:-}" ]; then
+  if own=$(git rev-parse -q --verify "refs/remotes/origin/$OWN"); then
+    trees=("$own")
+    candidates=("$missing")
+    lookup missing
+    missing=\${matches[0]}
+  else
+    [ "$?" -eq 1 ] || exit 1
+  fi
 fi
-[ \${#selected[@]} -gt 0 ] || exit 0
-missing=("\${selected[@]}")
-printf '@missing %s\\n' "\${missing[@]}"
+[ -n "$missing" ] || exit 0
+for j in $missing; do printf '@missing %s\\n' "\${paths[j]}"; done
+
+# Ask Git for the same patterns in one scan, then replay in OPEN order.
+patterns=()
 for n in \${OPEN:-}; do
-  while IFS= read -r ref; do
-    [ -n "$ref" ] || continue
-    select_paths "$ref" present "\${missing[@]}"
-    [ \${#selected[@]} -gt 0 ] || continue
-    if ! base=$(git merge-base "origin/$MAIN" "$ref"); then
-      printf '@warn No merge base for origin/%s and %s\\n' "$MAIN" "$ref"
-      continue
+  patterns+=("refs/remotes/origin/ichor/q$n" "refs/remotes/origin/ichor/q$n-*")
+done
+[ \${#patterns[@]} -gt 0 ] || exit 0
+listing=$(git for-each-ref --format='%(refname) %(objectname)' "\${patterns[@]}") || exit 1
+[ -n "$listing" ] || exit 0
+refs=()
+trees=()
+candidates=()
+by_quest=()
+while read -r ref tip; do
+  [[ "$ref" =~ ^refs/remotes/origin/ichor/q([0-9]+) ]] || exit 1
+  n=\${BASH_REMATCH[1]}
+  by_quest[n]+=" \${#refs[@]}"
+  refs+=("$ref")
+  trees+=("$tip")
+  candidates+=("$missing")
+done <<< "$listing"
+lookup present
+
+# Only refs containing a planned path need a merge base. Exit 1 means
+# unrelated histories; any other failure invalidates the whole scan.
+candidates=("\${matches[@]}")
+previous=""
+for i in "\${!trees[@]}"; do
+  tip=\${trees[i]}
+  unset 'trees[i]'
+  [ -n "\${candidates[i]}" ] || continue
+  # A quest and its last task often point to the same commit.
+  if [ "$tip" != "$previous" ]; then
+    if base=$(git merge-base "origin/$MAIN" "$tip"); then
+      [ -n "$base" ] || exit 1
+    else
+      [ "$?" -eq 1 ] || exit 1
+      base=""
     fi
-    select_paths "$base" missing "\${selected[@]}"
-    [ \${#selected[@]} -gt 0 ] || continue
-    printf '@hit %s %s\\n' "$n" "$ref"
-    printf '@exact %s\\n' "\${selected[@]}"
-  done < <(git for-each-ref --format='%(refname)' "refs/remotes/origin/ichor/q\${n}" "refs/remotes/origin/ichor/q\${n}-*")
+    previous=$tip
+  fi
+  if [ -n "$base" ]; then trees[i]=$base; fi
+done
+if [ \${#trees[@]} -gt 0 ]; then lookup missing; fi
+for n in \${OPEN:-}; do
+  for i in \${by_quest[n]:-}; do
+    [ -n "\${candidates[i]}" ] || continue
+    if [ -z "\${trees[i]:-}" ]; then
+      printf '@warn No merge base for origin/%s and %s\\n' "$MAIN" "\${refs[i]}"
+    elif [ -n "\${matches[i]}" ]; then
+      printf '@hit %s %s\\n' "$n" "\${refs[i]}"
+      for j in \${matches[i]}; do printf '@exact %s\\n' "\${paths[j]}"; done
+    fi
+  done
 done
 `
 
@@ -253,7 +315,11 @@ export async function findAbsentFiles(
   const res = await git(p, ABSENT_SCRIPT, env)
   if (!res.ready) return { wait: `Git waits: ${res.err}` }
   if (!res.ok) {
-    const warn = `Absent-file check failed for quest ${q.n}: ${res.err || "git command failed"}`
+    // @missing marks the end of the base lookup. Git output can contain private paths and credentials.
+    const stage = /^@missing /m.test(res.out) ? "open quest branch scan" : "base branch lookup"
+    const context = `paths=${paths.length}, openQuests=${validOpen.length}, keepBranch=${!!opts.keepBranch}`
+    const reason = res.err === "It took too long." ? "timeout" : res.err.trim() ? "stderr withheld" : "no stderr"
+    const warn = `Absent-file check failed for quest ${q.n}: ${stage} (${context}), ${reason}`
     console.warn(warn)
     return { hits: [], warn }
   }

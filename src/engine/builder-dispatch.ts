@@ -8,10 +8,12 @@ import { stepIsHeld } from "../stuck.ts"
 import type { Run, Task } from "../types.ts"
 import { builderRounds } from "./builder-rounds.ts"
 import { hasBegun, tasksOf, type Kept, type KeptTask } from "./kept.ts"
+import { scarcity } from "./scarcity.ts"
 import { readyTasks } from "./ready-tasks.ts"
 
 type Attempt = {
   task: Task
+  model?: string
   start: (commit: () => void) => Promise<Run | Wait>
   resolve: (result: Run | Wait | Promise<Run | Wait>) => void
   reject: (error: unknown) => void
@@ -36,11 +38,11 @@ export function eligibleBuilder(q: Kept, t: Task) {
   return t.after.every(n => tasks.some(x => x.n === n && x.state === "done"))
 }
 
-export function queueBuilder(task: Task, start: Attempt["start"]) {
+export function queueBuilder(task: Task, start: Attempt["start"], model?: string) {
   return new Promise<Run | Wait>((resolve, reject) => {
     if (pending.has(task.id) || starting.has(task.id)) return resolve({ wait: "The task is already starting." })
     if (!pending.size) queueMicrotask(dispatch)
-    pending.set(task.id, { task, start, resolve, reject })
+    pending.set(task.id, { task, start, resolve, reject, model })
   })
 }
 
@@ -70,7 +72,7 @@ function dispatch() {
           // A submitted start can outlive the process that reserved its slot.
           active: tasks.filter(t => starting.has(t.id) || (t.state === "waiting" && t.workerStart)
             || (t.state === "running" && t.run && !t.run.ended)).length,
-          tasks: readyTasks(tasks).filter(t => batch.has(t.id)).map(t => t.id),
+          tasks: readyTasks(tasks, scarcity(get("project", q.project), tasks.map(t => batch.get(t.id)))).filter(t => batch.has(t.id)).map(t => t.id),
         }
       })
       const byQuest = new Map(groups.map(g => [g.quest, g]))

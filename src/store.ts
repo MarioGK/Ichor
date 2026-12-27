@@ -29,7 +29,7 @@ const apiKey = secret("TS_KEY")
 export const terrascale = apiKey ? createClient({ url: process.env.TS_URL ?? "https://terrascale.tech", apiKey }) : undefined
 export const db: DatabaseClient | undefined = terrascale?.db(process.env.TS_DATABASE ?? "main")
 
-const pending = writeQueue(failed => storageFailure("public", failed))
+const pending = writeQueue((failed, reason, count) => storageFailure("public", failed, reason, count))
 const superseded = new Map<string, number>()
 const tombstones = new Set<string>()
 const maps = Object.fromEntries(kinds.map(k => [k, new Map()])) as unknown as { [K in Kind]: Map<string, Docs[K]> }
@@ -191,10 +191,10 @@ export const newId = () => { const x = Bun.randomUUIDv7().replaceAll("-", ""); r
 
 export const state: { kind: "memory" | "terrascale"; ok: boolean; why?: string } = { kind: db ? "terrascale" : "memory", ok: !db }
 const failures = new Set<string>()
-export function storageFailure(store: "public" | "private", failed: boolean) {
+export function storageFailure(store: "public" | "private", failed: boolean, reason: string, count: number) {
   if (failed) {
     failures.add(store)
-    console.error("TerraScale has unconfirmed writes in the", store, "store.")
+    console.error(`TerraScale has unconfirmed writes in the ${store} store. class=${reason} pending=${count}`)
   } else failures.delete(store)
   state.ok = !failures.size
   state.why = state.ok ? undefined : "TerraScale has unconfirmed writes."
