@@ -3,7 +3,7 @@ import { questName } from "./member-privacy.ts"
 import { createHash } from "node:crypto"
 import { isOwnerNote } from "./decide.ts"
 import { wish } from "./god.ts"
-import { close } from "./god/shared.ts"
+import { close, isGodTidy } from "./god/shared.ts"
 import { defaultZone } from "./habits.ts"
 import { confirmed, delivered, dependency, localMessage, localQuest, ownerNotes, reminded, requestedEdit, trigger } from "./todo-progress.ts"
 import { clean, tellChat } from "./quests.ts"
@@ -108,10 +108,28 @@ export function pendingWish(t: Todo) {
   return t.pendingWish && t.state === "open" && t.touched === undefined && !t.when
 }
 
+// A quest or a direct answer can resolve a whole chain of clarifications.
+function includeClarifiedWishes(project: string, sources: Set<string>) {
+  for (const id of sources) {
+    const m = get("message", id)
+    const question = m?.re?.message && get("message", m.re.message)
+    if (!m || m.project !== project || !isOwnerNote(m) || !question || question.project !== project ||
+        question.from !== "god" || !question.asks) continue
+    const original = /^reply-(.+)-\d+$/.exec(question.id)?.[1]
+    if (original) sources.add(original)
+  }
+}
+
 export function releaseWishes(project: string, sources: Set<string>) {
   if (!sources.size) return
+  const answered = new Set<string>()
+  for (const id of sources) {
+    const outcome = get("message", id)?.became
+    if (outcome?.kind === "answer" && outcome.replyId && get("message", outcome.replyId)?.asks === false) answered.add(id)
+  }
+  includeClarifiedWishes(project, answered)
   for (const t of projectTodos(project)) {
-    if (pendingWish(t) && t.from && sources.has(t.from)) {
+    if (pendingWish(t) && t.from && (sources.has(t.from) || answered.has(t.from))) {
       closeTodoWakeNotes(t.id, "Wish handled")
       remove("todo", t.id)
     }
@@ -132,15 +150,7 @@ export function handOffQuestWishes(project: string, posted?: readonly Quest[]) {
   if (!quests.length) return
   const todos = projectTodos(project)
   const sources = new Set(todos.some(pendingWish) ? quests.flatMap(q => q.notes ?? []) : [])
-  // A clarification can post the quest from the owner's reply alone.
-  for (const id of sources) {
-    const m = get("message", id)
-    const question = m?.re?.message && get("message", m.re.message)
-    if (!m || m.project !== project || !isOwnerNote(m) || !question || question.project !== project ||
-        question.from !== "god" || !question.asks) continue
-    const original = /^reply-(.+)-\d+$/.exec(question.id)?.[1]
-    if (original) sources.add(original)
-  }
+  includeClarifiedWishes(project, sources)
   for (const t of todos) {
     if (t.state !== "open" || t.by !== "god" || !t.from || t.touched !== undefined || t.when) continue
     if (!(t.pendingWish && sources.has(t.from)) && !postedWish(project, t.from, t.text, quests)) continue
@@ -218,7 +228,7 @@ function buildWakeText(t: Todo, why: TodoDueWhy, quest?: Quest): string {
   ]
   if (t.pickup) lines.push(
     "Start this owner's work now. Match an existing quest first and reuse it, or create one concrete quest if none matches.",
-    "Respect dependencies and approvals. If blocked or unsure, keep the to-do open and ask the owner for the missing decision.",
+    "Respect dependencies and approvals. Resolve routine issues from evidence and prior answers in scope. If blocked, keep the to-do open. Ask one focused question only if the owner must supply a missing fact, decision or approval.",
   )
   if (fromSnippet) lines.push(`From message: "${fromSnippet}"`)
   return lines.join("\n")
@@ -576,7 +586,7 @@ function cleanGodTodoText(raw: unknown): string | undefined {
   return s && s.length <= MAX_TEXT ? s : undefined
 }
 
-function findTodoById(projectId: string, rawId: unknown): Todo | undefined {
+export function findTodoById(projectId: string, rawId: unknown): Todo | undefined {
   if (typeof rawId !== "string") return undefined
   const trimmed = rawId.trim().replace(/^\[([^\[\]]+)\]$/, "$1").trim()
   if (!trimmed) return undefined
@@ -635,6 +645,10 @@ export function applyGodTodos(
   const explicitIds = new Set<string>()
   const doneTodos = [...opts.doneTodos]
   let applied = 0
+
+  // Nightly tidy has its own evidence checks. Even reconciliation here can
+  // remove pending wishes or settle unrelated wakes.
+  if (opts.notes.some(isGodTidy)) return { lines, explicitIds, doneTodos, applied }
 
   const wakeParent = opts.wakeTodoId ? get("todo", opts.wakeTodoId) : undefined
 

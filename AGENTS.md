@@ -19,12 +19,14 @@ The word people see is "Angel"; only code and data say "judge" (state `judging`,
 The owner wants finished work on `main` and live by itself. Do not ask whether to commit, push or deploy.
 
 - **You work for a quest of Ichor** (your prompt names a quest or a task): commit, and push only the branch that your prompt names. Never push to `main` yourself. When the Angel has passed the quest, Ichor puts it on `main` and live by itself.
-- **You work outside of a quest:** send the change to Ichor's God (skill `babysit-ichor`), and it goes the same way. Edit directly only when Ichor itself is down, or when the owner asks for it in this thread. Then, when it is done:
-  1. `git fetch` and join with `origin/main`.
-  2. The tests that concern your change pass, `bun run starts` passes, and you read your own diff. All tests run after it is live.
-  3. Commit, with a message that says what is different for the owner, and push to `main`. Never force.
-  4. `bun deploy/ichor.ts live COMMIT` waits until it runs on beta, about 20 seconds. Then try the change on the live page.
-  5. When it is broken there: `git revert`, push, and say so.
+- **You work outside of a quest:** send the change to Ichor's God (skill `babysit-ichor`), and it goes the same way. Edit directly only when Ichor itself is down, or when the owner asks for it in this thread. Direct shipping, whether `bun run ship "what changed"` or an authorized manual push, keeps existing authorization and Git safety and does all of this:
+  1. Commit with a message describing the change for the owner. Run `git fetch origin main` and rebase onto `origin/main`. Resolve conflicts and review the final diff.
+  2. On the exact final clean commit, the tests that concern your change pass, `bun run starts` passes, and you read your own diff. All other tests still run after it is live. (`bun run ship "what changed"` runs the startup check, commits, integrates and rebases.)
+  3. Record the full clean commit SHA (`git rev-parse HEAD`) and, from the repository root, independently run `bun x tsc --noEmit` across `src` and all `deploy`, including `deploy/tests`. Keep the attempt number, SHA, command, exit code and diagnostics from stdout and stderr, and the outcome. A stale result from another commit, missing or inconclusive diagnostics, or any nonzero exit is a failure, not a pass. Fix type errors, commit, integrate and rebase again, and run a fresh full check on the new final clean commit.
+  4. Immediately before pushing, recheck that the work tree is clean and `HEAD` is still the recorded SHA. If anything changed or a push was rejected, run a fresh full `bun x tsc --noEmit` plus startup check on the new final clean commit first. Push only that explicit checked SHA to `main` without force (`git push origin <full-sha>:main`). `bun run ship "what changed"` runs the startup and full TypeScript checks on the final clean commit and pushes only that explicit checked SHA. Failed verification stops the push.
+  5. If infrastructure (network, remote, tool or host) fails so a check or push is inconclusive, wait and retry without pushing. Stop after three verification attempts. Fetch and rebase again before retrying a rejected push.
+  6. `bun deploy/ichor.ts live COMMIT` waits until it runs on beta, about 20 seconds. Then try the change on the live page.
+  7. When it is broken there: `git revert`, integrate and rebase, run the same fresh startup and `bun x tsc --noEmit` verification on the corrected final clean commit, push that checked SHA without force, and say so.
 
 In addition to major changes, require owner approval before deleting owner data, spending money, changing who may sign in or touching keys. Never commit a key.
 

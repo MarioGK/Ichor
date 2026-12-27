@@ -1,5 +1,6 @@
 /** WebSocket handlers (onOpen, onMessage, onClose) for connected machine agents. */
 import type { ServerWebSocket } from "bun"
+import { machineMetrics } from "./machine-metrics.ts"
 import type { Ran } from "../servers.ts"
 import {
   conns,
@@ -11,8 +12,10 @@ import {
   pumpOutbound,
   resolvePending,
   sendFrame,
+  setupAttempts,
   showAgent,
   VALID_ID,
+  watchRental,
   type AgentSocketData,
 } from "./machine-state.ts"
 
@@ -60,7 +63,10 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
     return
   }
   if (t === "pong") {
-    showAgent(server, { seen: Date.now() })
+    if (!conn.welcomed || msg.at !== conn.lastPing) return
+    const seen = Date.now()
+    const metrics = machineMetrics(msg.metrics, conn.lastPing, seen)
+    showAgent(server, { seen, metrics })
     return
   }
 
@@ -71,12 +77,13 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
     conn.install = install
     conn.version = version
     conn.welcomed = true
+    setupAttempts.del(server)
     conn.updating = false
 
     const badWhy = msg.bad && typeof msg.bad === "object" && typeof (msg.bad as { why?: unknown }).why === "string"
       ? (msg.bad as { why: string }).why.slice(0, 300)
       : undefined
-    showAgent(server, { connected: true, seen: Date.now(), version, why: badWhy })
+    showAgent(server, { connected: true, seen: Date.now(), version, why: badWhy, metrics: undefined })
 
     const runSet = new Set(Array.isArray(msg.running) ? msg.running.filter((x): x is string => typeof x === "string") : [])
     const doneSet = new Set(Array.isArray(msg.done) ? msg.done.filter((x): x is string => typeof x === "string") : [])
@@ -90,7 +97,7 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
       else forget.push(id)
     }
 
-    sendFrame(conn, { t: "welcome", server, version: program().sha, want, forget })
+    sendFrame(conn, { t: "welcome", server, version: program().sha, want, forget, rental: watchRental(server) })
 
     for (const [id, p] of [...pending]) {
       if (p.server !== server) continue
@@ -100,8 +107,11 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
         // Still running or result about to stream via `want`.
       } else if (lostSet.has(id)) {
         resolvePending(id, { ok: false, out: "", err: "Connection closed while command was running.", lost: true })
+      } else if (p.sentAll) {
+        // A missing journal entry cannot rule out execution after a complete send.
+        resolvePending(id, { ok: false, out: "", err: "Connection closed without a command record.", lost: true })
       } else {
-        // Unknown on the same install id: guaranteed never started.
+        // Only an incomplete request proves that this command could not start.
         resolvePending(id, "never-started")
       }
     }
@@ -134,8 +144,6 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
     pumpOutbound(conn, o)
     if (o.sentAll && o.inFlight.size === 0) {
       conn.outbound.delete(id)
-      const p = pending.get(id)
-      if (p) p.ackedAll = true
     }
     return
   }

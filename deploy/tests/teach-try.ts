@@ -11,9 +11,9 @@ delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 process.on("exit", () => rmSync(home, { recursive: true, force: true }))
 
-const { get, save } = await import("../../src/store.ts")
+const { get, remove, save } = await import("../../src/store.ts")
 const { clearLimits, limited, spent } = await import("../../src/models.ts")
-const { finishTry, readTry, TIDY, tryAsk, tryTeach, tryTiming } = await import("../../src/teach-try.ts")
+const { finishTry, readTry, readTryOutcome, TIDY, tryAsk, tryTeach, tryTiming } = await import("../../src/teach-try.ts")
 
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
 
@@ -35,7 +35,7 @@ const answer = (parts: unknown) => `Here it is.\n\`\`\`json\n${JSON.stringify({ 
 
 // 1. The question.
 const q = tryAsk(p, "Make the intro video smaller")
-for (const text of ["only a trial", "use no tool", "change nothing", "Make the intro video smaller", "Allowed models:", "Encoding of media", sonnet, `{"small":false,"parts":[{"what":"","files":[],"rule":""}]}`])
+for (const text of ["only a trial", "use no tool", "change nothing", "Make the intro video smaller", "Allowed models:", "Encoding of media", sonnet, `{"small":false,"parts":[{"what":"","role":"builder","title":"","brief":"","done_means":"","files":[],"rule":""}]}`])
   need(q.includes(text), `The question must hold "${text}":\n${q}`)
 
 // 2. Good, broken and foreign answers.
@@ -53,8 +53,15 @@ need(many?.length === 6 && many[0]!.what.length === 90, "At most 6 parts of at m
 const instead = readTry(p, "Zzz", answer([{ what: "Qqq", model: deep, rule: "R3" }]))
 need(instead?.[0]?.model === opus && !instead[0].stands, JSON.stringify(instead))
 spent(opus, "Resets in 10m")
-const limit = readTry({ ...p, fallback: "auto" }, wish, answer([{ what: "Encode the video" }]))
-need(limit?.[0]?.model === sonnet && limit[0].stands?.why === "limit", JSON.stringify(limit))
+const automatic = { ...p, fallback: "auto" as const }
+const encode = answer([{ what: "Encode the video" }])
+const waiting = readTryOutcome(automatic, wish, encode)
+need(waiting.kind === "wait" && waiting.wait.cause === "room" && waiting.wait.owner === false,
+  `No eligible server means waiting without asking the owner: ${JSON.stringify(waiting)}`)
+save("server", { id: "alpha", on: true, ssh: null })
+const limit = readTry(automatic, wish, encode)
+need(limit?.[0]?.model === sonnet && limit[0].stands?.why === "limit", `Expected Sonnet to stand in: ${JSON.stringify(limit)}`)
+remove("server", "alpha")
 clearLimits()
 
 // 4. What is refused, and what is saved.

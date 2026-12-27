@@ -18,10 +18,10 @@
   pointer-events: auto;
   background: transparent;
   color: var(--silver);
-  translate: var(--dx, 0px) var(--dy, 0px);
+  transform-origin: 50% 42px;
   transform: scale(var(--party-scale));
   offset-rotate: 0deg;
-  offset-anchor: 50% 70%;
+  offset-anchor: 50% 42px;
   transition: offset-distance calc(var(--map-journey) / 16) ease-in-out;
 }
 .atlas-journey[data-west] .atlas-traveler { transform: scaleX(-1); }
@@ -40,19 +40,53 @@
   color: var(--text);
   font: bold var(--size-1)/1 var(--mono);
 }
-.atlas-party-tag {
+.atlas-journey-label {
   position: absolute;
   left: 50%;
   bottom: -10px;
   translate: -50% 0;
-  padding: 1px 4px;
+  padding: var(--space-hair) var(--space-1);
   border: 1px solid var(--seam-2);
   background: color-mix(in srgb, var(--ground) 90%, transparent);
   color: var(--text);
-  font: bold 10px/1.1 var(--mono);
+  font: bold var(--size-1)/1.1 var(--mono);
   white-space: nowrap;
   pointer-events: none;
   font-variant-numeric: tabular-nums;
+}
+/* The layout reserves room for the compact tag. Expand a lone party outside overview. */
+.atlas-world:not([data-overview]) .atlas-journey[data-roomy]:only-of-type .atlas-journey-label {
+  top: calc(100% + var(--space-half));
+  bottom: auto;
+  width: max-content;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 156px;
+  font-size: var(--size-1);
+  line-height: 1.25;
+}
+.atlas-journey-label[data-tone="run"] { border-left-color: var(--blood-bright); }
+.atlas-journey-label[data-tone="you"] { border-left-color: var(--gold); }
+.atlas-journey-label[data-tone="wait"] { border-left-color: var(--wait); }
+.atlas-journey-title,
+.atlas-journey-meta {
+  display: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atlas-journey-title {
+  font-weight: 600;
+  color: var(--text);
+}
+.atlas-journey-meta {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.atlas-world:not([data-overview]) .atlas-journey[data-roomy]:only-of-type :is(.atlas-journey-title, .atlas-journey-meta) {
+  display: block;
 }
 .atlas-party-detail {
   --card: min(260px, 100% - 12px);
@@ -218,14 +252,14 @@
 }
 .atlas-journey .atlas-traveler:first-child { z-index: 1; }
 .atlas-journey[data-size="1"] .atlas-traveler { width: 36px; height: 36px; }
-.atlas-journey[data-size="2"] .atlas-traveler { width: 32px; height: 32px; translate: 10px -3px; }
-.atlas-journey[data-size="2"] .atlas-traveler:first-child { translate: -10px 2px; }
+.atlas-journey[data-size="2"] .atlas-traveler { width: 32px; height: 32px; translate: 14px -6px; }
+.atlas-journey[data-size="2"] .atlas-traveler:first-child { translate: 0 2px; }
 .atlas-journey[data-size="3"] .atlas-traveler:first-child { translate: 0 5px; }
 .atlas-journey .atlas-traveler:nth-child(2) { translate: -16px -4px; }
 .atlas-journey .atlas-traveler:nth-child(3) { translate: 16px -4px; }
-.atlas-journey:has(:nth-child(4)) .atlas-traveler:first-child { translate: 0 8px; }
-.atlas-journey:has(:nth-child(4)) .atlas-traveler:nth-child(2) { translate: -17px 5px; }
-.atlas-journey:has(:nth-child(4)) .atlas-traveler:nth-child(3) { translate: 17px 5px; }
+.atlas-journey:has(.atlas-traveler:nth-child(4)) .atlas-traveler:first-child { translate: 0 8px; }
+.atlas-journey:has(.atlas-traveler:nth-child(4)) .atlas-traveler:nth-child(2) { translate: -17px 5px; }
+.atlas-journey:has(.atlas-traveler:nth-child(4)) .atlas-traveler:nth-child(3) { translate: 17px 5px; }
 .atlas-journey .atlas-traveler:nth-child(n+4) { translate: 0 -11px; z-index: -1; }
 .atlas-journey .atlas-traveler:nth-child(5) { translate: -16px -11px; }
 .atlas-journey .atlas-traveler:nth-child(6) { translate: 16px -11px; }
@@ -271,6 +305,7 @@
 @keyframes partyFrames {
   to { transform: translateX(calc(var(--pose) - 33.333333%)); }
 }
+.atlas-journey[data-snap],
 .atlas-journey[data-held],
 .atlas-journeys[data-strength="none"] .atlas-journey,
 .atlas[data-hidden] .atlas-journey,

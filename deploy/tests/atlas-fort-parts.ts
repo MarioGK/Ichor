@@ -47,4 +47,29 @@ for (const [slot, stages] of [[-1, [0, 1, 2, 4, 6, 10, 16, 25, 50, 100, 150, 200
     assert.equal(pixelFort(slot, 5, "run", true, false, 20, kit), pixelFort(slot, 5, "run", true), "Door lights align with every gate")
   }
 }
-console.log("All 672 upgrades keep flags in frame. Four styles preserve outlines and illuminated gates.")
+
+// Victorian vampire palette anchors, gold exclusivity, Gothic features, and non-Atlas isolation.
+const decorativeGold = ["#ffd878", "#ffe491", "#ffe3ac", "#ffd27b", "#ffd78b", "#ffbd69", "#ffce70"]
+for (const [slot, stage, delivered] of [[-1, 1, 0], [-1, 8, 200], [0, 1, 0], [0, 5, 100]] as const) {
+  for (const { id: realm } of realmStyles) {
+    const svg = pixelFort(slot, stage, "calm", false, false, delivered, fortParts("vampire-" + slot, realm))
+    for (const anchor of ["#10090f", "#32101c", "#710f26", "#bb203b"]) {
+      assert.ok(svg.includes(`fill="${anchor}"`), `Atlas ${realm} slot ${slot} stage ${stage} missing anchor ${anchor}`)
+    }
+    for (const gold of decorativeGold) {
+      assert.ok(!svg.includes(`fill="${gold}"`), `Decorative gold ${gold} leaked into calm Atlas fort (${realm}, slot ${slot}, stage ${stage})`)
+    }
+    // Narrow Gothic lancet windows are 1x3 slits in crimson rather than amber blocks.
+    assert.ok(/fill="#bb203b" d="[^"]*h1v3h-1Z/.test(svg), `Expected narrow crimson lancet slits in slot ${slot} stage ${stage}`)
+    // Tall iron finial extends 1px wide above the crown or flagpole.
+    assert.ok(/fill="#10090f" d="[^"]*h1v(4|10)h-1Z/.test(svg), `Expected wrought-iron finial or flagpole in slot ${slot} stage ${stage}`)
+  }
+  const owner = pixelFort(slot, stage, "you", false, false, delivered, fortParts("vampire-" + slot))
+  assert.ok(owner.includes('fill="#ffce70"'), "Owner attention banner must remain gold")
+  assert.ok(owner.includes('fill="#bb203b"'), "Owner fort keeps crimson Gothic details")
+}
+// Non-Atlas previews (gate & menu) retain the original base fort palette without Atlas kit anchors.
+const base = pixelFort(-1, 5, "run")
+assert.ok(base.includes('fill="#190f21"') && base.includes('fill="#ffbd69"'), "Non-Atlas fort keeps its original appearance")
+assert.ok(!base.includes('fill="#10090f"'), "Atlas ink must stay scoped to kit rendering")
+console.log("All 672 upgrades keep flags in frame. Four styles preserve outlines and illuminated gates. Gothic palette and gold exclusivity verified.")

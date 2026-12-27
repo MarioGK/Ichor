@@ -11,7 +11,7 @@ import { escapeTarget, resolveView } from "./atlas/route.ts"
 import { markChatSeen } from "./atlas/seen.ts"
 import { CiteGoneBanner, CiteLayer, registerCiteHandler, type CiteTarget } from "./cite.tsx"
 import { Feast } from "./effects.tsx"
-import { Files } from "./filecard.tsx"
+import { Files } from "./file-host.tsx"
 import { Gate, NoGod, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
 import { Button, TipAnnouncer, ToastStack } from "./game/kit.tsx"
 import { later, loadRest, quiet } from "./game/later.tsx"
@@ -379,7 +379,7 @@ function App() {
 
   return <>
   <NoticesHost />
-  <div className="app" data-page={page} data-view={view} data-pending={switching || route !== viewRoute || undefined}>
+  <div key={me?.id} className="app" data-page={page} data-view={view} data-pending={switching || route !== viewRoute || undefined}>
     <Menu route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {mainContent}
     {showBoard && !waitingNew && <aside aria-label="Quest board"><Board project={project} view={viewRoute.view} quest={viewRoute.quest} /></aside>}

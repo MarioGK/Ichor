@@ -148,6 +148,16 @@ for (const id of ["queued-limit", "queued-room", "queued-start"]) {
   }
   await attempts(11)
   assert.equal(get("message", chat)?.note, "open")
+  if (id === "queued-room") {
+    for (const key of [id, other]) {
+      assert.equal(quest(key).help?.state, "looking")
+      assert.equal(note(key).note, "open")
+      assert.equal(needsYou(quest(key)), false)
+    }
+    assert.deepEqual(replies(id), [])
+    console.log("Both capacity waits remained queued without a question after 40 ticks")
+    continue
+  }
   assert.equal(replies(id).length, 2)
   assert.equal(get("message", fixChatId(other, stale.wake!.n)), undefined)
   for (const key of [id, other]) {
@@ -163,7 +173,7 @@ for (const id of ["queued-limit", "queued-room", "queued-start"]) {
   assert.equal(replies(id).length, 3)
   assert.ok(replies(id).some(m => m.id.startsWith(`waits-${chat}-`)))
 }
-console.log("Older chat kept its notice and both current wakes asked once under model, server and T3 blocks.")
+console.log("Older chat kept its notice and both current wakes asked once under model and T3 blocks.")
 
 fixture("missing", "")
 await ticks("missing")
@@ -285,7 +295,7 @@ for (const id of ["fresh", "reused"]) {
     await ticks(id)
     waiting(id, /server.*room/i, 1, now)
   } else {
-    save("project", { ...project(id), god: { server: "beta-gods", model, thread: id, link: "l", started: now - 10, ended: now } })
+    save("project", { ...project(id), god: { server: "beta-gods", model, thread: id, link: "l", started: now - 10, ended: now, told: { abilities: [], quests: {}, memory: {}, routines: {}, leaders: {}, gods: {}, routing: "", folder: "" } } })
     spent(model)
     await ticks(id)
     waiting(id, /model.*limit/i, 1, now)

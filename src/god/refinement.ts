@@ -71,6 +71,8 @@ const NO_CREATION = new RegExp(String.raw`${ROUTING_START}${NEGATION}\s+(?:${CRE
 
 function separateRequest(raw: string): boolean {
   return [
+    // The numbered quests in a repair request describe where the bug occurred.
+    new RegExp(String.raw`(?<!\b${NEGATION} )\b${CREATE}\s+(?:a\s+)?(?:(?:new|separate|focused|dedicated|single)\s+)*(?:self[- ]?)?repair\s+quest\b${UI_AFTER}`, "i"),
     new RegExp(String.raw`(?<!\b${NEGATION} )\b(?:${CREATE}|add|track|log)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:(?:brand[- ])?new|separate|another|different|second|independent|own|its\s+own)\s+(?:separate\s+|new\s+)?(?:quest|wish|request|ticket)\b${UI_AFTER}`, "i"),
     new RegExp(String.raw`(?:^|[.!?]\s*)(?:new|separate|another|different|second)\s+(?:quest|wish|request)\b${UI_AFTER}`, "i"),
     new RegExp(String.raw`(?<!\b${NEGATION} )\b${CREATE}\s+(?:me\s+)?(?:a\s+|an\s+)?(?:quest|wish|request)\b${UI_AFTER}`, "i"),
@@ -91,7 +93,7 @@ function unrelatedReply(raw: string): boolean {
 
 type RefHit = { numbers: number[] }
 
-function explicitRefs(raw: string): RefHit[] {
+export function explicitRefs(raw: string): RefHit[] {
   const hits: RefHit[] = []
   for (const m of raw.matchAll(new RegExp(REF, "gi"))) {
     const numbers = [...new Set([...m[0].matchAll(/\d+/g)].map(x => Number(x[0])).filter(n => Number.isInteger(n) && n > 0))]

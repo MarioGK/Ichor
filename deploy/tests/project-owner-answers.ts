@@ -34,7 +34,9 @@ try {
     id, name: id, url: "https://example.invalid/p", branch: "main", rule: "any", servers: [], push: "ask",
     models: { god: "m", leader: "m", party: "m", judge: "m", helper: "m" }, members: [scoped.id, member.id],
   })
-  const p = project("one"), other = project("two")
+  const p = project("bryta"), ichor = project("ichor"), other = project("member-only"), outside = project("unrelated")
+  removePerson(global, outside.id, scoped.id)
+  const { view } = await import("../../src/shared.ts")
   const role = (value: "owner" | "member") => setProjectRole(global, p.id, scoped.id, value, get("project", p.id)!.peopleRev ?? 0)
   save("server", { id: "local", ssh: null, on: true })
   const wakes: string[] = [], sent: string[] = []
@@ -43,12 +45,12 @@ try {
     patient: async r => ({ state: "done", text: "done", link: r.link }),
     tellRun: async (r, body, keep, opts) => {
       const words = await body()
-      assert.ok(words && await opts?.guard?.())
+      assert.ok(typeof words === "string" && words && await opts?.guard?.())
       sent.push(words)
       keep({ ...r, started: Date.now() })
       return true
     },
-    bring: async () => "", halt: async () => {}, settle: async () => {}, over: r => ({ ...r, ended: Date.now() }),
+    voiceTurn: async (_r, _project, _ids, format) => format(""), halt: async () => {}, settle: async () => {}, over: r => ({ ...r, ended: Date.now() }),
     fresh: q => get("quest", q.id), tasksOf: () => [], serverOf: r => get("server", r.server),
     wakeQuest() {}, wakeTask() {}, clearLook() {}, clearTaskWait() {}, branchOf: () => "main",
     hash: oa.contentHash, message: String, quietMs: 1000,
@@ -69,7 +71,11 @@ try {
     if (!me.owner) allow(me, "answer", input)
     return oa.runWithOwnerSocket(me, "answer", { ...input, project: get("quest", target.quest)!.project }, () => orders.answer(input))
   }
-  const pending = ask("other")
+  const pending = ask("other"), sensitive = ask("delete")
+  setProjectRole(global, ichor.id, scoped.id, "owner", 0)
+  assert.equal(view(scoped, "project", get("project", ichor.id)!)?.projectOwner, true)
+  assert.equal(view(scoped, "project", get("project", outside.id)!), undefined)
+  assert.equal(view(scoped, "quest", get("quest", sensitive.quest)!)?.questions, undefined)
   assert.throws(() => submit(scoped, pending, "Yes"))
   role("owner")
   assert.throws(() => submit(member, pending, "Yes"))
@@ -83,6 +89,10 @@ try {
 
   async function race(target: Target, winner: Me, text: string) {
     const loser = winner === global ? scoped : global
+    for (const actor of [global, scoped]) {
+      const visible = view(actor, "quest", get("quest", target.quest)!)
+      assert.ok(visible?.questions?.some(q => q.id === target.question && q.state === "open"))
+    }
     // Both sockets pass dispatch while the question is open. Resume in both possible orders.
     const results = await Promise.allSettled([winner, loser].map(async me => {
       const input = { ...target, text: me === winner ? text : "No" }
@@ -109,7 +119,7 @@ try {
     assert.equal(receipt.value_hash, oa.contentHash(text.trim()))
     if (winner === scoped) {
       assert.equal(receipt.action, "project.answer")
-      assert.equal(oa.directAnswerActor(answer.ownerAction!), undefined)
+      assert.equal(oa.directAnswerActor(answer.ownerAction!, get("quest", target.quest)!, answer, text.trim()), undefined)
       assert.equal(oa.verifiedQuestAnswer(target.quest, target.question), undefined)
     }
     const before = sent.length
@@ -119,6 +129,7 @@ try {
     assert.ok(sent[before]!.includes(text.trim()))
   }
   await race(pending, scoped, "  Proceed  ")
+  await race(sensitive, global, "Delete the selected item")
   await race(ask("live"), global, "Release")
   await race(ask("money"), scoped, "Approve this estimate")
   await race(ask("delete"), scoped, "Delete this quest")

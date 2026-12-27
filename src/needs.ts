@@ -35,11 +35,19 @@ const inboxUrl = (id: string) => `/#inbox/${encodeURIComponent(id)}`
 
 export function settlesAsk(answer: Message, ask: Message, byId: ReadonlyMap<string, Message>): boolean {
   if (answer.project !== ask.project) return false
+  // Private requests never use the shared project-answer receipt or implicit chat settlement.
+  if (ask.notice) {
+    return ask.notice.kind === "request" && answer.from === "you" && !answer.projectAnswerTo
+      && !answer.hops && !answer.other && answer.at > ask.at && answer.re?.from === "god"
+      && answer.re.message === ask.id && (answer.re.project === undefined || answer.re.project === ask.project)
+  }
   if (answer.projectAnswerTo) return answer.projectAnswerTo === ask.id
   if (answer.at <= ask.at) return false
   const ref = answer.re?.message
+  if (answer.re?.project && answer.re.project !== ask.project) return false
   if (!ref || ref === ask.id) return true
   const other = byId.get(ref)
+  if (other && other.project !== ask.project) return false
   return other?.from !== "god" || other.asks !== true
 }
 
@@ -168,7 +176,7 @@ function personAt(q: Quest): number {
 function questNeedAt(q: Quest, kind: QuestNeedKind, messageById?: Map<string, Message>): number {
   if (kind === "question") {
     const msg = q.help ? messageById?.get(`fix-${q.id}-${q.help.n}`) : undefined
-    return msg?.at ?? q.help?.case?.since ?? q.at
+    return (msg?.project === q.project ? msg.at : undefined) ?? q.help?.case?.since ?? q.at
   }
   const want = kind === "plan" ? "planned" : kind === "ready" ? "passed" : kind === "stuck" ? "stuck" : "waits"
   return q.events?.findLast(e => e.what === want)?.at ?? q.at
@@ -258,7 +266,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
   const messageById = new Map(x.messages.map(m => [m.id, m]))
   const tasks = x.tasks ?? []
 
-  const isArchivedPlace = (projectId: string) => Boolean(projectById.get(projectId)?.archived)
+  const isArchivedPlace = (projectId: string) => !projectById.has(projectId) || Boolean(projectById.get(projectId)?.archived)
   const isOwnerUser = (by?: string) => !by || by === "owner" || userById.get(by)?.role === "owner"
   const isPerson = (m: Message) =>
     m.from === "you" && !m.wake && !m.habit && !m.todo && !m.back && !(m.by && projectById.has(m.by))
@@ -394,8 +402,9 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
   if (RULE.doc.message.yes && x.messages.length > 0) {
     // Group person messages per chat in chronological order for fast settling & last-person checks.
     const personByChat = new Map<string, Message[]>()
-    for (const m of x.messages) {
-      if (!isPerson(m) || (!m.projectAnswerTo && messageById.get("status-" + m.id)?.from === "god")) continue
+    for (const m of messageById.values()) {
+      const status = messageById.get("status-" + m.id)
+      if (m.notice || !isPerson(m) || (!m.projectAnswerTo && status?.project === m.project && status.from === "god")) continue
       const ck = m.project
       const list = personByChat.get(ck)
       if (list) list.push(m)
@@ -406,9 +415,11 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
     const emittedNotes = new Set<string>()
     const waitsByNote = new Map<string, { firstAt: number; latest: Message }>()
 
-    for (const m of x.messages) {
+    for (const m of messageById.values()) {
       if (isArchivedPlace(m.project)) continue
       if (x.member && (m.ownerOnly || !projectById.has(m.project))) continue
+      if (m.notice && (m.from !== "god" || m.ownerOnly !== true || m.notice.kind !== "request"
+        || m.asks !== true || m.to || m.about || m.other)) continue
 
       // Unread failed person note
       if (isPerson(m) && m.note === "open" && m.state === "failed") {
@@ -438,7 +449,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       if (m.about) {
         if (x.member) continue
         const target = messageById.get(m.about)
-        if (!target || target.note !== "open" || target.state === "failed") continue
+        if (!target || target.project !== m.project || target.note !== "open" || target.state === "failed") continue
         if (isArchivedPlace(target.project)) continue
         const prev = waitsByNote.get(m.about)
         if (!prev) {

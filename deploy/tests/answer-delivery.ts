@@ -366,14 +366,14 @@ const forgetMemoryAuthed = (projId: string, memoryId: string) => {
   // Duplicate correction rejected.
   assert.equal(ask.answerQuestion(qCorr.id, cAuto.question.id, "Table", "owner", undefined, corrNote.id).ok, false)
 
-  // Non-owner reply to settled-* is refused.
-  const guestNote = god.wish(p, {
-    text: "List",
-    by: guestUser.id,
-    re: { message: `settled-${cAuto.question.id}`, from: "god", text: "Answered" },
-  })
+  // The private notice is rejected at reply resolution, before a guest note can be queued.
+  const { say, BAD_REPLY } = await import("../../src/shared.ts")
+  const guestId = "guest-correction"
+  await assert.rejects(say({ id: guestUser.id, owner: false, session: "guest" }, {
+    id: guestId, project: p.id, text: "List", media: [], re: { message: `settled-${cAuto.question.id}` },
+  }), { message: BAD_REPLY })
+  assert.equal(store.get("message", guestId), undefined)
   assert.equal(store.get("quest", qCorr.id)!.questions![0]!.answer, "Table", "Guest cannot correct settled repeat")
-  assert.equal(guestNote.note, "done")
 
   // Secret-looking reply to settled-* is shielded.
   const secNote = ownerWish(p, {
@@ -460,11 +460,11 @@ process.exit(1)
       if (!body) return false
       sentAnswersFlag = opts?.answers
       assert.ok(opts?.guardAsk === "leader", "Correction follow-up must guard against unrelated pending tool requests")
-      assert.ok(body.includes("Correction from the owner") && body.includes("Table"))
+      assert.ok(typeof body === "string" && body.includes("Correction from the owner") && body.includes("Table"))
       keep({ ..._r, started: Date.now(), seenCount: 1 })
       return true
     },
-    bring: async () => "",
+    voiceTurn: async (_r, _project, _ids, format) => format(""),
     halt: async () => {},
     settle: async () => {},
     over: r => ({ ...r, ended: Date.now() }),

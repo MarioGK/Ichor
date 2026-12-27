@@ -43,6 +43,12 @@ export type CathedralLayout = {
   fallback: boolean
 }
 
+/** The last step ends at row 69 of the 64 × 72 viewBox. The image uses object-fit: contain. */
+export function cathedralGate({ box, art }: CathedralLayout): { x: number; y: number } {
+  const scale = Math.min(art.w / 64, art.h / 72)
+  return { x: box.x + art.x + art.w / 2, y: box.y + art.y + art.h / 2 + 33 * scale }
+}
+
 export function cathedralSummary(reviews: readonly CathedralReview[] = []): CathedralSummary {
   let active = 0
   let waiting = 0
@@ -303,33 +309,37 @@ export function cathedralLayout(layout: WorldLayout): CathedralLayout {
 
 function placeCathedral(layout: WorldLayout, beside: boolean): CathedralLayout {
   const compact = layout.size === "tight"
-  const font = compact ? 12 : 13
+  // The grid can shrink the entire world. Keep its landmark readable and tappable at the fitted scale.
+  const font = Math.max(compact ? 12 : 13, Math.ceil(12 / layout.fit.z))
   const lineH = font + 4
   const border = 1
   const w = Math.max(84, Math.ceil(textWidth("Cathedral", font)) + 18)
-  const h = Math.max(44, lineH * 2 + 12)
+  const h = Math.max(Math.ceil(44 / layout.fit.z), lineH * 2 + 12)
 
   // Strictly secondary to the Citadel's art height.
   const maxArtH = compact ? 54 : 74
   const scaled = Math.round(layout.citadel.art.h * 0.74)
   const underCitadel = layout.citadel.art.h > 36 ? layout.citadel.art.h - 4 : layout.citadel.art.h
-  const fitHeight = Math.max(32, layout.height - h - 10)
+  // Leave room for the road to turn into the steps above the opaque label.
+  const apron = 10
+  const fitHeight = Math.max(32, layout.height - h - apron - 10)
   const artH = beside ? 32 : Math.max(32, Math.min(scaled, maxArtH, underCitadel, fitHeight))
   const artW = Math.round(artH * (64 / 72))
   const art: Box = beside
-    ? { x: -artW, y: h - artH, w: artW, h: artH }
-    : { x: Math.round((w - artW) / 2), y: -artH, w: artW, h: artH }
+    ? { x: -artW, y: h - artH - apron, w: artW, h: artH }
+    : { x: Math.round((w - artW) / 2), y: -artH - apron, w: artW, h: artH }
   const body: Box = { x: 4, y: 4, w: w - 8, h: h - 8 }
 
   const span = beside ? w + artW : Math.max(w, artW)
-  const above = beside ? 0 : artH
+  const above = beside ? 0 : artH + apron
   const tall = h + above
 
   const hasSky = layout.citadel.art.y < 0
   const sky = hasSky ? skyline(layout.width, layout.height + CONTROLS_H) : undefined
+  const grid = !hasSky && beside
   const hard: Box[] = [
     cardBounds(layout.citadel, 6),
-    ...layout.cities.map(city => cardBounds(city, beside ? 2 : 4)),
+    ...layout.cities.map(city => cardBounds(city, grid ? 0 : beside ? 2 : 4)),
   ]
   if (sky) hard.push(sky.sun)
 
@@ -340,7 +350,8 @@ function placeCathedral(layout: WorldLayout, beside: boolean): CathedralLayout {
 
   const maxX = Math.max(4, layout.width - span - 4)
   const maxY = Math.max(4, layout.height - tall - 4)
-  const minY = sky ? Math.max(4, Math.min(sky.ground - above, maxY)) : 4
+  // A compact grid can leave exactly one 44px row beside the northern city.
+  const minY = sky ? Math.max(4, Math.min(sky.ground + 5 - (art.y + above + art.h), maxY)) : grid ? 1 : 4
 
   const clampX = (x: number) => Math.round(Math.min(maxX, Math.max(4, x)))
   const clampY = (y: number) => Math.round(Math.min(maxY, Math.max(minY, y)))

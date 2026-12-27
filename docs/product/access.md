@@ -4,7 +4,15 @@
 
 ## Sharing a workspace
 
-The global owner or a project Owner adds an email under the workspace’s **People** settings. A known verified account can join immediately. Otherwise the invitation waits for sign-in with the verified address. Either can cancel a pending invite or remove a Member. Project Owners cannot remove themselves, another Owner or the global owner. Removal also cuts access on open pages.
+Open the workspace you want to share, then go to **Settings → People**. The global owner and project Owners can invite people here. Everyone who joins can read the shared chat from the first message.
+
+1. Enter the email address the person uses to sign in. Invitations default to **Member**. Only the global owner can choose **Owner** to give someone responsibility for this project.
+2. Check the address, project and role before confirming. A known verified account can join immediately. Otherwise the invitation stays pending until the person signs in with that verified address. They then receive the invited role.
+3. If the address is wrong, cancel the pending invitation. If the person has already joined, remove their access instead.
+
+- **Members** can see who belongs to the workspace. They cannot see other people’s account emails, pending invitations or management controls.
+- **Project Owners** can see project roles and pending Member invitations. They can invite Members, cancel Member invitations and remove Members unless they have a pending Owner invitation. They cannot remove themselves, another Owner or the global owner.
+- **The global owner** can also see account emails and pending Owner invitations, and choose roles. Only the global owner can cancel a pending Owner invitation. A project Owner cannot replace it with a Member invitation.
 
 | Audience | What to expect |
 | --- | --- |
@@ -13,19 +21,33 @@ The global owner or a project Owner adds an email under the workspace’s **Peop
 | Project Owner | Member access plus managing Members, answering questions and approving releases in that project. |
 | Global owner | All projects, Owner assignments, repository and live policy, private files, schedules, to-dos, agent transcripts, full Inbox and credentials. |
 
-Sharing exposes earlier chat too. Keep secrets in the appropriate settings. Each person has their own drafts and read positions. A member speaks through a separate God thread with restricted context. The shared conversation carries messages between the threads. Private instructions, machine addresses and keys stay out of member context.
+Keep secrets in the appropriate settings. Each person has their own drafts and read positions. A member speaks through a separate God thread with restricted context. The shared conversation carries messages between the threads. Private instructions, machine addresses and keys stay out of member context.
 
 ## Project ownership
 
-Several Members can be Owners of the same project. Only the permanent global owner can grant or revoke that role. The global owner always has access and cannot be demoted or removed. Project ownership gives no authority over other workspaces, credentials, infrastructure or global administration.
+Several people can be Owners of the same project. Only the permanent global owner can grant or revoke that role. The global owner always has access and cannot be demoted or removed, so every project keeps at least one Owner. Project ownership gives no authority over other workspaces, credentials, infrastructure or global administration.
 
-Role changes are available through the [live order](../../src/orders/people.ts) only. Settings has no role selector yet. The global owner approved Member management and [release approval](delivery.md#release) within each owned project. For Bryta, the global owner explicitly approved Rafael answering **all** Bryta questions alongside the global owner, including sensitive approvals. Q32 handles the account assignments. Access follows the saved project role, never an email exception.
+In **Settings → People**, find the person and check their current role. To promote a Member, choose **Owner**. To keep them in the workspace while ending their Owner permissions, choose **Member**. To end access entirely, remove them. Only the global owner can remove a project Owner. Check the person, project and intended change in the confirmation before you proceed.
+
+If the server rejects a change because the list has changed, refresh **People**. Check the current role or pending invitation again. If the change is still needed, select it again and confirm. An invitation may already have been accepted.
+
+The global owner approved Member management and [release approval](delivery.md#release) within each owned project. For Bryta, the global owner explicitly approved Rafael answering **all** Bryta questions alongside the global owner, including sensitive approvals. Q32 handles the account assignments. Access follows the saved project role, never an email exception.
 
 Promotion makes [pending and new questions](recovery.md#work-needs-a-person) available immediately. Demotion removes the extra controls and scoped Inbox access for that project while keeping Member access. Removal ends workspace access. These changes apply across open pages. After a reconnect or server restart, current saved roles determine access. The server refuses replies and release approvals sent with revoked permissions.
 
-Send `people.role` with exactly the workspace ID (`project`), an existing Member’s account ID (`user`), `role` (`owner` or `member`) and the current `peopleRev` (a nonnegative safe integer). The global owner’s project record holds the private `owners` list and revision. Missing values mean an empty list and revision zero. If the revision is stale, reload the project, review who still belongs and submit the intended change with the new revision.
+Reinviting a former Owner defaults to Member. To restore ownership, the global owner must choose Owner again. To change a pending role, cancel the invitation and invite the person again. If they have already joined, change their role in People.
 
-Choosing `member` removes ownership and keeps membership. Only the global owner can remove a project Owner, ending both roles. Inviting them back restores membership only. The [access rules](../../src/access.ts) and [socket tests](../../deploy/tests/rights.ts) cover these changes and conflicting requests.
+### How the server checks a role change
+
+The server checks each change against the current project. Invitations, cancellations and removals accept the current `peopleRev`. An Owner invitation requires it. With `people.add`, omitting `role` means Member. The server stores pending Owner addresses in `expectedOwners` until verified sign-in or cancellation. Older invitations without this field grant Member access.
+
+The global owner can also send `people.inviteOwner` with exactly `project`, `email` and the current `peopleRev`. This can upgrade a pending Member invitation or promote a verified Member. A current verified session adds the account to both `members` and `owners` immediately. Otherwise the address stays in `expected` and the global owner’s private `expectedOwners` list until [verified sign-in](../../src/auth.ts). Pending invitations give no extra access. Only the global owner can cancel an Owner invitation with `people.unadd` (project and email). See the [invitation checks](../../deploy/tests/project-owner-invite.ts) and [restart checks](../../deploy/tests/store.ts).
+
+The `people.role` order takes exactly the workspace ID (`project`), an existing Member’s account ID (`user`), `role` (`owner` or `member`) and the current `peopleRev` (a nonnegative safe integer). The server checks the global owner’s authority and rejects a stale revision. Missing `owners` and `peopleRev` values mean an empty list and revision zero.
+
+An old Owner entry for someone who has left gives them no access. The next membership or role change drops that entry in the same write, advancing the revision once. Rejected requests and choosing the current role leave the record untouched.
+
+See the [People controls](../../src/web/settings/tabs/people.tsx), [server orders](../../src/orders/people.ts) and [access rules](../../src/access.ts). Focused checks cover [invitations and membership](../../deploy/tests/people.ts), [People and release controls](../../deploy/tests/project-owner-controls.ts), [conflicting requests](../../deploy/tests/rights.ts) and [live revocation and restart](../../deploy/tests/project-owner-live.ts).
 
 ## When a control is missing
 
@@ -43,4 +65,4 @@ See the [quest resolver](../../src/quest-ref.ts), [API routes](../../src/main.ts
 
 Check the route, [order and action rules](../../src/rights.ts), handler and [outgoing member fields](../../src/member.ts) together. Scope a member order to its target and permitted fields. New document fields stay hidden until allowed. Apply the same boundary to initial state, live updates, history, search and attached content. Keep credentials in [private storage](../../src/private-store.ts).
 
-See the [People controls](../../src/web/settings/tabs/people.tsx) and [People and release checks](../../deploy/tests/project-owner-controls.ts). The [access implementation](../../src/access.ts) and [running-server test](../../deploy/tests/rights.ts) cover these boundaries. Try a second workspace with a unique name, then revoke membership with the first page open. Check that neither private data nor further updates cross the boundary.
+Try a second workspace with a unique name, then revoke membership with the first page open. Check that neither private data nor further updates cross the boundary.

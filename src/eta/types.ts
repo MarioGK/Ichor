@@ -106,6 +106,10 @@ export type EtaModelOpts = {
 }
 
 export type EstimateEtaOpts = {
+  estimationVersion?: Forecast["estimationVersion"]
+  /** Minutes already charged outside this quest for concurrent blockers. */
+  admission?: import("./schedule.ts").Admission
+  retryUntil?: number
   /** Allow pre-plan states (posted, planning) and missing task docs (used by status.ts eta()). */
   allowPrePlan?: boolean
   /** Allow waiting/owner-first states (asking, push?, wants, behind, open waits; used by status.ts eta()). */
@@ -143,6 +147,10 @@ export type AsOfResult = {
 }
 
 export type Forecast = {
+  estimationVersion?: "baseline" | "corrected"
+  /** Total concurrent turns, or current additional worker capacity from dispatch. */
+  slots?: number
+  freeSlots?: number
   project?: string
   count: number
   chosen: WayId

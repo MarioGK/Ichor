@@ -10,6 +10,7 @@ import { can } from "../rights.ts"
 import { isRentWait } from "../rent-words.ts"
 import { caseLookingLine } from "../slow-words.ts"
 import type { Cause, Who } from "../history.ts"
+import type { EtaPresentation } from "./eta.ts"
 import type {
   Happened,
   MergeFrom,
@@ -107,6 +108,8 @@ export type QuestEta = {
   text: string
   stepText?: string
   short?: string
+  presentation?: EtaPresentation
+  shortPresentation?: EtaPresentation
   longer?: string
 }
 
@@ -170,9 +173,14 @@ export type SpaceLineInput = {
 export const WAIT_PLACE = "Waits for free memory on the servers."
 /** Exact `why` text (and shown sentence) while finished work waits until a server is free to compile and test it. */
 export const WAIT_SHOP = "Waits for its turn to be compiled and tested."
+export const WORKER_QUEUE = "The original worker has no matching launch. Returning to the queue."
+export const workerChecking = (why?: string) =>
+  /^Checking whether the agent started on (?:[\w.-]+|the original server)\. Waiting for a matching thread before continuing\.$/.test(why ?? "")
+
 /** Our own fixed sentences about a place, which may be shown as they are. */
 export const plainRoom = (why: string | undefined): why is string =>
-  /^Checking whether the agent started on [\w.-]+\. Waiting for a matching thread before continuing\.$/.test(why ?? "")
+  workerChecking(why)
+  || why === WORKER_QUEUE
   || why === WAIT_PLACE
   || why === WAIT_SHOP
   || !!why?.startsWith(TURN_WAIT)

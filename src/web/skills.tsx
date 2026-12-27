@@ -25,7 +25,6 @@ export const SKILL_STATE_WORD: Record<SkillOn["state"], string> = {
   different: "Different",
   missing: "Missing",
   waiting: "Waits for you",
-  "not-allowed": "Not for rented machines",
   unknown: "Not known",
 }
 
@@ -42,7 +41,7 @@ const quietStates = new Set(["Asleep.", "Starting...", "Off.", "Offline."])
 /** A missing observation on an unavailable machine is not a difference. */
 export function isSkillSameEverywhere(row: SkillRow, away?: ReadonlySet<string>): boolean {
   if (!row.library || !row.accepted || row.bad || row.waiting) return false
-  return row.on.every(o => o.state === "same" || o.state === "not-allowed"
+  return row.on.every(o => o.state === "same"
     || (o.state === "unknown" && away?.has(o.server)))
 }
 
@@ -186,77 +185,6 @@ function SkillTextPreview({
   )
 }
 
-function WhereChoice({
-  row,
-  disabled,
-  confirming,
-  onAskRented,
-  onCancelRented,
-  onSetWhere,
-}: {
-  row: SkillRow
-  disabled?: boolean
-  confirming: boolean
-  onAskRented: () => void
-  onCancelRented: () => void
-  onSetWhere: (to: "own" | "rented") => void
-}) {
-  if (!row.library || !row.accepted || row.bad) return null
-  const current = row.to === "rented" ? "rented" : "own"
-  return (
-    <div className="sk-where">
-      <div className="sk-where-group" role="group" aria-label={`Where ${row.name} may go`}>
-        <button
-          type="button"
-          className="sk-where-btn"
-          aria-pressed={current === "own"}
-          disabled={disabled}
-          onClick={() => {
-            onCancelRented()
-            if (current !== "own") onSetWhere("own")
-          }}
-        >
-          Own servers only
-        </button>
-        <button
-          type="button"
-          className="sk-where-btn"
-          aria-pressed={current === "rented"}
-          disabled={disabled}
-          onClick={() => {
-            if (current === "rented") return
-            onAskRented()
-          }}
-        >
-          Rented machines too
-        </button>
-      </div>
-      {confirming && current === "own" && (
-        <div className="sk-where-confirm" role="region" aria-label={`Allow ${row.name} on rented machines`}>
-          <p>Rented machines too copies this skill to rented Agent 37 machines outside your own servers. Only allow skills with no private details.</p>
-          <div className="sk-actions">
-            <Button
-              kind="you"
-              size="sm"
-              disabled={disabled}
-              onClick={() => {
-                onCancelRented()
-                onSetWhere("rented")
-              }}
-            >
-              Allow on rented machines
-            </Button>
-            <Button kind="quiet" size="sm" onClick={onCancelRented}>Cancel</Button>
-          </div>
-        </div>
-      )}
-      {!confirming && current === "rented" && (
-        <p className="sk-where-note">Sent to your own servers and rented Agent 37 machines.</p>
-      )}
-    </div>
-  )
-}
-
 function TakeControl({
   row,
   sources,
@@ -296,7 +224,7 @@ function TakeControl({
       ) : active && (
         <div className="sk-take-confirm" role="region" aria-label={`Take ${row.name} into the library`}>
           <p>
-            Take <strong>{row.name}</strong> from <strong>{active.server}</strong> into the library? It will be set to <strong>Own servers only</strong>.
+            Take <strong>{row.name}</strong> from <strong>{active.server}</strong> into the library? It will sync to all servers, including Agent 37 rentals.
           </p>
           {sources.length > 1 && (
             <label className="sk-take-pick">
@@ -329,13 +257,9 @@ function SkillCard({
   row,
   servers,
   disabled,
-  confirmWhere,
   takeOpen,
   takeBusy,
   takeError,
-  onAskRented,
-  onCancelRented,
-  onSetWhere,
   onOpenTake,
   onCloseTake,
   onConfirmTake,
@@ -343,13 +267,9 @@ function SkillCard({
   row: SkillRow
   servers: SkillsView["servers"]
   disabled?: boolean
-  confirmWhere: boolean
   takeOpen: boolean
   takeBusy: boolean
   takeError?: string
-  onAskRented: () => void
-  onCancelRented: () => void
-  onSetWhere: (to: "own" | "rented") => void
   onOpenTake: () => void
   onCloseTake: () => void
   onConfirmTake: (server: string, hash: string) => void
@@ -371,15 +291,6 @@ function SkillCard({
 
       {servers.length > 0 && <SkillDots row={row} servers={servers} />}
 
-      <WhereChoice
-        row={row}
-        disabled={disabled}
-        confirming={confirmWhere}
-        onAskRented={onAskRented}
-        onCancelRented={onCancelRented}
-        onSetWhere={onSetWhere}
-      />
-
       <TakeControl
         row={row}
         sources={sources}
@@ -399,13 +310,9 @@ function SkillTable({
   rows,
   servers,
   disabled,
-  confirmWhereName,
   takeOpenName,
   takeBusyName,
   takeErrors,
-  onAskRented,
-  onCancelRented,
-  onSetWhere,
   onOpenTake,
   onCloseTake,
   onConfirmTake,
@@ -413,13 +320,9 @@ function SkillTable({
   rows: SkillRow[]
   servers: SkillsView["servers"]
   disabled?: boolean
-  confirmWhereName?: string
   takeOpenName?: string
   takeBusyName?: string
   takeErrors: Record<string, string>
-  onAskRented: (name: string) => void
-  onCancelRented: () => void
-  onSetWhere: (name: string, to: "own" | "rented") => void
   onOpenTake: (name: string) => void
   onCloseTake: () => void
   onConfirmTake: (name: string, server: string, hash: string) => void
@@ -434,7 +337,7 @@ function SkillTable({
               style={{ width: `clamp(88px, calc(${servers.length} * var(--dot-target) + var(--space-5)), 248px)` }}>
               Servers
             </th>
-            <th scope="col" className="sk-th-where">Where it may go</th>
+            <th scope="col" className="sk-th-take">Library</th>
           </tr>
         </thead>
         <tbody>
@@ -456,15 +359,7 @@ function SkillTable({
                 <td className="sk-td-state">
                   <SkillDots row={row} servers={servers} />
                 </td>
-                <td className="sk-td-where">
-                  <WhereChoice
-                    row={row}
-                    disabled={disabled}
-                    confirming={confirmWhereName === row.name}
-                    onAskRented={() => onAskRented(row.name)}
-                    onCancelRented={onCancelRented}
-                    onSetWhere={to => onSetWhere(row.name, to)}
-                  />
+                <td className="sk-td-take">
                   <TakeControl
                     row={row}
                     sources={sources}
@@ -503,14 +398,10 @@ export type SkillsContentProps = {
   takeBusy?: string
   takeErrors?: Record<string, string>
   takeNotice?: string
-  confirmWhere?: string
   onFilter?: (value: string) => void
   onLook?: () => void
   onRead?: (name: string) => void
   onAccept?: (name: string, hash: string) => void
-  onSetWhere?: (name: string, to: "own" | "rented") => void
-  onAskRented?: (name: string) => void
-  onCancelRented?: () => void
   onOpenTake?: (name: string) => void
   onCloseTake?: () => void
   onConfirmTake?: (name: string, server: string, hash: string) => void
@@ -532,14 +423,10 @@ export function SkillsContent({
   takeBusy,
   takeErrors = {},
   takeNotice,
-  confirmWhere,
   onFilter,
   onLook,
   onRead,
   onAccept,
-  onSetWhere,
-  onAskRented,
-  onCancelRented,
   onOpenTake,
   onCloseTake,
   onConfirmTake,
@@ -559,13 +446,9 @@ export function SkillsContent({
         rows={rows}
         servers={view?.servers ?? []}
         disabled={!canAct}
-        confirmWhereName={confirmWhere}
         takeOpenName={takeOpen}
         takeBusyName={takeBusy}
         takeErrors={takeErrors}
-        onAskRented={name => onAskRented?.(name)}
-        onCancelRented={() => onCancelRented?.()}
-        onSetWhere={(name, to) => onSetWhere?.(name, to)}
         onOpenTake={name => onOpenTake?.(name)}
         onCloseTake={() => onCloseTake?.()}
         onConfirmTake={(name, server, hash) => onConfirmTake?.(name, server, hash)}
@@ -578,13 +461,9 @@ export function SkillsContent({
             row={row}
             servers={view?.servers ?? []}
             disabled={!canAct}
-            confirmWhere={confirmWhere === row.name}
             takeOpen={takeOpen === row.name}
             takeBusy={takeBusy === row.name}
             takeError={takeErrors[row.name]}
-            onAskRented={() => onAskRented?.(row.name)}
-            onCancelRented={() => onCancelRented?.()}
-            onSetWhere={to => onSetWhere?.(row.name, to)}
             onOpenTake={() => onOpenTake?.(row.name)}
             onCloseTake={() => onCloseTake?.()}
             onConfirmTake={(server, hash) => onConfirmTake?.(row.name, server, hash)}
@@ -690,7 +569,7 @@ export function SkillsContent({
                     <h2 id="sk-waiting-head">Waiting for you</h2>
                     <span className="sk-count" data-tone="you">{grouped.waiting.length}</span>
                   </div>
-                  <p className="sk-sec-note">Skills proposed for the library go to no server until you accept them.</p>
+                  <p className="sk-sec-note">Accepting a skill shares it with all servers, including Agent 37 rentals. Keep private details out.</p>
                   <ul className="sk-waiting-list">
                     {grouped.waiting.map(row => {
                       const w = row.waiting!
@@ -785,7 +664,7 @@ export function SkillsContent({
                   </div>
 
                   <p className="sk-sec-note">
-                    Own servers only keeps skills on your own machines. Rented machines too also copies them to rented Agent 37 machines.
+                    Accepted skills sync to all servers, including Agent 37 rentals. Offline servers catch up when they reconnect.
                   </p>
 
                   {grouped.totalShown === 0 && (
@@ -849,7 +728,6 @@ export function SkillsPage({ live: propLive, onBack }: { live?: State; onBack?: 
   takeBusyRef.current = takeBusy
   const [takeErrors, setTakeErrors] = useState<Record<string, string>>({})
   const [takeNotice, setTakeNotice] = useState<string | undefined>(undefined)
-  const [confirmWhere, setConfirmWhere] = useState<string | undefined>(undefined)
 
   useEffect(() => {
     if (!owner) return
@@ -875,7 +753,7 @@ export function SkillsPage({ live: propLive, onBack }: { live?: State; onBack?: 
               delete next[nm]
               return next
             })
-            setTakeNotice(`Took ${nm} into the library (own servers only).`)
+            setTakeNotice(`Added ${nm} to the shared library. It will sync to all servers.`)
           }
         } else if (nm) {
           setTakeErrors(prev => ({ ...prev, [nm]: reply.skillTaken!.error || "Could not take this skill into the library." }))
@@ -928,11 +806,6 @@ export function SkillsPage({ live: propLive, onBack }: { live?: State; onBack?: 
     }
   }
 
-  const handleWhere = (name: string, to: "own" | "rented") => {
-    feel("switch")
-    order("skills.where", { name, to })
-  }
-
   const handleConfirmTake = (name: string, server: string, hash: string) => {
     feel("send")
     setTakeNotice(undefined)
@@ -965,14 +838,10 @@ export function SkillsPage({ live: propLive, onBack }: { live?: State; onBack?: 
       takeBusy={takeBusy}
       takeErrors={takeErrors}
       takeNotice={takeNotice}
-      confirmWhere={confirmWhere}
       onFilter={setFilter}
       onLook={handleLook}
       onRead={handleRead}
       onAccept={handleAccept}
-      onSetWhere={handleWhere}
-      onAskRented={name => setConfirmWhere(name)}
-      onCancelRented={() => setConfirmWhere(undefined)}
       onOpenTake={name => {
         setTakeNotice(undefined)
         setTakeOpen(name)

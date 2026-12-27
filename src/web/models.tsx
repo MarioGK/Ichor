@@ -208,6 +208,8 @@ export type ModelPickProps = {
   hideTriggerLimit?: boolean
   disabled?: boolean
   once?: boolean
+  /** Keep distinct account routes (such as OpenCode Go Flash proxies) instead of collapsing them. */
+  keepRoutes?: boolean
   className?: string
   catalog?: ModelsHook
   history?: Record<string, ModelStats>
@@ -283,6 +285,7 @@ export function ModelPick({
   hideTriggerLimit,
   disabled,
   once,
+  keepRoutes,
   className,
   catalog,
   history: historyOverride,
@@ -291,7 +294,7 @@ export function ModelPick({
   defaultOpen,
 }: ModelPickProps) {
   const fetched = useModels()
-  const supplied = useMemo(() => catalog && { ...catalog, models: modelChoices(catalog.models) }, [catalog])
+  const supplied = useMemo(() => catalog && (keepRoutes ? catalog : { ...catalog, models: modelChoices(catalog.models) }), [catalog, keepRoutes])
   const { settings, quest } = useLiveSlice(s => ({ settings: s.settings.find(x => x.id === "main"), quest: s.quest }))
   const base = supplied ?? fetched
   const cat = useMemo(() => {
@@ -1173,7 +1176,7 @@ export function ModelPick({
             {partialServers[0]!.id} left out {partialServers[0]!.more} more {partialServers[0]!.more === 1 ? "model" : "models"}.
           </p>}
           {partialServers.length > 1 && <details className="mp-partial">
-            <summary>{partialServers.length} servers sent partial lists</summary>
+            <summary className="fold-sum"><Icon name="down" size={14} />{partialServers.length} servers sent partial lists</summary>
             {partialServers.map(s => <p key={s.id}>{s.id} omitted {s.more} {s.more === 1 ? "model" : "models"}</p>)}
           </details>}
         </div>}
@@ -1216,6 +1219,9 @@ export function ModelPick({
       : panelContent)
     : null
 
+  const portalTarget = typeof document !== "undefined"
+    ? (triggerRef.current?.closest("dialog[open]") ?? document.body)
+    : null
   return <>
     <button
       ref={triggerRef}
@@ -1239,7 +1245,7 @@ export function ModelPick({
       </span>
       <Icon name="down" size={small ? 14 : 15} />
     </button>
-    {overlay && (typeof document !== "undefined" ? createPortal(overlay, document.body) : overlay)}
+    {overlay && (portalTarget ? createPortal(overlay, portalTarget) : overlay)}
   </>
 }
 

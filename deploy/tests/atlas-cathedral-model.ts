@@ -52,6 +52,14 @@ assert.deepEqual(rows([{ ...repair, findings: [{ ...finding, open: false }, { ..
 const retry = quest(7, { round: 2, findings: [finding], judge: run("retry") })
 assert.deepEqual(rows([retry], [task(retry, 1, ok)]), [[7, "reviewing", true, 2, 1, 1, 0, 0]])
 assert.deepEqual(rows([quest(8, { state: "stuck", proofs: [bad] })]), [[8, "failed", false, 1, 0, 0, 0, 0]])
+// A retained failed check does not turn a delivery problem into a new Angel review.
+const release = quest(11, { state: "stuck", commit: "abc1234", proofs: [bad] })
+for (const cause of ["send", "live", "error"] as const) {
+  const stuck = { ...release, pushed: cause === "send" ? undefined : 2, events: [{ what: "stuck" as const, cause, at: 3 }] }
+  assert.deepEqual(rows([stuck]), [], `Delivery stuck on ${cause} after review`)
+}
+assert.deepEqual(rows([{ ...release, events: [{ what: "stuck", cause: "rounds", at: 3 }] }]),
+  [[11, "failed", false, 1, 0, 0, 0, 0]])
 assert.deepEqual(rows([quest(8, { state: "working", proofs: [ok], events: [{ what: "back", at: 1, cause: "fault" }] })]), [])
 
 const asked = quest(9, {

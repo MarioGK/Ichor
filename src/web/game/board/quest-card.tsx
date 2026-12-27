@@ -211,6 +211,8 @@ export const QuestCardView = memo(function QuestCardView({
     || (q.state !== "stuck" && !!q.help?.case && (q.help.state === "looking" || q.help.state === "asked"))
   ) ? q.help!.state : undefined
 
+  const etaQuest = questEta?.short && questEta.shortPresentation ? questEta.shortPresentation.quest : undefined
+
   const rowSummary = (
     <>
       <div className="gb-row-head">
@@ -225,6 +227,7 @@ export const QuestCardView = memo(function QuestCardView({
           workers={owner ? glance.now : []}
           statusNow={status.now}
           etaShort={questEta?.short}
+          etaQuest={etaQuest}
           owner={owner}
           now={overrideNow}
         />
@@ -309,9 +312,19 @@ export const QuestCardView = memo(function QuestCardView({
       </div>
 
       {rowKind !== "done" && (
-        <div className="gb-row-bar">
+        <div className="gb-row-bar" data-motion-caption="progress" data-quest={q.id}>
           <Meter value={glance.progress} parts={parts} tone={rowTone} size="sm" />
         </div>
+      )}
+
+      {(changed || partDone) && (
+        <span
+          className="gb-row-state-note"
+          data-motion-caption={partDone ? "part-done" : "flash"}
+          data-quest={q.id}
+        >
+          {q.n !== undefined ? `#${q.n} ` : ""}{partDone ? "part done" : "updated"}
+        </span>
       )}
 
       {isOpen && (
