@@ -16,6 +16,12 @@ Run `bun install` and `bun run dev` for local development. Open `http://127.0.0.
 | Programmatic inspection | Authenticated `/api/state`, `/api/history`, `/api/events` and individual quest, message and media endpoints. Keep responses private. |
 | Actions | Read `bun deploy/ichor.ts help` first. Sending a wish, answering, changing a plan and approving a push affect real work. |
 
+## Audit two project Owner invitations
+
+The [assignment helper](../../deploy/project-owner-assignment.ts) takes an email and two confirmed workspace IDs in order. Run it in the authorized service environment with the global owner’s existing session. Inspection is read-only. Only `--apply` with both reviewed People revisions sends invitations. If interrupted, inspect both projects again before retrying. A pending invitation requires verified sign-in. An absent grant without a verified identity cannot rule out an earlier grant to an account whose session expired.
+
+The helper compares saved roles with the live projects. With an authorized session for the verified account it also checks the visible workspace set, Owner flags and open quest questions without answering. An unavailable account check leaves effective access unproven. See [project ownership](access.md#project-ownership) and the [isolated assignment check](../../deploy/tests/project-owner-assignment.ts).
+
 ## Choose the workspace for a quest
 
 With the owner API key, use `ichor COMMAND [--project WORKSPACE] Q ...`. Put the selector once, before the quest. Use an exact workspace ID or a unique name (case-insensitive). If names match more than one workspace, use the ID from `GET /api/state`. For a workspace called North Star with ID `north`, these commands read, follow, answer and pause Q1. The last two change real work.
@@ -176,8 +182,24 @@ Create `$ICHOR_HOME/automation-paused` before starting the service. Verify `auto
 
 ## Release and verify
 
-Follow the [branch rules](../../AGENTS.md). Quest tasks push only their assigned branch. For an authorized direct release, integrate current main, run the affected tests and `bun run starts`, inspect the diff and push normally. The [follower](../../deploy/follow.ts) watches main on beta and rolls back a version that fails to answer.
+Follow the [branch rules](../../AGENTS.md). Quest tasks push only their assigned branch. Direct shipping to `main` remains limited to the owner asking or Ichor itself being down.
 
-Documentation and test changes can advance the reported version without restarting the application. Wait with `bun deploy/ichor.ts live COMMIT` using the full commit ID. Check health, then exercise the changed path on the live service. If the release is broken, revert the offending commit through Git and verify the replacement. For individual quest reversals see [delivery](delivery.md).
+The [ship command](../../deploy/ship.ts) (`bun run ship "what changed"`) checks startup, commits the change, fetches and rebases onto current `origin/main`. On the exact final clean commit the [release check](../../deploy/ship-check.ts) repeats startup and independently runs `bun x tsc --noEmit` from the root across `src` and all `deploy`, including `deploy/tests`. Each attempt records the full clean commit SHA, command, exit code and diagnostics from stdout and stderr, and the outcome. Missing, stale or incomplete coverage, inconclusive results and nonzero exits block shipping. On infrastructure failure, wait and retry without pushing. The check backs off for half a second and then one second, stopping after three attempts.
+
+For an authorized manual push, use the same procedure.
+
+1. Commit, run `git fetch origin main` and `git rebase origin/main`, inspect the final diff and run the affected tests.
+2. Record `git rev-parse HEAD` and confirm `git status --porcelain` is empty. Run `bun run starts` and the full root `bun x tsc --noEmit` with fresh build information. Verify coverage and keep the same evidence as the automated check. You can run both checks with `bun -e 'import { checkedCommit } from "./deploy/ship-check.ts"; console.log(await checkedCommit())'`.
+3. Immediately recheck cleanliness and the unchanged SHA, then push only that explicit checked SHA to `main` without force (`git push origin <full-sha>:main`). After any change or rejected push, fetch, rebase and repeat both checks for fresh evidence.
+
+The [shipping regression](../../deploy/tests/ship.ts) uses a disposable Git remote to exercise a late type error exclusively in `deploy/tests`, failed verification, rejected pushes and recovery.
+
+Wait with `bun deploy/ichor.ts live COMMIT` using the full commit ID. Check health, then exercise the changed path on the live service. The [follower](../../deploy/follow.ts) watches `main` on beta and rolls back a version that fails to answer. If the release is broken, run `git revert` on the offending commit, integrate and rebase, run the same fresh startup and `bun x tsc --noEmit` verification on the corrected final clean commit, push that checked SHA without force, verify the live replacement, and say so. Documentation and test changes can advance the reported version without restarting the application. For individual quest reversals see [delivery](delivery.md).
 
 The [full check](../../deploy/check.ts) discovers [the handbook check](../../deploy/tests/product-docs.ts). Run it directly as `bun deploy/tests/product-docs.ts` when editing these pages. See the [handbook workflow](README.md) for handling concurrent changes.
+
+### Inspect overlapping builders
+
+On the controller with store access, run [the read-only diagnostic](../../deploy/worker-ownership.ts) with `bun deploy/worker-ownership.ts 30:4 22:2 44:6 44:3 50:3`. Add `--project ID` before the pairs for ambiguous quest numbers. The count covers confirmed running writers only. A blocked report means the count cannot authorize a replacement.
+
+For one task, `bun deploy/worker-ownership.ts --recover --project ID 30:4` can interrupt a verified superseded turn while the recorded writer remains active. [Reconciliation](../../src/engine/worker-ownership.ts) leaves uncertain launches, conflicting edits and unconfirmed stops blocked. It never launches a replacement or removes a checkout. Fetch `refs/ichor/parked/writer-REVISION` using the saved revision in the report. Its tip includes untracked files, and its first three ancestors preserve tracked working files, staged files and the original commit respectively. See the [ownership fixtures](../../deploy/tests/worker-ownership.ts).

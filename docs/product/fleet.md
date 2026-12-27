@@ -8,7 +8,7 @@
 | --- | --- |
 | Owner and member God conversations | Dedicated `beta-gods` environment in the `ichor-gods` container on beta |
 | Angel review, including quick review | The same dedicated environment |
-| Leaders, builders, scouts, helpers, merges, test commands, care and model probes | Eligible workers such as gamma and delta, plus permitted rentals where supported |
+| Leaders, builders, scouts, helpers, merges, test commands, care and model probes | Eligible workers such as Gamma, Delta and Husk, plus permitted rentals where supported |
 | Ichor application, deployment follower and resource reporting | Application container on beta |
 
 The role of the work decides placement. A worker uses the Leader’s model for merge repairs. The Angel only verifies the result. A review can use evidence produced by worker commands. If beta’s dedicated environment is full, offline, disabled, preparing the project or missing a permitted provider, the God or Angel waits. Adding a worker cannot clear that restriction.
@@ -28,6 +28,16 @@ Reported free memory is not the same as capacity for another agent. Ichor first 
 Once an agent is running, [startup memory](../../src/startup-memory.ts) watches repeated post-start measurements. When those measurements reliably confirm actual memory use, the extra startup charge for that agent can end before the usual minute without counting the agent twice. Pending starts always retain their allowance. Uncertain readings—stale, missing or conflicting measurements, or simultaneous starts that cannot be measured reliably—keep the conservative charge until the usual minute has passed since the start. When remaining headroom is below one agent’s allowance, new starts wait rather than risk memory exhaustion.
 
 Run the [startup memory checks](../../deploy/tests/startup-memory.ts) with `bun deploy/tests/startup-memory.ts` to verify early release, pending starts, staggered launches, stale readings, recovery after a restart and low-memory safeguards. For before-and-after comparisons, repeat the same workload and compare available slots, queue waits, peak memory and reserve breaches at matching checkpoints. Simulated results do not establish a speed-up on live servers.
+
+## New work and returning workers
+
+[Agent placement](../../src/spread.ts) spreads new quest threads across eligible owned workers before using awake Agent 37 capacity. A connected worker can still be unavailable for this workspace or model. Check the server role, project restrictions, provider, fresh load readings, disk, CPU pressure, memory and reserved starts. When a worker becomes eligible again, it can take the next assignment. Running turns stay where they started. For overflow, adaptive placement prefers the rental with more agents among those whose projected CPU and memory use stay at or below 80%.
+
+[Ordinary workshops](../../src/shop.ts) take one job per owned worker across all workspaces, starting with the most idle cores. At a one-minute load of 85% of core count or higher, an owned worker comes after open rentals but remains a fallback. Overflow fills the busiest eligible awake rental with room first. Draining rentals and those with queued commands take no new workshop job.
+
+Explicit owned-only and rental-only requests keep their routes. After a restart, a check prefers its previous machine and can wait up to 40 seconds for readings to avoid repeating commands. [Verification retries](../../src/proving.ts) have separate owned slots. The [background check after delivery](../../src/engine/land.ts) still tries spare rental capacity first, can use a quiet owned workshop after waiting and yields to quests.
+
+Verify [agent placement](../../deploy/tests/worker-placement.ts), [workshop order and restart recovery](../../deploy/tests/together.ts), [rental retries](../../deploy/tests/rent-proof.ts) and [background checks](../../deploy/tests/after-delivery.ts).
 
 ## Automatic agent setup
 
@@ -55,11 +65,23 @@ Before sleep, Ichor [checks each unsaved file version](../../src/park.ts) for ke
 
 ## Rented machines
 
-Set Agent 37 size, price and spending limits globally and per workspace. **Wake now** displays the price and checks wallet, memory and limits. **Sleep after work** drains active jobs. New demand can wake a machine again. Adaptive mode uses owned workers before renting. Once a sandbox is awake, [placement](../../src/spread.ts) gives it compatible new quest threads while projected CPU and memory use stay at or below 80%. If several qualify, the one with more agents fills first so the others can sleep. Existing threads keep running. Verify [thread placement under load](../../deploy/tests/worker-placement.ts). Two active builders approaching checks with no free workshop can warm an existing machine after the configured wait, at most once per workspace per half hour. Only actual demand creates new capacity.
+Set Agent 37 size, price and spending limits globally and per workspace. **Wake now** displays the price and checks wallet, memory and limits. **Sleep after work** drains active jobs. New demand can wake a machine again.
 
-An idle workspace can release account memory for another after 30 seconds. Disks and credentials stay separate. Quiet machines sleep within two minutes unless pending checks extend the window. The [relay](../../src/relay.ts) scopes Git and provider access. Treat a connected rental as having network access. **Terminal & logs** runs short commands in a fresh shell on an awake machine. Only the requesting owner session gets output. Commands can change files, so keep credentials out of them.
+Before waking or creating a rental, [adaptive capacity](../../src/elastic.ts) rechecks waiting work against returning owned workers, compatible awake rentals and launches already in progress. Pending launches cover part of the queue so the same work does not trigger another launch. They receive work only once ready. Only unmet demand can trigger automatic creation. Manual wakes and recovery of work on a sleeping machine follow their own paths.
+
+With at least two builders approaching checks, no open workshop and no awake rental, a forecast can warm an eligible existing sleeper after the configured wait, at most once per workspace per half hour. Forecasts cannot create machines. Spending limits still apply.
+
+An idle workspace can release account memory for another after 30 seconds. Disks and credentials stay separate. In adaptive mode, the idle window for a quiet workspace is capped at two minutes. Pending checks can extend it. Normal sleep still protects active work and saves changes as described above.
+
+For identical workloads, compare owned utilization, rental starts, rental runtime and completion times. Check [mixed worker placement](../../deploy/tests/worker-placement.ts) and [rental lifecycle and recovery](../../deploy/tests/rent-life.ts).
+
+The [relay](../../src/relay.ts) scopes Git and provider access. Treat a connected rental as having network access. **Terminal & logs** runs short commands in a fresh shell on an awake machine. Only the requesting owner session gets output. Commands can change files, so keep credentials out of them.
 
 Rentals use the [Ichor relay](../../src/relay.ts) to reach CLIProxy. Claude Code and Codex use their own clients. OpenCode runs Antigravity Helium, Neon, Hydrogen and Carbon at the selected level and uses chat completions for OpenCode Go models, including DeepSeek V4.1 Flash and GLM. A [model check](../../src/rent-answers.ts) requires a valid tool call with the requested arguments on the configured route. A listed model can still lack quota or fail a longer task. Verify [separate level and adapter checks](../../deploy/tests/agent-model.ts).
+
+Before a new or waking Agent 37 worker takes work, [setup](../../src/elastic.ts) waits for the first snapshot of a configured skill library. Every accepted shared skill [synchronizes automatically](../../src/skills.ts) to all owned and rented workers, including previously accepted skills. There is no server selection per skill. Setup uses the connected agent or Agent 37 exec in the worker’s home. Wake updates older managed copies and removes withdrawn ones while preserving local edits. Pending skills and private files stay out of distribution, and secret checks still apply. Project access and provider permissions stay unchanged.
+
+Setup retries once if delivery fails or the accepted skills change during delivery. If it still cannot finish, the worker takes no work. Check **Skills** and the library connection before retrying. A disabled library skips this step. Synchronization never wakes a sleeping worker, and backup-only starts skip setup. Verify [first admission and reconnects](../../deploy/tests/agent-rented.ts), [provider restrictions](../../deploy/tests/agent-model.ts) and [backup recovery](../../deploy/tests/rent-life.ts).
 
 At each start, [setup](../../src/elastic.ts) registers a missing OpenCode provider in T3 while preserving existing provider settings and project permissions. Each new or waking sandbox [refreshes its own T3 listing](../../src/catalog.ts) immediately so catalog checks can use it before the next scheduled refresh. Verify [creation and wake](../../deploy/tests/agent-rented.ts). Setup retries transient catalog failures and keeps the existing OpenCode configuration if the list is empty or malformed. A new [golden image](../../src/rent-image.ts) must report the core clients, runtimes, Git, browser rendering, CLIProxy configuration for all listed models and a successful Codex file task. Other agent results remain visible when a provider is unavailable. Verify [image selection](../../deploy/tests/rent-image.ts) and [catalog handling](../../deploy/tests/agent-model.ts).
 

@@ -93,7 +93,8 @@ def tell(threads, name, w):
         item = role = at = None
         if state == "done" or (w.say and state == "busy"):
             item, role, at = threads.last(name)
-        now = (state, runs, w.ask) + ((item, at) if state == "done" else ())
+        provider = provider_signal(threads.db, name, runs) if state == "busy" else None
+        now = (state, runs, w.ask, provider) + ((item, at) if state == "done" else ())
         fresh = now != w.told
         writing = state == "busy" and w.say and role == "assistant" and (item, at) != (w.item, w.at)
         text = threads.text(item) if item and role == "assistant" and ((fresh and state == "done") or writing) else ""
@@ -101,7 +102,7 @@ def tell(threads, name, w):
         threads.db.execute("COMMIT")
     if fresh:
         w.told = now
-        out({"id": name, "n": w.ask, "state": state, "runs": runs, **({"role": role, "text": text} if state == "done" else {})})
+        out({"id": name, "n": w.ask, "state": state, "runs": runs, **({"provider": provider} if provider else {}), **({"role": role, "text": text} if state == "done" else {})})
     if writing:
         # Only what has been added goes out. Another message, or one that was written anew, begins at the start.
         if item != w.item or len(text) < w.sent:
