@@ -70,12 +70,14 @@ const WorldGroundAndRoads = memo(function WorldGroundAndRoads({
   width,
   height,
   roads,
+  gateRoads,
   links,
   bridges,
 }: {
   width: number
   height: number
   links: string[]
+  gateRoads?: string[]
   roads: WorldLayout["roads"]
   bridges: string[]
 }) {
@@ -92,6 +94,10 @@ const WorldGroundAndRoads = memo(function WorldGroundAndRoads({
       width={width}
       height={height}
     >
+      {gateRoads?.map(d => <g key={d} fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path className="atlas-road-bed" d={d} strokeWidth={6} />
+        <path className="atlas-road-surface" d={d} stroke="#523d46" strokeWidth={4} />
+      </g>)}
       <RoadLayers roads={orderedRoads} links={links} bridges={bridges} />
     </svg>
   )
@@ -303,7 +309,7 @@ export const WorldView = memo(function WorldView({
           </div>
           <Weather width={land.width} offset={land.offset} height={land.homeland.height} />
           <div className="atlas-heartland" style={{ width: layout.width, height: network.height }}>
-            <WorldGroundAndRoads width={layout.width} height={network.height} roads={layout.roads} links={network.links} bridges={network.bridges} />
+            <WorldGroundAndRoads width={layout.width} height={network.height} roads={layout.roads} gateRoads={layout.gateRoads} links={network.links} bridges={network.bridges} />
 
             <Citadel
               identity={project.id}
@@ -343,7 +349,8 @@ export const WorldView = memo(function WorldView({
                 )
               })}
             </ul>
-            <Journeys key={`journeys-${project.id}`} projectId={project.id} world={world} layout={layout} cathedral={cathedral} inactive={!!project.archived} />
+            <Journeys key={`journeys-${project.id}`} projectId={project.id} world={world} layout={layout} cathedral={cathedral}
+              cathedralPath={network.links.at(-1) ?? ""} inactive={!!project.archived} />
             <AtlasParticles key={project.id} world={world} layout={layout} inactive={!!project.archived} />
           </div>
         </div>

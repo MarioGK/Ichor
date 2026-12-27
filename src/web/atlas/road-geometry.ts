@@ -11,7 +11,7 @@ const pair = (p: Point) => p.x + " " + p.y
 const mix = (a: Point, b: Point, t: number) => ({ x: a.x + (b.x-a.x)*t, y: a.y + (b.y-a.y)*t })
 const round = (p: Point) => ({ x: Math.round(p.x*100)/100, y: Math.round(p.y*100)/100 })
 
-function parse(path: string) {
+export function parseRoad(path: string) {
   const tokens = path.match(/[MLCHV]|-?[\d.]+(?:e[-+]?\d+)?/gi)!
   let i = 1
   const point = () => ({ x: Number(tokens[i++]), y: Number(tokens[i++]) })
@@ -28,7 +28,7 @@ function parse(path: string) {
   return parts
 }
 
-function svg(parts: Segment[]) {
+export function roadSvg(parts: Segment[]) {
   return "M " + pair(parts[0]!.a) + parts.map(({ b, c, d }) =>
     c && d ? " C " + pair(c) + " " + pair(d) + " " + pair(b) : " L " + pair(b)).join("")
 }
@@ -42,12 +42,12 @@ function at({ a, b, c, d }: Segment, t: number) {
   }
 }
 
-function samples(parts: Segment[], step: number) {
+function samples(parts: Segment[], step: number, subdivisions = 1) {
   const points = [parts[0]!.a]
   for (const part of parts) {
     const { a, b, c, d } = part
     const length = c && d ? distance(a,c) + distance(c,d) + distance(d,b) : distance(a,b)
-    const n = Math.max(1, Math.ceil(length/step))
+    const n = Math.max(1, Math.ceil(length/step)) * subdivisions
     for (let i = 1; i <= n; i++) points.push(at(part, i/n))
   }
   return points
@@ -55,7 +55,7 @@ function samples(parts: Segment[], step: number) {
 
 /** Follow every gate approach and bend when measuring CSS offset-distance. */
 export function roadPoints(path: string) {
-  return samples(parse(path), 4)
+  return samples(parseRoad(path), 4)
 }
 
 // Displace interior knots across the old lane. Matching tangents keep the joins
@@ -210,7 +210,9 @@ function refine(part: Segment, boxes: Box[], water: Water, width: number, height
 function crossings(water: Water, across: ReturnType<typeof riverMap>["across"], offset: number) {
   const decks: Point[][] = []
   function trace(parts: Segment[], coverEnds = false) {
-    const points = samples(parts, .4)
+    // Include the placement samples exactly, even for a pixel-wide bend
+    // grazing a bank. Trace ten times as finely between them.
+    const points = coverEnds ? samples(parts, 4, 10) : samples(parts, .4)
     let start = -1
     for (let i = 0; i <= points.length; i++) {
       const p = points[i]
@@ -253,7 +255,7 @@ export function roadNetwork(layout: WorldLayout, land: ReturnType<typeof territo
   const scale = Math.min(3,Math.max(1,Math.floor(Math.min(land.offset/74,land.homeland.height/166))))
   const villages = new Map<string,Box>()
   for (const path of outer) {
-    const parts = parse(path)
+    const parts = parseRoad(path)
     for (const p of [parts[0]!.a,parts.at(-1)!.b]) {
       if (p.x >= land.offset && p.x <= land.offset+layout.width && p.y <= land.homeland.height) continue
       villages.set(pair(p),{ x: p.x-24*scale, y: p.y-22*scale, w: 48*scale, h: 30*scale })
@@ -261,7 +263,7 @@ export function roadNetwork(layout: WorldLayout, land: ReturnType<typeof territo
   }
   full.push(...villages.values())
   function route(path: string, outside: boolean, party = false) {
-    const original = parse(path)
+    const original = parseRoad(path)
     const start = original[0]!.a, end = original.at(-1)!.b
     const approach = !outside && !party && path === entrance?.path ? entrance : undefined
     const obstacles = outside ? full : approach ? [...boxes, ...approach.walls] : boxes
@@ -276,13 +278,13 @@ export function roadNetwork(layout: WorldLayout, land: ReturnType<typeof territo
     const spans = outside ? abroad : home
     if (exit !== start) parts.unshift({ a:start,b:exit })
     if (entry !== end) parts.push({ a:entry,b:end })
-    // A permanent entrance can meet the river at the gate itself.
-    spans.trace(parts, !!approach)
-    return svg(parts)
+    // A party may stand even on a short same-bank crossing or a wet gate.
+    spans.trace(parts, !!approach || party)
+    return roadSvg(parts)
   }
   // Split at every branch before bending a shared trunk. Even a route
   // continuing past a junction uses exactly the same geometry up to it.
-  const gutters = sky ? [] : layout.roads.map(r => parse(r.d))
+  const gutters = sky ? [] : layout.roads.map(r => parseRoad(r.d))
   const junctions = new Map<number,Set<number>>()
   for (const parts of gutters) for (const {b} of parts) {
     if (!junctions.has(b.x)) junctions.set(b.x,new Set())
@@ -307,9 +309,24 @@ export function roadNetwork(layout: WorldLayout, land: ReturnType<typeof territo
   const roads = layout.roads.map((r,i) => {
     if (sky) return { ...r,d: route(r.d,false,true) }
     const parts = gutters[i]!.flatMap(gutter)
-    home.trace(parts)
-    return { ...r,d: svg(parts) }
+    home.trace(parts, true)
+    return { ...r,d: roadSvg(parts) }
   })
-  return { layout: { ...layout,roads }, links: links.map(d => route(d,false)), outer: outer.map(d => route(d,true)),
+  // Radial roads can leave opposite gates. Paint the connecting lane around
+  // the Citadel too, so switching gates never requires an invisible shortcut.
+  const gateRoads: string[] = []
+  if (sky && entrance) {
+    const hub = parseRoad(entrance.path)[0]!.a
+    const seen = new Set([pair(hub)])
+    for (const road of roads) {
+      const start = parseRoad(road.d)[0]!.a
+      if (seen.has(pair(start))) continue
+      seen.add(pair(start))
+      gateRoads.push(route(roadSvg([{ a: start, b: hub }]), false, true))
+    }
+  }
+  const rendered: WorldLayout = { ...layout, roads }
+  if (gateRoads.length) rendered.gateRoads = gateRoads
+  return { layout: rendered, links: links.map(d => route(d,false)), outer: outer.map(d => route(d,true)),
     bridges: home.paths(), outerBridges: abroad.paths() }
 }
