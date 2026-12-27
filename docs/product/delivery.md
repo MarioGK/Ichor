@@ -53,6 +53,8 @@ If the [push response is lost](../../deploy/tests/reconcile-delivery.ts), Ichor 
 
 If Git cannot identify the running version yet, Ichor retries the lookup even when the host reports the same version. For Ichor’s own deployment, a later successful signed-in browser check can [resolve a delivery timeout](../../src/engine/reconcile-live.ts) when Git confirms the earlier push is included. The quest keeps its original commit and failure history. Active repairs and requested rollbacks stay untouched. See the [shared release regression](../../deploy/tests/reconcile-live.ts).
 
+For older shared releases missing the push event, [recovery](../../src/engine/delivery-recovery.ts) requires a recorded send failure, a matching reviewed commit, membership in the tested release and completed tasks. The [shared release check](../../deploy/tests/reconcile-release.ts) covers a later main commit and a quest paused during verification.
+
 ## Take it back
 
 As the global owner, open a live quest and choose **Take it back**. Review later dependencies and data warnings before confirming. Ichor creates a reversing commit. Stored data changes remain. If the quest shipped in a group, Ichor tries to remove just its changes. When they cannot be separated safely, it names the related quests and offers follow-up work to preserve them.
