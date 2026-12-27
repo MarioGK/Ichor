@@ -42,6 +42,16 @@ A [completed earlier attempt](../../src/prior-worker.ts) with the same title on 
 
 A [new request](../../src/god/notes.ts), a finished task or a [change of stage](../../src/engine/record.ts) wakes the engine. It checks the normal queue, file locks and approvals before continuing. Repeated status updates leave the timer alone. See the [wakeup test](../../deploy/tests/quest-wakeup.ts) and [request-to-live benchmark](../../deploy/trials/wish-to-live.ts), which runs the production scheduler locally with simulated model replies and deployment.
 
+## Read the delivery estimate
+
+Use the **first estimate** Ichor showed you as the baseline. Compare delivery with that original deadline. A **revised estimate** answers “How much longer from here?” after a change such as a retry or a new dependency. It never resets the comparison. Q53 covers saving the original estimate through revisions.
+
+In the [quest status](../../src/status/eta.ts), **about** gives the midpoint and **at most** gives the upper bound. A repair or full Angel review can show only an upper bound. **After your Go** or **after you decide** starts the clock at that action. Until then the deadline is pending. Ichor does not predict how long you will take to answer.
+
+The [forecast](../../src/eta/forecast.ts) uses information available at forecast time. A wait for another quest is included in the total. When several prerequisites run in parallel, the longest wait sets the delay. Queue position and available capacity matter because ready tasks can share a worker only within its slot and model limits. With too little history or a blocker whose finish is unknown, expect **Too early to say**. A missing time never means zero minutes.
+
+Allow time after the builders finish for combined proof, Angel review, any required fixes and release, including live verification where configured. See the [stage estimates](../../src/eta/estimate.ts), [display checks](../../deploy/tests/eta-places.ts), [revision checks](../../deploy/tests/eta-steady.ts) and [delivery comparisons](delivery.md#compare-estimates-and-completion-time).
+
 ## How the plan changes
 
 - **Small change.** A narrow low-risk fix can skip the Leader and go to one builder and a quick Angel review. The [builder instructions](../../src/prompts.ts) ask for one [focused command](../../deploy/tests/small-prompt.ts) that Ichor can run in a fresh checkout. A deletion, more than eight changed files or sensitive work such as authentication, keys, storage, billing, deployment or engine changes sends it through normal planning.

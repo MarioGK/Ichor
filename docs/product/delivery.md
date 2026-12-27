@@ -29,6 +29,21 @@ For Ichor’s [compiler proof](../../src/ichor-typecheck.ts), the worker must co
 
 Previously failing checks run first. If more commands remain than the worker can run at once, [recent timings from this workspace](../../src/proof-order.ts) help start longer checks earlier. [Slow retries](../../src/proving.ts) can run alongside short retries within the same capacity. The [ordering](../../deploy/tests/proof-order.ts) and [retry](../../deploy/tests/proof-retry-overlap.ts) tests check the limits and result order.
 
+## Compare estimates and completion time
+
+To check a [first estimate](quests.md#read-the-delivery-estimate), match the original deadline to the promised finish. Verified outcomes require evidence of live verification, a repository update or report publication as applicable. Keep those kinds separate. A push alone cannot establish a live finish.
+
+The [Q52 audit](operations.md#audit-first-estimates-against-delivery-logs) found 0 observed first estimates, 53 reconstructed and 11 missing across 64 quests, with no verified completions to score. In descending order of elapsed time the categories were dependency, retry, unknown, work, capacity, Angel review, checks, deployment and owner waits. Retry accounted for the most time beyond reconstructed upper bounds. These totals cannot establish forecast bias, avoidable delay or time saved.
+
+Trace matching repairs to Q17 [capacity](../../src/engine/builder-rounds.ts), Q19 [retry dispatch](../../src/engine/threads.ts) and Q47 [deployment tracking](../../src/engine/delivery-recovery.ts). See the [capacity](../../deploy/tests/builder-rounds.ts), [dispatch](../../deploy/tests/worker-dispatch.ts) and [live recovery](../../deploy/tests/delivery-recovery.ts) regressions. [Worker recovery](../../src/engine/worker-start.ts) looks for the original thread if a launch reply is lost. A missing reply alone cannot justify a duplicate start. Automatic recovery allows at most three retries. Which dependency waits could be shortened, what happened in unknown intervals and how much each repair saved on real deliveries remain unresolved. A long check or review alone gives no reason to bypass proof, the Angel, owner approval or release verification.
+
+Run both comparisons from the repository root.
+
+- [`bun deploy/eta-paired.ts`](../../deploy/eta-paired.ts) compares old and new forecasts on the same eligible quests in a chronological held-out replay. Use only earlier information for each prediction. Compare coverage at the midpoint and upper bound, error, overestimation and worst misses alongside the eligible counts. Reconstructed proxies cannot tell us what the owner saw. With no eligible pairs, accuracy remains unknown.
+- [`bun deploy/eta-completion-benchmark.ts`](../../deploy/eta-completion-benchmark.ts) repeats identical workloads before and after the change. Compare time to completion across runs. These simulations measure the modeled workloads only. Q55 covers tracking subsequent real deliveries against their original estimates.
+
+The [guide regression](../../deploy/tests/eta-corrections-guide.ts) checks the links, commands and evidence distinctions.
+
 ## Release
 
 Ichor [checks the final merge](../../src/engine/land.ts) before pushing it. It can reuse the Angel’s compiler result only for the exact commit and tree that passed in this process. A new merge, a different commit with the same files or a restart requires fresh compiler evidence. A worker outage leaves the release waiting. A TypeScript error goes back for repair, including when only a test under `deploy/tests` fails. [The release regression](../../deploy/tests/ichor-landing.ts) uses a real SHA-256 repository and verifies the pushed commit. The [batch checks](../../deploy/tests/ichor-typecheck-batch.ts) cover shared failures and unaffected projects.
