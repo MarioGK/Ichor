@@ -69,8 +69,8 @@ export function shopWaiting(): { project: string; since: number; /** How many di
 const may = (p: Project) => all("server").filter(s => s.on && takes(p, s) && (!s.rented || (s.rented.state === "awake" && s.rented.shop && rentOf(p.id).use !== "write")))
 
 const idle = (s: Server) => (s.load?.cores ?? 0) - (s.load?.load1 ?? 0)
-/** Rented ones that are awake come first, because they are paid anyway, then own ones, the busy ones last. */
-const order = (s: Server) => s.rented ? 0 : hot(s) ? 2 : 1
+/** Use spare owned cores first. A hot owned server remains a fallback after awake rentals. */
+const order = (s: Server) => s.rented ? 1 : hot(s) ? 2 : 0
 /**
  * The servers that could take a job, best first, whether they have one or not. Of the rented ones the fullest that still has room: a test of a
  * page mostly waits for its browser and fills a fifth of a core, so spread thinly over five machines none would be used and none would sleep.
@@ -86,8 +86,8 @@ export const shopSpare = (p: Project) => may(p).some(s => s.rented && shopOpen(s
 /** When Ichor began, and how long a job waits for the server where it ran before that. */
 export const began = { from: Date.now(), ms: 40_000 }
 /**
- * Takes a free workshop at once, or nothing. A rented one that is awake first, then the one whose cores have the least to do. `where` asks for an own
- * server only, or for a rented one only: there nothing else runs, so a long check is quick and nothing fails for want of time.
+ * Take the first open workshop in placement order, unless resuming on the previous server.
+ * `where` restricts the search to owned or rented workshops.
  */
 export function takeShop(p: Project, what: string, where?: "own" | "rented", again?: string, yields?: () => void): Shop | undefined {
   const own = where === "own"

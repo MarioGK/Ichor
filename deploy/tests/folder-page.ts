@@ -712,6 +712,7 @@ fi
         btn.click()
       })()`)
       await waitPage(`New skill textarea at ${width}px`, `Boolean(document.querySelector("textarea.folder-textarea"))`)
+      await waitPage(`Skill sharing notice at ${width}px`, `document.querySelector(".folder-editor")?.innerText.includes("all servers, including Agent 37 rentals")`)
       await checkEditor("New skill", width)
       await evaluate(`document.querySelector(".folder-editor > .orders button[type=button]").click()`)
 

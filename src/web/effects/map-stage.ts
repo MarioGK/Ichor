@@ -22,6 +22,7 @@ export function combineMap(a: MomentDetail, b: MomentDetail): MomentDetail {
     questIds,
     count: Math.max(questIds.length, (a.count ?? 1) + (b.count ?? 1)),
     ended: Math.max(a.ended ?? 0, b.ended ?? 0),
+    report: (a.report === true && b.report === true) || undefined,
     silent: a.silent && b.silent,
   }
 }

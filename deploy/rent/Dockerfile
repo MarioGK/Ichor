@@ -54,7 +54,7 @@ RUN export HOME=/tmp/t3-home; mkdir -p $HOME && cd $HOME; t3 serve --host 127.0.
 
 # The same browser and the same font as on our servers: pages are measured to the pixel.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/browsers
-RUN npx -y playwright@$PLAYWRIGHT install --with-deps chromium >/dev/null && rm -rf /var/lib/apt/lists/* ~/.npm && mkdir -p /opt/fonts && cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /opt/fonts/ && \
+RUN npx -y playwright@$PLAYWRIGHT install --with-deps chromium webkit >/dev/null && rm -rf /var/lib/apt/lists/* ~/.npm && mkdir -p /opt/fonts && cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /opt/fonts/ && \
   echo '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><dir>/opt/fonts</dir><selectfont><rejectfont><glob>/usr/share/fonts/*</glob></rejectfont></selectfont></fontconfig>' > /etc/fonts/local.conf && \
   fc-cache -f && [ "$(fc-match -f '%{file}' monospace)" = /opt/fonts/DejaVuSans.ttf ]
 

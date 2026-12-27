@@ -33,6 +33,7 @@ type Stream = Pick<Said, "project" | "questChat" | "key" | "at">
 const ended = new Map<string, Stream>()
 const watched = new Map<string, string>()
 const finished = new Map<string, string>()
+const turnKey = (project: string, questChat: string | undefined, turn: number) => JSON.stringify([project, questChat, turn])
 const savedTurns = new Map<string, string>()
 function remember<T>(map: Map<string, T>, key: string, value: T) {
   map.set(key, value)
@@ -71,7 +72,7 @@ export function takePiece(p: Piece): boolean {
   }
   const temp = identity(next.project, next.key)
   if (finished.has(temp)) return true
-  const turn = identity(next.project, String(next.at))
+  const turn = turnKey(next.project, next.questChat, next.at)
   const saved = next.at && savedTurns.get(turn)
   if (saved) {
     savedTurns.delete(turn)
@@ -93,7 +94,7 @@ export function replaces(m: { id: string; project: string; questChat?: string; t
     const matches = [...active, ...ended.values()].filter(s => scopeMatch(s) && s.at === turn)
     if (matches.length === 1) return handoff(matches[0]!, m.id)
     if (!matches.length) {
-      remember(savedTurns, identity(m.project, String(turn)), m.id)
+      remember(savedTurns, turnKey(m.project, m.questChat, turn), m.id)
       return
     }
   }
