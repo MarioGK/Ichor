@@ -175,7 +175,8 @@ export const WAIT_PLACE = "Waits for free memory on the servers."
 export const WAIT_SHOP = "Waits for its turn to be compiled and tested."
 /** Our own fixed sentences about a place, which may be shown as they are. */
 export const plainRoom = (why: string | undefined): why is string =>
-  why === WAIT_PLACE
+  /^Checking whether the agent started on [\w.-]+\. Waiting for a matching thread before continuing\.$/.test(why ?? "")
+  || why === WAIT_PLACE
   || why === WAIT_SHOP
   || !!why?.startsWith(TURN_WAIT)
   || !!why?.startsWith(RIDE_WAIT)
