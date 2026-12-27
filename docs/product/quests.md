@@ -107,7 +107,11 @@ The [Leader](../../src/prompts.ts) asks for plan approval when a decision is req
 
 ## Quest priority and queue order
 
-The owner can set or change a quest’s priority by asking the God in the workspace conversation (for example, marking a new wish as urgent or telling the God to raise or lower an existing quest’s priority). Only verified owner notes in an active workspace can change priority; member messages, unverified notes and archived workspaces cannot.
+A project Owner can ask the God to put a new or existing quest first, or tap **This one first** on a waiting quest. The [workspace queue](../../src/project-first.ts) moves that quest and its open prerequisites into the earliest ordinary slots already assigned to that workspace. Other workspaces keep their slots. A new choice replaces the previous one in that workspace. Stopping or delivering the quest clears the choice. The global owner’s override still comes first across all workspaces.
+
+The [server](../../src/engine/project-first.ts) checks the current role when applying the request. For a new quest the [God must quote the queue instruction](../../src/god/apply-quests.ts) from the wish. Without it or without the role, the quest is created in the regular queue. See the [chat checks](../../deploy/tests/project-first.ts), [live permission checks](../../deploy/tests/rights.ts) and [queue checks](../../deploy/tests/quest-priority-dispatch.ts).
+
+The global owner can set or change a quest’s priority by asking the God in the workspace conversation (for example, marking a new wish as urgent or telling the God to raise or lower an existing quest’s priority). Only verified owner notes in an active workspace can change priority; member messages, unverified notes and archived workspaces cannot.
 
 | Level | When to use it | What happens in the queue |
 | --- | --- | --- |
@@ -118,7 +122,7 @@ The owner can set or change a quest’s priority by asking the God in the worksp
 
 - **Ties and generated work.** Equal-priority eligible quests start oldest first by creation time (`at`), breaking remaining ties by quest number (`n`). Generated leftover quests stay behind personal requests, including protected and `Low` quests.
 - **One-hour starvation protection.** Any eligible quest that has waited over one hour moves ahead of ordinary priority order so lower-priority work cannot starve indefinitely. Ichor measures this wait from `at` before a plan exists (`posted` or `planning` without `ready`) and from `ready` once planned; changing priority resets neither clock.
-- **Overrides and dependencies.** The owner’s **This one first** override stays separate from priority and continues to take precedence over the normal priority queue. Real dependencies (`after` and file-lock or campaign prerequisites) are still honored before starting.
+- **Overrides and dependencies.** The global owner’s **This one first** override stays separate from priority and continues to take precedence over the normal priority queue. Real dependencies (`after` and file-lock or campaign prerequisites) are still honored before starting.
 - **No preemption and parallel capacity.** Changing priority wakes the queue immediately ([record writes](../../src/engine/record.ts)) and persists across restarts, without stopping or preempting work that is already running. Separate workspaces and workers continue to run eligible quests in parallel within shared capacity limits ([queue admission](../../src/line.ts)).
 - **Display and privacy.** Active quest headings and delivered quest views show `Critical`, `High`, `Normal` or `Low` with its reason via [`QuestPriorityLine`](../../src/web/game/quest/priority.tsx). Legacy owner quests without a saved priority show `Normal` with a plain default explanation. Member projections ([`member.ts`](../../src/member.ts)) omit priority fields, and restricted guest or member views neither display private reasons nor invent a `Normal` default.
 - **Failure behavior.** Invalid levels, missing reasons for non-default levels, overlong reasons (over 160 characters), control characters, secrets, or unauthorized notes are ignored by [God priority handling](../../src/god/quest-priority.ts) without changing the stored quest priority or waking the queue.

@@ -90,6 +90,7 @@ function check(p: Page, owns: boolean) {
   assert.equal(project.peopleRev, undefined)
   if (!owns) memberOnly(project)
   assert.equal(q.may.includes("push"), owns)
+  assert.equal(q.may.includes("first"), owns)
   assert.equal(!!p.read("message", "card"), owns)
   assert.equal(p.read("message", "direct").to, "sam")
   memberOnly(p.read("project", "lake"))
