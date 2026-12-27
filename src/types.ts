@@ -95,8 +95,6 @@ export type Project = {
   fallback?: "auto" | "ask"
   /** What the God has to remember about the owner and the project. */
   memory?: Memory[]
-  /** Atlas slots by normalized field, including reservations for absent cities. */
-  places?: Record<string, { slot: number; founder: string }>
   god?: Run
   /** How the live page looked when it was tried last. The next version is compared with it. */
   tried?: Tried & { commit: string }
@@ -812,10 +810,6 @@ export type Quest = {
   id: string
   n: number
   project: string
-  /** Stable Atlas home, independent of subsequent Leader and plan changes. */
-  city?: { key: string; name: string; founder: string; at: number }
-  /** Last transition out of outstanding work. Absent while outstanding. */
-  cityIdleAt?: number
   /** Its hour: at most 60 minutes from posting to live. */
   clock?: import("./clock.ts").Clock
   /** What did not fit into the hour, and the quest that does it next. */
