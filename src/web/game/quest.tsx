@@ -416,7 +416,7 @@ export function QuestPageView({
         tabsBar={tabsBar} q={q} qBase={qBase} tasks={tasks} allQuests={allQuests} project={project} laterQuest={laterQuest}
         scopeName={scopeName} backLabel={backLabel} backShort={backShort} summary={q.built?.trim() || glance.gets}
         glance={glance} status={status}
-        locked={locked} guest={guest} canAct={canAct} citeDisabled={citeDisabled} fightCiteOpen={fightCiteOpen} flashed={flashed}
+        locked={locked} guest={guest} canAct={canAct} canMakeSkill={canAct && !q.may && me?.role === "owner"} citeDisabled={citeDisabled} fightCiteOpen={fightCiteOpen} flashed={flashed}
         clockNow={clockNow} place={place} scope={scope} questSelfHref={questSelfHref} connected={connected} wrong={wrong}
         goneCite={goneCite} onClearGoneCite={() => setGoneCite(undefined)} activeCiteJump={activeCiteJump} reportLookup={reportLookup}
         reportFolds={reportFolds} onRetryReport={() => { setReportLookup(undefined); if (activeCiteJump) setActiveCiteJump({ ...activeCiteJump }) }}
