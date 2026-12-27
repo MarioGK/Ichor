@@ -204,11 +204,11 @@ export const CASE_STATES: ReadonlySet<QuestState> = new Set(["posted", "planning
 
 /** Whether a quest can be put first right now (for pages, the God, and say().act). */
 export function canBeFirst(
-  q: Pick<Quest, "id" | "state" | "first" | "anyway" | "behind" | "wants" | "why" | "events" | "leader" | "may">,
+  q: Pick<Quest, "id" | "state" | "first" | "projectFirst" | "anyway" | "behind" | "wants" | "why" | "events" | "leader" | "may">,
   tasks: readonly Pick<Task, "quest" | "state">[] = [],
   opts: Pick<SayOpts, "guest" | "archived"> = {},
 ): boolean {
-  if (opts.guest || opts.archived || q.first || q.wants || !can(q, "first")) return false
+  if (opts.guest || opts.archived || q.first || (q.may && q.projectFirst) || q.wants || !can(q, "first")) return false
   if (q.state === "planning") {
     if (!q.anyway && q.behind?.length) return true
     if (q.leader && !q.leader.ended) return false

@@ -1,3 +1,4 @@
+import { projectOrder } from "../project-first.ts"
 import { firstGroup, orderGroup } from "../first.ts"
 import { isLeftover } from "../leftovers.ts"
 import { startRank } from "../line.ts"
@@ -61,7 +62,7 @@ function dispatch() {
       || startRank(a, now) - startRank(b, now)
       || tickets.get(a.id)! - tickets.get(b.id)!)
 
-    for (const tier of [priority, ordinary]) {
+    for (const tier of [priority, projectOrder(ordinary, quests)]) {
       const groups = tier.filter(q => ids.has(q.id)).map(q => {
         const tasks = tasksOf(q) as KeptTask[]
         return {

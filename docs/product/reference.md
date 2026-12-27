@@ -79,7 +79,7 @@ The global owner can request every action. Project Owners retain Member actions.
 | `stop` | own |
 | `push` | projectOwner |
 | `join` | owner |
-| `first` | owner |
+| `first` | projectOwner |
 | `back` | owner |
 
 ## Live orders

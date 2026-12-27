@@ -1,6 +1,7 @@
 import { localNumber, localQuest } from "../conversation-target.ts"
 import { explicitRefs } from "./refinement.ts"
-import { mayPrioritize, readPriority, setPriority } from "./quest-priority.ts"
+import { putProjectFirst } from "../engine/project-first.ts"
+import { projectFirstAuthor, mayPrioritize, readPriority, setPriority } from "./quest-priority.ts"
 import { openQuestions } from "../ask.ts"
 import { singleQuest, SPLIT_MAX } from "../campaign.ts"
 import { overAt } from "../clock.ts"
@@ -187,14 +188,35 @@ export function applyQuestsAndSteers(x: {
   const addDecideNotice = (line?: string) => { if (line && !decideNotices.includes(line)) decideNotices.push(line) }
   let decideRefused = false
   let otherAccepted = false
-  // Members do not put quests first, teach the God about the owner, touch the folder, or send it to other Gods.
   const firstResults: FirstResult[] = []
   const ownerTurn = isOwnerTurn(notePool)
   const canPrioritize = !pickup && mayPrioritize(p.id, notePool)
   const openSources = new Set(notePool.filter(m => m.note === "open").map(m => m.id))
   const priorityTurn = wanted.some(x => x?.priority !== undefined) || list(rawSteer, 20).some(s => s?.do === "priority")
-  const canFirst = trusted && ownerTurn && notePool.every(m => m.project === p.id && !m.other)
+  const globalFirst = trusted && ownerTurn && notePool.every(m => m.project === p.id && !m.other)
     && (!priorityTurn || canPrioritize)
+
+  const localAuthor = projectFirstAuthor(p.id, notePool)
+  function putFirst(q: Quest, from: Note[], created?: Record<string, unknown>) {
+    // The model can supply first:true for an ordinary wish. Creation still succeeds
+    // without a queue change unless the request is grounded in the original note.
+    const quote = typeof created?.firstRequest === "string" ? created.firstRequest.trim() : ""
+    const local = localAuthor && from.length > 0 && from.every(m => openSources.has(m.id))
+      && (!created || (quote.length > 0 && from.some(m => m.text.includes(quote))))
+    const refused = created ? `Quest ${q.n} was created in the regular queue.` : OWNER_ONLY_FIRST
+    let result: FirstResult
+    if (!globalFirst && !local) result = { ok: false, text: refused }
+    else if (!canMarkFirst(q)) result = { ok: false, text: cannotFirstReason(p, q) }
+    else if (globalFirst) {
+      act(q, "first")
+      result = { ok: true, text: firstStatusSentence(p, q) }
+    } else if (localAuthor && putProjectFirst(q, localAuthor)) {
+      result = { ok: true, text: `Quest ${q.n} is first in this workspace.` }
+    } else result = { ok: false, text: refused }
+    turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, questId: q.id, do: "first", notes: from.map(m => m.id) }]
+    firstResults.push({ ...result, quest: q.n })
+    return result.ok
+  }
 
   // What the God is asked about once: a quest near to an open one, words for one that takes no more, and a promise that nobody keeps.
   const theirs = ofMembers(notePool)
@@ -505,19 +527,7 @@ export function applyQuestsAndSteers(x: {
     }
     if (x?.first === true && !questFirstUsed) {
       questFirstUsed = true
-      if (!existing) {
-        if (!canFirst) {
-          turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, questId: q.id, do: "first", notes: from.map(m => m.id) }]
-          firstResults.push({ ok: false, text: OWNER_ONLY_FIRST, quest: q.n })
-        } else if (canMarkFirst(q)) {
-          act(q, "first")
-          turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, questId: q.id, do: "first", notes: from.map(m => m.id) }]
-          firstResults.push({ ok: true, text: firstStatusSentence(p, q), quest: q.n })
-        } else {
-          turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, questId: q.id, do: "first", notes: from.map(m => m.id) }]
-          firstResults.push({ ok: false, text: cannotFirstReason(p, q), quest: q.n })
-        }
-      }
+      if (!existing) putFirst(q, from, x)
     }
     for (const m of entry.from) doneNote(m, "quest", q)
   }
@@ -679,18 +689,10 @@ export function applyQuestsAndSteers(x: {
         ranBasicSteer = true
         otherAccepted = true
       } else if (s.do === "first") {
-        if (!canFirst) {
-          turn.done.steers = [...(turn.done.steers ?? []), { quest: n, questId: q.id, do: "first", notes: from.map(m => m.id) }]
-          firstResults.push({ ok: false, text: OWNER_ONLY_FIRST, quest: n })
-        } else if (!canMarkFirst(now)) {
-          turn.done.steers = [...(turn.done.steers ?? []), { quest: n, questId: q.id, do: "first", notes: from.map(m => m.id) }]
-          firstResults.push({ ok: false, text: cannotFirstReason(p, now), quest: n })
-        } else {
+        if (!globalFirst && (!from.length || (s.hasNote && !from.includes(noteOf(s.note)!)))) continue
+        if (putFirst(now, from)) {
           ranBasicSteer = true
-          act(now, "first")
           now = get("quest", now.id) ?? now
-          turn.done.steers = [...(turn.done.steers ?? []), { quest: n, questId: q.id, do: "first", notes: from.map(m => m.id) }]
-          firstResults.push({ ok: true, text: firstStatusSentence(p, now), quest: n })
         }
       } else if (s.do === "add" && steerText) {
         // The person's exact words travel with the quest, and the God's only when there are none.

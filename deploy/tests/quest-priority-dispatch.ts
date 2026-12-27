@@ -45,6 +45,15 @@ try {
   assert.equal(winner([blocked, base, request(1)]), "1")
   assert.equal(winner([{ ...blocked, first: { at: now, with: [] } }, base, old], now + HOUR_MS + 1), "2")
 
+  const local = { ...blocked, priority: "normal" as const, projectFirst: true }
+  assert.equal(winner([local, base, request(1)]), "2", "the prerequisite gets the workspace's next slot")
+  const other = request(4, { project: "east", priority: "high" })
+  assert.equal(winner([local, base, request(1), other]), "4", "a workspace cannot take another's slot")
+  assert.equal(winner([local, base, request(1, { first: { at: now, with: [] } })]), "1")
+  const queue = decideLine([request(1), request(2, { project: "east" }), request(3, { projectFirst: true })],
+    { now, agentsFit: () => 1 })
+  assert.deepEqual(queue.map(d => d.id), ["3", "2", "1"])
+
   const store = await import("../../src/store.ts")
   assert(!store.db)
   const t3 = await import("../../src/t3.ts")

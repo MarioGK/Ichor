@@ -47,6 +47,7 @@ export function writeQuest(now: Kept, change: Partial<Kept>, ...events: Event[])
     )
   if (endsWait && !("wait" in change)) next = { wait: undefined, ...next }
   const ending = next.state === "delivered" || next.state === "stopped"
+  if (ending && now.projectFirst) next = { ...next, projectFirst: undefined }
   const merged: Partial<Kept> = ending && (now.first !== undefined || now.firstFor !== undefined || next.first !== undefined || next.firstFor !== undefined)
     ? { ...next, first: undefined, firstFor: undefined }
     : next

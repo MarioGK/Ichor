@@ -35,7 +35,13 @@ export function State({ q, guest, large, waiting }: { q: Quest; guest?: boolean;
 }
 
 export const span = (ms: number) => ms < 60e3 ? `${Math.max(0, Math.round(ms / 1e3))} s` : ms < 3600e3 ? `${Math.round(ms / 60e3)} min` : ms < 86400e3 ? `${(ms / 3600e3).toFixed(1)} h` : `${Math.round(ms / 86400e3)} days`
-export const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+// Share the formatter across rows, but pick up locale or time-zone changes after switching apps.
+let timeFormat: Intl.DateTimeFormat | undefined
+if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => { timeFormat = undefined })
+export const clock = (at: number) => {
+  timeFormat ??= new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit" })
+  return Number.isFinite(new Date(at).getTime()) ? timeFormat.format(at) : "Invalid Date"
+}
 export function day(at: number) {
   const d = new Date(at), today = new Date(), yesterday = new Date(Date.now() - 86400e3)
   return d.toDateString() === today.toDateString() ? "Today" : d.toDateString() === yesterday.toDateString() ? "Yesterday"

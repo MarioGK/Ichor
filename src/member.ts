@@ -478,7 +478,7 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
         ? questAttribution(q, canRead, id => s.people.has(id)
           && (get("user", id)?.role === "owner" || !!project.members?.includes(id)))
         : []
-      const shown = { ...base, ...(attribution.length && { attribution }), ...(better && { better }), ...(by && { by }),
+      const shown = { ...base, ...(attribution.length && { attribution }), ...(projectOwner && q.projectFirst && { projectFirst: true }), ...(better && { better }), ...(by && { by }),
         ...(questions?.length && { questions }), may: moves(q, s.me.id, projectOwner) } as Quest
       if (base.notes) shown.notes = base.notes.filter(id => {
         const m = get("message", id)
