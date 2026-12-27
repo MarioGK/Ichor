@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spyOn } from "bun:test"
 import { execFileSync } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -12,7 +13,7 @@ try {
   delete process.env.TS_KEY
   delete process.env.TS_KEY_FILE
   await import("../../src/quests.ts")
-  const { reconcile } = await import("../../src/engine/reconcile.ts")
+  const { land } = await import("../../src/engine/land.ts")
   const { save, get } = await import("../../src/store.ts")
   const p = save("project", { id: "p", name: "Recovery", branch: "main", url: home, live: "https://app.example.com/health",
     rule: "any", servers: [], push: "alone", models: { god: "", leader: "", party: "", judge: "", helper: "" } })
@@ -36,12 +37,23 @@ try {
   const missing = { ...group[0]!, id: "99", n: 99, commit: commit("same tree, absent", base) }
   const paused = { ...group[0]!, id: "98", n: 98 }
   const all = [...group, missing, paused]
-  for (const q of all) save("quest", q)
   const read: typeof git = async (_, script, env) => {
     save("quest", { ...paused, state: "paused" })
     const out = execFileSync("bash", ["-ec", script], { cwd: home, encoding: "utf8", env: { ...process.env, MAIN: p.branch, ...env } })
     return { ready: true, ok: true, out, err: "" }
   }
+  // Both versions can retry a push whose tip is already on main.
+  save("quest", group[0]!)
+  const local = spyOn(await import("../../src/git.ts"), "git").mockImplementation(read)
+  try {
+    await land(p)
+    assert.equal(get("quest", "6")?.commit, release, "retry must recover the shared release, not the task tip")
+  } finally {
+    local.mockRestore()
+  }
+
+  const { reconcile } = await import("../../src/engine/reconcile.ts")
+  for (const q of all) save("quest", q)
   await reconcile(p, all, "", read)
   for (const q of group) {
     const now = get("quest", q.id)!
