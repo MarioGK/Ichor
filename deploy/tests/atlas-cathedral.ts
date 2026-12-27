@@ -200,6 +200,7 @@ const { cathedralReviews } = await import("../../src/web/atlas/cathedral-model.t
   // A four-city phone map used to put the Cathedral below the controls,
   // even when the measured grid left a clear 44px northern row.
   const crowded = {
+    journeys: new Map(),
     citadel: { ...normalWorld.citadel, name: "Lantern Reading Studio Citadel", needs: 14, running: 19, waiting: 42, stuck: 15, eta: undefined },
     cities: ["Interface", "Data", "Checks", "Layout"].map((name, slot) => ({
       ...denseWorld.cities[slot]!, slot, name, party: undefined,
