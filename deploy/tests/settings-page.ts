@@ -6,15 +6,23 @@
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { enter, made, start, stored } from "../settings-kit.ts"
 import { AUDIT, PAGES, size } from "../settings-shots.ts"
+import { findWebKit, WebKitBrowser, type PageHandle } from "../phone.ts"
 import { testVoiceDeliveryInteractions } from "./voice-delivery-controls.ts"
 
 let passed = 0, seenRent = ""
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
-if (!findChromium()) { console.log("Settings page: no browser here, skipped."); process.exit(0) }
+if (!findChromium()) {
+  if (process.env.ICHOR_REQUIRE_WEBKIT) throw new Error("People requires both Chromium and WebKit")
+  console.log("Settings page: no browser here, skipped.")
+  process.exit(0)
+}
 await testVoiceDeliveryInteractions()
-// The parallel access check needs Mika to remain a member of Harbor alone.
+// The before comparison copies this file alone. Use the original settings harness on both versions.
+// Mika stays in Harbor for the parallel privacy check.
 const invitee = { id: "invitee", name: "Ari", email: "ari@example.invalid", role: "guest", at: 1 }
-made.user!.push(invitee)
+const colleague = { id: "lea", name: "Lea Fernandes de Albuquerque", email: "lea.fernandes.de.albuquerque@example.invalid", role: "guest", at: 1 }
+made.user!.push(invitee, colleague)
+Object.assign(made.project!.find(p => p.id === "cinder")!, { members: [colleague.id], owners: [colleague.id] })
 const q = JSON.stringify, ichor = await start()
 const row = (id: string) => `document.querySelector('.st-main [data-setting="${id}"]')`
 const state = (page: Page, id: string) => page.eval<string>(`${row(id)}?.dataset.state`)
@@ -83,6 +91,123 @@ const everything = () => withPage({}, async page => {
   await page.reload(); await page.waitFor(`${row("strength")}?.querySelector("input[value=calm]").checked`, { label: "the same after loading again", timeout: 30_000 }); passed++
 })
 
+type Roster = { members?: string[]; owners?: string[]; peopleRev?: number }
+const person = `[data-person="${invitee.id}"]`
+const dialog = '.gk-sheet[role="dialog"]'
+const add = '.st-main [data-setting="add"]'
+
+/** Rejoin through the normal Member form each time. Each run ends with Ari removed. */
+async function flow(page: Page | PageHandle, width: number, read: () => Roster) {
+  const wk = "engine" in page
+  const label = `${wk ? page.engine : "chromium"} ${width}px People`
+  const wait = (expr: string, what: string) => wk
+    ? page.waitFor(expr, label + ": " + what)
+    : page.waitFor(expr, { label: label + ": " + what, timeout: 25_000 })
+  const check = (ok: unknown, what: string) => { if (!ok) throw new Error(label + ": " + what) }
+  const button = (scope: string, name: string) =>
+    `[...document.querySelectorAll('${scope} button')].find(b => b.getClientRects().length && b.textContent.trim() === ${q(name)})`
+  async function activate(scope: string, name: string, current = false) {
+    const target = button(scope, name)
+    await wait(`!!${target}${current ? "" : " && !" + target + ".disabled"}`, name)
+    await page.eval(`${target}.scrollIntoView({block:"center", behavior:"instant"})`)
+    const point = await page.eval<{ x: number; y: number }>(`(() => {
+      for (const a of document.getAnimations()) try { a.finish() } catch {}
+      const b = ${target}, r = b.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2
+      if (r.height < 43.5 || r.width < 43.5 || !b.contains(document.elementFromPoint(x,y))) throw Error("Small or covered: " + b.innerText)
+      return {x,y}
+    })()`)
+    if (wk || (current && width === 1440)) await page.eval(`${target}.click()`)
+    else if (width < 1000) await page.tap(point)
+    else {
+      await page.eval(`${target}.focus()`)
+      await page.press("Enter")
+    }
+  }
+  async function selected(role: "member" | "owner") {
+    await wait(`!document.querySelector('${dialog}') && !!document.querySelector('${person}[data-role="${role}"]') &&
+      ${button(person, "Member")}?.getAttribute("aria-pressed") === "${role === "member"}" &&
+      ${button(person, "Owner")}?.getAttribute("aria-pressed") === "${role === "owner"}"`, role + " selected")
+    const saved = read()
+    check(saved.members?.includes(invitee.id) && !!saved.owners?.includes(invitee.id) === (role === "owner"), role + " saved with membership")
+  }
+  await wait(`!!document.querySelector('${add} input[type=email]:enabled')`, "invitation ready")
+  await wait(`innerWidth === ${width} && !!document.querySelector('[data-person="owner"][data-role="owner"]') &&
+    !document.querySelector('[data-person="owner"] button[aria-pressed]')`, "viewport and permanent owner")
+  // Check the visible explanation on arrival, before Add scrolls the roster away.
+  const guide = await page.eval<string>(`[...document.querySelectorAll('.st-main [data-setting="people"] .people-guide p')]
+    .filter(p => p.getClientRects().length && getComputedStyle(p).visibility === "visible")
+    .map(p => p.textContent).join(" ")`)
+  check([/answer/i, /\b(all|every)\b[^.]*question/i, /sensitive/i, /approv/i, /release/i, /manage|invit/i, /member/i].every(re => re.test(guide)), "Missing role consequences: " + guide)
+  await page.eval(`(() => {
+    const e = document.querySelector('${add} input[type=email]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, ${q(invitee.email)})
+    e.dispatchEvent(new Event("input", {bubbles:true}))
+  })()`)
+  await activate(add, "Add")
+  await selected("member")
+  const bad = await page.eval<string[]>(AUDIT)
+  check(!bad.length, bad.join(", "))
+
+  for (const [role, current, next, action] of [
+    ["member", "Member", "Owner", "Make owner"],
+    ["owner", "Owner", "Member", "Make member"],
+    ["member", "Member", "Take out", "Take out"],
+  ] as const) {
+    const rev = read().peopleRev
+    await activate(person, current, true)
+    await selected(role)
+    for (const choice of ["Cancel", action]) {
+      await activate(person, next)
+      await wait(`(() => { const d = document.querySelector('${dialog}')
+        return d?.contains(document.activeElement) && d.innerText.includes(${q(invitee.name)}) &&
+          d.innerText.includes("Ember") && !!${button(dialog, action)} })()`, action + " confirmation for Ari in Ember")
+      check(read().peopleRev === rev, "Changed before confirmation")
+      await activate(dialog, choice)
+      if (choice === "Cancel") {
+        await selected(role)
+        check(read().peopleRev === rev, "Cancellation changed the roster")
+      }
+    }
+    if (next === "Owner") {
+      await selected("owner")
+      if (wk) await page.navigate(await page.eval<string>("location.href"))
+      else await page.reload()
+      await selected("owner")
+    } else if (next === "Member") await selected("member")
+    else {
+      await wait(`!document.querySelector('${dialog}, ${person}') && !!document.querySelector('[data-person="lea"]')`, "only Ari removed")
+      const saved = read()
+      check(!saved.members?.includes(invitee.id) && !saved.owners?.includes(invitee.id) && saved.owners?.includes("lea"), "Wrong person removed")
+    }
+  }
+  console.log(label + ": Member → Owner → reload → Member → removed, including cancellations")
+}
+
+async function exercisePeople(page: Page, url: string, read: () => Roster) {
+  for (const width of [1440, 360, 390]) {
+    await size(page, width)
+    await flow(page, width, read)
+  }
+  const wk = findWebKit()
+  if (!wk.bin) {
+    if (process.env.ICHOR_REQUIRE_WEBKIT) throw new Error(wk.why)
+    console.log("People WebKit skipped:", wk.why)
+    return
+  }
+  const browser = await WebKitBrowser.launch(wk.bin)
+  try {
+    for (const width of [360, 390, 1440]) {
+      const tab = await browser.newPage()
+      try {
+        await tab.setViewport(width, width === 360 ? 740 : width === 390 ? 844 : 900, "dark", false, width < 1000)
+        await tab.setCookie("ichor", "owner", url)
+        await tab.navigate(url + "/#w/cinder/setup/people")
+        await flow(tab, width, read)
+      } finally { await tab.close() }
+    }
+  } finally { await browser.close() }
+}
+
 /** Every value of one God. */
 const oneGod = () => withPage({}, async page => {
   await size(page, 1440)
@@ -97,6 +222,7 @@ const oneGod = () => withPage({}, async page => {
   // Default Member invite is acknowledged and stored without owner role.
   await write(page, "add", "new@example.invalid", false); await click(page, "add", "Add")
   await until("somebody let in", () => P().expected?.includes("new@example.invalid") && !P().expectedOwners?.includes("new@example.invalid"))
+  await page.waitFor(`!!document.querySelector('[data-invite="new@example.invalid"][data-role="member"]')`, { label: "pending Member" })
   // Cancel invitation confirmation leaves the pending invite intact.
   await click(page, "people", "Take back")
   await page.waitFor(`document.querySelector('.gk-sheet[role="dialog"]')?.innerText.includes("new@example.invalid") && document.querySelector('.gk-sheet[role="dialog"]')?.innerText.includes("Ember")`, { label: "uninvite dialog details" })
@@ -114,29 +240,15 @@ const oneGod = () => withPage({}, async page => {
   need(await page.eval(`${row("add")}.querySelector('input[type="email"]').value`) === "coowner@example.invalid", "Cancelled Owner invite must preserve email input")
   await click(page, "add", "Add"); await dialogBtn("Invite Owner")
   await until("owner invitation saved", () => P().expected?.includes("coowner@example.invalid") && P().expectedOwners?.includes("coowner@example.invalid"))
+  await page.waitFor(`!!document.querySelector('[data-invite="coowner@example.invalid"][data-role="owner"]')`, { label: "pending Owner" })
   await click(page, "people", "Take back"); await dialogBtn("Take back")
   await until("owner invitation taken back", () => !P().expected?.length)
   // Failed invite request shows refusal and preserves input.
   await write(page, "add", "o@example.invalid", false); await roleSelect("member"); await click(page, "add", "Add")
   await page.waitFor(`${row("add")}.querySelector('[role="alert"]')?.innerText.includes("The owner is always in.")`, { label: "invite refusal shown" })
   need(await page.eval(`${row("add")}.querySelector('input[type="email"]').value`) === "o@example.invalid", "Refused invite must preserve email input")
-  // Promote, cancel demote, demote, cancel remove, and remove an existing member on Cinder.
-  await write(page, "add", invitee.email, false); await click(page, "add", "Add")
-  await until("invitee joined cinder", () => P().members?.includes(invitee.id))
-  await click(page, "people", "Make owner")
-  await page.waitFor(`document.querySelector('.gk-sheet[role="dialog"]')?.innerText.includes(${q(invitee.name)}) && document.querySelector('.gk-sheet[role="dialog"]')?.innerText.includes("Ember")`, { label: "promote dialog details" })
-  await dialogBtn("Make owner")
-  await until("invitee promoted on cinder", () => P().owners?.includes(invitee.id))
-  await click(page, "people", "Make member"); await dialogBtn("Cancel")
-  need(P().owners?.includes(invitee.id), "Cancelled demotion must keep Owner role")
-  await click(page, "people", "Make member"); await dialogBtn("Make member")
-  await until("invitee demoted on cinder", () => !P().owners?.includes(invitee.id) && P().members?.includes(invitee.id))
-  // The store can lead the page. Take out also exists on the old Owner row.
-  await page.waitFor(`!!document.querySelector('[data-person="${invitee.id}"][data-role="member"]')`, { label: "demotion visible before removal" })
-  await click(page, "people", "Take out"); await dialogBtn("Cancel")
-  need(P().members?.includes(invitee.id), "Cancelled removal must keep member")
-  await click(page, "people", "Take out"); await dialogBtn("Take out")
-  await until("invitee removed from cinder", () => !P().members?.includes(invitee.id))
+  await exercisePeople(page, ichor.url, P)
+  await size(page, 1440)
   const own = () => main().rents?.cinder?.own
   await open(page, "w/cinder/setup/rent"); await write(page, "day_usd", "0.5"); await until("its own limit", () => own()?.day_usd === 0.5); await click(page, "on"); await until("nothing rented for it", () => own()?.on === false)
   await click(page, "on"); await until("it may again", () => own()?.on === undefined && own()?.day_usd === 0.5)
@@ -226,6 +338,11 @@ const fits = () => withPage({}, async page => {
       const tab = /set(?:up|tings)\/(\w+)$/.exec(hash)?.[1]
       await page.eval(`location.hash = ${q(hash)}`)
       await page.waitFor(`!!document.querySelector(${q(tab ? `.st-main[data-tab="${tab}"]` : w < 1000 ? ".st-side" : ".st-main")})`, { label: `${name} at ${w} for ${user}` })
+      if (user === "mem" && name === "god-people") {
+        need(await page.eval(`!!document.querySelector('[data-person="mem"]') && !${row("add")} &&
+          !document.querySelector('[data-invite], [data-person] button[aria-pressed]') &&
+          !${row("people")}.innerText.match(/o@example|later@example|Take out|Take back/)`), "Member sees private People details or controls")
+      }
       await Bun.sleep(80)
       const bad = [...await page.eval<string[]>(AUDIT), ...(name.includes("github") ? [] : (await page.eval<string[]>(FIELDS)).map(x => `no "?": ${x}`))]
       need(!bad.length, `${name} at ${w} px for ${user}: ${bad.slice(0, 6).join("; ")}`)
