@@ -180,9 +180,9 @@ try {
   const fake = god.wish(p, { by: owner.id, habit: habit.id, text: habit.text })
   god.apply(p, [fake], { notice: valid }, run)
   equal(get("message", fake.id)?.note, "open")
-  const { applyWakeAnswer } = await import("../../src/stuck.ts")
+  const { applyWakeAnswer, wakeNoteId } = await import("../../src/stuck.ts")
   const stuck = save("quest", { ...q, state: "stuck", help: { n: 1, state: "looking", total: 0, reasons: [] } })
-  const recovery = save("message", { id: "recovery", from: "you", note: "open", project: p.id,
+  const recovery = save("message", { id: wakeNoteId(stuck.id, 1), from: "you", note: "open", project: p.id,
     text: "Check the stalled quest", at: now, wake: { quest: stuck.id, n: 1 } })
   const invalidFix = { reply: "No fix", notice: valid }
   equal(applyWakeAnswer(p, recovery, invalidFix).ok, false)
