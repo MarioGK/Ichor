@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { mock } from "bun:test"
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { fakeTs } from "../fake-ts.ts"
 import type { Message, Project, Run, Server } from "../../src/types.ts"
 
@@ -12,6 +12,13 @@ if (!phase) {
   const dir = mkdtempSync("/tmp/ichor-habit-model-")
   const db = fakeTs()
   try {
+    // Each child loads the provider catalog from its isolated home at import time.
+    writeFileSync(dir + "/models.json", JSON.stringify({ v: 1, servers: [{
+      id: "beta-gods", at: Date.now(), ok: true, more: 0, providers: [{
+        id: "opencode", driver: "opencode", canRun: true, more: 0,
+        models: [{ id: flash.slice("opencode/".length), key: flash, name: "Flash", maker: "DeepSeek", levels: [], favorite: false }],
+      }],
+    }] }))
     for (const part of ["create", "accept", "recover", "reload"]) {
       const proc = Bun.spawn([process.execPath, import.meta.path], {
         env: { ...process.env, ...db.env, ICHOR_HABIT_MODEL_PHASE: part, TS_KEY_FILE: "", ICHOR_HOME: dir, ICHOR_TEST: "1", ICHOR_EMPTY: "1" },
