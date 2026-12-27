@@ -2,6 +2,8 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { Quest, Server, Task } from "../src/types.ts"
 import type { PageHandle, PhoneFault, RunningIchor } from "./phone.ts"
+import { fakeLive } from "./fake-live.ts"
+import { findChromium, withPage, type Page } from "./page-kit.ts"
 
 const server = "phone-work"
 const sentence = "This one first: move a waiting quest to the front"
@@ -231,5 +233,351 @@ export function missingServerChecks(checks: ServerCheck[], engine: PageHandle["e
     if (!checks.some(c => c.engine === engine && c.width === width && (!safe || c.safeArea)))
       faults.push({ engine, page: "servers", context: width + "px", kind: "route", detail: "Missing Servers measurements" })
   }
+  return faults
+}
+
+type GroupCardExpectation = { id: string; actions: string[] }
+type GroupExpectation = { label: string; own: GroupCardExpectation[]; rented: GroupCardExpectation[]; empty: boolean }
+type GroupMeasurement = { signature: string; failures: string[] }
+type RentalState = NonNullable<Server["rented"]>["state"]
+type FixtureLive = Awaited<ReturnType<typeof fakeLive>>
+type FixtureVerify = (expected: GroupExpectation, phase: string) => Promise<void>
+type GroupFixture = {
+  label: string
+  servers: Server[]
+  initial: GroupExpectation
+  run?: (live: FixtureLive, verify: FixtureVerify) => Promise<void>
+}
+
+// Sent to Chromium through eval; keep it self-contained.
+function groupMachineSignature(): string {
+  const machines = document.querySelector(".sv-machines")
+  if (!machines) return ""
+  const actionText = (card: Element) => [...card.querySelectorAll(".sv-m-actions button")]
+    .map(button => (button.textContent ?? "").trim()).join(",")
+  return [...machines.children]
+    .filter(el => el.matches(".sv-machine:not(.sv-own), .sv-machine-divider"))
+    .map(el => el.matches(".sv-machine-divider")
+      ? "|divider|"
+      : (el.querySelector(".sv-mname")?.textContent ?? "").trim() + "{" + actionText(el) + "}")
+    .join(";")
+}
+
+function groupSignature(expected: GroupExpectation): string {
+  const card = (item: GroupCardExpectation) => `${item.id}{${item.actions.join(",")}}`
+  return [
+    ...expected.own.map(card),
+    ...(expected.own.length > 0 && expected.rented.length > 0 ? ["|divider|"] : []),
+    ...expected.rented.map(card),
+  ].join(";")
+}
+
+// Sent to Chromium through eval; keep it self-contained.
+function measureGroups(expected: GroupExpectation, width: number): GroupMeasurement {
+  const failures: string[] = []
+  const page = document.querySelector<HTMLElement>(".sv-page")
+  const machines = document.querySelector<HTMLElement>(".sv-machines")
+  if (!page || !machines) return { signature: "", failures: ["missing .sv-page or .sv-machines"] }
+  const cards = [...machines.querySelectorAll<HTMLElement>(":scope > .sv-machine:not(.sv-own)")]
+  const dividers = [...machines.querySelectorAll<HTMLElement>(":scope > .sv-machine-divider")]
+  const nameOf = (el: Element) => (el.querySelector(".sv-mname")?.textContent ?? "").trim()
+  const actionsOf = (el: Element) => [...el.querySelectorAll<HTMLElement>(".sv-m-actions button")]
+    .map(button => (button.textContent ?? "").trim())
+  const cardSig = (el: Element) => nameOf(el) + "{" + actionsOf(el).join(",") + "}"
+  const sequence = [...machines.children]
+    .filter(el => el.matches(".sv-machine:not(.sv-own), .sv-machine-divider"))
+    .map(el => el.matches(".sv-machine-divider") ? "|divider|" : cardSig(el))
+    .join(";")
+  const wantCards = [...expected.own, ...expected.rented]
+  const wantSequence = [
+    ...expected.own.map(item => item.id + "{" + item.actions.join(",") + "}"),
+    ...(expected.own.length > 0 && expected.rented.length > 0 ? ["|divider|"] : []),
+    ...expected.rented.map(item => item.id + "{" + item.actions.join(",") + "}"),
+  ].join(";")
+  if (cards.length !== wantCards.length)
+    failures.push(`expected ${wantCards.length} machine cards, got ${cards.length}`)
+  if (sequence !== wantSequence)
+    failures.push(`card order ${sequence || "(none)"} !== ${wantSequence || "(none)"}`)
+  const mixed = expected.own.length > 0 && expected.rented.length > 0
+  const allDividers = document.querySelectorAll(".sv-machine-divider")
+  if (dividers.length !== (mixed ? 1 : 0) || allDividers.length !== dividers.length)
+    failures.push(`expected ${mixed ? 1 : 0} divider, got ${dividers.length} in grid / ${allDividers.length} total`)
+  if (mixed) {
+    const divider = dividers[0]!
+    if (divider.tagName !== "DIV") failures.push(`divider must be a DIV, got ${divider.tagName}`)
+    if (divider.getAttribute("aria-hidden") !== "true") failures.push("divider must be aria-hidden")
+    if (divider.tabIndex !== -1 || divider.hasAttribute("tabindex")) failures.push("divider must not be focusable")
+    if (divider.getAttribute("role")) failures.push("divider must not have a role")
+    if (divider.children.length || (divider.textContent ?? "").trim() ||
+        divider.querySelector("button, a, input, select, textarea, [role=button]"))
+      failures.push("divider must be empty and noninteractive")
+    const style = getComputedStyle(divider)
+    const rect = divider.getBoundingClientRect()
+    const gridRect = machines.getBoundingClientRect()
+    if (Math.abs(rect.height - 1) > 0.1) failures.push(`divider height ${rect.height} != 1`)
+    if (rect.width < gridRect.width - 1 || Math.abs(rect.left - gridRect.left) > 1 || Math.abs(rect.right - gridRect.right) > 1)
+      failures.push(`divider must stretch across grid: line ${rect.left}..${rect.right} (${rect.width}), grid ${gridRect.left}..${gridRect.right} (${gridRect.width})`)
+    if (style.gridColumnStart !== "1" || style.gridColumnEnd !== "-1")
+      failures.push(`divider must span grid columns, got ${style.gridColumnStart} / ${style.gridColumnEnd}`)
+    for (const side of ["marginTop", "marginRight", "marginBottom", "marginLeft"] as const)
+      if (style[side] !== "0px") failures.push(`divider ${side} ${style[side]} != 0px`)
+    const probe = document.createElement("span")
+    probe.style.cssText = "position:fixed;visibility:hidden;background-color:var(--seam)"
+    document.body.appendChild(probe)
+    const seam = getComputedStyle(probe).backgroundColor
+    probe.remove()
+    if (style.backgroundColor !== seam)
+      failures.push(`divider color ${style.backgroundColor} != var(--seam) ${seam}`)
+    const prev = divider.previousElementSibling
+    const next = divider.nextElementSibling
+    if (prev && prev.matches(".sv-machine") && rect.top < prev.getBoundingClientRect().bottom - 0.5)
+      failures.push("divider overlaps the last owned card")
+    if (next && next.matches(".sv-machine") && rect.bottom > next.getBoundingClientRect().top + 0.5)
+      failures.push("divider overlaps the first rented card")
+  }
+  const checkCard = (item: GroupCardExpectation, group: string) => {
+    const card = cards.find(el => nameOf(el) === item.id)
+    if (!card) {
+      failures.push(`missing ${group} card ${item.id}`)
+      return
+    }
+    const actions = actionsOf(card)
+    if (actions.join(",") !== item.actions.join(","))
+      failures.push(`${group} card ${item.id} actions ${actions.join(",") || "(none)"} != ${item.actions.join(",") || "(none)"}`)
+    for (const button of card.querySelectorAll<HTMLButtonElement>(".sv-m-actions button"))
+      if (button.disabled) failures.push(`${group} card ${item.id} action ${button.textContent?.trim()} is disabled`)
+    if (!item.actions.length && !(card.textContent ?? "").includes("Costs nothing now"))
+      failures.push(`sleeping rented card ${item.id} missing asleep message`)
+  }
+  expected.own.forEach(item => checkCard(item, "owned"))
+  expected.rented.forEach(item => checkCard(item, "rented"))
+  const title = document.querySelector('[aria-label="All servers"] .sv-sec-title')?.textContent?.replace(/\s+/g, " ").trim() ?? ""
+  const count = `Machines (${wantCards.length})`
+  if (!title.includes(count)) failures.push(`count ${title || "(missing)"} must include ${count}`)
+  const sectionText = document.querySelector('[aria-label="All servers"]')?.textContent ?? ""
+  if (expected.empty && !sectionText.includes("No server of your own yet."))
+    failures.push("missing empty owner message")
+  if (!expected.empty && sectionText.includes("No server of your own yet."))
+    failures.push("empty message shown while machines exist")
+  const add = [...page.querySelectorAll<HTMLButtonElement>(".sv-head button")]
+    .find(button => (button.textContent ?? "").includes("Add server"))
+  if (!add || add.disabled) failures.push("Add server control missing or disabled")
+  if (page.querySelectorAll('[role="tab"]').length < 2) failures.push("Servers and Orders tabs missing")
+  const rentSwitch = page.querySelector<HTMLInputElement>(".sv-rent input[role=switch]")
+  if (!rentSwitch || rentSwitch.disabled) failures.push("rent switch missing or disabled")
+  const fits = (el: Element, key: string) => {
+    const node = el as HTMLElement
+    if (node.scrollWidth > node.clientWidth + 1)
+      failures.push(`${key} horizontal overflow ${node.scrollWidth}/${node.clientWidth}`)
+    const rect = node.getBoundingClientRect()
+    if (rect.width > 0 && (rect.left < -1 || rect.right > width + 1))
+      failures.push(`${key} extends outside viewport ${rect.left}..${rect.right} of ${width}`)
+  }
+  if (document.documentElement.scrollWidth > width + 1)
+    failures.push(`document horizontal overflow ${document.documentElement.scrollWidth}/${width}`)
+  if (document.body.scrollWidth > width + 1)
+    failures.push(`body horizontal overflow ${document.body.scrollWidth}/${width}`)
+  for (const el of [page, ...page.querySelectorAll(".sv-body, .sv-machines, .sv-machine, .sv-machine-divider")])
+    fits(el, el === page ? ".sv-page" : String(el.className) || el.tagName)
+  return { signature: sequence, failures }
+}
+
+async function waitForGroup(page: Page, expected: GroupExpectation) {
+  const want = groupSignature(expected)
+  await page.waitFor(`(${groupMachineSignature.toString()})() === ${JSON.stringify(want)}`, {
+    label: `${expected.label} card order and controls`,
+    timeout: 8000,
+  })
+}
+
+/** Browser coverage for the mixed, normal-only, rented-only and empty Servers grids on isolated live fixtures. */
+export async function auditMachineGroups(): Promise<PhoneFault[]> {
+  const chromeBin = findChromium()
+  if (!chromeBin) return []
+  const faults: PhoneFault[] = []
+  const at = Date.now()
+  const ownCard = (id: string, paused = false): GroupCardExpectation => ({
+    id,
+    actions: [paused ? "Use again" : "Pause", "Remove"],
+  })
+  const rentCard = (id: string, state: RentalState): GroupCardExpectation => ({
+    id,
+    actions: state === "asleep" ? [] : ["Pause"],
+  })
+  const expect = (label: string, own: GroupCardExpectation[], rented: GroupCardExpectation[], empty = false): GroupExpectation => ({
+    label, own, rented, empty,
+  })
+  const ownServer = (id: string, more: Partial<Server> = {}): Server => ({
+    id,
+    ssh: `builder@${id}`,
+    on: true,
+    load: { at, online: true, cores: 8, load1: 1, freeGb: 10, totalGb: 16, diskGb: 120 },
+    ...more,
+  })
+  const rentedServer = (id: string, state: RentalState, more: Partial<Server> = {}): Server => ({
+    id,
+    ssh: `ichor@${id}`,
+    on: true,
+    ...(state === "awake" ? { load: { at, online: true, cores: 8, load1: 2, freeGb: 8, totalGb: 16, diskGb: 60 } } : {}),
+    rented: {
+      instance: `inst-${id}`,
+      state,
+      made: at - 120_000,
+      ...(state === "asleep" ? { idle_since: at - 60_000 } : {}),
+    },
+    ...more,
+  })
+
+  const betaGods = ownServer("beta-gods", { only: "gods" })
+  const delta = ownServer("delta")
+  const husk = ownServer("husk")
+  const rentA = rentedServer("rent-a", "awake")
+  const rentB = rentedServer("rent-b", "asleep")
+  const rentC = rentedServer("rent-c", "awake")
+  const rentD = rentedServer("rent-d", "making")
+  const rentE = rentedServer("rent-e", "leaving")
+
+  const mixedInitial = expect(
+    "mixed",
+    [ownCard("beta-gods"), ownCard("delta"), ownCard("husk")],
+    [
+      rentCard("rent-a", "awake"),
+      rentCard("rent-c", "awake"),
+      rentCard("rent-d", "making"),
+      rentCard("rent-e", "leaving"),
+      rentCard("rent-b", "asleep"),
+    ],
+  )
+  const mixedChanged = expect(
+    "mixed live sorted",
+    [ownCard("beta-gods"), ownCard("husk"), ownCard("delta", true)],
+    [
+      rentCard("rent-c", "awake"),
+      rentCard("rent-d", "making"),
+      rentCard("rent-e", "leaving"),
+      rentCard("rent-a", "asleep"),
+      rentCard("rent-b", "asleep"),
+    ],
+  )
+  const normalInitial = expect("normal-only", [ownCard("beta-gods"), ownCard("delta"), ownCard("husk")], [])
+  const normalWithRent = expect(
+    "normal-only live",
+    [ownCard("beta-gods"), ownCard("delta"), ownCard("husk")],
+    [rentCard("rent-live", "awake")],
+  )
+  const rentedInitial = expect(
+    "rented-only",
+    [],
+    [rentCard("rent-a", "awake"), rentCard("rent-c", "awake"), rentCard("rent-b", "asleep")],
+  )
+  const rentedWithOwn = expect(
+    "rented-only live",
+    [ownCard("delta")],
+    [rentCard("rent-a", "awake"), rentCard("rent-c", "awake"), rentCard("rent-b", "asleep")],
+  )
+  const emptyInitial = expect("empty", [], [], true)
+  const emptyOwn = expect("empty live owned", [ownCard("beta-gods")], [])
+  const emptyMixed = expect("empty live mixed", [ownCard("beta-gods")], [rentCard("rent-a", "awake")])
+  const emptyConverted = expect("empty live rental becomes owned", [ownCard("beta-gods"), ownCard("rent-a")], [])
+
+  const fixtures: GroupFixture[] = [
+    {
+      label: "mixed",
+      servers: [rentB, husk, rentC, delta, rentA, betaGods, rentD, rentE],
+      initial: mixedInitial,
+      run: async (live, verify) => {
+        live.change("server", "delta", { on: false })
+        live.change("server", "rent-a", {
+          rented: { instance: "inst-rent-a", state: "asleep", made: at - 120_000, idle_since: at - 60_000 },
+        })
+        await verify(mixedChanged, "live change")
+        live.say("server", delta)
+        live.say("server", rentA)
+        await verify(mixedInitial, "live restore")
+      },
+    },
+    {
+      label: "normal-only",
+      servers: [husk, delta, betaGods],
+      initial: normalInitial,
+      run: async (live, verify) => {
+        live.say("server", rentedServer("rent-live", "awake"))
+        await verify(normalWithRent, "live add rented")
+        live.drop("server", "rent-live")
+        await verify(normalInitial, "live remove rented")
+      },
+    },
+    {
+      label: "rented-only",
+      servers: [rentB, rentA, rentC],
+      initial: rentedInitial,
+      run: async (live, verify) => {
+        live.say("server", ownServer("delta"))
+        await verify(rentedWithOwn, "live add owned")
+        live.drop("server", "delta")
+        await verify(rentedInitial, "live remove owned")
+      },
+    },
+    {
+      label: "empty",
+      servers: [],
+      initial: emptyInitial,
+      run: async (live, verify) => {
+        live.say("server", betaGods)
+        await verify(emptyOwn, "live add owned")
+        live.say("server", rentA)
+        await verify(emptyMixed, "live add rented")
+        live.change("server", "rent-a", { rented: undefined })
+        await verify(emptyConverted, "live rented becomes owned")
+        live.drop("server", "rent-a")
+        live.drop("server", "beta-gods")
+        await verify(emptyInitial, "live clear")
+      },
+    },
+  ]
+  const viewport = (width: number) => ({ width, height: width < 760 ? 844 : 900, mobile: width < 760, touch: width < 760 })
+
+  await withPage({ chromeBin, viewport: viewport(1440), theme: "dark" }, async page => {
+    for (const fixture of fixtures) {
+      const live = await fakeLive({ server: fixture.servers } as unknown as Parameters<typeof fakeLive>[0])
+      try {
+        await page.setViewport(viewport(360))
+        await page.goto(`${live.url}/#servers`)
+        await page.waitFor(
+          `Boolean(document.querySelector(".sv-page .sv-machines")) && document.fonts.status === "loaded"`,
+          { label: `Servers ${fixture.label} fixture`, timeout: 15_000 },
+        )
+        for (const width of [360, 390, 1440]) {
+          await page.setViewport(viewport(width))
+          await page.waitFor(`innerWidth === ${width}`, { label: `Servers ${fixture.label} ${width}px`, timeout: 5000 })
+          await page.eval(`window.__machineFixtureMarker = "alive"`)
+          const verify: FixtureVerify = async (expected, phase) => {
+            await waitForGroup(page, expected)
+            const result = await page.eval<GroupMeasurement>(
+              `(${measureGroups.toString()})(${JSON.stringify(expected)}, ${width})`,
+            )
+            const marker = await page.eval<string>("window.__machineFixtureMarker")
+            const context = `groups ${fixture.label} ${width}px ${phase}`
+            if (marker !== "alive")
+              faults.push({ engine: "chromium", page: "servers", context, kind: "error", detail: "fixture page reloaded during live update" })
+            for (const detail of result.failures)
+              faults.push({ engine: "chromium", page: "servers", context, kind: "error", detail })
+          }
+          await verify(fixture.initial, "initial")
+          if (fixture.run) await fixture.run(live, verify)
+        }
+      } catch (e) {
+        faults.push({
+          engine: "chromium",
+          page: "servers",
+          context: `groups ${fixture.label}`,
+          kind: "error",
+          detail: e instanceof Error ? e.message : String(e),
+        })
+      } finally {
+        live.close()
+      }
+    }
+  })
   return faults
 }
