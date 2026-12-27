@@ -39,8 +39,8 @@ const thread = (r: Run) => {
   const id = "turn-" + r.thread
   return { threadId: r.thread, title: "[Q30][T4][BUILDER] Build", branch: r.branch,
     projectId: "uuid", worktreePath: folder(r.thread), createdAt: "2026-01-01", updatedAt: "2026-01-02",
-    runCount: 1, status: terminal ? "interrupted" : "running", activeRunId: terminal ? null : id,
-    latestRunId: id as string | undefined, pendingRequestCount: 0, settled: false }
+    runCount: 1, status: terminal ? "interrupted" : "running", activeRunId: fault === "missing active ID" ? undefined : terminal ? null : id,
+    latestRunId: fault === "active ID only" ? undefined : id, pendingRequestCount: 0, settled: false }
 }
 byAgent.run = async (_, script, env, input) => {
   if (script.includes("thread list")) return reply(JSON.stringify((solo || fault === "missing" ? [current] : [old, current]).map(thread)))
@@ -56,6 +56,8 @@ byAgent.run = async (_, script, env, input) => {
     if (fault === "successor") row.activeRunId = "successor"
     if (fault === "wrong" && row.status === "interrupted") row.latestRunId = "wrong"
     if (fault === "unavailable" || fault === "history") row.latestRunId = undefined
+    if (fault === "missing active ID") return reply(JSON.stringify({ thread: row,
+      latestRun: { runId: row.latestRunId, status: row.status }, messages: [{ role: "assistant", runId: row.latestRunId }] }))
     const messages = fault === "queued" ? [{ role: "user", text: "STOP", runId: "next" }] : []
     return reply(JSON.stringify({ thread: row, messages, error: null }))
   }
@@ -126,9 +128,16 @@ try {
   const { reconcileWriter } = ownership
   const inspect = () => reconcileWriter(p, q, t, "inspect")
   const recover = () => reconcileWriter(p, q, t, "recover")
+  fault = "active ID only"
   const overlap = await inspect()
   assert.equal(overlap.state, "blocked")
   assert.equal(overlap.evidence.filter(e => e.active).length, 2)
+  for (const e of overlap.evidence) assert.equal(e.runId, "turn-" + e.thread)
+  fault = "missing active ID"
+  const ambiguous = await recover()
+  assert.equal(ambiguous.state, "blocked")
+  assert.ok(ambiguous.evidence.every(e => !e.runId), "History cannot identify a running writer")
+  fault = ""
   save("quest", { ...q, questions: [{ id: "ask", n: 1, who: "task", task: t.n, thread: old.thread,
     server: old.server, at: 401, parts: [], about: "other", kind: "asked", state: "open" }] })
   assert.equal((await recover()).state, "blocked")
