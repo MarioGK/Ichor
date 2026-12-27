@@ -1272,12 +1272,16 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
       return await recover()
     }
 
+    let submittedReview = false
     let why = `The server ${s.id} does not list its threads.`
     for (let n = 1; n <= 3; n++) {
       // A start whose answer was lost may have worked. It is never repeated before the server has said that it did not.
       const there = await started(s, p, x.title, x.branch, replaceOld?.threadId, recoveredModel)
+      // Only recover a guarded review after this invocation actually sent its proof.
+      if (review && x.guard && (!x.guard() || (there && !submittedReview))) throw new SendCancelled()
       if (there) return finish(made(there.thread, there.link))
       if (there === null) {
+        submittedReview = true
         if (!hasSound || fallback !== undefined) {
           const res = await cliStart(fallback ?? message)
           if ("thread" in res) return res
@@ -1314,6 +1318,7 @@ export async function start(s: Server, p: Project, x: { questId?: string; title:
               // Only an explicit missing-project refusal permits another CLI start.
               // Keep the built words and delivery record across registration.
               fallback = groupLine(p, x.title) + tellShape(fbBody, p)
+              if (review && x.guard && !x.guard()) throw new SendCancelled()
               const cliRes = await cliStart(fallback)
               if ("thread" in cliRes) return cliRes
               why = cliRes.err
