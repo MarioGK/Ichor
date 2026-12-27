@@ -211,6 +211,7 @@ export function classifyWait(
   if (w.cause === "git") return { key: "git", cause: "git", owner: false, group: "git" }
 
   if (w.cause === "room") {
+    if (w.wait.startsWith("Checking whether the agent started on ")) return { key: "worker:checking", cause: "room", owner: false }
     if (w.wait === WAIT_PLACE) return { key: "place", cause: "room", owner: false }
     const rb = rentBlockFor(settings, false)
     if (rb) {

@@ -20,7 +20,7 @@ Only the linked quest in this workspace counts, even when another workspace also
 | --- | --- |
 | Tighten the memory | Nightly maintenance keeps useful context compact. Inspect saved memory in workspace settings. |
 | Learn | Nightly review considers corrections, recurring requests, failed checks, reversals and Angel findings. Inspect proposals before accepting changes. |
-| Clear away threads | Every six hours by default, settle completed Ichor work and remove safe work folders. Unsaved work remains for inspection. |
+| Clear away threads | Every six hours by default, settle completed Ichor work and remove safe work folders. Unsaved work remains for inspection. [Cleanup](../../src/threads.ts) protects parked threads and pending worker launches even before a thread ID is known. See the [recovery test](../../deploy/tests/worker-recovery-outage.ts). |
 
 Missing built-ins start paused. Saved schedules keep their current settings. **Run now** works while paused. [Chat requests](../../src/god/schedule-request.ts) must indicate the relevant action. If chat leaves the schedule unchanged, edit it directly on this page. See [schedule tests](../../deploy/tests/schedules.ts). In [Schedules](../../src/web/schedules.tsx), **All** puts open care proposals before built-in schedules so you can review them before commissioning the same maintenance manually. The global [automation pause](operations.md) also affects schedules.
 
