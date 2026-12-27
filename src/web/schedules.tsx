@@ -339,6 +339,7 @@ function ScheduleCard({
   hidden: boolean
 }) {
   const [pending, setPending] = useState<"run" | "save" | "toggle" | null>(null)
+  const sending = useRef(false)
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean; offline?: boolean }>()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<WhenDraft>(() => draftFromWhen(schedule.when, schedule.tz))
@@ -373,11 +374,18 @@ function ScheduleCard({
   const { when, error } = evaluateDraft(draft)
 
   const send = async (action: NonNullable<typeof pending>, fields: object = {}) => {
-    if (!connected || pending) return
+    // A second tap can arrive before React renders the disabled controls.
+    if (!connected || sending.current) return
+    sending.current = true
     setPending(action)
     setFeedback(undefined)
-    const result = await change(action === "run" ? "schedule.run" : "schedule", { id: schedule.id, ...fields })
-    setPending(null)
+    let result
+    try {
+      result = await change(action === "run" ? "schedule.run" : "schedule", { id: schedule.id, ...fields })
+    } finally {
+      sending.current = false
+      setPending(null)
+    }
     if (!result.ok) {
       setFeedback({ text: result.why, error: true, offline: result.offline })
       return
