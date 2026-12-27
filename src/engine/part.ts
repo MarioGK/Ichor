@@ -14,7 +14,7 @@ import { leftBehind } from "../behind.ts"
 import { leaves } from "../spread.ts"
 import { takes } from "../servers.ts"
 import { WORKER_QUEUE } from "../status/shared.ts"
-import { all, get, taskForQuest, save } from "../store.ts"
+import { all, confirmWrite, get, taskForQuest, save } from "../store.ts"
 import { maybeOpenTwiceCase } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { FailCause, Project, Proof, Quest, Run, Task } from "../types.ts"
@@ -217,10 +217,10 @@ export const stood = (t: KeptTask, prompt: string) => t.parked?.said
 /** Clock expiry alone says nothing about who is still writing. */
 export async function tooSlow(q: Kept, t: KeptTask, r: KeptRun, signal?: t3.Look["provider"]) {
   const p = get("project", q.project)
-  if (!p || !unchanged(t.run, r) || signal?.kind !== "stalled" || signal.at < r.started) return
+  if (!p || !unchanged(t.run, r) || signal?.kind !== "stalled" || signal.at < r.started || signal.runCount <= (r.seenCount ?? 0)) return
   // A stalled signal's next unbounded backoff is not a quota reset.
   const why = `${signal.reason || "Provider retry"} repeated ${signal.repeats ?? 2} times without progress.`
-  await recoverProvider(p, q, t, why)
+  await recoverProvider(p, q, t, why, signal)
 }
 
 /** Says on the task that another model does it because its own is at its limit, and takes that away when its own runs it again. */
@@ -254,13 +254,14 @@ async function step(questId: string, id: string) {
   if (t.state === "waiting") {
     if (!eligibleBuilder(q, t)) return
     let token = t.workerStart?.token
-    const adopt = (cur: KeptTask, r: Awaited<ReturnType<typeof agent>>, had: number, fields: Selection) => {
+    const adopt = async (cur: KeptTask, r: Awaited<ReturnType<typeof agent>>, had: number, fields: Selection) => {
       const now = taskForQuest(questId, id) as KeptTask | undefined, nq = fresh(q)
       if (!now && get("task", id)) return
       if (now?.providerRecovery?.token !== cur.providerRecovery?.token) return
       if (!("wait" in r) && (now?.run?.thread === r.thread || nq?.threads?.includes(r.thread))) return
       // A read can finish after another callback consumed or replaced its intent.
       const pending = now?.workerStart
+      if (!("wait" in r) && cur.providerRecovery && !pending) return
       // A proven empty lookup clears its own intent before reporting the queue.
       if (pending?.token !== token && (pending || !("wait" in r) || r.wait !== WORKER_QUEUE)) return
       if (!nq || !now || !workerSlot(p, q, cur).current() || !eligibleBuilder(nq, now)) {
@@ -280,12 +281,24 @@ async function step(questId: string, id: string) {
       const recovery = now.providerRecovery
       const providerRecovery = recovery?.attempts ? { attempts: recovery.attempts, phase: "waiting" as const,
         why: "", thread: taskRun.thread, started: taskRun.started } : undefined
-      save("task", { ...now, ...fields, workerStart: undefined, providerRecovery, state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
+      const adopted = save("task", { ...now, ...fields, workerStart: undefined, providerRecovery, state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
+      if (pending) {
+        await confirmWrite("task", id)
+        const latest = fresh(q)
+        if (taskForQuest(questId, id) !== adopted || latest?.project !== p.id || latest.starts !== q.starts) return
+      }
       rememberThread(q.id, r.thread)
       taskWaits.delete(id)
       const ev: Event[] = taskOpen(nq, now.n) ? [] : [{ what: "begun", n: now.n, server: r.server, model: r.model, why: fields.modelWhy }]
       updateQuestWait(p, nq, ...ev)
       if (unheard(fresh(q) ?? nq, taskRun).length > 0) wakeTask(q.id, id)
+      else if (cur.workerStart && taskForQuest(questId, id) === adopted && fresh(q)?.state === "working") {
+        // Read only provider evidence here. Delivery and terminal answers still
+        // belong to attend(), including when the last message is a queued turn.
+        const observed = await t3.look(taskRun, true).catch(() => undefined)
+        if (observed?.state === "busy" && taskForQuest(questId, id) === adopted)
+          await tooSlow(q, adopted, taskRun, observed.provider)
+      }
     }
     if (t.workerStart) {
       const intent = t.workerStart
@@ -330,7 +343,9 @@ async function step(questId: string, id: string) {
       }
       const parkedBranch = `${branch}-parked`
       stepEvent(q, "branch", cur.n)
-      const pk = await git(p, t3.PICKUP, { B, NEW: parkedBranch, PARKED: t3.parkedRef(cur.parked), OLD: cur.parked.branch ?? "" })
+      const pk = await git(p, t3.PICKUP, { B, NEW: parkedBranch, PARKED: cur.parked.snapshot
+        ? t3.parkedRef({ thread: "writer-" + cur.parked.snapshot }) : t3.parkedRef(cur.parked),
+        SNAPSHOT: cur.parked.snapshot ?? "", OLD: cur.parked.branch ?? "" })
       if (taskForQuest(questId, id) !== cur) return { wait: "The task changed." }
       if (!pk.ready) return gitWait(pk.err)
       if (!pk.ok) throw new Error(`Parked work could not be picked up: ${pk.err}`)
@@ -350,7 +365,11 @@ async function step(questId: string, id: string) {
     const had = wordsTotal(q)
     const isRepair = cur.role === "repair"
     const addedWords = isRepair ? unheard(q, { heard: cur.wordsAt }) : undefined
-    const r = await agent(p, cur.merge ? "leader" : "party", q.id, { onIntent: id => { token = id }, title: t3.titles.party(q, cur), base, branch, had, fields, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, task: cur, model: choice.model, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed,
+    // Interrupted threads remain visible. Give this verified retry a stable
+    // identity so the ordinary same-title ambiguity rules still apply.
+    const title = t3.titles.party(q, cur.providerRecovery?.attempts
+      ? { ...cur, title: `Retry ${cur.providerRecovery.attempts} · ${cur.title}` } : cur)
+    const r = await agent(p, cur.merge ? "leader" : "party", q.id, { onIntent: id => { token = id }, title, base, branch, had, fields, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, task: cur, model: choice.model, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed,
       ...(cur.parked && { prepare: pickup }),
       ...(cur.role === "scout" && { extra: s => bringHistory(s, q) }),
       message: (files, history) => stood(cur, isRepair
@@ -376,21 +395,27 @@ async function step(questId: string, id: string) {
   }
   let now = current()
   if (!now) return
-  const signal = l.provider && l.provider.at >= r.started ? l.provider : undefined
+  const signal = l.provider && l.provider.at >= r.started && l.provider.runCount > (r.seenCount ?? 0) ? l.provider : undefined
   const old = now.providerRecovery
   const latest = fresh(q)!
-  if (l.state === "busy" && signal?.kind === "progress") {
+  if (l.state === "busy" && signal?.kind === "progress" && signal.runCount === (r.seenCount ?? 0) + 1) {
     progress(p, latest, now)
     return
   }
   const completed = l.state === "done" && typeof t3.answer<{ done?: unknown }>(l.text)?.done === "boolean"
-  if (!completed && old?.retryAt && old.retryAt > Date.now() && !(signal?.kind === "quota" && (signal.retryAt ?? 0) > old.retryAt))
+  const deadline = old?.retryAt ?? (old?.phase === "waiting" ? old.providerRetryAt : undefined)
+  if (!completed && old && deadline && deadline > Date.now() &&
+      !(old.rolling && (signal?.kind === "stalled" || signal?.kind === "quota")) &&
+      !(signal?.kind === "quota" && !signal.repeats && (signal.retryAt ?? 0) > deadline))
     return wait(latest, old.why, id)
-  if (!completed && signal?.kind === "quota" && (l.state === "busy" || (signal.retryAt ?? 0) > Date.now()))
-    return quotaWait(p, latest, now, signal.reason || "Waiting for the provider quota to reset.", signal.retryAt)
   if (!completed && signal?.kind === "stalled") return tooSlow(latest, now, r, signal)
+  if (!completed && old && (old.phase !== "waiting" || old.stop)) {
+    await recoverProvider(p, latest, now, old.why)
+    return
+  }
+  if (!completed && signal?.kind === "quota" && (l.state === "busy" || (signal.retryAt ?? 0) > Date.now()))
+    return quotaWait(p, latest, now, signal.reason || "Waiting for the provider quota to reset.", signal.retryAt, !!signal.repeats)
   if (l.state === "busy") {
-    if (old?.phase === "preserving" || old?.phase === "checking") { await recoverProvider(p, latest, now, old.why); return }
     if (old?.why) wait(latest, old.why, id)
     return
   }
