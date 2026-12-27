@@ -119,6 +119,14 @@
   min-width: 0;
 }
 
+.sv-machine-divider {
+  grid-column: 1 / -1;
+  height: 1px;
+  width: 100%;
+  min-width: 0;
+  background: var(--seam);
+}
+
 .sv-machine {
   display: grid;
   gap: var(--space-1);
@@ -760,9 +768,4 @@
   .sv-back-phone {
     display: inline-flex;
   }
-}
-
-.sv-rental-divider {
-  grid-column: 1 / -1;
-  border-top: 1px solid var(--seam-2);
 }
