@@ -8,6 +8,10 @@ When a proposal substantially changes how Ichor works, the agent asks the owner 
 
 The [quest prompts](../../src/prompts.ts) carry the repository rule and prior answers. The [question tests](../../deploy/tests/ask.ts) check both. See [how to decide](README.md) for examples.
 
+## Interrupted planning
+
+Open [Saved plans](planning.md) in the planner. **Try again** retries a saved reply. **Retry Start** finishes the original set with the same quest IDs. If a prerequisite stops after launch, resume that quest to let its dependents proceed.
+
 ## Work needs a person
 
 The [Leader and party](../../src/prompts.ts) check prior decisions, inspect failures and use available repairs before asking. For example, a failed check calls for finding the cause and trying a targeted fix. For a distinct bug, the God checks for an existing repair quest before opening another. Agents should count earlier attempts toward the [three-attempt limit](../../src/engine/kept.ts) for the same repair and respect any tighter [recovery limits](../../src/stuck/shared.ts).

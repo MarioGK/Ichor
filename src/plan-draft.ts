@@ -1,0 +1,42 @@
+/** Shared private planning protocol. Only a reviewed brief is ever copied to a quest. */
+export const phases = ["ideas", "research", "doubts", "proof", "review"] as const
+export type PlanBrief = {
+  project: string
+  title: string
+  reviewOnly?: boolean
+  goal: string
+  proof: string
+  /** Zero-based positions of earlier briefs that must deliver before this one can begin. */
+  after: number[]
+}
+export type PlanReply = {
+  phase: typeof phases[number]
+  text: string
+  question?: string
+  choices?: { label: string; detail: string; recommended?: boolean }[]
+  sources?: { title: string; url?: string; finding: string }[]
+  briefs?: PlanBrief[]
+  /** Private end-to-end acceptance criteria. */
+  proof?: string
+}
+export type PlanTurn = { text: string; media?: string[]; reply?: PlanReply }
+export type PlanDraft = {
+  id: string
+  by: string
+  version: number
+  updated: number
+  projects: string[]
+  turns: PlanTurn[]
+  busy?: boolean
+  error?: string
+  /** IDs in brief order, only after Start. */
+  quests?: string[]
+  starting?: boolean
+  scopeKey?: string
+}
+export type PlanRequest =
+  | { action: "list" }
+  | { action: "get"; id: string }
+  | { action: "send"; id: string; version: number; projects: string[]; text: string; media?: string[] }
+  | { action: "retry"; id: string; version: number }
+  | { action: "start"; id: string; version: number; scopeKey?: string }

@@ -8,6 +8,7 @@ import { canRejectQuest } from "../reject-quest.ts"
 import { all, get, remove } from "../store.ts"
 import { clearQuestHelp } from "../stuck.ts"
 import { tasksOf, type Kept } from "./kept.ts"
+import { planNeeds, staging, stagingMessage } from "./plan-release.ts"
 import { act } from "./orders.ts"
 import { halt } from "./threads.ts"
 import { taskWaits } from "./waits.ts"
@@ -37,6 +38,8 @@ export function deleteQuest(projectId: string, questId: string, ownerId: string)
     return { ok: true }
   }
   if (!q || q.project !== projectId) return { ok: false, why: "Quest not found in this workspace." }
+  if (staging(q)) return { ok: false, why: stagingMessage }
+  if (planNeeds(q)) return { ok: false, why: "Another quest still needs this prerequisite." }
   if (!Number.isSafeInteger(q.n) || q.n <= 0 || all("quest").some(o => o.id !== q.id && o.project === projectId && o.n === q.n))
     return { ok: false, why: "The quest number is missing or ambiguous." }
   if ((q.state !== "stopped" && !canRejectQuest(q)) || q.may || q.pushed !== undefined || q.undo || q.broke

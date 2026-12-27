@@ -2,6 +2,7 @@
  * One wish, one quest. What the God is told about the quests near to a message, the guard that holds back a second quest for the
  * same wish once, and how a quest gets better by new words instead of getting a twin.
  */
+import { planNeeds } from "./engine/plan-release.ts"
 import type { Kept } from "./engine/kept.ts"
 import { requesterRoutes } from "./engine/requesters.ts"
 import { nextCampaign } from "./additions.ts"
@@ -158,6 +159,7 @@ export function alsoFor(q: Quest, by: string | undefined, note?: string) {
 /** Puts everything of `from` into `into`. `from` ends as joined, not as failed, and `apart` takes it out again. */
 export function joinInto(from: Quest, into: Quest, stop: (q: Quest) => void): boolean {
   if (from.id === into.id || from.project !== into.project || stage(from) !== "open" || stage(into) !== "open") return false
+  if ((from as Kept).planHold || (into as Kept).planHold || planNeeds(from)) return false
   const name = canCopyQuest(from) ? `Quest ${from.n} ("${from.title}")` : `Quest ${from.n}`
   const joinedGoal = (goal: string) => `${name} is now part of this one. It wants:\n${goal}`
   const change = joinedGoal(short(from.goal, 6_000))

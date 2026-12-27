@@ -1,0 +1,89 @@
+/** User replies cannot create work. Exercise the private draft boundary and the explicit launch transition. */
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import type { PlanDraft, PlanReply } from "../../src/plan-draft.ts"
+import { project } from "../made-up.ts"
+
+const dir = mkdtempSync("/tmp/ichor-planning-")
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+process.env.HOME = process.env.ICHOR_HOME = dir
+process.env.ICHOR_DEV = "1"
+try {
+  const { all, save, savePeople } = await import("../../src/store.ts")
+  const { privateTable } = await import("../../src/private-store.ts")
+  const { planning } = await import("../../src/planning.ts")
+  const { docsFor } = await import("../../src/shared.ts")
+  const { orders } = await import("../../src/orders/brainstorm.ts")
+  const owner = { id: "owner", owner: true, session: "" }
+  const member = { id: "member", owner: false, session: "" }
+  const a = save("project", { ...project, members: [member.id] })
+  const b = save("project", { ...project, id: "b", name: "B" })
+  const projects = [a.id, b.id]
+  const id = "7".repeat(24)
+  const message = { action: "send", id, version: 0, text: "start private-guidance", projects } as const
+  const read = async () => await planning({ action: "get", id }, owner) as PlanDraft
+  const start = async (d: PlanDraft) => planning({ action: "start", id, version: d.version, scopeKey: d.scopeKey }, owner) as Promise<PlanDraft>
+  await assert.rejects(orders.brainstorm({ ticket: "c1", ...message, version: 0.25 }, owner))
+  await assert.rejects(planning(message, member))
+  await assert.rejects(planning({ ...message, projects: ["b"] }, member))
+  await assert.rejects(planning({ ...message, projects: [a.id, a.id] }, owner))
+  await assert.rejects(planning({ ...message, media: ["missing"] }, owner))
+  const ask: PlanReply = { phase: "ideas", text: "Measure first?", question: "Which approach?" }
+  const review: PlanReply = {
+    phase: "review", text: "Two briefs", proof: "Verify the private-guidance outcome.",
+    briefs: projects.map((p, i) => ({ project: p, title: "Check " + p, goal: "Check the result", proof: "Show the result", after: i ? [0] : [] })),
+  }
+  const wait = Promise.withResolvers<PlanReply>()
+  const busy = await planning(message, owner, () => wait.promise) as PlanDraft
+  assert(busy.busy)
+  await assert.rejects(planning(message, owner))
+  await assert.rejects(start(busy))
+  await assert.rejects(planning({ action: "get", id }, member))
+  assert.deepEqual(await planning({ action: "list" }, member), [])
+  assert(!JSON.stringify(docsFor(owner)).includes("private-guidance"))
+  wait.resolve(ask)
+  await Bun.sleep(1)
+  const asked = await read()
+  assert.equal(asked.turns[0]?.reply?.phase, "ideas")
+  await assert.rejects(start(asked))
+  const next = { ...message, text: "Keep my original idea", version: asked.version }
+  await planning(next, owner, async () => { throw new Error("do not leak provider diagnostics") })
+  await Bun.sleep(1)
+  const failed = await read()
+  assert(failed.error && !failed.error.includes("diagnostics"))
+  await planning({ action: "retry", id, version: failed.version }, owner, async () => review)
+  await Bun.sleep(1)
+  const ready = await read()
+  assert.equal(ready.turns.length, 2)
+  assert.equal(ready.turns[1]?.text, next.text)
+  assert(ready.scopeKey)
+  await assert.rejects(start(asked))
+  await assert.rejects(start({ ...ready, scopeKey: undefined }))
+  await assert.rejects(planning({ ...message, version: ready.version, text: "changed" }, member))
+  save("project", { ...b, push: "alone" })
+  await assert.rejects(start(ready), /release rules/)
+  assert.equal(all("message").length + all("quest").length, 0)
+  console.log("No work before Start. Private replies stayed out of shared documents. Stale versions and changed release rules were refused.")
+  const fresh = await read()
+  const [first, duplicate] = await Promise.all([start(fresh), start(fresh)])
+  assert.deepEqual(first.quests, duplicate.quests)
+  assert.equal(first.quests?.length, 2)
+  assert.equal(all("quest").length, 2)
+  assert(!JSON.stringify(all("quest")).includes("private-guidance"))
+  await assert.rejects(planning({ ...message, version: ready.version }, owner))
+  const table = privateTable<PlanDraft & { ownerContext: boolean }>("planning")
+  table.set(id, { ...fresh, ownerContext: true, starting: true })
+  assert.deepEqual((await read()).quests, first.quests)
+  assert.deepEqual((await start(fresh)).quests, first.quests)
+  const second = { ...message, id: "8".repeat(24), projects: [a.id] }
+  await planning(second, member, async () => ask)
+  await Bun.sleep(1)
+  assert.equal((await planning({ action: "list" }, member) as PlanDraft[]).length, 1)
+  savePeople(a.id, [], [])
+  await assert.rejects(planning({ action: "get", id: second.id }, member))
+  assert.deepEqual(await planning({ action: "list" }, member), [])
+  console.log("Concurrent Start and recovery returned the same two IDs. Only reviewed briefs reached quests. Revocation hid the member draft.")
+} finally {
+  rmSync(dir, { recursive: true, force: true })
+}
