@@ -1,4 +1,5 @@
 /** What the pages of the owner get of a document: no link of an agent's thread, no list of agents, and no name of the program that runs them. */
+import { conversationAnswerOf } from "./conversation-answer.ts"
 import { secretQuestion } from "./ask-risk.ts"
 import type { Docs, Kind, Run } from "./types.ts"
 
@@ -47,7 +48,7 @@ export function scrubEngineText(text: string): string {
     .trim()
 }
 
-const INTERNAL_PROVENANCE_KEYS = ["ownerAction", "repeat", "answerRevision", "correction", "repeatEligible", "routineLaunch"] as const
+const INTERNAL_PROVENANCE_KEYS = ["conversationAnswer", "ownerAction", "repeat", "answerRevision", "correction", "repeatEligible", "routineLaunch"] as const
 
 /** Strips internal owner-action and repeat metadata from a question or message. */
 export function stripInternalProvenance<T extends object>(item: T): T {
@@ -62,9 +63,15 @@ export function stripInternalProvenance<T extends object>(item: T): T {
   return out as T
 }
 
+function ownerMessage(m: Docs["message"]) {
+  const stripped = stripInternalProvenance(m)
+  const conversationAnswer = conversationAnswerOf(m)
+  return conversationAnswer ? { ...stripped, conversationAnswer } : stripped
+}
+
 /** Strips internal owner-action and repeat metadata for bearer API responses without stripping Run.link or agents. */
 export function forOwnerApi<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
-  if (kind === "message") return stripInternalProvenance(doc as Docs["message"]) as Docs[K]
+  if (kind === "message") return ownerMessage(doc as Docs["message"]) as Docs[K]
   if (kind === "quest") {
     const q = doc as Docs["quest"]
     if (!q.questions?.length) return doc
@@ -190,7 +197,7 @@ export function forOwner<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
     }
     case "message": {
       const m = doc as Docs["message"]
-      const stripped = stripInternalProvenance(m)
+      const stripped = ownerMessage(m)
       const text = m.from === "god" ? scrubEngineText(m.text) : m.text
       const becameWhy = m.became?.why ? scrubEngineText(m.became.why) : m.became?.why
       if (stripped === m && text === m.text && becameWhy === m.became?.why) return doc
