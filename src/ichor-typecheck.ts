@@ -69,7 +69,7 @@ function fresh(r: ProofRun, commit: string | undefined, tree: string | undefined
   return sameGitObjectFormat(commit, tree, r.requested, r.commit, r.tree)
     && r.commit === commit && r.requested === commit && r.tree === tree
     && r.reused === false && r.cache === "fresh" && r.cacheFrom === undefined && r.late === undefined
-    && r.error === undefined && r.files === undefined && r.from === undefined
+    && r.error === undefined && r.files === undefined && r.from === undefined && r.comparisonMain === undefined
     && !!r.out && !!r.server && Number.isSafeInteger(r.at) && r.at > 0 && Number.isSafeInteger(r.ms) && r.ms >= 0
 }
 

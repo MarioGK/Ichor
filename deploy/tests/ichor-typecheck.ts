@@ -8,6 +8,9 @@ import type { Proof } from "../../src/types.ts"
 type Ref = readonly [string, string]
 const mode = process.argv[2]
 if (!mode) {
+  // The pre-Quest 70 comparison checkout predates the independent compiler check.
+  assert(await Bun.file(join(import.meta.dir, "../../src/ichor-typecheck.ts")).exists(),
+    "Ichor lacks independent compiler verification for Git commits and trees")
   // The store, worker slots and receipt signer are process singletons.
   for (const format of ["sha256", "sha1"]) {
     execFileSync(process.execPath, [import.meta.path, format], { stdio: "inherit" })
