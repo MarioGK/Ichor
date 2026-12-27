@@ -1,11 +1,12 @@
+import { writeFileSync } from "node:fs"
 import { FLASH_BRANCH } from "../../src/angel-review.ts"
 import { FLASH_ANGEL } from "../../src/model-sets.ts"
 import { branchOf } from "../../src/engine/kept.ts"
 import { flashAnswered } from "../../src/engine/flash-verdict.ts"
 import { ready, start, titles } from "../../src/t3.ts"
-import { need } from "../trial-root.ts"
+import { need, root } from "../trial-root.ts"
 import { byRole, json } from "../trial-t3.ts"
-import { type ScenarioContext, catalogMod, defaultModels, freshLoad, readFakeThread, scenario, seedThread, setPause, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
+import { type ScenarioContext, catalogMod, defaultModels, freshLoad, gitCmd, readFakeThread, scenario, seedThread, setPause, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
 
 await scenario("Flash Angel does not resume legacy providers or adopt wrong recovery threads", async c => {
   const beta = { ...c.store.get("server", "beta-gods")!, ssh: "beta-gods", load: freshLoad() }
@@ -58,14 +59,17 @@ async function checkCorrection(c: ScenarioContext, initial: unknown, corrected: 
   ) } }
   await catalogMod.refreshModels()
   const p = c.project({ models: { ...defaultModels, judge: FLASH_ANGEL } })
+  // Start at review with a real change, without scheduling a builder and its injected mock proof.
+  const q = c.post(p, { title: "Check the greeting", goal: "Write Hello in hello.txt." })
+  const dir = `${root}/repos/greeting`
+  gitCmd(["clone", "-q", p.url, dir])
+  writeFileSync(`${dir}/hello.txt`, "Hello\n")
+  gitCmd(["add", "hello.txt"], dir)
+  gitCmd(["commit", "-qm", "Add greeting"], dir)
+  gitCmd(["push", "-q", "origin", `HEAD:refs/heads/${branchOf(q)}`], dir)
+  c.store.save("quest", { ...q, state: "judging" })
   let first = "", turns = 0, correction = ""
   c.agent(byRole({
-    leader: json({ summary: "Add greeting.", tasks: [{ n: 1, title: "Write greeting", role: "builder", brief: "Write hello.txt", files: ["hello.txt"], after: [] }] }),
-    builder: t => {
-      t.write("hello.txt", "Hello\n")
-      t.ship("Add greeting")
-      return json({ done: true, summary: "Greeting written." })
-    },
     judge: t => {
       if (++turns === 1) {
         first = t.thread
@@ -75,8 +79,11 @@ async function checkCorrection(c: ScenarioContext, initial: unknown, corrected: 
       return json(corrected)
     },
   }))
-  const q = c.post(p, { title: "Check the greeting", goal: "Write Hello in hello.txt." })
-  const done = await c.waitFor(q.id, v => v.state === "delivered")
+  const done = await c.waitFor(q.id, v => {
+    need(v.state !== "stuck" && turns <= 2, v.why || `Flash review failed after ${turns} turns.`)
+    return v.state === "delivered"
+  })
+  need(done.judge?.model === FLASH_ANGEL && c.mainFile(p, "hello.txt") === "Hello\n", "Flash did not deliver the greeting.")
   need(turns === 2 && done.judge?.thread === first, "An incomplete Flash verdict restarted the review instead of requesting evidence once.")
   need(correction.includes('"evidence"') && correction.includes('"must"'), "Missing guidance for proof and blockers.")
   need(done.evidence?.[0]?.includes("hello.txt"), "The corrected proof did not reach delivery.")
