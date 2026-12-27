@@ -297,7 +297,7 @@ async function launchBrowser(profileDir: string, procs: Bun.Subprocess[]): Promi
     },
     async clearCookies() {
       await cdp("Page.navigate", { url: "about:blank" })
-      await Bun.sleep(60)
+      await waitFor('location.href === "about:blank"', "previous session unloaded")
       await cdp("Network.clearBrowserCookies")
     },
     async navigate(url) {
@@ -1162,7 +1162,8 @@ async function modelWorkflow(browser: BrowserSession, width: number) {
       id: "previous", project: "ichor", text: oldText, by: "owner", on: false, tz, when,
       model: missing, at: now - 60000, last: now - 10000,
     } satisfies Habit)
-    const note = { project: "ichor", habit: "previous", text: oldText, from: "you", by: "owner", note: "done" } as const
+    // Members can read past wishes in chat. Keep the current schedule text distinct from that shared history.
+    const note = { project: "ichor", habit: "previous", text: "Check yesterday's release", from: "you", by: "owner", note: "done" } as const
     put("message", { ...note, id: "legacy", at: now - 40000 } satisfies Message)
     put("message", { ...note, id: "accepted", at: now - 30000, routineUsedModel: direct } satisfies Message)
     put("message", { ...note, id: "blocked", at: now - 10000, routineModel: high,
@@ -1301,9 +1302,11 @@ async function modelWorkflow(browser: BrowserSession, width: number) {
   await browser.setViewport(width, width === 360 ? 640 : width === 390 ? 844 : 900, width < 760)
   await browser.setCookie("ichor", srv.guestToken, srv.url)
   await browser.navigate(srv.url + "/#schedules")
-  await waitFor('document.querySelector(".mn-rail, .tabbar, [data-page-root]")', "guest shell")
-  need(await evalPage(`!document.querySelector(".sched-page, .sched-create, [href='#schedules']") &&
-    !document.body.innerText.includes("${oldText}") && !document.body.innerText.includes("${missing}")`), "Guest saw owner controls or model details")
+  await waitFor(`location.origin === "${srv.url}" && document.querySelector(".app .mn-rail")`, "member shell")
+  need(await evalPage(`!document.querySelector(".sched-page, .sched-create, [data-nav='schedules'], [href='#schedules']")`), "Member saw owner controls")
+  for (const value of [oldText, missing, high, direct, api]) {
+    need(!await evalPage(`document.body.innerText.includes(${JSON.stringify(value)})`), `Member saw private schedule detail: ${value}`)
+  }
 
   await browser.clearCookies()
   await browser.setCookie("ichor", srv.ownerToken, srv.url)
