@@ -390,7 +390,8 @@ export type Message = {
   media?: string[]
   /** Server-accepted targeted answer to a shared God question, independent of later role changes. */
   projectAnswerTo?: string
-  /** Authenticated display identity at acceptance. The reply itself holds author, time and target. */
+  /** Server-validated identity when a human reply resolved a God question.
+   * The reply itself holds the author, time and target. */
   conversationAnswer?: { name: string; role: "global-owner" | "project-owner" | "member" }
   /** What this message answers to. */
   re?: ReplyRef
