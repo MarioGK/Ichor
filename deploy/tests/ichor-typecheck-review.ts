@@ -21,7 +21,6 @@ try {
   })) }))
   await import("../../src/quests.ts")
   const { judging } = await import("../../src/engine/judging.ts")
-  const { runIchorTypecheck } = await import("../../src/ichor-typecheck.ts")
   const { proofText } = await import("../../src/proving.ts")
   const { byAgent } = await import("../../src/servers.ts")
   const { get, save } = await import("../../src/store.ts")
@@ -30,6 +29,15 @@ try {
     rule: "only", servers: ["worker"], fallback: "auto", models: { ...BALANCED, judge: FLASH_ANGEL },
   }
   save("project", p)
+  // Exercise the old review path before loading the compiler helper absent on the comparison base.
+  const commit = "a".repeat(64)
+  const legacy: Kept = { id: "legacy", n: 13, project: p.id, title: "Review", goal: "Review", state: "judging",
+    round: 1, at, commit, provedCommit: commit, short: { judged: commit } }
+  save("quest", legacy)
+  await judging(p, legacy)
+  assert.equal(get("quest", legacy.id)?.state, "judging", "A legacy pass without compiler proof must not advance to pushing")
+
+  const { runIchorTypecheck } = await import("../../src/ichor-typecheck.ts")
   const beta = save("server", { id: "beta-gods", on: true, only: "gods", ssh: "beta-gods",
     load: { at, online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100 },
   })
