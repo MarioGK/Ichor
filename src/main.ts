@@ -53,7 +53,7 @@ import { drainSchedules, ensureDefaults, schedules } from "./schedules.ts"
 import * as shared from "./shared.ts"
 import { hearing } from "./hear.ts"
 import { hearGods, listenToGods } from "./saying.ts"
-import { restoreLoads, running, watchServers } from "./servers.ts"
+import { agentsFit, restoreLoads, running, watchServers } from "./servers.ts"
 import { shopList } from "./shop.ts"
 import * as skills from "./skills.ts"
 import { speech } from "./speech.ts"
@@ -136,7 +136,7 @@ const byName = (ref: unknown) => typeof ref === "string"
 const withTasks = (q: Quest) => {
   const allTasks = all("task"), tasks = allTasks.filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
   const proj = get("project", q.project), peers = all("quest").filter(o => o.project === q.project)
-  const u = usual(peers, allTasks, q.project, { live: !!proj?.live }), est = eta(q, tasks, u, { live: !!proj?.live, archived: !!proj?.archived })
+  const u = usual(peers, allTasks, q.project, { live: !!proj?.live, freeSlots: proj && agentsFit(proj) }), est = eta(q, tasks, u, { live: !!proj?.live, archived: !!proj?.archived })
   return { ...forOwnerApi("quest", q), tasks, say: say(q, tasks, { ask: proj?.push === "ask", live: !!proj?.live, archived: !!proj?.archived, title: n => peers.find(o => o.n === n)?.title }), ...(est && { eta: est }) }
 }
 /** Whether a document belongs to a workspace. */
@@ -156,7 +156,10 @@ const stateOf = (p?: Project) => {
     let pq = questsByProj.get(q.project); if (!pq) questsByProj.set(q.project, pq = []); pq.push(q)
   }
   const usualByProj = new Map<string, Usual>()
-  for (const [pid, pq] of questsByProj) usualByProj.set(pid, usual(pq, allTasks, pid, { live: !!(projById.get(pid) ?? get("project", pid))?.live }))
+  for (const [pid, pq] of questsByProj) {
+    const proj = projById.get(pid) ?? get("project", pid)
+    usualByProj.set(pid, usual(pq, allTasks, pid, { live: !!proj?.live, freeSlots: proj && agentsFit(proj) }))
+  }
   const quests = rawQuests.map(q => {
     const proj = projById.get(q.project) ?? get("project", q.project), titles = titlesByProj.get(q.project), qTasks = tasksByQuest.get(q.id) ?? []
     const est = eta(q, qTasks, usualByProj.get(q.project), { live: !!proj?.live, archived: !!proj?.archived })

@@ -46,7 +46,7 @@ import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-
 import { terminalRevision, previousWorkerWait, readableWorker } from "./worker-terminal.ts"
 import { providerWait } from "./provider-wait.ts"
 import { progress, quotaWait, recoverProvider } from "./provider-recovery.ts"
-import { wakeTask } from "../quests.ts"
+import { wakeAfterRetry, wakeTask } from "../quests.ts"
 
 function taskBranch(base: string, q: Kept, t: KeptTask) {
   const retry = t.branchRetry ? ` ${t.id} ${t.branchRetry}` : ""
@@ -486,6 +486,11 @@ async function step(questId: string, id: string) {
     save("task", { ...cur, run: done, why, tried, state, ...(soundFailed && { soundFailed: true }), parked, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
     record(q, { what: "again", n: cur.n, server: done.server, model: done.model, cause, why })
     if (cause === "answer" || cause === "server") maybeOpenTwiceCase(q.id, { step: "task", n: cur.n, run: done })
+    if (state === "waiting") wakeAfterRetry(id, () => {
+      const latest = fresh(q), task = taskForQuest(q.id, id) as KeptTask | undefined
+      return !!latest && !!task && task.run?.thread === done.thread && !task.workerStart &&
+        (task.providerRecovery?.retryAt ?? 0) <= Date.now() && eligibleBuilder(latest, task)
+    })
   }
   const a = l.state === "done" ? t3.answer<{ done?: unknown; small?: unknown; result?: unknown; summary?: unknown; suggests?: unknown; proof?: unknown; shots?: unknown; test?: unknown; commands?: unknown; needs_main?: unknown }>(l.text) : undefined
   if (l.state === "failed" && isFlash(r.model) && flashImageFailure(l))
