@@ -38,7 +38,7 @@ Beside the accepted reply, **Answered** shows the sender’s name, role and repl
 
 Ordinary messages and automated responses have no **Answered** label. Older replies get one only when the server can verify who sent the reply and which question it resolved. A nearby message or similar wording is never enough.
 
-See [answer verification](../../src/conversation-answer.ts), the [chat label](../../src/web/game/chat/answer-attribution.tsx), [acceptance and history checks](../../deploy/tests/conversation-answer.ts), [rendering checks](../../deploy/tests/conversation-answer-view.ts) and [browser checks](../../deploy/tests/conversation-answer-page.ts).
+See [answer verification](../../src/conversation-answer.ts), the [chat label](../../src/web/game/chat.tsx), [acceptance and history checks](../../deploy/tests/conversation-answer.ts), [rendering checks](../../deploy/tests/conversation-answer-view.ts) and [browser checks](../../deploy/tests/conversation-answer-page.ts).
 
 ## Reading a conversation
 
