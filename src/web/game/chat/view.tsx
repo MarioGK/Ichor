@@ -43,7 +43,7 @@ import { ChatRequests, openQuestionIds } from "./requests.tsx"
 import { Scroll } from "./scroll.tsx"
 import { Working } from "./status-lines.tsx"
 import { ownerIds, StreamRows, type ChatStreamEntry } from "./stream.tsx"
-import { turnOf, type InFlightUnread, type JumpTarget, type MessageComponentProps } from "./types.ts"
+import { turnOf, type JumpTarget, type MessageComponentProps } from "./types.ts"
 import { useChatActions } from "./use-chat-actions.ts"
 import { useChatJump } from "./use-chat-jump.ts"
 import { useChatStreamData } from "./use-chat-stream.ts"
@@ -94,15 +94,10 @@ export function ChatView({
   )
   const [answeredSeq, setAnsweredSeq] = useState(0)
   const [placingUnread, setPlacingUnread] = useState(false)
-  const [unreadOlderTick, setUnreadOlderTick] = useState(0)
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const streamInnerRef = useRef<HTMLDivElement>(null)
   const itemRefs = useRef(new Map<string, HTMLDivElement>())
-  const inFlightUnread = useRef<InFlightUnread | undefined>(undefined)
-  const unreadTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const offUnreadFlush = useRef<(() => void) | undefined>(undefined)
-  const unreadOlderDoneRef = useRef(false)
   const activeJumpRef = useRef(activeJump)
   const jumpHoldRef = useRef(Boolean(focus))
   const lastJumpSeqForHold = useRef(focus ? 1 : 0)
@@ -150,14 +145,6 @@ export function ChatView({
 
   const mineInput = useMemo(() => ({ me, state: liveState, message: rawMessages }) as State, [me, liveState, rawMessages])
   const shownMessages = useWithMine(mineInput)
-
-  const cancelInFlightUnread = useCallback(() => {
-    inFlightUnread.current = undefined
-    clearTimeout(unreadTimeout.current)
-    unreadTimeout.current = undefined
-    offUnreadFlush.current?.()
-    offUnreadFlush.current = undefined
-  }, [])
 
   const chat = project!.id
   const chatKey = `w:${project!.id}`
@@ -229,7 +216,6 @@ export function ChatView({
     messages: data.messages, quests: data.quests, streamHasTarget, activeJump, setActiveJump,
     nextJumpSeq, activeJumpRef, answeredSeq, setAnsweredSeq, setRevealedQuests,
     streamInnerRef, itemRefs, setRovingKey: actions.setRovingKey, clearHold: actions.clearHold,
-    inFlightUnread, unreadOlderDoneRef, setPlacingUnread, setUnreadOlderTick, offUnreadFlush, cancelInFlightUnread,
   })
 
   const rows = useOpeningRows(data.stream, !!activeJump || showBefore)
@@ -237,10 +223,8 @@ export function ChatView({
     renderedCount: rows.length,
     scrollRef, itemRefs, chatKey, scopeKey, projectId, guest, archived, route, liveState,
     liveHellos: slice.hellos, me, users: allUsers, activeJump, seenEntries: data.seenEntries,
-    messages: data.messages, full: data.full, historyBefore: data.historyBefore, latestFresh,
-    showBefore, newestAt: data.newestAt, newestNonOwnAt: data.newestNonOwnAt, jumpHoldRef,
-    inFlightUnread, unreadTimeout, offUnreadFlush, unreadOlderDoneRef, unreadOlderTick,
-    setUnreadOlderTick, placingUnread, setPlacingUnread, cancelInFlightUnread,
+    full: data.full, historyBefore: data.historyBefore, latestFresh,
+    placingUnread, setPlacingUnread, cut: data.cut, newestAt: data.newestAt, newestNonOwnAt: data.newestNonOwnAt, jumpHoldRef,
   })
 
   const activeRovingKey = actions.rovingKey && data.itemEntries.some(it => it.key === actions.rovingKey)
@@ -259,13 +243,12 @@ export function ChatView({
       jump.setJumpFeedback(undefined)
       previousJump.current?.citeReq?.resolve("gone")
       jump.cancelInFlight()
-      cancelInFlightUnread()
       actions.clearHold()
       clearActiveHighlight()
       jump.clearJumpTimers()
     }
     previousJump.current = activeJump
-  }, [latestFreshId, activeJump, jump, actions, cancelInFlightUnread])
+  }, [latestFreshId, activeJump, jump, actions])
 
   useKeys([
     { key: "g", label: "Jump to next item needing you", group: "Chat", run: () => { if (!data.gold.length) return false; jump.jumpGold(data.gold[0]!) } },

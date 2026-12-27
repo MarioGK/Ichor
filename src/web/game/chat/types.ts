@@ -55,11 +55,6 @@ export type InFlightJump = {
   targetKey: string
 }
 
-export type InFlightUnread = {
-  scopeKey: string
-  since: number
-}
-
 export type ActiveVisit = {
   visit: Visit
   lineKey?: string
