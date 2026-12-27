@@ -17,6 +17,7 @@ import { read as readMedia } from "./media.ts"
 import { forOwner } from "./owner-view.ts"
 import { inside, member, roleOf, seen, type Seen } from "./member.ts"
 import { acceptConversationReply } from "./conversation-answer.ts"
+import { acceptProjectReply } from "./project-answer.ts"
 import { pendingPrompts } from "./project-prompts.ts"
 import { previewDoc } from "./report-preview.ts"
 import { matchesProof } from "./proof-passages.ts"
@@ -666,7 +667,8 @@ export async function say(me: Me, x: { id?: string; questChat?: string; project:
     if (latest !== original && (original.asks || latest?.asks)) throw new Error(BAD_REPLY)
     resolveReply(me, x.re, p.id, x.questChat)
   }
-  const answer = original && acceptConversationReply(me, original, x.text, id)
+  const target = original && acceptProjectReply(me, p.id, original.id, x.text, id)
+  const answer = original && acceptConversationReply(me, original, target)
   wish(current, { id, ...answer, questChat: x.questChat, text: x.text, by: me.id, media: x.media.length ? x.media : undefined, re, cites })
   // What they were writing is here now.
   if (typed.delete(`${p.id} ${me.id}`)) here(p.id)
