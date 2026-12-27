@@ -21,6 +21,61 @@ for (const id of ["beta", "mirror"]) {
 }
 save("schedule", { id: "threads", on: true, tz: "UTC", when: { days: [1], every: 30 }, from: now })
 
+// December 27 reproduction. Keep the same host, listing and 2 ms RPC delay
+// for each pass. Count the actual calls independently of elapsed wall time.
+const project = save("project", {
+  id: "p", name: "Workspace", url: "", branch: "main", rule: "any", servers: [], push: "ask",
+  models: { god: "", leader: "", party: "", judge: "", helper: "" },
+})
+const numbers = Array.from({ length: 16 }, (_, i) => i + 1)
+for (const n of numbers) {
+  save("quest", {
+    id: "q" + n, n, project: project.id, title: "Done", goal: "Work", state: "delivered", round: 1, at: 1, ended: 2,
+    cleaned: true, cleanup: { at: 2, tries: 1, left: [{ kind: "worktree", server: "beta", path: "/q" + n, why: "busy" }] },
+  })
+}
+const protectedRows = Array.from({ length: 120 }, (_, i) => ({
+  threadId: "busy-" + i, projectId: "remote", title: "Busy", link: "", status: "running", createdAt: old, updatedAt: old,
+}))
+const samples = []
+for (let pass = 0; pass < 3; pass++) {
+  let lists = 0, details = 0, sweeps = 0, active = 0, peak = 0
+  let targets: string | undefined
+  byAgent.run = async (_, script, env) => {
+    active++
+    peak = Math.max(peak, active)
+    await Bun.sleep(2)
+    active--
+    if (env.SQL) return ok('@projects [{"id":"remote","dir":""}]')
+    if (script.includes("thread list")) {
+      lists++
+      return ok(JSON.stringify(protectedRows))
+    }
+    if (script.includes("thread show")) {
+      details++
+      const row = protectedRows.find(t => t.threadId === env.ID)!
+      return ok(JSON.stringify({ thread: { ...row, branch: "ichor/q1-" + row.threadId } }))
+    }
+    if (env.MODE) {
+      sweeps++
+      targets = env.QNS
+      return ok(env.MODE === "all" ? "@batch 0\n@done" : "@done")
+    }
+    throw Error("Unexpected worker command")
+  }
+  const at = now - (3 - pass) * 30 * 60_000
+  const r = save("routine", { id: "scale-" + pass, kind: "threads", project: "", at, state: "running", slot: at, manual: false })
+  const start = performance.now()
+  const result = await clearThreads(r, { now: at })
+  console.log(JSON.stringify({ pass, lists, details, sweeps, peak, elapsedMs: performance.now() - start }))
+  samples.push({ lists, details, sweeps, peak, targets, changes: result.changes })
+  save("routine", { ...get("routine", r.id)!, ...result, state: "done" })
+}
+for (const sample of samples) {
+  assert.deepEqual(sample, { lists: 3, details: 120, sweeps: 1, peak: 4, targets: numbers.join(","), changes: [] })
+}
+save("project", { ...project, archived: now })
+
 // A drain in the middle of classifying a large owner project. No checkout
 // exists on this worker. The project comes only from its read-only T3 index.
 
