@@ -2,11 +2,15 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { createClient } from "@terrascale/sdk"
+import { ORDERS } from "../../src/rights.ts"
 import type { Project } from "../../src/types.ts"
 import { fakeTs } from "../fake-ts.ts"
 import { started } from "../pace.ts"
 import { freePort } from "../side.ts"
-import { assignment } from "../project-owner-assignment.ts"
+
+// Check the server contract before loading the operator introduced with it.
+assert.equal(ORDERS["people.inviteOwner"]?.who, "owner", "Only the global owner may invite a project Owner")
+const { assignment } = await import("../project-owner-assignment.ts")
 
 const home = mkdtempSync("/tmp/ichor-assignment-"), ts = fakeTs()
 const port = freePort(), origin = "http://127.0.0.1:" + port
