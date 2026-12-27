@@ -180,7 +180,11 @@ export function eta(
   }
 
   // Cut to one clock step: the server, the God, the command line and each page then say the same.
-  const now = Math.floor((opts.now ?? Date.now()) / ETA_STEP_MS) * ETA_STEP_MS
+  const issued = opts.now ?? Date.now()
+  const now = Math.floor(issued / ETA_STEP_MS) * ETA_STEP_MS
+  if (forecast.estimationVersion !== "baseline" && q.events?.some(e => e.at > issued)) {
+    q = { ...q, events: q.events.filter(e => e.at <= issued) }
+  }
   const qTasks = tasks.filter(t => t.quest === q.id)
   const est = estimateWithBehind(q, qTasks, forecast, now)
 

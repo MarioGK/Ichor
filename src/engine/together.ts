@@ -1,5 +1,5 @@
 /** Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs. */
-import { angelProofMinutes } from "../angel-proof-minutes.ts"
+import { angelProofMinutes, overdueAngelProof } from "../angel-proof-minutes.ts"
 import { checkKey, coveredChecks, mergedPlan } from "../merged-checks.ts"
 import { ichorRepo, repoKey } from "../suggest.ts"
 import { ICHOR_TSC_ID, needsIchorTypecheck, runIchorTypecheck, sameGitObjectFormat, validIchorTypecheck } from "../ichor-typecheck.ts"
@@ -10,7 +10,7 @@ import { cleanPath } from "../leaders.ts"
 import type { Wait } from "../models.ts"
 import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, prove, proveKey } from "../proving.ts"
 import { required } from "../proof-scope.ts"
-import { hot, shopOpen, shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
+import { began, hot, shopOpen, shopServers, shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
 import { all, get, save } from "../store.ts"
 import { blame, bestOwner, halves, JOIN_ALL, OWN, readJoin, type Joined, type Owner } from "../together.ts"
 import type { Project, Proof, Server } from "../types.ts"
@@ -126,7 +126,7 @@ export async function ownVersion(p: Project, q: Kept): Promise<Joined | Wait> {
 /** Compiles and tests exactly this version, with the proofs of every quest in it. What two quests prove alike runs once. */
 export async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false): Promise<Wait | Map<string, Proof[]>> {
   const typecheck = needsIchorTypecheck(p)
-  if (typecheck && !sameGitObjectFormat(j.head, j.tree, ...group.map(q => q.commit ?? (q.ride ? q.passed : undefined)))) {
+  if (typecheck && !sameGitObjectFormat(j.head, j.tree, j.main, ...group.map(q => q.commit ?? (q.ride ? q.passed : undefined)))) {
     return { wait: "Waiting for matching Git object IDs for TypeScript verification." }
   }
   const merged = j.newer || group.some(q => q.joinedMain && !q.clash)
@@ -261,7 +261,7 @@ export async function sift(p: Project, on: Server, group: Kept[], quick = false)
   const j = was ?? (ready.length === 1 && ready[0]!.clash ? await ownVersion(p, ready[0]!) : await joinAll(p, ready))
   if (typecheck && (!ready.every(same) || !ready.every(unchanged))) return
   if ("wait" in j) { for (const q of ready) if (same(q)) wait(q, j); return }
-  if (typecheck && !sameGitObjectFormat(j.head, j.tree, ...ready.map(q => q.commit))) {
+  if (typecheck && !sameGitObjectFormat(j.head, j.tree, j.main, ...ready.map(q => q.commit))) {
     for (const q of ready) waitForIds(q)
     return
   }
@@ -342,15 +342,26 @@ export function testTick(p: Project) {
   const same = going_ === undefined ? [] : ready.filter(q => q.trying?.commits === going_)
   const group = same.length && same.length === going_!.split("\n").length ? same
     : ready[0]!.clash || ready[0]!.turn?.with?.length ? [ready[0]!] : ready.filter(q => !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
-  const shop = landWaits.size && !shopSpare(p) ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, undefined, group[0]!.trying?.server)
-  if (!shop) { for (const q of ready) { shopWaits(p, `Test of quest ${q.n}`); wait(q, shopWait(p)) } return }
+  // A rental can lose the compiler on each restart before it reports a retryable failure.
+  // Let owned machines finish measuring, then give one existing workshop up to two minutes to open.
+  const lead = group[0]!, previous = lead.trying?.server
+  const preferOwned = previous && get("server", previous)?.rented && !lead.turn?.with?.length
+    && overdueAngelProof(group, now) && now - (lead.wait?.at ?? now) < 120_000
+    && (now - began.from < began.ms || shopServers(p).some(s => !s.rented))
+  const shop = landWaits.size && !shopSpare(p) ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, preferOwned ? "own" : undefined, preferOwned ? undefined : previous)
+  if (!shop) {
+    for (const q of ready) {
+      if (!preferOwned || q.id !== lead.id) shopWaits(p, `Test of quest ${q.n}`)
+      wait(q, shopWait(p))
+    }
+    return
+  }
   for (const q of group) {
     testing.add(q.id)
     const cur = fresh(q)
     if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
   }
   // The first of them stands for the group when something goes wrong that is nobody's fault, such as a server that is gone.
-  const lead = group[0]!
   once(`test ${lead.id}`, async () => {
     try { await sift(p, shop.server, group) } finally {
       shop.leave()

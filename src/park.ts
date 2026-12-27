@@ -99,10 +99,8 @@ ${IGNORED_ENV}
   rm -f "$t/index" "$t/index.lock"; rmdir "$t" 2>/dev/null || true
   [ -n "$tree" ] || { no "Git could not put its files together"; return; }
   c=$(git rev-parse HEAD)
-  # Repeating a verified pickup must produce the same commit for the same tree.
-  if [ -n "$REVISION" ]; then
-    export GIT_AUTHOR_DATE="2001-01-01T00:00:00Z" GIT_COMMITTER_DATE="2001-01-01T00:00:00Z"
-  fi
+  # A retry can park the same dirty checkout again after publishing NEW.
+  export GIT_AUTHOR_DATE="2001-01-01T00:00:00Z" GIT_COMMITTER_DATE="2001-01-01T00:00:00Z"
   [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ] || c=$(git commit-tree "$tree" -p HEAD -m "Parked by Ichor") || { no "Git could not commit"; return; }
 ${SCAN_COMMITS}
   ref=$(printf '%s\\n' "$BRANCHES" | awk -v b="$b" '$1 == b { print $2; exit }')
@@ -173,88 +171,136 @@ export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass,
   return { ok: true, ...(copies.length && { copies }) }
 }
 
-/**
- * Runs behind GIT in git() of quests.ts: finds unfinished work of an earlier try (PARKED ref and/or origin/OLD)
- * and pushes it to refs/heads/NEW. Prints `@from <commit>` or `@none`; on a merge conflict parked wins and OLD is named.
- */
-export const PICKUP = `: "\${B:?}" "\${NEW:?}"
-list_parked() {
-  # A failed filtered lookup is not proof of absence. Confirm against the
-  # full advertisement before falling back to OLD or the quest branch.
-  parked_ls=$(git ls-remote --refs origin "$PARKED") && return 0
-  parked_ls=$(git ls-remote --refs origin) || {
-    status=$?
-    echo "Could not look up $PARKED (git ls-remote exited $status)." >&2
-    exit "$status"
-  }
+/** Runs under the per-clone lock in git.ts. Leave its checkout and index alone. */
+export const PICKUP = `set -e
+export GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0
+fail() { echo "Pickup $1" >&2; exit 1; }
+dest="refs/heads/$NEW"
+[ -n "$NEW" ] && [ -n "$B" ] || fail "lookup failed (missing branch)."
+for ref in "$dest" "refs/heads/$B" \${OLD:+"refs/heads/$OLD"} \${PARKED:+"$PARKED"}; do
+  git check-ref-format "$ref" 2>/dev/null || fail "lookup failed (invalid ref)."
+done
+case "$PARKED" in ""|refs/ichor/parked/*) ;; *) fail "lookup failed (invalid save ref)." ;; esac
+# A single advertisement includes the retry even if fetch ran before another
+# worker published it. Never infer remote absence from a tracking ref.
+inspect() {
+  refs=$(git ls-remote --refs origin 'refs/heads/*' "$PARKED" 2>/dev/null) ||
+    refs=$(git ls-remote --refs origin 2>/dev/null) || fail "lookup failed (git ls-remote exited $?)."
+  saved= published= previous= base= clean=
+  while read -r oid ref; do
+    [ -n "$ref" ] || continue
+    if [ "$ref" = "$PARKED" ]; then saved=$oid; fi
+    if [ "$ref" = "$dest" ]; then published=$oid; fi
+    if [ "$ref" = "refs/heads/$OLD" ]; then previous=$oid; fi
+    if [ "$ref" = "refs/heads/$B" ]; then base=$oid; fi
+    if [[ "$ref" = refs/heads/* && "$oid" = "$SNAPSHOT" ]]; then clean=$ref; fi
+  done <<< "$refs"
 }
-has_parked() {
-  [ -n "\${PARKED:-}" ] || return 1
-  printf '%s\\n' "$parked_ls" | awk -v r="$PARKED" '$2 == r { found=1 } END { exit !found }'
+load_tip() {
+  [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || fail "lookup failed (invalid revision)."
+  if ! git cat-file -e "$1^{commit}" 2>/dev/null; then
+    git fetch -q --no-tags origin "$2" 2>/dev/null || fail "fetch failed (cannot read $3)."
+  fi
+  [ "$(git cat-file -t "$1" 2>/dev/null)" = commit ] || fail "fetch failed ($3 missing or changed)."
 }
-del_parked() {
-  [ -z "$EXPECTED_COPY" ] && [ -z "\${SNAPSHOT:-}" ] || return 0
-  has_parked || return 0
-  if ! git push -q --force-with-lease="$PARKED:$parked" origin ":$PARKED" 2>/dev/null; then
-    list_parked
-    if has_parked; then
-      echo "Could not remove $PARKED." >&2
-      exit 1
-    fi
-  fi
+ancestor() {
+  git merge-base --is-ancestor "$1" "$2" 2>/dev/null && return 0
+  [ "$?" = 1 ] || fail "merge-base failed (cannot verify ancestry)."
+  return 1
 }
-parked_ls=
-if [ -n "\${PARKED:-}" ]; then
-  list_parked
-  if [ -n "\${SNAPSHOT:-}" ] && ! has_parked; then
-    # Clean checkouts can be backed by an advertised branch tip.
-    git for-each-ref --format='%(objectname)' refs/remotes/origin | grep -Fx "$SNAPSHOT" >/dev/null || exit 1
+# Across file splits shapes.ts answers merge-tree with a status only.
+# Materialize that successful join in a disposable worktree, never in HEAD.
+split_tree() (
+  tmp=$(mktemp -d) || exit 2
+  trap 'git worktree remove --force "$tmp/join" >/dev/null 2>&1 || true; rmdir "$tmp" 2>/dev/null || true' EXIT
+  git worktree add -q --detach "$tmp/join" "$parked" || exit 2
+  (cd "$tmp/join" && git merge -q --no-edit -m "Combine parked work with $OLD" "$old" >/dev/null &&
+    git rev-parse 'HEAD^{tree}') || exit 2
+)
+inspect
+old=$previous
+quest=$base
+copy=$saved
+commit=$published
+parked=$copy
+if [ -z "$old" ] && [ -n "$OLD" ] && git show-ref --verify --quiet "refs/remotes/origin/$OLD" 2>/dev/null; then
+  fail "lookup failed (previous branch disappeared)."
+fi
+if [ -n "$SNAPSHOT" ] && [ -z "$copy" ]; then
+  [ -n "$clean" ] || fail "snapshot missing (no advertised copy)."
+  parked=$SNAPSHOT
+  load_tip "$parked" "$clean" snapshot
+elif [ -n "$copy" ]; then
+  load_tip "$copy" "$PARKED" save
+fi
+[ -z "$SNAPSHOT" ] || [ "$parked" = "$SNAPSHOT" ] || fail "snapshot revision mismatch."
+[ -z "$EXPECTED_COPY" ] || [ "$parked" = "$EXPECTED_COPY" ] || fail "required save missing or changed."
+[ -z "$old" ] || load_tip "$old" "refs/heads/$OLD" branch
+[ -z "$commit" ] || load_tip "$commit" "$dest" destination
+[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = false ] || fail "merge-base failed (incomplete history)."
+conflict=
+if [ -n "$commit" ]; then
+  [ -z "$parked" ] || ancestor "$parked" "$commit" || fail "destination lacks saved revision."
+  if [ -n "$old" ] && ! ancestor "$old" "$commit"; then
+    # A previous conflict leaves the two tips separate. A stale destination
+    # that could merge cleanly is not evidence that this work was picked up.
+    (git merge-tree --write-tree "$commit" "$old") >/dev/null 2>&1 8>/dev/null && fail "destination lacks previous branch."
+    [ "$?" = 1 ] || fail "merge-tree failed (cannot verify conflict)."
+    conflict=yes
   fi
-fi
-old=
-if [ -n "\${OLD:-}" ]; then
-  old=$(git rev-parse -q --verify "refs/remotes/origin/$OLD" 2>/dev/null) || old=
-fi
-parked="\${SNAPSHOT:-}"
-if has_parked; then
-  git fetch -q origin "$PARKED"
-  parked=$(git rev-parse FETCH_HEAD)
-  [ -z "\${SNAPSHOT:-}" ] || [ "$parked" = "$SNAPSHOT" ] || exit 1
-  [ -z "$EXPECTED_COPY" ] || [ "$parked" = "$EXPECTED_COPY" ] || exit 1
-fi
-if commit=$(git rev-parse -q --verify "refs/remotes/origin/$NEW" 2>/dev/null); then
-  [ -z "$EXPECTED_COPY" ] || git merge-base --is-ancestor "$EXPECTED_COPY" "$commit" || exit 1
-  # Never retire a different parked tip just because the retry already exists.
-  [ -z "$parked" ] || git merge-base --is-ancestor "$parked" "$commit" || exit 1
-  del_parked
-  if [ -n "$old" ] && ! git merge-base --is-ancestor "$old" "$commit"; then
-    echo "@conflict $OLD"
-  fi
-  echo "@from $commit"
-  exit 0
-fi
-[ -z "$EXPECTED_COPY" ] || [ "$parked" = "$EXPECTED_COPY" ] || exit 1
-if [ -n "$parked" ]; then
-  if [ -n "$old" ] && ! git merge-base --is-ancestor "$old" "$parked"; then
-    git checkout -q --detach "$parked"
-    if git merge -q --no-edit -m "Combine parked work with $OLD" "$old" >/dev/null 2>&1; then
-      commit=$(git rev-parse HEAD)
+elif [ -n "$parked" ]; then
+  commit=$parked
+  if [ -n "$old" ] && ! ancestor "$old" "$parked"; then
+    if ancestor "$parked" "$old"; then
+      commit=$old
+    elif tree=$(git merge-tree --write-tree "$parked" "$old" 2>/dev/null 8>/dev/null); then
+      export GIT_AUTHOR_NAME=Ichor GIT_AUTHOR_EMAIL=ichor@localhost GIT_COMMITTER_NAME=Ichor GIT_COMMITTER_EMAIL=ichor@localhost
+      export GIT_AUTHOR_DATE="2001-01-01T00:00:00Z" GIT_COMMITTER_DATE="2001-01-01T00:00:00Z"
+      if [ -z "$tree" ]; then
+        tree=$(split_tree 2>/dev/null 8>/dev/null) || fail "merge failed (cannot join split files)."
+      fi
+      commit=$(git commit-tree "$tree" -p "$parked" -p "$old" -m "Combine parked work with $OLD" 2>/dev/null) || fail "commit-tree failed (cannot combine saves)."
     else
-      git merge --abort 2>/dev/null || true
-      commit="$parked"
-      echo "@conflict $OLD"
+      [ "$?" = 1 ] || fail "merge-tree failed (cannot combine saves)."
+      conflict=yes
     fi
-  else
-    commit="$parked"
   fi
-elif [ -n "$old" ] && ! git merge-base --is-ancestor "$old" "refs/remotes/origin/$B"; then
-  commit="$old"
-else
-  echo "@none"
+elif [ -n "$old" ]; then
+  [ -n "$base" ] || fail "merge-base failed (quest branch missing)."
+  load_tip "$base" "refs/heads/$B" base
+  if ! ancestor "$old" "$base"; then commit=$old; fi
+fi
+if [ -z "$commit" ]; then
+  if git show-ref --verify --quiet "refs/remotes/origin/$NEW" 2>/dev/null; then
+    fail "lookup failed (published work disappeared)."
+  fi
+  inspect
+  [ "$base" = "$quest" ] && [ -z "$saved$published" ] && [ "$previous" = "$old" ] || fail "lookup failed (work changed)."
+  echo @none
   exit 0
 fi
-git push -q origin "$commit:refs/heads/$NEW"
-del_parked
+if [ -z "$published" ]; then
+  # Create only. A lost reply or a simultaneous identical publication is
+  # successful only if the next advertisement proves the exact result.
+  git push -q --force-with-lease="$dest:" origin "$commit:$dest" >/dev/null 2>&1 || true
+fi
+verify() {
+  inspect
+  [ "$published" = "$commit" ] || fail "push failed (destination missing or changed)."
+  [ "$previous" = "$old" ] || fail "verification failed (previous branch changed)."
+}
+verify
+if [ -n "$EXPECTED_COPY$SNAPSHOT" ] || [[ "$PARKED" = refs/ichor/parked/writer-* && -n "$copy" ]]; then
+  [ "$saved" = "$copy" ] || fail "verification failed (required save changed)."
+  [ -n "$copy$clean" ] || fail "verification failed (snapshot missing)."
+elif [ -n "$saved" ]; then
+  [ "$saved" = "$copy" ] || fail "verification failed (newer save)."
+  # Reject retirement too if the push advertisement has a different destination.
+  git push -q --atomic --force-with-lease="$dest:$commit" --force-with-lease="$PARKED:$copy" origin "$commit:$dest" ":$PARKED" >/dev/null 2>&1 || true
+  verify
+  [ -z "$saved" ] || fail "retirement failed (save retained or changed)."
+fi
+if [ -n "$conflict" ]; then echo "@conflict $OLD"; fi
 echo "@from $commit"`
 
 const PARKED_RE = PARKED_PREFIX.replaceAll("/", "\\/")

@@ -125,7 +125,7 @@ try {
   let gate = Promise.withResolvers<void>()
   spyOn(git, "git").mockImplementation(async () => {
     await gate.promise
-    return { ready: true, ok: true, out: "@from saved", err: "" }
+    return { ready: true, ok: true, out: "@from " + "a".repeat(40), err: "" }
   })
   wakeQuest("20")
   await Bun.sleep(0)
