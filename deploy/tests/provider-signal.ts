@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { Database } from "bun:sqlite"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { providerSignal, type ProviderSignal } from "../../src/provider-signal.ts"
+import type { ProviderSignal } from "../../src/provider-signal.ts"
 
 // As in hear.ts, isolate even login shells from the real worker and its T3 database.
 const dir = process.env.PROVIDER_FIXTURE
@@ -65,10 +65,11 @@ async function until(check: () => boolean) {
   }
 }
 async function both(expected?: ProviderSignal) {
-  await until(() => hear.word(r)?.state === "busy" && hear.word(r)?.provider?.at === expected?.at)
+  await until(() => hear.word(r)?.state === "busy")
   const direct = await look(r, true)
   assert.equal(direct.state, "busy")
   assert.deepEqual(direct.provider, expected)
+  await until(() => hear.word(r)?.state === "busy" && hear.word(r)?.provider?.at === expected?.at)
   assert.deepEqual(hear.heard(r)?.provider, expected)
   assert.deepEqual((await look(r)).provider, expected)
 }
@@ -88,7 +89,11 @@ try {
   item("error", retry(1), start + delay)
   const first = { kind: "quota", at: start + delay, runCount: 2, retryAt: start + 2 * delay, repeats: 1, reason: "HTTP 429" } as const
   await both(first)
-  assert.equal(providerSignal(first, 3), undefined)
+  shown({ runCount: 3 })
+  const newer = await look(r, true)
+  assert.equal(newer.runCount, 3)
+  assert.equal(newer.provider, undefined)
+  shown()
   item("error", retry(2), start + 2 * delay)
   await both({ ...first, kind: "stalled", at: start + 2 * delay, retryAt: start + 3 * delay, repeats: 2 })
   item("command_execution", { output: "private" }, start + 3 * delay)
