@@ -802,7 +802,7 @@ if (cmd === "final_req") {
     args = { threadId: req.threadId, runLimit: 1, limit: 1, maxCharsPerItem: 1 };
   } else if (mode === "interrupt") {
     tool = "t3_thread_interrupt";
-    args = req.runId ? { threadId: req.threadId, runId: req.runId, reason: "Superseded builder turn." } : { threadId: req.threadId, reason: "Angel review moved to a new thread on beta." };
+    args = { threadId: req.threadId, runId: req.runId, reason: "Superseded turn." };
   } else if (mode === "send") {
     tool = "t3_thread_send_attachments";
     args = { threadId: req.threadId, message: req.message, attachments: prepared, clientRequestId: req.clientRequestId };
@@ -1034,7 +1034,7 @@ if cmd == "final_req":
         args = {"threadId": req["threadId"], "runLimit": 1, "limit": 1, "maxCharsPerItem": 1}
     elif mode == "interrupt":
         tool = "t3_thread_interrupt"
-        args = {"threadId": req["threadId"], "runId": req["runId"], "reason": "Superseded builder turn."} if req.get("runId") else {"threadId": req["threadId"], "reason": "Angel review moved to a new thread on beta."}
+        args = {"threadId": req["threadId"], "runId": req["runId"], "reason": "Superseded turn."}
     elif mode == "send":
         args = {"threadId": req["threadId"], "message": req["message"], "attachments": prepared, "clientRequestId": req["clientRequestId"]}
         tool = "t3_thread_send_attachments"
@@ -1882,8 +1882,7 @@ async function reallyLook(r: Run): Promise<Look> {
   if (status !== "completed" && status !== "idle") {
     const image = isFlash(r.model) && flashImageDiagnostic(d)
     if (image) return { state: "failed", text: "", link, runCount, updatedAt, why: "The agent failed.", diagnostic: image,
-      reviewEnded: d.thread.threadId === r.thread && d.thread.activeRunId === null && endedWorker(d.thread)
-        && !d.thread.queuedMessageCount && !d.thread.pendingMessageCount && !d.thread.queuedMessages?.length && !d.thread.pendingMessages?.length }
+      reviewEnded: reviewEnded(d.thread, r.thread) }
     const rawErr = errorText(d.error)
     if (GONE.test(rawErr)) {
       return { state: "failed", text, link, runCount, updatedAt, gone: "agent", why: "The agent is gone.", diagnostic: rawErr.slice(0, 300) }
@@ -1936,13 +1935,29 @@ export async function unsettle(r: Pick<Run, "server" | "thread">): Promise<Settl
   }
 }
 
+function reviewEnded(t: ShownThread, id: string) {
+  return t.threadId === id && t.activeRunId === null && endedWorker(t)
+    && !t.queuedMessageCount && !t.pendingMessageCount && !t.queuedMessages?.length && !t.pendingMessages?.length
+}
+
 /** Retire a review without sending another turn to its provider. */
 export async function retireReview(r: Run): Promise<void> {
   try {
     const server = at(r)
-    const interrupted = await runMcpSound(server, {}, { mode: "interrupt", threadId: r.thread }, 20_000)
-    if (!interrupted.ok) console.warn("Review could not be interrupted:", interrupted.err)
-    // A running thread that is still stopping stays in normal quest cleanup.
+    const read = () => show(server, r.thread, 1, 20_000, "writer")
+    const before = await read()
+    if (!("thread" in before) || before.thread.threadId !== r.thread) return
+    if (!reviewEnded(before.thread, r.thread)) {
+      // An idle thread with queued work, or a turn of uncertain ownership, stays with quest cleanup.
+      if (!before.thread.activeRunId) return
+      const interrupted = await interruptWriter(server, r.thread, before.thread.activeRunId)
+      if (interrupted.state !== "requested") {
+        console.warn("Review cleanup deferred:", interrupted.reason ?? "Interruption unconfirmed.")
+        return
+      }
+      const after = await read()
+      if (!("thread" in after) || !reviewEnded(after.thread, r.thread)) return
+    }
     await settle(r, server)
   } catch (e) {
     console.warn("Review could not be retired:", e instanceof Error ? e.message : String(e))
