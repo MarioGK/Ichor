@@ -320,20 +320,41 @@ async function journeys(page: Page, width: number) {
         // the completed build (78%) while the Angel holds the home checkpoint.
         const pct = state==="stuck" ? 78 : 100
         const summary = state==="stuck" ? "0 delivered, 1 stuck" : "1 delivered,"
-        await page.waitFor(`${stage} && ${stage}.querySelector(".atlas-citadel")?.ariaLabel.includes("${summary}") &&
-          (${party} || ${stage}.querySelector(".atlas-overflow-toggle")) !== null`, {label:name+" Citadel "+state})
-        if (await page.eval(`!!${party}`)) {
+        // ResizeObserver may replace the button after the new count first appears.
+        const representation = await page.waitFor<"map" | "list">(`(async () => {
+          const current = () => {
+            const map = ${stage}
+            if (!map?.querySelector(".atlas-citadel")?.ariaLabel.includes("${summary}")) return
+            const mode = ${party}?.dataset.state === "${state}" ? "map" :
+              !${party} && map.querySelector(".atlas-overflow-toggle") ? "list" : ""
+            return mode && [mode,map.clientWidth,map.clientHeight].join("/")
+          }
+          const first = current()
+          if (!first) return false
+          await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))
+          return first === current() && first.split("/")[0]
+        })()`, {label:name+" stable Citadel "+state})
+        const checkJourney = async (target: string) => {
+          assert.deepEqual(await page.eval(`(() => {
+            const el = ${target}
+            return [el.dataset.state,el.dataset.leg,el.hasAttribute("data-held"),
+              Number(el.dataset.checkpoint),el.hasAttribute("data-confirmed")]
+          })()`),[state,"home",state==="stuck",state==="stuck" ? .6 : 1,state==="delivered"],name+" "+representation)
+        }
+        if (representation==="map") {
           const row = await expect(state,"home",pct)
           assert.equal(row.feet[0]?.role,"angel")
-          assert.equal(await page.eval(`${party}.hasAttribute("data-held")`),state==="stuck")
+          await checkJourney(party)
           return
         }
         await page.eval(`${stage}.querySelector(".atlas-overflow-toggle").click()`)
         const item = `${stage}.querySelector('.atlas-overflow-item[data-party="${id}"]')`
         await page.waitFor(`${item}?.querySelector(".atlas-overflow-num").innerText==="#${n}" &&
-          ${item}.querySelector(".atlas-overflow-pct").innerText==="${pct}%" && ${item}.getBoundingClientRect().height>=44`,
+          ${item}.querySelector(".atlas-overflow-pct").innerText==="${pct}%" &&
+          ${item}.getBoundingClientRect().width>=44 && ${item}.getBoundingClientRect().height>=44`,
           {label:name+" "+state+" party in overflow"})
         assert.equal(await page.eval(`${item}.getAttribute("href")`),"#w/"+project+"/quest/"+id)
+        await checkJourney(item)
         console.log(name,await page.eval(`${item}.ariaLabel`))
         if (record && state==="stuck") await Bun.sleep(1200)
         await page.press("Escape")
@@ -405,7 +426,7 @@ async function journeys(page: Page, width: number) {
         await caption("Finishing")
         if (repair) {
           const checkpoint = await page.eval<number>(`Number(${party}.dataset.checkpoint)`)
-          assert.ok(checkpoint>0 && checkpoint<1)
+          assert.equal(checkpoint,.6)
           live.change("quest",id,{state:"stuck",why:"Push failed",events:[...events,{what:"stuck",cause:"send",at:Date.now()}]})
           await checkReturn("stuck")
           assert.equal(await page.eval('document.querySelector(".atlas-cathedral").dataset.failed'),"0")

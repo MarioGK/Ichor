@@ -517,7 +517,7 @@ function PartyOverflow({
       </button>
       {open && (
         <ul id={panelId} className="atlas-overflow-panel" aria-label="More traveling parties">
-          {items.map(({ cityName, party }) => {
+          {items.map(({ cityName, party, journey }) => {
             const pct = Math.round(party.progress * 100)
             return (
               <li key={party.id}>
@@ -525,6 +525,11 @@ function PartyOverflow({
                   className="atlas-overflow-item"
                   href={questHref(projectId, party.id)}
                   data-party={party.id}
+                  data-state={party.state}
+                  data-leg={journey.leg}
+                  data-held={journey.held || undefined}
+                  data-checkpoint={journey.checkpoint}
+                  data-confirmed={journey.confirmed || undefined}
                   aria-label={`Open #${party.n} ${party.title}. ${cityName}. ${party.hero} · ${workerCount(party)}. ${pct}%`}
                   onClick={() => setOpen(false)}
                 >
