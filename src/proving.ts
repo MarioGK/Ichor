@@ -15,7 +15,7 @@ import {
   verdict,
 } from "./proof-evidence.ts"
 import { proofCommandLimit, tooLongCommand } from "./proof-command.ts"
-import { proofShell } from "./proof-shell.ts"
+import { proofCachePrefix, proofShell } from "./proof-shell.ts"
 import { orderProofs } from "./proof-order.ts"
 import { worker } from "./server-role.ts"
 import { hide } from "./secret.ts"
@@ -164,6 +164,11 @@ type RunSpec = {
 
 // History-sensitive checks can change even when two commits share a tree.
 const comparisonKey = (p: Project, checkout: string, main?: string) => main ? [p.branch, main, checkout] : []
+
+function executionKey(inputs: unknown[], command: string, seconds: number, history: string[]) {
+  const program = proofShell(command)
+  return proofCachePrefix(program) + sha256(JSON.stringify([...inputs, program, seconds, ...history]))
+}
 
 /** Looks up a reusable finished `ProofRun` with the same key and valid provenance already stored on a task or quest of this project. */
 function findCachedRun(
@@ -611,8 +616,10 @@ fi
 # A /tmp of its own: every start of bun or node reads the folders above it, and a /tmp with 58,000 left-overs made that take up to 50 seconds
 # instead of 0.3 (gamma, 25 December 2026). It also goes away with the job.
 # Somebody waits for this, so it goes before what else runs on the server.
-fast=()
-if systemd-run --user --scope -q -p CPUWeight=5000 true >/dev/null 2>&1; then fast=(systemd-run --user --scope -q -p CPUWeight=5000); fi
+# Bash alone expands the command and its pipeline status trap. Older systemd
+# versions without literal arguments fall back to normal scheduling.
+fast=(systemd-run --user --scope -q --expand-environment=no -p CPUWeight=5000)
+if ! "\${fast[@]}" true >/dev/null 2>&1; then fast=(); fi
 own() { "\${fast[@]}" "$@"; }
 if [[ "$root" != /tmp/* ]] && td=$(mktemp -d "$root/tmp-$$-XXXXXX") && unshare --user --map-current-user --keep-caps --mount bash -c 'mount --bind "$0" /tmp' "$td" 2>/dev/null; then
   own() { "\${fast[@]}" unshare --user --map-current-user --keep-caps --mount bash -c 'mount --bind "$0" /tmp && exec "$@"' "$td" "$@"; }
@@ -1235,7 +1242,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { freshRun?: string; quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { freshRun?: string; quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<{ wait: string; cause?: WaitCause; owner?: boolean } | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -1341,7 +1348,10 @@ export async function prove(
       spec: RunSpec
     }
     type EntryResult = { proof: Proof; retry?: RetrySpec } | { wait: string; cause?: WaitCause }
-    const tooLong = (w: Prove, ...runs: (ProofRun | undefined)[]) => x.most !== undefined && x.most <= limitSeconds(w) && runs.some(o => o?.late)
+    const extended = (w: Prove) => !!w.run && !!w.minutes && !!x.fullMinutes?.has(w.run)
+    const cutoff = (w: Prove) => extended(w) ? Infinity : x.most ?? Infinity
+    const bounded = (w: Prove) => cutoff(w) <= limitSeconds(w)
+    const tooLong = (w: Prove, ...runs: (ProofRun | undefined)[]) => bounded(w) && runs.some(o => o?.late)
     // A workshop cutoff cannot establish that the old code fails, even if a retry now passes.
     const assess = (what: Prove, now: ProofRun, before?: ProofRun) =>
       !nowFailed(what, now) && tooLong(what, before)
@@ -1360,7 +1370,7 @@ export async function prove(
           return { proof }
         }
         const cmd = w.run
-        const lim = Math.min(x.most ?? Infinity, limitSeconds(w))
+        const lim = Math.min(cutoff(w), limitSeconds(w))
         const expectedExit = w.exit ?? 0
         const pathErr = pathErrors.get(i)
         if (pathErr) {
@@ -1395,7 +1405,7 @@ export async function prove(
         if ("wait" in target) return target
         const recheck = x.freshRun === cmd
         const check = (spec: RunSpec) => recheck ? executeRun(target.server, p, spec, job, true) : runOrReuse(target.server, p, spec, job)
-        const nowKey = sha256(JSON.stringify(["now", p.id, prep.commitTree, proofShell(cmd), limitSeconds(w), ...comparisonKey(p, prep.commitSha, comparisonMain)]))
+        const nowKey = executionKey(["now", p.id, prep.commitTree], cmd, limitSeconds(w), comparisonKey(p, prep.commitSha, comparisonMain))
         const nowSpec: RunSpec = {
           role: "now",
           comparisonMain,
@@ -1409,7 +1419,7 @@ export async function prove(
           cmd,
           limitSec: lim,
           expectedExit,
-          bounded: x.most !== undefined && x.most <= limitSeconds(w),
+          bounded: bounded(w),
         }
 
         if (w.before && x.bases?.[i] === "") {
@@ -1484,7 +1494,7 @@ export async function prove(
           const fileEntries = files.map(f => [f, blobOf(f)!] as const)
           const fileManifest: ProofFile[] = fileEntries.map(([path, blob]) => ({ path, blob }))
           // Earlier store and server entries may hide a trial timeout behind its summary.
-          const beforeKey = sha256(JSON.stringify(["before-v2", p.id, baseTree, fileEntries, proofShell(cmd), lim, ...comparisonKey(p, actualBase, comparisonMain)]))
+          const beforeKey = executionKey(["before-v2", p.id, baseTree, fileEntries], cmd, lim, comparisonKey(p, actualBase, comparisonMain))
           const beforeSpec: RunSpec = {
             role: "before",
             comparisonMain,
@@ -1585,14 +1595,16 @@ export async function prove(
     // An own server can confirm rented-machine failures unless the caller asked to stay on this machine or no own server is available.
     const canConfirmOwn = !!server.rented && !x.stay && all("server").some(s => s.on && !s.rented && takes(p, s))
     // On another one what ran for long is not run a second time: with four slow trials that failed, one test took half an hour (quest 14).
-    const long_ = canConfirmOwn && !alike ? retries.filter(slow) : []
+    // A matching image does not imply matching memory. Q36 spent 23 minutes
+    // compiling before csc was killed. Confirm a slow Angel retry elsewhere.
+    const onOwn = canConfirmOwn ? retries.filter(r => slow(r) && (!alike || extended(r.what))) : []
     const asksMain = (r: RetrySpec, tree: string | undefined) => !!main && !!tree && !r.what.before && !x.news?.includes(r.index)
     const onMain = (at: Server, tree: string, r: RetrySpec, beside: boolean) => {
       const mainSha = prep.baseShas.get(main!) ?? main!
       return executeRun(at, p, {
         ...r.spec,
         role: "now",
-        key: sha256(JSON.stringify(["now", p.id, tree, proofShell(r.spec.cmd), r.spec.limitSec, ...comparisonKey(p, mainSha, r.spec.comparisonMain)])),
+        key: executionKey(["now", p.id, tree], r.spec.cmd, r.spec.limitSec, comparisonKey(p, mainSha, r.spec.comparisonMain)),
         checkout: mainSha,
         requested: main!,
         tree,
@@ -1609,9 +1621,9 @@ export async function prove(
       publish(r.index, proofs[r.index]!)
       return true
     }
-    if (canConfirmOwn && retries.length > long_.length) {
+    if (canConfirmOwn && retries.length > onOwn.length) {
       const tree = main && prep.baseTrees.get(main)
-      const tried = await Promise.all(retries.filter(r => !long_.includes(r)).map(async r => {
+      const tried = await Promise.all(retries.filter(r => !onOwn.includes(r)).map(async r => {
         const there = alike && slow(r) && asksMain(r, tree) ? onMain(server, tree!, r, false) : undefined
         return { r, first: proofs[r.index]?.now, there, x: await executeRun(server, p, r.spec, job, true) }
       }))
@@ -1627,7 +1639,7 @@ export async function prove(
         proofs[r.index] = { id: r.id, ...taskN, what: r.what, state: v.state, now: res.run, ...(r.before ? { before: r.before } : {}), ...(v.why ? { why: v.why } : {}) }
         publish(r.index, proofs[r.index]!)
       }
-      retries = [...tried.filter(({ r, x: res }) => !sure.has(r) && (!("run" in res) || nowFailed(r.what, res.run))).map(({ r }) => r), ...long_]
+      retries = [...tried.filter(({ r, x: res }) => !sure.has(r) && (!("run" in res) || nowFailed(r.what, res.run))).map(({ r }) => r), ...onOwn]
     }
     if (retries.length) {
     const judged = canConfirmOwn

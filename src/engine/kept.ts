@@ -26,6 +26,15 @@ export const PLAN_TASKS_MAX = 20
 
 /** Fields that types.ts does not name. The store keeps them with the rest of the document. */
 export type Kept = Quest & {
+  voiceHold?: {
+    state: Quest["state"]
+    unknown?: string
+    check?: import("../voice-receipt.ts").VoiceReceipt
+    heard?: number
+    task?: string
+    answer?: { id: string; revision: number; repeat: boolean; correction?: boolean }
+  }
+  voiceLaunch?: { run: Run; task?: string }
   /** A recovered release must never be reverted automatically for a later page failure. */
   recoveredRelease?: string
   workerStart?: WorkerStart
@@ -109,6 +118,7 @@ export type Kept = Quest & {
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
 export type KeptTask = Task & Preference & {
+  workerRepairs?: { key: string; count: number; pickup?: { retryAt: number; why: string } }
   providerRecovery?: {
     attempts: number
     phase: "waiting" | "checking" | "preserving" | "blocked"
@@ -118,6 +128,7 @@ export type KeptTask = Task & Preference & {
     retryAt?: number
     rolling?: boolean
     providerRetryAt?: number
+    saved?: string
     providerWhy?: string
     server?: string
     branch?: string

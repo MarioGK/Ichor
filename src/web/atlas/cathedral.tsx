@@ -41,6 +41,13 @@ export type CathedralLayout = {
   font: number
   lineH: number
   fallback: boolean
+  inControls?: boolean
+}
+
+/** The last step ends at row 69 of the 64 × 72 viewBox. The image uses object-fit: contain. */
+export function cathedralGate({ box, art }: CathedralLayout): { x: number; y: number } {
+  const scale = Math.min(art.w / 64, art.h / 72)
+  return { x: box.x + art.x + art.w / 2, y: box.y + art.y + art.h / 2 + 33 * scale }
 }
 
 export function cathedralSummary(reviews: readonly CathedralReview[] = []): CathedralSummary {
@@ -301,6 +308,22 @@ export function cathedralLayout(layout: WorldLayout): CathedralLayout {
   return beside.fallback ? upright : beside
 }
 
+/** A full phone grid still has a slot between the party list and the zoom
+ * controls. Use the same map coordinates for its gate, label and road. */
+export function cathedralInControls(layout: WorldLayout): CathedralLayout | undefined {
+  const { x, y, z } = layout.fit
+  const width = layout.width * z + 2 * x
+  if (!layout.whole || layout.citadel.art.y < 0 || width < 350) return
+  const site = placeCathedral(layout, true)
+  // Reserve 104px on the left for Expand and Parties, 142px on the right for zoom.
+  const span = (site.box.w + site.art.w) * z
+  if (width < 246 + span) return
+  const left = 104 + (width - 246 - span) / 2
+  const top = (CONTROLS_H - site.box.h * z) / 2
+  const box = { ...site.box, x: (left - x) / z + site.art.w, y: layout.height + (y + top) / z }
+  return { ...site, box, inControls: true }
+}
+
 function placeCathedral(layout: WorldLayout, beside: boolean): CathedralLayout {
   const compact = layout.size === "tight"
   // The grid can shrink the entire world. Keep its landmark readable and tappable at the fitted scale.
@@ -314,28 +337,36 @@ function placeCathedral(layout: WorldLayout, beside: boolean): CathedralLayout {
   const maxArtH = compact ? 54 : 74
   const scaled = Math.round(layout.citadel.art.h * 0.74)
   const underCitadel = layout.citadel.art.h > 36 ? layout.citadel.art.h - 4 : layout.citadel.art.h
-  const fitHeight = Math.max(32, layout.height - h - 10)
+  // Leave room for the road to turn into the steps above the opaque label.
+  const apron = 10
+  const fitHeight = Math.max(32, layout.height - h - apron - 10)
   const artH = beside ? 32 : Math.max(32, Math.min(scaled, maxArtH, underCitadel, fitHeight))
   const artW = Math.round(artH * (64 / 72))
   const art: Box = beside
-    ? { x: -artW, y: h - artH, w: artW, h: artH }
-    : { x: Math.round((w - artW) / 2), y: -artH, w: artW, h: artH }
+    ? { x: -artW, y: h - artH - apron, w: artW, h: artH }
+    : { x: Math.round((w - artW) / 2), y: -artH - apron, w: artW, h: artH }
   const body: Box = { x: 4, y: 4, w: w - 8, h: h - 8 }
 
   const span = beside ? w + artW : Math.max(w, artW)
-  const above = beside ? 0 : artH
+  const above = beside ? 0 : artH + apron
   const tall = h + above
 
   const hasSky = layout.citadel.art.y < 0
   const sky = hasSky ? skyline(layout.width, layout.height + CONTROLS_H) : undefined
   const grid = !hasSky && beside
   const hard: Box[] = [
-    cardBounds(layout.citadel, 6),
+    cardBounds(layout.citadel, grid ? 0 : 6),
     ...layout.cities.map(city => cardBounds(city, grid ? 0 : beside ? 2 : 4)),
   ]
   if (sky) hard.push(sky.sun)
 
+  // On a fitted grid the party list opens at the top left. Keep that
+  // corner clear when another slot is available, even at reduced scale.
   const soft: Box[] = []
+  if (!hasSky && layout.whole) {
+    const { x, y, z } = layout.fit
+    soft.push({ x: -x / z, y: -y / z, w: 80 / z, h: 56 / z })
+  }
   for (const road of layout.roads) {
     soft.push(...roadPartyBoxes(road.d))
   }
@@ -343,7 +374,7 @@ function placeCathedral(layout: WorldLayout, beside: boolean): CathedralLayout {
   const maxX = Math.max(4, layout.width - span - 4)
   const maxY = Math.max(4, layout.height - tall - 4)
   // A compact grid can leave exactly one 44px row beside the northern city.
-  const minY = sky ? Math.max(4, Math.min(sky.ground - above, maxY)) : grid ? 1 : 4
+  const minY = sky ? Math.max(4, Math.min(sky.ground + 5 - (art.y + above + art.h), maxY)) : grid ? 1 : 4
 
   const clampX = (x: number) => Math.round(Math.min(maxX, Math.max(4, x)))
   const clampY = (y: number) => Math.round(Math.min(maxY, Math.max(minY, y)))

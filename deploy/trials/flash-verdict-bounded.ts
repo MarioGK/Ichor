@@ -126,3 +126,19 @@ await scenario("Flash verdict bounded recovery rejects screenshot paths alone ev
   need(calls.length === 3 && calls[1]?.thread === firstThread && calls[2]?.thread !== firstThread &&
     done.evidence?.[0]?.includes("greeting.txt"), "Screenshot paths alone passed or no correction was offered")
 })
+
+await scenario("Flash verdict bounded recovery keeps copied blockers and incomplete wishes out of repair", async c => {
+  let firstThread = ""
+  const { first, calls } = await review(c, false, t => {
+    firstThread ||= t.thread
+    if (t.thread !== firstThread) return supported(t)
+    const evidence = ["greeting.txt contains Hello"]
+    return t.turn === 1
+      ? json({ passed: true, evidence, asked: [{ of: 1, saw: evidence[0] }] })
+      : json({ passed: false, evidence, findings: [{ stops: "must", text: "affected path and observed failure" }] })
+  })
+  const done = await c.waitFor(first.id, q => q.state === "delivered" || q.round > 1 || q.state === "stuck")
+  need(done.state === "delivered" && done.round === 1 && calls.length === 3 &&
+    calls[1]?.thread === firstThread && calls[2]?.thread !== firstThread && done.judge?.thread === calls[2]?.thread,
+    "An unsupported blocker triggered a repair or bypassed the independent review")
+})

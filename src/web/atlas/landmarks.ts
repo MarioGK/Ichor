@@ -1,4 +1,5 @@
 /** Fit a castle and a readable label together, with a road from each gate. */
+import { cathedralLayout } from "./cathedral.tsx"
 import { CONTROLS_H, wrapName, worldLayout, type Box, type City, type CitadelPlace, type NumberPart, type WorldLayout, type WorldModel } from "./cities.ts"
 import { skyline } from "./sky.ts"
 import { textWidth } from "./text-width.ts"
@@ -71,10 +72,23 @@ const overlaps = (a: Box, b: Box) =>
 
 /** Start outside the citadel and stop at a gate. On narrow north/south
  * approaches, curve around the tall fort instead of going under its label. */
-function roadTo(home: { box: Box; art: Box }, city: { box: Box; art: Box }) {
+function roadTo(home: { box: Box; art: Box }, city: { box: Box; art: Box }, width: number, height: number, used: Box[]) {
   const a = home.box, b = city.box
   const x = a.x + a.w / 2, cx = b.x + b.w / 2
   const south = b.y > a.y, side = cx < x ? -1 : 1
+  // On phones the space between a northern label and the Citadel can be
+  // narrower than a party. Round the outside of the label via clear ground
+  // below it. The shared router refines both legs and their bridge crossings.
+  if (width < 580 && !south && Math.abs(cx - x) - (a.w + b.w) / 2 < 84 && Math.abs(cx - x) > a.w / 2) {
+    const turnX = side < 0 ? 60 : width - 60
+    const turnY = b.y + b.h + 82
+    const room = { x: turnX - 42, y: turnY - 58, w: 84, h: 82 }
+    if (turnY + 24 <= height && !used.some(r => overlaps(room, r))) {
+      const start = x + side * home.art.w * .46
+      const end = cx + side * city.art.w * .42
+      return `M ${start} ${a.y - 10} L ${turnX} ${turnY} L ${end} ${b.y - 8}`
+    }
+  }
   if (Math.abs(cx - x) < (a.w + b.w) / 2) {
     const start = x + side * (south ? a.w : home.art.w) * .42
     const end = cx + side * (south ? city.art.w : b.w) * .42
@@ -108,7 +122,8 @@ export function landmarkLayout(world: WorldModel, stage: { width: number; height
   const font = compact ? 12 : 14
   const clamp = (v: number, end: number) => Math.round(Math.min(end, Math.max(6, v)))
   // Try progressively smaller buildings before switching to the scrollable grid.
-  const showParties = height >= 410 && world.cities.length <= 6
+  const short = height < 410
+  const showParties = !short && world.cities.length <= 6
   const full = Math.min(compact ? 78 : 106, Math.round(height * .18))
   for (const size of [full, Math.round(full * .82), Math.round(full * .7), Math.round(full * .55), 32]) {
     const cities: WorldLayout["cities"] = [], roads: WorldLayout["roads"] = []
@@ -146,10 +161,19 @@ export function landmarkLayout(world: WorldModel, stage: { width: number; height
       if (!city) break
       const { captionLines, ...item } = city
       cities.push({ ...item, id: p.id })
-      roads.push({ id: p.id, tone: p.tone, d: roadTo(citadel, city) })
     }
     if (cities.length === world.cities.length) {
-      return { width, height, fit: { x: 0, y: 0, z: 1 }, whole: true, size: compact ? "tight" : "normal", cities, citadel, roads }
+      for (const [i, city] of cities.entries()) {
+        roads.push({ id: city.id, tone: world.cities[i]!.tone, d: roadTo(citadel, city, width, height, used) })
+      }
+      const layout: WorldLayout = { width, height, fit: { x: 0, y: 0, z: 1 }, whole: true, size: compact ? "tight" : "normal", cities, citadel, roads }
+      // On short maps, try fitting every landmark in the grid before sending
+      // the Cathedral south. Roomy maps keep their trade roads and party labels.
+      if (short && cathedralLayout(layout).fallback) {
+        const grid = fallback()
+        if (grid.whole && !cathedralLayout(grid).fallback) return grid
+      }
+      return layout
     }
   }
   return fallback()

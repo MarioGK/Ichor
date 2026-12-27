@@ -11,10 +11,10 @@ import { fresh, type Kept, type KeptTask } from "./kept.ts"
 import { record } from "./record.ts"
 import { over, sending } from "./threads.ts"
 import { taskWaits, updateQuestWait, wait } from "./waits.ts"
+import { blockedWait } from "./provider-wait.ts"
 import { reconcileWriter } from "./worker-ownership.ts"
 
 type Recovery = NonNullable<KeptTask["providerRecovery"]>
-type Report = Awaited<ReturnType<typeof reconcileWriter>> & Pick<Recovery, "stop" | "runId">
 const backoff = (attempts: number) => 15_000 * 2 ** Math.max(0, attempts - 1)
 const active = new Set<string>()
 
@@ -42,7 +42,8 @@ function store(t: KeptTask, providerRecovery: Recovery) {
 export function quotaWait(p: Project, q: Kept, t: KeptTask, why: string, retryAt?: number, rolling = false) {
   if (!current(p, q, t) || !t.run) return
   const old = t.providerRecovery
-  if (old?.stop || (old && old.phase !== "waiting")) return wait(q, old.why, t.id)
+  if (old && (old.stop || old.phase !== "waiting" || old.thread !== t.run.thread || old.started !== t.run.started))
+    return wait(q, old.why, t.id)
   if (retryAt && Number.isFinite(new Date(retryAt).getTime())) {
     const deadline = new Date(retryAt).toISOString()
     if (!why.includes(deadline)) why += ` Retry at ${deadline}.`
@@ -70,12 +71,12 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
   const previousStop = old?.stop ?? (old?.phase === "preserving" ? "unconfirmed" : undefined)
   if (!Number.isSafeInteger(attempts) || attempts < 0 || attempts > 3 || (!queued && attempts === 3)) {
     const reason = why.startsWith("Automatic recovery stopped") ? why : `Automatic recovery stopped after three attempts. ${why}`
-    if (old?.why !== reason) store(t, { attempts, phase: "blocked", why: reason, thread: r.thread, started: r.started })
+    if (old?.why !== reason) store(t, { ...old, attempts, phase: "blocked", why: reason, thread: r.thread, started: r.started })
     return void wait(q, reason, t.id)
   }
   active.add(t.id)
   try {
-    const claim: Recovery = { attempts, phase: "checking", why, stop: previousStop,
+    const claim: Recovery = { attempts, phase: "checking", why: previousStop && old?.why || why, stop: previousStop,
       server: r.server, branch: r.branch, runId: old?.runId,
       providerWhy: previousStop ? old?.providerWhy : stalled ? why : old?.providerWhy,
       providerRetryAt: previousStop ? old?.providerRetryAt : stalled ? signal.retryAt : old?.providerRetryAt,
@@ -93,10 +94,7 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
     const block = (reason: string) => {
       if (!owns()) return
       if (previousStop && old?.phase === "blocked") reason = old.why
-      else if (claim.stop) {
-        const stop = claim.stop === "denied" ? "Interruption denied (runtime_mode_escalation_denied)." : "Interruption unconfirmed."
-        reason = [claim.providerWhy, stop, reason].filter(Boolean).join(" ")
-      }
+      else if (claim.stop || claim.providerWhy) reason = blockedWait(claim, reason)
       store(task, { ...claim, phase: "blocked", why: reason, retryAt: Date.now() + backoff(attempts) })
       wait(q, reason, t.id)
     }
@@ -104,7 +102,7 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
       if (!owns()) throw new Error("Worker recovery changed.")
     }
     if (!await confirm() || !owns()) return
-    let report: Report = await reconcileWriter(p, fresh(q)!, task, "inspect", refresh, quota)
+    let report = await reconcileWriter(p, fresh(q)!, task, "inspect", refresh, quota)
     if (!owns()) return
     if (report.stop) {
       claim.stop = report.stop
@@ -150,10 +148,11 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
     if (queued) {
       if (task.parked?.snapshot && task.parked.snapshot !== saved)
         return block("The saved worker edits changed. Checking the original checkout.")
-      task = store(task, { ...claim, phase: "waiting", why: "" })
+      task = store(task, { ...claim, saved, phase: "waiting", why: "" })
       if (await confirm() && owns()) return task
       return
     }
+    why = claim.providerWhy ?? why
     const retryAt = Date.now() + backoff(attempts + 1)
     const reason = `${why} Waiting to retry (attempt ${attempts + 1} of 3).`
     task = save("task", { ...task, state: "waiting", run: over(r), tries: Math.max(0, task.tries - 1),

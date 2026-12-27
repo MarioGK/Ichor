@@ -23,13 +23,16 @@ import { Journeys } from "./party-journey.tsx"
 import { Weather } from "./weather.tsx"
 import { AtlasParticles } from "./particles.tsx"
 import { territory } from "./territory.ts"
-import { Outposts } from "./outposts.tsx"
+import { Outposts, outpostRoads } from "./outposts.tsx"
 import { tradeRoads } from "./trade-roads.ts"
+import { roadNetwork } from "./road-geometry.ts"
+import { RoadLayers } from "./road-surface.tsx"
 import { landmarkLayout } from "./landmarks.ts"
-import { fortParts } from "./fort-parts.ts"
+import { cityParts } from "./city-parts.ts"
 import { pixelFort } from "./pixel-fort.ts"
 import { useCamera } from "./camera.ts"
-import { Cathedral, cathedralLayout, type CathedralReview } from "./cathedral.tsx"
+import { cathedralRoad, cathedralSite } from "./cathedral-road.ts"
+import { Cathedral, cathedralGate, cathedralInControls, type CathedralReview } from "./cathedral.tsx"
 import { CathedralPanel } from "./cathedral-panel.tsx"
 import { Citadel, PlaceBody, boxStyle } from "./citadel.tsx"
 import {
@@ -48,16 +51,33 @@ const ROAD_ORDER: Record<"calm" | "run" | "you", number> = {
   you: 2,
 }
 
+export function worldRoadNetwork(layout: WorldLayout, land: ReturnType<typeof territory>) {
+  const site = cathedralSite(layout)
+  const cathedral = site.fallback ? cathedralInControls(layout) ?? site : site
+  const { box, art } = cathedral
+  const top = box.y + art.y
+  const path = cathedralRoad(layout, cathedral)
+  const height = Math.max(layout.height, box.y + box.h + 4)
+  const walls = [box, { ...art, x: box.x + art.x, y: top, h: cathedralGate(cathedral).y - top }]
+  const network = roadNetwork(layout, land, [...tradeRoads(layout), path],
+    outpostRoads(layout, land.width, land.height, land.offset), { path, walls, height })
+  return { ...network, cathedral, height }
+}
+
+type RoadNetwork = ReturnType<typeof worldRoadNetwork>
+
 const WorldGroundAndRoads = memo(function WorldGroundAndRoads({
   width,
   height,
   roads,
   links,
+  bridges,
 }: {
   width: number
   height: number
   links: string[]
   roads: WorldLayout["roads"]
+  bridges: string[]
 }) {
   const orderedRoads = useMemo(
     () => [...roads].sort((a, b) => ROAD_ORDER[a.tone] - ROAD_ORDER[b.tone]),
@@ -72,20 +92,7 @@ const WorldGroundAndRoads = memo(function WorldGroundAndRoads({
       width={width}
       height={height}
     >
-      <g className="atlas-roads" shapeRendering="crispEdges">
-        {links.map(d => <path key={d} className="atlas-road-bed atlas-trade-bed" d={d} />)}
-        {links.map(d => <path key={d} className="atlas-trade" d={d} />)}
-        {orderedRoads.map(r => <path key={r.id} className="atlas-road-bed" d={r.d} />)}
-        {orderedRoads.map(r => (
-          <path
-            key={r.id}
-            className="atlas-road"
-            data-road={r.id}
-            data-tone={r.tone}
-            d={r.d}
-          />
-        ))}
-      </g>
+      <RoadLayers roads={orderedRoads} links={links} bridges={bridges} />
     </svg>
   )
 })
@@ -107,7 +114,7 @@ const CityCard = memo(function CityCard({
 }) {
   const { box, art, border } = item
   const buildingSrc = useMemo(
-    () => svgUrl(pixelFort(city.slot, city.stage, city.tone, false, false, city.delivered, fortParts(city.founder, realmStyle))),
+    () => svgUrl(pixelFort(city.slot, city.stage, city.tone, false, false, city.delivered, cityParts(city.founder, realmStyle))),
     [city.slot, city.stage, city.tone, city.delivered, city.founder, realmStyle],
   )
   const glowSrc = useMemo(
@@ -187,6 +194,8 @@ export type WorldViewProps = {
   realmStyle?: RealmStyle
   world: WorldModel
   layout: WorldLayout
+  land?: ReturnType<typeof territory>
+  network?: RoadNetwork
   reviews?: readonly CathedralReview[]
   selectedId: string | null
   cathedralOpen?: boolean
@@ -215,7 +224,9 @@ export const WorldView = memo(function WorldView({
   project,
   realmStyle,
   world,
-  layout,
+  layout: layoutProp,
+  land: landProp,
+  network: networkProp,
   reviews,
   selectedId,
   cathedralOpen,
@@ -236,7 +247,6 @@ export const WorldView = memo(function WorldView({
   toggleSize,
 }: WorldViewProps) {
   const cityById = useMemo(() => new Map(world.cities.map(c => [c.id, c])), [world.cities])
-  const cathedral = useMemo(() => cathedralLayout(layout), [layout])
   const needs = world.citadel.needs || world.cities.some(c => c.needs)
   const working = world.citadel.running || world.cities.some(c => c.running)
     || [project.god, project.memberGod].some(run => run && !run.ended)
@@ -257,20 +267,31 @@ export const WorldView = memo(function WorldView({
         ? "No quests yet."
         : `No quests yet. Write below what you want ${project.name} to do.`
     } else {
-      emptyNote = "No cities yet. The first Leader founds one."
+      emptyNote = "No active cities right now. New work opens one."
     }
   }
 
   // When layerRef is passed, useCamera owns layer.style.transform imperatively so re-renders never snap the camera.
-  const land = useMemo(() => territory(layout, world.citadel.delivered), [layout, world.citadel.delivered])
-  const links = useMemo(() => tradeRoads(layout), [layout])
+  const land = useMemo(
+    () => landProp ?? territory(layoutProp, world.citadel.delivered),
+    [landProp, layoutProp, world.citadel.delivered],
+  )
+  const network = useMemo(
+    () => networkProp ?? worldRoadNetwork(layoutProp, land),
+    [networkProp, layoutProp, land],
+  )
+  const { layout, cathedral } = network
   const worldStyle: CSSProperties = {
     width: land.width, height: land.height,
+    ...(cathedral.inControls && {
+      "--map-fit-height": (layout.height * layout.fit.z + 2 * layout.fit.y + CONTROLS_H) + "px",
+      "--map-fit-scale": layout.fit.z,
+    }),
     transform: layerRef ? undefined : `translate(${layout.fit.x}px, ${layout.fit.y}px) scale(${layout.fit.z})`,
   }
 
   return (
-    <section className="atlas-map" aria-label={`${project.name} map`} data-size={layout.size}>
+    <section className="atlas-map" aria-label={`${project.name} map`} data-size={layout.size} data-full-grid={cathedral.inControls}>
       <style>{css}</style>
       <div ref={stageRef} className="atlas-stage">
         <div ref={layerRef} className="atlas-world" style={worldStyle}
@@ -278,11 +299,11 @@ export const WorldView = memo(function WorldView({
             [box.x + body.x, box.y + body.y, body.w, body.h]))}>
           <div className="atlas-country" style={{ left: -land.offset }}>
             <PixelTerrain className="atlas-realm" sky={layout.citadel.art.y < 0} realmStyle={realmStyle} width={land.width} height={land.height} homeland={land.homeland} seed={project.id} />
-            <Outposts world={world} layout={layout} width={land.width} height={land.height} offset={land.offset} />
+            <Outposts world={world} layout={layout} width={land.width} height={land.height} offset={land.offset} roads={network.outer} bridges={network.outerBridges} />
           </div>
           <Weather width={land.width} offset={land.offset} height={land.homeland.height} />
-          <div className="atlas-heartland" style={{ width: layout.width, height: layout.height }}>
-            <WorldGroundAndRoads width={layout.width} height={layout.height} roads={layout.roads} links={links} />
+          <div className="atlas-heartland" style={{ width: layout.width, height: network.height }}>
+            <WorldGroundAndRoads width={layout.width} height={network.height} roads={layout.roads} links={network.links} bridges={network.bridges} />
 
             <Citadel
               identity={project.id}
@@ -322,7 +343,7 @@ export const WorldView = memo(function WorldView({
                 )
               })}
             </ul>
-            <Journeys key={`journeys-${project.id}`} projectId={project.id} world={world} layout={layout} inactive={!!project.archived} />
+            <Journeys key={`journeys-${project.id}`} projectId={project.id} world={world} layout={layout} cathedral={cathedral} inactive={!!project.archived} />
             <AtlasParticles key={project.id} world={world} layout={layout} inactive={!!project.archived} />
           </div>
         </div>
@@ -341,7 +362,7 @@ export const WorldView = memo(function WorldView({
           if (needCities > 0) parts.push(`${needCities} ${needCities === 1 ? "needs" : "need"} you`)
           return (
             <p
-              className="atlas-flow-note"
+              className={cathedral.inControls ? "atlas-sr-only" : "atlas-flow-note"}
               data-motion-caption="vein"
               data-tone={needCities > 0 ? "you" : "run"}
               data-grid={layout.citadel.art.y >= 0 || undefined}
@@ -616,7 +637,14 @@ const MapSurface = memo(function MapSurface({
     [key, size.width, size.height],
   )
 
-  const land = territory(layout, world.citadel.delivered)
+  const land = useMemo(
+    () => territory(layout, world.citadel.delivered),
+    [layout, world.citadel.delivered],
+  )
+  const network = useMemo(
+    () => worldRoadNetwork(layout, land),
+    [layout, land],
+  )
   const cam = useCamera({
     id: expanded ? "full:" + project.id : project.id,
     stage: stageRef,
@@ -666,6 +694,8 @@ const MapSurface = memo(function MapSurface({
         realmStyle={realmStyle}
         world={world}
         layout={layout}
+        land={land}
+        network={network}
         reviews={reviews}
         selectedId={selectedId}
         cathedralOpen={cathedralOpen}

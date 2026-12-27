@@ -24,7 +24,7 @@ if (!child) {
 
 const { all, get, newId, openStore, remove, save, settled, show } = await import("../../src/store.ts")
 await openStore()
-const { begin, care } = await import("../../src/care.ts")
+const { begin, care, careTransport } = await import("../../src/care.ts")
 const { byAgent } = await import("../../src/servers.ts")
 const { ensureDefaults, look, runNow, scheduleHooks, setSchedule } = await import("../../src/schedules.ts")
 const schedule = (id: ScheduleId) => get("schedule", id)!
@@ -248,6 +248,9 @@ const attached = save("routine", { id: "survivor", state: "running", kind: "impr
   run: { server: server.id, thread: "survivor", model, started: now, link: "" } })
 save("schedule", { ...schedule("learn"), said: "Failed: old reason" })
 let reads = 0
+const firstPoll = Promise.withResolvers<void>()
+careTransport.delay = () => firstPoll.promise
+const settledResults: (Routine["state"] | undefined)[] = []
 byAgent.run = async (_, script) => {
   if (script.includes("thread show")) {
     reads++
@@ -255,17 +258,28 @@ byAgent.run = async (_, script) => {
       thread: { status: "completed", link: "" }, messages: [{ role: "assistant", text: '{"changes":[]}' }],
     }) }
   }
-  if (script.includes("thread settle")) return { ok: true, err: "", out: "" }
+  if (script.includes("thread settle")) {
+    settledResults.push(ts?.get<Routine>("routine", attached.id)?.state)
+    return { ok: true, err: "", out: "" }
+  }
   throw new Error("Unexpected external operation")
 }
 care()
 await look()
 assert.throws(() => runNow("learn", off.id), /already/)
-for (let i = 0; i < 100 && schedule("learn").said?.startsWith("Failed"); i++) await Bun.sleep(50)
+firstPoll.resolve()
+// The write queue uses Date.now for its batch deadline. Let it confirm the
+// recovered result before T3 settles the thread and the scheduler reports it.
+for (let i = 0; i < 100 && schedule("learn").said?.startsWith("Failed"); i++) {
+  await Bun.sleep(50)
+  if (get("routine", attached.id)?.state === "done") now += 50
+}
 assert.equal(reads, 1)
+assert.deepEqual(settledResults, ["done"])
 assert.equal(get("routine", attached.id)?.state, "done")
 assert.equal(last("improve", off.id).id, attached.id)
-assert.equal(schedule("learn").last, now)
+assert.equal(get("routine", attached.id)?.ended, attached.at)
+assert.equal(schedule("learn").last, attached.at)
 assert.ok(!schedule("learn").said?.startsWith("Failed"))
 console.log("The surviving agent finished once and replaced the old failure.")
 

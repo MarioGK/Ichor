@@ -1,6 +1,6 @@
 /** Step 2: the parts are written side by side. */
 import { unsentAnswers } from "../ask.ts"
-import { fixLine, withCommands, type CommandFix } from "../command-fix.ts"
+import { correctedQuestProofs, fixLine, withCommands, type CommandFix } from "../command-fix.ts"
 import { git } from "../git.ts"
 import { required } from "../proof-scope.ts"
 import { proveKey } from "../proving.ts"
@@ -185,7 +185,7 @@ export function rightCommands(q: Kept, fixes: CommandFix[]) {
   for (const t of tasksOf(q)) { const next = withCommands(t, fixes); if (next) save("task", next) }
   const now = fresh(q)
   const scope = now?.scope && { ...now.scope, planned: now.scope.planned?.map(run => fixes.find(f => f.was === run)?.use ?? run) }
-  if (now) save("quest", { ...now, ...(scope && { scope }), proofs: now.proofs?.filter(pr => !fixes.some(f => f.was === pr.what.run)), testsRighted: [...(now.testsRighted ?? []), ...fixes.map(fixLine)].slice(-10) } as Kept)
+  if (now) save("quest", { ...now, ...(scope && { scope }), ...correctedQuestProofs(now, fixes), testsRighted: [...(now.testsRighted ?? []), ...fixes.map(fixLine)].slice(-10) } as Kept)
 }
 
 // Collect quests only after their branch and admission checks. Each task keeps

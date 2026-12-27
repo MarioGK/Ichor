@@ -1,3 +1,4 @@
+import { etaSeenRef } from "../eta-seen.ts"
 import { Button, formatSince, useClock } from "../game/kit.tsx"
 import { clock } from "../ui.tsx"
 import css from "./city-panel.css" with { type: "text" }
@@ -10,6 +11,7 @@ type PanelProps = {
   hasCounts: boolean
   onSelectQuest: (questId: string, row: string) => void
   workers?: { expanded: boolean; toggle: () => void }
+  observe?: boolean
 }
 
 function panelButton(select: PanelProps["onSelectQuest"], id: string, row: string) {
@@ -47,7 +49,7 @@ function Workers({ overview, onSelectQuest, workers: list }: Pick<PanelProps, "o
   </section>
 }
 
-export function CityPanel({ leaderNames, overview, hasCounts, onSelectQuest, workers }: PanelProps) {
+export function CityPanel({ leaderNames, overview, hasCounts, onSelectQuest, workers, observe = true }: PanelProps) {
   const { now, nextLive, liveToday } = overview
   return <div className="atlas-city-panel">
     <style>{css}</style>
@@ -73,7 +75,9 @@ export function CityPanel({ leaderNames, overview, hasCounts, onSelectQuest, wor
                   <span className="atlas-next-title">{item.title}</span>
                   <span className="atlas-next-sub">{angelCopy(item.stateText)}</span>
                 </span>
-                {item.eta && <span className="atlas-next-eta gk-num">{item.eta}</span>}
+                {item.eta && (observe && item.etaSeen && item.etaSeen.text === item.eta
+                  ? <span className="atlas-next-eta gk-num" ref={etaSeenRef(item.etaSeen.quest, item.etaSeen.form, item.etaSeen.text)}>{item.eta}</span>
+                  : <span className="atlas-next-eta gk-num">{item.eta}</span>)}
               </button>
             </li>
           ))}

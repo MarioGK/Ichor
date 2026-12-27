@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from "node:crypto"
 import { sameGitObjectFormat } from "./git-object-format.ts"
 import type { Wait } from "./models.ts"
 import { independentTypecheck } from "./proving.ts"
+import { takeAgain } from "./shop.ts"
 import { ichorRepo, repoKey } from "./suggest.ts"
 import type { Project, Proof, ProofRun, Server } from "./types.ts"
 
@@ -69,7 +70,7 @@ function fresh(r: ProofRun, commit: string | undefined, tree: string | undefined
   return sameGitObjectFormat(commit, tree, r.requested, r.commit, r.tree)
     && r.commit === commit && r.requested === commit && r.tree === tree
     && r.reused === false && r.cache === "fresh" && r.cacheFrom === undefined && r.late === undefined
-    && r.error === undefined && r.files === undefined && r.from === undefined
+    && r.error === undefined && r.files === undefined && r.from === undefined && r.comparisonMain === undefined
     && !!r.out && !!r.server && Number.isSafeInteger(r.at) && r.at > 0 && Number.isSafeInteger(r.ms) && r.ms >= 0
 }
 
@@ -85,15 +86,26 @@ export function validIchorTypecheck(proofs: readonly Proof[] | undefined, commit
 export async function runIchorTypecheck(p: Project, on: Server, commit: string, tree: string): Promise<Proof | Wait> {
   const wait: Wait = { wait: "Waiting for complete TypeScript evidence from a worker.", cause: "room" }
   if (!needsIchorTypecheck(p) || !sameGitObjectFormat(commit, tree)) return wait
+  const first = await compile(p, on, commit, tree)
+  if (first || !on.rented) return first ?? wait
+  // Retry only the missing compiler proof. Replaying the entire batch on the
+  // same rental can keep valid test results from ever reaching the Party.
+  const retry = takeAgain(p)
+  if (!retry) return wait
+  try { return await compile(p, retry.server, commit, tree) ?? wait }
+  finally { retry.leave() }
+}
+
+async function compile(p: Project, on: Server, commit: string, tree: string): Promise<Proof | undefined> {
   try {
     const result = await independentTypecheck(p, on, commit, tree, command, coverage)
-    if (!("run" in result) || !fresh(result.run, commit, tree) || result.run.server !== on.id) return wait
+    if (!("run" in result) || !fresh(result.run, commit, tree) || result.run.server !== on.id) return
     const now = result.run
     const diagnostic = result.failure
-    if (now.code === 0 ? !!diagnostic : !diagnostic || (now.code !== 1 && now.code !== 2)) return wait
+    if (now.code === 0 ? !!diagnostic : !diagnostic || (now.code !== 1 && now.code !== 2)) return
     if (now.code === 0) now.key = receipt(now)
     return { id: ICHOR_TSC_ID, what: { run: command }, now, state: diagnostic ? "bad" : "ok", ...(diagnostic && { why: diagnostic }) }
   } catch {
-    return wait
+    return
   }
 }

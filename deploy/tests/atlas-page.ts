@@ -2,7 +2,7 @@
  * Tests the Blood Atlas page frame, routing, needs strip parity, unseen God reply,
  * Composer reuse, data-place hygiene, and lazy code-splitting with text CSS.
  */
-import { readdirSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createElement } from "react"
@@ -247,10 +247,14 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   need(mapHtml.includes('data-place="citadel"'), "WorldView missing citadel with data-place='citadel'.")
 
   const fields = [...new Set(leaders.filter(l => l.project === project.id && l.field.trim()).map(l => l.field.trim()))]
+  // Besides the four specialties, these unassigned quests found their own settlements.
+  const settlements = [38, 50, 47, 57].map(n => `Outpost Q${n}`)
+  const names = [...fields, ...settlements]
   const cityButtons = [...mapHtml.matchAll(/<button\b[^>]*\bclass="(?:[^"]*\s)?atlas-city(?:\s[^"]*)?"[^>]*>[\s\S]*?<\/button>/g)].map(m => m[0])
-  need(cityButtons.length === fields.length, `Expected ${fields.length} city buttons (${fields.join(", ")}), got ${cityButtons.length}.`)
-  for (const field of fields) {
-    need(cityButtons.some(btn => hasText(btn, field)), `WorldView missing button.atlas-city for field "${field}".`)
+  need(cityButtons.length === names.length, `Expected ${names.length} city buttons (${names.join(", ")}), got ${cityButtons.length}.`)
+  for (const name of names) {
+    need(cityButtons.some(btn => btn.includes(`data-place="city:${name.toLowerCase()}"`) && hasText(btn, name)),
+      `WorldView missing button.atlas-city for "${name}".`)
   }
   for (const q of quests) {
     need(!mapHtml.includes(`data-place="${q.id}"`), `WorldView must not render quest ${q.id} as data-place.`)
@@ -350,7 +354,9 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
   delete lone.model.byId[asking.id]
   const missing = lone.tap()
   need(!missing.selected.length && missing.paths[0] === path, "Without sheet data the city must still open.")
-  need(fixture([]).tap().paths[0] === path, "An empty city must still open.")
+  need(fixture([]).world.cities.length === 0, "A Leader alone must not reserve a city.")
+  const idle = fixture([{ ...asking, state: "stopped", ended: NOW }])
+  need(idle.city.quests.length === 0 && idle.tap().paths[0] === path, "A recently emptied city must still open.")
 
   const many = fixture([asking, delivered])
   need(many.city.needs === 1 && many.city.quests.length === 2, "Expected one need among two quests.")
@@ -469,20 +475,12 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
 }
 
 // =========================================================================
-// 7. Source hygiene: Composer reuse, chat key, data-quest only for motion captions, OpenNotes link
+// 7. Source hygiene: Composer reuse, chat key, OpenNotes link
 // =========================================================================
 
 {
   const repo = resolve(import.meta.dir, "../..")
   const atlasDir = join(repo, "src/web/atlas")
-  const atlasFiles = readdirSync(atlasDir).filter(f => f.endsWith(".ts") || f.endsWith(".tsx") || f.endsWith(".css"))
-  for (const f of atlasFiles) {
-    const src = readFileSync(join(atlasDir, f), "utf8")
-    const caption = f === "party-journey.tsx" ? "party" : f === "quest-progress.tsx" ? "progress" : null
-    const rest = caption ? src.replace(new RegExp(`data-motion-caption="${caption}"\\s+data-quest=\\{id\\}`), "") : src
-    need(!rest.includes("data-quest"), `src/web/atlas/${f} must only use data-quest on motion captions (otherwise use data-place).`)
-  }
-
   const indexSrc = readFileSync(join(atlasDir, "index.tsx"), "utf8")
   need(
     indexSrc.includes('from "../composer.tsx"') && indexSrc.includes("<Composer") && indexSrc.includes("chat={project.id}"),

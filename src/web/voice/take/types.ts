@@ -26,6 +26,7 @@ export type Voice = {
   peaks?: number[]
   why?: string
   quiet?: boolean
+  recordingOnly?: boolean
   whole?: boolean
   resumed?: boolean
   /** The speech service is used up: the text comes by itself, not before this time. */
@@ -104,6 +105,7 @@ export type TakeRecord = {
   state: Voice["state"]
   since: number
   seconds: number
+  recordingOnly?: boolean
   whole: boolean
   resumed: boolean
   quiet: boolean

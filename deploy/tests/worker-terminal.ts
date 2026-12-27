@@ -63,11 +63,11 @@ try {
       const r = Bun.spawnSync(["bash", "-c", script], { env: { ...process.env, ...env, HOME: home, T3CODE_HOME: home + "/.t3" } })
       return { ok: r.success, out: r.stdout.toString(), err: r.stderr.toString() }
     }
-    if (script.includes("list_parked")) {
+    if (script.includes(t3.PICKUP)) {
       pickups++
       if (!asleep) assert.equal(env.EXPECTED_COPY, commit)
       bases.push(env.NEW!)
-      return { ok: true, out: "@ready\n@from abc123\n", err: "" }
+      return { ok: true, out: "@ready\n@from " + env.EXPECTED_COPY + "\n", err: "" }
     }
     throw Error("Unexpected command")
   }
@@ -99,10 +99,14 @@ try {
   await waiting()
   await waiting()
   assert.deepEqual([reads, parks, pickups], [1, 0, 0])
+  assert.match(taskWaits.get(t.id)!.wait, /queued turn/)
+  assert.equal(get("quest", q.id)?.wait?.key, "worker:checking")
+  console.log("A queued turn was identified separately from capacity without opening an owner question.")
   for (const status of ["running", "waiting", "unknown"]) {
     db.run("UPDATE orchestration_v2_projection_runs SET status=? WHERE status!='failed'", [status])
     restart()
     await waiting()
+    assert.doesNotMatch(taskWaits.get(t.id)!.wait, /queued turn/)
   }
   db.exec("UPDATE orchestration_v2_projection_runs SET status='completed'; INSERT INTO orchestration_v2_projection_runtime_requests VALUES('old','pending')")
   restart()
@@ -120,9 +124,15 @@ try {
   restart()
   await waiting()
   assert.deepEqual([parks, pickups], [1, 0])
+  const expire = () => {
+    const task = part(), repairs = task.workerRepairs!
+    save("task", { ...task, workerRepairs: { ...repairs, pickup: { ...repairs.pickup!, retryAt: 1 } } } as KeptTask)
+  }
+  expire()
   backup = true
   await waiting()
   assert.deepEqual([parks, pickups], [2, 0], "a successful backup without a verified commit cannot release the checkout")
+  expire()
   commit = "b".repeat(40)
   enqueue = "queued"
   await waiting()
@@ -200,10 +210,27 @@ try {
   save("task", { ...t, id: "other", n: 9 })
   assert.equal((await reconcileWriter(p, q, queued, "inspect")).state, "blocked", "another task owns the same run")
   save("task", { ...t, id: "other", n: 9, state: "done", run: undefined })
+  // The provider recovery path already knows the failed turn's ID before
+  // the rental sleeps. A sleep receipt identifies its files, not a live run.
+  const beforeRetry = get("quest", q.id)!
+  const retry: KeptTask = { ...queued, parked: { ...queued.parked!, snapshot: done.copies![0]!.commit },
+    providerRecovery: { attempts: 1, phase: "waiting", why: "", thread: "old", server: s.id, branch,
+      started: t.run!.started, token: "prior", runId: "old:ordinal:2" } }
+  save("task", { ...retry, sleepCopy: { ...retry.sleepCopy!, commit: "a".repeat(40) } } as KeptTask)
+  await step()
+  assert.equal(sends, 1, "a different sleep snapshot must not launch")
+  save("task", retry)
+  await step()
+  assert.equal(part().run?.thread, "awake-replacement", part().modelWhy)
+  assert.equal(sends, 2)
+  assert.equal(sleepingCalls, 0)
+  console.log("A provider retry with an existing run ID used the exact sleep receipt. No wake or duplicate launch.")
+  save("quest", beforeRetry)
+  save("task", queued)
   await step()
   assert.equal(part().run?.thread, "awake-replacement")
   assert.equal(sleepingCalls, 0)
-  assert.equal(sends, 2)
+  assert.equal(sends, 3)
   save("task", queued)
   save("server", { ...sleeping, rented: { ...sleeping.rented!, idle_since: 43 } })
   assert.equal(await terminalRevision(p, part()), undefined, "receipt must not survive another sleep")

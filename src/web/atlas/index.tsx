@@ -23,7 +23,7 @@ import { remember, worldModel, type City, type SlotMemory } from "./cities.ts"
 import { activateCity, questSheet } from "./city-activation.ts"
 import { cityCards } from "./city-model.ts"
 import { CityView } from "./city-view.tsx"
-import { angelCopy, atlasModel, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
+import { angelCopy, atlasModel, shortEtaSeen, type AtlasPlaceDetail, type AtlasState } from "./model.ts"
 import { GrowthPanel, useGrowth } from "./growth.tsx"
 import { MapPriorities } from "./map-priorities.tsx"
 import { messageProgress } from "./message-progress.ts"
@@ -50,9 +50,15 @@ const WIDE_QUERY = "(min-width: 1180px)"
 export { activateCity, cityDestination, questSheet } from "./city-activation.ts"
 
 /** A missing city is still a city page with a way back. */
-export function atlasStage(route: Route, projectId: string, cities: readonly City[]) {
+export function atlasStage(
+  route: Route,
+  projectId: string,
+  cities: readonly City[],
+  historyCities?: readonly City[],
+) {
   if (route.name !== "workspace-atlas" || route.id !== projectId || route.view !== "city") return { kind: "world", city: undefined } as const
-  return { kind: "city", city: cities.find(c => c.key === route.cityKey) } as const
+  const city = cities.find(c => c.key === route.cityKey) ?? historyCities?.find(c => c.key === route.cityKey)
+  return { kind: "city", city } as const
 }
 
 export function dismissAtlasSheet(event: KeyboardEvent, open: boolean, close: () => void) {
@@ -213,6 +219,7 @@ export function buildAtlasOverview(
       const qDetail = detail?.kind === "quest" ? detail : undefined
       const st: AtlasState = qDetail ? qDetail.state : "building"
       const qEta = qDetail?.eta
+      const etaSeen = qEta?.short ? shortEtaSeen(qEta, qg.id) : undefined
       const etaMin = qEta?.known ? qEta.middle / 60_000 : (st === "judging" ? 15 : 999)
       return {
         id: qg.id,
@@ -220,7 +227,8 @@ export function buildAtlasOverview(
         title: qg.title,
         state: st,
         stateText: angelCopy(qg.state),
-        eta: qEta?.short,
+        ...(qEta?.short ? { eta: qEta.short } : {}),
+        ...(etaSeen && etaSeen.text === qEta?.short ? { etaSeen } : {}),
         etaMin,
       }
     })
@@ -414,7 +422,22 @@ export default function Atlas({ project }: { project: Project }) {
     [outbox, live.me?.id, project.id],
   )
 
-  const allCounts = liveCounts({ ...live, task: tasks }, tasks, clockNow)
+  const [expiryTick, setExpiryTick] = useState(() => Date.now())
+  const lastFiredExpiryRef = useRef<number | undefined>(undefined)
+
+  const worldNow = useMemo(() => Date.now(), [
+    clockNow,
+    expiryTick,
+    project.id,
+    live.quest,
+    live.leader,
+    live.state,
+    live.hellos,
+    live.seen,
+    pageHidden,
+  ])
+
+  const allCounts = liveCounts({ ...live, task: tasks }, tasks, worldNow)
   const scope = allCounts.forProject(project.id)
 
   const model = useMemo(
@@ -447,12 +470,35 @@ export default function Atlas({ project }: { project: Project }) {
       scope,
       model,
       memory,
-      now: clockNow,
+      now: worldNow,
     }),
-    [project, live.quest, live.leader, scope, model, memory, clockNow],
+    [project, live.quest, live.leader, scope, model, memory, worldNow],
   )
 
-  const stage = atlasStage(route, project.id, world.cities)
+  useEffect(() => {
+    const next = world.nextExpiry
+    if (next === undefined || !Number.isFinite(next) || pageHidden || live.state !== "open" || !live.seen) {
+      lastFiredExpiryRef.current = undefined
+      return
+    }
+    const delay = next - Date.now()
+    if (delay <= 0) {
+      if (lastFiredExpiryRef.current === next) return
+      const timer = setTimeout(() => {
+        lastFiredExpiryRef.current = next
+        setExpiryTick(Date.now())
+      }, 0)
+      return () => clearTimeout(timer)
+    }
+    lastFiredExpiryRef.current = undefined
+    const wait = Math.min(delay, 2_147_483_647)
+    const timer = setTimeout(() => {
+      setExpiryTick(Date.now())
+    }, wait)
+    return () => clearTimeout(timer)
+  }, [world.nextExpiry, expiryTick, project.id, pageHidden, live.state, live.seen])
+
+  const stage = atlasStage(route, project.id, world.cities, world.historyCities)
   const inCity = stage.kind === "city"
   const city = stage.city
   useEffect(() => {
@@ -483,8 +529,8 @@ export default function Atlas({ project }: { project: Project }) {
   }, [project.id, project.places, localMemory, nextMemory, slotState.projectId])
 
   useEffect(() => {
-    if (live.state !== "open" || project.archived) return
-    const proposal = proposePlaces(project, nextMemory, live.leader)
+    if (live.state !== "open" || !live.seen || project.archived) return
+    const proposal = proposePlaces(project, nextMemory, live.leader, live.quest)
     if (!proposal) return
 
     if (placesHello !== live.hellos) {
@@ -500,7 +546,7 @@ export default function Atlas({ project }: { project: Project }) {
     sentPlaces.add(key)
     // Only the live project updates the map. A late reply or refusal changes nothing.
     void change("places", { project: project.id, places: proposal })
-  }, [project, nextMemory, live.leader, live.state, live.hellos])
+  }, [project, nextMemory, live.leader, live.quest, live.state, live.seen, live.hellos])
 
   const needs = useMemo(
     () => needsEntries(project, live.quest, tasks, clockNow, {
@@ -854,6 +900,7 @@ export default function Atlas({ project }: { project: Project }) {
           cards={city ? cityCards(city, questById, model.byId, allCounts.questGroup, !!project.archived, world) : []}
           marked={route.quest || undefined}
           hidden={pageHidden}
+          owner={isOwner(live.me)}
         /> : <p role="status">Opening city…</p>) : <WorldMap
           project={project}
           world={world}
@@ -866,7 +913,7 @@ export default function Atlas({ project }: { project: Project }) {
           onClearSelection={clearSelection}
         />}
 
-        {!inCity && !project.archived && <QuestProgress key={project.id} model={model} select={selectQuest} />}
+        {!inCity && !project.archived && <QuestProgress key={project.id} model={model} owner={isOwner(live.me)} select={selectQuest} />}
         {unseen && unseen.id !== stripEntries[0]?.messageQuestion?.note.id && <a className="atlas-reply" href={`#w/${project.id}/chat/${unseen.id}`}>
           <Glyph name="chat" size={14} />
           <span className="atlas-reply-who">God</span>

@@ -1,7 +1,9 @@
+import { recoverObstruction } from "./legacy-obstruction.ts"
 import { interruptLegacyCheck, legacyUnclaimed, lookupReceipt, originOf } from "./legacy-start.ts"
 import { openQuestionForThread, unsentAnswerForThread, wordsTotal } from "../ask.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { sending } from "../thread-sending.ts"
+import { pickupAllowed } from "./parked-pickup.ts"
 import { sleepingCopy } from "../worker-backup.ts"
 import { reconcileWriter } from "./worker-ownership.ts"
 import { isIll } from "../ill.ts"
@@ -13,7 +15,7 @@ import { stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Run, Server, Task } from "../types.ts"
 import type { Kept, KeptTask } from "./kept.ts"
-import { terminalRevision, previousWorkerWait } from "./worker-terminal.ts"
+import { readableWorker, terminalRevision, previousWorkerWait } from "./worker-terminal.ts"
 
 export type Selection = Pick<Task, "model" | "modelSource" | "modelWhy" | "rule" | "stands">
 export type WorkerStart = Pick<Run, "server" | "model" | "here" | "picked" | "went"> & {
@@ -89,6 +91,10 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     const owns = () => pending() === record
     const valid = () => {
       const recovery = task()?.providerRecovery
+      if (t?.parked) {
+        const now = quest()
+        if (!now || wordsTotal(now) !== wordsTotal(q) || !pickupAllowed(now, t)) return false
+      }
       if (t?.run && !recovery) return false
       if (recovery && (!recovery.token || recovery.token !== t?.providerRecovery?.token ||
           recovery.phase !== "waiting" || recovery.why || (recovery.retryAt ?? 0) > Date.now())) return false
@@ -124,9 +130,14 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
         // Pickup and prompt preparation can outlive a change of ownership.
         const report = await reconcileWriter(p, quest()!, t, "inspect")
         if (report.state !== "clear") throw new t3.SendCancelled(report.why)
-        const parked = t.parked
-        if (pending() || !guard() || (parked?.snapshot &&
-            !report.evidence.some(e => e.thread === parked.thread && e.saved === parked.snapshot)))
+        const saved = t.parked?.snapshot ?? t.providerRecovery.saved
+        // A sleeping worker cannot report a live run ID. Use the same verified
+        // receipt as pickup, then recheck the revision after persisting intent.
+        const verified = !saved || report.evidence.some(e => e.thread === t.run?.thread && e.saved === saved &&
+          (e.status === "asleep" ? t.parked?.verifyTerminal && e.active === false && e.server === t.run.server &&
+            e.branch === t.run.branch && e.started === t.run.started && sleepingCopy(p, t) === saved
+            : e.runId === t.providerRecovery?.runId))
+        if (pending() || !guard() || !verified)
           throw new t3.SendCancelled("The worker assignment changed.")
       }
       record.phase = "submit"
@@ -156,7 +167,7 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   if (!saved || record.key !== attemptKey(q, t) || JSON.stringify(saved) !== JSON.stringify(record)) return wait
   const probe = Symbol()
   probes.set(saved, probe)
-  if (!server || !slot.current() || (saved.origin !== undefined && saved.origin !== originOf(server, p))) {
+  if (!server || (server.rented && !readableWorker(server, p)) || !slot.current() || (saved.origin !== undefined && saved.origin !== originOf(server, p))) {
     interruptLegacyCheck(saved)
     return wait
   }
@@ -165,13 +176,15 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   const same = () => {
     const latest = get("server", saved.server)
     return probes.get(saved) === probe && slot.pending() === saved && slot.current() &&
-      !!latest && originOf(latest, p) === origin
+      !!latest && (!latest.rented || readableWorker(latest, p)) && originOf(latest, p) === origin
   }
   const run = await t3.findWorkerStart(server, p, saved).catch(() => undefined)
   if (!same()) {
     if (probes.get(saved) === probe) interruptLegacyCheck(saved)
     return wait
   }
+  if (!run && t && !saved.phase && await recoverObstruction(p, q, t, server, same))
+    return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
   const legacy = !saved.phase && await legacyUnclaimed(server, p, saved, run === null, same)
   if (!same()) return wait
   if (run === null && (saved.phase === "lookup" || legacy)) {

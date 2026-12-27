@@ -1,10 +1,7 @@
-import type { Leader, Project } from "./types.ts"
+import type { Leader, Project, Quest } from "./types.ts"
+import { cityKey as field, cityLife } from "./city-life.ts"
 
 type Places = NonNullable<Project["places"]>
-
-function field(raw: string): string {
-  return raw.replace(/\s+/g, " ").trim().toLowerCase()
-}
 
 function founders(project: Project, leaders: readonly Leader[]) {
   const first = new Map<string, Leader>()
@@ -57,9 +54,17 @@ function checked(proposed: unknown) {
   return entries
 }
 
-export function mergePlaces(project: Project, leaders: readonly Leader[], proposed: unknown): Places {
+function eligible(project: Project, leaders: readonly Leader[], quests: readonly Quest[]) {
+  const ids = new Map([...founders(project, leaders)].map(([key, l]) => [key, l.id]))
+  if (quests.length) {
+    for (const city of cityLife(project, quests, leaders, 0).cities) ids.set(city.key, city.founder)
+  }
+  return ids
+}
+
+export function mergePlaces(project: Project, leaders: readonly Leader[], proposed: unknown, quests: readonly Quest[] = []): Places {
   const entries = checked(proposed)
-  const first = founders(project, leaders)
+  const first = eligible(project, leaders, quests)
   const known = project.places ?? {}
   const places = new Map(Object.entries(known))
   const reserved = new Set<number>()
@@ -73,7 +78,7 @@ export function mergePlaces(project: Project, leaders: readonly Leader[], propos
   let changed = false
   const additions: [string, Places[string]][] = []
   for (const [key, place] of entries) {
-    if (first.get(key)?.id !== place.founder) continue
+    if (first.get(key) !== place.founder) continue
     const current = places.get(key)
     if (current) {
       if (current.founder === place.founder) continue
@@ -105,11 +110,11 @@ export function mergePlaces(project: Project, leaders: readonly Leader[], propos
   return changed ? Object.fromEntries(places) : known
 }
 
-export function proposePlaces(project: Project, next: Places, leaders: readonly Leader[]): Places | undefined {
+export function proposePlaces(project: Project, next: Places, leaders: readonly Leader[], quests: readonly Quest[] = []): Places | undefined {
   if (project.archived) return
-  const first = founders(project, leaders)
+  const first = eligible(project, leaders, quests)
   const changes = Object.entries(next).filter(([key, place]) =>
-    valid(place) && first.get(key)?.id === place.founder && project.places?.[key]?.founder !== place.founder,
+    valid(place) && first.get(key) === place.founder && project.places?.[key]?.founder !== place.founder,
   )
   return changes.length ? Object.fromEntries(changes) : undefined
 }

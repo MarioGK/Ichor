@@ -1,5 +1,6 @@
 /** Whatever the page, an agent or the CLI sends is checked here before anything is done with it. */
 import * as v from "valibot"
+import { normalizeEmail } from "./auth.ts"
 import { MAX_CITES } from "./cite.ts"
 import { MODEL_SPEC_RE, modelRouteAllowed, OPEN_CODE_CHOICE } from "./model-list.ts"
 import * as shared from "./shared.ts"
@@ -56,7 +57,7 @@ export const vTiers = <T>(each: v.BaseSchema<unknown, T, v.BaseIssue<unknown>>) 
       Object.fromEntries(Object.entries(obj).map(([k, x]) => [parse(vOne(TIERS), k), parse(each, x)])),
     ),
   )
-export const vEmail = v.pipe(v.unknown(), v.transform(x => String(x ?? "").trim().toLowerCase()), v.regex(EMAIL, "That is no email address."))
+export const vEmail = v.pipe(v.string("That is no email address."), v.transform(normalizeEmail), v.regex(EMAIL, "That is no email address."))
 
 const vReplyId = vMatch(REPLY_ID, shared.BAD_REPLY)
 export const vReplyTarget: v.BaseSchema<unknown, shared.ReplyInput, v.BaseIssue<unknown>> = v.pipe(

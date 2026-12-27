@@ -1,4 +1,5 @@
 /** Who may join with main now, and who hears that main moved on. */
+import { holdVoice } from "./voice-hold.ts"
 import { currentReview } from "../ichor-review-proof.ts"
 import { needsIchorTypecheck } from "../ichor-typecheck.ts"
 import { FLASH_CORRECTION } from "../angel-review.ts"
@@ -15,10 +16,10 @@ import { turns, turnWhy, type Clash } from "../turn.ts"
 import type { Joined } from "../together.ts"
 import type { Project, Quest } from "../types.ts"
 import { isLeftover } from "../leftovers.ts"
-import { QUIET_MS, looks, type Seen, patientAnswer, tellRun, settle, halt, over, serverOf, bring } from "./threads.ts"
+import { QUIET_MS, looks, type Seen, patientAnswer, tellRun, settle, halt, over, serverOf, voiceTurn } from "./threads.ts"
 import { type Kept, type KeptRun, type KeptTask, message, hash, clean, tasksOf, branchOf, fresh, unchanged } from "./kept.ts"
 import { writeQuest, move, closeWait } from "./record.ts"
-import { mainFrom, questLine, numbers, stuck } from "./say.ts"
+import { mainFrom, questLine, numbers } from "./say.ts"
 import { taskWaits, wait } from "./waits.ts"
 import { questFilesOf } from "./lane.ts"
 import { testing } from "./together.ts"
@@ -83,7 +84,7 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
     flashReview: flash,
     correctionGuard,
     followUp: flash ? FLASH_CORRECTION : undefined,
-    requireFresh: target.who === "leader" && quest()?.absentAsked,
+    requireFresh: target.who === "judge" || (target.who === "leader" && quest()?.absentAsked),
     answer: text => {
       const a = t3.answer<Record<string, unknown>>(text)
       if (!a) return false
@@ -119,13 +120,24 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
 }
 
 export const askRun = createAskRunner<Kept, KeptTask>({
-  transcriptFailed: (q, why) => stuck(q, why, "error"),
-  patient: attendLook, tellRun, bring, halt, settle, over, fresh, tasksOf, serverOf,
+  deliveryFailed: holdVoice,
+  patient: attendLook, tellRun, voiceTurn,
+  // Workers can load this module before threads.ts and kept.ts finish initializing.
+  // Read their bindings when a question is handled, after the engine is ready.
+  get halt() { return halt },
+  get settle() { return settle },
+  get over() { return over },
+  get fresh() { return fresh },
+  get tasksOf() { return tasksOf },
+  get serverOf() { return serverOf },
   wakeQuest: id => wakeQuest(id),
   wakeTask: (questId, taskId) => wakeTask(questId, taskId),
   clearLook: thread => { looks.delete(thread) },
   clearTaskWait: id => { taskWaits.delete(id) },
-  branchOf, hash, message, quietMs: QUIET_MS,
+  get branchOf() { return branchOf },
+  get hash() { return hash },
+  get message() { return message },
+  get quietMs() { return QUIET_MS },
 })
 export const { attend, keepSlot, keepSendBack, handleToolAsk, handleSendBackAsking, handleShorterAsking, tickQuest } = askRun
 

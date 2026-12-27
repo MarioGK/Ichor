@@ -12,6 +12,8 @@ const home = mkdtempSync("/tmp/ichor-provider-recovery-")
 Object.assign(process.env, { ICHOR_HOME: home, ICHOR_TEST: "1", T3CODE_HOME: home })
 delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
+// Initialize the engine through its entry point before loading individual steps.
+const { resetTaskForRetry } = await import("../../src/quests.ts")
 const { get, save } = await import("../../src/store.ts")
 const { byAgent } = await import("../../src/servers.ts")
 const { taskStep } = await import("../../src/engine/part.ts")
@@ -20,8 +22,7 @@ const { originOf } = await import("../../src/engine/legacy-start.ts")
 const { recoverProvider } = await import("../../src/engine/provider-recovery.ts")
 const { looks } = await import("../../src/engine/threads.ts")
 const { currentWait, taskWaits } = await import("../../src/engine/waits.ts")
-const { resetTaskForRetry } = await import("../../src/quests.ts")
-const { look, titles } = await import("../../src/t3.ts")
+const { look, titles, PICKUP, interruptWriter, terminalWriter } = await import("../../src/t3.ts")
 const root = join(home, "ichor/projects/demo"), origin = join(home, "origin.git")
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture",
   "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" }).trim()
@@ -76,6 +77,23 @@ function row(id: string) {
     pendingRequestCount: 0, pendingRequests: [], pendingApprovalRequestIds: [], pendingQuestionRequestIds: [],
     pendingBackgroundTasks: [] }
 }
+// Exercise the exact embedded programs without contacting MCP or issuing credentials.
+let mcp = "", runtime = process.execPath, response: unknown, helperOnly = false
+function parseHelper(input: string) {
+  const tag = runtime === "python3" ? "PY" : "JS"
+  const source = mcp.split("<<'" + tag + "'\n")[1]!.split("\n" + tag + "\n")[0]!
+  const path = join(home, tag === "PY" ? "helper.py" : "helper.cjs")
+  writeFileSync(path, source)
+  writeFileSync(join(home, "req.json"), input)
+  execFileSync(runtime, [path, "final_req", home, ""])
+  const body = JSON.parse(readFileSync(join(home, "body.json"), "utf8"))
+  const status = JSON.parse(input).mode === "status"
+  assert.equal(body.params.name, status ? "t3_thread_read" : "t3_thread_interrupt")
+  writeFileSync(join(home, "res.out"), JSON.stringify({ jsonrpc: "2.0", id: 500, result: response }))
+  const result = spawnSync(runtime, [path, "final_parse", home], { encoding: "utf8" })
+  return { ok: result.status === 0, out: (result.status === 0 ? "@ichor-mcp-ok " : "@err ") + result.stdout, err: "" }
+}
+
 byAgent.run = async (_, script, env, input) => {
   if (script.includes("project add")) return reply("")
   if (script.includes("thread list")) return reply(JSON.stringify([row(thread), ...(rival ? [row("rival")] : [])]))
@@ -83,19 +101,21 @@ byAgent.run = async (_, script, env, input) => {
     model: wrongModel ? "other" : "gpt-6.3-astra", options: [{ id: "reasoningEffort", value: "medium" }] }))
   if (script.includes("thread show")) {
     const th = row(env.ID!)
-    const messages = [{ role: "user", runId: turn(th.threadId, th.runCount), text: queued ? "follow-up" : "work" }]
+    const messages = [{ role: "user", runId: turn(th.threadId, th.runCount), text: queued ? (denied ? "STOP" : "follow-up") : "work" }]
     const raw = JSON.stringify({ thread: th, messages, error: null })
     const marker = env.PROVIDER_SIGNAL ? execFileSync("python3", ["-I", "-c", env.PROVIDER_SIGNAL],
       { encoding: "utf8", env: { ...process.env, ...env, T3CODE_HOME: home } }) : ""
     return reply(raw + marker)
   }
   if (script.includes("t3_thread_interrupt")) {
+    mcp = script
+    if (helperOnly) return parseHelper(input)
     interrupts++
     assert.equal(JSON.parse(input).runId, turn(thread))
     assert.equal(read().providerRecovery?.phase, "preserving")
     assert.ok(read().providerRecovery?.token)
     assert.equal(resetTaskForRetry(read()), read())
-    if (denied) return { ok: false, out: "@err runtime_mode_escalation_denied", err: "" }
+    if (denied) return parseHelper(input)
     terminal = true
     db.run(`UPDATE ${prefix}runs SET status='interrupted' WHERE thread_id=?`, [thread])
     return reply('@ichor-mcp-ok {"ok":true}')
@@ -109,7 +129,7 @@ byAgent.run = async (_, script, env, input) => {
     assert.equal(git(origin, "show", env.BASE!.replace(/^origin\//, "") + ":file"), "edit " + thread)
     return reply(JSON.stringify({ threadId: "replacement" }))
   }
-  assert.ok(script.includes("@writer") || script.includes("has_parked") || script.includes("statev2.sqlite"), script.slice(-150))
+  assert.ok(script.includes("@writer") || script.includes(PICKUP) || script.includes("statev2.sqlite"), script.slice(-150))
   if (env.SAVE) saves++
   const proc = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...process.env, ...env, HOME: home } })
   assert.equal(proc.status, 0, proc.stderr)
@@ -196,6 +216,10 @@ try {
   report(await proof(undefined))
 
   setup(50, 5, 2, 1_799_995)
+  response = { isError: true, content: [{ type: "text", text: JSON.stringify({
+    code: "runtime_mode_escalation_denied",
+    message: "Thread private runs in full-access/default, above this caller's approval-required/default limit.",
+  }) }] }
   denied = true
   const deniedSignal = await proof(2)
   await concurrent()
@@ -207,6 +231,69 @@ try {
   assert.equal(dispatches, 0)
   assert.match(currentWait(p, quest())!.wait, /denied|uncertain/i)
   report(deniedSignal)
+
+  for (const stop of ["denied", "unconfirmed"] as const) {
+    setup(stop === "denied" ? 71 : 72, 3, 2)
+    denied = true
+    if (stop === "unconfirmed") response = { isError: true, content: [{ type: "text", text: "private" }] }
+    db.run(`UPDATE ${prefix}turn_items SET payload_json=? WHERE thread_id=?`, [JSON.stringify({
+      failure: { class: "usage_limit" }, retry: { attempt: 2, maxAttempts: null, retryDelayMs: 1_800_000 },
+    }), thread])
+    await concurrent()
+    const held = restart().providerRecovery!
+    assert.equal(held.stop, stop, held.why)
+    assert.equal(held.runId, turn(thread))
+    assert.equal(held.providerRetryAt, at + 1_800_000)
+    assert.ok(held.retryAt! < held.providerRetryAt!)
+    assert.match(held.why, /usage_limit.*30 minutes.*No provider retry limit/)
+    assert.match(held.why, stop === "denied" ? /runtime_mode_escalation_denied.*approval-required.*full-access/ : /unconfirmed/)
+    assert.ok(held.why.includes(new Date(at + 1_800_000).toISOString()))
+    assert.doesNotMatch(held.why, /private/)
+    assert.equal(currentWait(p, quest())?.wait, held.why)
+    assert.equal(quest().why, held.why)
+    console.log(held.why)
+    const due = () => restart({ ...read(), providerRecovery: { ...read().providerRecovery!, retryAt: 1 } })
+    queued = true
+    due()
+    await concurrent()
+    assert.equal(read().providerRecovery?.stop, stop)
+    assert.equal(read().providerRecovery?.attempts, 0)
+    assert.equal(interrupts, 1)
+    assert.equal(dispatches, 0)
+    queued = false
+    terminal = true
+    db.run(`UPDATE ${prefix}runs SET status='interrupted' WHERE thread_id=?`, [thread])
+    due()
+    await concurrent()
+    assert.equal(read().state, "waiting", read().providerRecovery?.why)
+    assert.equal(read().providerRecovery?.attempts, 1)
+    assert.equal(read().providerRecovery?.stop, undefined)
+    due()
+    await concurrent()
+    assert.equal(interrupts, 1)
+    assert.equal(dispatches, 1)
+    assert.equal(read().run?.thread, "replacement")
+  }
+  helperOnly = true
+  const code = "runtime_mode_escalation_denied"
+  for (runtime of [process.execPath, "python3"]) {
+    const message = "Thread private runs in full-access/default, above this caller's approval-required/default limit."
+    response = { isError: true, content: [{ type: "text", text: JSON.stringify({ code, message }) }] }
+    const refused = await interruptWriter(server, thread, turn(thread))
+    assert.equal(refused.state, "denied", runtime)
+    assert.match(refused.reason!, /approval-required.*full-access/)
+    assert.doesNotMatch(refused.reason!, /private/)
+    response = { isError: true, structuredContent: { code, message: "private" } }
+    assert.deepEqual(await interruptWriter(server, thread, turn(thread)), { state: "denied", reason: code })
+    response = { isError: true, content: [{ type: "text", text: "private" }] }
+    assert.deepEqual(await interruptWriter(server, thread, turn(thread)), { state: "unknown" })
+    const run = { runId: turn(thread), status: "interrupted", ordinal: 1, completedAt: "2026-01-02" }
+    response = { structuredContent: { thread: row(thread), recentRuns: [run] } }
+    assert.equal(await terminalWriter(server, thread, 1, "interrupted"), run.runId)
+    response = { structuredContent: { thread: row(thread), recentRuns: [run, run] } }
+    assert.equal(await terminalWriter(server, thread, 1, "interrupted"), undefined)
+  }
+  helperOnly = false
 
   setup(30, 4, 1, 1_799_992)
   await tick()
@@ -318,6 +405,123 @@ try {
   assert.equal(quest().why, undefined)
   assert.equal(interrupts + dispatches, 0)
   console.log("Quota deadline retained, then cleared on progress", reset)
+  // A connected rental returned a plain string error for a failed T3 turn.
+  // An unrelated, settled thread on another host reused even the branch name.
+  const failed = setup(62, 1, 0)
+  terminal = true
+  db.run(`UPDATE ${prefix}runs SET status='failed' WHERE thread_id=?`, [thread])
+  const savedTransport = byAgent.run!
+  const earlier = save("server", { ...server, id: "earlier" })
+  const past = new Date(started - 10_000).toISOString()
+  let issue = "", lists = 0
+  const history = () => ({ ...row("earlier"), title: "[Q62][T1][BUILDER] Another wish",
+    status: "completed", settled: true, createdAt: past, updatedAt: past, settledAt: past,
+    activeRunId: null, latestRunId: turn("earlier", 4), runCount: 4, worktreePath: "/old" })
+  const failedRow = () => ({ ...row(thread), status: "failed", latestRunId: turn(thread) })
+  byAgent.run = async (s, script, env, ...rest) => {
+    if (s.id === earlier.id) {
+      const prior = history()
+      if (issue === "recent") prior.updatedAt = new Date(at).toISOString()
+      if (issue === "pending") prior.pendingRequestCount = 1
+      if (issue === "unsettled" || (issue === "reopened" && lists > 0)) prior.settled = false
+      if (script.includes("thread list")) {
+        lists++
+        if (issue === "list pending") prior.pendingRequestCount = 1
+        if (issue === "list mismatch") prior.runCount++
+        return reply(JSON.stringify([prior]))
+      }
+      if (script.includes("thread show")) return reply(JSON.stringify({ thread: prior, messages: [{ runId: prior.latestRunId }] }))
+      return { ok: false, out: "", err: "No access to historical checkout" }
+    }
+    if (script.includes("thread list")) return reply(JSON.stringify([failedRow()]))
+    if (script.includes("thread show")) {
+      const th = failedRow()
+      if (issue === "wrong turn") th.latestRunId = turn("other")
+      const response = reply(JSON.stringify({ thread: th, error: "HTTP 429: provider quota",
+        messages: [{ runId: turn(thread), role: "user", text: "work" }] }))
+      if (issue === "CLI failure") response.ok = false
+      return response
+    }
+    return savedTransport(s, script, env, ...rest)
+  }
+  const claim: KeptTask = { ...failed, providerRecovery: { phase: "checking", attempts: 0, thread, started,
+    why: "Quota", runId: turn(thread), server: server.id, branch, token: "claim" } }
+  for (issue of ["recent", "pending", "list pending", "list mismatch", "unsettled", "reopened", "wrong turn", "CLI failure"]) {
+    lists = 0
+    restart(claim)
+    await concurrent()
+    assert.equal(read().state, "running", issue)
+    assert.equal(interrupts + dispatches, 0)
+  }
+  issue = ""
+  restart(claim)
+  await concurrent()
+  const parked = restart()
+  assert.equal(parked.state, "waiting", parked.providerRecovery?.why)
+  assert.equal(parked.providerRecovery?.attempts, 1)
+  assert.equal(git(origin, "show", "refs/ichor/parked/writer-" + parked.parked!.snapshot + ":file"), "edit " + thread)
+  restart({ ...parked, providerRecovery: { ...parked.providerRecovery!, retryAt: 1 } })
+  await concurrent()
+  assert.equal(dispatches, 1, read().providerRecovery?.why)
+  assert.equal(interrupts, 0)
+  assert.equal(read().run?.thread, "replacement")
+  console.log("Failed T3 turn with a text error and a reused quest number: edits preserved, 1 replacement, 0 interrupts.")
+  byAgent.run = savedTransport
+  save("server", { ...earlier, on: false })
+
+  // A worker continued to a second ordinal before reporting its failure. Ichor
+  // already read that answer and charged the try before the process restarted.
+  const first = setup(86, 1, 0)
+  const why = "The proof command uses an outdated base."
+  const ended = at + 26, runId = turn(thread, 2)
+  terminal = true
+  db.run(`UPDATE ${prefix}runs SET status='completed' WHERE thread_id=?`, [thread])
+  db.run(`INSERT INTO ${prefix}runs VALUES (?,?,2,'completed')`, [thread, runId])
+  const waitingRetry: KeptTask = { ...first, state: "waiting", run: { ...first.run!, ended }, tried: [why], why,
+    providerRecovery: { attempts: 0, thread, server: server.id, branch, started, phase: "blocked",
+      why: "Current turn or safe stop cannot be verified." } }
+  save("quest", { ...quest(), agents: [{ n: 1, role: "builder", thread, branch, server: server.id, model,
+    started, ended, state: "done" }], events: [{ what: "again", n: 1, server: server.id, model, cause: "fault", why, at: ended + 3 }] })
+  let issue86 = "", reads = 0
+  byAgent.run = async (s, script, env, ...rest) => {
+    const th = { ...row(thread), runCount: 2, status: "completed", latestRunId: runId,
+      updatedAt: new Date(issue86 === "later" ? ended + 1 : at).toISOString(),
+      pendingRequestCount: issue86 === "pending" ? 1 : 0 }
+    if (script.includes("thread list")) return reply(JSON.stringify([th]))
+    if (script.includes("thread show")) {
+      reads++
+      const text = JSON.stringify({ done: issue86 === "success", summary: issue86 === "different" ||
+        (issue86 === "changed" && reads > 1) ? "Other work" : why })
+      return reply(JSON.stringify({ thread: th, messages: [{ role: issue86 === "user" ? "user" : "assistant", text, runId }] }))
+    }
+    if (script.includes("thread start")) {
+      assert.equal(read().workerStart?.phase, "submit")
+      assert.equal(read().providerRecovery?.runId, runId)
+      assert.equal(env.BASE, "origin/ichor/q86")
+      dispatches++
+      return reply(JSON.stringify({ threadId: "replacement" }))
+    }
+    return savedTransport(s, script, env, ...rest)
+  }
+  for (issue86 of ["later", "pending", "success", "different", "user", "changed", "queued"]) {
+    reads = 0
+    if (issue86 === "queued") db.run(`INSERT INTO ${prefix}runs VALUES (?,?,3,'queued')`, [thread, turn(thread, 3)])
+    restart(waitingRetry)
+    await concurrent()
+    assert.equal(read().state, "waiting", issue86)
+    assert.equal(interrupts + dispatches, 0, issue86)
+  }
+  db.run(`DELETE FROM ${prefix}runs WHERE thread_id=? AND ordinal=3`, [thread])
+  issue86 = ""
+  restart(waitingRetry)
+  await concurrent()
+  assert.equal(dispatches, 1, read().providerRecovery?.why)
+  assert.equal(read().run?.thread, "replacement")
+  assert.equal(read().tries, 2)
+  assert.equal(interrupts, 0)
+  console.log("Q86: second-ordinal fault consumed, 1 replacement, 0 interrupts. Later answers and queued work blocked.")
+  byAgent.run = savedTransport
+
   // A completed assistant response can be a pure quota error. Re-read the
   // exact message, inventory, terminal state and files before releasing it.
   const t = setup(57, 2, 0)

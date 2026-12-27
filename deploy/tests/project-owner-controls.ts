@@ -93,7 +93,7 @@ const ordinaryMember: User = { id: "member1", name: LONG_NAME, email: LONG_EMAIL
 const altGlobalOwner: User = { id: "owner-alt", name: "Mario Alt", email: "alt@example.invalid", role: "owner", at: 5 }
 const users: User[] = [globalOwnerUser, projOwnerSelf, projOwnerPeer, ordinaryMember, altGlobalOwner]
 
-const baseProject: Project = {
+const baseProject: Project & { expectedOwners?: string[] } = {
   id: "bryta",
   name: "Bryta",
   url: "https://example.invalid/bryta.git",
@@ -105,7 +105,9 @@ const baseProject: Project = {
   models,
   members: ["powner1", "powner2", "member1"],
   owners: ["powner1", "powner2"],
-  expected: ["pending.invite@example.invalid"],
+  expected: ["pending.invite@example.invalid", "pending.owner@example.invalid"],
+  expectedOwners: ["pending.owner@example.invalid"],
+  peopleRev: 7,
 }
 
 const noLiveProject: Project = {
@@ -126,46 +128,104 @@ const renderPeople = (project: Project, liveMe: User, list: readonly User[] = us
     hereUsers,
   }))
 
+function inviteRowOf(html: string, email: string): string {
+  const marker = `data-invite="${email}"`
+  const start = html.indexOf(marker)
+  need(start >= 0, `Missing invite row for "${email}"`)
+  const liStart = html.lastIndexOf("<li", start)
+  const liEnd = html.indexOf("</li>", start)
+  need(liStart >= 0 && liEnd > liStart, `Malformed <li> invite row for "${email}"`)
+  return html.slice(liStart, liEnd + 5)
+}
+
 // ==========================================================================
 // 1. PeopleView action matrix & protected rows
 // ==========================================================================
 
 {
-  // Global owner: protected global owner, removable project Owners and Member, invite form & pending invite.
+  // Global owner: permanent protected global owner, role-editable & removable project Owners and Member,
+  // invite form with Member default and Owner option, and pending Member/Owner invites.
   const html = renderPeople(baseProject, globalOwnerUser, users, ["owner", "powner1", "member1"])
   const ownerRow = rowOf(html, "owner")
   const p1Row = rowOf(html, "powner1")
   const p2Row = rowOf(html, "powner2")
   const memRow = rowOf(html, "member1")
+  const memInv = inviteRowOf(html, "pending.invite@example.invalid")
+  const ownInv = inviteRowOf(html, "pending.owner@example.invalid")
 
-  need(ownerRow.includes('data-protected="true"') && !ownerRow.includes("Take out"), "Global owner must be protected from removal even for global owner")
-  need(p1Row.includes("Take out") && p1Row.includes("Owner · rafael@example.invalid"), "Global owner must keep ability to remove project Owners and see their email")
-  need(p2Row.includes("Take out") && p2Row.includes("Owner · clara@example.invalid"), "Global owner must keep ability to remove peer project Owners")
-  need(memRow.includes("Take out") && memRow.includes(LONG_NAME) && memRow.includes(LONG_EMAIL), "Global owner must see long member name/email with Take out")
-  need(html.includes("pending.invite@example.invalid") && html.includes("Take back"), "Global owner must see pending invite and Take back")
-  need(html.includes("Let somebody in") && html.includes('class="joined add-person"'), "Global owner must see invite form")
-  need(!/<select\b|role="radiogroup"|Make owner|Make member|Change role|Promote|Demote/i.test(html), "People tab must not add role-editing controls")
+  need(
+    ownerRow.includes('data-protected="true"') &&
+    ownerRow.includes('data-global-owner="true"') &&
+    ownerRow.includes("Permanent global owner") &&
+    ownerRow.includes("Owner · Permanent") &&
+    ownerRow.includes("Here now") &&
+    !ownerRow.includes("Take out") &&
+    !ownerRow.includes("Make member") &&
+    !ownerRow.includes("Make owner"),
+    "Permanent global owner must be unmistakable, protected, and show presence",
+  )
+  need(
+    p1Row.includes("Take out") &&
+    p1Row.includes("Make member") &&
+    !p1Row.includes("Make owner") &&
+    p1Row.includes("Owner") &&
+    p1Row.includes("rafael@example.invalid") &&
+    p1Row.includes("Here now"),
+    "Global owner must be able to demote or remove project Owners and see their role, email, and presence",
+  )
+  need(
+    p2Row.includes("Take out") &&
+    p2Row.includes("Make member") &&
+    p2Row.includes("Owner") &&
+    p2Row.includes("clara@example.invalid"),
+    "Global owner must keep ability to demote or remove peer project Owners",
+  )
+  need(
+    memRow.includes("Take out") &&
+    memRow.includes("Make owner") &&
+    !memRow.includes("Make member") &&
+    memRow.includes("Member") &&
+    memRow.includes(LONG_NAME) &&
+    memRow.includes(LONG_EMAIL),
+    "Global owner must see long member name/email with Member label, Make owner, and Take out",
+  )
+  need(memInv.includes('data-role="member"') && memInv.includes("Invited as Member") && memInv.includes("Take back"), "Global owner must see pending Member invite and Take back")
+  need(ownInv.includes('data-role="owner"') && ownInv.includes("Invited as Owner") && ownInv.includes("Take back"), "Global owner must see pending Owner invite and Take back")
+  need(html.includes("Let somebody in") && html.includes('class="joined add-person people-invite-form"'), "Global owner must see invite form")
+  need(/<select\b[^>]*name="role"/.test(html) && /<option(?=[^>]*value="member")(?=[^>]*selected)[^>]*>/.test(html) && /<option[^>]*value="owner"/.test(html), "Global owner invite form must default to Member and offer Owner")
+  need(
+    html.includes("Shared history:") &&
+    html.includes("same chat from the first message") &&
+    html.includes("Member:") &&
+    html.includes("Project Owner:") &&
+    html.includes("Global owner only:"),
+    "PeopleView must explain shared history, Member access, project Owner powers, and global-only role assignment",
+  )
 }
 
 {
-  // Project Owner: global owner, self, and peer project Owner are protected; ordinary Member & invites are manageable.
+  // Project Owner: global owner, self, peer project Owner, and pending Owner invite are protected;
+  // ordinary Member & pending Member invite are manageable; no role-editing controls.
   const poProject: Project = { ...baseProject, projectOwner: true }
   const html = renderPeople(poProject, projOwnerSelf, users, ["powner1", "member1"])
   const ownerRow = rowOf(html, "owner")
   const p1Row = rowOf(html, "powner1")
   const p2Row = rowOf(html, "powner2")
   const memRow = rowOf(html, "member1")
+  const memInv = inviteRowOf(html, "pending.invite@example.invalid")
+  const ownInv = inviteRowOf(html, "pending.owner@example.invalid")
 
   need(ownerRow.includes('data-protected="true"') && !ownerRow.includes("Take out"), "Global owner row must be protected from project Owner")
-  need(p1Row.includes('data-protected="true"') && p1Row.includes("(you)") && !p1Row.includes("Take out"), "Project Owner self row must be protected")
+  need(p1Row.includes('data-protected="true"') && p1Row.includes("(you)") && p1Row.includes("rafael@example.invalid") && !p1Row.includes("Take out"), "Project Owner self row must be protected and may show own email")
   need(p2Row.includes('data-protected="true"') && !p2Row.includes("Take out"), "Peer project Owner row must be protected from project Owner")
-  need(memRow.includes("Take out") && memRow.includes(LONG_NAME), "Project Owner must be able to remove ordinary Member with long name")
+  need(memRow.includes("Take out") && memRow.includes("Member") && memRow.includes(LONG_NAME), "Project Owner must be able to remove ordinary Member with long name")
   need(!memRow.includes(LONG_EMAIL), "Project Owner must not expose member email when global owner did not provide it")
-  need(html.includes("pending.invite@example.invalid") && html.includes("Take back"), "Project Owner must see pending invites and Take back")
-  need(html.includes("Let somebody in") && html.includes('class="joined add-person"'), "Project Owner must see invite form")
+  need(memInv.includes('data-role="member"') && memInv.includes("Invited as Member") && memInv.includes("Take back"), "Project Owner must see Member pending invite and Take back")
+  need(ownInv.includes('data-role="owner"') && ownInv.includes('data-protected="true"') && ownInv.includes("Invited as Owner") && !ownInv.includes("Take back"), "Project Owner must see Owner pending invite as protected and must not be able to cancel it")
+  need(html.includes("Let somebody in") && html.includes('class="joined add-person people-invite-form"'), "Project Owner must see invite form")
   need(count(html, />Take out</g) === 1, "Project Owner must see exactly one Take out button (ordinary Member only)")
-  need(count(html, />Take back</g) === 1, "Project Owner must see Take back for pending invite")
-  need(!/<select\b|role="radiogroup"|Make owner|Make member|Change role|Promote|Demote/i.test(html), "Project Owner view must not add role-editing controls")
+  need(count(html, />Take back</g) === 1, "Project Owner must see exactly one Take back button (Member invite only)")
+  need(!/<select\b|Make owner|Make member/i.test(html), "Project Owner view must hide role-editing controls")
 }
 
 {
@@ -192,16 +252,20 @@ const renderPeople = (project: Project, liveMe: User, list: readonly User[] = us
   // Ordinary Member & demoted open-page state transition.
   const promotedHtml = renderPeople({ ...baseProject, projectOwner: true }, projOwnerSelf)
   const demotedHtml = renderPeople({ ...baseProject, owners: ["powner2"], projectOwner: false }, projOwnerSelf)
-  const memberHtml = renderPeople({ ...baseProject, owners: [], projectOwner: undefined }, ordinaryMember)
+  const memberHtml = renderPeople({ ...baseProject, owners: undefined, expected: undefined, expectedOwners: undefined, projectOwner: undefined } as Project, ordinaryMember)
 
   need(promotedHtml.includes("Take out") && promotedHtml.includes("Take back") && promotedHtml.includes("Let somebody in"), "Promoted project Owner gets management controls")
   for (const [label, html] of [["demoted", demotedHtml], ["member", memberHtml]] as const) {
     need(!html.includes("Take out"), `${label}: must not see Take out`)
     need(!html.includes("Take back"), `${label}: must not see Take back`)
-    need(!html.includes("pending.invite@example.invalid"), `${label}: must not see pending invitations`)
+    need(!html.includes("Make owner") && !html.includes("Make member"), `${label}: must not see role-change buttons`)
+    need(!html.includes("pending.invite@example.invalid") && !html.includes("pending.owner@example.invalid"), `${label}: must not see pending invitations`)
     need(!html.includes("Let somebody in"), `${label}: must not see invite form`)
     need(html.includes("Who shares this God"), `${label}: must still see the member list`)
   }
+  // When viewer lacks owners data, non-global rows must not claim a Member or Owner role.
+  need(rowOf(memberHtml, "owner").includes("Owner · Permanent"), "Member view still identifies permanent global owner")
+  need(!rowOf(memberHtml, "powner1").includes("data-role=") && !rowOf(memberHtml, "member1").includes("data-role="), "Member view without owners data must not claim roles for other members")
 }
 
 // ==========================================================================
@@ -237,13 +301,13 @@ const renderPeople = (project: Project, liveMe: User, list: readonly User[] = us
   need(!searchIds("member", memProject).includes("people/add"), "Ordinary Member search hides people/add")
 
   // Tab summary omits invite count without management rights.
-  need(people.now!({ role: "owner", p: baseProject, live: baseLive })?.includes("1 invited"), "Global owner summary includes invite count")
-  need(people.now!({ role: "member", p: poProject, live: baseLive })?.includes("1 invited"), "Project Owner summary includes invite count")
+  need(people.now!({ role: "owner", p: baseProject, live: baseLive })?.includes("2 invited"), "Global owner summary includes invite count")
+  need(people.now!({ role: "member", p: poProject, live: baseLive })?.includes("2 invited"), "Project Owner summary includes invite count")
   need(!people.now!({ role: "member", p: memProject, live: baseLive })?.includes("invited"), "Ordinary Member summary hides invite count")
 
-  // Help wording describes project Owner boundaries clearly.
-  need(people.items.people!.help.includes("Owners can invite and remove Members"), "People help must mention Owners can invite and remove Members")
-  need(people.items.people!.help.includes("only the global owner can change Owners"), "People help must mention only the global owner can change Owners")
+  // Help wording describes project Owner boundaries and global-only role changes clearly.
+  need(people.items.people!.help.includes("Project Owners manage Members"), "People help must mention Project Owners manage Members")
+  need(people.items.people!.help.includes("Only the global owner can assign or change Owners"), "People help must mention only the global owner can assign or change Owners")
 }
 
 // ==========================================================================

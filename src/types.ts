@@ -28,7 +28,7 @@ export type Server = {
   /** Owner's own quiet threads on this server: off when missing. */
   quietThreads?: { on: boolean; days: number }
   /** The small Ichor agent running on this machine. */
-  agent?: { joined: number; connected?: boolean; seen?: number; version?: string; only?: boolean; revoked?: true; why?: string }
+  agent?: { metrics?: import("./agents/machine-metrics.ts").MachineMetrics; joined: number; connected?: boolean; seen?: number; version?: string; only?: boolean; revoked?: true; why?: string }
 }
 export type Load = { at: number; online: boolean; cores: number; /** Cores that really work now. */ load1: number; freeGb: number; totalGb: number; diskGb?: number; turns?: number; error?: string }
 
@@ -377,6 +377,8 @@ export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
   routineModel?: string
+  /** Exact provider route and effort of the accepted recurring wish turn. */
+  routineUsedModel?: string
   routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
   id: string
   /** The workspace whose God is meant. */
@@ -787,6 +789,10 @@ export type Quest = {
   id: string
   n: number
   project: string
+  /** Stable Atlas home, independent of subsequent Leader and plan changes. */
+  city?: { key: string; name: string; founder: string; at: number }
+  /** Last transition out of outstanding work. Absent while outstanding. */
+  cityIdleAt?: number
   /** Its hour: at most 60 minutes from posting to live. */
   clock?: import("./clock.ts").Clock
   /** What did not fit into the hour, and the quest that does it next. */

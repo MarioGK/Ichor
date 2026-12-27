@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { origin as configuredOrigin, sha, token } from "../auth.ts"
 import { privateTable } from "../private-store.ts"
 import type { Ran } from "../servers.ts"
-import { get, show } from "../store.ts"
+import { automationPaused, get, show } from "../store.ts"
 import type { Server } from "../types.ts"
 
 export const CHUNK = 48 * 1024
@@ -192,6 +192,12 @@ export function showAgent(server: string, patch: Partial<NonNullable<Server["age
   }
   if (patch.why === undefined && "why" in patch) delete next.why
   show("server", { ...s, agent: next })
+}
+
+export function watchRental(server: string) {
+  const s = get("server", server)
+  return !automationPaused && !!s?.rented?.instance && s.rented.state === "awake" &&
+    (s.on || !!s.rented.drain) && !s.agent?.revoked
 }
 
 export function sendFrame(conn: Conn, msg: object) {

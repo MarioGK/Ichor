@@ -9,10 +9,16 @@ import { counts } from "../../src/web/counts.ts"
 import { NOW } from "../made-up.ts"
 import { madeUpWorld } from "../made-up-worlds.ts"
 
-const { project, leaders, quests, tasks } = madeUpWorld({ cities: 7, quests: 32 })
+const { project, leaders, tasks } = madeUpWorld({ cities: 7, quests: 0 })
 
 function browser(project: Project, leaders: Leader[], cache?: SlotMemory) {
   const memory = project.places ?? cache
+  // Place tests vary the crew. Give each current field real work without creating
+  // unrelated settlements for the Leaders absent from this particular snapshot.
+  const quests = leaders.filter(l => !l.archived && l.project === project.id).map((l, i) => ({
+    id: `place-${l.id}`, n: i + 1, project: project.id, hero: l.id, title: l.field, goal: "",
+    state: "posted" as const, round: 1, at: NOW,
+  }))
   const input = { quests, tasks, leaders, messages: [], now: NOW }
   const scope = counts({ ...input, projects: [project] }).forProject(project.id)
   const model = atlasModel({ ...input, project, sending: [] })

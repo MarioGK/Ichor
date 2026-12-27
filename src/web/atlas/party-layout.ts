@@ -1,94 +1,107 @@
-import type { Box, WorldLayout } from "./cities.ts"
+import { cathedralLayout } from "./cathedral.tsx"
+import { CONTROLS_H, type Box, type WorldLayout } from "./cities.ts"
+import { roadPoints } from "./road-geometry.ts"
+import { skyline } from "./sky.ts"
 
-type Point = { x: number; y: number }
-type Placement = { slot: number; dx: number; dy: number; overflow: boolean }
+export type PartyPosition = { slot: number; start: number; end: number; roomy: boolean }
+type Placement = (PartyPosition & { overflow: false; x: number; y: number }) | { slot: -1; overflow: true }
+type Stop = { distance: number; box: Box }
+const overlaps = (a: Box, b: Box) =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
-// CSS offset-distance measures length, not the parameter of a Bézier curve.
-// Landmarks emit a single cubic and the grid emits straight M/L segments.
-function roadMeasure(d: string) {
-  const tokens = d.split(" ")
-  const point = (i: number) => ({ x: Number(tokens[i]), y: Number(tokens[i + 1]) })
-  const start = point(1)
-  const points = [start]
-  if (tokens[3] === "C") {
-    const a = point(4), b = point(6), end = point(8)
-    for (let i = 1; i <= 64; i++) {
-      const t = i / 64, u = 1 - t
-      const at = (k: keyof Point) =>
-        u ** 3 * start[k] + 3 * u * u * t * a[k] + 3 * u * t * t * b[k] + t ** 3 * end[k]
-      points.push({ x: at("x"), y: at("y") })
-    }
-  } else {
-    for (let i = 4; i < tokens.length; i += 3) points.push(point(i))
-  }
+// A slot is a percentage of arc length along the rendered road, including gate stubs and bridge decks.
+// Keep continuous clear runs separate so a walk never crosses a blocked interval.
+function stops(d: string, layout: WorldLayout, ground: number, obstacles: Box[]) {
+  const points = roadPoints(d)
   let length = 0
-  const segments = points.slice(1).map((to, i) => {
-    const from = points[i]!
-    const dx = to.x - from.x, dy = to.y - from.y
-    const size = Math.hypot(dx, dy)
-    length += size
-    return { from, dx, dy, size }
+  const lengths = points.map((p, i) => {
+    const prev = points[i - 1]
+    if (prev) length += Math.hypot(p.x - prev.x, p.y - prev.y)
+    return length
   })
-  return (checkpoint: number) => {
-    let remaining = length * (.16 + .68 * checkpoint)
-    for (const { from, dx, dy, size } of segments) {
-      if (size && remaining <= size) {
-        return { x: from.x + dx * remaining / size, y: from.y + dy * remaining / size }
-      }
-      remaining -= size
+  const runs: Stop[][] = []
+  if (!length) return runs
+  const z = layout.fit.z
+  let run: Stop[] = []
+  for (const [i, { x, y }] of points.entries()) {
+    // The foot is 42px down the target. Include the rear rank, badge and tag,
+    // with a margin for the sampled curve and browser rounding.
+    const box = { x: x - 42/z, y: y - 58/z, w: 84/z, h: 82/z }
+    if (y < ground + 2 || box.x < 0 || box.y < 0 || box.x + box.w > layout.width ||
+        box.y + box.h > layout.height || obstacles.some(b => overlaps(box, b))) {
+      run = []
+      continue
     }
-    return points[points.length - 1]!
+    if (!run.length) runs.push(run)
+    run.push({ distance: lengths[i]! / length * 100, box })
   }
+  return runs
 }
-
-// Slot numbers describe fixed screen offsets. Search nearest first, keeping
-// parties within two group heights of their road even on very large maps.
-const slots: Point[] = []
-for (let x = -192; x <= 192; x += 8) {
-  for (let y = -192; y <= 192; y += 8) {
-    if (x * x + y * y <= 192 ** 2) slots.push({ x, y })
-  }
-}
-slots.sort((a, b) => a.x * a.x + a.y * a.y - b.x * b.x - b.y * b.y)
 
 export function partyLayout(
   layout: WorldLayout,
   entries: readonly { id: string; cityId: string; checkpoint: number }[],
   previous: ReadonlyMap<string, number>,
+  cathedral = cathedralLayout(layout),
 ): Map<string, Placement> {
-  const roads = new Map(layout.roads.map(r => [r.id, roadMeasure(r.d)]))
-  const occupied: Box[] = []
-  for (const { box, art } of [layout.citadel, ...layout.cities]) {
-    occupied.push(box, { ...art, x: box.x + art.x, y: box.y + art.y })
+  const obstacles: Box[] = []
+  for (const { box, art } of [layout.citadel, ...layout.cities, cathedral]) {
+    obstacles.push(box, { ...art, x: box.x + art.x, y: box.y + art.y })
   }
-  const z = layout.fit.z
-  // At fit, include the full crew, number and touch target around the foot anchor.
-  // Allow two extra pixels per edge for curve sampling and browser rounding.
-  const w = 84 / z, h = 100 / z
+  const ground = layout.citadel.art.y < 0 ? skyline(layout.width, layout.height + CONTROLS_H).ground : 0
+  const roads = new Map(layout.roads.filter(r => r.d).map(r => [r.id, stops(r.d, layout, ground, obstacles)]))
+  const occupied: Box[] = []
   const result = new Map<string, Placement>()
-  const pending = []
+  const pending: (() => void)[] = []
   const ordered = [...entries].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   for (const { id, cityId, checkpoint } of ordered) {
-    const anchor = roads.get(cityId)?.(checkpoint)
-    const place = (slot: number) => {
-      const offset = slots[slot]
-      if (!anchor || !offset) return false
-      const dx = offset.x / z, dy = offset.y / z
-      const x = anchor.x + dx - w / 2, y = anchor.y + dy - 62 / z
-      if (x < 0 || y < 0 || x + w > layout.width || y + h > layout.height) return false
-      if (occupied.some(b => x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + h > b.y)) return false
-      occupied.push({ x, y, w, h })
-      result.set(id, { slot, dx, dy, overflow: false })
+    const runs = roads.get(cityId) ?? []
+    const place = (stop: Stop, run: Stop[]) => {
+      if (obstacles.some(b => overlaps(stop.box, b)) || occupied.some(b => overlaps(stop.box, b))) return false
+      occupied.push(stop.box)
+      const start = run[0]!.distance, end = run.at(-1)!.distance
+      const z = layout.fit.z
+      const label = { ...stop.box, x: stop.box.x - 38/z, w: 160/z, h: 128/z }
+      const roomy = label.x >= 0 && label.x + label.w <= layout.width && label.y + label.h <= layout.height &&
+        !obstacles.some(b => overlaps(label, b))
+      const x = stop.box.x + 42/z, y = stop.box.y + 58/z
+      result.set(id, { slot: stop.distance, start, end, roomy, x, y, overflow: false })
       return true
+    }
+    // Interpolate between adjacent clear samples for smooth progress, even
+    // when only a short stretch of the gate approach is available.
+    const at = (run: Stop[], distance: number): Stop => {
+      const i = run.findIndex(s => s.distance >= distance)
+      if (i < 0) return run.at(-1)!
+      const b = run[i]!
+      if (!i || b.distance === distance) return b
+      const a = run[i - 1]!
+      const t = (distance - a.distance) / (b.distance - a.distance)
+      const x = a.box.x + t * (b.box.x - a.box.x)
+      const y = a.box.y + t * (b.box.y - a.box.y)
+      return { distance, box: { ...a.box, x, y } }
     }
     // Reserve every valid old position before a newcomer can take one.
     const old = previous.get(id)
-    if (old === undefined || !place(old)) pending.push({ id, anchor, place })
+    if (old !== undefined && runs.some(run => old >= run[0]!.distance && old <= run.at(-1)!.distance &&
+        place(at(run, old), run))) continue
+    pending.push(() => {
+      const ideal = 16 + 68 * checkpoint
+      const candidates = runs.flatMap(run => {
+        const start = run[0]!.distance, end = run.at(-1)!.distance
+        // Preserve 16–84% on open roads and compress the journey at obstructed gates.
+        const from = Math.max(start, 16), to = Math.min(end, 84)
+        const target = from < to ? from + (to - from) * checkpoint : start + (end - start) * checkpoint
+        return [at(run, target), ...run].map(stop => ({
+          stop, run, cost: Math.abs(stop.distance - target) + Math.abs(target - ideal),
+        }))
+      })
+      candidates.sort((a, b) => a.cost - b.cost)
+      if (!candidates.some(({ stop, run }) => place(stop, run))) {
+        result.set(id, { slot: -1, overflow: true })
+      }
+    })
   }
-  for (const { id, anchor, place } of pending) {
-    if (!anchor || !slots.some((_, slot) => place(slot))) {
-      result.set(id, { slot: -1, dx: 0, dy: 0, overflow: true })
-    }
-  }
+  for (const assign of pending) assign()
   return result
 }

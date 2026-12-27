@@ -171,4 +171,68 @@ try {
   assert.equal(await detachBorrowedRun(p, history, offer), true, "A completed proof repair reused the original builder's thread")
   assert.equal(read().run, undefined)
   console.log("Two completed turns on a shared branch allowed the next unsent repair. A third turn or different tip blocked it.")
+
+  // A never-sent offer on the original builder, with a verified clean rental sleep.
+  const sleeping = seed("a37-123456")
+  const source = save("task", { ...sleeping.owner, proved: tip } as KeptTask)
+  let pending = save("task", { ...sleeping.t, parked: { ...sleeping.t.parked!, unsentRepair: true } } as KeptTask) as KeptTask
+  const machine = save("server", { id: pending.run!.server, ssh: null, on: false,
+    rented: { state: "asleep", project: p.id, instance: "rental", made: at - 100, idle_since: at + 100 } })
+  const original = byAgent.run
+  byAgent.run = async (server, ...args) => {
+    assert.notEqual(server.id, machine.id, "A sleeping rental must not be contacted")
+    return original(server, ...args)
+  }
+  assert.equal(await detachBorrowedRun(p, sleeping.q, pending), false, "Sleep alone cannot prove the checkout")
+  const later = save("quest", { ...sleeping.q, events: [{ what: "back", at: at + 120 }] } as Kept)
+  const offerAfterSleep = save("task", { ...pending, run: { ...pending.run!, ended: at + 125 },
+    parked: { ...pending.parked!, why: machine.id + " was switched off." } } as KeptTask) as KeptTask
+  for (const change of [{ why: "Backup failed" }, { idle_since: at + 121 }, { made: at + 1 }, { project: "other" }]) {
+    save("server", { ...machine, rented: { ...machine.rented!, ...change } })
+    assert.equal(await detachBorrowedRun(p, later, offerAfterSleep), false)
+  }
+  save("server", machine)
+  assert.equal(await detachBorrowedRun(p, later, offerAfterSleep), true, "A repair created during sleep cannot have a pre-sleep backup")
+  assert.equal(read().run, undefined)
+  assert.equal(get("task", source.id), source)
+  console.log("An offer created after sleep stayed on the merged quest without waking or reassigning its author.")
+  save("quest", sleeping.q)
+  save("task", pending)
+  const { backupCandidates, recordCopies } = await import("../../src/worker-backup.ts")
+  const copies = backupCandidates(machine)
+  assert.equal(copies.length, 1, "Sleep missed the completed builder of an unsent repair")
+  recordCopies(machine, [{ ...copies[0]!, commit: tip }])
+  pending = read()
+  assert.equal(await detachBorrowedRun(p, sleeping.q, pending), false, "Missing backup ref")
+  git("push", "-q", "origin", tip + ":refs/ichor/parked/mcp-former")
+  for (const change of [{ why: "Backup failed" }, { idle_since: at }, { made: at + 1 }, { project: "other" }]) {
+    save("server", { ...machine, rented: { ...machine.rented!, ...change } })
+    assert.equal(await detachBorrowedRun(p, sleeping.q, pending), false)
+  }
+  save("server", machine)
+  assert.equal(await detachBorrowedRun(p, sleeping.q, pending), true, "Clean sleep stranded an unsent repair")
+  assert.equal(read().run, undefined)
+  assert.equal(get("task", source.id), source)
+  save("task", pending)
+  const oldRef = B + "-24-3blyn"
+  git("push", "-q", "origin", prior + ":refs/heads/" + oldRef)
+  assert.equal(await detachBorrowedRun(p, sleeping.q, pending), false, "A fresh reference could be another repair")
+  const tracked = "refs/remotes/origin/" + oldRef
+  git("update-ref", "-d", tracked)
+  execFileSync("git", ["update-ref", "--create-reflog", tracked, prior], { cwd: root,
+    env: { ...process.env, GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.invalid" } })
+  assert.equal(await detachBorrowedRun(p, sleeping.q, pending), true, "A branch observed before this wish blocked a new repair")
+  assert.equal(read().run, undefined)
+  assert.equal(git("--git-dir", url, "rev-parse", oldRef), prior)
+  save("task", pending)
+  git("--git-dir", url, "update-ref", "refs/heads/" + oldRef, head, prior)
+  assert.equal(await detachBorrowedRun(p, sleeping.q, pending), false, "A changed tip cannot use the old observation")
+  git("--git-dir", url, "update-ref", "refs/heads/" + oldRef, prior, head)
+  const { hash } = await import("../../src/engine/kept.ts")
+  const destination = B + "-24-" + hash("0 ").slice(0, 5)
+  git("--git-dir", url, "update-ref", "refs/heads/" + destination, prior)
+  execFileSync("git", ["update-ref", "--create-reflog", "refs/remotes/origin/" + destination, prior], { cwd: root,
+    env: { ...process.env, GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.invalid" } })
+  assert.equal(await detachBorrowedRun(p, sleeping.q, pending), false, "The actual destination must never be ignored")
+  console.log("Clean sleep and a pre-wish branch allowed a new unsent repair without waking the rental or changing old work.")
 } finally { rmSync(home, { recursive: true, force: true }) }
