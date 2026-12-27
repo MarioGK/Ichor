@@ -3,6 +3,7 @@ import type { Cause } from "../history.ts"
 import type { Quest, QuestState, Run, Task } from "../types.ts"
 import { hasPendingBack, stageOfState, stepOfState } from "./as-of.ts"
 import { computeTaskCritPath, estimateEta } from "./estimate.ts"
+import { capacity, ownerCondition, queueSince, type Admission, type Range } from "./schedule.ts"
 import { condRemaining, etaModel, tableQuantile } from "./model.ts"
 import {
   beginsWithPosted,
@@ -17,6 +18,7 @@ import {
   MINUTE,
   type CalibratedEstimate,
   type EtaModel,
+  type EstimateEtaOpts,
   type EtaStepId,
   type Forecast,
   type FullEstimate,
@@ -122,8 +124,12 @@ function estimateStepRange(
   model: EtaModel,
   now: number,
   slots: number,
+  opts: EstimateEtaOpts,
   lastBackCause?: Cause,
 ): { step: EtaStepId; midMin: number; highMin: number } {
+  if (q.stepFails && !ownerCondition(q) && Number.isFinite(q.stepFails.until)) {
+    opts = { ...opts, retryUntil: q.stepFails.until }
+  }
   const step = stepOfState(q, qTasks)
   const hard = q.plan?.hard ?? 3
   const useFeatures = model.useTaskFeatures !== false
@@ -135,7 +141,7 @@ function estimateStepRange(
       // Plan is already written; show remaining build step when approved.
       const open = qTasks.filter(t => t.state !== "done")
       if (open.length && model.taskDurs.length) {
-        const { bMid, bHi } = computeTaskCritPath(open, model, hardMult, now, slots)
+        const { bMid, bHi } = computeTaskCritPath(open, model, hardMult, now, slots, opts)
         return { step: "build", midMin: Math.max(1, bMid), highMin: Math.max(1, bHi) }
       }
     }
@@ -181,7 +187,7 @@ function estimateStepRange(
   // build
   const open = qTasks.filter(t => t.state !== "done")
   if (open.length && model.taskDurs.length) {
-    const { bMid, bHi } = computeTaskCritPath(open, model, hardMult, now, slots)
+    const { bMid, bHi } = computeTaskCritPath(open, model, hardMult, now, slots, opts)
     return { step: "build", midMin: Math.max(1, bMid), highMin: Math.max(1, bHi) }
   }
   const repBase = model.repairDurs.length ? model.repairDurs : model.taskDurs
@@ -209,16 +215,19 @@ export function estimateOwn(
   now: number,
   _wayOverride?: WayId,
   lastBackCause?: Cause,
-  slots = 2,
+  slots = capacity(forecast, qTasks),
+  admission?: Admission,
 ): CalibratedEstimate {
+  const opts = { estimationVersion: forecast.estimationVersion, admission }
   const stage = stageOfState(q, qTasks, lastBackCause)
   const est = estimateEta(q, qTasks, forecast.model, now, slots, {
+    ...opts,
     allowPrePlan: true,
     allowWaiting: true,
     minQuests: MIN_FORECAST_QUESTS,
     lastBackCause,
   })
-  const stepInfo = estimateStepRange(q, qTasks, forecast.model, now, slots, lastBackCause)
+  const stepInfo = estimateStepRange(q, qTasks, forecast.model, now, slots, opts, lastBackCause)
 
   if (!est) {
     return {
@@ -301,10 +310,16 @@ export function estimateHeld(
   forecast: Forecast,
   now: number,
   way?: WayId,
+  admission?: Admission,
 ): CalibratedEstimate {
-  const from = lastHappened(q, qTasks, now)
+  const slots = forecast.freeSlots === 0 && admission?.occupied?.length
+    ? admission.occupied.length : capacity(forecast, qTasks)
+  const opts = { estimationVersion: forecast.estimationVersion, admission }
+  const look = (at: number) => estimateOwn(q, qTasks, forecast, at, way, undefined, slots, admission)
+  const changed = lastHappened(q, qTasks, now)
+  const from = forecast.estimationVersion === "baseline" ? changed : Math.max(changed, queueSince(q, now) ?? 0)
   const until = Math.max(now, from)
-  const first = estimateOwn(q, qTasks, forecast, from, way)
+  const first = look(from)
   if (first.highMs <= 0) return first
 
   let highMs = first.highMs
@@ -312,12 +327,12 @@ export function estimateHeld(
   // The looks depend only on `from`, so a later `now` always includes every earlier look.
   for (const offset of HOLD_OFFSETS_MS) {
     if (from + offset > until) break
-    const est = estimateOwn(q, qTasks, forecast, from + offset, way)
+    const est = look(from + offset)
     if (est.highMs <= 0) continue
     highMs = Math.min(highMs, est.highMs)
     stepHighMs = Math.min(stepHighMs, est.stepHighMs)
   }
-  const atNow = estimateOwn(q, qTasks, forecast, until, way)
+  const atNow = look(until)
   const latest = atNow.highMs > 0 ? atNow : first
 
   const lowMs = Math.min(latest.lowMs, highMs)
@@ -327,14 +342,15 @@ export function estimateHeld(
   let stepMiddleMs = stepHighMs
   if (!atMostOnly) {
     // The raw middle, also when estimateOwn would call it too wide at this moment.
-    const mid = estimateEta(q, qTasks, forecast.model, until, 2, {
+    const mid = estimateEta(q, qTasks, forecast.model, until, slots, {
+      ...opts,
       allowPrePlan: true,
       allowWaiting: true,
       minQuests: MIN_FORECAST_QUESTS,
     })?.mid
     const rawMiddle = mid !== undefined ? Math.round(mid * MINUTE) : first.middleMs
     middleMs = Math.max(lowMs, Math.min(highMs, rawMiddle))
-    const stepInfo = estimateStepRange(q, qTasks, forecast.model, until, 2)
+    const stepInfo = estimateStepRange(q, qTasks, forecast.model, until, slots, opts)
     stepMiddleMs = Math.max(6_000, Math.min(stepHighMs, middleMs, Math.round(stepInfo.midMin * MINUTE)))
   }
 
@@ -347,6 +363,45 @@ export function estimateHeld(
     stepMiddleMs: Math.min(stepMiddleMs, stepHighMs),
     stepHighMs,
   }
+}
+
+// Count only an evidenced capacity wait. The next worker becomes available
+// when the first active turn ends, not when its entire quest ships.
+function queueWait(q: Quest, tasks: readonly Task[], f: Forecast, now: number): Admission {
+  const zero = { lo: 0, mid: 0, hi: 0 }
+  if (f.estimationVersion === "baseline" || (f.slots === undefined && f.freeSlots === undefined) ||
+    ownerCondition(q) || !f.model.taskDurs.length ||
+    (q.state !== "working" && q.state !== "posted" && q.state !== "planning") ||
+    tasks.some(t => t.state === "running") || (q.leader && !q.leader.ended) ||
+    (f.freeSlots !== undefined && f.freeSlots > 0)) return zero
+  const queued = queueSince(q, now)
+  if (queued === undefined) return zero
+  const next = { lo: Infinity, mid: Infinity, hi: Infinity }
+  const occupied: Range[] = []
+  for (const peer of f.openQuests) {
+    if (peer.id === q.id || peer.project !== q.project || peer.at > now || peer.state !== "working") continue
+    const hard = hardMultOf(peer.plan?.hard ?? 3, f.model.useTaskFeatures !== false)
+    for (const t of f.openTasksByQuest.get(peer.id) ?? []) {
+      if (t.state !== "running" || !t.run || t.run.started > now || t.run.ended || t.check) continue
+      const { bLo, bMid } = computeTaskCritPath([t], f.model, hard, now, 1)
+      // Apply the same fixed looks as estimateHeld so a long-running peer's
+      // survival curve cannot push the queue upper bound out on its own.
+      const from = Math.max(t.run.started, queued)
+      let high = computeTaskCritPath([t], f.model, hard, from, 1).bHi
+      for (const offset of HOLD_OFFSETS_MS) {
+        if (from + offset > now) break
+        high = Math.min(high, computeTaskCritPath([t], f.model, hard, from + offset, 1).bHi)
+      }
+      next.lo = Math.min(next.lo, bLo, high)
+      next.mid = Math.min(next.mid, bMid, high)
+      next.hi = Math.min(next.hi, high)
+      occupied.push({ lo: Math.min(bLo, high), mid: Math.min(bMid, high), hi: high })
+    }
+  }
+  if (!occupied.length) return zero
+  // When a second worker frees later, only the first turn can start immediately.
+  const full = f.freeSlots === 0 || (f.slots !== undefined && occupied.length >= f.slots)
+  return { ...(full ? next : zero), occupied }
 }
 
 const NON_ESTIMABLE_STATES: ReadonlySet<QuestState> = new Set(["delivered", "stopped", "stuck", "paused"])
@@ -363,11 +418,16 @@ export function estimateWithBehind(
   wayOverride?: WayId,
   visited = new Set<number>(),
 ): FullEstimate {
-  const own = estimateHeld(q, qTasks, forecast, now, wayOverride)
-  if (own.highMs <= 0) return { ...own, blockedUnknown: true }
-  if (q.anyway || !q.behind?.length) return own
+  const baseline = forecast.estimationVersion === "baseline"
+  const unknown = () => ({ ...estimateHeld(q, qTasks, forecast, now, wayOverride), blockedUnknown: true })
+  // Explicit plan prerequisites are known before dispatch writes "behind".
+  // Closed prerequisites no longer occur in the open workspace snapshot.
+  const prerequisites = !baseline && (q.state === "posted" || q.state === "planning")
+    ? q.after?.filter(n => forecast.openQuests.some(o => o.project === q.project && o.n === n && o.at <= now && !o.small))
+    : undefined
+  const blockers = q.anyway ? [] : [...(q.behind ?? []), ...(prerequisites ?? [])]
 
-  visited.add(q.n)
+  if (blockers.length) visited.add(q.n)
   let maxWaitMid = 0
   let maxWaitLow = 0
   let maxWaitHigh = 0
@@ -375,20 +435,20 @@ export function estimateWithBehind(
   let anyWaitAtMostOnly = false
   let waitQuestN: number | undefined
 
-  const uniqueBehind = [...new Set(q.behind)].filter(n => Number.isFinite(n))
+  const uniqueBehind = [...new Set(blockers)].filter(n => Number.isFinite(n))
   for (let i = 0; i < uniqueBehind.length; i++) {
     const bn = uniqueBehind[i]!
     if (visited.has(bn)) {
-      return { ...own, blockedUnknown: true }
+      return unknown()
     }
     const blocker = forecast.openQuests.find(o => o.n === bn && (!q.project || o.project === q.project))
-    if (!blocker || NON_ESTIMABLE_STATES.has(blocker.state)) {
-      return { ...own, blockedUnknown: true }
+    if (!blocker || (!baseline && blocker.at > now) || NON_ESTIMABLE_STATES.has(blocker.state)) {
+      return unknown()
     }
     const bTasks = forecast.openTasksByQuest.get(blocker.id) ?? []
     const bEst = estimateWithBehind(blocker, bTasks, forecast, now, wayOverride, new Set(visited))
     if (bEst.blockedUnknown || !Number.isFinite(bEst.highMs) || bEst.highMs <= 0) {
-      return { ...own, blockedUnknown: true }
+      return unknown()
     }
     // Each taken over all blockers: the upper end then stays still when another one gets the longest middle.
     maxWaitLow = Math.max(maxWaitLow, bEst.lowMs)
@@ -401,12 +461,21 @@ export function estimateWithBehind(
     }
   }
 
-  if (maxWaitMid <= 0) return own
+  const queue = queueWait(q, qTasks, forecast, now)
+  const admission = {
+    occupied: queue.occupied,
+    lo: Math.max(maxWaitLow / MINUTE, queue.lo),
+    mid: Math.max(maxWaitMid / MINUTE, queue.mid),
+    hi: Math.max(maxWaitHigh / MINUTE, queue.hi),
+  }
+  const own = estimateHeld(q, qTasks, forecast, now, wayOverride, admission)
+  if (own.highMs <= 0) return { ...own, blockedUnknown: true }
+  if (admission.mid <= 0) return own
 
   const atMostOnly = own.atMostOnly || anyWaitAtMostOnly
-  const lowMs = own.lowMs + maxWaitLow
-  const highMs = own.highMs + maxWaitHigh
-  const middleMs = atMostOnly ? highMs : own.middleMs + maxWaitMid
+  const lowMs = own.lowMs + Math.round(admission.lo * MINUTE)
+  const highMs = own.highMs + Math.round(admission.hi * MINUTE)
+  const middleMs = atMostOnly ? highMs : own.middleMs + Math.round(admission.mid * MINUTE)
 
   return {
     ...own,
@@ -414,9 +483,11 @@ export function estimateWithBehind(
     middleMs,
     highMs,
     atMostOnly,
-    waitsForMs: maxWaitMid,
-    waitsForQuestN: waitQuestN,
-    waitsAtMostOnly: maxWaitAtMostOnly,
+    ...(maxWaitMid > 0 && {
+      waitsForMs: maxWaitMid,
+      waitsForQuestN: waitQuestN,
+      waitsAtMostOnly: maxWaitAtMostOnly,
+    }),
   }
 }
 
