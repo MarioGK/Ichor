@@ -12,7 +12,7 @@ import { ROUNDS, type Kept, type KeptTask, tasksOf, fresh, hasBegun, hasLiveAgen
 import { type Event, writeQuest } from "./record.ts"
 import { settle, halt, over } from "./threads.ts"
 import { taskWaits } from "./waits.ts"
-import { claim, addRepairTask, leftProblems } from "./orders.ts"
+import { claim, addRepairTask, leftProblems, leftRepair } from "./orders.ts"
 import { keptParked } from "./lane.ts"
 import { goingState } from "./live.ts"
 import { deliver } from "./land.ts"
@@ -36,14 +36,22 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
   if (t.workerStart) return t.state === "stuck"
     ? save("task", { ...t, state: "waiting", stepFails: undefined } as KeptTask) as KeptTask
     : t
-  if (t.run) void (t.run.ended ? settle(t.run) : halt(t.run))
+  // A retry cannot revoke a writer or forget a recovery in progress.
+  if (t.providerRecovery || (t.run && !t.run.ended)) {
+    if (t.state !== "stuck") return t
+    return save("task", { ...t, state: t.run && !t.run.ended ? "running" : "waiting", stepFails: undefined } as KeptTask) as KeptTask
+  }
+  const interrupted = t.run && (t.parked?.verifyTerminal || t.why === "Not done in time." || !t.run.ended)
+  if (t.run && !interrupted) void settle(t.run)
   if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
   taskWaits.delete(t.id)
   const repairText = opts.repairText?.trim() || ""
   const nextBrief = repairText && !t.brief.includes(repairText)
     ? `${t.brief}\n\n${OVERRIDE_LINE}\n${repairText}`
     : t.brief
-  const parked = keptParked(t, opts.parkWork)
+  const parked = interrupted && t.run
+    ? { ...t.parked, thread: t.run.thread, branch: t.run.branch, from: t.run.server, verifyTerminal: true }
+    : keptParked(t, opts.parkWork)
   return save("task", {
     ...t,
     brief: nextBrief,
@@ -92,13 +100,14 @@ export type ReopenOpts = {
 export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   const q = fresh(quest)
   if (!q) return
-  clearLimits()
+  // Only the owner’s explicit retry resets provider and capacity limits.
+  if (opts.clearHelp) clearLimits()
   for (const t of tasksOf(q)) taskWaits.delete(t.id)
   goingState.delete(q.id)
   for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)
 
   const helpUpdate = {
-    ...(opts.clearHelp ? { help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined } : opts.help ? { help: opts.help } : {}),
+    ...(opts.clearHelp ? { flashFailures: undefined, help: undefined, advice: undefined, godNote: undefined, twiceReset: undefined } : opts.help ? { help: opts.help } : {}),
     stepFails: undefined,
     finishFails: undefined,
   }
@@ -151,7 +160,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
 
   const tasks = tasksOf(q) as KeptTask[]
   // The start counter is part of every saved worker's attempt key.
-  const starts = tasks.some(t => t.workerStart) ? q.starts : (q.starts ?? 0) + 1
+  const starts = tasks.some(t => t.workerStart || t.providerRecovery) ? q.starts : (q.starts ?? 0) + 1
   const cause = opts.cause ?? inferStuckCause(q)
   const repairText = opts.repairText?.trim() || ""
 
@@ -170,7 +179,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   if (!review && opts.parkStuck && (cause === "rounds" || leftTexts.length > 0)) {
     const problems = leftTexts.length ? leftTexts : (repairText ? [repairText] : [])
     if (problems.length) {
-      const rt = addRepairTask(q, problems, { files: q.left?.files })
+      const rt = addRepairTask(q, problems, leftRepair(q))
       const model = opts.model?.tier === "party" ? opts.model.model : undefined
       if (repairText || model) resetTaskForRetry(rt, { repairText, model })
     }
@@ -218,7 +227,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
 
   let createdTask = false
   if (!opts.parkStuck && leftTexts.length) {
-    const rt = addRepairTask(q, leftTexts, { files: q.left?.files })
+    const rt = addRepairTask(q, leftTexts, leftRepair(q))
     if (opts.model?.tier === "party") save("task", { ...rt, limitAlternative: opts.model.model } as KeptTask)
     createdTask = true
   } else if (!review && opts.parkStuck && !openTasks.length && repairText) {

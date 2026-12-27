@@ -510,6 +510,25 @@ try {
     need(madeQ && madeQ.words?.[0]?.includes("Make this one bigger") && madeQ.words?.[0]?.includes("[In reply to Alice: First line\nSecond line of original]"),
       `Created quest words wrong: ${JSON.stringify(madeQ?.words)}`)
     need(madeQ.media?.includes(origMedia.id), `Created quest missing original media: ${JSON.stringify(madeQ.media)}`)
+    need(!store.all("message").some(m => m.asks && m.id.startsWith(`reply-${noteMsg.id}-`)), "Single picture needs no quest clarification")
+
+    // Even a valid one-picture snapshot can become ambiguous before the proposal arrives.
+    const second = store.save("media", { ...origMedia, id: "med-second", name: "other.png" })
+    const before = store.all("quest").length
+    for (const which of ["changed", "attached", "unrelated", "steer", "numbered"]) {
+      store.save("message", origMsg)
+      const ambiguous = god.wish(p, { text: which === "unrelated" ? "Update it to cover Safari" : noteMsg.text,
+        by: origMsg.by, re: reMsg, media: which === "attached" ? [second.id] : [] })
+      if (which === "changed") store.save("message", { ...origMsg, media: [origMedia.id, second.id] })
+      god.apply(p, [ambiguous], {
+        reply: "Started.", notes: [{ id: ambiguous.id, became: "quest" }],
+        quests: [{ title: "Another banner", goal: which === "numbered" ? "Build on quest 4" : "Change banner", notes: [ambiguous.id] }],
+        steer: which === "steer" ? [{ note: ambiguous.id, quest: qUnit.n, do: "add", text: "Change banner" }] : [],
+      }, fakeRun)
+      need(store.all("message").some(m => m.asks && m.id.startsWith(`reply-${ambiguous.id}-`)), `Expected clarification for ${which}`)
+      need(store.all("quest").length === before && store.get("quest", qUnit.id)!.goal === updatedQ.goal,
+        `Ambiguous reply changed work: ${which}`)
+    }
 
   } finally {
     rmSync(unitHome, { recursive: true, force: true })

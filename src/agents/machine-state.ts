@@ -40,6 +40,7 @@ export type KeyRow = { server: string; hash: string; joined: number }
 export type CodeRow = { hash: string; server: string; via: AgentVia; made: number; until: number; ssh?: string | null }
 export type JoinRow = { id: number; server: string; at: number; from_ip: string; host: string; via: AgentVia; revoked?: number }
 
+export const setupAttempts = privateTable<{ address: string; at: number; attempts: number }>("agent_setup_attempts")
 export const codesTable = privateTable<CodeRow>("agent_codes")
 export const keysTable = privateTable<KeyRow>("agent_keys")
 export const joinsTable = privateTable<JoinRow>("agent_joins")
@@ -127,7 +128,7 @@ export type Pending = {
   id: string
   server: string
   install: string
-  ackedAll: boolean
+  sentAll: boolean
   timer: ReturnType<typeof setTimeout>
   resolve: (outcome: Outcome) => void
 }
@@ -201,7 +202,12 @@ export function pumpOutbound(conn: Conn, o: OutboundCmd) {
   while (o.nextSeq < o.parts && o.inFlight.size < WINDOW) {
     const seq = o.nextSeq++
     o.inFlight.add(seq)
-    if (o.nextSeq >= o.parts) o.sentAll = true
+    if (o.nextSeq >= o.parts) {
+      o.sentAll = true
+      // Keep this beyond socket replacement, even if the final acknowledgement is lost.
+      const p = pending.get(o.id)
+      if (p) p.sentAll = true
+    }
     sendFrame(conn, { t: "run.part", id: o.id, seq, d: o.b64.slice(seq * CHUNK, (seq + 1) * CHUNK) })
   }
 }

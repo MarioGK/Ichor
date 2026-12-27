@@ -6,6 +6,7 @@
 import * as care from "./care.ts"
 import { wish } from "./god.ts"
 import { defaultZone, habitMessageId, parseWhen } from "./habits.ts"
+import { scheduleModel } from "./schedule-model.ts"
 import { interrupt, original, recoveries, slotStatus, type Launch, type Recovery } from "./schedule-recovery.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as threads from "./threads.ts"
@@ -60,6 +61,7 @@ function normalizeSchedule(s: Schedule): Schedule {
     when: s.when,
     from: s.from,
   }
+  if (s.model !== undefined && s.id !== "threads") out.model = s.model
   if (s.slot !== undefined) out.slot = s.slot
   if (s.next !== undefined) out.next = s.next
   if (s.last !== undefined) out.last = s.last
@@ -105,12 +107,14 @@ export function ensureDefaults(now = Date.now()): Schedule[] {
 
 /** Updates one built-in schedule. Turning on or changing the time sets `from` to `now` so earlier slots never run. */
 export function setSchedule(
-  x: { id: unknown; on?: unknown; when?: unknown; tz?: unknown },
+  x: { id: unknown; on?: unknown; when?: unknown; tz?: unknown; model?: unknown },
   now = Date.now(),
 ): Schedule {
   if (!isScheduleId(x.id)) return no("There is no such schedule.")
   ensureDefaults(now)
   const old = get("schedule", x.id)!
+  if (x.id === "threads" && x.model != null) return no("Clearing threads does not use a model.")
+  const model = x.id === "threads" ? undefined : scheduleModel(x.model, old.model)
   const on = x.on !== undefined ? (typeof x.on === "boolean" ? x.on : no("That is a yes or a no.")) : old.on
   const tz = x.tz !== undefined ? (validZone(x.tz) ? x.tz : no("That is not a known IANA time zone.")) : old.tz
   const when = x.when !== undefined ? parseWhen(x.when) : old.when
@@ -134,6 +138,7 @@ export function setSchedule(
 
   return saveIfChanged(old, {
     ...old,
+    model,
     on,
     tz,
     when,
@@ -295,16 +300,23 @@ function recordNothingToDo(id: "memory" | "learn", p: Project, kind: "tidy" | "i
   return r
 }
 
-async function stepCareWorkspace(id: "memory" | "learn", launch: Launch, projectId: string, now: number): Promise<void> {
+async function stepCareWorkspace(id: "memory" | "learn", launch: Launch, projectId: string, now: number, recovery?: Routine): Promise<void> {
   const kind = CARE_KIND[id]
-  const { slot, manual, restartAttempt } = launch
+  const { slot, manual } = launch
   const p = get("project", projectId)
   if (schedulesStopping || !p || p.archived || (!manual && !byItself(p))) return
   const sched = get("schedule", id)
-  if (!restartAttempt) {
+  if (!recovery) {
     if (!sched?.on || sched.slot !== slot) return
     const st = slotStatus(p.id, kind, slot)
     if (st !== "pending" && st !== "retry") return
+    // A failed manual run can also satisfy this slot. Absence of a pin is itself a snapshot.
+    const prior = st === "retry" && all("routine").find(r => r.project === p.id && r.kind === kind
+      && r.state === "failed" && (r.slot ?? r.at) >= slot)
+    launch = { ...launch, routineModel: prior ? prior.routineModel : sched.model }
+  } else if (recovery.routineLaunch || (recovery.run && !recovery.run.ended)) {
+    await care.resumeInterrupted(recovery)
+    return
   }
 
   const waitedSince = sched?.places?.[p.id]?.waits?.since ?? slot
@@ -321,8 +333,9 @@ async function stepCareWorkspace(id: "memory" | "learn", launch: Launch, project
     return
   }
 
-  if (!care.ownServer(p)) {
-    setWait(id, p.id, now, "No own server has room")
+  const wait = care.placementWait(p, launch.routineModel)
+  if (wait) {
+    setWait(id, p.id, now, wait)
     return
   }
 
@@ -411,7 +424,7 @@ async function recover({ id, source, launch, due }: Recovery, now: number) {
   if (id === "threads") {
     if (!clearing()) await beginThreads(now, launch).done
   } else {
-    await stepCareWorkspace(id, launch, source.project, now)
+    await stepCareWorkspace(id, launch, source.project, now, source)
   }
 }
 
@@ -420,6 +433,7 @@ export async function look(now = Date.now()): Promise<void> {
   if (schedulesStopping) return
   ensureDefaults(now)
 
+  care.checkPending(now)
   const waiting = recoveries()
   const retries = waiting.map(job => recover(job, now))
   const careTask = (async () => {
@@ -468,7 +482,7 @@ export function runNow(id: string, project?: string): Routine | Routine[] | Mess
     const prevOpen = (h.last !== undefined && get("message", habitMessageId(h.id, h.last))?.note === "open")
       || all("message").some(m => m.habit === h.id && m.note === "open")
     if (prevOpen) return no("The last run of this routine is still open on the God's board.")
-    const msg = wish(p, { id: newId(), text: h.text, by: h.by, habit: h.id, manualHabit: true })
+    const msg = wish(p, { id: newId(), text: h.text, by: h.by, habit: h.id, manualHabit: true, routineModel: h.model })
     save("habit", { ...h, last: now, skipped: undefined })
     return msg
   }
@@ -483,6 +497,7 @@ export function runNow(id: string, project?: string): Routine | Routine[] | Mess
     return routine
   }
 
+  launch.routineModel = get("schedule", id)?.model
   const kind = CARE_KIND[id]
   const launchOne = (p: Project): Routine => {
     if (p.archived) return no("This workspace is archived. Bring it back first.")

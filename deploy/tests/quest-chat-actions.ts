@@ -41,10 +41,11 @@ try {
   const before = state()
   for (const text of ["Could you add filters?", "Add filters if possible", "Implement filters later",
     "‘Implement filters’", "Brainstorm ways to add filters", "Make a plan for filters", "Yes", "Apply it",
+    "Add filters for discussion only", "Change the layout for brainstorming only",
     "Implement filters on Q2", "Delete quest 1", "Add filters? Let's discuss first."]) {
     const m = send(text)
     applyStep(p, [m], change(m), run(), true)
-    assert.equal(reply(m).asks, true)
+    assert.equal(reply(m).asks, true, text)
     assert.equal(get("message", m.id)?.became?.kind, "answer")
     assert.deepEqual(state(), before, text)
   }

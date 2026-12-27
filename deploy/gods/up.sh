@@ -17,4 +17,4 @@ container build --platform linux/arm64 -t ichor-gods -f "$here/Containerfile" "$
 container volume create ichor-gods >/dev/null 2>&1 || true
 container stop -t 15 ichor-gods >/dev/null 2>&1 || true
 container rm ichor-gods >/dev/null 2>&1 || true
-container run -d -l homelab.autostart=true --name ichor-gods --cpus "${GODS_CPUS:-6}" --memory "${GODS_MEMORY:-3G}" -p "$door:22" -e "ICHOR_NEAR=http://$ICHOR_LISTEN" -v ichor-gods:/data -v "$keys:/root/keys:ro" ichor-gods
+container run -d -l homelab.autostart=true --name ichor-gods --cpus "${GODS_CPUS:-6}" --memory "${GODS_MEMORY:-5G}" -p "$door:22" -e "ICHOR_NEAR=http://$ICHOR_LISTEN" -v ichor-gods:/data -v "$keys:/root/keys:ro" ichor-gods

@@ -1,4 +1,7 @@
 import { validSource, validTurn } from "./targets.ts"
+import { canRun } from "../catalog.ts"
+import { recordGodWait } from "../god-waits.ts"
+import { pickScheduleModel } from "../schedule-model.ts"
 import { GOD_HOME } from "../server-role.ts"
 import { noteGodEnd } from "../agents.ts"
 import { citePreview } from "../cite.ts"
@@ -41,7 +44,17 @@ import {
 } from "./shared.ts"
 import { FreshChanged, starting, waits } from "./start.ts"
 
+// The clock already coalesces its ticks. Direct and recovery callers must also
+// share the same claim from launch preparation through answer application.
+const stepping = new Set<string>()
 export async function godStep(project_: Project) {
+  if (stepping.has(project_.id)) return
+  stepping.add(project_.id)
+  try { await advanceGod(project_) }
+  finally { stepping.delete(project_.id) }
+}
+
+async function advanceGod(project_: Project) {
   const p = project(project_.id)
   if (!p || p.archived) return
   drainLeaving(p)
@@ -150,6 +163,18 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
   const afterRead = project(p.id)
   const stillSame = afterRead && runOf(afterRead, theirs)
   if (!afterRead || afterRead.archived || stillSame?.thread !== run.thread || stillSame.started !== run.started) return
+  const pin = allTurnNotes.find(m => m.routineModel !== undefined)
+  function mayFollow() {
+    if (pin?.routineModel === undefined) return true
+    const latest = project(p.id)
+    if (!latest || latest.archived || runOf(latest, theirs)?.turn?.pending !== pending) return false
+    if (allTurnNotes.length !== 1 || notesForPrompt.length !== 1 || notesForPrompt[0]?.id !== pin.id
+      || run.model !== pin.routineModel || get("message", pin.id)?.note !== pin.note) return false
+    const choice = pickScheduleModel(latest, "god", pin.routineModel, model => canRun(GOD_HOME, model))
+    if ("model" in choice) return true
+    recordGodWait(p.id, [pin], "routine:follow", choice.wait, choice.cause === "owner")
+    return false
+  }
   const refusedList = turn.refused.map(r => ({ path: r.path, error: r.error }))
   const canRemember = !theirs
   let stopped: Run | undefined
@@ -157,6 +182,7 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
   try {
     await tellRun(run, () => {
       if (changed()) throw new FreshChanged()
+      if (!mayFollow()) return ""
       const promptNotes = formatNotes(afterRead, notesForPrompt)
       if (follow.kind === "read") {
         return prompts.godRead(contents, promptNotes, follow.last, noSaveNow, {
@@ -210,6 +236,7 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
       return
     }
     const serverGone = !get("server", run.server) || (e instanceof t3.AgentFailure && e.gone === "server")
+    if (pin && serverGone) return recordGodWait(p.id, [pin], "routine:follow", "Waiting for beta to confirm the routine follow-up.", true)
     if (serverGone) {
       if (notesForPrompt[0]) waits(cur, notesForPrompt, "follow:server-gone", plainErr)
       const carried: RunTurn = { ...turn, follow, pending: undefined }
@@ -239,8 +266,9 @@ async function reading(p: Kept) {
   const changed = () => freshId(p) !== lineAtStart
   let run = runOf(p, theirs)
   if (!run || run.ended) return void save("project", { ...p, reading: undefined })
-  if (run.turn && (!validTurn(p, run.turn) || run.turn.notes.some(id => !validSource(p, get("message", id)!))
-    || run.turn.pending?.notes.some(id => !run.turn!.notes.includes(id)))) {
+  const turn = run.turn
+  if (turn && (!validTurn(p, turn) || turn.notes.some(id => !validSource(p, get("message", id)!))
+    || turn.pending?.notes.some(id => !turn.notes.includes(id)))) {
     return void setTurn(p, theirs, { ...run, ended: Date.now() }, undefined)
   }
   // Fresh turns read only open notes; follow-up turns keep notes that closed as quest/steer while waiting for their answer.
@@ -257,6 +285,11 @@ async function reading(p: Kept) {
     return
   }
 
+  const pinned = notes.find(m => m.routineModel !== undefined)
+  if (pinned && (rawNotes.length !== 1 || run.model !== pinned.routineModel)) {
+    return recordGodWait(p.id, notes, "routine:identity", "Check the routine thread and its selected model before resuming.", true)
+  }
+  const waitForResult = () => recordGodWait(p.id, notes, "routine:read", "Check the original routine thread on beta. I will wait for its result.", true)
   let l: t3.Look & { lost?: boolean }
   if (run.turn?.pending) {
     const pending = run.turn.pending
@@ -279,6 +312,7 @@ async function reading(p: Kept) {
     const now = project(p.id)
     const same = now && runOf(now, theirs)
     if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
+    if (pinned && (look.lost || look.gone === "server" || look.state === "unknown")) return waitForResult()
     if (look.state === "unknown") {
       if (Date.now() - pendingAt > retryTiming.timeoutMs) {
         failTurn(now, lane, { ...run.turn, follow: pending.follow }, notes, look.why ?? "the turn took too long", undefined)
@@ -325,6 +359,18 @@ async function reading(p: Kept) {
   const now = project(p.id)
   const same = now && runOf(now, theirs)
   if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
+  if (pinned) {
+    const current = get("message", pinned.id)
+    if (same.ended || now.reading?.length !== 1 || now.reading[0] !== pinned.id
+      || current?.note !== pinned.note || current?.routineLaunch !== pinned.routineLaunch) return
+    // A lost connection or an overdue turn cannot prove that the request failed.
+    if (l.lost || l.gone === "server" || l.state === "unknown" || (l.state === "busy" && Date.now() - run.started > TURN_MS)) {
+      return waitForResult()
+    }
+    if (current?.routineLaunch && l.state !== "busy") {
+      save("message", { ...current, routineLaunch: undefined })
+    }
+  }
   const done: Run = { ...run, link: l.link, ended: Date.now() }
   // A retry needs a full prompt. Losing the scope here would let ordinary notes reuse a private thread.
   const resetTold = run.told?.questChat ? { ...run.told, recoveryOnly: true as const } : undefined

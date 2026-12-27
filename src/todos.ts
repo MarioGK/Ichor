@@ -3,7 +3,7 @@ import { questName } from "./member-privacy.ts"
 import { createHash } from "node:crypto"
 import { isOwnerNote } from "./decide.ts"
 import { wish } from "./god.ts"
-import { close } from "./god/shared.ts"
+import { close, isGodTidy } from "./god/shared.ts"
 import { defaultZone } from "./habits.ts"
 import { confirmed, delivered, dependency, localMessage, localQuest, ownerNotes, reminded, requestedEdit, trigger } from "./todo-progress.ts"
 import { clean, tellChat } from "./quests.ts"
@@ -576,7 +576,7 @@ function cleanGodTodoText(raw: unknown): string | undefined {
   return s && s.length <= MAX_TEXT ? s : undefined
 }
 
-function findTodoById(projectId: string, rawId: unknown): Todo | undefined {
+export function findTodoById(projectId: string, rawId: unknown): Todo | undefined {
   if (typeof rawId !== "string") return undefined
   const trimmed = rawId.trim().replace(/^\[([^\[\]]+)\]$/, "$1").trim()
   if (!trimmed) return undefined
@@ -635,6 +635,10 @@ export function applyGodTodos(
   const explicitIds = new Set<string>()
   const doneTodos = [...opts.doneTodos]
   let applied = 0
+
+  // Nightly tidy has its own evidence checks. Even reconciliation here can
+  // remove pending wishes or settle unrelated wakes.
+  if (opts.notes.some(isGodTidy)) return { lines, explicitIds, doneTodos, applied }
 
   const wakeParent = opts.wakeTodoId ? get("todo", opts.wakeTodoId) : undefined
 
