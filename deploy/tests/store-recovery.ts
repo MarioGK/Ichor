@@ -266,6 +266,7 @@ async function worker() {
     servers: [], rule: "only", push: "ask", models: { god: "", party: "", leader: "", helper: "", judge: "" } }
   const q: Kept = { id: "q", project: p.id, n: 1, title: "Plan", goal: "Plan", state: "planning", at: 1, round: 1 }
   store.save("project", p)
+  store.save("server", { id: "fixture", ssh: null, on: true })
   store.save("quest", q)
   await store.settled()
   const slot = workerSlot(p, q)
