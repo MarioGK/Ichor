@@ -6,7 +6,8 @@
  * - Live versus Done targets and excluded or unknown estimates (no presentation)
  * - repeated formatting is side-effect free and records no observation
  */
-import { ETA_ESTIMATOR_VERSION, eta, type EtaPresentation } from "../../src/status/eta.ts"
+import * as etaModule from "../../src/status/eta.ts"
+import type { EtaPresentation } from "../../src/status/eta.ts"
 import type { EtaModel, Forecast } from "../../src/eta.ts"
 import type { Quest, Task } from "../../src/types.ts"
 import type { Usual } from "../../src/status/shared.ts"
@@ -14,6 +15,14 @@ import type { Usual } from "../../src/status/shared.ts"
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
 }
+
+const eta = etaModule.eta
+
+need(
+  typeof etaModule.ETA_ESTIMATOR_VERSION === "string" && etaModule.ETA_ESTIMATOR_VERSION.length > 0,
+  "ETA formatter must export an explicit estimator version",
+)
+const ETA_ESTIMATOR_VERSION = etaModule.ETA_ESTIMATOR_VERSION
 
 function eq(actual: unknown, expected: unknown, what: string) {
   if (!Object.is(actual, expected)) {
