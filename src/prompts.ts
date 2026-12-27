@@ -14,6 +14,7 @@ import type { AbilityKey, Project, Quest, Task } from "./types.ts"
 import { carsSay, type Car } from "./train.ts"
 import { LEADER_CATALOGUE } from "./web/game/sigil/catalogue.ts"
 import { modelList } from "./catalog.ts"
+import { routineGuidance } from "./worker-rules.ts"
 import { rulesOf } from "./taught.ts"
 import { teachText } from "./teach.ts"
 import { FLASH_REVIEW, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
@@ -210,7 +211,7 @@ ${part("Open notes (handle every one):", notes.join("\n"))}`
 
 export const modelGuide = (p: Project, wish = "") => {
   const partyModels = allowedFor(p, "party"), judgeModels = allowedFor(p, "judge")
-  const tiers = `Party (scout, builder, tester): ${partyModels.join(", ") || "none"}\nAngel: ${judgeModels.join(", ") || "none"}\n`
+  const tiers = `Party (scout, builder, tester): ${partyModels.join(", ") || "none"}\nAngel: ${judgeModels.join(", ") || "none"}\n${partyModels.some(isFlash) ? routineGuidance + "\n" : ""}`
   const cards = rulesOf(p)
   const rules = teachText(cards, modelList().models, partyModels, wish)
   const choices = cards.flatMap((card, i) => {
@@ -219,12 +220,12 @@ export const modelGuide = (p: Project, wish = "") => {
   })
   if (rules && choices.length) return `${tiers}The owner's Teach cards:
 ${rules}
-For each builder list exact files and set "rule" to the best usable card (${choices.join(", ")}), empty if none fits. Leave "model" empty. Leave "judge" empty for the usual Angel.`
+For each task set "rule" to the best usable card (${choices.join(", ")}), empty if none fits. Leave "model" empty. Leave "judge" empty for the usual Angel.`
   if (rules) return `${tiers}The owner's Teach cards:
 ${rules}
-Leave "model" and "rule" empty for builders. The selected builder stays until its provider reports a limit or overload. Only a quest marked small by the God can use the owner's everyday DeepSeek choice. Leave "judge" empty for the usual Angel. The same model can check in a separate thread.`
-  return p.routing?.trim() || partyModels.length > 1 || judgeModels.length > 1
-    ? `${tiers}Leave "model" or "judge" (the model of the Angel) empty to use the selected model of that tier until its provider reports a limit or overload.`
+Leave "model" and "rule" empty. Honor explicit choices. The selected builder stays until its provider reports a limit or overload. Apply any routine preference above only to automatic assignments. Leave "judge" empty for the usual Angel in a separate thread.`
+  return partyModels.some(isFlash) || p.routing?.trim() || partyModels.length > 1 || judgeModels.length > 1
+    ? `${tiers}Leave "model" or "judge" (the model of the Angel) empty for automatic routing. Keep an explicit choice until its provider reports a limit or overload.`
     : undefined
 }
 
@@ -246,6 +247,7 @@ const ownWordsOf = (q: Pick<Quest, "words" | "part" | "whole">): string[] | unde
 
 const PLAN_RULES = `A review or question: only scouts, side by side ("after" []) if several are wanted; no own opinion in briefs; Ichor adds the summary task. For a requested model use its permitted card if available. Report any mismatch in "assumed".
 ${PARALLEL_BUILDERS}
+Scope each scout to a specific question and sources. For every edit, including test code, list concrete repository paths in "files". State any required tool outputs in "brief" and the observable result in "done_means". Keep visual inspection separate from routine code work.
 Never forbid in a brief or done_means files that have to follow the change (tests, lists, lock files).
 When a task needs files that exist only on another open quest's branch (origin/ichor/qN) and not on the main branch, do not plan on them; answer \`{"waits":[N]}\` instead of a plan. Name three at most, and only those without which not one task can be written. Two quests that change the same files are no reason to wait: Ichor joins them.
 Name whole-project checks once in the last task. Each builder writes a focused test, ideally under 30 seconds. For requested benchmarks assign the benchmark code and a repeatable check.
