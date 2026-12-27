@@ -254,7 +254,8 @@ export function buildTimeline(
             : e.cause === "limit" ? "Waiting for a model limit"
             : e.cause === "git" ? "Waiting for the project storage"
             : "Waiting"
-          plainWhy = eventReason(e as Happened, tasks)
+          // The heading already describes the owner wait without assuming who is reading.
+          if (e.cause !== "owner") plainWhy = eventReason(e as Happened, tasks)
           break
         case "on": text = "Wait is over"; break
         case "large":
