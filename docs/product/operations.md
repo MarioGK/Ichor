@@ -16,6 +16,12 @@ Run `bun install` and `bun run dev` for local development. Open `http://127.0.0.
 | Programmatic inspection | Authenticated `/api/state`, `/api/history`, `/api/events` and individual quest, message and media endpoints. Keep responses private. |
 | Actions | Read `bun deploy/ichor.ts help` first. Sending a wish, answering, changing a plan and approving a push affect real work. |
 
+## Audit two project Owner invitations
+
+The [assignment helper](../../deploy/project-owner-assignment.ts) takes an email and two confirmed workspace IDs in order. Run it in the authorized service environment with the global owner’s existing session. Inspection is read-only. Only `--apply` with both reviewed People revisions sends invitations. If interrupted, inspect both projects again before retrying. A pending invitation requires verified sign-in. An absent grant without a verified identity cannot rule out an earlier grant to an account whose session expired.
+
+The helper compares saved roles with the live projects. With an authorized session for the verified account it also checks the visible workspace set, Owner flags and open quest questions without answering. An unavailable account check leaves effective access unproven. See [project ownership](access.md#project-ownership) and the [isolated assignment check](../../deploy/tests/project-owner-assignment.ts).
+
 ## Choose the workspace for a quest
 
 With the owner API key, use `ichor COMMAND [--project WORKSPACE] Q ...`. Put the selector once, before the quest. Use an exact workspace ID or a unique name (case-insensitive). If names match more than one workspace, use the ID from `GET /api/state`. For a workspace called North Star with ID `north`, these commands read, follow, answer and pause Q1. The last two change real work.
