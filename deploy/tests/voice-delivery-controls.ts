@@ -63,7 +63,6 @@ const catalogHook = {
 
 function testSearchAndItemMetadata() {
   const item = MODEL_ITEMS.voiceDelivery
-  assert.ok(item, "Missing MODEL_ITEMS.voiceDelivery")
   assert.equal(item.id, "voiceDelivery")
   assert.match(item.help, /Automatic follows existing hearing and transport rules/)
   assert.match(item.help, /Transcript only keeps the recording in Ichor while sending words/)
@@ -405,12 +404,13 @@ export async function testVoiceDeliveryInteractions() {
 }
 
 if (import.meta.main) {
-  // The original Models page must fail the setting assertion before loading the new component.
-  testSearchAndItemMetadata()
+  // Older pages lack the setting entirely. On two-choice pages, show the missing radio before checking help text.
+  assert.ok(MODEL_ITEMS.voiceDelivery, "Missing MODEL_ITEMS.voiceDelivery")
   const controls = await import("../../src/web/voice-delivery-settings.tsx")
-  const voiceMessage = await import("../../src/web/voice-message.tsx")
-  testRouteDeduplicationAndProviders(controls)
   testStaticRenderThreeChoices(controls)
+  testSearchAndItemMetadata()
+  testRouteDeduplicationAndProviders(controls)
+  const voiceMessage = await import("../../src/web/voice-message.tsx")
   testRecordingRecoveryAndSkipSTT(voiceMessage)
   console.log("Voice delivery search, model routes, three choices and recording recovery passed.")
   process.exit(0)
