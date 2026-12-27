@@ -162,10 +162,12 @@ function stripDuplicateHeading(heading: string | undefined, body: string): strin
 /** Heading, body and combined reading text for a caption row. */
 export function captionParts(d: MomentDetail): CaptionParts {
   const heading = oneLine(transitionLabel(d)) || undefined
-  const rawBody = d.captionOnly
-    ? oneLine(d.stateExplanation) || captionFor(d)
-    : captionFor(d)
-  const body = d.captionOnly ? stripDuplicateHeading(heading, rawBody) : rawBody
+  const explanation = oneLine(d.stateExplanation)
+  let body = explanation ? stripDuplicateHeading(heading, explanation) : captionFor(d)
+  if (explanation) {
+    const identity = cap(questPhrase(d))
+    if (identity && !body.includes(identity)) body = body ? `${identity} — ${body}` : identity
+  }
   const text = heading && body ? `${heading}: ${body}` : heading || body
   return { ...(heading ? { heading } : {}), body, text }
 }
