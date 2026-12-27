@@ -304,6 +304,23 @@ async function journeys(page: Page, width: number) {
         assert.ok(row?.inside,name+" missing visible party "+state)
         return row
       }
+      const confirmed = async () => {
+        // Delivery changes the landmark counts and the available road space.
+        // A compact map can move the finished party into the list, including on reload.
+        await page.waitFor(`${stage} && ${stage}.querySelector(".atlas-citadel")?.ariaLabel.includes("1 delivered,") &&
+          (${party} || ${stage}.querySelector(".atlas-overflow-toggle")) !== null`, {label:name+" Citadel delivery"})
+        if (await page.eval(`!!${party}`)) {
+          await expect("delivered","home",100)
+          return
+        }
+        await page.eval(`${stage}.querySelector(".atlas-overflow-toggle").click()`)
+        const item = `${stage}.querySelector('.atlas-overflow-item[data-party="${id}"]')`
+        await page.waitFor(`${item}?.querySelector(".atlas-overflow-num").innerText==="#${n}" &&
+          ${item}.querySelector(".atlas-overflow-pct").innerText==="100%" && ${item}.getBoundingClientRect().height>=44`,
+          {label:name+" confirmed party in overflow"})
+        console.log(name,await page.eval(`${item}.ariaLabel`))
+        await page.press("Escape")
+      }
       const caption = async (state: string, count=1) => {
         if (!record) return
         await page.waitFor(`headings.filter(h=>h.id==="${id}" && h.state==="${state}" && h.readable && h.text.includes("#${n}")).length>=${count}`,
@@ -370,7 +387,7 @@ async function journeys(page: Page, width: number) {
         await caption("Going live")
         assert.equal(await page.eval(arrivals),0)
         change("delivered","delivered",{ended:Date.now()})
-        await expect("delivered","home",100)
+        await confirmed()
         await page.waitFor(arrivals+"===1")
         live.change("quest",id,{state:"delivered"})
         await caption("Delivered")
@@ -382,7 +399,7 @@ async function journeys(page: Page, width: number) {
       mark(name)
       // A fresh visit to the same workspace must not celebrate its previous delivery again.
       await page.reload()
-      await page.waitFor(`${stage} && ${party}?.dataset.state==="delivered"`)
+      await confirmed()
       await Bun.sleep(500)
       assert.equal(await page.eval(arrivals),0)
       live.drop("quest",id)
