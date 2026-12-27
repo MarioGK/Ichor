@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { cityIdleAt, cityLife } from "../../src/city-life.ts"
 import { mergePlaces, proposePlaces } from "../../src/city-places.ts"
 import type { Quest, Question } from "../../src/types.ts"
 import { fakeTs } from "../fake-ts.ts"
@@ -13,6 +12,13 @@ const make = (n: number, title: string, more: Partial<Quest> = {}): Quest => ({
   id: `work-${n}`, project: project.id, n, title, goal: "", at: NOW - 100, round: 1, state: "posted", ...more,
 })
 const a = make(1, "Fix invoice totals")
+// Exercise the reservation API present on both revisions before loading the new module.
+const savedCity = { key: "billing", name: "Billing", founder: `quest:${a.id}`, at: a.at }
+const place = { billing: { slot: 0, founder: savedCity.founder } }
+assert.deepEqual(mergePlaces(project, [], place, [{ ...a, city: savedCity }]), place,
+  "A quest with a saved city must be able to reserve its place without a Leader")
+
+const { cityIdleAt, cityLife } = await import("../../src/city-life.ts")
 const b = make(2, "Refund checkout payments")
 const c = make(3, "Search indexing")
 const general = { ...leaders[0]!, field: " General " }
