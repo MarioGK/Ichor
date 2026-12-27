@@ -77,6 +77,12 @@ async function journey(page: BrowserPage, app: IchorServer, width: number) {
   const clear = `cards[0].getBoundingClientRect().top >= head.getBoundingClientRect().bottom - 1 &&
     cards[0].getBoundingClientRect().top < root.getBoundingClientRect().bottom - 44`
   const mixed = [2, 1, 1], total = [5, 3, 2]
+  // Both the old and new Inbox render these cards. Wait for them first, then assert
+  // the new picker exists, so the old Inbox fails cleanly instead of timing out.
+  await page.waitFor(`(() => { ${dom}
+    return cards.length === 5 && cards.map(c => c.dataset.quest).sort().join() === "k1,k2,k3,k4,k5"; })()`,
+    "Inbox cards ready")
+  assert.equal(await run("return !!picker"), true, "Inbox project picker is missing")
   await items([1, 2, 3, 4, 5], total)
   await badge(5)
   await wait(`innerWidth === ${width} && document.querySelector(".app > main")?.getAnimations().length === 0`,
