@@ -1,5 +1,6 @@
 /** WebSocket handlers (onOpen, onMessage, onClose) for connected machine agents. */
 import type { ServerWebSocket } from "bun"
+import { machineMetrics } from "./machine-metrics.ts"
 import type { Ran } from "../servers.ts"
 import {
   conns,
@@ -14,6 +15,7 @@ import {
   setupAttempts,
   showAgent,
   VALID_ID,
+  watchRental,
   type AgentSocketData,
 } from "./machine-state.ts"
 
@@ -61,7 +63,10 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
     return
   }
   if (t === "pong") {
-    showAgent(server, { seen: Date.now() })
+    if (!conn.welcomed || msg.at !== conn.lastPing) return
+    const seen = Date.now()
+    const metrics = machineMetrics(msg.metrics, conn.lastPing, seen)
+    showAgent(server, { seen, metrics })
     return
   }
 
@@ -78,7 +83,7 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
     const badWhy = msg.bad && typeof msg.bad === "object" && typeof (msg.bad as { why?: unknown }).why === "string"
       ? (msg.bad as { why: string }).why.slice(0, 300)
       : undefined
-    showAgent(server, { connected: true, seen: Date.now(), version, why: badWhy })
+    showAgent(server, { connected: true, seen: Date.now(), version, why: badWhy, metrics: undefined })
 
     const runSet = new Set(Array.isArray(msg.running) ? msg.running.filter((x): x is string => typeof x === "string") : [])
     const doneSet = new Set(Array.isArray(msg.done) ? msg.done.filter((x): x is string => typeof x === "string") : [])
@@ -92,7 +97,7 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
       else forget.push(id)
     }
 
-    sendFrame(conn, { t: "welcome", server, version: program().sha, want, forget })
+    sendFrame(conn, { t: "welcome", server, version: program().sha, want, forget, rental: watchRental(server) })
 
     for (const [id, p] of [...pending]) {
       if (p.server !== server) continue

@@ -5,7 +5,7 @@
  */
 import { createHash, randomUUID } from "node:crypto"
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeSync } from "node:fs"
-import { homedir, hostname } from "node:os"
+import { freemem, homedir, hostname, totalmem } from "node:os"
 import { join } from "node:path"
 
 const CHUNK = 48 * 1024
@@ -334,6 +334,60 @@ async function runKeep() {
   }
 }
 
+// The installer keeps its original 'keep' process through agent updates. Supervise
+// the downloaded program here so existing rentals get the same protection on upgrade.
+// The name selects the process layout only. Ichor must confirm an awake rental.
+const WATCH_MS = process.env.ICHOR_TEST === "1"
+  ? Math.max(2_000, Number(process.env.ICHOR_AGENT_WATCH_MS) || 90_000) : 90_000
+type Pulse = { armed: boolean; holdMs: number }
+
+async function superviseRental() {
+  checkNotRoot()
+  let stopping = false, restarts = 0
+  const attempts: number[] = []
+  const shutdown = () => { stopping = true }
+  process.on("SIGTERM", shutdown)
+  process.on("SIGINT", shutdown)
+  while (!stopping) {
+    let last = performance.now(), lastCheck = last, armed = false, protectedUntil = 0
+    const child = Bun.spawn([process.execPath, selfFile(), "connect", String(restarts)], {
+      env: { ...cleanEnv(), ICHOR_AGENT_NONCE: process.env.ICHOR_AGENT_NONCE },
+      stdin: "ignore", stdout: "inherit", stderr: "inherit",
+      ipc(pulse: Pulse) {
+        last = performance.now()
+        armed = pulse.armed === true && Number.isFinite(pulse.holdMs) && pulse.holdMs >= 0
+        protectedUntil = last + pulse.holdMs
+      },
+    })
+    let restarting = false
+    const timer = setInterval(() => {
+      const now = performance.now()
+      // Give both processes time to resume after a VM suspension.
+      if (now - lastCheck > WATCH_MS / 2) last = now
+      lastCheck = now
+      if (!stopping) {
+        if (!armed || now - last < WATCH_MS || now < protectedUntil) return
+        while (attempts.length && now - attempts[0]! >= 600_000) attempts.shift()
+        if (attempts.length >= 3) return
+        attempts.push(now)
+        restarting = true
+        console.error("[ichor-agent] Rental agent stopped responding. Restarting the connection process.")
+      }
+      clearInterval(timer)
+      // Only our direct child. Never signal the shell's process group, T3, or the VM.
+      child.kill(stopping ? "SIGTERM" : "SIGKILL")
+      if (stopping) setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+      }, 1_500).unref()
+    }, Math.min(500, WATCH_MS / 4))
+    const code = await child.exited
+    clearInterval(timer)
+    if (!restarting || stopping) process.exit(code)
+    restarts++
+    await Bun.sleep(250)
+  }
+}
+
 // --- Mode: work ---
 
 /** Ends a socket at once: on a silent line close() waits for an answer that never comes. */
@@ -359,7 +413,7 @@ function drain(stream: ReadableStream<Uint8Array>) {
   }
 }
 
-async function runWork() {
+async function runWork(restarts = 0) {
   checkNotRoot()
   const p = ensureDirs()
   const config = readConfig(p)
@@ -375,7 +429,7 @@ async function runWork() {
     try { rmSync(join(p.tmp, f), { recursive: true, force: true }) } catch {}
   }
 
-  const running = new Map<string, { kill: () => void }>()
+  const running = new Map<string, { kill: () => void; until: number }>()
   const incoming = new Map<string, Inbound>()
   const outbound = new Map<string, Outbound>()
 
@@ -459,12 +513,19 @@ async function runWork() {
     try { unlinkSync(resultPath(id)) } catch {}
   }
 
+  let completed = 0, timeouts = 0, connections = 0, loopLagMs = 0
   let ws: WebSocket | undefined
   let welcomed = false
   let updating = false
   let revoked = false
   let stopping = false
   let jumped = false
+  let rental = false
+  function pulse(until = 0) {
+    if (!process.send || process.argv[2] !== "connect") return
+    for (const cmd of running.values()) until = Math.max(until, cmd.until)
+    process.send({ armed: rental && welcomed && !updating && !revoked, holdMs: Math.max(0, until - performance.now()) } satisfies Pulse)
+  }
   let backoff = RETRY_MIN_MS
   let lastRecv = Date.now()
   let lastPingSent = Date.now()
@@ -526,6 +587,9 @@ async function runWork() {
     atomicWrite(inputFile, payload.input ?? "", 0o600)
 
     const seconds = Math.max(1, Math.ceil(ms / 1000))
+    // Give the independent command timeout and final output drain priority over a restart.
+    const until = performance.now() + ms + 15_000
+    pulse(until)
     const proc = Bun.spawn(["timeout", "-k", "5", String(seconds), "bash", "-l", scriptFile], {
       stdin: Bun.file(inputFile),
       stdout: "pipe",
@@ -538,7 +602,7 @@ async function runWork() {
       try { process.kill(-proc.pid, "SIGKILL") } catch {}
       try { proc.kill("SIGKILL") } catch {}
     }
-    running.set(id, { kill })
+    running.set(id, { kill, until })
 
     const out = drain(proc.stdout)
     const err = drain(proc.stderr)
@@ -550,6 +614,8 @@ async function runWork() {
       try { unlinkSync(scriptFile) } catch {}
       try { unlinkSync(inputFile) } catch {}
       running.delete(id)
+      completed++
+      if (code === 124 || code === 137) timeouts++
       if (revoked) return
       const res: Result = {
         ok: code === 0,
@@ -557,6 +623,7 @@ async function runWork() {
         err: code === 124 || code === 137 ? "It took too long." : e.trim().split("\n").slice(-4).join("\n"),
       }
       saveResult(id, res)
+      pulse()
       sendResult(id)
     })
   }
@@ -623,13 +690,24 @@ async function runWork() {
     try { msg = JSON.parse(raw) } catch { return }
     const t = msg.t
     if (t === "ping") {
-      send({ t: "pong", at: msg.at })
+      rental = msg.rental === true
+      pulse()
+      send({ t: "pong", at: msg.at, metrics: {
+        uptimeMs: Math.floor(performance.now()), rssBytes: process.memoryUsage().rss,
+        freeBytes: freemem(), totalBytes: totalmem(), supervised: rental && process.argv[2] === "connect",
+        running: running.size, receiving: incoming.size, sending: outbound.size,
+        completed, timeouts, reconnects: Math.max(0, connections - 1), restarts, loopLagMs,
+      } })
+      loopLagMs = 0
       return
     }
     if (t === "pong") return
 
     if (t === "welcome") {
       welcomed = true
+      rental = msg.rental === true
+      pulse()
+      connections++
       backoff = RETRY_MIN_MS
       if (nonce) {
         try { atomicWrite(p.welcomed, `${nonce}\n`, 0o600) } catch {}
@@ -704,10 +782,13 @@ async function runWork() {
 
   const wsUrl = config.origin.replace(/^http/, "ws") + "/agent/live"
 
+  const tickMs = Math.min(2_000, Math.max(250, Math.floor(PING_MS / 2)))
   const tickTimer = setInterval(() => {
     const now = Date.now()
+    pulse()
     const gap = now - lastTick
     lastTick = now
+    loopLagMs = Math.max(loopLagMs, gap - tickMs)
     if (gap > 15_000 || gap < -5_000) {
       if (ws && ws.readyState === WebSocket.OPEN) {
         jumped = true
@@ -725,7 +806,7 @@ async function runWork() {
         send({ t: "ping", at: now })
       }
     }
-  }, Math.min(2_000, Math.max(250, Math.floor(PING_MS / 2))))
+  }, tickMs)
   tickTimer.unref()
 
   const onStop = () => {
@@ -740,13 +821,23 @@ async function runWork() {
     let opened = false
     let closeCode = 0
     welcomed = false
+    rental = false
     jumped = false
     incoming.clear()
     outbound.clear()
 
     await new Promise<void>(resolve => {
       let done = false
-      const finish = () => { if (!done) { done = true; resolve() } }
+      // OPEN-only heartbeats cannot time out a stalled HTTP upgrade or missing welcome.
+      const timer = setTimeout(() => {
+        if (welcomed || !ws) return
+        const stale = ws
+        stale.onclose = stale.onerror = stale.onopen = stale.onmessage = null
+        ws = undefined
+        endNow(stale)
+        finish()
+      }, WELCOME_MS)
+      const finish = () => { if (!done) { done = true; clearTimeout(timer); resolve() } }
       try {
         ws = new WebSocket(wsUrl, { headers: { authorization: `Bearer ${key}` } } as never)
       } catch {
@@ -814,7 +905,11 @@ if (import.meta.main) {
   const mode = process.argv[2]
   if (mode === "join") await runJoin()
   else if (mode === "keep") await runKeep()
-  else if (mode === "work") await runWork()
+  else if (mode === "work" && process.env.ICHOR_AGENT_NONCE && readConfig().server.startsWith("a37-")) await superviseRental()
+  else if (mode === "connect" && process.send) {
+    process.on("disconnect", () => process.exit(0))
+    await runWork(Number(process.argv[3]))
+  } else if (mode === "work") await runWork()
   else {
     console.error("Usage: agent.ts <join|keep|work>")
     process.exit(2)
