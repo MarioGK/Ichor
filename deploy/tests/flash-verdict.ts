@@ -27,6 +27,7 @@ for (const small of [false, true]) {
     const observed = results.includes(value)
     assert.equal(flashObservation(value), observed, value)
     assert.equal(flashAnswered({ passed: true, evidence: [value] }, small), observed, value)
+    assert.equal(flashAnswered({ passed: true, evidence: value }, small), observed, value)
     assert.equal(flashAnswered({ passed: true, asked: [{ of: 1, there: true, saw: value }] }, small), observed, value)
   }
   assert.ok(flashAnswered({ passed: true, evidence: ["n/a", results[0]] }, small))
