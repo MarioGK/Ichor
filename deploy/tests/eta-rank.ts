@@ -1,7 +1,10 @@
 import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
 import type { Quest } from "../../src/types.ts"
 import type { AuditRow } from "../eta-outcomes.ts"
-import { rankDelays } from "../eta-rank.ts"
+
+assert.ok(existsSync(new URL("../eta-rank.ts", import.meta.url)), "ETA cause rankings are absent")
+const { rankDelays } = await import("../eta-rank.ts")
 
 const at = 1_780_000_000_000
 const quest = {
