@@ -7,6 +7,8 @@ import type { QuestGlance } from "../types.ts"
 
 type Input = { q: Quest; tasks: Task[]; glance?: QuestGlance; status?: Status; guest?: boolean; connected: boolean }
 
+export const RELEASE_APPROVAL = "Release approval needed."
+
 // Use only short prose fields. Never turn command output, question bodies or transcripts into a headline.
 function plain(raw?: string): string {
   if (!raw) return ""
@@ -138,7 +140,7 @@ export function questSummary({ q, tasks, glance, status, guest, connected }: Inp
   } else if (q.state === "asking" || q.state === "push?") {
     const release = q.state === "push?"
     progress = release ? "Waiting for a release decision." : "Plan ready."
-    blocker = release ? "Release approval needed." : "Plan approval needed."
+    blocker = release ? RELEASE_APPROVAL : "Plan approval needed."
     next = !can(release ? "push" : "go") ? "Waiting for the owner." :
       release ? "Review the proof before approving release." : "Review the plan and choose Go or request changes."
     if (release && (repair || checks.bad || checks.pending)) {

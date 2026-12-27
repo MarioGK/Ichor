@@ -48,6 +48,9 @@ mock.module("../../src/servers.ts", () => ({ ...servers, run }))
 const t3 = await import("../../src/t3.ts")
 const turns: { action: string; model: string; text: string; sound?: SoundSendOptions }[] = []
 const uploads: string[] = []
+let lost: Run | undefined
+let visible = false
+const lookups: string[] = []
 function capture(action: string, model: string, text: string, sound?: SoundSendOptions) {
   turns.push({ action, model, text, sound })
   for (const attachment of sound?.attachments ?? []) uploads.push(attachment.path)
@@ -55,8 +58,22 @@ function capture(action: string, model: string, text: string, sound?: SoundSendO
 mock.module("../../src/t3.ts", () => ({
   ...t3,
   start: async (s: Server, _p: Project, x: Parameters<typeof t3.start>[2]) => {
+    if (x.questId) {
+      assert.ok(x.guard?.())
+      await x.beforeSubmit!()
+      assert.ok(x.guard?.())
+    }
     capture("start", x.model, x.message, x.sound)
-    return { thread: "thread-" + turns.length, server: s.id, model: x.model, started: Date.now(), link: "fake", branch: x.branch }
+    const run = { thread: "thread-" + turns.length, server: s.id, model: x.model, started: Date.now(), link: "fake", branch: x.branch }
+    if (x.questId === "automatic") {
+      lost = run
+      throw new t3.WorkerStartUnknown()
+    }
+    return run
+  },
+  findWorkerStart: async (s: Server) => {
+    lookups.push(s.id)
+    return visible ? lost : null
   },
   look: async () => ({ state: "done", text: "", runCount: 1 }),
   refresh: async () => true,
@@ -154,11 +171,20 @@ assert.match(turns[2]!.text, /Recovered late words/)
 assert.match(turns[2]!.text, /Recover this message/)
 finish(failed.id)
 
-const launch = () => agent(p, "leader", undefined, {
-  title: "Leader", branch: "voice", base: "origin/main", model: opus, media: [voice.id],
+const plan = (id: string, n: number) => save("quest", {
+  id, n, project: p.id, title: "Recording " + n, goal: "Check this recording", media: [voice.id],
+  state: "planning", round: 1, at: Date.now(),
+})
+const launch = (id?: string) => agent(p, "leader", id, {
+  title: "Leader", branch: "voice-" + id, base: "origin/main", model: opus, media: [voice.id],
   message: files => "Check this recording\n" + files,
 })
-await launch()
+assert.ok("wait" in await launch(), "An unbound worker cannot receive the recording")
+assert.equal(turns.length, 3)
+const transcript = await launch(plan("transcript", 1).id)
+assert.ok("thread" in transcript, JSON.stringify(transcript))
+assert.equal(transcript.server, worker.id)
+assert.equal(transcript.went?.[0]?.way, "words")
 assert.equal(turns[3]!.model, opus)
 assert(turns[3]!.text.includes(words))
 const proxied = await bringWithSound({ ...worker, proxied: true }, [voice.id], { project: p.id, model: neon })
@@ -174,10 +200,23 @@ console.log("Transcript only", turns.map(t => [t.action, t.model]), { requests, 
 
 // A fresh attempt with the old project snapshot must still see the reset.
 save("project", { ...current(), voiceDelivery: undefined })
-await launch()
+const automatic = plan("automatic", 2)
+const pendingStart = await launch(automatic.id)
+assert.ok("wait" in pendingStart && lost, JSON.stringify(pendingStart))
 assert.equal(turns[4]!.sound?.attachments[0]?.name, "voice.wav")
 assert(transfers[1]!.input.includes(Buffer.from(bytes).toString("base64")))
+// A lost acknowledgment cannot authorize another upload, even after a
+// preference change. Reconcile the original thread and its recorded route.
 save("project", { ...current(), voiceDelivery: p.voiceDelivery, models: { ...p.models, god: neon } })
+assert.ok("wait" in await launch(automatic.id))
+visible = true
+const adopted = await launch(automatic.id)
+assert.ok("thread" in adopted && adopted.thread === lost.thread)
+assert.equal(adopted.went?.[0]?.way, "sound")
+assert.deepEqual(lookups, [worker.id, worker.id])
+assert.equal(turns.length, 5)
+assert.equal(uploads.length, 1)
+console.log("Lost sound acknowledgment", { lookups, adopted: adopted.thread, uploads: uploads.length })
 wish(current(), { text: "Switch model", media: [voice.id] })
 await start()
 assert.equal(turns[5]!.action, "start")
