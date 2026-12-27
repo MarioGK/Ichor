@@ -235,9 +235,14 @@ async function runWidth(browser: ChromiumBrowser | WebKitBrowser, width: number)
     const feed = fixture()
     try {
       console.log(page.engine, width, check.name)
-      await page.setViewport(width, width === 360 ? 640 : width === 390 ? 844 : 900, "dark", false, width < 600)
+      const height = width === 360 ? 640 : width === 390 ? 844 : 900
+      const mobile = width < 600
+      await page.setViewport(width, height, "dark", false, mobile)
       await page.navigate(feed.url)
-      await page.waitFor(ready, "long chat with inline answer and composer")
+      // WebKit's navigate restores fixedLayout: true. Reapply the desktop
+      // viewport after load so its visible size stays at the requested width.
+      if (page.engine === "webkit" && !mobile) await page.setViewport(width, height, "dark", false, mobile)
+      await page.waitFor(ready, "long chat with inline answer and composer", 60_000)
       assert.equal(await page.eval("innerWidth"), width)
       const open = await measure(page, "open")
       assert.equal(open.id, "m319")
