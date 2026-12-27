@@ -16,8 +16,6 @@ try {
   const { privateTable } = await import("../../src/private-store.ts")
   const { orders } = await import("../../src/orders/say.ts")
   const { setProjectRole } = await import("../../src/access.ts")
-  const { ownerDecisionView } = await import("../../src/quest-decision-view.ts")
-  const { buildTimeline } = await import("../../src/quest-timeline.ts")
   const { live } = await import("../../src/auth.ts")
   const owner = testOwnerSession()
   const user = save("user", { ...get("user", owner.id)!, name: "Alex" })
@@ -141,6 +139,9 @@ try {
   assert.equal(raised.priority, "high")
   assert.deepEqual(decisions(raised), [{ actor: { id: owner.id, name: "Alex", role: "global" }, action: "priority" }])
   assert.deepEqual(steer(waiting, high(), "priority").events, raised.events)
+  // Check the stored decisions before loading the History view introduced with them.
+  const { ownerDecisionView } = await import("../../src/quest-decision-view.ts")
+  const { buildTimeline } = await import("../../src/quest-timeline.ts")
   for (const [quest, label] of [[moved, "Prioritized first"], [raised, "Changed priority"]] as const) {
     const { items } = buildTimeline(ownerDecisionView(quest), [], [], [])
     assert.deepEqual(items.flatMap(item => item.decision ? [item.decision.action] : []), [label])
