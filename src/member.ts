@@ -5,7 +5,8 @@ import { godsOf } from "./access.ts"
 import { secretQuestion } from "./ask-risk.ts"
 import { scrubEngineText } from "./owner-view.ts"
 import { formerly } from "./address.ts"
-import { canCopyQuest, clearPrivacyCache, copiedTitles, memberBrief, memberCite, memberText, ownerOnlyMessage, safeQuestTitle } from "./member-privacy.ts"
+import { canCopyQuest, clearPrivacyCache, copiedTitles, knownNote, memberBrief, memberCite, memberText, ownerOnlyMessage, safeQuestTitle } from "./member-privacy.ts"
+import { questAttribution } from "./quest-attribution.ts"
 import { quickAnswers } from "./quick-answer.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
@@ -475,7 +476,22 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
         : undefined
       const projectOwner = !!s.owned?.has(q.project)
       const questions = projectOwner ? q.questions?.filter(x => x.state === "open").map(x => openPrompt(s, q.project, x)) : undefined
-      return { ...base, ...(projectOwner && q.projectFirst && { projectFirst: true }), ...(better && { better }), ...(by && { by }), ...(questions?.length && { questions }), may: moves(q, s.me.id, projectOwner) } as Quest
+      // The shared text cache has no viewer identity. Resolve each row after access checks.
+      const project = get("project", q.project)
+      const canRead = (m: Message) => m.project === q.project && !m.questChat && !m.habit && !m.notice
+        && visibleConversationEntry(s, m) && knownNote(m.id, q.project)
+      const attribution = !project?.archived && project?.members?.includes(s.me.id)
+        ? questAttribution(q, canRead, id => s.people.has(id)
+          && (get("user", id)?.role === "owner" || !!project.members?.includes(id)))
+        : []
+      const shown = { ...base, ...(attribution.length && { attribution }), ...(projectOwner && q.projectFirst && { projectFirst: true }), ...(better && { better }), ...(by && { by }),
+        ...(questions?.length && { questions }), may: moves(q, s.me.id, projectOwner) } as Quest
+      if (base.notes) shown.notes = base.notes.filter(id => {
+        const m = get("message", id)
+        return m && canRead(m)
+      })
+      if (q.wished !== undefined && q.notes?.length && !shown.notes?.some(id => get("message", id)?.at === q.wished)) delete shown.wished
+      return shown
     }
     case "task": {
       const t = doc as Task

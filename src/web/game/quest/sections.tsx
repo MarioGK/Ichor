@@ -13,6 +13,7 @@ import { formatModel } from "../../way.tsx"
 import { Attachment } from "../chat.tsx"
 import { Button, Glyph, Plate, pushToast, Tag } from "../kit.tsx"
 import { NotesList } from "../notes.tsx"
+import { QuestAttributionList } from "./attribution.tsx"
 import { normProse, parseNoteTarget } from "./helpers.ts"
 import { CleanLeftOver, FoldText, FoldWords, Hardness, RunElapsed } from "./shared.tsx"
 
@@ -141,20 +142,45 @@ export function QuestAskedSection({
   place?: PlaceFn
   markProof?: (file: File) => true | string | Promise<true | string>
 }) {
-  if (!(q.goal || q.words?.length || q.media?.length)) return null
+  const visibleUserIds = new Set<string>()
+  for (const u of users) {
+    if (u.name.trim()) visibleUserIds.add(u.id)
+  }
+  const attributedContributors = new Set<string>()
+  let hasAttribution = false
+  for (const row of q.attribution ?? []) {
+    if (
+      (row.role === "requester" || row.role === "creator" || row.role === "contributor")
+      && visibleUserIds.has(row.by)
+      && Number.isFinite(row.at)
+      && !Number.isNaN(new Date(row.at).getTime())
+    ) {
+      hasAttribution = true
+      if (row.role === "contributor") attributedContributors.add(row.by)
+    }
+  }
+  if (!(q.goal || q.words?.length || q.media?.length || hasAttribution)) return null
   const askedCite = questCiteAttr(q, { part: "asked", where: `${qBase}, what was asked`, disabled: citeDisabled })
   return (
     <Plate as="section" tone="calm" cut="md" className="gq-asked" aria-label="What was asked" data-target="asked">
       <div className="gq-sec-head">
         <h2>What was asked</h2>
       </div>
+      {hasAttribution && (
+        <div className="gq-sub" data-target="attribution">
+          <h3>Who</h3>
+          <QuestAttributionList rows={q.attribution} users={users} />
+        </div>
+      )}
       {!!q.better?.length && (
         <div className="gq-sub" data-target="better">
           <h3>Improved</h3>
-          {[...q.better].reverse().map(b => {
-            const by = b.by && users.find(u => u.id === b.by)?.name
+          {[...q.better].reverse().map((b, i) => {
+            const by = b.by && !attributedContributors.has(b.by)
+              ? users.find(u => u.id === b.by && u.name.trim())?.name
+              : undefined
             return (
-              <div key={`${b.at}`} className="gq-better">
+              <div key={`${b.at}:${i}`} className="gq-better">
                 <FoldText text={b.text} limit={320} forceOpen={askedOpen} cite={askedCite} place={place} />
                 {(by || (!b.from && b.words)) && (
                   <span className="gq-dim">{by ? `${by}${!b.from && b.words ? ": " : ""}` : ""}{b.from || !b.words ? "" : <>“{b.words.length > 160 ? `${b.words.slice(0, 160).trimEnd()}…` : b.words}”</>}</span>

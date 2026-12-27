@@ -93,6 +93,10 @@ try {
   const amendment = make("asking", { plan })
   send(amendment, ada, "change", { text: "Include the route", confirmation: review(amendment, ada) })
   accepted(amendment, ada, "change", "global")
+  const shown = view(ada, "quest", current(amendment))!
+  const added = shown.events!.find(e => e.what === "added")!
+  assert.deepEqual(shown.attribution, [{ role: "contributor", by: ada.id, at: added.at }])
+  assert.deepEqual(added.decision, { action: "change", actor: { name: "ADA", role: "global" } })
 
   const priority = make("posted")
   send(priority, lee, "first")

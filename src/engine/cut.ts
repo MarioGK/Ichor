@@ -122,9 +122,9 @@ export function applySplit(p: Project, now: Kept, r: Run, a: Plan, split: Parsed
 }
 
 /** One quest out of what these left over. */
-export function makeLeft(p: Project, from: Pick_<Kept>[], decision?: QuestDecision) {
+export function makeLeft(p: Project, from: Pick_<Kept>[], creator?: string, decision?: QuestDecision) {
   if (decision && from.some(({ q }) => fresh(q) !== q || q.project !== p.id || q.laterQuest !== undefined)) return
-  const made = post(p, { title: leftTitle(from), goal: leftGoal(from, questName), words: leftWords(from), by: from[0]!.q.by, hero: from[0]!.q.hero })
+  const made = post(p, { title: leftTitle(from), goal: leftGoal(from, questName), words: leftWords(from), by: from[0]!.q.by, hero: from[0]!.q.hero }, creator)
   for (const [i, { q, found }] of from.entries()) {
     const now = fresh(q) ?? q
     writeQuest(now, takenBy(now, found, made.n), ...(decision && i === 0 ? [{ what: "decision" as const, decision }] : []))

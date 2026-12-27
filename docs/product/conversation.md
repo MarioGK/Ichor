@@ -83,6 +83,12 @@ The [God’s instructions](../../src/prompts.ts) keep related edits together and
 
 If clarification fails or answers only another note, the held request stays open. Starting fresh cannot turn a possible duplicate into a quest. A reminder or message from another God cannot replace a missing or stopped quest by reporting a match, and a refinement cannot revive a stopped quest. [Review stays open to changes](../../src/same.ts). Once the push starts, further changes go to a linked follow-up. See [request handling](../../src/god/apply-quests.ts), [retry tests](../../deploy/tests/intent.ts) and [reminder tests](../../deploy/tests/same-fallback.ts).
 
+### Who requested and refined the quest
+
+Open an active or delivered quest and expand **Details**. The original requester is the person who sent the wish, shown with the message time. The verified human creator is listed separately with the quest creation time. Each verified contributor appears with the time their refinement was recorded.
+
+Replaying a message adds no duplicate credit. A campaign split carries the original request and its time into each part. Ichor never credits a person for automated work. Your existing permissions still apply. [Details](../../src/web/game/quest/attribution.tsx) omits entries when evidence is missing or private to someone else. Ichor uses [verified messages and amendments](../../src/quest-attribution.ts) without changing how long they are kept. See the [replay checks](../../deploy/tests/quest-attribution.ts), [privacy checks](../../deploy/tests/quest-attribution-access.ts) and [page checks](../../deploy/tests/quest-attribution-page.ts).
+
 ## Chat with the God about any quest
 
 Owners can open **Chat** directly from any quest header—across open, waiting, asking, stuck, paused, stopped and delivered states—or go to `#w/WORKSPACE/quest/QUEST/chat`. The control stays separate from **Agents** and from **Add something** / **Change something**, and is hidden from members and guests.
