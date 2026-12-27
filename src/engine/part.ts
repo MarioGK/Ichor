@@ -39,6 +39,7 @@ import { takeMain, joinPart } from "./part-join.ts"
 import { partRefs } from "./part-refs.ts"
 import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-start.ts"
 import { terminalRevision, previousWorkerWait } from "./worker-terminal.ts"
+import { reconcileWriter } from "./worker-ownership.ts"
 import { progress, quotaWait, recoverProvider } from "./provider-recovery.ts"
 import { wakeTask } from "../quests.ts"
 
@@ -413,7 +414,10 @@ async function step(questId: string, id: string) {
     const why = signal?.reason || failure?.why || l.why || "Waiting for the original worker."
     const reset = failure?.cause === "limit" && !old?.retryAt ? resetAt(limitSaid(l)) : undefined
     if (reset && reset > Date.now()) return quotaWait(p, latest, now, why, reset)
-    await recoverProvider(p, latest, now, why)
+    const quota = failure?.cause === "limit" && l.state === "done" ? l : undefined
+    await recoverProvider(p, latest, now, why, quota
+      ? (project, quest, task, mode) => reconcileWriter(project, quest, task, mode, undefined, quota)
+      : undefined)
     return
   }
   if (completed && latest.state === "working") now = progress(p, latest, now)

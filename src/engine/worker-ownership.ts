@@ -1,3 +1,5 @@
+import { limitHit } from "../models.ts"
+import { limitModelOf } from "../small.ts"
 import { writerSnapshot } from "../park.ts"
 import { sleepingCopy } from "../worker-backup.ts"
 import { worker } from "../server-role.ts"
@@ -6,6 +8,7 @@ import * as t3 from "../t3.ts"
 import { checkQuiet, collectStoreThreads } from "../threads.ts"
 import type { Project, Server } from "../types.ts"
 import type { Kept, KeptTask } from "./kept.ts"
+import { readableWorker, terminalRevision } from "./worker-terminal.ts"
 import { attemptKey } from "./worker-start.ts"
 
 export type WriterEvidence = {
@@ -33,8 +36,6 @@ type Checked = {
 }
 type Detail = t3.ThreadShown & { latestRun?: { runId?: string; id?: string; status?: string } }
 const recovering = new Set<string>()
-const awake = (s: Server, p: Project) => worker(s) && s.on && s.load?.online !== false &&
-  (!s.rented || (s.rented.state === "awake" && s.rented.project === p.id))
 
 function records(q: Kept, t: KeptTask) {
   const ids = new Map<string, Candidate>()
@@ -69,7 +70,7 @@ function records(q: Kept, t: KeptTask) {
 
 function stamp(p: Project, q: Kept, t: KeptTask) {
   const hosts = all("server").filter(s => worker(s) && (!s.rented || s.rented.project === p.id))
-    .map(s => [s.id, s.ssh, s.proxied, s.rented?.instance, s.rented?.made, s.rented?.idle_since, s.rented?.state, s.rented?.why, awake(s, p)]).sort()
+    .map(s => [s.id, s.ssh, s.proxied, s.rented?.instance, s.rented?.made, s.rented?.idle_since, s.rented?.state, s.rented?.why, s.rented?.drain, s.agent?.joined, readableWorker(s, p)]).sort()
   return JSON.stringify([p.id, p.url, p.branch, p.archived, q.n, q.state, q.resuming, q.threads,
     q.agents?.filter(a => a.n === t.n).map(a => [a.thread, a.server, a.branch, a.role, a.started, a.ended, a.state]), q.lostTasks,
     attemptKey(q, t), t.quest, t.n, t.state, t.workerStart, t.run, t.parked, t.sleepCopy, t.providerRecovery, hosts])
@@ -131,7 +132,7 @@ async function details(s: Server, id: string) {
 /** Never write the task, release an intent, launch, settle or remove a checkout.
  * The caller still owns the compare-and-swap on the task after this returns. */
 export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "inspect" | "recover",
-  refresh?: () => Promise<void>): Promise<Report> {
+  refresh?: () => Promise<void>, quota?: t3.Look): Promise<Report> {
   const ids = records(q, t)
   const evidence: Candidate[] = [...ids.values()]
   const blocked = (why: string): Report => ({ state: "blocked", why, evidence })
@@ -148,13 +149,25 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
   try {
     const prefix = `[Q${q.n}][T${t.n}]`
     const branch = new RegExp(`^ichor/q${q.n}-${t.n}-[a-z0-9]+$`)
-    const hosts = all("server").filter(s => awake(s, p))
+    const hosts = all("server").filter(s => readableWorker(s, p))
     const checked: Checked[] = []
-    // A provider recovery can release the exact failed turn only after saving
-    // its checkout. A completed result still belongs to the normal reader.
+    // A completed result belongs to the normal reader. The exception is a
+    // quota-only assistant message confirmed again on the same terminal turn.
+    const matchesQuota = (d: Detail) => {
+      const th = d.thread, last = d.messages?.at(-1)
+      return t.run && quota?.state === "done" && limitHit(quota, limitModelOf(t.run)) &&
+        (th.status === "completed" || th.status === "idle") && (!d.latestRun?.status || d.latestRun.status === "completed") &&
+        !("activeRunId" in th && th.activeRunId != null) && !th.pendingApprovalCount && !th.pendingApprovalRequestIds?.length &&
+        !th.pendingQuestionRequestIds?.length && !th.pendingRequests?.length &&
+        th.runCount === quota.runCount && (!quota.updatedAt || th.updatedAt === quota.updatedAt) &&
+        last?.role === "assistant" && last.runId === turnId(d) && last.text === quota.text
+    }
+    const terminal = (item: Candidate) => terminalRevision(p, { ...t, sleepCopy: undefined,
+      parked: { thread: item.thread, branch: item.branch, from: item.server } }, true)
+    let limited: Candidate | undefined, revision: string | undefined
     const releasing = (item: Candidate) => item.current && t.state === "running" &&
       t.providerRecovery?.token && t.providerRecovery.thread === item.thread &&
-      t.providerRecovery.started === item.started && ["failed", "interrupted", "cancelled", "stopped"].includes(item.status)
+      t.providerRecovery.started === item.started && (limited === item || ["failed", "interrupted", "cancelled", "stopped"].includes(item.status))
     const inventories = new Map<Server, string>()
     const relevant = (row: t3.Listed) => ids.has(row.threadId) ||
       (row.title.startsWith(prefix) && !row.title.startsWith(prefix + "[CHECK]")) ||
@@ -232,6 +245,12 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
           item.blocker = "Current turn or safe stop cannot be verified."
           continue
         }
+        if (item.current && quota) {
+          if (!matchesQuota(d)) return blocked("The provider response changed or does not match the current turn.")
+          revision = await terminal(item)
+          if (!same() || !revision) return blocked("The quota-limited turn has not confirmed its end.")
+          limited = item
+        }
         const snapshot = await writerSnapshot(s, p.id, p.url, item.branch, th.worktreePath, "", !recover && (!item.current || !!releasing(item)) && !item.active)
         if (!same()) return blocked(changed)
         if (!snapshot || snapshot.changed === undefined) {
@@ -272,7 +291,7 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       if (!same() || protectedElsewhere(p, q, t, item)) return false
       const d = await details(server, item.thread), th = d?.thread
       if (!same() || !d || !th || th.projectId !== c.projectId || th.branch !== item.branch || th.worktreePath !== work || th.runCount !== c.count ||
-          turnId(d) !== item.runId ||
+          turnId(d) !== item.runId || (limited === item && !matchesQuota(d)) ||
           (!stopped && th.status !== item.status)) return false
       if (!safeStatus(th, !stopped && !!item.active, d.latestRun?.status)) return false
       if (stopped) {
@@ -306,7 +325,7 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       if (checked.filter(c => c.changed).length > 1) return blocked("Divergent edits require reconciliation.")
     }
     if (recover) for (const c of live) {
-      if (!owner || !await unchangedInventory()) return blocked(changed)
+      if (!owner || c.server.rented?.drain || !await unchangedInventory()) return blocked(changed)
       if (refresh) await refresh()
       for (const attempt of checked) if (!await unchangedFiles(attempt)) return blocked("Edits changed before stop.")
       if (!await verify(owner) || !await verify(c)) return blocked(changed)
@@ -322,6 +341,7 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       if (owner !== c && !await unchangedFiles(c)) return blocked("Late edits need preservation.")
       if (!await verify(c)) return blocked(changed)
     }
+    if (limited && (!same() || await terminal(limited) !== revision)) return blocked(changed)
     if (!same() || evidence.some(item => protectedElsewhere(p, q, t, item))) return blocked(changed)
     return owner ? { state: "owned", why: "The recorded task run owns this checkout.", evidence }
       : { state: "clear", why: "No outstanding writer among the verified attempts.", evidence }

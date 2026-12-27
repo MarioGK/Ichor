@@ -13,8 +13,12 @@ export const previousWorkerWait: Wait = {
   wait: "Waiting for the previous worker to finish and its work to be saved.", cause: "room", owner: false,
 }
 
-const available = (s: Server | undefined, p: Project): s is Server => !!s?.on && !!s.load?.online && worker(s) &&
-  (!s.rented || (s.rented.project === p.id && s.rented.state === "awake" && !s.rented.drain))
+/** Draining stops new assignments. An existing connection can still report and preserve work. */
+export const readableWorker = (s: Server, p: Project) => worker(s) && s.load?.online !== false &&
+  (!s.rented || (s.rented.project === p.id && s.rented.state === "awake")) &&
+  (s.rented?.drain ? !!s.load?.online && !!s.agent?.connected && !s.agent.revoked : s.on)
+
+const available = (s: Server | undefined, p: Project): s is Server => !!s?.load?.online && readableWorker(s, p)
 
 const probes = new WeakMap<Run, { origin: string; until: number; read: Promise<string | undefined> }>()
 

@@ -136,6 +136,71 @@ try {
   assert.equal(read().run?.thread, "other")
   assert.equal(read().state, "running")
   console.log("Interrupted claims reconciled, fourth recovery blocked, changed identity retained.")
+  // A completed assistant response can be a pure quota error. Re-read the
+  // exact message, inventory, terminal state and files before releasing it.
+  const draining = save("server", { ...get("server", run.server)!, on: false, agent: { joined: 1, connected: true },
+    rented: { project: p.id, instance: "draining", state: "awake", made: 1, drain: true } })
+  const observed = "You hit your usage limit."
+  let fault = "", saves = 0, confirmations = 0
+  const row = { threadId: run.thread, projectId: "workspace", title: "[Q1][T1][BUILDER] Build",
+    worktreePath: "/work", status: "completed", runCount: 1, latestRunId: "turn", activeRunId: null,
+    branch: run.branch, createdAt: "2026-01-01", updatedAt: "2026-01-02", pendingRequestCount: 0 }
+  const ok = (out: string) => ({ ok: true, out, err: "" })
+  byAgent.run = async (s, script, env) => {
+    assert.equal(s.id, run.server)
+    if (script.includes("thread list")) return ok(JSON.stringify([row]))
+    if (script.includes("thread show")) {
+      const first = !!env.PROVIDER_SIGNAL
+      const text = !first && (fault === "answer" || (fault === "late" && saves))
+        ? '{"done":true}' : observed
+      const message = { role: !first && fault === "user" ? "user" : "assistant", text,
+        runId: !first && fault === "old" ? "older" : "turn" }
+      return ok(JSON.stringify({ thread: { ...row,
+        ...(!first && fault === "pending" && { pendingApprovalCount: 1 }),
+        ...(!first && fault === "active" && { activeRunId: "other" }),
+        ...(!first && fault === "rerun" && { runCount: 2 }) }, messages: [message] }))
+    }
+    if (script.includes("statev2.sqlite")) {
+      confirmations++
+      if (fault === "queued") return ok("")
+      return ok("@terminal " + (fault === "revision" && saves ? "f".repeat(16) : revision))
+    }
+    if (script.includes("@writer")) {
+      if (env.SAVE) {
+        saves++
+        return ok(fault === "backup" ? "" : "@saved " + "b".repeat(40))
+      }
+      return ok("@writer " + "c".repeat(64) + " changed " + (saves ? "b".repeat(40) : "none"))
+    }
+    throw Error("Recovery must not dispatch or interrupt a worker")
+  }
+  const checkQuota = async () => {
+    saves = confirmations = 0
+    looks.delete(run.thread)
+    restart(t)
+    await taskStep(q.id, t.id)
+    return read()
+  }
+  for (fault of ["old", "user", "answer", "active", "pending", "rerun", "backup", "late", "queued", "revision"]) {
+    const task = await checkQuota()
+    assert.equal(task.state, "running", fault)
+    assert.equal(task.providerRecovery?.attempts, 0, fault)
+  }
+  fault = ""
+  const queued = await checkQuota()
+  assert.equal(queued.state, "waiting", queued.providerRecovery?.why)
+  assert.equal(queued.providerRecovery?.attempts, 1)
+  assert.equal(queued.parked?.verifyTerminal, true)
+  assert.equal(saves, 1)
+  assert.equal(confirmations, 2)
+  assert.equal(workerSlot(p, q, queued).eligible(draining, model), false)
+  save("server", { ...draining, agent: { ...draining.agent!, connected: false } })
+  assert.equal((await checkQuota()).state, "running")
+  assert.equal(saves, 0)
+  save("server", { ...draining, on: true, rented: undefined, agent: undefined })
+  assert.equal((await checkQuota()).state, "waiting")
+  assert.equal(saves, 1)
+  console.log("A completed quota-only turn on a connected draining worker was saved and requeued once. Changed answers, pending work and disconnects stayed protected.")
 } finally {
   rmSync(home, { recursive: true, force: true })
 }
