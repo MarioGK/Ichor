@@ -20,7 +20,8 @@ import { maybeOpenTwiceCase } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { FailCause, Project, Proof, Quest, Run, Task } from "../types.ts"
 import { limitModelOf } from "../small.ts"
-import { splitModel } from "../model-list.ts"
+import { isFlash, splitModel } from "../model-list.ts"
+import { flashImageFailure } from "../flash-image-failure.ts"
 import { label } from "../model-words.ts"
 import { chosenFields, supportsTask } from "../task-dispatch.ts"
 import { reviewProblem } from "../review-only.ts"
@@ -455,6 +456,8 @@ async function step(questId: string, id: string) {
     if (cause === "answer" || cause === "server") maybeOpenTwiceCase(q.id, { step: "task", n: cur.n, run: done })
   }
   const a = l.state === "done" ? t3.answer<{ done?: unknown; small?: unknown; result?: unknown; summary?: unknown; suggests?: unknown; proof?: unknown; shots?: unknown; test?: unknown; commands?: unknown; needs_main?: unknown }>(l.text) : undefined
+  if (l.state === "failed" && isFlash(r.model) && flashImageFailure(l))
+    return await again("Flash could not read an image returned by a tool. This task needs a worker that can inspect images.", "answer")
   if (!a || typeof a.done !== "boolean") return await again(l.why ?? "It ended without a result.", "answer")
   const rawSummary = clean(a.summary, 2_000)
   const full = now.role === "scout" ? clean(a.summary, REPORT_MAX + 1) : ""

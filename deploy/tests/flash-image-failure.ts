@@ -68,6 +68,27 @@ try {
   assert.equal((await read({ thread: { ...thread, status: "running" }, error })).state, "busy")
   assert.equal((await read({ error: "OpenAI rate limit exceeded, resets in 43m44s" }, "codex/gpt-5")).providerLimited, true)
   assert.equal((await read({ items: [item] }, "codex/gpt-5")).diagnostic, undefined)
+  const { taskStep } = await import("../../src/engine/part.ts")
+  const { get } = await import("../../src/store.ts")
+  const { textWork } = await import("../../src/flash-work.ts")
+  const models = { god: run.model, leader: run.model, party: run.model, judge: run.model, helper: run.model }
+  const p = save("project", { id: "p", name: "Ichor", branch: "main", url: "", servers: [], rule: "any", push: "ask", models })
+  const q = save("quest", { id: "q", n: 1, title: "Fix label", goal: "Fix spelling", at: 1, round: 1, project: p.id, state: "working" })
+  const worker = save("server", { id: "one", ssh: "worker.invalid", on: true })
+  const task = save("task", { id: "t", n: 1, quest: q.id, state: "running", title: "Fix spelling", brief: "Edit the label",
+    files: ["src/format.ts"], tries: 1, after: [], run: { ...run, server: worker.id, thread: "builder", branch: "ichor/q1-1-old" } })
+  byAgent.run = async (_, script) => {
+    assert.match(script, /thread show/)
+    return { ok: true, out: JSON.stringify({ thread: { ...thread, threadId: "builder", runCount: 1 },
+      error: { message: "private prompt " + error } }), err: "" }
+  }
+  await taskStep(q.id, task.id)
+  const retry = get("task", task.id)!
+  assert.equal(retry.state, "waiting")
+  assert.match(retry.why!, /Flash.*image/i)
+  assert.ok(!JSON.stringify(retry).includes("private prompt"))
+  assert.equal(textWork(retry, q), false)
+  console.log("A rejected image made the worker retry require image support without saving private details.")
   byAgent.run = async () => ({ ok: false, out: "", err: "connection reset by peer" })
   assert.equal((await look(run, true)).state, "unknown")
   console.log("Flash image rejection preserved for current failed runs only, stale verdict excluded")
