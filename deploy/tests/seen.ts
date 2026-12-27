@@ -1110,6 +1110,9 @@ if (!chromeBin) {
         btnCount: number
         btnText: string
         btnH: number
+        countText: string
+        countH: number
+        separate: boolean
         overflow: number
       }>(`(() => {
         const chat = document.querySelector(".chat");
@@ -1120,12 +1123,18 @@ if (!chromeBin) {
         const pr = prev.getBoundingClientRect();
         const btns = [...document.querySelectorAll(".fresh")];
         const btn = btns[0];
+        const counts = document.querySelectorAll(".fresh-count");
+        const count = counts[0];
         return {
           nextId: line.nextElementSibling?.getAttribute("data-item") ?? null,
           lineTopRel: Math.round(lr.top - cr.top),
           prevBottomRel: Math.round(pr.bottom - cr.top),
           atEnd: chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80,
           btnCount: btns.length,
+          countText: count?.textContent ?? "",
+          countH: count?.getBoundingClientRect().height ?? 0,
+          separate: counts.length === 1 && count.matches("button:enabled") && btn?.matches("button:enabled") &&
+            count !== btn && !btn.contains(count) && !count.contains(btn),
           btnText: btn?.textContent?.replace(/\\s+/g, " ").trim() ?? "",
           btnH: Math.round(btn?.getBoundingClientRect().height ?? 0),
           overflow: Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, chat.scrollWidth - chat.clientWidth),
@@ -1134,17 +1143,20 @@ if (!chromeBin) {
       eq(manyCheck.nextId, "m-many-new-1", "many line above m-many-new-1 (picked up ts-owner mark)")
       need(manyCheck.lineTopRel > 0 && manyCheck.prevBottomRel > 0, "reader can still see context above divider")
       eq(manyCheck.atEnd, false, "manual browsing stays away from the end")
-      eq(manyCheck.btnCount, 1, "never two buttons")
-      need(manyCheck.btnText.includes("To the end") && manyCheck.btnText.includes("24"), `button must say To the end with count 24: ${manyCheck.btnText}`)
+      eq(manyCheck.btnCount, 1, "one To the end button")
+      need(manyCheck.separate, "the unread count and To the end are separate buttons")
+      need(manyCheck.btnText.includes("To the end") && !manyCheck.btnText.includes("24"), manyCheck.btnText)
+      need(/\b24\b/.test(manyCheck.countText), `expected 24 unread: ${manyCheck.countText}`)
+      need(manyCheck.countH >= 44, `phone unread count must be >=44px, got ${manyCheck.countH}px`)
       need(manyCheck.btnH >= 44, `phone To the end button must be >=44px, got ${manyCheck.btnH}px`)
       need(manyCheck.overflow <= 0, `no horizontal overflow on phone many chat: ${manyCheck.overflow}`)
 
-      // AA contrast on the joined button in dark and light
+      // AA contrast on both buttons in dark and light
       for (const theme of ["dark", "light"] as const) {
         await phone.setViewport({ width: 390, height: 844, mobile: true, theme })
         await Bun.sleep(50)
-        const fails = await phone.eval<{ text: string; ratio: number }[]>(contrastScript(theme, ".fresh"))
-        need(fails.length === 0, `To the end button contrast < 4.5:1 (${theme}): ${JSON.stringify(fails)}`)
+        const fails = await phone.eval<{ text: string; ratio: number }[]>(contrastScript(theme, ".fresh, .fresh-count"))
+        need(fails.length === 0, `Unread or end button contrast < 4.5:1 (${theme}): ${JSON.stringify(fails)}`)
       }
       await phone.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
 
@@ -1175,7 +1187,7 @@ if (!chromeBin) {
       await Bun.sleep(120)
       eq(readOwnerMark("w:deep"), deepMark, "automatic deep opening cannot skip unread entries")
       await desktop.eval(`document.querySelector(".new-line").scrollIntoView({ block: "center" })`)
-      await desktop.waitFor(`document.querySelector(".fresh")?.textContent.includes("315")`, "deep history has all 315 unread entries")
+      await desktop.waitFor(`document.querySelector("button.fresh-count")?.textContent.includes("315") && document.querySelector("button.fresh")`, "deep history has all 315 unread entries")
       need(await desktop.eval<boolean>(`(() => {
         const chat = document.querySelector(".chat").getBoundingClientRect()
         const prev = document.querySelector('[data-msg="m-deep-010"]').getBoundingClientRect()
