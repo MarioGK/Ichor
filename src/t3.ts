@@ -1,6 +1,7 @@
 /** Threads of T3 Code, on any server, over its own command line. */
 import { isFlash } from "./model-sets.ts"
 import { reviewBranch } from "./angel-review.ts"
+import { onlyEarlierWorkers } from "./prior-worker.ts"
 import { mcpEndpointScript } from "./t3-mcp.ts"
 import { forGods, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
@@ -338,7 +339,7 @@ export class WorkerStartUnknown extends Error {
   }
 }
 
-type WorkerIdentity = { title: string; branch: string; model: string }
+type WorkerIdentity = { title: string; branch: string; model: string; questId?: string; key?: string }
 
 /** T3 scopes the list by checkout path. Its internal project UUID is not Ichor's project id. */
 export async function findWorkerStart(s: Server, p: Project, x: WorkerIdentity): Promise<Run | null | undefined> {
@@ -414,6 +415,9 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
         ("branch" in row && row.branch !== t.branch)) return
     if (t.branch !== x.branch) {
       if (!endedWorker(row) || !endedWorker(t)) return
+      // Quest launches also need proof that this sibling belongs to an earlier attempt.
+      if ((x.questId !== undefined || x.key !== undefined) &&
+          !await onlyEarlierWorkers(p, x, [row], async () => t)) return
       continue
     }
     if (match || row.settled || t.settled || retired.has(`${s.id} ${row.threadId}`)) return
