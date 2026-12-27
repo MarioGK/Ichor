@@ -47,7 +47,7 @@ export function scrubEngineText(text: string): string {
     .trim()
 }
 
-const INTERNAL_PROVENANCE_KEYS = ["ownerAction", "repeat", "answerRevision", "correction", "repeatEligible"] as const
+const INTERNAL_PROVENANCE_KEYS = ["ownerAction", "repeat", "answerRevision", "correction", "repeatEligible", "routineLaunch"] as const
 
 /** Strips internal owner-action and repeat metadata from a question or message. */
 export function stripInternalProvenance<T extends object>(item: T): T {

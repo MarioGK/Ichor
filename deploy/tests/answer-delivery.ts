@@ -460,11 +460,11 @@ process.exit(1)
       if (!body) return false
       sentAnswersFlag = opts?.answers
       assert.ok(opts?.guardAsk === "leader", "Correction follow-up must guard against unrelated pending tool requests")
-      assert.ok(body.includes("Correction from the owner") && body.includes("Table"))
+      assert.ok(typeof body === "string" && body.includes("Correction from the owner") && body.includes("Table"))
       keep({ ..._r, started: Date.now(), seenCount: 1 })
       return true
     },
-    bring: async () => "",
+    voiceTurn: async (_r, _project, _ids, format) => format(""),
     halt: async () => {},
     settle: async () => {},
     over: r => ({ ...r, ended: Date.now() }),
