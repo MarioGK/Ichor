@@ -91,6 +91,7 @@ export function Scroll({
   const height = useRef(0)
   const anchor = useRef<{ el: HTMLElement; offset: number } | null>(null)
   const placedTop = useRef<number | undefined>(undefined)
+  const placedHeight = useRef(0)
   const gestureUntil = useRef(0)
   const placement = useRef(0)
   const markGesture = () => { gestureUntil.current = performance.now() + 1000 }
@@ -122,6 +123,7 @@ export function Scroll({
   // Match the actual clamped position instead of guessing a frame deadline.
   const placed = useCallback((b: HTMLElement) => {
     placedTop.current = b.scrollTop
+    placedHeight.current = b.clientHeight
     height.current = b.scrollHeight
     setAway(b.scrollHeight - b.clientHeight - b.scrollTop > 2)
   }, [])
@@ -220,8 +222,13 @@ export function Scroll({
         onScroll={e => {
           const b = e.currentTarget
           if (placedTop.current === b.scrollTop || pending.current || editing()) return
-          const atEnd = b.scrollHeight - b.clientHeight - b.scrollTop <= 2
           const deliberate = performance.now() < gestureUntil.current
+          // A browser clamp or scroll anchor from a layout change is not the reader scrolling away.
+          if (!deliberate && (placedHeight.current !== b.clientHeight || height.current !== b.scrollHeight)) {
+            layout()
+            return
+          }
+          const atEnd = b.scrollHeight - b.clientHeight - b.scrollTop <= 2
           placement.current++
           if (deliberate) markGesture()
           if (atEnd && deliberate) resume()
