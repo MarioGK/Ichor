@@ -2,6 +2,8 @@
 
 [Handbook](README.md) · [Actions and permissions](reference.md)
 
+A [Grand Quest](planning.md) connects individual quests across workspaces. The saved plan shows their progress together. While another quest is waiting, its prerequisite is protected against deletion and joining into a different quest, even across workspaces.
+
 ## Read the quest
 
 Each [new quest](../../src/engine/orders.ts) gets the next local quest number in its own workspace, starting at Q1 for a new workspace. [Numbering](../../src/quest-numbers.ts) continues each existing workspace from its own highest assigned number, including archived workspaces. Removing or permanently deleting a quest [keeps its number reserved](../../deploy/tests/quest-numbers.ts) in that workspace, even after a restart, so gaps on a board are expected. Follow-ups get a fresh local number in the same workspace.

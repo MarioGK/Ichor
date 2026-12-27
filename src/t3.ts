@@ -809,6 +809,7 @@ if (cmd === "final_req") {
   } else {
     tool = "t3_thread_launch";
     args = { title: req.title, message: req.message, attachments: prepared, modelSelection: req.modelSelection, clientRequestId: req.clientRequestId };
+    if (req.planning) Object.assign(args, { interactionMode: "plan", runtimeMode: "approval-required" });
     if (req.scratch) args.scratch = true;
     else {
       args.projectId = projectId;
@@ -1040,6 +1041,8 @@ if cmd == "final_req":
         tool = "t3_thread_send_attachments"
     else:
         args = {"title": req["title"], "message": req["message"], "attachments": prepared, "modelSelection": req["modelSelection"], "clientRequestId": req["clientRequestId"]}
+        if req.get("planning"):
+            args.update(interactionMode="plan", runtimeMode="approval-required")
         if req.get("scratch"):
             args["scratch"] = True
         else:
@@ -1139,6 +1142,7 @@ if [ "$mode" = "launch" ] && [ "$scratch" != "1" ]; then
   [ -n "$project_id" ] || { echo "@err noproject"; exit 1; }
 fi
 
+printf '[]' > "$tmp/prepared.json"
 i=0
 while [ "$i" -lt "$att_count" ]; do
   helper prep_req "$tmp" "$i" > "$tmp/ainfo" || { echo "@err missing"; exit 1; }
@@ -1538,25 +1542,38 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
 /** Starts a throwaway scratch thread with sound attachments through the exact same MCP upload + launch code (used for hearing probes). */
 export async function startScratch(s: Server, x: { title: string; message: string; model: string; attachments: SoundAttachment[] }): Promise<Run> {
   if (!worker(s)) throw new Error("Hearing probes need a worker.")
+  return launchScratch(s, x, false)
+}
+
+/** An isolated planning turn. Never downgrade to a regular CLI launch or attach a checkout. */
+export async function startPlanning(s: Server, x: { title: string; message: string; model: string } & SoundSendOptions): Promise<Run> {
+  if (!forGods(s) || !s.on || !modelRouteAllowed(x.model)) throw new Error("The God cannot plan here.")
+  return launchScratch(s, x, true)
+}
+
+async function launchScratch(s: Server, x: { title: string; message: string; model: string } & SoundSendOptions, planning: boolean): Promise<Run> {
   fits(x.message)
-  const m = model(x.model)
-  const opt = optionFor(s.id, x.model)
+  const there = planning ? serverModel(s, x.model) : x.model
+  const m = model(there)
+  const opt = optionFor(s.id, there)
   const level = pickLevel(m.effort, opt.levels)
   const modelSelection: Record<string, unknown> = {
     instanceId: m.provider,
     model: m.name,
     ...(level ? { options: { [opt.id]: level } } : {}),
   }
-  const clientRequestId = `ichor-hear-${crypto.randomUUID()}`
+  const clientRequestId = `ichor-${planning ? "plan" : "hear"}-${crypto.randomUUID()}`
   const res = await runMcpSound(s, {}, {
     mode: "launch",
     scratch: true,
+    planning,
     title: x.title,
     message: x.message,
     clientRequestId,
     modelSelection,
-    attachments: sanitizeAttachments(x.attachments),
+    ...soundPayload(x, there),
   }, 180_000)
+  if (planning && (!res.ok || !res.threadId)) throw new Error("Could not confirm the private planning session.")
   // A scratch probe has no project or branch to look up safely.
   if (!res.ok && res.preSend) throw new Error(`The server ${s.id} started nothing: ${res.err}`)
   if (!res.ok || !res.threadId) throw new SoundDeliveryUnknown(clientRequestId)

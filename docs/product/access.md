@@ -23,6 +23,8 @@ Open the workspace you want to share, then go to **Settings → People**. The gl
 
 Keep secrets in the appropriate settings. Each person has their own drafts and read positions. A member speaks through a separate God thread with restricted context. The shared conversation carries messages between the threads. Private instructions, machine addresses and keys stay out of member context.
 
+[Planning drafts](planning.md) belong to their author. Members and project Owners can plan within their workspace. Only the global owner can combine projects. Each resulting quest is visible in its own workspace under the usual rules.
+
 ## Project ownership
 
 Several people can be Owners of the same project. Only the permanent global owner can grant or revoke that role. The global owner always has access and cannot be demoted or removed, so every project keeps at least one Owner. Project ownership gives no authority over other workspaces, credentials, infrastructure or global administration.

@@ -235,7 +235,8 @@ function onGlobalKeyDown(e: KeyboardEvent) {
     for (const entry of entries.values()) {
       if (entry.isRecording()) {
         e.preventDefault()
-        e.stopPropagation()
+        // Sheet dismissal also listens on window in capture, so stop this key here.
+        e.stopImmediatePropagation()
         entry.cancel()
         return
       }
@@ -257,6 +258,8 @@ function onGlobalKeyDown(e: KeyboardEvent) {
   }
 
   const activeEl = document.activeElement
+  // A modal editor owns its shortcut, even when focus is on a control in the dialog.
+  const dialog = activeEl?.closest('[role="dialog"][aria-modal="true"]')
   let chosen: FieldEntry | undefined
   if (activeEl) {
     for (const entry of entries.values()) {
@@ -266,6 +269,10 @@ function onGlobalKeyDown(e: KeyboardEvent) {
         break
       }
     }
+  }
+  if (!chosen && dialog) {
+    chosen = [...entries.values()].find(entry => dialog.contains(entry.textarea.current))
+    if (!chosen) return
   }
   if (!chosen) {
     for (const entry of entries.values()) {

@@ -93,6 +93,7 @@ These are the [server permission rules](../../src/rights.ts) for the live connec
 | `agent.revoke` | owner |  |  |
 | `agent.say` | owner |  |  |
 | `answer` | projectOwner | quest | `quest`, `question`, `text` |
+| `brainstorm` | all |  |  |
 | `feast` | all |  |  |
 | `fresh` | owner |  |  |
 | `habit` | owner |  |  |

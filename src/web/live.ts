@@ -99,7 +99,7 @@ export type AgentReply = { agentCode?: AgentCode; agents?: AgentJoinEntry[] }
 type Part = { kind: Kind; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
 type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
-type Incoming = { rentConsole: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; wrong?: string; again?: boolean } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
+type Incoming = { brainstorm: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; wrong?: string; again?: boolean } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, schedule: true, todo: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -415,6 +415,8 @@ function take(m: Incoming, ready?: () => void) {
     emitHello({ reconnect, feast: currentFeast(), delivered, newlyDelivered })
   } else if ("rentConsole" in m) {
     answers.get(m.rentConsole.ticket)?.({ ok: true, output: m.rentConsole.output })
+  } else if ("brainstorm" in m) {
+    answers.get(m.brainstorm.ticket)?.({ ok: true, output: m.brainstorm.output })
   } else if ("ack" in m) {
     const { ack, wrong, again } = m
     // The change itself came just before, and shows after 4 ms. Its answer comes after that.
@@ -546,7 +548,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
   })
 }
 
-const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add"])
+const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add", "brainstorm"])
 const QUIET_ORDERS = new Set(["typing", "look", "push.look", "search", "home.list", "home.read", "home.history", "home.refresh", "skills.list", "skills.text", "agent.list"])
 
 /** Takes keys out of what goes to a God or a leader, and says so. */
@@ -605,6 +607,6 @@ export function change(name: string, x: object = {}, ms = 8_000): Promise<Answer
     const end = (a: Answer) => { clearTimeout(late); answers.delete(ack); done(a) }
     const late = setTimeout(() => end({ ok: false, why: "Ichor does not answer.", offline: true }), ms)
     answers.set(ack, end)
-    socket.send(JSON.stringify({ ...clean(name, x), ...(name === "rent.console" && { ticket: ack }), order: name, ack }))
+    socket.send(JSON.stringify({ ...clean(name, x), ...((name === "rent.console" || name === "brainstorm") && { ticket: ack }), order: name, ack }))
   })
 }
