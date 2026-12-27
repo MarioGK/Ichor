@@ -24,7 +24,7 @@ The [God](../../src/god/brainstorm-turn.ts) challenges the idea by default. Tap 
 
 The [planning session](../../src/god/brainstorm.ts) uses the first selected workspace’s God model and recent quest titles. Global owner sessions can also use excerpts from the selected projects’ available repository snapshots. Public web research depends on the provider. The God is instructed to use generic queries and identify missing evidence. For uncertain work, ask for research-only quests that end with findings.
 
-Type or dictate a reply where speech is enabled. The global owner can add files directly in the planner. Your own files already attached in chat retain their workspace access. Files inform the current turn. Only the reviewed briefs and their proof requirements go to quests.
+Type or dictate a reply where speech is enabled. The global owner can add [private files](../../src/parts.ts) directly in the planner. These stay outside workspace chat, including when an upload resumes. Your own files already attached in chat retain their workspace access. Files inform the current turn. Only the reviewed briefs and their proof requirements go to quests.
 
 ## Start or return later
 
@@ -32,12 +32,13 @@ Type or dictate a reply where speech is enabled. The global owner can add files 
 
 Only the draft author can press **Start**. Send or clear outstanding edits first. Review any changes to the workspace audience or release policy. If the local excerpts used at review changed, ask for an updated review. Start records up to 12 quests. Each workspace sees its own briefs and applies its normal [release rules](delivery.md). Include the end-to-end check in the relevant brief so the team can run it. The overall planning conversation stays private.
 
-Open the saved plan again to follow each quest. Independent quests can begin together. A dependent quest waits for its prerequisites to deliver, including split parts. A stopped or stuck prerequisite needs recovery in its own workspace. **Start anyway** cannot skip it. If saving the set was interrupted, reopen it and use **Retry Start**. The [launch record](../../src/engine/plan-launch.ts) reuses the same quest IDs and [holds the work](../../src/engine/plan-release.ts) until the full set is stored.
+Open the saved plan again to follow each quest. Independent quests can begin together. A dependent quest waits for its prerequisites to deliver, including split parts. Reports stay in their own workspace. Include any agreed shared contract in the reviewed briefs. To compare findings later, open each quest from the saved plan. A stopped or stuck prerequisite needs recovery in its own workspace. **Start anyway** cannot skip it. If saving the set was interrupted, reopen it and use **Retry Start**. The [launch record](../../src/engine/plan-launch.ts) reuses the same quest IDs and [holds the work](../../src/engine/plan-release.ts) until the full set is stored.
 
 ## Verify the flow
 
 - [Directory checks](../../deploy/tests/gods-directory.ts) cover access to Grand God.
 - [Phone and desktop](../../deploy/tests/planning-page.ts) exercise both entry points, a saved wish with no model available, reload and a three-quest launch across two workspaces.
 - [Planning turns](../../deploy/tests/brainstorm-god.ts) drive all five phases through a local provider fixture and change repository evidence before Start.
+- [Private uploads](../../deploy/tests/plan-files.ts) check owner uploads, retry, resume and member isolation.
 - [Private drafts](../../deploy/tests/planning.ts) check the [access and version rules](../../src/planning.ts), interrupted turns and duplicate Start.
 - [Launch and recovery](../../deploy/tests/plan-launch.ts) interrupt storage, restart and verify that dependencies survive matching quest numbers, stops, splits and deletion attempts.

@@ -62,6 +62,8 @@ if (!home) {
   assert.match(prompt, /user has the final say/)
   assert.match(prompt, /I chose the original option/)
   assert.match(prompt, /integration check/)
+  assert.match(prompt, /Dependencies only control timing/)
+  assert.match(prompt, /never assume access to another workspace’s reports/)
   assert.match(prompt, /explicit confirmation before dropping its work/)
   assert.match(prompt, /reviewOnly=true/)
   const long = planningPrompt({ ...ready, turns: [
