@@ -74,7 +74,7 @@ export function pruneRoutines(project: string, kind: Care) {
   if (list.length <= MAX_ROUTINES) return
   let kept = 0
   for (const r of list) {
-    if (r.state === "running") { kept++; continue }
+    if (r.state === "running" || r.pendingThread || r.routineLaunch) { kept++; continue }
     if (kept < MAX_ROUTINES) { kept++; continue }
     remove("routine", r.id)
   }
@@ -693,10 +693,12 @@ async function start(r: Routine, p: Project, server: Server) {
     const launch = { server: server.id, title: `${title.slice(0, 74)} · ${r.id}`,
       model: choice.model, branch: `ichor/care-${r.id}` }
     const guard = () => current(r) && permitted(p, server, r.routineModel)
-    r = update(r, { routineLaunch: launch })
+    r = update(r, { routineLaunch: { ...launch, submitted: false } })
     await confirmWrite("routine", r.id)
     if (!guard()) throw new t3.SendCancelled("Workspace permissions or server availability changed. Check the selected model and server.")
     const beforeSubmit = async () => {
+      if (!guard()) throw new t3.SendCancelled()
+      r = update(r, { routineLaunch: { ...launch, submitted: true } })
       await confirmWrite("routine", r.id)
       if (!guard()) throw new t3.SendCancelled()
       submitted = true
@@ -758,7 +760,7 @@ async function resume(r: Routine) {
     const run = server?.on && !server.rented && allowed(p, server)
       ? await careTransport.find(server, p, launch).catch(() => undefined) : undefined
     if (!current(r)) return
-    if (run === undefined) return waitingForLaunch(r)
+    if (run === undefined || (run === null && launch.submitted !== false)) return waitingForLaunch(r)
     if (run === null) {
       interrupt(update(r, { routineLaunch: undefined, retryAt: undefined }), Date.now(), r.pausedForDeploy)
       return

@@ -56,6 +56,7 @@ const EXTRA_KNOWN_DIRS: readonly string[] = [
   ".gemini/skills",
   ".gemini/antigravity/skills",
   ".gemini/antigravity-cli/skills",
+  ".opencode/skills",
   ".config/opencode/skills",
   ".config/opencode/skill",
 ]
@@ -188,7 +189,7 @@ function saveAccepted(name: string, hash: string, commit: string, files: readonl
   })
 }
 
-// --- Hashing, binary detection, and USTAR tar builder ---
+// --- Hashing, binary detection, and tar builder ---
 
 /** Canonical SHA-256 over all file paths (byte-sorted), executable bits, and file bytes. Matches far-side `hash_dir`. */
 export function skillHash(files: readonly { path: string; data: Uint8Array; exec?: boolean }[]): string {
@@ -225,7 +226,7 @@ function parseDescriptionFromHead(name: string, headText: string): string {
   return m ? m[1]!.trim().replace(/^['"]|['"]$/g, "").slice(0, 1024) : ""
 }
 
-/** Pure-TypeScript POSIX USTAR tar encoder for a skill's files (supports binary data, subdirs, and 0755/0644 modes). */
+/** POSIX tar encoder with pax extended paths for a skill's files (supports binary data, subdirs, and 0755/0644 modes). */
 function makeTar(files: readonly homeFolder.LibraryFile[]): Uint8Array {
   const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   const chunks: Uint8Array[] = []
@@ -239,31 +240,19 @@ function makeTar(files: readonly homeFolder.LibraryFile[]): Uint8Array {
     buf[offset + len - 1] = 0
   }
 
-  for (const f of sorted) {
+  function entry(path: string, data: Uint8Array, mode: number, type: "0" | "x") {
     const hdr = new Uint8Array(512)
-    let namePart = f.path
-    let prefixPart = ""
-    if (Buffer.byteLength(f.path, "utf8") > 100) {
-      const slash = f.path.lastIndexOf("/")
-      if (slash > 0 && slash <= 155 && f.path.length - slash - 1 <= 100) {
-        prefixPart = f.path.slice(0, slash)
-        namePart = f.path.slice(slash + 1)
-      } else {
-        throw new Error(`Skill file path too long for tar: ${f.path}`)
-      }
-    }
-    writeStr(hdr, 0, 100, namePart)
-    writeOct(hdr, 100, 8, f.exec ? 0o755 : 0o644)
+    writeStr(hdr, 0, 100, path)
+    writeOct(hdr, 100, 8, mode)
     writeOct(hdr, 108, 8, 0)
     writeOct(hdr, 116, 8, 0)
-    writeOct(hdr, 124, 12, f.data.byteLength)
+    writeOct(hdr, 124, 12, data.byteLength)
     writeOct(hdr, 136, 12, 0)
     hdr.fill(0x20, 148, 156)
-    hdr[156] = 0x30 // '0' regular file
+    hdr[156] = type.charCodeAt(0)
     writeStr(hdr, 257, 6, "ustar")
     hdr[262] = 0
     writeStr(hdr, 263, 2, "00")
-    if (prefixPart) writeStr(hdr, 345, 155, prefixPart)
 
     let sum = 0
     for (let i = 0; i < 512; i++) sum += hdr[i]!
@@ -273,12 +262,25 @@ function makeTar(files: readonly homeFolder.LibraryFile[]): Uint8Array {
     hdr[155] = 0x20
 
     chunks.push(hdr)
-    if (f.data.byteLength > 0) {
-      const paddedLen = Math.ceil(f.data.byteLength / 512) * 512
+    if (data.byteLength > 0) {
+      const paddedLen = Math.ceil(data.byteLength / 512) * 512
       const dataBlock = new Uint8Array(paddedLen)
-      dataBlock.set(f.data, 0)
+      dataBlock.set(data, 0)
       chunks.push(dataBlock)
     }
+  }
+
+  for (const f of sorted) {
+    if (Buffer.byteLength(f.path) > 100) {
+      // A POSIX pax path overrides the following header's short name. The
+      // record length includes its own decimal digits, the space and newline.
+      const field = ` path=${f.path}\n`
+      const bytes = Buffer.byteLength(field)
+      let length = bytes + 1
+      while (length !== bytes + String(length).length) length = bytes + String(length).length
+      entry("PaxHeader", Buffer.from(length + field), 0o644, "x")
+    }
+    entry(f.path, f.data, f.exec ? 0o755 : 0o644, "0")
   }
   chunks.push(new Uint8Array(1024)) // End-of-archive two zero blocks
   const total = chunks.reduce((n, c) => n + c.byteLength, 0)
@@ -445,6 +447,7 @@ type ServerSkillInfo = {
   hash?: string
   ours: boolean
   tampered?: boolean
+  conflict?: boolean
   by?: string
   description?: string
   places: string[]
@@ -514,7 +517,7 @@ function markAllServersForBring(immediate = false) {
   }
 }
 
-function serverNeedsBring(_server: Server, scan: ServerScanState): boolean {
+function serverNeedsBring(server: Server, scan: ServerScanState): boolean {
   if (!isLibraryReady()) return false
   if (scan.unfinished.size) return true
   const desired = desiredSkills()
@@ -524,7 +527,9 @@ function serverNeedsBring(_server: Server, scan: ServerScanState): boolean {
     if (!want || rec.hash !== want.hash || !info || !info.ours || info.tampered) return true
   }
   for (const name of desired.keys()) {
-    if (!scan.ichor.has(name) && !scan.lockBy.has(name) && !scan.anyPresent.has(name)) return true
+    if (scan.ichor.has(name) || scan.lockBy.has(name)) continue
+    // A foreign entry blocks writes, but a dangling link alone cannot supply a skill at startup.
+    if (!scan.anyPresent.has(name) || (server.rented?.state === "making" && !scan.skills.has(name))) return true
   }
   return false
 }
@@ -652,6 +657,7 @@ function parseScanOutput(out: string, full: boolean, prev?: ServerScanState): Se
       ...(diskHash && { hash: diskHash }),
       ours,
       ...(tampered && { tampered: true }),
+      conflict: list.some(entry => entry.realPath !== list[0]!.realPath),
       ...(by && { by }),
       ...(description && { description }),
       places,
@@ -834,7 +840,8 @@ async function installSkills(current: CurrentServer, scan: ServerScanState, sign
     const desired = desiredSkills()
     const recovery: string[] = []
     for (const [name, rec] of scan.ichor) {
-      recovery.push(`PRE ${name} ${rec.hash} ${rec.commit || "0000000"}`)
+      const missing = !scan.skills.has(name) && !scan.unfinished.has(name)
+      recovery.push(`${missing ? "MISSING" : "PRE"} ${name} ${rec.hash} ${rec.commit || "0000000"}`)
     }
     for (const name of scan.unfinished) {
       const want = desired.get(name)
@@ -1235,6 +1242,16 @@ export function view(): SkillsView {
       const lockBy = info?.by ?? scan.lockBy.get(name)
 
       if (inLibrary) {
+        // Only the primary copy is hashed. Another client can load a different directory.
+        if (info?.conflict) {
+          return {
+            server: s.id,
+            state: "different",
+            ours: false,
+            ...(lockBy && { by: lockBy }),
+            why: "Multiple copies on this server. Ichor leaves them alone.",
+          }
+        }
         if (libSk.bad) {
           if (info) {
             return {

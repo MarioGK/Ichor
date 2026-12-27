@@ -1,0 +1,99 @@
+import { createHmac, randomBytes } from "node:crypto"
+import { sameGitObjectFormat } from "./git-object-format.ts"
+import type { Wait } from "./models.ts"
+import { independentTypecheck } from "./proving.ts"
+import { ichorRepo, repoKey } from "./suggest.ts"
+import type { Project, Proof, ProofRun, Server } from "./types.ts"
+
+export const ICHOR_TSC_ID = "ichor-tsc"
+const command = "bun x tsc --noEmit"
+export { sameGitObjectFormat }
+
+export function needsIchorTypecheck(p: Project): boolean {
+  return !!repoKey(p.url) && repoKey(p.url) === repoKey(ichorRepo())
+}
+
+// Resolve extends, files, include and exclude with the installed compiler. A successful
+// invocation with a narrowed root program cannot establish full coverage.
+const coverage = String.raw`
+import ts from "typescript"
+import { existsSync, realpathSync } from "node:fs"
+import { resolve, relative } from "node:path"
+const root = process.cwd()
+function invalid(message) {
+  console.log("invalid " + message.replace(/[\r\n]+/g, " ").slice(0, 1000))
+  process.exit(0)
+}
+function diagnostic(d) {
+  invalid("tsconfig.json error TS" + d.code + ": " + ts.flattenDiagnosticMessageText(d.messageText, " "))
+}
+const config = ts.getParsedCommandLineOfConfigFile(resolve("tsconfig.json"), { noEmit: true }, {
+  ...ts.sys, onUnRecoverableConfigFileDiagnostic: diagnostic
+})
+if (!config) process.exit(1)
+if (config.errors.length) diagnostic(config.errors[0])
+if (config.options.noCheck) invalid("Remove noCheck from tsconfig.json to enable TypeScript checking.")
+const files = new Set(config.fileNames.map(f => relative(root, f)))
+const tracked = Bun.spawnSync(["git", "ls-files", "-z", "--", "src", "deploy"])
+if (tracked.exitCode !== 0) process.exit(1)
+const paths = tracked.stdout.toString().split("\0").filter(f => /\.[cm]?tsx?$/i.test(f))
+if (!paths.length) invalid("Restore tracked TypeScript files under src and deploy.")
+// Same-name .tsx siblings may only enter the program through imports.
+const missing = paths.filter(f => !files.has(f))
+if (missing.length) {
+  const program = ts.createProgram(config.fileNames, config.options)
+  const excluded = missing.find(f => !program.getSourceFile(resolve(f)))
+  if (excluded) invalid("Include " + excluded + " in the tsconfig.json program.")
+}
+const info = ts.getTsBuildInfoEmitOutputFilePath(config.options)
+if (info && !resolve(info).startsWith(root + "/")) invalid("Keep tsBuildInfoFile inside the checkout.")
+if (info && existsSync(info)) {
+  const trackedInfo = Bun.spawnSync(["git", "ls-files", "--error-unmatch", "--", relative(root, info)])
+  if (trackedInfo.exitCode !== 0) process.exit(1)
+  invalid("Remove tracked incremental state " + relative(root, info) + " from Git.")
+}
+if (realpathSync("node_modules/.bin/tsc") !== realpathSync("node_modules/typescript/bin/tsc")) process.exit(1)
+console.log(info ? resolve(info) : "no-incremental")
+`
+
+// Only this process can issue a receipt. A restart requires fresh verification.
+// Sign fixed fields so a round trip through the document store preserves it.
+const signing = randomBytes(32)
+function receipt(r: ProofRun) {
+  return createHmac("sha256", signing).update(JSON.stringify([
+    ICHOR_TSC_ID, command, r.requested, r.commit, r.tree, r.code, r.at, r.ms, r.server, r.out, r.last,
+  ])).digest("hex")
+}
+
+function fresh(r: ProofRun, commit: string | undefined, tree: string | undefined): boolean {
+  return sameGitObjectFormat(commit, tree, r.requested, r.commit, r.tree)
+    && r.commit === commit && r.requested === commit && r.tree === tree
+    && r.reused === false && r.cache === "fresh" && r.cacheFrom === undefined && r.late === undefined
+    && r.error === undefined && r.files === undefined && r.from === undefined
+    && !!r.out && !!r.server && Number.isSafeInteger(r.at) && r.at > 0 && Number.isSafeInteger(r.ms) && r.ms >= 0
+}
+
+export function validIchorTypecheck(proofs: readonly Proof[] | undefined, commit: string | undefined, tree: string | undefined): boolean {
+  if (!sameGitObjectFormat(commit, tree) || !Array.isArray(proofs)) return false
+  const entries = proofs.filter(p => p?.id === ICHOR_TSC_ID)
+  const proof: Proof | undefined = entries[0], r = proof?.now
+  return entries.length === 1 && proof?.state === "ok" && proof.what?.run === command
+    && Object.keys(proof.what).length === 1 && !proof.before && !proof.why
+    && !!r && fresh(r, commit, tree) && r.code === 0 && r.key === receipt(r)
+}
+
+export async function runIchorTypecheck(p: Project, on: Server, commit: string, tree: string): Promise<Proof | Wait> {
+  const wait: Wait = { wait: "Waiting for complete TypeScript evidence from a worker.", cause: "room" }
+  if (!needsIchorTypecheck(p) || !sameGitObjectFormat(commit, tree)) return wait
+  try {
+    const result = await independentTypecheck(p, on, commit, tree, command, coverage)
+    if (!("run" in result) || !fresh(result.run, commit, tree) || result.run.server !== on.id) return wait
+    const now = result.run
+    const diagnostic = result.failure
+    if (now.code === 0 ? !!diagnostic : !diagnostic || (now.code !== 1 && now.code !== 2)) return wait
+    if (now.code === 0) now.key = receipt(now)
+    return { id: ICHOR_TSC_ID, what: { run: command }, now, state: diagnostic ? "bad" : "ok", ...(diagnostic && { why: diagnostic }) }
+  } catch {
+    return wait
+  }
+}

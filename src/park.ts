@@ -1,6 +1,8 @@
 /** Unfinished work of a run, parked in the repository and picked up again. */
 import { run, type Ran } from "./servers.ts"
-import { all } from "./store.ts"
+import { all, get } from "./store.ts"
+import { backupCandidates, type Backup } from "./worker-backup.ts"
+import { fileVersions, terminal } from "./worker-terminal-probe.ts"
 import type { Run, Server } from "./types.ts"
 
 const short = (r: Ran) => (r.err || r.out).trim().slice(0, 300) || "no word from it"
@@ -42,6 +44,24 @@ const SCAN_COMMITS = `  # Everything that the repository does not have yet, also
   [ -z "$bad" ] || { no "\${bad}looks like it holds a key"; return; }
 `
 
+// Match the raw project URL before allowing exactly the rewrite installed by
+// elastic.ts. The worker's Git configuration cannot select its own relay.
+function relayUrl(s: Server, id: string, url: string) {
+  const repo = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+)$/.exec(url)?.[1]
+  if (!repo || s.rented?.project !== id || !process.env.ICHOR_ORIGIN) return ""
+  return new URL(process.env.ICHOR_ORIGIN).origin + "/relay/git/" + repo
+}
+
+const ORIGIN = `origin_ok() {
+  [ -n "$URL" ] && [ "$(git config --get-all remote.origin.url)" = "$URL" ] || return 1
+  local push fetch raw
+  if raw=$(git config --get-all remote.origin.pushurl); then [ "$raw" = "$URL" ] || return 1
+  else [ "$?" = 1 ] || return 1; fi
+  fetch=$(git remote get-url --all origin) || return 1
+  push=$(git remote get-url --push --all origin) || return 1
+  [ "$fetch" = "$push" ] && { [ "$fetch" = "$URL" ] || { [ -n "$RELAY" ] && [ "$fetch" = "$RELAY" ]; }; }
+}`
+
 const PARK = `export GIT_TERMINAL_PROMPT=0 GIT_AUTHOR_NAME=Ichor GIT_AUTHOR_EMAIL=ichor@localhost GIT_COMMITTER_NAME=Ichor GIT_COMMITTER_EMAIL=ichor@localhost
 no() { echo "@no \${w##*/}: $1"; }
 # With a pass of Ichor's relay, that one is the password, and the stored one of the machine is left alone.
@@ -50,13 +70,28 @@ upload() {
   [ -n "$PARK_TOKEN" ] || { git push "$@"; return; }
   git -c "credential.$ICHOR_ORIGIN.helper=" -c "credential.$ICHOR_ORIGIN.helper=$helper" push "$@"
 }
+${ORIGIN}
+finished() {
+  VERIFY_WORK="$w"
+  ${terminal}
+}
 park() {
+  [ -z "$REVISION" ] || [ "$d" = "$HOME/ichor/projects/$ID" ] || return 0
   cd "$w" 2>/dev/null || return 0
   b=$(git symbolic-ref -q --short HEAD || git rev-parse --short HEAD)
   [ -z "$ONLY" ] || [ "$b" = "$ONLY" ] || return 0
 ${IGNORED_ENV}
   status=$(git status --porcelain) || { no "Git cannot read it"; return; }
-  [ -n "$status" ] || [ -n "$(git rev-list -n 1 HEAD --not --remotes)" ] || return 0
+  revision=""
+  if [ -n "$VERIFY" ] && [ "$d" = "$HOME/ichor/projects/$ID" ]; then
+    BRANCH="$b"
+    THREAD=$(printf '%s\\n' "$VERIFY" | awk -v b="$b" '$1 == b { print $2; exit }')
+    if [ -n "$THREAD" ]; then revision=$(finished) || revision=""; fi
+  fi
+  if [ -n "$REVISION" ]; then
+    [ "$revision" = "@terminal $REVISION" ] && origin_ok || { no "The worker or checkout changed"; return; }
+  fi
+  [ -n "$revision" ] || [ -n "$status" ] || [ -n "$(git rev-list -n 1 HEAD --not --remotes)" ] || return 0
   # An own index, so that neither the folder nor what is staged changes.
   t=$(mktemp -d)
   cp "$(git rev-parse --git-path index)" "$t/index" 2>/dev/null
@@ -64,11 +99,22 @@ ${IGNORED_ENV}
   rm -f "$t/index" "$t/index.lock"; rmdir "$t" 2>/dev/null || true
   [ -n "$tree" ] || { no "Git could not put its files together"; return; }
   c=$(git rev-parse HEAD)
+  # Repeating a verified pickup must produce the same commit for the same tree.
+  if [ -n "$REVISION" ]; then
+    export GIT_AUTHOR_DATE="2001-01-01T00:00:00Z" GIT_COMMITTER_DATE="2001-01-01T00:00:00Z"
+  fi
   [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ] || c=$(git commit-tree "$tree" -p HEAD -m "Parked by Ichor") || { no "Git could not commit"; return; }
 ${SCAN_COMMITS}
   ref=$(printf '%s\\n' "$BRANCHES" | awk -v b="$b" '$1 == b { print $2; exit }')
   [ -n "$ref" ] || ref="${PARKED_PREFIX}$(printf %s "$b" | tr -c 'A-Za-z0-9_-' -)"
-  out=$(upload -q -f origin "$c:$ref" 2>&1) || no "it could not be pushed: $(printf %s "$out" | tail -n 2 | tr '\\n' ' ')"
+  force=-f
+  if [ -n "$REVISION" ]; then
+    [ "$(finished)" = "$revision" ] && origin_ok || { no "Edits changed during backup"; return; }
+    previous=$(git ls-remote --refs origin "$ref") || { no "Cannot check the earlier backup"; return; }
+    force="--force-with-lease=$ref:\${previous%%[[:space:]]*}"
+  fi
+  out=$(upload -q "$force" origin "$c:$ref" 2>&1) || { no "it could not be pushed: $(printf %s "$out" | tail -n 2 | tr '\\n' ' ')"; return; }
+  if [ -n "$revision" ] && [ "$(finished)" = "$revision" ]; then echo "@verified $ref $c"; fi
 }
 for d in "$HOME"/ichor/projects/*/; do
   d=\${d%/}
@@ -88,9 +134,11 @@ export const parkedRef = (r: Pick<Run, "thread">) => `${PARKED_PREFIX}${refName(
 
 type Pass = { origin: string; token: string }
 /** Saves the uncommitted and unpushed work of every ichor worktree of a server, or only `only`'s, to refs/ichor/parked/<thread>. */
-export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass): Promise<{ ok: boolean; why?: string }> {
+export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass, verify?: { project: string; revision: string }): Promise<{ ok: boolean; why?: string; copies?: Backup[]; commit?: string }> {
   const only = onlyOrPass && "thread" in onlyOrPass ? onlyOrPass : undefined
   const pass = onlyOrPass && "token" in onlyOrPass ? onlyOrPass : maybePass
+  const project = verify && get("project", verify.project)
+  if (verify && (!only?.branch || !project || !/^[a-f0-9]{16}$/.test(verify.revision))) return { ok: false }
   if (only && !only.branch) return { ok: true }
   const runs = only
     ? [only]
@@ -102,10 +150,27 @@ export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass)
       ]
   const branches = runs.filter((r): r is Run => !!r?.branch && (!!only || r.server === s.id)).sort((a, b) => b.started - a.started)
     .map(r => `${r.branch} ${parkedRef(r)}`).join("\n")
-  const r = await run(s, PARK, { BRANCHES: branches.slice(0, 60_000), KEYS, ONLY: only?.branch ?? "", ICHOR_ORIGIN: pass?.origin ?? "", PARK_TOKEN: pass?.token ?? "" }, "", 300_000).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
+  const candidates = only ? [] : backupCandidates(s)
+  const VERIFY = verify && only ? `${only.branch} ${only.thread}` : candidates.map(x => `${x.branch} ${x.thread}`).join("\n")
+  const r = await run(s, PARK, {
+    ID: project?.id ?? s.rented?.project ?? "", VERIFY, REVISION: verify?.revision ?? "",
+    URL: project?.url ?? "", RELAY: project ? relayUrl(s, project.id, project.url) : "",
+    BRANCHES: branches.slice(0, 60_000), KEYS, ONLY: only?.branch ?? "",
+    ICHOR_ORIGIN: pass?.origin ?? "", PARK_TOKEN: pass?.token ?? "",
+  }, "", 300_000).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
   const refused = r.out.split("\n").filter(l => l.startsWith("@no ")).map(l => l.slice(4))
-  if (!/^@done$/m.test(r.out)) refused.push(`The server ${s.id} did not finish: ${short(r)}`)
-  return refused.length ? { ok: false, why: refused.join("; ").slice(0, 600) } : { ok: true }
+  if (!r.ok || r.lost || !/^@done$/m.test(r.out)) refused.push(`The server ${s.id} did not finish: ${short(r)}`)
+  if (refused.length) return { ok: false, why: refused.join("; ").slice(0, 600) }
+  const verified = new Map([...r.out.matchAll(/^@verified (\S+) ([a-f0-9]{40}|[a-f0-9]{64})$/gm)].map(m => [m[1]!, m[2]!]))
+  if (verify && only) {
+    const commit = verified.get(parkedRef(only))
+    return commit ? { ok: true, commit } : { ok: false, why: "The worker changed during backup." }
+  }
+  const copies = candidates.flatMap(x => {
+    const commit = verified.get(parkedRef(x))
+    return commit ? [{ ...x, commit }] : []
+  })
+  return { ok: true, ...(copies.length && { copies }) }
 }
 
 /**
@@ -128,9 +193,9 @@ has_parked() {
   printf '%s\\n' "$parked_ls" | awk -v r="$PARKED" '$2 == r { found=1 } END { exit !found }'
 }
 del_parked() {
-  [ -z "\${SNAPSHOT:-}" ] || return 0
+  [ -z "$EXPECTED_COPY" ] && [ -z "\${SNAPSHOT:-}" ] || return 0
   has_parked || return 0
-  if ! git push -q origin --delete "$PARKED" 2>/dev/null; then
+  if ! git push -q --force-with-lease="$PARKED:$parked" origin ":$PARKED" 2>/dev/null; then
     list_parked
     if has_parked; then
       echo "Could not remove $PARKED." >&2
@@ -150,8 +215,17 @@ old=
 if [ -n "\${OLD:-}" ]; then
   old=$(git rev-parse -q --verify "refs/remotes/origin/$OLD" 2>/dev/null) || old=
 fi
+parked="\${SNAPSHOT:-}"
+if has_parked; then
+  git fetch -q origin "$PARKED"
+  parked=$(git rev-parse FETCH_HEAD)
+  [ -z "\${SNAPSHOT:-}" ] || [ "$parked" = "$SNAPSHOT" ] || exit 1
+  [ -z "$EXPECTED_COPY" ] || [ "$parked" = "$EXPECTED_COPY" ] || exit 1
+fi
 if commit=$(git rev-parse -q --verify "refs/remotes/origin/$NEW" 2>/dev/null); then
-  if [ -n "\${SNAPSHOT:-}" ]; then git merge-base --is-ancestor "$SNAPSHOT" "$commit" || exit 1; fi
+  [ -z "$EXPECTED_COPY" ] || git merge-base --is-ancestor "$EXPECTED_COPY" "$commit" || exit 1
+  # Never retire a different parked tip just because the retry already exists.
+  [ -z "$parked" ] || git merge-base --is-ancestor "$parked" "$commit" || exit 1
   del_parked
   if [ -n "$old" ] && ! git merge-base --is-ancestor "$old" "$commit"; then
     echo "@conflict $OLD"
@@ -159,12 +233,7 @@ if commit=$(git rev-parse -q --verify "refs/remotes/origin/$NEW" 2>/dev/null); t
   echo "@from $commit"
   exit 0
 fi
-parked="\${SNAPSHOT:-}"
-if has_parked; then
-  git fetch -q origin "$PARKED"
-  parked=$(git rev-parse FETCH_HEAD)
-  [ -z "\${SNAPSHOT:-}" ] || [ "$parked" = "$SNAPSHOT" ] || exit 1
-fi
+[ -z "$EXPECTED_COPY" ] || [ "$parked" = "$EXPECTED_COPY" ] || exit 1
 if [ -n "$parked" ]; then
   if [ -n "$old" ] && ! git merge-base --is-ancestor "$old" "$parked"; then
     git checkout -q --detach "$parked"
@@ -203,24 +272,17 @@ export GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
 d="$HOME/ichor/projects/$ID"
 cd "$WORK"
 no() { exit 1; }
+${ORIGIN}
 identity() {
   [ "$(pwd -P)" = "$WORK" ] || return 1
   [ "$(git rev-parse --show-toplevel)" = "$WORK" ] || return 1
   [ "$(git rev-parse --path-format=absolute --git-common-dir)" = "$d/.git" ] || return 1
   [ "$(git symbolic-ref HEAD)" = "refs/heads/$BRANCH" ] || return 1
-  [ "$(git remote get-url --all origin)" = "$URL" ] || return 1
-  [ "$(git remote get-url --push --all origin)" = "$URL" ]
+  origin_ok
 }
 fingerprint() {
   identity || exit 1
-  git rev-parse HEAD || exit 1
-  git ls-files -s -z || exit 1
-  git diff --no-ext-diff --no-textconv --binary || exit 1
-  git ls-files --others --exclude-standard -z | while IFS= read -r -d '' f; do
-    printf '%s\\0' "$f"
-    stat -c %f -- "$f"
-    if [ -L "$f" ]; then readlink -- "$f"; else [ -f "$f" ] && sha256sum -- "$f" || exit 1; fi
-  done
+${fileVersions}
 }
 identity
 # Unmerged, skipped or ignored local work cannot be certified clean.
@@ -279,7 +341,7 @@ git push -q origin "$c:$ref"
 echo "@saved $c"`
 
 export async function writerSnapshot(s: Server, id: string, url: string, branch: string, work: string, save = "", verify = false) {
-  const r = await run(s, WRITER, { ID: id, URL: url, BRANCH: branch, WORK: work, SAVE: save, VERIFY: verify ? "yes" : "no", KEYS }, "", 90_000)
+  const r = await run(s, WRITER, { ID: id, URL: url, RELAY: relayUrl(s, id, url), BRANCH: branch, WORK: work, SAVE: save, VERIFY: verify ? "yes" : "no", KEYS }, "", 90_000)
   if (!r.ok || r.lost) return
   const line = r.out.trim()
   const found = /^@writer ([a-f0-9]{64}) (changed|clean) (none|[a-f0-9]{40,64})$/.exec(line)

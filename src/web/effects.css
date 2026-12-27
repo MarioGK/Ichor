@@ -344,36 +344,37 @@
   }
 }
 
-/* Reserve a row outside the clipped stage and the writing area. */
-.app:has(> .effect-captions:not(:empty)),
-.atlas-full[open]:has(> .effect-captions:not(:empty)) { padding-top: var(--caption-height) }
+/* The caption is a single floating notice. Never resize the app to show it. */
 .effect-captions {
   position: fixed;
   z-index: 41;
-  inset: 0 0 auto;
-  background: var(--ground);
+  left: 0;
+  box-sizing: border-box;
   pointer-events: none;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  padding: var(--space-3) max(var(--space-3), env(safe-area-inset-right)) max(var(--space-3), env(safe-area-inset-bottom)) max(var(--space-3), env(safe-area-inset-left));
 }
 .effect-captions:empty { padding: 0 }
 [data-effect-caption] {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: center;
-  gap: var(--space-1) var(--space-2);
-  margin-inline: auto;
-  max-width: 56rem;
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--seam-2);
-  background: var(--plate);
+  --accent: var(--blood-bright);
+  box-sizing: border-box;
+  max-width: 26rem;
+  margin: 0 0 0 auto;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--seam-2);
+  border-inline-start: 3px solid var(--accent);
+  background: var(--plate-2);
+  box-shadow: 0 4px 16px var(--shadow);
   color: var(--text);
-  font: 560 var(--size-3)/1.35 var(--font-body);
+  font: 560 var(--size-3)/1.4 var(--font-body);
   overflow-wrap: anywhere;
-  text-align: center;
+  text-align: start;
 }
+[data-effect-caption]:is([data-moment="back"], [data-moment="stuck"], [data-moment="wound"]) { --accent: var(--bad-bright) }
+[data-effect-caption]:is([data-moment="passed"], [data-moment="delivered"], [data-moment="live"]) { --accent: var(--done-ink) }
+[data-effect-caption][data-moment="asks"] { --accent: var(--gold) }
 [data-effect-caption] [data-effect-state] {
   display: inline-block;
+  margin-inline-end: var(--space-1);
   max-width: 100%;
   padding: var(--space-half) var(--space-2);
   border: 1px solid var(--seam-2);
@@ -425,4 +426,53 @@
 }
 .effect-scene:not(#effect) .effect-words {
   visibility: hidden;
+}
+
+/* The Inbox artwork moves inside the existing notice, never over the page. */
+[data-effect-caption].inbox-moment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  padding-block: var(--space-2);
+  max-width: 32rem;
+  background: var(--plate);
+  border-color: var(--bad-border);
+  border-inline-start-color: var(--bad-bright);
+  font-size: var(--size-4);
+}
+[data-effect-caption].inbox-moment strong {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--bad-bright);
+  font: 600 var(--size-5)/1.2 var(--font-head);
+}
+.inbox-moment canvas { width: min(100%, 11rem); height: auto; image-rendering: pixelated; justify-self: center }
+.inbox-moment[data-strength="calm"] { --beat: 1.02 }
+.inbox-moment[data-strength="strong"] { --beat: 1.07 }
+.inbox-moment[data-strength="wild"] { --beat: 1.12 }
+.inbox-moment:not([data-still]) canvas { animation: inbox-beat var(--pulse) 2 }
+@keyframes inbox-beat {
+  0% { opacity: .6; transform: scale(.92) }
+  25% { opacity: 1; transform: scale(var(--beat)) }
+  100% { opacity: 1; transform: scale(1) }
+}
+@media (max-width: 619px) {
+  [data-effect-caption].inbox-moment {
+    grid-template-columns: minmax(0, 9.5rem) minmax(0, 1fr);
+    align-items: center;
+    padding: var(--space-1) var(--space-3);
+    column-gap: var(--space-3);
+    font-size: var(--size-3);
+    line-height: 1.25;
+  }
+  .inbox-moment span { grid-column: 1 / -1 }
+}
+@media (min-width: 620px) {
+  [data-effect-caption].inbox-moment { grid-template-columns: 12rem minmax(0,1fr); column-gap: var(--space-3) }
+  .inbox-moment canvas { grid-row: span 2; align-self: center }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) .inbox-moment canvas { animation: none }
 }

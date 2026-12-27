@@ -25,6 +25,8 @@ export async function angelPlace(p: Project, quest: string | undefined, model: s
   if ("wait" in s) return s
   let state = await projectProvider(s, p, model)
   if (state === "unknown") {
+    const current = reviewServer(p, model, quest)
+    if ("wait" in current) return current
     const release = reserve(s.id, quest)
     try { await ready(s, p, true) } catch { return wait("Beta could not prepare this workspace.") } finally { release() }
     state = await projectProvider(s, p, model)

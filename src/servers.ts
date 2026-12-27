@@ -1,5 +1,5 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
-import { worker } from "./server-role.ts"
+import { forGods, worker } from "./server-role.ts"
 import { answers, readModelSupport, rentedCan, wished } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
 import { firstGroup } from "./first.ts"
@@ -291,7 +291,7 @@ type Crowd = { agents: number; fresh: number; memoryPending: number; siblings: n
 const emptyCrowd: Crowd = { agents: 0, fresh: 0, memoryPending: 0, siblings: 0 }
 
 /** One snapshot per placement, shared by the capacity check and the scoring pass. */
-function crowds(quest?: string, only?: string, load?: Load, now = Date.now()) {
+function crowds(quest?: string, only?: string, load?: Load, now = Date.now(), resuming?: string) {
   const result = new Map<string, Crowd>()
   const count = (server: string, started: number | undefined, theirQuest?: string) => {
     if (only && server !== only) return
@@ -305,7 +305,13 @@ function crowds(quest?: string, only?: string, load?: Load, now = Date.now()) {
     if (quest && quest === theirQuest) c.siblings++
     result.set(server, c)
   }
-  for (const { run, quest: theirQuest } of work()) count(run.server, run.started, theirQuest)
+  for (const { run, quest: theirQuest } of work()) {
+    if (resuming && run.server === only && run.thread === resuming) continue
+    // Once answered, a paused Angel still needs a slot before we send the answer.
+    if (theirQuest && run.server === "beta-gods" && get("quest", theirQuest)?.questions?.some(
+      q => q.thread === run.thread && q.state === "answered" && !q.sent)) continue
+    count(run.server, run.started, theirQuest)
+  }
   for (const hold of reserved) count(hold.server, undefined, hold.quest)
   return result
 }
@@ -314,6 +320,15 @@ export function reserve(server: string, questId?: string): () => void {
   const r = { server, quest: questId }
   reserved.add(r)
   return () => void reserved.delete(r)
+}
+
+/** Answering an Angel restarts the provider. Count its slot only once. */
+export function reserveAnswer(s: Server, thread: string): (() => void) | undefined {
+  if (!forGods(s)) return () => {}
+  const latest = get("server", s.id)
+  if (!latest || !forGods(latest) || latest.ssh !== s.ssh ||
+      !room(latest, undefined, crowds(undefined, s.id, latest.load, Date.now(), thread).get(s.id) ?? emptyCrowd)) return
+  return reserve(s.id)
 }
 
 const starts = new Map<string, { now: number; next: (() => void)[] }>()
@@ -340,6 +355,16 @@ function serverHeadroom(s: Server, quest?: string, occupancy?: Crowd, now = Date
   const headroom = memoryHeadroom(l)
   if (headroom < 0 || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB)) return undefined
   const c = occupancy ?? crowd(s.id, quest, l)
+  // Two simultaneous 2.1 GiB compiler processes exhausted the 5 GiB review home.
+  // T3 and OpenCode share this small home. Reserve their baseline once and
+  // keep room for each turn's peak even after startup readings stabilize.
+  if (forGods(s)) {
+    const peak = 1.75
+    if ((c.agents + 1) * 2.25 + 0.85 > l.totalGb && c.agents > 0) return undefined
+    const available = Math.min(headroom - c.memoryPending * peak, l.totalGb - 0.85 - c.agents * peak)
+    if (available < peak) return undefined
+    return { l, memHead: available, siblings: c.siblings }
+  }
   return { l, memHead: headroom - c.memoryPending * AGENT_GB, siblings: c.siblings }
 }
 
