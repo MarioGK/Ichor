@@ -125,7 +125,7 @@ function confirmCopy(action: PendingAction): {
         person: action.email,
         intended: action.role === "owner" ? "Owner (when they sign in)" : "Member (when they sign in)",
         consequence: action.role === "owner"
-          ? `They will see all shared history in ${action.projectName} from the first message, manage Members, cancel Member invitations, answer questions, and approve releases.`
+          ? `They will see all shared history in ${action.projectName} from the first message, answer all project questions alongside the global owner (including sensitive questions), approve releases, and manage Members (inviting, removing, and cancelling Member invitations).`
           : `They will see all shared history in ${action.projectName} from the first message and work on shared quests, without keys or access to other Gods.`,
       }
     case "role":
@@ -136,7 +136,7 @@ function confirmCopy(action: PendingAction): {
             danger: false,
             person: action.person,
             intended: "Owner",
-            consequence: `They will immediately be able to invite and remove Members, cancel Member invitations, answer questions, and approve releases in ${action.projectName}.`,
+            consequence: `They will immediately be able to answer all project questions alongside the global owner (including sensitive questions), approve releases, and manage Members (inviting, removing, and cancelling Member invitations) in ${action.projectName}.`,
           }
         : {
             title: "Change to Member?",
@@ -144,7 +144,7 @@ function confirmCopy(action: PendingAction): {
             danger: true,
             person: action.person,
             intended: "Member",
-            consequence: `They will immediately lose Owner powers in ${action.projectName}, including managing Members, answering Owner questions, and approving releases. They keep Member access.`,
+            consequence: `They will immediately lose Owner powers in ${action.projectName}, including answering all project questions (including sensitive questions), approving releases, and managing Members. They keep Member access.`,
           }
     case "remove":
       return {
@@ -346,54 +346,82 @@ export function PeopleView({
 
   const dialog = pending ? confirmCopy(pending) : undefined
 
-  return <Section>
+  return <Section wide>
     <Own s={S.people} p={p} role={viewRole}>
       <div className="people-guide">
-        <p><strong>Shared history:</strong> Everyone here sees the same chat from the first message and the same quests.</p>
-        <p><strong>Member:</strong> Can participate and edit shared quests here, with no keys or access to other Gods.</p>
-        <p><strong>Project Owner:</strong> Member access plus inviting or removing Members, cancelling Member invitations, answering questions, and approving releases in this project.</p>
-        <p><strong>Global owner only:</strong> Only the permanent global owner can invite, promote, demote, or remove Owners. The permanent global owner cannot be demoted or removed.</p>
+        <p className="people-guide-summary">Owners answer all questions including sensitive ones, approve releases and manage Members.</p>
+        <details className="people-guide-details">
+          <summary>Role details</summary>
+          <div className="people-guide-more">
+            <p><strong>Shared history:</strong> Everyone here sees the same chat from the first message and the same quests.</p>
+            <p><strong>Member:</strong> Works on shared quests here, with no keys or access to other Gods.</p>
+            <p><strong>Project Owner:</strong> Includes Member access, inviting or removing Members, and cancelling Member invitations—scoped to this project only.</p>
+            <p><strong>Global owner only:</strong> Only the global owner can invite, assign, change, or remove Owners. The global owner is permanent and cannot be demoted or removed.</p>
+          </div>
+        </details>
       </div>
       {actionError && <p className="st-note" data-bad="" role="alert">{actionError}</p>}
       <ul className="st-list people-section">
         {rows.map(r => {
-          const presence = r.isHere ? "Here now" : ""
-          const detailParts = r.isGlobalOwner
-            ? ["Permanent global owner", r.email, presence, "Cannot be demoted or removed"]
-            : [r.email, presence]
-          const detail = detailParts.filter(Boolean).join(" · ")
+          const personName = r.name || r.email || "this person"
           const roleLabel = r.role === "owner" ? "Owner" : r.role === "member" ? "Member" : undefined
+          const editableRole = canChangeRole(r)
+          const removable = canRemove(r)
           return <li
             key={r.id}
+            className="people-row"
             data-person={r.id}
             data-role={r.role}
             data-protected={r.isProtected || undefined}
             data-global-owner={r.isGlobalOwner || undefined}
           >
-            <Person id={r.id} />
+            <span className="people-avatar"><Person id={r.id} /></span>
             <span className="st-grow people-identity">
               <span className="people-name-row">
                 <b>{r.name || "Somebody"}{r.id === liveMe?.id && " (you)"}</b>
-                {roleLabel && <Tag tone={r.role === "owner" ? "wait" : "calm"} shape="none">{r.isGlobalOwner ? "Owner · Permanent" : roleLabel}</Tag>}
               </span>
-              {detail && <small>{detail}</small>}
+              {(r.email || r.isHere) && <span className="people-meta">
+                {r.email && <span className="people-email">{r.email}</span>}
+                {r.isHere && <span className="people-presence"><span className="people-presence-dot" aria-hidden="true" />Here now</span>}
+              </span>}
             </span>
-            {(canChangeRole(r) || canRemove(r)) && <div className="people-actions">
-              {canChangeRole(r) && <Button
-                disabled={busy}
-                onClick={() => setPending({
-                  kind: "role",
-                  userId: r.id,
-                  person: personLabel(r.name, r.email),
-                  currentRole: r.role!,
-                  nextRole: r.role === "owner" ? "member" : "owner",
-                  project: p.id,
-                  projectName: p.name,
-                  peopleRev: p.peopleRev ?? 0,
-                  snapshot,
+            {(editableRole || roleLabel) && <div className="people-role-col">
+              {editableRole ? <div
+                className="people-role-group"
+                role="group"
+                aria-label={`Role for ${personName}`}
+              >
+                {(["member", "owner"] as const).map(roleOption => {
+                  const selected = r.role === roleOption
+                  const label = roleOption === "owner" ? "Owner" : "Member"
+                  return <button
+                    key={roleOption}
+                    type="button"
+                    className="people-role-choice"
+                    aria-pressed={selected}
+                    aria-label={selected ? undefined : `Make ${roleOption}`}
+                    data-role-option={roleOption}
+                    disabled={busy}
+                    onClick={() => {
+                      if (selected || busy) return
+                      setPending({
+                        kind: "role",
+                        userId: r.id,
+                        person: personLabel(r.name, r.email),
+                        currentRole: r.role!,
+                        nextRole: roleOption,
+                        project: p.id,
+                        projectName: p.name,
+                        peopleRev: p.peopleRev ?? 0,
+                        snapshot,
+                      })
+                    }}
+                  >{label}</button>
                 })}
-              >{r.role === "owner" ? "Make member" : "Make owner"}</Button>}
-              {canRemove(r) && <Button
+              </div> : <Tag tone={r.role === "owner" ? "wait" : "calm"} shape="none">{r.isGlobalOwner ? <>Owner · Permanent<span className="sr-only"> global owner, cannot be demoted or removed</span></> : roleLabel}</Tag>}
+            </div>}
+            {removable ? <div className="people-remove">
+              <Button
                 kind="danger"
                 asksFirst={false}
                 disabled={busy}
@@ -406,25 +434,32 @@ export function PeopleView({
                   projectName: p.name,
                   snapshot,
                 })}
-              >Take out</Button>}
-            </div>}
+              >Take out</Button>
+            </div> : canManage && <div className="people-remove people-remove-empty" aria-hidden="true" />}
           </li>
         })}
         {invites.map(inv => <li
           key={inv.email}
+          className="people-row people-row-invite"
           data-invite={inv.email}
           data-role={inv.role}
           data-protected={inv.isProtected || undefined}
         >
-          <Person id={inv.email} />
+          <span className="people-avatar"><Person id={inv.email} /></span>
           <span className="st-grow people-identity">
             <span className="people-name-row">
               <b>{inv.email}</b>
-              <Tag tone={inv.role === "owner" ? "wait" : "calm"} shape="none">{inv.role === "owner" ? "Owner" : "Member"}</Tag>
             </span>
-            <small>Invited as {inv.role === "owner" ? "Owner" : "Member"} · has not signed in yet{inv.isProtected ? " · only the global owner can cancel" : ""}</small>
+            <span className="people-meta">
+              <span>Invited as {inv.role === "owner" ? "Owner" : "Member"}</span>
+              <span className="people-meta-note">Has not signed in yet</span>
+              {inv.isProtected && <span className="people-meta-note">Only the global owner can cancel</span>}
+            </span>
           </span>
-          {canUninvite(inv) && <div className="people-actions">
+          <div className="people-role-col">
+            <Tag tone={inv.role === "owner" ? "wait" : "calm"} shape="none">{inv.role === "owner" ? "Owner · Pending" : "Member · Pending"}</Tag>
+          </div>
+          {canUninvite(inv) ? <div className="people-remove">
             <Button
               kind="danger"
               asksFirst={false}
@@ -438,7 +473,7 @@ export function PeopleView({
                 snapshot,
               })}
             >Take back</Button>
-          </div>}
+          </div> : canManage && <div className="people-remove people-remove-empty" aria-hidden="true" />}
         </li>)}
       </ul>
     </Own>

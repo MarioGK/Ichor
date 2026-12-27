@@ -46,11 +46,13 @@ async function flow(page: Page | PageHandle, width: number, read: () => Roster) 
   await wait(`!!document.querySelector('${add} input[type=email]:enabled')`, "invitation ready")
   await wait(`innerWidth === ${width} && !!document.querySelector('[data-person="owner"][data-role="owner"]') &&
     !document.querySelector('[data-person="owner"] button[aria-pressed]')`, "viewport and permanent owner")
-  // Check the visible explanation on arrival, before Add scrolls the roster away.
-  const guide = await page.eval<string>(`[...document.querySelectorAll('.st-main [data-setting="people"] .people-guide p')]
-    .filter(p => p.getClientRects().length && getComputedStyle(p).visibility === "visible")
-    .map(p => p.textContent).join(" ")`)
-  check([/answer/i, /\b(all|every)\b[^.]*question/i, /sensitive/i, /approv/i, /release/i, /manage|invit/i, /member/i].every(re => re.test(guide)), "Missing role consequences: " + guide)
+  async function checkGuide() {
+    const guide = await page.eval<string>(`[...document.querySelectorAll('.st-main [data-setting="people"] .people-guide p')]
+      .filter(p => p.getClientRects().length && getComputedStyle(p).visibility === "visible")
+      .map(p => p.textContent).join(" ")`)
+    check([/answer/i, /\b(all|every)\b[^.]*question/i, /sensitive/i, /approv/i, /release/i, /manage|invit/i, /member/i].every(re => re.test(guide)), "Missing role consequences: " + guide)
+  }
+  await checkGuide() // Before Add scrolls the roster away.
   await page.eval(`(() => {
     const e = document.querySelector('${add} input[type=email]')
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(e, ${q(invitee.email)})
@@ -58,6 +60,7 @@ async function flow(page: Page | PageHandle, width: number, read: () => Roster) 
   })()`)
   await activate(add, "Add")
   await selected("member")
+  await checkGuide() // The explanation must survive the roster update.
   const bad = await page.eval<string[]>(AUDIT)
   check(!bad.length, bad.join(", "))
 
