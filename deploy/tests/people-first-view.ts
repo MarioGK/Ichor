@@ -95,7 +95,7 @@ async function inspect(page: Page | PageHandle, width: number, height: number, o
   const wait = (expr: string, what: string) => wk ? page.waitFor(expr, what) : page.waitFor(expr, { label: what, timeout: 25_000 })
   let loadingError: unknown
   try {
-    await wait(`!!document.querySelector('.st-main [data-person="rafael"] .people-role-group')`, "Rafael roster")
+    await wait(`!!document.querySelector('.st-main [data-person="rafael"]')`, "Rafael roster")
     // WebKit's eval does not await promises. Poll a flag after layout, fonts and the entry transition.
     await page.eval(`void (() => {
       document.body.offsetHeight
@@ -127,8 +127,17 @@ async function inspect(page: Page | PageHandle, width: number, height: number, o
     throw new Error("Expected closed native Role details")
   async function audit() {
     const bad = await page.eval<string[]>(AUDIT)
-    if (await page.eval(`[...document.querySelectorAll(".people-guide, .people-guide *, .people-row, .people-role-group")]
-      .some(e => e.clientWidth && e.scrollWidth > e.clientWidth + 1)`)) bad.push("overflow in guide or roster")
+    // The rotated summary arrow extends into the guide padding. Check the outer
+    // guide, its text and any clipping boxes, without counting that paint twice.
+    bad.push(...await page.eval<string[]>(`[...document.querySelectorAll(".people-guide, .people-guide *, .people-row, .people-role-group")]
+      .filter(e => e.clientWidth && e.scrollWidth > e.clientWidth + 1)
+      .filter(e => {
+        if (!e.matches("details, summary") || getComputedStyle(e).overflowX !== "visible") return true
+        const range = document.createRange(), box = e.getBoundingClientRect()
+        range.selectNodeContents(e)
+        return [...range.getClientRects()].some(r => r.width && (r.left < box.left - 1 || r.right > box.right + 1))
+      })
+      .map(e => (e.className || e.tagName) + " overflow: " + e.scrollWidth + " > " + e.clientWidth)`))
     if (bad.length) throw new Error(bad.join(", "))
   }
   await audit()
