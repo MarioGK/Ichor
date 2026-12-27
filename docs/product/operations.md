@@ -70,7 +70,7 @@ Verified repair references from repository history are Q17 for capacity (builder
 
 ## Track first estimate reliability
 
-From the repository root, run `bun deploy/eta-reliability.ts [--json] [--as-of ISO] [--historical-only]`. Omit the brackets when choosing options. Use `--help` for usage.
+From the repository root, run `bun deploy/eta-reliability.ts [--json] [--as-of ISO] [--historical-only]`. Omit the brackets when choosing options. An unknown option prints usage on stderr and exits with status 2.
 
 - Run `bun deploy/eta-reliability.ts` in Ichor’s existing authorized server environment. The [trusted store reader](../../deploy/eta-real.ts) reads across workspaces at one cutoff. Ordinary API exports omit private observations. If access is unavailable or capture fails partway, record the failure, restore authorized access and retry. Never report a failed capture as zero deliveries. Keep credentials and raw records private.
 - Save the sanitized `--json` output. To repeat the comparison, pass the recorded cutoff to `--as-of` as an ISO timestamp with time zone. Invalid or future cutoffs are rejected. Later displays, actions and finishes cannot count at that cutoff.
@@ -78,7 +78,7 @@ From the repository root, run `bun deploy/eta-reliability.ts [--json] [--as-of I
 
 ### Read the three sources separately
 
-1. **Historical observations.** Check the source digest against the [manifest](../../deploy/eta-evidence.json). The [Q52 audit](#audit-first-estimates-against-delivery-logs) has 64 quests, 0 observed first estimates, 53 reconstructed and 11 missing, with 0 verified completions. Its projected cutoff and renumbered IDs cannot identify real releases or quests.
+1. **Historical observations.** The [manifest](../../deploy/eta-evidence.json) pins the original snapshot bytes. Compare `historicalAudit.sourceDigest` across reruns to check that the projected evidence and repair references are unchanged. The [Q52 audit](#audit-first-estimates-against-delivery-logs) has 64 quests, 0 observed first estimates, 53 reconstructed and 11 missing, with 0 verified completions. Its projected cutoff and renumbered IDs cannot identify real releases or quests.
 2. **Historical replay.** Q54’s [paired replay](../../deploy/eta-paired.ts) compares the same eligible rows per bound in a chronological holdout, using only information available at prediction time. Record the split. Reconstructed estimates and unverified delivery markers are exploratory proxies. They establish neither what the owner saw nor a verified finish. The [completion simulations](delivery.md#compare-estimates-and-completion-time) also cannot establish live improvement.
 3. **Subsequent real deliveries.** Count each quest once using the immutable [first observation](../../src/first-eta.ts). Match its original issuance time and estimator version to [verified activation evidence](../../src/eta-release.ts). Record the activation time and release reference. A later revision, restart or finish across a release never changes the cohort. The legacy `eta-1` label alone cannot locate the Q54 change. Leave ambiguous versions and activation gaps unscored.
 
