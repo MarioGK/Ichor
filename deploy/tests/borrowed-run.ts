@@ -33,6 +33,7 @@ try {
     load: { at: Date.now(), online: true, cores: 4, load1: 0, freeGb: 8, totalGb: 16, diskGb: 100 } })
   const thread = "mcp:former", at = Date.now() - 10_000
   let cleared = false, settled = false, receipt = true
+  let runCount = 2
   let dirty = false, queued = false, race = false, siblingRace = false
   const read = () => get("task", "repair") as KeptTask
   const reply = (out: string) => ({ ok: true, out, err: "" })
@@ -46,7 +47,7 @@ try {
     }
     if (script.includes("@cleared")) return reply(receipt && !queued && env.COMMIT === tip && env.WORK === root ? "@cleared 0123456789abcdef" : "")
     if (script.includes("@terminal")) return reply(queued || cleared ? "" : "@terminal 0123456789abcdef")
-    if (script.includes("thread show")) return reply(JSON.stringify({ thread: { threadId: thread, branch, status: "completed", settled, worktreePath: root }, messages: [] }))
+    if (script.includes("thread show")) return reply(JSON.stringify({ thread: { threadId: thread, branch, runCount, status: "completed", settled, worktreePath: root }, messages: [] }))
     if (script.includes("@writer")) return reply(`@writer ${"a".repeat(64)} ${dirty ? "changed" : "clean"} ${tip}`)
     return { ok: false, out: "", err: "Unexpected worker command" }
   }
@@ -154,4 +155,20 @@ try {
   assert.equal(read().tries, 1)
   assert.ok(read().run)
   console.log("Uncertain submissions, new branches, parked changes, a dirty checkout, queued work and a concurrent retry stayed protected.")
+  race = false
+  const reused = seed("delta")
+  const first = get("task", "original")!
+  const history = save("quest", { ...reused.q, agents: [{ ...reused.q.agents![0]!, ended: first.run!.ended }] } as Kept) as Kept
+  const latest = { ...reused.owner, run: { ...reused.owner.run!, seenCount: 1, seen: "first" }, proved: tip } as KeptTask
+  const offer = save("task", { ...reused.t, parked: { ...reused.t.parked!, unsentRepair: true },
+    run: { ...reused.t.run!, seenCount: 1, seen: "first" } } as KeptTask) as KeptTask
+  save("task", latest)
+  assert.equal(await detachBorrowedRun(p, history, offer), false, "The first and second receipts must agree on the commit")
+  save("task", { ...first, commit: tip, proved: tip } as KeptTask)
+  runCount = 3
+  assert.equal(await detachBorrowedRun(p, history, offer), false, "Unaccounted later turn")
+  runCount = 2
+  assert.equal(await detachBorrowedRun(p, history, offer), true, "A completed proof repair reused the original builder's thread")
+  assert.equal(read().run, undefined)
+  console.log("Two completed turns on a shared branch allowed the next unsent repair. A third turn or different tip blocked it.")
 } finally { rmSync(home, { recursive: true, force: true }) }
