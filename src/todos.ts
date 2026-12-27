@@ -108,10 +108,28 @@ export function pendingWish(t: Todo) {
   return t.pendingWish && t.state === "open" && t.touched === undefined && !t.when
 }
 
+// A quest or a direct answer can resolve a whole chain of clarifications.
+function includeClarifiedWishes(project: string, sources: Set<string>) {
+  for (const id of sources) {
+    const m = get("message", id)
+    const question = m?.re?.message && get("message", m.re.message)
+    if (!m || m.project !== project || !isOwnerNote(m) || !question || question.project !== project ||
+        question.from !== "god" || !question.asks) continue
+    const original = /^reply-(.+)-\d+$/.exec(question.id)?.[1]
+    if (original) sources.add(original)
+  }
+}
+
 export function releaseWishes(project: string, sources: Set<string>) {
   if (!sources.size) return
+  const answered = new Set<string>()
+  for (const id of sources) {
+    const outcome = get("message", id)?.became
+    if (outcome?.kind === "answer" && outcome.replyId && get("message", outcome.replyId)?.asks === false) answered.add(id)
+  }
+  includeClarifiedWishes(project, answered)
   for (const t of projectTodos(project)) {
-    if (pendingWish(t) && t.from && sources.has(t.from)) {
+    if (pendingWish(t) && t.from && (sources.has(t.from) || answered.has(t.from))) {
       closeTodoWakeNotes(t.id, "Wish handled")
       remove("todo", t.id)
     }
@@ -132,15 +150,7 @@ export function handOffQuestWishes(project: string, posted?: readonly Quest[]) {
   if (!quests.length) return
   const todos = projectTodos(project)
   const sources = new Set(todos.some(pendingWish) ? quests.flatMap(q => q.notes ?? []) : [])
-  // A clarification can post the quest from the owner's reply alone.
-  for (const id of sources) {
-    const m = get("message", id)
-    const question = m?.re?.message && get("message", m.re.message)
-    if (!m || m.project !== project || !isOwnerNote(m) || !question || question.project !== project ||
-        question.from !== "god" || !question.asks) continue
-    const original = /^reply-(.+)-\d+$/.exec(question.id)?.[1]
-    if (original) sources.add(original)
-  }
+  includeClarifiedWishes(project, sources)
   for (const t of todos) {
     if (t.state !== "open" || t.by !== "god" || !t.from || t.touched !== undefined || t.when) continue
     if (!(t.pendingWish && sources.has(t.from)) && !postedWish(project, t.from, t.text, quests)) continue
