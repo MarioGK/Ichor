@@ -12,7 +12,7 @@ delete process.env.TS_KEY_FILE
 try {
   assert(await Bun.file(join(import.meta.dir, "../../src/ichor-typecheck.ts")).exists(), "Ichor lacks independent Git commit and tree verification")
   const { sameGitObjectFormat: same, runIchorTypecheck: check, validIchorTypecheck: valid } = await import("../../src/ichor-typecheck.ts")
-  const { save } = await import("../../src/store.ts")
+  const { save, show } = await import("../../src/store.ts")
   const { byAgent } = await import("../../src/servers.ts")
   const p = save("project", { id: "ids", name: "Ichor", url, branch: "main", rule: "any", servers: [], push: "ask",
     models: { god: "", leader: "", party: "", judge: "", helper: "" } })
@@ -87,6 +87,30 @@ try {
     assert("wait" in await check(p, on, commit, tree))
     edit = answer => invalid(answer).replace("@tree " + tree, "@tree " + other)
     assert("wait" in await check(p, on, commit, tree))
+    const rental = save("server", { id: "a37-test", ssh: null, on: true,
+      rented: { project: p.id, instance: "test", made: 1, state: "awake" } })
+    show("server", { ...on, load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100 } })
+    const worker = byAgent.run
+    const workers: string[] = []
+    byAgent.run = async (server, ...args) => {
+      if (args[1].CMD) workers.push(server.id)
+      if (server.id === rental.id && args[1].CMD) return { ok: false, out: "", err: "worker disconnected" }
+      return worker(server, ...args)
+    }
+    edit = answer => answer
+    const retried = await check(p, rental, commit, tree)
+    assert.deepEqual(workers, [rental.id, on.id])
+    assert("now" in retried && retried.now?.server === on.id && valid([retried], commit, tree))
+    edit = answer => answer.replace("@tree " + tree, "@tree " + other)
+    assert("wait" in await check(p, rental, commit, tree))
+    workers.length = 0
+    assert("wait" in await check(p, on, commit, tree))
+    assert.deepEqual(workers, [on.id])
+    byAgent.run = worker
+    edit = invalid
+    const diagnostic = await check(p, rental, commit, tree)
+    assert("now" in diagnostic && diagnostic.state === "bad" && diagnostic.now?.server === rental.id)
+    console.log("Incomplete rental compiler result retried once on an owned worker. Wrong tree rejected, real diagnostics preserved.")
     console.log(width, "hex digits confirmed, mixed or stale evidence rejected, configuration failures bound to checkout")
   }
   delete byAgent.run
