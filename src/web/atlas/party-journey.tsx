@@ -284,8 +284,7 @@ function Journey({
 
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const rafRef = useRef<number | null>(null)
-  const previous = useRef({ road, leg: journey.leg, slot, feet: [...feet], width, height, z })
-  const walkFromRef = useRef<{ slot: number; feet: number[]; road: string; z: number } | null>(null)
+  const previous = useRef({ road, leg: journey.leg, slot, width, height, z })
 
   const sameGeometry = previous.current.road === road
     && previous.current.leg === journey.leg
@@ -298,26 +297,21 @@ function Journey({
     && previous.current.slot <= end
     && previous.current.slot !== slot
 
-  const fromSnap = walk ? {
-    slot: previous.current.slot,
-    feet: previous.current.feet.length === feet.length ? [...previous.current.feet] : feet.map(() => previous.current.slot),
-    road,
-    z,
-  } : null
-
-  const applyOffsets = useCallback((leadPct: number, memberPcts: readonly number[]) => {
+  const applyOffsets = (leadPct: number) => {
     const btn = buttonRef.current
-    if (!btn) return
+    if (!btn || !Number.isFinite(leadPct)) return
     const leadPt = pointAtPct(roadTable, leadPct)
     const nodes = btn.querySelectorAll<HTMLElement>(":scope > .atlas-traveler")
     for (let i = 0; i < nodes.length; i++) {
-      const mp = memberPcts[i] ?? leadPct
+      // Keep the spacing reserved by partyLayout throughout the walk.
+      const mp = leadPct + ((feet[i] ?? slot) - slot)
+      nodes[i]!.dataset.foot = mp.toFixed(3)
       const pt = pointAtPct(roadTable, mp)
       const dx = (pt.x - leadPt.x) * z
       const dy = (pt.y - leadPt.y) * z
       nodes[i]!.style.translate = `${dx.toFixed(2)}px ${dy.toFixed(2)}px`
     }
-  }, [roadTable, z])
+  }
 
   const stopRaf = useCallback(() => {
     if (rafRef.current !== null) {
@@ -327,13 +321,15 @@ function Journey({
   }, [])
 
   useLayoutEffect(() => {
-    walkFromRef.current = fromSnap
-    previous.current = { road, leg: journey.leg, slot, feet: [...feet], width, height, z }
-    if (!walk) {
-      stopRaf()
-      const btn = buttonRef.current
-      if (btn) delete btn.dataset.walking
-      applyOffsets(slot, feet)
+    previous.current = { road, leg: journey.leg, slot, width, height, z }
+    stopRaf()
+    const btn = buttonRef.current
+    if (!btn) return
+    // The new crew can be painted before transitionrun fires.
+    if (walk) applyOffsets(parseFloat(getComputedStyle(btn).offsetDistance))
+    else {
+      delete btn.dataset.walking
+      applyOffsets(slot)
     }
   })
 
@@ -349,37 +345,20 @@ function Journey({
 
   const startTrack = () => {
     stopRaf()
-    const from = walkFromRef.current
     const btn = buttonRef.current
-    if (!from || !btn || from.road !== road || from.z !== z || from.slot === slot) return
-    const span = slot - from.slot
+    if (!btn) return
     const tick = () => {
-      const live = parseFloat(getComputedStyle(btn).offsetDistance)
-      if (!Number.isFinite(live)) {
-        rafRef.current = null
-        applyOffsets(slot, feet)
-        return
-      }
-      const t = Math.max(0, Math.min(1, (live - from.slot) / span))
-      const liveFeet = feet.map((target, i) => {
-        const startFoot = from.feet[i] ?? from.slot
-        return startFoot + (target - startFoot) * t
-      })
-      applyOffsets(live, liveFeet)
-      if (btn.hasAttribute("data-walking")) {
-        rafRef.current = requestAnimationFrame(tick)
-      } else {
-        rafRef.current = null
-        applyOffsets(slot, feet)
-      }
+      if (!btn.hasAttribute("data-walking")) return
+      applyOffsets(parseFloat(getComputedStyle(btn).offsetDistance))
+      rafRef.current = requestAnimationFrame(tick)
     }
-    rafRef.current = requestAnimationFrame(tick)
+    tick()
   }
 
   const finishWalk = () => {
     stopRaf()
     if (buttonRef.current) delete buttonRef.current.dataset.walking
-    applyOffsets(slot, feet)
+    applyOffsets(slot)
     if (arriving && journey.leg === "home" && journey.confirmed) {
       onSettled(id)
     }
@@ -726,7 +705,7 @@ export function Journeys({
       cityId: item.cityId,
       road: item.road,
       leg: item.journey.leg,
-      crew: item.travelers.length,
+      crew: item.travelers.length - 1,
       checkpoint: item.journey.checkpoint,
     }))
 
