@@ -165,7 +165,8 @@ async function checkTransport(r: Run) {
   const messages: string[] = []
   const ok = (value: unknown) => ({ ok: true, err: "", out: JSON.stringify(value) })
   byAgent.run = async (_, script, env, input) => {
-    if (script.includes("python3 -I -c")) {
+    // A direct thread show can also run Python to read provider activity.
+    if (script.includes('python3 -I -c "$READER"')) {
       inputs.push(JSON.parse(input))
       if (hold) {
         reading.resolve()
