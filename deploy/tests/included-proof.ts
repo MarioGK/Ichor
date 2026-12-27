@@ -39,6 +39,12 @@ try {
   assert.deepEqual(plan.wants.map(w => w.before), [true, true])
   const mixed = planProveAll([{ id: "q", tasks, comparisonMain: base }], j)
   assert.deepEqual(mixed.bases, [base, main], "A verified quest base must not replace main for a pending task")
+  const blocked = planProveAll([{ id: "q", tasks, comparisonMain: "" }], j)
+  assert.deepEqual(blocked.bases, ["", ""], "An unverified range cannot bypass a missing comparison")
+  const followUp = { ...tasks[1]!, base: main }
+  const verified = planProveAll([{ id: "q", tasks: [tasks[0]!, followUp], comparisonMain: "" }], j)
+  assert.deepEqual(verified.bases, ["", main], "Only the task verified to fork from its saved base can proceed")
+  assert.deepEqual(verified.wants.map(w => w.before), [true, true])
   console.log("Already shipped feature compared with its original base, pending follow-up compared with current main.")
 } finally {
   rmSync(cwd, { recursive: true, force: true })

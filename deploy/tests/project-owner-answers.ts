@@ -109,7 +109,7 @@ try {
     assert.equal(receipt.value_hash, oa.contentHash(text.trim()))
     if (winner === scoped) {
       assert.equal(receipt.action, "project.answer")
-      assert.equal(oa.directAnswerActor(answer.ownerAction!), undefined)
+      assert.equal(oa.directAnswerActor(answer.ownerAction!, get("quest", target.quest)!, answer, text.trim()), undefined)
       assert.equal(oa.verifiedQuestAnswer(target.quest, target.question), undefined)
     }
     const before = sent.length

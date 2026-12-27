@@ -12,6 +12,7 @@ import type { Quest, Question, QuestionPart } from "../../types.ts"
 import { activeAnswer } from "../answer-session.ts"
 import { liveSnapshot, useMe, useProject, type State } from "../live.ts"
 import { isOwner } from "../../rights.ts"
+import { readerKey } from "../reply-draft.ts"
 import { useAnswerEditor, useAnswerState, type AnswerState } from "./answer-editor.ts"
 import { Icon } from "../icons.tsx"
 import { feel } from "../effects/feel.ts"
@@ -173,7 +174,7 @@ function discardDraft(questionId: string) {
   writeStorage(PARTS_PREFIX + questionId, undefined)
 }
 
-function getStoredPicks(questionId: string): Record<number, string[]> {
+export function getStoredPicks(questionId: string): Record<number, string[]> {
   const mem = picksStore.get(questionId)
   if (mem) return mem
   const raw = readStorage(PICKS_PREFIX + questionId)
@@ -189,7 +190,7 @@ function getStoredPicks(questionId: string): Record<number, string[]> {
   return {}
 }
 
-function setStoredPicks(questionId: string, next: Record<number, string[]>) {
+export function setStoredPicks(questionId: string, next: Record<number, string[]>) {
   const hasAny = Object.values(next).some(arr => arr.length > 0)
   if (hasAny) {
     picksStore.set(questionId, next)
@@ -260,8 +261,18 @@ export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps)
   return <AnswerCard key={draftId} {...props} draftId={draftId} person={me?.id} />
 })
 
+// Keep the same editor mounted when the last character of a restored draft is erased.
+const scopedOwnerDrafts = new Set<string>()
 export function questionDraftKey(id: string, person?: string) {
-  return person ? JSON.stringify([person, id]) : id
+  if (person === "owner") {
+    const scoped = JSON.stringify([person, id])
+    if (scopedOwnerDrafts.has(scoped)) return scoped
+    if ([DRAFT_PREFIX, PICKS_PREFIX, PARTS_PREFIX].some(prefix => readStorage(prefix + scoped) !== undefined)) {
+      scopedOwnerDrafts.add(scoped)
+      return scoped
+    }
+  }
+  return person ? readerKey(id, person) : id
 }
 
 const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId: string; person?: string }) {
@@ -314,7 +325,7 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
       discardDraft(draftId)
       editor.finish()
     }
-  }, [status, question.id])
+  }, [status, draftId])
   const inputId = useId()
   const isSecret = secretQuestion(question)
   const [busyTag, setBusyTag] = useState<string | null>(null)
