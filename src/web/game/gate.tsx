@@ -1,6 +1,5 @@
 /**
  * Gate title screen, first start, offline, new version, not found, empty scenes, Notices & Share.
- * The login and onboarding scenes use the same terrain and fort as the atlas.
  */
 import { useEffect, useRef, useState } from "react"
 import type { Project } from "../../types.ts"
@@ -14,8 +13,6 @@ import { signInHref } from "../where.ts"
 import { SvgArt } from "./art.tsx"
 import { Button, pushToast, Tag } from "./kit.tsx"
 import { uiIcon, type SigilTone } from "./sigil/icons.ts"
-import { pixelFort } from "../atlas/pixel-fort.ts"
-import { PixelTerrain } from "../atlas/pixel-terrain.tsx"
 import { emptyScene, type EmptySceneName } from "./sigil/world.ts"
 import { ConnectionBar, connectionReason } from "./connection.tsx"
 import "./gate.css"
@@ -26,12 +23,7 @@ const TITLE_SENTENCE = "Say what you want. Your God gets it built, tested and li
 export const useArtTone = (): SigilTone => "dark"
 
 function WelcomeScene() {
-  return (
-    <div className="gt-citadel" aria-hidden="true">
-      <PixelTerrain width={412} height={180} seed="home" />
-      <SvgArt svg={pixelFort(-1, 5, "run")} />
-    </div>
-  )
+  return <SceneArt kind="first-start" tone={useArtTone()} />
 }
 
 function SceneArt({ kind, tone }: { kind: EmptySceneName; tone: SigilTone }) {
