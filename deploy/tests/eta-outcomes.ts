@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import type { Quest } from "../../src/types.ts"
 import type { Evidence } from "../eta-evidence.ts"
-import { auditRows } from "../eta-outcomes.ts"
+
+assert.ok(await Bun.file(new URL("../eta-outcomes.ts", import.meta.url)).exists(), "The ETA audit must resolve one outcome per quest")
+const { auditRows } = await import("../eta-outcomes.ts")
 
 type Fact = Evidence["facts"][string]
 type First = NonNullable<Fact["first"]>
