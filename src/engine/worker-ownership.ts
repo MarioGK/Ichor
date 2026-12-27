@@ -76,10 +76,21 @@ function stamp(p: Project, q: Kept, t: KeptTask) {
 
 function protectedElsewhere(p: Project, q: Kept, t: KeptTask, item: Candidate) {
   const tasks = all("task") as KeptTask[]
-  const index = collectStoreThreads({ projects: all("project"), quests: all("quest"), routines: all("routine"),
+  // Cleanup reserves even lost agents. Exclude only this attempt's own history
+  // from the competing-claims lookup, leaving the stored cleanup evidence intact.
+  const quests = all("quest").map(other => other.id !== q.id ? other : {
+    ...other, agents: other.agents?.filter(a => {
+      if (a.n !== t.n || a.role !== (t.role ?? "builder") || a.thread !== item.thread ||
+          a.server !== item.server || a.branch !== item.branch) return true
+      if (item.current && a.state === "running" && !a.ended) return false
+      if (item.obsolete && a.state === "lost" && a.ended) return false
+      return true
+    }),
+  })
+  const index = collectStoreThreads({ projects: all("project"), quests, routines: all("routine"),
     tasks: tasks.map(other => other.id === t.id ? { ...other, run: undefined } : other) })
   const owner = index.threadQuestMap.get(item.thread)
-  return (owner && owner.questId !== q.id) || index.activeRunIds.has(item.thread) ||
+  return (owner && owner.questId !== q.id) || index.blocked.has(item.thread) || index.activeRunIds.has(item.thread) ||
     index.godPresentIds.has(item.thread) || index.activeBranchesByProject.get(p.id)?.has(item.branch) ||
     index.unknownActiveBranchProjects.has(p.id) ||
     tasks.some(other => other.id !== t.id && (other.run?.thread === item.thread || other.parked?.thread === item.thread)) ||

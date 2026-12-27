@@ -24,7 +24,8 @@ const run = (thread: string, started: number): Run => ({ thread, started, branch
   server: server.id, link: "", model: "fixture" })
 const old = run("old", 300), current = run("current", 100)
 const q: Kept = { id: "quest", n: 30, project: p.id, title: "Build", goal: "Build", state: "working", at: 1,
-  round: 1, threads: ["old", "current"], agents: [{ ...old, role: "builder", n: 4, ended: 400, state: "lost" }] }
+  round: 1, threads: ["old", "current"], agents: [{ ...old, role: "builder", n: 4, ended: 400, state: "lost" },
+    { ...current, role: "builder", n: 4, state: "running" }] }
 const t: KeptTask = { id: "task", n: 4, quest: q.id, state: "running", title: "Build", role: "builder",
   tries: 2, after: [], brief: "Build", run: current }
 const folder = (id: string) => join(home, id)
@@ -88,6 +89,10 @@ try {
   const overlap = await inspect()
   assert.equal(overlap.state, "blocked")
   assert.equal(overlap.evidence.filter(e => e.active).length, 2)
+  save("quest", { ...q, questions: [{ id: "ask", n: 1, who: "task", task: t.n, thread: old.thread,
+    server: old.server, at: 401, parts: [], about: "other", kind: "asked", state: "open" }] })
+  assert.equal((await recover()).state, "blocked")
+  save("quest", q)
   assert.equal(backups + interrupts, 0)
   assert.equal(git(origin, "for-each-ref", "refs/ichor"), "")
   for (fault of ["project", "missing", "ownership", "resumed", "backup"]) {
