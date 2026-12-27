@@ -6,7 +6,7 @@ import { all, get } from "../store.ts"
 import { stepIsHeld } from "../stuck.ts"
 import type { Run, Task } from "../types.ts"
 import { builderRounds } from "./builder-rounds.ts"
-import { hasBegun, tasksOf, type Kept } from "./kept.ts"
+import { hasBegun, tasksOf, type Kept, type KeptTask } from "./kept.ts"
 import { readyTasks } from "./ready-tasks.ts"
 
 type Attempt = {
@@ -63,10 +63,12 @@ function dispatch() {
 
     for (const tier of [priority, ordinary]) {
       const groups = tier.filter(q => ids.has(q.id)).map(q => {
-        const tasks = tasksOf(q)
+        const tasks = tasksOf(q) as KeptTask[]
         return {
           quest: q.id,
-          active: tasks.filter(t => starting.has(t.id) || (t.state === "running" && t.run && !t.run.ended)).length,
+          // A submitted start can outlive the process that reserved its slot.
+          active: tasks.filter(t => starting.has(t.id) || (t.state === "waiting" && t.workerStart)
+            || (t.state === "running" && t.run && !t.run.ended)).length,
           tasks: readyTasks(tasks).filter(t => batch.has(t.id)).map(t => t.id),
         }
       })
