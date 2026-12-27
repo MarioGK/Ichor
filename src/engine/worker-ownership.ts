@@ -19,7 +19,13 @@ export type WriterEvidence = {
   saved?: string
   blocker?: string
 }
-type Report = { state: "owned" | "clear" | "blocked"; why: string; evidence: WriterEvidence[] }
+type Report = {
+  state: "owned" | "clear" | "blocked"
+  why: string
+  evidence: WriterEvidence[]
+  stop?: "denied" | "unconfirmed"
+  runId?: string
+}
 type Candidate = WriterEvidence & { obsolete?: boolean; current?: boolean }
 type Checked = {
   item: Candidate
@@ -29,8 +35,12 @@ type Checked = {
   fingerprint: string
   changed: boolean
   count: number
+  updated: number
 }
-type Detail = t3.ThreadShown & { latestRun?: { runId?: string; id?: string; status?: string } }
+type Detail = t3.ThreadShown & {
+  thread: { queuedMessageCount?: number; pendingMessageCount?: number; queuedMessages?: unknown[]; pendingMessages?: unknown[] }
+  latestRun?: { runId?: string; status?: string }
+}
 const recovering = new Set<string>()
 const awake = (s: Server, p: Project) => worker(s) && s.on && s.load?.online !== false &&
   (!s.rented || (s.rented.state === "awake" && s.rented.project === p.id))
@@ -71,7 +81,7 @@ function stamp(p: Project, q: Kept, t: KeptTask) {
     .map(s => [s.id, s.ssh, s.proxied, s.rented?.instance, awake(s, p)]).sort()
   return JSON.stringify([p.id, p.url, p.branch, p.archived, q.n, q.state, q.resuming, q.threads,
     q.agents?.filter(a => a.n === t.n).map(a => [a.thread, a.server, a.branch, a.role, a.started, a.ended, a.state]), q.lostTasks,
-    attemptKey(q, t), t.quest, t.n, t.state, t.workerStart, t.run, t.parked, hosts])
+    attemptKey(q, t), t.quest, t.n, t.state, t.workerStart, t.run, t.parked, t.providerRecovery, hosts])
 }
 
 function protectedElsewhere(p: Project, q: Kept, t: KeptTask, item: Candidate) {
@@ -97,12 +107,22 @@ function protectedElsewhere(p: Project, q: Kept, t: KeptTask, item: Candidate) {
     all("quest").some(other => other.id !== q.id && (other as Kept).threads?.includes(item.thread))
 }
 
-function safeStatus(th: Detail["thread"], active: boolean, runStatus?: string) {
-  if (runStatus && (active ? runStatus !== "running" :
-      !["completed", "interrupted", "cancelled", "failed", "stopped"].includes(runStatus))) return false
-  if (active && th.settled) return false
-  return checkQuiet({ ...th, settled: false, status: active ? "completed" : th.status },
-    { now: Date.now(), minAgeMs: -Infinity, minUpdatedMs: -Infinity, checkSnoozed: true }).ok
+async function exactRun(s: Server, d: Detail) {
+  const th = d.thread, active = th.status === "running"
+  if (th.pendingRequestCount !== 0 || th.pendingApprovalCount || th.queuedMessageCount || th.pendingMessageCount ||
+      [th.pendingRequests, th.pendingQuestionRequestIds, th.pendingApprovalRequestIds, th.queuedMessages, th.pendingMessages]
+        .some(list => list != null && (!Array.isArray(list) || list.length)) ||
+      !checkQuiet({ ...th, settled: false, status: active ? "completed" : th.status },
+        { now: Date.now(), minAgeMs: -Infinity, minUpdatedMs: -Infinity, checkSnoozed: true }).ok) return
+  if (active ? th.settled || !th.activeRunId : th.activeRunId !== null ||
+      !["completed", "interrupted", "cancelled", "failed", "stopped"].includes(th.status)) return
+  const id = active ? th.activeRunId : th.latestRunId ?? await t3.terminalWriter(s, th.threadId!, th.runCount!, th.status)
+  if (typeof id !== "string" || !id.trim() || (th.latestRunId != null && th.latestRunId !== id)) return
+  if (d.latestRun && (d.latestRun.runId !== id || d.latestRun.status !== th.status)) return
+  // A queued user turn can already be visible before the thread status advances.
+  const last = d.messages?.at(-1)
+  if (last?.role === "user" && last.runId !== id) return
+  return id
 }
 
 async function details(s: Server, id: string) {
@@ -120,15 +140,19 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
   refresh?: () => Promise<void>): Promise<Report> {
   const ids = records(q, t)
   const evidence: Candidate[] = [...ids.values()]
-  const blocked = (why: string): Report => ({ state: "blocked", why, evidence })
+  const claim: (KeptTask["providerRecovery"] & { runId?: string; stop?: string }) | undefined = t.providerRecovery
+  const provider = !!claim && !!t.run && claim.thread === t.run.thread && claim.started === t.run.started
+  let runId: string | undefined
+  const blocked = (why: string): Report => ({ state: "blocked", why, evidence, runId })
   const initial = stamp(p, q, t)
   function same() {
     const project = get("project", p.id), quest = get("quest", q.id), task = get("task", t.id)
     return !!project && !!quest && !!task && stamp(project, quest, task) === initial
   }
   const changed = "Worker assignment or task ownership changed."
-  const recover = mode === "recover"
+  const recover = mode === "recover" && !claim?.stop
   if (p.id !== q.project || t.quest !== q.id || !same()) return blocked(changed)
+  if (claim && !provider) return blocked(changed)
   if (recover && recovering.has(t.id)) return blocked("Recovery already in progress.")
   if (recover) recovering.add(t.id)
   try {
@@ -190,31 +214,36 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
         }
         if (!d || !th || !row || !row.projectId || th.projectId !== row.projectId || !branch.test(item.branch) ||
             th.branch !== item.branch || !th.worktreePath?.startsWith("/") || row.parentThreadId ||
-            row.status !== th.status || protectedElsewhere(p, q, t, item)) {
+            row.status !== th.status || Date.parse(row.updatedAt) > Date.parse(th.updatedAt) ||
+            ("activeRunId" in row && row.activeRunId !== th.activeRunId) ||
+            ("latestRunId" in row && th.latestRunId != null && row.latestRunId !== th.latestRunId) ||
+            protectedElsewhere(p, q, t, item)) {
           item.blocker = "Thread, project, branch, checkout or retention identity is uncertain."
           continue
         }
         const count = th.runCount ?? 0
-        const run = d.latestRun
-        const last = d.messages?.at(-1)?.runId
-        const runId = run?.runId ?? run?.id ?? (last?.endsWith(`:ordinal:${count}`) ? last : undefined)
         item.status = th.status
         item.active = th.status === "running"
-        item.runId = runId
-        if (!safeStatus(th, item.active, run?.status) || typeof runId !== "string" || !runId.trim() || !Number.isSafeInteger(count) || count < 1 ||
-            (item.current && count !== (t.run?.seenCount ?? 0) + 1) ||
+        item.runId = await exactRun(s, d)
+        if (!same()) return blocked(changed)
+        const claimed = provider && item.thread === claim?.thread
+        if (!item.runId || !Number.isSafeInteger(count) || count < 1 ||
+            ((item.current || claimed) && count !== (t.run?.seenCount ?? 0) + 1) ||
+            (claimed && claim?.runId !== undefined && claim.runId !== item.runId) ||
             (item.active && !item.current && (!item.obsolete || count !== 1 || th.settled || !item.started))) {
           item.blocker = "Current turn or safe stop cannot be verified."
           continue
         }
-        const snapshot = await writerSnapshot(s, p.id, p.url, item.branch, th.worktreePath, "", !recover && !item.current && !item.active)
+        if (item.current || claimed) runId = item.runId
+        const verifySaved = !recover && (!item.current || provider) && !item.active
+        const snapshot = await writerSnapshot(s, p.id, p.url, item.branch, th.worktreePath, "", verifySaved)
         if (!same()) return blocked(changed)
         if (!snapshot || snapshot.changed === undefined) {
           item.blocker = "Cannot verify checkout and file versions."
           continue
         }
         item.saved = snapshot.saved
-        checked.push({ item, server: s, projectId: row.projectId, work: th.worktreePath, count,
+        checked.push({ item, server: s, projectId: row.projectId, work: th.worktreePath, count, updated: Date.parse(th.updatedAt),
           fingerprint: snapshot.fingerprint, changed: snapshot.changed })
       }
     }
@@ -224,9 +253,10 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
     if (!hosts.length || (t.state === "running" && !t.run) || (t.tries > 0 && !evidence.length) ||
         began.some(e => !evidence.some(item => !e.server || item.server === e.server)))
       return blocked("No verifiable worker history.")
-    const stale = checked.filter(c => !c.item.current)
+    const releasing = (c: Checked) => provider && c.item.current && !c.item.active
+    const stale = checked.filter(c => !c.item.current || releasing(c))
     const live = stale.filter(c => c.item.active)
-    const owner = checked.find(c => c.item.current)
+    const owner = checked.find(c => c.item.current && !releasing(c))
     if (new Set(checked.map(c => c.item.branch)).size !== checked.length)
       return blocked("Multiple attempts claim the same branch.")
     if (!recover) {
@@ -247,9 +277,10 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       if (!same() || protectedElsewhere(p, q, t, item)) return false
       const d = await details(server, item.thread), th = d?.thread
       if (!same() || !d || !th || th.projectId !== c.projectId || th.branch !== item.branch || th.worktreePath !== work || th.runCount !== c.count ||
-          (d.latestRun?.runId ?? d.latestRun?.id ?? d.messages?.at(-1)?.runId) !== item.runId ||
+          Date.parse(th.updatedAt) < c.updated || (stopped && th.status === "running") ||
           (!stopped && th.status !== item.status)) return false
-      if (!safeStatus(th, !stopped && !!item.active, d.latestRun?.status)) return false
+      if (await exactRun(server, d) !== item.runId || !same()) return false
+      c.updated = Date.parse(th.updatedAt)
       if (stopped) {
         item.active = false
         item.status = th.status
@@ -275,7 +306,7 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
     if (recover) {
       if (refresh) await refresh()
       for (const c of checked) {
-        if (c.item.current && (!live.length || !c.changed)) continue
+        if (c === owner && ((!live.length && !provider) || !c.changed)) continue
         if (!await verify(c) || !await preserve(c)) return blocked(c.item.blocker ?? changed)
       }
       if (checked.filter(c => c.changed).length > 1) return blocked("Divergent edits require reconciliation.")
@@ -287,19 +318,26 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       if (!await verify(owner) || !await verify(c)) return blocked(changed)
       if (refresh) await refresh()
       if (!same() || protectedElsewhere(p, q, t, c.item) || protectedElsewhere(p, q, t, owner.item)) return blocked(changed)
-      if (!await t3.interruptWriter(c.server, c.item.thread, c.item.runId!) || !await verify(c, true))
-        return blocked("The exact turn has not confirmed its stop.")
+      const stop = await t3.interruptWriter(c.server, c.item.thread, c.item.runId!)
+      const terminal = await verify(c, true)
+      if (stop.state === "denied" || !terminal) {
+        const denied = stop.state === "denied"
+        const why = denied ? "Interruption denied. " + stop.reason : "The exact turn has not confirmed its stop."
+        // The durable provider claim belongs to the current task. The interrupted
+        // orphan retains its own run ID in evidence, even when both are live.
+        return { ...blocked(why), stop: denied ? "denied" : "unconfirmed", runId: provider ? runId : c.item.runId }
+      }
       if (!await preserve(c)) return blocked(c.item.blocker ?? changed)
     }
     if (!await unchangedInventory()) return blocked(changed)
     if (refresh) await refresh()
     for (const c of checked) {
-      if (!c.item.current && !await unchangedFiles(c)) return blocked("Late edits need preservation.")
+      if (c !== owner && !await unchangedFiles(c)) return blocked("Late edits need preservation.")
       if (!await verify(c)) return blocked(changed)
     }
     if (!same() || checked.some(c => protectedElsewhere(p, q, t, c.item))) return blocked(changed)
-    return owner ? { state: "owned", why: "The recorded task run owns this checkout.", evidence }
-      : { state: "clear", why: "No outstanding writer among the verified attempts.", evidence }
+    return owner ? { state: "owned", why: "The recorded task run owns this checkout.", evidence, runId }
+      : { state: "clear", why: "No outstanding writer among the verified attempts.", evidence, runId }
   } catch {
     return blocked("Worker verification failed or timed out.")
   } finally {

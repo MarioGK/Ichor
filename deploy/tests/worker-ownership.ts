@@ -11,6 +11,7 @@ process.env.ICHOR_HOME = home
 delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 const { save } = await import("../../src/store.ts")
+const { interruptWriter, terminalWriter } = await import("../../src/t3.ts")
 const { byAgent } = await import("../../src/servers.ts")
 const ownership = await Bun.file(join(import.meta.dir, "../../src/engine/worker-ownership.ts")).exists()
   ? await import("../../src/engine/worker-ownership.ts") : undefined
@@ -32,23 +33,45 @@ const folder = (id: string) => join(home, id)
 const file = join(folder("old"), "file")
 let fault = "", stopped = false, interrupts = 0, backups = 0
 const reply = (out: string) => ({ out, err: "", ok: true })
-const thread = (r: Run) => ({ threadId: r.thread, title: "[Q30][T4][BUILDER] Build", branch: r.branch,
-  projectId: "uuid", worktreePath: folder(r.thread), createdAt: "2026-01-01", updatedAt: "2026-01-02",
-  runCount: 1, status: r === old && stopped ? "interrupted" : "running" })
+let mcp = "", solo = false, ended = false, reads = 0
+const thread = (r: Run) => {
+  const terminal = r === old ? stopped : ended
+  const id = "turn-" + r.thread
+  return { threadId: r.thread, title: "[Q30][T4][BUILDER] Build", branch: r.branch,
+    projectId: "uuid", worktreePath: folder(r.thread), createdAt: "2026-01-01", updatedAt: "2026-01-02",
+    runCount: 1, status: terminal ? "interrupted" : "running", activeRunId: terminal ? null : id,
+    latestRunId: id as string | undefined, pendingRequestCount: 0, settled: false }
+}
 byAgent.run = async (_, script, env, input) => {
-  if (script.includes("thread list")) return reply(JSON.stringify((fault === "missing" ? [current] : [old, current]).map(thread)))
+  if (script.includes("thread list")) return reply(JSON.stringify((solo || fault === "missing" ? [current] : [old, current]).map(thread)))
   if (script.includes("thread show")) {
     const row = thread(env.ID === "old" ? old : current)
     if (fault === "project") row.projectId = "foreign"
     if (fault === "ownership") save("task", { ...t, run: old })
     if (fault === "resumed" && row.threadId === "old") row.runCount++
-    return reply(JSON.stringify({ thread: row, latestRun: { runId: "turn-" + row.threadId, status: row.status } }))
+    if (fault === "changed" && row.threadId === "old" && ++reads > 1) row.activeRunId = row.latestRunId = "successor"
+    if (fault === "inactive") row.activeRunId = null
+    if (fault === "stale") row.updatedAt = "2026-01-01"
+    if (fault === "pending") row.pendingRequestCount++
+    if (fault === "successor") row.activeRunId = "successor"
+    if (fault === "wrong" && row.status === "interrupted") row.latestRunId = "wrong"
+    if (fault === "unavailable" || fault === "history") row.latestRunId = undefined
+    const messages = fault === "queued" ? [{ role: "user", text: "STOP", runId: "next" }] : []
+    return reply(JSON.stringify({ thread: row, messages, error: null }))
   }
   if (script.includes("t3_thread_interrupt")) {
+    mcp = script
     const request = JSON.parse(input)
+    if (fault === "helper") return parseHelper(input)
+    if (request.mode === "status") {
+      if (fault !== "history") return { ok: false, out: "", err: "unavailable" }
+      return reply('@ichor-mcp-ok {"ok":true,"count":1,"status":"interrupted","runId":"turn-current"}')
+    }
+    assert.equal(request.mode, "interrupt")
     assert.equal(request.runId, "turn-old")
     assert.equal(request.threadId, "old")
     interrupts++
+    if (fault === "denied") return { ok: false, out: "@err runtime_mode_escalation_denied mismatch", err: "" }
     stopped = fault !== "uncertain"
     if (fault === "late") writeFileSync(file, "late")
     return reply('@ichor-mcp-ok {"ok":true}')
@@ -60,6 +83,23 @@ byAgent.run = async (_, script, env, input) => {
   }
   const proc = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...process.env, HOME: home, ...env } })
   return { ok: proc.status === 0, out: proc.stdout, err: proc.stderr }
+}
+
+// Exercise the exact embedded programs without contacting MCP or issuing credentials.
+let runtime = "", response: unknown
+function parseHelper(input: string) {
+  const tag = runtime === "python3" ? "PY" : "JS"
+  const source = mcp.split("<<'" + tag + "'\n")[1]!.split("\n" + tag + "\n")[0]!
+  const path = join(home, tag === "PY" ? "helper.py" : "helper.cjs")
+  writeFileSync(path, source)
+  writeFileSync(join(home, "req.json"), input)
+  execFileSync(runtime, [path, "final_req", home, ""])
+  const body = JSON.parse(readFileSync(join(home, "body.json"), "utf8"))
+  const status = JSON.parse(input).mode === "status"
+  assert.equal(body.params.name, status ? "t3_thread_read" : "t3_thread_interrupt")
+  writeFileSync(join(home, "res.out"), JSON.stringify({ jsonrpc: "2.0", id: 500, result: response }))
+  const result = spawnSync(runtime, [path, "final_parse", home], { encoding: "utf8" })
+  return { ok: result.status === 0, out: (result.status === 0 ? "@ichor-mcp-ok " : "@err ") + result.stdout, err: "" }
 }
 
 try {
@@ -95,7 +135,7 @@ try {
   save("quest", q)
   assert.equal(backups + interrupts, 0)
   assert.equal(git(origin, "for-each-ref", "refs/ichor"), "")
-  for (fault of ["project", "missing", "ownership", "resumed", "backup"]) {
+  for (fault of ["project", "missing", "ownership", "resumed", "backup", "stale", "inactive", "changed", "queued", "pending"]) {
     assert.equal((await recover()).state, "blocked", fault)
     assert.equal(interrupts, 0)
     save("task", t)
@@ -114,6 +154,17 @@ try {
   const pending = await recover()
   assert.equal(pending.state, "blocked", pending.why)
   assert.equal(interrupts, 1, pending.why)
+  assert.equal(pending.stop, "unconfirmed")
+  assert.equal(pending.runId, "turn-old")
+  fault = "denied"
+  const denied = await recover()
+  assert.equal(denied.state, "blocked")
+  assert.equal(denied.stop, "denied")
+  assert.match(denied.why, /runtime_mode_escalation_denied.*approval-required.*full-access/)
+  assert.equal(interrupts, 2)
+  fault = "wrong"
+  assert.equal((await recover()).stop, "unconfirmed")
+  stopped = false
   const tip = pending.evidence.find(e => e.thread === "old")!.saved!
   const ref = "refs/ichor/parked/writer-" + tip
   assert.equal(git(origin, "rev-parse", ref), tip)
@@ -145,6 +196,61 @@ try {
   save("server", { ...server, on: false })
   assert.equal((await recover()).state, "blocked")
   assert.equal(backups, copies)
+  save("server", server)
+  solo = true
+  const only = { ...q, agents: q.agents?.filter(a => a.thread === current.thread), threads: [current.thread] }
+  const claim = { attempts: 0, phase: "preserving" as const, thread: current.thread, started: current.started,
+    runId: "turn-current", why: "usage_limit" }
+  const task = { ...t, providerRecovery: claim }
+  save("quest", only)
+  save("task", task)
+  const check = (mode: "inspect" | "recover") => reconcileWriter(p, only, task, mode)
+  const before = interrupts
+  assert.equal((await check("recover")).state, "owned")
+  ended = true
+  const edit = join(folder("current"), "file")
+  writeFileSync(edit, "exact current edits")
+  for (fault of ["queued", "pending", "successor", "wrong", "unavailable"])
+    assert.equal((await check("recover")).state, "blocked", fault)
+  fault = "history"
+  assert.equal((await check("inspect")).state, "blocked")
+  const cleared = await check("recover")
+  assert.equal(cleared.state, "clear", cleared.why)
+  assert.equal(cleared.runId, claim.runId)
+  assert.equal(git(origin, "show", cleared.evidence[0]!.saved + ":file"), "exact current edits")
+  assert.equal((await check("inspect")).state, "clear")
+  const deniedTask = { ...task, providerRecovery: { ...claim, stop: "denied" as const } }
+  save("task", deniedTask)
+  const recheck = () => reconcileWriter(p, only, deniedTask, "recover")
+  const savedBefore = backups
+  ended = false
+  assert.equal((await recheck()).state, "owned")
+  ended = true
+  assert.equal((await recheck()).state, "clear")
+  writeFileSync(edit, "new late edit")
+  assert.equal((await recheck()).state, "blocked")
+  assert.equal(backups, savedBefore)
+  assert.equal(interrupts, before)
+
+  fault = "helper"
+  const code = "runtime_mode_escalation_denied"
+  for (runtime of [process.execPath, "python3"]) {
+    const message = "Thread private runs in full-access/default, above this caller's approval-required/default limit."
+    response = { isError: true, content: [{ type: "text", text: JSON.stringify({ code, message }) }] }
+    const refused = await interruptWriter(server, old.thread, "turn-old")
+    assert.equal(refused.state, "denied", runtime)
+    assert.match(refused.reason!, /approval-required.*full-access/)
+    assert.doesNotMatch(refused.reason!, /private/)
+    response = { isError: true, structuredContent: { code, message: "private" } }
+    assert.deepEqual(await interruptWriter(server, old.thread, "turn-old"), { state: "denied", reason: code })
+    response = { isError: true, content: [{ type: "text", text: "private" }] }
+    assert.deepEqual(await interruptWriter(server, old.thread, "turn-old"), { state: "unknown" })
+    const run = { runId: "turn-current", status: "interrupted", ordinal: 1, completedAt: "2026-01-02" }
+    response = { structuredContent: { thread: thread(current), recentRuns: [run] } }
+    assert.equal(await terminalWriter(server, current.thread, 1, "interrupted"), run.runId)
+    response = { structuredContent: { thread: thread(current), recentRuns: [run, run] } }
+    assert.equal(await terminalWriter(server, current.thread, 1, "interrupted"), undefined)
+  }
   console.log("Ownership checked across overlapping turns, saved layers, late writes and uncertain stops.")
 } finally {
   byAgent.run = undefined
