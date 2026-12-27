@@ -361,7 +361,7 @@ try {
     for (const vp of VIEWPORTS) {
       await page.setViewport({ width: vp.width, height: vp.height, mobile: vp.mobile, touch: vp.touch, scale: vp.scale })
       await page.goto(server.url)
-      await page.waitFor(`!!document.querySelector('[data-surface="active-card"] .gask-attribution')`, "active attribution rendered")
+      await page.waitFor(`!!document.querySelector('[data-surface="active-card"] .gask-attribution')`, { label: "active attribution rendered" })
 
       const checkLayout = async (phase: string) => {
         const res = await page.eval<{
@@ -465,11 +465,11 @@ try {
 
       // Simulate offline then reconnect and verify attribution remains intact.
       await page.eval(`document.querySelector('[data-test="toggle-connect"]').click()`)
-      await page.waitFor(`document.querySelector('[data-test="connection-state"]')?.textContent === 'offline'`, "offline state")
+      await page.waitFor(`document.querySelector('[data-test="connection-state"]')?.textContent === 'offline'`, { label: "offline state" })
       await checkLayout("offline")
 
       await page.eval(`document.querySelector('[data-test="toggle-connect"]').click()`)
-      await page.waitFor(`document.querySelector('[data-test="connection-state"]')?.textContent === 'connected'`, "reconnected state")
+      await page.waitFor(`document.querySelector('[data-test="connection-state"]')?.textContent === 'connected'`, { label: "reconnected state" })
       await checkLayout("reconnected")
     }
   })
