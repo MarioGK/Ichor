@@ -77,6 +77,16 @@ If a choice is stale, open the question again to see what still needs an answer.
 
 See [open requests](../../src/needs.ts), [delivery and answers](../../src/push.ts), [notification taps](../../src/web/sw.js), [worker navigation](../../src/web/worker.ts), [Inbox](../../src/web/game/inbox.tsx), [God questions](../../src/web/game/god-question.tsx), [answer session guard](../../src/web/answer-session.ts), [two-workspace restart checks](../../deploy/tests/push-project.ts), [offline tap checks](../../deploy/tests/notify-page.ts), [Inbox page checks](../../deploy/tests/inbox-page.ts) and [Inbox touch checks](../../deploy/tests/inbox-touch.ts).
 
+## When Take it back is uncertain or blocked
+
+The global owner can open the [Take it back preview](delivery.md#take-it-back) on a delivered quest. If you cannot tell what people would lose or whether later work still needs it, choose **Keep it live**. Opening and cancelling the preview write no quest or decision record, create no commit and trigger no push or deployment. History, drafts and stored application data stay as they were.
+
+- If Ichor could not read the changes, **Look again** repeats the inspection. If the review has changed, read the new findings before deciding.
+- If changes conflict or Ichor cannot isolate this quest, there is no reversal to confirm. Choose **Close** to leave it live. For an inseparable shared release, **Make a quest for it** requests a separate change that preserves the other work. If the card names an existing follow-up, open that quest to track it.
+- After **Taken back**, choose **Have it repaired**, describe what needs fixing and choose **Send**. Ichor brings the work back on its own branch for repair and review. **Try again** cannot put it straight back live.
+
+See the [recovery controls](../../src/web/game/takeback.tsx), [reversal and repair logic](../../src/engine/undo.ts), [cancellation and repair trial](../../deploy/trials/take-it-back-a-look-changes-nothing-only-the-yes-takes-this.ts) and [shared release checks](../../deploy/tests/undo-train.ts).
+
 ## Routine repair decisions
 
 The owner explicitly delegates only routine, clear technical recovery decisions to Ichor. Clear, corroborated transport failures (ECONNRESET, ETIMEDOUT, EAI_AGAIN, ENETUNREACH, ECONNREFUSED, an unavailable server or lost agent) whose exact question asks to retry, continue or fix the same step are handled as a **system repair**; ambiguous questions and protected approvals still reach the owner immediately. A system repair is a continuation of the asking thread, not an owner answer: Ichor never fabricates an owner answer, sets owner attribution or creates an owner receipt, and sends a labelled "System repair instruction from Ichor. No owner answer or approval was given." only after rechecking the current work.
