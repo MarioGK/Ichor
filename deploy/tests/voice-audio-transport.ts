@@ -16,10 +16,12 @@ const t3 = await import("../../src/t3.ts")
 const originalFetch = globalThis.fetch
 let speech = 0, fallback = 0
 process.env.SPEECH = JSON.stringify({ url: "https://speech.invalid" })
-globalThis.fetch = (async () => {
-  speech++
-  return Response.json({ text: "unexpected transcription" })
-}) as typeof fetch
+globalThis.fetch = new Proxy(originalFetch, {
+  async apply() {
+    speech++
+    return Response.json({ text: "unexpected transcription" })
+  },
+})
 
 try {
   const model = "codex/gpt-6.3-astra:medium"
