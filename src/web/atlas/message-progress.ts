@@ -54,7 +54,7 @@ export function messageProgress(input: {
   const resolved: MessageProgress[] = []
   const pending = new Map<string, OutboxItem>()
   for (const item of outbox) {
-    if (item.person === person && item.target.project === project.id && !confirmed.has(item.id)) pending.set(item.id, item)
+    if (item.person === person && item.chat === project.id && item.target.project === project.id && !confirmed.has(item.id)) pending.set(item.id, item)
   }
 
   // Quest updates can arrive before either the note or its acknowledgement.
@@ -84,6 +84,7 @@ export function messageProgress(input: {
 
     const row: MessageProgress = { ...source, id, at, stage, quests: linked, preview: "", reply }
     if (stage === "failed") row.reason = "queued" in source ? "Could not send" : "Not answered"
+    if (stage === "dropped" && outcome?.why) row.reason = hide(outcome.why).trim()
     if (stage === "sending" || stage === "waiting" || stage === "processing" || stage === "failed" || stage === "clarification") {
       active.push(row)
     } else {

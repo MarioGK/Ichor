@@ -105,7 +105,7 @@ try {
   assert.equal(writes, 0)
   assert.deepEqual(get("quest", quest)?.report, original.report)
   assert.deepEqual(get("task", scout.id), original.scout)
-  removePerson(project.id, "member")
+  removePerson({ id: "owner", owner: true, session: "" }, project.id, "member")
   await ask({ ...a, ref: bodyRef(visible(answer)) }, "member", 404)
   await ask({ ...t, ref: bodyRef(visible(note)) }, "member", 404)
   await ask(cite("Last words of west"), "member", 404)

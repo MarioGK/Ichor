@@ -8,6 +8,7 @@ export function historyStart(messages: Iterable<Message>): Record<string, number
   const count = new Map<string, number>()
   const starts = new Map<string, number>()
   for (const m of [...messages].sort((a, b) => b.at - a.at)) {
+    if (m.questChat) continue
     const n = (count.get(m.project) ?? 0) + 1
     if (n > CHAT_PAGE) continue
     count.set(m.project, n)

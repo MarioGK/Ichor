@@ -1,10 +1,11 @@
+import { FLASH_ANGEL } from "../../src/model-sets.ts"
 import type { Quest } from "../../src/types.ts"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { need } from "../trial-root.ts"
 import { byRole, json, type Turn } from "../trial-t3.ts"
 import {
-  catalogMod, defaultModels, freshLoad, models, scenario, type ScenarioContext, SERVERS, store,
+  catalogMod, defaultModels, finishFakeThread, freshLoad, models, passCheck, scenario, type ScenarioContext, SERVERS, store,
   TRIAL_CAPABILITIES, world,
 } from "../trial-kit.ts"
 
@@ -414,5 +415,116 @@ await scenario("DeepSeek routing leaves the fast lane when a diff edits release 
     need(!done.small && done.large?.why.includes(file), `${file}: ${JSON.stringify(done.large)}`)
     need(seen.join() === [cheap, astra, astra, astra].join(), `${file}: ${JSON.stringify(seen)}`)
     need(c.mainFile(p, file) === initial && c.mainFile(p, "copy.txt") === "Hello\n", `Only the reviewed change should land for ${file}.`)
+  }
+})
+
+await scenario("Bryta saved Flash queued dispatch", async c => {
+  const direct = cheap + ":high", proxy = FLASH_ANGEL + ":low"
+  function listing(route: string) {
+    return { providers: TRIAL_CAPABILITIES.providers.map(p => p.providerInstanceId !== "opencode" ? p : {
+      ...p, models: [...p.models, { id: route.slice("opencode/".length), label: "DeepSeek V4.1 Flash",
+        options: [{ id: "variant", values: ["low", "high"], default: "low" }] }],
+    }) }
+  }
+  for (const id of [...SERVERS, "beta-gods"]) {
+    const s = store.save("server", { ...store.get("server", id)!, ssh: id })
+    store.show("server", { ...s, load: freshLoad() })
+  }
+  world.serverCapabilities = { alpha: listing(cheap), delta: listing(FLASH_ANGEL), "beta-gods": listing(FLASH_ANGEL) }
+  await catalogMod.refreshModels()
+
+  const files = ["copy.txt", "fixture.txt", "notes.txt"]
+  const card = { id: "copy", name: "Copy edits", model: astra, for: "Update greetings", examples: [] }
+  const p = c.project({
+    name: "Bryta", models: { ...defaultModels, party: proxy, judge: FLASH_ANGEL },
+    teach: [card], fallback: "auto", allowed: { party: [astra, proxy, direct] },
+  }, Object.fromEntries(files.map(file => [file, "old\n"])))
+  const project = () => store.get("project", p.id)!
+  const choices = () => {
+    const { models, teach, fallback, allowed } = project()
+    return JSON.stringify({ models, teach, fallback, allowed })
+  }
+  const workers: Turn[] = []
+  function hold(t: Turn) {
+    workers.push(t)
+    return { status: "running" as const, text: "" }
+  }
+  function update(t: Turn, file: string) {
+    t.write(file, "Hello\n")
+    t.ship("Update " + file)
+    return json({ done: true, result: "Updated " + file, summary: "Updated " + file })
+  }
+  c.agent(byRole({
+    leader: json({ summary: "Check the screenshot and update greetings.", ask: false, tasks: [
+      { n: 1, role: "scout", title: "Inspect screenshot", brief: "Read the greeting in the screenshot", files: [], after: [] },
+      ...files.map((file, i) => ({
+        n: i + 2, role: "builder", title: "Update " + file, brief: "Write Hello in " + file,
+        files: [file], after: [i + 1], ...(i === 0 && { rule: "R1" }),
+        proof: [{ run: "grep -qx Hello " + file, before: true }],
+      })),
+    ] }),
+    scout: hold,
+    builder: t => {
+      if (!t.title.includes("notes.txt")) return hold(t)
+      workers.push(t)
+      return update(t, "notes.txt")
+    },
+    check: passCheck,
+    judge: json({ passed: true, evidence: ["All greetings match."], asked: [
+      { of: 1, there: true, saw: "Hello in all files", proof: ["P1", "P2", "P3"] },
+    ], findings: [] }),
+  }))
+  const q = c.post(p, { title: "Update greetings", goal: "Check the greeting and set copy, fixture and notes to Hello." })
+  async function running(i: number, expected: string) {
+    await c.waitFor(q.id, x => {
+      need(!delivered(x), "Delivered before the queued work ran")
+      const tasks = c.tasks(q.id)
+      const turn = workers[i]
+      if (!turn || !tasks[i]?.run) return false
+      need(turn.model === expected && tasks[i]?.run?.model === expected,
+        `Task ${i + 1} expected ${expected}, got ${turn.model} on ${tasks[i]?.run?.server}`)
+      return tasks.length === 4 && tasks.every((t, j) => t.state === (j < i ? "done" : j === i ? "running" : "waiting"))
+    })
+    return workers[i]!
+  }
+  const scout = await running(0, astra)
+  need(c.tasks(q.id)[1]?.rule?.id === card.id, "The queued task lost its Teach card before removal")
+  store.save("project", { ...project(), teach: [] })
+  const savedProxy = choices()
+  finishFakeThread(scout.thread, json({ done: true, result: "Read greeting", summary: "The greeting is Hello." }))
+
+  const copy = await running(1, proxy)
+  need(choices() === savedProxy, "Missing card changed the saved proxy choice")
+  const before = JSON.stringify(c.tasks(q.id).slice(0, 2))
+  store.save("project", { ...project(), models: { ...project().models, party: direct } })
+  const savedDirect = choices()
+  need(JSON.stringify(c.tasks(q.id).slice(0, 2)) === before, "Changing Party rewrote completed or active work")
+  finishFakeThread(copy.thread, update(copy, "copy.txt"))
+
+  const fixture = await running(2, direct)
+  try {
+    models.recordModelError(direct, new Error("OpenCode: 429 Too Many Requests"))
+    need(models.atLimit(cheap) && !models.atLimit(proxy), "The direct account alone should be limited across efforts")
+    finishFakeThread(fixture.thread, update(fixture, "fixture.txt"))
+    const done = await c.waitFor(q.id, delivered)
+    const tasks = c.tasks(q.id)
+    const expected = [astra, proxy, direct, astra]
+    need(tasks.length === expected.length && workers.length === tasks.length, JSON.stringify(tasks))
+    for (const [i, task] of tasks.entries()) {
+      const run = task.run, turn = workers[i]!
+      const recorded = c.turns.find(t => t.thread === turn.thread)
+      need(task.tries === 1 && run && run.thread === turn.thread && run.model === expected[i] &&
+        recorded?.model === run.model && recorded.server === run.server, JSON.stringify({ run, expected: expected[i], server: recorded?.server }))
+      if (run.model === proxy || run.model === direct)
+        need(run.server === (run.model === proxy ? "delta" : "alpha"), JSON.stringify(run))
+      need((task.stands?.why === "limit") === (i === 3), JSON.stringify(task))
+    }
+    const angel = done.judge
+    need(angel?.model === FLASH_ANGEL && angel.server === "beta-gods" && workers.every(t => t.thread !== angel.thread)
+      && c.turns.some(t => t.thread === angel.thread && t.model === angel.model && t.server === angel.server), "Missing separate Flash Angel turn")
+    need(choices() === savedDirect && files.every(file => c.mainFile(p, file) === "Hello\n"), "Workspace choices or delivered edits changed")
+    console.log(JSON.stringify({ workers: tasks.map(t => [t.run?.server, t.run?.model, t.run?.thread]), Angel: [angel.server, angel.model, angel.thread] }))
+  } finally {
+    models.clearLimits()
   }
 })

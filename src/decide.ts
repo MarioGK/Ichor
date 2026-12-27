@@ -185,15 +185,17 @@ export function findQuestion(p: Project, rawTag: string): { quest: Quest; questi
   const t = rawTag.trim().replace(/^\[|\]$/g, "").trim()
   if (!t) return undefined
   const low = t.toLowerCase()
+  let match: { quest: Quest; question: Question } | undefined
   for (const q of all("quest")) {
     if (q.project !== p.id) continue
     for (const question of q.questions ?? []) {
       if (question.id.toLowerCase() === low || questionTag(q, question).toLowerCase() === low) {
-        return { quest: q, question }
+        if (match) return
+        match = { quest: q, question }
       }
     }
   }
-  return undefined
+  return match
 }
 
 export type ParsedAnswer = { question: string; note: string; again?: boolean }
@@ -239,9 +241,9 @@ export function applySettledCorrection(
   const notices: string[] = []
   const ownerTurn = isOwnerTurn(notePool)
   for (const rawNote of notePool) {
-    const replyId = rawNote.re?.message
-    if (!replyId?.startsWith("settled-")) continue
     const stored = get("message", rawNote.id)
+    const replyId = stored?.re?.message
+    if (!replyId?.startsWith("settled-")) continue
     if (!stored || stored.project !== p.id || stored.note !== "open") continue
     const qId = replyId.slice("settled-".length)
     const found = findQuestion(p, qId)
@@ -294,6 +296,11 @@ export function applyAnswers(x: {
   for (const entry of entries) {
     const rawM = x.noteOf(entry.note)
     const m = rawM ? get("message", rawM.id) : undefined
+    if (m && (m.project !== x.p.id || rawM?.project !== x.p.id)) {
+      refused = true
+      addNotice(OWNER_ONLY)
+      continue
+    }
     if (m) touchedNotes.add(m.id)
 
     if (!ownerTurn || !m || m.project !== x.p.id || !isOwnerNote(m) || !verifiedOwnerNote(m.id, x.p.id)) {
@@ -447,7 +454,9 @@ export function applyOwnerDecision(x: {
     return { ok: true, skipped: true }
   }
 
-  const nowQ = get("quest", x.q.id) ?? x.q
+  const nowQ = get("quest", x.q.id)
+  if (!nowQ || nowQ.project !== x.q.project || named.some(m => m.project !== nowQ.project))
+    return { ok: false, refused: true, notice: OWNER_ONLY }
   if (x.action === "go") {
     if (nowQ.state !== "asking") {
       for (const m of named) x.doneNote(m, "answer", undefined, undefined, nowQ.id)

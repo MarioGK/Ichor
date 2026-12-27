@@ -1,3 +1,7 @@
+import { validSource, validTurn } from "./targets.ts"
+import { canRun } from "../catalog.ts"
+import { recordGodWait } from "../god-waits.ts"
+import { pickScheduleModel } from "../schedule-model.ts"
 import { GOD_HOME } from "../server-role.ts"
 import { noteGodEnd } from "../agents.ts"
 import { citePreview } from "../cite.ts"
@@ -40,7 +44,17 @@ import {
 } from "./shared.ts"
 import { FreshChanged, starting, waits } from "./start.ts"
 
+// The clock already coalesces its ticks. Direct and recovery callers must also
+// share the same claim from launch preparation through answer application.
+const stepping = new Set<string>()
 export async function godStep(project_: Project) {
+  if (stepping.has(project_.id)) return
+  stepping.add(project_.id)
+  try { await advanceGod(project_) }
+  finally { stepping.delete(project_.id) }
+}
+
+async function advanceGod(project_: Project) {
   const p = project(project_.id)
   if (!p || p.archived) return
   drainLeaving(p)
@@ -136,6 +150,7 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
   const follow = pending.follow
   const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
   const nextNotes = pending.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
+  if (!validTurn(p, turn) || allTurnNotes.some(m => !validSource(p, m)) || pending.notes.some(id => !turn.notes.includes(id))) return
   const notesForPrompt = nextNotes.length ? nextNotes : allTurnNotes
   const lane = turnLane(p, turn, allTurnNotes[0] ?? notesForPrompt[0]!)
   const folderReady = home.status().state !== "off"
@@ -148,6 +163,18 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
   const afterRead = project(p.id)
   const stillSame = afterRead && runOf(afterRead, theirs)
   if (!afterRead || afterRead.archived || stillSame?.thread !== run.thread || stillSame.started !== run.started) return
+  const pin = allTurnNotes.find(m => m.routineModel !== undefined)
+  function mayFollow() {
+    if (pin?.routineModel === undefined) return true
+    const latest = project(p.id)
+    if (!latest || latest.archived || runOf(latest, theirs)?.turn?.pending !== pending) return false
+    if (allTurnNotes.length !== 1 || notesForPrompt.length !== 1 || notesForPrompt[0]?.id !== pin.id
+      || run.model !== pin.routineModel || get("message", pin.id)?.note !== pin.note) return false
+    const choice = pickScheduleModel(latest, "god", pin.routineModel, model => canRun(GOD_HOME, model))
+    if ("model" in choice) return true
+    recordGodWait(p.id, [pin], "routine:follow", choice.wait, choice.cause === "owner")
+    return false
+  }
   const refusedList = turn.refused.map(r => ({ path: r.path, error: r.error }))
   const canRemember = !theirs
   let stopped: Run | undefined
@@ -155,6 +182,7 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
   try {
     await tellRun(run, () => {
       if (changed()) throw new FreshChanged()
+      if (!mayFollow()) return ""
       const promptNotes = formatNotes(afterRead, notesForPrompt)
       if (follow.kind === "read") {
         return prompts.godRead(contents, promptNotes, follow.last, noSaveNow, {
@@ -208,6 +236,7 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
       return
     }
     const serverGone = !get("server", run.server) || (e instanceof t3.AgentFailure && e.gone === "server")
+    if (pin && serverGone) return recordGodWait(p.id, [pin], "routine:follow", "Waiting for beta to confirm the routine follow-up.", true)
     if (serverGone) {
       if (notesForPrompt[0]) waits(cur, notesForPrompt, "follow:server-gone", plainErr)
       const carried: RunTurn = { ...turn, follow, pending: undefined }
@@ -231,25 +260,36 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
 async function reading(p: Kept) {
   if (p.archived) return
   const rawNotes = (p.reading ?? []).map(id => get("message", id)).filter((m): m is Note => !!m)
-  if (!rawNotes.length) return void save("project", { ...p, reading: undefined })
+  if (!rawNotes.length || rawNotes.length !== p.reading?.length || rawNotes.some(m => !validSource(p, m))) return void save("project", { ...p, reading: undefined })
   const theirs = ofMembers(rawNotes)
   const lineAtStart = freshId(p)
   const changed = () => freshId(p) !== lineAtStart
   let run = runOf(p, theirs)
   if (!run || run.ended) return void save("project", { ...p, reading: undefined })
+  const turn = run.turn
+  if (turn && (!validTurn(p, turn) || turn.notes.some(id => !validSource(p, get("message", id)!))
+    || turn.pending?.notes.some(id => !turn.notes.includes(id)))) {
+    return void setTurn(p, theirs, { ...run, ended: Date.now() }, undefined)
+  }
   // Fresh turns read only open notes; follow-up turns keep notes that closed as quest/steer while waiting for their answer.
   const notes = run.turn ? rawNotes : rawNotes.filter(m => m.note === "open")
   if (!notes.length) return void setTurn(p, theirs, { ...run, ended: Date.now() }, undefined)
   const lane = turnLane(p, run.turn, (run.turn?.notes[0] ? (get("message", run.turn.notes[0]) as Note | undefined) : undefined) ?? notes[0]!)
 
-  // Never send a pending follow-up to a worker left over from an earlier deployment.
-  if (run.server !== GOD_HOME) {
+  // Never resume a pending follow-up on a former worker or in a different conversation.
+  const scope = run.told?.questChat
+  if (run.server !== GOD_HOME || rawNotes.some(m => m.questChat !== scope)) {
     const turn = run.turn && { ...run.turn, pending: undefined }
     setTurn(p, theirs, undefined, undefined, { lane, turn })
     addLeaving(p.id, run)
     return
   }
 
+  const pinned = notes.find(m => m.routineModel !== undefined)
+  if (pinned && (rawNotes.length !== 1 || run.model !== pinned.routineModel)) {
+    return recordGodWait(p.id, notes, "routine:identity", "Check the routine thread and its selected model before resuming.", true)
+  }
+  const waitForResult = () => recordGodWait(p.id, notes, "routine:read", "Check the original routine thread on beta. I will wait for its result.", true)
   let l: t3.Look & { lost?: boolean }
   if (run.turn?.pending) {
     const pending = run.turn.pending
@@ -272,6 +312,7 @@ async function reading(p: Kept) {
     const now = project(p.id)
     const same = now && runOf(now, theirs)
     if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
+    if (pinned && (look.lost || look.gone === "server" || look.state === "unknown")) return waitForResult()
     if (look.state === "unknown") {
       if (Date.now() - pendingAt > retryTiming.timeoutMs) {
         failTurn(now, lane, { ...run.turn, follow: pending.follow }, notes, look.why ?? "the turn took too long", undefined)
@@ -318,7 +359,21 @@ async function reading(p: Kept) {
   const now = project(p.id)
   const same = now && runOf(now, theirs)
   if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
+  if (pinned) {
+    const current = get("message", pinned.id)
+    if (same.ended || now.reading?.length !== 1 || now.reading[0] !== pinned.id
+      || current?.note !== pinned.note || current?.routineLaunch !== pinned.routineLaunch) return
+    // A lost connection or an overdue turn cannot prove that the request failed.
+    if (l.lost || l.gone === "server" || l.state === "unknown" || (l.state === "busy" && Date.now() - run.started > TURN_MS)) {
+      return waitForResult()
+    }
+    if (current?.routineLaunch && l.state !== "busy") {
+      save("message", { ...current, routineLaunch: undefined })
+    }
+  }
   const done: Run = { ...run, link: l.link, ended: Date.now() }
+  // A retry needs a full prompt. Losing the scope here would let ordinary notes reuse a private thread.
+  const resetTold = run.told?.questChat ? { ...run.told, recoveryOnly: true as const } : undefined
   if (l.state === "busy") {
     if (Date.now() - run.started > TURN_MS) {
       void t3.stop(run).catch(() => {})
@@ -339,7 +394,7 @@ async function reading(p: Kept) {
   if (failure) {
     noteGodEnd(now.id, run.started, "failed", failure.why)
     const carried = run.turn ? { ...run.turn, pending: undefined } : undefined
-    return setTurn(now, theirs, { ...done, told: undefined, turn: undefined }, undefined, carried ? { lane, turn: carried } : undefined)
+    return setTurn(now, theirs, { ...done, told: resetTold, turn: undefined }, undefined, carried ? { lane, turn: carried } : undefined)
   }
   if (l.lost || l.gone === "server") {
     const why = l.why ?? `The server ${run.server} is gone.`
@@ -358,7 +413,7 @@ async function reading(p: Kept) {
     noteGodEnd(now.id, run.started, "failed", scrubEngineText(l.why ?? "The answer could not be read."))
     if (run.went?.some(w => w.way === "sound")) markSoundFailed(notes)
     const gone = l.state === "failed" && l.gone === "agent"
-    const nextRun = gone ? undefined : { ...done, told: undefined, turn: undefined }
+    const nextRun = gone ? undefined : { ...done, told: resetTold, turn: undefined }
     if (run.turn) {
       failTurn(now, lane, run.turn, notes, why, nextRun)
       return
@@ -376,7 +431,7 @@ async function reading(p: Kept) {
     if (res.ok) {
       setTurn(now, theirs, { ...done, turn: undefined }, undefined, { lane, turn: undefined })
     } else {
-      setTurn(now, theirs, { ...done, told: undefined, turn: undefined }, undefined, { lane, turn: undefined })
+      setTurn(now, theirs, { ...done, told: resetTold, turn: undefined }, undefined, { lane, turn: undefined })
       miss(now, [wakeNote], res.why)
     }
     return
@@ -407,10 +462,10 @@ async function reading(p: Kept) {
     const why = res.missWhy ?? "I did not deal with it"
     noteGodEnd(now.id, run.started, "done")
     if (run.turn) {
-      failTurn(now, lane, res.turn, notes, why, { ...done, told: undefined, turn: undefined })
+      failTurn(now, lane, res.turn, notes, why, { ...done, told: resetTold, turn: undefined })
       return
     }
-    setTurn(now, theirs, { ...done, told: undefined, turn: undefined }, undefined)
+    setTurn(now, theirs, { ...done, told: resetTold, turn: undefined }, undefined)
     if (res.left.length) miss(now, res.left, why)
     return
   }
@@ -419,7 +474,7 @@ async function reading(p: Kept) {
   // After a left-out note, keep dedup guards on open notes and clear `told` so the next turn sends everything in full again.
   if (res.left.length) saveNoteGuards(res.left, res.turn.done)
   const nextRun: Run = res.left.length
-    ? { ...done, told: undefined, heardNews: undefined, heardMissed: undefined, turn: undefined }
+    ? { ...done, told: resetTold, heardNews: undefined, heardMissed: undefined, turn: undefined }
     : { ...done, heardNews: undefined, heardMissed: undefined, turn: undefined }
   setTurn(now, theirs, nextRun, undefined, { lane, turn: undefined })
   if (res.left.length) miss(now, res.left, res.missWhy ?? "I did not deal with it")

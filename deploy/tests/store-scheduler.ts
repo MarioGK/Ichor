@@ -1,0 +1,198 @@
+import assert from "node:assert/strict"
+import { waitForWrites, writeQueue, type Storage, type Write } from "../../src/write-queue.ts"
+
+const reset = { kind: "network", status: null, outcomeUnknown: true, retryable: false } as const
+const put = (key: string, rev = 1): Write => ({ collection: "test", key, id: key, rev, json: JSON.stringify({ rev, key }) })
+const del = (key: string, rev: number): Write => ({ ...put(key, rev), json: null })
+const stored = (row: Write) => ({ data: JSON.parse(row.json!), updatedAt: "version-" + row.rev })
+
+// Advance just the scheduler, including promise completions, without wall-clock sleeps.
+function fixture(storage: Storage) {
+  let now = 0
+  let timer: { at: number; run(): void } | undefined
+  const health: boolean[] = []
+  const queue = writeQueue(failed => health.push(failed), {
+    now: () => now, random: () => 0,
+    alarm(ms, run) {
+      assert.equal(timer, undefined)
+      timer = { at: now + ms, run }
+      return () => { timer = undefined }
+    },
+  })
+  queue.start(storage)
+  async function advance(ms: number) {
+    const end = now + ms
+    for (let turns = 0; turns < 1000; turns++) {
+      for (let i = 0; i < 12; i++) await Promise.resolve()
+      if (!timer || timer.at > end) { now = end; return }
+      const next = timer
+      timer = undefined
+      now = next.at
+      next.run()
+    }
+    throw new Error("scheduler did not idle")
+  }
+  return { queue, advance, health }
+}
+
+{
+  const gate = Promise.withResolvers<void>()
+  const batches: number[] = []
+  let active = 0, peak = 0
+  const { queue, advance, health } = fixture({
+    async send(rows) {
+      batches.push(rows.length)
+      return rows[0]!.key.startsWith("failed") ? reset : undefined
+    },
+    async read(row) {
+      peak = Math.max(peak, ++active)
+      await gate.promise
+      active--
+      return { value: stored(row) }
+    },
+  })
+  for (let i = 0; i < 401; i++) queue.enqueue(put("failed" + i))
+  await advance(80)
+  assert.deepEqual(batches, [200, 200, 1])
+  queue.enqueue(put("later"))
+  await advance(15)
+  assert.equal(queue.has("later"), false)
+  await advance(170)
+  assert.equal(active, 2)
+  queue.enqueue(put("during hanging reads"))
+  await advance(15)
+  assert.equal(queue.has("during hanging reads"), false)
+  assert.equal(queue.size, 401)
+  gate.resolve()
+  await advance(0)
+  assert.equal(queue.size, 0)
+  assert.equal(peak, 2)
+  assert.deepEqual(health, [true, false])
+  assert.deepEqual(batches, [200, 200, 1, 1, 1], "lost replies never replay committed rows")
+}
+
+{
+  const first = Promise.withResolvers<void>(), last = Promise.withResolvers<void>()
+  const submitted: number[] = []
+  const { queue, advance } = fixture({
+    async read() { throw new Error("unexpected read") },
+    async send([row]) {
+      submitted.push(row!.rev)
+      await (row!.rev === 1 ? first : last).promise
+      return undefined
+    },
+  })
+  queue.enqueue(put("worker"))
+  await advance(15)
+  queue.enqueue(del("worker", 2))
+  queue.enqueue(put("worker", 3))
+  await advance(1000)
+  assert.deepEqual(submitted, [1])
+  first.resolve()
+  await advance(0)
+  assert.deepEqual(submitted, [1, 3])
+  assert.ok(queue.has("worker"), "old acknowledgement cannot release the barrier")
+  last.resolve()
+  await advance(0)
+  assert.equal(queue.size, 0)
+}
+
+{
+  const read = Promise.withResolvers<void>()
+  const effects: [number, string | null | undefined][] = []
+  const { queue, advance } = fixture({
+    async read() { await read.promise; return { value: stored(put("a")) } },
+    async send([row], guard) {
+      effects.push([row!.rev, guard])
+      return row!.rev === 1 ? reset : undefined
+    },
+  })
+  queue.enqueue(put("a"))
+  await advance(300)
+  queue.enqueue(del("a", 2))
+  read.resolve()
+  await advance(0)
+  assert.ok(queue.has("a"), "stale read cannot confirm the tombstone")
+  await advance(15)
+  assert.deepEqual(effects, [[1, undefined], [2, "version-1"]])
+  assert.equal(queue.size, 0)
+}
+
+{
+  let attempts = 0, reads = 0
+  const { queue, advance } = fixture({
+    async send() { attempts++; return { ...reset, retryAfterSeconds: 2 } },
+    async read() { reads++; return { error: reset } },
+  })
+  for (let i = 0; i < 200; i++) queue.enqueue(put(String(i)))
+  await advance(2014)
+  assert.equal(reads, 0)
+  await advance(1)
+  assert.equal(reads, 2)
+  await advance(3000)
+  assert.ok(reads <= 16, "outage must not fan out into a retry per document")
+  assert.equal(attempts, 1)
+  assert.equal(queue.size, 200)
+}
+
+{
+  let attempts = 0
+  const { queue, advance } = fixture({
+    async send() { attempts++; return reset },
+    async read() { return { value: stored(put("remote", 99)) } },
+  })
+  queue.enqueue(del("remote", 2), 1)
+  await advance(60_000)
+  assert.equal(attempts, 1)
+  assert.ok(queue.has("remote"), "remote recreation must survive a lost delete response")
+}
+
+{
+  const sent: string[] = []
+  const { queue, advance } = fixture({
+    async send(rows) {
+      if (rows.some(row => row.key === "bad")) return { kind: "http", status: 400 }
+      sent.push(...rows.map(r => r.key))
+      return undefined
+    },
+    async read() { return { value: null } },
+  })
+  for (const id of ["a", "bad", "b", "c"]) queue.enqueue(put(id))
+  await advance(100)
+  assert.deepEqual(sent.sort(), ["a", "b", "c"])
+  assert.equal(queue.size, 1)
+  await advance(60_000)
+  assert.equal(sent.length, 3)
+}
+
+{
+  const gate = Promise.withResolvers<void>()
+  const { queue, advance } = fixture({
+    async send([row]) {
+      if (row!.key === "reference") await gate.promise
+      if (row!.key === "unrelated") return reset
+      return undefined
+    },
+    async read() { return { error: reset } },
+  })
+  queue.enqueue(put("unrelated", 1))
+  await advance(80)
+  queue.enqueue(put("reference", 2))
+  queue.enqueue(del("room", 3), 1, 1)
+  await advance(50)
+  assert.ok(queue.has("room"))
+  gate.resolve()
+  await advance(0)
+  assert.equal(queue.has("room"), false)
+  assert.ok(queue.has("unrelated"))
+}
+
+{
+  let elapsed = 0
+  const sleeps: number[] = []
+  await waitForWrites(() => true, 45, () => elapsed, async ms => { sleeps.push(ms); elapsed += ms })
+  assert.deepEqual(sleeps, [20, 20, 5])
+  assert.equal(elapsed, 45)
+}
+
+console.log("Store scheduler passed batch fairness, wakeups, recovery limits, guarded deletes and revision barriers.")

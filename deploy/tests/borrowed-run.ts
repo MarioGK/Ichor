@@ -1,0 +1,174 @@
+/** An unsent offer to repair does not make a finished builder the repair's worker. */
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { join } from "node:path"
+import type { Kept, KeptTask } from "../../src/engine/kept.ts"
+
+const home = mkdtempSync("/tmp/ichor-borrowed-")
+Object.assign(process.env, { HOME: home, ICHOR_HOME: home, ICHOR_TEST: "1", T3CODE_HOME: home })
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+try {
+  const { byAgent } = await import("../../src/servers.ts")
+  const { get, save } = await import("../../src/store.ts")
+  const { taskStep } = await import("../../src/engine/part.ts")
+  const { detachBorrowedRun } = await import("../../src/engine/borrowed-run.ts")
+  const { sending } = await import("../../src/thread-sending.ts")
+  const root = join(home, "ichor/git/demo"), url = join(home, "origin.git")
+  mkdirSync(root, { recursive: true })
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", ...args],
+    { cwd: root, encoding: "utf8" }).trim()
+  git("init", "-q", "--bare", "-b", "main", url)
+  git("init", "-q", "-b", "main")
+  git("remote", "add", "origin", url)
+  const commit = (what: string) => { git("commit", "--allow-empty", "-qm", what); return git("rev-parse", "HEAD") }
+  const prior = commit("before"), tip = commit("finished repair"), head = commit("more work")
+  const branch = "ichor/q53-11-abc", B = "ichor/q53"
+  git("push", "-q", "origin", tip + ":refs/heads/" + branch, head + ":refs/heads/" + B)
+  const model = "codex/gpt-6.3-astra:medium"
+  const p = save("project", { id: "demo", name: "Demo", url, branch: "main", rule: "any", servers: [], push: "ask",
+    models: { god: model, leader: model, party: model, judge: model, helper: model } })
+  save("server", { id: "delta", ssh: "worker.invalid", on: true,
+    load: { at: Date.now(), online: true, cores: 4, load1: 0, freeGb: 8, totalGb: 16, diskGb: 100 } })
+  const thread = "mcp:former", at = Date.now() - 10_000
+  let cleared = false, settled = false, receipt = true
+  let runCount = 2
+  let dirty = false, queued = false, race = false, siblingRace = false
+  const read = () => get("task", "repair") as KeptTask
+  const reply = (out: string) => ({ ok: true, out, err: "" })
+  byAgent.run = async (_, script, env) => {
+    if (script.includes("git ls-remote") && env.SOURCE) {
+      if (race) save("task", { ...read(), tries: 1 })
+      if (siblingRace) save("task", { ...get("task", "sibling")!, state: "running" })
+      const proc = Bun.spawn(["bash", "-c", script], { env: { PATH: process.env.PATH!, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" })
+      const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
+      return { ok: code === 0, out, err }
+    }
+    if (script.includes("@cleared")) return reply(receipt && !queued && env.COMMIT === tip && env.WORK === root ? "@cleared 0123456789abcdef" : "")
+    if (script.includes("@terminal")) return reply(queued || cleared ? "" : "@terminal 0123456789abcdef")
+    if (script.includes("thread show")) return reply(JSON.stringify({ thread: { threadId: thread, branch, runCount, status: "completed", settled, worktreePath: root }, messages: [] }))
+    if (script.includes("@writer")) return reply(`@writer ${"a".repeat(64)} ${dirty ? "changed" : "clean"} ${tip}`)
+    return { ok: false, out: "", err: "Unexpected worker command" }
+  }
+  function seed(server = "a37-abcdef") {
+    const run = { server, thread, started: at, ended: at + 1, branch, model, link: "" }
+    const q = save("quest", { id: "q", project: p.id, n: 53, title: "Q", goal: "Repair", round: 3, state: "working", at,
+      commit: head, agents: [{ ...run, started: at - 4, n: 11, state: "done", role: "builder" }] } as Kept) as Kept
+    const task = { quest: q.id, title: "Fix", brief: "Keep the proof", after: [], tries: 1, state: "done" as const }
+    save("task", { ...task, role: "builder", id: "original", n: 11, run: { ...run, started: at - 4, ended: at - 2 }, commit: prior })
+    const owner = save("task", { ...task, role: "repair", id: "source", n: 20, run, commit: tip, result: "Done" })
+    const parked = { thread, from: server, branch, ...(server === "delta" ? { said: '{"done":true,"result":"Done"}' } : { why: server + " did not answer." }) }
+    const t = save("task", { ...task, role: "repair", id: "repair", n: 24, state: "waiting", tries: 0, run: { ...run, ended: at + 4 },
+      together: true, tested: true, parked, providerRecovery: { thread, server, branch, started: at, phase: "checking", attempts: 0,
+        token: "saved", why: "Original worker is unavailable." } } as KeptTask) as KeptTask
+    return { q, owner, t }
+  }
+  for (const server of ["a37-abcdef", "delta"]) {
+    const { owner, t } = seed(server)
+    await Promise.all([taskStep("q", "repair"), taskStep("q", "repair")])
+    assert.equal(read().run, undefined, server)
+    assert.equal(read().providerRecovery, undefined)
+    assert.equal(read().together, undefined)
+    assert.deepEqual(read().parked, t.parked)
+    assert.equal(read().tries, 0)
+    assert.equal(read().brief, t.brief)
+    assert.equal(get("task", owner.id), owner)
+  }
+  const fresh = seed()
+  save("task", { ...fresh.t, parked: undefined, providerRecovery: undefined, retryRun: true } as KeptTask)
+  await taskStep("q", "repair")
+  assert.equal(read().parked?.unsentRepair, true)
+  assert.equal(read().run, undefined)
+  console.log("The first repair can start after a removed rental or a verified clean model handoff. Both prior commits remain.")
+  const { q, t } = seed()
+  for (const patch of [
+    { workerStart: { phase: "submit" } }, { tries: 1 }, { retryRun: true }, { together: false },
+    { parked: { ...t.parked, why: undefined } }, { parked: { ...t.parked, verifyTerminal: true } },
+    { providerRecovery: { ...t.providerRecovery, stop: "unconfirmed" } }, { providerRecovery: { ...t.providerRecovery, attempts: 1 } },
+    { run: { ...t.run, started: at + 3 } }, { run: { ...t.run, ended: undefined } },
+  ]) {
+    const changed = save("task", { ...t, ...patch } as KeptTask) as KeptTask
+    assert.equal(await detachBorrowedRun(p, q, changed), false, JSON.stringify(patch))
+    assert.equal(read(), changed)
+  }
+  const restored = save("task", t) as KeptTask
+  sending.set(thread, Promise.resolve())
+  assert.equal(await detachBorrowedRun(p, q, restored), false)
+  sending.delete(thread)
+  for (const ref of ["refs/ichor/parked/mcp-former", "refs/heads/ichor/q53-24-new"]) {
+    git("push", "-q", "origin", head + ":" + ref)
+    assert.equal(await detachBorrowedRun(p, q, restored), false)
+    git("push", "-q", "origin", ":" + ref)
+  }
+  git("push", "-q", "origin", head + ":refs/heads/" + branch)
+  assert.equal(await detachBorrowedRun(p, q, restored), false)
+  git("--git-dir", url, "update-ref", "refs/heads/" + branch, tip, head)
+  const siblingBranch = "ichor/q53-12-sibling", advanced = commit("complete the parallel repair")
+  git("push", "-q", "origin", advanced + ":refs/heads/" + B, advanced + ":refs/heads/" + siblingBranch)
+  assert.equal(await detachBorrowedRun(p, q, restored), false, "An unrecorded advance is not a repair")
+  const sibling = { id: "sibling", quest: q.id, n: 25, role: "repair", title: "Parallel", brief: "Fix", after: [], tries: 1,
+    state: "done", base: head, proved: advanced, commit: advanced,
+    run: { thread: "sibling", branch: siblingBranch, server: "delta", model, link: "", started: at + 5, ended: at + 6 } } as KeptTask
+  for (const patch of [{ base: prior }, { proved: undefined }, { state: "running" as const }]) {
+    save("task", { ...sibling, ...patch })
+    assert.equal(await detachBorrowedRun(p, q, restored), false)
+  }
+  git("--git-dir", url, "update-ref", "refs/heads/" + B, prior, advanced)
+  const older: KeptTask = { ...sibling, commit: prior, proved: prior }
+  save("task", older)
+  assert.equal(await detachBorrowedRun(p, q, restored), false, "Git must confirm the recorded ancestry")
+  git("--git-dir", url, "update-ref", "refs/heads/" + B, advanced, prior)
+  save("task", sibling)
+  siblingRace = true
+  await detachBorrowedRun(p, q, restored)
+  assert.equal(read(), restored)
+  siblingRace = false
+  save("task", sibling)
+  assert.equal(await detachBorrowedRun(p, q, restored), true, "A completed sibling advanced the quest branch")
+  assert.equal(read().run, undefined)
+  assert.equal(get("quest", q.id)?.commit, head)
+  console.log("Only the verified completed sibling's advance released Q65. The original comparison commit stayed pinned.")
+  git("--git-dir", url, "update-ref", "refs/heads/" + B, head, advanced)
+  const live = seed("delta")
+  dirty = true
+  assert.equal(await detachBorrowedRun(p, live.q, live.t), false)
+  dirty = false
+  queued = true
+  assert.equal(await detachBorrowedRun(p, live.q, live.t), false)
+  queued = false
+  cleared = true
+  const unsent = save("task", { ...live.t, parked: { ...live.t.parked!, unsentRepair: true } } as KeptTask) as KeptTask
+  assert.equal(await detachBorrowedRun(p, live.q, unsent), false, "An unsettled worker needs a checkout")
+  settled = true
+  receipt = false
+  assert.equal(await detachBorrowedRun(p, live.q, unsent), false, "Missing proof of the saved branch")
+  receipt = true
+  assert.equal(await detachBorrowedRun(p, live.q, unsent), true, "Settled builder retained its exact branch after workspace cleanup")
+  assert.equal(read().run, undefined)
+  assert.equal(get("task", live.owner.id), live.owner)
+  console.log("An unsent repair can outlive a settled checkout only with an exact retained branch.")
+  cleared = settled = false
+  save("task", live.t)
+  race = true
+  await detachBorrowedRun(p, live.q, live.t)
+  assert.equal(read().tries, 1)
+  assert.ok(read().run)
+  console.log("Uncertain submissions, new branches, parked changes, a dirty checkout, queued work and a concurrent retry stayed protected.")
+  race = false
+  const reused = seed("delta")
+  const first = get("task", "original")!
+  const history = save("quest", { ...reused.q, agents: [{ ...reused.q.agents![0]!, ended: first.run!.ended }] } as Kept) as Kept
+  const latest = { ...reused.owner, run: { ...reused.owner.run!, seenCount: 1, seen: "first" }, proved: tip } as KeptTask
+  const offer = save("task", { ...reused.t, parked: { ...reused.t.parked!, unsentRepair: true },
+    run: { ...reused.t.run!, seenCount: 1, seen: "first" } } as KeptTask) as KeptTask
+  save("task", latest)
+  assert.equal(await detachBorrowedRun(p, history, offer), false, "The first and second receipts must agree on the commit")
+  save("task", { ...first, commit: tip, proved: tip } as KeptTask)
+  runCount = 3
+  assert.equal(await detachBorrowedRun(p, history, offer), false, "Unaccounted later turn")
+  runCount = 2
+  assert.equal(await detachBorrowedRun(p, history, offer), true, "A completed proof repair reused the original builder's thread")
+  assert.equal(read().run, undefined)
+  console.log("Two completed turns on a shared branch allowed the next unsent repair. A third turn or different tip blocked it.")
+} finally { rmSync(home, { recursive: true, force: true }) }

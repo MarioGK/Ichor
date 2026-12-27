@@ -5,7 +5,7 @@ import { POWER, prefs, reducedMotion } from "../effects/prefs.ts"
 type Spot = { x: number; y: number }
 const spots = (root: HTMLElement | null) => {
   const all = new Map<string, Spot>()
-  for (const e of root?.querySelectorAll<HTMLElement>("[data-quest]") ?? []) {
+  for (const e of root?.querySelectorAll<HTMLElement>("[data-quest]:not([data-motion-caption])") ?? []) {
     const r = e.getBoundingClientRect()
     if (r.height) all.set(e.dataset.quest!, { x: r.left, y: r.top })
   }

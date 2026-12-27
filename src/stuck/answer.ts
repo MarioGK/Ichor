@@ -1,6 +1,7 @@
 /**
  * Entry point for executing the God's decision on a wake note.
  */
+import { technicalRecovery } from "./technical.ts"
 import { allow } from "../models.ts"
 import { clean, reopenQuest, type Kept } from "../quests.ts"
 import { hide } from "../secret.ts"
@@ -9,7 +10,7 @@ import { all, get, save } from "../store.ts"
 import type { Message, Project, QuestHelp } from "../types.ts"
 import { checkWaitChain } from "../wait-chain.ts"
 import { applySlowCaseAnswer, applyTwiceCaseAnswer } from "./answer-cases.ts"
-import { bumpReasons, isCaseStillActive, reasonKey, sameReason } from "./reasons.ts"
+import { bumpReasons, isCaseStillActive, onQuestStuck, reasonKey, sameReason } from "./reasons.ts"
 import {
   activeCaseOf,
   askIchorFault,
@@ -18,6 +19,7 @@ import {
   formatTwoLines,
   hasTwiceStepMovedOn,
   oneLine,
+  ownsWake,
   plainCause,
   saveFixChat,
   storeWaitLookup,
@@ -38,7 +40,8 @@ export function applyWakeAnswer(
 ): { ok: true } | { ok: false; why: string } {
   if (!m.wake) return { ok: false, why: "Not a wake note." }
   const q = get("quest", m.wake.quest) as Kept | undefined
-  if (!q || !q.help || q.help.n !== m.wake.n || q.help.state !== "looking") {
+  if (!q || !ownsWake(p.id, m, q)) return { ok: true }
+  if (!q.help || q.help.n !== m.wake.n || q.help.state !== "looking") {
     closeWakeNote(m.id, m.wake.quest, "dropped", "Quest no longer needs this wake")
     return { ok: true }
   }
@@ -62,6 +65,10 @@ export function applyWakeAnswer(
   const fix = raw as RawFix
   const replyRaw = typeof a.reply === "string" ? a.reply : ""
 
+  const question = typeof fix.text === "string" ? fix.text.trim() : ""
+  if (fix.do === "ask" && (!question || !replyRaw.trim() || question === replyRaw.trim())
+    && technicalRecovery(q, question || replyRaw)) return { ok: true }
+
   if (hCase) {
     return hCase.what === "twice"
       ? applyTwiceCaseAnswer(p, q, m, hCase, fix, replyRaw)
@@ -75,7 +82,7 @@ export function applyWakeAnswer(
   const fixText = hide(clean(fix.text, 10_000))
   const wakeN = m.wake.n
   if (action === "ichor") return askIchorFault(p, q, wakeN, m.id, fixText)
-  if (q.help.mustAsk && action !== "ask") {
+  if (action !== "ask" && (q.help.mustAsk || onQuestStuck(q, inferStuckCause(q)).mustAsk)) {
     return { ok: false, why: 'Repair limit reached; only "ask" is allowed.' }
   }
 
@@ -221,10 +228,9 @@ export function applyWakeAnswer(
   if (action === "wait") {
     const rawAfter = typeof fix.after === "number" && Number.isInteger(fix.after) && fix.after > 0 ? fix.after : undefined
     const rawMinutes = typeof fix.minutes === "number" && Number.isFinite(fix.minutes) ? fix.minutes : undefined
-    const other = rawAfter !== undefined
-      ? all("quest").find(o => o.project === p.id && o.n === rawAfter && o.state !== "delivered" && o.state !== "stopped")
-      : undefined
-    if (other) {
+    const matches = rawAfter === undefined ? [] : all("quest").filter(o => o.project === p.id && o.n === rawAfter)
+    const other = matches.length === 1 ? matches[0] : undefined
+    if (other && other.state !== "delivered" && other.state !== "stopped") {
       const walk = checkWaitChain(q, other, storeWaitLookup)
       if (!walk.ok) return { ok: false, why: walk.why }
       const nextHelp: QuestHelp = {

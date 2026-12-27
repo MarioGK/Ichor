@@ -27,8 +27,11 @@ import { angelWords, normProse, type QuestTab } from "./helpers.ts"
 import { QuestJourney } from "./journey.tsx"
 import { QuestOrders } from "./orders.tsx"
 import { PartsMap } from "./parts-map.tsx"
+import { QuestPriorityLine } from "./priority.tsx"
 import { QuestLeft, QuestNow, QuietDevLine, type DevChip } from "./pulse.tsx"
 import { StepBreakdown } from "./shared.tsx"
+import { questSummary, RELEASE_APPROVAL } from "./summary.ts"
+import { QuestSummary } from "./summary.tsx"
 
 export function QuestActiveView({
   mainRef,
@@ -102,6 +105,7 @@ export function QuestActiveView({
   tell,
   onAnswer,
   onBack,
+  onOpenChat,
   onRestore,
   onMove,
   onOpenDetails,
@@ -181,6 +185,7 @@ export function QuestActiveView({
   tell: (what: string, text?: string) => boolean
   onAnswer: (questionId: string, text: string) => boolean
   onBack: () => void
+  onOpenChat?: () => void
   onRestore?: () => void
   onMove: (m: Move) => void
   onOpenDetails: () => void
@@ -192,6 +197,11 @@ export function QuestActiveView({
   const rejectPlan = canAct && q.state === "asking" && canRejectQuest(q)
   const hasPulse = !isGoLive && (glance.now.length > 0 || glance.left.length > 0)
   const hasBattlefield = showFight || tasks.length > 0 || !!proofSection
+  const liveSummary = questSummary({ q, tasks, glance, status, guest, connected })
+  const summary = <QuestSummary q={q} tasks={tasks} glance={glance} status={status} guest={guest} connected={connected} shown={[q.title]} variant="hud" />
+  const priority = <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
+  // Keep a failed check or an offline warning above the approval controls.
+  const decisionFirst = isGoLive && narrow && connected && liveSummary.blocker === RELEASE_APPROVAL
   const answeringHelp = canAct && !guest && hasHelpAnswer(q)
   const ordersProps = {
     q, status, youMoves: answeringHelp ? undefined : isGoLive ? goLiveMoves : glance.you?.moves, tell, canAct,
@@ -227,12 +237,18 @@ export function QuestActiveView({
                 <Tag tone={effectiveTone} size="sm" pulse={effectiveTone === "run"} shape={effectiveTone === "bad" ? "repair" : effectiveTone === "you" ? "bolt" : "dot"}>
                   {angelWords(glance.state)}
                 </Tag>
+                {onOpenChat && (
+                  <Button kind="quiet" size="sm" className="gq-chat-entry-btn" icon={<Glyph name="chat" size={14} />} onClick={onOpenChat}>
+                    Chat
+                  </Button>
+                )}
               </div>
             </div>
             <div className="gq-hud-main">
               <QuestSigilArt q={q} size={46} className="face" />
               <div className="gq-hud-titles">
                 <h1 ref={headingRef} tabIndex={-1} className="gq-title" {...questCiteAttr(q, { disabled: citeDisabled })}>{q.title}</h1>
+                {!decisionFirst && priority}
                 {!isGoLive && glance.gets && normProse(angelWords(glance.gets)) !== normProse(q.title) && (() => {
                   const getsText = angelWords(glance.gets)
                   const getsPart = q.plan?.summary && normProse(getsText) === normProse(q.plan.summary) ? ["plan", "plan"] : q.built && normProse(getsText) === normProse(q.built) ? ["built", "what was built"] : ["asked", "what was asked"]
@@ -245,17 +261,21 @@ export function QuestActiveView({
                 })()}
               </div>
             </div>
+            {!decisionFirst && summary}
             {(() => {
               const firstLine = q.state !== "paused" && (isFirst || isMovedUp) && status.group === "wait" ? status.now : undefined
               const rawWhy = firstLine ?? glance.why
               if (!rawWhy) return null
               const reason = angelWords(rawWhy)
               const whyText = questEta && !firstLine ? reason.replace(/,\s*which is live in [^.]+\.?$/i, ".") : reason
-              if (!firstLine && canAct && glance.you) {
-                if (q.state === "asking") return null
-                const youNorm = normProse(angelWords(glance.you.text))
+              if (!firstLine) {
                 const whyNorm = normProse(whyText)
-                if (youNorm.includes(whyNorm) || whyNorm.includes(youNorm)) return null
+                if (whyNorm && (whyNorm === normProse(liveSummary.blocker) || whyNorm === normProse(liveSummary.progress))) return null
+                if (canAct && glance.you) {
+                  if (q.state === "asking") return null
+                  const youNorm = normProse(angelWords(glance.you.text))
+                  if (youNorm.includes(whyNorm) || whyNorm.includes(youNorm)) return null
+                }
               }
               return <p className="gq-why-banner" data-tone={effectiveTone} data-first-sentence={(isFirst || isMovedUp) ? "true" : undefined} {...questCiteAttr(q, { part: "why", where: `${qBase}, status`, disabled: citeDisabled })}>{whyText}</p>
             })()}
@@ -308,6 +328,7 @@ export function QuestActiveView({
                   onMove={m => rejectPlan && m.id === "stop" ? requestRejection(q) : onMove(m)} />
               ) : null}
 
+              {decisionFirst && <>{summary}{priority}</>}
               {pastQuestions.length > 0 && <QuestDetails label={`${pastQuestions.length} past ${pastQuestions.length === 1 ? "question" : "questions"}`}>
                 {pastQuestions.map(item => (
                   <QuestionCard key={item.id} question={item} quest={q} projectName={undefined} questHref={questSelfHref}

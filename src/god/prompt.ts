@@ -1,6 +1,12 @@
+import { localReference } from "../conversation-target.ts"
+import { validSource } from "./targets.ts"
+import { todoReview, todoScope } from "./todo-review.ts"
 import { modelList } from "../catalog.ts"
 import { formatCites } from "../cite.ts"
+import { PRIORITY_RULE } from "./quest-priority.ts"
+import { CHAT_RULE, questContext } from "./quest-chat.ts"
 import { DELETE_RULE } from "./delete-quest.ts"
+import { noticePrompt } from "./notice-prompt.ts"
 import { decidePromptData, isOwnerTurn } from "../decide.ts"
 import { defaultZone } from "../habits.ts"
 import * as home from "../home.ts"
@@ -48,12 +54,13 @@ function addSchedulesToRoutines(routineMap: Record<string, string>) {
 }
 
 export function formatNote(p: Project, m: Note, wakeDir?: string): string {
+  if (m.project !== p.id || (guest(m) && !validSource(p, m))) return "Unavailable message"
   const aq = m.wake ? undefined : aboutQuestOf(p, m)
   const rule = aq && stage(aq) === "open"
     ? "; same topic: steer add; a topic of its own: new quest in quests[]"
     : ""
   const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${guest(m) ? safeQuestTitle(aq) : aq.title}"${rule})` : ""
-  const body = m.wake ? formatWakeNote(m, wakeDir) : m.text.slice(0, 8_000)
+  const body = m.wake ? formatWakeNote(m, wakeDir, p.id) : m.text.slice(0, 8_000)
   const head = `[${tag(m.id)}] ${who(m)}${aboutLabel}:${body ? ` ${body.replaceAll("\n", "\n    ")}` : ""}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
   if (m.wake || (!m.re && !m.cites?.length)) return head
   const lines = [head]
@@ -63,10 +70,11 @@ export function formatNote(p: Project, m: Note, wakeDir?: string): string {
     const quoted = exact(o.rawText)
     if (quoted) lines.push(`    > ${quoted.replaceAll("\n", "\n    > ")}`)
     if (o.fileNames.length) lines.push(`    Quoted files: ${o.fileNames.join(", ")}`)
-    if (m.re.quest && (!o.origQuest || o.origQuest.project === p.id)) lines.push("    Steer that quest or answer; a new quest only when they clearly ask for something separate.")
+    if (!m.questChat && o.origQuest) lines.push("    Steer that quest or answer; a new quest only when they clearly ask for something separate.")
   }
   if (m.cites?.length) {
-    lines.push(formatCites(guest(m) ? m.cites.map(memberCite) : m.cites, { indent: "    " }))
+    const cites = m.cites.filter(c => localReference(p.id, c))
+    lines.push(formatCites(guest(m) ? cites.map(memberCite) : cites, { indent: "    " }))
   }
   // Their own words stay as they are; what they reply to or cite may name what they do not see.
   return guest(m) ? [head, ...onlyOf(p, lines.slice(1))].join("\n") : lines.join("\n")
@@ -76,15 +84,17 @@ export function formatNotes(p: Project, notes: Note[], wakeDir?: string): string
   return notes.map(m => formatNote(p, m, wakeDir))
 }
 
-function questEntries(p: Project, member: boolean) {
+function questEntries(p: Project, scope: ReturnType<typeof todoScope>) {
+  const publicOnly = scope !== "private"
+  const showCampaigns = scope !== "none"
   const mine = all("quest").filter(q => q.project === p.id).sort((a, b) => b.n - a.n)
   const ended = (q: Quest) => q.state === "delivered" || q.state === "stopped"
   const oneLine = (s?: string) => s?.replace(/\s+/g, " ").trim().slice(0, 200) ?? ""
   const open = mine.filter(q => !ended(q))
   const hasOpen = open.length > 0
-  const byN = new Map(mine.map(q => [q.n, member ? safeQuestTitle(q) : q.title]))
+  const byN = new Map(mine.map(q => [q.n, publicOnly ? safeQuestTitle(q) : q.title]))
   const campaignTotals = new Map<string, number>()
-  if (!member) {
+  if (showCampaigns) {
     for (const q of mine) {
       if (q.campaign?.id) campaignTotals.set(q.campaign.id, (campaignTotals.get(q.campaign.id) ?? 0) + 1)
     }
@@ -93,7 +103,7 @@ function questEntries(p: Project, member: boolean) {
   const list = [...open.slice(0, 40), ...mine.filter(ended).slice(0, 6)]
     .map(q => {
       const tasks = tasksByQuest.get(q.id) ?? []
-      const status = statusLine(say(member ? publicQuest(q) : q, tasks, {
+      const status = statusLine(say(publicOnly ? publicQuest(q) : q, tasks, {
         ask: p.push === "ask",
         live: !!p.live,
         archived: !!p.archived,
@@ -105,16 +115,17 @@ function questEntries(p: Project, member: boolean) {
         ? proofLine(q, tasks)
         : ""
       const suggests = q.report?.suggests.map((s, i) => `${i + 1}. ${s.title.slice(0, 60)}${s.quest ? ` (quest ${s.quest})` : ""}`).join("; ")
-      const camp = !member && q.campaign?.id
+      const camp = showCampaigns && q.campaign?.id
         ? ` [${q.campaign.name} ${q.campaign.order} of ${Math.max(q.campaign.order, campaignTotals.get(q.campaign.id) ?? 1)}]`
         : ""
-      return { n: String(q.n), line: `${q.n}. ${byN.get(q.n)}${camp}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${suggests ? ` — suggests: ${suggests}` : proof ? ` — ${proof}` : ""}` }
+      const priority = publicOnly ? "" : ` [priority ${q.priority ?? "normal"}${q.priorityReason ? " — " + q.priorityReason : ""}]`
+      return { n: String(q.n), line: `${q.n}. ${byN.get(q.n)}${camp}: ${stateWord(q.state)} (${status})${detail ? ` — ${detail}` : ""}${suggests ? ` — suggests: ${suggests}` : proof ? ` — ${proof}` : ""}${priority}` }
     })
   return { hasOpen, open, list }
 }
 
 function reHint(p: Project, m: Message, member: boolean): string {
-  if (!m.re) return ""
+  if (!m.re || !localReference(p.id, m.re)) return ""
   let target: string
   if (m.re.quest) {
     const q = get("quest", m.re.quest)
@@ -129,7 +140,7 @@ function reHint(p: Project, m: Message, member: boolean): string {
 }
 
 function citeHint(m: Message, member: boolean): string {
-  if (!m.cites?.length) return ""
+  if (!m.cites?.length || !localReference(m.project, m.cites[0]!)) return ""
   const first = member ? memberCite(m.cites[0]!) : m.cites[0]!
   const bit = snippet(first.text, 50)
   const extra = m.cites.length > 1 ? ` +${m.cites.length - 1} more` : ""
@@ -140,16 +151,17 @@ function citeHint(m: Message, member: boolean): string {
 function answeredMembers(m: Message): boolean {
   const note = /^reply-(.+)-\d+$/.exec(m.id)?.[1]
   const first = note ? get("message", note) : undefined
-  return !!first && guest(first)
+  return first?.project === m.project && guest(first)
 }
 /** The last lines of the chat. In a turn for members without what only the owner may read. With `after`, only what others wrote since, not what this thread knows already. */
 function chatOf(p: Project, theirs: boolean, notes: Note[], after?: number) {
   const from = freshAt(p), shared = isShared(p)
+  const privateList = todoScope(p, notes) === "private"
   const list = all("message")
-    .filter(m => !m.wake && !m.todos && m.project === p.id && m.at >= from && !notes.some(n => n.id === m.id)
+    .filter(m => m.questChat === notes[0]?.questChat && !m.wake && !m.todos && m.project === p.id && m.at >= from && (privateList || !ownerOnlyMessage(m)) && !notes.some(n => n.id === m.id)
       && !m.id.startsWith("status-") && !(m.from === "you" && get("message", "status-" + m.id)?.from === "god")
-      && (m.note !== "open" || (shared && guest(m) !== theirs))
-      && (!theirs || (!m.other && !m.suggest && !ownerOnlyMessage(m)))
+      && (m.note !== "open" || (!m.questChat && shared && guest(m) !== theirs))
+      && (!theirs || (!m.other && !m.suggest))
       && (after === undefined || (m.at > after && !m.quest && (m.from === "god" ? answeredMembers(m) !== theirs : guest(m) !== theirs))))
     .sort(inOrder).slice(-30)
   return { lines: list.map(m => `${who(m)}${reHint(p, m, theirs)}${citeHint(m, theirs)}: ${m.text.slice(0, 1_000)}`).map(l => theirs ? onlyOf(p, l) : l), last: Math.max(after ?? 0, list.at(-1)?.at ?? 0, ...notes.map(m => m.at)) }
@@ -158,7 +170,7 @@ function chatOf(p: Project, theirs: boolean, notes: Note[], after?: number) {
 function formatTurnCarry(carry: TurnCarry | undefined): string {
   if (!carry) return ""
   const parts: string[] = []
-  if (carry.toolAsks) parts.push('Your question tool cannot reach the owner. Use the God JSON reply with asks:true and answers for the Inbox. Do not use any question or approval tool.')
+  if (carry.toolAsks) parts.push('Your question tool cannot reach the owner. Recheck context and prior answers in scope. Only if human input is still required, use the God JSON reply with asks:true and answers for the Inbox. Do not use any question or approval tool.')
   if (carry.done) parts.push(`Already done (do not repeat these):\n${carry.done}`)
   if (carry.refused?.length) {
     parts.push(`Not saved:\n${carry.refused.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}`)
@@ -211,13 +223,38 @@ export function buildTurn(
   wakeDir?: string,
   now = todoClock.now(),
 ): BuiltTurn {
+  if (notes.some(m => m.project !== p.id)) throw new Error("That message is not here.")
+  const first = notes[0]
+  if (prevTold?.questChat !== first?.questChat) prevTold = undefined
+  if (notes.some(m => m.questChat)) {
+    if (!first?.questChat || notes.length !== 1 || !isOwnerTurn(notes) || first.project !== p.id) throw new Error("Invalid quest chat turn.")
+    const context = questContext(p, first)
+    const full = !prevTold || !!prevTold.recoveryOnly
+    const chat = full ? chatOf(p, false, notes) : undefined
+    const instructions = folder.on || folder.local !== undefined ? prompts.formatFolder(folder) : ""
+    const rules = shortHash(prompts.GOD_RULES)
+    const folderHash = shortHash(instructions)
+    const state = { notes: formatNotes(p, notes), quests: [context], files: files || undefined }
+    const body = full ? prompts.god({
+      ...state, name: p.name, url: p.url, branch: p.branch, instructions,
+      memory: [], leaders: [], gods: [],
+    }, chat!.lines) : prompts.godOn({
+      ...state, rules: prevTold?.rules !== rules ? prompts.GOD_RULES : undefined,
+      instructions: prevTold?.folder !== folderHash ? instructions || "(instructions cleared)" : undefined,
+    })
+    return {
+      full, message: body + formatTurnCarry(carry) + "\n" + CHAT_RULE,
+      told: { questChat: first.questChat, rules, folder: folderHash, chat: chat?.last ?? first.at,
+        abilities: [], quests: {}, memory: {}, routines: {}, leaders: {}, gods: {}, routing: "" },
+    }
+  }
   // A recovery has its own files, rules and reply format. Nothing on the ordinary
   // board has been sent, so the next owner turn still needs every pending change.
   if (notes.length === 1 && notes[0]!.wake) {
     const message = [
       prompts.FIX,
-      `Ichor: ${formatWakeNote(notes[0]!, wakeDir)}`,
-      formatTurnCarry(carry),
+      `Ichor: ${formatWakeNote(notes[0]!, wakeDir, p.id)}`,
+      carry?.toolAsks ? "Do not use question or approval tools. Use only the fix JSON above." : "",
     ].filter(Boolean).join("\n")
     return {
       full: !prevTold, message,
@@ -225,10 +262,12 @@ export function buildTurn(
     }
   }
   if (prevTold?.recoveryOnly) prevTold = undefined
+  const notice = noticePrompt(notes)
   const theirs = ofMembers(notes)
   // A member may read out of the God whatever it knows.
   const safe = <T>(v: T): T => theirs ? onlyOf(p, v) : v
-  const qInfo = safe(questEntries(p, theirs))
+  const scope = todoScope(p, notes)
+  const qInfo = safe(questEntries(p, scope))
   const questMap: Record<string, string> = {}
   for (const e of qInfo.list) questMap[e.n] = shortHash(e.line)
 
@@ -266,12 +305,12 @@ export function buildTurn(
   const folderHash = instructions ? shortHash(instructions) : ""
 
   // Decide abilities strictly from state, never by guessing at words of the note (sent at most once per thread).
-  const showTodos = !theirs
+  const showTodos = scope === "private"
   const ownerId = notes.find(m => m.by && !project(m.by))?.by ?? all("user").find(u => u.role === "owner")?.id
   const tz = defaultZone(ownerId)
   const todoState = showTodos ? buildTodoState(p, tz) : undefined
   const todoMap = todoState?.map ?? {}
-  const nowText = showTodos ? formatNowWithZone(now, tz) : undefined
+  const nowText = scope !== "none" ? formatNowWithZone(now, tz) : undefined
   const heardNews = todoState && Object.keys(todoState.heardNews).length ? todoState.heardNews : undefined
   const heardMissed = todoState?.heardMissed.length ? todoState.heardMissed : undefined
 
@@ -288,11 +327,13 @@ export function buildTurn(
   if (!theirs) possible.push("remember")
   if (maySave) possible.push("folder")
   if (hasCutSkill) possible.push("cut")
-  if (showTodos) possible.push("todo")
+  if (scope !== "none") possible.push("todo")
   if (isShared(p)) possible.push("shared")
 
   const dec = decidePromptData(p, notes, qInfo.hasOpen)
   const noteLines = formatNotes(p, notes, wakeDir)
+  const priorityRule = isOwnerTurn(notes) ? shortHash(PRIORITY_RULE) : prevTold?.priorityRule
+  if (priorityRule !== prevTold?.priorityRule) noteLines.unshift(PRIORITY_RULE)
   if (isOwnerTurn(notes) && notes.some(m => /\bdelete\b/i.test(m.text))) noteLines.unshift(DELETE_RULE)
   const examples = theirs ? undefined : fittingExamples(modelRules, notes.map(m => m.text).join("\n"))
   const near = safe(nearLines(p, notes))
@@ -301,14 +342,14 @@ export function buildTurn(
   if (!prevTold) {
     const chat = chatOf(p, theirs, notes)
     const told: RunTold = {
-      rules, lines,
+      rules, lines, priorityRule,
       abilities: [...possible],
       quests: questMap,
       memory: memMap,
       routines: routineMap,
       leaders: leaderMap,
       gods: godMap,
-      todos: todoMap,
+      todos: showTodos ? todoMap : undefined,
       routing: routingHash,
       teach: teachHash,
       folder: folderHash,
@@ -322,9 +363,11 @@ export function buildTurn(
       waiting: dec.waiting,
       noDecide: dec.noDecide,
       instructions: instructions || undefined,
+      notice,
       notes: noteLines,
       near,
       quests: qInfo.list.map(e => e.line),
+      todoReview: todoReview(scope, notes, todoMap, undefined, questMap, true),
       todos: todoState?.lines.length ? todoState.lines : undefined,
       todoNews: todoState?.news.length ? todoState.news : undefined,
       now: nowText,
@@ -345,7 +388,7 @@ export function buildTurn(
   const newRules = prevTold.rules !== rules, newLines = prevTold.lines !== lines
   const prevAbilities = new Set(newLines ? [] : prevTold.abilities)
   const newAbilities = possible.filter(k => !prevAbilities.has(k))
-  const nextAbilities: AbilityKey[] = [...new Set([...prevTold.abilities, ...newAbilities])]
+  const nextAbilities: AbilityKey[] = [...new Set([...prevTold.abilities, ...newAbilities])].filter(k => k !== "todo" || scope !== "none")
 
   const changedQuests: string[] = []
   for (const e of qInfo.list) {
@@ -415,6 +458,7 @@ export function buildTurn(
   const since = isShared(p) ? chatOf(p, theirs, notes, prevTold.chat ?? 0) : undefined
 
   const told: RunTold = {
+    priorityRule,
     rules: newRules ? rules : prevTold.rules,
     lines: newLines ? lines : prevTold.lines,
     abilities: nextAbilities,
@@ -423,7 +467,7 @@ export function buildTurn(
     routines: routineMap,
     leaders: leaderMap,
     gods: godMap,
-    todos: showTodos ? todoMap : (prevTold.todos ?? {}),
+    todos: showTodos ? todoMap : undefined,
     routing: routingHash,
     teach: teachHash,
     folder: folderHash,
@@ -437,7 +481,9 @@ export function buildTurn(
     decide: dec.decide,
     waiting: dec.waiting,
     instructions: changedInstructions,
+    notice,
     quests: changedQuests.length ? changedQuests : undefined,
+    todoReview: todoReview(scope, notes, todoMap, prevTold, questMap, !!(changedTodos.length || todoState?.news.length || newLines)),
     todos: changedTodos.length ? changedTodos : undefined,
     todoNews: todoState?.news.length ? todoState.news : undefined,
     now: nowText,

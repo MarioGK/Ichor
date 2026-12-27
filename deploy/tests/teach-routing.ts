@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Project, Run, TeachRule } from "../../src/types.ts"
+import type { Project, Quest, Run, TeachRule } from "../../src/types.ts"
 
 const home = mkdtempSync(join(tmpdir(), "ichor-teach-routing-"))
 process.env.ICHOR_HOME = join(home, "ichor")
@@ -14,7 +14,8 @@ process.on("exit", () => rmSync(home, { recursive: true, force: true }))
 const strong = "claudeAgent/claude-opus-5-6:medium"
 const astra = "codex/gpt-6.3-astra:medium"
 const cheap = "opencode/opencode-go/deepseek-v4.1-flash"
-const staleCheap = "opencode/cliproxy/opencode-go/deepseek-v4.1-flash"
+const flash = "opencode/cliproxy/opencode-go/deepseek-v4.1-flash"
+const staleCheap = "opencode/cliproxyapi/opencode-go/deepseek-v4.1-flash"
 const downCheap = "openrouter/deepseek/deepseek-chat"
 const now = Date.now()
 
@@ -45,6 +46,7 @@ writeFileSync(join(process.env.ICHOR_HOME, "models.json"), JSON.stringify({
         providerRow(strong, "Anthropic"),
         providerRow(astra, "OpenAI"),
         providerRow(cheap, "DeepSeek"),
+        providerRow(flash, "DeepSeek"),
         providerRow(downCheap, "DeepSeek", false, "Not signed in"),
       ],
     },
@@ -62,7 +64,7 @@ writeFileSync(join(process.env.ICHOR_HOME, "models.json"), JSON.stringify({
 const { get, save, show } = await import("../../src/store.ts")
 const { clearLimits, spent } = await import("../../src/models.ts")
 const { routeTask } = await import("../../src/task-routing.ts")
-const { finishTry, readTry, readTryOutcome, tryTiming } = await import("../../src/teach-try.ts")
+const { finishTry, readTry, readTryOutcome, tryAsk, tryTiming } = await import("../../src/teach-try.ts")
 
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
 
@@ -279,6 +281,48 @@ try {
     r => need("model" in r && r.model === strong && !r.rule && !r.stands, JSON.stringify(r)),
   )
 
+  const { leader, replan } = await import("../../src/prompts.ts")
+  const { readTasks } = await import("../../src/quests.ts")
+  const { workerRules } = await import("../../src/worker-rules.ts")
+  const mixed = base("ichor", { name: "Ichor", allowed: { party: [flash, astra] }, teach: workerRules })
+  const quest: Quest = { id: "q", project: mixed.id, n: 1, state: "planning", title: "History", goal: "Format durations", round: 1, at: now }
+  const context = { brief: "Plan.", tavern: "", files: "" }
+  for (const project of [mixed, base("bryta", { name: "Bryta", allowed: { party: [flash] }, teach: [{ ...card, model: flash }] })]) {
+    const q = { ...quest, project: project.id }
+    for (const prompt of [
+      leader(project, q, context),
+      replan(project, q, { ...context, questBranch: "ichor/q1", done: [], failed: [], left: [], startAt: 1 }),
+      tryAsk(project, q.goal),
+    ]) {
+      for (const phrase of ["multi-task quests", "scoped read-only research", "focused edits", "writing tests",
+        "text-only tool outputs", "screenshot inspection", "everyday DeepSeek", "Helium", "Neon", "Astra", "done_means"])
+        need(prompt.includes(phrase), `Missing ${phrase} in ${project.name} prompt`)
+    }
+  }
+
+  const edit = { what: "Format time", title: "Format seconds", brief: "Handle zero seconds", done_means: "Zero renders as 0s",
+    role: "builder", files: ["src/format.ts"], rule: "R1" }
+  const parts = [
+    { ...edit, role: "scout", title: "Trace formatDuration", brief: "Find callers in src/format.ts", done_means: "List callers with line numbers" },
+    { ...edit, title: "Test zero seconds", brief: "Add a regression test", files: ["tests/format.test.ts"] },
+    { ...edit, rule: "R4" },
+    { ...edit, title: "Inspect a screenshot" },
+    { ...edit, brief: "Inspect a screenshot of the result" },
+    { ...edit, done_means: "Compare screenshots visually" },
+  ]
+  const preview = readTryOutcome(mixed, quest.goal, answer({ parts }))
+  need(preview.kind === "done" && preview.parts.length === parts.length, JSON.stringify(preview))
+  for (const [i, part] of parts.entries()) {
+    const [task] = readTasks([{ ...part, n: 1 }], mixed)
+    need(task, JSON.stringify(part))
+    const actual = routeTask(mixed, task)
+    const got = preview.parts[i]!
+    need("model" in actual && actual.model === got.model && actual.rule?.id === got.rule?.id, JSON.stringify({ part, actual, got }))
+    if (i < 2) need(got.model === flash, JSON.stringify({ part, got }))
+    else if (part.rule === "R4") need(got.model === astra && got.rule?.id === "difficult", JSON.stringify(got))
+    else need(got.model !== flash, JSON.stringify({ part, got }))
+  }
+  console.log("teach-routing: Leader and preview cover scoped research, test edits, specialist cards and text-only tool output limits")
   console.log("teach-routing: Teach and real routing agree across opted-in small DeepSeek, selected roles, catalog checks, provider limits and older answers")
 } finally {
   clearLimits()

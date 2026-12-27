@@ -83,7 +83,7 @@ function PlaceNumbers({ layout }: { layout: PlaceLayout }) {
   const { numbers, rowGap, partGap, iconGap, iconSize } = layout
   if (!numbers.length) return null
   return (
-    <span className="atlas-numbers" style={{ gap: `${rowGap}px` }}>
+    <span className="atlas-numbers" data-motion-caption="place" style={{ gap: `${rowGap}px` }}>
       {numbers.map((row, ri) => (
         <span key={ri} className="atlas-num-row" style={{ gap: `${partGap}px` }}>
           {row.map((part, pi) => (

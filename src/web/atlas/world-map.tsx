@@ -117,9 +117,14 @@ const CityCard = memo(function CityCard({
 
   const words = placeWords(city).trim()
   const ariaLabel = words ? `${city.name}. ${words}` : `${city.name}.`
-  const journey = city.party
-    ? `${city.party.hero}, quest ${city.party.n}, ${Math.round(city.party.progress * 100)}% complete.`
-    : undefined
+  const journey = city.parties.length === 1
+    ? (() => {
+        const party = city.parties[0]!
+        return `${party.hero}, quest ${party.n}, ${Math.round(party.progress * 100)}% complete.`
+      })()
+    : city.parties.length > 1
+      ? `${city.parties.length} quests: ${city.parties.map(p => `${p.hero} #${p.n} (${Math.round(p.progress * 100)}%)`).join(", ")}.`
+      : undefined
 
   return (
     <li className="atlas-city-item">
@@ -317,7 +322,7 @@ export const WorldView = memo(function WorldView({
                 )
               })}
             </ul>
-            <Journeys key={`journeys-${project.id}`} world={world} layout={layout} inactive={!!project.archived} />
+            <Journeys key={`journeys-${project.id}`} projectId={project.id} world={world} layout={layout} inactive={!!project.archived} />
             <AtlasParticles key={project.id} world={world} layout={layout} inactive={!!project.archived} />
           </div>
         </div>
@@ -327,6 +332,25 @@ export const WorldView = memo(function WorldView({
             {emptyNote}
           </p>
         )}
+
+        {!emptyNote && !noCities && (world.cities.some(c => c.running > 0 || c.needs > 0)) && (() => {
+          const runCities = world.cities.filter(c => c.running > 0).length
+          const needCities = world.cities.filter(c => c.needs > 0).length
+          const parts: string[] = []
+          if (runCities > 0) parts.push(`${runCities} ${runCities === 1 ? "city" : "cities"} working`)
+          if (needCities > 0) parts.push(`${needCities} ${needCities === 1 ? "needs" : "need"} you`)
+          return (
+            <p
+              className="atlas-flow-note"
+              data-motion-caption="vein"
+              data-tone={needCities > 0 ? "you" : "run"}
+              data-grid={layout.citadel.art.y >= 0 || undefined}
+              style={layout.citadel.art.y < 0 ? { bottom: `${CONTROLS_H + 10}px` } : undefined}
+            >
+              Flowing to Citadel: {parts.join(" · ")}
+            </p>
+          )
+        })()}
 
         {toggleSize && <Button kind="quiet" className="atlas-size" onClick={toggleSize}
           aria-label={expanded ? "Exit full map" : "Expand map"} title={expanded ? "Exit full map" : "Expand map"}
@@ -401,7 +425,7 @@ function worldKey(w: WorldModel): string {
   ]
   for (const city of w.cities) {
     parts.push(
-      `T:${city.id}|${city.name}|${city.slot}|${city.tone}|${city.running}|${city.waiting}|${city.needs}|${city.delivered}|${city.stage}|${city.eta ?? ""}|${city.party?.hero ?? ""}|${city.party?.n ?? ""}`,
+      `T:${city.id}|${city.name}|${city.slot}|${city.tone}|${city.running}|${city.waiting}|${city.needs}|${city.delivered}|${city.stage}|${city.eta ?? ""}|${city.parties.map(p => `${p.id}:${p.hero}:${p.n}`).join(",")}`,
     )
   }
   return parts.join("\n")
