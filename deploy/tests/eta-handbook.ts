@@ -84,7 +84,7 @@ for (const marker of [
   "if (q.small || opts.guest || opts.archived) return undefined",
   'if (q.state === "delivered" || q.state === "stopped" || q.state === "stuck" || q.state === "paused")',
   "const short = est.atMostOnly ? `at most ${highStr}` : `about ${midStr}`",
-  "const version = `${ETA_ESTIMATOR_VERSION}:${est.way}`",
+  'const version = `${forecast.estimationVersion === "baseline" ? "eta-1" : ETA_ESTIMATOR_VERSION}:${est.way}`',
   "presentation,",
   "shortPresentation,",
 ]) need(eta.includes(marker), `src/status/eta.ts is missing documented formatter behavior: ${marker}`)
@@ -117,8 +117,9 @@ for (const marker of [
   "export function firstEta(quest: string): FirstEta | undefined",
   "if (exists(quest)) return observation(observations().get(quest), quest)",
   "export function forgetDeletedEta(quest: string)",
-  "if (deletedQuests().has(quest)) observations().del(quest)",
 ]) need(store.includes(marker), `src/first-eta.ts is missing documented store behavior: ${marker}`)
+need(store.replace(/\s+/g, " ").includes("if (deletedQuests().has(quest)) { observations().del(quest) forgetEtaReceipts(quest) }"),
+  "permanent deletion must clear both the first estimate and the delivery receipts")
 need(!read("src/schema.ts").includes("first_eta"), "private first ETA evidence must stay out of the document schema")
 need(!read("src/types.ts").includes("firstEta"), "private first ETA evidence must stay out of Quest documents")
 

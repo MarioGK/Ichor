@@ -30,3 +30,10 @@ export function proofShell(command: string) {
   if (early || prints) lines.push(finalStatus)
   return [...lines, command].join("\n")
 }
+
+/** Older systemd scopes could expand dollar expressions before Bash saw them.
+ * Keep unaffected results, but distinguish literal arguments even when a
+ * merged check uses an existing receipt without recomputing its digest. */
+export function proofCachePrefix(program: string) {
+  return program.includes("$") ? "literal-" : ""
+}

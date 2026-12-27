@@ -469,6 +469,59 @@ try {
   byAgent.run = savedTransport
   save("server", { ...earlier, on: false })
 
+  // A worker continued to a second ordinal before reporting its failure. Ichor
+  // already read that answer and charged the try before the process restarted.
+  const first = setup(86, 1, 0)
+  const why = "The proof command uses an outdated base."
+  const ended = at + 26, runId = turn(thread, 2)
+  terminal = true
+  db.run(`UPDATE ${prefix}runs SET status='completed' WHERE thread_id=?`, [thread])
+  db.run(`INSERT INTO ${prefix}runs VALUES (?,?,2,'completed')`, [thread, runId])
+  const waitingRetry: KeptTask = { ...first, state: "waiting", run: { ...first.run!, ended }, tried: [why], why,
+    providerRecovery: { attempts: 0, thread, server: server.id, branch, started, phase: "blocked",
+      why: "Current turn or safe stop cannot be verified." } }
+  save("quest", { ...quest(), agents: [{ n: 1, role: "builder", thread, branch, server: server.id, model,
+    started, ended, state: "done" }], events: [{ what: "again", n: 1, server: server.id, model, cause: "fault", why, at: ended + 3 }] })
+  let issue86 = "", reads = 0
+  byAgent.run = async (s, script, env, ...rest) => {
+    const th = { ...row(thread), runCount: 2, status: "completed", latestRunId: runId,
+      updatedAt: new Date(issue86 === "later" ? ended + 1 : at).toISOString(),
+      pendingRequestCount: issue86 === "pending" ? 1 : 0 }
+    if (script.includes("thread list")) return reply(JSON.stringify([th]))
+    if (script.includes("thread show")) {
+      reads++
+      const text = JSON.stringify({ done: issue86 === "success", summary: issue86 === "different" ||
+        (issue86 === "changed" && reads > 1) ? "Other work" : why })
+      return reply(JSON.stringify({ thread: th, messages: [{ role: issue86 === "user" ? "user" : "assistant", text, runId }] }))
+    }
+    if (script.includes("thread start")) {
+      assert.equal(read().workerStart?.phase, "submit")
+      assert.equal(read().providerRecovery?.runId, runId)
+      assert.equal(env.BASE, "origin/ichor/q86")
+      dispatches++
+      return reply(JSON.stringify({ threadId: "replacement" }))
+    }
+    return savedTransport(s, script, env, ...rest)
+  }
+  for (issue86 of ["later", "pending", "success", "different", "user", "changed", "queued"]) {
+    reads = 0
+    if (issue86 === "queued") db.run(`INSERT INTO ${prefix}runs VALUES (?,?,3,'queued')`, [thread, turn(thread, 3)])
+    restart(waitingRetry)
+    await concurrent()
+    assert.equal(read().state, "waiting", issue86)
+    assert.equal(interrupts + dispatches, 0, issue86)
+  }
+  db.run(`DELETE FROM ${prefix}runs WHERE thread_id=? AND ordinal=3`, [thread])
+  issue86 = ""
+  restart(waitingRetry)
+  await concurrent()
+  assert.equal(dispatches, 1, read().providerRecovery?.why)
+  assert.equal(read().run?.thread, "replacement")
+  assert.equal(read().tries, 2)
+  assert.equal(interrupts, 0)
+  console.log("Q86: second-ordinal fault consumed, 1 replacement, 0 interrupts. Later answers and queued work blocked.")
+  byAgent.run = savedTransport
+
   // A completed assistant response can be a pure quota error. Re-read the
   // exact message, inventory, terminal state and files before releasing it.
   const t = setup(57, 2, 0)

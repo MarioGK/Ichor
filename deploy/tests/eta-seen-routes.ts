@@ -32,10 +32,11 @@ try {
   const { resolveQuest } = await import("../../src/quest-ref.ts")
   const { forOwnerApi } = await import("../../src/owner-view.ts")
   const { eta, say, usual } = await import("../../src/status.ts")
+  const { agentsFit } = await import("../../src/servers.ts")
   const { history } = await import("../../src/history.ts")
   const deps = {
     origin, session: auth.session, bearer: auth.bearer, caller: auth.caller,
-    etaSeen, resolveQuest, all, get, listen, forOwnerApi, eta, say, usual, history,
+    etaSeen, resolveQuest, all, get, listen, forOwnerApi, eta, say, usual, agentsFit, history,
     guard: (r: Response) => r, fail: (e: unknown) => { throw e },
     liveNow: () => "test", shopList: () => [], pausedNotice: "paused",
   }

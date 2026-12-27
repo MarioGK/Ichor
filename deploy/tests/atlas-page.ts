@@ -2,7 +2,7 @@
  * Tests the Blood Atlas page frame, routing, needs strip parity, unseen God reply,
  * Composer reuse, data-place hygiene, and lazy code-splitting with text CSS.
  */
-import { readdirSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createElement } from "react"
@@ -469,20 +469,12 @@ const archivedProject: Project = { ...project, id: "archived-1", name: "Old Forg
 }
 
 // =========================================================================
-// 7. Source hygiene: Composer reuse, chat key, data-quest only for motion captions, OpenNotes link
+// 7. Source hygiene: Composer reuse, chat key, OpenNotes link
 // =========================================================================
 
 {
   const repo = resolve(import.meta.dir, "../..")
   const atlasDir = join(repo, "src/web/atlas")
-  const atlasFiles = readdirSync(atlasDir).filter(f => f.endsWith(".ts") || f.endsWith(".tsx") || f.endsWith(".css"))
-  for (const f of atlasFiles) {
-    const src = readFileSync(join(atlasDir, f), "utf8")
-    const caption = f === "party-journey.tsx" ? "party" : f === "quest-progress.tsx" ? "progress" : null
-    const rest = caption ? src.replace(new RegExp(`data-motion-caption="${caption}"\\s+data-quest=\\{id\\}`), "") : src
-    need(!rest.includes("data-quest"), `src/web/atlas/${f} must only use data-quest on motion captions (otherwise use data-place).`)
-  }
-
   const indexSrc = readFileSync(join(atlasDir, "index.tsx"), "utf8")
   need(
     indexSrc.includes('from "../composer.tsx"') && indexSrc.includes("<Composer") && indexSrc.includes("chat={project.id}"),

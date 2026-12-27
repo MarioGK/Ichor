@@ -59,7 +59,6 @@ const twoCitySpecs: QuestSpec[] = [
   { n: 10, hero: "Bram", field: "General", title: "Clear Cathedral label", state: "judging", tasks: [part(10, 1, "done"), part(10, 2, "done"), part(10, 3, "done"), part(10, 4, "done"), part(10, 5, "running", { run: run("g2") })] },
 ]
 
-const sameCityIds = ["q1", "q2", "q3"]
 const allQuestSpecs: QuestSpec[] = [
   { n: 1, hero: "Mara", field: "pages", title: "Tighten header spacing", state: "working", tasks: [part(1, 1, "running", { run: run("b1") }), part(1, 2, "waiting")] },
   { n: 2, hero: "Vale", field: "pages", title: "Add mobile shortcut", state: "working", tasks: [part(2, 1, "done"), part(2, 2, "running", { run: run("b2") }), part(2, 3, "waiting")] },
@@ -101,8 +100,8 @@ function buildFixture(name: string, specs: readonly QuestSpec[]) {
 const crowded = buildFixture(project, allQuestSpecs)
 const twoCity = buildFixture(project, twoCitySpecs)
 
-const atRoute = (route: string) => {
-  const path = words(route, crowded.projects, crowded.quests)
+const atRoute = (fixture: typeof crowded, route: string) => {
+  const path = words(route, fixture.projects, fixture.quests)
   assert.ok(path, `unknown fixture route ${route}`)
   return `location.pathname === ${JSON.stringify(path)}`
 }
@@ -120,7 +119,7 @@ const waitMapReady = async (page: Page) => {
   await page.waitFor(
     `(() => {
       const s = ${activeStage};
-      return !!s && (s.querySelectorAll('.atlas-journey').length + document.querySelectorAll('.atlas-overflow-item').length >= 1) && !!s.querySelector('.atlas-city');
+      return !!s && !!s.querySelector('.atlas-journey, .atlas-overflow-toggle') && !!s.querySelector('.atlas-city');
     })()`,
     { label: "Atlas with traveling parties" },
   )
@@ -152,6 +151,7 @@ type PartyBox = {
   footX: number
   footY: number
   footVisible: boolean
+  overlapsCathedral: boolean
   offsetPath: string
   distance: string
   dx: string
@@ -178,6 +178,7 @@ const readVisibleParties = (page: Page) =>
     const stage = ${activeStage};
     if (!stage) return [];
     const sr = stage.getBoundingClientRect();
+    const cathedral = [...stage.querySelectorAll('.atlas-cathedral, .atlas-cathedral-frame')].map(el => el.getBoundingClientRect());
     return [...stage.querySelectorAll('.atlas-journey')].map(el => {
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
@@ -198,6 +199,8 @@ const readVisibleParties = (page: Page) =>
         footX,
         footY,
         footVisible,
+        overlapsCathedral: [r, ...feet, el.querySelector('.atlas-journey-label').getBoundingClientRect()].some(box =>
+          cathedral.some(c => box.left < c.right && box.right > c.left && box.top < c.bottom && box.bottom > c.top)),
         offsetPath: cs.offsetPath || '',
         distance: cs.offsetDistance,
         dx: cs.getPropertyValue('--dx').trim(),
@@ -214,7 +217,8 @@ const auditMap = (page: Page) =>
     const sr = stage.getBoundingClientRect();
     const roads = [...stage.querySelectorAll('path.atlas-road')].map(p => ({
       id: p.getAttribute('data-road') ?? '',
-      d: p.getAttribute('d') ?? '',
+      // Compare both paths after Chromium has serialized their coordinates at CSS precision.
+      d: getComputedStyle(p).d,
       len: typeof p.getTotalLength === 'function' ? p.getTotalLength() : 0,
     }));
     const cities = [...stage.querySelectorAll('.atlas-city')].map(c => c.getAttribute('data-place') ?? '');
@@ -254,25 +258,21 @@ const assertNoOverlapAndTapSize = (parties: PartyBox[], label: string) => {
   }
 }
 
-const normPath = (d: string) =>
-  d.replace(/([MLCHV])/gi, " $1 ").replace(/,/g, " ").replace(/\s+/g, " ").trim()
-
 const assertGeometry = (audit: MapAudit, parties: PartyBox[], label: string) => {
+  assert.ok(audit.hasCathedral, `${label}: missing Cathedral`)
   assert.ok(!audit.scrollOverflow, `${label}: must not scroll horizontally`)
   for (const ctrl of audit.controlsOk) {
     assert.ok(ctrl.w >= 44 && ctrl.h >= 44, `${label}: control "${ctrl.label}" too small (${ctrl.w.toFixed(1)}x${ctrl.h.toFixed(1)})`)
   }
   assert.equal(audit.roads.length, audit.cities.length, `${label}: expected one road per city (${audit.roads.length} vs ${audit.cities.length})`)
   for (const road of audit.roads) {
-    assert.ok(road.d.length > 0 && road.len > 0, `${label}: road "${road.id}" is empty or discontinuous`)
+    assert.ok(road.d.startsWith("path(") && road.len > 0, `${label}: road "${road.id}" is empty or discontinuous`)
   }
-  const roadDs = new Set(audit.roads.map(r => normPath(r.d)))
+  const roadDs = new Set(audit.roads.map(r => r.d))
   for (const p of parties) {
+    assert.ok(!p.overlapsCathedral, `${label}: party ${p.id} overlaps the Cathedral`)
     assert.ok(p.footVisible, `${label}: party ${p.id} feet clipped or hidden at (${p.footX.toFixed(1)}, ${p.footY.toFixed(1)})`)
-    const m = p.offsetPath.match(/^path\("(.+)"\)$/)
-    if (m && roadDs.size > 0) {
-      assert.ok(roadDs.has(normPath(m[1]!)), `${label}: party ${p.id} offsetPath does not match any rendered road`)
-    }
+    assert.ok(roadDs.has(p.offsetPath), `${label}: party ${p.id} offsetPath does not match any rendered road`)
   }
   console.log(
     `${label}: cathedral=${audit.hasCathedral} layered=${audit.layeredRoads} links=${audit.tradeLinks} bridges=${audit.bridgeGroups} gates=${audit.gateHooks} parties=${parties.length}`,
@@ -281,7 +281,7 @@ const assertGeometry = (audit: MapAudit, parties: PartyBox[], label: string) => 
 
 const VIEWPORTS = [[360, 640], [390, 844], [1440, 844]] as const
 
-const captureScene = async (page: Page, scene: string, checkExpanded: boolean) => {
+const captureScene = async (page: Page, scene: "crowded" | "two-city") => {
   for (const [width, height] of VIEWPORTS) {
     await resize(page, width, height)
     await resetCamera(page)
@@ -298,25 +298,23 @@ const captureScene = async (page: Page, scene: string, checkExpanded: boolean) =
       assert.ok(statSync(legacyFile).size > 0, `missing legacy screenshot ${legacyFile}`)
     }
 
-    if (checkExpanded) {
-      const hasExpand = await page.eval<boolean>("!!document.querySelector('button[aria-label=\"Expand map\"]')")
-      if (hasExpand) {
-        await page.eval("document.querySelector('button[aria-label=\"Expand map\"]').click()")
-        await page.waitFor("!!document.querySelector('dialog.atlas-full[open]')", { label: `expanded map at ${width}px` })
-        await waitMapReady(page)
-        await resetCamera(page)
-        const expAudit = await auditMap(page)
-        const expParties = await readVisibleParties(page)
-        assertNoOverlapAndTapSize(expParties, `${scene} expanded ${width}px`)
-        assertGeometry(expAudit, expParties, `${scene} expanded ${width}px`)
-        const expFile = resolve(shots, `parties-${scene}-expanded-${width}.png`)
-        await page.shot(expFile)
-        assert.ok(statSync(expFile).size > 0, `missing expanded screenshot ${expFile}`)
-        await page.eval("document.querySelector('button[aria-label=\"Exit full map\"]').click()")
-        await page.waitFor("!document.querySelector('dialog.atlas-full[open]')", { label: `close expanded map at ${width}px` })
-        await waitMapReady(page)
-      }
+    await page.eval("document.querySelector('button[aria-label=\"Expand map\"]').click()")
+    await page.waitFor("!!document.querySelector('dialog.atlas-full[open]')", { label: `expanded map at ${width}px` })
+    await waitMapReady(page)
+    await resetCamera(page)
+    const expAudit = await auditMap(page)
+    const expParties = await readVisibleParties(page)
+    if (scene === "crowded" && width >= 390) {
+      assert.ok(new Set(expParties.map(p => p.id)).size >= 2, `expected concurrent parties on the expanded ${width}px map`)
     }
+    assertNoOverlapAndTapSize(expParties, `${scene} expanded ${width}px`)
+    assertGeometry(expAudit, expParties, `${scene} expanded ${width}px`)
+    const expFile = resolve(shots, `parties-${scene}-expanded-${width}.png`)
+    await page.shot(expFile)
+    assert.ok(statSync(expFile).size > 0, `missing expanded screenshot ${expFile}`)
+    await page.eval("document.querySelector('button[aria-label=\"Exit full map\"]').click()")
+    await page.waitFor("!document.querySelector('dialog.atlas-full[open]')", { label: `close expanded map at ${width}px` })
+    await waitMapReady(page)
   }
 }
 
@@ -332,7 +330,8 @@ try {
     await withPage({ chromeBin, viewport: "desktop" }, async page => {
       await page.goto(`${twoCityLive.url}/#w/${project}`)
       await waitMapReady(page)
-      await captureScene(page, "two-city", true)
+      await captureScene(page, "two-city")
+      await checkInteractions(page, twoCity)
     })
   } finally {
     twoCityLive.close()
@@ -342,7 +341,7 @@ try {
   await withPage({ chromeBin, viewport: "desktop" }, async page => {
     await page.goto(`${live.url}/#w/${project}`)
     await waitMapReady(page)
-    await captureScene(page, "crowded", true)
+    await captureScene(page, "crowded")
 
     // 1. Desktop 1440px: verify crowded map beyond 8, same-city crews, labels, no overlaps
     await resize(page, 1440, 844)
@@ -351,24 +350,6 @@ try {
     assertNoOverlapAndTapSize(initial, "1440px")
     assert.ok(initial.length >= 2, `expected multiple visible parties at 1440px, got ${initial.length}`)
 
-    // Confirm same-city and cross-city simultaneous presence across visible + overflow
-    const hasOverflow = await page.eval<boolean>("!!document.querySelector('.atlas-overflow-toggle')")
-    let overflowIds: string[] = []
-    if (hasOverflow) {
-      await page.eval("document.querySelector('.atlas-overflow-toggle').click()")
-      await page.waitFor("!!document.querySelector('.atlas-overflow-panel')")
-      overflowIds = await page.eval<string[]>(`[...document.querySelectorAll('.atlas-overflow-item')].map(a => a.dataset.party ?? '')`)
-      const overflowHeightsOk = await page.eval<boolean>(`[...document.querySelectorAll('.atlas-overflow-item')].every(el => el.getBoundingClientRect().height >= 44)`)
-      assert.ok(overflowHeightsOk, "every overflow quest action must be >= 44px high")
-      await page.press("Escape")
-      await page.waitFor("!document.querySelector('.atlas-overflow-panel')")
-      assert.equal(await page.eval("document.activeElement?.className"), "atlas-overflow-toggle", "Escape returns focus to overflow toggle")
-    }
-    const allIds = new Set([...initial.map(p => p.id), ...overflowIds])
-    assert.equal(allIds.size, allQuestSpecs.length, `expected all ${allQuestSpecs.length} quests reachable across map + overflow, got ${allIds.size}`)
-    for (const id of sameCityIds) {
-      assert.ok(allIds.has(id), `same-city quest ${id} must be reachable`)
-    }
     // Check visible party tags show quest number and percentage
     for (const p of initial) {
       const spec = allQuestSpecs.find(s => `q${s.n}` === p.id)!
@@ -395,23 +376,33 @@ try {
       assert.equal(p.distance, before.distance, `unaffected party ${p.id} offsetDistance shifted`)
     }
 
-    // 2. Check interactions at all three widths: 1440, 390, 360
-    for (const [width, height] of [[1440, 844], [390, 844], [360, 640]] as const) {
-      await resize(page, width, height)
-      const mobile = width < 600
-      const parties = await readVisibleParties(page)
-      assertNoOverlapAndTapSize(parties, `${width}px`)
-      assert.ok(
-        await page.eval<boolean>("document.documentElement.scrollWidth <= innerWidth"),
-        `${width}px must not scroll horizontally`,
-      )
-      if (width === 1440 || width === 390) {
-        const onMap = parties.filter(p => p.x >= 0 && p.y >= 0 && p.x + p.w <= width && p.y + p.h <= height)
-        assert.ok(new Set(onMap.map(p => p.id)).size >= 2, `expected concurrent parties in the ${width}px screenshot`)
-      }
+    await checkInteractions(page, crowded)
+  })
+} finally {
+  live.close()
+}
 
-      // Inspect first visible party, verify Open quest >= 44px, Escape returns focus
-      const first = parties[0]!
+async function checkInteractions(page: Page, fixture: typeof crowded) {
+  const scene = fixture === twoCity ? "two-city" : "crowded"
+  for (const [width, height] of [[1440, 844], [390, 844], [360, 640]] as const) {
+    await resize(page, width, height)
+    const mobile = width < 600
+    const parties = await readVisibleParties(page)
+    assertNoOverlapAndTapSize(parties, `${width}px`)
+    assert.ok(
+      await page.eval<boolean>("document.documentElement.scrollWidth <= innerWidth"),
+      `${width}px must not scroll horizontally`,
+    )
+    // Dense phone maps may legitimately send every party to the overflow list.
+    // The two-city scene must still exercise real targets at every width.
+    if (fixture === twoCity || !mobile) {
+      const onMap = parties.filter(p => p.x >= 0 && p.y >= 0 && p.x + p.w <= width && p.y + p.h <= height)
+      assert.ok(new Set(onMap.map(p => p.id)).size >= (width === 360 ? 1 : 2), `${scene} ${width}px: missing on-map parties`)
+    }
+
+    // Inspect first visible party, verify Open quest >= 44px, Escape returns focus
+    const first = parties[0]
+    if (first) {
       const btnSel = `.atlas-journey[data-party="${first.id}"]`
       if (mobile) {
         await page.tap({ x: first.x + first.w / 2, y: first.y + first.h / 2 })
@@ -450,44 +441,56 @@ try {
         await page.waitFor("document.activeElement?.className === 'atlas-party-open'", { label: "Tab focuses Open quest" })
         await page.press("Enter")
       }
-      await page.waitFor(atRoute(`w/${project}/quest/${first.id}`), { label: `opened quest ${first.id} at ${width}px` })
+      await page.waitFor(atRoute(fixture, `w/${project}/quest/${first.id}`), { label: `opened quest ${first.id} at ${width}px` })
       await page.eval("history.back()")
-      await page.waitFor(atRoute(`w/${project}`), { label: `Back returned to map at ${width}px` })
+      await page.waitFor(atRoute(fixture, `w/${project}`), { label: `Back returned to map at ${width}px` })
       await waitMapReady(page)
-
-      // Verify overflow quests open the right quest at each width when present
-      if (await page.eval<boolean>("!!document.querySelector('.atlas-overflow-toggle')")) {
-        if (mobile) {
-          const togglePt = await page.eval<{ x: number; y: number }>(`(() => {
-            const r = document.querySelector('.atlas-overflow-toggle').getBoundingClientRect()
-            return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-          })()`)
-          await page.tap(togglePt)
-        } else {
-          await page.eval("document.querySelector('.atlas-overflow-toggle').focus()")
-          await page.press("Enter")
-        }
-        await page.waitFor("!!document.querySelector('.atlas-overflow-item')")
-        const overflowId = await page.eval<string>("document.querySelector('.atlas-overflow-item').dataset.party ?? ''")
-        assert.ok(overflowId.length > 0)
-        if (mobile) {
-          const itemPt = await page.eval<{ x: number; y: number }>(`(() => {
-            const r = document.querySelector('.atlas-overflow-item').getBoundingClientRect()
-            return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-          })()`)
-          await page.tap(itemPt)
-        } else {
-          await page.eval("document.querySelector('.atlas-overflow-item').focus()")
-          await page.press("Enter")
-        }
-        await page.waitFor(atRoute(`w/${project}/quest/${overflowId}`), { label: `overflow opened ${overflowId} at ${width}px` })
-        await page.eval("history.back()")
-        await page.waitFor(atRoute(`w/${project}`), { label: `Back returned from overflow quest at ${width}px` })
-        await waitMapReady(page)
-      }
-      console.log(`Atlas parties passed at ${width}x${height} (${parties.length} visible).`)
     }
-  })
-} finally {
-  live.close()
+
+    // Account for every quest exactly once, including every member of a shared city.
+    const visible = await readVisibleParties(page)
+    const ids = visible.map(p => p.id)
+    const expected = fixture.quests.map(q => q.id).sort()
+    // Verify overflow quests open the right quest at each width when present
+    if (await page.eval<boolean>("!!document.querySelector('.atlas-overflow-toggle')")) {
+      if (mobile) {
+        const togglePt = await page.eval<{ x: number; y: number }>(`(() => {
+          const r = document.querySelector('.atlas-overflow-toggle').getBoundingClientRect()
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+        })()`)
+        await page.tap(togglePt)
+      } else {
+        await page.eval("document.querySelector('.atlas-overflow-toggle').focus()")
+        await page.press("Enter")
+      }
+      await page.waitFor("!!document.querySelector('.atlas-overflow-item')")
+      const overflow = await page.eval<string[]>(`[...document.querySelectorAll('.atlas-overflow-item')].map(a => a.dataset.party ?? '')`)
+      ids.push(...overflow)
+      assert.ok(await page.eval<boolean>(`[...document.querySelectorAll('.atlas-overflow-item')].every(el => el.getBoundingClientRect().height >= 44)`),
+        "every overflow quest action must be >= 44px high")
+      await page.press("Escape")
+      await page.waitFor("!document.querySelector('.atlas-overflow-panel')")
+      assert.equal(await page.eval("document.activeElement?.className"), "atlas-overflow-toggle", "Escape returns focus to overflow toggle")
+      await page.press("Enter")
+      await page.waitFor("!!document.querySelector('.atlas-overflow-item')")
+      const overflowId = overflow[0]!
+      assert.ok(overflowId.length > 0)
+      if (mobile) {
+        const itemPt = await page.eval<{ x: number; y: number }>(`(() => {
+          const r = document.querySelector('.atlas-overflow-item').getBoundingClientRect()
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+        })()`)
+        await page.tap(itemPt)
+      } else {
+        await page.eval("document.querySelector('.atlas-overflow-item').focus()")
+        await page.press("Enter")
+      }
+      await page.waitFor(atRoute(fixture, `w/${project}/quest/${overflowId}`), { label: `overflow opened ${overflowId} at ${width}px` })
+      await page.eval("history.back()")
+      await page.waitFor(atRoute(fixture, `w/${project}`), { label: `Back returned from overflow quest at ${width}px` })
+      await waitMapReady(page)
+    }
+    assert.deepEqual(ids.sort(), expected, `${scene} ${width}px: every quest must be reachable once across map + overflow`)
+    console.log(`Atlas parties passed at ${width}x${height} (${scene}, ${visible.length} visible, ${ids.length} reachable).`)
+  }
 }

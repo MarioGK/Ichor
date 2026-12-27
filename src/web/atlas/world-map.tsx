@@ -338,7 +338,7 @@ export const WorldView = memo(function WorldView({
                 )
               })}
             </ul>
-            <Journeys key={`journeys-${project.id}`} projectId={project.id} world={world} layout={layout} inactive={!!project.archived} />
+            <Journeys key={`journeys-${project.id}`} projectId={project.id} world={world} layout={layout} cathedral={cathedral} inactive={!!project.archived} />
             <AtlasParticles key={project.id} world={world} layout={layout} inactive={!!project.archived} />
           </div>
         </div>

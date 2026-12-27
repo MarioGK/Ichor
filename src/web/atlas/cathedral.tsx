@@ -338,12 +338,18 @@ function placeCathedral(layout: WorldLayout, beside: boolean): CathedralLayout {
   const sky = hasSky ? skyline(layout.width, layout.height + CONTROLS_H) : undefined
   const grid = !hasSky && beside
   const hard: Box[] = [
-    cardBounds(layout.citadel, 6),
+    cardBounds(layout.citadel, grid ? 0 : 6),
     ...layout.cities.map(city => cardBounds(city, grid ? 0 : beside ? 2 : 4)),
   ]
   if (sky) hard.push(sky.sun)
 
+  // On a fitted grid the party list opens at the top left. Keep that
+  // corner clear when another slot is available, even at reduced scale.
   const soft: Box[] = []
+  if (!hasSky && layout.whole) {
+    const { x, y, z } = layout.fit
+    soft.push({ x: -x / z, y: -y / z, w: 80 / z, h: 56 / z })
+  }
   for (const road of layout.roads) {
     soft.push(...roadPartyBoxes(road.d))
   }

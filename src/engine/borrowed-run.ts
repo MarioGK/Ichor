@@ -6,21 +6,23 @@ import { gitRead } from "../git.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
 import { parkedRef, writerSnapshot } from "../park.ts"
 import { run } from "../servers.ts"
+import { sleepingCopy } from "../worker-backup.ts"
 import { clearedBuilder } from "../worker-terminal-probe.ts"
 import { confirmWrite, get, save, taskForQuest } from "../store.ts"
 import { answer, writerDetails } from "../t3.ts"
 import { sending } from "../thread-sending.ts"
 import type { Project } from "../types.ts"
 import { eligibleBuilder } from "./builder-dispatch.ts"
-import { branchOf, fresh, tasksOf, type Kept, type KeptTask } from "./kept.ts"
+import { branchOf, fresh, hash, tasksOf, type Kept, type KeptTask } from "./kept.ts"
 import { originOf } from "./legacy-start.ts"
+import { removedRentalHistory } from "./removed-rental-repair.ts"
 import { taskWaits, updateQuestWait } from "./waits.ts"
 import { readableWorker, terminalRevision } from "./worker-terminal.ts"
 
 function borrowedFrom(q: Kept, t: KeptTask) {
   const r = t.run, parked = t.parked, recovery = t.providerRecovery
   if (!r?.ended || !r.thread || !r.branch || !q.commit || t.role !== "repair" || !t.together || t.tries !== 0 ||
-      t.retryRun || t.retryMerge || t.retryProof || t.workerStart || t.commit || t.proofTarget || t.sleepCopy ||
+      t.retryRun || t.retryMerge || t.retryProof || t.workerStart || t.commit || t.proofTarget || (t.sleepCopy && !parked?.unsentRepair) ||
       r.toolAsking || r.asked || r.turn || t.tried?.length || !eligibleBuilder(q, t)) return
   if (parked?.thread !== r.thread || parked.branch !== r.branch || parked.from !== r.server ||
       parked.snapshot || parked.verifyTerminal) return
@@ -46,7 +48,11 @@ function borrowedFrom(q: Kept, t: KeptTask) {
       !new RegExp(`^ichor/q${q.n}-${agent.n}-[a-z0-9]+$`).test(r.branch)) return
   // Agent history has one entry per thread. A second task can reuse the
   // original builder for proof only, leaving that first end time unchanged.
-  if (agent.ended !== owner.run.ended) {
+  let history
+  if (agent.ended !== owner.run.ended && peers.length > 2) {
+    history = removedRentalHistory(q, t, owner, peers)
+    if (!history) return
+  } else if (agent.ended !== owner.run.ended) {
     const first = peers.find(x => x.n === agent.n)
     if (!parked.unsentRepair || peers.length !== 2 || !first?.run?.ended || first.n >= owner.n ||
         first.run.started !== agent.started || first.run.ended !== agent.ended || first.run.ended > owner.run.started ||
@@ -58,7 +64,7 @@ function borrowedFrom(q: Kept, t: KeptTask) {
   const said = parked.said && answer<{ done?: boolean; result?: string }>(parked.said)
   if (!parked.unsentRepair && parked.why !== `${r.server} did not answer.` &&
       !(said && said.done === true && owner.result && said.result === owner.result)) return
-  return owner
+  return { owner, history }
 }
 
 // mergeAndFinish can fast-forward the quest branch while a sibling waits.
@@ -72,20 +78,34 @@ function completedSibling(q: Kept, t: KeptTask) {
 }
 
 export async function detachBorrowedRun(p: Project, q: Kept, t: KeptTask) {
-  const owner = borrowedFrom(q, t)
-  if (!owner) return false
+  const receipt = borrowedFrom(q, t)
+  if (!receipt) return false
+  const { owner, history } = receipt
   const r = t.run!, s = get("server", r.server)
   const current = () => {
     const now = fresh(q), project = get("project", p.id)
+    const found = now && borrowedFrom(now, t)
+    if (found?.owner !== owner || found.history?.peers.length !== history?.peers.length ||
+        found.history?.later.length !== history?.later.length ||
+        history?.peers.some((x, i) => found.history?.peers[i] !== x) ||
+        history?.later.some((x, i) => found.history?.later[i] !== x)) return false
     return now?.project === p.id && now.starts === q.starts && now.commit === q.commit && project && !project.archived &&
-      project.url === p.url && project.branch === p.branch && taskForQuest(q.id, t.id) === t && borrowedFrom(now, t) === owner
+      project.url === p.url && project.branch === p.branch && taskForQuest(q.id, t.id) === t
   }
   if (!current()) return true
   // The former task retains its own receipt. If its checkout still exists,
   // verify that it is terminal and fully pushed before relinquishing it.
-  const revision = s && await terminalRevision(p, t, true)
+  const asleep = sleepingCopy(p, t)
+  const backup = t.sleepCopy
+  if (backup && (backup.thread !== r.thread || backup.branch !== r.branch || backup.server !== r.server ||
+      backup.commit !== owner.commit || owner.proved !== owner.commit || !s?.rented || s.rented.made !== backup.made ||
+      backup.made > r.started || backup.asleep < r.ended!)) return false
+  const revision = s && !asleep && await terminalRevision(p, t, true)
   let recheck: (() => Promise<boolean>) | undefined
-  if (s) {
+  if (asleep) {
+    if (!s || s.on || s.agent?.connected || asleep !== owner.commit) return false
+    recheck = async () => sleepingCopy(p, t) === asleep
+  } else if (s) {
     if (!revision && (!t.parked?.unsentRepair || !s.load?.online || !readableWorker(s, p))) return false
     const thread = (await writerDetails(s, r.thread).catch(() => undefined))?.thread
     if (thread?.status !== "completed" || thread.activeRunId || thread.branch !== r.branch || !thread.worktreePath) return false
@@ -107,23 +127,57 @@ export async function detachBorrowedRun(p: Project, q: Kept, t: KeptTask) {
     }
   } else if (!/^a37-[a-f0-9]{6}$/.test(r.server) || (!t.parked?.unsentRepair && t.parked?.why !== `${r.server} did not answer.`)) return false
   const B = branchOf(q), sibling = completedSibling(q, t)
+  const before = t.parked?.unsentRepair && !t.branchRetry ? Math.floor(Math.min(q.at, q.wished ?? q.at) / 1000) : 0
+  const next = hash(`${q.starts ?? 0} `).slice(0, 5)
+  const chain = history?.peers.map(x => x.commit!) ?? []
   const checked = await gitRead(p, `[ "$(git remote get-url origin)" = "$URL" ]
+prior=""
+for tip in $CHAIN; do
+  if [ -n "$prior" ]; then git merge-base --is-ancestor "$prior" "$tip"; fi
+  prior="$tip"
+done
 git merge-base --is-ancestor "$SOURCE" "$QUEST"
 if [ -n "$ADVANCE" ]; then git merge-base --is-ancestor "$QUEST" "$ADVANCE"; fi
-git ls-remote --refs origin "refs/heads/$B" "refs/heads/$OLD" "refs/heads/$B-$N-*" "$PARKED"`,
-    { URL: p.url, SOURCE: owner.commit!, QUEST: q.commit!, ADVANCE: sibling?.commit ?? "", B, OLD: r.branch!, N: String(t.n), PARKED: parkedRef(r) },
-    { need: [owner.commit!, q.commit!, sibling?.commit ?? ""] })
+refs=$(git ls-remote --refs origin "refs/heads/$B" "refs/heads/$OLD" "refs/heads/$B-$N-*" "$PARKED")
+while read -r oid ref; do
+  if [ "$ref" = "$PARKED" ] && [ "$oid" = "$BACKUP" ]; then echo "@backup"; continue; fi
+  if [ -n "$CHAIN" ] && [ "$ref" = "refs/heads/$OLD" ] && [ "$oid" != "$SOURCE" ]; then
+    git merge-base --is-ancestor "$SOURCE" "$oid"
+    git merge-base --is-ancestor "$oid" "$QUEST"
+  fi
+  # A reused number can have unrelated branches. Only a local fetch recorded
+  # before this wish can exclude one. Never ignore our actual destination.
+  if [[ "$ref" == "refs/heads/$B-$N-"* && "$ref" != "refs/heads/$B-$N-$NEXT" && "$BEFORE" -gt 0 ]]; then
+    suffix=\${ref##*-}
+    if [[ "$suffix" =~ ^[a-z0-9]{5}$ ]]; then
+      tracked="refs/remotes/origin/\${ref#refs/heads/}"
+      last=$(git reflog show -1 --date=unix --format='%H %gD' "$tracked")
+      stamp=\${last##*@\\{}; stamp=\${stamp%\\}}
+      if [[ "$last" = "$oid $tracked@{$stamp}" && "$stamp" =~ ^[0-9]+$ && "$stamp" -lt "$BEFORE" ]]; then continue; fi
+    fi
+  fi
+  printf '%s\\t%s\\n' "$oid" "$ref"
+done <<< "$refs"`,
+    { URL: p.url, CHAIN: chain.join(" "), SOURCE: owner.commit!, QUEST: q.commit!, ADVANCE: sibling?.commit ?? "",
+      BEFORE: String(before), NEXT: next, BACKUP: backup?.commit ?? "", B, OLD: r.branch!, N: String(t.n), PARKED: parkedRef(r) },
+    { need: [...chain, owner.commit!, q.commit!, sibling?.commit ?? ""] })
   const refs = checked.out.trim().split("\n")
+  if (backup) {
+    const index = refs.indexOf("@backup")
+    if (index < 0) return false
+    refs.splice(index, 1)
+  }
   const advanced = !refs.includes(`${q.commit}\trefs/heads/${B}`)
-  if (!checked.ready || !checked.ok || refs.length !== 2 || !refs.includes(`${owner.commit}\trefs/heads/${r.branch}`) ||
+  const source = (x: { commit?: string }) => refs.includes(`${x.commit}\trefs/heads/${r.branch}`)
+  if (!checked.ready || !checked.ok || refs.length !== 2 || (!source(owner) && history?.later.filter(source).length !== 1) ||
       (advanced && (!sibling || !refs.includes(`${sibling.commit}\trefs/heads/${B}`)))) return false
   if (recheck && !await recheck()) return false
   const latest = get("server", r.server)
-  if (!current() || (advanced && completedSibling(q, t) !== sibling) ||
+  if (!current() || (asleep && (latest?.on || latest?.agent?.connected || sleepingCopy(p, t) !== asleep)) || (advanced && completedSibling(q, t) !== sibling) ||
       (latest && originOf(latest, p)) !== (s && originOf(s, p))) return true
   // Preserve the parked reference for ordinary pickup if the remote advances.
   // Next tick recomputes the attempt key and starts on the repair's own branch.
-  save("task", { ...t, run: undefined, together: undefined, providerRecovery: undefined } as KeptTask)
+  save("task", { ...t, run: undefined, together: undefined, providerRecovery: undefined, sleepCopy: undefined } as KeptTask)
   await confirmWrite("task", t.id)
   taskWaits.delete(t.id)
   updateQuestWait(p, q)
