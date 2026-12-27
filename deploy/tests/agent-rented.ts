@@ -810,6 +810,16 @@ try {
   need(fbCmd.ok && fbCmd.out.trim() === "fallback-exec-ok", `Fallback exec command failed: ${JSON.stringify(fbCmd)}`)
   need(execLog.filter(e => e.inst === inst2Id).length > execBeforeFallback, "Fallback command did not go through a37.exec")
 
+  // With every accepted fixture skill now own-only, an empty worker is fully synchronized.
+  await until("Fallback worker was never measured", () => store.get("server", srv2.id)?.load?.online)
+  need(skills.where("rented-ok", "own").ok, "Could not withdraw the last eligible fixture skill")
+  await skills.bring(store.get("server", srv2.id)!)
+  const accepted = skills.view().skills.filter(row => row.accepted)
+  need(accepted.length > 0 && accepted.every(row => row.to === "own" &&
+    row.on.some(copy => copy.server === srv2.id && copy.state === "not-allowed" && !copy.ours) &&
+    !existsSync(join(inst2.home, ".agents/skills", row.name))),
+    "Own-only skills must be excluded from rental delivery and missing-skill reports")
+
   // Stop and sleep all puts rented machines to sleep and cuts connections.
   await elastic.stopAll()
   need(store.get("server", srv2.id)?.rented?.state === "asleep", "stopAll did not put rented machine to sleep")
