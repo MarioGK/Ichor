@@ -43,6 +43,7 @@ import { takeMain, joinPart } from "./part-join.ts"
 import { partRefs } from "./part-refs.ts"
 import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-start.ts"
 import { terminalRevision, previousWorkerWait } from "./worker-terminal.ts"
+import { providerWait } from "./provider-wait.ts"
 import { progress, quotaWait, recoverProvider } from "./provider-recovery.ts"
 import { wakeTask } from "../quests.ts"
 
@@ -229,7 +230,7 @@ export async function tooSlow(q: Kept, t: KeptTask, r: KeptRun, signal?: t3.Look
   const p = get("project", q.project)
   if (!p || !unchanged(t.run, r) || signal?.kind !== "stalled" || signal.at < r.started || signal.runCount <= (r.seenCount ?? 0)) return
   // A stalled signal's next unbounded backoff is not a quota reset.
-  const why = `${signal.reason || "Provider retry"} repeated ${signal.repeats ?? 2} times without progress.`
+  const { why } = providerWait(signal)
   await recoverProvider(p, q, t, why, signal)
 }
 
@@ -423,7 +424,7 @@ async function step(questId: string, id: string) {
     return
   }
   if (!completed && signal?.kind === "quota" && (l.state === "busy" || (signal.retryAt ?? 0) > Date.now()))
-    return quotaWait(p, latest, now, signal.reason || "Waiting for the provider quota to reset.", signal.retryAt, !!signal.repeats)
+    return quotaWait(p, latest, now, providerWait(signal).why, signal.retryAt, !!signal.repeats)
   if (l.state === "busy") {
     if (old?.why) wait(latest, old.why, id)
     return
