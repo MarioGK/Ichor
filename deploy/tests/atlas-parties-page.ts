@@ -261,6 +261,12 @@ try {
         await page.waitFor("!!document.querySelector('.atlas-party-open')", { label: "Enter reopens party detail" })
         await page.press("Tab")
         await page.waitFor("document.activeElement?.className === 'atlas-party-open'", { label: "Tab focuses Open quest" })
+        await page.press("Tab")
+        assert.equal(await page.eval("document.activeElement?.dataset.party"), parties[1]!.id, "Tab leaves Open quest for the next party")
+        await page.press("Tab", { shift: true })
+        await page.waitFor(`document.activeElement === document.querySelector('${btnSel}[aria-expanded="true"]')`, { label: "Shift+Tab returns to the first party" })
+        await page.press("Tab")
+        await page.waitFor("document.activeElement?.className === 'atlas-party-open'", { label: "first quest link focused again" })
         await page.press("Enter")
       }
       await page.waitFor(atRoute(`w/${project}/quest/${first.id}`), { label: `opened quest ${first.id} at ${width}px` })
