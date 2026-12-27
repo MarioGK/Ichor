@@ -3,6 +3,7 @@ import { MAX_SENTENCE } from "../status/shared.ts"
 import { useLiveStore } from "./live.ts"
 
 type Form = "full" | "short"
+export type EtaSeenForm = Form
 type Payload = { quest: string; form: Form; text: string }
 
 type Observation = {
@@ -26,6 +27,9 @@ type Pending = {
 
 const TRY_USER = "ichor-try"
 const QUEST_ID = /^[\w.-]{1,120}$/
+const AMOUNT = "(?:about|at most) \\d+(?: min| h(?: \\d+)?)"
+const SHORT = new RegExp(`^${AMOUNT}$`)
+const FULL = new RegExp(`^(?:Live|Done)\\b.*${AMOUNT}\\b`)
 const RETRY_BASE_MS = 300
 const RETRY_MAX_MS = 4000
 const RETRY_LIMIT = 5
@@ -37,6 +41,12 @@ const handled = new Set<string>()
 let generation = 0
 let installed = false
 let managerIdentity: string | undefined
+
+function validText(form: Form, text: string | undefined): text is string {
+  return typeof text === "string" && text.length > 0 && text.length <= MAX_SENTENCE
+    && text.trim() === text
+    && (form === "short" ? SHORT.test(text) : FULL.test(text))
+}
 
 function currentAccount(): string | undefined {
   const me = useLiveStore.getState().me
@@ -240,14 +250,13 @@ function observe(node: HTMLElement, quest: string, form: Form, text: string): ()
 /** Callback ref for an EtaLine's text: reports the first visible, on-screen numeric estimate. */
 export function etaSeenRef(
   quest: string | undefined,
-  form: "full" | "short",
+  form: Form,
   text: string | undefined,
 ): (node: HTMLElement | null) => void {
   if (
     typeof quest !== "string" || !QUEST_ID.test(quest)
     || (form !== "full" && form !== "short")
-    || typeof text !== "string" || text.length === 0 || text.length > MAX_SENTENCE
-    || text.trim() !== text || !/\d/.test(text)
+    || !validText(form, text)
   ) return NOOP
   const id = quest
   const kind = form
