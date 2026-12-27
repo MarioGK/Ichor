@@ -7,7 +7,7 @@ import type { Happened, Quest, Task } from "../../src/types.ts"
 import { accuracy } from "../eta-accuracy.ts"
 import { readEvidence, type Evidence, type PromiseEvidence } from "../eta-evidence.ts"
 import { auditRows } from "../eta-outcomes.ts"
-import { formatPaired, pairedReplay, type PairedReport } from "../eta-paired.ts"
+import type { PairedReport } from "../eta-paired.ts"
 import { reconstruct } from "../eta-reconstruct.ts"
 
 const MIN = 60_000
@@ -169,6 +169,9 @@ function deliveredQuest(n: number, start: number, durationMin: number, extra: Ha
     "Future data perturbed corrected prediction",
   )
 }
+
+// Run the fixed-time regression on the pre-replay checkout before loading the new module.
+const { formatPaired, pairedReplay } = await import("../eta-paired.ts")
 
 // 2. Deterministic verified fixture: exact paired metrics, overestimation, worst misses, paired deltas,
 //    paired exclusions, upper-only cases, censored rows, and cohort separation.
