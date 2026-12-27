@@ -1,7 +1,7 @@
 /** What needs the owner at the top of the Blood Atlas, using kit.tsx (Button, Glyph, Tag). Gold lives ONLY here and on waiting places. */
 import { memo, useMemo, useState } from "react"
 import { noticeOf } from "../../notice.ts"
-import type { Need } from "../../needs.ts"
+import { inInbox, type Need } from "../../needs.ts"
 import { hasHelpAnswer } from "../game/help-answer.tsx"
 import { shownQuestions, say, type Status, type StatusAction } from "../../status.ts"
 import type { Message, Project, Quest, Settings, Task, User } from "../../types.ts"
@@ -88,14 +88,14 @@ export function needsEntries(
       next: angelCopy(raw.next),
       you: q.state === "push?" ? noticeOf(q).line : angelCopy(raw.you),
     }
-    const question = !q.may && !project.archived && (hasHelpAnswer(q) ? q.help!.question : shownQuestions(q, now)[0]?.parts[0]?.text)
+    const question = (!q.may || project.projectOwner) && !project.archived && (!q.may && hasHelpAnswer(q) ? q.help!.question : shownQuestions(q, now)[0]?.parts[0]?.text)
     out.push({ id: q.id, n: q.n ?? 0, title: q.title, you: question || status.you,
       act: question ? undefined : status.act, status, kind: question ? "question" : "quest" })
   }
 
   const notes = new Map(extra?.messages?.map(m => [m.id, m]))
   for (const n of scope.otherNeeds) {
-    const note = n.kind === "question" && n.message && !project.archived && notes.get(n.message)
+    const note = inInbox(n) && n.message && !project.archived && notes.get(n.message)
     out.push({
       id: n.key,
       n: 0,
@@ -223,17 +223,19 @@ export function NeedsStrip({
   onMore?: () => void
   moreOpen?: boolean
 }) {
-  const { quest, message, user, setting } = useLiveSlice(s => ({ quest: s.quest, message: s.message, user: s.user, setting: s.settings[0] }))
+  const { me, quest, message, user, setting } = useLiveSlice(s => ({ me: s.me, quest: s.quest, message: s.message, user: s.user, setting: s.settings[0] }))
   const tasks = useAllTasks()
   const computed = useMemo(
     () => (entriesProp
       ? entriesProp
       : needsEntries(project, quest, tasks, undefined, {
+          scope: counts({ projects: [project], quests: quest, tasks, messages: message, users: user, settings: setting,
+            guest: me?.role === "guest", owner: me?.role !== "member", member: me?.id }).forProject(project.id),
           messages: message,
           users: user,
           settings: setting,
         })),
-    [entriesProp, project, quest, message, user, setting, tasks],
+    [entriesProp, project, quest, message, user, setting, tasks, me],
   )
   const onAct = (id: string, act: StatusAction) => {
     order("quest", { id, what: act.what, ...(act.text !== undefined ? { text: act.text } : {}) })

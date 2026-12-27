@@ -13,7 +13,7 @@ import {
   waitLine,
   type GroupWaitKind,
 } from "./status.ts"
-import { all, get, save } from "./store.ts"
+import { all, get, taskForQuest, save } from "./store.ts"
 import type {
   Happened,
   Project,
@@ -106,11 +106,11 @@ export function questFailStore(questId: string, field: "stepFails" | "finishFail
 }
 
 /** Persisted failure counter on a Task document (survives restarts). */
-export function taskFailStore(taskId: string): FailStore {
+export function taskFailStore(questId: string, taskId: string): FailStore {
   return {
-    read: () => get("task", taskId)?.stepFails,
+    read: () => taskForQuest(questId, taskId)?.stepFails,
     write: s => {
-      const cur = get("task", taskId)
+      const cur = taskForQuest(questId, taskId)
       if (!cur) return
       if (!s && !cur.stepFails) return
       save("task", { ...cur, stepFails: s })
@@ -211,6 +211,7 @@ export function classifyWait(
   if (w.cause === "git") return { key: "git", cause: "git", owner: false, group: "git" }
 
   if (w.cause === "room") {
+    if (w.wait.startsWith("Checking whether the agent started on ")) return { key: "worker:checking", cause: "room", owner: false }
     if (w.wait === WAIT_PLACE) return { key: "place", cause: "room", owner: false }
     const rb = rentBlockFor(settings, false)
     if (rb) {

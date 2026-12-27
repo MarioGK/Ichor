@@ -113,11 +113,14 @@ export function take(server: string, l: Line, text: string) {
   l.last = Date.now()
   if (x.hi !== undefined) {
     l.open = true
+    l.send({ clock: Date.now() })
     for (const [id, w] of watchesOf(server)) { w.word = undefined; w.saying = undefined; l.send({ id, n: w.n, say: w.say }) }
     return
   }
   if (x.no !== undefined) { say(server, x.no.slice(0, 300)); return l.end() }
   if (x.load) {
+    // Give the next reading a fresh lower bound on this server's clock.
+    l.send({ clock: Date.now() })
     tries.delete(server)
     if (trusted(server)) say(server)
     return tell(loads, server, x.load)

@@ -41,6 +41,10 @@ export const listen = (f: (c: Change) => void) => (listeners.add(f), () => void 
 const tell = (c: Change) => { for (const f of listeners) try { f(c) } catch (e) { console.error("A listener failed", e) } }
 
 export const get = <K extends Kind>(kind: K, id: string) => maps[kind].get(id)
+export function taskForQuest(questId: string, taskId: string) {
+  const task = get("task", taskId)
+  return task?.quest === questId ? task : undefined
+}
 export const all = <K extends Kind>(kind: K) => [...maps[kind].values()] as Docs[K][]
 
 /** Saves a document. Who belongs to a God stays as it is: whoever saves an older copy of a workspace must not let somebody in again. */
@@ -163,6 +167,16 @@ function take(kind: Kind, id: string, data: Record<string, unknown>) {
   revs.set(key, rev)
   ;(maps[kind] as Map<string, unknown>).set(id, doc)
   tell({ kind, doc } as unknown as Change)
+}
+
+/** A coalesced replacement must also be acknowledged. A timeout is a failed
+ * barrier, never permission to submit. The caller rechecks the saved identity. */
+export async function confirmWrite(kind: Kind, id: string) {
+  const key = `${kind} ${id}`, deadline = Date.now() + 15_000
+  while (pending.has(key)) {
+    if (Date.now() >= deadline) throw new Error("Waiting for storage to confirm the worker start.")
+    await Bun.sleep(10)
+  }
 }
 
 function sentIfSame(x: Pending) {

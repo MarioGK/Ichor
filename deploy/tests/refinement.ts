@@ -11,6 +11,27 @@ const NEW: Expected = { kind: "new" }
 const ASK: Expected = { kind: "ask" }
 
 const cases: [label: string, text: string, context: readonly number[], expected: Expected][] = [
+  ["negated creation", "Update Q42 to cover Safari, don't create a new quest", [], target(42, "cover Safari")],
+  ["results qualifier", "Add a page for Q3 results", [], NEW],
+  ["comparison", "Build a dashboard similar to Q42", [], NEW],
+  ["named object", "Make this button larger", [], NEW],
+  ["actual destination", "Add a results page to Q3", [], target(3, "Add a results page")],
+  ["comparison inside update", "Update Q3 to build a dashboard similar to Q42", [], target(3, "build a dashboard similar to Q42")],
+  ["results inside reply", "Also add a page for Q3 results", [42], target(42, "add a page for Q3 results")],
+  ["another named object", "Make that panel wider", [42], NEW],
+  ["demonstrative reply", "Make this cover Safari", [42], target(42, "cover Safari")],
+  ["unresolved demonstrative", "Make this cover Safari", [], ASK],
+  ["negative routing in reply", "Also cover Safari and do not open a separate ticket", [42], target(42, "cover Safari")],
+  ["negative routing first", "Don't create a new quest. Update Q3 to include PDF", [], target(3, "include PDF")],
+  ["routing after constraint", "Update Q3 to keep CSV, but never start a separate quest.", [], target(3, "keep CSV")],
+  ["ambiguous despite routing", "Update Q3 or Q42 to cover Safari, don’t start another quest", [], ASK],
+  ["explicit separate work", "Update Q42 to cover Safari, create a new quest", [], NEW],
+  ["negated numbered update", "Add Safari, do not update Q42", [], NEW],
+  ["negated reply update", "Also cover Safari, don’t change it", [42], NEW],
+  ["negative requirement", "Update Q42 to cover Safari, don't drop Chrome", [], target(42, "cover Safari, don't drop Chrome")],
+  ["conditional constraint", "Update Q42 to ensure we don't create a new quest on retry", [], target(42, "ensure we don't create a new quest on retry")],
+  ["negative UI constraint", "Update Q42 to cover Safari, don't create a new quest button", [], target(42, "cover Safari, don't create a new quest button")],
+
   // Clear numbered updates and additions.
   ["Q update", "Update Q42 to also cover Safari", [], target(42, "cover Safari")],
   ["lowercase q and punctuation", "update q42 to cover Safari.", [], target(42, "cover Safari")],
@@ -98,11 +119,18 @@ const cases: [label: string, text: string, context: readonly number[], expected:
   ["whitespace message", "   ", [42], NEW],
 ]
 
+const failures: unknown[] = []
 for (const [label, text, context, expected] of cases) {
   const actual = refinement(text, context)
-  assert.deepEqual(actual, expected, label)
-  assert.deepEqual(refinement(text, context), actual, `${label}: deterministic replay`)
+  const replay = refinement(text, context)
+  console.log(JSON.stringify({ label, text, context, expected, actual, replay }))
+  try {
+    assert.deepEqual(actual, expected, label)
+    assert.deepEqual(replay, actual, `${label}: deterministic replay`)
+  } catch (error) { failures.push(error) }
 }
+
+if (failures.length) throw new AggregateError(failures, "Refinement classifications failed")
 
 const frozen = Object.freeze([42])
 assert.deepEqual(refinement("Also cover Safari", frozen), target(42, "cover Safari"), "frozen reply context")

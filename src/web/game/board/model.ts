@@ -318,7 +318,6 @@ export type BoardTelemetry = {
   issues: {
     stuck: number
     failedNotes: number
-    offlineServers: number
     modelLimits: number
     total: number
     summary: string
@@ -387,7 +386,6 @@ export function computeBoardTelemetry({
 
   const relevantServers = projectServersFor(project, servers)
   const onlineServers = relevantServers.filter(s => (s.load ? s.load.online : true))
-  const offlineServers = relevantServers.filter(s => s.load && !s.load.online)
   const loadedServers = onlineServers.filter(s => s.load && s.load.cores > 0)
   let loadPct: number | undefined
   if (loadedServers.length) {
@@ -395,25 +393,22 @@ export function computeBoardTelemetry({
     const sumCores = loadedServers.reduce((acc, s) => acc + Math.max(1, s.load!.cores), 0)
     loadPct = Math.round((sumLoad / sumCores) * 100)
   }
-  const loadText = !relevantServers.length
+  const loadText = !onlineServers.length
     ? "no servers"
-    : offlineServers.length > 0
-      ? `${offlineServers.length} offline`
-      : loadPct !== undefined
-        ? `load ${loadPct}%`
-        : `${onlineServers.length} servers up`
-  const loadTip = !relevantServers.length
+    : loadPct !== undefined
+      ? `load ${loadPct}%`
+      : `${onlineServers.length} servers up`
+  const loadTip = !onlineServers.length
     ? "No servers reported."
-    : relevantServers
+    : onlineServers
         .map(s => {
           if (!s.load) return `${s.id}: enabled`
-          if (!s.load.online) return `${s.id}: offline${s.load.error ? ` (${s.load.error})` : ""}`
           const pct = Math.round((s.load.load1 / Math.max(1, s.load.cores)) * 100)
           const srvAgents = byServer.get(s.id)?.count ?? 0
           return `${s.id}: ${pct}% (${s.load.load1.toFixed(1)} of ${s.load.cores} cores, ${s.load.freeGb}/${s.load.totalGb} GB free${srvAgents > 0 ? `, ${srvAgents} ${srvAgents === 1 ? "agent" : "agents"}` : ""})`
         })
         .join(" · ")
-  const loadTone: Tone = offlineServers.length > 0 || (loadPct !== undefined && loadPct >= 85) ? "bad" : "calm"
+  const loadTone: Tone = loadPct !== undefined && loadPct >= 85 ? "bad" : "calm"
 
   const delivered = quests.filter(q => q.state === "delivered")
   const todayDelivered = delivered.filter(q => isSameDay(q.ended ?? q.at, now))
@@ -457,7 +452,6 @@ export function computeBoardTelemetry({
   const issueParts: string[] = []
   if (stuck > 0) issueParts.push(`${stuck} stuck`)
   if (modelLimits > 0) issueParts.push(`${modelLimits} at model limit`)
-  if (offlineServers.length > 0) issueParts.push(`${offlineServers.length} server offline`)
   if (failedNotes > 0) issueParts.push(`${failedNotes} note unanswered`)
 
   const items: TelemetryItem[] = [
@@ -478,9 +472,8 @@ export function computeBoardTelemetry({
     issues: {
       stuck,
       failedNotes,
-      offlineServers: offlineServers.length,
       modelLimits,
-      total: stuck + failedNotes + offlineServers.length + modelLimits,
+      total: stuck + failedNotes + modelLimits,
       summary: issueParts.join(", "),
     },
   }

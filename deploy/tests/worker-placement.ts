@@ -40,7 +40,7 @@ try {
           const s = place(project, "q1")
           if ("full" in s) break
           assignments.push(s.id)
-          release.push(reserve(s.id, "[Q1] Example"))
+          release.push(reserve(s.id, "q1"))
         }
       } finally {
         for (const done of release) done()
@@ -77,7 +77,7 @@ try {
     for (let i = 0; i < 8; i++) {
       const id = next()
       burst.push(id)
-      holds.push(reserve(id, "[Q1] build"))
+      holds.push(reserve(id, "q1"))
     }
   } finally { for (const release of holds) release() }
   console.log("Adaptive burst:", burst.join(" "))
