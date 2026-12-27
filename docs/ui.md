@@ -20,10 +20,10 @@ No file names, branches, "merge", "helper check" above the details. Short senten
 
 ## Look
 
-The Blood Atlas palette and pixel art carry through every page. Use `var(--…)` from `src/web/design/tokens.css` for every shared value. Keep sharp edges, straight seams and single-colour sigils. No emoji or decorative gradients.
+The Ichor palette and pixel art carry through every page. Use `var(--…)` from `src/web/design/tokens.css` for every shared value. Keep sharp edges, straight seams and single-colour sigils. No emoji or decorative gradients.
 
 - Put the page on `--ground`, panels on `--plate`, grouped controls on `--plate-2` and pressed controls on `--raise`. Use `--seam` between rows and `--seam-2` around controls. Use `--round` for corners.
-- Use `--text` for the main line, `--text-2` for supporting words and `--dim` for metadata. Use the locally bundled `--pixel` for short display titles and map names, `--font-head` for buttons and longer headings, `--font-body` for reading and fields, and `--mono` for code and IDs. Keep numbers tabular. Use `--size-1` and `--size-2` for labels, `--size-3` for compact rows, `--size-4` for reading and as the minimum for fields, and `--size-5` and `--size-6` for titles.
+- Use `--text` for the main line, `--text-2` for supporting words and `--dim` for metadata. Use the locally bundled `--pixel` for short display titles, `--font-head` for buttons and longer headings, `--font-body` for reading and fields, and `--mono` for code and IDs. Keep numbers tabular. Use `--size-1` and `--size-2` for labels, `--size-3` for compact rows, `--size-4` for reading and as the minimum for fields, and `--size-5` and `--size-6` for titles.
 - **Gold means only what waits for the owner.** Use `--gold` or `--ask` on `--gold-soft`, with `--gold-border`. A solid gold button takes `--gold-ink`. Work waiting in a queue takes `--wait`.
 - Running work takes `--blood-bright` on `--blood-soft`. Reserve `--live` for thin lines and bars, never behind text. Use `--text` on solid `--blood` buttons. Faults take `--bad-bright`, delivered results take `--done-ink`, and ordinary status takes `--calm`. Pair each with its matching `-soft` background and `-border` edge.
 - Use `--space-1` through `--space-6` for gaps and padding, from related labels to separate sections. Use `--space-half` and `--space-hair` for fine spacing inside compact indicators. Keep phone targets at least `--tap` high. Use `--move-fast` for tap feedback and `--move` for entrances. Use the shared status timings such as `--pulse`, `--spin` and `--highlight` for longer signals. Reduced motion shows the final state immediately.
@@ -44,14 +44,14 @@ In the writing box, the same dictation button stays directly to the left of Send
 
 ### Effects, for whoever changes a page
 
-- A moment starts in one place, `src/web/effects/happened.ts`, from what changed. A page never starts one by itself. It plays where the quest is seen: give a card `data-quest`, a line of news `data-news-quest`, a sign on the map `data-place`, a city `data-city`.
+- A moment starts in one place, `src/web/effects/happened.ts`, from what changed. A page never starts one by itself. It plays where the quest is seen: give a card `data-quest`, a line of news `data-news-quest`.
 - In Inbox, keep wound, back and stuck distinct when the quest card is out of view. The [stage](../src/web/effects/stage.ts) pairs the picture with the shared [caption](../src/web/effects/types.ts), including the state, quest number, title and what happened. Leave each readable through overlapping updates and [replay](../src/web/effects/replay.ts). Fit the scene inside the visual viewport above the phone bar, without a page veil, hit targets or changes to the active reply. When space runs out, protect the editor and keep one accessible announcement. Respect strength, still pictures and the device override.
 - Run [the Inbox reproduction](../deploy/tests/inbox-moments-page.ts) with `bun deploy/tests/inbox-moments-page.ts --require-browser`. For a single checkout use `--capture=before` or `--capture=after`. Proof jobs discard their temporary home. For independent inspection, run `bun deploy/tests/inbox-moments-page.ts --replay-only` in the review checkout. Compare the `before-` and `after-` frames under `$HOME/ichor/shots/inbox-moments` at 360, 390 and 1440 px. The pairs are `replay.png` (wound), `replay-2.png` (back) and `replay-3.png` (stuck). Inspect the foreground bounds in CSS pixels separately from the veil and caption, and check the caption against the quest in each frame.
 - Everything that moves is in `src/web/effects/catalogue.ts` and can be played under Settings, Effects.
 - Every moment has a plain-language caption in `src/web/effects/captions.ts`: `captionFor` says what happened, who was involved, and the quest number and title, part, findings, count, decision or safe failure reason where known. Delivery and report are distinct, and raw failure diagnostics stay hidden. `captionMs` keeps a caption visible at least 4000 ms and longer at 3 words per second plus 1000 ms. Context comes from `questMoments` and `taskMoments` in `src/web/effects/happened.ts`.
 - A rule for less motion stands inside `:root:not([data-motion="anyway"])`, and code asks `reducedMotion()`, never the device.
 - One sign of life for each quest. A tap is answered by `feel()`, a number that changes stands in `<CountUp>`.
-- Keep event captions outside the page layout. A single floating notice clears the phone bar and composer. A simultaneous Angel return and finding share that notice. Check the header and map coordinates before, during and after an event with `deploy/tests/caption-position.ts`.
+- Keep event captions outside the page layout. A single floating notice clears the phone bar and composer. A simultaneous Angel return and finding share that notice. Check the header and sidebar positions before, during and after an event with `deploy/tests/caption-position.ts`.
 - Tests: `moments.ts`, `effects-page.ts`, `effects-fast.ts`, `effect-captions.ts`.
 
 ## Where the pages are
@@ -73,26 +73,21 @@ People who share a God are in `src/web/people.tsx`; the head of the chat says wh
 
 "Teach" lives in the settings (`#settings/teach` for all Gods and `#w/ID/setup/teach` for one God), reached from the settings list, the Models tab and the model picker. Rules about which model does which work are cards with examples in `src/web/teach/`, not a text field (any earlier text stays under "Your earlier words" for that God).
 
-Not moved: `composer.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`, `atlas/` (the map).
+Not moved: `composer.tsx`, `folder.tsx`, `proof.tsx`, `fresh.tsx`.
 
-Icons are one colour: white, near black on a light page (`docs/sigils/icons.md`). Colour belongs to quest pictures, beings and the citadel.
+Icons are one colour: white, near black on a light page (`docs/sigils/icons.md`). Colour belongs to quest pictures and beings.
 
 One truth for each thing: words, time left and "first try" from `glance.ts`; counts come from `src/web/counts.ts`; the picture of a quest from `pickQuestSigil`; the face of a Leader is `leader.avatar`; drawn art goes on a page only through `art.tsx`.
 
-## The map
+## Workspace home
 
-- From far away, the map shows only the citadel and the cities, never single quests.
-- One road leads from the citadel to each city; no lines between single quests in the world view.
-- Tap a city to open its page at `#w/ID/city/KEY`. Encode the field key as one path segment. Append `/QUEST` to reveal and mark a quest, even a delivered one.
-- The city name, counts and World link stay above the list. Needs you comes first, then Running and Waiting. Delivered quests open together at the end.
-- Back from a quest restores the city list and its scroll position. World returns to the same map position and zoom. Escape closes a sheet first, then leaves the city.
-- Places never jump: cities keep stable slots in `src/web/atlas/cities.ts`.
-- Counts come only from `src/web/counts.ts`.
-- Gold is used only for what needs the owner.
-- Running places have one moving marker each. The painted landscape has drifting mist and a lit spire. Travelling lights on its roads indicate ongoing work, with at most four lights. Effects None and reduced motion keep the map still.
-- World map CSS rules live in `src/web/atlas/world-map.css` (same reduced-motion, hidden-pause and >= 12 px rules as `atlas.css`).
+- Keep the Gods directory in `game/world.tsx`. Preserve access checks, search, unread counts, keyboard switching and Grand God for the global owner.
+- Open God chat for a workspace. Keep Plan first, Quests, outstanding decisions and the composer reachable on a phone with the keyboard open.
+- Scope pending messages and drafts to the sender and workspace. Reuse the question editor. Keep the next draft when a message completes or the connection returns.
+- Keep private priorities owner-only. Put progress, estimates and review evidence within reach from Quests. Use the same scoped quest and Proof links everywhere.
+- Check old bookmarks, Back and Escape against [Getting around](product/navigation.md#bookmarks-and-back).
 
-Waiting quests offer "This one first" on the board, in chat, on the quest page and in the map sheet; "Start anyway" lives only inside the closed Details of the quest page.
+Waiting quests offer "This one first" on the board, in chat and on the quest page; "Start anyway" lives only inside the closed Details of the quest page.
 
 ## Settings: how to add a tab or a setting
 

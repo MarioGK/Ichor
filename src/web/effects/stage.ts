@@ -6,16 +6,14 @@ import { where } from "../where.ts"
 import { vibrateMoment } from "./feel.ts"
 import { showInboxMoment, clearInboxMoments, illustrateInbox } from "./inbox-moment.ts"
 import { inboxAccess, inboxCandidate, inboxCaption } from "./inbox-routing.ts"
-import { mapOpen, mapReplayFallback } from "./map-place.ts"
-import { bloom, combineMap, edgeRect, glow, mapDuration, mapTime, mapWords, volume, type MapBox } from "./map-stage.ts"
 import { metMoment, type Missed } from "./met.ts"
 import { findPlace, middlePlace, questElement, readLandmarks, visibleBox } from "./places.ts"
-import { cardMasks, focalSpace } from "./stage-space.ts"
+import { cardMasks, clearPosition, focalSpace } from "./stage-space.ts"
 import { POWER, prefs, reducedMotion, subscribePrefs } from "./prefs.ts"
 import { announceQuiet, offerSound } from "./say.ts"
 import { clamp, drawParticle, dropStamps, SCENES, span, type BurstOpts, type Scene, type StageView } from "./scenes.ts"
 import { audioState, playMomentSound, SOUND_LENGTH, stopAllSounds, suspendAudio, type ActiveSound } from "./sound.ts"
-import { MOMENT_INFO, shortWords, wordsFor, type Landmarks, type MomentDetail, type MomentName, type Particle, type ParticleKind, type Place } from "./types.ts"
+import { MOMENT_INFO, wordsFor, type Landmarks, type MomentDetail, type MomentName, type Particle, type ParticleKind, type Place } from "./types.ts"
 
 const TAU = Math.PI * 2
 const R = (a = 1, b?: number) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a))
@@ -42,7 +40,6 @@ class Stage implements StageView {
   power: number
   // Base resolution is independent of device pixel density.
   readonly ratio = 0.5
-  readonly onMap: boolean
   p: Particle[] = []
   done = new Set<string>()
   frames: number[] = []
@@ -53,7 +50,6 @@ class Stage implements StageView {
   private stopWatching?: () => void
   private masks: DOMRect[] = []
   private focal?: DOMRect
-  private mapBox?: MapBox
   rect!: DOMRect
   visible!: DOMRect
   clip!: DOMRect
@@ -94,8 +90,7 @@ class Stage implements StageView {
     this.onDone = onDone
     this.light = false
     this.stands = reduced
-    this.onMap = !!place.map
-    this.power = POWER[prefs().strength] * (place.map && !bloom(detail) ? 0.36 : place.small ? 0.55 : 1)
+    this.power = POWER[prefs().strength]
     this.showWords = reduced || MOMENT_INFO[detail.name].alwaysStatus
 
     this.box = document.createElement("div")
@@ -112,17 +107,7 @@ class Stage implements StageView {
       this.words.className = "effect-words"
       this.words.setAttribute("role", "status")
       this.words.style.opacity = "0"
-      if (place.map) {
-        this.words.style.boxShadow = "none"
-        if (place.find()?.closest(".atlas-city-scroll")) {
-          // The sigil and its padding are the only clear space beside a quest.
-          Object.assign(this.words.style, {
-            boxSizing: "border-box", padding: "2px 3px", whiteSpace: "normal",
-            overflowWrap: "anywhere", fontSize: "12px", lineHeight: "1.2",
-          })
-        }
-      }
-      this.words.textContent = place.small || place.map ? shortWords(detail) : wordsFor(detail)
+      this.words.textContent = wordsFor(detail)
     }
     if (!this.measure()) {
       this.ended = true
@@ -157,34 +142,6 @@ class Stage implements StageView {
   private seenAt?: { el: Element | null; at: string; held: number }
 
   measure(): boolean {
-    if (this.place.map) {
-      const box = this.place.map()
-      if (!box) return false
-      this.mapBox = box
-      this.rect = box.edge ? edgeRect(box) : box.rect
-      this.clip = box.clip
-      this.visible = box.visible
-      const r = this.rect
-      const v = box.edge ? r : box.visible
-      const extent = Math.min(v.width, v.height)
-      const entrance = this.name === "posted" && !box.wordsWidth && !box.edge
-      const max = entrance || bloom(this.detail) ? 1.08 : 0.76
-      this.k = clamp(extent / (box.wordsWidth ? 86 : 72), 0.32, max)
-      this.up = entrance ? -12 : 0
-      this.mid = [v.left + v.width / 2, v.top + v.height / 2]
-      this.half = [r.width / 2 / this.k, r.height / 2 / this.k]
-      this.round = 12 / this.k
-      this.landmarks = readLandmarks(null, r, this.k, this.mid, 0)
-      if (box.citadel && !this.stands) {
-        const [x, y] = box.citadel
-        this.landmarks.seal = [(x - this.mid[0]) / this.k, (y - this.mid[1]) / this.k, 28]
-      }
-      if (this.box.dataset.edge !== box.edge) {
-        if (box.edge) this.box.dataset.edge = box.edge
-        else delete this.box.dataset.edge
-      }
-      return true
-    }
     const el = this.place.find()
     // Looking for what covers the card makes the browser work out every style anew. Only when it moved, and now and then.
     if (el && !this.stands) {
@@ -213,12 +170,12 @@ class Stage implements StageView {
     }
     const v = this.visible
     this.caption = undefined
-    this.masks = cardMasks(this.clip, el)
-    this.focal = focalSpace(v, this.masks, this.place.small ? 84 : 156)
+    this.masks = cardMasks(this.clip)
+    this.focal = focalSpace(v, this.masks, 156)
     // Keep the combined crest and title only where the whole strip fits.
     if (this.words && this.name === "posted" && this.detail.questTitle) {
       const strip = v.height < 120 && v.height >= 64 && v.width >= 240
-        && mapWords(v, v, this.masks, v.width - 12, 56, true)
+        && clearPosition(v, v, this.masks, v.width - 12, 56, true)
       if (strip) {
         this.words.dataset.title = this.detail.questTitle
         this.focal = new DOMRect(strip.x + 18, strip.y, 56, 56)
@@ -226,7 +183,7 @@ class Stage implements StageView {
       this.wordsMaxW = 0
     }
     const focus = this.focal ?? v
-    const k = this.k = clamp(focus.width / 110, 0.26, this.place.small ? 0.76 : 1.4)
+    const k = this.k = clamp(focus.width / 110, 0.26, 1.4)
     this.mid = [focus.left + focus.width / 2, focus.top + focus.height / 2]
     this.half = [v.width / 2 / k, v.height / 2 / k]
     this.round = this.place.middle ? 0 : (parseFloat(getComputedStyle(el!).borderTopLeftRadius) || 0) / k
@@ -240,8 +197,7 @@ class Stage implements StageView {
     const r = this.rect
     const cl = this.clip
     const side = 96 * this.k
-    // Leave room for the delivery seal to fly home, even as the camera moves.
-    const [x, y] = (!this.stands && this.mapBox?.citadel) || this.mid
+    const [x, y] = this.mid
     const vpLeft = Math.max(cl.left, Math.min(r.left, x) - side)
     const vpRight = Math.min(cl.right, Math.max(r.right, x) + side)
     const vpTop = Math.max(cl.top, Math.min(r.top, y) - 100 * this.k)
@@ -255,11 +211,7 @@ class Stage implements StageView {
     this.top = nextTop
     this.bottom = nextBottom
     const w = vpRight - vpLeft, h = vpBottom - vpTop
-    // Keep the backing store through camera changes, but bound the displayed
-    // canvas exactly. The transform below accounts for spare backing pixels.
-    const pixels = (n: number, current: number) => this.mapBox
-      ? Math.max(current, Math.ceil(n * this.ratio / 16) * 16) : Math.ceil(n * this.ratio)
-    const width = pixels(w, this.canvas.width), height = pixels(h, this.canvas.height)
+    const width = Math.ceil(w * this.ratio), height = Math.ceil(h * this.ratio)
     if (width !== this.canvas.width || height !== this.canvas.height) {
       this.canvas.width = width
       this.canvas.height = height
@@ -321,7 +273,7 @@ class Stage implements StageView {
 
   step(dt: number) {
     this.t += dt
-    if (!this.mapBox?.edge) this.scene.tick(this)
+    this.scene.tick(this)
     const alive: Particle[] = []
     for (const p of this.p) {
       p.age += dt
@@ -348,20 +300,15 @@ class Stage implements StageView {
     this.canvas.style.transform = `translate(${x}px, ${y}px)`
     c.setTransform(1, 0, 0, 1, 0, 0)
     c.clearRect(0, 0, this.canvas.width, this.canvas.height)
-    const masks = this.mapBox?.masks ?? this.masks
-    if (!this.mapBox && !this.focal) {
+    const masks = this.masks
+    if (!this.focal) {
       if (this.words) this.positionWords(masks)
       return
     }
     c.save()
     c.setTransform(this.k * sx, 0, 0, this.k * sy, (this.mid[0] - x) * sx, (this.mid[1] - y) * sy)
-    if (this.mapBox?.edge) {
-      c.scale(1 / this.k, 1 / this.k)
-      glow(c, this.mapBox.edge, this.detail, this.stands ? 1 : Math.min(1, 2 * Math.sin(Math.PI * clamp(this.t / this.scene.length))))
-    } else {
-      this.scene.draw(this, c)
-      for (const p of this.p) drawParticle(c, p, this.light)
-    }
+    this.scene.draw(this, c)
+    for (const p of this.p) drawParticle(c, p, this.light)
     c.restore()
 
     // Clear after compositing so halos and particles respect the same masks.
@@ -379,9 +326,9 @@ class Stage implements StageView {
 
   private positionWords(masks: DOMRect[]) {
     const el = this.words!
-    const cl = this.mapBox?.wordsClip ?? this.clip
-    const vis = this.mapBox ? cl : this.visible
-    const maxW = this.mapBox?.wordsWidth ?? Math.max(80, Math.floor(Math.min(vis.width, cl.width, innerWidth - 16) - 12))
+    const cl = this.clip
+    const vis = this.visible
+    const maxW = Math.max(80, Math.floor(Math.min(vis.width, cl.width, innerWidth - 16) - 12))
     if (maxW !== this.wordsMaxW || !this.wordsSize[0] || !this.wordsSize[1]) {
       delete el.dataset.srOnly
       el.style.maxWidth = `${maxW}px`
@@ -389,24 +336,11 @@ class Stage implements StageView {
       this.wordsSize = [el.offsetWidth || 160, el.offsetHeight || 32]
     }
     const [wW, wH] = this.wordsSize
-    if (this.mapBox) {
-      const keepClear = this.mapBox.wordsWidth || this.mapBox.edge ? masks : [...masks, this.visible]
-      const pt = this.mapBox.edge && !this.stands ? undefined : mapWords(this.rect, cl, keepClear, wW, wH)
-      if (!pt) {
-        el.dataset.srOnly = "true"
-        el.style.opacity = "0"
-        return
-      }
-      delete el.dataset.srOnly
-      el.style.transform = `translate(${pt.x}px, ${pt.y}px)`
-      el.style.opacity = this.stands ? "1" : String(span(this.t, 0, 0.2) * (1 - span(this.t, this.scene.length - 0.25, this.scene.length)))
-      return
-    }
     if (this.caption === undefined) {
       const combined = el.hasAttribute("data-title")
       const keepClear = this.focal && !combined ? [...masks, this.focal] : masks
       const anchor = this.focal ?? vis
-      this.caption = mapWords(anchor, vis, keepClear, wW, wH, combined) ?? mapWords(anchor, cl, keepClear, wW, wH) ?? null
+      this.caption = clearPosition(anchor, vis, keepClear, wW, wH, combined) ?? clearPosition(anchor, cl, keepClear, wW, wH) ?? null
     }
     const pt = this.caption
     if (!pt) {
@@ -428,7 +362,7 @@ class Stage implements StageView {
       if (this.stands) this.repaint?.()
     }
     const observer = new MutationObserver(invalidate)
-    if (!this.onMap) observer.observe(document.body, {
+    observer.observe(document.body, {
       childList: true, subtree: true, characterData: true, attributeFilter: ["hidden", "open", "class", "style"],
     })
     addEventListener("focusin", invalidate, true)
@@ -442,7 +376,7 @@ class Stage implements StageView {
       removeEventListener("input", invalidate, true)
       removeEventListener("scroll", invalidate, true)
     }
-    if (!this.detail.silent) this.sound = playMomentSound(this.name, volume(this.detail, this.place))
+    if (!this.detail.silent) this.sound = playMomentSound(this.name)
     vibrateMoment(this.name)
     if (this.stands) {
       this.showStill()
@@ -481,23 +415,6 @@ class Stage implements StageView {
     this.repaint = scheduleRepaint
     window.visualViewport?.addEventListener("resize", scheduleRepaint)
     window.visualViewport?.addEventListener("scroll", scheduleRepaint)
-    if (this.place.map) {
-      // No animation loop for a still. The camera writes its transform on the world layer.
-      const observer = new MutationObserver(scheduleRepaint)
-      const map = this.place.find()?.closest(".atlas-map, .atlas-city-view")
-      if (map) observer.observe(map, { subtree: true, attributes: true, childList: true, characterData: true })
-      addEventListener("scroll", scheduleRepaint, true)
-      addEventListener("resize", scheduleRepaint)
-      this.leave = () => {
-        observer.disconnect()
-        cancelAnimationFrame(rafId)
-        window.visualViewport?.removeEventListener("resize", scheduleRepaint)
-        window.visualViewport?.removeEventListener("scroll", scheduleRepaint)
-        removeEventListener("scroll", scheduleRepaint, true)
-        removeEventListener("resize", scheduleRepaint)
-      }
-      return
-    }
 
     let touchStart: [number, number] | null = null
     let scrollbarDrag = false
@@ -591,7 +508,6 @@ class Stage implements StageView {
         const ms = at - last
         last = at
         if (!this.measure()) {
-          if (this.place.map) return this.end(true)
           this.box.style.opacity = "0"
           // The card may be on its way to another place on the board.
           this.lost ??= at
@@ -603,11 +519,9 @@ class Stage implements StageView {
         this.lost = undefined
         this.syncBounds()
         if (ms > 0) this.frames.push(ms)
-        const { length, still } = this.scene
-        const duration = this.mapBox ? mapDuration(this.detail, length, this.mapBox.edge) : length
-        progress = Math.min(1, progress + clamp(ms, 0, 200) / 1000 / duration)
-        const target = progress === 1 ? length : this.mapBox && !this.mapBox.edge && duration < length
-          ? mapTime(progress, length, still) : progress * length
+        const { length } = this.scene
+        progress = Math.min(1, progress + clamp(ms, 0, 200) / 1000 / length)
+        const target = progress * length
         for (let left = target - this.t; left > 1e-4; left -= 1 / 60) {
           this.step(Math.min(left, 1 / 60))
         }
@@ -654,7 +568,7 @@ class Stage implements StageView {
       cleanup()
     }
     if (this.sound) {
-      this.sound.stop(cutShort || !!this.place.map)
+      this.sound.stop(cutShort)
       this.sound = undefined
     }
     if (this.sigil) {
@@ -678,7 +592,6 @@ let pendingLookup: ReturnType<typeof setTimeout> | undefined
 let soundOnlyTimer: ReturnType<typeof setTimeout> | undefined
 let soundOnlyHandle: ActiveSound | undefined
 let cancelling = false
-let batch = 0
 let busy = false
 /** The moment whose card is being looked for. */
 let looking: MomentDetail | undefined
@@ -714,15 +627,8 @@ function clearSoundOnly(fade = false) {
 // The stage may change counts and IDs in place. Preserve the individual
 // events until the combined scene starts or loses its place.
 const explained = new WeakSet<MomentDetail>()
-// A cancelled Atlas delivery is still pending in effects.tsx. Elsewhere
-// deliveries were already accepted, so cancellation needs a fallback.
-const deferred = new WeakSet<MomentDetail>()
 const originals = new WeakMap<MomentDetail, MomentDetail[]>()
 function combineCaptions(target: MomentDetail, a: MomentDetail, b: MomentDetail) {
-  if (deferred.has(a)) {
-    deferred.add(target)
-    return // acceptDelivery supplies the final batch at launch
-  }
   const events = (d: MomentDetail) => {
     const prior = originals.get(d)
     if (prior) return prior
@@ -745,7 +651,7 @@ function explain(detail: MomentDetail) {
 function dropped(list: MomentDetail[], why: Missed) {
   for (const d of list) {
     if (!d.sample) metMoment(d.name, why)
-    if (!deferred.has(d) || why === "away") explain(d)
+    explain(d)
   }
 }
 
@@ -817,20 +723,7 @@ function finishCurrent(detail: MomentDetail) {
   }
 }
 
-/** A delivery can wait behind another scene and be cancelled before it starts. */
-let acceptDelivery: ((detail: MomentDetail) => boolean) | undefined
-let unmatchedDelivery: ((detail: MomentDetail) => void) | undefined
-export function onDeliveryStart(accept: (detail: MomentDetail) => boolean, unmatched: (detail: MomentDetail) => void) {
-  acceptDelivery = accept
-  unmatchedDelivery = unmatched
-}
-
 function launch(detail: MomentDetail, place: Place, replay = false): boolean {
-  if (!replay && detail.delivery && acceptDelivery && !acceptDelivery(detail)) {
-    busy = false
-    pump()
-    return true
-  }
   const p = prefs()
   const visual = POWER[p.strength] > 0
   const reduced = reducedMotion()
@@ -844,7 +737,7 @@ function launch(detail: MomentDetail, place: Place, replay = false): boolean {
     if (!detail.sample) metMoment(detail.name, "off")
     if (!detail.silent && p.sound && !document.hidden) {
       // The sound engine releases standalone sounds on their own deadlines.
-      const handle = playMomentSound(detail.name, volume(detail, place))
+      const handle = playMomentSound(detail.name)
       if (replay) return true
       soundOnlyHandle = handle
       if (!handle) {
@@ -924,11 +817,10 @@ function pump() {
       return
     }
     // After 1 s: a delivery, live, or streak without a visible card blooms in the middle; every other moment is dropped (sound too).
-    if (!mapOpen() && (bloom(next) || next.name === "streak")) {
+    if (next.name === "delivered" || next.name === "live" || next.name === "streak") {
       launch(next, middlePlace())
     } else {
       dropped([next], "away")
-      if (next.delivery) unmatchedDelivery?.(next)
       busy = false
       pump()
     }
@@ -938,8 +830,6 @@ function pump() {
 
 /** Transfer only unstarted work. Foreground priority may have moved a delivery ahead of a level. */
 export function takeWaiting(): MomentDetail[] {
-  cancelAnimationFrame(batch)
-  batch = 0
   const waiting = queue.splice(0)
   if (looking) {
     waiting.unshift(looking)
@@ -990,14 +880,6 @@ export function playReplay(detail: MomentDetail): boolean {
     if (route.at === "w" && route.id !== detail.project) return true
     if (!liveSnapshot().project.some(p => p.id === detail.project)) return true
   }
-  const atlas = mapOpen()
-  if (app.matches('[data-view="atlas"]') && !atlas) return false
-  if (atlas) {
-    if (!mapOpen(detail.project)) return true
-    const place = findPlace(detail)
-    if (place?.map && launch(detail, place, true)) return true
-    return launch(detail, mapReplayFallback(detail.project), true)
-  }
   if (detail.name === "delivered" && questElement(detail.questId)?.matches(".gq-page")) {
     detail = { ...detail, name: "live" }
   }
@@ -1014,30 +896,6 @@ export function triggerMoment(detail: MomentDetail) {
     return
   }
   if (document.hidden) return dropped([detail], "hidden")
-  if (mapOpen(detail.project)) {
-    if (detail.delivery) deferred.add(detail)
-    // A lookup is still waiting for React. It can be replaced just like the queue head.
-    if (looking && mapOpen(looking.project)) {
-      queue.unshift(looking)
-      clearPendingLookup()
-      busy = false
-    }
-    for (const prior of queue.splice(0)) {
-      const chosen = combineMap(prior, detail)
-      if (chosen === prior || chosen === detail) dropped([chosen === prior ? detail : prior], "newer")
-      else combineCaptions(chosen, prior, detail)
-      detail = chosen
-    }
-    arrival.set(detail, ++serial)
-    queue.push(detail)
-    if (!busy && !batch) batch = requestAnimationFrame(() => {
-      batch = 0
-      pump()
-    })
-    return
-  }
-  // A different God has no destination on this Atlas and must not delay its queue.
-  if (mapOpen()) return dropped([detail], "away")
   if (inboxCandidate(detail)) {
     presentInbox(detail)
     return
@@ -1071,9 +929,7 @@ export function cancelActive(reason?: "foreground-pause") {
   // Inbox owns its reading clock and FIFO after dispatch. Replaying those
   // entries on focus would announce the current caption twice.
   if (reason !== "foreground-pause") clearInboxMoments()
-  cancelAnimationFrame(batch)
-  batch = 0
-  for (const d of [...(looking ? [looking] : []), ...queue]) if (!deferred.has(d)) explain(d)
+  for (const d of [...(looking ? [looking] : []), ...queue]) explain(d)
   queue.length = 0
   clearPendingLookup()
   clearSoundOnly(true)

@@ -79,7 +79,7 @@ for (const width of [360, 390, 1440]) {
         }
       ` })
       await page.goto(live.url + "/#w/Lantern")
-      await page.waitFor('!!document.querySelector(".atlas .write textarea") && !!document.querySelector(".atlas-city-frame")')
+      await page.waitFor('!!document.querySelector(".gchat .write textarea") && !!document.querySelector(".gchat [data-quest=q1]")')
       await page.eval(`
         window.starts = []
         window.peak = 0
@@ -88,7 +88,7 @@ for (const width of [360, 390, 1440]) {
             if (node.id === "effect") starts.push(node.dataset.name)
           peak = Math.max(peak,document.querySelectorAll("#effect").length)
         }).observe(document.documentElement,{childList:true})
-        window.editor = document.querySelector(".atlas .write textarea")
+        window.editor = document.querySelector(".gchat .write textarea")
         editor.focus()
       `)
       await page.keys("keep this draft")
@@ -99,7 +99,7 @@ for (const width of [360, 390, 1440]) {
       update("stuck")
       await page.waitFor(`${status}.queued === 1`)
       await Bun.sleep(400)
-      await inspect(page, ".atlas-stage", ".atlas-controls,.atlas-size,.atlas-city-name,.atlas-numbers,.write,.tabbar")
+      await inspect(page, ".gchat", ".gchat-head,.gchat-qrow-main,.gchat-qrow-end,.gchat button,.write,.tabbar,.mn-phonebar")
       assert.ok(await page.eval(draft))
       await page.keys("my")
       assert.ok(await page.eval("document.activeElement === editor && editor.value === 'keep my draft'"))
@@ -116,7 +116,7 @@ for (const width of [360, 390, 1440]) {
       // Missed deliveries replay individually. Check the bitmap after the last one owns #effect.
       for (const n of [2, 3]) {
         await page.waitFor(`${playing("delivered")} && ${canvas}.parentElement.dataset.questId === "q${n}" &&
-          ${canvas}.parentElement.dataset.still && ${canvas}.parentElement.querySelector("p").textContent.includes("#${n}")`)
+          ${canvas}.parentElement.dataset.still && ${canvas}.parentElement.querySelector("p").textContent.includes("Quest ${n} is delivered")`)
       }
       const bitmap = await page.eval(`${canvas}.toDataURL()`)
       await Bun.sleep(240)

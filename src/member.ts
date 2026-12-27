@@ -243,7 +243,7 @@ function projectOf(p: Project): Project {
   const { logo } = p
   return {
     ...deep(pick(p, "id", "name", "branch", "rule", "servers", "push", "live", "models", "voiceDelivery", "allowed", "fallback", "archived")),
-    ...pick(p, "members", "reading", "was", "places", "named"),
+    ...pick(p, "members", "reading", "was", "named"),
     ...(p.names && { names: formerly(p.names) }),
     ...(p.memory && { memory: p.memory.map(m => deep(pick(m, "id", "text", "from", "at"))) }),
     ...(p.god && { god: agent(p.god) }), ...(p.memberGod && { memberGod: agent(p.memberGod) }),
@@ -266,7 +266,7 @@ function questOf(q: Quest): Quest {
   const { events, ...text } = memberText(q)
   return {
     ...deep(pick(q, "id", "n", "project", "campaign", "joined", "small", "wished", "large", "media", "state", "before", "why", "wants", "instead", "ready", "behind", "behindStuck",
-      "after", "anyway", "pushed", "replanned", "shots", "hero", "city", "cityIdleAt", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "learned",
+      "after", "anyway", "pushed", "replanned", "shots", "hero", "plan", "built", "look", "round", "merges", "evidence", "proofs", "asked", "files", "learned",
       "helped", "found", "findings", "left", "laterQuest", "report", "tries", "starts", "closed", "cleaned", "at", "ended")),
     ...deep(text),
     // Asking and answering events repeat private question text.

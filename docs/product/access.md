@@ -17,9 +17,13 @@ Open the workspace you want to share, then go to **Settings → People**. The gl
 | Audience | What to expect |
 | --- | --- |
 | Guest | Home, menu and limited personal settings. Workspace links require access. |
-| Member | Shared history from the first message, presence, map, quests, changes and proof for their workspaces. Some workspace settings and quest actions are editable. |
+| Member | God chat from the first message, presence, quests, changes and proof for their workspaces. Some workspace settings and quest actions are editable. |
 | Project Owner | Member access plus putting quests first within the project, managing Members, answering questions and approving releases. |
 | Global owner | All projects, Owner assignments, repository and live policy, private files, schedules, to-dos, agent transcripts, full Inbox and credentials. |
+
+The [workspace routes](../../src/web/routes.ts) apply the same access checks to [old bookmarks](../../deploy/tests/workspace-home.ts) and new links. Only the global owner sees [private priorities](../../deploy/tests/workspace-priorities.ts) and God follow-ups. Each sender sees only their own [pending messages](conversation.md#what-happens-after-send) in the current workspace.
+
+The global owner’s review and delivery recovery lists do not change who can open a quest, see its proof or approve release. [Historical records](../../deploy/tests/retired-city-storage.ts) keep their saved data. The [member view](../../src/member.ts) omits obsolete layout fields.
 
 Keep secrets in the appropriate settings. Each person has their own drafts and read positions. A member speaks through a separate God thread with restricted context. The shared conversation carries messages between the threads. Private instructions, machine addresses and keys stay out of member context.
 

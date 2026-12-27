@@ -125,9 +125,19 @@
   display: none;
 }
 
-.gchat-board .count {
+.gchat-board .count,
+.gchat-decisions .count {
   background: var(--gold);
   color: var(--gold-ink);
+}
+
+.gchat-icon-btn.gchat-plan,
+.gchat-icon-btn.gchat-decisions:not([data-you]) {
+  display: none;
+}
+
+.gchat-decisions-label {
+  display: none;
 }
 
 /* Identity button: tapping name/status opens developer Sheet on phone */
@@ -1645,6 +1655,17 @@ a .gchat-qtitle-text {
   }
 }
 
+@media (min-width: 821px) {
+  .gchat-icon-btn.gchat-plan,
+  .gchat-icon-btn.gchat-decisions {
+    display: inline-flex;
+  }
+
+  .gchat-decisions-label {
+    display: inline;
+  }
+}
+
 /* ==========================================================================
    12. REDUCED MOTION — Zero animations, zero lost information
    ========================================================================== */
@@ -1667,8 +1688,9 @@ a .gchat-qtitle-text {
   }
 }
 
-/* Leave room for the phone keyboard. */
+/* Keep phone chat safe above the keyboard and bottom bar. */
 @media (max-width: 759px) {
+  .gchat-plan { display: none }
 
   /* WebKit does not always invalidate :has(:focus-within), so the viewport hook marks focus directly. */
   .app[data-chat-focus] .tabbar { display: none }

@@ -1,12 +1,12 @@
 import { reviewed } from "../../quest-confirmation.ts"
 /**
- * World: the map of all Gods.
- * Each God stands as a Citadel on a pixel landscape (stage by delivered count,
- * cracked when stuck, night-lit windows when agents are at work).
+ * World: the directory of all Gods.
+ * Lists each God with its workspace identity, priority order, needs/running counts,
+ * search and keyboard switching.
  * "Since you left" sits on top when quests went live; needs stand next as compact rows where ONLY the action button is gold;
  * active agents form a quiet strip of beings.
  */
-import { memo, useEffect, useMemo, useState } from "react"
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import type { Need } from "../../needs.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { isOwner } from "../../rights.ts"
@@ -14,7 +14,7 @@ import { openAdd } from "../add-state.ts"
 import { agentsLabel, liveCounts, needsLabel, type Counts } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLiveSlice, type State } from "../live.ts"
-import { go, questPath } from "../ui.tsx"
+import { go, questPath, WorkspaceLogo } from "../ui.tsx"
 import { PlanOpen } from "./brainstorm-open.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
 import { useArtTone, Welcome } from "./gate.tsx"
@@ -32,9 +32,7 @@ import {
 import { angelWords, SinceYouLeft } from "./news.tsx"
 import { anyUiIcon, type AnyUiIconName } from "./sigil/icons-more.ts"
 import { type SigilTone } from "./sigil/icons.ts"
-import type { CitadelStage } from "./sigil/world.ts"
-import { pixelFort } from "../atlas/pixel-fort.ts"
-import { PixelTerrain } from "../atlas/pixel-terrain.tsx"
+import { citadel, type CitadelStage } from "./sigil/world.ts"
 import "./world.css"
 
 export { angelWords }
@@ -70,8 +68,8 @@ export function citadelStageFor(deliveredCount: number): CitadelStage {
   return 1
 }
 
-/** Small keeps grow through five levels, then become the three largest citadels. */
-export const GodFort = memo(function GodFort({ id, stage, working, damaged, needs, size, delivered }: {
+/** Compatibility wrapper for the legacy citadel symbol without landscape terrain. */
+export const GodFort = memo(function GodFort({ stage, working, damaged, size }: {
   id: string
   delivered?: number
   stage: CitadelStage
@@ -80,10 +78,8 @@ export const GodFort = memo(function GodFort({ id, stage, working, damaged, need
   needs: boolean
   size?: number
 }) {
-  const capital = stage > 5
-  const svg = pixelFort(capital ? -1 : hashStr(id) % 10, stage,
-    needs ? "you" : working ? "run" : "calm", false, damaged, delivered)
-  return <SvgArt svg={svg} size={size} />
+  const state = damaged ? "cracked" : working ? "night" : "whole"
+  return <SvgArt svg={citadel(stage, state, { size })} size={size} />
 })
 
 export function ArtIcon({ name, size = 16, tone }: { name: AnyUiIconName; size?: number; tone?: SigilTone }) {
@@ -210,7 +206,7 @@ export function executeQuestMove(move: Move, quest: QuestGlance, live: State, on
 }
 
 // ==========================================================================
-// 2. WORLD MAP PAGE — Citadels on the landscape
+// 2. GODS DIRECTORY PAGE — Accessible list of all Gods
 // ==========================================================================
 
 export type WorldProps = {
@@ -264,6 +260,8 @@ export function World({
 
   const [showAllYou, setShowAllYou] = useState(initialShowAllYou)
   const [showAllAgents, setShowAllAgents] = useState(initialShowAllAgents)
+  const [query, setQuery] = useState("")
+  const listRef = useRef<HTMLUListElement>(null)
 
   const allCounts = liveCounts(live, tasks, now)
 
@@ -335,6 +333,13 @@ export function World({
   }, [gods, allCounts.all.needs, questById, projectById])
 
   const allDoing = allCounts.all.agents
+  const trimmedQuery = query.trim().toLowerCase()
+  const filteredGods = useMemo(
+    () => (trimmedQuery
+      ? gods.filter(g => g.name.toLowerCase().includes(trimmedQuery) || g.line.toLowerCase().includes(trimmedQuery))
+      : gods),
+    [gods, trimmedQuery],
+  )
 
   if (!activeProjects.length) {
     return <Welcome archived={archivedProjects} />
@@ -371,6 +376,20 @@ export function World({
 
   const visibleYou = showAllYou ? allYou : allYou.slice(0, 3)
   const visibleAgents = showAllAgents ? allDoing : allDoing.slice(0, 6)
+
+  const handleListKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    const count = filteredGods.length
+    if (!count) return
+    let next = -1
+    if (e.key === "ArrowDown") next = (idx + 1) % count
+    else if (e.key === "ArrowUp") next = (idx - 1 + count) % count
+    else if (e.key === "Home") next = 0
+    else if (e.key === "End") next = count - 1
+    if (next < 0) return
+    e.preventDefault()
+    const target = listRef.current?.querySelectorAll<HTMLButtonElement>(".wd-god-row")[next]
+    target?.focus()
+  }
 
   return (
     <div className="wd-page" data-world="true">
@@ -522,70 +541,95 @@ export function World({
           </section>
         )}
 
-        {/* 2. THE WORLD MAP — Citadels on the landscape */}
-        <section className="wd-sec" aria-label="World map of Gods">
+        {/* 2. GODS DIRECTORY — Accessible list of Gods */}
+        <section className="wd-sec" aria-label="Gods directory">
           <div className="wd-sec-head">
             <span className="wd-sec-label">
-              <ArtIcon name="map" size={14} tone={tone} />
+              <ArtIcon name="citadel" size={14} tone={tone} />
               <span>Gods</span>
               <span className="gk-num">{gods.length}</span>
             </span>
             {isOwner(live.me) && <PlanOpen />}
           </div>
 
-          <div className="wd-map">
-            <div className="wd-map-ground" aria-hidden="true">
-              <PixelTerrain width={1440} height={260} seed="home" />
+          {gods.length > 1 && (
+            <div className="wd-search">
+              <input
+                type="search"
+                className="wd-search-input"
+                value={query}
+                placeholder="Find a God"
+                aria-label="Find a God"
+                onChange={e => setQuery(e.currentTarget.value)}
+              />
             </div>
+          )}
 
-            <div className="wd-citadels">
-              {gods.map(g => {
+          {filteredGods.length > 0 ? (
+            <ul ref={listRef} className="wd-gods" role="list">
+              {filteredGods.map((g, i) => {
+                const proj = projectById.get(g.id)
                 const pc = allCounts.forProject(g.id)
                 const town = settlements.get(g.id)
                 const deliveredCount = town?.live ?? 0
                 const hasStuck = !!town?.stuck
                 const isWorking = pc.running > 0 || pc.agentsCount > 0
-                const stage = citadelStageFor(deliveredCount)
                 const needsCount = pc.needsYou
                 return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    className="wd-place"
-                    data-god={g.id}
-                    data-city={g.id}
-                    data-cracked={hasStuck || undefined}
-                    onClick={() => {
-                      feel("open")
-                      openGod(g)
-                    }}
-                  >
-                    <div className="wd-citadel-art">
-                      <GodFort id={g.id} stage={stage} delivered={deliveredCount} working={isWorking} damaged={hasStuck} needs={needsCount > 0} />
-                      {needsCount > 0 ? (
-                        <span className="wd-place-badge" data-tone="you" aria-label={needsLabel(needsCount)}>
-                          <CountUp value={needsCount} />
+                  <li key={g.id}>
+                    <button
+                      type="button"
+                      className="wd-god-row"
+                      data-god={g.id}
+                      data-cracked={hasStuck || undefined}
+                      onClick={() => {
+                        feel("open")
+                        openGod(g)
+                      }}
+                      onKeyDown={e => handleListKeyDown(e, i)}
+                    >
+                      <WorkspaceLogo
+                        projectId={g.id}
+                        logoId={proj?.logo?.show?.id}
+                        size={40}
+                        surface="plate"
+                        className="wd-god-logo"
+                      />
+                      <span className="wd-god-body">
+                        <span className="wd-god-top">
+                          <span className="wd-god-name">{g.name}</span>
+                          {hasStuck && <span className="wd-god-flag">Stuck</span>}
                         </span>
-                      ) : pc.running > 0 ? (
-                        <span className="wd-place-badge" data-tone="run" aria-label={`${pc.running} running`}>
-                          <CountUp value={pc.running} />
+                        <span className="wd-god-line">{g.line}</span>
+                        <span className="wd-god-meta">
+                          {isWorking && <span className="wd-live-spark" aria-hidden="true" />}
+                          <span><CountUp value={deliveredCount} /> live</span>
+                          {pc.agentsCount > 0 && <span>· {agentsLabel(pc.agentsCount)}</span>}
+                          {pc.waiting > 0 && <span>· {pc.waiting} waiting</span>}
                         </span>
-                      ) : null}
-                    </div>
-                    <span className="wd-placard">
-                      <span className="wd-place-name">{g.name}</span>
-                      <span className="wd-place-line">{g.line}</span>
-                      <span className="wd-place-meta">
-                        {isWorking && <span className="wd-live-spark" aria-hidden="true" />}
-                        <span><CountUp value={deliveredCount} /> live</span>
-                        {pc.agentsCount > 0 && <span>· {agentsLabel(pc.agentsCount)}</span>}
                       </span>
-                    </span>
-                  </button>
+                      <span className="wd-god-badges">
+                        {needsCount > 0 ? (
+                          <span className="wd-god-badge" data-tone="you" aria-label={needsLabel(needsCount)}>
+                            <CountUp value={needsCount} />
+                          </span>
+                        ) : pc.running > 0 ? (
+                          <span className="wd-god-badge" data-tone="run" aria-label={`${pc.running} running`}>
+                            <CountUp value={pc.running} />
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
+                  </li>
                 )
               })}
+            </ul>
+          ) : (
+            <div className="wd-empty-search" role="status">
+              <span>No matching Gods.</span>
+              <Button kind="quiet" size="sm" onClick={() => setQuery("")}>Show all</Button>
             </div>
-          </div>
+          )}
         </section>
 
         {/* 3. QUIET STRIP OF BEINGS */}

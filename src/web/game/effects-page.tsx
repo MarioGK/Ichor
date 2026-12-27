@@ -10,10 +10,9 @@ import { useQuests } from "../live.ts"
 import { go, Icon } from "../ui.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
 import { device, Loudness, MotionNotice, SoundSwitch, StrengthChoice, usePrefs } from "./effects-controls.tsx"
-import { angel, Button, citadel, CountUp, levelMark, relic, tierOfLevel } from "./kit.tsx"
+import { angel, Button, CountUp, levelMark, relic, tierOfLevel } from "./kit.tsx"
 import { LEVEL_TIERS } from "./sigil/levels.ts"
 import { RELIC_SHOWCASE } from "./sigil/relics.ts"
-import { CITADEL_STAGE_NAMES, CITADEL_STAGES } from "./sigil/world.ts"
 import { injectStyleOnce } from "../style-once.ts"
 import effectsPageCss from "./effects-page.css" with { type: "text" }
 
@@ -55,10 +54,6 @@ function Look({ look, on, turn }: { look: string; on: boolean; turn: number }) {
     spin: <span className="gk-btn-spin" />,
     upload: <span className="chip-bar" data-indeterminate="true"><i /></span>,
     sweep: <span className="fx-sweep"><i className="gt-loader-bar" /></span>,
-    vein: <svg viewBox="0 0 48 32"><path className="fx-map" data-is="pulse" d="M3 25C16 25 20 8 45 8" /></svg>,
-    ping: <svg viewBox="0 0 48 32"><polygon className="fx-map" data-is="ping" points="24,5 35,16 24,27 13,16" /></svg>,
-    wave: <svg viewBox="0 0 48 32"><circle cx="24" cy="16" r="6" fill="var(--blood)" />{on && <circle className="fx-map" data-is="wave" cx="24" cy="16" r="8" />}</svg>,
-    ring: <svg viewBox="0 0 48 32"><circle cx="24" cy="16" r="6" fill="var(--blood)" />{on && <polygon className="fx-map" data-is="ring" points="24,6 34,16 24,26 14,16" />}</svg>,
     flash: <span className="fx-tile">{on && <i className="gb-row-flash" />}</span>,
     ignite: <span className="fx-tile fx-ignite" data-on={on || undefined} />,
     jump: <span className="fx-tile fx-jump" data-on={on || undefined} />,
@@ -81,10 +76,8 @@ function Grown() {
     <ul>{list.map(([name, art]) => <li key={name}>{art}<small>{name}</small></li>)}</ul>
   </div>
   return <>
-    {row("Citadel", "Grows with each quest that goes live", CITADEL_STAGES.map(s => [CITADEL_STAGE_NAMES[s], <SvgArt svg={citadel(s)} size={64} />]))}
-    {row("Citadel, how it stands", "Something is stuck, or work goes on", [["Whole", <SvgArt svg={citadel(5)} size={64} />], ["Cracked", <SvgArt svg={citadel(5, "cracked")} size={64} />], ["At work", <SvgArt svg={citadel(5, "night")} size={64} />]])}
     {row("Angel", "On the page of a quest", (["waiting", "fighting", "beaten"] as const).map(s => [s === "beaten" ? "Let it through" : s === "fighting" ? "Looks at the work" : "Waits", <SvgArt svg={angel(s)} size={64} />]))}
-    {row("Leader", "Board, quests and map", (["resting", "working", "fighting", "won"] as const).map(s => [s[0]!.toUpperCase() + s.slice(1), <BeingArt being={3} level={12} state={s} theme="dark" size={64} />]))}
+    {row("Leader", "Board and quests", (["resting", "working", "fighting", "won"] as const).map(s => [s[0]!.toUpperCase() + s.slice(1), <BeingArt being={3} level={12} state={s} theme="dark" size={64} />]))}
     {row("Level", "Leaders", LEVEL_TIERS.map(t => [`Level ${t.min} to ${t.max}`, <SvgArt svg={levelMark(tierOfLevel(t.min).min)} size={56} />]))}
     {row("Trophies", "One for each quest that went live", Object.entries(RELIC_SHOWCASE).map(([name, spec]) => [name[0]!.toUpperCase() + name.slice(1), <SvgArt svg={relic(spec)} size={56} />]))}
   </>

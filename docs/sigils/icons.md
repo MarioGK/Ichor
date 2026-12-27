@@ -1,44 +1,44 @@
 # Ichor Forged Asset System & Unified Catalogue
 
-Complete craft rules and single catalogue for every UI icon, emblem, Angel of Judgement encounter art, Citadel stage, Level mark (1–50), Trophy Hall Relic part, Map piece/ground, and Empty Place scene in Ichor.
+Complete craft rules and single catalogue for every UI icon, emblem, Angel of Judgement encounter art, Level mark (1–50), Trophy Hall Relic part, and Empty Place scene in Ichor.
 
 ## Module Map
 
 | Module | Contents | Load boundary |
 |---|---|---|
-| `src/web/game/sigil/icons.ts` | Palette + `renderSvg`, **34 core UI icons**, **6 quest states**, **5 steps**, **6 class crests**, **32 px `angelSign` / `judgeSign`** | Initial shell (lightweight) |
-| `src/web/game/sigil/icons-more.ts` | **108 extended UI icons** (78 standalone, 30 commands) | Shared by `Icon` in the shell and secondary pages |
-| [icon-parts.ts](../../src/web/game/sigil/icon-parts.ts) | **16 subjects × 9 action marks** for the command icons | Only the 30 named combinations are assembled at startup |
+| `src/web/game/sigil/icons.ts` | Palette + `renderSvg`, **Core UI icons**, **6 quest states**, **5 steps**, **6 class crests**, **32 px `angelSign` / `judgeSign`** | Initial shell (lightweight) |
+| `src/web/game/sigil/icons-more.ts` | **Extended UI icons** (standalone and commands) | Shared by `Icon` in the shell and secondary pages |
+| [icon-parts.ts](../../src/web/game/sigil/icon-parts.ts) | **Subjects and action marks** for the command icons | Only the named combinations are assembled at startup |
 | `src/web/game/sigil/levels.ts` | **10 Level Tier Marks** covering `1–50` (one every 5 levels, number stands beside) | Lazy: Heroes & Leader profiles |
 | `src/web/game/sigil/relics.ts` | **10 Large Treasure Cores** (75% of canvas) × **3 quiet bases** × **4 crowns** (`none` + 3 special) × **3 rank metals** (`silver`/`steel`/`glass`) | Lazy: Trophy Hall |
-| `src/web/game/sigil/world.ts` | **All 8 Citadel stages** (`whole`/`cracked`/`night`), **Angel of Judgement (`angel256`/`judge256` & `angel`/`judge`)**, **Map pieces** (5-size place + 10 terrain/banners), **4 engraved Map Grounds**, **8 Empty Place scenes** | Lazy: Atlas map, Angel encounter page, empty views |
+| `src/web/game/sigil/world.ts` | **Angel of Judgement (`angel256`/`judge256` & `angel`/`judge`)**, **8 Empty Place scenes** | Lazy: Angel encounter page, empty views |
 
 ---
 
 ## 1. Craft Rules
 
-0. **Icons have one colour.** The owner: "I want the icons to be only white not multi color". Every UI icon, step, quest-state sign and class crest is solid white (near black on a light page), drawn by `renderIcon`: all parts solid, `k` is a hole. An icon must be clear from its outline alone. Silver and red stay for quest pictures, beings, the Angel, the citadel, relics and maps.
-1. **Grids & snapping:** `36×36` (UI icons, compact Angel signs, emblems and crests), `64×64` (levels, relics and map pieces), `128×128` (Boss Judge), `160×112` (Citadel), `160×96` (empty scenes), `240×240` (map grounds). Snap every coordinate to integer or `.5` units.
+0. **Icons have one colour.** The owner: "I want the icons to be only white not multi color". Every UI icon, step, quest-state sign and class crest is solid white (near black on a light page), drawn by `renderIcon`: all parts solid, `k` is a hole. An icon must be clear from its outline alone. Silver and red stay for quest pictures, beings, the Angel, and relics.
+1. **Grids & snapping:** `36×36` (UI icons, compact Angel signs, emblems and crests), `64×64` (levels and relics), `128×128` (Boss Judge), `160×96` (empty scenes). Snap every coordinate to integer or `.5` units.
 2. **Closed faceted polygons:** Give illustrated scenes stepped silhouettes. UI icons use horizontal and vertical pixel runs only.
 3. **Form-following light:** For illustrated scenes use upper-left hard light (`s1` `#e9edf5`, `s2` `#9aa3b2`, `s3` `#565d6b`). Half-light/half-dark splits belong on architectural towers and relics. UI icons, emblems and crests stay a single solid colour.
 4. **Strict 7-color palette, zero gold:** `#08090c`, `#e9edf5`, `#9aa3b2`, `#565d6b`, `#f0203a`, `#b3122a`, `#5c0a16`. Gold (`#f2b632`) means *"the owner must act"* and never enters an SVG. Zero pink, zero blur, zero soft gradients, zero `<text>`.
-5. **One solid colour, no red or grey parts in icons:** Every UI icon, quest-state sign, step emblem, and class crest is drawn in one solid colour (white on dark, near-black on light, or `currentColor` via CSS) with zero red and zero grey parts; `k` cuts a real hole. Selective, varied arterial red stays only in multi-colour artwork (quest pictures, beings, the Angel, the citadel, relics, and maps).
+5. **One solid colour, no red or grey parts in icons:** Every UI icon, quest-state sign, step emblem, and class crest is drawn in one solid colour (white on dark, near-black on light, or `currentColor` via CSS) with zero red and zero grey parts; `k` cuts a real hole. Selective, varied arterial red stays only in multi-colour artwork (quest pictures, beings, the Angel, and relics).
 6. **One meaning, one sign:** `stepEmblem("judge") === questState("judging")` (scales with open pans); `stepEmblem("live") === questState("live")` (4-point beacon star); Settings uses `gear` (no separate wrench).
 7. **True cutouts:** Cut holes with `fill-rule="evenodd"` or real gaps (`>=3 u` on 36-grid, `>=3 u` on 64-grid) so `mono` black-on-white silhouettes stay open.
-8. **Size & shape discipline:** UI icons `<=5` paths / `<600 B`; 64-grid assets `<=9` paths / `<1.2 KB`; Citadel/Judge `<=16` paths / `<1.4 KB`.
+8. **Size & shape discipline:** UI icons `<=5` paths / `<600 B`; 64-grid assets `<=9` paths / `<1.2 KB`; Angel `<=16` paths / `<1.4 KB`.
 9. **Zero micro-dirt:** No 1–2 px floating droplets or hairlines that smudge at 16–20 px.
 10. **Chromium QA gate:** Render at 16/20 px mono silhouette plus 20/32/64/128 px dark & light. Keep only pieces recognized without labels and equal in weight to neighbors.
 11. **No touching seams:** Shapes that belong together overlap or are one path, because edges that only touch show a hairline.
 
 ---
 
-## 2. UI Icons Catalogue (142 icons)
+## 2. UI Icons Catalogue
 
 Draw each icon on a **36×36 pixel grid**. Store the bitmap as nine rows of eighteen Unicode braille cells. Each cell holds two columns of four independent dots. The [pixel renderer](../../src/web/game/sigil/pixel-icon.ts) traces the outline and cutouts into a single SVG path, so the viewer needs no special font. Keep main strokes about six pixels wide. Inspect 14 px first, then check 36 px or larger for fine detail. The navigation and quest badges share the same checkmark, chevrons and scales.
 
 Use [Icon](../../src/web/icons.tsx) with a stable name and a visible action label. Give icon-only buttons an accessible name. The same command keeps its sign across screens. Render a comparison sheet with `bun deploy/icons.ts`. Run [the icon checks](../../deploy/tests/icons.ts) with `bun deploy/tests/icons.ts`.
 
-### Core First-Page Icons (`icons.ts` — 34)
+### Core First-Page Icons (`icons.ts`)
 
 | Name | Meaning | When to use | Never use it for |
 |---|---|---|---|
@@ -60,7 +60,6 @@ Use [Icon](../../src/web/icons.tsx) with a stable name and a visible action labe
 | `quests` | Quests board / posted quest | Navigate to quest list / board, and `posted` quest state (distinct from `asking` diamond at 14 px) | Single step (`next`), campaign banner |
 | `chat` | The chat of a God | Open primary conversation view | Open notes (`note`), notifications (`bell`) |
 | `inbox` | Needs-you queue | Pending asks waiting across workspaces | Archive (`archive`), file download (`download`) |
-| `map` | Blood Atlas view | Open main Atlas map tab | Pin waypoint (`pin`), workspace container (`workspace`) |
 | `heroes` | Leaders roster | Open Heroes & skill tree tab | Single user (`person`), letting a person in (`user-add`) |
 | `trophy` | Trophy Hall | Open delivered relics hall | Leader rank (`rank`), live star (`live`) |
 | `search` | Search overlay | Open or run search across workspaces | Filter pills (`filter`), info tooltip (`info`) |
@@ -77,15 +76,15 @@ Use [Icon](../../src/web/icons.tsx) with a stable name and a visible action labe
 | `empty` | Unlit placeholder glyph | Small inline empty indicator (`kit.tsx`), later step (`now.tsx`), waiting task (`tasks.tsx`) | Full empty vignette (`emptyScene`) |
 | `first` | Move to the front | Prioritize a waiting quest | Start immediately (`start-anyway`) |
 
-### Command Icons (`icon-parts.ts` — 30)
+### Command Icons (`icon-parts.ts`)
 
-For example, `<Icon name="open-quest" size={16} />` pairs a quest pennant with the same arrow as `open-map`. To register a command, add a named `commandIcon(subject, mark)` pair in [COMMAND_ICONS](../../src/web/game/sigil/icon-parts.ts). Reserve the lower-right 18×18 pixels for the action mark. All 144 combinations are checked for overlap and duplicate silhouettes at 14 px. Only give a combination a name when its meaning is clear.
+For example, `<Icon name="open-quest" size={16} />` pairs a quest pennant with the same arrow as `open-chat`. To register a command, add a named `commandIcon(subject, mark)` pair in [COMMAND_ICONS](../../src/web/game/sigil/icon-parts.ts). Reserve the lower-right 18×18 pixels for the action mark. All combinations are checked for overlap and duplicate silhouettes at 14 px. Only give a combination a name when its meaning is clear.
 
 | Action | Named combinations | Meaning |
 |---|---|---|
 | Copy | `copy-link`, `copy-text`, `copy-name`, `copy-number`, `copy-code`, `copy-path` | Copy the URL, displayed text, name or title, quest number, code, or file path respectively |
-| Open | `open-tab`, `open-chat`, `open-map`, `open-quest`, `open-board`, `open-settings`, `open-files`, `open-inbox` | Open a new tab or go directly to the named destination |
-| Find | `search-here`, `find-map`, `find-user`, `find-file` | Start a search, locate on the map, or find a person or file |
+| Open | `open-tab`, `open-chat`, `open-quest`, `open-board`, `open-settings`, `open-files`, `open-inbox` | Open a new tab or go directly to the named destination |
+| Find | `search-here`, `find-user`, `find-file` | Start a search or find a person or file |
 | Create | `new-note`, `new-folder`, `new-chat` | Create a note, folder or conversation |
 | Navigation | `jump-latest` | Jump to the latest chat message |
 | Quest | `quest-done`, `quest-paused`, `quest-first` | Completed, paused or prioritized quest in a menu. Use `StateIcon` on quest rows |
@@ -93,17 +92,16 @@ For example, `<Icon name="open-quest" size={16} />` pairs a quest pennant with t
 | Member | `user-add`, `user-remove` | Invite a person to a God or remove a member |
 | Scope | `make-quest`, `add-scope` | Promote a follow-up to a quest or add to a running quest |
 
-### Standalone Extended Icons (`icons-more.ts` — 78)
+### Standalone Extended Icons (`icons-more.ts`)
 
 | Name | Meaning | When to use | Never use it for |
 |---|---|---|---|
 | `up` | Collapse / scroll top | Collapse open drawer or jump to top | Upload (`upload`), launch (`launch`) |
-| `home` | Root workspace | Return to default landing | Citadel focus (`citadel`) |
+| `home` | Root workspace | Return to default landing | Workspace chat (`chat`) |
 | `sidebar` | Toggle side panel | Open/close desktop rail or board aside | Diff view (`diff`) |
 | `expand` | Fullscreen / enlarge | Open screenshot lightbox or expand card | External link (`out`) |
 | `collapse` | Shrink / exit full | Minimize card or exit lightbox | Close modal (`close`) |
 | `more` | Overflow menu | Three stacked hard blocks for the chat/header menu button | Main navigation list (`list`) |
-| `citadel` | Focus Citadel | Center Atlas on the Citadel landmark | Home page (`home`) |
 | `judge` | Angel / judgement log | Open Angel encounter log, round summary, or in-trial Angel round mark | Full Angel boss art (`angel()`) |
 | `history` | Past quest log | Open quest times, retries & changelog | Undo typing (`undo`), ETA (`clock`) |
 | `room` | Shared space | What several people share | Private God (`chat`), Heroes (`heroes`) |
@@ -136,14 +134,14 @@ For example, `<Icon name="open-quest" size={16} />` pairs a quest pennant with t
 | `copy` | Copy to clipboard | Copy link, hash, or command | Duplicate workspace |
 | `forget` | Erase memory | `Forget` item in `Known` memory list | Archive (`archive`), clear search (`close`) |
 | `note` | Open note | Add or read God note (`settings.tsx`) | Chat (`chat`), file (`file`) |
-| `pin` | Pin to top | Keep workspace/quest pinned | Map (`map`), attach (`clip`) |
+| `pin` | Pin to top | Keep workspace/quest pinned | Attach (`clip`) |
 | `tag` | Area filter | Filter by area (e.g. Reading & Print) | Mention (`mention`) |
 | `link` | Deep link | Link to a place in Ichor | External window (`out`), attach (`clip`) |
 | `export` | Export data | Export highlights or proof bundle | External link (`out`) |
 | `filter` | Narrow subset | Filter quests/trophies by state or area | Calibration sliders (`tune`), sort (`sort`) |
 | `sort` | Reorder list | Sort by time, rounds, or recency | Filter (`filter`) |
 | `scope-one` | Single workspace | Search current workspace only | Person (`person`) |
-| `scope-all` | All workspaces | Search across every workspace | Atlas map (`map`) |
+| `scope-all` | All workspaces | Search across every workspace | Current workspace (`workspace`) |
 | `calendar` | Weekday picker | Choose days in routines (`habits.tsx`) | ETA (`clock`), history (`history`) |
 | `person` | User / guest | Account identity or member of a God | Heroes roster (`heroes`) |
 | `sign-in` | Authenticate | `Sign in with TerraScale` | External link (`out`) |
@@ -161,7 +159,7 @@ For example, `<Icon name="open-quest" size={16} />` pairs a quest pennant with t
 | `sleep` | Sleep servers | `Stop and sleep all` rented machines | Dark theme (`theme-dark`), pause (`pause`) |
 | `cost` | Spend readout | Dollar spend or daily limit | Trophy (`trophy`) |
 | `gauge` | Quota / usage dial | Quota | Clock / ETA (`clock`), speed relic |
-| `branch` | Git branch | Folded technical branch detail | Map veins (`map`) |
+| `branch` | Git branch | Folded technical branch detail | Quest priority (`first`) |
 | `commit` | Git commit | Individual commit proof link | Quest step (`next`) |
 | `diff` | Code changes | Changed lines/files stat | Add (`plus`) |
 | `tests` | Test suite / tester role | Automated check/test proof readout, and `tester` task role | Single tick (`check`) |
@@ -201,7 +199,7 @@ For example, `<Icon name="open-quest" size={16} />` pairs a quest pennant with t
 | `smith` | Horned forged anvil + ember | Core builders & feature smiths | Build step (hammer) |
 | `scout` | Swept falcon-wing spear | Exploration, research, UX pathfinders | Live beacon star |
 | `healer` | Closing petals + stitched suture | Bugfixers, reliability, recovery | Generic cross or repair icon |
-| `mason` | Battlemented arch & courses | Architecture, infra, foundations | Citadel landmark |
+| `mason` | Battlemented arch & courses | Architecture, infra, foundations | Workspace identity |
 | `seer` | Forged almond eye + slit iris | Review, foresight, strategy | Search lens |
 | `warden` | Horned bastion shield | Security, tests, safety guards | Generic `shield` UI icon |
 
@@ -234,26 +232,7 @@ Ten unmistakable heraldic marks—one for every five levels (`levelMark(1..50)` 
 
 ---
 
-## 5. Citadel: All 8 Stages × 3 States (`src/web/game/sigil/world.ts`)
-
-| Stage | Name | Growth cue | States |
-|---|---|---|---|
-| `1` | Seed Keep | Compact keep, stub spire, small plinth | `whole`, `cracked`, `night` |
-| `2` | Watch Keep | Taller keep & spire + flanking curtain skirts | `whole`, `cracked`, `night` |
-| `3` | Twin Bastion | Two faceted inner bastion towers rise | `whole`, `cracked`, `night` |
-| `4` | Horned Keep | Iconic twin forged-silver blade-horns emerge | `whole`, `cracked`, `night` |
-| `5` | Buttressed Keep | Flying buttresses + outer piers widen footprint | `whole`, `cracked`, `night` |
-| `6` | Outer Spires | Five-tower skyline emerges (shorter outer spires) | `whole`, `cracked`, `night` |
-| `7` | High Cathedral | Tall outer spires with lit lancets, sweeping horns | `whole`, `cracked`, `night` |
-| `8` | Sovereign Citadel | Full barbican flanks, widest sweeping sovereign wings, spire apex `y=2` | `whole`, `cracked`, `night` |
-
-- **`whole`**: Healthy workspace with live quests.
-- **`cracked`**: Right wing/bastion cleaved along a burning arterial fault when any quest is stuck (never gold!).
-- **`night`**: Preserves full moonlit light-and-shadow tower faceting (`s1`/`s2`/`s3`) on a quiet dark plinth while all keep & tower lancets blaze arterial crimson when agents are at work.
-
----
-
-## 6. Trophy Hall Relics (`src/web/game/sigil/relics.ts` — Curated Treasures)
+## 5. Trophy Hall Relics (`src/web/game/sigil/relics.ts` — Curated Treasures)
 
 - **Large Treasure Core (`y=6..51`, 75% of canvas):** 2–4 iconic shapes per work kind.
 - **Quiet Low Base (`y=52..60`, by quest size):** `small` (low bar), `medium` (stepped dais), `large` (broad bastion plinth).
@@ -275,30 +254,11 @@ Ten unmistakable heraldic marks—one for every five levels (`levelMark(1..50)` 
 
 ---
 
-## 7. Map Pieces & Quiet Engraved Grounds (`src/web/game/sigil/world.ts`)
-
-| Asset | Meaning | When to use | Never use it for |
-|---|---|---|---|
-| `mapPlace(1..5)` | 5 place scales (XS outpost → XL hub) | Scale node marker to quest size or sub-task count | Citadel landmark (`citadel()`) |
-| `gate-open` | Open horned fortress portal | Unlocked milestone or passable stage boundary | Sealed/blocked gate (`gate-sealed`) |
-| `gate-sealed` | Portcullis-barred gate (zero red) | Blocked dependency, locked stage, or waiting queue | Active Judge encounter |
-| `bridge` | Forged span viaduct | Cross-area dependency or integration quest | Road segment (`road`) |
-| `shrine` | Sanctuary altar & flame | Care/polish milestone or memory checkpoint | Trophy relic (`relic()`) |
-| `rift` | Jagged tectonic tear | Stuck/broken fault zone on the Atlas | Active road or gate |
-| `road` | Perspective beveled causeway | Planned or active path between places | Completed artery (`finished-stretch`) |
-| `dead-end` | Barricaded path & drop | Stopped or cancelled branch on the map | Temporarily waiting gate (`gate-sealed`) |
-| `fog` | Faceted angular mist-veil | Unplanned / unscoped territory | Connection error (`no-connection`) |
-| `finished-stretch` | Paved glowing arterial conduit | Delivered live path segment connecting to Citadel | Unstarted road (`road`) |
-| `campaign-banner` | Swallowtail war-standard | Grouped campaign / area marker on the Atlas | Single quest (`quests` UI icon) |
-| `mapGround(grid\|rings\|topo\|veins)` | Quiet 240×240 engraved backdrop | Subtle low-contrast backdrop behind the black Atlas | Foreground UI dividers or icons |
-
----
-
-## 8. Empty Place Vignettes (`emptyScene`, `160×96`)
+## 6. Empty Place Vignettes (`emptyScene`, `160×96`)
 
 | Name | Meaning | When to use | Never use it for |
 |---|---|---|---|
-| `no-quests` | Open atlas socket + descending wish spark | Empty quest board / fresh workspace map | Everything already shipped (`all-done`) |
+| `no-quests` | Open socket + descending wish spark | Empty quest board | Everything already shipped (`all-done`) |
 | `all-done` | Radiant beacon star cradled in victory wings | Zero open quests, at least one shipped live | Brand-new workspace (`first-start`) |
 | `nothing-needs-you` | Perfectly level calm scales on plinth | Needs-you queue is empty while work runs | Network offline (`no-connection`) |
 | `no-connection` | Severed forged bridge + break bolt | Offline / store unreachable screen | Empty search (`no-result`) |

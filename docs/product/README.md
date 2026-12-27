@@ -1,12 +1,12 @@
 # Ichor product handbook
 
-A workspace brings together a project, the people who can use it and its God. A wish in chat can become a quest. A Leader plans it, builders make changes, and an Angel checks the result. Follow the quest through delivery to see what actually shipped.
+A workspace brings together a project, the people who can use it and its God. Choose a God in the **Gods** directory to open workspace chat. A wish in chat can become a quest. A Leader plans it, builders make changes, and an Angel checks the result. Follow the quest through delivery to see what actually shipped.
 
 ## Find a feature
 
 | I want to… | Start here |
 | --- | --- |
-| Find a workspace, city, quest, diff or history | [Getting around](navigation.md) |
+| Open God chat, Quests, private priorities, a diff or history | [Getting around](navigation.md) |
 | Invite someone or check what they can see and change | [Access and privacy](access.md) |
 | Ask the God, refine a wish or track a follow-up | [Conversations](conversation.md) |
 | Brainstorm privately or coordinate several projects before Start | [Plan first and Grand Quests](planning.md) |

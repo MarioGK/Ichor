@@ -23,7 +23,7 @@ import {
   type RelicSize,
   type RelicSpec,
 } from "./sigil/relics.ts"
-import { emptyScene, mapGround } from "./sigil/world.ts"
+import { emptyScene } from "./sigil/world.ts"
 
 const INITIAL_SHELF_SHOWN = 24
 
@@ -352,7 +352,6 @@ export const TrophyHallView = memo(function TrophyHallView({
   }, [visibleRest])
 
   const firstTryTotal = useMemo(() => allRelics.filter(r => r.firstTry).length, [allRelics])
-  const groundRingsUrl = useMemo(() => svgUrl(mapGround("rings", { tone })), [tone])
   const emptyUrl = useMemo(() => svgUrl(emptyScene("all-done", { tone, size: 160 })), [tone])
 
   const qHref = (q: Quest) =>
@@ -502,9 +501,6 @@ export const TrophyHallView = memo(function TrophyHallView({
               <Plate as="article" tone="run" cut="lg" flush className="gt-altar" data-featured="true" data-quest={latest.quest.id}>
                 <div className="gt-altar-grid">
                   <div className="gt-altar-plinth">
-                    <div className="gt-altar-rings" aria-hidden="true">
-                      <img src={groundRingsUrl} alt="" width={190} height={190} draggable={false} />
-                    </div>
                     <RelicArt spec={latest.spec} tone={tone} size={140} className="gt-altar-relic" />
                     <span className="gt-altar-kind">{latest.treasureName}</span>
                   </div>

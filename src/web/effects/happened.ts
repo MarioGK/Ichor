@@ -1,6 +1,6 @@
 /**
  * Which moments a change starts. One place for all pages, so that a moment plays once,
- * wherever its quest is seen: on the card, the board, the map, the page of the quest.
+ * wherever its quest is seen in chat, on the board or on the quest page.
  */
 import { needsYou } from "../../status.ts"
 import type { Finding, Leader, Quest, Task } from "../../types.ts"

@@ -33,8 +33,8 @@ function allowed({ project, questId, leaderId }: Omit<Caption, "node">) {
   return true
 }
 
-// A delivery may also arrive as a return highlight, or retry after a missing
-// map target. Ordinary moments have no stable sequence number: never collapse
+// A delivery may also arrive as a return highlight, including after a reconnect.
+// Ordinary moments have no stable sequence number: never collapse
 // two live occurrences just because they have identical wording.
 const deliveries = new Map<string, number>()
 const highlights = new Map<string, number>()
@@ -124,15 +124,10 @@ export function mountCaptions(host: HTMLElement) {
   strip = host
   const viewport = window.visualViewport
   const filter = () => queue.retain(allowed)
-  const modal = 'dialog[open]:not(.atlas-full), [aria-modal="true"]'
-  const full = "dialog.atlas-full[open]"
-  const watched = modal + ", .atlas-full"
-  const obstacles = ".mn-phonebar, .tabbar, .atlas-controls, .gb-actions, .write, .toast, textarea, input:not([type=hidden])"
+  const modal = 'dialog[open], [aria-modal="true"]'
+  const obstacles = ".mn-phonebar, .tabbar, .gb-actions, .write, .toast, textarea, input:not([type=hidden])"
   // Temporary update labels can move an existing answer field when they appear or expire.
   const layoutChanges = obstacles + ", .gb-row-state-note"
-  const home = host.parentElement!
-  // Position only the floating notice. The workspace and fullscreen map keep
-  // their original coordinates, even when a long title wraps or the keyboard opens.
   const position = () => {
     if (!host.childElementCount) return
     const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0
@@ -157,8 +152,6 @@ export function mountCaptions(host: HTMLElement) {
   place = position
   const refresh = () => {
     filter()
-    const parent = document.querySelector(full) ?? home
-    if (host.parentElement !== parent) parent.append(host)
     const paused = document.hidden || !document.hasFocus() || document.querySelector(modal)
     queue.capacity(paused ? 0 : 1)
     position()
@@ -176,7 +169,7 @@ export function mountCaptions(host: HTMLElement) {
   const dialogs = new MutationObserver(records => {
     for (const r of records) {
       if (r.type === "attributes" || [...r.addedNodes, ...r.removedNodes].some(n =>
-        n instanceof Element && (n.matches(watched) || n.querySelector(watched)))) return refresh()
+        n instanceof Element && (n.matches(modal) || n.querySelector(modal)))) return refresh()
     }
     if (host.childElementCount && records.some(r => [...r.addedNodes, ...r.removedNodes].some(n =>
       n instanceof Element && (n.matches(layoutChanges) || n.querySelector(layoutChanges))))) position()
@@ -201,7 +194,6 @@ export function mountCaptions(host: HTMLElement) {
     viewport?.removeEventListener("scroll", refresh)
     queue.capacity(0)
     queue.clear()
-    if (host.parentElement !== home) home.append(host)
     strip = undefined
     deliveries.clear()
     highlights.clear()

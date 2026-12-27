@@ -1,7 +1,6 @@
 /** Orders of the page: leader. */
 import * as v from "valibot"
 import type { Orders } from "../orders.ts"
-import { saveLeaderEdit } from "../leaders.ts"
 import { AVATARS } from "../level.ts"
 import { save } from "../store.ts"
 import { parse, vInt, id, line, flag, opt, hero } from "../asked.ts"
@@ -15,7 +14,7 @@ export const orders = {
     const field = opt(x.field, v => line(v, 80))
     const named = field !== undefined && field !== l.field ? "owner" as const : l.named
     const avatar = parse(vAvatar, x.avatar)
-    saveLeaderEdit(l, { ...l, name: opt(x.name, v => line(v, 40)) ?? l.name, field: field ?? l.field, named, avatar: avatar ?? l.avatar, archived: archived === undefined ? l.archived : archived ? (l.archived ?? Date.now()) : undefined })
+    save("leader", { ...l, name: opt(x.name, v => line(v, 40)) ?? l.name, field: field ?? l.field, named, avatar: avatar ?? l.avatar, archived: archived === undefined ? l.archived : archived ? (l.archived ?? Date.now()) : undefined })
   },
   "leader.forget"(x) {
     const l = hero(x.id)

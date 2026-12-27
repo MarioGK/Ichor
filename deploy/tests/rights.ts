@@ -140,8 +140,6 @@ try {
   await same("quest", { id: "q1", what: "pause" }, { id: "nope", what: "pause" })
   await same("quest", { id: "q1", what: "change", text: "Unauthorized" }, { id: "nope", what: "change", text: "Unauthorized" })
   await same("project", { id: "quarry", name: "x" }, { id: "nope", name: "x" })
-  const stone = { stone: { slot: 1, founder: "lq" } }
-  await same("places", { project: "quarry", places: stone }, { project: "nope", places: stone })
   await same("logo", { project: "quarry", pick: "none" }, { project: "nope", pick: "none" })
   await same("leader", { id: "lq", name: "x" }, { id: "nope", name: "x" })
   await same("tavern", { project: "quarry", text: "x" }, { project: "nope", text: "x" })
@@ -204,31 +202,16 @@ try {
   mem.send("quest", { id: "h2", what: "stop" })
   await mem.until("A member cannot stop their own quest", m => m.doc?.id === "h2" && m.doc.state === "stopped")
 
-  // Harbor's first map reaches both open pages and survives a later proposal from the owner.
-  const boats = { boats: { slot: 3, founder: "lh" } }
-  const moved = { boats: { slot: 1, founder: "lh" } }
-  await mem.refused("places", { project: "harbor", places: moved, push: "alone" }, ONLY)
-  await mem.refused("project", { id: "harbor", places: moved }, ONLY)
-  mem.told.length = owner.told.length = 0
-  mem.send("places", { project: "harbor", places: boats })
-  for (const page of [owner, mem]) {
-    const p = await page.until("Harbor's places did not arrive", m => m.doc?.id === "harbor" && m.doc.places && m.doc)
-    deepStrictEqual(p.places, boats)
-    need(p.push === "ask" && p.name === "Harbour", "Saving places changed Harbor's settings")
-  }
-  quiet("Harbor's map", mem.told)
-  owner.send("places", { project: "harbor", places: moved, ack: "conflict" })
-  const reply = await owner.until("No answer to the second map", m => m.ack === "conflict" && m)
-  need(!reply.wrong, "A valid second proposal was refused")
-  for (const places of [null, [], { boats: { slot: -1, founder: "lh" } }, { boats: { slot: 2, founder: 1 } }]) {
-    const why = await mem.refused("places", { project: "harbor", places })
-    need(why !== "That did not work." && why !== ONLY, "Malformed places need a validation error")
-    quiet("Refusing malformed places", mem.told)
-  }
+  // Older clients get the same refusal before dispatch, regardless of role or workspace.
+  const obsolete = { project: "harbor", places: { boats: { slot: 3, founder: "lh" } } }
+  const unknownOrder = "Ichor does not know that."
+  for (const page of [owner, mem]) await page.refused("places", { ...obsolete, ack: "old" }, unknownOrder)
+  await mem.refused("project", { id: "harbor", places: obsolete.places }, ONLY)
   const fresh = live("mem")
-  const start = await fresh.until("No map on reconnect", m => m.docs && m)
-  quiet("The map on reconnect", start)
-  deepStrictEqual(start.docs.project[0].places, boats)
+  const start = await fresh.until("No workspace on reconnect", m => m.docs && m)
+  quiet("The workspace on reconnect", start)
+  const reconnected = start.docs.project[0]
+  need(reconnected.push === "ask" && reconnected.name === "Harbour" && !("places" in reconnected), "Old client changed Harbor")
   fresh.close()
 
   // An unrelated former Owner must not prevent a legitimate demotion.
@@ -419,7 +402,7 @@ try {
   await owner.until("Harbor Owner could not approve release", m => m.doc?.id === "h4" && m.doc.state === "pushing")
   owner.send("project", { id: "harbor", archived: true })
   await owner.until("Harbor was not archived", m => m.doc?.id === "harbor" && m.doc.archived)
-  await owner.refused("places", { project: "harbor", places: moved }, "This workspace is archived. Bring it back first.")
+  await owner.refused("places", obsolete, unknownOrder)
   await mem.refused("people.add", invite, "There is no such workspace.")
   await mem.refused("quest", { id: "h4", what: "push" }, "There is no such quest.")
   await mem.refused("answer", answer, "There is no such quest.")
@@ -428,8 +411,7 @@ try {
   stoneOwner.close()
   const reopened = live("owner")
   const projects = await reopened.until("No projects on reconnect", m => m.docs?.project)
-  deepStrictEqual(projects.find((p: any) => p.id === "harbor").places, boats)
-  need(!projects.find((p: any) => p.id === "quarry").places, "A member placed a city in Quarry")
+  need(projects.every((p: any) => !("places" in p)), "A retired order changed a workspace")
   const restored = projects.find((p: any) => p.id === "harbor")
   deepStrictEqual(restored.owners, ["mem"])
   need(restored.peopleRev === 10, "A stale grant changed the revision")
