@@ -106,7 +106,7 @@ assert.equal(render(), "<div>latest/1/open/archived</div>")
 session.endAnswer("original")
 assert.equal(transitions, 2)
 assert.deepEqual(changes, ["original", "latest"])
-stop()
+stop?.()
 console.log("Five replacements, task update, disconnect and replay kept the original question. One release showed the latest.")
 
 session.beginAnswer("latest", root)
