@@ -91,7 +91,7 @@ if (!home) {
   try {
     mkdirSync(home + "/bin")
     writeFileSync(home + "/.bash_profile", 'export PATH="$HOME/bin:$PATH"\n')
-    writeFileSync(home + "/bin/t3", `#!/bin/bash
+    writeFileSync(home + "/bin/t3", `#!/usr/bin/env bash
 case "$1 $2" in
  "auth session") echo '{"sessionId":"test","token":"local-only"}' ;;
  "mcp url") echo '{"url":"http://127.0.0.1:${api.port}/mcp"}' ;;
