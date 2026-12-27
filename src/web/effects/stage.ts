@@ -960,6 +960,7 @@ function presentInbox(detail: MomentDetail) {
   if (!POWER[p.strength]) return launch(detail, middlePlace(), true)
   const { state, caption, durationMs } = inboxCaption(detail)
   showInboxMoment({ ...detail }, state, caption, durationMs)
+  explained.add(detail)
   recordStart(detail, reducedMotion(), p.sound)
   metMoment(detail.name, "seen")
   if (!detail.silent) playMomentSound(detail.name)

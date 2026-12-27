@@ -1,9 +1,9 @@
-import { eventReason } from "../../status.ts"
 import { hasInbox } from "../decisions.ts"
-import { liveSnapshot } from "../live.ts"
+import { liveSnapshot, projectHeard, questHeard } from "../live.ts"
 import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
-import { MOMENT_INFO, wordsFor, type MomentDetail } from "./types.ts"
+import { captionFor, captionMs, questPhrase } from "./captions.ts"
+import { MOMENT_INFO, type MomentDetail } from "./types.ts"
 
 export function inboxCandidate(d: MomentDetail) {
   if (d.sample || (d.name !== "wound" && d.name !== "back" && d.name !== "stuck")) return false
@@ -15,27 +15,18 @@ export function inboxCandidate(d: MomentDetail) {
 
 export function inboxAccess(d: MomentDetail) {
   const live = liveSnapshot()
-  const quest = live.quest.find(q => q.id === d.questId)
-  if (!quest || (d.project && quest.project !== d.project)) return false
+  const quest = d.questId && questHeard(d.questId)
+  if (!quest || !projectHeard(quest.project) || (d.project && quest.project !== d.project)) return false
   const project = live.project.find(p => p.id === quest.project)
   return !!project && hasInbox(live.me, [project])
 }
 
-// The Inbox scene owns the caption and live region together. Keep the fallback
-// for branches without Q25's captionFor/captionMs at this single boundary.
+// Prefer the destination captured at event time. A recovery transition can
+// reuse the stuck artwork without saying the quest is still stuck.
 export function inboxCaption(d: MomentDetail & { stateLabel?: string; stateExplanation?: string }) {
   const state = d.stateLabel || MOMENT_INFO[d.name].label
-  const title = d.questTitle?.replace(/\s+/g, " ").trim()
-  const quest = ["Quest", d.questN === undefined ? "" : "#" + d.questN, title].filter(Boolean).join(" ")
-  let explanation = wordsFor(d)
-  if (d.name === "wound") {
-    explanation = (d.count ?? 1) > 1 ? `The Angel found ${d.count} problems.` : "The Angel found a problem."
-  } else if (d.name === "back") {
-    explanation += " for repairs."
-  } else if (d.name === "stuck") {
-    explanation = d.stateExplanation || (d.why && eventReason({ at: 0, what: "stuck", why: d.why })) || "Work cannot continue."
-  }
-  const caption = `${quest} — ${explanation}`
-  const words = (state + " " + caption).trim().split(/\s+/).length
-  return { state, caption, durationMs: Math.max(4000, 1000 + Math.ceil(words * 1000 / 3)) }
+  const caption = d.stateExplanation
+    ? `${questPhrase(d)} — ${d.stateExplanation}`
+    : captionFor(d)
+  return { state, caption, durationMs: captionMs(state + " " + caption) }
 }

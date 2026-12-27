@@ -2,6 +2,7 @@
  * renderer against a controlled route and live snapshot without a canvas. */
 import assert from "node:assert/strict"
 import { mock } from "bun:test"
+import { captionFor, captionMs } from "../../src/web/effects/captions.ts"
 import { createReplay } from "../../src/web/effects/replay.ts"
 import { MOMENT_INFO, type MomentDetail } from "../../src/web/effects/types.ts"
 
@@ -27,7 +28,7 @@ const live = {
 mock.module("../../src/web/live.ts", () => ({
   liveSnapshot: () => live,
   questHeard: (id: string) => live.quest.find(q => q.id === id),
-  projectHeard: (id: string) => live.project.find(p => p.id === id),
+  projectHeard: (id: string) => live.project.some(p => p.id === id),
   leaderHeard: () => undefined,
   onLive: () => () => {},
 }))
@@ -84,6 +85,8 @@ assert.deepEqual(events.slice(4).map(e => e.d.name), ["back", "wound", "stuck"])
 assert.ok(events[4]!.ms > 4000)
 for (const [i, e] of events.entries()) {
   assert.equal(e.state, MOMENT_INFO[e.d.name].label)
+  assert.equal(e.text, captionFor(e.d))
+  assert.equal(e.ms, captionMs(e.state + " " + e.text))
   assert.ok(e.text.includes("#" + e.d.questN) && e.text.includes("Original " + e.d.questN))
   const words = (e.state + " " + e.text).trim().split(/\s+/).length
   assert.ok(e.ms >= Math.max(4000, 1000 + words * 1000 / 3))
@@ -113,10 +116,12 @@ triggerMoment(waiting)
 assert.equal(visible, 1)
 assert.equal(events.at(-1)?.state, waiting.stateLabel)
 assert.ok(events.at(-1)?.text.includes(waiting.stateExplanation))
+assert.doesNotMatch(events.at(-1)!.text, /is stuck/i)
 savePrefs({ strength: "none" })
 assert.equal(visible, 0)
 triggerMoment(detail("wound", 2))
 assert.ok(playReplay(detail("stuck", 3)))
+assert.equal(feastUiSnapshot().status?.text, "Quest 3 is stuck")
 assert.equal(events.length, 8)
 assert.equal(visible, 0)
 cancelActive()
