@@ -10,7 +10,7 @@ process.env.ICHOR_DEV = "1"
 
 try {
   const { all, get, save } = await import("../../src/store.ts")
-  const { habitsDue } = await import("../../src/habits.ts")
+  const { habitsDue, setHabit } = await import("../../src/habits.ts")
   const { runNow } = await import("../../src/schedules.ts")
   const { wish } = await import("../../src/god.ts")
   const { applyStep } = await import("../../src/god/apply.ts")
@@ -23,11 +23,15 @@ try {
     branch: "main", rule: "any", servers: [], push: "ask", models, todoMissed: ["Keep this"] })
   save("project", { ...p, id: "away", name: "Away" })
   const text = "Tidy the Ichor God’s to-dos and planning notes. Check current quest IDs and delivery evidence. Mark only verified completed or superseded God-authored entries done, retaining history. Keep active, blocked, unanswered or uncertain work and all owner text. Never delete, archive or edit saved quest plans, change permissions, launch quests or repeat prior actions. Report only changes or a genuine blocker."
-  const habit = save("habit", { id: "01a2b511f180c1b63b482ef8", project: p.id, text, by: owner.id,
-    on: true, at: 1, tz: "UTC", when: { days: [0, 1, 2, 3, 4, 5, 6], at: "02:30" }, next: now,
+  const original = save("habit", { id: "nightly", project: p.id, text, by: owner.id, at: 1, next: now,
+    on: true, tz: "UTC", when: { days: [0, 1, 2, 3, 4, 5, 6], at: "02:30" },
     model: "opencode/cliproxy/opencode-go/deepseek-v4.1-flash" })
+  const habit = setHabit({ id: original.id, tidyOnly: true }, owner.id, now - 60_000)
+  equal(habit.tidyOnly, true)
   const [m] = habitsDue(now)
-  ok(m && m.habit === habit.id)
+  ok(m && m.habit === habit.id && m.tidyOnly)
+  const edited = setHabit({ id: habit.id, text: "Check completed work", tidyOnly: false }, owner.id)
+  equal(edited.tidyOnly, true)
   const run = { server: "local", thread: p.id, link: "", model: habit.model!, started: m.at + 10 }
   const q = save("quest", { id: "shipped", project: p.id, n: 1, state: "delivered", at: 1, ended: now - 1,
     round: 1, title: "Ship", goal: "Ship it", planFile: "plans/1.md" })
@@ -92,7 +96,7 @@ try {
   deepStrictEqual([all("todo"), all("message")], before)
   save("habit", { ...get("habit", habit.id)!, model: undefined })
   const manual = runNow(`habit:${habit.id}`)
-  ok("manualHabit" in manual && manual.manualHabit && !manual.routineModel)
+  ok("manualHabit" in manual && manual.manualHabit && manual.tidyOnly && !manual.routineModel)
   const retry = { ...run, started: manual.at + 1 }
   const other = wish(p, { text, by: owner.id, habit: "ordinary" })
   ok(noteLane(manual) !== noteLane(other))

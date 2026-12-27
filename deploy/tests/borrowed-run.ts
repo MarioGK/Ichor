@@ -32,12 +32,13 @@ try {
   save("server", { id: "delta", ssh: "worker.invalid", on: true,
     load: { at: Date.now(), online: true, cores: 4, load1: 0, freeGb: 8, totalGb: 16, diskGb: 100 } })
   const thread = "mcp:former", at = Date.now() - 10_000
-  let dirty = false, queued = false, race = false
+  let dirty = false, queued = false, race = false, siblingRace = false
   const read = () => get("task", "repair") as KeptTask
   const reply = (out: string) => ({ ok: true, out, err: "" })
   byAgent.run = async (_, script, env) => {
     if (script.includes("git ls-remote") && env.SOURCE) {
       if (race) save("task", { ...read(), tries: 1 })
+      if (siblingRace) save("task", { ...get("task", "sibling")!, state: "running" })
       const proc = Bun.spawn(["bash", "-c", script], { env: { PATH: process.env.PATH!, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" })
       const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
       return { ok: code === 0, out, err }
@@ -100,6 +101,32 @@ try {
   git("push", "-q", "origin", head + ":refs/heads/" + branch)
   assert.equal(await detachBorrowedRun(p, q, restored), false)
   git("--git-dir", url, "update-ref", "refs/heads/" + branch, tip, head)
+  const siblingBranch = "ichor/q53-12-sibling", advanced = commit("complete the parallel repair")
+  git("push", "-q", "origin", advanced + ":refs/heads/" + B, advanced + ":refs/heads/" + siblingBranch)
+  assert.equal(await detachBorrowedRun(p, q, restored), false, "An unrecorded advance is not a repair")
+  const sibling = { id: "sibling", quest: q.id, n: 25, role: "repair", title: "Parallel", brief: "Fix", after: [], tries: 1,
+    state: "done", base: head, proved: advanced, commit: advanced,
+    run: { thread: "sibling", branch: siblingBranch, server: "delta", model, link: "", started: at + 5, ended: at + 6 } } as KeptTask
+  for (const patch of [{ base: prior }, { proved: undefined }, { state: "running" as const }]) {
+    save("task", { ...sibling, ...patch })
+    assert.equal(await detachBorrowedRun(p, q, restored), false)
+  }
+  git("--git-dir", url, "update-ref", "refs/heads/" + B, prior, advanced)
+  const older: KeptTask = { ...sibling, commit: prior, proved: prior }
+  save("task", older)
+  assert.equal(await detachBorrowedRun(p, q, restored), false, "Git must confirm the recorded ancestry")
+  git("--git-dir", url, "update-ref", "refs/heads/" + B, advanced, prior)
+  save("task", sibling)
+  siblingRace = true
+  await detachBorrowedRun(p, q, restored)
+  assert.equal(read(), restored)
+  siblingRace = false
+  save("task", sibling)
+  assert.equal(await detachBorrowedRun(p, q, restored), true, "A completed sibling advanced the quest branch")
+  assert.equal(read().run, undefined)
+  assert.equal(get("quest", q.id)?.commit, head)
+  console.log("Only the verified completed sibling's advance released Q65. The original comparison commit stayed pinned.")
+  git("--git-dir", url, "update-ref", "refs/heads/" + B, head, advanced)
   const live = seed("delta")
   dirty = true
   assert.equal(await detachBorrowedRun(p, live.q, live.t), false)
