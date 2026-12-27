@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { etaSeenRef } from "../eta-seen.ts"
 import { Icon, questPath } from "../ui.tsx"
 import { where } from "../where.ts"
 import { placeWords, type City } from "./cities.ts"
@@ -17,6 +18,7 @@ type CityProps = {
   cards: readonly CityCard[]
   marked?: string
   hidden: boolean
+  owner?: boolean
 }
 
 type ContentProps = CityProps & {
@@ -31,14 +33,15 @@ type ContentProps = CityProps & {
 
 const labels = { you: "Needs you", run: "Running", wait: "Waiting", done: "Delivered" }
 
-type ListProps = Pick<ContentProps, "cards" | "marked" | "onDependency" | "onVisitQuest" | "openId" | "onToggleWaits" | "scrollRef">
+type ListProps = Pick<ContentProps, "cards" | "marked" | "onDependency" | "onVisitQuest" | "openId" | "onToggleWaits" | "scrollRef"> & { observe?: boolean }
 
-function QuestList({ cards, marked, onDependency, onVisitQuest, openId, onToggleWaits, scrollRef }: ListProps) {
+function QuestList({ cards, marked, onDependency, onVisitQuest, openId, onToggleWaits, scrollRef, observe = true }: ListProps) {
   const first = cards[0]
   if (!first) return null
   return <ul className="atlas-city-list" role="list" aria-label={labels[first.group]}>
-    {cards.map(({ quest, group, status, eta, waits }) => {
+    {cards.map(({ quest, group, status, eta, etaSeen, waits }) => {
       const title = angelCopy(quest.title)
+      const shownEtaSeen = observe && etaSeen && etaSeen.text === eta ? etaSeen : undefined
       return <li key={quest.id}>
         <a className="atlas-city-card" data-place={quest.id} data-group={group}
           aria-label={`${title}. ${status} ${eta}${quest.n === undefined ? "" : `. Quest ${quest.n}`}`}
@@ -55,7 +58,9 @@ function QuestList({ cards, marked, onDependency, onVisitQuest, openId, onToggle
             </span>
             <span className="atlas-city-info">
               <span className="atlas-city-status">{status}</span>
-              <span className="atlas-city-when gk-num">{eta}</span>
+              <span className="atlas-city-when gk-num" ref={shownEtaSeen
+                ? etaSeenRef(shownEtaSeen.quest, shownEtaSeen.form, shownEtaSeen.text)
+                : undefined}>{eta}</span>
             </span>
           </span>
         </a>
@@ -78,12 +83,12 @@ export function waitLinesFor(cards: readonly CityCard[], id?: string) {
 }
 
 export function CityContent({
-  projectId, city, cards, marked, hidden, deliveredOpen, onToggleDelivered, scrollRef, onDependency, onVisitQuest,
+  projectId, city, cards, marked, hidden, owner = true, deliveredOpen, onToggleDelivered, scrollRef, onDependency, onVisitQuest,
   openId, onToggleWaits,
 }: ContentProps) {
   const bodyRef = useRef<HTMLDivElement>(null)
   const lines = city && waitLinesFor(cards, openId)
-  const listProps = { marked, onDependency, onVisitQuest, openId, onToggleWaits, scrollRef }
+  const listProps = { marked, onDependency, onVisitQuest, openId, onToggleWaits, scrollRef, observe: !hidden && owner }
   const groups: Record<CityCard["group"], CityCard[]> = { you: [], run: [], wait: [], done: [] }
   for (const card of cards) groups[card.group].push(card)
 
