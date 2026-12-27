@@ -45,12 +45,12 @@ try {
     patient: async r => ({ state: "done", text: "done", link: r.link }),
     tellRun: async (r, body, keep, opts) => {
       const words = await body()
-      assert.ok(words && await opts?.guard?.())
+      assert.ok(typeof words === "string" && words && await opts?.guard?.())
       sent.push(words)
       keep({ ...r, started: Date.now() })
       return true
     },
-    bring: async () => "", halt: async () => {}, settle: async () => {}, over: r => ({ ...r, ended: Date.now() }),
+    voiceTurn: async (_r, _project, _ids, format) => format(""), halt: async () => {}, settle: async () => {}, over: r => ({ ...r, ended: Date.now() }),
     fresh: q => get("quest", q.id), tasksOf: () => [], serverOf: r => get("server", r.server),
     wakeQuest() {}, wakeTask() {}, clearLook() {}, clearTaskWait() {}, branchOf: () => "main",
     hash: oa.contentHash, message: String, quietMs: 1000,

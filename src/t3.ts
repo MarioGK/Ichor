@@ -1,4 +1,6 @@
 /** Threads of T3 Code, on any server, over its own command line. */
+import { AudioUnavailable } from "./transcript-unavailable.ts"
+import { requireAudioFormat } from "./required-audio.ts"
 import { pickScheduleModel, supportedRoutineModel } from "./schedule-model.ts"
 import { projectProvider } from "./project-providers.ts"
 import { isFlash } from "./model-sets.ts"
@@ -278,9 +280,14 @@ type ShownThread = {
   pendingApprovalCount?: number
   pendingApprovalRequestIds?: string[] | null
   pendingRequests?: unknown[]
+  queuedMessageCount?: number
+  pendingMessageCount?: number
+  queuedMessages?: unknown[]
+  pendingMessages?: unknown[]
 }
 
 export type ThreadShown = {
+  latestRun?: { runId?: string; status?: string }
   provider?: ProviderSignal
   thread: ShownThread
   messages?: ThreadMessage[]
@@ -556,9 +563,11 @@ export type SoundAttachment = {
   name: string
   mimeType: string
   sizeBytes: number
+  sha256?: string
 }
 
 export type SoundSendOptions = {
+  audioRequired?: boolean
   attachments: SoundAttachment[]
   /** Words-only message to send via the old CLI route if sound upload/send fails and we confirmed nothing arrived. */
   fallbackMessage?: string
@@ -612,7 +621,9 @@ if [ -z "$rt" ]; then
 fi
 [ -n "$rt" ] || { echo "@err nort"; exit 1; }
 
-out=$("$T3" auth session issue --scope orchestration:read --scope orchestration:operate --subject mcp-client --ttl 5m --label ichor-sound --json 2>/dev/null) || { echo "@err auth"; exit 1; }
+scopes=(--scope orchestration:read)
+if [ "\${ICHOR_STATUS_ONLY:-}" != 1 ]; then scopes+=(--scope orchestration:operate); fi
+out=$("$T3" auth session issue "\${scopes[@]}" --subject mcp-client --ttl 5m --label ichor-sound --json 2>/dev/null) || { echo "@err auth"; exit 1; }
 re_sid='"sessionId"[[:space:]]*:[[:space:]]*"([^"]+)"'
 re_tok='"token"[[:space:]]*:[[:space:]]*"([^"]+)"'
 [[ "$out" =~ $re_sid ]] && sid="\${BASH_REMATCH[1]}"
@@ -645,7 +656,10 @@ const id = v => typeof v === "string" && v.trim().length > 0;
 function refusal(value) {
   const text = String(value || "");
   const error = (() => { try { return JSON.parse(text); } catch { return null; } })();
-  if (object(error) && error.code === "usage_limit_reached") {
+  if (error?.code === "runtime_mode_escalation_denied") {
+    const mismatch = /runs in full-access[/](default|plan), above this caller's approval-required[/](default|plan) limit/.test(error.message);
+    console.log(mismatch ? "runtime_mode_escalation_denied mismatch" : "runtime_mode_escalation_denied");
+  } else if (object(error) && error.code === "usage_limit_reached") {
     const provider = error.providerInstanceId ?? error.provider;
     if (typeof provider === "string" && /^[a-z0-9_-]{1,64}$/i.test(provider) && (!error.provider || error.provider === provider)) console.log("limit " + provider);
   } else if (/is waiting on a permission approval/i.test(text)) console.log("approval");
@@ -663,11 +677,14 @@ function result(raw) {
   const rpc = matches[0];
   if (matches.length !== 1 || rpc.jsonrpc !== "2.0") process.exit(1);
   if (expected === 500 && "error" in rpc && !("result" in rpc)) {
+    if (rpc.error?.data?.code === "runtime_mode_escalation_denied") refusal(JSON.stringify(rpc.error.data));
+    if (rpc.error?.code === "runtime_mode_escalation_denied") refusal(JSON.stringify(rpc.error));
     if ([-32700, -32600, -32601, -32602].includes(rpc.error?.code)) console.log("rejected");
     process.exit(1);
   }
   if ("error" in rpc || !object(rpc.result)) process.exit(1);
-  if (expected === 500 && rpc.result.isError === true) refusal(rpc.result.content?.[0]?.text);
+  if (expected === 500 && rpc.result.isError === true) refusal(rpc.result.structuredContent?.code
+    ? JSON.stringify(rpc.result.structuredContent) : rpc.result.content?.[0]?.text);
   if ("isError" in rpc.result && rpc.result.isError !== false) process.exit(1);
   return rpc.result;
 }
@@ -728,10 +745,17 @@ if (cmd === "prep_req") {
   const idx = Number(a3);
   const req = readJson("req.json");
   const att = req.attachments[idx];
-  const fpath = att.path;
+  let fpath = att.path;
   if (!fs.existsSync(fpath) || !fs.statSync(fpath).isFile()) { console.log("MISSING"); process.exit(2); }
   const size = fs.statSync(fpath).size;
   if (size <= 0) { console.log("EMPTY"); process.exit(2); }
+  if (req.audioRequired) {
+    if (size !== att.sizeBytes) process.exit(2);
+    const bytes = fs.readFileSync(fpath);
+    if (bytes.length !== size || (att.sha256 && require("crypto").createHash("sha256").update(bytes).digest("hex") !== att.sha256)) process.exit(2);
+    fpath = path.join(tmp, "original-" + idx);
+    fs.writeFileSync(fpath, bytes);
+  }
   writeJson("body.json", { jsonrpc: "2.0", id: 100 + idx, method: "tools/call", params: { name: "t3_attachment_prepare_upload", arguments: { upload: { type: "file", name: att.name, mimeType: att.mimeType, sizeBytes: size } } } });
   console.log(fpath);
   console.log(att.mimeType);
@@ -761,9 +785,14 @@ if (cmd === "final_req") {
   const projectId = a3;
   const req = readJson("req.json");
   const mode = req.mode;
-  const prepared = mode === "interrupt" ? [] : readJson("prepared.json");
+  const prepared = ["interrupt", "status"].includes(mode) ? [] : readJson("prepared.json");
+  if (req.audioRequired && (!prepared.length || prepared.length !== req.attachments.length ||
+      new Set(prepared.map(a => a.id)).size !== prepared.length)) { console.log("prepare"); process.exit(1); }
   let tool, args;
-  if (mode === "interrupt") {
+  if (mode === "status") {
+    tool = "t3_thread_read";
+    args = { threadId: req.threadId, runLimit: 1, limit: 1, maxCharsPerItem: 1 };
+  } else if (mode === "interrupt") {
     tool = "t3_thread_interrupt";
     args = req.runId ? { threadId: req.threadId, runId: req.runId, reason: "Superseded builder turn." } : { threadId: req.threadId, reason: "Angel review moved to a new thread on beta." };
   } else if (mode === "send") {
@@ -785,7 +814,14 @@ if (cmd === "final_err") refusal(fs.readFileSync(path.join(tmp, "res.out"), "utf
 if (cmd === "final_parse") {
   const req = readJson("req.json");
   const data = toolResult();
-  if (req.mode === "launch") {
+  if (req.mode === "status") {
+    const th = data.thread, runs = data.recentRuns;
+    if (th?.threadId !== req.threadId || th.activeRunId !== null || th.pendingRequestCount !== 0 ||
+        !Array.isArray(runs) || runs.length !== 1 || !id(runs[0]?.runId) || !runs[0].completedAt ||
+        (th.latestRunId != null && th.latestRunId !== runs[0].runId) || th.runCount !== runs[0].ordinal ||
+        th.status !== runs[0].status) process.exit(1);
+    console.log(JSON.stringify({ ok: true, runId: runs[0].runId, count: th.runCount, status: th.status }));
+  } else if (req.mode === "launch") {
     const th = data.thread && typeof data.thread === "object" ? data.thread : {};
     const tid = data.threadId || th.threadId || th.id || data.id || "";
     const link = data.link || th.link || "";
@@ -816,7 +852,10 @@ def refusal(value):
         error = json.loads(text)
     except ValueError:
         error = None
-    if isinstance(error, dict) and error.get("code") == "usage_limit_reached":
+    if isinstance(error, dict) and error.get("code") == "runtime_mode_escalation_denied":
+        mismatch = re.search("runs in full-access/(default|plan), above this caller's approval-required/(default|plan) limit", str(error.get("message")))
+        print("runtime_mode_escalation_denied mismatch" if mismatch else "runtime_mode_escalation_denied")
+    elif isinstance(error, dict) and error.get("code") == "usage_limit_reached":
         provider = error.get("providerInstanceId", error.get("provider"))
         if isinstance(provider, str) and re.fullmatch("[a-z0-9_-]{1,64}", provider, re.I) and error.get("provider", provider) == provider:
             print("limit " + provider)
@@ -848,12 +887,18 @@ def result():
     if rpc.get("jsonrpc") != "2.0":
         sys.exit(1)
     if expected == 500 and isinstance(rpc.get("error"), dict) and "result" not in rpc:
+        for detail in (rpc["error"].get("data"), rpc["error"]):
+            if isinstance(detail, dict) and detail.get("code") == "runtime_mode_escalation_denied":
+                refusal(json.dumps(detail))
         if rpc["error"].get("code") in (-32700, -32600, -32601, -32602):
             print("rejected")
         sys.exit(1)
     if "error" in rpc or not isinstance(rpc.get("result"), dict):
         sys.exit(1)
     if expected == 500 and rpc["result"].get("isError") is True:
+        detail = rpc["result"].get("structuredContent")
+        if isinstance(detail, dict) and detail.get("code"):
+            refusal(json.dumps(detail))
         content = rpc["result"].get("content")
         if isinstance(content, list) and content and isinstance(content[0], dict):
             refusal(content[0].get("text"))
@@ -929,6 +974,17 @@ if cmd == "prep_req":
     if size <= 0:
         print("EMPTY")
         sys.exit(2)
+    if req.get("audioRequired"):
+        import hashlib
+        if size != att["sizeBytes"]:
+            sys.exit(2)
+        with open(path, "rb") as source:
+            data = source.read()
+        if len(data) != size or (att.get("sha256") and hashlib.sha256(data).hexdigest() != att["sha256"]):
+            sys.exit(2)
+        path = os.path.join(tmp, "original-" + str(idx))
+        with open(path, "wb") as snapshot:
+            snapshot.write(data)
     body = {"jsonrpc": "2.0", "id": 100 + idx, "method": "tools/call", "params": {"name": "t3_attachment_prepare_upload", "arguments": {"upload": {"type": "file", "name": att["name"], "mimeType": att["mimeType"], "sizeBytes": size}}}}
     json.dump(body, open(os.path.join(tmp, "body.json"), "w"))
     print(path)
@@ -961,8 +1017,14 @@ if cmd == "final_req":
     project_id = sys.argv[3]
     req = json.load(open(os.path.join(tmp, "req.json")))
     mode = req["mode"]
-    prepared = [] if mode == "interrupt" else json.load(open(os.path.join(tmp, "prepared.json")))
-    if mode == "interrupt":
+    prepared = [] if mode in ("interrupt", "status") else json.load(open(os.path.join(tmp, "prepared.json")))
+    if req.get("audioRequired") and (not prepared or len(prepared) != len(req["attachments"]) or len(set(a["id"] for a in prepared)) != len(prepared)):
+        print("prepare")
+        sys.exit(1)
+    if mode == "status":
+        tool = "t3_thread_read"
+        args = {"threadId": req["threadId"], "runLimit": 1, "limit": 1, "maxCharsPerItem": 1}
+    elif mode == "interrupt":
         tool = "t3_thread_interrupt"
         args = {"threadId": req["threadId"], "runId": req["runId"], "reason": "Superseded builder turn."} if req.get("runId") else {"threadId": req["threadId"], "reason": "Angel review moved to a new thread on beta."}
     elif mode == "send":
@@ -986,7 +1048,15 @@ if cmd == "final_err":
 if cmd == "final_parse":
     req = json.load(open(os.path.join(tmp, "req.json")))
     data = tool_result()
-    if req["mode"] == "launch":
+    if req["mode"] == "status":
+        th, runs = data["thread"], data["recentRuns"]
+        if (th["threadId"] != req["threadId"] or th["activeRunId"] is not None or th["pendingRequestCount"] != 0 or
+            len(runs) != 1 or not valid_id(runs[0]["runId"]) or not runs[0]["completedAt"] or
+            th.get("latestRunId") not in (None, runs[0]["runId"]) or th["runCount"] != runs[0]["ordinal"] or
+            th["status"] != runs[0]["status"]):
+            sys.exit(1)
+        print(json.dumps({"ok": True, "runId": runs[0]["runId"], "count": th["runCount"], "status": th["status"]}))
+    elif req["mode"] == "launch":
         th = data.get("thread") if isinstance(data.get("thread"), dict) else {}
         tid = data.get("threadId") or th.get("threadId") or th.get("id") or data.get("id") or ""
         link = data.get("link") or th.get("link") or ""
@@ -1079,7 +1149,7 @@ while [ "$i" -lt "$att_count" ]; do
   i=$((i + 1))
 done
 
-helper final_req "$tmp" "$project_id" || { echo "@err $mode"; exit 1; }
+final_req=$(helper final_req "$tmp" "$project_id") || { echo "@err \${final_req:-$mode}"; exit 1; }
 rm -f "$tmp/res.code" "$tmp/res.out"
 if ! mcp_post "$tmp/body.json"; then
   reason=""
@@ -1104,6 +1174,31 @@ function sanitizeAttachments(atts: readonly SoundAttachment[]): SoundAttachment[
   }))
 }
 
+function soundPayload(sound: SoundSendOptions, model: string) {
+  if (!sound.audioRequired) return { attachments: sanitizeAttachments(sound.attachments) }
+  if (!sound.attachments.length) throw new AudioUnavailable("The recording is missing.")
+  let total = 0
+  const attachments = Array.from(sound.attachments, (a, index) => {
+    if (!a || !a.path?.startsWith("/") || /[\x00-\x1f\x7f]/.test(a.path) || !a.name || !a.mimeType) {
+      throw new AudioUnavailable("An audio attachment is invalid.")
+    }
+    requireAudioFormat({ name: a.name, type: a.mimeType, size: a.sizeBytes }, model, index, total)
+    const clean = sanitizeAttachments([a])[0]!
+    if (clean.name !== a.name || clean.mimeType !== a.mimeType.split(";")[0]!.trim()) {
+      throw new AudioUnavailable("An audio attachment could not be prepared safely.")
+    }
+    total += a.sizeBytes
+    return { ...clean, sha256: a.sha256 }
+  })
+  return { attachments, audioRequired: true }
+}
+
+function audioFailure(tag: string) {
+  if (tag === "sound rejected") return new AudioUnavailable("The server rejected the audio message.")
+  if (tag === "sound missing") return new AudioUnavailable("A copied recording is missing or changed.")
+  return new AudioUnavailable("The server could not upload the audio message.")
+}
+
 async function runMcpSound(s: Server, env: Record<string, string>, payload: Record<string, unknown>, ms = 180_000): Promise<McpSoundResult> {
   const fullEnv = s.ssh ? env : { ICHOR_RT: process.execPath, ...env }
   const r = await cli(s, MCP_SOUND_SCRIPT, fullEnv, JSON.stringify(payload), ms)
@@ -1115,6 +1210,8 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
         return { ok: true, threadId: parsed.threadId, link: parsed.link }
     } catch {}
   }
+  if (payload.mode === "interrupt" && /^@err runtime_mode_escalation_denied( mismatch)?$/.test(r.out.trim()))
+    return { ok: false, preSend: false, err: r.out.trim().slice(5) }
   const refusal = /^@err (limit [a-zA-Z0-9_-]{1,64}|gone|approval|disabled)$/.exec(r.out.trim())?.[1]
   if (refusal === "gone") throw new AgentFailure("The agent is gone.", { gone: "agent" })
   if (refusal === "approval") throw new AgentFailure("The agent waits for a permission that Ichor cannot give.", { refusal: "approval" })
@@ -1168,6 +1265,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
     // A machine without logins has the same model under another name. The run keeps the name that everybody knows.
     const rented = !flashReview && (s.rented || s.proxied) ? rentedName(x.model) : undefined
     const there = rented?.model ?? x.model
+    const launchPayload = x.sound && soundPayload(x.sound, there)
     const m = model(there)
     const opt = optionFor(s.id, there)
     const level = pickLevel(m.effort, opt.levels)
@@ -1286,7 +1384,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
       clientRequestId,
       modelSelection,
       workspaceStrategy: { type: "worktree", baseRef: x.base, branch: x.branch, startFromOrigin: false },
-      attachments: sanitizeAttachments(x.sound!.attachments),
+      ...launchPayload,
     }, 180_000)
 
     if (guarded) {
@@ -1336,6 +1434,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
           known.delete(`${s.id} ${p.id}`)
           throw new WorkerStartRefused(res.err)
         }
+        if (x.sound?.audioRequired) throw audioFailure(res.err)
         const after = await lookup()
         if (after) return after
         if (after === undefined) throw new WorkerStartUnknown()
@@ -1392,6 +1491,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
           }
           why = res.ok ? "sound launch returned no thread" : res.err
           if (res.ok || !res.preSend) return await recoverLaunch()
+          if (x.sound?.audioRequired && (!res.noProject || n === 3)) throw audioFailure(why)
           if (res.noProject) {
             known.delete(`${s.id} ${p.id}`)
             await ready(s, p)
@@ -1665,8 +1765,9 @@ async function sendTurn(r: Run, text: string, sOrOpts?: Server | SendOpts, extra
   }
   const plain = text
   text = tellShape(text)
-  if (!sound?.attachments.length) return sendCli(r, text, s, !!opts?.answers, undefined, opts?.guard)
+  if (!sound || (!sound.audioRequired && !sound.attachments.length)) return sendCli(r, text, s, !!opts?.answers, undefined, opts?.guard)
   fits(text)
+  const payload = soundPayload(sound, (s.rented || s.proxied ? rentedName(r.model)?.model : undefined) ?? r.model)
   const clientRequestId = `ichor-send-${crypto.randomUUID()}`
   let diag = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
@@ -1681,12 +1782,13 @@ async function sendTurn(r: Run, text: string, sOrOpts?: Server | SendOpts, extra
         threadId: r.thread,
         message: text,
         clientRequestId,
-        attachments: sanitizeAttachments(sound.attachments),
+        ...payload,
       }, 180_000)
       if (res.ok) return hear.unsure(r)
       if (!res.preSend) {
         return reconcileSend(s, r, d, text, clientRequestId)
       }
+      if (sound.audioRequired) throw audioFailure(res.err)
       const fb = tellShape(sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? plain))
       sound.onFallback?.("Could not send sound; sent words instead")
       return sendCli(r, fb, s, !!opts?.answers, before, opts?.guard, clientRequestId, curPending, curQIds)
@@ -1915,7 +2017,29 @@ export function answer<T>(text: string): T | undefined {
 }
 
 /** Acknowledgement alone never proves that the worker stopped. */
-export async function interruptWriter(s: Server, threadId: string, runId: string) {
-  if (!threadId || !runId) return false
-  return (await runMcpSound(s, {}, { mode: "interrupt", threadId, runId }, 20_000)).ok
+export async function interruptWriter(s: Server, threadId: string, runId: string):
+  Promise<{ state: "requested" | "denied" | "unknown"; reason?: string }> {
+  if (!threadId.trim() || !runId.trim()) return { state: "unknown" }
+  try {
+    const result = await runMcpSound(s, {}, { mode: "interrupt", threadId, runId }, 20_000)
+    if (result.ok) return { state: "requested" }
+    const code = "runtime_mode_escalation_denied"
+    if (result.err === code || result.err === code + " mismatch")
+      return { state: "denied", reason: result.err === code ? code :
+        code + " (approval-required client cannot interrupt a full-access worker)" }
+  } catch {}
+  return { state: "unknown" }
+}
+
+/** Older CLI responses omit latestRunId. Read the actual terminal run, never synthesize its ID. */
+export async function terminalWriter(s: Server, threadId: string, count: number, status: string) {
+  const env: Record<string, string> = { ICHOR_STATUS_ONLY: "1" }
+  if (!s.ssh) env.ICHOR_RT = process.execPath
+  const r = await cli(s, MCP_SOUND_SCRIPT, env, JSON.stringify({ mode: "status", threadId }), 20_000)
+  if (!r.ok || r.lost || !r.out.startsWith("@ichor-mcp-ok ")) return
+  try {
+    const data = JSON.parse(r.out.slice("@ichor-mcp-ok ".length))
+    if (data?.ok === true && data.count === count && data.status === status && typeof data.runId === "string")
+      return data.runId as string
+  } catch {}
 }
