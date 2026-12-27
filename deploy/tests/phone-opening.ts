@@ -35,7 +35,11 @@ try {
         await page.tap(point)
         await page.waitFor(`!!document.querySelector('.app[data-view="${view}"]')`)
       }
-      await app.signIn(page, root + "/board")
+      // Sign-in visits the default chat. Start a fresh document on the board
+      // so this measures a direct opening, never a switch from a mounted chat.
+      await app.signIn(page)
+      await page.goto("about:blank")
+      await page.goto(app.url + "/#" + root + "/board")
       await page.waitFor('!!document.querySelector(".gb-topbar-tabs")')
       assert.equal(await page.eval('!!document.querySelector(".chatpane")'), false, "phone built hidden chat")
       await page.eval(`new MutationObserver((_, observer) => {
@@ -56,6 +60,10 @@ try {
       await page.eval("editor.blur()")
       await page.waitFor('document.querySelector(".mn-ptab")?.getClientRects().length')
       await tab("board")
+      // A hidden pane must still receive live edits while its parent props are unchanged.
+      const text = "Edited from another device at " + width
+      app.ts.seed("message", { ...messages.at(-1)!.doc, text })
+      await page.waitFor(`document.querySelector('[data-msg="opening-89"]')?.textContent.includes(${JSON.stringify(text)})`)
       await tab("chat")
       assert.equal(await page.eval('editor === document.querySelector(".chatpane textarea") && editor.value === "Keep my draft"'), true)
       await page.reload()
@@ -63,7 +71,7 @@ try {
       assert.equal(await page.eval('!!document.querySelector(".gb-topbar-tabs")'), false, "phone built hidden board")
       await page.setViewport("desktop")
       await page.waitFor('!!document.querySelector(".gb-topbar-tabs")?.getClientRects().length && document.querySelector(".chatpane")?.getClientRects().length')
-      console.log(width, "px first rows", first, "then all 90. Draft, last row, scroll and desktop panes passed.")
+      console.log(width, "px first rows", first, "then all 90. Draft, live edit, last row, scroll and desktop panes passed.")
     })
   }
 } finally { await app.close() }
