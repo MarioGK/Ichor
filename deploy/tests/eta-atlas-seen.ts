@@ -14,7 +14,7 @@ import type { Quest, User } from "../../src/types.ts"
 import { worldModel } from "../../src/web/atlas/cities.ts"
 import { cityCards } from "../../src/web/atlas/city-model.ts"
 import { buildAtlasOverview } from "../../src/web/atlas/index.tsx"
-import { atlasModel, shortEtaSeen } from "../../src/web/atlas/model.ts"
+import * as atlasModelModule from "../../src/web/atlas/model.ts"
 import { buildSheetQuestItems } from "../../src/web/atlas/sheet.tsx"
 import { counts } from "../../src/web/counts.ts"
 import { liveSnapshot } from "../../src/web/live.ts"
@@ -24,6 +24,13 @@ import { madeUpWorld } from "../made-up-worlds.ts"
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
 }
+
+const atlasModel = atlasModelModule.atlasModel
+need(
+  typeof atlasModelModule.shortEtaSeen === "function",
+  "Atlas model must export shortEtaSeen for visible ETA evidence",
+)
+const shortEtaSeen = atlasModelModule.shortEtaSeen
 
 const NOW = Date.parse("2026-06-15T12:00:00Z")
 const owner: User = { id: "owner", name: "Owner", email: "owner@example.test", role: "owner", at: 1 }
