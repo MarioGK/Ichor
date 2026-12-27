@@ -1,0 +1,126 @@
+/* The existing Sheet owns the safe area, focus trap, keyboard and close gesture. */
+.brainstorm, .brain-round, .brain-picker, .brain-input, .brain-start, .brain-wait {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+.brainstorm { color: var(--text); font-size: var(--size-3); gap: var(--space-2) }
+.brainstorm :is(p, h3) { margin: 0; white-space: pre-wrap }
+.brainstorm p { color: var(--text-2) }
+.brainstorm h3 { font-size: var(--size-5); line-height: 1.24; color: var(--gold) }
+.brainstorm small, .brain-start small {
+  font-size: var(--size-2);
+  color: var(--dim);
+  font-weight: 400;
+}
+.brainstorm textarea { resize: vertical; max-height: 30dvh }
+.brain-start { width: 100%; gap: var(--space-1) }
+.brain-intro, .brain-line, .brain-actions, .brain-stage {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.brain-stage, .brain-line { justify-content: space-between }
+.brain-stage .gk-tag { font-size: var(--size-2) }
+.brain-actions { flex-wrap: wrap }
+.brain-actions .voice-btn { width: var(--tap); padding: 0 }
+.brain-actions .brain-send { flex: 1 }
+.brain-intro img, .brainstorm svg, .brainstorm summary img, .brain-line .gk-btn { flex: none }
+.brain-scope { font-size: var(--size-2); color: var(--text-2) }
+.brain-wait { justify-items: start; padding: var(--space-3) 0 }
+.brain-notice {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--gold-soft);
+  border-left: 3px solid var(--gold-border);
+}
+.brainstorm .brain-notice[role="alert"] { color: var(--bad-bright); border-color: var(--bad-border); background: var(--bad-soft) }
+.brain-realm {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  background: var(--ground);
+  border: 1px solid var(--seam);
+  padding: var(--space-2);
+}
+.brain-realm > canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; image-rendering: pixelated }
+.brain-realm .gk-btn { border-color: transparent; background: transparent; min-width: 0; padding: var(--space-1) }
+.brain-realm .gk-btn[data-kind="quiet"][aria-pressed]:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.brain-realm .gk-btn:hover:not(:disabled) .brain-project { border-color: currentColor }
+.brainstorm .gk-btn-label { white-space: normal; overflow-wrap: anywhere; line-height: 1.35 }
+.brain-realm .gk-btn-label { display: grid; justify-items: center; gap: var(--space-1); width: 100% }
+.brain-project {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--seam-2);
+  padding: var(--space-1) var(--space-2);
+  background: var(--plate);
+}
+.brain-realm [aria-pressed="true"] .brain-project {
+  background: var(--done-soft);
+  color: var(--done-ink);
+  border-color: var(--done-border);
+}
+.brain-realm [aria-pressed="false"] img { opacity: .7 }
+.brain-realm[data-many] { max-height: min(26dvh, 240px); overflow-y: auto; grid-template-columns: minmax(0, 1fr); gap: var(--space-1) }
+.brain-realm[data-many] .gk-btn-label { display: flex; align-items: center; gap: var(--space-2) }
+.brain-realm[data-many] .brain-project { flex: 1; justify-content: flex-start; text-align: left }
+.brainstorm details { border-top: 1px solid var(--seam); min-width: 0 }
+.brainstorm summary {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: var(--tap);
+  cursor: pointer;
+  font-weight: 630;
+  list-style: none;
+}
+.brainstorm summary::-webkit-details-marker { display: none }
+.brainstorm summary::after {
+  content: "";
+  flex: none;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-right: 3px solid var(--text-2);
+  border-bottom: 3px solid var(--text-2);
+  margin: 0 var(--space-1) var(--space-1) auto;
+  transform: rotate(45deg);
+}
+.brainstorm details[open] > summary::after { transform: rotate(225deg); margin-bottom: 0 }
+.brain-round, .brain-input { gap: var(--space-2) }
+.brainstorm .brain-row {
+  text-align: left;
+  justify-content: flex-start;
+  margin-block: var(--space-half);
+}
+.brain-row[data-recommend] { background: var(--gold-soft); border-color: var(--gold-border) }
+.brain-row[data-recommend] strong { color: var(--gold) }
+.brain-row em { font-style: normal; font-size: var(--size-1); color: var(--gold); margin-left: var(--space-2) }
+.brain-row small, .brain-brief small, .brain-brief strong { display: block }
+.brain-row small { color: var(--text-2); margin-top: var(--space-1) }
+.brain-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.brainstorm .brain-brief { background: var(--plate-2); border: 1px solid var(--seam-2); padding: var(--space-2) var(--space-3) }
+.brain-brief summary span { min-width: 0 }
+.brain-brief small:first-child { color: var(--done-ink) }
+.brain-reading {
+  display: grid;
+  gap: var(--space-1);
+  border-top: 1px solid var(--seam);
+  padding-block: var(--space-2);
+}
+.brain-reading a { display: flex; align-items: center; min-height: var(--tap); gap: var(--space-2) }

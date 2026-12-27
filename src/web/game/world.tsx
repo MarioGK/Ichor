@@ -14,6 +14,7 @@ import { agentsLabel, liveCounts, needsLabel, type Counts } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { go, questPath } from "../ui.tsx"
+import { PlanOpen } from "./brainstorm-open.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
 import { useArtTone, Welcome } from "./gate.tsx"
 import { godGlance as makeGodGlance } from "./glance.ts"
@@ -528,6 +529,7 @@ export function World({
               <span>Gods</span>
               <span className="gk-num">{gods.length}</span>
             </span>
+            {isOwner(live.me) && <PlanOpen />}
           </div>
 
           <div className="wd-map">

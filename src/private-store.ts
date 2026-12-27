@@ -228,3 +228,11 @@ export const privateWritesPending = () => pending.size > 0 || creating > 0
 export async function settledPrivate(ms = 5_000) {
   if (db) await waitForWrites(privateWritesPending, ms)
 }
+
+/** Only acknowledge a planning decision once this row, independently of unrelated writes, is durable. */
+export async function confirmPrivate(ns: string, id: string) {
+  if (!db) return
+  const key = docIdOf(ns, id)
+  await waitForWrites(() => pending.has(key), 5_000)
+  if (pending.has(key)) throw new Error("Storage has not confirmed the draft yet. Reopen it before continuing.")
+}

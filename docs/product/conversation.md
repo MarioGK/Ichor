@@ -2,6 +2,8 @@
 
 [Handbook](README.md) · [Voice and attachments](media.md)
 
+For a private discussion before committing to work, tap [Plan first](planning.md) beside a new wish. The God challenges the approach, asks questions and proposes quests for your review. Only **Start** creates them.
+
 ## What happens after Send
 
 Send from the [map](../../src/web/atlas/index.tsx) or from chat. When a God’s question already leads the [requests strip](../../deploy/tests/atlas-actions.ts), it appears there once. Open **Answer** to respond or follow the link to chat.

@@ -1,0 +1,42 @@
+# Plan first and Grand Quests
+
+[Handbook](README.md) · [Conversations](conversation.md) · [Quest lifecycle](quests.md)
+
+## Start with a wish
+
+- On **All Gods**, the global owner can open **Grand God**, select the projects that might help and describe the outcome. For example, “What could we add to TerraScale or its SDK to make Ichor faster or easier to use?”
+- In a workspace, Members, project Owners and the global owner can tap **Plan first** (**Plan** on compact phones) beside the map or chat composer. A new wish you already typed comes with you. Once **Brainstorm** saves that wish, the matching text and files clear from chat. Separate edits stay in place. Replies and citations stay in ordinary chat.
+- The global owner can **Add projects** to a local plan or change **Projects** later. Choose up to 12 active projects. **Update plan** keeps the conversation and checks the new scope.
+
+The [planner](../../src/web/game/brainstorm.tsx) keeps your draft private to your Ichor account. Ordinary **Send** still asks the workspace God to handle the wish immediately. No planning reply, including “start”, opens a quest, posts to chat or adds a to-do.
+
+## Make the decisions
+
+The [God](../../src/god/brainstorm-turn.ts) challenges the idea by default. Tap a suggestion, keep your original approach or write your own answer. You have the final say. Ask for more evidence or change direction at any point before Start. A decision can settle several doubts. At review, open **Revisit choices** and tap an alternative to draft a comparison request. Edit it or send it with **Reply**.
+
+| Phase | What to look for |
+| --- | --- |
+| Ideas | Which outcome matters, a different approach and what it would cost. |
+| Research | What the evidence says, what remains unknown and which projects need work. Open **Sources** for references when supplied. |
+| Doubts | A concrete failure case and how you want it handled. |
+| Proof | An observable test for success. |
+| Review | The proposed quests, where each goes, prerequisites, release rules and the combined test. Expand a quest to inspect its goal and proof. |
+
+The [planning session](../../src/god/brainstorm.ts) uses the first selected workspace’s God model and recent quest titles. Global owner sessions can also use excerpts from the selected projects’ available repository snapshots. Public web research depends on the provider. The God is instructed to use generic queries and identify missing evidence. For uncertain work, ask for research-only quests that end with findings.
+
+Type or dictate a reply where speech is enabled. The global owner can add files directly in the planner. Your own files already attached in chat retain their workspace access. Files inform the current turn. Only the reviewed briefs and their proof requirements go to quests.
+
+## Start or return later
+
+**Save for later** closes the planner. Reopen **Saved plans** from Grand God or a participating workspace to continue, even after a reload. Sent turns are saved on the server. Keep unsent input on the same device. If the God is unavailable, use **Try again** or send another reply. Losing membership hides the draft. Restore archived workspaces or update the selection before continuing.
+
+Only the draft author can press **Start**. Send or clear outstanding edits first. Review any changes to the workspace audience or release policy. If the local excerpts used at review changed, ask for an updated review. Start records up to 12 quests. Each workspace sees its own briefs and applies its normal [release rules](delivery.md). Include the end-to-end check in the relevant brief so the team can run it. The overall planning conversation stays private.
+
+Open the saved plan again to follow each quest. Independent quests can begin together. A dependent quest waits for its prerequisites to deliver, including split parts. A stopped or stuck prerequisite needs recovery in its own workspace. **Start anyway** cannot skip it. If saving the set was interrupted, reopen it and use **Retry Start**. The [launch record](../../src/engine/plan-launch.ts) reuses the same quest IDs and [holds the work](../../src/engine/plan-release.ts) until the full set is stored.
+
+## Verify the flow
+
+- [Phone and desktop](../../deploy/tests/planning-page.ts) exercise both entry points, a saved wish with no model available, reload and a three-quest launch across two workspaces.
+- [Planning turns](../../deploy/tests/brainstorm-god.ts) drive all five phases through a local provider fixture and change repository evidence before Start.
+- [Private drafts](../../deploy/tests/planning.ts) check the [access and version rules](../../src/planning.ts), interrupted turns and duplicate Start.
+- [Launch and recovery](../../deploy/tests/plan-launch.ts) interrupt storage, restart and verify that dependencies survive matching quest numbers, stops, splits and deletion attempts.

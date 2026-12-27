@@ -1,4 +1,5 @@
 /** Where a message is written: the text stays as a draft, files go up at once, and sending does not wait for them. */
+import { PlanOpen } from "./game/brainstorm-open.tsx"
 import { Button } from "./game/kit.tsx"
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { beginAnswer, endAnswer } from "./answer-session.ts"
@@ -495,12 +496,13 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   useEffect(() => {
     let deep = 0
     const files = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files")
-    const enter = (e: DragEvent) => { if (files(e)) { deep++; setDragging(true) } }
+    const enter = (e: DragEvent) => { if (files(e) && !document.querySelector(".brainstorm")) { deep++; setDragging(true) } }
     const leave = (e: DragEvent) => { if (files(e) && --deep <= 0) { deep = 0; setDragging(false) } }
     const over = (e: DragEvent) => { if (files(e)) e.preventDefault() }
     const onDrop = (e: DragEvent) => {
       if (!files(e)) return
       e.preventDefault()
+      if (document.querySelector(".brainstorm")) return
       deep = 0
       setDragging(false)
       attachDropped(e.dataTransfer, folderHooks(chat, targetRef.current(box(chat).text)))
@@ -508,12 +510,14 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     }
     const paste = (e: ClipboardEvent) => {
       const direct = e.clipboardData?.files
+      if (document.querySelector(".brainstorm")) return
       const got = direct?.length
         ? [...direct]
         : [...(e.clipboardData?.items ?? [])].filter(i => i.kind === "file").map(i => i.getAsFile()).filter((f): f is File => f !== null)
       if (got.length) { e.preventDefault(); add(got, "pasted") }
     }
     const slash = (e: KeyboardEvent) => {
+      if (document.querySelector(".brainstorm")) return
       if (e.key !== "/" || e.ctrlKey || e.metaKey || (e.target as Element).closest?.("input, textarea, select")) return
       e.preventDefault(); field.current?.focus()
     }
@@ -605,6 +609,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       })}
       primary
       around={button => <div className="write">
+        {project?.id === chat && !b.re && !cites.length && <PlanOpen project={chat} disabled={finishing || b.queued || b.files.some(f => !f.ready)} />}
         <input ref={picker} type="file" multiple hidden onChange={e => { add(e.target.files ?? [], "file"); e.target.value = "" }} />
         <button type="button" className="icon-button" aria-label="Attach files" title="Attach files" onClick={() => picker.current!.click()}><Icon name="clip" size={20} /></button>
         <FolderButton onPick={chosen => { attachPicked(chosen, folderHooks(chat, targetRef.current(box(chat).text))); field.current?.focus() }} />
@@ -632,4 +637,39 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       </div>}
     />
   </form>
+}
+
+/** Reader-scoped input and upload tray, without a Send callback or outbox entry. */
+export function usePlanInput(field: string) {
+  const current = useSyncExternalStore(subscribe, () => box(field), () => box(field))
+  const clear = () => {
+    if (box(field) !== current) return
+    for (const f of current.files) if (f.preview) URL.revokeObjectURL(f.preview)
+    change(field, { text: "", files: [], notes: [] })
+  }
+  return {
+    ...current,
+    write: (text: string) => change(field, { text }),
+    add: (files: FileList) => take(field, {}, files, "file"),
+    mark: (file: File) => attachMarked(field, {}, file),
+    remove: (file: AttachFile) => drop(field, file),
+    retry: (file: AttachFile) => retry(field, file),
+    clear,
+  }
+}
+
+export function copyPlanInput(field: string, chat: string) {
+  const dest = box(field), from = box(chat)
+  if (dest.text || dest.files.length || from.re || from.queued || getDraftCites(chat).length || from.files.some(f => !f.ready)) return
+  // The original chat owns its preview URLs and any edits to that draft.
+  change(field, { text: from.text, files: from.files.map(({ preview, ...file }) => file) })
+}
+
+/** Never erase edits, a reply or an unrelated wish on a different device. */
+export function clearPlannedWish(chat: string, text: string, media: string[]) {
+  const from = box(chat)
+  if (from.re || from.queued || getDraftCites(chat).length || from.text.trim() !== text || from.files.length !== media.length ||
+    from.files.some((f, i) => !f.ready || f.id !== media[i])) return
+  for (const f of from.files) if (f.preview) URL.revokeObjectURL(f.preview)
+  change(chat, { text: "", files: [], notes: [] })
 }
