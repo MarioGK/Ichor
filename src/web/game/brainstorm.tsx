@@ -16,7 +16,7 @@ import { Button, Field, Sheet, Tag } from "./kit.tsx"
 import css from "./brainstorm.css" with { type: "text" }
 
 type Props = { me: User; project?: string; close: () => void }
-type Request = Exclude<PlanRequest, { action: "list" }>
+type Request = Extract<PlanRequest, { id: string }>
 const problem = (error: unknown) => error instanceof Error ? error.message : "Reopen the draft and try again."
 
 function remembered(key: string) {
