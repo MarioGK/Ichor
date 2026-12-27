@@ -5,6 +5,7 @@ import { tellShape } from "../shapes.ts"
 import { receipt, uncertainTurns } from "../voice-receipt.ts"
 import { holdVoice } from "./voice-hold.ts"
 import { hasUnreadAsk, wordsTotal } from "../ask.ts"
+import { sending } from "../thread-sending.ts"
 import type { TellOpts } from "../ask-run.ts"
 import { blames } from "../ill.ts"
 import { heard } from "../hear.ts"
@@ -49,7 +50,7 @@ export const LOST_MS = 180_000
 
 export type Pause = { at: number; runCount?: number; text: string }
 export type LookEntry = { at: number; look: t3.Look; started: number; lost?: number; empty?: number; pause?: Pause; refused?: number }
-export const sending = new Map<string, Promise<unknown>>()
+export { sending }
 export const looks = new Map<string, LookEntry>()
 /** A turn can end in the middle of the work, and T3 Code begins the next one by itself. Without the asked answer an end counts only after this. */
 export const pauseTiming = { ms: QUIET_MS, lookMs: LOOK_MS, lostMs: LOST_MS }
@@ -370,7 +371,7 @@ export const placeFlashAngel = (p: Project, quest?: string) => reviewServer(p, F
 
 type Prompt = { branch: string; message: (files: string, extra?: string) => string }
 const dispatching = new Set<string>()
-type Start = { had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
+type Start = { onIntent?: (token?: string) => void; had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
   & (Prompt | { review: (model: string) => Promise<Prompt> })
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
@@ -417,7 +418,10 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     dispatching.add(key)
     try {
       const pending = slot.pending()
-      if (pending) return await recoverWorker(p, q, pending, x.task)
+      if (pending) {
+        x.onIntent?.(pending.token)
+        return await recoverWorker(p, q, pending, x.task)
+      }
       // A retry changes the worker, not the checkout prepared for this turn.
       const prepare = x.prepare
       let prepared: Promise<string | Wait> | undefined
@@ -442,6 +446,7 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
           return await launch(project, tier, quest, x, m.model, runModel, seat.server, seat.release, () => decide(undefined, true), supports, slot)
         } catch (e) {
           if (!(e instanceof t3.WorkerStartRefused)) throw e
+          x.onIntent?.()
         }
       }
     } finally {
@@ -522,9 +527,15 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     try {
       if (!(submission ? submission.guard() : allowed())) return { wait: "Model availability changed. Choosing again." }
       const starting = t3.start(s, p, { questId: quest, title: x.title, base, branch, model: runModel, message: body, sound: soundOpt,
-        ...(submission && { guard: submission.guard, beforeSubmit: submission.beforeSubmit }) })
+        ...(submission && { guard: submission.guard, beforeSubmit: async () => {
+          // The intent is written synchronously, before durable confirmation.
+          const confirming = submission.beforeSubmit()
+          x.onIntent?.(slot?.pending()?.token)
+          await confirming
+        } }) })
       hold(); hold = undefined
       const r = await starting
+      if (submission && !submission.valid()) return checking(s.id)
       const run: Run = { ...r, ...metadata() }
       if (get("project", p.id)?.archived) {
         await halt(run)
@@ -542,16 +553,21 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       const failure = modelFailure(message(e), runModel)
       if (submission) {
         if (e instanceof t3.WorkerStartUnknown) {
-          await submission.uncertain()
+          const saving = submission.uncertain()
+          if (!submission.submitted()) x.onIntent?.(slot?.pending()?.token)
+          if (!await saving) return { wait: "The worker assignment changed." }
           return checking(s.id)
         }
+        // T3 only raises SendCancelled at a guard before sending. An interrupted
+        // transport (even one reporting a model limit) gives no such guarantee.
         if (e instanceof t3.SendCancelled) {
+          if (!submission.cancelledBeforeSend()) return checking(s.id)
           submission.cancel()
+          x.onIntent?.()
           return { wait: e.message, cause: "room" }
         }
-        // The adapter reports explicit model rejections separately. An
-        // unclassified exception after the barrier cannot authorize a retry.
-        if (refused || e instanceof t3.BranchTaken || failure !== "other" || !submission.submitted()) submission.cancel()
+        if (!submission.valid()) return checking(s.id)
+        if (refused || e instanceof t3.BranchTaken || !submission.submitted()) submission.cancel()
         else if (!(e instanceof t3.SoundDeliveryUnknown)) return checking(s.id)
       }
       if (e instanceof t3.SoundDeliveryUnknown && quest) {

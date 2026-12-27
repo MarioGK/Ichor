@@ -207,6 +207,7 @@ const restarting = () => wrong(503, "Ichor is restarting.")
 function ownerSocketTarget(order: OwnerActionKind, rest: Record<string, unknown>): OwnerTarget {
   if (order === "answer") {
     const q = typeof rest.quest === "string" ? get("quest", rest.quest) : undefined
+    if (rest.project !== undefined && rest.project !== q?.project) no("There is no such quest in this workspace.")
     return {
       ...(q && { project: q.project, quest: q.id }),
       ...(typeof rest.question === "string" && { question: rest.question }),
@@ -480,6 +481,11 @@ const server = Bun.serve<Socket>({
       POST: questRoute(async ({ r }, q) => {
         const x = await body(r)
         if (x.what === "answer") {
+          if (x.project !== undefined) {
+            if (typeof x.project !== "string") return missing()
+            const target = resolveQuest(q.id, new URLSearchParams({ project: x.project }))
+            if (!target || "status" in target || target.id !== q.id) return missing()
+          }
           const qId = id(x.question)
           const ansText = text(x.text, 20_000)
           const res = runWithOwnerApi(

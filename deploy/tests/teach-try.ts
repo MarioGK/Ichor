@@ -35,7 +35,7 @@ const answer = (parts: unknown) => `Here it is.\n\`\`\`json\n${JSON.stringify({ 
 
 // 1. The question.
 const q = tryAsk(p, "Make the intro video smaller")
-for (const text of ["only a trial", "use no tool", "change nothing", "Make the intro video smaller", "Allowed models:", "Encoding of media", sonnet, `{"small":false,"parts":[{"what":"","files":[],"rule":""}]}`])
+for (const text of ["only a trial", "use no tool", "change nothing", "Make the intro video smaller", "Allowed models:", "Encoding of media", sonnet, `{"small":false,"parts":[{"what":"","role":"builder","title":"","brief":"","done_means":"","files":[],"rule":""}]}`])
   need(q.includes(text), `The question must hold "${text}":\n${q}`)
 
 // 2. Good, broken and foreign answers.

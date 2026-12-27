@@ -22,6 +22,7 @@ import type { TellPayload, voiceTurn } from "./engine/threads.ts"
 import { addedMedia } from "./quest-media.ts"
 import { canResumeReview } from "./angel-review.ts"
 import { ownerAnswerSourceId, validOwnerAnswer } from "./owner-action.ts"
+import { currentQuestion, requestKey, uniqueQuestion } from "./question-target.ts"
 import { secretQuestion } from "./ask-risk.ts"
 import {
   allowedAnswer, approvalParts, askTiming, closeQuestions, ensureOpenMessages, ensureQuestionMessage,
@@ -210,7 +211,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     }
     if (q.state !== "working" && q.state !== "paused") return undefined
     const t = taskForQuest(target.questId, target.taskId) as T | undefined
-    if (!t || t.state !== "running") return undefined
+    if (!t || t.quest !== q.id || t.state !== "running") return undefined
     if (target.who === "task") {
       if (!t.run || t.run.ended) return undefined
       return { q, task: t, run: t.run }
@@ -249,7 +250,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       return true
     }
     const t = taskForQuest(target.questId, target.taskId) as T | undefined
-    if (!t) return false
+    if (!t || t.quest !== q.id) return false
     if (target.who === "task") {
       const canSave = t.state === "running" || (!!extra?.clearRetry && t.state === "waiting" && !!t.retryRun && (q.state === "working" || q.state === "paused"))
       if (!canSave || t.run?.thread !== thread) return false
@@ -312,7 +313,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
   /** Restarts only the single agent that asked `question`, without counting a try. */
   function restartAgentForQuestion(q: Q, question: Pick<EngineQuestion, "who" | "task" | "thread">) {
     const cur = d.fresh(q)
-    if (!cur || get("project", cur.project)?.archived) return
+    if (!cur || cur.project !== q.project || get("project", cur.project)?.archived) return
     if (question.who === "leader") {
       if (cur.leader?.thread === question.thread) save("quest", { ...cur, leader: undefined, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined } as Q)
       return
@@ -370,7 +371,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       parts: x.asked.parts,
       atRunCount: x.l.runCount,
     })
-    const rec = recordQuestion(d.fresh(q) ?? q, {
+    const rec = recordQuestion(q, {
       who: x.who,
       ...(x.task !== undefined && { task: x.task }),
       run: x.run,
@@ -398,12 +399,19 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     r: KeptRun,
     l: Pick<t3.Look, "pendingRequestCount" | "pendingQuestionRequestIds" | "pendingApprovalCount" | "pendingApprovalRequestIds" | "pendingRequests" | "approval" | "runCount">,
   ) {
-    const task = target.who === "task" || target.who === "check" ? (taskForQuest(target.questId, target.taskId) as T | undefined)?.n : undefined
+    const current = () => {
+      const slot = readSlot(target)
+      return slot && slot.q.id === q.id && slot.q.project === p.id && q.project === p.id
+        && slot.run.thread === r.thread && slot.run.server === r.server && slot.run.started === r.started ? slot : undefined
+    }
+    const slot = current()
+    if (!slot) return
+    const task = slot.task?.n
     if ((target.who === "task" || target.who === "check") && task === undefined) return
     const qIds = normalizeRequestIds(l.pendingQuestionRequestIds)
     const recordApproval = () => {
       stampSlot(target, r.thread, { toolAsking: undefined })
-      const rec = recordQuestion(d.fresh(q) ?? q, {
+      const rec = recordQuestion(q, {
         who: target.who, task, run: r, parts: approvalParts(target.who, task), about: "unknown", kind: "approval", atRunCount: l.runCount,
       })
       watchedQuestions.set(rec.question.id, Date.now())
@@ -416,7 +424,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       : undefined
     if (recovered) {
       if (r.toolAsking) stampSlot(target, r.thread, { toolAsking: undefined })
-      const rec = recordQuestion(d.fresh(q) ?? q, {
+      const rec = recordQuestion(q, {
         who: target.who,
         ...(task !== undefined && { task }),
         run: r,
@@ -430,12 +438,12 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     // Codex can omit every ID. The CLI accepts a redirect for a question and refuses permissions.
     const reqKeys = qIds.length ? qIds : [`opaque:${l.runCount ?? 0}:${pending}`]
     const multiCount = pendingCount > 1 ? pendingCount : undefined
-    const procKey = `${r.thread}:${reqKeys.join(",")}`
+    const procKey = JSON.stringify([p.id, q.id, r.server, r.thread, reqKeys])
     const prior = r.toolAsked
     const sameAsPrior = sameRequestIds(prior, reqKeys)
     if (prior !== undefined && !sameAsPrior) {
       if (r.toolAsking) stampSlot(target, r.thread, { toolAsking: undefined })
-      const rec = recordQuestion(d.fresh(q) ?? q, {
+      const rec = recordQuestion(q, {
         who: target.who, task, run: r, parts: unreadParts(target.who, task, multiCount), about: "unknown", kind: "unread", atRunCount: l.runCount,
       })
       watchedQuestions.set(rec.question.id, Date.now())
@@ -444,7 +452,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     if (sameAsPrior && toolAskedInProcess.has(procKey)) {
       if (Date.now() - r.started < d.quietMs) return
       if (r.toolAsking) stampSlot(target, r.thread, { toolAsking: undefined })
-      const rec = recordQuestion(d.fresh(q) ?? q, {
+      const rec = recordQuestion(q, {
         who: target.who, task, run: r, parts: unreadParts(target.who, task, multiCount), about: "unknown", kind: "unread", atRunCount: l.runCount,
       })
       watchedQuestions.set(rec.question.id, Date.now())
@@ -458,6 +466,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         r,
         () => prompts.ASK_TOOL,
         stamp => {
+          if (!current()) return
           stampSlot(target, r.thread, {
             started: stamp.started,
             ended: undefined,
@@ -467,11 +476,10 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             toolAsking: true,
           })
         },
-        { answers: true },
+        { answers: true, guard: () => !!current() },
       )
     } catch (e) {
-      if (get("project", p.id)?.archived) return
-      if ((target.who === "task" || target.who === "check") && !taskForQuest(q.id, target.taskId)) return
+      if (!current()) return
       if (e instanceof t3.AgentFailure && (e.gone === "agent" || e.gone === "server")) {
         const nowQ = d.fresh(q)
         if (nowQ) restartAgentForQuestion(nowQ, { who: target.who, task, thread: r.thread })
@@ -482,7 +490,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       const refusedCount = e instanceof t3.AgentFailure && e.refusal === "questions" ? (e.questionCount ?? 0) : 0
       const totalCount = Math.max(refusedCount, pendingCount)
       const count = totalCount > 1 ? totalCount : undefined
-      const rec = recordQuestion(d.fresh(q) ?? q, {
+      const rec = recordQuestion(q, {
         who: target.who, task, run: r, parts: unreadParts(target.who, task, count), about: "unknown", kind: "unread", atRunCount: l.runCount,
       })
       watchedQuestions.set(rec.question.id, Date.now())
@@ -494,7 +502,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     d.clearLook(r.thread)
     const cur = taskForQuest(q.id, t.id) as T | undefined
     const nq = d.fresh(q)
-    if (!cur || !nq || get("project", p.id)?.archived || cur.state !== "waiting" || cur.run?.thread !== r.thread) return
+    if (!cur || !nq || cur.quest !== q.id || nq.project !== p.id || q.project !== p.id || get("project", p.id)?.archived || cur.state !== "waiting" || cur.run?.thread !== r.thread) return
     const liveRun = applyStamp(effectiveHeard(cur, cur.run), { ended: undefined })
     save("task", { ...cur, state: "running", run: liveRun } as T)
     await handleToolAsk(
@@ -510,7 +518,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
   async function handleShorterAsking(p: Project, q: Q, r: KeptRun, shorter: ShorterPending, e: t3.Asking) {
     d.clearLook(r.thread)
     const nq = d.fresh(q)
-    if (!nq || get("project", p.id)?.archived || nq.state !== "planning" || nq.leader?.thread !== r.thread) return
+    if (!nq || nq.project !== p.id || q.project !== p.id || get("project", p.id)?.archived || nq.state !== "planning" || nq.leader?.thread !== r.thread) return
     const saved = save("quest", { ...nq, retryShorter: shorter } as Q) as Q
     await handleToolAsk(
       p,
@@ -531,7 +539,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     const s = d.serverOf(r)
     if (!s || s.rented?.state === "leaving") {
       const curQ = d.fresh(q)
-      if (!curQ || get("project", p.id)?.archived) return
+      if (!curQ || curQ.project !== p.id || !currentQuestion(q, question) || get("project", p.id)?.archived) return
       const curQuestion = openQuestionForThread(curQ, r.thread)
       if (!curQuestion || curQuestion.id !== question.id) return
       watchedQuestions.delete(curQuestion.id)
@@ -545,7 +553,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     let l: t3.Look
     try { l = await t3.look(r) } catch { return }
     const curQ = d.fresh(q)
-    if (!curQ || get("project", p.id)?.archived) return
+    if (!curQ || curQ.project !== p.id || !currentQuestion(q, question) || get("project", p.id)?.archived) return
     const curQuestion = openQuestionForThread(curQ, r.thread)
     if (!curQuestion || curQuestion.id !== question.id) return
     if (l.state === "unknown") return
@@ -576,16 +584,29 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     return source && source.project === q.project ? source.media ?? [] : []
   }
 
+  function sameSlot(target: AttendTarget, q: Q, question: EngineQuestion, run: Run) {
+    const slot = readSlot(target)
+    const item = slot && uniqueQuestion(slot.q, question.id)
+    return !!slot && !!item && slot.q.project === q.project && slot.q.state !== "paused"
+      && slot.run.thread === run.thread && slot.run.server === run.server && slot.run.started === run.started
+      && item.server === run.server && item.thread === run.thread && item.who === target.who
+      && item.task === slot.task?.n && requestKey(slot.q, item) === requestKey(q, question)
+  }
+
   /** Sends a stored answer (plus all unheard words for Leader/builder) from inside the agent's own step. */
   async function deliverAnswer(questId: string, questionId: string, target: AttendTarget) {
     const slot = readSlot(target)
     if (!slot || slot.q.state === "paused" || slot.q.state === "delivered" || slot.q.state === "stopped") return
     const { q, run } = slot
     const question = (q.questions as EngineQuestion[] | undefined)?.find(x => x.id === questionId)
-    if (!question || question.state !== "answered" || question.sent || question.thread !== run.thread) return
+    if (!question || question.state !== "answered" || question.sent || !sameSlot(target, q, question, run)) return
 
     const isGodRepeat = !!question.repeat && !question.correction && question.by === "god"
     const sentRevision = question.answerRevision ?? 0
+    const ready = () => sameSlot(target, q, question, run) && readSlot(target)?.run.model === run.model && guardDelivery({
+      questId, questionId, expectedProject: q.project, expectedRevision: sentRevision,
+      expectedThread: run.thread, expectedStarted: run.started, isLiveSlot: () => readSlot(target),
+    })
 
     if (isGodRepeat) {
       if (!revalidateUnsentRepeat(q.id, question.id)) {
@@ -628,7 +649,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       answerRetryAt.delete(question.id)
       const curQ = d.fresh(q)
       const curQuestion = (curQ?.questions as EngineQuestion[] | undefined)?.find(x => x.id === question.id)
-      if (!curQ || !curQuestion || curQuestion.sent) return
+      if (!curQ || !curQuestion || curQuestion.sent || !ready()) return
       markQuestionSent(curQ.id, curQuestion.id)
       const afterMark = d.fresh(curQ)
       if (afterMark) restartAgentForQuestion(afterMark, curQuestion)
@@ -664,6 +685,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     // After a restart, check whether the answer already arrived before the crash so it is never sent twice.
     if (question.atRunCount !== undefined) {
       const probe = await t3.look(run).catch(() => undefined)
+      if (!ready()) return
       if (!probe || probe.state === "unknown") {
         return deferOrRestart(probe?.why ?? `The server ${s.id} did not answer for three minutes.`)
       }
@@ -727,6 +749,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             })()
           const curRun = curSlot.run
           const curTask = curSlot.task
+          if (!ready()) return ""
           const wantsWords = target.who === "leader" || target.who === "task" || (target.who === "judge" && canResumeReview(curRun))
           const previous = effectiveHeard(curTask, curRun)
           const addedWords = wantsWords ? unheard(curQ, previous) : []
@@ -762,6 +785,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
           answerLost.delete(question.id)
           answerRetryAt.delete(question.id)
           dispatchedRunCount = stamp.seenCount
+          if (!sameSlot(target, q, question, run)) return
           const outcome = finishOrQueueCorrectionAfterSend(q.id, question.id, sentRevision, isGodRepeat, dispatchedRunCount)
           if (outcome === "sent" || outcome === "queued-correction") {
             stampSlot(
@@ -786,14 +810,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         },
         {
           answers: true,
-          guard: () => readSlot(target)?.run.model === run.model && guardDelivery({
-            questId: q.id,
-            questionId: question.id,
-            expectedRevision: sentRevision,
-            expectedThread: run.thread,
-            expectedStarted: run.started,
-            isLiveSlot: () => readSlot(target),
-          }),
+          guard: ready,
         },
       )
     } catch (e) {
@@ -823,6 +840,11 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     if (question.by !== "owner" || !validCorrectionAuthority(q.id, question)) return
 
     const rev = question.correction.revision
+    const ready = () => sameSlot(target, q, question, run) && readSlot(target)?.run.model === run.model && guardDelivery({
+      questId, questionId, expectedProject: q.project, expectedRevision: rev,
+      expectedThread: run.thread, expectedStarted: run.started, isLiveSlot: () => readSlot(target), isCorrection: true,
+    })
+    if (!ready()) return
     const s = d.serverOf(run)
     if (!s || s.rented?.state === "leaving") {
       markCorrectionSent(q.id, question.id, rev)
@@ -836,7 +858,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     // Crash recovery: if a correction was dispatched before a crash, never double-send.
     if (question.correction.atRunCount !== undefined) {
       const probe = await t3.look(run).catch(() => undefined)
-      if (!probe || probe.state === "unknown") return
+      if (!ready() || !probe || probe.state === "unknown") return
       if (probe.gone) {
         markCorrectionSent(q.id, question.id, rev)
         const curQ = d.fresh(q)
@@ -865,6 +887,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             [formatCorrectionForAgent(curQuestion), files].filter(Boolean).join("\n\n"))
         },
         stamp => {
+          if (!ready()) return
           if (dispatchedRunCount !== undefined) stampCorrectionRunCount(q.id, question.id, rev, dispatchedRunCount)
           markCorrectionSent(q.id, question.id, rev)
           stampSlot(target, run.thread, {
@@ -878,15 +901,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         {
           guardAsk: target.who,
           guard: curCount => {
-            const ok = readSlot(target)?.run.model === run.model && guardDelivery({
-              questId: q.id,
-              questionId: question.id,
-              expectedRevision: rev,
-              expectedThread: run.thread,
-              expectedStarted: run.started,
-              isLiveSlot: () => readSlot(target),
-              isCorrection: true,
-            })
+            const ok = ready()
             if (ok && curCount !== undefined) {
               dispatchedRunCount = curCount
               const cur = get("quest", q.id)?.questions?.find(x => x.id === question.id)
@@ -899,7 +914,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         },
       )
     } catch (e) {
-      if (e instanceof t3.SendCancelled) return
+      if (e instanceof t3.SendCancelled || !ready()) return
       if (e instanceof TranscriptUnavailable || e instanceof t3.SoundDeliveryUnknown) return d.deliveryFailed?.(q, e)
       if (e instanceof t3.Asking) { d.clearLook(run.thread); return }
       const err = d.message(e)
@@ -966,12 +981,13 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
    */
   async function attend(p: Project, target: AttendTarget): Promise<AttendResult<Q, T>> {
     const slot = readSlot(target)
-    if (!slot) return { handled: true }
+    if (!slot || slot.q.project !== p.id) return { handled: true }
     const r = slot.run
 
     // 1. Open question of this agent.
     const openQ = openQuestionForThread(slot.q, r.thread) as EngineQuestion | undefined
     if (openQ) {
+      if (slot.q.state !== "paused" && !sameSlot(target, slot.q, openQ, r)) return { handled: true }
       await watchOpenQuestion(p, slot.q, openQ, r)
       return { handled: true }
     }
@@ -992,7 +1008,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
 
     const l = await d.patient(r, target)
     const after = readSlot(target)
-    if (!after || after.run.thread !== r.thread || after.run.started !== r.started) return { handled: true }
+    if (!after || after.q.project !== p.id || after.run.server !== r.server || after.run.thread !== r.thread || after.run.started !== r.started) return { handled: true }
     if (l.state === "busy" && l.link && l.link !== after.run.link) {
       stampSlot(target, r.thread, { link: l.link })
     }
@@ -1077,6 +1093,9 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
 
   /** Called on each engine tick for an active quest: ensures chat messages exist and clears orphaned unsent answers. */
   function tickQuest(q: Q) {
+    const live = d.fresh(q)
+    if (!live || live.project !== q.project) return
+    q = live
     ensureOpenMessages(q)
     recoverRepeatMessages(q)
     if (q.state === "paused") return

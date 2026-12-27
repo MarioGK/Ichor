@@ -11,6 +11,7 @@ import { close, freshAt, tag, type Answer, type Note } from "./shared.ts"
 function refinement(text: string, q: Quest) {
   const words = text.trim().replace(/[.!]$/, "").trim()
   if (/[?？"'“”‘’`\n\r;.!]/u.test(words)
+    || /\bfor\s+(?:discussion|brainstorming)\s+only\b/i.test(words)
     || /\b(if|unless|when|once|after|before|later|tomorrow|eventually|maybe|perhaps|would|could|should|might|whether|or|not|never|instead of|example|suppose|imagine|brainstorm|discuss|consider|explore|outline|analysis|draft|hypothetical|ideas?|pros and cons|plans?|planning|proposals?|options?|alternatives?|approve|push|deploy|delete|pause|resume|stop|schedule|another quest|new quest|other quest|pending|provided|assuming|without implementing)\b/i.test(words)) return false
   for (const ref of words.matchAll(/(?:\b(?:quest\s*#?|q)|#)\s*(\d+)/gi)) if (Number(ref[1]) !== q.n) return false
   const change = /^(?:please[ ,]+)?(?:implement|apply|add|change|update|make|fix|replace|remove|increase|reduce|rename)\s+(.+)$/i.exec(words)?.[1]?.trim()
@@ -54,12 +55,12 @@ export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, t
   const report = (target: Quest) => {
     if (target.id === selected.id) {
       if (!turn.done.steers?.some(x => x.notes.includes(m.id))) {
-        turn.done.steers = [...(turn.done.steers ?? []), { quest: target.n, do: "add", text: m.text, notes: [m.id] }]
+        turn.done.steers = [...(turn.done.steers ?? []), { quest: target.n, questId: target.id, resultId: target.id, do: "add", text: m.text, notes: [m.id] }]
       }
       return finish(`I added your request to quest ${selected.n}.`, false, target)
     }
     if (!turn.done.quests?.some(x => x.notes.includes(m.id))) {
-      turn.done.quests = [...(turn.done.quests ?? []), { n: target.n, title: target.title, notes: [m.id] }]
+      turn.done.quests = [...(turn.done.quests ?? []), { n: target.n, questId: target.id, title: target.title, notes: [m.id] }]
     }
     return finish(`I opened quest ${target.n} as a follow-up to quest ${selected.n}.`, false, target)
   }

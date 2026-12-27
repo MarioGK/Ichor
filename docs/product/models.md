@@ -44,14 +44,14 @@ An upload carries at most 10 files, each at most 50 MB. Direct audio also allows
 
 See [voice delivery](../../src/voice-delivery.ts), [project contract](../../src/types.ts), [project orders](../../src/orders/project.ts), [Models controls](../../src/web/voice-delivery-settings.tsx), [delivery routing](../../src/files.ts), [direct-sound limits](../../src/sound.ts), [hearing evidence](../../src/hearing.ts), [thread delivery](../../src/engine/threads.ts), [attachment transport](../../src/t3.ts), [delivery line](../../src/web/voice-message.tsx), [preference tests](../../deploy/tests/voice-delivery-settings.ts), [control tests](../../deploy/tests/voice-delivery-controls.ts), [routing tests](../../deploy/tests/voice-delivery-routing.ts), [sound tests](../../deploy/tests/sound.ts), [continuation tests](../../deploy/tests/voice-send-parity.ts) and [server hearing tests](../../deploy/tests/model-hearing.ts).
 
-## Ichor’s model choices
+## Worker choices in Ichor and Bryta
 
 In Ichor’s workspace, open **Settings → Teach models** for [38 examples](../../src/worker-rules.ts). Use **Try it** to see the proposed assignments before opening a quest. It asks the Leader once and makes no edits.
 
 | Model | When to choose it | Examples |
 | --- | --- | --- |
 | Opus 5.6 | God and Leader | Turn a request into one scoped quest, define shared interfaces, assign independent files, resolve conflicting changes |
-| DeepSeek V4.1 Flash | Routine code and focused tests | Format durations, count resolved findings, label map progress, add regression fixtures |
+| DeepSeek V4.1 Flash | Scoped research, focused edits and tests | Trace a formatter’s callers, handle zero seconds, add regression fixtures |
 | Helium | Interface implementation | Restore dialog focus, simplify the proof page, fix mobile clipping, respect reduced motion |
 | Neon | Benchmarks | Measure startup, compare token use for identical reviews, track frame times, report median delivery time |
 | Astra | Difficult or sensitive changes | Recover a partial deployment, fix a cross-server lock, protect owner-only answers, preserve drafts on reconnect |
@@ -59,9 +59,11 @@ In Ichor’s workspace, open **Settings → Teach models** for [38 examples](../
 
 For a History redesign, Opus can define the data contract once. Flash writes formatting helpers, Helium owns the layout and Astra handles reconnect logic. Add a Neon benchmark when measuring performance is part of the request.
 
-The [Leader](../../src/prompts.ts) chooses a saved card for each builder. The [dispatcher](../../src/task-routing.ts) checks the card ID and current workspace permissions again. An explicit quest choice takes priority. Missing, removed or disallowed cards use the workspace builder. A raw model name in a plan cannot change it. Family suggestions alone do not select workers.
+In both workspaces, the [Leader](../../src/prompts.ts) prefers OpenCode DeepSeek V4.1 Flash for [safe routine tasks](../../src/flash-work.ts) within normal multi-task quests. A scout can research a specific question. A builder names the exact files for a focused change or test. CLI Proxy Flash accepts text-only tool outputs. Give screenshot inspection and other media work to a capable authorized worker. Keep [sensitive paths](../../src/small.ts) and difficult changes with specialists.
 
-A planned Flash edit needs the approved CLI Proxy route, a current worker listing and named files outside the [sensitive paths](../../src/small.ts). It still goes through combined checks and Angel review. The separate everyday card applies only to safe, God-marked small quests. See the [routing checks](../../deploy/tests/quest-task-routing.ts) and [six-task trial](../../deploy/trials/large-wish-to-live.ts).
+Use a matching saved card when available. No reset, new card or Party model change is needed. **Try it** uses the role, title, brief, completion criteria and files to [preview each assignment](../../deploy/tests/teach-routing.ts). The everyday card is reserved for safe, God-marked small quests. A raw model name or family suggestion in a plan cannot select a worker.
+
+At the next [dispatch](../../src/task-routing.ts), queued tasks use current permissions and provider availability. Explicit quest choices and valid specialist cards take precedence. Each account route needs its own current worker listing for Flash. When a choice cannot run, an authorized fallback must fit the task and the workspace’s switching rules. Otherwise work waits. Running and completed tasks stay intact. Both workspaces still require a separate DeepSeek Flash Angel review. See the [routing checks](../../deploy/tests/quest-task-routing.ts), [mixed routing trial](../../deploy/trials/deepseek-routing.ts) and [six-task trial](../../deploy/trials/large-wish-to-live.ts).
 
 On Agent 37, [coding model checks](../../src/rent-answers.ts) ask for a specific tool call through CLIProxy. Up to eight models are checked at once so active threads can still use the relay. A passing check confirms that route can return a tool call. Longer tasks can still run into quota or capacity limits. See [routing and tool checks](../../deploy/tests/agent-model.ts).
 
