@@ -385,13 +385,15 @@ if (chromeBin) {
   let app: Awaited<ReturnType<typeof serveModule>> | undefined
   try {
     const entry = resolve(dir, "map.tsx")
+    const world = makeWorld([], [], [])
     writeFileSync(entry, `
       import { createRoot } from "react-dom/client"
       import { WorldMap } from "${web}/atlas/world-map.tsx"
       import "${web}/style.css"
       import "${web}/game/kit.css"
       import "${web}/atlas/atlas.css"
-      const props = ${JSON.stringify({ project, world: makeWorld([], [], []), reviews: [], selectedId: null, announcement: "" })}
+      const props = ${JSON.stringify({ project, world, reviews: [], selectedId: null, announcement: "" })}
+      props.world.journeys = new Map(${JSON.stringify([...world.journeys])})
       const noop = () => {}
       createRoot(document.getElementById("app")).render(
         <WorldMap {...props} onSelectCity={noop} onSelectCitadel={noop} onClearSelection={noop} />
