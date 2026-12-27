@@ -49,14 +49,14 @@ type QuestSpec = {
   tasks: ReturnType<typeof part>[]
 }
 
-// Repeatable screenshot-like two-city scene matching the Cathedral/Scheduling/General layout.
+// Use two named specialties. General work can split into multiple new settlements.
 const twoCitySpecs: QuestSpec[] = [
   { n: 78, hero: "Ada", field: "Scheduling", title: "Route parties onto roads", state: "working", tasks: [part(78, 1, "done"), part(78, 2, "running", { run: run("s1") }), part(78, 3, "waiting")] },
   { n: 17, hero: "Ada", field: "Scheduling", title: "Blend river crossings", state: "working", tasks: [part(17, 1, "done"), part(17, 2, "done"), part(17, 3, "running", { run: run("s2") }), part(17, 4, "waiting")] },
   { n: 33, hero: "Mina", field: "Scheduling", title: "Stabilize gate steps", state: "working", tasks: [part(33, 1, "done"), part(33, 2, "done"), part(33, 3, "running", { run: run("s3") })] },
-  { n: 80, hero: "Nils", field: "General", title: "Connect Cathedral road", state: "asking", tasks: [part(80, 1, "done"), part(80, 2, "waiting")] },
-  { n: 7, hero: "Nils", field: "General", title: "Keep cobbles legible", state: "working", tasks: [part(7, 1, "done"), part(7, 2, "done"), part(7, 3, "done"), part(7, 4, "running", { run: run("g1") })] },
-  { n: 10, hero: "Bram", field: "General", title: "Clear Cathedral label", state: "judging", tasks: [part(10, 1, "done"), part(10, 2, "done"), part(10, 3, "done"), part(10, 4, "done"), part(10, 5, "running", { run: run("g2") })] },
+  { n: 80, hero: "Nils", field: "Roads", title: "Connect Cathedral road", state: "asking", tasks: [part(80, 1, "done"), part(80, 2, "waiting")] },
+  { n: 7, hero: "Nils", field: "Roads", title: "Keep cobbles legible", state: "working", tasks: [part(7, 1, "done"), part(7, 2, "done"), part(7, 3, "done"), part(7, 4, "running", { run: run("g1") })] },
+  { n: 10, hero: "Bram", field: "Roads", title: "Clear Cathedral label", state: "judging", tasks: [part(10, 1, "done"), part(10, 2, "done"), part(10, 3, "done"), part(10, 4, "done"), part(10, 5, "running", { run: run("g2") })] },
 ]
 
 const allQuestSpecs: QuestSpec[] = [
@@ -286,6 +286,9 @@ const captureScene = async (page: Page, scene: "crowded" | "two-city") => {
     await resize(page, width, height)
     await resetCamera(page)
     const normalAudit = await auditMap(page)
+    const fields = scene === "two-city" ? twoCitySpecs : allQuestSpecs
+    const expected = [...new Set(fields.map(spec => `city:${spec.field.toLowerCase()}`))].sort()
+    assert.deepEqual(normalAudit.cities.toSorted(), expected, `${scene} normal ${width}px: wrong city assignments`)
     const normalParties = await readVisibleParties(page)
     assertNoOverlapAndTapSize(normalParties, `${scene} normal ${width}px`)
     assertGeometry(normalAudit, normalParties, `${scene} normal ${width}px`)
@@ -303,6 +306,7 @@ const captureScene = async (page: Page, scene: "crowded" | "two-city") => {
     await waitMapReady(page)
     await resetCamera(page)
     const expAudit = await auditMap(page)
+    assert.deepEqual(expAudit.cities.toSorted(), expected, `${scene} expanded ${width}px: wrong city assignments`)
     const expParties = await readVisibleParties(page)
     if (scene === "crowded" && width >= 390) {
       assert.ok(new Set(expParties.map(p => p.id)).size >= 2, `expected concurrent parties on the expanded ${width}px map`)
