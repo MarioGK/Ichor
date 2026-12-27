@@ -52,7 +52,7 @@ try {
   assert.equal(pending()?.token, sent.token, "an empty list cannot clear a submission")
   console.log("Unsent start returned to the queue. Unacknowledged send stayed protected.")
   const t: KeptTask = { id: "t", quest: q.id, n: 1, state: "waiting", title: "Task", role: "builder", brief: "Build", after: [], tries: 0, parked: { thread: "old", branch: "saved" } }
-  const active = { ...q, state: "working" as const, workerStart: undefined }
+  const active = { ...q, state: "working" as const, began: Date.now(), workerStart: undefined }
   save("quest", active)
   save("task", t)
   const old = { ...data, branch: "ichor/q20-1-abc", token: (Date.now()-600_000).toString(16).padStart(12,"0")+"123456abcdef", key: JSON.stringify([p.id,q.id,0,[t.id,t.role,0,null,0]]) }
@@ -163,6 +163,10 @@ try {
     assert.equal((await check() as Run).thread, exact.thread)
     save("task", t)
     const rent = save("server", { ...s, rented: { instance: "old", made: 1, project: p.id, state: "awake" } })
+    save("quest", { ...active, began: undefined } as Kept)
+    await assert.rejects(queue().beforeSubmit(), t3.SendCancelled)
+    assert.equal(task().workerStart, undefined, "no launch before the quest branch is ready")
+    save("quest", active)
     await queue().beforeSubmit()
     reload()
     save("server", { ...rent, rented: { ...rent.rented!, instance: "new" } })
