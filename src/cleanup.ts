@@ -1,4 +1,5 @@
 /** Late thread settling and safe worktree removal after a quest ends (and once for older quests). */
+import { retainedWork } from "./worker-backup.ts"
 import { threadGitSafety } from "./thread-safety.ts"
 import { hide } from "./secret.ts"
 import { run, type Ran } from "./servers.ts"
@@ -370,6 +371,8 @@ function parseLine(line: string, prefix: string): { head: string; path: string }
 export async function sweepQuestServers(p: Project, n: number, valid: () => boolean) {
   const own = all("server").filter(s => s.on && !s.rented).sort((a, b) => a.id.localeCompare(b.id))
   const left: LeftOver[] = []
+  const quest = all("quest").find(q => q.project === p.id && q.n === n)
+  const held = quest && retainedWork(quest)
   const visitedHosts = new Set<string>()
   let hasRetryable = false
 
@@ -394,11 +397,12 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
 
     const prefix = `[Q${n}]`
     const unsettled = threads.filter(t => t.title.startsWith(prefix) && !t.settled)
-    const unsettledBranches: string[] = []
+    const unsettledBranches = [...held?.branches ?? []]
     let unknownBranch = false
 
     for (const t of unsettled) {
       if (!valid()) return
+      if (held?.threads.has(t.threadId) || held?.titles.has(t.title)) continue
       const res = await t3.settle({ server: s.id, thread: t.threadId })
       if (!res.ok) {
         hasRetryable = true

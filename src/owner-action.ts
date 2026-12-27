@@ -7,6 +7,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash } from "node:crypto"
+import { unsentRepair } from "./engine/repair-questions.ts"
 import { projectRole } from "./access.ts"
 import { acceptanceHash, displayName, type AnswerSnapshot } from "./answer-attribution.ts"
 import { bearer, isOwnerEmail, live, sessionAccount, type Me } from "./auth.ts"
@@ -390,8 +391,13 @@ export function commitCanonicalOwnerAnswer(
 ): string | undefined {
   const q = get("quest", questId)
   const question = q && uniqueQuestion(q, questionId)
-  if (!q || !question || !effectiveText || question.state === "closed" || q.state === "stopped"
+  if (!q || !question || !effectiveText || q.state === "stopped"
     || q.state === "delivered" || get("project", q.project)?.archived) return
+  // A pending system repair hides the card before dispatch. An authenticated
+  // owner may still finish answering that exact request until the worker moves on.
+  if (question.state === "closed" && (!unsentRepair(question) || question.ended !== undefined ||
+      question.kind !== "asked" || question.about !== "other" || question.secret ||
+      question.ownerAction || question.answer !== undefined || question.by || question.repeat || question.correction)) return
   const revision = answerKey(q, question)
   const value_hash = contentHash(effectiveText)
   const target = { action: "answer", project: q.project, quest: questId, question: questionId, path: "", revision, value_hash }

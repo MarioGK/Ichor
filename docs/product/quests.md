@@ -44,6 +44,8 @@ When one part stalls a quest, **Try again** or adding instructions keeps [other 
 
 A [completed earlier attempt](../../src/prior-worker.ts) with the same title on a different branch can be ruled out when the quest history and worker agree and no work or questions are pending. An active writer still blocks a replacement. The [same-title recovery checks](../../deploy/tests/worker-prior-attempt.ts) also verify that an unacknowledged submission stays protected.
 
+When a [recurring defect](recovery.md#when-several-quests-hit-the-same-defect) blocks work, the original quest stays stuck with a saved link to its [repair quest](../../src/stuck/root-repair.ts). Other quests with the same diagnosis can wait on that repair. Once delivery and regression evidence are verified, each eligible quest [returns to the queue](../../src/engine/again.ts) with its own tasks, dependencies, approvals and checks. The original quest still has to pass its own review. See the [resumption checks](../../deploy/tests/root-repair.ts).
+
 A [new request](../../src/god/notes.ts), a finished task or a [change of stage](../../src/engine/record.ts) wakes the engine. It checks the normal queue, file locks and approvals before continuing. Repeated status updates leave the timer alone. See the [wakeup test](../../deploy/tests/quest-wakeup.ts) and [request-to-live benchmark](../../deploy/trials/wish-to-live.ts), which runs the production scheduler locally with simulated model replies and deployment.
 
 ## Read the delivery estimate

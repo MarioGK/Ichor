@@ -7,6 +7,7 @@ import { due, sweepOld } from "./cleanup.ts"
 import { due as illDue, mark, well } from "./ill.ts"
 import { godFailed, godStep } from "./god.ts"
 import { ended, wakeEngine } from "./hear.ts"
+import { reviewRepairQuestions } from "./engine/repair-questions.ts"
 import { releaseLegacyQuestions } from "./legacy-questions.ts"
 import { homeTick } from "./home.ts"
 import { all, automationPaused, get, taskForQuest, listen, manualOnly, save } from "./store.ts"
@@ -250,6 +251,7 @@ export function tick() {
       else if (!manualOnly && needsCheckRecheck(q)) once(`check-recheck ${q.id}`, () => recheckOldCheck(q), () => {})
     } else {
       if (q.state === "stuck" && q.voiceHold) continue
+      q = reviewRepairQuestions(q) as Kept
       tickQuest(q)
       if (q.state === "stuck") {
         const project = get("project", q.project)

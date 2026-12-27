@@ -2,6 +2,7 @@
  *  Kept free of chat internals so other pages (quest pages, findings, tasks, changes) reuse the same parts directly. */
 import { readerKey } from "./reply-draft.ts"
 import { where } from "./where.ts"
+import { activeAnswer } from "./answer-session.ts"
 import { useEffect, useLayoutEffect, type ComponentProps, useRef, useSyncExternalStore } from "react"
 import { cut, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, standsInMarkdown } from "../cite.ts"
 import { snippet } from "../reply.ts"
@@ -969,7 +970,10 @@ export function CiteLayer() {
       cancelFocus()
       // Never carry a selection from one chat into another.
       clearSelectionState({ notifyExternal: true })
-      try { window.getSelection()?.removeAllRanges() } catch {}
+      // Chromium also clears the caret in a focused answer when a notification changes the URL.
+      if (!activeAnswer()?.root.contains(document.activeElement)) {
+        try { window.getSelection()?.removeAllRanges() } catch {}
+      }
       diffSelection?.clearShadowSelections()
       // Clear the away bar if navigation enters a different workspace.
       if (awayBarState) {

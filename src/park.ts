@@ -109,6 +109,14 @@ ${IGNORED_ENV}
     THREAD=$(printf '%s\\n' "$VERIFY" | awk -v b="$b" '$1 == b { print $2; exit }')
     if [ -n "$THREAD" ]; then revision=$(finished) || revision=""; fi
   fi
+  held=
+  if [ -n "$HELD" ] && grep -Fxq -- "$b" <<< "$HELD"; then
+    # Hand delivery cannot supersede an outstanding turn, pending start or local edits.
+    [ -n "$revision" ] && [ -z "$status" ] && origin_ok || return 0
+    flags=$(git ls-files -v) || return 0
+    if grep -Eq '^[Sa-z] ' <<< "$flags"; then return 0; fi
+    held=yes
+  fi
   if [ -n "$REVISION" ]; then
     [ "$revision" = "@terminal $REVISION" ] && origin_ok || { no "The worker or checkout changed"; return; }
   fi
@@ -127,13 +135,18 @@ ${SCAN_COMMITS}
   ref=$(printf '%s\\n' "$BRANCHES" | awk -v b="$b" '$1 == b { print $2; exit }')
   [ -n "$ref" ] || ref="${PARKED_PREFIX}$(printf %s "$b" | tr -c 'A-Za-z0-9_-' -)"
   force=-f
-  if [ -n "$REVISION" ]; then
+  if [ -n "$REVISION$held" ]; then
     [ "$(finished)" = "$revision" ] && origin_ok || { no "Edits changed during backup"; return; }
     previous=$(park_refs "$ref") || { no "Cannot check the earlier backup"; return; }
+    [ -z "$held" ] || [ -z "$previous" ] || [ "$previous" = "$(printf '%s\\t%s' "$c" "$ref")" ] || return 0
     force="--force-with-lease=$ref:\${previous%%[[:space:]]*}"
   fi
   out=$(upload -q "$force" origin "$c:$ref" 2>&1) || { no "it could not be pushed: $(printf %s "$out" | tail -n 2 | tr '\\n' ' ')"; return; }
-  if [ -n "$revision" ] && [ "$(finished)" = "$revision" ]; then echo "@verified $ref $c"; fi
+  if [ -n "$revision" ] && [ "$(finished)" = "$revision" ]; then
+    echo "@verified $ref $c"
+    if [ -n "$held" ] && origin_ok &&
+       [ -z "$(git status --porcelain --untracked-files=all || echo unknown)" ]; then echo "@clean $ref $c"; fi
+  fi
 }
 for d in "$HOME"/ichor/projects/*/; do
   d=\${d%/}
@@ -156,7 +169,9 @@ type Pass = { origin: string; token: string }
 export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass, verify?: { project: string; revision: string }): Promise<{ ok: boolean; why?: string; copies?: Backup[]; commit?: string }> {
   const only = onlyOrPass && "thread" in onlyOrPass ? onlyOrPass : undefined
   const pass = onlyOrPass && "token" in onlyOrPass ? onlyOrPass : maybePass ?? (verify && recoveryPass(s, verify.project))
-  const project = verify && get("project", verify.project)
+  const candidates = only ? [] : backupCandidates(s)
+  const held = candidates.filter(x => x.held)
+  const project = verify ? get("project", verify.project) : held.length && s.rented?.project ? get("project", s.rented.project) : undefined
   if (verify && (!only?.branch || !project || !/^[a-f0-9]{16}$/.test(verify.revision))) return { ok: false }
   if (only && !only.branch) return { ok: true }
   const runs = only
@@ -169,9 +184,9 @@ export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass,
       ]
   const branches = runs.filter((r): r is Run => !!r?.branch && (!!only || r.server === s.id)).sort((a, b) => b.started - a.started)
     .map(r => `${r.branch} ${parkedRef(r)}`).join("\n")
-  const candidates = only ? [] : backupCandidates(s)
   const VERIFY = verify && only ? `${only.branch} ${only.thread}` : candidates.map(x => `${x.branch} ${x.thread}`).join("\n")
   const r = await run(s, PARK, {
+    HELD: held.flatMap(x => x.launch ? [x.branch, x.launch] : [x.branch]).join("\n"),
     ID: project?.id ?? s.rented?.project ?? "", VERIFY, REVISION: verify?.revision ?? "",
     URL: project?.url ?? "", RELAY: project ? relayUrl(s, project.id, project.url) : "",
     BRANCHES: branches.slice(0, 60_000), KEYS, ONLY: only?.branch ?? "",
@@ -187,7 +202,8 @@ export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass,
   }
   const copies = candidates.flatMap(x => {
     const commit = verified.get(parkedRef(x))
-    return commit ? [{ ...x, commit }] : []
+    const clean = x.held && r.out.split("\n").includes(`@clean ${parkedRef(x)} ${commit}`)
+    return commit ? [{ ...x, commit, ...(clean && { clean: true }) }] : []
   })
   return { ok: true, ...(copies.length && { copies }) }
 }

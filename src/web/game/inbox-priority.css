@@ -1,0 +1,9 @@
+.ib-priorities .gk-field {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-3);
+  padding-block: var(--space-2);
+}
+.ib-priorities .gk-field + .gk-field { border-top: 1px solid var(--seam); }
+.ib-priorities .gk-field > span { grid-column: 1 / -1; }
+.ib-priorities select:disabled { color: var(--dim); }

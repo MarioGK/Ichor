@@ -4,12 +4,13 @@ import type { KeptTask } from "./engine/kept.ts"
 import * as relay from "./relay.ts"
 import { all, get } from "./store.ts"
 import type { Project, Server } from "./types.ts"
-import { sleepingCopy } from "./worker-backup.ts"
+import { retainedOn, sleepingCopy } from "./worker-backup.ts"
 
 export function parkedWork(s: Server, p: Project) {
   const rental = s.rented
   if (!rental?.instance || rental.project !== p.id || !rental.from || s.agent?.revoked) return false
   return (all("task") as KeptTask[]).some(t => {
+    if (retainedOn(t, s)) return true
     const r = t.run, old = t.parked, launch = t.workerStart
     if (t.state !== "waiting" || !r?.ended || !r.thread || !r.branch || r.server !== s.id ||
         !(r.started >= rental.made) || old?.thread !== r.thread || old.branch !== r.branch || old.snapshot ||

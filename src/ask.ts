@@ -6,6 +6,8 @@ import { appendQuestionEvent as appendEvent, buildAnsweredUpdate, classifyRepeat
 import { acceptedAnswerActions, commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer } from "./owner-action.ts"
 import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
 import { currentQuestion, questionCard, uniqueQuestion } from "./question-target.ts"
+import { restrictedMetadata, safeSuggestion } from "./answer-suggestion.ts"
+import { cancelQuestionRepair, escalated, prepareRepairRecord, unsentRepair } from "./engine/repair-questions.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { shownQuestions, waitsForOwner, whoLabel } from "./status.ts"
@@ -29,6 +31,7 @@ export const askTiming = { watchMs: 60_000, lostMs: 180_000, retryMs: 2_500 }
 export type KeptQuestion = Question & {
   atRunCount?: number
   atTextHash?: string
+  repairEscalation?: string
 }
 
 function cleanText(x: unknown, max = 1_000): string {
@@ -72,10 +75,13 @@ function choiceText(raw: unknown): string | undefined {
   return undefined
 }
 
-function parsePart(item: unknown, allowExtraTextKeys = false): QuestionPart | undefined {
+type ParsedPart = QuestionPart & { candidate?: unknown }
+
+function parsePart(item: unknown, allowExtraTextKeys = false): ParsedPart | undefined {
   let text: string | undefined
   const choices: string[] = []
   let multi = false
+  let candidate: unknown
   let recommended: string | undefined
   if (typeof item === "string") {
     text = fullCleanText(item, MAX_QUESTION_TEXT)
@@ -88,6 +94,7 @@ function parsePart(item: unknown, allowExtraTextKeys = false): QuestionPart | un
       title?: unknown
       choices?: unknown
       options?: unknown
+      suggestion?: unknown
       recommended?: unknown
       multi?: unknown
       multiSelect?: unknown
@@ -129,24 +136,33 @@ function parsePart(item: unknown, allowExtraTextKeys = false): QuestionPart | un
         }
       }
     }
+    if (!choices.length) candidate = obj.suggestion
     const explicit = fullCleanText(obj.recommended, MAX_CHOICE_TEXT)
     if (explicit && choices.includes(explicit)) recommended = explicit
   }
   if (!text) return undefined
-  return { text, choices, ...(multi && choices.length > 0 && { multi: true }), ...(recommended && { recommended }) }
+  return { text, choices, candidate, ...(multi && choices.length > 0 && { multi: true }), ...(recommended && { recommended }) }
 }
 
 function finalizeParsedAsk(
-  parts: QuestionPart[],
+  parsed: ParsedPart[],
   rawAbout: unknown,
+  raw: unknown,
 ): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } {
+  const parts = parsed.map(({ candidate, ...part }) => part)
   const normAbout = typeof rawAbout === "string" ? rawAbout.trim().toLowerCase() : ""
   const said: QuestionAbout = (ABOUT_VALUES as readonly string[]).includes(normAbout)
     ? (normAbout as QuestionAbout)
     : "unknown"
-  return secretQuestion({ about: said, parts })
-    ? { parts: settingsParts(parts), about: "keys", secret: true }
-    : { parts, about: said }
+  if (secretQuestion({ about: said, parts })) return { parts: settingsParts(parts), about: "keys", secret: true }
+  if (parsed.some(p => p.candidate !== undefined) && !restrictedMetadata(raw)) {
+    const context = { kind: "asked", about: said, parts }
+    parsed.forEach(({ candidate }, i) => {
+      const suggestion = safeSuggestion(candidate, context)
+      if (suggestion) parts[i]!.suggestion = suggestion
+    })
+  }
+  return { parts, about: said }
 }
 
 // Providers may put the flag on the request, its input, a part or an option.
@@ -167,14 +183,16 @@ export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: Question
   const rec = raw as { ask?: unknown; about?: unknown }
   if (!Array.isArray(rec.ask) || rec.ask.length === 0) return undefined
 
-  const parts: QuestionPart[] = []
+  const parts: ParsedPart[] = []
   for (const item of rec.ask) {
     const part = parsePart(item)
     if (!part) return undefined
     parts.push(part)
   }
 
-  return finalizeParsedAsk(parts, markedSecret(raw) ? "keys" : rec.about)
+  const parsed = finalizeParsedAsk(parts, markedSecret(raw) ? "keys" : rec.about, raw)
+  if (parsed.about === "other" && restrictedMetadata(raw)) parsed.about = "unknown"
+  return parsed
 }
 
 function nestedQuestionsOf(rec: Record<string, unknown>): unknown[] | undefined {
@@ -201,7 +219,7 @@ export function parsePendingRequests(
   expectedMinParts = 1,
 ): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined
-  const parts: QuestionPart[] = []
+  const parts: ParsedPart[] = []
   let rawAbout: unknown
 
   for (const entry of raw) {
@@ -252,7 +270,7 @@ export function parsePendingRequests(
 
   const minParts = Math.max(1, Number.isFinite(expectedMinParts) ? Math.floor(expectedMinParts) : 1)
   if (parts.length < minParts) return undefined
-  return finalizeParsedAsk(parts, markedSecret(raw) ? "keys" : rawAbout)
+  return finalizeParsedAsk(parts, markedSecret(raw) ? "keys" : rawAbout, raw)
 }
 
 /** True when a parsed JSON turn holds an unread ask and not a finished role answer (a finished answer beats an ask). */
@@ -328,7 +346,8 @@ export function ensureQuestionMessage(q: Quest, question: Question, now = Date.n
   const existing = get("message", id)
   if (existing) {
     if (!questionCard(existing, q, question)) return
-    if (secretQuestion(question) && !existing.text.includes(SECRET_NOTICE)) {
+    if ((secretQuestion(question) && !existing.text.includes(SECRET_NOTICE))
+      || (question.why === escalated && existing.text !== questionMessageText(q, question))) {
       return save("message", { ...existing, text: questionMessageText(q, question) })
     }
     return existing
@@ -413,8 +432,9 @@ export function recordQuestion(
   if (existing) {
     if (existing.server !== x.run.server || existing.who !== x.who || existing.task !== x.task)
       throw new Error("The question belongs to another agent.")
-    ensureQuestionMessage(cur, existing)
-    return { quest: cur, question: existing, created: false }
+    const record = prepareRepairRecord(cur, existing) ?? { quest: cur, question: existing, created: false }
+    ensureQuestionMessage(record.quest, record.question)
+    return record
   }
   const now = Date.now()
   const n = 1 + Math.max(0, ...(cur.questions ?? []).map(item => item.n))
@@ -437,6 +457,16 @@ export function recordQuestion(
     return { quest: committed.quest, question: committed.question, created: true }
   }
   const question: KeptQuestion = { ...draft, ...(x.repeatEligible !== undefined && { repeatEligible: false }) }
+  const pending = cur.questions?.find(item => unsentRepair(item) && item.thread === draft.thread
+    && item.server === draft.server && item.who === draft.who && item.task === draft.task
+    && item.about === draft.about && (item as KeptQuestion).atRunCount === draft.atRunCount
+    && (item as KeptQuestion).atTextHash === draft.atTextHash && JSON.stringify(item.parts) === JSON.stringify(draft.parts))
+  if (pending && draft.kind === "asked") return { quest: cur, question: pending, created: false }
+  const prepared = matchesLiveSlot(cur, x) && prepareRepairRecord(cur, question)
+  if (prepared) {
+    ensureQuestionMessage(prepared.quest, prepared.question, now)
+    return prepared
+  }
   const events = appendEvent(cur, { what: "asks", who: x.who, ...(x.task !== undefined && { n: x.task }), why: x.parts[0]?.text }, now)
   const saved = save("quest", { ...cur, questions: [...(cur.questions ?? []), question], events })
   ensureQuestionMessage(saved, question, now)
@@ -507,7 +537,7 @@ export function answerQuestion(
     }
     return { ok: false, why: q.state === "delivered" ? "This quest is already delivered." : "This quest was stopped." }
   }
-  if (question.state === "closed") {
+  if (question.state === "closed" && !unsentRepair(question)) {
     return { ok: false, why: question.why ? `This question is already closed (${question.why}).` : "This question is already closed." }
   }
 
@@ -538,6 +568,10 @@ export function answerQuestion(
   const now = Date.now()
   const updated = buildAnsweredUpdate(question, mode, allowed.text, actionId, noteId, now)
   updated.answerActions = acceptedAnswerActions(q, question, actionId)
+  if (unsentRepair(question)) {
+    cancelQuestionRepair(q, question)
+    delete updated.why
+  }
   const nextQuestions = list.map((x, i) => (i === idx ? updated : x))
   const events = appendEvent(q, { what: "answered", who: question.who, ...(question.task !== undefined && { n: question.task }), why: allowed.text }, now)
   save("quest", { ...q, questions: nextQuestions, events })
@@ -557,7 +591,8 @@ export function closeQuestions(quest: Quest | string, why: string, filter?: (q: 
   let changed = false
   const next = (cur.questions as KeptQuestion[]).map(q => {
     if (filter && !filter(q)) return q
-    if (q.state === "open") {
+    if (q.state === "open" || unsentRepair(q)) {
+      cancelQuestionRepair(cur, q)
       closed++
       changed = true
       return { ...q, state: "closed" as const, why: reason, ended: now }

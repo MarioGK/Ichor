@@ -1,6 +1,7 @@
 import { separateRequest } from "./refinement.ts"
 import { isOwnerNote } from "../decide.ts"
 import { clean } from "../quest-text.ts"
+import { writtenAsk } from "../god-suggestion.ts"
 import { quickAnswers } from "../quick-answer.ts"
 import { improve, refinementStage } from "../same.ts"
 import { all, get, save } from "../store.ts"
@@ -41,9 +42,11 @@ export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, t
     && r.questChat === m.questChat && r.id.startsWith(prefix) && /^\d+$/.test(r.id.slice(prefix.length)))
   const id = prefix + turn.started
   const finish = (text: string, asks = false, target?: Quest, answers?: string[]) => {
+    const suggestion = asks && answers && !answers.length ? writtenAsk(text, a) : undefined
     if (!previous && !get("message", id)) save("message", {
       id, project: p.id, from: "god", questChat: m.questChat, ownerOnly: true,
-      text, asks, ...(answers?.length && { answers }), turn: run.started, at: Math.max(Date.now(), m.at),
+      text, asks, ...(answers?.length && { answers }), ...(suggestion && { suggestion }),
+      turn: run.started, at: Math.max(Date.now(), m.at),
     })
     close(m, target ? target.id === selected?.id ? "steer" : "quest" : "answer", target)
     return result([])

@@ -2,15 +2,19 @@
  * Entry point for executing the God's decision on a wake note.
  */
 import { technicalRecovery } from "./technical.ts"
+import { tasksOf } from "../engine/kept.ts"
+import { isFlash } from "../model-sets.ts"
 import { allow } from "../models.ts"
 import { clean, reopenQuest, type Kept } from "../quests.ts"
+import { finishRepair, repairExhausted, reserveRepair } from "../repair-ledger.ts"
 import { hide } from "../secret.ts"
 import { inferStuckCause } from "../status.ts"
-import { all, get, save } from "../store.ts"
+import { all, automationPaused, get, manualOnly, save } from "../store.ts"
 import type { Message, Project, QuestHelp } from "../types.ts"
 import { checkWaitChain } from "../wait-chain.ts"
 import { applySlowCaseAnswer, applyTwiceCaseAnswer } from "./answer-cases.ts"
-import { bumpReasons, isCaseStillActive, onQuestStuck, reasonKey, sameReason } from "./reasons.ts"
+import { escalateStuckRepair, repairBlocked, reviewStuckRepair } from "./repair.ts"
+import { bumpExactReason, bumpReasons, isCaseStillActive, onQuestStuck, reasonKey, sameReason } from "./reasons.ts"
 import {
   activeCaseOf,
   askIchorFault,
@@ -18,11 +22,14 @@ import {
   cutWord,
   formatTwoLines,
   hasTwiceStepMovedOn,
+  investigatedRepair,
   oneLine,
   ownsWake,
   plainCause,
+  repairScope,
   saveFixChat,
   storeWaitLookup,
+  TOTAL_MAX_TRIES,
   WAIT_MAX_MINUTES,
   WAIT_MIN_MINUTES,
   type RawFix,
@@ -39,6 +46,7 @@ export function applyWakeAnswer(
   a: { fix?: unknown; reply?: unknown },
 ): { ok: true } | { ok: false; why: string } {
   if (!m.wake) return { ok: false, why: "Not a wake note." }
+  if (automationPaused || manualOnly) return { ok: true }
   const q = get("quest", m.wake.quest) as Kept | undefined
   if (!q || !ownsWake(p.id, m, q)) return { ok: true }
   if (!q.help || q.help.n !== m.wake.n || q.help.state !== "looking") {
@@ -66,7 +74,8 @@ export function applyWakeAnswer(
   const replyRaw = typeof a.reply === "string" ? a.reply : ""
 
   const question = typeof fix.text === "string" ? fix.text.trim() : ""
-  if (fix.do === "ask" && (!question || !replyRaw.trim() || question === replyRaw.trim())
+  const sameQuestion = !question || !replyRaw.trim() || question === replyRaw.trim()
+  if (fix.do === "ask" && sameQuestion
     && technicalRecovery(q, question || replyRaw)) return { ok: true }
 
   if (hCase) {
@@ -82,7 +91,20 @@ export function applyWakeAnswer(
   const fixText = hide(clean(fix.text, 10_000))
   const wakeN = m.wake.n
   if (action === "ichor") return askIchorFault(p, q, wakeN, m.id, fixText)
-  if (action !== "ask" && (q.help.mustAsk || onQuestStuck(q, inferStuckCause(q)).mustAsk)) {
+  // A disallowed model has its own owner question, even for a routine failure.
+  const tier = fix.tier === "party" || fix.tier === "judge" ? fix.tier : undefined
+  const rawModel = typeof fix.model === "string" ? hide(fix.model.trim()).slice(0, 120) : ""
+  const project = get("project", p.id)!
+  const chosen = tier ? allow(project, tier, rawModel) : undefined
+  const protectedModel = action === "model" && (!chosen || (tier === "judge" && !isFlash(chosen)))
+  const diagnosis = investigatedRepair(q)
+  if (!protectedModel && action !== "ask" && diagnosis && repairExhausted(q, diagnosis)) {
+    escalateStuckRepair(q, diagnosis)
+    return get("quest", q.id)?.help?.state === "asked"
+      ? { ok: true }
+      : { ok: false, why: "Repair exhausted while another decision is pending." }
+  }
+  if (!protectedModel && (q.help.mustAsk || onQuestStuck(q, inferStuckCause(q)).mustAsk) && action !== "ask") {
     return { ok: false, why: 'Repair limit reached; only "ask" is allowed.' }
   }
 
@@ -90,12 +112,13 @@ export function applyWakeAnswer(
   const key = reasonKey(q, cause)
 
   const recordTry = (kind: string, text?: string): QuestHelp => {
-    const reasons = bumpReasons(q.help!.reasons, key, cause)
-    const triedKey = reasons.find(r => sameReason(r.key, key, cause))?.key
+    const help = q.help!
+    const reasons = diagnosis ? bumpExactReason(help.reasons, diagnosis.key) : bumpReasons(help.reasons, key, cause)
+    const triedKey = diagnosis?.key ?? reasons.find(r => sameReason(r.key, key, cause))?.key
     return {
-      ...q.help!,
+      ...help,
       reasons,
-      total: q.help!.total + 1,
+      total: help.total + 1,
       mustAsk: undefined,
       blocked: undefined,
       after: undefined,
@@ -104,7 +127,7 @@ export function applyWakeAnswer(
       until: undefined,
       then: undefined,
       question: undefined,
-      tried: [...(q.help!.tried ?? []), { n: wakeN, do: kind, ...(text && { text: cutWord(text, 200) }), at: Date.now(), ...(triedKey !== undefined && { key: triedKey }) }].slice(-12),
+      tried: [...(help.tried ?? []), { n: wakeN, do: kind, ...(text && { text: cutWord(text, 200) }), at: Date.now(), ...(triedKey !== undefined && { key: triedKey }) }].slice(-12),
     }
   }
 
@@ -136,7 +159,21 @@ export function applyWakeAnswer(
   if (action === "ask") {
     const qText = fixText || oneLine(hide(replyRaw))
     if (!qText) return { ok: false, why: 'Action "ask" needs a question in fix.text.' }
+    if (sameQuestion && q.help.total < TOTAL_MAX_TRIES && reviewStuckRepair(q, qText)) {
+      closeWakeNote(m.id, q.id, "answer")
+      return { ok: true }
+    }
     return askOwner(qText, `Quest ${q.n} needs your decision.`)
+  }
+
+  const investigation = q.help.tried?.find(t => t.n === wakeN && t.do === "investigate")
+  if (!protectedModel && investigation && (!diagnosis ||
+    investigation.key !== "investigate:" + new Bun.CryptoHasher("sha256").update(diagnosis.key).digest("hex"))) {
+    return { ok: false, why: "The investigated failure changed. Ask for a fresh decision." }
+  }
+  if (diagnosis && !protectedModel && (action !== "repair" || fixText !== hide(diagnosis.action).trim()
+    || !oneLine(replyRaw).includes(oneLine(diagnosis.evidence)))) {
+    return { ok: false, why: 'The action must match the investigated repair. Otherwise use "ask".' }
   }
 
   // 2. repair
@@ -144,16 +181,43 @@ export function applyWakeAnswer(
     if (!fixText && !(q.pushed && q.commit)) {
       return { ok: false, why: 'Action "repair" needs instructions in fix.text.' }
     }
-    const nextHelp = recordTry("repair", fixText)
+    if (diagnosis && (!canReopen(project, q, m) || !allowedRepairModels(project, q))) {
+      return { ok: false, why: "The wake or selected model is no longer eligible." }
+    }
+    const token = `wake:${q.id}:${wakeN}`
+    if (diagnosis && !reserveRepair(q, diagnosis, token)) {
+      return { ok: false, why: "This repair could not be reserved." }
+    }
+    let outcome: "cancelled" | "uncertain" | "sent" = "cancelled"
+    try {
+      // Recheck the stored wake and its policy after acquiring the reservation.
+      const current = get("quest", q.id) as Kept | undefined
+      const latestProject = get("project", p.id)
+      if (current !== q || !latestProject || !canReopen(latestProject, current, m)) {
+        return { ok: false, why: "This wake is no longer eligible for a repair." }
+      }
+      if (diagnosis) {
+        const d = investigatedRepair(current)
+        if (!d || d.key !== diagnosis.key || d.cause !== diagnosis.cause || d.evidence !== diagnosis.evidence
+          || d.action !== diagnosis.action || !allowedRepairModels(latestProject, current)) {
+          return { ok: false, why: "The diagnosis or allowed models changed." }
+        }
+      }
+      const nextHelp = recordTry("repair", fixText)
+      outcome = "uncertain"
+      reopenQuest(latestProject, current, {
+        keepReplanned: true,
+        parkStuck: true,
+        repairText: diagnosis ? `System repair. No owner approval was given. ${repairScope}\n${fixText}` : fixText,
+        cause,
+        help: nextHelp,
+      })
+      outcome = "sent"
+    } finally {
+      if (diagnosis) finishRepair(q, diagnosis, token, outcome)
+    }
     const chat = formatTwoLines(replyRaw, `Quest ${q.n} got stuck (${plainCause[cause]}).`, "Starting a targeted repair now.")
     saveFixChat(p, q, wakeN, chat, false)
-    reopenQuest(p, q, {
-      keepReplanned: true,
-      parkStuck: true,
-      repairText: fixText,
-      cause,
-      help: nextHelp,
-    })
     closeWakeNote(m.id, q.id, "answer")
     return { ok: true }
   }
@@ -161,25 +225,23 @@ export function applyWakeAnswer(
   // 3. smaller
   if (action === "smaller") {
     if (!fixText) return { ok: false, why: 'Action "smaller" needs guidance in fix.text.' }
+    if (!canReopen(project, q, m)) return { ok: false, why: "The wake is no longer eligible." }
     const nextHelp = recordTry("smaller", fixText)
     const chat = formatTwoLines(replyRaw, `Quest ${q.n} got stuck (${plainCause[cause]}).`, "Replanning the remaining work in a smaller cut.")
-    saveFixChat(p, q, wakeN, chat, false)
-    reopenQuest(p, q, {
+    reopenQuest(project, q, {
       keepReplanned: true,
       forSmaller: fixText,
       wholeQuest: true,
       help: nextHelp,
     })
+    saveFixChat(p, q, wakeN, chat, false)
     closeWakeNote(m.id, q.id, "answer")
     return { ok: true }
   }
 
   // 4. model
   if (action === "model") {
-    const tier = fix.tier === "party" || fix.tier === "judge" ? fix.tier : undefined
-    const rawModel = typeof fix.model === "string" ? hide(fix.model.trim()).slice(0, 120) : ""
-    const chosen = tier ? allow(p, tier, rawModel) : undefined
-    if (!tier || !chosen) {
+    if (!tier || !chosen || protectedModel) {
       // Anything outside the allowed list is never done and becomes a question, since it can cost money.
       const whoLabel = tier === "judge" ? "the Angel" : "the party"
       const question = rawModel
@@ -209,10 +271,10 @@ export function applyWakeAnswer(
       closeWakeNote(m.id, q.id, "answer")
       return { ok: true }
     }
+    if (!canReopen(project, q, m)) return { ok: false, why: "The wake is no longer eligible." }
     const nextHelp = recordTry("model", `${tier}=${chosen}${fixText ? `: ${fixText}` : ""}`)
     const chat = formatTwoLines(replyRaw, `Quest ${q.n} got stuck (${plainCause[cause]}).`, "Retrying with the selected model unless it has reached its limit.")
-    saveFixChat(p, q, wakeN, chat, false)
-    reopenQuest(p, q, {
+    reopenQuest(project, q, {
       keepReplanned: true,
       parkStuck: true,
       repairText: fixText,
@@ -220,6 +282,7 @@ export function applyWakeAnswer(
       model: { tier, model: chosen },
       help: nextHelp,
     })
+    saveFixChat(p, q, wakeN, chat, false)
     closeWakeNote(m.id, q.id, "answer")
     return { ok: true }
   }
@@ -265,4 +328,23 @@ export function applyWakeAnswer(
   }
 
   return { ok: false, why: "Unhandled fix action." }
+}
+
+function canReopen(p: Project, q: Kept, m: Message) {
+  const h = q.help
+  if (get("quest", q.id) !== q || !ownsWake(p.id, m, q) || q.state !== "stuck" || !h || h.n !== m.wake?.n || h.state !== "looking"
+    || h.mustAsk || h.total >= TOTAL_MAX_TRIES || h.afterId !== undefined || h.after !== undefined || h.forIchor || h.until !== undefined
+    || q.backWanted || q.workerStart || repairBlocked(q)) return false
+  for (const n of new Set([...(q.after ?? []), ...(q.behind ?? [])])) {
+    const matches = all("quest").filter(o => o.project === q.project && o.n === n)
+    if (matches.length !== 1 || matches[0]?.state !== "delivered") return false
+  }
+  return true
+}
+
+export function allowedRepairModels(p: Project, q: Kept) {
+  const angel = q.own?.judge ?? q.instead?.judge ?? q.plan?.judge ?? p.models.judge
+  const party = q.own?.party ?? q.instead?.party ?? p.models.party
+  return !q.pushed && isFlash(angel) && !!allow(p, "judge", angel) && !!allow(p, "party", party)
+    && tasksOf(q).every(t => t.state === "done" || !t.model || !!allow(p, "party", t.model))
 }

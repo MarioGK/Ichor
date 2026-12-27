@@ -9,6 +9,7 @@ import { alike } from "../leaders.ts"
 import { onlyOf, ownerOnlyMessage } from "../member.ts"
 import { questFormatter } from "../quest-text.ts"
 import { clean, list, tellChat } from "../quests.ts"
+import { writtenAsk } from "../god-suggestion.ts"
 import { quickAnswers } from "../quick-answer.ts"
 import { runNow, SCHEDULE_IDS, setSchedule } from "../schedules.ts"
 import { hide, looksSecret } from "../secret.ts"
@@ -678,6 +679,9 @@ export function applyStep(
 
   const answers = asks && finalReply && (delivering || finalReply === reply) ? quickAnswers(a.answers) : []
 
+  const suggestion = asks && !decideStrippedReply && !clarify && !answers.length && finalReply === reply
+    ? writtenAsk(reply, a) : undefined
+
   // What is said to another God, or because of it, is not for members who do not belong to that one.
   // What answers a to-do wake is only for the owner, never for members of a shared God.
   const otherGod = notePool.find(m => m.other)?.other
@@ -699,6 +703,7 @@ export function applyStep(
       ...(delivering && { notice: delivering.notice }),
       ...((isPrivate || delivering) && { ownerOnly: true }),
       ...(!decideStrippedReply && answers.length > 0 && { answers }),
+      ...(suggestion && { suggestion }),
       ...(savedWithState.length && { saved: savedWithState }),
       at: Math.max(Date.now(), freshAt(p)),
     })

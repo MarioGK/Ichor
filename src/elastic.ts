@@ -32,7 +32,7 @@ import { shopServers, shopBusy, shopJobs, shopOpen, shopWaiting } from "./shop.t
 import * as skills from "./skills.ts"
 import { all, get, remove, save, secret } from "./store.ts"
 import { park, stop } from "./t3.ts"
-import { backupBeforeSleep, protectedDisk, recordCopies, type Backup } from "./worker-backup.ts"
+import { backupBeforeSleep, holdsRental, protectedDisk, recordCopies, type Backup } from "./worker-backup.ts"
 import type { Project, Server, Settings } from "./types.ts"
 
 export { defaults } from "./rent-money.ts"
@@ -768,6 +768,7 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
 }
 
 async function leave(s: Machine) {
+  if (holdsRental(s)) return
   if (s.rented.state === "awake") await net.leave(s.rented.instance, s.rented.net?.ip)
   change(s.id, { on: false }, { state: "leaving" })
   agents.revoke(s.id)

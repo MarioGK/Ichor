@@ -341,7 +341,7 @@ attach(payload => {
 }, notice, item => {
   // A hello replaces the maps before React receives its next snapshot.
   const note = maps.message.get(item.re?.message ?? "")
-  if (!note || !liveMe || liveMe.id !== item.person || note.project !== item.target.project ||
+  if (!note || !liveMe || liveMe.id !== item.person || note.project !== item.target.project || note.questChat !== item.target.questChat ||
       item.re?.question !== questionVersion(note)) return "stale"
   const sent = maps.message.get(item.id)
   if (sent?.from === "you" && sent.project === note.project && sent.re?.message === note.id) return "sent"
