@@ -11,7 +11,16 @@ if (!process.env.HEAR_TMP) {
   if (!py) { console.log("SKIPPED: there is no Python here, so nothing can be heard on this machine."); process.exit(0) }
   const dir = mkdtempSync("/tmp/ichor-hear-")
   mkdirSync(join(dir, "home"))
-  const p = Bun.spawn([process.execPath, import.meta.path], { env: { PATH: process.env.PATH!, HOME: join(dir, "home"), HEAR_TMP: dir, ICHOR_HOME: join(dir, "ichor"), ICHOR_TEST: "1", ICHOR_PYTHON: py, T3CODE_HOME: join(dir, "t3") }, stdout: "inherit", stderr: "inherit" })
+  // Real worker clocks need not match beta. Force all wall-clock samples into its future.
+  const ahead = join(dir, "ahead")
+  writeFileSync(ahead, `#!/usr/bin/env bash
+exec "${py}" -I -u -c 'import sys,time
+clock = time.time_ns
+time.time_ns = lambda: clock() + 250000000
+exec(sys.argv[1])' "\${!#}"
+`)
+  chmodSync(ahead, 0o755)
+  const p = Bun.spawn([process.execPath, import.meta.path], { env: { PATH: process.env.PATH!, HOME: join(dir, "home"), HEAR_TMP: dir, ICHOR_HOME: join(dir, "ichor"), ICHOR_TEST: "1", ICHOR_PYTHON: ahead, T3CODE_HOME: join(dir, "t3") }, stdout: "inherit", stderr: "inherit" })
   const late = setTimeout(() => p.kill("SIGKILL"), 55_000)
   const code = await p.exited
   clearTimeout(late)
@@ -59,6 +68,7 @@ try {
   ok("the server is heard", await until(() => hear.hears("here")) >= 0)
   ok("its load comes by itself", await until(() => (get("server", "here")?.load?.cores ?? 0) > 0) >= 0)
 
+  ok("a worker ahead of beta stays online", get("server", "here")?.load?.online === true)
   const first = await look(A)
   ok("before it is proven, a look is a real one", first.state === "busy" && looks() === 1, `${JSON.stringify(first)}, ${looks()} looks`)
   if (bad) throw new Error("Without this the rest says nothing.")

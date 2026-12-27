@@ -17,6 +17,7 @@ import { keptParked } from "./lane.ts"
 import { goingState } from "./live.ts"
 import { deliver } from "./land.ts"
 import { fails } from "../quests.ts"
+import { closeRetryQuestions, resumePendingPlan } from "./retry-flight.ts"
 
 export type ResetTaskOpts = {
   /** Continue from the task's own pushed branch or parked work. */
@@ -30,6 +31,11 @@ export type ResetTaskOpts = {
 /** Shared reset for one task: tries 0, waiting, optionally keeping its pushed/parked work, override text and model. */
 export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): KeptTask {
   const t = (get("task", task.id) as KeptTask | undefined) ?? task
+  // An active sibling may already have returned its result while the quest was stuck.
+  if (t.state === "running" && get("quest", t.quest)?.state === "stuck") return t
+  if (t.workerStart) return t.state === "stuck"
+    ? save("task", { ...t, state: "waiting", stepFails: undefined } as KeptTask) as KeptTask
+    : t
   if (t.run) void (t.run.ended ? settle(t.run) : halt(t.run))
   if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
   taskWaits.delete(t.id)
@@ -109,6 +115,8 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     return
   }
 
+  if (resumePendingPlan(q, helpUpdate)) return
+
   if (opts.forSmaller) {
     for (const t of tasksOf(q)) if (t.state !== "done") {
       if (t.run && !t.run.ended) void halt(t.run)
@@ -142,6 +150,8 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   }
 
   const tasks = tasksOf(q) as KeptTask[]
+  // The start counter is part of every saved worker's attempt key.
+  const starts = tasks.some(t => t.workerStart) ? q.starts : (q.starts ?? 0) + 1
   const cause = opts.cause ?? inferStuckCause(q)
   const repairText = opts.repairText?.trim() || ""
 
@@ -180,7 +190,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
       merges: 0,
       left: undefined,
       tries: 0,
-      starts: (q.starts ?? 0) + 1,
+      starts,
       pushed: undefined,
       resuming: resuming || undefined,
       behind: undefined,
@@ -192,7 +202,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
       cleaned: false,
       cleanup: undefined,
     }, { what: "resumed" })
-    closeQuestions(reset, "Trying the quest again.")
+    closeRetryQuestions(reset)
     claim(p, fresh(reset) ?? reset)
     return
   }
@@ -240,7 +250,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     ...(opts.keepReplanned ? {} : { found: [], replanned: undefined, lostTasks: undefined }),
     left: undefined,
     tries: 0,
-    starts: (q.starts ?? 0) + 1,
+    starts,
     pushed: undefined,
     resetBranch: undefined,
     ...(clearBegan && { began: undefined }),
@@ -254,6 +264,6 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
     cleaned: false,
     cleanup: undefined,
   }, { what: "resumed" })
-  closeQuestions(reset, "Trying the quest again.")
+  closeRetryQuestions(reset)
   claim(p, fresh(reset) ?? reset)
 }
