@@ -24,7 +24,6 @@ import {
 } from "../../seen.ts"
 import { parseRoute, type Route } from "../../ui.tsx"
 import { where } from "../../where.ts"
-import { savedScroll } from "./scroll.tsx"
 import { JUMP_TIMEOUT_MS, type ActiveVisit, type InFlightUnread, type JumpTarget } from "./types.ts"
 
 // One active/suspended visit across mounts (survives visiting a quest page and returning within 5 min).
@@ -102,14 +101,11 @@ export function useChatVisit(opts: {
   const [visitLineKey, setVisitLineKey] = useState<string | undefined>()
   const [visitMark, setVisitMark] = useState<number | undefined>()
   const [reachedEndInVisit, setReachedEndInVisit] = useState(false)
-  const [placeUnreadSeq, setPlaceUnreadSeq] = useState(0)
   const [visitTick, setVisitTick] = useState(0)
 
   const lookStateRef = useRef<LookState>(createLookState(currentMark(chatKey)))
   const lookTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const archiveHoldRef = useRef(archived)
-  const pendingPlaceSeqRef = useRef(0)
-  const placedSeqRef = useRef(0)
   const currentlyIntersectingRef = useRef(new Set<string>())
   const hiddenAtHellosRef = useRef(liveHellos)
   const disconnectedWhileHiddenRef = useRef(false)
@@ -168,32 +164,40 @@ export function useChatVisit(opts: {
     applyLookAction(flushLook(lookStateRef.current, Date.now(), true))
   }, [applyLookAction])
 
-  const evaluateSeen = useCallback((forceAtEnd?: boolean) => {
+  const evaluateSeen = useCallback((intentionalEnd = false) => {
     const av = activeVisit
     if (!av || av.visit.chatKey !== chatKey || av.visit.state !== "open" || !av.decided) return
-    if (placingUnreadRef.current || pendingPlaceSeqRef.current !== placedSeqRef.current) return
-    if (!pageVisibleRef.current || !chatVisibleRef.current) return
+    if (placingUnreadRef.current) return
+    if (document.hidden || !pageVisibleRef.current || !chatVisibleRef.current) return
     if (archivedRef.current || archiveHoldRef.current || jumpHoldRef.current) return
     if (liveStateRef.current !== "open") return
     const b = scrollRef.current
     if (!b || b.clientHeight <= 0 || b.clientWidth <= 0) return
 
-    for (const k of currentlyIntersectingRef.current) av.seenKeys.add(k)
-    const atEnd = forceAtEnd ?? (b.scrollHeight - b.scrollTop - b.clientHeight < 80)
-    if (atEnd && !av.reachedEnd) {
+    // An observer batch may still describe the position before a jump or wake.
+    const viewport = b.getBoundingClientRect()
+    for (const k of currentlyIntersectingRef.current) {
+      const rect = itemRefs.current.get(k)?.getBoundingClientRect()
+      if (rect && rect.height > 0 && rect.bottom > viewport.top && rect.top < viewport.bottom) av.seenKeys.add(k)
+    }
+    // Automatic placement can skip a whole page. Only an intentional return
+    // to the end permits seenInOrder to cross an unseen gap.
+    if (intentionalEnd && !av.reachedEnd) {
       av.reachedEnd = true
       setReachedEndInVisit(true)
     }
-    if (av.visit.mark === undefined) {
+    const serverMark = currentMark(chatKey)
+    // Only the initial snapshot of a first-ever visit has no backlog.
+    const baseline = av.visit.mark ?? serverMark ?? lookStateRef.current.wanted
+    if (baseline === undefined) {
       if (newestAtRef.current > 0) requestLook(newestAtRef.current)
       return
     }
-    const serverMark = currentMark(chatKey)
-    const floor = serverMark !== undefined ? Math.max(av.visit.mark, serverMark) : av.visit.mark
+    const floor = Math.max(baseline, serverMark ?? baseline)
     const unseen = firstNew(seenEntriesRef.current, floor, liveMeRef.current, liveUsersRef.current).entries
-    const targetAt = seenInOrder(unseen, av.seenKeys, atEnd)
+    const targetAt = seenInOrder(unseen, av.seenKeys, intentionalEnd)
     if (targetAt !== undefined) requestLook(targetAt)
-  }, [chatKey, requestLook, scrollRef, jumpHoldRef])
+  }, [chatKey, requestLook, scrollRef, itemRefs, jumpHoldRef])
 
   useEffect(() => {
     if (archived) {
@@ -299,7 +303,6 @@ export function useChatVisit(opts: {
         leaveVisit(activeVisit.visit, "other", Date.now())
         activeVisit = undefined
       }
-      savedScroll.delete(chatKey)
     }
   }, [chatVisible, chatKey, flushLookNow, cancelInFlightUnread, setPlacingUnread, unreadOlderDoneRef])
 
@@ -316,7 +319,6 @@ export function useChatVisit(opts: {
       } else {
         leaveVisit(activeVisit.visit, "other", Date.now())
         activeVisit = undefined
-        savedScroll.delete(chatKey)
       }
     }
   }, [chatKey, guest, projectId, flushLookNow, cancelInFlightUnread])
@@ -337,7 +339,6 @@ export function useChatVisit(opts: {
       const step = showVisit(av.visit, serverMark, nowMs, arrived)
       if (step.visit) {
         if (step.isNew) {
-          savedScroll.delete(chatKey)
           unreadOlderDoneRef.current = false
           av = { visit: step.visit, decided: false, reachedEnd: false, seenKeys: new Set() }
         } else {
@@ -348,7 +349,6 @@ export function useChatVisit(opts: {
     } else if (!av || av.visit.chatKey !== chatKey || av.visit.state !== "open") {
       const step = openVisit(av?.visit, chatKey, serverMark, nowMs)
       if (step.isNew) {
-        savedScroll.delete(chatKey)
         unreadOlderDoneRef.current = false
         av = { visit: step.visit, decided: false, reachedEnd: false, seenKeys: new Set() }
       } else if (av && av.visit.chatKey === chatKey) {
@@ -415,11 +415,6 @@ export function useChatVisit(opts: {
     setVisitLineKey(found.firstKey)
     setVisitMark(markVal)
     setReachedEndInVisit(false)
-    if (found.firstKey) {
-      const nextSeq = pendingPlaceSeqRef.current + 1
-      pendingPlaceSeqRef.current = nextSeq
-      setPlaceUnreadSeq(nextSeq)
-    }
     setPlacingUnread(false)
     setVisitTick(t => t + 1)
   }, [
@@ -499,11 +494,6 @@ export function useChatVisit(opts: {
     evaluateSeen()
   }, [seenEntries, chatVisible, pageVisible, liveState, visitLineKey, placingUnread, visitTick, evaluateSeen, itemRefs])
 
-  const onPlacedUnread = useCallback((seq: number, atEnd: boolean) => {
-    placedSeqRef.current = seq
-    evaluateSeen(atEnd)
-  }, [evaluateSeen])
-
   const onUserScroll = useCallback((atEnd: boolean) => {
     jumpHoldRef.current = false
     archiveHoldRef.current = false
@@ -520,10 +510,8 @@ export function useChatVisit(opts: {
     visitLineKey,
     visitMark,
     reachedEndInVisit,
-    placeUnreadSeq,
-    pendingPlaceSeqRef,
-    placedSeqRef,
-    onPlacedUnread,
+    visible: chatVisible && pageVisible,
+    visibilitySeq,
     onUserScroll,
     onToEnd,
   }
