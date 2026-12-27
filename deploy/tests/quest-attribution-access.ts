@@ -65,6 +65,7 @@ try {
   }
   const global = page(owner, ""), ordinary = page(member, ""), manager = page(lead), unrelated = page(guest)
   assert.deepEqual(global.read()?.attribution, [...visible, privateRow])
+  assert.equal(view(owner, "quest", { ...unknown, attribution: [{ role: "creator", by: lead.id, at: unknown.at }] })?.attribution, undefined)
   assert.deepEqual(global.read(other.id)?.attribution, [{ ...requester, by: outsider.id }])
   assert.doesNotMatch(JSON.stringify(global.initial), /"posting"|FULL_REPORT/)
   assert.doesNotMatch(JSON.stringify(forOwnerApi("quest", q)), /"posting"|"attribution"/)

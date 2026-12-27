@@ -4,10 +4,11 @@ import { conversationAnswerOf } from "./conversation-answer.ts"
 import { secretQuestion } from "./ask-risk.ts"
 import type { Docs, Kind, Run } from "./types.ts"
 import { scrubEngineText } from "./engine-text.ts"
+import { verifiedAnswerAttribution } from "./owner-action.ts"
 
 export { scrubEngineText } from "./engine-text.ts"
 
-const INTERNAL_PROVENANCE_KEYS = ["posting", "inferredSender", "conversationAnswer", "ownerAction", "repeat", "answerRevision", "correction", "repeatEligible", "routineLaunch"] as const
+const INTERNAL_PROVENANCE_KEYS = ["posting", "inferredSender", "conversationAnswer", "ownerAction", "answerActions", "answerAttribution", "repeat", "answerRevision", "correction", "repeatEligible", "routineLaunch"] as const
 
 /** Strips internal owner-action and repeat metadata from a question or message. */
 export function stripInternalProvenance<T extends object>(item: T): T {
@@ -106,7 +107,13 @@ export function forOwner<K extends Kind>(kind: K, doc: Docs[K], viewer?: string)
         let qChanged = false
         const qs = q.questions.map(item => {
           const rec = item as typeof item & { settleRun?: unknown }
-          const stripped = stripInternalProvenance(rec)
+          const verified = item.state === "answered" && typeof item.answer === "string"
+            ? verifiedAnswerAttribution(q, item) : []
+          const clean = stripInternalProvenance(rec)
+          const stripped = verified.length ? {
+            ...clean,
+            answerAttribution: verified.map(({ name, role, action, at }) => ({ name, role, action, at })),
+          } : clean
           const hasInternal = stripped !== rec || "settleRun" in rec
           const why = item.why ? scrubEngineText(item.why) : item.why
           const restricted = item.kind === "asked" && secretQuestion(item)

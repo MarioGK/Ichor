@@ -10,12 +10,13 @@ import { createHash } from "node:crypto"
 import { decisionTarget } from "./decision-target.ts"
 import { unsentRepair } from "./engine/repair-questions.ts"
 import { projectRole } from "./access.ts"
-import { bearer, live, type Me } from "./auth.ts"
-import { noteTarget, replyMatches, requestKey, uniqueQuestion } from "./question-target.ts"
+import { acceptanceHash, displayName, type AnswerSnapshot } from "./answer-attribution.ts"
+import { bearer, isOwnerEmail, live, sessionAccount, type Me } from "./auth.ts"
+import { currentQuestion, noteTarget, replyMatches, requestKey, uniqueQuestion } from "./question-target.ts"
 import { privateTable } from "./private-store.ts"
 import { hide } from "./secret.ts"
 import { get, newId } from "./store.ts"
-import type { Message, Quest, Question } from "./types.ts"
+import type { AnswerAttribution, Message, Quest, Question } from "./types.ts"
 
 export type OwnerActionKind = "answer" | "say" | "memory.add" | "memory.forget" | "home.save" | "home.takeBack"
 
@@ -232,8 +233,8 @@ export function runWithOwnerSocket<T>(
     throw new Error("Only an authenticated owner session can do this.")
   }
   const ctx = makeAction("socket", real.id, action, target)
+  if (action === "answer" || action === "say") ctx.session = me.session
   if (action === "answer") {
-    ctx.session = me.session
     ctx.scoped = !real.owner
     if (ctx.scoped && !currentAnswerActor(ctx)) throw new Error("This question is unavailable.")
   } else if (!real.owner) {
@@ -307,7 +308,8 @@ export function bindOwnerNote(noteId: string, projectId: string, text: string, r
   const target = contentHash(noteTarget(projectId, text, noteReply, replyQuest, about))
   const stage = decisionTarget(projectId, text, noteReply, replyQuest, about, chat)
   if (ctx.scoped && !stage) return
-  const meta = JSON.stringify({ via: ctx.via, ...(stage && { stage: contentHash(stage) }), target, ...(noteReply && { replyTo: noteReply }), ...(replyQuest && { replyQuest }), ...(about && { about }) })
+  const account = ctx.session && sessionAccount(ctx.session, ctx.actor)?.id
+  const meta = JSON.stringify({ via: ctx.via, ...(stage && { stage: contentHash(stage) }), account, target, ...(noteReply && { replyTo: noteReply }), ...(replyQuest && { replyQuest }), ...(about && { about }) })
   const h = contentHash(text)
   insertReceipt({ id: ctx.id, action: ctx.scoped ? "member.say" : "say", actor: ctx.actor, project: projectId, quest: "", question: "", target_id: noteId, path: "", revision: h, value_hash: h, meta, at: Date.now() })
   return ctx.id
@@ -483,6 +485,113 @@ export function validOwnerAnswer(questId: string, questionId: string): boolean {
   if (question.correction && (question.correction.note !== (r.target_id || r.id)
     || question.correction.revision !== question.answerRevision)) return false
   return true
+}
+
+function answerMetadata(row: ReceiptRow) {
+  try {
+    const meta = JSON.parse(row.meta)
+    if (meta && typeof meta === "object" && !Array.isArray(meta)) return meta
+  } catch {
+    return undefined
+  }
+}
+
+/** Called only after the deletion path has declined the command, just before saving the question. */
+export function acceptedAnswerActions(q: Quest, x: Question, id: string): string[] {
+  const previous = Array.isArray(x.answerActions) ? [...x.answerActions] : []
+  if (!previous.length && x.ownerAction) {
+    // A pre-history receipt may verify the answer without proving a display name.
+    // Keep its link, but never manufacture the missing snapshot.
+    try {
+      if (verifiedAnswerAttribution(q, x).length || validOwnerAnswer(q.id, x.id)) previous.push(x.ownerAction)
+    } catch {
+      // A malformed predecessor must not block a new correction.
+    }
+  }
+  const r = receiptById(id)
+  if (!r || previous.includes(id)) return previous
+  const links = [...previous, id]
+  const meta = answerMetadata(r)
+  if (!meta) return links
+  const ctx = als.getStore()
+  let user
+  if (meta.via === "socket" && ctx?.id === id && ctx.session) {
+    user = sessionAccount(ctx.session, r.actor)
+  } else if (meta.via === "note") {
+    const source = receiptById(meta.noteReceipt)
+    const note = get("message", r.target_id)
+    const author = get("user", r.actor)
+    const submitted = source && answerMetadata(source)
+    if (submitted?.via === "socket" && submitted.account === r.actor && note?.by === r.actor
+      && author?.role === "owner" && isOwnerEmail(author.email)) user = author
+  }
+  if (user && displayName(user.name)) {
+    const snapshot: AnswerSnapshot = {
+      account: user.id, name: user.name, role: r.action === "project.answer" ? "project" : "global",
+      action: x.state === "answered" ? "corrected" : "answered", revision: (x.answerRevision ?? 0) + 1,
+    }
+    const accepted = acceptanceHash(r, snapshot, meta.noteReceipt ?? meta.via, previous.at(-1))
+    receipts.set(id, { ...r, meta: JSON.stringify({ ...meta, ...snapshot, accepted }) })
+  }
+  return links
+}
+
+// Historical notes must still match their original authenticated source and target.
+// Membership, profile names and session expiry today say nothing about that submission.
+function historicalNote(r: ReceiptRow, sourceId: string, q: Quest, x: Question, revision: number) {
+  const m = get("message", r.target_id)
+  const source = receiptById(sourceId)
+  if (!m || !source || m.id !== r.target_id || m.ownerAction !== source.id || m.by !== r.actor
+    || m.from !== "you" || m.wake || m.todo || m.habit || m.back || m.hops || m.at < x.at
+    || source.actor !== r.actor || source.action !== "say" || source.project !== q.project
+    || source.target_id !== m.id || source.value_hash !== contentHash(m.text) || source.revision !== source.value_hash
+    || !replyMatches(m, q, x) || !originalTarget(source, m, revision - 1)) return false
+  const submitted = JSON.parse(source.meta)
+  return submitted.via === "socket" && submitted.account === r.actor
+    && (revision !== x.answerRevision || noteMatchesAnswer(m, x.answer!, x))
+}
+
+/** Read only accepted links. A receipt issued for a failed command is never a history entry. */
+export function verifiedAnswerAttribution(q: Quest, x: Question): AnswerAttribution[] {
+  if (x.state !== "answered" || x.by !== "owner" || !x.ownerAction || !isStr(x.answer) || !x.answer
+    || !Number.isSafeInteger(x.answerRevision) || !uniqueQuestion(q, x.id) || !currentQuestion(q, x)) return []
+  const liveQuest = get("quest", q.id)
+  const stored = liveQuest && uniqueQuestion(liveQuest, x.id)
+  if (!stored || JSON.stringify(stored.answerActions) !== JSON.stringify(x.answerActions) || stored.by !== x.by
+    || stored.correction?.note !== x.correction?.note) return []
+  const ids = x.answerActions === undefined ? [x.ownerAction] : x.answerActions
+  if (!Array.isArray(ids) || ids.some(id => !isStr(id) || !id) || ids.at(-1) !== x.ownerAction || new Set(ids).size !== ids.length) return []
+  const result: AnswerAttribution[] = []
+  let last = 0
+  for (const [index, id] of ids.entries()) {
+    const r = receiptById(id)
+    if (!r || !r.actor || r.actor === "owner" || r.actor === "ichor-try" || r.path
+      || r.project !== q.project || r.quest !== q.id || r.question !== x.id
+      || !Number.isSafeInteger(r.at) || r.at <= 0 || !/^[a-f0-9]{64}$/.test(r.value_hash)) continue
+    try {
+      const meta = JSON.parse(r.meta)
+      const { account, name, role, action, revision } = meta
+      if (account !== r.actor || !displayName(name) || !Number.isSafeInteger(revision)
+        || revision <= last || revision > x.answerRevision! || r.revision !== answerKey(q, x, revision)
+        || (id === x.ownerAction) !== (revision === x.answerRevision)
+        || (r.action !== "answer" && r.action !== "project.answer")
+        || role !== (r.action === "project.answer" ? "project" : "global")
+        || action !== (x.repeat ? "corrected" : "answered") || (x.repeat && role !== "global")
+        || meta.accepted !== acceptanceHash(r, meta, meta.noteReceipt ?? meta.via, ids[index - 1])) continue
+      if (r.target_id) {
+        if (meta.via !== "note" || meta.noteId !== r.target_id || !isStr(meta.noteReceipt)
+          || !historicalNote(r, meta.noteReceipt, q, x, revision)) continue
+      } else if (meta.via !== "socket" || meta.noteReceipt !== undefined || meta.noteId !== undefined) continue
+      if (id === x.ownerAction && (r.value_hash !== contentHash(x.answer)
+        || (x.correction && (!x.repeat || x.correction.revision !== revision || x.correction.text !== x.answer
+          || x.correction.note !== (r.target_id || id))))) continue
+      last = revision
+      result.push({ name, role, action, at: r.at })
+    } catch {
+      // A damaged private row cannot identify a person.
+    }
+  }
+  return result
 }
 
 /** Binds a newly added owner memory entry to its authenticated `memory.add` action receipt. */
