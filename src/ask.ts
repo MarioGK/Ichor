@@ -3,8 +3,9 @@
  * crash-safe chat messages, storing answers, and closing questions.
  */
 import { appendQuestionEvent as appendEvent, buildAnsweredUpdate, classifyRepeatOwnerReply, commitSettledRepeat, ensureRepeatMessages, evaluateDraftRepeat, matchesLiveSlot, reconcileRepeatWith } from "./answer-repeat.ts"
-import { directAnswerActor, commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer } from "./owner-action.ts"
+import { commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer } from "./owner-action.ts"
 import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
+import { currentQuestion, questionCard, uniqueQuestion } from "./question-target.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { shownQuestions, waitsForOwner, whoLabel } from "./status.ts"
@@ -322,10 +323,11 @@ export function questionMessageText(q: Quest, question: Question): string {
 
 /** Posts the chat message `ask-${question.id}` once when the question is open. */
 export function ensureQuestionMessage(q: Quest, question: Question, now = Date.now()): Message | undefined {
-  if (question.state !== "open") return undefined
+  if (question.state !== "open" || !currentQuestion(q, question)) return undefined
   const id = `ask-${question.id}`
   const existing = get("message", id)
   if (existing) {
+    if (!questionCard(existing, q, question)) return
     if (secretQuestion(question) && !existing.text.includes(SECRET_NOTICE)) {
       return save("message", { ...existing, text: questionMessageText(q, question) })
     }
@@ -404,9 +406,13 @@ export function recordQuestion(
     repeatEligible?: boolean
   },
 ): { quest: Quest; question: KeptQuestion; created: boolean } {
-  const cur = get("quest", q.id) ?? q
+  const cur = get("quest", q.id)
+  if (!cur || cur.project !== q.project || cur.at !== q.at || get("project", q.project)?.archived
+    || cur.state === "stopped" || cur.state === "delivered") throw new Error("The quest is no longer active in this workspace.")
   const existing = openQuestionForThread(cur, x.run.thread)
   if (existing) {
+    if (existing.server !== x.run.server || existing.who !== x.who || existing.task !== x.task)
+      throw new Error("The question belongs to another agent.")
     ensureQuestionMessage(cur, existing)
     return { quest: cur, question: existing, created: false }
   }
@@ -485,12 +491,15 @@ export function answerQuestion(
 ): { ok: boolean; why?: string } {
   if (by !== "owner") return { ok: false, why: "Only the owner can answer this question." }
   const q = get("quest", questId)
-  if (!q) return { ok: false, why: "There is no such quest." }
+  if (!q || !get("project", q.project)) return { ok: false, why: "There is no such quest." }
   if (get("project", q.project)?.archived) return { ok: false, why: "This workspace is archived. Bring it back first." }
   const list = (q.questions ?? []) as KeptQuestion[]
   const idx = list.findIndex(x => x.id === questionId)
-  if (idx < 0) return { ok: false, why: "There is no such question." }
+  if (!uniqueQuestion(q, questionId)) return { ok: false, why: "There is no such question." }
   const question = list[idx]!
+  const card = get("message", (question.repeat ? "settled-" : "ask-") + question.id)
+  if (card && !questionCard(card, q, question, !!question.repeat))
+    return { ok: false, why: "The question no longer matches this quest." }
 
   if (q.state === "delivered" || q.state === "stopped") {
     if (question.state === "open") {
@@ -522,8 +531,7 @@ export function answerQuestion(
   if (!noteId && /\bdelete\b/i.test(allowed.text)) {
     // The engine installs its answer handler while loading. Defer that dependency until dispatch.
     const { deleteFromAnswer }: typeof import("./god/delete-quest.ts") = require("./god/delete-quest.ts")
-    const actor = directAnswerActor(actionId)
-    const deletion = actor && deleteFromAnswer(q, question, allowed.text, actor)
+    const deletion = deleteFromAnswer(q, question, allowed.text, actionId)
     if (deletion) return deletion
   }
 
@@ -541,7 +549,7 @@ export function answerQuestion(
 export function closeQuestions(quest: Quest | string, why: string, filter?: (q: Question) => boolean): number {
   const id = typeof quest === "string" ? quest : quest.id
   const cur = get("quest", id)
-  if (!cur?.questions?.length) return 0
+  if (!cur?.questions?.length || (typeof quest !== "string" && cur.project !== quest.project)) return 0
   const reason = cleanText(why, 300) || "Closed"
   const now = Date.now()
   let closed = 0
@@ -566,14 +574,16 @@ export function closeQuestions(quest: Quest | string, why: string, filter?: (q: 
 /** Marks an answered question as sent. */
 export function markQuestionSent(questId: string, questionId: string) {
   const cur = get("quest", questId)
-  if (!cur?.questions?.length) return
+  if (!cur || !uniqueQuestion(cur, questionId) || get("project", cur.project)?.archived) return
   let changed = false
   const next = (cur.questions as KeptQuestion[]).map(q => {
-    if (q.id !== questionId || q.sent) return q
+    if (q.id !== questionId || q.sent || q.state !== "answered") return q
+    if (q.by === "owner" ? !validOwnerAnswer(questId, questionId) : !q.repeat || !reconcileRepeat(questId, questionId)) return q
     changed = true
     return { ...q, sent: true }
   })
   if (changed) save("quest", { ...cur, questions: next })
+  return changed
 }
 
 /** True when a quest currently has open questions and no other active or ready work left. */

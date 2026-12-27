@@ -172,11 +172,11 @@ function dedupGuard(done: TurnDone): TurnDone | undefined {
 export function mergeTurnDone(a: TurnDone | undefined, b: TurnDone | undefined): TurnDone {
   const out: TurnDone = {}
   const quests = [...(a?.quests ?? [])]
-  for (const q of b?.quests ?? []) if (!quests.some(x => x.n === q.n)) quests.push(q)
+  for (const q of b?.quests ?? []) if (!quests.some(x => x.n === q.n && x.questId === q.questId)) quests.push(q)
   if (quests.length) out.quests = quests
 
   const steers = [...(a?.steers ?? [])]
-  for (const s of b?.steers ?? []) if (!steers.some(x => x.quest === s.quest && x.do === s.do && x.text === s.text)) steers.push(s)
+  for (const s of b?.steers ?? []) if (!steers.some(x => x.quest === s.quest && x.questId === s.questId && x.resultId === s.resultId && x.do === s.do && x.text === s.text)) steers.push(s)
   if (steers.length) out.steers = steers
 
   const answers = [...(a?.answers ?? [])]
