@@ -4,7 +4,9 @@ import { renderToStaticMarkup } from "react-dom/server"
 import type { Need } from "../../src/needs.ts"
 import type { Message, Quest, User } from "../../src/types.ts"
 import { entry, inboxProjects, selectInbox } from "../../src/web/game/inbox-projects.ts"
-import { InboxView, replyToGod, saveInboxProject } from "../../src/web/game/inbox.tsx"
+import { InboxView, reconcileInboxProject, replyToGod, saveInboxProject } from "../../src/web/game/inbox.tsx"
+import { getQuestionDraft, questionDraftKey, setQuestionDraft } from "../../src/web/game/question.tsx"
+import { useLiveStore } from "../../src/web/live.ts"
 import { NOW, project, quests } from "../made-up.ts"
 
 const me: User = { id: "owner", role: "owner", at: NOW, name: "Owner", email: "" }
@@ -47,6 +49,52 @@ const reduced = inboxProjects(revoked, needs)
 assert.equal(selectInbox(reduced, river.id, "all", question).project, "")
 assert.deepEqual(reduced.options.map(o => o.count), [3, 2, 0])
 
+const member: User = { ...me, id: "co", role: "member" }
+const owned = { ...river, projectOwner: true }
+const empty = { ...quiet, projectOwner: true }
+const shared = { ...project, projectOwner: false, name: "Membership only" }
+const release: Quest = { ...quest, id: "release", project: river.id, state: "push?", may: ["push"], help: undefined }
+const ready = need("publish", { kind: "ready", project: river.id, quest: release.id })
+const ask = { ...god, project: river.id }
+const hidden = { ...message, id: "hidden", project: shared.id, text: "Other workspace question" }
+const secret = { ...message, id: "secret", ownerOnly: true, text: "Private approval" }
+const mixed: Props["live"] = { ...live, me: member,
+  project: [shared, owned, empty, { ...archived, projectOwner: true }],
+  quest: [release], message: [message, hidden, secret] }
+const pending = [ask, ready, ...needs, { ...ask, message: hidden.id, project: shared.id },
+  { ...ask, message: secret.id }, { ...ask, project: empty.id }, { ...ready, project: empty.id },
+  { ...decision, project: owned.id }]
+const ownedQueue = inboxProjects(mixed, pending)
+assert.deepEqual(ownedQueue.options, [
+  { id: "", name: "All projects", count: 2 },
+  { id: owned.id, name: owned.name, count: 2 },
+  { id: empty.id, name: empty.name, count: 0 },
+])
+assert.deepEqual(ownedQueue.eligible, [ask, ready])
+assert.deepEqual(selectInbox(ownedQueue, owned.id, "decisions", question).visible, [ready])
+for (const q of [{ ...release, may: undefined }, { ...release, may: [] }, { ...release, state: "working" as const }]) {
+  assert.deepEqual(inboxProjects({ ...mixed, quest: [q] }, pending).eligible, [ask])
+}
+const asking: Quest = { ...release, state: "working", may: [], questions: [{
+  id: "edition", state: "open", n: 1, at: NOW, thread: "", server: "", who: "task", task: 1,
+  kind: "asked", about: "other", parts: [{ text: "Which edition?", choices: [] }],
+}] }
+const agent = need("agent", { kind: "question", project: owned.id, quest: asking.id, question: "edition" })
+assert.deepEqual(inboxProjects({ ...mixed, quest: [asking] }, [agent]).eligible, [agent])
+for (const q of [{ ...asking, may: undefined }, { ...asking, questions: [] }, { ...asking, project: empty.id }]) {
+  const stale = inboxProjects({ ...mixed, quest: [q] }, [agent])
+  assert.deepEqual(stale.eligible, [])
+  assert.equal(selectInbox(stale, empty.id, "all", question, agent.question, true).target, undefined)
+}
+const demoted = { ...mixed, project: [shared, river, empty] }
+const lost = inboxProjects(demoted, pending)
+assert.deepEqual(lost.options.map(o => [o.id, o.count]), [["", 0], [empty.id, 0]])
+for (const focus of [message.id, ask.key, ready.key]) {
+  const stale = selectInbox(lost, owned.id, "questions", question, focus, true)
+  assert.deepEqual([stale.target, stale.project, stale.visible], [undefined, "", []])
+}
+const lastLost = { ...mixed, project: [shared, river, quiet] }
+
 function draw(over: Partial<Props> = {}) {
   return renderToStaticMarkup(createElement(InboxView, {
     live, needs, now: NOW, outbox: [], answer: () => true, reply: replyToGod, ...over,
@@ -83,6 +131,38 @@ try {
   saveInboxProject(me.id, "")
   assert.equal(saved.size, 0)
   assert.match(draw({ needs: [] }), /Nothing waits for you/)
+  const before = useLiveStore.getState()
+  const draft = "god:" + message.id
+  const mine = questionDraftKey(draft, member.id)
+  const theirs = questionDraftKey(draft, me.id)
+  try {
+    saveInboxProject(me.id, quiet.id)
+    saveInboxProject(member.id, owned.id)
+    setQuestionDraft(mine, "My unsent reply")
+    setQuestionDraft(theirs, "Another person's reply")
+    const snap = { ...before.snap, ...mixed, seen: true }
+    useLiveStore.setState({ ...snap, snap, projectById: new Map(mixed.project.map(p => [p.id, p])) })
+    const markup = draw({ live: mixed, needs: pending, focus: hidden.id })
+    assert.deepEqual(entries(markup), [message.id, ready.key])
+    assert.match(markup, /My unsent reply/)
+    assert.doesNotMatch(markup, /Membership only|Other workspace question|Private approval|Archived project|Another person/)
+    const offline = draw({ live: { ...demoted, state: "closed" }, needs: pending, focus: message.id })
+    assert.deepEqual(entries(offline), [])
+    assert.doesNotMatch(offline, /River|My unsent reply/)
+    assert.equal(reconcileInboxProject(member.id, owned.id, lost.projects, false), owned.id)
+    assert.equal(saved.get("inbox-project:" + member.id), owned.id)
+    assert.equal(reconcileInboxProject(member.id, owned.id, ownedQueue.projects, true), owned.id)
+    assert.equal(reconcileInboxProject(member.id, owned.id, lost.projects, true), "")
+    assert.equal(saved.has("inbox-project:" + member.id), false)
+    assert.equal(saved.get("inbox-project:" + me.id), quiet.id)
+    assert.equal(draw({ live: lastLost, needs: pending, focus: message.id }), "")
+    assert.equal(getQuestionDraft(mine), "My unsent reply")
+    assert.equal(getQuestionDraft(theirs), "Another person's reply")
+  } finally {
+    useLiveStore.setState(before)
+    setQuestionDraft(mine, "")
+    setQuestionDraft(theirs, "")
+  }
   Object.defineProperty(globalThis, "localStorage", { configurable: true, get() { throw Error("Blocked") } })
   saveInboxProject(me.id, river.id)
   assert.equal(entries(draw()).length, 4)

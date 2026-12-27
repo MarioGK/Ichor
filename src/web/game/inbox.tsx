@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import type { Need } from "../../needs.ts"
 import { isOwner } from "../../rights.ts"
 import { activeAnswer, subscribeAnswer } from "../answer-session.ts"
+import { hasInbox } from "../decisions.ts"
 import { order, useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { liveNeeds } from "../notify.tsx"
 import { useOutbox, type OutboxItem } from "../outbox.ts"
@@ -10,7 +11,7 @@ import { InboxProjectPicker } from "./inbox-project-picker.tsx"
 import { entry, inboxProjects, selectInbox } from "./inbox-projects.ts"
 import { InboxDecision } from "./inbox-decision.tsx"
 import { Button, Empty, Plate, Tabs, useSlowClock } from "./kit.tsx"
-import { clearQuestionDraft, QuestionCard } from "./question.tsx"
+import { clearQuestionDraft, questionDraftKey, QuestionCard } from "./question.tsx"
 import { GodQuestionView, replyToGod } from "./god-question.tsx"
 import { hasHelpAnswer, HelpAnswer } from "./help-answer.tsx"
 import css from "./inbox.css" with { type: "text" }
@@ -56,7 +57,7 @@ export function Inbox({ focus }: { focus?: string }) {
 }
 
 export function InboxView(props: Props) {
-  return isOwner(props.live.me) ? <OwnerInbox key={props.live.me?.id} {...props} /> : null
+  return <ScopedInbox key={props.live.me?.id} {...props} />
 }
 
 export function saveInboxProject(person: string | undefined, id: string) {
@@ -67,12 +68,15 @@ export function saveInboxProject(person: string | undefined, id: string) {
   } catch { /* Keep the in-memory choice when storage is unavailable. */ }
 }
 
-function OwnerInbox({ live, needs: pending, focus: routeFocus, now, outbox, answer, reply, act }: Props) {
-  const page = useRef<HTMLElement>(null)
-  const previous = useRef<{ needs: Need[]; shown: string[] }>({ needs: [], shown: [] })
-  const active = useRef<string | undefined>(undefined)
-  const deferred = useRef(false)
-  const lastSessionKey = useRef<string | undefined>(undefined)
+export function reconcileInboxProject(person: string | undefined, preference: string,
+  projects: ReadonlyMap<string, unknown>, connected: boolean) {
+  if (!connected || !preference || projects.has(preference)) return preference
+  saveInboxProject(person, "")
+  return ""
+}
+
+function ScopedInbox(props: Props) {
+  const { live, needs: pending } = props
   const person = live.me?.id
   const [preference, setPreference] = useState(() => {
     try { return person ? localStorage.getItem("inbox-project:" + person) ?? "" : "" } catch { return "" }
@@ -81,6 +85,27 @@ function OwnerInbox({ live, needs: pending, focus: routeFocus, now, outbox, answ
     setPreference(id)
     saveInboxProject(person, id)
   }
+  const queue = useMemo(() => inboxProjects(live, pending),
+    [live.me?.id, live.me?.role, live.project, live.quest, live.message, pending])
+  useEffect(() => {
+    // Only a completed hello makes a missing project authoritative, even on loss of the last role.
+    const next = reconcileInboxProject(person, preference, queue.projects, live.state === "open")
+    if (next !== preference) setPreference(next)
+  }, [person, preference, queue.projects, live.state])
+  if (!hasInbox(live.me, live.project)) return null
+  return <OwnerInbox {...props} queue={queue} preference={preference} chooseProject={chooseProject} />
+}
+
+function OwnerInbox({ live, queue, preference, chooseProject, focus: routeFocus, now, outbox, answer, reply, act }: Props & {
+  queue: ReturnType<typeof inboxProjects>
+  preference: string
+  chooseProject: (id: string) => void
+}) {
+  const page = useRef<HTMLElement>(null)
+  const previous = useRef<{ needs: Need[]; shown: string[] }>({ needs: [], shown: [] })
+  const active = useRef<string | undefined>(undefined)
+  const deferred = useRef(false)
+  const lastSessionKey = useRef<string | undefined>(undefined)
   const [link, setLink] = useState<{ focus?: string; handled: boolean; showAll: boolean }>({
     handled: false, showAll: false,
   })
@@ -89,7 +114,6 @@ function OwnerInbox({ live, needs: pending, focus: routeFocus, now, outbox, answ
   const [filter, setFilter] = useState("all")
   useEffect(() => subscribeAnswer(() => setSessionTick(t => t + 1)), [])
   const connected = live.state === "open"
-  const queue = useMemo(() => inboxProjects(live, pending), [live.project, live.quest, live.message, pending])
   const { projects, quests, messages, eligible } = queue
   const isHelp = (n: Need) => {
     const q = n.quest ? quests.get(n.quest) : undefined
@@ -114,11 +138,6 @@ function OwnerInbox({ live, needs: pending, focus: routeFocus, now, outbox, answ
   const runAct = act ?? (() => false)
 
   useEffect(() => {
-    // Only a completed hello makes a missing project authoritative.
-    if (connected && preference && !projects.has(preference)) chooseProject("")
-  }, [connected, preference, projects])
-
-  useEffect(() => {
     const root = page.current
     const session = activeAnswer()
     if (session && root?.contains(session.root)) {
@@ -136,9 +155,9 @@ function OwnerInbox({ live, needs: pending, focus: routeFocus, now, outbox, answ
     previous.current = { needs: eligible, shown: shown.map(entry) }
     const open = new Set(eligible.map(entry))
     const gone = before.needs.filter(n => !open.has(entry(n)))
-    if (connected) {
+    if (connected && isOwner(live.me)) {
       for (const n of gone) {
-        const dk = draftKey(n)
+        const dk = questionDraftKey(draftKey(n), live.me?.id)
         if (protectedKey && (protectedKey === dk || protectedKey === entry(n))) continue
         clearQuestionDraft(dk)
       }
@@ -216,7 +235,7 @@ function OwnerInbox({ live, needs: pending, focus: routeFocus, now, outbox, answ
       <HelpAnswer quest={quest} />
       <a className="gk-btn" data-kind="quiet" href={"#" + questPath(quest)}>Open quest</a>
     </Plate>
-    return <InboxDecision need={n} quest={quest} project={project} since={since}
+    return <InboxDecision need={n} draftKey={questionDraftKey(draftKey(n), live.me?.id)} quest={quest} project={project} since={since}
       connected={connected} error={live.wrong} act={runAct} />
   }
 
@@ -238,7 +257,7 @@ function OwnerInbox({ live, needs: pending, focus: routeFocus, now, outbox, answ
             if (page.current) page.current.scrollTop = 0
           }} />}
         {!!needs.length && <p className="ib-description">{mixed
-          ? project ? "Questions and decisions" : "Across all workspaces"
+          ? project ? "Questions and decisions" : isOwner(live.me) ? "Across all workspaces" : "Projects you own"
           : questions ? "Every question that waits for your answer." : "Decisions waiting for review"}</p>}
       </header>
       {!connected && <p role="status">Offline. Answers wait for the connection.</p>}
