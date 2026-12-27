@@ -746,3 +746,23 @@
 .atlas-world[data-overview] .atlas-cathedral:not(:focus-visible) .atlas-cathedral-body {
   visibility: hidden;
 }
+
+/* The full grid has a city at the upper left. Keep its party list alongside
+   Expand and open it upwards so it stays in the map viewport. */
+.atlas-map[data-full-grid] .atlas-party-overflow {
+  top: auto;
+  bottom: var(--space-1);
+  left: 56px;
+  flex-direction: column-reverse;
+  max-width: calc(100% - 64px);
+  max-height: 100%;
+}
+.atlas-map[data-full-grid] .atlas-overflow-toggle { padding: 0; width: var(--tap); }
+.atlas-map[data-full-grid] .atlas-overflow-toggle .icon { display: none; }
+.atlas-map[data-full-grid] .atlas-overflow-panel { max-height: min(320px, calc(100% - 56px)); }
+/* Details can shrink the stage before ResizeObserver redraws the roads.
+   Keep the review counts inside the controls strip during that resize. */
+.atlas-map[data-full-grid] .atlas-stage { container-type: size; }
+.atlas-map[data-full-grid] .atlas-cathedral {
+  translate: 0 min(0px, calc((100cqh - var(--map-fit-height)) / var(--map-fit-scale)));
+}

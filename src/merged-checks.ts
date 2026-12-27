@@ -1,5 +1,6 @@
 /** Repository checks belong to the version Git joined, including scripts added by newer main. */
 import { proveKey, startFirst, type QuestProofPlan } from "./proving.ts"
+import { proofCachePrefix, proofShell } from "./proof-shell.ts"
 import type { Proof, Prove } from "./types.ts"
 
 // Read blobs, never run project code on the Git server. Only fixed command names enter the plan.
@@ -65,6 +66,7 @@ export function coveredChecks(tree: string, proofs: readonly Proof[], repo: Repo
   for (const pr of proofs) {
     // A command may inspect history through a script, even if its name never mentions Git.
     if (pr.now?.commit !== repo.head || pr.now.comparisonMain !== repo.main) continue
+    if (pr.what.run && !pr.now.key?.startsWith(proofCachePrefix(proofShell(pr.what.run)))) continue
     if (pr.what.run && pr.state === "ok" && pr.now.tree === tree && !pr.now.error && !pr.now.late && pr.now.code === (pr.what.exit ?? 0))
       ok.set(checkKey(pr.what, repo), pr)
   }

@@ -39,7 +39,7 @@ Run the [startup memory checks](../../deploy/tests/startup-memory.ts) with `bun 
 
 [Ordinary workshops](../../src/shop.ts) take one job per owned worker across all workspaces, starting with the most idle cores. At a one-minute load of 85% of core count or higher, an owned worker comes after open rentals but remains a fallback. Overflow fills the busiest eligible awake rental with room first. Draining rentals and those with queued commands take no new workshop job.
 
-Explicit owned-only and rental-only requests keep their routes. After a restart, a check prefers its previous machine and can wait up to 40 seconds for readings to avoid repeating commands. [Verification retries](../../src/proving.ts) have separate owned slots. The [background check after delivery](../../src/engine/land.ts) still tries spare rental capacity first, can use a quiet owned workshop after waiting and yields to quests.
+Explicit owned-only and rental-only requests keep their routes. After a restart, a check prefers its previous machine and can wait up to 40 seconds for readings to avoid repeating commands. [Verification retries](../../src/proving.ts) have separate owned slots. The [background check after delivery](../../src/engine/land.ts) yields to quests. Ichor’s full suite prefers a quiet owned workshop, can use a spare rental and [retries an interruption once on owned capacity](../../deploy/tests/after-delivery.ts). Other checks try spare rental capacity first and can use a quiet owned workshop after waiting.
 
 Verify [agent placement](../../deploy/tests/worker-placement.ts), [workshop order and restart recovery](../../deploy/tests/together.ts), [rental retries](../../deploy/tests/rent-proof.ts) and [background checks](../../deploy/tests/after-delivery.ts).
 
@@ -77,7 +77,7 @@ When a task resumes, the [worker command](../../src/servers.ts) keeps its login 
 
 A connected worker that is winding down can still report and preserve existing work. It takes no new assignments. [Recovery](../../src/park.ts) verifies the project and the exact repository, including an authorized relay rewrite. [Pickup checks](../../deploy/tests/park-recovery.ts) cover staged, unstaged and new files. If they change, recovery keeps the copies separate and checks again.
 
-Before sleep, Ichor [checks each unsaved file version](../../src/park.ts) for keys. A warning keeps the disk for recovery. On a machine with a save warning and an outdated image or size, **Wake now** retries the backup without accepting jobs, then sleeps. After a successful retry the disk stays until normal expiry. Only the exact reviewed redaction examples in Ichor’s smoke test are recognized as test data. [Backup tests](../../deploy/tests/park-secrets.ts) verify that new matches, including those in earlier commits, stop the upload.
+Before sleep, Ichor also [protects the original builder’s work](../../src/worker-backup.ts) for a [repair offer that was never sent](../../deploy/tests/borrowed-run.ts). Ichor [checks each unsaved file version](../../src/park.ts) for keys. A warning keeps the disk for recovery. On a machine with a save warning and an outdated image or size, **Wake now** retries the backup without accepting jobs, then sleeps. After a successful retry the disk stays until normal expiry. Only the exact reviewed redaction examples in Ichor’s smoke test are recognized as test data. [Backup tests](../../deploy/tests/park-secrets.ts) verify that new matches, including those in earlier commits, stop the upload.
 
 ## Rented machines
 

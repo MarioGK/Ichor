@@ -42,9 +42,10 @@ export function partyLayout(
   layout: WorldLayout,
   entries: readonly { id: string; cityId: string; checkpoint: number }[],
   previous: ReadonlyMap<string, number>,
+  cathedral = cathedralLayout(layout),
 ): Map<string, Placement> {
   const obstacles: Box[] = []
-  for (const { box, art } of [layout.citadel, ...layout.cities, cathedralLayout(layout)]) {
+  for (const { box, art } of [layout.citadel, ...layout.cities, cathedral]) {
     obstacles.push(box, { ...art, x: box.x + art.x, y: box.y + art.y })
   }
   const ground = layout.citadel.art.y < 0 ? skyline(layout.width, layout.height + CONTROLS_H).ground : 0

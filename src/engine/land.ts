@@ -28,7 +28,7 @@ import { builtFrom, reportOf, deliveryMessage, about, stuck, numbers } from "./s
 import { writeQuest, move, stepEvent, closeWait, times } from "./record.ts"
 import { halt, over } from "./threads.ts"
 import { taskWaits, wait, gitWait } from "./waits.ts"
-import { deliveryChecks, reportFailure } from "./after-delivery.ts"
+import { deliveryChecks, ichorSuite, reportFailure } from "./after-delivery.ts"
 import { markMainMoved, clashed, riding } from "./turn.ts"
 import { recoverRelease } from "./release-inclusion.ts"
 import { goingState } from "./live.ts"
@@ -217,8 +217,8 @@ export async function testLanding(p: Project, group: Kept[], j: Joined, same: (q
 }
 
 export const WHOLE = "The whole check of what is live"
-/** So long it waits for a rented machine, which is woken for it. */
-export const afterTiming = { waitMs: 10 * 60_000 }
+/** Bounds on waiting for a workshop. A running retry has its own command limit. */
+export const afterTiming = { waitMs: 10 * 60_000, retryWaitMs: 10 * 60_000 }
 /** The whole check of what is live. Failures are reported privately. */
 export function afterTick(project: Project, run = prove) {
   if (manualOnly) return
@@ -227,7 +227,16 @@ export function afterTick(project: Project, run = prove) {
   const a = p.after
   if (a?.state !== "waits" || busy.has(`after ${p.id}`)) return
   if ((fails.get(`after ${p.id}`)?.until ?? 0) > Date.now()) return
-  // On a rented machine it is through in a minute and disturbs nobody. When none comes, an own server does it once no quest needs it.
+  const suite = needsIchorTypecheck(p) && ichorSuite(a.run)
+  const retry = a.interrupted
+  // A deploy can restart the engine while a longer retry is still running. Allow that run to rejoin.
+  const retryMinutes = Math.min(30, a.run.minutes ?? 30)
+  if (retry && Date.now() > (retry.started ? retry.started + retryMinutes * 60_000 : retry.at) + afterTiming.retryWaitMs) {
+    const reason = retry.started ? "The retry did not return a result." : "No owned workshop opened for the retry."
+    reportFailure(p, `$ ${a.run.run}\n${retry.server}: ${retry.code === null ? "timed out" : "exit " + retry.code}. ${reason}`, true)
+    save("project", { ...p, after: finishAfter(a, "bad") })
+    return
+  }
   const quiet = !landWaits.size && !testing.size && !(all("quest") as Kept[]).some(q => q.state === "pushing" || (q.state === "judging" && !q.judge && !(q.clash && q.passed)))
   const same = () => {
     const now = get("project", p.id)
@@ -236,7 +245,10 @@ export function afterTick(project: Project, run = prove) {
   }
   const tell = (on?: { server: string; since: number }) => {
     const now = same()
-    if (now && (on || now.after!.on)) save("project", { ...now, after: { ...now.after!, on } })
+    if (!now || (!on && !now.after!.on)) return
+    const after = { ...now.after!, on }
+    if (on && after.interrupted && !after.interrupted.started) after.interrupted = { ...after.interrupted, started: on.since }
+    save("project", { ...now, after })
   }
   // A quest that waits goes first, on a rented machine too: on 25 December this check held one of two while 13 quests waited.
   // A rented machine that is awake with cores left is paid anyway, so there it takes nothing from anybody.
@@ -244,21 +256,34 @@ export function afterTick(project: Project, run = prove) {
   let gone = false, over_ = false
   // It may be about to start its next command, so it is ended until it is really over.
   const end = () => { gone = true; if (!over_ && shop) void endProof(shop.server, p, a.commit).then(() => setTimeout(end, 2_000)) }
-  const shop = takeShop(p, WHOLE, "rented", undefined, end) ?? (Date.now() - a.at > afterTiming.waitMs && quiet ? takeShop(p, WHOLE, "own", undefined, end) : undefined)
+  // The full Ichor suite outgrew the five-minute rental slot. Prefer a quiet owned worker.
+  // An interrupted attempt gets one owned retry, without requesting or holding another rental.
+  const own = () => quiet ? takeShop(p, WHOLE, "own", undefined, end) : undefined
+  const rented = () => takeShop(p, WHOLE, "rented", undefined, end)
+  const shop = retry ? own() : suite ? own() ?? rented()
+    : rented() ?? (Date.now() - a.at > afterTiming.waitMs ? own() : undefined)
   if (!shop) return tell()
   tell({ server: shop.server.id, since: Date.now() })
   once(`after ${p.id}`, async () => {
     try {
       if (gone || !same()) return
-      const res = await run(p, { commit: a.commit, wants: [a.run], on: shop.server, stay: true, noRetry: true })
+      const want = suite && !shop.server.rented && a.run.minutes === undefined ? { ...a.run, minutes: retry ? retryMinutes : 15 } : a.run
+      const res = await run(p, { commit: a.commit, wants: [want], on: shop.server, stay: true, noRetry: true })
       if (gone || !same()) return
       if ("wait" in res) throw new Error(res.wait)
       const pr = res.proofs[0]
       if (!pr || (pr.state !== "ok" && pr.state !== "bad")) throw new Error(pr?.why || "The check did not finish.")
+      const now = pr.now
+      const interrupted = suite && pr.state === "bad" && now && !now.error && (now.late || now.code === null || now.code === 130 || now.code === 137 || now.code === 143)
+      if (interrupted && !retry) {
+        const cur = same()!
+        save("project", { ...cur, after: { ...cur.after!, on: undefined, interrupted: { at: Date.now(), server: now.server, code: now.code } } })
+        return
+      }
       const text = pr.state === "bad" ? await proofText(pr, 6_000) : undefined
       const cur = same()
       if (gone || !cur) return
-      if (text !== undefined) reportFailure(cur, text)
+      if (text !== undefined) reportFailure(cur, text, interrupted)
       const latest = same()
       if (latest) save("project", { ...latest, after: finishAfter(latest.after!, pr.state) })
     } finally { over_ = true; shop.leave(); tell() }

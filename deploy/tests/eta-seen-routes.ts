@@ -32,10 +32,11 @@ try {
   const { resolveQuest } = await import("../../src/quest-ref.ts")
   const { forOwnerApi } = await import("../../src/owner-view.ts")
   const { eta, say, usual } = await import("../../src/status.ts")
+  const { agentsFit } = await import("../../src/servers.ts")
   const { history } = await import("../../src/history.ts")
   const deps = {
     origin, session: auth.session, bearer: auth.bearer, caller: auth.caller,
-    etaSeen, resolveQuest, all, get, listen, forOwnerApi, eta, say, usual, history,
+    etaSeen, resolveQuest, all, get, listen, forOwnerApi, eta, say, usual, agentsFit, history,
     guard: (r: Response) => r, fail: (e: unknown) => { throw e },
     liveNow: () => "test", shopList: () => [], pausedNotice: "paused",
   }
@@ -80,7 +81,7 @@ try {
   }
   const q: Quest = { id: "current", project: "p", n: 42, title: "Current", goal: "", state: "going",
     at, pushed: at, round: 1, events: [{ at, what: "posted" }] }
-  save("quest", q)
+  const stored = JSON.parse(JSON.stringify(save("quest", q)))
   const body = { quest: q.id, form: "short", text: "about 20 min" }
   const json = JSON.stringify(body)
   const server = { requestIP: () => null, timeout() {} }
@@ -144,7 +145,7 @@ try {
     assert.equal(observe.mock.calls.length, 3)
     save("quest", { ...q, title: "Stream marker" })
     const event = new TextDecoder().decode((await stream.read()).value)
-    assert.deepEqual(JSON.parse(event.slice(6)), { kind: "quest", doc: { ...q, title: "Stream marker" } })
+    assert.deepEqual(JSON.parse(event.slice(6)), { kind: "quest", doc: { ...stored, title: "Stream marker" } })
   } finally { await stream.cancel() }
   observe.mockResolvedValueOnce(false)
   await post(api, bearer, 400)

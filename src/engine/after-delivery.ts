@@ -20,11 +20,18 @@ export function deliveryChecks(p: Project, commit: string, proofs: Proof[], join
   return remaining.state === "waits" && done(remaining) ? finishAfter(remaining, "ok") : remaining
 }
 
-export function reportFailure(p: Project, text: string) {
+/** Match only the full Ichor suite, including its direct and install-first forms. */
+export function ichorSuite(what: Prove) {
+  const run = "bun run check"
+  return checkKey(what, { checks: [run], checkScript: "bun deploy/check.ts" }) === checkKey({ run })
+}
+
+export function reportFailure(p: Project, text: string, incomplete = false) {
   const a = p.after!
   // Use the check identity, not its output. Replaying a result after a restart
   // must neither duplicate the notice nor reopen a repair that someone closed.
   const id = `check-${p.id}-${a.commit}-${hash(checkKey(a.run))}`
-  const report = `A check failed after release. No repair has started. Ask for a fix if you want one.\nCommit ${a.commit}, expected exit ${a.run.exit ?? 0}\n${hide(text)}`
+  const verdict = incomplete ? "A check did not finish after release." : "A check failed after release."
+  const report = `${verdict} No repair has started. Ask for a fix if you want one.\nCommit ${a.commit}, expected exit ${a.run.exit ?? 0}\n${hide(text)}`
   tellChat(id, p.id, report, { ownerOnly: true })
 }

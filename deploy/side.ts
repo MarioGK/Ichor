@@ -94,7 +94,8 @@ export function spawnGroup(
 }
 
 export type Track = {
-  readonly stopping: boolean
+  /** Once interrupted, let shutdown own cleanup and the exit code, even for the last worker. */
+  readonly stopping: Promise<never> | undefined
   addChild(c: Spawned): void
   dropChild(c: Spawned): void
   addDir(d: string): void
@@ -105,15 +106,14 @@ export type Track = {
 export function tracker(): Track {
   const children = new Set<Spawned>()
   const dirs = new Set<string>()
-  let stopping = false
+  let stopping: Promise<never> | undefined
   const rm = (d: string) => {
     try { rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) } catch {}
     dirs.delete(d)
     return !existsSync(d)
   }
-  const halt = async (sig: "SIGINT" | "SIGTERM") => {
-    if (stopping) return
-    stopping = true
+  const halt = async (sig: "SIGINT" | "SIGTERM"): Promise<never> => {
+    console.error(`Interrupted by ${sig}. Stopping running jobs.`)
     const live = [...children]
     for (const c of live) c.kill(sig)
     if (live.length) {
@@ -125,8 +125,8 @@ export function tracker(): Track {
     for (const d of [...dirs]) rm(d)
     process.exit(sig === "SIGINT" ? 130 : 143)
   }
-  process.on("SIGINT", () => void halt("SIGINT"))
-  process.on("SIGTERM", () => void halt("SIGTERM"))
+  process.on("SIGINT", () => { stopping ??= halt("SIGINT") })
+  process.on("SIGTERM", () => { stopping ??= halt("SIGTERM") })
   process.on("exit", () => {
     for (const c of children) c.kill("SIGKILL")
     for (const d of [...dirs]) rm(d)
@@ -158,7 +158,7 @@ export type PartResult = {
 /** Runs parts side by side, collecting and printing each part's output whole with its time. */
 export async function runParts(parts: readonly RunPart[], max: number, track: Track): Promise<PartResult[]> {
   return pool(parts, max, async (part): Promise<PartResult> => {
-    if (track.stopping) return { name: part.name, ok: false, code: 1, ms: 0 }
+    if (track.stopping) return track.stopping
     const tmp = part.mkTmp?.()
     if (tmp) track.addDir(tmp)
     const env = tmp
@@ -174,6 +174,8 @@ export async function runParts(parts: readonly RunPart[], max: number, track: Tr
       track.dropChild(child)
       if (tmp) leftBehind = !track.cleanDir(tmp)
     }
+    // These children were stopped together. An independent child exit 143 still fails below.
+    if (track.stopping) return track.stopping
     const ms = Date.now() - started
     const ok = code === 0 && !leftBehind
     if (stdout) process.stdout.write(stdout.endsWith("\n") ? stdout : `${stdout}\n`)

@@ -6,6 +6,10 @@ import { etaSeenRef } from "./eta-seen.ts"
 import { Button, useSlowClock } from "./game/kit.tsx"
 import { LimitModels } from "./model-places.tsx"
 import { Icon, over, span, useNow } from "./ui.tsx"
+import { injectStyleOnce } from "./style-once.ts"
+import nowCss from "./now.css" with { type: "text" }
+
+injectStyleOnce("now", nowCss)
 
 /** What happens now (largest), what comes next, and what the owner has to do. */
 export const NowNext = memo(function NowNext({ status, large }: { status: Status; large?: boolean }) {
