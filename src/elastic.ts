@@ -15,6 +15,7 @@ import * as a37 from "./agent37.ts"
 import * as agents from "./agents.ts"
 import { origin } from "./auth.ts"
 import { ready } from "./github.ts"
+import * as home from "./home.ts"
 import * as relay from "./relay.ts"
 import { keep, keyIds, keyNow, keyOf, older, shared, sweep as sweepKeys, tellKey } from "./rent-keys.ts"
 import { limitOf, rentOf, settings, together, tooEarly, type Spent } from "./rent-money.ts"
@@ -30,6 +31,7 @@ import { shopServers, shopBusy, shopJobs, shopOpen, shopWaiting } from "./shop.t
 import * as skills from "./skills.ts"
 import { all, get, remove, save, secret } from "./store.ts"
 import { park, stop } from "./t3.ts"
+import { protectedDisk, recordCopies, type Backup } from "./worker-backup.ts"
 import type { Project, Server, Settings } from "./types.ts"
 
 export { defaults } from "./rent-money.ts"
@@ -447,17 +449,28 @@ async function attachAgent(serverId: string, instance: string, opts: Timing) {
   }
 }
 
-/** Brings accepted rented skills before a machine takes work. Retries once; throws like a failed setup if bringing still fails. */
+/** A cold library is not an empty selection. Retry once on failure or a decision during delivery. */
 async function bringSkills(serverId: string) {
-  const s = get("server", serverId)
-  if (!s) throw new Error("The machine is gone.")
-  try {
-    await skills.bring(s)
-  } catch (e) {
-    if (halted) return
-    const s2 = get("server", serverId)
-    if (!s2) throw e
-    await skills.bring(s2)
+  for (let attempt = 0; !halted; attempt++) {
+    try {
+      const status = home.status()
+      if (status.state === "off") return
+      if (status.syncedAt === undefined) await home.refresh()
+      if (halted) return
+      const before = home.status()
+      if (before.state === "off") return
+      if (before.syncedAt === undefined) throw new Error("Still waiting for the first skill library snapshot.")
+      const server = get("server", serverId)
+      if (server?.rented?.state !== "making") throw new Error("The machine is no longer starting.")
+      await skills.bring(server)
+      const after = home.status()
+      if (after.state === "off") return
+      if (after.url === before.url && after.syncedAt !== undefined) return
+      throw new Error("The skill library changed during setup.")
+    } catch (e) {
+      if (halted) return
+      if (attempt) throw e
+    }
   }
 }
 
@@ -705,12 +718,14 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
   if (!s?.rented?.instance) return
   change(id, { on: false })
   // A machine that was never ready has nothing new to save, and keeps what was known before.
+  let copies: Backup[] = []
   let unsaved = s.rented.why
   if (s.rented.state === "awake") {
     // Saving the work is Ichor's own step, also when the machine's token is refused already.
     const pass = { origin, token: relay.issue(s.rented.instance, "park", patience + 60_000) }
     const r = await Promise.race([park(s, pass).catch(e => ({ ok: false, why: why(e) })), Bun.sleep(patience).then(() => ({ ok: false, why: "Saving the work took too long." }))])
     relay.revoke(s.rented.instance, "park")
+    if (r.ok && "copies" in r && r.copies) copies = r.copies
     unsaved = r.ok ? undefined : `It is kept: ${r.why ?? "its work could not be saved."}`
     if (how === "idle" && inUse(id)) return change(id, { on: true }, { idle_since: undefined })
   }
@@ -726,6 +741,7 @@ async function rest(id: string, how: "idle" | "force", patience = 120_000) {
     throw e
   }
   relay.revoke(s.rented.instance)
+  if (copies.length) recordCopies(s, copies)
 }
 
 async function leave(s: Machine) {
@@ -951,7 +967,7 @@ function laneTick(l: Lane, { p, upcomingWork, request }: Shortage, now: number, 
     }
   }
   // With its work saved an outdated one is ended at once, unless somebody still has a thread or open question there.
-  const old = list.find(s => s.rented.state === "leaving" || (s.rented.state === "asleep" && !s.rented.why && !busyRuns(s.id).length && !hasOpenQuestions(s.id)
+  const old = list.find(s => s.rented.state === "leaving" || (s.rented.state === "asleep" && !s.rented.why && !busyRuns(s.id).length && !hasOpenQuestions(s.id) && !protectedDisk(s.id)
     && (now - (s.rented.idle_since ?? now) > r.delete_days * 86_400_000 || ((outdated(s) || (otherSize(s) && !s.rented.recovered)) && !running(s.id).length))))
   if (old && ready) return step(l, () => leave(old))
 

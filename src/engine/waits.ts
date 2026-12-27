@@ -10,6 +10,7 @@ import { type Kept, type KeptTask, tasksOf, fresh } from "./kept.ts"
 import { type Event, writeQuest, move, times } from "./record.ts"
 import { short, about } from "./say.ts"
 import { checking } from "./worker-start.ts"
+import { previousWorkerWait } from "./worker-terminal.ts"
 import { decisionFor } from "./threads.ts"
 
 export const MEASURING = "The servers are being measured."
@@ -33,6 +34,14 @@ export function currentWait(p: Project, q: Kept): Wait | undefined {
   if (q.state !== "working") return
   const tasks = tasksOf(q) as KeptTask[]
   const done = (n: number) => tasks.find(t => t.n === n)?.state === "done"
+  for (const t of tasks) {
+    const recovery = t.providerRecovery
+    if (t.state === "running" && recovery?.why && recovery.thread === t.run?.thread)
+      return { wait: recovery.why, cause: recovery.phase === "waiting" ? "limit" : "room" }
+    if (t.state === "waiting" && !t.workerStart && recovery?.why &&
+        (recovery.phase !== "waiting" || (recovery.retryAt ?? 0) > Date.now()))
+      return { wait: recovery.why, cause: "room" }
+  }
   let owner: Wait | undefined, pending: Wait | undefined, queued: Wait | undefined
   let model: Wait | undefined, other: Wait | undefined
   for (const t of tasks) {
@@ -42,6 +51,10 @@ export function currentWait(p: Project, q: Kept): Wait | undefined {
       if (!t.after.every(done) || stepIsHeld(q, "task", t.n)) continue
       if (t.workerStart) {
         pending ??= launchCheck(t.workerStart.server)
+        continue
+      }
+      if (t.parked?.verifyTerminal && w?.wait === previousWorkerWait.wait) {
+        pending ??= previousWorkerWait
         continue
       }
       const m = decisionFor(p, q, t)

@@ -303,11 +303,12 @@ export function cathedralLayout(layout: WorldLayout): CathedralLayout {
 
 function placeCathedral(layout: WorldLayout, beside: boolean): CathedralLayout {
   const compact = layout.size === "tight"
-  const font = compact ? 12 : 13
+  // The grid can shrink the entire world. Keep its landmark readable and tappable at the fitted scale.
+  const font = Math.max(compact ? 12 : 13, Math.ceil(12 / layout.fit.z))
   const lineH = font + 4
   const border = 1
   const w = Math.max(84, Math.ceil(textWidth("Cathedral", font)) + 18)
-  const h = Math.max(44, lineH * 2 + 12)
+  const h = Math.max(Math.ceil(44 / layout.fit.z), lineH * 2 + 12)
 
   // Strictly secondary to the Citadel's art height.
   const maxArtH = compact ? 54 : 74
@@ -327,9 +328,10 @@ function placeCathedral(layout: WorldLayout, beside: boolean): CathedralLayout {
 
   const hasSky = layout.citadel.art.y < 0
   const sky = hasSky ? skyline(layout.width, layout.height + CONTROLS_H) : undefined
+  const grid = !hasSky && beside
   const hard: Box[] = [
     cardBounds(layout.citadel, 6),
-    ...layout.cities.map(city => cardBounds(city, beside ? 2 : 4)),
+    ...layout.cities.map(city => cardBounds(city, grid ? 0 : beside ? 2 : 4)),
   ]
   if (sky) hard.push(sky.sun)
 
@@ -340,7 +342,8 @@ function placeCathedral(layout: WorldLayout, beside: boolean): CathedralLayout {
 
   const maxX = Math.max(4, layout.width - span - 4)
   const maxY = Math.max(4, layout.height - tall - 4)
-  const minY = sky ? Math.max(4, Math.min(sky.ground - above, maxY)) : 4
+  // A compact grid can leave exactly one 44px row beside the northern city.
+  const minY = sky ? Math.max(4, Math.min(sky.ground - above, maxY)) : grid ? 1 : 4
 
   const clampX = (x: number) => Math.round(Math.min(maxX, Math.max(4, x)))
   const clampY = (y: number) => Math.round(Math.min(maxY, Math.max(minY, y)))

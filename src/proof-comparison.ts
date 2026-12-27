@@ -83,7 +83,7 @@ export function parseTrialFilter(cmd: string | undefined): string | undefined {
   const exe = words[i]
   if (!exe) return undefined
   const base = exe.slice(exe.lastIndexOf("/") + 1)
-  if (base !== "bun" && base !== "bun.exe") return undefined
+  if (base !== "bun" && base !== "bun.exe" && base !== "bun.native") return undefined
   i++
   if (words[i] === "run") {
     i++

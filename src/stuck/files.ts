@@ -460,6 +460,9 @@ export async function buildWakeFiles(
     `- Angel (tier "judge"): ${judgeModels.join(", ") || "none"}`,
     ...(hCase ? [`- helper: ${helperModels.join(", ") || "none"}`] : []),
     "",
+    "## Recover without asking the owner",
+    "Use the saved evidence. Never ask the owner to check a worker, confirm a backup, diagnose a proof failure or choose when to retry an approved review. Wait for capacity or an existing repair. Keep the original work and require an independent Angel verdict. Respect the listed limits and owner-only decisions.",
+    "",
     "## Ichor workspace",
     ichorWs
       ? `Automatic "ichor" quests are disabled. If a fault in Ichor itself ("${ichorWs.name}") blocked the run, use "ask" and state what was seen so the owner can decide.`

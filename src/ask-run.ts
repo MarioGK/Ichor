@@ -32,6 +32,7 @@ import {
 } from "./ask.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { TranscriptUnavailable } from "./transcript-unavailable.ts"
+import { reserveAnswer } from "./servers.ts"
 import { limitHit } from "./models.ts"
 import * as prompts from "./prompts.ts"
 import { get, taskForQuest, save } from "./store.ts"
@@ -725,6 +726,8 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     let clearRetry = false
     let clearShorter = false
     let dispatchedRunCount: number | undefined
+    const release = reserveAnswer(s, run.thread)
+    if (!release) return
     try {
       await d.tellRun(
         run,
@@ -827,7 +830,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       if (!gone && !serverRemoved && !toolRefused) return deferOrRestart(err)
       console.warn(`Quest ${q.n}: answer could not reach agent, starting a new one:`, err)
       restartNow(!gone)
-    }
+    } finally { release() }
   }
 
   /** Delivers a verified owner correction follow-up to the agent writer without answering an unrelated pending tool request. */
@@ -873,6 +876,8 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     }
 
     let dispatchedRunCount: number | undefined
+    const release = reserveAnswer(s, run.thread)
+    if (!release) return
     try {
       await d.tellRun(
         run,
@@ -923,7 +928,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         const curQ = d.fresh(q)
         if (curQ) restartAgentForQuestion(curQ, question)
       }
-    }
+    } finally { release() }
   }
 
   /** Sends unheard quest words to Leader or builder from inside its step, checking the fresh pre-send look first. */

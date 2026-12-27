@@ -1,5 +1,5 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
-import { worker } from "./server-role.ts"
+import { forGods, worker } from "./server-role.ts"
 import { answers, readModelSupport, rentedCan, wished } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
 import { firstGroup } from "./first.ts"
@@ -26,7 +26,7 @@ export const SHORT_MEMORY = "The servers are short of memory. It starts as soon 
 const WANTING_MS = 15_000
 
 export type Ran = { ok: boolean; out: string; err: string; lost?: boolean }
-export type AgentRunner = (server: Server, script: string, env: Record<string, string>, input: string, ms: number) => Promise<Ran | undefined>
+export type AgentRunner = (server: Server, script: string, env: Record<string, string>, input: string, ms: number, recheck?: () => void) => Promise<Ran | undefined>
 /** Runs a command through a connected machine agent. Set by `agents.ts`, which needs `t3.ts` -> `servers.ts`. */
 export const byAgent: { run?: AgentRunner } = {}
 
@@ -76,7 +76,7 @@ export function link(server: Server, script: string, env: Record<string, string>
  * Runs a bash script in a login shell on a server. Everything that varies goes in as `env`, never into the script.
  * A value of `env` must stay under 128 KB, because programs that the script starts inherit it; more goes into `input`.
  */
-export async function run(server: Server, script: string, env: Record<string, string> = {}, input = "", ms = 60_000): Promise<Ran> {
+export async function run(server: Server, script: string, env: Record<string, string> = {}, input = "", ms = 60_000, recheck?: () => void): Promise<Ran> {
   if (server.rented) {
     const at = get("server", server.id)?.rented?.state ?? server.rented.state
     if (at === "asleep" || at === "leaving") {
@@ -88,12 +88,13 @@ export async function run(server: Server, script: string, env: Record<string, st
   // failing clear_console there turns successful pickups into silent failures.
   // Keep the login environment but let the command own its exit status.
   if (/\bexit\b/.test(script)) script = `(\n:\n${script}\n)`
-  const viaAgent = byAgent.run ? await byAgent.run(server, script, env, input, ms) : undefined
+  const viaAgent = byAgent.run ? await byAgent.run(server, script, env, input, ms, recheck) : undefined
   if (viaAgent !== undefined) return viaAgent
+  recheck?.()
   if (server.agent?.only || get("server", server.id)?.agent?.only || server.ssh?.endsWith(".invalid")) {
     return { ok: false, out: "", err: "The Ichor agent there is not connected." }
   }
-  if (server.rented) return exec(server.rented.instance, script, env, input, ms)
+  if (server.rented) return exec(server.rented.instance, script, env, input, ms, recheck)
   const { cmd, payload } = command(server, script, env, ms)
   const p = Bun.spawn(cmd, { stdin: new TextEncoder().encode(payload + input), stdout: "pipe", stderr: "pipe", detached: true })
   const out = drain(p.stdout), err = drain(p.stderr)
@@ -290,7 +291,7 @@ type Crowd = { agents: number; fresh: number; memoryPending: number; siblings: n
 const emptyCrowd: Crowd = { agents: 0, fresh: 0, memoryPending: 0, siblings: 0 }
 
 /** One snapshot per placement, shared by the capacity check and the scoring pass. */
-function crowds(quest?: string, only?: string, load?: Load, now = Date.now()) {
+function crowds(quest?: string, only?: string, load?: Load, now = Date.now(), resuming?: string) {
   const result = new Map<string, Crowd>()
   const count = (server: string, started: number | undefined, theirQuest?: string) => {
     if (only && server !== only) return
@@ -304,7 +305,13 @@ function crowds(quest?: string, only?: string, load?: Load, now = Date.now()) {
     if (quest && quest === theirQuest) c.siblings++
     result.set(server, c)
   }
-  for (const { run, quest: theirQuest } of work()) count(run.server, run.started, theirQuest)
+  for (const { run, quest: theirQuest } of work()) {
+    if (resuming && run.server === only && run.thread === resuming) continue
+    // Once answered, a paused Angel still needs a slot before we send the answer.
+    if (theirQuest && run.server === "beta-gods" && get("quest", theirQuest)?.questions?.some(
+      q => q.thread === run.thread && q.state === "answered" && !q.sent)) continue
+    count(run.server, run.started, theirQuest)
+  }
   for (const hold of reserved) count(hold.server, undefined, hold.quest)
   return result
 }
@@ -313,6 +320,15 @@ export function reserve(server: string, questId?: string): () => void {
   const r = { server, quest: questId }
   reserved.add(r)
   return () => void reserved.delete(r)
+}
+
+/** Answering an Angel restarts the provider. Count its slot only once. */
+export function reserveAnswer(s: Server, thread: string): (() => void) | undefined {
+  if (!forGods(s)) return () => {}
+  const latest = get("server", s.id)
+  if (!latest || !forGods(latest) || latest.ssh !== s.ssh ||
+      !room(latest, undefined, crowds(undefined, s.id, latest.load, Date.now(), thread).get(s.id) ?? emptyCrowd)) return
+  return reserve(s.id)
 }
 
 const starts = new Map<string, { now: number; next: (() => void)[] }>()
@@ -339,6 +355,16 @@ function serverHeadroom(s: Server, quest?: string, occupancy?: Crowd, now = Date
   const headroom = memoryHeadroom(l)
   if (headroom < 0 || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB)) return undefined
   const c = occupancy ?? crowd(s.id, quest, l)
+  // Two simultaneous 2.1 GiB compiler processes exhausted the 5 GiB review home.
+  // T3 and OpenCode share this small home. Reserve their baseline once and
+  // keep room for each turn's peak even after startup readings stabilize.
+  if (forGods(s)) {
+    const peak = 1.75
+    if ((c.agents + 1) * 2.25 + 0.85 > l.totalGb && c.agents > 0) return undefined
+    const available = Math.min(headroom - c.memoryPending * peak, l.totalGb - 0.85 - c.agents * peak)
+    if (available < peak) return undefined
+    return { l, memHead: available, siblings: c.siblings }
+  }
   return { l, memHead: headroom - c.memoryPending * AGENT_GB, siblings: c.siblings }
 }
 

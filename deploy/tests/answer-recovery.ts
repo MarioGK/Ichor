@@ -132,8 +132,14 @@ try {
     await page.eval('window.reply = orders.find(x => x.order === "say"); frame({got:reply.id})')
     await page.waitFor('card("god:which").querySelector("[type=submit]").disabled')
     assert.equal(await page.eval('sessionStorage["ichor:qdraft:god:which"]'), "April")
-    await page.eval(`frame({kind:"message",doc:{id:reply.id,from:"you",project:reply.project,
-      text:reply.text,re:reply.re,at:Date.now()}})`)
+    await page.eval(`frame({kind:"message",doc:{id:reply.id,from:"you",by:"another-reader",project:reply.project,
+      text:reply.text,re:reply.re,at:Date.now()}})
+      new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`)
+    assert.ok(await page.eval('card("god:which")?.querySelector("[type=submit]").disabled'))
+    assert.equal(await page.eval('sessionStorage["ichor:qdraft:god:which"]'), "April")
+    // Deliver the captured order through the signed-in socket. The server
+    // stamps the author's identity, which must match before clearing a draft.
+    await page.eval('window.allow = true; socket.send(JSON.stringify(reply))')
     await page.waitFor('!card("god:which") && !sessionStorage["ichor:qdraft:god:which"]')
     console.log("Queued God reply cleared only when the matching message arrived.")
   })
