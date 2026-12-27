@@ -47,8 +47,10 @@ export type GodHeadProps = {
   glance?: GodGlance
   onBack: () => void
   onBoard: () => void
-  /** Opens the map of the workspace. */
-  onMap?: () => void
+  /** Opens Plan first for this workspace. */
+  onPlan?: () => void
+  /** Jumps to outstanding decisions in this workspace or opens Decisions. */
+  onDecisions?: () => void
   onSettings?: () => void
   onSelectStat?: (stat: Stat) => void
   /** Buttons at the end, instead of the settings button. */
@@ -75,7 +77,8 @@ export const GodHead = memo(function GodHead({
   archived = false,
   onBack,
   onBoard,
-  onMap,
+  onPlan,
+  onDecisions,
   onSettings,
   onSelectStat,
   actions,
@@ -320,17 +323,34 @@ export const GodHead = memo(function GodHead({
         )}
 
         <div className="gchat-head-actions">
-          {onMap && (
+          {onPlan && !guest && !archived && (
             <button
               type="button"
-              className="gchat-icon-btn gchat-map"
+              className="gchat-icon-btn gchat-plan"
+              aria-label="Plan first"
               onClick={e => {
                 feel("open", { el: e.currentTarget })
-                onMap()
+                onPlan()
               }}
             >
-              <Glyph name="map" size={16} />
-              <span>Map</span>
+              <Icon name="plan" size={16} />
+              <span>Plan first</span>
+            </button>
+          )}
+          {onDecisions && !guest && (
+            <button
+              type="button"
+              className="gchat-icon-btn gchat-decisions"
+              data-you={needsCount > 0 || undefined}
+              aria-label={needsCount > 0 ? `Decisions, ${needsLabel(needsCount)}` : "Decisions"}
+              onClick={e => {
+                feel("open", { el: e.currentTarget })
+                onDecisions()
+              }}
+            >
+              <Icon name="inbox" size={16} />
+              <span className="gchat-decisions-label">Decisions</span>
+              {needsCount > 0 && <b className="count">{needsCount}</b>}
             </button>
           )}
           <button
@@ -371,10 +391,20 @@ export const GodHead = memo(function GodHead({
         subtitle={summaryLine}
         tone={headTone}
         footer={
-          !guest && onSettings ? (
+          !guest && (onSettings || onPlan || onDecisions) ? (
             <div className="gchat-qcard-actions">
-              <Button kind="quiet" onClick={() => { setInfoOpen(false); onBoard() }}>Quest board</Button>
-              <Button kind="quiet" onClick={() => { setInfoOpen(false); onSettings() }}>Settings</Button>
+              {onPlan && !archived && (
+                <Button kind="quiet" onClick={() => { setInfoOpen(false); onPlan() }}>Plan first</Button>
+              )}
+              <Button kind="quiet" onClick={() => { setInfoOpen(false); onBoard() }}>Quests</Button>
+              {onDecisions && (
+                <Button kind={needsCount > 0 ? "you" : "quiet"} onClick={() => { setInfoOpen(false); onDecisions() }}>
+                  {needsCount > 0 ? `Decisions (${needsCount})` : "Decisions"}
+                </Button>
+              )}
+              {onSettings && (
+                <Button kind="quiet" onClick={() => { setInfoOpen(false); onSettings() }}>Settings</Button>
+              )}
             </div>
           ) : undefined
         }
