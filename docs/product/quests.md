@@ -42,6 +42,16 @@ A [completed earlier attempt](../../src/prior-worker.ts) with the same title on 
 
 A [new request](../../src/god/notes.ts), a finished task or a [change of stage](../../src/engine/record.ts) wakes the engine. It checks the normal queue, file locks and approvals before continuing. Repeated status updates leave the timer alone. See the [wakeup test](../../deploy/tests/quest-wakeup.ts) and [request-to-live benchmark](../../deploy/trials/wish-to-live.ts), which runs the production scheduler locally with simulated model replies and deployment.
 
+## Read the delivery estimate
+
+Use the **first estimate** Ichor showed you as the baseline. Compare delivery with that original deadline. A **revised estimate** answers “How much longer from here?” after a change such as a retry or a new dependency. It never resets the comparison. Q53 covers saving the original estimate through revisions.
+
+In the [quest status](../../src/status/eta.ts), **about** gives the midpoint and **at most** gives the upper bound. A repair or full Angel review can show only an upper bound. **After your Go** or **after you decide** starts the clock at that action. Until then the deadline is pending. Ichor does not predict how long you will take to answer.
+
+The [forecast](../../src/eta/forecast.ts) uses information available at forecast time. A wait for another quest is included in the total. When several prerequisites run in parallel, the longest wait sets the delay. Queue position and available capacity matter because ready tasks can share a worker only within its slot and model limits. With too little history or a blocker whose finish is unknown, expect **Too early to say**. A missing time never means zero minutes.
+
+Allow time after the builders finish for combined proof, Angel review, any required fixes and release, including live verification where configured. See the [stage estimates](../../src/eta/estimate.ts), [display checks](../../deploy/tests/eta-places.ts), [revision checks](../../deploy/tests/eta-steady.ts) and [delivery comparisons](delivery.md#compare-estimates-and-completion-time).
+
 ## What an estimate promises
 
 The [shared ETA formatter](../../src/status/eta.ts) decides both the words shown and the structured promise recorded beside them. A displayed "about" number gives the rounded midpoint; "at most" gives the rounded upper bound. Conditional text such as "after your Go" or "after you decide" starts only at that decision and shows no upper cap, so it records no upper bound. At-most-only text shows no midpoint. Short labels keep the same start condition and Live or Done target while carrying only the number they display, and waiting for another quest is already included in the totals. Guests, archived workspaces, small or paused quests, stopped, stuck or delivered quests, and too-early estimates show no presentation. Each known estimate exposes its quest, displayed minutes when present, start condition, target, estimator way and explicit version in `presentation` and `shortPresentation` without changing the existing raw estimates or wording. [Presentation checks](../../deploy/tests/eta-presentation.ts) compare those values with the actual full and short strings and verify that repeated formatting changes nothing.

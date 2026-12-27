@@ -80,7 +80,7 @@ for (const actor of [a, claim]) {
   equal(visible.expectedOwners, undefined)
   equal(visible.expected, undefined)
 }
-for (const order of ["people.add", "people.unadd"] as const) throws(() => orders[order](pending, a))
+for (const order of ["people.add", "people.unadd"] as const) throws(() => orders[order](request(address("c")), a))
 throws(() => orders["people.remove"]({ project: "bay", user: "claim" }, a))
 arrive("c", address("c"))
 equal(projectRole(c, "bay"), undefined)
@@ -101,7 +101,8 @@ equal(projectRole(c, "other"), undefined)
 equal(projectRole(admin, "bay"), "owner")
 orders["people.remove"]({ project: "bay", user: "c" }, admin)
 save("project", waiting)
-orders["people.add"](pending, admin)
+throws(() => orders["people.add"](pending, admin), /Refresh/)
+orders["people.add"](request(address("c")), admin)
 equal(projectRole(c, "bay"), "member")
 deepStrictEqual(read().owners, ["a", "b"])
 

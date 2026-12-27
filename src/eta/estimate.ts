@@ -3,6 +3,7 @@ import type { Cause } from "../history.ts"
 import type { Quest, Task } from "../types.ts"
 import { hasPendingBack, inferLastBackInfo } from "./as-of.ts"
 import { condRemaining, etaModel, tableQuantile, toQuantileTable } from "./model.ts"
+import { ownerCondition, queueSince, schedule } from "./schedule.ts"
 import { workingMs } from "./timeline.ts"
 import {
   DEFAULT_LIVE_TABLE,
@@ -29,6 +30,7 @@ export function computeTaskCritPath(
   hardMult: number,
   now: number,
   slots: number,
+  opts: EstimateEtaOpts = {},
 ): { bLo: number; bMid: number; bHi: number } {
   const useFeatures = model.useTaskFeatures !== false
   const useElapsed = model.useElapsed !== false
@@ -81,6 +83,10 @@ export function computeTaskCritPath(
   }
 
   const critPath = (field: "lo" | "mid" | "hi"): number => {
+    if (opts.estimationVersion !== "baseline") {
+      const finish = schedule(open, estByN, slots, now, field, opts.admission, opts.retryUntil)
+      if (finish !== undefined) return finish
+    }
     const memo = new Map<number, number>()
     const visiting = new Set<number>()
     const go = (t: Task): number => {
@@ -134,6 +140,24 @@ export function estimateEta(
   slots = 2,
   opts: EstimateEtaOpts = {},
 ): Eta | undefined {
+  if (opts.estimationVersion !== "baseline" && q.stepFails && Number.isFinite(q.stepFails.until)
+    && q.stepFails.until > now && !ownerCondition(q)) {
+    // Workers already dispatched continue during a failed engine poll.
+    if (q.state === "working" && qTasks.some(t => t.state !== "done")) {
+      return estimateEta({ ...q, stepFails: undefined }, qTasks, model, now, slots, { ...opts, retryUntil: q.stepFails.until })
+    }
+    const wait = (q.stepFails.until - now) / MINUTE
+    const { lo = 0, mid = 0, hi = 0 } = opts.admission ?? {}
+    const admission = { lo: Math.max(lo, wait), mid: Math.max(mid, wait), hi: Math.max(hi, wait) }
+    const work = estimateEta({ ...q, stepFails: undefined }, qTasks, model, now, slots, { ...opts, admission })
+    if (!work) return
+    const extra = admission.mid - mid
+    return {
+      ...work, low: work.low + admission.lo - lo, high: work.high + admission.hi - hi,
+      ...(work.mid !== undefined && { mid: work.mid + extra }),
+      at: work.at + (work.mid === undefined ? admission.hi - hi : extra) * MINUTE,
+    }
+  }
   const minQuests = opts.minQuests ?? MIN_GLANCE_ETA_QUESTS
   if (model.fullCount < minQuests) return undefined
   if (q.state === "delivered" || q.state === "stopped" || q.state === "stuck" || q.state === "paused") {
@@ -160,7 +184,10 @@ export function estimateEta(
     const planTable = model.planDurs.length ? model.planDurs : DEFAULT_PLAN_TABLE
     const postTable = model.postPlanDurs.length ? model.postPlanDurs : model.totalWorkDurs
     if (!postTable.length) return undefined
-    const planElapsed = useElapsed && q.leader && !q.leader.ended
+    // A posted quest in the admission queue has not spent that time planning.
+    const queued = opts.estimationVersion !== "baseline" && q.state === "posted" &&
+      (!q.anyway && q.behind?.length || queueSince(q, now) !== undefined || opts.admission?.mid)
+    const planElapsed = queued ? 0 : useElapsed && q.leader && !q.leader.ended
       ? Math.max(0, (now - q.leader.started) / MINUTE)
       : (useElapsed ? Math.min(10, workingMs(q, qTasks, q.at, now) / MINUTE) : 0)
     const pLo = condRemaining(planTable, 1, planElapsed, 0.1)
@@ -337,7 +364,7 @@ export function estimateEta(
   for (let i = 0; i < open.length; i++) if (open[i]!.role !== "repair") { allRepair = false; break }
   const isRepairStage = (q.round || 1) > 1 || allRepair
 
-  const { bLo, bMid, bHi } = computeTaskCritPath(open, model, hardMult, now, slots)
+  const { bLo, bMid, bHi } = computeTaskCritPath(open, model, hardMult, now, slots, opts)
   const low = Math.max(0, Math.floor(bLo + jLo + liveLo))
   const dB = Math.max(0, bHi - bMid)
   const dJ = Math.max(0, fjHi - fjMed)
@@ -426,6 +453,9 @@ export function evaluateWay(
   slots = 2,
   opts: EstimateEtaOpts = {},
 ): Eta | undefined {
+  if (opts.estimationVersion !== "baseline") {
+    prior = prior.filter(o => o.id !== q.id && o.ended !== undefined && o.ended <= now)
+  }
   if (way === "kept") {
     const m = etaModel(prior, allTasks, q.project, undefined, { now })
     return estimateEta(q, qTasks, m, now, slots, opts)
