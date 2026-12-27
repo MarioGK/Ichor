@@ -256,13 +256,12 @@ export function ChatView({
       previousJump.current?.citeReq?.resolve("gone")
       jump.cancelInFlight()
       cancelInFlightUnread()
-      visit.placedSeqRef.current = visit.pendingPlaceSeqRef.current
       actions.clearHold()
       clearActiveHighlight()
       jump.clearJumpTimers()
     }
     previousJump.current = activeJump
-  }, [latestFreshId, activeJump, jump, actions, cancelInFlightUnread, visit])
+  }, [latestFreshId, activeJump, jump, actions, cancelInFlightUnread])
 
   useKeys([
     { key: "g", label: "Jump to next item needing you", group: "Chat", run: () => { if (!data.gold.length) return false; jump.jumpGold(data.gold[0]!) } },
@@ -308,7 +307,15 @@ export function ChatView({
         divider={latestFreshId} count={data.stream.length} first={data.stream[0]?.key} last={data.stream.at(-1)?.key}
         focus={activeJump && (activeJump.source !== "cite" || jump.citeVerified) ? activeJump.key : undefined}
         focusSeq={activeJump?.seq ?? 0} onReached={jump.onReached}
-        placeUnreadSeq={visit.placeUnreadSeq} placingUnread={placingUnread} onPlacedUnread={visit.onPlacedUnread}
+        messages={data.messages} historyBefore={data.historyBefore} hellos={slice.hellos}
+        visible={visit.visible} visibilitySeq={visit.visibilitySeq} placingUnread={placingUnread}
+        onResume={() => {
+          if (!activeJump) return
+          jump.cancelInFlight()
+          jump.setJumpFeedback(undefined)
+          activeJump.citeReq?.resolve("gone")
+          setActiveJump(undefined)
+        }}
         unreadCount={unreadCount} onUserScroll={visit.onUserScroll} onToEnd={visit.onToEnd}
         hasItems={data.itemEntries.length > 0} hasNewLine={Boolean(visit.visitLineKey)} touchCite={Boolean(actions.touchCiteSel)}
         overlay={
