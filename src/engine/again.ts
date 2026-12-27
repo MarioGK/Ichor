@@ -100,7 +100,8 @@ export type ReopenOpts = {
 export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   const q = fresh(quest)
   if (!q) return
-  clearLimits()
+  // Only the owner’s explicit retry resets provider and capacity limits.
+  if (opts.clearHelp) clearLimits()
   for (const t of tasksOf(q)) taskWaits.delete(t.id)
   goingState.delete(q.id)
   for (const k of [...fails.keys()]) if (k.includes(q.id)) fails.delete(k)

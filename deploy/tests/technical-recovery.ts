@@ -33,6 +33,10 @@ try {
     if (q.help?.state === "asked") save("message", { id: fixChatId(q.id, 3), at, project: q.project, from: "god", quest: q.id, asks: true, text: question })
     return q
   }
+  function context(q: Kept, status: string) {
+    const chat = get("message", fixChatId(q.id, 3))!
+    save("message", { ...chat, text: status + "\n" + chat.text })
+  }
   const check = (q: Kept) => {
     const next = current(q)
     assert.equal(next.state, "judging")
@@ -42,6 +46,7 @@ try {
     assert(!get("message", fixChatId(q.id, 3))?.asks)
   }
   const seven = make(7, review)
+  context(seven, "Quest 7’s Angel failed three more times, bringing the total to six. No specific cause was reported.")
   stuckTick(seven)
   stuckTick(seven)
   check(seven)
@@ -50,6 +55,7 @@ try {
       what: "twice", step: "judge", since: at, line: failure, key: "judge:twice", run: run(20),
       causes: ["answer", "answer"], reasons: [failure, failure],
     } } })
+  context(twenty, "Flash has failed five times without returning a verdict, including twice in the latest review.")
   slowWatchTick(() => {})
   check(twenty)
   assert.equal(current(twenty).tries, 2)
@@ -64,11 +70,16 @@ try {
     const sibling = save("task", { ...t, id: q.id + "-done", n: task + 1, state: "done", run: undefined, commit: q.commit })
     return { q, t, sibling }
   }
+  const { spent, atLimit } = await import("../../src/models.ts")
+  spent("codex/unrelated", "retry in 5 minutes")
   for (const { q, t, sibling } of [
     timeout(45, 8, worker),
     timeout(50, 5, "Can the original worker on a37-f57684 be confirmed terminal, with any unsaved edits preserved, before resuming only task 5? Quest 79 already covers the…"),
   ]) {
+    context(q, q.n === 45 ? "Quest 45: Eight of nine tasks are saved. Task 8 timed out without a pushed branch, and its worker still reported busy."
+      : "Quest 50: Four tasks are saved. Task 5 timed out during a confirmed Helium quota retry, with no pushed branch and its worker still marked busy.")
     stuckTick(q)
+    assert(atLimit("codex/unrelated"), "automatic retry lost unrelated quota")
     const queued = get("task", t.id)! as KeptTask
     assert.equal(current(q).state, "working")
     assert.equal(queued.state, "waiting")
@@ -108,6 +119,17 @@ try {
   ask(fresh, "Should we retry Flash or wait for the Angel verdict fix?")
   check(fresh)
   assert.equal(get("message", fixChatId(fresh.id, 3)), undefined)
+  const approval = make(24, "", { help: looking })
+  const note = save("message", { id: wakeNoteId(approval.id, 3), at, project: p.id, from: "you", text: "wake",
+    note: "open", wake: { quest: approval.id, n: 3 } })
+  assert(applyWakeAnswer(p, note, { fix: { do: "ask", text: "Retry Flash now?" }, reply: "Authorize the purchase?" }).ok)
+  stuckTick(current(approval))
+  assert.equal(current(approval).help?.state, "asked")
+  const capped = make(32, "", { help: { ...looking, total: 6 } })
+  const cappedNote = save("message", { ...note, id: wakeNoteId(capped.id, 3), wake: { quest: capped.id, n: 3 } })
+  assert(!applyWakeAnswer(p, cappedNote, { fix: { do: "repair", text: "Run tests" } }).ok)
+  assert.equal(current(capped).help?.total, 6)
+  const capQuestion = noRoom.replace("29", "33")
   const protect = make(9, "", { help: looking })
   ask(protect, "Should we retry Flash or approve a paid model for the Angel review?")
   assert.equal(current(protect).help?.state, "asked")
@@ -122,6 +144,9 @@ try {
     make(12, review, { judge: { ...run(12), ended: undefined } }),
     make(14, review, { pushed: at }), make(15, review, { why: "Merge failed" }),
     make(16, review, { help: { ...looking, state: "asked", question: review, reasons: [{ key: "answer", tries: 2 }] } }),
+    make(25, "Retry Flash now? This requires a $500 purchase."),
+    make(26, "Send me your backup. Retry Flash now?"),
+    make(33, capQuestion, { help: { ...looking, state: "asked", question: capQuestion, total: 6 } }),
     make(18, review + " Please approve the release."), make(19, review + " Delete the old work?"),
     make(17, review, { judge: { ...run(17), model: "other" } }),
   ]) {

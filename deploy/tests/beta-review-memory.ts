@@ -10,9 +10,15 @@ process.env.ICHOR_HOME = dir
 delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 try {
-  const { reserve, room } = await import("../../src/servers.ts")
+  const { reserve, room, reserveAnswer } = await import("../../src/servers.ts")
   const beta: Server = { id: "beta-gods", only: "gods", on: true, ssh: null,
     load: { at: Date.now(), online: true, cores: 6, load1: 1, totalGb: 2.9, freeGb: 2.4, diskGb: 80 } }
+  const { save } = await import("../../src/store.ts")
+  save("server", beta)
+  const first = reserveAnswer(beta, "first")
+  assert(first)
+  assert.equal(reserveAnswer(beta, "second"), undefined)
+  first()
   const worker = { ...beta, id: "delta", only: undefined }
   assert(room(beta) > 0)
   assert.equal(room(beta, undefined, { agents: 1, fresh: 0, memoryPending: 0, siblings: 0 }), 0, "An older turn may still reach peak memory")
@@ -24,9 +30,13 @@ try {
   const tight = { ...beta, load: { ...beta.load!, freeGb: 1.5 } }
   assert.equal(room(tight), 0)
   assert(room({ ...worker, load: tight.load }) > 0)
+  const deployed = { ...beta, load: { ...beta.load!, freeGb: 4.6, totalGb: 4.9 } }
+  assert(room(deployed, undefined, { agents: 1, fresh: 0, memoryPending: 0, siblings: 0 }) > 0)
+  assert.equal(room(deployed, undefined, { agents: 2, fresh: 0, memoryPending: 0, siblings: 0 }), 0)
   const larger = { ...beta, load: { ...beta.load!, freeGb: 5, totalGb: 8 } }
   const release = reserve(beta.id)
-  assert(room(larger) > 0)
+  assert.equal(room(larger), 0, "A second pending provider needs 3.5 GiB above the reserve")
+  assert(room({ ...larger, load: { ...larger.load, freeGb: 5.2 } }) > 0)
   release()
   console.log("One pending review fits a 3 GB home. A larger home can run two. Worker capacity is unchanged.")
 } finally {

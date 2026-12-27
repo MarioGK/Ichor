@@ -278,6 +278,7 @@ function wrapWebKit(handle: PageHandle): Driver {
 
 const OBSERVER_SCRIPT = `
   window.__captionEvents = [];
+  window.__maxCaptions = 0;
   window.__effectStarts = [];
   const recordNode = node => {
     if (!(node instanceof HTMLElement)) return;
@@ -286,6 +287,7 @@ const OBSERVER_SCRIPT = `
       window.__effectStarts.push({ t: performance.now(), name: node.dataset.name || "", quest: node.dataset.quest || "" });
     }
     if (isCaption) {
+      window.__maxCaptions = Math.max(window.__maxCaptions, document.querySelectorAll("[data-effect-caption]").length);
       const r = node.getBoundingClientRect();
       window.__captionEvents.push({
         t: performance.now(),
@@ -512,17 +514,17 @@ async function runScenario(
 
     // Collect caption telemetry on primary run (and check presence everywhere)
     const telemetry = await driver.eval<{
+      maxCaptions: number
       captions: { t: number; text: string; moment: string; quest: string; isDataAttr: boolean; rect: { x: number; y: number; w: number; h: number } }[]
       starts: { t: number; name: string; quest: string }[]
-    }>(`({ captions: window.__captionEvents || [], starts: window.__effectStarts || [] })`)
+    }>(`({ maxCaptions: window.__maxCaptions, captions: window.__captionEvents || [], starts: window.__effectStarts || [] })`)
 
     const dataAttrCaptions = telemetry.captions.filter(c => c.isDataAttr)
     if (dataAttrCaptions.length > 0) report.captionContract.sawDataEffectCaption = true
     if (telemetry.captions.some(c => c.moment.length > 0)) report.captionContract.sawDataMoment = true
     if (telemetry.captions.some(c => c.quest.length > 0)) report.captionContract.sawDataQuest = true
-    if (telemetry.captions.length >= 2) {
-      report.captionContract.simultaneousObserved = Math.max(report.captionContract.simultaneousObserved, telemetry.captions.length)
-    }
+    report.captionContract.simultaneousObserved = Math.max(report.captionContract.simultaneousObserved, telemetry.maxCaptions)
+    need(telemetry.maxCaptions === 1, `${tag} expected one floating caption at a time, saw ${telemetry.maxCaptions}`)
     const gaps: number[] = []
     for (let i = 1; i < telemetry.starts.length; i++) {
       gaps.push(Math.round(telemetry.starts[i]!.t - telemetry.starts[i - 1]!.t))

@@ -64,7 +64,7 @@ if (!phase) {
       assert.equal(s.id, launch.server)
       assert.equal(p.id, "p")
       assert.equal(launch.model, flash)
-      return uncertain ? undefined : accepted().find(r => r.branch === launch.branch) ?? null
+      return uncertain ? (probes === 1 ? undefined : null) : accepted().find(r => r.branch === launch.branch) ?? null
     },
     look: async (run: Run) => {
       const id = current().reading![0]!
@@ -133,6 +133,9 @@ if (!phase) {
     assert.equal(probes, 1)
     assert.ok(current().godWait?.notes.includes(timed.id))
     assert.equal(accepted().length, 1)
+    await overlap() // The thread listing may still be empty after submission.
+    assert.equal(accepted().length, 1)
+    assert.equal(current().reading, undefined)
     const ordinary = wish(current(), { text: "Explain this workspace's name", by: "owner" })
     await overlap()
     assert.deepEqual(current().reading, [ordinary.id])

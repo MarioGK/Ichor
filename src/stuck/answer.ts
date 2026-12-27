@@ -10,7 +10,7 @@ import { all, get, save } from "../store.ts"
 import type { Message, Project, QuestHelp } from "../types.ts"
 import { checkWaitChain } from "../wait-chain.ts"
 import { applySlowCaseAnswer, applyTwiceCaseAnswer } from "./answer-cases.ts"
-import { bumpReasons, isCaseStillActive, reasonKey, sameReason } from "./reasons.ts"
+import { bumpReasons, isCaseStillActive, onQuestStuck, reasonKey, sameReason } from "./reasons.ts"
 import {
   activeCaseOf,
   askIchorFault,
@@ -65,7 +65,9 @@ export function applyWakeAnswer(
   const fix = raw as RawFix
   const replyRaw = typeof a.reply === "string" ? a.reply : ""
 
-  if (fix.do === "ask" && technicalRecovery(q, clean(fix.text, 10_000) || replyRaw)) return { ok: true }
+  const question = typeof fix.text === "string" ? fix.text.trim() : ""
+  if (fix.do === "ask" && (!question || !replyRaw.trim() || question === replyRaw.trim())
+    && technicalRecovery(q, question || replyRaw)) return { ok: true }
 
   if (hCase) {
     return hCase.what === "twice"
@@ -80,7 +82,7 @@ export function applyWakeAnswer(
   const fixText = hide(clean(fix.text, 10_000))
   const wakeN = m.wake.n
   if (action === "ichor") return askIchorFault(p, q, wakeN, m.id, fixText)
-  if (q.help.mustAsk && action !== "ask") {
+  if (action !== "ask" && (q.help.mustAsk || onQuestStuck(q, inferStuckCause(q)).mustAsk)) {
     return { ok: false, why: 'Repair limit reached; only "ask" is allowed.' }
   }
 

@@ -23,10 +23,23 @@ const flashWords = new Set(`should can could we i quest remain stay on hold unti
   fixed or retry later s fix verified then mandatory angel with existing work preserved wait for verdict now again
   to be this a deepseek`.split(/\s+/))
 
+// Validate context too. Old chat cards can include a factual status line or
+// a clipped status after the question. Unknown text stays in the Inbox.
+const contextWords = new Set(`quest s angel failed three more times including the latest retry bringing total to six no specific
+  cause was reported flash has five without returning a an verdict twice in review eight of nine tasks are saved task timed out
+  pushed branch and its worker still busy four during confirmed helium quota with marked`.split(/\s+/))
+function statusOnly(text: string) {
+  return !/[^a-z0-9’'.,:\s]/.test(text) && !text.match(/[a-z]+/g)?.some(word => !contextWords.has(word))
+}
+
 function technicalQuestion(text: string, worker: KeptTask | undefined) {
   const parts = text.toLowerCase().split("?")
   if (parts.length !== 2 || /\b(?:approv\w*|authoriz\w*|release|deploy|pay|spend|delete|discard|access|password|token|key|secret|permission)\b/i.test(text)) return false
-  const question = parts[0]!.split(/[.!]\s+/).at(-1)!.trim()
+  const tail = parts[1]!.trim()
+  if (tail && (!worker || !/^(?:its last recorded|quest \d+ already covers the)…$/.test(tail))) return false
+  const prefix = parts[0]!.trim().split(/[.!]\s+/)
+  const question = prefix.pop()!
+  if (!prefix.every(statusOnly) || /[^a-z0-9’',.\s-]/.test(question)) return false
   const clean = (worker ? question.replace(worker.run!.server.toLowerCase(), "") : question).replace(/\bq\d+\b/g, "")
   const words = worker ? workerWords : flashWords
   if (clean.match(/\p{L}+/gu)?.some(word => !words.has(word))) return false
@@ -76,6 +89,7 @@ export function technicalRecovery(q: Kept, text?: string, capacity = false): boo
   if (text === undefined && (wake || get("message", fixChatId(q.id, h.n)))) return false
   if (wake && !matchesWake(wake, q, h.n)) return false
   const chat = get("message", fixChatId(q.id, h.n))
+  if (chat && !capacity && (!text || !chat.text.endsWith(text) || !technicalQuestion(chat.text, worker))) return false
   if (chat && (chat.project !== p.id || chat.quest !== q.id || chat.from !== "god" || !chat.asks || chat.to
     || all("message").some(m => m.project === p.id && m.from === "you" && (m.projectAnswerTo === chat.id || m.re?.message === chat.id)))) return false
 

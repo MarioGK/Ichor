@@ -269,6 +269,7 @@ export function stuckTick(q: Quest): void {
   if (!chat?.asks || chat.text !== help.question || chat.project !== cur.project || chat.quest !== cur.id ||
     chat.from !== "god" || chat.to || help.case || help.pending || help.mustAsk ||
     all("message").some(m => m.project === cur.project && m.from === "you" && (m.projectAnswerTo === chat.id || m.re?.message === chat.id))) return
+  if (onQuestStuck(cur, inferStuckCause(cur)).mustAsk) return
   if (technicalRecovery(cur, help.question, true)) return
   save("quest", { ...cur, help: { ...help, n: nextWakeN(cur), state: "looking", question: undefined } })
   save("message", { ...chat, asks: false })

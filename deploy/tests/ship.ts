@@ -179,6 +179,22 @@ exec "$BUN_BIN" "$TSC" "$@"
   assert.equal(pass.sha, tip(work))
   assert.equal(tip(origin), pass.sha)
   assert.deepEqual(readFileSync(join(home, "attempts"), "utf8").trim().split("\n"), [pass.sha, pass.sha])
+  // A resolved integration already includes main. Replaying local patches
+  // would discard its resolution or reintroduce a conflict.
+  git(other, "pull", "--ff-only")
+  write("src/shared.ts", "export const value = 1\n")
+  git(work, "add", ".")
+  git(work, "commit", "-m", "Local change")
+  writeFileSync(join(other, "src/shared.ts"), "export const value = 2\n")
+  git(other, "add", ".")
+  git(other, "commit", "-m", "Concurrent change")
+  git(other, "push", "origin", "main")
+  git(work, "fetch", "origin")
+  git(work, "merge", "-X", "ours", "--no-edit", "origin/main")
+  const integrated = tip(work)
+  assert.equal(ship().status, 0)
+  assert.equal(tip(origin), integrated)
+  console.log("Shipped the verified merge without replaying its resolved conflicts.")
   console.log(`Rejected ${rebased} after rebase. Pushed checked commit ${pass.sha}.`)
 } finally {
   rmSync(home, { recursive: true, force: true })
