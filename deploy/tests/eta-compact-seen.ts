@@ -7,7 +7,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { findChromium, serveModule, withPage } from "../page-kit.ts"
-import { etaSeenRef } from "../../src/web/eta-seen.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -15,6 +14,12 @@ function need(ok: unknown, what: string): asserts ok {
 
 const REPO = resolve(import.meta.dir, "../..")
 const read = (path: string) => readFileSync(join(REPO, path), "utf8")
+
+need(
+  await Bun.file(new URL("../../src/web/eta-seen.ts", import.meta.url)).exists(),
+  "src/web/eta-seen.ts must exist",
+)
+const { etaSeenRef } = await import("../../src/web/eta-seen.ts")
 
 const boardSrc = read("src/web/game/board/quest-card.tsx")
 const partsSrc = read("src/web/game/board/card-parts.tsx")
