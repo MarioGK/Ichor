@@ -349,10 +349,16 @@ export function PeopleView({
   return <Section wide>
     <Own s={S.people} p={p} role={viewRole}>
       <div className="people-guide">
-        <p><strong>Shared history:</strong> Everyone here sees the same chat from the first message and the same quests.</p>
-        <p><strong>Member:</strong> Works on shared quests here, with no keys or access to other Gods.</p>
-        <p><strong>Project Owner:</strong> Member access, plus answering all project questions alongside the global owner (including sensitive questions), approving releases, and managing Members here (inviting, removing, and cancelling Member invitations).</p>
-        <p><strong>Global owner only:</strong> Only the permanent global owner assigns, changes, or removes Owners. The permanent global owner cannot be demoted or removed.</p>
+        <p className="people-guide-summary">Owners answer all questions including sensitive ones, approve releases and manage Members.</p>
+        <details className="people-guide-details">
+          <summary>Role details</summary>
+          <div className="people-guide-more">
+            <p><strong>Shared history:</strong> Everyone here sees the same chat from the first message and the same quests.</p>
+            <p><strong>Member:</strong> Works on shared quests here, with no keys or access to other Gods.</p>
+            <p><strong>Project Owner:</strong> Includes Member access, inviting or removing Members, and cancelling Member invitations—scoped to this project only.</p>
+            <p><strong>Global owner only:</strong> Only the global owner can invite, assign, change, or remove Owners. The global owner is permanent and cannot be demoted or removed.</p>
+          </div>
+        </details>
       </div>
       {actionError && <p className="st-note" data-bad="" role="alert">{actionError}</p>}
       <ul className="st-list people-section">
@@ -374,11 +380,9 @@ export function PeopleView({
               <span className="people-name-row">
                 <b>{r.name || "Somebody"}{r.id === liveMe?.id && " (you)"}</b>
               </span>
-              {(r.isGlobalOwner || r.email || r.isHere) && <span className="people-meta">
-                {r.isGlobalOwner && <span className="people-meta-note">Permanent global owner</span>}
+              {(r.email || r.isHere) && <span className="people-meta">
                 {r.email && <span className="people-email">{r.email}</span>}
                 {r.isHere && <span className="people-presence"><span className="people-presence-dot" aria-hidden="true" />Here now</span>}
-                {r.isGlobalOwner && <span className="people-meta-note">Cannot be demoted or removed</span>}
               </span>}
             </span>
             {(editableRole || roleLabel) && <div className="people-role-col">
@@ -414,7 +418,7 @@ export function PeopleView({
                     }}
                   >{label}</button>
                 })}
-              </div> : <Tag tone={r.role === "owner" ? "wait" : "calm"} shape="none">{r.isGlobalOwner ? "Owner · Permanent" : roleLabel}</Tag>}
+              </div> : <Tag tone={r.role === "owner" ? "wait" : "calm"} shape="none">{r.isGlobalOwner ? <>Owner · Permanent<span className="sr-only"> global owner, cannot be demoted or removed</span></> : roleLabel}</Tag>}
             </div>}
             {removable ? <div className="people-remove">
               <Button
