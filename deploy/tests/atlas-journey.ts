@@ -62,6 +62,7 @@ try {
       assert.ok(btnErr < 1.5, `quest target feet drift ${btnErr.toFixed(2)}px at ${where}`)
       const members = await memberFootErrors()
       assert.ok(members.length > 0, `expected visible travelers at ${where}`)
+      assert.equal(new Set(members.map(m => m.pct)).size, members.length, `distinct road positions at ${where}`)
       for (const m of members) {
         assert.ok(Number.isFinite(m.pct), `missing data-foot for ${m.role} at ${where}`)
         assert.ok(m.err < 1.5, `${m.role} feet drift ${m.err.toFixed(2)}px at ${where}`)
@@ -182,7 +183,7 @@ try {
     assert.equal(await page.eval(companions), 0)
     assert.equal(await position(), built)
     live.change("task", "t1-1", { state: "running" })
-    live.change("quest", "q1", { state: "working", round: 2 })
+    live.change("quest", "q1", { state: "working" })
     await page.waitFor(`${party}.dataset.state === 'working'`)
     await Bun.sleep(400)
     assert.equal(await position(), built, "no backtracking on retries")
@@ -218,9 +219,10 @@ try {
     await page.tap(await point())
     await page.waitFor(`!${tip}`)
     console.log("Six distinct builder rows", rows.join(", "), "and a Leader alongside six of nine workers")
+    const beforeBlock = await position()
     live.change("quest", "q1", { state: "stuck" })
     await page.waitFor(`${party}.dataset.state === 'stuck' && ${party}.hasAttribute('data-held')`)
-    assert.equal(await position(), built, "blocked party stayed put")
+    assert.equal(await position(), beforeBlock, "blocked party stayed put")
     await waitingParty("blocked")
 
     // Complete build tasks and enter Angel review at the Cathedral.
@@ -230,7 +232,10 @@ try {
     await assertAllFeet("review leg")
 
     // Failed review returns work to the party on the repair leg.
-    live.change("quest", "q1", { state: "working", round: 3 })
+    live.change("quest", "q1", {
+      state: "working", round: 2, judge: undefined,
+      events: [{ what: "back", at: Date.now(), n: 1, cause: "fault" }],
+    })
     live.change("task", "t1-1", { state: "running", run: run("repair-1") })
     await page.waitFor(`${party}.dataset.leg === 'repair'`, { label: "repair leg after failed review" })
     await assertAllFeet("repair leg")
