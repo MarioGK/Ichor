@@ -1,5 +1,6 @@
 import { localNumber } from "../conversation-target.ts"
 import { mentioned, validSource, validTurn } from "./targets.ts"
+import { applyGodTidy } from "./tidy.ts"
 import { todoScope } from "./todo-review.ts"
 import { isOwnerNote, parseAnswers } from "../decide.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "../habits.ts"
@@ -36,6 +37,7 @@ import {
   freshAt,
   guest,
   HOPS,
+  isGodTidy,
   isShared,
   MAX_READ_TURNS,
   MAX_SAVE_RETRIES,
@@ -236,6 +238,10 @@ export function applyStep(
   }
   if (!original.length || !validTurn(p, turn) || original.some(m => !validSource(p, m))
     || notes.some(m => m.project !== p.id || !turn.notes.includes(m.id))) return reject()
+  if (original.some(isGodTidy)) {
+    if (original.length !== 1 || notes.length !== 1) return reject()
+    return applyGodTidy(p, original[0]!, a, turn, now)
+  }
   if (notes.some(m => m.questChat !== undefined) || original.some(m => m.questChat !== undefined)) {
     return applyQuestChat(p, notes, a, run, turn)
   }
