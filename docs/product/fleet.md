@@ -63,7 +63,7 @@ With at least two builders approaching checks, no open workshop and no awake ren
 
 An idle workspace can release account memory for another after 30 seconds. Disks and credentials stay separate. In adaptive mode, the idle window for a quiet workspace is capped at two minutes. Pending checks can extend it. Normal sleep still protects active work and saves changes as described above.
 
-Compare owned utilization, rental starts, rental runtime and completion times for identical workloads in the [placement benchmark](../../deploy/tests/rent-placement-benchmark.ts). Check [rental lifecycle and recovery](../../deploy/tests/rent-life.ts) separately.
+For identical workloads, compare owned utilization, rental starts, rental runtime and completion times. Check [mixed worker placement](../../deploy/tests/worker-placement.ts) and [rental lifecycle and recovery](../../deploy/tests/rent-life.ts).
 
 The [relay](../../src/relay.ts) scopes Git and provider access. Treat a connected rental as having network access. **Terminal & logs** runs short commands in a fresh shell on an awake machine. Only the requesting owner session gets output. Commands can change files, so keep credentials out of them.
 
