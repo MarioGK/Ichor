@@ -441,7 +441,12 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
       if (!s.owned?.has(p.id)) return base
       const current = get("project", p.id)
       if (!current?.members?.includes(s.me.id) || !current.owners?.includes(s.me.id)) return base
-      return { ...base, projectOwner: true, owners: current.owners.filter(id => current.members?.includes(id)), ...pick(current, "expected") } as Project
+      // A stale grant must never disclose an address outside the visible invitations.
+      const expectedOwners = current.expected?.filter(email => current.expectedOwners?.includes(email))
+      return {
+        ...base, projectOwner: true, owners: current.owners.filter(id => current.members?.includes(id)),
+        ...pick(current, "expected"), ...(expectedOwners?.length && { expectedOwners }),
+      } as Project
     }
     case "quest": {
       const q = doc as Quest

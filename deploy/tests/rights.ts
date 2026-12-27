@@ -97,6 +97,7 @@ try {
 
   // 1. What they are sent.
   quiet("The start", hello)
+  need(!/"(owners|expected|expectedOwners|peopleRev|projectOwner)":/.test(JSON.stringify(hello.docs.project)), "Member received People management fields")
   const ids = (k: string) => (hello.docs[k] as { id: string }[]).map(d => d.id).sort().join()
   for (const [k, want] of Object.entries({ project: "harbor", quest: "h1,h2,h3,h4,h5,h6", task: "th", leader: "lh", tavern: "vh", habit: "", routine: "", schedule: "", media: "mh", settings: "", message: "mr", user: "mem,owner", server: "delta,rented-1" }))
     need(ids(k) === want, `A member gets ${k}: ${ids(k)} instead of ${want}`)
@@ -117,7 +118,7 @@ try {
 
   // 3. Orders of the owner are refused, whatever is in them.
   for (const [order, right] of Object.entries(ORDERS)) if (right.who === "owner") await mem.refused(order, { id: "harbor", project: "harbor" }, ONLY)
-  for (const x of [{ push: "alone" }, { url: "https://example.invalid/x.git" }, { branch: "x" }, { live: "" }, { archived: true }, { routing: "do it" }, { members: ["out"] }, { owners: ["mem"] }, { peopleRev: 0 }]) await mem.refused("project", { id: "harbor", ...x }, ONLY)
+  for (const x of [{ push: "alone" }, { url: "https://example.invalid/x.git" }, { branch: "x" }, { live: "" }, { archived: true }, { routing: "do it" }, { members: ["out"] }, { owners: ["mem"] }, { expectedOwners: ["waiting@example.invalid"] }, { peopleRev: 0 }]) await mem.refused("project", { id: "harbor", ...x }, ONLY)
   await mem.refused("project", { url: "https://example.invalid/new.git" }, ONLY)
   await mem.refused("leader", { id: "lh", archived: true }, ONLY)
   await mem.refused("rent.console", { id: "rented-1", action: "command", command: "pwd" }, ONLY)
@@ -325,13 +326,13 @@ try {
   const view = await promoted.until("No project Owner session", m => m.docs && m)
   // Pending invitations belong only in the managed project's People data.
   const { expected, owners, ...publicProject } = view.docs.project[0]
-  if (expected) deepStrictEqual(expected, ["waiting@example.invalid"])
-  if (owners) deepStrictEqual(owners.slice().sort(), ["mem", "out"])
+  deepStrictEqual(expected, ["waiting@example.invalid"])
+  deepStrictEqual(owners.slice().sort(), ["mem", "out"])
   const outsidePeople = { ...view, docs: { ...view.docs, project: [publicProject] } }
   quiet("Project Owner", outsidePeople)
   need(view.me.role === "member" && view.home === undefined, "Project ownership granted global access")
   deepStrictEqual(view.docs.project.map((p: any) => p.id), ["harbor"])
-  const privateFields = /"(owners|peopleRev)":/
+  const privateFields = /"(owners|expectedOwners|peopleRev)":/
   need(!privateFields.test(JSON.stringify(outsidePeople)), "Role metadata leaked on reconnect")
   const demote = { ...grant, user: "out", role: "member", peopleRev: 3 }
   await promoted.refused("people.role", demote, ONLY)
