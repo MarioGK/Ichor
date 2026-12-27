@@ -29,6 +29,8 @@ import { QuestOrders } from "./orders.tsx"
 import { PartsMap } from "./parts-map.tsx"
 import { QuestLeft, QuestNow, QuietDevLine, type DevChip } from "./pulse.tsx"
 import { StepBreakdown } from "./shared.tsx"
+import { questSummary } from "./summary.ts"
+import { QuestSummary } from "./summary.tsx"
 
 export function QuestActiveView({
   mainRef,
@@ -192,6 +194,7 @@ export function QuestActiveView({
   const rejectPlan = canAct && q.state === "asking" && canRejectQuest(q)
   const hasPulse = !isGoLive && (glance.now.length > 0 || glance.left.length > 0)
   const hasBattlefield = showFight || tasks.length > 0 || !!proofSection
+  const liveSummary = questSummary({ q, tasks, glance, status, guest, connected })
   const answeringHelp = canAct && !guest && hasHelpAnswer(q)
   const ordersProps = {
     q, status, youMoves: answeringHelp ? undefined : isGoLive ? goLiveMoves : glance.you?.moves, tell, canAct,
@@ -245,17 +248,21 @@ export function QuestActiveView({
                 })()}
               </div>
             </div>
+            <QuestSummary q={q} tasks={tasks} glance={glance} status={status} guest={guest} connected={connected} shown={[q.title]} variant="hud" />
             {(() => {
               const firstLine = q.state !== "paused" && (isFirst || isMovedUp) && status.group === "wait" ? status.now : undefined
               const rawWhy = firstLine ?? glance.why
               if (!rawWhy) return null
               const reason = angelWords(rawWhy)
               const whyText = questEta && !firstLine ? reason.replace(/,\s*which is live in [^.]+\.?$/i, ".") : reason
-              if (!firstLine && canAct && glance.you) {
-                if (q.state === "asking") return null
-                const youNorm = normProse(angelWords(glance.you.text))
+              if (!firstLine) {
                 const whyNorm = normProse(whyText)
-                if (youNorm.includes(whyNorm) || whyNorm.includes(youNorm)) return null
+                if (whyNorm && (whyNorm === normProse(liveSummary.blocker) || whyNorm === normProse(liveSummary.progress))) return null
+                if (canAct && glance.you) {
+                  if (q.state === "asking") return null
+                  const youNorm = normProse(angelWords(glance.you.text))
+                  if (youNorm.includes(whyNorm) || whyNorm.includes(youNorm)) return null
+                }
               }
               return <p className="gq-why-banner" data-tone={effectiveTone} data-first-sentence={(isFirst || isMovedUp) ? "true" : undefined} {...questCiteAttr(q, { part: "why", where: `${qBase}, status`, disabled: citeDisabled })}>{whyText}</p>
             })()}
