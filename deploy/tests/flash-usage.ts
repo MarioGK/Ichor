@@ -4,17 +4,17 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { API_FLASH, FLASH_ANGEL, OPEN_CODE_FLASH } from "../../src/model-list.ts"
 import type { Happened, Project } from "../../src/types.ts"
-import {
+import type { FlashUsageFixture, FlashUsageQuest, FlashUsageReport } from "../flash-usage.ts"
+
+ok(await Bun.file(new URL("../flash-usage.ts", import.meta.url)).exists(), "The Flash worker usage report must be available")
+const {
   analyzeFlashUsage,
   collectFromApi,
   formatFlashUsageReport,
   parseDurationMs,
   parseTimestampMs,
   runCli,
-  type FlashUsageFixture,
-  type FlashUsageQuest,
-  type FlashUsageReport,
-} from "../flash-usage.ts"
+} = await import("../flash-usage.ts")
 
 const H = 60 * 60 * 1000
 const M = 60 * 1000
