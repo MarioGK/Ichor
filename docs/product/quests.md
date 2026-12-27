@@ -25,6 +25,8 @@ The [stage strip](../../src/web/game/quest/journey.tsx) shows the current step a
 | `stuck` | Read the diagnosis and [recovery options](recovery.md) before retrying. |
 | `stopped` | Work has ended. Check the reason and permissions before starting again. |
 
+When one part stalls a quest, **Try again** or adding instructions keeps [other running tasks and checks](../../src/engine/again.ts) and their [open questions and pending replies](../../src/engine/retry-flight.ts). Ichor checks the original worker before replacing a pending launch. If a replan timed out during launch, the Leader resumes first, even when tasks from the previous plan are still listed. See the [retry checks](../../deploy/tests/worker-retry.ts).
+
 A [new request](../../src/god/notes.ts), a finished task or a [change of stage](../../src/engine/record.ts) wakes the engine. It checks the normal queue, file locks and approvals before continuing. Repeated status updates leave the timer alone. See the [wakeup test](../../deploy/tests/quest-wakeup.ts) and [request-to-live benchmark](../../deploy/trials/wish-to-live.ts), which runs the production scheduler locally with simulated model replies and deployment.
 
 ## How the plan changes

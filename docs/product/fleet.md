@@ -27,6 +27,8 @@ Run the [startup memory checks](../../deploy/tests/startup-memory.ts) with `bun 
 
 ## Automatic agent setup
 
+The [worker feed](../../src/hear.py) times load readings from a timestamp sent by [Ichor](../../src/hear.ts) and elapsed time on the worker. A small difference between the two clocks no longer makes a connected worker appear away. Delayed readings still expire and a failed T3 health check still makes the machine unavailable. Verify [a worker with a faster clock](../../deploy/tests/hear.ts) and [stale readings](../../deploy/tests/startup-memory.ts).
+
 Owners can open **Servers → Add server** and enter a short name and, if different, the SSH destination. Ichor [installs the agent automatically](../../src/agents/machine-auto.ts) on enabled SSH and local workers, including the dedicated God server. SSH setup needs a reachable HTTPS Ichor address and a non-root account with Bun and curl. Disconnected agents get time to reconnect with their existing key. On failure, Ichor shows the reason, keeps the shell available and retries with increasing delays up to five minutes. Rentals use their own setup when they wake.
 
 **Who joined** identifies automatic setups. **Take the key back** disconnects the agent and stops automatic pairing for that server. The owner can use **Pair again** to restore access. For a machine without SSH, use **Add server → Pair without SSH** and run its one-time command there. Verify [setup and retry safeguards](../../deploy/tests/agent-auto.ts) and the [phone flow](../../deploy/tests/skills-page.ts).
@@ -36,6 +38,8 @@ Owners can open **Servers → Add server** and enter a short name and, if differ
 Ichor follows agent activity and falls back to direct thread lookups when its server feed is unavailable or disagrees. For a native T3 move, verify the linked destination is the dedicated environment. A handoff gives the imported conversation a new ID. [Adoption](../../src/god-handoff.ts) checks the old God lane, matching branch and imported thread before updating the saved link. A matching title alone is insufficient. Check both owner and member lanes before retrying a move.
 
 Cleanup settles finished Ichor threads and removes work folders only when their contents are safely saved elsewhere. Inspect the remaining items on the quest before removing anything manually.
+
+When a task resumes, the [worker command](../../src/servers.ts) keeps its login environment and reports the result of [saved work pickup](../../src/park.ts). A failing shell logout hook cannot turn a successful pickup into a retry. The [login shell regression](../../deploy/tests/worker-login.ts) checks that command failures still reach Ichor.
 
 Before sleep, Ichor [checks each unsaved file version](../../src/park.ts) for keys. A warning keeps the disk for recovery. On a machine with a save warning and an outdated image or size, **Wake now** retries the backup without accepting jobs, then sleeps. After a successful retry the disk stays until normal expiry. Only the exact reviewed redaction examples in Ichor’s smoke test are recognized as test data. [Backup tests](../../deploy/tests/park-secrets.ts) verify that new matches, including those in earlier commits, stop the upload.
 
