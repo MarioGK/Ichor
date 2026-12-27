@@ -21,6 +21,10 @@ export function providerWait(signal: Retry) {
 }
 
 export function blockedWait(claim: Recovery, detail: string) {
+  if (claim.stop === "denied") {
+    if (claim.why.includes("runtime_mode_escalation_denied")) return claim.why
+    if (detail.includes("runtime_mode_escalation_denied")) return [claim.providerWhy, detail].filter(Boolean).join(" ")
+  }
   const stop = claim.stop === "denied" ? "Interruption denied (runtime_mode_escalation_denied)." :
     claim.stop === "unconfirmed" ? "Interruption unconfirmed." : ""
   return [claim.providerWhy, stop, detail].filter(Boolean).join(" ")
