@@ -1,6 +1,7 @@
-/** Real offscreen Inbox updates with an open draft. See also caption-position.ts. */
+/** Real visible and offscreen Inbox updates with an open draft. See also caption-position.ts. */
 import assert from "node:assert/strict"
 import { mkdirSync } from "node:fs"
+import { MOMENT_INFO } from "../../src/web/effects/types.ts"
 import { fakeLive, god, leader, quest } from "../fake-live.ts"
 import { findChromium, withPage } from "../page-kit.ts"
 
@@ -21,9 +22,9 @@ await withPage(async page => {
     const live = await fakeLive({
       project: [god("Lantern")], leader: [leader("Ash", "Lantern")],
       quest: [
-        ...["Beacon", "Harbour", "Juniper", "Kestrel"].map((title, i) =>
-          quest(i + 1, "Lantern", i === 1 ? "judging" : "working", { title, hero: "Ash" })),
-        ...Array.from({ length: 8 }, (_, i) => quest(51 + i, "Lantern", "working", {
+        ...["Beacon", "Juniper", "Kestrel"].map((title, i) =>
+          quest(i + 1, "Lantern", "working", { title, hero: "Ash" })),
+        ...Array.from({ length: 8 }, (_, i) => quest(51 + i, "Lantern", i === 0 ? "judging" : "working", {
           title: "Weekly report " + (i + 1), questions: [{
             id: "report" + i, n: 1, thread: "thread" + i, server: "test", who: "leader", kind: "asked", state: "open", at: Date.now()-60000+i,
             parts: [{ text: "Which format?", choices: ["Markdown", "Text"] }, { text: "What should we call the report?", choices: [] }],
@@ -41,6 +42,9 @@ await withPage(async page => {
       const layout = '[".ib-page",".mn-phonebar",".ib-item"].map(s=>{const r=document.querySelector(s)?.getBoundingClientRect();return r&&[r.x,r.y,r.width,r.height]})'
       const initial = await page.eval(layout)
       await page.eval('Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false}); dispatchEvent(new Event("blur"))')
+      // Replay both the card being answered and a quest absent from the Inbox.
+      assert(await page.eval(`editor.closest(".ib-item").dataset.quest === "q51" && editor.getBoundingClientRect().top < innerHeight`))
+      live.change("quest", "q51", finding)
       live.change("quest", "q1", finding)
       await Bun.sleep(350)
       assert(await page.eval('!document.querySelector(".effect-scene, [data-effect-caption]")'))
@@ -51,14 +55,19 @@ await withPage(async page => {
         console.log(width,"before",await page.eval('[!!document.querySelector(".effect-scene"),document.querySelector("[data-effect-caption]")?.innerText]'))
         continue
       }
-      const verify = async (name: string, title: string, id: number) => {
-        await page.waitFor(`document.querySelector('[data-effect-caption][data-moment="${name}"] canvas')`, { timeout: 18000 })
+      assert(await page.eval('!document.querySelector(".effect-scene")'), "a visible Inbox card must not launch a separate animation")
+      const verify = async (name: "wound" | "back" | "stuck", title: string, id: number) => {
+        await page.waitFor(`document.querySelector('[data-effect-caption][data-moment="${name}"][data-quest="q${id}"] canvas')`, { timeout: 18000 })
         await Bun.sleep(350)
-        const details = await page.eval<{ text: string; size: number[]; count: number; blocked: boolean; dim: boolean; draft: boolean; fits: boolean; moving: boolean }>(`(() => {
+        const details = await page.eval<{ text: string; label: string; size: number[]; count: number; blocked: boolean; dim: boolean; draft: boolean; fits: boolean; moving: boolean }>(`(() => {
           const c=document.querySelector("[data-effect-caption]"), a=c.querySelector("canvas"), r=c.getBoundingClientRect()
-          const f=editor.getBoundingClientRect(), b=a.getBoundingClientRect()
-          return { text:c.innerText,size:[b.width,b.height],count:document.querySelectorAll("[data-effect-caption]").length,
-            blocked:getComputedStyle(a).pointerEvents!=="none" || (r.top<f.bottom&&r.bottom>f.top&&r.left<f.right&&r.right>f.left),
+          const b=a.getBoundingClientRect()
+          const overlaps=[...document.querySelectorAll(".ib-page :is(button, input, textarea, select, summary, :focus), .mn-phonebar")].some(el=>{
+            const f=el.getBoundingClientRect()
+            return f.width && f.height && r.top<f.bottom && r.bottom>f.top && r.left<f.right && r.right>f.left
+          })
+          return { text:c.innerText,label:c.querySelector("strong")?.innerText,size:[b.width,b.height],count:document.querySelectorAll("[data-effect-caption]").length,
+            blocked:getComputedStyle(a).pointerEvents!=="none" || overlaps,
             dim:!!document.querySelector(".effect-scene") || getComputedStyle(document.querySelector(".ib-page")).opacity!=="1",
             draft:document.activeElement===editor && editor.value==="keep this draft" && editor.selectionStart===5 && editor.selectionEnd===9,
             fits:r.left>=0 && r.top>=0 && r.right<=innerWidth && r.bottom<=visualViewport.height && c.scrollWidth<=c.clientWidth,
@@ -66,6 +75,7 @@ await withPage(async page => {
         })()`)
         console.log(width, name, JSON.stringify(details))
         assert.equal(details.count, 1)
+        assert.equal(details.label, MOMENT_INFO[name].label)
         assert.ok(details.size[0]! >= 120 && details.size[1]! >= 60)
         assert.ok(details.draft && details.fits && !details.dim && !details.blocked)
         assert.ok(details.text.includes(title) && details.text.includes("#"+id))
@@ -73,17 +83,18 @@ await withPage(async page => {
         if (shots) await page.shot(shots + "/" + width + "-" + name + "-" + id + ".png")
         return details
       }
-      const first = await verify("wound","Beacon",1)
+      const first = await verify("wound","Weekly report 1",51)
       assert.ok(first.moving && /problem|finding/i.test(first.text))
-      live.change("quest","q2",{ state:"working",...finding })
-      live.change("quest","q3",{ state:"stuck",why:"Worker timeout" })
-      const second = await verify("back","Harbour",2)
+      await verify("wound","Beacon",1)
+      live.change("quest","q51",{ state:"working", findings: [...finding.findings, { ...finding.findings[0]!, n: 2 }] })
+      live.change("quest","q2",{ state:"stuck",why:"Worker timeout" })
+      const second = await verify("back","Weekly report 1",51)
       assert.match(second.text,/problem.*back/s)
-      const third = await verify("stuck","Juniper",3)
+      const third = await verify("stuck","Juniper",2)
       assert.match(third.text,/stuck/i)
       await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
-      live.change("quest","q4",finding)
-      const still = await verify("wound","Kestrel",4)
+      live.change("quest","q3",finding)
+      const still = await verify("wound","Kestrel",3)
       assert.ok(!still.moving)
       await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] })
       await page.keys("my")

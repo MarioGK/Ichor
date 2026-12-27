@@ -385,6 +385,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
+  padding-block: var(--space-2);
   max-width: 32rem;
   background: var(--plate);
   border-color: var(--bad-border);
@@ -401,6 +402,17 @@
   0% { opacity: .6; transform: scale(.92) }
   25% { opacity: 1; transform: scale(var(--beat)) }
   100% { opacity: 1; transform: scale(1) }
+}
+@media (max-width: 619px) {
+  [data-effect-caption].inbox-moment {
+    grid-template-columns: minmax(0, 9.5rem) minmax(0, 1fr);
+    align-items: center;
+    padding: var(--space-1) var(--space-3);
+    column-gap: var(--space-3);
+    font-size: var(--size-3);
+    line-height: 1.25;
+  }
+  .inbox-moment span { grid-column: 1 / -1 }
 }
 @media (min-width: 620px) {
   [data-effect-caption].inbox-moment { grid-template-columns: 12rem minmax(0,1fr); column-gap: var(--space-3) }

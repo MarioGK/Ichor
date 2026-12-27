@@ -4,6 +4,7 @@ import { where } from "../where.ts"
 import { captionFor, captionMs } from "./captions.ts"
 import { captionQueue } from "./caption-clock.ts"
 import type { News } from "./happened.ts"
+import { inboxNoticeTop } from "./inbox-position.ts"
 import { prefs, subscribePrefs } from "./prefs.ts"
 import type { MomentDetail } from "./types.ts"
 
@@ -117,7 +118,12 @@ export function mountCaptions(host: HTMLElement) {
       if (r.height && r.left < box.right && r.right > box.left && r.top < bottom &&
           r.bottom > bottom - host.offsetHeight && r.top >= top + host.offsetHeight) bottom = r.top
     }
-    host.style.top = Math.max(top, bottom - host.offsetHeight) + "px"
+    let y = Math.max(top, bottom - host.offsetHeight)
+    if (host.firstElementChild!.matches(".inbox-moment")) {
+      const inset = box.top - host.getBoundingClientRect().top
+      y = inboxNoticeTop(box, top + inset, y + inset) - inset
+    }
+    host.style.top = y + "px"
   }
   place = position
   const refresh = () => {

@@ -946,8 +946,8 @@ export function takeWaiting(): MomentDetail[] {
   return waiting.flatMap(d => originals.get(d) ?? [d]).sort((a, b) => (arrival.get(a) ?? 0) - (arrival.get(b) ?? 0))
 }
 
-// Use one caption queue for both the scene and its explanation. An offscreen
-// Inbox event must never fall back to a viewport-sized mask over the editor.
+// Keep the picture and words together, even when the card is in view.
+// Neither the card nor the editor should receive a separate scene or mask.
 function presentInbox(detail: MomentDetail) {
   if (!inboxAccess(detail)) {
     metMoment(detail.name, "away")
@@ -985,9 +985,9 @@ export function playReplay(detail: MomentDetail): boolean {
   if (detail.name === "delivered" && questElement(detail.questId)?.matches(".gq-page")) {
     detail = { ...detail, name: "live" }
   }
+  if (inboxCandidate(detail)) return presentInbox(detail)
   const place = findPlace(detail)
   if (place && launch(detail, place, true)) return true
-  if (!place && inboxCandidate(detail)) return presentInbox(detail)
   return launch(detail, middlePlace(), true)
 }
 
@@ -1018,7 +1018,7 @@ export function triggerMoment(detail: MomentDetail) {
   }
   // A different God has no destination on this Atlas and must not delay its queue.
   if (mapOpen()) return dropped([detail], "away")
-  if (inboxCandidate(detail) && !findPlace(detail)) {
+  if (inboxCandidate(detail)) {
     presentInbox(detail)
     return
   }
