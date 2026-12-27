@@ -7,6 +7,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash } from "node:crypto"
+import { decisionTarget } from "./decision-target.ts"
 import { projectRole } from "./access.ts"
 import { bearer, live, type Me } from "./auth.ts"
 import { noteTarget, replyMatches, requestKey, uniqueQuestion } from "./question-target.ts"
@@ -277,11 +278,19 @@ function isRawOwnerNoteRecord(m: Message): boolean {
   return m.by === "owner"
 }
 
+/** A member's own say order can attest text, never authorize an owner action. */
+export function withMemberNote<T>(me: Me, project: string, text: string, replyTo: string | undefined, send: () => T): T {
+  const actor = live(me.session)
+  if (!actor || actor.trying || actor.owner || actor.id !== me.id || !projectRole(actor, project)) return withoutOwnerAction(send)
+  const ctx = makeAction("socket", actor.id, "say", { project, text, replyTo })
+  return als.run({ ...ctx, scoped: true, session: me.session }, send)
+}
+
 /**
  * Records a receipt for an owner chat note ONLY when executing inside an authenticated `say` action
  * whose workspace, submitted text hash, and reply target match.
  */
-export function bindOwnerNote(noteId: string, projectId: string, text: string, replyTo?: string, replyQuest?: string, about?: string): string | undefined {
+export function bindOwnerNote(noteId: string, projectId: string, text: string, replyTo?: string, replyQuest?: string, about?: string, chat?: string): string | undefined {
   const ctx = als.getStore()
   if (!ctx || ctx.action !== "say" || ctx.consumed) return undefined
   if (ctx.project !== projectId) return undefined
@@ -290,10 +299,16 @@ export function bindOwnerNote(noteId: string, projectId: string, text: string, r
   const noteReply = normalizeReplyMessage(replyTo)
   if (ctxReply !== noteReply) return undefined
   ctx.consumed = true
+  if (ctx.scoped) {
+    const actor = ctx.session && live(ctx.session)
+    if (!actor || actor.trying || actor.owner || actor.id !== ctx.actor || !projectRole(actor, projectId)) return
+  }
   const target = contentHash(noteTarget(projectId, text, noteReply, replyQuest, about))
-  const meta = JSON.stringify({ via: ctx.via, target, ...(noteReply && { replyTo: noteReply }), ...(replyQuest && { replyQuest }), ...(about && { about }) })
+  const stage = decisionTarget(projectId, text, noteReply, replyQuest, about, chat)
+  if (ctx.scoped && !stage) return
+  const meta = JSON.stringify({ via: ctx.via, ...(stage && { stage: contentHash(stage) }), target, ...(noteReply && { replyTo: noteReply }), ...(replyQuest && { replyQuest }), ...(about && { about }) })
   const h = contentHash(text)
-  insertReceipt({ id: ctx.id, action: "say", actor: ctx.actor, project: projectId, quest: "", question: "", target_id: noteId, path: "", revision: h, value_hash: h, meta, at: Date.now() })
+  insertReceipt({ id: ctx.id, action: ctx.scoped ? "member.say" : "say", actor: ctx.actor, project: projectId, quest: "", question: "", target_id: noteId, path: "", revision: h, value_hash: h, meta, at: Date.now() })
   return ctx.id
 }
 
@@ -320,6 +335,18 @@ export function deletionAuthor(m: Message): string | undefined {
   if (!r || r.actor !== m.by || r.id !== m.ownerAction) return
   if (!originalTarget(r, m)) return
   return r.actor
+}
+
+/** The original author, text, resolved reply and pending quest must all still agree. */
+export function decisionAuthor(m: Message) {
+  const r = m.ownerAction && receiptById(m.ownerAction)
+  if (!r || r.actor !== m.by || r.project !== m.project || r.target_id !== m.id || r.at > m.at
+    || m.from !== "you" || m.wake || m.todo || m.habit || m.other || m.back || m.hops || get("project", r.actor)
+    || r.value_hash !== contentHash(m.text) || !originalTarget(r, m) || answerByNote(m.id)) return
+  const role = get("user", r.actor)?.role
+  if (r.action === "member.say" ? role !== "guest" : r.action !== "say" || role !== "owner") return
+  const stage = decisionTarget(m.project, m.text, m.re?.message, m.re?.quest, m.about, m.questChat)
+  if (stage && JSON.parse(r.meta).stage === contentHash(stage)) return r.actor
 }
 
 /** Only global direct answers may also issue a quest deletion command. */

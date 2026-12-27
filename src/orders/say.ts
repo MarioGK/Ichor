@@ -1,7 +1,7 @@
 /** Orders of the page: say. */
 import type { Orders } from "../orders.ts"
 import { tooMany } from "../auth.ts"
-import { withoutOwnerAction } from "../owner-action.ts"
+import { withMemberNote, withoutOwnerAction } from "../owner-action.ts"
 import * as shared from "../shared.ts"
 import { search } from "../search.ts"
 import * as voice from "../voice.ts"
@@ -27,7 +27,7 @@ export const orders = {
     const spoken = voice.withText(words, media, me)
     const send = () => shared.say(me, { id: mid, questChat, project, text: spoken, media, re, cites: rawCites })
     // The same words for a God that is not theirs and for one that is not there.
-    await (spoken !== words ? withoutOwnerAction(send) : send())
+    await (spoken !== words ? withoutOwnerAction(send) : me.owner ? send() : withMemberNote(me, project, words, re?.message, send))
     return mid ? { got: mid } : undefined
   },
   older: (x, me) => ({ older: shared.older(me, id(x.project), num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id), opt(x.since, v => num(v, 0, Number.MAX_SAFE_INTEGER)), opt(x.questChat, id)) }),

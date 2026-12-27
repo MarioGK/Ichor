@@ -1,3 +1,4 @@
+import { chatDecision } from "./decision.ts"
 import { isOwnerNote } from "../decide.ts"
 import { buildsOnNumbers } from "../first.ts"
 import { kindOf } from "../kinds.ts"
@@ -95,6 +96,7 @@ export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m
   const privateSource = ownerOnlyMessage(m)
   const text = words(m)
   const result = improve(q, {
+    decision: chatDecision(q, "add", [m], turn.done, turn.notes)?.decision,
     text, change: privateSource ? undefined : request.requirement, privateSource,
     media: noteMedia(project, [m]), by: m.by, note: true, notes: [m.id],
   })

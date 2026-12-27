@@ -101,7 +101,7 @@ export function joinCampaign(p: Project, base: Quest): Quest["campaign"] | undef
  * Puts new words into a quest: the goal says first what is different now, so that Leader, builders and Angel read one wish, and
  * the old goal stays as it was. Gives back the quest that has the words, a new one when this one takes nothing more.
  */
-export function improve(q: Quest, x: { text: string; change?: string; media?: string[]; by?: string; from?: string; note?: boolean; notes?: string[]; privateSource?: boolean }): Quest {
+export function improve(q: Quest, x: { decision?: import("./quest-decision.ts").QuestDecision; text: string; change?: string; media?: string[]; by?: string; from?: string; note?: boolean; notes?: string[]; privateSource?: boolean }): Quest {
   const now = get("quest", q.id) ?? q, p = get("project", now.project)
   const at = stage(now)
   const explicitChange = clean(x.change, 1_500)
@@ -124,8 +124,8 @@ export function improve(q: Quest, x: { text: string; change?: string; media?: st
   const privateNotes = x.privateSource && x.notes?.length ? [...new Set([...(now.notes ?? []), ...x.notes])] : now.notes
   const wish = now.wish ?? now.goal
   const better = [...(now.better ?? []), { at: Date.now(), text: change, words: hide(x.text).trim().slice(0, 20_000), ...(x.by && { by: x.by }), ...(x.from && { from: x.from }), ...(x.notes?.length && { notes: x.notes }) }].slice(-20)
-  save("quest", { ...now, wish, better, goal: whole(wish, better), ...(joinedFrom?.length && { joinedFrom }), ...(privateNotes !== now.notes && { notes: privateNotes }) })
-  return add(now, x.text, x.media, { by: x.by, change, ...((x.from || x.note) && { note: true }) })
+  const improved = save("quest", { ...now, wish, better, goal: whole(wish, better), ...(joinedFrom?.length && { joinedFrom }), ...(privateNotes !== now.notes && { notes: privateNotes }) })
+  return add(improved, x.text, x.media, { decision: x.decision, by: x.by, change, ...((x.from || x.note) && { note: true }) })
 }
 
 /** Somebody else wants the same: they hear it too when it is live. */
