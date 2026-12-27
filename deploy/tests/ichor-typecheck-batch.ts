@@ -240,8 +240,18 @@ try {
   assert.equal(now(13).findings, undefined)
   console.log("rejected mixed IDs", sha(13), foreign, now(13).why)
   mixedTree = false
+  // A resumed join can have a matching head and tree but a base from another Git format.
+  put({ ...now(13), trying: {
+    commits: `13 ${sha(13)}`, server: server.id,
+    join: `@main ${foreign}\n@head ${sha(13)} ${tree(sha(13))}\n@in 13`,
+  } })
+  assert.deepEqual(await tick(13), [], "a mixed-format saved base must not reach the compiler")
+  assert.equal(now(13).trying, undefined)
+  assert.equal(now(13).tested, undefined)
+  assert.equal(now(13).testRounds, undefined)
   assert.deepEqual(await tick(13), [[13]])
   passed(13)
+  assert.equal(now(13).tested?.base, sha(0))
 
   quest(15, { commit: "b".repeat(41) })
   assert.deepEqual(await tick(15), [])
