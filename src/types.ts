@@ -430,6 +430,8 @@ export type Message = {
   questChat?: string
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string
+  /** Snapshot of the cleanup restriction when this occurrence was queued. */
+  tidyOnly?: true
   /** The owner explicitly started this routine with Run now. */
   manualHabit?: true
   /** A suggestion from nightly care. Only for the owner. */
@@ -1068,7 +1070,7 @@ export type Routine = {
 
 export type When = { days: number[]; at: string } | { days: number[]; every: number; from?: string; to?: string }
 /** One recurring wish of the owner, sent to the workspace's God on schedule. */
-export type Habit = { model?: string; id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
+export type Habit = { tidyOnly?: true; model?: string; id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
 
 export type TodoWhen = { now: true } | { at: number } | { after: string } | { with: string }
 export type TodoDueWhy = "now" | "time" | "live" | "stopped" | "old"
