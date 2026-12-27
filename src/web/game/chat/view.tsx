@@ -14,7 +14,7 @@ import {
 import { snippet as replySnippet } from "../../../reply.ts"
 import type { Project } from "../../../types.ts"
 import { citeCurrentSelection, clearActiveHighlight, pinCiteSelection, useRegisterChatScope } from "../../cite.tsx"
-import { attachMarked, Composer, Outbox } from "../../composer.tsx"
+import { attachMarked } from "../../composer.tsx"
 import { FreshHeadActions } from "../../fresh.tsx"
 import {
   order,
@@ -34,11 +34,12 @@ import type { Target } from "../../outbox.ts"
 import { CopyNotice, HoldBar, JumpNotice } from "../../reply.tsx"
 import { firstNew } from "../../seen.ts"
 import { go, mark, useRoute } from "../../ui.tsx"
-import { Button, SigilFrame, TipAnnouncer, useKeys } from "../kit.tsx"
+import { SigilFrame, TipAnnouncer, useKeys } from "../kit.tsx"
 import { useJumpSeq } from "../search.tsx"
 import { renderChatEntry, Speaking } from "./entry.tsx"
 import { GodHead, type GodHeadMember } from "./head.tsx"
 import { OffscreenNeedsBar } from "./needs-bar.tsx"
+import { ChatRequests, openQuestionIds } from "./requests.tsx"
 import { Scroll } from "./scroll.tsx"
 import { Working } from "./status-lines.tsx"
 import { ownerIds, StreamRows, type ChatStreamEntry } from "./stream.tsx"
@@ -275,6 +276,19 @@ export function ChatView({
     for (const id of data.full) order("older", { project: id, before: data.historyBefore })
   }
 
+  const questionIds = useMemo(() => openQuestionIds(data.gold), [data.gold])
+  const openQuestion = useCallback((messageId: string) => {
+    jump.jumpTo(messageId, "msg")
+  }, [jump])
+  const openPlanFirst = useCallback(() => {
+    if (!project) return
+    document.querySelector<HTMLButtonElement>(`.gchat .say [data-plan-open="${CSS.escape(project.id)}"]`)?.click()
+  }, [project?.id])
+  const openDecisions = useCallback(() => {
+    if (data.gold.length) jump.jumpGold(data.gold[0]!)
+    else go("inbox")
+  }, [data.gold, jump])
+
   const renderEntry = useCallback((it: ChatStreamEntry) => renderChatEntry({
     it, MessageComponent, itemRefs, activeRovingKey,
     hoveredKey: actions.hoveredKey, focusedKey: actions.focusedKey, heldKey: actions.heldKey,
@@ -300,7 +314,8 @@ export function ChatView({
         countsScope={data.chatScope} usualMap={project ? data.usualByProject.get(project.id) : undefined}
         thinking={thinking} guest={guest} archived={archived}
         onBack={() => go("menu")} onBoard={() => go(`w/${project!.id}/board`)}
-        onMap={project && !guest ? () => go(`w/${project.id}`) : undefined}
+        onPlan={!guest && !archived && project ? openPlanFirst : undefined}
+        onDecisions={!guest ? openDecisions : undefined}
         onSettings={!guest ? () => go(`w/${project!.id}/setup`) : undefined}
         actions={<FreshHeadActions project={project} guest={guest} archived={archived} openNotes={data.openNotes} />}
       />
@@ -358,21 +373,23 @@ export function ChatView({
         <Speaking project={project?.id} users={allUsers} projects={allProjects} meId={me?.id} MessageComponent={MessageComponent} />
         <Working thinking={thinking} typing={typing} guest={guest} />
       </Scroll>
-      {archived ? (
-        <>
-          <Outbox chat={chat} open={liveState === "open"} />
-          <div className="archived-bar" role="status">
-            <p>This workspace is archived. Nothing runs.</p>
-            {owners && <Button kind="main" onClick={() => order("project", { id: project!.id, archived: false })}>Bring it back</Button>}
-          </div>
-        </>
-      ) : (
-        <Composer
-          chat={chat} target={target} names={names} speech={slice.speech} open={liveState === "open"}
-          placeholder={`Write to ${title}`}
-          onTyping={memberIds.length ? () => { if (Date.now() - typed.current > 2000 && liveState === "open") { typed.current = Date.now(); order("typing", { project: project!.id }) } } : undefined}
-        />
-      )}
+      <ChatRequests
+        project={project!}
+        projects={allProjects}
+        messages={data.messages}
+        quests={data.quests}
+        questionIds={questionIds}
+        person={me?.id}
+        guest={guest}
+        owners={owners}
+        archived={archived}
+        open={liveState === "open"}
+        names={names}
+        speech={slice.speech}
+        target={target}
+        onTyping={memberIds.length ? () => { if (Date.now() - typed.current > 2000 && liveState === "open") { typed.current = Date.now(); order("typing", { project: project!.id }) } } : undefined}
+        onOpenQuestion={openQuestion}
+      />
       <TipAnnouncer />
     </main>
   )
