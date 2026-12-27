@@ -30,7 +30,7 @@ Missing built-ins start paused. Saved schedules keep their current settings. **R
 
 ## Save a model for a routine
 
-Ichor’s nightly [planning cleanup](../../src/god/tidy.ts) can mark a God-written to-do done only with evidence of delivery or an exact newer duplicate from the same source. It keeps the history. Owner edits, unresolved work, reminders, approvals and saved quest plans stay intact. [Safety checks](../../deploy/tests/god-tidy.ts) cover attempts to delete entries or start new work.
+Ichor’s nightly [planning cleanup](../../src/god/tidy.ts) can mark a God-written to-do done only with evidence of delivery or an exact newer duplicate from the same source. The cleanup restriction stays with the routine when you change its text, schedule or model. Each run keeps its original restrictions through retries. It keeps the history. Owner edits, unresolved work, reminders, approvals and saved quest plans stay intact. [Safety checks](../../deploy/tests/god-tidy.ts) cover attempts to delete entries or start new work.
 
 Only the owner can save, change or clear a model for a recurring wish, **Tighten the memory** or **Learn**. The choice belongs to that routine and is independent of the God’s chat model, other role models and workspace fallback lists; changing chat defaults does not change it. Clearing the choice returns later runs to the routine’s ordinary default behavior, and editing another setting keeps a saved choice. **Clear away threads** is deterministic, uses no model and accepts no model choice.
 
