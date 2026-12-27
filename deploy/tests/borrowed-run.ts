@@ -112,7 +112,8 @@ try {
     assert.equal(await detachBorrowedRun(p, q, restored), false)
   }
   git("--git-dir", url, "update-ref", "refs/heads/" + B, prior, advanced)
-  save("task", { ...sibling, commit: prior, proved: prior })
+  const older: KeptTask = { ...sibling, commit: prior, proved: prior }
+  save("task", older)
   assert.equal(await detachBorrowedRun(p, q, restored), false, "Git must confirm the recorded ancestry")
   git("--git-dir", url, "update-ref", "refs/heads/" + B, advanced, prior)
   save("task", sibling)
