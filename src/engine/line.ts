@@ -1,4 +1,5 @@
 /** The order in which quests begin. */
+import { projectOrder } from "../project-first.ts"
 import { onlyQuestions } from "../ask.ts"
 import { compareLine, decideLine, type LineQuest } from "../line.ts"
 import { rentWait } from "../rent-money.ts"
@@ -56,6 +57,7 @@ export function lineSnapshot(): { quests: Kept[]; lineQuests: LineQuest[]; byId:
       behind: q.behind,
       buildsOn: q.small || reviewDecision(q, tasks) ? [] : buildsOnNumbers(q),
       after: q.after,
+      projectFirst: q.projectFirst,
       first: q.first,
       firstFor: q.firstFor,
       archived: archived.has(q.project),
@@ -165,5 +167,5 @@ export function admitLine() {
     q.state === "posted" || (q.state === "planning" && !byId.get(q.id)?.leader) ||
     (q.state === "working" && q.open)
   )).sort((a, b) => compareLine(a, b, now))
-  return { orderedGroupIds, groupIds: sync.groupIds, starts }
+  return { orderedGroupIds, groupIds: sync.groupIds, starts: projectOrder(starts, lineQuests) }
 }
