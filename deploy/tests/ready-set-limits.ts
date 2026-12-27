@@ -43,6 +43,7 @@ function preview(servers: ModelServer[], limits: Settings["limits"] = []) {
   const saving = sets(merged.models).find(s => s.id === "saving")!
   const diff = changes(p.models, saving)
   assert.equal(diff.find(d => d.tier === "god")?.to, `${key}:low`)
+  assert.equal(diff.find(d => d.tier === "god")?.same, true)
   assert.equal(diff.find(d => d.tier === "leader")?.to, `${key}:medium`)
   const catalog = { ...merged, list, loading: false, refreshing: false, error: "" }
   const html = renderToStaticMarkup(createElement(ModelSettings, { p, catalog, initialPreview: "saving" }))
@@ -56,6 +57,7 @@ assert.ok(full[0]?.includes(notice), "Saving must show the active reset beside G
 assert.ok(full[1]?.includes(notice), "Saving must show the active reset beside Leader")
 assert.equal(full[0], `God GPT-6.3 Astra, low ${notice} Then Claude Opus 5.6, low`)
 assert.match(full[1]!, /^Leader .*→ GPT-6\.3 Astra, medium/)
+assert.match(full[1]!, /Then Claude Opus 5\.6, medium$/)
 assert.match(full[4]!, /^Helpers .* — stays the same$/)
 assert.deepEqual(full.map(row => row.split(" ")[0]), ["God", "Leader", "Party", "Angel", "Helpers"])
 assert.equal(full.filter(row => row.includes("At its limit")).length, 2)

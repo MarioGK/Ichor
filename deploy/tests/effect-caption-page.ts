@@ -250,9 +250,11 @@ function wrapChromium(page: Page): Driver {
 }
 
 function wrapWebKit(handle: PageHandle): Driver {
+  let desktop: { width: number; height: number } | undefined
   return {
     engine: "webkit",
     async setViewport(width, height, mobile) {
+      desktop = mobile ? undefined : { width, height }
       await handle.setViewport(width, height, "dark", false, mobile)
     },
     async setMotion(mode) {
@@ -267,6 +269,9 @@ function wrapWebKit(handle: PageHandle): Driver {
     },
     goto: async url => {
       await handle.navigate(url)
+      // navigate restores fixedLayout, which can collapse 100dvh to zero on
+      // desktop WebKit. Restore the fluid viewport for every caption scene.
+      if (desktop) await handle.setViewport(desktop.width, desktop.height, "dark", false, false)
       await handle.eval(OBSERVER_SCRIPT)
     },
     eval: expr => handle.eval(expr),
@@ -436,6 +441,8 @@ async function runScenario(
     await driver.goto(`${live.url}/#w/Lantern`)
     await driver.setMotion("normal")
     await driver.waitFor(`!!document.querySelector(".gchat [data-quest]")`, `${tag} quest in chat`)
+    need(await driver.eval<boolean>(`document.querySelector(".gchat .chat").clientHeight > 0`),
+      `${tag} chat has no visible height`)
     await Bun.sleep(300)
     await recorder.snap("chat-normal")
     await checkLayout(driver, `${tag} chat`, vp.mobile)
