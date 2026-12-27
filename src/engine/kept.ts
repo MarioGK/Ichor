@@ -35,6 +35,8 @@ export type Kept = Quest & {
     answer?: { id: string; revision: number; repeat: boolean; correction?: boolean }
   }
   voiceLaunch?: { run: Run; task?: string }
+  /** A recovered release must never be reverted automatically for a later page failure. */
+  recoveredRelease?: string
   workerStart?: WorkerStart
   rest?: prompts.Rest
   /** Work taken back before this quest was repaired. */

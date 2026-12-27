@@ -34,7 +34,7 @@ When you refine an open quest, by number or by replying to it, the change belong
 | “Update Q42 and Q43 to cover Safari” or “Also cover Safari” with several possible reply targets | Ask which quest or what is meant instead of guessing. |
 | “Create a separate quest for Safari” or independent work such as a new dashboard | Leave ordinary handling intact for separate work; only clear refinement reaches quest 42. |
 | Incidental numbers, status questions, decisions such as “Stop Q42”, and unrelated replies | Leave ordinary handling intact. |
-| Ask for a further change as it ships or after delivery | Create linked follow-up work so the delivered scope stays identifiable. |
+| Ask for a further change as it ships or after delivery | Create linked follow-up work so the delivered scope stays identifiable. [Repeating the same request](../../deploy/tests/god-refinement.ts) points back to that follow-up. |
 
 If the same message is processed again or you send the same correction again while the quest is open, the improved goal stays the same. The original wish, its author and earlier history stay intact. The correction appears once with its author and original words, and the repeated message links to the same quest. See the [routing examples](../../deploy/tests/refinement.ts) and [message replay checks](../../deploy/tests/god-refinement.ts).
 

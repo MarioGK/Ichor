@@ -10,7 +10,8 @@ import { attachActive, startAttach, type AttachFile } from "./attach.ts"
 import { fromOutboxFiles, parseTrayFiles, planIncoming, serializeTrayFiles, toStoredFiles } from "./chip.tsx"
 import { addCite, clearCites, ComposerCites, getDraftCites, OutboxCites, registerComposerFocus, replaceCites, useDraftCites } from "./cite.tsx"
 import { Dictation, notifySent, sendWhenSpoken, type RecordingMeta } from "./dictation.tsx"
-import { holds, useLiveStore, useProject } from "./live.ts"
+import { openGodQuestion, questionVersion } from "./decisions.ts"
+import { holds, liveSnapshot, onLive, useLiveStore, useProject } from "./live.ts"
 import { enqueue, makeId, parseDraftReply, removeQueued, useOutbox, type DraftCite, type DraftReply, type OutboxItem, type Target } from "./outbox.ts"
 import { ComposerReplyBar, OutboxReplyLine } from "./reply.tsx"
 import { recordingUploads } from "./voice-upload.ts"
@@ -36,27 +37,34 @@ if (typeof addEventListener === "function") {
 let pendingFocus: { chat: string; atEndOfFirstLine?: boolean } | undefined
 
 const fields = new Map<string, HTMLTextAreaElement>()
+function boxKey(chat: string) {
+  const me = liveSnapshot().me
+  // The global owner's existing drafts and attachment tray keep their original keys.
+  return me && me.role !== "owner" ? JSON.stringify([me.id, chat]) : chat
+}
 function box(chat: string): Box {
-  let b = boxes.get(chat)
+  const key = boxKey(chat)
+  let b = boxes.get(key)
   if (!b) {
     let files: AttachFile[] = [], text = "", re: DraftReply | undefined
-    try { files = parseTrayFiles(JSON.parse(localStorage.getItem(`files ${chat}`) ?? "[]"), makeId) } catch {}
-    try { text = localStorage.getItem(`draft ${chat}`) ?? "" } catch {}
-    try { re = parseDraftReply(JSON.parse(localStorage.getItem(`reply ${chat}`) ?? "null")) } catch {}
-    boxes.set(chat, b = { text, files, re, queued: false, notes: [] })
+    try { files = parseTrayFiles(JSON.parse(localStorage.getItem(`files ${key}`) ?? "[]"), makeId) } catch {}
+    try { text = localStorage.getItem(`draft ${key}`) ?? "" } catch {}
+    try { re = parseDraftReply(JSON.parse(localStorage.getItem(`reply ${key}`) ?? "null")) } catch {}
+    boxes.set(key, b = { text, files, re, queued: false, notes: [] })
   }
   return b
 }
 function change(chat: string, x: Partial<Box>) {
   const next = { ...box(chat), ...x }
-  boxes.set(chat, next)
+  const key = boxKey(chat)
+  boxes.set(key, next)
   if (!unloading) try {
     const draft = hide(next.text)
-    if (draft) localStorage.setItem(`draft ${chat}`, draft); else localStorage.removeItem(`draft ${chat}`)
+    if (draft) localStorage.setItem(`draft ${key}`, draft); else localStorage.removeItem(`draft ${key}`)
     const saved = serializeTrayFiles(next.files)
-    if (saved.length) localStorage.setItem(`files ${chat}`, JSON.stringify(saved)); else localStorage.removeItem(`files ${chat}`)
-    if (next.re) localStorage.setItem(`reply ${chat}`, JSON.stringify({ ...next.re, text: hide(next.re.text) }))
-    else localStorage.removeItem(`reply ${chat}`)
+    if (saved.length) localStorage.setItem(`files ${key}`, JSON.stringify(saved)); else localStorage.removeItem(`files ${key}`)
+    if (next.re) localStorage.setItem(`reply ${key}`, JSON.stringify({ ...next.re, text: next.re.question ? "" : hide(next.re.text) }))
+    else localStorage.removeItem(`reply ${key}`)
   } catch {}
   for (const f of listeners) f()
   if (next.queued && next.files.every(f => f.ready)) sends.get(chat)?.()
@@ -64,6 +72,11 @@ function change(chat: string, x: Partial<Box>) {
 
 /** Sets or clears the chosen reply target for one chat, persisted per chat. */
 export function setReply(chat: string, re: DraftReply | undefined) {
+  const id = re?.message
+  const note = id && liveSnapshot().message.find(m => m.id === id)
+  if (re && note && note.from === "god" && note.asks && !note.question && !note.about) {
+    re = { ...re, question: questionVersion(note) }
+  }
   change(chat, { re: parseDraftReply(re) })
 }
 
@@ -308,7 +321,14 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const meId = useLiveStore(s => s.me?.id), { enter } = useDevice()
   const replyMsg = useLiveStore(s => b.re?.message ? s.message.find(m => m.id === b.re!.message) : undefined)
   const isQuestionReply = !!(b.re?.message && replyMsg?.from === "god" && replyMsg?.asks)
-  const answerKey = b.re?.message && (isQuestionReply || replyKeyRef.current === `reply:${chat}:${b.re.message}`)
+  const staleReply = useSyncExternalStore(onLive, () => {
+    if (!b.re?.question) return false
+    const live = liveSnapshot()
+    const note = live.message.find(m => m.id === b.re?.message)
+    return !note || note.project !== chat || b.re.question !== questionVersion(note) ||
+      !openGodQuestion(live.me, live.project, live.user, live.message, note)
+  }, () => false)
+  const answerKey = !staleReply && b.re?.message && (isQuestionReply || replyKeyRef.current === `reply:${chat}:${b.re.message}`)
     ? `reply:${chat}:${b.re.message}`
     : undefined
   speechOn = speech
@@ -341,7 +361,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
 
   useEffect(() => {
     const prev = replyKeyRef.current
-    if (prev && answerKey !== prev && !b.re?.message) {
+    if (prev && answerKey !== prev && (!b.re?.message || staleReply)) {
       replyKeyRef.current = undefined
       endAnswer(prev)
       return
@@ -356,7 +376,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       replyKeyRef.current = answerKey
       beginAnswer(answerKey, form.current)
     }
-  }, [answerKey, b.re?.message, finishing, b.text, chat])
+  }, [answerKey, b.re?.message, finishing, b.text, chat, staleReply])
 
   useEffect(() => () => {
     if (replyKeyRef.current) {
@@ -412,6 +432,16 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const submit = () => {
     const now = box(chat), text = now.text.trim(), nowCites = getDraftCites(chat)
     if (!text && !now.files.length && !nowCites.length) return
+    const live = liveSnapshot()
+    if (meId !== live.me?.id) return
+    if (now.re?.question) {
+      const note = live.message.find(m => m.id === now.re?.message)
+      if (live.state !== "open" || !note || note.project !== chat || now.re.question !== questionVersion(note) ||
+          !openGodQuestion(live.me, live.project, live.user, live.message, note)) {
+        addNotes(chat, ["Reconnect and check that this question is still open. Your reply was not sent."])
+        return change(chat, { queued: false })
+      }
+    }
     if (now.files.some(f => f.error)) {
       addNotes(chat, ["Try again or remove the file that failed, then send."])
       return change(chat, { queued: false })
@@ -531,7 +561,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
     </ul>}
     {renderOutbox ? renderOutbox(editQueued) : <Outbox chat={chat} open={open} onEdit={editQueued} />}
     <Tray files={b.files} onDrop={f => drop(chat, f)} onRetry={f => retry(chat, f)} onAttachMarked={file => attachMarked(chat, target(box(chat).text), file)} />
-    {b.re && <ComposerReplyBar re={b.re} onCancel={() => {
+    {b.re && <ComposerReplyBar re={b.re.question ? { ...b.re, text: !staleReply && isQuestionReply ? replyMsg!.text.slice(0, 120) : "Question unavailable" } : b.re} onCancel={() => {
       if (replyKeyRef.current) {
         endAnswer(replyKeyRef.current)
         replyKeyRef.current = undefined
@@ -598,7 +628,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
             if (sendsNow(e)) { e.preventDefault(); send() }
           }} />
         {button}
-        <button className="send" aria-label="Send" title={finishing ? "Finish and send" : "Send (Enter)"} disabled={!b.text.trim() && !b.files.length && !cites.length && !finishing}><Icon name="send" size={21} /></button>
+        <button className="send" aria-label="Send" title={finishing ? "Finish and send" : "Send (Enter)"} disabled={staleReply || (!!b.re?.question && !open) || (!b.text.trim() && !b.files.length && !cites.length && !finishing)}><Icon name="send" size={21} /></button>
       </div>}
     />
   </form>

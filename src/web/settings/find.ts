@@ -16,7 +16,7 @@ export function find(tabs: readonly Tab[], query: string, s: Seen): Hit[] {
   for (const tab of tabs) {
     if (!seesTab(tab, s)) continue
     look({ tab }, tab.name, "", tab.what)
-    for (const item of Object.values(tab.items)) if (may(item.who, s.role)) look({ tab, item }, item.name, `${item.words ?? ""} ${tab.name}`, `${item.what} ${item.help}`)
+    for (const item of Object.values(tab.items)) if (may(item.who, s.role, s.p)) look({ tab, item }, item.name, `${item.words ?? ""} ${tab.name}`, `${item.what} ${item.help}`)
   }
   return out.sort((a, b) => a.rank - b.rank).map(o => o.hit)
 }

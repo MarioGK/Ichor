@@ -10,7 +10,6 @@ try {
   const { all, get, save } = await import("../../src/store.ts")
   const { apply, wish } = await import("../../src/god.ts")
   const { removePerson } = await import("../../src/access.ts")
-  const { refinement } = await import("../../src/god/refinement.ts")
   const { improve } = await import("../../src/same.ts")
   const { publicQuest } = await import("../../src/member.ts")
   const { buildsOnNumbers } = await import("../../src/quests.ts")
@@ -56,7 +55,6 @@ try {
       improve(base, { text: "Include throughput.", by: "guest" })
     }
     const m = send(text)
-    const classification = refinement(m.text, [])
     const submit = (note: Message) => apply(p, [note], {
       ...proposal(note), quests: [{ title, goal, notes: [note.id] }],
     }, run)
@@ -64,7 +62,7 @@ try {
       const work = structuredClone(quests())
       const message = get("message", note.id)!
       const questions = all("message").filter(r => r.project === p.id && r.from === "god" && r.asks)
-      console.log(JSON.stringify({ text, classification, when, count: work.length,
+      console.log(JSON.stringify({ text, when, count: work.length,
         quests: work.map(({ id, n, title, goal, wish, by, better }) => ({ id, n, title, goal, wish, by, better })),
         message: note.id, note: message.note, outcome: message.became ?? null, questions: questions.length }))
       return { work, message, questions }
@@ -80,7 +78,6 @@ try {
       if (again) submit(again)
       const repeat = again && snapshot("fresh message", again)
 
-      assert.deepEqual(classification, correcting ? { kind: "target", n: 42, requirement: "cover Safari" } : { kind: "new" })
       assert.deepEqual(replay.message.became, after.message.became)
       if (again) assert.notEqual(again.id, m.id)
       for (const state of [after, replay, ...(repeat ? [repeat] : [])]) {
@@ -220,7 +217,7 @@ try {
     assert.equal(outcome(denied)?.kind, "answer")
     assert.deepEqual(quests(), [q])
     const member = send(update, { by: "guest" })
-    removePerson(p.id, "guest")
+    removePerson({ id: "owner", owner: true, session: "" }, p.id, "guest")
     apply(p, [member], proposal(member), run)
     assert.deepEqual(quests(), [q])
     const answer = send()
@@ -280,5 +277,15 @@ try {
     assert.ok(buildsOnNumbers(follow).includes(42))
     assert.match(follow.goal, /Safari/)
     if (state === "stopped") assert.match(follow.goal, /stopped/)
+
+    const repeated = send()
+    apply(p, [repeated], proposal(repeated), run)
+    console.log(JSON.stringify({ state, repeat: outcome(repeated), count: quests().length,
+      quests: quests().map(({ n, goal, wish, by, better }) => ({ n, goal, wish, by, better })) }))
+    assert.equal(quests().length, 2, "Repeating the request must reuse the linked follow-up")
+    assert.equal(outcome(repeated)?.kind, "same")
+    assert.equal(outcome(repeated)?.quest, follow.id)
+    assert.equal(get("quest", follow.id)?.goal, follow.goal)
+    assert.deepEqual(current().better, q.better)
   }
 } finally { rmSync(home, { recursive: true, force: true }) }

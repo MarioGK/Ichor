@@ -16,7 +16,7 @@ import { changesHome, hasRequiredTaskProof, mergeProve, readProve } from "../pro
 import { leftBehind } from "../behind.ts"
 import { leaves } from "../spread.ts"
 import { takes } from "../servers.ts"
-import { all, get, save } from "../store.ts"
+import { all, get, taskForQuest, save } from "../store.ts"
 import { clockMayReplace, maybeOpenTwiceCase, stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { FailCause, Project, Proof, Quest, Run, Task } from "../types.ts"
@@ -75,7 +75,7 @@ export async function takeShots(q: Quest, p: Project, t: KeptTask) {
     pictures(t.run, p.id, t.shots, room).catch(e => { console.warn("Proof skipped:", message(e)); return [] }),
     Bun.sleep(25_000).then(() => []),
   ])
-  if (!taken.length) return
+  if (!taken.length || !taskForQuest(q.id, t.id)) return
   const now = fresh(q)
   if (!now) return
   const cur = now.shots ?? []
@@ -87,7 +87,7 @@ export async function takeShots(q: Quest, p: Project, t: KeptTask) {
 
 /** Sends a failed check's reason or a merge conflict back to the builder in its own thread. Returns true when sent, false when a new agent must take over. */
 export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string, model?: string): Promise<boolean> {
-  if (get("project", p.id)?.archived) return false
+  if (!taskForQuest(q.id, t.id) || get("project", p.id)?.archived) return false
   if (!model) {
     const choice = decisionFor(p, q, t)
     if ("wait" in choice) return false
@@ -102,6 +102,7 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
   let said: string | undefined
   if (r && reach && (!stays || away)) {
     said = (await t3.look(r).catch(() => undefined))?.text
+    if (!taskForQuest(q.id, t.id)) return false
     await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
   }
   if (r && stays && !away) {
@@ -113,16 +114,15 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
       stepEvent(q, "start", t.n)
       await tellRun(r, async () => {
         const project = get("project", p.id), now = fresh(q), server = serverOf(r)
-        const task = get("task", t.id) as KeptTask | undefined
+        const task = taskForQuest(q.id, t.id) as KeptTask | undefined
         const next = project && now && task && decisionFor(project, now, task)
         if (!project || project.archived || !task?.retryRun || now?.state !== "working" || !next || "wait" in next
           || next.model !== model || !server?.on || !takes(project, server) || !supportsTask(server, model))
           throw new Error("The task needs a new routing decision.")
         const curQ = fresh(q) ?? q
-        const curT = (get("task", t.id) as KeptTask | undefined) ?? t
         had = wordsTotal(curQ)
-        if (!unchanged(curT.run, r) || curT.run?.model !== r.model) throw new t3.SendCancelled()
-        const previous = effectiveHeard(curT, r)
+        if (!unchanged(task.run, r) || task.run?.model !== r.model) throw new t3.SendCancelled()
+        const previous = effectiveHeard(task, r)
         const addedWords = unheard(curQ, previous)
         const formatRedo = (media: string) => merge
           ? merge.need
@@ -131,14 +131,16 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
           : t.together && !t.tries
           ? prompts.mend(p, q, t, { questBranch: branchOf(q), branch: r.branch ?? branch, byAngel: !t.tested, added: addedWords?.length ? addedWords : undefined, files: media })
           : prompts.redo(t.why ?? "The check did not pass.", r.branch ?? branch, addedWords?.length ? addedWords : undefined, media, byIchor)
-        return voiceTurn(r, curQ.project, addedWords.length ? addedMedia(curQ, previous) : undefined, formatRedo, !!t.soundFailed)
+        const payload = await voiceTurn(r, curQ.project, addedWords.length ? addedMedia(curQ, previous) : undefined, formatRedo, !!t.soundFailed)
+        return taskForQuest(q.id, t.id) ? payload : ""
       }, keepSendBack(q.id, t.id, r.thread, () => had, saved => { sent = saved }), {
         guard: () => {
-          const now = fresh(q), task = get("task", t.id) as KeptTask | undefined
+          const now = fresh(q), task = taskForQuest(q.id, t.id) as KeptTask | undefined
           return now?.state === "working" && !!task?.retryRun && unchanged(task.run, r) && task.run?.model === r.model
             && !get("project", p.id)?.archived
         },
       })
+      if (!taskForQuest(q.id, t.id)) return false
       if (sent && !get("project", p.id)?.archived) {
         taskWaits.delete(t.id)
         const nq = fresh(q)
@@ -149,6 +151,7 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
       }
       if (get("project", p.id)?.archived) return false
     } catch (e) {
+      if (!taskForQuest(q.id, t.id)) return false
       if (e instanceof t3.SendCancelled) return true
       if (e instanceof t3.SoundDeliveryUnknown || e instanceof TranscriptUnavailable) {
         holdVoice(q, e, had)
@@ -163,10 +166,11 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
       console.warn(`Task ${t.n} could not return to its thread:`, message(e))
     }
   }
+  const after = taskForQuest(q.id, t.id) as KeptTask | undefined
+  if (!after) return false
   if (r && !reach) leftBehind(r)
   if (r) void settle(r)
-  const after = get("task", t.id) as KeptTask | undefined
-  if (after && after.state === "waiting") {
+  if (after.state === "waiting") {
     const why = away ?? (s?.on === false ? `${s.id} was switched off.` : !reach ? `${r?.server} did not answer.` : undefined)
     const parked = r && after.retryRun ? { thread: r.thread, branch: r.branch, from: r.server, why, said: said && clean(said, 1_500) } : after.parked
     save("task", { ...after, retryRun: undefined, parked, ...(away && { moves: (after.moves ?? 0) + 1 }) } as KeptTask)
@@ -218,7 +222,7 @@ export const stood = (t: KeptTask, prompt: string) => t.parked?.said
 export async function tooSlow(q: Kept, t: KeptTask, r: KeptRun) {
   const s = serverOf(r)
   if (s?.load?.online && (!s.rented || s.rented.state === "awake")) await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
-  const now = get("task", t.id) as KeptTask | undefined, nq = fresh(q)
+  const now = taskForQuest(q.id, t.id) as KeptTask | undefined, nq = fresh(q)
   if (now?.state !== "running" || !unchanged(now.run, r) || sending.has(r.thread) || nq?.state !== "working") return
   const overMs = Date.now() - runSince(r) - writeTime(now.merge ? nq.turn?.with?.length : 0)
   if (now.role === "scout" || now.slow || overMs <= 0 || !clockMayReplace(nq, now.role === "repair" ? "repair" : "build", r, overMs)) return
@@ -239,7 +243,7 @@ export function standsAfter(p: Project, q: Quest, t: KeptTask, ran: string): Tas
 }
 
 export async function taskStep(questId: string, id: string) {
-  const q = get("quest", questId) as Kept | undefined, t = get("task", id) as KeptTask | undefined, p = q && get("project", q.project)
+  const q = get("quest", questId) as Kept | undefined, t = taskForQuest(questId, id) as KeptTask | undefined, p = q && get("project", q.project)
   if (!q || !t || !p || p.archived) return
   if (q.reviewOnly) {
     const why = reviewProblem(q, tasksOf(q))
@@ -248,10 +252,11 @@ export async function taskStep(questId: string, id: string) {
   const B = branchOf(q)
   if (t.state === "waiting") {
     const adopt = (cur: KeptTask, r: Awaited<ReturnType<typeof agent>>, had: number, fields: Selection) => {
-      const now = get("task", id) as KeptTask | undefined, nq = fresh(q)
+      const now = taskForQuest(questId, id) as KeptTask | undefined, nq = fresh(q)
+      if (!now && get("task", id)) return
       if ("wait" in r) {
-        if (nq?.state !== "working") return
-        if (now?.state === "waiting" && now.modelWhy !== r.wait) save("task", { ...now, modelWhy: r.wait })
+        if (!now || nq?.state !== "working") return
+        if (now.state === "waiting" && now.modelWhy !== r.wait) save("task", { ...now, modelWhy: r.wait })
         return wait(nq, r, id)
       }
       if (now?.run?.thread === r.thread && now.state === "running") return
@@ -285,10 +290,10 @@ export async function taskStep(questId: string, id: string) {
     const ready = { ...t, ...fields }
     if (t.retryRun) {
       if (await sendBack(p, q, ready, branch, choice.model)) return
-      const cur = get("task", id) as KeptTask | undefined
+      const cur = taskForQuest(questId, id) as KeptTask | undefined
       if (!cur || cur.state !== "waiting" || fresh(q)?.state !== "working" || fresh(q)?.resuming) return
     }
-    const cur = get("task", id) as KeptTask | undefined
+    const cur = taskForQuest(questId, id) as KeptTask | undefined
     if (!cur || cur.state !== "waiting" || fresh(q)?.state !== "working" || fresh(q)?.resuming) return
     let base = `origin/${B}`, parked = false, conflict: string | undefined
     const pickup = async () => {
@@ -297,13 +302,14 @@ export async function taskStep(questId: string, id: string) {
         const s = serverOf(cur.run)
         if (s?.load?.online && (!s.rented || s.rented.state === "awake"))
           await Promise.race([t3.park(s, cur.run).catch(() => {}), Bun.sleep(60_000)])
-        const afterPark = get("task", id) as KeptTask | undefined
+        const afterPark = taskForQuest(questId, id) as KeptTask | undefined
         const current = fresh(q)
-        if (afterPark !== cur || !current || !eligibleBuilder(current, cur)) return { wait: "The task changed." }
+        if (afterPark !== cur || current?.project !== p.id || !eligibleBuilder(current, cur)) return { wait: "The task changed." }
       }
       const parkedBranch = `${branch}-parked`
       stepEvent(q, "branch", cur.n)
       const pk = await git(p, t3.PICKUP, { B, NEW: parkedBranch, PARKED: t3.parkedRef(cur.parked), OLD: cur.parked.branch ?? "" })
+      if (taskForQuest(questId, id) !== cur) return { wait: "The task changed." }
       if (!pk.ready) return gitWait(pk.err)
       if (!pk.ok) throw new Error(`Parked work could not be picked up: ${pk.err}`)
       if (/^@from /m.test(pk.out)) {
@@ -341,7 +347,7 @@ export async function taskStep(questId: string, id: string) {
   if (att.handled) return
   const { run: r, look: l } = att
   const current = () => {
-    const now = get("task", id) as KeptTask | undefined, nq = fresh(q), s = nq?.state
+    const now = taskForQuest(questId, id) as KeptTask | undefined, nq = fresh(q), s = nq?.state
     if (get("project", q.project)?.archived || !now || now.state !== "running" || !unchanged(now.run, r) || sending.has(r.thread) || (s !== "working" && s !== "paused")) return undefined
     if (nq && unheard(nq, effectiveHeard(now, now.run!)).length > 0) return undefined
     return now
@@ -468,9 +474,9 @@ export async function taskStep(questId: string, id: string) {
     )
   }
   const res = await partRefs(p, B, r.branch ?? "")
-  if (!res.ready) return wait(fresh(q), gitWait(res.err), id)
   // Written into while git resolved the branch: its next answer counts.
   if (!current()) return
+  if (!res.ready) return wait(fresh(q), gitWait(res.err), id)
   const { commit, base, qhead } = res
   if (!commit && now.role !== "tester" && !fixes.length) return again(`The branch ${r.branch ?? ""} was not pushed.`, "fault")
   const shots = readShots(a.shots)
