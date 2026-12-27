@@ -2,18 +2,14 @@ import { FLASH_BRANCH } from "../../src/angel-review.ts"
 import { FLASH_ANGEL } from "../../src/model-sets.ts"
 import { branchOf } from "../../src/engine/kept.ts"
 import { ready, start, titles } from "../../src/t3.ts"
+import { flashBeta } from "../trial-flash-beta.ts"
 import { need } from "../trial-root.ts"
 import { byRole, json } from "../trial-t3.ts"
-import { catalogMod, defaultModels, freshLoad, readFakeThread, scenario, seedThread, setPause, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
+import { defaultModels, readFakeThread, scenario, seedThread, setPause } from "../trial-kit.ts"
 
 await scenario("Flash Angel does not resume legacy providers or adopt wrong recovery threads", async c => {
-  const beta = { ...c.store.get("server", "beta-gods")!, ssh: "beta-gods", load: freshLoad() }
-  c.store.save("server", beta)
-  world.serverCapabilities = { "beta-gods": { providers: TRIAL_CAPABILITIES.providers.map(p =>
-    p.providerInstanceId !== "opencode" ? p : { ...p, models: [{ id: FLASH_ANGEL.slice("opencode/".length), label: "DeepSeek V4.1 Flash" }] },
-  ) } }
-  await catalogMod.refreshModels()
   const p = c.project({ models: { ...defaultModels, judge: FLASH_ANGEL } })
+  const beta = await flashBeta(p.id)
   await ready(beta, p)
   const q = c.post(p, { title: "Review restored work", goal: "Write hello.txt." })
   const title = titles.judge(q)
@@ -50,13 +46,8 @@ await scenario("Flash Angel does not resume legacy providers or adopt wrong reco
 
 await scenario("Flash Angel recovers a bare verdict in the same review", async c => {
   setPause(150, 40)
-  const beta = { ...c.store.get("server", "beta-gods")!, ssh: "beta-gods", load: freshLoad() }
-  c.store.save("server", beta)
-  world.serverCapabilities = { "beta-gods": { providers: TRIAL_CAPABILITIES.providers.map(p =>
-    p.providerInstanceId !== "opencode" ? p : { ...p, models: [{ id: FLASH_ANGEL.slice("opencode/".length), label: "DeepSeek V4.1 Flash" }] },
-  ) } }
-  await catalogMod.refreshModels()
   const p = c.project({ models: { ...defaultModels, judge: FLASH_ANGEL } })
+  await flashBeta(p.id)
   let first = "", turns = 0, correction = ""
   c.agent(byRole({
     leader: json({ summary: "Add greeting.", tasks: [{ n: 1, title: "Write greeting", role: "builder", brief: "Write hello.txt", files: ["hello.txt"], after: [] }] }),

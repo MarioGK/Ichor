@@ -1,20 +1,17 @@
 import { join } from "node:path"
 import { FLASH_ANGEL } from "../../src/model-sets.ts"
 import type { Kept } from "../../src/engine/kept.ts"
+import { flashBeta } from "../trial-flash-beta.ts"
 import { need } from "../trial-root.ts"
 import { byRole, json, type Agent, type Turn } from "../trial-t3.ts"
-import { catalogMod, defaultModels, dropAfterSend, freshLoad, scenario, type ScenarioContext, stuckMod, TRIAL_CAPABILITIES, world } from "../trial-kit.ts"
+import { defaultModels, dropAfterSend, scenario, type ScenarioContext, stuckMod } from "../trial-kit.ts"
 
 const image = { status: "failed" as const, error: 'unsupported tool output part type "input_image"; tool messages carry text only' }
 const proof = { run: "grep -qx Hello greeting.txt", why: "Check the greeting" }
 
 async function review(c: ScenarioContext, small: boolean, answer: Agent) {
-  c.store.save("server", { ...c.store.get("server", "beta-gods")!, ssh: "beta-gods", load: freshLoad() })
-  world.serverCapabilities = { "beta-gods": { providers: TRIAL_CAPABILITIES.providers.map(p =>
-    p.providerInstanceId !== "opencode" ? p : { ...p, models: [{ id: FLASH_ANGEL.slice("opencode/".length), label: "DeepSeek V4.1 Flash" }] },
-  ) } }
-  await catalogMod.refreshModels()
   const p = c.project({ models: { ...defaultModels, judge: FLASH_ANGEL } }, { "greeting.txt": "Old\n" })
+  await flashBeta(p.id)
   const calls: Turn[] = []
   c.agent(byRole({
     leader: json({ summary: "Change greeting.", tasks: [{ n: 1, title: "Greeting", role: "builder", brief: "Write Hello", files: ["greeting.txt"], proof: [proof], after: [] }] }),
