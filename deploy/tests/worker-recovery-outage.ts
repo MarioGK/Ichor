@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import type { Kept, KeptTask } from "../../src/engine/kept.ts"
-import type { Project, Server } from "../../src/types.ts"
+import type { Project, Run, Server } from "../../src/types.ts"
 const home = mkdtempSync("/tmp/ichor-outage-")
 Object.assign(process.env, { ICHOR_HOME: home, ICHOR_TEST: "1" })
 delete process.env.TS_KEY
@@ -15,18 +15,33 @@ try {
   const { say } = await import("../../src/status.ts")
   const { classifyWait } = await import("../../src/waits.ts")
   const t3 = await import("../../src/t3.ts")
-  const p = save("project", { id: "p", name: "Test", url: "https://example.invalid/test", branch: "main", servers: [] } as unknown as Project)
-  const s = save("server", { id: "one", on: true, ssh: "one.invalid", load: { online: true } } as Server)
+  const model = "codex/gpt-6.3-astra:medium"
+  const p: Project = save("project", { id: "p", name: "Test", url: "https://example.invalid/test", branch: "main",
+    servers: ["one"], rule: "only", push: "ask", models: { god: model, leader: model, party: model, judge: model, helper: model } })
+  const s = save("server", { id: "one", on: true, ssh: "one.invalid", load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 8, totalGb: 16, diskGb: 100 } } as Server)
   const q = save("quest", { project: p.id, id: "q", n: 20, state: "planning", title: "Plan", goal: "Plan", round: 1, at: Date.now() }) as Kept
-  const data = { server: s.id, title: "[Q20][LEADER] Plan", model: "codex/test", base: "origin/main", branch: "ichor/q20-plan-1", had: 0 }
+  const data = { server: s.id, title: "[Q20][LEADER] Plan", model, base: "origin/main", branch: "ichor/q20-plan-1", had: 0 }
   let lists = 0, branchFree = false, rows: unknown[] = []
+  let checkout = "a", lost = false
+  const row = { title: data.title, threadId: "accepted", status: "running" }
+  let branch = data.branch
   byAgent.run = async (_, script) => {
     if (script.includes("thread list")) { lists++; return { ok: true, out: JSON.stringify(rows), err: "" } }
-    if (script.includes("@unclaimed")) return { ok: branchFree, out: branchFree ? "@unclaimed" : "", err: "" }
+    if (script.includes("thread show")) return { ok: true, out: JSON.stringify({ thread: { ...row, branch } }), err: "" }
+    if (script.includes("thread configure")) return { ok: true, out: JSON.stringify({ instanceId: "codex", model: "gpt-6.3-astra" }), err: "" }
+    if (script.includes("@unclaimed")) return { ok: branchFree, out: "@unclaimed " + checkout.repeat(64), err: "", lost }
     throw Error("Unexpected worker command")
   }
   const pending = () => (get("quest", q.id) as Kept).workerStart
   const submit = () => workerSlot(p, q).submission(data, () => true)
+  const interrupted = submit()
+  const barrier = interrupted.beforeSubmit()
+  const successor = { ...pending()!, token: "replacement" }
+  save("quest", { ...q, workerStart: successor } as Kept)
+  await assert.rejects(barrier, t3.SendCancelled)
+  interrupted.cancel()
+  assert.equal(pending(), successor, "a stale confirmation cannot release another intent")
+  save("quest", q)
   await submit().uncertain()
   await recoverWorker(p, q, pending()!)
   assert.equal(pending(), undefined, "a confirmed empty preflight must return to normal scheduling")
@@ -52,25 +67,140 @@ try {
     assert.equal(decision.action, "skip")
   }
   console.log("Scheduled cleanup protected the candidate launch and parked thread.")
-  const check = () => recoverWorker(p, active, old, task())
+  branch = old.branch
+  const check = () => recoverWorker(p, active, task().workerStart!, task())
+  const reload = () => save("task", JSON.parse(JSON.stringify(task())))
   const now = Date.now
   let clock = now()
   Date.now = () => clock
   try {
-    branchFree = false
     await check()
-    assert.ok(task().workerStart)
-    branchFree = true
     clock += 60_000
     await check()
-    assert.ok(task().workerStart)
+    assert.ok(task().workerStart, "two negative checks cannot establish non-submission")
+    rows = [row, { ...row, threadId: "ambiguous" }]
+    assert.ok("wait" in await check())
+    rows = [row]
+    reload()
+    assert.equal((await check() as Run).thread, row.threadId, "a late legacy launch can still be adopted")
+    rows = []
+    save("task", t)
+    const lookup = workerSlot(p, active, task()).submission({ ...data, branch }, () => true)
+    await lookup.uncertain()
+    const receipt = task().workerStart!
+    const legacy = { ...receipt, phase: undefined }
+    save("task", { ...t, workerStart: { ...legacy, base: "changed" } } as KeptTask)
+    clock += 600_000
+    await check()
+    clock += 60_000
+    await check()
+    assert.ok(task().workerStart, "a receipt for a different checkout cannot authorize a retry")
+    save("task", { ...t, workerStart: legacy } as KeptTask)
+    reload()
+    for (const [free, ref, interrupted] of [[true, "a", false], [true, "b", false], [false, "b", false],
+      [true, "b", false], [true, "b", true], [true, "b", false]] as const) {
+      branchFree = free
+      checkout = ref
+      lost = interrupted
+      clock += 60_000
+      await check()
+      assert.ok(task().workerStart, "changed, occupied and interrupted checkout probes break the pair")
+    }
     clock += 60_000
     await check()
     assert.ok(!task().workerStart)
     assert.deepEqual(task().parked, t.parked)
     assert.equal(task().tries, 0)
   } finally { Date.now = now }
-  console.log("Legacy retry required two clean checks on the original worker. Saved edits and tries survived.")
+  console.log("Only a bound lookup receipt and two clean checkout probes released a phase-less record.")
+
+  const { spyOn } = await import("bun:test")
+  const probe = spyOn(t3, "findWorkerStart")
+  try {
+    const slow = Promise.withResolvers<null>()
+    probe.mockImplementationOnce(() => slow.promise).mockResolvedValueOnce(undefined)
+    const queue = () => workerSlot(p, active, task()).submission({ ...data, branch }, () => true)
+    await queue().uncertain()
+    const first = check()
+    await check()
+    slow.resolve(null)
+    await first
+    assert.ok(task().workerStart, "an older negative must not overrule a newer inconclusive read")
+    const late = Promise.withResolvers<Run>()
+    probe.mockImplementationOnce(() => late.promise)
+    const waiting = check()
+    const exact = { thread: row.threadId, branch, server: s.id, link: "", model, started: Date.now() }
+    const replace = { ...task().workerStart!, phase: "submit" as const }
+    save("task", { ...task(), workerStart: replace } as KeptTask)
+    late.resolve(exact)
+    assert.ok("wait" in await waiting, "a stale exact reply cannot adopt a rewritten intent")
+    assert.ok("wait" in await recoverWorker(p, active, { ...replace, phase: "lookup" }, task()))
+    probe.mockResolvedValue(exact)
+    for (const replacement of [{ ...s, ssh: "replacement.invalid" }, { ...s, proxied: true as const },
+      { ...s, rented: { instance: "other", made: 1, project: p.id, state: "awake" as const } }]) {
+      save("server", replacement)
+      reload()
+      assert.ok("wait" in await check())
+    }
+    save("server", s)
+    const moved = save("project", { ...p, url: p.url + "/other" })
+    assert.ok("wait" in await recoverWorker(moved, active, task().workerStart!, task()))
+    save("project", p)
+    assert.equal((await check() as Run).thread, exact.thread)
+    save("task", t)
+    const rent = save("server", { ...s, rented: { instance: "old", made: 1, project: p.id, state: "awake" } })
+    await queue().beforeSubmit()
+    reload()
+    save("server", { ...rent, rented: { ...rent.rented!, instance: "new" } })
+    assert.ok("wait" in await check())
+    save("server", s)
+    save("task", t)
+    probe.mockResolvedValue(null)
+    for (let i = 0; i < 4; i++) {
+      await queue().uncertain()
+      reload()
+      await check()
+      assert.equal(!!task().workerStart, i === 3)
+    }
+    probe.mockResolvedValue(exact)
+    assert.equal((await check() as Run).thread, exact.thread, "the repair cap never stops passive adoption")
+    assert.deepEqual(task().parked, t.parked)
+    assert.equal(task().tries, 0)
+  } finally { probe.mockRestore() }
+  console.log("Stale reads, replaced workers and a moved project stayed protected across document reloads.")
+
+  const { agent } = await import("../../src/engine/threads.ts")
+  const launch = spyOn(t3, "start")
+  try {
+    save("quest", q)
+    const start = () => agent(p, "leader", q.id, { ...data, message: () => "Plan" })
+    launch.mockImplementationOnce(async () => { throw new t3.WorkerStartUnknown() })
+    assert.ok("wait" in await start())
+    assert.equal(pending()?.phase, "lookup")
+    assert.ok("wait" in await start())
+    assert.equal(pending(), undefined)
+    launch.mockImplementationOnce(async () => { throw new t3.SendCancelled() })
+    assert.ok("wait" in await start())
+    assert.equal(pending(), undefined)
+    launch.mockImplementationOnce(async (_, __, x) => {
+      await x.beforeSubmit!()
+      throw new t3.SendCancelled("Interrupted while waiting for the worker")
+    })
+    assert.ok("wait" in await start())
+    assert.equal(pending()?.phase, "submit", "cancellation after handoff needs evidence the guard stopped it")
+    save("quest", q)
+    launch.mockImplementationOnce(async (_, __, x) => {
+      await x.beforeSubmit!()
+      throw Error("Codex usage limit reached")
+    })
+    assert.ok("wait" in await start())
+    assert.equal(pending()?.phase, "submit")
+    save("quest", JSON.parse(JSON.stringify(get("quest", q.id))))
+    assert.ok("wait" in await start())
+    assert.equal(launch.mock.calls.length, 4)
+    assert.equal(pending()?.phase, "submit")
+  } finally { launch.mockRestore() }
+  console.log("Guard cancellation sent nothing. A model error after confirmation did not authorize another writer.")
   lists = 0
   await Promise.all(Array.from({ length: 20 }, () => t3.findWorkerStart(s, p, data)))
   assert.equal(lists, 1)
