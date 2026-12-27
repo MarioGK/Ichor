@@ -144,12 +144,24 @@ try {
     if (process.env.SHOTS) await page.shot(process.env.SHOTS + "/journey.png")
 
     live.change("task", "t1-1", { state: "done" })
-    await page.waitFor(`${party}.hasAttribute('data-walking') && ${distance} > ${start}`, { interval: 20, label: "walk on part completion" })
+    // Hold a real intermediate frame while another live update renders the same checkpoint.
+    await page.waitFor(`(() => {
+      const button = ${party}
+      const walk = button.getAnimations().find(a => a.transitionProperty === "offset-distance")
+      if (!walk || !button.hasAttribute("data-walking") || !(${distance} > ${start} && ${distance} < Number(button.dataset.slot))) return false
+      walk.pause()
+      return true
+    })()`, { interval: 20, label: "walk on part completion" })
+    live.change("quest", "q1", { title: "Make search faster again" })
+    await page.waitFor(`${party}.ariaLabel.includes("Make search faster again")`)
+    assert.ok(await page.eval(`${party}.hasAttribute("data-walking") && ${distance} < Number(${party}.dataset.slot)`),
+      "a live title update must not snap the party to its destination")
     assert.ok(await footError() < 1.5, "walking quest target follows the rendered path mid-walk")
     const midMembers = await memberFootErrors()
     for (const m of midMembers) {
       assert.ok(m.err < 2.5, `mid-walk ${m.role} feet drift ${m.err.toFixed(2)}px`)
     }
+    await page.eval(`${party}.getAnimations().find(a => a.transitionProperty === "offset-distance").play()`)
     await page.waitFor(`!${party}.hasAttribute('data-walking')`, { label: "stop at checkpoint" })
     await assertAllFeet("settled after walk")
     const built = await position()

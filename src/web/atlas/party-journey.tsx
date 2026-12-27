@@ -283,7 +283,6 @@ function Journey({
   const roadTable = useMemo(() => buildRoadTable(road), [road])
 
   const buttonRef = useRef<HTMLButtonElement | null>(null)
-  const rafRef = useRef<number | null>(null)
   const previous = useRef({ road, leg: journey.leg, slot, width, height, z })
 
   const sameGeometry = previous.current.road === road
@@ -313,56 +312,39 @@ function Journey({
     }
   }
 
-  const stopRaf = useCallback(() => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current)
-      rafRef.current = null
-    }
-  }, [])
-
   useLayoutEffect(() => {
-    previous.current = { road, leg: journey.leg, slot, width, height, z }
-    stopRaf()
     const btn = buttonRef.current
     if (!btn) return
-    // The new crew can be painted before transitionrun fires.
-    if (walk) applyOffsets(parseFloat(getComputedStyle(btn).offsetDistance))
-    else {
-      delete btn.dataset.walking
-      applyOffsets(slot)
+    const transition = walk && btn.getAnimations().find(a =>
+      "transitionProperty" in a && a.transitionProperty === "offset-distance")
+    // A live update can render the same destination again before the walk ends.
+    // Check the next safe interval from the feet on screen, not the destination.
+    let frame: number | undefined
+    const track = () => {
+      const walking = transition && (transition.playState === "running" || transition.playState === "paused")
+      const current = walking ? parseFloat(getComputedStyle(btn).offsetDistance) : slot
+      previous.current = { road, leg: journey.leg, slot: current, width, height, z }
+      applyOffsets(current)
+      if (walking) {
+        if (frame === undefined) btn.dataset.walking = ""
+        frame = requestAnimationFrame(track)
+      } else {
+        delete btn.dataset.walking
+        if (frame !== undefined && arriving && journey.leg === "home" && journey.confirmed) onSettled(id)
+      }
+    }
+    track()
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame)
     }
   })
 
+  // A snapped arrival settles after the parent has recorded it in workspace memory.
   useEffect(() => {
-    return () => stopRaf()
-  }, [stopRaf])
-
-  useEffect(() => {
-    if (arriving && journey.leg === "home" && journey.confirmed && !walk) {
+    if (arriving && journey.leg === "home" && journey.confirmed && !buttonRef.current?.hasAttribute("data-walking")) {
       onSettled(id)
     }
-  }, [arriving, journey.leg, journey.confirmed, walk, id, onSettled])
-
-  const startTrack = () => {
-    stopRaf()
-    const btn = buttonRef.current
-    if (!btn) return
-    const tick = () => {
-      if (!btn.hasAttribute("data-walking")) return
-      applyOffsets(parseFloat(getComputedStyle(btn).offsetDistance))
-      rafRef.current = requestAnimationFrame(tick)
-    }
-    tick()
-  }
-
-  const finishWalk = () => {
-    stopRaf()
-    if (buttonRef.current) delete buttonRef.current.dataset.walking
-    applyOffsets(slot)
-    if (arriving && journey.leg === "home" && journey.confirmed) {
-      onSettled(id)
-    }
-  }
+  })
 
   const leadPt = pointAtPct(roadTable, slot)
   const memberOffsets = feet.map(f => {
@@ -424,19 +406,6 @@ function Journey({
       offsetPath: `path("${road}")`,
       offsetDistance: slot + "%",
     } as CSSProperties}
-    onTransitionRun={e => {
-      if (e.propertyName !== "offset-distance") return
-      e.currentTarget.dataset.walking = ""
-      startTrack()
-    }}
-    onTransitionCancel={e => {
-      if (e.propertyName !== "offset-distance") return
-      finishWalk()
-    }}
-    onTransitionEnd={e => {
-      if (e.propertyName !== "offset-distance") return
-      finishWalk()
-    }}
   >
     {travelers.map((member, i) => {
       const off = memberOffsets[i] ?? { dx: 0, dy: 0 }
