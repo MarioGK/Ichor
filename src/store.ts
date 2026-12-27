@@ -150,7 +150,7 @@ export function show<K extends Kind>(kind: K, doc: Docs[K]) {
 }
 
 export function remove(kind: Kind, id: string) {
-  if (kind === "quest") rememberQuestNumber(maps.quest.get(id)?.n)
+  if (kind === "quest") rememberQuestNumber(maps.quest.get(id))
   if (!maps[kind].delete(id)) return
   write(kind, id, null)
   tell({ kind, gone: id })
@@ -265,7 +265,7 @@ async function follow() {
   }
 }
 function forget(kind: Kind, id: string) {
-  if (kind === "quest") rememberQuestNumber(maps.quest.get(id)?.n)
+  if (kind === "quest") rememberQuestNumber(maps.quest.get(id))
   if (!maps[kind].delete(id)) return
   revs.delete(`${kind} ${id}`)
   tell({ kind, gone: id })
