@@ -14,6 +14,7 @@ import {
   type ComponentPropsWithoutRef,
   type ReactNode,
 } from "react"
+import { can } from "../../rights.ts"
 import { noticeOf, PUSH_NOTE } from "../../notice.ts"
 import type { Quest, TouchArea } from "../../types.ts"
 import { Button, Glyph, Plate, Tabs } from "./kit.tsx"
@@ -42,7 +43,7 @@ const DEFAULT_MEDIA_URL = (id: string) => `/media/${encodeURIComponent(id)}`
 
 export type GoLiveCardQuest = Pick<
   Quest,
-  "id" | "n" | "title" | "commit" | "customers" | "built" | "notice" | "shots"
+  "may" | "id" | "n" | "title" | "commit" | "customers" | "built" | "notice" | "shots"
 >
 
 export type GoLiveCardProps = {
@@ -180,7 +181,7 @@ export const GoLiveCard = memo(function GoLiveCard({
       {pushTarget && <p className="gl-push-note">{PUSH_NOTE}</p>}
       {moves.length > 0 && (
         <div className="gl-moves" role="group" aria-label={pushTarget ? "Repository actions" : "Go live actions"}>
-          {moves.map(m => (
+          {moves.filter(m => (m.id !== "stop" && m.id !== "push" && m.id !== "change") || can(quest, m.id)).map(m => (
             <Button
               key={m.id}
               kind={m.asksFirst ? "danger" : m.main ? "you" : "quiet"}

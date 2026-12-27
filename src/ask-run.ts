@@ -31,7 +31,7 @@ import { isApprovalRequest } from "./pending.ts"
 import { TranscriptUnavailable } from "./transcript-unavailable.ts"
 import { limitHit } from "./models.ts"
 import * as prompts from "./prompts.ts"
-import { get, save } from "./store.ts"
+import { get, taskForQuest, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { Project, Quest, QuestionAbout, QuestionPart, QuestionWho, Run, Server, Task } from "./types.ts"
 
@@ -205,7 +205,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       return { q, run: q.judge }
     }
     if (q.state !== "working" && q.state !== "paused") return undefined
-    const t = get("task", target.taskId) as T | undefined
+    const t = taskForQuest(target.questId, target.taskId) as T | undefined
     if (!t || t.quest !== q.id || t.state !== "running") return undefined
     if (target.who === "task") {
       if (!t.run || t.run.ended) return undefined
@@ -227,8 +227,8 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     if (get("project", q.project)?.archived) {
       const archivedRun = target.who === "leader" ? q.leader
         : target.who === "judge" ? q.judge
-        : target.who === "task" ? (get("task", target.taskId) as T | undefined)?.run
-        : (get("task", target.taskId) as T | undefined)?.check
+        : target.who === "task" ? (taskForQuest(target.questId, target.taskId) as T | undefined)?.run
+        : (taskForQuest(target.questId, target.taskId) as T | undefined)?.check
       if (patch.started !== undefined && archivedRun?.thread === thread) void d.halt(archivedRun)
       return false
     }
@@ -244,7 +244,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       save("quest", { ...q, judge: nextRun } as Q)
       return true
     }
-    const t = get("task", target.taskId) as T | undefined
+    const t = taskForQuest(target.questId, target.taskId) as T | undefined
     if (!t || t.quest !== q.id) return false
     if (target.who === "task") {
       const canSave = t.state === "running" || (!!extra?.clearRetry && t.state === "waiting" && !!t.retryRun && (q.state === "working" || q.state === "paused"))
@@ -298,13 +298,10 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       },
       { clearRetry: true },
     )
-    if (saved) {
-      const cur = (get("task", taskId) as T | undefined)?.run
-      if (cur) onSaved?.(cur)
-    } else {
-      const cur = (get("task", taskId) as T | undefined)?.run
-      void d.halt(cur ?? stamp)
-    }
+    const task = get("task", taskId) as T | undefined
+    if (task && task.quest !== questId) return
+    if (!saved) void d.halt(task?.run?.thread === thread ? task.run : stamp)
+    else if (task?.run) onSaved?.(task.run)
   }
 
   /** Restarts only the single agent that asked `question`, without counting a try. */
@@ -404,6 +401,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     const slot = current()
     if (!slot) return
     const task = slot.task?.n
+    if ((target.who === "task" || target.who === "check") && task === undefined) return
     const qIds = normalizeRequestIds(l.pendingQuestionRequestIds)
     const recordApproval = () => {
       stampSlot(target, r.thread, { toolAsking: undefined })
@@ -496,7 +494,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
   /** Handles `t3.Asking` during sendBack: restores the builder run without losing its question or redo findings, and handles the pending question. */
   async function handleSendBackAsking(p: Project, q: Q, t: T, r: KeptRun, e: t3.Asking) {
     d.clearLook(r.thread)
-    const cur = get("task", t.id) as T | undefined
+    const cur = taskForQuest(q.id, t.id) as T | undefined
     const nq = d.fresh(q)
     if (!cur || !nq || cur.quest !== q.id || nq.project !== p.id || q.project !== p.id || get("project", p.id)?.archived || cur.state !== "waiting" || cur.run?.thread !== r.thread) return
     const liveRun = applyStamp(effectiveHeard(cur, cur.run), { ended: undefined })

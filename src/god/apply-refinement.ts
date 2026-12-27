@@ -1,4 +1,5 @@
 import { isOwnerNote } from "../decide.ts"
+import { buildsOnNumbers } from "../first.ts"
 import { ownerOnlyMessage } from "../member.ts"
 import { improve, stage } from "../same.ts"
 import { all, get } from "../store.ts"
@@ -64,7 +65,15 @@ export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m
   const posted = quests.find(other => other.notes?.includes(m.id))
   if (posted) return { kind: "quest", q: posted }
   if (turn.done.steers?.some(d => d.do === "add" && d.quest === q.n && d.notes.includes(m.id))) return { kind: "steer", q }
-  if (stage(q) !== "stopped" && covered(q, request.requirement)) return { kind: "same", q }
+  const at = stage(q)
+  if (at !== "stopped" && covered(q, request.requirement)) return { kind: "same", q }
+  // A fresh note can repeat the change after it moved to a linked follow-up.
+  if (at !== "open") {
+    const matches = quests.filter(next => next.n > q.n && next.state !== "stopped"
+      && buildsOnNumbers(next).includes(q.n) && covered(next, request.requirement))
+    if (matches.length > 1) return { kind: "ask" }
+    if (matches[0]) return { kind: "same", q: matches[0] }
+  }
 
   // Private changes must use the exact source, never a derived public instruction.
   const privateSource = ownerOnlyMessage(m)

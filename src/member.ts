@@ -2,6 +2,8 @@
  *  What they may do is in `rights.ts`; who is a member is in `access.ts`. */
 import { createHash } from "node:crypto"
 import { godsOf } from "./access.ts"
+import { secretQuestion } from "./ask-risk.ts"
+import { scrubEngineText } from "./owner-view.ts"
 import { formerly } from "./address.ts"
 import { canCopyQuest, clearPrivacyCache, copiedTitles, memberBrief, memberCite, memberText, ownerOnlyMessage, safeQuestTitle } from "./member-privacy.ts"
 import { quickAnswers } from "./quick-answer.ts"
@@ -10,7 +12,7 @@ import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
 import { localOutcomes, localReference } from "./conversation-target.ts"
 import { all, get, listen } from "./store.ts"
-import type { Cite, Docs, Kind, LogoFile, Media, Message, Project, Quest, Run, Server, Task, Went } from "./types.ts"
+import type { Cite, Docs, Kind, LogoFile, Media, Message, Project, Quest, Question, Run, Server, Task, Went } from "./types.ts"
 
 type Me = { id: string }
 export const OTHER_AWAY = "This server does not answer."
@@ -308,7 +310,7 @@ const namesOf = (p: Project) => [
   p.url.toLowerCase().replace(/\/+$/, "").split(/[/:]/).at(-1)!.replace(/\.git$/, ""),
 ].filter((n, i) => n.length > (i ? 3 : 1))
 
-export type Seen = { me: Me; gods: ReadonlySet<string>; people: ReadonlySet<string>; /** Finds the names of the Gods that are not theirs in a text. */ unnamed?: RegExp }
+export type Seen = { me: Me; gods: ReadonlySet<string>; owned?: ReadonlySet<string>; people: ReadonlySet<string>; /** Finds the names of the Gods that are not theirs in a text. */ unnamed?: RegExp }
 /** Finds the names of all Gods but these. */
 function notNamed(own: readonly Project[]): RegExp | undefined {
   const gods = new Set(own.map(p => p.id)), mine = new Set(own.flatMap(namesOf))
@@ -323,6 +325,7 @@ export function seen(me: Me): Seen {
   const unnamed = notNamed(own)
   return {
     ...(unnamed && { unnamed }),
+    owned: new Set(own.filter(p => p.owners?.includes(me.id)).map(p => p.id)),
     me, gods, people: new Set([...own.flatMap(p => p.members ?? []), ...owners]),
   }
 }
@@ -398,6 +401,25 @@ function messageOf(s: Seen, m: Message): Message {
   } as Message
 }
 
+/** Only open prompts cross this boundary. Never copy agent delivery or answer metadata. */
+function openPrompt(s: Seen, project: string, item: Question): Question {
+  const safe = (text: string) => withoutCopiedTitles(project, unname(s, clean(scrubEngineText(text))))
+    .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, "(hidden)")
+  const secret = secretQuestion(item)
+  const parts = item.parts.map(part => {
+    const choices = secret ? [] : part.choices.filter(choice => safe(choice) === choice)
+    return {
+      text: safe(part.text), choices,
+      ...(part.multi && { multi: true }),
+      ...(part.recommended && choices.includes(part.recommended) && { recommended: part.recommended }),
+    }
+  })
+  return {
+    ...pick(item, "id", "n", "who", "task", "at", "kind", "about", "state"),
+    thread: "", server: "", parts, ...(secret && { secret: true }),
+  }
+}
+
 /** A document as a member may see it, or undefined for nothing. */
 export function member(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
   const shown = memberDoc(s, kind, doc)
@@ -415,7 +437,11 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
       const p = once(s, "project", doc as Project, () => projectOf(doc as Project))
       // A note that is about another God is left out as a whole.
       const kept = new Set((doc as Project).memory?.filter(m => !names(s, m.text)).map(m => m.id))
-      return p.memory && kept.size !== p.memory.length ? { ...p, memory: p.memory.filter(m => kept.has(m.id)) } as Project : p
+      const base = p.memory && kept.size !== p.memory.length ? { ...p, memory: p.memory.filter(m => kept.has(m.id)) } : p
+      if (!s.owned?.has(p.id)) return base
+      const current = get("project", p.id)
+      if (!current?.members?.includes(s.me.id) || !current.owners?.includes(s.me.id)) return base
+      return { ...base, projectOwner: true, owners: current.owners.filter(id => current.members?.includes(id)), ...pick(current, "expected") } as Project
     }
     case "quest": {
       const q = doc as Quest
@@ -430,7 +456,9 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
             return rawBy ? { ...rest, by: rawBy } : rest
           })
         : undefined
-      return { ...base, ...(better && { better }), ...(by && { by }), may: moves(q, s.me.id) } as Quest
+      const projectOwner = !!s.owned?.has(q.project)
+      const questions = projectOwner ? q.questions?.filter(x => x.state === "open").map(x => openPrompt(s, q.project, x)) : undefined
+      return { ...base, ...(better && { better }), ...(by && { by }), ...(questions?.length && { questions }), may: moves(q, s.me.id, projectOwner) } as Quest
     }
     case "task": {
       const t = doc as Task
@@ -466,12 +494,22 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
       const m = doc as Message
       // What two Gods say to each other is only for who belongs to both. What Ichor tells the God about a stuck quest never leaves the server.
       // Rule and skill cards quote the owner's private instructions and folder skills, so neither they nor replies quoting them go to members.
+      if (m.question && m.quest && m.from === "god" && s.owned?.has(m.project)) {
+        // The stored card can quote a private quest title. Rebuild it only from the open prompt.
+        const q = get("quest", m.quest)
+        if (!q || q.project !== m.project || !visibleMessage(s, { ...m, question: undefined })) return
+        const item = q.questions?.find(x => x.id === m.question && x.state === "open")
+        if (!item) return
+        const text = openPrompt(s, q.project, item).parts.map(part => part.text).join("\n")
+        return { ...pick(m, "id", "project", "from", "quest", "question", "at"), asks: true, text } as Message
+      }
       if (!visibleMessage(s, m) || !localOutcomes(m)) return
       for (const ref of [...(m.re ? [m.re] : []), ...(m.cites ?? [])]) {
         if (!localReference(m.project, ref) || (ref.message && !visibleMessage(s, get("message", ref.message)!))) return
       }
       // One's own words stay as one wrote them.
-      const shown = m.by === s.me.id ? messageOf(s, m) : once(s, "message", m, () => messageOf(s, m), m.re?.quest || m.cites?.length ? questMade : made)
+      const base = m.by === s.me.id ? messageOf(s, m) : once(s, "message", m, () => messageOf(s, m), m.re?.quest || m.cites?.length ? questMade : made)
+      const shown = m.projectAnswerTo && s.owned?.has(m.project) ? { ...base, projectAnswerTo: m.projectAnswerTo } : base
       // Check the target outside the shared projection cache, including after access changes.
       if (!shown.became?.replyId) return shown
       const reply = get("message", shown.became.replyId)

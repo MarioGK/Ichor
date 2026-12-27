@@ -1,3 +1,4 @@
+import { hasInbox, inboxNeeds } from "../decisions.ts"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { Need } from "../../needs.ts"
 import { isOwner } from "../../rights.ts"
@@ -7,9 +8,8 @@ import { liveNeeds } from "../notify.tsx"
 import { useOutbox, type OutboxItem } from "../outbox.ts"
 import { clock, questPath, span } from "../ui.tsx"
 import { InboxDecision } from "./inbox-decision.tsx"
-import { readerKey } from "../reply-draft.ts"
 import { Button, Empty, Plate, Tabs, useSlowClock } from "./kit.tsx"
-import { clearQuestionDraft, QuestionCard } from "./question.tsx"
+import { clearQuestionDraft, questionDraftKey, QuestionCard } from "./question.tsx"
 import { GodQuestionView, replyToGod } from "./god-question.tsx"
 import { hasHelpAnswer, HelpAnswer } from "./help-answer.tsx"
 import css from "./inbox.css" with { type: "text" }
@@ -56,7 +56,9 @@ export function Inbox({ focus }: { focus?: string }) {
 }
 
 export function InboxView(props: Props) {
-  return isOwner(props.live.me) ? <OwnerInbox {...props} /> : null
+  const { me, project } = props.live
+  if (!hasInbox(me, project)) return null
+  return <OwnerInbox key={me?.id} {...props} needs={inboxNeeds(me, project, props.needs)} />
 }
 
 function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Props) {
@@ -130,9 +132,9 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     previous.current = { focus, needs, shown: shown.map(entry) }
     const open = new Set(needs.map(entry))
     const gone = before.needs.filter(n => !open.has(entry(n)))
-    if (connected) {
+    if (connected && isOwner(live.me)) {
       for (const n of gone) {
-        const dk = readerKey(draftKey(n))
+        const dk = questionDraftKey(draftKey(n), live.me?.id)
         if (protectedKey && (protectedKey === dk || protectedKey === entry(n))) continue
         clearQuestionDraft(dk)
       }
@@ -190,7 +192,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     if (n.question && n.quest) {
       const quest = quests.get(n.quest)
       const question = quest?.questions?.find(q => q.id === n.question && q.state === "open")
-      if (!quest || !question || (n.project && quest.project !== n.project)) return null
+      if (!quest || !question || (n.project && quest.project !== n.project) || (!isOwner(live.me) && (quest.project !== n.project || !quest.may))) return null
       const project = projects.get(quest.project)
       return <QuestionCard question={question} quest={quest} questHref={"#" + questPath(quest)}
         projectName={project?.name} archived={!!project?.archived} since={since}
@@ -198,12 +200,13 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
     }
     if (n.kind === "question" && n.message) {
       const m = messages.get(n.message)
-      if (!m || (n.project && m.project !== n.project)) return null
+      if (!m || (n.project && m.project !== n.project) || (!isOwner(live.me) && (m.project !== n.project || m.ownerOnly))) return null
       return <GodQuestionView note={m} connected={connected} person={live.me?.id}
         projects={live.project} quests={live.quest} pending={replies.get(m.id)?.target.project === m.project ? replies.get(m.id) : undefined} since={since} reply={reply} />
     }
     const quest = n.quest ? quests.get(n.quest) : undefined
     const project = projects.get(quest?.project ?? n.project ?? "")
+    if (!isOwner(live.me) && (!quest || quest.project !== n.project || quest.state !== "push?" || !quest.may?.includes("push"))) return null
     if (quest && isHelp(n)) return <Plate as="article" tone="you" cut="md" pad="sm" className="ib-decision">
       <div className="ib-dhead">
         <div className="ib-dmeta"><span>{project?.name ?? "Ichor"}</span><span>{since}</span></div>
@@ -212,7 +215,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
       <HelpAnswer quest={quest} />
       <a className="gk-btn" data-kind="quiet" href={"#" + questPath(quest)}>Open quest</a>
     </Plate>
-    return <InboxDecision need={n} quest={quest} project={project} since={since}
+    return <InboxDecision need={n} draftKey={questionDraftKey(draftKey(n), live.me?.id)} quest={quest} project={project} since={since}
       connected={connected} error={live.wrong} act={runAct} />
   }
 
@@ -228,7 +231,7 @@ function OwnerInbox({ live, needs, focus, now, outbox, answer, reply, act }: Pro
             if (page.current) page.current.scrollTop = 0
           }} />}
         {!!needs.length && <p className="ib-description">{mixed
-          ? "Across all workspaces"
+          ? isOwner(live.me) ? "Across all workspaces" : "Projects you own"
           : questions ? "Every question that waits for your answer." : "Decisions waiting for review"}</p>}
       </header>
       {!connected && <p role="status">Offline. Answers wait for the connection.</p>}

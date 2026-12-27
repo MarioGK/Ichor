@@ -35,6 +35,7 @@ export function parseKind(x: unknown): Kind | undefined {
   return typeof x === "string" && VALID_KINDS.has(x as Kind) ? (x as Kind) : undefined
 }
 export type DraftReply = {
+  question?: string
   message?: string
   quest?: string
   who: string
@@ -91,7 +92,7 @@ export function parseDraftReply(x: unknown): DraftReply | undefined {
   if (Boolean(message) === Boolean(quest)) return undefined
   const who = typeof o.who === "string" ? o.who : ""
   const text = typeof o.text === "string" ? o.text : ""
-  return { ...(message ? { message } : { quest: quest! }), who, text }
+  return { ...(message ? { message } : { quest: quest! }), who, text, ...(typeof o.question === "string" && { question: o.question }) }
 }
 
 export function parseDraftCiteChange(x: unknown): DraftCiteChange | undefined {
@@ -335,6 +336,7 @@ export const queuedReply = (person: string | undefined, project: string, message
 export const useOutbox = () => useSyncExternalStore(subscribe, () => snapshot, () => snapshot)
 export const hasVolatile = () => volatile.some(m => !m.wrong)
 
+let checkReply: ((item: OutboxItem) => "open" | "sent" | "stale") | undefined
 let sendRaw: (payload: object) => boolean = () => false
 let notify: (text: string) => void = () => {}
 let connected = false
@@ -353,7 +355,8 @@ function setFlight(next: typeof inFlight) {
   if (changed) emit()
 }
 
-export function attach(send: (payload: object) => boolean, notice: (text: string) => void) {
+export function attach(send: (payload: object) => boolean, notice: (text: string) => void, check?: typeof checkReply) {
+  checkReply = check
   sendRaw = send
   notify = notice
 }
@@ -368,7 +371,7 @@ function clearTimer() {
   timer = undefined
 }
 
-function drain() {
+function drain(): void {
   if (!connected || !who) return
   const mine = snapshot.filter(m => m.person === who && !m.wrong)
   if (!mine.length) { setFlight(undefined); clearTimer(); return }
@@ -387,6 +390,15 @@ function drain() {
   const wait = (retryAt.get(next.id) ?? 0) - now
   if (wait > 0) return schedule(wait)
 
+  if (next.re?.question && checkReply) {
+    const state = checkReply(next)
+    if (state !== "open") {
+      // The acknowledgement can be lost even when the accepted reply is already in the feed.
+      if (state === "sent") onGot(next.id)
+      else onRefused(next.id, "This question changed or closed. Your reply was not sent.", false)
+      return
+    }
+  }
   const wireCites = next.cites?.length ? fitDraftCites(next.cites).map(toWireCite) : undefined
   const payload = {
     order: "say",
@@ -483,7 +495,7 @@ export function enqueue(input: { person?: string; chat: string; target: (text: s
   if (!matchesChat(person, input.chat, target) || (input.re && !parsedRe)) {
     return { ok: false, note: "Check the original workspace and reply target before sending." }
   }
-  const re = parsedRe ? { ...parsedRe, text: hide(parsedRe.text) } : undefined
+  const re = parsedRe ? { ...parsedRe, text: parsedRe.question ? "Question" : hide(parsedRe.text) } : undefined
   const cleanedCites: DraftCite[] = []
   for (const raw of input.cites ?? []) {
     const parsed = parseDraftCite(raw)

@@ -20,12 +20,12 @@ export function reviewServer(p: Project, model: string, quest?: string): Server 
   return s
 }
 
-export async function angelPlace(p: Project, quest: string | undefined, model: string, title: string): Promise<Seat | Wait> {
+export async function angelPlace(p: Project, quest: string | undefined, model: string): Promise<Seat | Wait> {
   const s = reviewServer(p, model, quest)
   if ("wait" in s) return s
   let state = await projectProvider(s, p, model)
   if (state === "unknown") {
-    const release = reserve(s.id, title)
+    const release = reserve(s.id, quest)
     try { await ready(s, p, true) } catch { return wait("Beta could not prepare this workspace.") } finally { release() }
     state = await projectProvider(s, p, model)
   }
@@ -36,5 +36,5 @@ export async function angelPlace(p: Project, quest: string | undefined, model: s
   const current = reviewServer(p, model, quest)
   if ("wait" in current) return current
   if (current.ssh !== s.ssh) return wait("The connection to beta changed.")
-  return { server: current, release: reserve(current.id, title) }
+  return { server: current, release: reserve(current.id, quest) }
 }

@@ -22,7 +22,9 @@ export function deleteFromAnswer(q: Quest, ask: Question, text: string, actionId
   if (!contextual.test(words) && Number(command.exec(words)?.[1]) !== q.n
     && !(confirmation.test(text) && matchesQuestion(q, ask))) return
   const actor = directAnswerActor(actionId, q, ask, text)
-  if (!actor || !currentQuestion(q, ask)) return { ok: false, why: "This confirmation is no longer current." }
+  // A workspace Owner can answer the agent but cannot issue a deletion command.
+  if (!actor) return
+  if (!currentQuestion(q, ask)) return { ok: false, why: "This confirmation is no longer current." }
   const result = deleteQuest(q.project, q.id, actor)
   if (result.ok) tellChat(`deleted-answer-${ask.id}`, q.project, `Deleted quest ${q.n}.`)
   return result

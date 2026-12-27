@@ -12,6 +12,8 @@ const gods: Space[] = [
   { id: L2, name: "Lantern" }, { id: L, name: "Lantern", was: ["room-1"] }, { id: S, name: "São João & Cia." }, { id: K, name: "灯台" }, { id: V, name: "Settings" },
 ]
 const quests: (Numbered & { title: string })[] = [
+  { id: "pier", n: 1, project: L, title: "Pier" },
+  { id: "port", n: 1, project: S, title: "Port" },
   { id: "q83", n: 83, project: L, title: "Make deleting projects quick" },
   { id: "q84", n: 84, project: S, title: "Ação: põe o pão às 7h, já!" },
   { id: "q85", n: 85, project: L, title: "🔥" },
@@ -55,9 +57,27 @@ same(spoken("/lantern/83-an-older-title/changes/quest/a/b.ts?line=4", gods, ques
 same(spoken("/lantern/quest/q83/proof", gods, quests), "/lantern/83/proof", "Internal ID link")
 same(words(`w/${L}/quest/q83`, gods, quests.map(q => ({ ...q, title: "Private new title" }))), "/lantern/83", "Renaming a quest leaves its URL unchanged")
 
-// --- Only the number counts ---
+// --- Only the number within the named workspace counts ---
 for (const s of ["/lantern/83", "/lantern/83-", "/lantern/83-an-older-title", "/Lantern/83-make-del", "/lantern/83-make/"]) same(back(s), `w/${L}/quest/q83`, s)
-same(back("/lantern/84-x"), `w/${S}/quest/q84`, "A quest that is in another workspace")
+for (const visible of [quests, [...quests].reverse()]) {
+  for (const [slug, project, id] of [["lantern", L, "pier"], ["sao-joao-cia", S, "port"]] as const) {
+    const to = `w/${project}/quest/${id}`
+    for (const path of [`/${slug}/1`, `/${slug}/1-old`, `/${slug}/quest/${id}`]) {
+      same(inner(path, gods, visible), { to, found: true }, path)
+    }
+    const file = to + "/changes/task%3A3/src%2Fa.ts?line=7"
+    const canonical = spoken("/#" + file, gods, visible)
+    same(canonical, `/${slug}/1/changes/task:3/src/a.ts?line=7`, file)
+    same(inner(canonical, gods, visible), { to: file, found: true }, canonical)
+  }
+  for (const suffix of ["", "/proof", "/changes/quest/a.ts?line=2"]) {
+    const path = "/lantern/84-x" + suffix
+    same(inner(path, gods, visible), { to: `w/${L}/quest/84${suffix}`, found: false }, path)
+    same(spoken(path, gods, visible), path, "No redirect to another workspace")
+  }
+}
+same(spoken("/#r/room-1/quest/pier/proof", gods, quests), "/lantern/1/proof", "Old room Q1")
+same(inner("/lantern/1", gods, quests.filter(q => q.project === S)), { to: `w/${L}/quest/1`, found: false }, "Local Q1 filtered out")
 same(inner("/lantern/999-x", gods, quests), { to: `w/${L}/quest/999`, found: false }, "A quest that is not there")
 
 // --- A new name ---
@@ -66,6 +86,8 @@ same(inner("/lantern/999-x", gods, quests), { to: `w/${L}/quest/999`, found: fal
   const now = gods.map(p => p.id === L ? fresh : p)
   same([spaces(now).get(L), spaces(now).get(L2)], ["beacon", "lantern-2"], "A new name changes no other address")
   for (const s of ["/lantern/board", "/beacon/board"]) same(inner(s, now, quests).to, `w/${L}/board`, s)
+  same(spoken("/lantern/1-old/proof", now, quests), "/beacon/1/proof", "Former name keeps its own Q1")
+  same(inner("/lantern/84", now, quests), { to: `w/${L}/quest/84`, found: false }, "Former name cannot borrow a number")
   const later = [...now, { id: "0190000000100000000000ff", name: "Lantern" }]
   same(inner("/lantern", later, quests).to, `w/${L}`, "A later one does not take the old address away")
   const third = [...now, { id: "0190000000100000000000ff", name: "Beacon" }]
@@ -81,6 +103,7 @@ same(inner("/lantern/999-x", gods, quests), { to: `w/${L}/quest/999`, found: fal
 const guest = gods.filter(p => p.id === S)
 for (const s of ["lantern", "never-was"]) {
   same(inner(`/${s}`, guest, []), { to: `w/${s}`, found: false }, s)
+  same(inner(`/${s}/1`, guest, quests.filter(q => q.project === S)), { to: `w/${s}/quest/1`, found: false }, s)
   same(inner(`/${s}/83-x`, guest, quests.filter(q => q.project === S)), { to: `w/${s}/quest/83`, found: false }, s)
 }
 same(words(`w/${L}`, guest, []), undefined, "No words for a workspace that is not seen")

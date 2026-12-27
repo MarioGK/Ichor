@@ -18,6 +18,7 @@ import {
   formatTwoLines,
   hasTwiceStepMovedOn,
   oneLine,
+  ownsWake,
   plainCause,
   saveFixChat,
   storeWaitLookup,
@@ -38,7 +39,8 @@ export function applyWakeAnswer(
 ): { ok: true } | { ok: false; why: string } {
   if (!m.wake) return { ok: false, why: "Not a wake note." }
   const q = get("quest", m.wake.quest) as Kept | undefined
-  if (!q || !q.help || q.help.n !== m.wake.n || q.help.state !== "looking") {
+  if (!q || !ownsWake(p.id, m, q)) return { ok: true }
+  if (!q.help || q.help.n !== m.wake.n || q.help.state !== "looking") {
     closeWakeNote(m.id, m.wake.quest, "dropped", "Quest no longer needs this wake")
     return { ok: true }
   }
@@ -221,10 +223,9 @@ export function applyWakeAnswer(
   if (action === "wait") {
     const rawAfter = typeof fix.after === "number" && Number.isInteger(fix.after) && fix.after > 0 ? fix.after : undefined
     const rawMinutes = typeof fix.minutes === "number" && Number.isFinite(fix.minutes) ? fix.minutes : undefined
-    const other = rawAfter !== undefined
-      ? all("quest").find(o => o.project === p.id && o.n === rawAfter && o.state !== "delivered" && o.state !== "stopped")
-      : undefined
-    if (other) {
+    const matches = rawAfter === undefined ? [] : all("quest").filter(o => o.project === p.id && o.n === rawAfter)
+    const other = matches.length === 1 ? matches[0] : undefined
+    if (other && other.state !== "delivered" && other.state !== "stopped") {
       const walk = checkWaitChain(q, other, storeWaitLookup)
       if (!walk.ok) return { ok: false, why: walk.why }
       const nextHelp: QuestHelp = {

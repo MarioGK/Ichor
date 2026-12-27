@@ -2,7 +2,7 @@
 import { git } from "../git.ts"
 import { mergeProve } from "../proving.ts"
 import { required } from "../proof-scope.ts"
-import { get, save } from "../store.ts"
+import { get, taskForQuest, save } from "../store.ts"
 import type { MergeFrom, Project, Proof, Quest, Task } from "../types.ts"
 import { type Kept, type KeptTask, hash, clean, tasksOf, branchOf, fresh, parseFiles, unchanged } from "./kept.ts"
 import { record, stepEvent } from "./record.ts"
@@ -75,14 +75,14 @@ if ! git merge -q --no-edit -m "Merge $MAIN into $B" "origin/$MAIN" >/dev/null 2
   exit 0
 fi
 git push -q origin "HEAD:refs/heads/$B"`, { B })
-  if (get("project", p.id)?.archived) return
+  if (!taskForQuest(q.id, t.id) || get("project", p.id)?.archived) return
   if (!m.ready || !m.ok) return wait(fresh(q), gitWait(m.err), t.id)
-  const now = get("task", t.id) as KeptTask | undefined, nq = fresh(q)
+  const now = taskForQuest(q.id, t.id) as KeptTask | undefined, nq = fresh(q)
   if (!now || now.state !== "running" || !unchanged(now.run, r) || sending.has(r.thread) || (nq?.state !== "working" && nq?.state !== "paused")) return
   const files = parseFiles(m.out), subj = /^@subj (.*)$/m.exec(m.out)?.[1]?.trim()
   // No await from this look to the save below, so two parts cannot both find no join.
   const clash = /^@conflict$/m.test(m.out)
-  const found = clash ? openJoin(nq, now) ?? (before && get("task", before.id)?.state === "done" ? before : undefined) : undefined
+  const found = clash ? openJoin(nq, now) ?? (before && taskForQuest(q.id, before.id)?.state === "done" ? before : undefined) : undefined
   const join = found ?? (clash
     ? addRepairTask(nq, [clashWhy(p, B)], { merge: true, files, other: nq.moved?.by ?? (subj ? `main: ${clean(subj, 180)}` : undefined) })
     : undefined)
@@ -112,16 +112,16 @@ fi
 git push -q origin "HEAD:refs/heads/$B"
 git merge-base --is-ancestor "origin/$MAIN" HEAD 2>/dev/null || printf '@ahead %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"`,
     { COMMIT: t.commit, B, N: `${q.n}`, TITLE: t.title })
-  if (get("project", p.id)?.archived) return
+  if (!taskForQuest(q.id, t.id) || get("project", p.id)?.archived) return
   if (!m.ready) return wait(fresh(q), gitWait(m.err), t.id)
   const ahead = /^@ahead (.*)$/m.exec(m.out)
   if (ahead) noteAhead(q, ahead[1] ?? "")
-  const now = get("task", t.id) as KeptTask | undefined, qs = fresh(q)?.state
+  const now = taskForQuest(q.id, t.id) as KeptTask | undefined, qs = fresh(q)?.state
   if (!now || now.state !== "running" || now.commit !== t.commit || (qs !== "working" && qs !== "paused")) return
   if (/^@conflict$/m.test(m.out)) return taskMergeConflict(p, fresh(q) ?? q, now, B, m.out)
   if (!m.ok) return wait(fresh(q), gitWait(m.err), t.id)
   await takeShots(q, p, now)
-  const after = get("task", t.id) as KeptTask | undefined
+  const after = taskForQuest(q.id, t.id) as KeptTask | undefined
   if (get("project", p.id)?.archived || !after || after.state !== "running" || after.commit !== t.commit) return
   // Its thread stays open until the quest is over: what the shared test finds in this part goes back there.
   taskWaits.delete(t.id)
@@ -141,7 +141,7 @@ export async function joinPart(p: Project, q: Kept, t: KeptTask, B: string) {
   } as KeptTask) as KeptTask
   if (updated.commit) return mergeAndFinish(p, q, updated, B)
   if (updated.shots?.length && updated.run) await takeShots(q, p, updated)
-  const now = get("task", t.id) as KeptTask | undefined, nq = fresh(q)
+  const now = taskForQuest(q.id, t.id) as KeptTask | undefined, nq = fresh(q)
   if (!now || now.state !== "running" || now.proofTarget !== target || (nq?.state !== "working" && nq?.state !== "paused")) return
   taskWaits.delete(t.id)
   save("task", { ...now, state: "done", why: undefined, shots: undefined, agentProve: undefined, proofTarget: undefined, parked: undefined, retryRun: undefined, retryProof: undefined } as KeptTask)

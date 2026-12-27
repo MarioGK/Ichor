@@ -16,7 +16,7 @@ export function readReplyDraft(chat: string, reader: string | undefined, private
   function targetOf(raw: unknown) {
     if (raw && typeof raw === "object" && "project" in raw && raw.project !== chat) return undefined
     const re = parseDraftReply(raw)
-    return re && { ...re, text: hide(re.text) }
+    return re && { ...re, text: re.question ? "" : hide(re.text) }
   }
   try {
     const raw = localStorage.getItem(replyKey(reader, chat))
@@ -24,10 +24,11 @@ export function readReplyDraft(chat: string, reader: string | undefined, private
       const saved = JSON.parse(raw)
       const re = targetOf(saved.re)
       if (typeof saved.text === "string" && (!saved.re || re)) return { text: hide(saved.text), re }
-    } else if (privateChat && reader === "owner") {
-      const target = localStorage.getItem(`reply ${chat}`)
+    } else if (reader !== "owner" || privateChat) {
+      const legacy = readerKey(chat, reader)
+      const target = localStorage.getItem(`reply ${legacy}`)
       const re = target ? targetOf(JSON.parse(target)) : undefined
-      if (!target || re) return { text: hide(localStorage.getItem(`draft ${chat}`) ?? ""), re }
+      if (!target || re) return { text: hide(localStorage.getItem(`draft ${legacy}`) ?? ""), re }
     }
   } catch {}
   return { text: "" }
@@ -39,11 +40,12 @@ export function saveReplyDraft(chat: string, reader: string | undefined, text: s
   if (!reader) return
   const key = replyKey(reader, chat)
   try {
+    const legacy = readerKey(chat, reader)
     // Keep an empty record if it shadows a legacy draft, including after Send.
-    if (!text && !re && !(reader === "owner" && (localStorage.getItem(`reply ${chat}`) || localStorage.getItem(`draft ${chat}`)))) {
+    if (!text && !re && !(localStorage.getItem(`reply ${legacy}`) || localStorage.getItem(`draft ${legacy}`))) {
       localStorage.removeItem(key)
       return
     }
-    localStorage.setItem(key, JSON.stringify({ text: hide(text), re: re && { ...re, text: hide(re.text) } }))
+    localStorage.setItem(key, JSON.stringify({ text: hide(text), re: re && { ...re, text: re.question ? "" : hide(re.text) } }))
   } catch {}
 }

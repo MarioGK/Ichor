@@ -327,6 +327,7 @@ export function agent(p: Project, tier: Tier, quest: string | undefined, x: Star
 async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: Start, commit?: () => void): Promise<Run | Wait> {
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
   const q = quest ? get("quest", quest) : undefined
+  if (quest !== undefined && q?.project !== p.id) return { wait: "The quest is missing from this workspace." }
   if (q?.reviewOnly && tier === "judge") {
     stuck(q, scoutsOnly, "plans")
     return { wait: scoutsOnly }
@@ -336,7 +337,7 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     const now = q && fresh(q)
     if (x.task) {
       const task = get("task", x.task.id) as KeptTask | undefined
-      if (!now || !task || !eligibleBuilder(now, task)) return { wait: "The task changed." }
+      if (now?.project !== p.id || !task || !eligibleBuilder(now, task)) return { wait: "The task changed." }
       return decisionFor(project, now, task)
     }
     if (tier === "party") return { wait: "The task is missing." }
@@ -393,7 +394,7 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     if ("wait" in m) return waiting ?? m
     if (waiting && skip.has(m.model)) return waiting
     const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
-    const seat = await angelPlace(p, quest, runModel, x.title)
+    const seat = await angelPlace(p, quest, runModel)
     if ("wait" in seat) {
       if (get("project", p.id)?.archived) return seat
       waiting ??= seat
@@ -416,7 +417,10 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
   runModel: string, s: Server, release: () => void, decide: () => { model: string } | Wait,
   supports: (server: Server, model: string) => boolean, slot?: WorkerSlot): Promise<Run | Wait> {
   let hold: (() => void) | undefined = release
+  const missing = () => quest !== undefined && get("quest", quest)?.project !== p.id
+  const changed = { wait: "The quest is missing from this workspace." }
   try {
+    if (missing()) return changed
     if (quest && x.n === undefined) {
       const cur = get("quest", quest) as Kept | undefined
       if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
@@ -424,6 +428,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     const base = x.prepare ? await x.prepare() : x.base
     if (typeof base !== "string") return base
     const { branch, message: prompt } = "review" in x ? await x.review(runModel) : x
+    if (missing()) return changed
     const here = whyHere(s)
     if (quest) stepEvent(quest, "start", x.n)
     // Quest history can be shortened or omitted in an agent prompt. Only suppress
@@ -451,7 +456,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     }, allowed)
     try {
       if (!(submission ? submission.guard() : allowed())) return { wait: "Model availability changed. Choosing again." }
-      const starting = t3.start(s, p, { title: x.title, base, branch, model: runModel, message: prompt(files, extra), sound: soundOpt,
+      const starting = t3.start(s, p, { questId: quest, title: x.title, base, branch, model: runModel, message: prompt(files, extra), sound: soundOpt,
         ...(submission && { guard: submission.guard, beforeSubmit: submission.beforeSubmit }) })
       hold(); hold = undefined
       const r = await starting
@@ -462,6 +467,8 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       }
       return run
     } catch (e) {
+      if (x.task && get("task", x.task.id)?.quest !== quest) return { wait: "The task changed." }
+      if (missing()) return changed
       const refused = submission && e instanceof t3.WorkerStartRefused
       const failure = modelFailure(message(e), runModel)
       if (submission) {
@@ -480,7 +487,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       }
       if (e instanceof t3.SoundDeliveryUnknown && quest) {
         const current = get("quest", quest)
-        if (current) stuck(current, e.message, "error")
+        if (current?.project === p.id) stuck(current, e.message, "error")
         return { wait: e.message }
       }
       if (e instanceof t3.BranchTaken && quest) {
@@ -488,7 +495,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         // attempt so recovery after a restart looks for exactly the same work.
         if (x.task) {
           const task = get("task", x.task.id) as KeptTask | undefined
-          if (task?.state === "waiting" && task.branchRetry === x.task.branchRetry)
+          if (task?.state === "waiting" && task.quest === quest && task.branchRetry === x.task.branchRetry)
             save("task", { ...task, branchRetry: (task.branchRetry ?? 0) + 1 } as KeptTask)
         } else {
           const cur = get("quest", quest) as Kept | undefined
@@ -514,7 +521,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
   } catch (e) {
     if (!(e instanceof TranscriptUnavailable) || !quest) throw e
     const current = get("quest", quest)
-    if (current) stuck(current, e.message, "error")
+    if (current?.project === p.id) stuck(current, e.message, "error")
     return { wait: e.message }
   } finally {
     hold?.()
