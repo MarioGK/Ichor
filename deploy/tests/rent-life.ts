@@ -34,11 +34,13 @@ const away = Bun.serve({
       // One that says more than Agent 37 lets through at once: it is fetched in parts.
       const inner = Buffer.from(b.command.match(/printf %s '([^']+)' \| base64 -d > \$d\/s/)?.[1] ?? "", "base64").toString(), mark = b.command.match(/@long-[0-9a-f-]+/)?.[0]
       if (inner.includes(".ichor/setup.lock") || inner.includes("/agent/install") || inner.includes(".ichor/skills.json")) did.push("setup")
+      if (inner.includes("@recovery-t3")) did.push("inspect")
+      if (inner.includes("/agent/install")) did.push("agent")
       if (blockBackup && inner.includes("PARK_TOKEN")) return Response.json({ exit_code: 0, stdout: "@no task: check failed\n@done\n", stderr: "" })
       if (inner.includes("LONG")) return Response.json({ exit_code: 0, stdout: `${mark} ${LONG.length} /tmp/ichor-1234567890/o\n`, stderr: "" })
       const part = b.command.match(/^tail -c \+(\d+) \/tmp\/ichor-1234567890\/o \| head -c (\d+)/)
       if (part) return Response.json({ exit_code: 0, stdout: LONG.subarray(+part[1]! - 1, +part[1]! - 1 + +part[2]!).toString("base64"), stderr: "" })
-      return Response.json({ exit_code: 0, stdout: "@load 0.1 8 0 100 1 200\n@mem 30000000 32000000\n@disk 40000000\n@t3 200\n@done\n", stderr: "" })
+      return Response.json({ exit_code: 0, stdout: "@recovery-t3\n@load 0.1 8 0 100 1 200\n@mem 30000000 32000000\n@disk 40000000\n@t3 200\n@done\n", stderr: "" })
     }
     const [, , , id, what] = u.pathname.split("/")
     if (u.pathname === "/v1/billing") {
@@ -279,6 +281,68 @@ try {
   need(starts() === recoveryStart + 2 && !did.slice(beforeRecovery).some(x => x === "setup" || x === "create"),
     "Backup-only recovery ran setup, synchronized skills or requested extra capacity.")
   console.log("Protected outdated disk saved and asleep. No replacement or deletion.")
+  // The original disk has an older image but still holds the checkout of a timed-out builder.
+  rent()
+  const oldImages = store.get("settings", "main")!.rent_images
+  store.save("settings", { ...store.get("settings", "main")!, rent_images: { shared: { use: "newer" } } })
+  const wakeProblem = () => elastic.controlRental(protectedDisk.id, "wake").then(() => "", e => String(e))
+  need((await wakeProblem()).includes("no longer matches"), "An old image without parked work could wake.")
+  store.save("quest", { id: "old", n: 45, project: mine.id, title: "Old checkout", goal: "", state: "working", round: 1, at: Date.now() } as never)
+  const prior = { server: protectedDisk.id, branch: "ichor/q45-1-abcde", thread: "prior", started: Date.now(), ended: Date.now(), model: "codex/x", link: "" }
+  const waiting = { id: "old-1", quest: "old", n: 1, title: "Builder", brief: "", state: "waiting", run: prior, tries: 1, after: [],
+    parked: { from: prior.server, thread: prior.thread, branch: prior.branch, verifyTerminal: true } }
+  store.save("task", { ...waiting, parked: { ...waiting.parked, thread: "another" } } as never)
+  need((await wakeProblem()).includes("no longer matches"), "A mismatched checkout allowed recovery.")
+  store.save("task", waiting as never)
+  rent({ disk_gb: 80 })
+  need((await wakeProblem()).includes("no longer matches"), "A disk size change allowed recovery.")
+  rent()
+  billing.past_due = true
+  need((await wakeProblem()).includes("past due"), "A recovery wake skipped the wallet check.")
+  billing.past_due = false
+  let pending!: Promise<string>
+  const release = await pauseBilling(() => { pending = wakeProblem() })
+  store.save("task", { ...waiting, state: "done" } as never)
+  release()
+  need((await pending).includes("no longer matches"), "Parked work resolved during billing still allowed recovery.")
+  store.save("task", waiting as never)
+  const beforeInspect = did.length
+  await elastic.controlRental(prior.server, "wake")
+  await until("The recovery agent did not start.", () => one().rented!.state === "awake" && one().rented!.drain)
+  await Bun.sleep(120)
+  need(!one().on && one().rented!.drain && !one().rented!.shop && !one().rented!.answers && starts() === recoveryStart + 3,
+    "A recovery-only machine accepted work or slept immediately.")
+  need(did.slice(beforeInspect).join() === "start,inspect,setup,agent", "Unexpected recovery setup: " + did.slice(beforeInspect))
+  const { recoveryPass } = await import("../../src/parked-rental.ts")
+  const { relay } = await import("../../src/relay.ts")
+  const inspecting = one(), pass = recoveryPass(inspecting, mine.id)!
+  need(pass?.token && recoveryPass(inspecting, mine.id)?.token === pass.token && !recoveryPass(inspecting, other.id),
+    "Verified pickups did not share one workspace-scoped pass.")
+  const allowed = async (path: string) => {
+    const url = new URL(path, pass.origin)
+    const authorization = path.startsWith("/relay/git") ? "Basic " + btoa("x:" + pass.token) : "Bearer " + pass.token
+    const response = await relay(new Request(url, { headers: { authorization } }), url, "local", () => {})
+    await response.text()
+    return response.status
+  }
+  const upload = "/relay/git/mine/a/info/refs?service=git-receive-pack"
+  need(await allowed(upload) === 200 && await allowed("/relay/git/mine/b/info/refs?service=git-receive-pack") === 403 &&
+    await allowed("/relay/git/mine/a/info/refs?service=git-upload-pack") === 403 && await allowed("/relay/model/v1/models") === 401,
+    "Recovery needs only permission to park this workspace's files.")
+  store.save("server", { ...one(), rented: { ...one().rented!, recoveryUntil: Date.now() - 1 } })
+  await until("The recovery window never expired.", () => instances[0]?.status === "sleeping")
+  await Bun.sleep(100)
+  need(!recoveryPass(inspecting, mine.id) && await allowed(upload) === 403, "The recovery pass outlived this wake.")
+  store.save("task", { ...waiting, workerStart: { server: prior.server }, parked: { branch: prior.branch, thread: prior.thread } } as never)
+  await elastic.controlRental(prior.server, "wake")
+  await until("The legacy launch could not be inspected.", () => one().rented!.state === "awake" && one().rented!.drain)
+  store.remove("task", waiting.id)
+  await until("Resolved work did not return to sleep.", () => instances[0]?.status === "sleeping")
+  await Bun.sleep(100)
+  need(one().rented!.recovered && !one().on && !one().rented!.drain && !one().rented!.recoveryUntil, "Recovery state leaked after sleep.")
+  console.log("Older image recovered parked work only. Wallet and checkout rechecked. Expiry and resolution both slept.")
+  store.remove("quest", "old")
+  store.save("settings", { ...store.get("settings", "main")!, rent_images: oldImages })
   store.save("server", protectedDisk)
   // Another size: the one that sleeps is ended, so that the next one has it.
   rent({ idle_min: 5, cpu: 4, memory_gb: 16 })

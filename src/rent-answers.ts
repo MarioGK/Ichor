@@ -73,7 +73,7 @@ function backoffFor(code: string | undefined): number {
 export async function ask(id: string, now = Date.now(), retry = false) {
   const s = get("server", id), instance = s?.rented?.instance
   if (retry && asking.has(id)) throw new Error("Model checks are already running.")
-  if (!s?.rented || !instance || asking.has(id) || (s.rented.state !== "awake" && s.rented.state !== "making")) return
+  if (!s?.rented || s.rented.recoveryUntil !== undefined || !instance || asking.has(id) || (s.rented.state !== "awake" && s.rented.state !== "making")) return
   const old = s.rented.answers ?? {}
   const due = wants(s.rented.project).filter(k => {
     if (old[k] && now - old[k]! < timing.freshMs) return false

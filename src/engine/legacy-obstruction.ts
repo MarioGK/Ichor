@@ -2,6 +2,7 @@
  * Only the original worker's continuous launch journal can distinguish this
  * specific obstruction. No absence-only, cross-worker or modern fallback. */
 import { gitRead } from "../git.ts"
+import { ORIGIN, relayUrl } from "../park.ts"
 import { run } from "../servers.ts"
 import { confirmWrite, get, save, taskForQuest } from "../store.ts"
 import { titles } from "../t3.ts"
@@ -18,7 +19,8 @@ const replaced = Date.parse("2026-12-27T00:59:13.520Z")
 export const obstructionProbe = `set -eo pipefail
 cd "$HOME/ichor/projects/$ID"
 [ -d .git ]
-[ "$(git remote get-url origin)" = "$URL" ]
+${ORIGIN}
+origin_ok
 refs=$(git for-each-ref --format='%(refname)' "refs/heads/$TARGET" "refs/remotes/origin/$TARGET")
 [ -z "$refs" ]
 trees=$(git worktree list --porcelain)
@@ -101,7 +103,8 @@ export async function recoverObstruction(p: Project, q: Kept, t: KeptTask, s: Se
 refs=$(git ls-remote --refs origin "refs/heads/$TARGET" "refs/heads/$TARGET-parked")
 [ -z "$refs" ] && echo @absent`, { TARGET: x.branch, URL: p.url }).catch(() => undefined)
   if (!remote?.ok || !remote.ready || remote.out.trim() !== "@absent" || !valid()) return false
-  const evidence = await run(s, obstructionProbe, { ID: p.id, URL: p.url, THREAD: r.thread, ORIGINAL: r.branch, TARGET: x.branch,
+  const evidence = await run(s, obstructionProbe, { ID: p.id, URL: p.url, RELAY: relayUrl(s, p.id, p.url),
+    THREAD: r.thread, ORIGINAL: r.branch, TARGET: x.branch,
     TITLE: x.title, SINCE: new Date(at).toISOString(), UNTIL: new Date(obstruction.at).toISOString() }, "", 15_000).catch(() => undefined)
   if (!evidence?.ok || evidence.lost || evidence.out.trim() !== "@obstructed" || !valid() ||
       revision !== await verify() || !valid()) return false
