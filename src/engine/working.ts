@@ -1,7 +1,8 @@
 /** Step 2: the parts are written side by side. */
-import { closeQuestions } from "../ask.ts"
+import { unsentAnswers } from "../ask.ts"
 import { fixLine, withCommands, type CommandFix } from "../command-fix.ts"
 import { git } from "../git.ts"
+import { required } from "../proof-scope.ts"
 import { proveKey } from "../proving.ts"
 import { get, taskForQuest, remove, save } from "../store.ts"
 import { recordLostTasks, stepIsHeld } from "../stuck.ts"
@@ -10,7 +11,6 @@ import { taskFailStore, waitTiming } from "../waits.ts"
 import { type Kept, type KeptTask, clean, tasksOf, branchOf, fresh, hasBegun } from "./kept.ts"
 import { type Event, move, record, stepEvent, closeWait } from "./record.ts"
 import { stuck } from "./say.ts"
-import { halt } from "./threads.ts"
 import { taskWaits, wait, gitWait } from "./waits.ts"
 import { leaveLane } from "./lane.ts"
 import { addTask } from "./orders.ts"
@@ -56,29 +56,40 @@ fi`, { B })
   return "done"
 }
 
-/** A part that only measures or tries out what the others made. Nothing waits for it. */
-export const onlyTries = (t: Task, all_: Task[]) => (t.role === "tester" || (t.role !== "scout" && t.role !== "repair" && /^(?:measure|try|test|check|verify|prove|compare|benchmark)\b/i.test(t.title)))
-  && !all_.some(o => o.after.includes(t.n))
+// Only fields written by planning are safe. New worker or recovery metadata
+// must keep the task until its meaning is known.
+const plannedFields = new Set([
+  "id", "quest", "n", "title", "plain", "brief", "role", "optionalMeasurement", "rule",
+  "done_means", "prove", "files", "after", "held", "state", "tries",
+])
+
+export function onlyTries(t: KeptTask, tasks: Task[], q: Kept) {
+  if (t.role !== "tester" || t.optionalMeasurement !== true || t.state !== "waiting" || t.tries !== 0) return false
+  if (t.files?.length || t.after.length || t.held?.length || tasks.some(o => o.after.includes(t.n) || o.held?.some(h => h.n === t.n))) return false
+  if (Object.entries(t).some(([key, value]) => value !== undefined && !plannedFields.has(key))) return false
+  if (busy.has(`task ${t.id}`) || taskWaits.has(t.id) || stepIsHeld(q, "task", t.n)) return false
+  // A valid tester plan includes a command. Only an identical shared command
+  // still required on a finished part can stand in for it.
+  return (t.prove ?? []).every(w => !!w.run && !w.before && !w.files?.length && !w.page && !w.picture &&
+    tasks.some(o => o.state === "done" && required(q.scope, o.n, o.prove ?? []).some(other =>
+      JSON.stringify(other) === JSON.stringify(w))))
+}
 
 export async function working(p: Project, q: Kept) {
   if (get("project", p.id)?.archived || q.resuming) return
-  {
-    // When everything else is there, what only measures or tries out is left out: the shared test and the Angel do that.
-    const all_ = tasksOf(q), left = all_.filter(t => t.state !== "done" && onlyTries(t, all_))
-    if (left.length && !left.some(t => (t as KeptTask).workerStart) && left.length < all_.length && all_.every(t => t.state === "done" || left.includes(t))) {
-      for (const t of left) {
-        if (t.run && !t.run.ended) void halt(t.run)
-        taskWaits.delete(t.id)
-        remove("task", t.id)
-      }
-      closeQuestions(q, "Left out so it holds up nothing.")
-      record(q, { what: "step", step: "cut", why: `Left out, so that it holds up nothing: ${left.map(t => t.title).join("; ")}` })
-      const key = q.rest?.quest || q.rest?.pageOnly ? "omitted" : "what"
-      move(q, { rest: { what: [], ...q.rest, [key]: [...(q.rest?.[key] ?? []), ...left.map(t => t.title)] } })
-      return
-    }
-  }
   const tasks = tasksOf(q)
+  const left = tasks.filter(t => t.state !== "done")
+  const current = left.length && left.length < tasks.length ? fresh(q) : undefined
+  if (current?.state === "working" && !current.resuming
+    && !current.questions?.some(item => item.state === "open") && !unsentAnswers(current).length
+    && left.every(t => onlyTries(t, tasks, current))) {
+    q = current
+    for (const t of left) remove("task", t.id)
+    record(q, { what: "step", step: "cut", why: `Left out, so that it holds up nothing: ${left.map(t => t.title).join("; ")}` })
+    const key = q.rest?.quest || q.rest?.pageOnly ? "omitted" : "what"
+    move(q, { rest: { what: [], ...q.rest, [key]: [...(q.rest?.[key] ?? []), ...left.map(t => t.title)] } })
+    return
+  }
   if (!tasks.length) {
     if (q.small) {
       addTask(q, {

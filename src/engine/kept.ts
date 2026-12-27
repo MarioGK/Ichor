@@ -106,6 +106,8 @@ export type Kept = Quest & {
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
 export type KeptTask = Task & Preference & {
+  /** Explicit opt-in for a measurement-only tester. Absence always means required. */
+  optionalMeasurement?: true
   workerStart?: WorkerStart
   /** Bump only after a definitive branch collision, never for a lost launch response. */
   branchRetry?: number
