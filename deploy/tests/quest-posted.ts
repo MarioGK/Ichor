@@ -1,4 +1,4 @@
-/** A fresh quest reaches the real Atlas and board. A snapshot or replay stays quiet. */
+/** A fresh quest reaches the real chat and board. A snapshot or replay stays quiet. */
 import assert from "node:assert/strict"
 import { mkdirSync } from "node:fs"
 import { fakeLive, god, leader, quest } from "../fake-live.ts"
@@ -23,8 +23,8 @@ if (findChromium()) {
     try {
       await withPage({}, async page => {
         await page.setViewport({ width, height: width === 360 ? 740 : 844, mobile: width < 500, touch: true, scale: 1 })
-        await page.goto(live.url + "/#w/Lantern" + (board ? "/board" : ""))
-        const ready = board ? '[data-quest="q1"]' : ".atlas-citadel-frame"
+        await page.goto(live.url + "/#w/Lantern" + (board ? "/board" : "/chat"))
+        const ready = board ? '[data-quest="q1"]' : '.gchat [data-quest="q1"]'
         await page.waitFor(`!!document.querySelector('${ready}')`)
         const status = "window.__ichorEffects.status()"
         const count = `${status}.played.filter(m=>m.name === "posted").length`
@@ -74,7 +74,7 @@ if (findChromium()) {
         await page.waitFor(`!!document.querySelector('${ready}')`)
         await Bun.sleep(300)
         assert.equal(await page.eval(count), 0, "reload replayed")
-        console.log(width, board ? "board" : "map", "one animated quest, click-through, edits and reload quiet")
+        console.log(width, board ? "board" : "chat", "one animated quest, click-through, edits and reload quiet")
       })
     } finally { live.close() }
   }

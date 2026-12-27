@@ -1,5 +1,5 @@
 /**
- * When one comes back: what happened meanwhile plays in short, each on its own card or city.
+ * When one comes back: what happened meanwhile plays in short, each on its own card.
  * A few seconds together, once for each person, ended by any tap, and never in the way of what one reads:
  * a line of light around the card, with nothing over its words. The words themselves are told elsewhere.
  */
@@ -7,7 +7,6 @@ import type { Quest } from "../../types.ts"
 import { onHello } from "../live.ts"
 import { captionNews } from "./caption-queue.ts"
 import { newsSince, type News } from "./happened.ts"
-import { mapOpen } from "./map-place.ts"
 import { metMoment } from "./met.ts"
 import { questPlace, visibleBox } from "./places.ts"
 import { POWER, prefs, reducedMotion } from "./prefs.ts"
@@ -27,17 +26,13 @@ let looking: ReturnType<typeof setTimeout> | undefined
 let ending: ((e?: Event) => void) | undefined
 const lit = new Set<string>()
 
-/** The stage owns these even if the next page has a card for the same quest. */
-export function claimedByMap(ids: string[]) {
-  for (const id of ids) lit.add(id)
-  waiting = waiting.filter(n => !lit.has(n.quest))
-}
-
 // Live moments already have a scene. Only synthesize news missed during a disconnect.
 const claimed = new Set<string>()
 export function claimNews(id: string, delivery: boolean) {
-  if (delivery) claimedByMap([id])
-  else {
+  if (delivery) {
+    lit.add(id)
+    waiting = waiting.filter(n => n.quest !== id)
+  } else {
     claimed.add(id)
     waiting = waiting.filter(n => n.quest !== id || n.kind === "live")
   }
@@ -48,18 +43,18 @@ const unclaimed = (n: News) => !(n.kind === "live" ? lit : claimed).has(n.quest)
 const here = () => { try { return Number(localStorage.getItem(KEY)) || undefined } catch { return undefined } }
 const stay = () => { if (!document.hidden) try { localStorage.setItem(KEY, String(Date.now())) } catch {} }
 
-type Light = { el: Element; again: () => Element | null; live: number; you: number; part: number; city: boolean }
+type Light = { el: Element; again: () => Element | null; live: number; you: number; part: number }
 
-/** Where each piece of news is seen right now. Several in one city are one light with a number. */
+/** Where each piece of news is seen right now. */
 function places(list: readonly News[]): { lights: Light[]; found: Set<string> } {
   const lights = new Map<Element, Light>(), found = new Set<string>()
   for (const n of list) {
-    const p = questPlace(n.quest, n.project)
-    if (!p || (p.city && n.kind === "part")) continue
+    const p = questPlace(n.quest)
+    if (!p) continue
     found.add(n.quest)
-    const l = lights.get(p.el) ?? { el: p.el, again: () => questPlace(n.quest, n.project)?.el ?? null, live: 0, you: 0, part: 0, city: p.city }
+    const l = lights.get(p) ?? { el: p, again: () => questPlace(n.quest), live: 0, you: 0, part: 0 }
     l[n.kind]++
-    lights.set(p.el, l)
+    lights.set(p, l)
   }
   return { lights: [...lights.values()], found }
 }
@@ -100,11 +95,6 @@ function play(lights: Light[], silent: boolean) {
     ring.animate([{ opacity: 0, transform: `scale(${wide})` }, { opacity: full, transform: "scale(1)", offset: .18 }, { opacity: full, transform: "scale(1)", offset: .64 }, { opacity: 0, transform: "scale(1)" }], time)
     if (tone === "part") shine.remove()
     else shine.animate([{ opacity: 0, transform: "translateX(-100%)" }, { opacity: full, transform: "translateX(-35%)", offset: .18 }, { opacity: 0, transform: "translateX(108%)", offset: .72 }, { opacity: 0, transform: "translateX(110%)" }], time)
-    if (light.city) {
-      const says = node.appendChild(document.createElement("span"))
-      says.textContent = light.live ? `+${light.live} live` : light.you === 1 ? "1 needs you" : `${light.you} need you`
-      says.animate([{ opacity: 0, transform: "translate(-50%, 8px)" }, { opacity: 1, transform: "translate(-50%, 0)", offset: .18 }, { opacity: 1, transform: "translate(-50%, 0)", offset: .78 }, { opacity: 0, transform: "translate(-50%, -4px)" }], { ...time, duration: LONG * 1.6 })
-    }
     box.append(node)
     shown.push({ node, light })
   }
@@ -139,10 +129,6 @@ function look(ms = 4000) {
   const again = () => {
     looking = undefined
     if (document.hidden || !waiting.length) return
-    if (document.querySelector('.app[data-view="atlas"]') || mapOpen()) {
-      waiting = waiting.filter(n => n.kind === "live" && !mapOpen(n.project))
-      return
-    }
     // Wait quietly while the person is typing or a foreground effect is playing.
     if (typing() || foreground()) {
       if (performance.now() < until) looking = setTimeout(again, 240)
@@ -205,13 +191,11 @@ export function playWhenBack(all: () => Iterable<Quest>) {
     still = setTimeout(() => look(600), 120)
   }, { capture: true, passive: true })
   addEventListener("pagehide", stay)
-  // Visibility and pagehide already stamp the time on Atlas. No idle timer there.
   let heartbeat: ReturnType<typeof setInterval> | undefined
   const heartbeatForPage = () => {
     clearInterval(heartbeat)
-    if (!document.hidden && !document.querySelector('.app[data-view="atlas"]')) heartbeat = setInterval(stay, 30_000)
+    if (!document.hidden) heartbeat = setInterval(stay, 30_000)
   }
-  addEventListener("hashchange", () => setTimeout(heartbeatForPage, 0))
   document.addEventListener("visibilitychange", heartbeatForPage)
   const firstPage = onHello(() => { firstPage(); setTimeout(heartbeatForPage, 250) })
 }

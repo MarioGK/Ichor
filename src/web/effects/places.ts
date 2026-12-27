@@ -1,5 +1,4 @@
 /** Target lookup, visibility checks, landmark extraction, and writing-area masks. */
-import { mapPlace } from "./map-place.ts"
 import type { Landmarks, MomentDetail, Place, Point } from "./types.ts"
 
 export type VisibleBox = {
@@ -36,8 +35,8 @@ export function visibleBox(el: Element | null | undefined): VisibleBox | null {
     }
   }
   // Never paint over the mobile tab bar, even when the target is a full-pane element.
-  const tabbar = document.querySelector(".tabbar")
-  if (tabbar) {
+  const bars = document.querySelectorAll(".mn-phonebar, .tabbar")
+  for (const tabbar of bars) {
     const tr = tabbar.getBoundingClientRect()
     if (tr.width > 0 && tr.height > 0) clipBottom = Math.min(clipBottom, tr.top)
   }
@@ -96,49 +95,31 @@ export function leaderElement(id: string | undefined): Element | null {
   return largestVisible(`[data-leader="${escapeAttr(id)}"]`)
 }
 
-export type QuestPlace = { el: Element; small: boolean; city: boolean }
-
-/** Where a quest is seen right now: its card or page, its line of news, its sign or city on the map, else the city of its God. */
-export function questPlace(id: string | undefined, project?: string): QuestPlace | null {
-  if (id) {
-    const card = questElement(id) ?? largestVisible(`[data-news-quest="${escapeAttr(id)}"]`)
-    if (card) return { el: card, small: false, city: false }
-    const sign = largestVisible(`[data-place="${escapeAttr(id)}"]`)
-    if (sign) return { el: sign, small: true, city: false }
-    const held = largestVisible(`[data-holds~="${escapeAttr(id)}"]`)
-    if (held) return { el: held, small: true, city: true }
-  }
-  const city = project ? largestVisible(`[data-city="${escapeAttr(project)}"]`) : null
-  return city ? { el: city, small: true, city: true } : null
+export function questPlace(id: string | undefined): Element | null {
+  return questElement(id) ?? (id ? largestVisible(`[data-news-quest="${escapeAttr(id)}"]`) : null)
 }
-
-/** A city tells what matters for the whole of a God. A single part or a step of a quest is told on the quest. */
-const CITY = new Set<MomentDetail["name"]>(["delivered", "live", "streak", "asks", "stuck", "passed", "level"])
 
 export function findPlace(detail: MomentDetail): Place | null {
   if (detail.sample) {
     const el = detail.sample
     return seen(el) ? { find: () => (el.isConnected ? el : null), sample: true } : null
   }
-  const map = mapPlace(detail)
-  if (map) return map
-  const look = (): QuestPlace | null => {
+  const look = () => {
     if (detail.name === "level") {
-      const l = leaderElement(detail.leaderId)
-      if (l) return { el: l, small: false, city: false }
+      const leader = leaderElement(detail.leaderId)
+      if (leader) return leader
     }
-    let best: QuestPlace | null = null
     for (const id of detail.questIds?.length ? detail.questIds : [detail.questId]) {
-      const p = questPlace(id, detail.project)
-      if (p && !p.el.closest("main.atlas") && (!p.city || CITY.has(detail.name)) && (!best || (best.city && !p.city))) best = p
+      const card = questPlace(id)
+      if (card) return card
     }
-    return best
+    return null
   }
   const first = look()
   if (!first) return null
   // A card that moves to another group of the board is made anew: the effect goes with it.
-  let el = first.el
-  return { find: () => (el.isConnected ? el : (el = look()?.el ?? el).isConnected ? el : null), small: first.small }
+  let el = first
+  return { find: () => (el.isConnected ? el : (el = look() ?? el).isConnected ? el : null) }
 }
 
 /** Use the viewport-sized app because the phone board hides main and shows aside. */

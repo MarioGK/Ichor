@@ -6,10 +6,9 @@ import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effec
 import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { soundEligible, audioState, noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
-import { mapCityLeaders, mapOpen } from "./effects/map-place.ts"
 import { captionMoment, mountCaptions } from "./effects/caption-queue.ts"
 import { createReplay } from "./effects/replay.ts"
-import { claimedByMap, claimNews, playWhenBack } from "./effects/back.ts"
+import { claimNews, playWhenBack } from "./effects/back.ts"
 import { announceQuiet, dismissOffer, feastUiSnapshot, subscribeFeastUi } from "./effects/say.ts"
 import { MOMENTS, MOVE_FEELS, wordsFor, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
 import { currentFeast, liveSnapshot, onFeastUpdate, onHello, onMoment, order, questsHeard } from "./live.ts"
@@ -44,7 +43,6 @@ export function loadStage(): Promise<void> {
   // A failed try is forgotten: after a new version, or without a connection, the next moment asks again.
   return coming ??= import("./effects/stage.ts").then(s => {
     stage = s
-    s.onDeliveryStart(acceptDelivery, unmatchedDelivery)
     if (loading.length || replay.pending()) {
       if (foreground()) resumeEffects()
       else pauseEffects()
@@ -75,17 +73,10 @@ const replay = createReplay(m => {
 }, () => !!stage && foreground(), m => {
   if (!m.delivery) return false
   const d = replayDelivery(m)
-  // A foreground batch away from Atlas was already acknowledged before stage lookup.
+  // A foreground batch was already acknowledged before stage lookup.
   if (!d) return !m.questId || !bloomedIds.has(m.questId)
   if (!unseen(d, localFeast)) {
     pendingDeliveries = pendingDeliveries.filter(item => item !== d)
-    return true
-  }
-  if (mapOpen() && (!mapOpen(d.project) || !cityDeliveries([d]).length)) {
-    // A different city's delivery stays unseen until its destination opens.
-    d.replaying = false
-    d.unmatched = true
-    queueMicrotask(flushDeliveries)
     return true
   }
   return false
@@ -99,21 +90,14 @@ function remember(m: MomentDetail) {
 function pauseEffects() {
   away = true
   replay.pause()
-  mounting?.disconnect()
-  submitted = undefined
   const waiting = stage?.takeWaiting() ?? []
   stage?.cancelActive("foreground-pause")
   for (const m of [...waiting, ...loading.splice(0)]) {
-    if (m.delivery && m.questIds?.some(id => pendingDeliveries.some(d => d.id === id))) {
-      for (const id of m.questIds) {
-        const d = pendingDeliveries.find(item => item.id === id)
-        if (d && !d.replaying) queueDelivery(d)
-      }
-    } else remember(m)
+    remember(m)
   }
   for (const d of pendingDeliveries) {
     d.silent = true
-    if (!d.past && !d.replaying && !d.unmatched) queueDelivery(d)
+    if (!d.past && !d.replaying) queueDelivery(d)
     d.past = true
   }
 }
@@ -150,7 +134,7 @@ export function triggerMoment(m: MomentDetail) {
 
 // --- Unseen deliveries & live moment wiring ---
 
-type PendingDelivery = { replaying?: boolean; deferredThrough?: number; unmatched?: boolean; silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number; report?: boolean; stateLabel?: string }
+type PendingDelivery = { replaying?: boolean; deferredThrough?: number; silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number; report?: boolean; stateLabel?: string }
 
 let pendingDeliveries: PendingDelivery[] = []
 let localFeast = -1
@@ -171,11 +155,6 @@ function addPending(item: PendingDelivery) {
   pendingDeliveries.push(d)
   return d
 }
-
-// Hello precedes the first React commit. Feast wakes us after that commit, then
-// only a pending delivery needs to watch the lazy Atlas placeholder disappear.
-let mounting: MutationObserver | undefined
-let submitted: string | undefined
 
 function unseen(d: PendingDelivery, cutoff: number) {
   return d.ended === undefined || d.ended > cutoff || (d.deferredThrough ?? -1) >= cutoff
@@ -217,7 +196,7 @@ function markSeen(list: PendingDelivery[]) {
   for (const d of list) bloomedIds.add(d.id)
   const newestEnded = list.reduce((m, d) => Math.max(m, d.ended ?? 0), 0)
   if (newestEnded > 0 && newestEnded > localFeast) {
-    // Our own feast echo must not erase a different city's pending bloom.
+    // Our own feast echo must not erase a pending replay.
     // A later watermark from another device still counts.
     for (const d of pendingDeliveries) {
       if (d.ended === undefined || d.ended > newestEnded) continue
@@ -231,77 +210,10 @@ function markSeen(list: PendingDelivery[]) {
   } else if (list.some(d => d.deferredThrough !== undefined)) saveDeferred()
 }
 
-// Skip deliveries outside the open city before reserving the stage for a lookup.
-function cityDeliveries(list: PendingDelivery[]) {
-  const leaders = mapCityLeaders()
-  if (!leaders) return list
-  const local = new Set<string>()
-  for (const q of questsHeard()) if (q.hero && leaders.has(q.hero)) local.add(q.id)
-  return list.filter(d => local.has(d.id))
-}
-
-// Only one Atlas batch is in the stage queue. Keep it pending until launch so
-// hiding the tab or changing routes during the wait does not spend its feast.
-function acceptDelivery(detail: MomentDetail) {
-  if (!submitted || detail.questId !== submitted) return true
-  submitted = undefined
-  const batch = cityDeliveries(pendingDeliveries.filter(d =>
-    !d.replaying && !d.unmatched && d.project === detail.project && unseen(d, localFeast)))
-  queueMicrotask(flushDeliveries)
-  if (!batch.some(d => d.id === detail.questId)) return false
-  const accepted = new Set(batch)
-  pendingDeliveries = pendingDeliveries.filter(d => !accepted.has(d))
-  detail.questIds = batch.map(d => d.id)
-  detail.count = batch.length
-  if (batch.every(d => d.report)) detail.report = true
-  else {
-    delete detail.report
-    if (batch.some(d => d.report)) delete detail.stateLabel
-  }
-  detail.silent ||= batch.some(d => d.silent)
-  claimedByMap(detail.questIds)
-  markSeen(batch)
-  return true
-}
-
-// A missing target stays unseen. Only retry IDs that arrived during
-// the lookup, otherwise the same missing target would keep the stage busy.
-function unmatchedDelivery(detail: MomentDetail) {
-  if (!submitted || submitted !== detail.questId) return
-  submitted = undefined
-  for (const d of pendingDeliveries) {
-    if (detail.questIds?.includes(d.id)) {
-      d.unmatched = true
-      d.silent = true
-    }
-  }
-  queueMicrotask(flushDeliveries)
-}
-
-function retryDelivery() {
-  submitted = undefined
-  for (const d of pendingDeliveries) d.unmatched = false
-  setTimeout(flushDeliveries, 0)
-}
-
 function flushDeliveries() {
-  mounting?.disconnect()
-  mounting = undefined
-  if (!foreground() || replay.pending() || submitted || !pendingDeliveries.length) return
+  if (!foreground() || replay.pending() || !pendingDeliveries.length) return
   const app = document.querySelector(".app")
   if (!app) return
-  const atlas = app.matches('[data-view="atlas"]')
-  if (atlas && !mapOpen()) {
-    mounting = new MutationObserver(flushDeliveries)
-    mounting.observe(app, { childList: true, attributeFilter: ["data-view"] })
-    const root = app.querySelector(".atlas")
-    if (root) mounting.observe(root, { attributeFilter: ["data-hidden", "hidden", "inert", "aria-hidden"] })
-    return
-  }
-  if (atlas && !stage) {
-    void loadStage().then(() => { if (stage) flushDeliveries() })
-    return
-  }
   const f = currentFeast()
   const cutoff = Math.max(f ?? -1, localFeast)
   const list = pendingDeliveries.filter(
@@ -311,46 +223,28 @@ function flushDeliveries() {
   if (!list.length) return
 
   list.sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))
-  const visible = atlas ? [...new Set(list.map(d => d.project))].find(project => mapOpen(project)) : undefined
-  const matching = atlas ? list.filter(d => d.project === visible && !d.unmatched) : list
-  const here = atlas ? cityDeliveries(matching) : matching
-  if (matching.length && !here.length) {
-    // Keep unseen deliveries for the world, without replaying a missed sound.
-    pendingDeliveries = list
-    for (const d of list) { d.silent = true; d.past = true }
-    return
-  }
-  const primary = here[0]
-  if (!primary) {
-    if (!list.some(d => d.unmatched)) return markSeen(list)
-    pendingDeliveries = list
-    return
-  }
-  if (!atlas) markSeen(list)
-  if (atlas) {
-    pendingDeliveries = list
-    submitted = primary.id
-  }
+  const primary = list[0]!
+  markSeen(list)
   const detail: MomentDetail = {
     name: "delivered",
     questId: primary.id,
     project: primary.project,
-    questIds: here.map(d => d.id),
-    silent: here.some(d => d.silent),
+    questIds: list.map(d => d.id),
+    silent: list.some(d => d.silent),
     questN: primary.n,
     questTitle: primary.title,
     ended: primary.ended,
-    count: here.length,
-    ...(primary.report ? { report: true } : {}),
-    ...(here.length === 1 && primary.stateLabel ? { stateLabel: primary.stateLabel } : {}),
+    count: list.length,
+    ...(list.every(d => d.report) ? { report: true } : {}),
+    ...(list.length === 1 && primary.stateLabel ? { stateLabel: primary.stateLabel } : {}),
     delivery: true,
   }
   // What went live while nobody looked lives in the "Since you left" card on All Gods (no delivery toast).
-  if (!atlas && here.every(d => d.past)) {
+  if (list.every(d => d.past)) {
     for (const _ of list) metMoment("delivered", "hidden")
     return
   }
-  if (!atlas && reducedMotion()) {
+  if (reducedMotion()) {
     for (const _ of list) metMoment("delivered", "off")
     if (!captionMoment(detail)) announceQuiet(wordsFor(detail))
     return
@@ -389,7 +283,6 @@ function updateFeast(feast: number) {
   if (feast > localFeast) localFeast = feast
   if (pendingDeliveries.length) {
     pendingDeliveries = pendingDeliveries.filter(d => unseen(d, localFeast))
-    if (!pendingDeliveries.length) { mounting?.disconnect(); mounting = undefined }
   }
 }
 onFeastUpdate(updateFeast)
@@ -426,7 +319,6 @@ if (typeof document !== "undefined") {
   addEventListener("pageshow", resumeEffects)
   addEventListener("online", () => { if (foreground()) resumeEffects() })
   document.addEventListener("visibilitychange", resumeEffects)
-  addEventListener("hashchange", () => { if (submitted || pendingDeliveries.length) retryDelivery() })
   playWhenBack(questsHeard)
   const first = onHello(() => { first(); setTimeout(() => { if (prefs().strength !== "none") void loadStage() }, 4000) })
 }

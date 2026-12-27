@@ -1,5 +1,5 @@
 /**
- * Browser verification for effect captions and ongoing Atlas / quest-card labels.
+ * Browser verification for effect captions and ongoing chat and quest-card labels.
  *
  * Usage:
  *   bun deploy/tests/effect-caption-page.ts
@@ -405,7 +405,7 @@ async function checkLayout(driver: Driver, ctx: string, mobile: boolean) {
   const layout = await driver.eval<{ wide: number; smallControls: string[]; clipped: string[] }>(`(() => {
     const root = document.querySelector(".page") || document.documentElement;
     const wide = Math.max(document.documentElement.scrollWidth - innerWidth, root.scrollWidth - root.clientWidth);
-    const controls = [...document.querySelectorAll(".atlas-controls button, .gb-actions button, .tabbar a, .tabbar button")]
+    const controls = [...document.querySelectorAll(".gchat button, .gb-actions button, .tabbar a, .tabbar button")]
       .filter(el => el.getClientRects().length > 0);
     const smallControls = ${mobile}
       ? controls.filter(el => el.getBoundingClientRect().height < 43.5).map(el => (el.textContent || el.getAttribute("aria-label") || el.className).trim().slice(0, 30))
@@ -435,41 +435,15 @@ async function runScenario(
     await driver.setViewport(vp.width, vp.height, vp.mobile)
     await driver.goto(`${live.url}/#w/Lantern`)
     await driver.setMotion("normal")
-    await driver.waitFor(`!!document.querySelector(".atlas-world")`, `${tag} atlas world`)
+    await driver.waitFor(`!!document.querySelector(".gchat [data-quest]")`, `${tag} quest in chat`)
     await Bun.sleep(300)
-    await recorder.snap("atlas-normal")
-
-    // --- 1. Atlas ongoing labels ---
-    const atlasLabels = await driver.eval<{
-      parties: { text: string; quest: string }[]
-      flow: string
-      places: number
-    }>(`(() => {
-      const parties = [...document.querySelectorAll('[data-motion-caption="party"]')].map(el => ({
-        text: (el.innerText || el.textContent || "").trim(),
-        quest: el.getAttribute("data-quest") || "",
-      }));
-      const flow = (document.querySelector('[data-motion-caption="vein"]')?.textContent || "").trim();
-      const places = document.querySelectorAll('[data-motion-caption="place"]').length;
-      return { parties, flow, places };
-    })()`)
-    need(atlasLabels.parties.length > 0, `${tag} missing visible traveling party labels`)
-    need(atlasLabels.parties.some(p => p.text.includes("#") && p.quest.length > 0), `${tag} party label missing quest number or data-quest`)
-    need(atlasLabels.flow.includes("Flowing to Citadel"), `${tag} missing visible Citadel flow label`)
-    need(atlasLabels.places > 0, `${tag} missing place activity indicators`)
-    await checkLayout(driver, `${tag} atlas`, vp.mobile)
-
-    // Existing tap behavior opens PartyDetail tooltip
-    await driver.tap(".atlas-journey")
-    await driver.waitFor(`!!document.querySelector(".atlas-party-detail")`, `${tag} party detail on tap`)
-    await recorder.snap("atlas-party-detail")
-
-    // --- 2. Reduced motion still keeps visible labels ---
+    await recorder.snap("chat-normal")
+    await checkLayout(driver, `${tag} chat`, vp.mobile)
     await driver.setMotion("reduced")
     await Bun.sleep(200)
-    const reducedPartyCount = await driver.eval<number>(`document.querySelectorAll('[data-motion-caption="party"]').length`)
-    need(reducedPartyCount > 0, `${tag} reduced motion hid traveling party labels`)
-    await recorder.snap("atlas-reduced")
+    need(await driver.eval<boolean>(`[...document.querySelectorAll(".gchat [data-quest]")].some(el => el.innerText.includes("#"))`),
+      `${tag} reduced motion hid quest numbers in chat`)
+    await recorder.snap("chat-reduced")
     await driver.setMotion("normal")
 
     // --- 3. Board / Quest cards ---

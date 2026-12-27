@@ -30,7 +30,7 @@ function animateEl(el: Element, frames: Keyframe[], options: KeyframeAnimationOp
 export const tapped = (): Element | null => (last && performance.now() - last.at < 700 ? last.el : null)
 if (typeof document !== "undefined") {
   const note = (e: Event) => {
-    const el = (e.target as Element | null)?.closest?.("button, a, summary, label, [role=button], [role=tab], [role=option], [data-place], [data-quest]")
+    const el = (e.target as Element | null)?.closest?.("button, a, summary, label, [role=button], [role=tab], [role=option], [data-quest]")
     last = el ? { el, at: performance.now() } : undefined
   }
   addEventListener("pointerdown", note, { capture: true, passive: true })

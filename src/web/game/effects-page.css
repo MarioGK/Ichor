@@ -36,7 +36,6 @@
 
 .fx-look { width: 48px; height: 32px; display: grid; place-items: center; position: relative; font-variant-numeric: tabular-nums }
 .fx-look:not([data-on]) *, .fx-look:not([data-on]) *::after { animation: none !important }
-.fx-look > svg { width: 48px; height: 32px; overflow: visible }
 .fx-look .gk-live-pulse { width: 10px; height: 10px }
 .fx-look .gk-meter-segs, .fx-look .chip-bar, .fx-sweep { width: 48px }
 .fx-sweep { height: 3px; overflow: hidden; background: var(--seam) }
@@ -44,17 +43,6 @@
 .fx-ignite[data-on] { border-color: var(--blood-bright); animation: gbLiveIgnite var(--ignite) 1 }
 .fx-jump[data-on] { animation: item-flash-pulse var(--highlight) forwards }
 .fx-sheet[data-on] { animation: gkSlideUp var(--move) }
-
-/* The four movements of the map, as in atlas/atlas.css: that file comes only with the map itself. */
-.fx-map { fill: none; stroke: var(--bright); stroke-width: 2.2; transform-box: fill-box; transform-origin: center; pointer-events: none }
-.fx-map[data-is="pulse"] { stroke-linecap: round; opacity: .35; animation: fx-atlasVeinPulse var(--map-pulse) infinite }
-.fx-map[data-is="ping"] { stroke: var(--ask); animation: fx-atlasGoldPing var(--highlight) infinite }
-.fx-map[data-is="wave"] { animation: fx-atlasLiveWave var(--map-wave) 1 forwards }
-.fx-map[data-is="ring"] { animation: fx-atlasFreshGlow var(--map-glow) 1 forwards }
-@keyframes fx-atlasVeinPulse { 0%, 100% { opacity: 0.14; } 50% { opacity: 0.62; } }
-@keyframes fx-atlasLiveWave { 0% { transform: scale(0.75); opacity: 0.78; } 100% { transform: scale(2.15); opacity: 0; } }
-@keyframes fx-atlasGoldPing { 0% { transform: scale(0.95); opacity: 0.82; } 72% { transform: scale(1.24); opacity: 0; } 100% { transform: scale(1.24); opacity: 0; } }
-@keyframes fx-atlasFreshGlow { 0% { transform: scale(0.86); opacity: 0.92; } 100% { transform: scale(1.42); opacity: 0; } }
 
 .fx-lists summary { min-height: 48px; display: flex; align-items: center; font-size: var(--size-4); font-weight: 600; cursor: pointer; list-style: none }
 .fx-lists summary::-webkit-details-marker { display: none }

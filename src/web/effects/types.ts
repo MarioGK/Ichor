@@ -58,7 +58,6 @@ export type MomentDetail = {
   /** No scene or sound belongs to this transition. */
   captionOnly?: boolean
   questId?: string
-  /** The God it belongs to: its city is where it plays when the quest itself is not in sight. */
   project?: string
   questN?: number
   questTitle?: string
@@ -161,14 +160,6 @@ export function wordsFor(d: MomentDetail): string {
   }
 }
 
-/** The same in few words, for a city or a sign on the map. */
-export function shortWords(d: MomentDetail): string {
-  const q = d.questN !== undefined ? `#${d.questN}` : "Quest"
-  if ((d.name === "delivered" || d.name === "live") && (d.count ?? 1) > 1) return `${d.count} live`
-  const say: Partial<Record<MomentName, string>> = { delivered: `${q} is live`, live: `${q} is live`, asks: `${q} needs you`, stuck: `${q} is stuck`, streak: `${d.count ?? 3} in a row`, level: `Level ${d.level ?? ""}` }
-  return say[d.name] ?? wordsFor(d)
-}
-
 export type Point = [number, number]
 
 export type Landmarks = {
@@ -182,19 +173,7 @@ export type Landmarks = {
 
 export type Place = {
   find: () => Element | null
-  map?: () => {
-    rect: DOMRect
-    visible: DOMRect
-    clip: DOMRect
-    wordsClip?: DOMRect
-    wordsWidth?: number
-    citadel?: Point
-    edge?: "top" | "right" | "bottom" | "left"
-    masks: DOMRect[]
-  } | null
   middle?: boolean
-  /** Found on a place that is drawn small, such as a city or a sign on the map. */
-  small?: boolean
   sample?: boolean
 }
 

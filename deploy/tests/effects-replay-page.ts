@@ -80,12 +80,12 @@ async function leave(page: Page, focusOnly: boolean) {
   }
 }
 
-async function run(page: Page, width: number, atlas: boolean) {
+async function run(page: Page, width: number, chat: boolean) {
   const live = await fakeLive({
     project: [god("Lantern")], leader: [leader("Sable", "Lantern")],
     quest: [1, 2, 3, 4].map(n => quest(n, "Lantern", "working", { hero: "Sable", round: 2 })),
   })
-  const label = width + (atlas ? " Atlas" : " board")
+  const label = width + (chat ? " chat" : " board")
   const change = (n: number, state: string, extra = {}) => live.change("quest", "q" + n, { state, ...extra })
   const count = (n: number) => page.waitFor(`starts.length >= ${n}`, { interval: 15, label: label + " draw " + n })
   const quiet = async (n: number) => {
@@ -116,8 +116,8 @@ async function run(page: Page, width: number, atlas: boolean) {
       features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }],
     })
     await motion(false)
-    await page.goto(live.url + "/#w/Lantern" + (atlas ? "" : "/board"))
-    await page.waitFor(atlas ? '!!document.querySelector(".atlas-world")' : '!!document.querySelector(".gb-row")')
+    await page.goto(live.url + "/#w/Lantern" + (chat ? "" : "/board"))
+    await page.waitFor(chat ? '!!document.querySelector(".gchat [data-quest=q1]")' : '!!document.querySelector(".gb-row")')
     await page.waitFor("document.hasFocus() && !document.hidden")
     const scripts = await page.eval<string[]>(`performance.getEntriesByType("resource")
       .filter(r => r.initiatorType === "script" && r.name.endsWith(".js")).map(r => r.name)`)
@@ -131,7 +131,7 @@ async function run(page: Page, width: number, atlas: boolean) {
     change(1, "working")
     change(3, "delivered", { ended: ended + 1 })
     change(4, "judging")
-    if (!atlas) {
+    if (!chat) {
       await page.waitFor(`document.querySelector('[data-quest="q1"][data-state="working"]')?.textContent.includes("Already updated") &&
         !!document.querySelector('[data-quest="q4"][data-state="judging"]')`, { timeout: 2500, label: "board updates before replay" })
     }
@@ -180,14 +180,14 @@ async function run(page: Page, width: number, atlas: boolean) {
     assert.ok(await page.eval("mounted.length === 8 && mounted.every(c => !c.isConnected && !c.width && !c.height)"))
     assert.ok(await page.eval(`starts.length === 8 && lights === 0 && ${idle} && __ichorEffects.status().audio.played === 0`))
 
-    if (!atlas) {
+    if (!chat) {
       // Interrupt the foreground lookup before its one-second deadline. Keep the
       // destination absent to require an immediate fallback on return.
       await motion(false)
       await page.eval(`
         dispatchEvent(new StorageEvent("storage",{key:"effects",newValue:JSON.stringify({strength:"strong",offered:true})}))
         const mask = document.createElement("style")
-        mask.textContent = '[data-quest="q4"], [data-news-quest="q4"], [data-place="q4"] { display:none !important }'
+        mask.textContent = '[data-quest="q4"], [data-news-quest="q4"] { display:none !important }'
         document.head.append(mask)
       `)
       change(4, "judging")
@@ -203,5 +203,5 @@ async function run(page: Page, width: number, atlas: boolean) {
 }
 
 for (const width of [1440, 360, 390]) {
-  for (const atlas of [false, true]) await withPage(page => run(page, width, atlas))
+  for (const chat of [false, true]) await withPage(page => run(page, width, chat))
 }

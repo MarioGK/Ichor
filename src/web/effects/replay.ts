@@ -10,7 +10,7 @@ function snapshot(detail: MomentDetail): MomentDetail {
 export function createReplay(
   start: (detail: MomentDetail) => boolean,
   ready: () => boolean,
-  // A delivery may already have been seen elsewhere or handed back to city recovery.
+  // A delivery may already have been seen elsewhere.
   obsolete: (detail: MomentDetail) => boolean = () => false,
 ) {
   const queue: MomentDetail[] = []
