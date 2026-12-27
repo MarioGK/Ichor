@@ -497,7 +497,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
     || (data.kind === "citadel" && data.stuck.length > 0)
     || data.kind === "needs" || data.kind === "question"
 
-  const observe = open && !!owner && !data.archived
+  const observe = open && !!owner && !("archived" in data && data.archived)
   const questBadge = data.kind === "quest" ? questStateBadge(data.quest, data.status, data.glance) : null
   const questEtaShort = data.kind === "quest" && !data.archived ? data.eta?.short : undefined
   const questEtaSeen = data.kind === "quest" && !data.archived && observe

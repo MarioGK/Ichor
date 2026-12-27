@@ -561,10 +561,10 @@ async function open(page: Page, scenario: string) {
   await Bun.sleep(100)
   seen.length = 0
   await page.goto(`${server.url}/?case=${scenario}`)
-  await page.waitFor('!!document.querySelector("#app") && document.querySelector("#app").children.length > 0', `mount ${scenario}`)
+  await page.waitFor('!!document.querySelector("#app") && document.querySelector("#app").children.length > 0', { label: `mount ${scenario}` })
 }
 async function fireTarget(page: Page, selector: string, label: string) {
-  await page.waitFor(`!!document.querySelector(${JSON.stringify(selector)})`, `${label} target`)
+  await page.waitFor(`!!document.querySelector(${JSON.stringify(selector)})`, { label: `${label} target` })
   const fired = await page.eval<boolean>(`window.__fire(${JSON.stringify(selector)})`)
   need(fired, `${label}: no visible ETA observer attached to ${selector}`)
 }
@@ -629,7 +629,7 @@ try {
     // Revised estimates update the visible labels and never acknowledge stale wording.
     seen.length = 0
     await page.goto(`${server.url}/?case=revised`)
-    await page.waitFor('!!document.querySelector("#revised-city-view .atlas-city-when")', "revised fixture mounted")
+    await page.waitFor('!!document.querySelector("#revised-city-view .atlas-city-when")', { label: "revised fixture mounted" })
     await page.eval("window.__fireAll(true)")
     await observations(1, "revised initial")
     const initial = seen.map(keyOf)
@@ -644,7 +644,7 @@ try {
       const sheet = document.querySelector("#revised-quest-sheet .atlas-sheet-eta")
       return card?.querySelector(".atlas-city-when")?.textContent === ${JSON.stringify(revisedFull)}
         && sheet?.textContent === ${JSON.stringify(revisedShort)}
-    })()`, "revised ETA labels")
+    })()`, { label: "revised ETA labels" })
     await page.eval("window.__fireAll(true)")
     await settle(250)
     const revisedAllowed = new Set<string>()
