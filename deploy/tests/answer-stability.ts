@@ -127,7 +127,7 @@ function assertSteady(label: string, before: Snapshot, after: Snapshot, opts?: {
 
 async function simulateInputAndComposition(page: EnginePage, inputSel: string, text: string, selStart: number, selEnd: number, selDir: "forward" | "backward") {
   // usePageGlide moves the board in the side pane and other pages in main.
-  await page.waitFor('document.querySelector(".app > main")?.getAnimations().length === 0 && !document.querySelector(".app > aside")?.getAnimations().length', `Page slide finished before answering ${inputSel}`)
+  await page.waitFor('[...document.querySelectorAll(".app > main, .app > aside")].every(pane => !pane.getAnimations().some(a => a.effect?.getKeyframes().some(frame => frame.translate)))', `Page slide finished before answering ${inputSel}`)
   await page.eval(`(() => {
     const el = document.querySelector(${JSON.stringify(inputSel)});
     if (!el) throw new Error("Missing input: " + ${JSON.stringify(inputSel)});
