@@ -35,6 +35,7 @@ import { leaveLane } from "./lane.ts"
 import { keepSendBack, handleSendBackAsking, attend } from "./turn.ts"
 import { campaignSiblings } from "./cut.ts"
 import { eligibleBuilder } from "./builder-dispatch.ts"
+import { detachBorrowedRun } from "./borrowed-run.ts"
 import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
 import { partRefs } from "./part-refs.ts"
@@ -171,7 +172,8 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
   if (r) void settle(r)
   if (after.state === "waiting") {
     const why = away ?? (s?.on === false ? `${s.id} was switched off.` : !reach ? `${r?.server} did not answer.` : undefined)
-    const parked = r && after.retryRun ? { thread: r.thread, branch: r.branch, from: r.server, why, said: said && clean(said, 1_500) } : after.parked
+    const parked = r && after.retryRun ? { thread: r.thread, branch: r.branch, from: r.server, why, said: said && clean(said, 1_500),
+      ...(after.together && !after.tries && (!stays || away) && { unsentRepair: true as const }) } : after.parked
     save("task", { ...after, retryRun: undefined, parked, ...(away && { moves: (after.moves ?? 0) + 1 }) } as KeptTask)
   }
   return false
@@ -335,6 +337,7 @@ async function step(questId: string, id: string) {
     if (!candidate || candidate.state !== "waiting" || candidate.workerStart || fresh(q)?.state !== "working" || fresh(q)?.resuming) return
     if (attemptKey(fresh(q)!, candidate) !== attemptKey(q, t)) return
     if (candidate.run || candidate.providerRecovery) {
+      if (await detachBorrowedRun(p, q, candidate)) return
       const cleared = await recoverProvider(p, q, candidate, candidate.providerRecovery?.why || "Checking the previous worker.")
       if (!cleared || taskForQuest(questId, id) !== cleared || !eligibleBuilder(fresh(q) ?? q, cleared)) return
       candidate = cleared
