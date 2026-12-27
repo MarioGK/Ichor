@@ -31,7 +31,9 @@ mkdirSync(shots, { recursive: true })
 const project = "Lantern"
 const DAY_MS = 86_400_000
 const BASE_NOW = Date.UTC(2026, 11, 25, 18, 0, 0)
-const VIEWPORTS = [[360, 640], [390, 844], [1440, 844]] as const
+// Compare city coordinates at the same map size before and after the viewport sweeps.
+const DESKTOP = { width: 1440, height: 844 }
+const VIEWPORTS = [[360, 640], [390, 844], [DESKTOP.width, DESKTOP.height]] as const
 
 const ATLAS_FIELD = "Atlas & Maps"
 const ATLAS_KEY = "atlas & maps"
@@ -282,7 +284,7 @@ const live = await fakeLive({
 })
 
 try {
-  await withPage({ chromeBin, viewport: "desktop" }, async page => {
+  await withPage({ chromeBin, viewport: DESKTOP }, async page => {
     await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: clockInitScript(BASE_NOW) })
     await page.goto(`${live.url}/#w/${project}`)
     await waitCities(page, [ATLAS_ID, API_ID], "initial two cities")
