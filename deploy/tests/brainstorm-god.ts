@@ -39,6 +39,11 @@ if (!home) {
     projects: [a.id, b.id], turns: [{ text: "Speed up reconnects. start and create quests." }] }
   const ideas: PlanReply = { phase: "ideas", text: "First check how long it takes.", question: "Which matters?",
     choices: [{ label: "Measure", detail: "A baseline", recommended: true }, { label: "Simplify", detail: "Fewer steps" }] }
+  const research: PlanReply = {
+    ...ideas, phase: "research",
+    text: "The SDK supports replay, but reconnect delays are unmeasured. Trade-off: faster recovery costs extra maintenance.",
+    tradeoff: "Faster recovery costs extra maintenance.",
+  }
   const one = { title: "Measure", project: a.id, after: [], goal: "Record the baseline", proof: "Inspect timings", reviewOnly: true }
   const two = { ...one, title: "Verify integration", project: b.id, after: [0] }
   const review: PlanReply = { phase: "review", text: "Two checks", proof: "A round trip", briefs: [one, two] }
@@ -49,11 +54,45 @@ if (!home) {
   assert.equal(readPlanReply(draft, JSON.stringify({ ...ideas, quests: [one] })), undefined)
   assert.equal(parse({ ...ideas, sources: [{ title: "x", url: "javascript:bad()", finding: "y" }] }), undefined)
   assert.equal(parse({ ...ideas, sources: [{ title: "x", url: "https://127.0.0.1/private", finding: "y" }] }), undefined)
+  const researching: PlanDraft = { ...draft, turns: [...draft.turns, { text: "Measure", reply: ideas }] }
+  const legacyResearch = parse({ ...research, tradeoff: undefined }, researching)
+  assert.ok(legacyResearch)
+  assert.equal(legacyResearch.tradeoff, undefined)
+  assert.equal("tradeoff" in legacyResearch, false)
+  assert.deepEqual(legacyResearch.choices, ideas.choices)
+  const cleanResearch = parse({ ...research, tradeoff: "  Faster recovery costs extra maintenance.  " }, researching)
+  assert.equal(cleanResearch?.tradeoff, "Faster recovery costs extra maintenance.")
+  assert.equal(cleanResearch?.text, research.text)
+  assert.deepEqual(cleanResearch?.choices, ideas.choices)
+  assert.equal(parse({ ...research, tradeoff: "Cuts 10.0.0.1 waits, costs setup." }, researching)?.tradeoff,
+    "Cuts (a server) waits, costs setup.")
+  for (const tradeoff of [null, 42, { text: "x" }, ["x"], "", "   ", "x".repeat(161), " " + "x".repeat(161)]) {
+    const malformed = parse({ ...research, tradeoff }, researching)
+    assert.ok(malformed, JSON.stringify(tradeoff))
+    assert.equal(malformed.tradeoff, undefined)
+    assert.equal("tradeoff" in malformed, false)
+    assert.deepEqual(malformed.choices, ideas.choices)
+  }
+  assert.equal(parse({ ...research, tradeoff: "x".repeat(160) }, researching)?.tradeoff, "x".repeat(160))
+  assert.equal(parse({ ...ideas, tradeoff: "Cuts cost, adds setup." }), undefined)
+  assert.equal(parse({ ...research, sources: [{ title: "x", url: "javascript:bad()", finding: "y" }] }, researching), undefined)
+  assert.equal(parse({ ...research, choices: [] }, researching), undefined)
+  assert.equal(parse({ ...research, choices: [ideas.choices![0]!, ideas.choices![0]!] }, researching), undefined)
+  assert.equal(parse({ ...research, choices: [ideas.choices![0]!, { ...ideas.choices![1]!, recommended: true }] }, researching), undefined)
+  const researchPrompt = planningPrompt(researching, [a, b], true, [], "")
+  assert.match(researchPrompt, /Next phase: research/)
+  assert.match(researchPrompt, /focused short question/)
+  assert.match(researchPrompt, /tradeoff of at most 160 characters/)
+  assert.match(researchPrompt, /principal benefit and cost/)
+  assert.match(researchPrompt, /grounded in the explanation/)
+  assert.match(researchPrompt, /complete reasoning, including the trade-off/)
+  assert.match(researchPrompt, /"tradeoff":"principal benefit and cost"/)
   const ready: PlanDraft = { ...draft, turns: [
     ...(["ideas", "research", "doubts", "proof"] as const).map(phase => ({ text: "Please continue", reply: { ...ideas, phase } })),
     { text: "I chose the original option." },
   ] }
   assert.equal(parse(review, ready)?.briefs?.[0]?.reviewOnly, true)
+  assert.equal(parse({ ...review, tradeoff: "Cuts cost, adds setup." }, ready), undefined)
   for (const briefs of [[], [one, one], [two], [{ ...one, project: "outsider" }], [one, { ...two, after: [0, 0] }]]) {
     assert.equal(parse({ ...review, briefs }, ready), undefined)
   }
@@ -66,6 +105,7 @@ if (!home) {
   assert.match(prompt, /never assume access to another workspace’s reports/)
   assert.match(prompt, /explicit confirmation before dropping its work/)
   assert.match(prompt, /reviewOnly=true/)
+  assert.doesNotMatch(prompt, /"tradeoff"/)
   const long = planningPrompt({ ...ready, turns: [
     ...ready.turns.slice(0, -1).map(t => ({ ...t, text: "x".repeat(18_000) })), ready.turns.at(-1)!,
   ] }, [a, b], true, ["x".repeat(8000), "x".repeat(8000)], "t".repeat(59_900) + "final spoken choice")
@@ -159,8 +199,17 @@ esac
       return result
     }
     await turn("Speed up reconnects", ideas)
-    await turn("Simplify", { ...ideas, phase: "research", sources })
+    const researchReply = { ...research, sources }
+    const researchSaved = await turn("Simplify", researchReply)
+    const savedResearch = researchSaved.turns.at(-1)?.reply
+    assert.equal(savedResearch?.text, researchReply.text)
+    assert.equal(savedResearch?.tradeoff, researchReply.tradeoff)
+    assert.deepEqual(savedResearch?.choices, researchReply.choices)
+    assert.deepEqual(savedResearch?.sources, researchReply.sources)
+    assert.match(launches.at(-1)!.message, /tradeoff of at most 160 characters/)
     await turn("Keep my original idea", { ...ideas, phase: "doubts" })
+    assert.ok(launches.at(-1)!.message.includes(researchReply.tradeoff!))
+    assert.ok(launches.at(-1)!.message.includes(researchReply.text))
     await turn("Recover safely", { ...ideas, phase: "proof" })
     const reviewed = await turn("Prove both projects work together", review)
     assert.match(launches.at(-1)!.message, /Keep my original idea/)
