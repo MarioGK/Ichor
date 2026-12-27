@@ -67,6 +67,9 @@ async function checkPriorities(page: Page) {
   const details = `.gq-page[data-quest="${id}"]`
   await page.waitFor(`!!${query(details)}`, { label: "selected priority quest" })
   assert.equal(await page.eval(`!!${query(".gb-priorities")}`), false)
+  const back = details + ' button[aria-label="Back to the quest board"]'
+  await page.waitFor(`${query(back)}?.getClientRects().length`, { label: "quest remembers the board" })
+  await page.eval(`${query(back)}.focus()`)
   await page.press("Escape")
   await ready(page)
   assert.equal(await page.eval(`${query(row)}.dataset.priorityId`), id)
@@ -89,7 +92,7 @@ async function checkPriorities(page: Page) {
   await page.waitFor("!!window.releaseTodo", { label: "to-do submitted" })
   await activate(page, row)
   await page.waitFor(`!!${query(details)}`, { label: "quest opened during save" })
-  await page.press("Escape")
+  await activate(page, back)
   await ready(page)
   await page.eval(`${query(input)}.select()`)
   await page.keys("Next draft")
