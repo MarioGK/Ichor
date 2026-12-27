@@ -41,8 +41,9 @@ async function ask<T>(url: string, init: RequestInit, ms: number): Promise<T> {
   throw new Refused(r.status, code, `Agent 37 refused (${r.status} ${code}): ${String(body.error?.message ?? "").slice(0, 300)}`)
 }
 
-async function retry<T>(tries: number, f: () => Promise<T>): Promise<T> {
+async function retry<T>(tries: number, f: () => Promise<T>, recheck?: () => void): Promise<T> {
   for (let n = 1; ; n++) {
+    recheck?.()
     try { return await f() } catch (e) {
       if (n >= tries || !later(e)) throw e
       await Bun.sleep(1_000 * n * n)
@@ -97,11 +98,11 @@ export const buildState = (k: KeyId, id: string) => call<Build>(k, "GET", `/temp
 export const wanted = new Set<string>()
 
 /** One command. The `name` makes a resend give the same run instead of a second one. */
-async function command(id: KeyId, instance: string, text: string, ms: number, user?: "root") {
+async function command(id: KeyId, instance: string, text: string, ms: number, user?: "root", recheck?: () => void) {
   const k = keyOf(id)
   if (!k) throw new Error(lost(id))
   const body = JSON.stringify({ command: text, name: crypto.randomUUID(), ...(user && { user }) })
-  return retry(5, () => once<{ exit_code: number; stdout: string; stderr: string }>(`${SANDBOX}/instances/${encodeURIComponent(instance)}/exec`, { method: "POST", headers: { "x-agent37-key": k, "content-type": "application/json" }, body }, ms, k))
+  return retry(5, () => once<{ exit_code: number; stdout: string; stderr: string }>(`${SANDBOX}/instances/${encodeURIComponent(instance)}/exec`, { method: "POST", headers: { "x-agent37-key": k, "content-type": "application/json" }, body }, ms, k), recheck)
 }
 
 /** Agent 37 cuts what a command says above 512 KB. More than this is left in a file there and fetched in parts. */
@@ -110,7 +111,7 @@ const SAID = 380_000
 export const asRoot = (k: KeyId, instance: string, script: string, ms = 300_000) => command(k, instance, `timeout -k 5 ${Math.ceil(ms / 1000)} bash -c ${`'${script.replaceAll("'", `'\\''`)}'`}`, ms + 15_000, "root")
 
 /** Like `run` of an own server: a login shell, the variables as env, and `input` on standard input. */
-export async function exec(instance: string, script: string, env: Record<string, string> = {}, input = "", ms = 60_000): Promise<Ran> {
+export async function exec(instance: string, script: string, env: Record<string, string> = {}, input = "", ms = 60_000, recheck?: () => void): Promise<Ran> {
   const rented = all("server").find(s => s.rented?.instance === instance)?.rented, at = rented?.state
   if (!rented) return { ok: false, out: "", err: "Ichor does not know this machine." }
   if (at === "asleep" || at === "leaving") {
@@ -131,12 +132,12 @@ export async function exec(instance: string, script: string, env: Record<string,
     const decode = zipped ? "base64 -d | gzip -dc" : "base64 -d"
     const parts = data.length > 60_000
     for (let i = 0; parts && i < data.length; i += 60_000) {
-      const r = await command(rented.key, instance, `umask 077; printf %s ${data.slice(i, i + 60_000)} >> ${file}`, ms)
+      const r = await command(rented.key, instance, `umask 077; printf %s ${data.slice(i, i + 60_000)} >> ${file}`, ms, undefined, recheck)
       if (r.exit_code !== 0) return { ok: false, out: "", err: r.stderr.slice(-500) }
     }
     if (parts) data = ""
     const seconds = Math.ceil(ms / 1000), mark = `@long-${crypto.randomUUID()}`
-    const r = await command(rented.key, instance, `umask 077; d=$(mktemp -d /tmp/ichor-XXXXXXXXXX) || exit 1; ${parts ? `${decode} < ${file} > $d/i; ok=$?; rm -f ${file}; test "$ok" = 0` : `printf %s '${data}' | ${decode} > $d/i`} || { rm -rf $d; exit 1; }; printf %s '${base64(`${exports}\n${script}`)}' | base64 -d > $d/s; timeout -k 5 ${seconds} bash -l $d/s < $d/i > $d/o; c=$?; n=$(wc -c < $d/o); if [ "$n" -le ${SAID} ]; then cat $d/o; rm -rf $d; elif [ "$n" -le 16777216 ] && gzip -1c $d/o > $d/z && [ "$(wc -c < $d/z)" -le ${SAID} ]; then echo "${mark} $n gzip"; base64 -w0 $d/z; rm -rf $d; else echo "${mark} $n $d/o"; fi; exit $c`, ms + 15_000)
+    const r = await command(rented.key, instance, `umask 077; d=$(mktemp -d /tmp/ichor-XXXXXXXXXX) || exit 1; ${parts ? `${decode} < ${file} > $d/i; ok=$?; rm -f ${file}; test "$ok" = 0` : `printf %s '${data}' | ${decode} > $d/i`} || { rm -rf $d; exit 1; }; printf %s '${base64(`${exports}\n${script}`)}' | base64 -d > $d/s; timeout -k 5 ${seconds} bash -l $d/s < $d/i > $d/o; c=$?; n=$(wc -c < $d/o); if [ "$n" -le ${SAID} ]; then cat $d/o; rm -rf $d; elif [ "$n" -le 16777216 ] && gzip -1c $d/o > $d/z && [ "$(wc -c < $d/z)" -le ${SAID} ]; then echo "${mark} $n gzip"; base64 -w0 $d/z; rm -rf $d; else echo "${mark} $n $d/o"; fi; exit $c`, ms + 15_000, undefined, recheck)
     const header = r.stdout.startsWith(mark) ? r.stdout.split("\n", 1)[0]! : ""
     if (header.endsWith(" gzip")) {
       const length = Number(header.split(" ")[1])

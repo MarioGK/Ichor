@@ -16,6 +16,12 @@ Run `bun install` and `bun run dev` for local development. Open `http://127.0.0.
 | Programmatic inspection | Authenticated `/api/state`, `/api/history`, `/api/events` and individual quest, message and media endpoints. Keep responses private. |
 | Actions | Read `bun deploy/ichor.ts help` first. Sending a wish, answering, changing a plan and approving a push affect real work. |
 
+## Audit two project Owner invitations
+
+The [assignment helper](../../deploy/project-owner-assignment.ts) takes an email and two confirmed workspace IDs in order. Run it in the authorized service environment with the global owner’s existing session. Inspection is read-only. Only `--apply` with both reviewed People revisions sends invitations. If interrupted, inspect both projects again before retrying. A pending invitation requires verified sign-in. An absent grant without a verified identity cannot rule out an earlier grant to an account whose session expired.
+
+The helper compares saved roles with the live projects. With an authorized session for the verified account it also checks the visible workspace set, Owner flags and open quest questions without answering. An unavailable account check leaves effective access unproven. See [project ownership](access.md#project-ownership) and the [isolated assignment check](../../deploy/tests/project-owner-assignment.ts).
+
 ## Choose the workspace for a quest
 
 With the owner API key, use `ichor COMMAND [--project WORKSPACE] Q ...`. Put the selector once, before the quest. Use an exact workspace ID or a unique name (case-insensitive). If names match more than one workspace, use the ID from `GET /api/state`. For a workspace called North Star with ID `north`, these commands read, follow, answer and pause Q1. The last two change real work.
@@ -33,6 +39,141 @@ A unique number works alone as `1` or `Q1`. For an exact internal ID such as `qu
 
 The [CLI](../../deploy/ichor.ts) resolves the selector through `GET /api/state`. Every selected read and write uses `GET` or `POST /api/quest/<encoded-ref>?project=<encoded-workspace-ID>`, including each watch poll and both requests for an answer. See the [API](../../src/main.ts) and [two-workspace CLI check](../../deploy/tests/quest-project-cli.ts).
 
+## Audit recovered worker starts (read-only)
+
+Use this procedure to record before-and-after evidence when Ichor adopts or retries a worker launch, without changing the quest. Choose the exact workspace ID from `bun deploy/ichor.ts state` or `GET /api/state`; do not rely on a bare quest number when workspaces may share numbers. The only Ichor calls here are reads: `state`, `quest --project` and `history --json`. The worker calls are the read-only `thread list --project` and `thread show` commands used by [the worker probe](../../src/t3.ts). Do not restart Ichor, call `watch` as an action, clear `workerStart` or `workerRepairs`, settle threads, delete branches or worktrees, switch providers, or issue `again`, `resume`, `pause`, `model`, `go`, `push`, `answer`, `landed`, `thread start`, `thread send`, `thread settle`, `thread unsettle` or a mutating `thread configure`. Normal Ichor ticks alone adopt an exact launch or perform a safe retry.
+
+Capture the before snapshot and record the workspace, quest, task, prior state, attempt or branch, original server and any already matching thread:
+
+```sh
+export AUDIT=/tmp/ichor-recovery-audit WORKSPACE='<workspace-id>' QUEST='<quest-number>'
+mkdir -p "$AUDIT"
+bun deploy/ichor.ts state | tee "$AUDIT/before-state.txt"
+bun deploy/ichor.ts quest --project "$WORKSPACE" "$QUEST" > "$AUDIT/before-quest.json"
+bun deploy/ichor.ts history "$WORKSPACE" --json > "$AUDIT/before-history.json"
+
+show_quest() {
+  FILE="$1" bun -e '
+const q = await Bun.file(process.env.FILE).json()
+const attempt = x => x && ({
+  server: x.server, phase: x.phase ?? "legacy (no phase)", token: x.token,
+  title: x.title, branch: x.branch, base: x.base, model: x.model,
+  origin: x.origin, lookupReceipt: x.lookupReceipt,
+})
+const run = r => r && ({
+  server: r.server, thread: r.thread, branch: r.branch, model: r.model,
+  started: r.started, ended: r.ended,
+})
+console.log(JSON.stringify({
+  workspace: q.project, questId: q.id, number: q.n, title: q.title,
+  state: q.state, why: q.why, wait: q.wait ? { key: q.wait.key, cause: q.wait.cause, owner: q.wait.owner } : null,
+  starts: q.starts ?? 0, repairs: q.workerRepairs ?? null,
+  leader: run(q.leader) ?? null, leaderAttempt: attempt(q.workerStart) ?? null,
+  tasks: q.tasks.map(t => ({
+    id: t.id, n: t.n, title: t.title, state: t.state, tries: t.tries,
+    branchRetry: t.branchRetry ?? 0, repairs: t.workerRepairs ?? null,
+    attempt: attempt(t.workerStart) ?? null, run: run(t.run) ?? null, check: run(t.check) ?? null,
+    parked: t.parked ?? null, commit: t.commit ?? null, result: t.result ?? null, summary: t.summary ?? null,
+  })),
+  events: (q.events ?? []).slice(-20),
+}, null, 2))
+'
+}
+show_quest "$AUDIT/before-quest.json" > "$AUDIT/before-summary.json"
+
+export QUEST_ID=$(bun -e 'console.log((await Bun.file(process.env.AUDIT + "/before-quest.json").json()).id)')
+show_history() {
+  FILE="$1" QID="$2" bun -e '
+const all = await Bun.file(process.env.FILE).json()
+const q = all.history.quests.find(x => x.id === process.env.QID) ?? null
+console.log(JSON.stringify({ workspace: all.project.id, workspaceName: all.project.name, quest: q }, null, 2))
+'
+}
+show_history "$AUDIT/before-history.json" "$QUEST_ID" > "$AUDIT/before-history-entry.json"
+```
+
+The summary records `workspace`, `questId`, `number`, `state`, `why`, `wait.key`, `starts`, each task's `id`, `n`, `state`, `tries`, `branchRetry`, `parked`, `commit`, `result`, `summary`, the saved `workerStart` (`server`, `phase`, `token`, `title`, `branch`, `base`, `model`, and `origin`/`lookupReceipt` when present) and any `run` (`server`, `thread`, `branch`, `model`, `started`, `ended`). It also records the match to `history`, which lists delivered and stopped quests; an active quest appears there only after it ends. Record `before-state.txt` separately for server capacity and the visible `Now`/`Next` reason.
+
+Read the original worker thread evidence on the server named by `workerStart.server` (or `leader`/`run.server`) and its `ssh` address. Use the same installed T3 runtime CLI resolution as [t3.ts](../../src/t3.ts); replace the workspace ID and candidate thread ID. These T3 calls only list and show:
+
+```sh
+ssh '<original-server-ssh>' 'bash -s' <<'SH'
+set -e
+home="${T3CODE_HOME:-$HOME/.t3}"
+version=$(sed -n 's/.*"serverVersion":"\([^"]*\)".*/\1/p' "$home/userdata/server-runtime.json" 2>/dev/null)
+t3="$home/runtime/versions/$version/t3"
+[ -x "$t3" ] || t3=t3
+"$t3" thread list --project "$HOME/ichor/projects/<workspace-id>" --json
+"$t3" thread show '<candidate-thread-id>' --json
+SH
+```
+
+Record the original server identity and the listing/show evidence for every same-title thread, on every branch: `threadId`, `title`, `branch`, `status`, `projectId`, `link`, `settled`, `activeRunId` (must be explicitly present and null for a historical candidate), `pendingRequestCount` (must be zero), `waitingForInput`, `blockedOnThreadWait`, pending question/approval counts and IDs, pending background work, whether the thread is already in this quest's recorded `threads`, and whether the attempt's saved quest ID or attempt key belongs to this same workspace quest. Also record whether there is zero, one exact target candidate or more than one candidate. A matching title alone is not enough; Ichor checks the branch, project, configured provider/model/effort and readiness in [worker-start.ts](../../src/engine/worker-start.ts) and [t3.ts](../../src/t3.ts), and applies the [prior-worker checks](../../src/prior-worker.ts). Do not treat the task or quest's local saved `run.ended` as proof a previous writer stopped on the original worker. A same-title thread on another branch is ignored as an unrelated earlier attempt only when its identity is recorded for this quest and the branch is an earlier branch for the same plan or task (for example `plan-1` for target `plan-2`), both listing and fresh details agree, and both prove completed, unsettled status with no waiting, pending or background work. A running, preparing, missing-field, non-null `activeRunId`, nonzero pending request, unrecorded history or otherwise ambiguous sibling blocks clearing even a proven preflight retry. For example, target `ichor/q43-plan-2` (and Q51's target) may rule out an older completed `plan-1` without adopting it, but must never launch over a still-running prior branch such as the Q44 `ichor/q44-6-36gpu` sibling. If the server is unreachable, asleep or replaced, record that fact instead of changing providers or launching elsewhere; the attempt stays protected.
+
+After normal recovery has had time to run, repeat the three reads and the same thread evidence:
+
+```sh
+bun deploy/ichor.ts state | tee "$AUDIT/after-state.txt"
+bun deploy/ichor.ts quest --project "$WORKSPACE" "$QUEST" > "$AUDIT/after-quest.json"
+bun deploy/ichor.ts history "$WORKSPACE" --json > "$AUDIT/after-history.json"
+show_quest "$AUDIT/after-quest.json" > "$AUDIT/after-summary.json"
+show_history "$AUDIT/after-history.json" "$QUEST_ID" > "$AUDIT/after-history-entry.json"
+```
+
+Compare the two summaries and calculate the unchanged-work check:
+
+```sh
+bun -e '
+const read = async name => Bun.file(process.env.AUDIT + "/" + name).json()
+const before = await read("before-quest.json"), after = await read("after-quest.json")
+const finished = q => q.tasks.filter(t => t.state === "done").map(t => ({
+  id: t.id, n: t.n, state: t.state, commit: t.commit ?? null,
+  result: t.result ?? null, summary: t.summary ?? null,
+  run: t.run?.thread ?? null, check: t.check?.thread ?? null,
+}))
+const pendingParked = q => q.tasks.filter(t => t.parked && t.workerStart).map(t => ({
+  id: t.id, parked: t.parked, token: t.workerStart.token,
+  server: t.workerStart.server, branch: t.workerStart.branch,
+}))
+const afterTasks = new Map(after.tasks.map(t => [t.id, t]))
+const untouchedParked = pendingParked(before).every(x => {
+  const now = afterTasks.get(x.id)
+  return !!now && now.workerStart?.token === x.token && JSON.stringify(now.parked) === JSON.stringify(x.parked)
+})
+const adopted = before.tasks.filter(b => {
+  const a = afterTasks.get(b.id)
+  return !!b.workerStart && !!a && !a.workerStart && !!a.run?.thread && a.tries > b.tries
+})
+const leaderAdopted = !!before.workerStart && !after.workerStart && !!after.leader?.thread && (after.starts ?? 0) > (before.starts ?? 0)
+console.log(JSON.stringify({
+  workspace: after.project, questId: after.id, number: after.n,
+  finishedUnchanged: JSON.stringify(finished(before)) === JSON.stringify(finished(after)),
+  untouchedParkedUnchanged: untouchedParked,
+  startsBefore: before.starts ?? 0, startsAfter: after.starts ?? 0,
+  leaderAdopted, adoptedTasks: adopted.map(t => ({ id: t.id, n: t.n, thread: afterTasks.get(t.id)?.run?.thread ?? null })),
+  adoptionCount: adopted.length + (leaderAdopted ? 1 : 0),
+  tasksBefore: before.tasks.map(t => ({ id: t.id, n: t.n, state: t.state, tries: t.tries, attempt: t.workerStart?.token ?? null, run: t.run?.thread ?? null, parked: t.parked ?? null })),
+  tasksAfter: after.tasks.map(t => ({ id: t.id, n: t.n, state: t.state, tries: t.tries, attempt: t.workerStart?.token ?? null, run: t.run?.thread ?? null, parked: t.parked ?? null })),
+}, null, 2))
+'
+```
+
+Interpret the evidence using these rules; no step needs a write:
+
+| Evidence after the normal tick | Meaning | What to record and do |
+| --- | --- | --- |
+| `workerStart` is gone; `leader` or the task's `run` names the branch and `thread` confirmed on the original server; `starts` or `tries` increased once; later `state`/`quest` shows progress and commits | Launch already recovered by exact adoption | Record workspace, quest and task IDs, prior state, original server, matching thread ID, the single start/try increment, later progress and unchanged finished/parked work. Do not launch again, clear records or settle the thread. |
+| `workerStart.phase` is `"submit"` (same token, server and branch); an empty listing, timeout or worker change does not clear it | Unacknowledged send; genuinely uncertain | Record the original server and thread evidence. Leave protected until an exact match appears or the owner decides; never clear `workerStart`, reset `workerRepairs`, switch providers or start another writer. |
+| `workerStart.phase` is `"lookup"` with a valid `lookupReceipt`; the attempt may clear and return to the queue, then show `worker:queue` (“The original worker has no matching launch. Returning to the queue.”) | Failed preflight lookup, retryable only after proven absence of the target branch and no active or unverifiable same-title sibling | Record the receipt, `worker:checking`/`worker:queue` wait and `workerRepairs.count`. Watch normal ticks; at most three automatic retries clear the intent. A recorded older completed branch for this quest (for example `plan-1` for target `plan-2`) is ruled out and untouched; a running, `activeRunId` non-null, pending-request or unverified sibling keeps the attempt pending. |
+| `workerStart` remains after `workerRepairs.count` reaches 3, or the wait adds “Three automatic retries have been used.” | Bounded retry cap reached | Protected; exact-match adoption still works, but automatic clearing stops. Do not reset the counter or force a new launch. |
+| No `phase`, missing or mismatched `origin`/`lookupReceipt` | Pre-phase record without proof of an unsubmitted lookup | Protected; only an exact matching launch can adopt it. Do not infer safety from age or an empty list. |
+| No `phase`, valid matching receipt and origin, still present | Legacy proof incomplete: under five minutes old, fewer than two clean checkout probes at least 15 seconds apart within three minutes, or a changed, dirty or occupied checkout | Leave the checkout and branch alone; normal probes may complete the pair. Record the original server and the failed proof condition. |
+| `workerStart` remains with `wait.key` `worker:checking` (or after restart `waitsTick` replaces a stale capacity/rental notice with this check) because the worker is offline, replaced, unreachable or the listing is ambiguous, including a possibly active same-title sibling | Launch check, not capacity | Record the server/thread evidence and the actual wait. Free slots do not clear it; do not report or treat it as `server:full`, and do not trigger another writer. If only an older terminal same-branch or same-title target was expected, verify the earlier-branch identity, recorded quest thread, `activeRunId: null` and zero pending requests before concluding a duplicate exists. |
+
+Only after the recovered quest advances or ends, compare `before-history-entry.json`, `after-history-entry.json` and the original thread evidence: the quest's history should show one new run for that role/task on the original server, with later task progress and commits on the same thread and no duplicate start. Completed tasks, commits, summaries and the parked objects of still-pending tasks must match the before record; only an adopted task consumes its own `parked` field as its exact run starts. Record the workspace ID, quest and task IDs, prior state, attempt token/branch, original server, matching thread, the start and computed `adoptionCount`, later progress and unchanged completed or parked work in the audit files or quest evidence.
+
+See the implemented evidence rules in [worker-start.ts](../../src/engine/worker-start.ts), [legacy-start.ts](../../src/engine/legacy-start.ts), [prior-worker.ts](../../src/prior-worker.ts), [retry-flight.ts](../../src/engine/retry-flight.ts), [thread dispatch guards](../../src/engine/threads.ts), [restart waits](../../src/engine/waits.ts), [thread cleanup protection](../../src/threads.ts), [pickup](../../src/park.ts) and [wait classification](../../src/waits.ts). The focused regressions are [worker recovery outage](../../deploy/tests/worker-recovery-outage.ts), [restart wait checks](../../deploy/tests/worker-recovery-waits.ts), [same-title checks](../../deploy/tests/worker-prior-attempt.ts), [stuck-retry checks](../../deploy/tests/worker-retry.ts), [interrupted starts](../../deploy/tests/worker-dispatch.ts), [start outcomes](../../deploy/tests/worker-start-outcomes.ts) and [park pickup](../../deploy/tests/park-pickup.ts).
+
 ## Pause across deployments
 
 For manual work, create `$ICHOR_HOME/manual-only` before startup. Verify `manualOnly` on `/health`. The owner can still send requests, run a routine explicitly and deliver work. Timed routines, to-do wakes, automatic stuck and slow recovery, and post-release checks stay idle. Checks already in the queue are preserved. Restarting clears their old worker assignments so the server page no longer counts them as running. Adaptive rentals can serve requested work under the owner’s rental settings and spending limits. Server monitoring and file sync continue. A requested deployment still verifies the live page. A hard failure waits for the owner instead of launching a repair. Remove the marker and restart to restore the normal schedule. The full pause takes precedence. See [startup](../../src/main.ts), [manual work tests](../../deploy/tests/manual-only.ts) and [full pause tests](../../deploy/tests/automation-paused.ts).
@@ -41,8 +182,24 @@ Create `$ICHOR_HOME/automation-paused` before starting the service. Verify `auto
 
 ## Release and verify
 
-Follow the [branch rules](../../AGENTS.md). Quest tasks push only their assigned branch. For an authorized direct release, integrate current main, run the affected tests and `bun run starts`, inspect the diff and push normally. The [follower](../../deploy/follow.ts) watches main on beta and rolls back a version that fails to answer.
+Follow the [branch rules](../../AGENTS.md). Quest tasks push only their assigned branch. Direct shipping to `main` remains limited to the owner asking or Ichor itself being down.
 
-Documentation and test changes can advance the reported version without restarting the application. Wait with `bun deploy/ichor.ts live COMMIT` using the full commit ID. Check health, then exercise the changed path on the live service. If the release is broken, revert the offending commit through Git and verify the replacement. For individual quest reversals see [delivery](delivery.md).
+The [ship command](../../deploy/ship.ts) (`bun run ship "what changed"`) checks startup, commits the change, fetches and rebases only when the current `origin/main` is missing from the candidate’s history. This preserves resolved merges. On the exact final clean commit the [release check](../../deploy/ship-check.ts) repeats startup and independently runs `bun x tsc --noEmit` from the root across `src` and all `deploy`, including `deploy/tests`. Each attempt records the full clean commit SHA, command, exit code and diagnostics from stdout and stderr, and the outcome. Missing, stale or incomplete coverage, inconclusive results and nonzero exits block shipping. On infrastructure failure, wait and retry without pushing. The check backs off for half a second and then one second, stopping after three attempts.
+
+For an authorized manual push, use the same procedure.
+
+1. Commit, run `git fetch origin main` and, if the fetched main is missing from the candidate, `git rebase origin/main`. Inspect the final diff and run the affected tests.
+2. Record `git rev-parse HEAD` and confirm `git status --porcelain` is empty. Run `bun run starts` and the full root `bun x tsc --noEmit` with fresh build information. Verify coverage and keep the same evidence as the automated check. You can run both checks with `bun -e 'import { checkedCommit } from "./deploy/ship-check.ts"; console.log(await checkedCommit())'`.
+3. Immediately recheck cleanliness and the unchanged SHA, then push only that explicit checked SHA to `main` without force (`git push origin <full-sha>:main`). After any change or rejected push, fetch, rebase and repeat both checks for fresh evidence.
+
+The [shipping regression](../../deploy/tests/ship.ts) uses a disposable Git remote to exercise a late type error exclusively in `deploy/tests`, failed verification, rejected pushes and recovery.
+
+Wait with `bun deploy/ichor.ts live COMMIT` using the full commit ID. Check health, then exercise the changed path on the live service. The [follower](../../deploy/follow.ts) watches `main` on beta and rolls back a version that fails to answer. If the release is broken, run `git revert` on the offending commit, integrate and rebase, run the same fresh startup and `bun x tsc --noEmit` verification on the corrected final clean commit, push that checked SHA without force, verify the live replacement, and say so. Documentation and test changes can advance the reported version without restarting the application. For individual quest reversals see [delivery](delivery.md).
 
 The [full check](../../deploy/check.ts) discovers [the handbook check](../../deploy/tests/product-docs.ts). Run it directly as `bun deploy/tests/product-docs.ts` when editing these pages. See the [handbook workflow](README.md) for handling concurrent changes.
+
+### Inspect overlapping builders
+
+On the controller with store access, run [the read-only diagnostic](../../deploy/worker-ownership.ts) with `bun deploy/worker-ownership.ts 30:4 22:2 44:6 44:3 50:3`. Add `--project ID` before the pairs for ambiguous quest numbers. The count covers confirmed running writers only. A blocked report means the count cannot authorize a replacement.
+
+For one task, `bun deploy/worker-ownership.ts --recover --project ID 30:4` can interrupt a verified superseded turn while the recorded writer remains active. [Reconciliation](../../src/engine/worker-ownership.ts) leaves uncertain launches, conflicting edits and unconfirmed stops blocked. It never launches a replacement or removes a checkout. Fetch `refs/ichor/parked/writer-REVISION` using the saved revision in the report. Its tip includes untracked files, and its first three ancestors preserve tracked working files, staged files and the original commit respectively. See the [ownership fixtures](../../deploy/tests/worker-ownership.ts).

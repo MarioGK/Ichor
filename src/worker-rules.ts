@@ -13,11 +13,11 @@ export const workerModels = {
 export const workerRules: TeachRule[] = [
   {
     id: "implementation", name: "Flash · routine code", model: workerModels.flash,
-    for: "Default for bounded edits with a clear contract. Write code and focused tests. Give separate files to parallel builders.",
+    for: "Prefer for scoped read-only research, focused edits and regression tests in multi-task quests. Name exact files. CLI Proxy tool outputs must be text only.",
     examples: [
-      "Show a single count for resolved quest problems", "Add empty and loading states to a list",
+      "Trace callers of formatDuration in src/format.ts without editing", "Summarize edge cases from the parser tests",
       "Write fixtures for mixed open and cleared problems", "Format elapsed times in a helper",
-      "Render a recommended answer beside its option", "Add labels to the map progress icons",
+      "Handle zero seconds in src/format.ts", "Add boundary cases in tests/format.test.ts",
       "Test that a completed quest stays out of the active list", "Link a proof result to its task",
     ],
   },
@@ -61,4 +61,6 @@ export const workerRules: TeachRule[] = [
   },
 ]
 
-export const workerGuidance = "Opus 5.6 orchestrates and plans. For each task choose one allowed Teach rule. Use Flash for routine code, Helium for UI implementation, Neon for benchmark code and Astra for difficult or sensitive changes. For example, plan a History redesign with Helium on layout, Flash on formatting, Neon on timing, and Astra on recovery. Define interfaces up front. Keep independent edits parallel. Angels verify with Flash only."
+export const routineGuidance = `Prefer OpenCode DeepSeek V4.1 Flash when allowed and available for safe routine tasks within normal multi-task quests. Use scouts for scoped read-only research and builders for focused edits and writing tests. For these tasks choose the allowed routine Flash card even if its examples mention only code. If none fits, leave the rule empty for automatic dispatch. Respect explicit choices and account routes. CLI Proxy Flash accepts text-only tool outputs. Assign screenshot inspection, images, audio, video or other non-text results to an authorized capable worker. Use permitted specialist cards for UI implementation (Helium), benchmarks (Neon) and difficult or sensitive changes (Astra). Keep the usual independent Angel review. Only a quest marked small by the God can use the owner's everyday DeepSeek choice.`
+
+export const workerGuidance = `Opus 5.6 orchestrates and plans. ${routineGuidance} Define interfaces up front, list exact files for edits and keep independent work parallel. For History, use Flash for tracing formatters and writing regression tests, Helium for layout, Neon for timing and Astra for recovery. A separate Flash Angel verifies the combined result.`

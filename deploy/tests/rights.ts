@@ -1,5 +1,6 @@
-/** What a member of a God sees and may do, tried on a running Ichor with two Gods: Harbor is theirs, Quarry is not.
+/** What a member of a God sees and may do, tried on a running Ichor with Harbor as their God and Quarry out of reach.
  *  Nothing of Quarry may reach them by any way in, not even its name, and no key, address or account of anything. */
+import type { Project } from "../../src/types.ts"
 import { fakeTs } from "../fake-ts.ts"
 import { deepStrictEqual } from "node:assert"
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
@@ -46,8 +47,17 @@ const docs: Record<string, any[]> = {
     { id: "rented-2", ssh: null, on: true, rented: { instance: "box-instance-78", state: "asleep", made: 1, project: "quarry" } }],
   settings: [{ id: "main", rent: { on: false, most: 1, day_usd: 1, month_usd: 1, cpu: 1, memory_gb: 1, disk_gb: 1, idle_min: 1, delete_days: 1 }, rent_state: { at: 1, balance_usd: 5, day_usd: 1, month_usd: 1 }, home: "git@github.com:x/ichor-home.git" }],
 }
+const dock = { members: ["captain", "mate", "keeper"], owners: ["captain", "former", "keeper"], expected: ["pending@example.invalid"], peopleRev: 12 }
 const ts = fakeTs()
 {
+  // A persisted grant outlived membership. Keep these accounts separate from Harbor and Quarry.
+  for (const id of ["captain", "mate", "keeper", "former"]) {
+    docs.user!.push({ id, name: id, email: id + "@example.invalid", role: "guest", at: 1 })
+  }
+  docs.project!.push({
+    id: "dock", name: "Dock", url: "https://example.invalid/dock.git", branch: "main", rule: "any", servers: [], push: "ask", models,
+    ...dock,
+  })
   for (const u of docs.user!) ts.seedSession({ token: u.id, user: u.id, email: u.email, via: "ts", until: now + 3_600_000 })
   for (const [k, l] of Object.entries(docs)) for (const d of l) ts.seed(k, d)
   mkdirSync(`${home}/media`, { recursive: true }); mkdirSync(`${home}/logos`, { recursive: true })
@@ -219,6 +229,47 @@ try {
   quiet("The map on reconnect", start)
   deepStrictEqual(start.docs.project[0].places, boats)
   fresh.close()
+
+  // An unrelated former Owner must not prevent a legitimate demotion.
+  {
+    const captain = live("captain"), mate = live("mate")
+    for (const page of [captain, mate]) await page.until("Missing Dock session", m => m.docs)
+    const snapshot = async () => {
+      const page = live("owner")
+      const projects: Project[] = await page.until("Missing owner snapshot", m => m.docs?.project)
+      page.close()
+      return Object.fromEntries(projects.map(({ id, members, owners, expected, peopleRev }) =>
+        [id, { members, owners, expected, peopleRev }]))
+    }
+    const before = await snapshot()
+    deepStrictEqual(before.dock, dock)
+    const demotion = { project: "dock", user: "captain", role: "member", peopleRev: 12 }
+    for (const page of [captain, mate]) await page.refused("people.role", demotion, ONLY)
+    await owner.refused("people.role", { ...demotion, peopleRev: 11 }, "People have changed. Refresh and try again.")
+    deepStrictEqual(await snapshot(), before)
+    const accept = async (order: string, fields: object, ack: string) => {
+      owner.send(order, { ...fields, ack })
+      const reply = await owner.until("Missing " + ack, m => m.ack === ack && m)
+      need(!reply.wrong, ack + " refused: " + reply.wrong)
+    }
+    await accept("people.role", { ...demotion, role: "owner" }, "dock-noop")
+    deepStrictEqual(await snapshot(), before)
+
+    const saved = async (state: typeof dock) => {
+      deepStrictEqual(await snapshot(), { ...before, dock: state })
+      const read = () => ts.get<Project>("project", "dock")!
+      for (const end = Date.now() + 4000; read().peopleRev !== state.peopleRev && Date.now() < end;) await Bun.sleep(10)
+      const { members, owners, expected, peopleRev } = read()
+      deepStrictEqual({ members, owners, expected, peopleRev }, state)
+    }
+    await accept("people.role", demotion, "dock-demotion")
+    const demoted = { ...dock, owners: ["keeper"], peopleRev: 13 }
+    await saved(demoted)
+    await accept("people.add", { project: "dock", email: "former@example.invalid" }, "dock-reinvite")
+    await saved({ ...demoted, members: [...dock.members, "former"], peopleRev: 14 })
+    captain.close()
+    mate.close()
+  }
 
   // 8. A change in another God is not told, not even that there was one.
   mem.told.length = 0

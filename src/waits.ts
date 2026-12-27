@@ -2,6 +2,9 @@
  * Quest wait tracking, grouping, delayed notification to the conversation,
  * archived-room fallback, rented-server blocks, and persistent step-error counters.
  */
+import type { Kept, KeptTask } from "./engine/kept.ts"
+import { updateQuestWait } from "./engine/waits.ts"
+import { WORKER_QUEUE, workerChecking } from "./status/shared.ts"
 import type { Wait } from "./models.ts"
 import { allowed } from "./servers.ts"
 import {
@@ -211,7 +214,8 @@ export function classifyWait(
   if (w.cause === "git") return { key: "git", cause: "git", owner: false, group: "git" }
 
   if (w.cause === "room") {
-    if (w.wait.startsWith("Checking whether the agent started on ")) return { key: "worker:checking", cause: "room", owner: false }
+    if (workerChecking(w.wait)) return { key: "worker:checking", cause: "room", owner: false }
+    if (w.wait === WORKER_QUEUE) return { key: "worker:queue", cause: "room", owner: false }
     if (w.wait === WAIT_PLACE) return { key: "place", cause: "room", owner: false }
     const rb = rentBlockFor(settings, false)
     if (rb) {
@@ -425,8 +429,20 @@ export function waitsTick(now = Date.now()) {
       }
     }
 
+    // Rebuild a launch wait before an old capacity notice can reach chat.
+    // Adoption normally closes it immediately, but a crash can split the two writes.
+    const pending = q.state === "planning" ? (q as Kept).workerStart
+      : q.state === "working" && qTasks.some(t => t.state === "waiting" && (t as KeptTask).workerStart)
+    const rental = q.wait?.key === "owner:rent-off" || q.wait?.key.startsWith("rent:")
+    if ((pending || q.wait?.key === "worker:checking") && (q.anyway || !q.behind?.length)
+        && !q.wants && (rental || (!q.wait?.owner && openWait(q).cause !== "owner"))) {
+      updateQuestWait(p, q)
+      q = get("quest", q.id) ?? q
+    }
+
     // 2. Asleep rented machine needed by an active run or unsent answer when renting is not allowed.
-    const asleep = asleepRentedServerFor(q, qTasks)
+    const recovering = q.wait?.key === "worker:checking" || q.wait?.key === "worker:queue"
+    const asleep = !recovering && asleepRentedServerFor(q, qTasks)
     if (asleep) {
       const rb = rentBlockFor(settings, true)
       if (rb) {

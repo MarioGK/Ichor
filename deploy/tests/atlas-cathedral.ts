@@ -25,7 +25,7 @@ const noop = () => {}
 function makeWorld(cityQuests: readonly Quest[], cityLeaders = leaders, cityTasks = tasks) {
   const input = { quests: cityQuests, tasks: cityTasks, leaders: cityLeaders, messages: [], now: NOW }
   const scope = counts({ ...input, projects: [project] }).forProject(project.id)
-  const model = atlasModel({ ...input, project, sending: [] })
+  const model = atlasModel({ ...input, quests: [...cityQuests], project, sending: [] })
   return worldModel({ ...input, project, scope, model })
 }
 
@@ -36,7 +36,7 @@ function makeReview(over: Partial<CathedralReview> & { id: string; n: number; st
     n: over.n,
     title: `Review quest ${over.n}`,
     goal: "Verify changes cleanly.",
-    state: over.state === "waiting" ? "waiting" : "judging",
+    state: over.state === "waiting" ? "working" : "judging",
     round: over.round ?? 1,
     at: NOW - 60_000,
   }
@@ -93,6 +93,7 @@ function snapshotGeometry(layout: WorldLayout) {
 }
 
 const { Cathedral, cathedralLayout, cathedralSummary, pixelCathedral } = await import("../../src/web/atlas/cathedral.tsx")
+const { cathedralReviews } = await import("../../src/web/atlas/cathedral-model.ts")
 
 // =========================================================================
 // 1. Original pixel-art SVG and summary counts
@@ -242,11 +243,19 @@ const { Cathedral, cathedralLayout, cathedralSummary, pixelCathedral } = await i
 {
   const normalWorld = makeWorld(quests)
   const layout = landmarkLayout(normalWorld, { width: 390, height: 560 })
+  // A release can retain an old failed proof after the Angel's pass leaves the event history.
+  const release: Quest = {
+    id: "r5", n: 105, project: project.id, title: "Release", goal: "", state: "stuck", round: 2,
+    at: NOW - 60_000, commit: "abc1234", pushed: NOW - 30_000,
+    events: [{ what: "stuck", cause: "live", at: NOW }],
+    proofs: [{ id: "old", what: { run: "check" }, state: "bad" }],
+  }
   const multiReviews: CathedralReview[] = [
     makeReview({ id: "r1", n: 101, state: "reviewing", active: true }),
     makeReview({ id: "r2", n: 102, state: "reviewing", active: true }),
     makeReview({ id: "r3", n: 103, state: "waiting", active: false }),
     makeReview({ id: "r4", n: 104, state: "failed", active: false, failed: 1 }),
+    ...cathedralReviews(project.id, [release], []),
   ]
 
   // Multiple reviews + panel outside transformed terrain
@@ -273,7 +282,7 @@ const { Cathedral, cathedralLayout, cathedralSummary, pixelCathedral } = await i
   assert.ok(buttonTag.includes('data-place="cathedral"'), "Cathedral button must expose data-place=\"cathedral\"")
   assert.ok(buttonTag.includes('data-active="2"'), "Cathedral button must expose true active count")
   assert.ok(buttonTag.includes('data-waiting="1"'), "Cathedral button must expose true waiting count")
-  assert.ok(buttonTag.includes('data-failed="1"'), "Cathedral button must expose true failed count")
+  assert.ok(buttonTag.includes('data-failed="1"'), "Cathedral must count the failed review and exclude stale proof from a failed release")
   assert.ok(buttonTag.includes('aria-expanded="true"'), "Cathedral button must expose aria-expanded")
 
   // Cathedral sits inside .atlas-heartland (world layer), NOT inside .atlas-cities

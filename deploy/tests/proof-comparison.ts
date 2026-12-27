@@ -284,6 +284,7 @@ const cmp = await import("../../src/proof-comparison.ts")
   eq(cmp.parseTrialFilter(`bun deploy/trial.ts "${trainFilter}"`), trainFilter, "parses double-quoted deploy/trial.ts filter")
   eq(cmp.parseTrialFilter(`bun run trial -- '${trainFilter}'`), trainFilter, "parses bun run trial -- single-quoted filter")
   eq(cmp.parseTrialFilter(`ICHOR_TRIAL_JOBS=1 ${bunExe} ./deploy/trial.ts "${trainFilter}"`), trainFilter, "parses env-prefixed bun path")
+  eq(cmp.parseTrialFilter(`/tools/bun.native deploy/trial.ts "${trainFilter}"`), trainFilter, "parses the Vite Plus Bun executable")
   eq(cmp.parseTrialFilter("bun deploy/trial.ts"), undefined, "unfiltered deploy/trial.ts returns undefined")
   eq(cmp.parseTrialFilter("bun deploy/tests/proof-comparison.ts"), undefined, "unit test command returns undefined")
 }
@@ -539,6 +540,7 @@ process.exit(failed ? 1 : 0)
   const countBeforeCacheHit = readFileSync(runLog, "utf8").trim().split("\n").filter(Boolean).length
   const hitRes = await prove(project, {
     commit: cHead,
+    main: cMain,
     wants: [batch.wants[p6WantIdx]!],
     bases: [cMain],
   })
@@ -566,6 +568,7 @@ process.exit(failed ? 1 : 0)
   eq(batchBlob.wants[p6BlobWant]!.before, true, "stored passing before does not bypass comparison on new candidate")
   const blobRes = await prove(project, {
     commit: cHead2,
+    main: cMain,
     ids: ["P6"],
     wants: [batchBlob.wants[p6BlobWant]!],
     bases: [batchBlob.bases[p6BlobWant]],
@@ -596,6 +599,7 @@ process.exit(failed ? 1 : 0)
   eq(batchBase.bases[p6BaseWant], cMain2, "resolved base tracks new main commit")
   const baseRes = await prove(project, {
     commit: cHead2,
+    main: cMain2,
     ids: ["P6"],
     wants: [batchBase.wants[p6BaseWant]!],
     bases: [batchBase.bases[p6BaseWant]],

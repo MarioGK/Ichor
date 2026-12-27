@@ -1,3 +1,4 @@
+import { localReference } from "../conversation-target.ts"
 import { citePreview } from "../cite.ts"
 import { isOwnerNote } from "../decide.ts"
 import { HOPS } from "../engine/requesters.ts"
@@ -57,6 +58,7 @@ export type TurnCarry = {
 }
 
 export type Answer = {
+  notice?: unknown
   reply?: unknown
   asks?: unknown
   answers?: unknown
@@ -95,8 +97,11 @@ export const project = (id: string) => get("project", id) as Kept | undefined
 export const tag = (id: string) => id.slice(-6)
 export const guest = (m: Message) => !!m.by && get("user", m.by)?.role === "guest"
 export const otherGodNote = (m: Note) => !!(m.by && project(m.by)) || !!m.back
+// Use the dispatched wish, including on replay after a routine edit.
+export const isGodTidy = (m: Message) => m.habit === "01a2b511f180c1b63b482ef8"
+  && m.text.startsWith("Tidy the Ichor God’s to-dos and planning notes.")
 /** Notes of members, of the owner, of another God, of a routine and wake notes get turns of their own, and never share one. */
-export const noteLane = (m: Note) => m.questChat ? `quest-chat:${m.questChat}:${m.id}` : m.wake ? `wake:${m.id}` : m.todo ? `todo:${m.id}` : guest(m) ? "member" : otherGodNote(m) ? "god" : m.habit ? "habit" : m.ownerOnly ? "owner-private" : isOwnerNote(m) ? "owner" : "member"
+export const noteLane = (m: Note) => m.routineModel !== undefined || isGodTidy(m) ? `habit:${m.id}` : m.questChat ? `quest-chat:${m.questChat}:${m.id}` : m.wake ? `wake:${m.id}` : m.todo ? `todo:${m.id}` : guest(m) ? "member" : otherGodNote(m) ? "god" : m.habit ? "habit" : m.ownerOnly ? "owner-private" : isOwnerNote(m) ? "owner" : "member"
 export const privateNote = (m: Note) => !!m.ownerOnly || ownerOnlyMessage(m)
 export const privateTurn = (notes: readonly Note[]) => notes.some(privateNote)
 export const missedId = (m: Note) => (m.retrySeq ?? 0) > 0 ? `missed-${m.id}-${m.retrySeq}` : `missed-${m.id}`
@@ -107,12 +112,12 @@ export const missedLine = (m: Note, why: string, tries?: number) => {
 }
 export function affectedWaitNotes(p: Kept, extra: readonly Note[] = []): Note[] {
   const byId = new Map<string, Note>()
-  for (const m of extra) byId.set(m.id, m)
+  for (const m of extra) if (m.project === p.id) byId.set(m.id, m)
   for (const m of openNotes(p)) byId.set(m.id, m)
   for (const turn of Object.values(p.turns ?? {})) {
     for (const id of turn.notes) {
       const m = get("message", id) as Note | undefined
-      if (m?.note === "open") byId.set(m.id, m)
+      if (m?.project === p.id && m.note === "open") byId.set(m.id, m)
     }
   }
   return [...byId.values()]
@@ -217,11 +222,11 @@ export function nextFreshNote(p: Project, open: Note[]): Note | undefined {
   return sortTodos(pickups)[0]?.note
 }
 
-export const close = (m: Note, kind: NonNullable<Message["became"]>["kind"], quest?: Quest, why?: string, linkQuest?: string) =>
-  save("message", { ...(get("message", m.id) ?? m), note: "done", state: undefined, soundFailed: undefined, became: { kind, quest: quest?.id, why }, quest: quest?.id ?? linkQuest } as Note)
+export const close = (m: Note, kind: NonNullable<Message["became"]>["kind"], quest?: Quest, why?: string, linkQuest?: string, others: Quest[] = []) =>
+  save("message", { ...(get("message", m.id) ?? m), note: "done", state: undefined, soundFailed: undefined, became: { kind, quest: quest?.id, why, ...(others.length && { also: others.map(q => ({ kind, quest: q.id })) }) }, quest: quest?.id ?? linkQuest } as Note)
 
 export function aboutQuestOf(p: Project, m: Note): Quest | undefined {
-  if (!m.about || m.wake) return undefined
+  if (m.project !== p.id || !m.about || m.wake) return undefined
   const q = get("quest", m.about)
   return q && q.project === p.id ? q : undefined
 }
@@ -252,6 +257,12 @@ export const stamp = (at?: number) => at ? `${new Date(at).toISOString().replace
 
 export function replyOrigin(p: Project, re: ReplyRef, memberVisible = false) {
   const rawMsg = re.message ? get("message", re.message) : undefined
+  // Keep the owner's saved preview of a removed local message for display.
+  // Applying a turn still requires the live source.
+  const preview = !memberVisible && re.project === p.id && re.message && !rawMsg && !re.quest
+  if ((!preview && !localReference(p.id, re)) || (memberVisible && rawMsg && ownerOnlyMessage(rawMsg))) {
+    return { origMsg: undefined, origQuest: undefined, who: "Unavailable", shortWho: "Unavailable", when: undefined, rawText: "", mediaIds: [], fileNames: [] }
+  }
   const origMsg = rawMsg && !rawMsg.wake && rawMsg.project === p.id ? rawMsg : undefined
   const rawQuest = re.quest ? get("quest", re.quest) : undefined
   const origQuest = rawQuest && rawQuest.project === p.id ? rawQuest : undefined
@@ -307,6 +318,7 @@ export function replyOrigin(p: Project, re: ReplyRef, memberVisible = false) {
 export function todoOrigin(p: Project, m: Note): { todo?: Todo; orig?: Message } {
   if (!m.todo) return {}
   const todo = get("todo", m.todo.id)
+  if (todo?.project !== p.id) return {}
   const raw = todo?.from ? get("message", todo.from) : undefined
   const orig = raw && !raw.wake && raw.project === p.id ? raw : undefined
   return { todo, orig }

@@ -8,8 +8,8 @@ import { onRented, probeKey, wished } from "./rent-models.ts"
 import { all, get, save } from "./store.ts"
 import type { Server } from "./types.ts"
 
-/** After no answer the next question comes so much later. What answered is asked again after some hours. */
-export const timing = { againMs: 2 * 60_000, freshMs: 6 * 60 * 60_000 }
+/** After no answer the next question comes so much later. Permanent rejections (400/missing) and rate limits (429) back off longer. What answered is asked again after some hours. */
+export const timing = { againMs: 2 * 60_000, limitMs: 10 * 60_000, permanentMs: 30 * 60_000, freshMs: 6 * 60 * 60_000 }
 
 /** Check the installed adapter's route and require an actual reply, even on HTTP 200. */
 const ASK = `. ~/.ichor/env
@@ -35,7 +35,10 @@ async function probe() {
     method: "POST", signal: AbortSignal.timeout(45000), body: JSON.stringify(body),
     headers: { authorization: "Bearer " + env.ICHOR_MODEL_KEY, "content-type": "application/json", ...(route === "messages" && { "anthropic-version": "2023-06-01" }) }
   })
-  if (!r.ok) return r.status
+  if (!r.ok) {
+    const ra = r.status === 429 ? parseInt(r.headers.get("retry-after") || "", 10) : NaN
+    return Number.isFinite(ra) && ra > 0 ? "429:" + ra : r.status
+  }
   const data = await r.json()
   const call = route === "messages" ? data.content?.find(x => x.type === "tool_use") :
     route === "responses" ? data.output?.find(x => x.type === "function_call") :
@@ -48,11 +51,22 @@ probe().then(console.log, () => console.log("failed"))' "$tool" "$m")
   [ "$c" = ok ] && echo "@answers $k" || echo "@silent $k $c"; }
 while read -r k p m; do [ -z "$k" ] || one "$k" "$p" "$m" & done; wait`
 
-const asking = new Set<string>(), asked = new Map<string, number>()
+const asking = new Set<string>(), asked = new Map<string, number>(), waitUntil = new Map<string, number>(), lastWarn = new Map<string, string>()
 /** The models that somebody of this workspace may want there, by the names that everybody knows. */
 export const wants = (project: string | undefined): string[] => {
   const p = project ? get("project", project) : undefined
   return [...new Set([...Object.values(p?.models ?? {}), ...Object.values(p?.allowed ?? {}).flat(), ...(wished.get(project ?? "") ?? [])].filter((m): m is string => !!m && !!onRented(m)).map(probeKey))]
+}
+
+function backoffFor(code: string | undefined): number {
+  if (code === "400" || code === "missing") return timing.permanentMs
+  if (code === "429") return timing.limitMs
+  if (code?.startsWith("429:")) {
+    const sec = Number(code.slice(4))
+    if (Number.isFinite(sec) && sec > 0) return Math.min(Math.max(sec * 1000, timing.limitMs), timing.freshMs)
+    return timing.limitMs
+  }
+  return timing.againMs
 }
 
 /** Asks what is not known yet. Beside the start of a machine and at each look. Never throws and is never waited for. */
@@ -61,7 +75,12 @@ export async function ask(id: string, now = Date.now(), retry = false) {
   if (retry && asking.has(id)) throw new Error("Model checks are already running.")
   if (!s?.rented || !instance || asking.has(id) || (s.rented.state !== "awake" && s.rented.state !== "making")) return
   const old = s.rented.answers ?? {}
-  const due = wants(s.rented.project).filter(k => !(old[k] && now - old[k]! < timing.freshMs) && (old[k] === undefined || now - (asked.get(`${instance} ${k}`) ?? 0) > (retry ? 15_000 : timing.againMs)))
+  const due = wants(s.rented.project).filter(k => {
+    if (old[k] && now - old[k]! < timing.freshMs) return false
+    if (old[k] === undefined) return true
+    const key = `${instance} ${k}`
+    return retry ? now - (asked.get(key) ?? 0) > 15_000 : now > (waitUntil.get(key) ?? (asked.get(key) ?? 0) + timing.againMs)
+  })
   // Leave half the relay slots for running agents. The next look picks up models still waiting.
   const open = due.sort((a, b) => (asked.get(`${instance} ${a}`) ?? 0) - (asked.get(`${instance} ${b}`) ?? 0)).slice(0, 8)
   if (!open.length) { if (retry) throw new Error("No failed model is due for a retry. Wait at least 15 seconds."); return }
@@ -72,9 +91,25 @@ export async function ask(id: string, now = Date.now(), retry = false) {
     const r = await a37.exec(instance, ASK, {}, `${lines.join("\n")}\n`, 60_000), cur = get("server", id)
     // It may be another machine by now, or asleep again.
     if (cur?.rented?.instance !== instance || cur.rented.state === "asleep") return
-    const said = Object.fromEntries(open.map(k => [k, r.out.split("\n").includes(`@answers ${k}`) ? now : 0]))
+    const silentCodes = new Map<string, string>()
+    for (const m of r.out.matchAll(/^@silent (\S+) (\S+)$/gm)) silentCodes.set(m[1]!, m[2]!)
+    const answered = new Set(r.out.split("\n").filter(l => l.startsWith("@answers ")).map(l => l.slice(9)))
+    const said = Object.fromEntries(open.map(k => [k, answered.has(k) ? now : 0]))
+    for (const k of open) {
+      const key = `${instance} ${k}`
+      if (said[k]) waitUntil.delete(key)
+      else waitUntil.set(key, now + backoffFor(silentCodes.get(k)))
+    }
     const silent = open.filter(k => !said[k])
-    if (silent.length) console.warn("Agent 37:", id, "gets no answer from", silent.join(", "), (r.out.match(/^@silent .*$/gm) ?? [r.err]).join(" / ").slice(0, 300))
+    if (silent.length) {
+      const detail = (r.out.match(/^@silent .*$/gm)?.sort() ?? [r.err]).join(" / ").slice(0, 300)
+      if (lastWarn.get(instance) !== detail) {
+        lastWarn.set(instance, detail)
+        console.warn("Agent 37:", id, "gets no answer from", silent.join(", "), detail)
+      }
+    } else if (open.length === wants(cur.rented.project).length) {
+      lastWarn.delete(instance)
+    }
     save("server", { ...cur, rented: { ...cur.rented, answers: { ...cur.rented.answers, ...said } } })
   } finally { asking.delete(id) }
 }

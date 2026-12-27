@@ -1,0 +1,99 @@
+/* Scoped dark styles for proactive God notices on existing chat text rows. */
+
+.gchat-msg[data-notice] {
+  min-width: 0;
+  max-width: 100%;
+  border-left-width: 3px;
+  border-left-style: solid;
+}
+
+.gchat-msg[data-notice="message"] {
+  background: var(--plate);
+  border-left-color: var(--silver);
+}
+
+.gchat-msg[data-notice="progress"] {
+  background: var(--blood-soft);
+  border-left-color: var(--live);
+}
+
+.gchat-msg[data-notice="warning"] {
+  background: var(--bad-soft);
+  border-left-color: var(--bad);
+}
+
+.gchat-msg[data-notice="request"] {
+  background: var(--gold-soft);
+  border-left-color: var(--gold);
+}
+
+.gchat-notice-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  width: 100%;
+  min-width: 0;
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--seam-2);
+}
+
+.gchat-msg[data-notice="progress"] .gchat-notice-head {
+  border-bottom-color: var(--blood-border);
+}
+
+.gchat-msg[data-notice="warning"] .gchat-notice-head {
+  border-bottom-color: var(--bad-border);
+}
+
+.gchat-msg[data-notice="request"] .gchat-notice-head {
+  border-bottom-color: var(--gold-border);
+}
+
+.gchat-notice-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--size-1);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.25;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.gchat-msg[data-notice="progress"] .gchat-notice-label {
+  color: var(--blood-bright);
+}
+
+.gchat-msg[data-notice="warning"] .gchat-notice-label {
+  color: var(--bad-bright);
+}
+
+.gchat-msg[data-notice="request"] .gchat-notice-label {
+  color: var(--gold);
+}
+
+.gchat-notice-ask {
+  font-size: var(--size-1);
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text-2);
+}
+
+a.gchat-notice-quest {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 759px), (pointer: coarse) {
+  a.gchat-notice-quest {
+    min-width: var(--tap);
+    min-height: var(--tap);
+  }
+}

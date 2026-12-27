@@ -67,31 +67,52 @@ function preservePeople<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
   const old = maps.project.get(doc.id), next = doc as Project
   // Creation may seed legacy membership, but never grants or a revision.
   const { members, expected } = old ?? next
-  const owners = old?.owners, peopleRev = old?.peopleRev
-  if (members === next.members && expected === next.expected && owners === next.owners && peopleRev === next.peopleRev) return doc
-  return { ...next, members, expected, owners, peopleRev } as Docs[K]
+  const owners = old?.owners, expectedOwners = old?.expectedOwners, peopleRev = old?.peopleRev
+  if (members === next.members && expected === next.expected && owners === next.owners && expectedOwners === next.expectedOwners && peopleRev === next.peopleRev) return doc
+  return { ...next, members, expected, owners, expectedOwners, peopleRev } as Docs[K]
 }
 
+export type OwnerGrant = { invite: string } | { verifiedOwner: string }
+
 /** The one way to change who belongs to a God. Only `access.ts` uses it. */
-export function savePeople(project: string, members: string[], expected: string[], owners?: string[], expectedRev?: number) {
+export function savePeople(project: string, members: string[], expected: string[], owners?: string[], expectedRev?: number,
+  grant?: OwnerGrant) {
   const old = maps.project.get(project)
   if (!old) return
   const rev = old.peopleRev ?? 0
   if (expectedRev !== undefined && expectedRev !== rev) throw new Error("People have changed. Refresh and try again.")
 
   // A grant requires uninterrupted membership, including when an invitation is accepted.
-  const retained = (id: string) => old.members?.includes(id) && members.includes(id)
-  if (owners?.some(id => !retained(id) || id === "owner" || maps.user.get(id)?.role === "owner")) {
+  // A project Owner may since have become global. Keeping that grant is not a new appointment.
+  const retained = (id: string) => old.members?.includes(id) && members.includes(id) && id !== "owner"
+    && (old.owners?.includes(id) || maps.user.get(id)?.role !== "owner")
+  if (owners?.some(id => !retained(id))) {
     throw new Error("Only existing members can become project Owners.")
   }
   const grants = [...new Set((owners ?? old.owners ?? []).filter(retained))]
+  // Like membership, a pending grant must survive continuously to carry forward.
+  const pendingOwners = (old.expectedOwners ?? []).filter(email => old.expected?.includes(email) && expected.includes(email))
+  if (grant) {
+    if (expectedRev === undefined) throw new Error("People have changed. Refresh and try again.")
+    if ("invite" in grant) {
+      if (!expected.includes(grant.invite)) throw new Error("Choose a pending invitation.")
+      if (!pendingOwners.includes(grant.invite)) pendingOwners.push(grant.invite)
+    } else {
+      // Only an explicit verified invitation can add a member and grant a role in one write.
+      const id = grant.verifiedOwner
+      if (!members.includes(id) || id === "owner" || maps.user.get(id)?.role !== "guest") throw new Error("Choose a verified account.")
+      if (!grants.includes(id)) grants.push(id)
+    }
+  }
   const same = (before: string[] | undefined, after: string[]) =>
     (before?.length ?? 0) === after.length && after.every((id, i) => before?.[i] === id)
-  if (same(old.members, members) && same(old.expected, expected) && same(old.owners, grants)) return old
+  const sameOwners = (old.owners?.length ?? 0) === grants.length && grants.every(id => old.owners?.includes(id))
+  if (same(old.members, members) && same(old.expected, expected) && sameOwners && same(old.expectedOwners, pendingOwners)) return old
   return keep("project", {
     ...old,
     members: members.length ? [...members] : undefined,
     expected: expected.length ? [...expected] : undefined,
+    expectedOwners: pendingOwners.length ? pendingOwners : undefined,
     owners: grants.length ? grants : undefined,
     peopleRev: rev + 1,
   })
@@ -129,7 +150,7 @@ export function show<K extends Kind>(kind: K, doc: Docs[K]) {
 }
 
 export function remove(kind: Kind, id: string) {
-  if (kind === "quest") rememberQuestNumber(maps.quest.get(id)?.n)
+  if (kind === "quest") rememberQuestNumber(maps.quest.get(id))
   if (!maps[kind].delete(id)) return
   write(kind, id, null)
   tell({ kind, gone: id })
@@ -244,7 +265,7 @@ async function follow() {
   }
 }
 function forget(kind: Kind, id: string) {
-  if (kind === "quest") rememberQuestNumber(maps.quest.get(id)?.n)
+  if (kind === "quest") rememberQuestNumber(maps.quest.get(id))
   if (!maps[kind].delete(id)) return
   revs.delete(`${kind} ${id}`)
   tell({ kind, gone: id })
@@ -285,4 +306,19 @@ export async function settled(ms = 5_000) {
   const end = Date.now() + ms
   while (db && (pending.size > 0 || flushing) && Date.now() < end) await Bun.sleep(20)
   await settledPrivate(Math.max(0, end - Date.now()))
+}
+
+/** Standalone diagnostics only. No collection creation, deletion replay, listeners or writes. */
+export async function readWorkerStore() {
+  if (!db) throw new Error("Worker inspection requires the persistent store.")
+  for (const kind of ["project", "quest", "task", "routine", "server"] as const) {
+    const rows = new Map<string, unknown>()
+    for await (const r of db.collection(collections[kind].name).query().limit(500).includeTotal(false).streamItems()) {
+      if (!r.ok) throw new Error("Worker records unavailable.")
+      rows.set(r.data.id, fromStorage(r.data.id, r.data.data).doc)
+    }
+    const map = maps[kind] as Map<string, unknown>
+    map.clear()
+    for (const [id, doc] of rows) map.set(id, doc)
+  }
 }

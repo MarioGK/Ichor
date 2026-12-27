@@ -116,7 +116,7 @@ for (const { id, cityId } of crowd) {
   const p = packed.get(id)
   assert.ok(p)
   if (p.overflow) continue
-  const x = (cityId === first.id ? 720 : 724) + p.dx - 40 / z
+  const x: number = (cityId === first.id ? 720 : 724) + p.dx - 40 / z
   const y = 440 + p.dy - 60 / z
   const w = 80 / z, h = 96 / z
   assert.ok(x >= 0 && y >= 0 && x + w <= layout.width && y + h <= layout.height)

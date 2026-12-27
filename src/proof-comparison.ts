@@ -83,7 +83,7 @@ export function parseTrialFilter(cmd: string | undefined): string | undefined {
   const exe = words[i]
   if (!exe) return undefined
   const base = exe.slice(exe.lastIndexOf("/") + 1)
-  if (base !== "bun" && base !== "bun.exe") return undefined
+  if (base !== "bun" && base !== "bun.exe" && base !== "bun.native") return undefined
   i++
   if (words[i] === "run") {
     i++
@@ -480,6 +480,8 @@ export type ProveAllQuest = {
 }
 
 export type ProveAllOpts<T extends Proof = never> = {
+  /** Unique merge base of each pending task and the main used for this join. */
+  forks?: ReadonlyMap<string, string>
   /** Task commits already reachable from the main used for this join. */
   included?: ReadonlySet<string>
   merged?: {
@@ -537,7 +539,9 @@ export function planProveAll<T extends Proof = never>(quests: readonly ProveAllQ
       // A pending follow-up keeps current main even if a sibling already shipped.
       const pending = owner?.base && owner.commit && owner.commit !== owner.base && !opts.included?.has(owner.commit)
         && q.tasks.some(t => t.commit && opts.included?.has(t.commit))
-      const comparison = pending && q.comparisonMain !== "" ? opts.main : q.comparisonMain ?? prior ?? opts.main
+      // A missing quest-wide base need not block a separately verified follow-up.
+      const verified = owner?.commit && owner.base && opts.forks?.get(owner.commit) === owner.base
+      const comparison = pending && (q.comparisonMain !== "" || verified) ? opts.main : q.comparisonMain ?? prior ?? opts.main
       const resolvedBase = rawBase === OLD_MAIN ? comparison : rawBase
       const command = opts.merged && !w.before ? opts.merged.key(w) : undefined
       const hit = command && opts.merged?.covered.get(command)

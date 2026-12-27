@@ -43,7 +43,7 @@ const live = await fakeLive({
   user: [{ id: "me", name: "Olive", email: "o@example.invalid", role: "owner", at: 1, feast: now - 2 * hours }],
   project: [god("Lantern"), god("Harbor")], leader: [leader("Sable", "Lantern")],
   quest: [
-    quest(1, "Lantern", "delivered", { ended: now - 1 * hours, round: 2 }), quest(2, "Lantern", "delivered", { ended: now - .5 * hours, round: 2 }),
+    quest(1, "Lantern", "delivered", { ended: now - 2, round: 2 }), quest(2, "Lantern", "delivered", { ended: now - 1, round: 2 }),
     quest(3, "Lantern", "asking", { plan: { summary: "s", tests: [], risks: [], assumed: [] }, events: [{ at: now - 1 * hours, what: "planned" }] }),
     quest(4, "Lantern", "working", { hero: "Sable" }), quest(5, "Lantern", "judging"), quest(6, "Lantern", "pushing"), quest(7, "Lantern", "pushing"), quest(8, "Lantern", "pushing"),
     quest(20, "Harbor", "pushing"),
@@ -65,7 +65,9 @@ try {
   await withPage({}, async page => {
     const wait = page.waitFor.bind(page)
     page.waitFor = (x, o) => wait(x, { timeout: 40_000, interval: 25, ...o })
-    await page.setViewport({ width: 390, height: 844, scale: 1, mobile: true, touch: true })
+    // Start with the wins below the fold, even on the compact board.
+    await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true })
+    await page.setViewport({ width: 390, height: 640, scale: 1, mobile: true, touch: true })
     await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] })
     await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `if (sessionStorage.getItem("away")) { sessionStorage.removeItem("away"); localStorage.setItem("effects-here", String(Date.now() - 2 * 3600e3)) } window.__lights = []; document.addEventListener("DOMContentLoaded", () => new MutationObserver(l => { for (const n of l.flatMap(m => [...m.addedNodes])) if (n.className === "back-lights") for (const e of n.children) window.__lights.push([Math.round(performance.now()), e.dataset.tone]) }).observe(document.documentElement, { childList: true }))` })
     await page.goto(`${live.url}/`)
@@ -91,7 +93,7 @@ try {
     await page.eval(`document.querySelector('.gb-win-item[data-quest="q1"]').scrollIntoView({ block: "center" })`)
     await page.waitFor(`window.__lights.length >= 3`, { label: "what went live, once one scrolls there" })
     same(await said(), "live,live,you", "What lights up in all")
-    need(Number(live.get("user", "me").feast) >= now - .5 * hours, "It is not kept that this person has seen it.")
+    need(Number(live.get("user", "me").feast) >= now - 1, "It is not kept that this person has seen it.")
     await cameBack("w/Lantern/board")
     await page.waitFor(`document.querySelectorAll('[data-quest="q1"]').length`, { label: "the board" })
     await Bun.sleep(1500)
@@ -99,6 +101,8 @@ try {
     await Bun.sleep(1200)
     need(!(await said()).includes("live"), "What went live lights up a second time.")
 
+    // The next checks need the running quests and their destinations in view.
+    await page.setViewport({ width: 390, height: 844, scale: 1, mobile: true, touch: true })
     // Any tap ends it.
     live.quietly("user", "me", { feast: now - 2 * hours })
     await cameBack("w/Lantern/board")
@@ -160,7 +164,22 @@ try {
     await page.waitFor(`!!document.querySelector('[data-city="Harbor"]')`, { label: "the city" })
     live.change("quest", "q20", { state: "delivered", ended: now + 4 })
     await page.waitFor(`document.querySelector('#effect[data-name="delivered"]')`, { label: "going live on the city" })
-    await page.waitFor(`(() => { const c = document.querySelector("#effect canvas").getBoundingClientRect(), t = document.querySelector('[data-city="Harbor"]').getBoundingClientRect(); return Math.hypot(c.x + c.width / 2 - t.x - t.width / 2, c.y + c.height / 2 - t.y - t.height / 2) })() < 40`, { label: "going live on its own city", timeout: 2500 })
+    // The canvas is clipped at the viewport edge. Check the painted crest,
+    // not the center of its transparent backing surface.
+    await page.waitFor(`(() => {
+      const canvas = document.querySelector("#effect canvas")
+      if (!canvas?.width || !canvas.height) return false
+      const c = canvas.getBoundingClientRect(), t = document.querySelector('[data-city="Harbor"]').getBoundingClientRect()
+      const { data, width, height } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height)
+      let x = 0, y = 0, n = 0
+      for (let i = 0; i < width * height; i++) if (data[4 * i + 3] >= 128) {
+        x += i % width
+        y += Math.floor(i / width)
+        n++
+      }
+      const cx = c.left + x / n * c.width / width, cy = c.top + y / n * c.height / height
+      return n > 100 && Math.abs(cx - t.left - t.width / 2) < 40 && cy >= t.top && cy < t.bottom
+    })()`, { label: "going live on its own city", timeout: 2500 })
     same(await page.eval(`document.querySelector("#effect .effect-words").textContent`), "#20 is live", "The words on the city")
     if (process.env.SHOTS) { await Bun.sleep(500); await page.shot(`${process.env.SHOTS}/city.png`) }
   })

@@ -1,4 +1,4 @@
-/** Every workspace shares one quest sequence. Use the real posting path and an isolated store. */
+/** Exercise project numbering through real posts, follow-ups and cold TerraScale loads. */
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -22,48 +22,75 @@ const project = (id: string) => save("project", {
 const a = project("apple"), b = project("berry"), c = project("cherry")
 const wish = { title: "Export", goal: "Export the report." }
 const first = post(a, wish)
-assert.deepEqual([first.n, post(b, wish).n, post(a, wish).n], [1, 2, 3])
+const alternating = [first.n, post(b, wish).n, post(a, wish).n, post(b, wish).n]
+console.log("apple, berry, apple, berry:", JSON.stringify(alternating))
+assert.deepEqual(alternating, [1, 1, 2, 2])
+
+const { privateTable } = await import("../../src/private-store.ts")
+const { deletedQuests } = await import("../../src/deleted-quests.ts")
+const counters = privateTable<{ highest: number }>("quest_numbers")
 save("project", { ...c, archived: Date.now() })
-const restored = save("quest", { ...first, id: "restored", project: c.id, n: 410 })
+const legacy = save("quest", { ...first, id: "legacy", project: c.id, n: 410 })
+save("quest", { ...legacy, id: "earlier", n: 17 })
 const follow = nextQuest(a, first, ["Export to CSV"], ["Export to PDF"])
-assert.equal(follow.n, 411)
-assert.deepEqual(follow.after, [1])
-assert.equal(get("quest", restored.id)?.n, 410)
-console.log("Interleaved workspaces got #1, #2, #3. Archived #410 retained its number. Follow-up #411 links to #1.")
+assert.equal(follow.project, a.id)
+assert.equal(follow.n, 3)
+assert.deepEqual(follow.after, [first.n])
+assert.equal(post(b, wish).n, 3)
+assert.equal(post(save("project", c), wish).n, 411)
+assert.equal(get("quest", legacy.id)?.n, 410)
+console.log("Follow-up", follow.n, "depends on", follow.after, "and restored cherry continued after", legacy.n)
 
 const batch = await Promise.all(Array.from({ length: 32 }, (_, i) =>
   Promise.resolve().then(() => post(i % 2 ? a : b, { ...wish, small: true }))))
-assert.deepEqual(batch.map(q => q.n), Array.from({ length: 32 }, (_, i) => i + 412))
-assert.equal(new Set(all("quest").map(q => q.n)).size, all("quest").length)
-console.log("32 queued posts across two workspaces got distinct numbers #412–443.")
+for (const p of [a, b]) {
+  const local = batch.filter(q => q.project === p.id)
+  assert.deepEqual(local.map(q => q.n), Array.from({ length: 16 }, (_, i) => i + 4))
+  const history = all("quest").filter(q => q.project === p.id)
+  assert.equal(history.length, 19)
+  assert.equal(new Set(history.map(q => q.n)).size, history.length)
+  console.log(p.id, "queued posts:", local.map(q => q.n).join(", "))
+  remove("quest", local.at(-1)!.id)
+  assert.equal(post(p, wish).n, 20)
+}
 
-remove("quest", batch.at(-1)!.id)
-assert.equal(post(a, wish).n, 444)
-save("quest", { ...restored, id: "legacy", n: 600 })
-remove("quest", "legacy")
-assert.equal(post(b, wish).n, 601)
-console.log("Removing the latest posted #443 and imported #600 keeps both numbers reserved.")
-
-// A partial historical document must not poison all future numbers.
-const { n: _, ...partial } = restored
-save("quest", { ...partial, id: "partial" } as typeof restored)
+save("quest", { ...first, id: "import", n: 600 })
+remove("quest", "import")
+assert.equal(post(a, wish).n, 601)
+assert.equal(post(b, wish).n, 21)
+const empty = project("empty")
+deletedQuests().set("gone", { project: empty.id, n: 800 })
+assert.equal(post(empty, wish).n, 801)
 assert.equal(post(a, wish).n, 602)
-assert.equal(post(b, wish).n, 603)
-save("quest", { ...restored, id: "limit", n: Number.MAX_SAFE_INTEGER })
-assert.throws(() => post(a, wish), /quest number/i)
-console.log("Malformed history leaves #602 and #603 distinct. Unsafe numbers are refused before posting.")
 
-// Use a new process for each post so that only TerraScale can carry the number over.
+const { n: _, ...partial } = legacy
+save("quest", { ...partial, id: "partial" } as typeof legacy)
+save("quest", { ...legacy, id: "fraction", n: 999.5 })
+assert.equal(post(c, wish).n, 412)
+save("quest", { ...legacy, id: "limit", n: Number.MAX_SAFE_INTEGER })
+assert.throws(() => post(c, wish), /No safe quest number/)
+counters.set("project:apple", { highest: -1 })
+assert.throws(() => post(a, wish), /Invalid stored quest number/)
+assert.equal(post(b, wish).n, 22)
+counters.set("project:apple", { highest: Number.MAX_SAFE_INTEGER })
+assert.throws(() => post(a, wish), /No safe quest number/)
+assert.equal(post(b, wish).n, 23)
+console.log("Reservations after imported removal, tombstone and isolated exhaustion:", counters.entries())
+
+// Start each process without public quests. Only private rows can carry numbers across restarts.
 const ts = fakeTs()
 try {
-  ts.seed("project", a)
+  for (const p of [a, b, project("global")]) ts.seed("project", p)
   ts.seedPrivate("quest_numbers", "global", { highest: 700 })
-  for (const n of [701, 702]) {
+  ts.seedPrivate("quest_numbers", "project:apple", { highest: 37 })
+  ts.seedPrivate("deleted_quests", "removed", { project: b.id, n: 84 })
+  for (const round of [1, 2]) {
+    assert.equal(ts.docs("quest").length, 0)
     const child = Bun.spawn([process.execPath, "-e", `
       import { openStore, get, settled } from "./src/store.ts"
       import { post } from "./src/quests.ts"
       await openStore()
-      post(get("project", "apple"), { title: "Export", goal: "Export the report." })
+      for (const id of ["apple", "berry", "global"]) post(get("project", id), ${JSON.stringify(wish)})
       await settled()
       process.exit(0)
     `], {
@@ -72,12 +99,19 @@ try {
       stderr: "inherit",
     })
     assert.equal(await child.exited, 0)
-    const [saved] = ts.docs<{ n: number; id: string }>("quest")
-    assert.equal(saved?.n, n)
-    assert.deepEqual(ts.privateRows("quest_numbers"), [{ highest: n }])
-    assert(ts.remove("quest", saved!.id))
+    const saved = ts.docs<typeof first>("quest")
+    const observed = Object.fromEntries(saved.map(q => [q.project, q.n]))
+    console.log("Cold start", round, observed)
+    assert.deepEqual(observed, { apple: 37 + round, berry: 84 + round, global: round })
+    const rows = ts.docs<{ ns: string; k: string; v: unknown }>("private_kv").filter(r => r.ns === "quest_numbers")
+    assert.deepEqual(Object.fromEntries(rows.map(r => [r.k, r.v])), {
+      global: { highest: 700 },
+      "project:apple": { highest: observed.apple },
+      "project:berry": { highest: observed.berry },
+      "project:global": { highest: observed.global },
+    })
+    for (const q of saved) assert(ts.remove("quest", q.id))
   }
-  console.log("Two cold starts against local TerraScale assigned #701 then #702 despite an empty quest collection.")
 } finally {
   await ts.close()
 }

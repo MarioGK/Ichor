@@ -1,4 +1,5 @@
 /** Late thread settling and safe worktree removal after a quest ends (and once for older quests). */
+import { threadGitSafety } from "./thread-safety.ts"
 import { hide } from "./secret.ts"
 import { run, type Ran } from "./servers.ts"
 import { all, get, save } from "./store.ts"
@@ -38,7 +39,7 @@ function stillOver(id: string, state: Quest["state"], ended?: number): Quest | u
  * Never uses --force, rm -rf, git worktree prune, or git branch -D.
  */
 const WORKTREE_SCRIPT = `set -e
-export GIT_TERMINAL_PROMPT=0
+${threadGitSafety}
 case "\${ID:-}" in ''|*[!A-Za-z0-9_.-]*|.|..) echo "Invalid project id" >&2; exit 2 ;; esac
 MODE="\${MODE:-quest}"
 EXACT_BRANCH="\${EXACT_BRANCH:-}"
@@ -60,20 +61,16 @@ case "$MODE" in
   *) echo "Invalid cleanup mode" >&2; exit 2 ;;
 esac
 d="$HOME/ichor/projects/$ID"
-if [ -n "$EXACT_BRANCH" ]; then
-  for p in "$HOME" "$HOME/ichor" "$HOME/ichor/projects"; do
-    if [ -e "$p" ] || [ -L "$p" ]; then
-      if [ ! -d "$p" ] || [ ! -r "$p" ] || [ ! -x "$p" ]; then echo "Project folder parent is not accessible" >&2; exit 1; fi
-    fi
-  done
-  if [ ! -e "$d" ] && [ ! -L "$d" ]; then echo @done; exit 0; fi
-  if [ ! -d "$d" ] || [ ! -r "$d" ] || [ ! -x "$d" ] || [ ! -d "$d/.git" ] || [ ! -r "$d/.git" ] || [ ! -x "$d/.git" ]; then echo "Project repository is invalid or inaccessible" >&2; exit 1; fi
-  if [ "$(git -C "$d" rev-parse --is-inside-work-tree 2>/dev/null || true)" != "true" ]; then echo "Project repository is not a valid Git work tree" >&2; exit 1; fi
-else
-  [ -d "$d/.git" ] || { echo @done; exit 0; }
-fi
-exec 9>"$d.lock"
+for p in "$HOME" "$HOME/ichor" "$HOME/ichor/projects"; do
+  if [ -e "$p" ] || [ -L "$p" ]; then
+    if [ ! -d "$p" ] || [ ! -r "$p" ] || [ ! -x "$p" ]; then echo "Project folder parent is not accessible" >&2; exit 1; fi
+  fi
+done
+if [ ! -e "$d" ] && [ ! -L "$d" ]; then echo @done; exit 0; fi
+workspace || { echo "Project repository is invalid or inaccessible" >&2; exit 1; }
+exec 9>>"$d.lock"
 flock -w 150 9
+wt_list=$(listing) || { echo "Incomplete worktree listing" >&2; exit 1; }
 fetched=0
 for _try in 1 2 3 4; do
   if git -C "$d" fetch -q --prune origin 9>&-; then fetched=1; break; fi
@@ -127,9 +124,7 @@ check_wt() {
     esac
   fi
   if [ "$w" = "$d" ]; then
-    if [ -n "$EXACT_BRANCH" ]; then
-      printf '@kept %s\\t%s\\n' "is the main repository folder" "$w"
-    fi
+    printf '@kept %s\\t%s\\n' "is the main repository folder" "$w"
     return 0
   fi
   short_b="\${branch#refs/heads/}"
@@ -188,6 +183,15 @@ check_wt() {
     return 0
   fi
 
+  head=$(git -C "$w" rev-parse --verify HEAD) || exit 1
+  stamp=$(identity "$w" "$branch" "$head") || {
+    printf '@kept %s\\t%s\\n' "worktree identity is uncertain or locked" "$w"
+    return 0
+  }
+  if ! registered "$wt_list" "$w" "$branch" "$head"; then
+    echo "Ambiguous or changed worktree" >&2; exit 1
+  fi
+
   # Rule 3: clean git status and no ignored .env* file with content (node_modules may go).
   st=$(git -C "$w" status --porcelain --untracked-files=all 2>/dev/null) || { printf '@kept %s\\t%s\\n' "Git could not read its status" "$w"; return 0; }
   if [ -n "$st" ]; then
@@ -220,11 +224,10 @@ check_wt() {
   # Rule 4: commit must be contained in a branch of origin after fetch --prune.
   # Exception: untouched plan/judge/check worktrees whose HEAD log starts at HEAD
   # and holds only HEAD or commits on an origin branch.
-  head=$(git -C "$w" rev-parse -q --verify HEAD 2>/dev/null) || { printf '@kept %s\\t%s\\n' "Git could not read HEAD" "$w"; return 0; }
+  unchanged=0
   in_origin_raw=$(git -C "$d" for-each-ref --contains "$head" --format='%(refname)' 'refs/remotes/origin/' 2>/dev/null) || { printf '@kept %s\\t%s\\n' "Git could not check origin history" "$w"; return 0; }
   in_origin=$(printf '%s\\n' "$in_origin_raw" | grep -vx 'refs/remotes/origin/HEAD' || true)
   if [ -z "$in_origin" ]; then
-    unchanged=0
     if is_readonly_branch "$short_b" && git -C "$w" reflog exists HEAD 2>/dev/null; then
       hlog_file=$(git -C "$w" rev-parse --path-format=absolute --git-path logs/HEAD 2>/dev/null || true)
       hlog_ok=0; hlog_lines=0
@@ -279,6 +282,24 @@ check_wt() {
     fi
   fi
 
+  advertised=$(git -C "$d" ls-remote --heads origin 9>&-) || exit 1
+  if [ "$unchanged" = 1 ]; then
+    # The untouched read-only exception depends on the same intact HEAD history.
+    again=$(git -C "$w" log -g --format=%H HEAD) || exit 1
+    [ "$again" = "$hlog" ] || { echo "Worktree history changed" >&2; exit 1; }
+    while IFS= read -r c; do
+      [ "$c" = "$head" ] || on_origin "$c" || exit 1
+    done <<< "$hlog"
+  elif ! on_origin "$head"; then
+    printf '@retry %s\\t%s\\n' "origin history changed" "$w"
+    return 0
+  fi
+  current=$(listing) || exit 1
+  if ! registered "$current" "$w" "$branch" "$head" ||
+     ! clean_tree "$w" || ! now=$(identity "$w" "$branch" "$head") || [ "$now" != "$stamp" ]; then
+    printf '@retry %s\\t%s\\n' "worktree changed or is in use" "$w"
+    return 0
+  fi
   if out=$(git -C "$d" worktree remove -- "$w" 2>&1 9>&-); then
     printf '@removed %s\\t%s\\n' "$short_b" "$w"
   else
@@ -287,7 +308,8 @@ check_wt() {
   fi
 }
 
-wt_list=$(git -C "$d" worktree list --porcelain 9>&-)
+current=$(listing) || exit 1
+[ "$current" = "$wt_list" ] || { echo "Worktrees changed during fetch" >&2; exit 1; }
 if [ -n "$EXACT_BRANCH" ]; then
   target_ref="refs/heads/$EXACT_BRANCH"
   stanzas=0; match_count=0; match_w=""; match_b=""; match_l="0"
@@ -406,7 +428,7 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
     ).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
     if (!valid()) return
 
-    if (!r.ok || !/^@done$/m.test(r.out)) {
+    if (!r.ok || r.lost || !/(?:^|\n)@done$/.test(r.out.trimEnd())) {
       hasRetryable = true
       left.push({ kind: "server", server: s.id, why: sanitize(r.err || "could not clean worktrees") })
       continue
@@ -529,7 +551,7 @@ export async function runWorktreeCleanup(
       }
     : { ID: projectId, MODE: "other", KEEP: opts.keep.join("\n"), EXACT_BRANCH: "" }
   const r = await run(s, WORKTREE_SCRIPT, env, "", 180_000).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
-  if (!r.ok || !/^@done$/m.test(r.out)) {
+  if (!r.ok || r.lost || !/(?:^|\n)@done$/.test(r.out.trimEnd())) {
     return { ok: false, err: sanitize(r.err || "could not clean worktrees"), removed: [], kept: [] }
   }
   const removed: { branch: string; path: string }[] = []

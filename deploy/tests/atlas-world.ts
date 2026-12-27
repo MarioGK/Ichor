@@ -1,14 +1,14 @@
 /**
  * Server-rendered checks for the Blood Atlas world map (citadel, cities, roads, controls, calm CSS):
  * - 0, 1, 8 and 20 cities with 3 and 150 quests: one button per city with its full name,
- *   no quest title drawn at rest and no quest id as data-place anywhere, one road per city (calm -> run -> you)
+ *   quest titles only on traveling parties and no quest id as data-place anywhere, one road per city (calm -> run -> you)
  * - at most one moving glow (.atlas-city-glow) in each running city/citadel and none in calm or gold ones
  * - gold only on places that need the owner and the Cathedral's waiting cues
  * - all three controls named ('Zoom out', 'Whole world', 'Zoom in') outside .atlas-world, Whole world disabled when isWhole
  * - aria-labels on map section, Cities list, citadel, each city, and polite live region
  * - empty-world notes for 0 cities + 0 quests (active & archived) and 0 cities + quests
  * - citadel renders in all three states (whole, night, cracked) and all three stages (young, rising, grown)
- * - no font under 12 px, no data-quest, world-map.css has reduced-motion (:root:not([data-motion="anyway"])),
+ * - no font under 12 px, data-quest only on party captions, world-map.css has reduced-motion (:root:not([data-motion="anyway"])),
  *   hidden-page pause, touch-action: none on stage only, no filter/blur, and no light styles
  */
 import { readFileSync } from "node:fs"
@@ -190,7 +190,6 @@ for (const cities of CITY_COUNTS) {
       need(html.includes('<svg class="atlas-svg" aria-hidden="true"'), `${label}: missing aria-hidden .atlas-svg`)
       need(html.includes('<ul class="atlas-cities" aria-label="Cities">'), `${label}: missing Cities list`)
       need(html.includes('aria-live="polite"') && html.includes("Interface needs you."), `${label}: missing polite live region announcement`)
-      need(!html.includes("data-quest"), `${label}: must never output data-quest`)
       need(!/\bJudg(?:e|ing)\b/.test(html), `${label}: must say Angel, never Judge`)
       assertNoTinyFonts(html, label)
 
@@ -313,8 +312,12 @@ for (const cities of CITY_COUNTS) {
         lastRank = rank
       }
 
-      // The party button names its quest for screen readers. Titles only appear visually on inspection.
-      const visibleText = unescapeHtml(bodyHtml.replace(/<[^>]+>/g, ""))
+      // A lone party may display its title. Static places never carry individual quest labels.
+      const visibleText = unescapeHtml(bodyHtml.replace(/<span class="atlas-journey-title">[^<]*<\/span>/g, "").replace(/<[^>]+>/g, ""))
+      for (const [tag] of bodyHtml.matchAll(/<[^>]+\bdata-quest="[^"]*"[^>]*>/g)) {
+        need(readAttr(tag, "class") === "atlas-journey-label" && readAttr(tag, "data-motion-caption") === "party"
+          && quests.some(q => q.id === readAttr(tag, "data-quest")), `${label}: quest marker outside a party caption`)
+      }
       for (const [tag] of bodyHtml.matchAll(/<button\b[^>]*class="atlas-journey"[^>]*>/g)) {
         const quest = quests.find(q => q.id === readAttr(tag, "data-party"))
         need(quest && readAttr(tag, "aria-label")?.startsWith(`#${quest.n} ${quest.title}.`), `${label}: wrong accessible quest name on a party`)
@@ -322,9 +325,10 @@ for (const cities of CITY_COUNTS) {
       const allPlaceIds = new Set([...bodyHtml.matchAll(/data-place="([^"]+)"/g)].map(m => m[1]!))
       const expectedPlaces = new Set(["citadel", "cathedral", ...world.cities.map(c => c.id)])
       need(allPlaceIds.has("cathedral"), `${label}: missing Cathedral`)
+      need(allPlaceIds.has("cathedral"), `${label}: missing Cathedral review landmark`)
       for (const id of allPlaceIds) {
-        need(expectedPlaces.has(id), `${label}: unexpected data-place="${id}"`)
-      }
+      need(expectedPlaces.has(id), `${label}: unexpected data-place="${id}"`)
+    }
       const allowedText = new Set([
         project.name,
         ...world.cities.map(c => c.name),
@@ -337,7 +341,7 @@ for (const cities of CITY_COUNTS) {
       for (const q of quests) {
         need(!allPlaceIds.has(q.id), `${label}: quest id ${q.id} appeared as data-place`)
         if (q.title.length >= 4 && !allowedText.has(q.title) && !world.cities.some(c => c.name.includes(q.title))) {
-          need(!visibleText.includes(q.title), `${label}: quest title "${q.title}" visible on the map before inspection`)
+          need(!visibleText.includes(q.title), `${label}: quest title "${q.title}" outside a party caption`)
         }
       }
 

@@ -201,6 +201,7 @@ try {
     members: ["a", "b", "c"], expected: ["pending@example.invalid"],
   })
 
+  col("projects").set("orphan", { ...col("projects").get("legacy"), members: ["a"], owners: ["b"] })
   // Writer process: creates collections, writes public + private docs (including coalescing, poison batch, saveQuiet, show, delete).
   await runSub({ HOME: tsHome1, ICHOR_HOME: tsHome1, ...tsEnv }, `
     import { readdirSync } from "node:fs"
@@ -214,12 +215,18 @@ try {
 
     const models = { god: "a/b:c", leader: "a/b:c", party: "a/b:c", judge: "a/b:c", helper: "a/b:c" }
     const legacy = store.get("project", "legacy")
+    const rejoined = store.savePeople("orphan", legacy.members, legacy.expected)
+    need(!rejoined.owners && rejoined.peopleRev === 1, "orphaned grant revived on re-entry")
+    const forged = store.save("project", { ...legacy, id: "other", owners: ["a"], peopleRev: 9 })
+    need(!forged.owners && !forged.peopleRev, "ordinary creation seeded ownership")
     need(legacy && !legacy.owners && legacy.peopleRev === undefined, "legacy access should need no migration")
     const changes = []
     const off = store.listen(c => { if (c.kind === "project" && c.doc?.id === "legacy") changes.push(c.doc) })
     const granted = store.savePeople("legacy", legacy.members, legacy.expected, ["a", "b", "a"], 0)
     need(granted.peopleRev === 1 && granted.owners.join() === "a,b", "two unique Owners at revision one")
     store.savePeople("legacy", legacy.members, legacy.expected, undefined, 1)
+    const reordered = store.savePeople("legacy", legacy.members, legacy.expected, ["b", "a"], 1)
+    need(reordered.peopleRev === 1 && changes.length === 1, "reordering the same Owners must not advance the revision or notify")
     let conflict = false
     try { store.savePeople("legacy", ["a"], [], [], 0) } catch (e) { conflict = /refresh/i.test(e.message) }
     need(conflict && store.get("project", "legacy") === granted, "competing revision must fail without writing")
@@ -237,7 +244,7 @@ try {
     // Coalesce rapid writes
     store.save("project", { id: "p1", name: "v1", url: "https://example.invalid/r.git", branch: "main", rule: "any", servers: [], push: "ask", models })
     store.save("project", { id: "p1", name: "v2", url: "https://example.invalid/r.git", branch: "main", rule: "any", servers: [], push: "ask", models })
-    store.savePeople("p1", ["u1"], ["owner@example.invalid"])
+    store.savePeople("p1", ["u1"], ["owner@example.invalid"], undefined, 0, { invite: "owner@example.invalid" })
     store.save("project", { id: "poison-doc", name: "poison", url: "https://example.invalid/p.git", branch: "main", rule: "any", servers: [], push: "ask", models })
     store.saveQuiet("settings", { id: "main", secretNote: "s3cr3t" })
     store.show("server", { id: "ephemeral", ssh: null, on: true })
@@ -280,6 +287,7 @@ try {
 
     need(store.get("project", "p1")?.name === "v2", "restarted store missing project v2")
     need(JSON.stringify(store.get("project", "p1")?.members) === '["u1"]', "restarted store missing members")
+    need(store.get("project", "p1").expectedOwners?.join() === "owner@example.invalid", "restart lost pending Owner invitation")
     const both = store.get("project", "legacy")
     need(both.owners?.join() === "a,b" && both.peopleRev === 2 && both.members.join() === "a,b,c" && !both.expected,
       "fresh process lost Owners or restored invitation")

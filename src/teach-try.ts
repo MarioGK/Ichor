@@ -10,8 +10,7 @@ import { hide } from "./secret.ts"
 import { allowed, place, room, run as onServer } from "./servers.ts"
 import { all, get, newId, save } from "./store.ts"
 import * as t3 from "./t3.ts"
-import { plannedRule } from "./teach.ts"
-import { rulesOf } from "./taught.ts"
+import { readTasks } from "./quests.ts"
 import { routeTask } from "./task-routing.ts"
 import type { Project, Run, Server, TeachPart, TeachTry } from "./types.ts"
 
@@ -24,7 +23,7 @@ export const tryTiming = { lookMs: 4_000, longestMs: 4 * 60_000 }
 export function tryAsk(p: Project, wish: string): string {
   const models = modelGuide(p, wish) ?? allowedFor(p, "party").join(", ")
   return `You are the Leader of a quest in this workspace, and this is only a trial: open no file, use no tool, change nothing.
-Split this made-up wish into the parts that you would give to builders (1 to ${MOST_PARTS}). "what" has at most ${MOST_WHAT} characters and is in the language of the wish.
+Split this made-up wish into 1 to ${MOST_PARTS} parts. Set "role" to "scout" for read-only research or "builder" for edits and test code. "what" has at most ${MOST_WHAT} characters and is in the language of the wish. Give each part a title, a scoped brief including required tool outputs, done_means and exact file paths for edits.
 
 Simulate the God's decision for the whole wish. Set "small" to true only for one clear safe edit in one or two places. A small quest has one part. Ichor selects the model.
 
@@ -35,7 +34,7 @@ Allowed models:
 ${models}
 
 End with one \`\`\`json block, exact shape, nothing after:
-{"small":false,"parts":[{"what":"","files":[],"rule":""}]}`
+{"small":false,"parts":[{"what":"","role":"builder","title":"","brief":"","done_means":"","files":[],"rule":""}]}`
 }
 
 /** The parts of an answer with their models, or nothing when it cannot be read. */
@@ -51,13 +50,17 @@ export function readTryOutcome(p: Project, _wish: string, text: string):
   if (!Array.isArray(said)) return { kind: "invalid" }
   const small = answer?.small === true && said.length === 1
   const parts: TeachPart[] = []
-  const rules = rulesOf(p)
-  for (const x of said as ({ what?: unknown; rule?: unknown; files?: unknown } | null)[]) {
+  for (const x of said as (Record<string, unknown> | null)[]) {
     if (parts.length >= MOST_PARTS) break
     const what = typeof x?.what === "string" ? hide(x.what.replace(/\s+/g, " ").trim()).slice(0, MOST_WHAT) : ""
-    if (!what) continue
-    const files = Array.isArray(x?.files) ? x.files.filter((f): f is string => typeof f === "string").slice(0, 200) : []
-    const result = routeTask(p, { role: "builder", files, rule: plannedRule(rules, x?.rule) }, { small })
+    if (!x || !what) continue
+    // Older previews supplied only "what". Use the production defaults and card parser.
+    const [task] = readTasks([{
+      n: 1, role: x.role, title: x.title || what, brief: x.brief || x.what,
+      done_means: x.done_means, files: x.files, rule: x.rule,
+    }], p)
+    if (!task) continue
+    const result = routeTask(p, task, { small })
     if ("wait" in result) return { kind: "wait", wait: result }
     parts.push({ what, model: result.model, rule: result.rule, stands: result.stands })
   }

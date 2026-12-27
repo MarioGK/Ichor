@@ -22,6 +22,7 @@ if (!root) {
 assert(root.startsWith("/tmp/ichor-delivered-") && root === process.env.HOME)
 writeFileSync(root + "/.gitconfig", "[user]\n name = Ichor\n email = proof@localhost\n[init]\n defaultBranch = main\n")
 const { save } = await import("../../src/store.ts")
+const { comparisonMain } = await import("../../src/engine/comparison-main.ts")
 const { proveAll, joinAll } = await import("../../src/engine/together.ts")
 const server = save("server", { id: "local", on: true, ssh: null,
   load: { at: Date.now(), online: true, cores: 4, load1: 0.1, freeGb: 16, totalGb: 32, diskGb: 100 } })
@@ -73,7 +74,8 @@ const delivered = quest(19, grouped, { tip, base: grouped, proofs: [{ id: "P9", 
 task(delivered, shared.run, { commit: tip, prove: [shared] })
 const fresh = quest(48, candidate)
 task(fresh, shared.run, { prove: [shared] })
-const repaired = quest(49, candidate)
+// The reviewed branch disappeared, but its builder commit is still in the grouped merge.
+const repaired = quest(49, candidate, { tip: "a".repeat(40), base: later })
 task(repaired, "test -f feature", { commit: tip, base: fast })
 task(repaired, "test -f repair", { n: 2, role: "repair", base: later })
 const ff = quest(26, fast, { base: partial })
@@ -86,6 +88,8 @@ assert(!("wait" in joined))
 assert.equal(joined.head, candidate)
 assert.equal(joined.main, later)
 assert(joined.there.includes(19) && !joined.there.includes(49))
+// Without the builder evidence, the missing tip must still block comparison.
+assert.equal(await comparisonMain(p, repaired, [], joined), "")
 const batch = await proveAll(p, server, group, joined, () => false)
 assert(batch instanceof Map)
 const old = batch.get(delivered.id)![0]!
@@ -104,6 +108,8 @@ assert.equal(current.state, "bad")
 assert.match(current.why!, /also passes/)
 const [original, repair] = batch.get(repaired.id)!
 assert.equal(original?.before?.commit, fast)
+assert.equal(original?.before?.code, 1)
+assert.equal(original?.now?.code, 0)
 assert.equal(original?.state, "ok")
 assert.equal(repair?.before?.commit, later)
 assert.equal(repair?.state, "ok")
