@@ -10,6 +10,7 @@ import { hide } from "../../../secret.ts"
 import type { QuestEta, QuestStep, Status } from "../../../status.ts"
 import type { Leader, Message, Quest, Task } from "../../../types.ts"
 import { sends } from "../../device.ts"
+import { etaSeenRef } from "../../eta-seen.ts"
 import { Dictation, notifySent, useQuestVoice } from "../../dictation.tsx"
 import { useKeptText } from "../../kept-text.ts"
 import { useLiveStore, useMessages, useQuests } from "../../live.ts"
@@ -106,6 +107,7 @@ export const RunningPartySummary = memo(function RunningPartySummary({
   workers,
   statusNow,
   etaShort,
+  etaQuest,
   owner,
   now: overrideNow,
 }: {
@@ -113,10 +115,15 @@ export const RunningPartySummary = memo(function RunningPartySummary({
   workers: readonly Doing[]
   statusNow: string
   etaShort?: string
+  etaQuest?: string
   owner: boolean
   now?: number
 }) {
   const now = useClock(overrideNow)
+  const etaRef = useMemo(
+    () => etaSeenRef(etaQuest, "short", etaQuest ? etaShort : undefined),
+    [etaQuest, etaShort],
+  )
   if (!owner) {
     return <span className="gb-row-why">{statusNow}</span>
   }
@@ -148,7 +155,7 @@ export const RunningPartySummary = memo(function RunningPartySummary({
         <span>{partyNames.length ? `${partyNames.join(" + ")} · ${compactNow}` : compactNow}</span>
       </span>
       {oldestSince !== undefined && <span className="gb-row-time">{formatSince(oldestSince, now)}</span>}
-      {etaShort && <span className="gb-row-eta">· {etaShort}</span>}
+      {etaShort && <span ref={etaQuest ? etaRef : undefined} className="gb-row-eta">· {etaShort}</span>}
     </span>
   )
   return tip ? <Tip text={tip} title="At work now">{content}</Tip> : content
