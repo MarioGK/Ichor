@@ -57,6 +57,9 @@ export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m
   const q = targets[0]
   if (!q || targets.length !== 1 || (context.size && !context.has(q.n))) return { kind: "ask" }
 
+  const cited = new Set(m.cites?.flatMap(c => c.quest ? [c.quest] : []))
+  if (cited.size === 1 && !cited.has(q.id)) return { kind: "ask" }
+
   // The write and note closure are separate. Recover the first write even if the quest has since shipped.
   if (q.better?.some(b => b.notes?.includes(m.id))) return { kind: "steer", q }
   const posted = quests.find(other => other.notes?.includes(m.id))
@@ -80,6 +83,6 @@ export function applyRefinement(p: Project, note: Note, turn: RunTurn, words: (m
     media: noteMedia(project, [m]), by: m.by, note: true, notes: [m.id],
   })
   if (result.id !== q.id) return { kind: "quest", q: result }
-  turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, do: "add", text, notes: [m.id] }]
+  turn.done.steers = [...(turn.done.steers ?? []), { quest: q.n, questId: q.id, resultId: result.id, do: "add", text, notes: [m.id] }]
   return { kind: "steer", q: result }
 }
