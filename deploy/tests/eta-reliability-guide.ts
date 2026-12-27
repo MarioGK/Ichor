@@ -22,34 +22,37 @@ for (const file of [
 }
 
 function run(...args: string[]) {
-  const result = Bun.spawnSync([process.execPath, "deploy/eta-reliability.ts", ...args], {
+  return Bun.spawnSync([process.execPath, "deploy/eta-reliability.ts", ...args], {
     cwd: root, stdout: "pipe", stderr: "pipe",
     env: { PATH: process.env.PATH!, TS_KEY: "", ICHOR_URL: "offline:" },
   })
-  assert.equal(result.exitCode, 0, result.stderr.toString())
-  return result.stdout.toString()
 }
 
 const usage = "bun deploy/eta-reliability.ts [--json] [--as-of ISO] [--historical-only]"
 assert.ok(guide.includes(`\`${usage}\``))
-const help = run("--help")
-for (const term of ["bun deploy/eta-reliability.ts", "--as-of ISO", "--json", "--historical-only"]) {
-  assert.ok(help.includes(term), `Missing from help: ${term}`)
-}
+const help = run("--unknown")
+assert.equal(help.exitCode, 2)
+assert.equal(help.stderr.toString().trim(), `Usage: ${usage}`)
 
 // Exercise the published offline command without ever invoking a trusted capture.
 const offline = "bun deploy/eta-reliability.ts --historical-only --json"
 assert.ok(guide.includes(`\`${offline}\``))
-const report = JSON.parse(run(...offline.split(" ").slice(2)))
-const manifest = JSON.parse(readFileSync(resolve(root, "deploy/eta-evidence.json"), "utf8"))
-const json = JSON.stringify(report)
-assert.ok(json.includes(manifest.sha256), "Historical comparison must identify the pinned source")
-assert.match(json, /uncaptured|not[ _-]?captured|"captured":false/i)
-assert.match(json, /unproven|"proven":false/i)
-assert.match(json, /proxy|proxies/i)
-assert.match(json, /follow[ _-]?up/i)
+const result = run(...offline.split(" ").slice(2))
+assert.equal(result.exitCode, 0, result.stderr.toString())
+const report = JSON.parse(result.stdout.toString())
+assert.equal(report.mode, "historical-only")
+assert.equal(report.real.captureStatus, "not-captured-historical-only")
+assert.equal(report.verdict.liveImprovement, "unproven")
+assert.equal(report.verdict.followUp.required, true)
+assert.equal(report.verdict.followUp.blockingRelease, false)
+assert.equal(report.historicalReplay.cohorts.exploratoryProxy.changesAuditEligibility, false)
 
-const { coverage } = await audit()
+// The audit verifies the raw snapshot against the manifest. The report hashes its projection.
+const { source, cutoff, coverage } = await audit()
+assert.equal(report.historicalAudit.source, source)
+assert.equal(report.historicalAudit.cutoff, cutoff)
+assert.deepEqual(report.historicalAudit.coverage, coverage)
+assert.match(report.historicalAudit.sourceDigest, /^[0-9a-f]{64}$/)
 const { observed, reconstructed, missing } = coverage.evidence
 assert.ok(guide.includes(
   `${coverage.total} quests, ${observed} observed first estimates, ${reconstructed} reconstructed and ${missing} missing, `
