@@ -1,4 +1,6 @@
 import { firstGroup, orderGroup } from "../first.ts"
+import { isLeftover } from "../leftovers.ts"
+import { startRank } from "../line.ts"
 import type { Wait } from "../models.ts"
 import { all, get } from "../store.ts"
 import { stepIsHeld } from "../stuck.ts"
@@ -53,7 +55,11 @@ function dispatch() {
     const ordinary = quests.filter(q => ids.has(q.id) && !first.groupIds.has(q.id))
       .sort((a, b) => Number(!!b.small) - Number(!!a.small) || (a.ready ?? a.at) - (b.ready ?? b.at) || a.n - b.n)
     for (const q of ordinary) if (!tickets.has(q.id)) tickets.set(q.id, next++)
-    ordinary.sort((a, b) => tickets.get(a.id)! - tickets.get(b.id)!)
+    // Recheck priority at placement, keeping fair turns within each rank.
+    const now = Date.now()
+    ordinary.sort((a, b) => Number(isLeftover(a)) - Number(isLeftover(b))
+      || startRank(a, now) - startRank(b, now)
+      || tickets.get(a.id)! - tickets.get(b.id)!)
 
     for (const tier of [priority, ordinary]) {
       const groups = tier.filter(q => ids.has(q.id)).map(q => {

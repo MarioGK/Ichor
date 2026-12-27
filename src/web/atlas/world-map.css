@@ -265,6 +265,29 @@
 .atlas-party-name { color: var(--text-2); font-weight: 500; }
 .atlas-city-body, .atlas-citadel-body { text-shadow: 0 1px 3px var(--ground); }
 .atlas-empty-note { background: var(--scrim); color: var(--text); padding: var(--space-2); }
+.atlas-flow-note {
+  position: absolute;
+  left: var(--space-2);
+  margin: 0;
+  max-width: calc(100% - var(--space-4));
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--seam-2);
+  border-left: 2px solid var(--blood-bright);
+  background: color-mix(in srgb, var(--plate-2) 92%, transparent);
+  box-shadow: 0 2px 6px var(--shadow);
+  color: var(--text-2);
+  font-size: var(--size-1);
+  line-height: 1.25;
+  pointer-events: none;
+  z-index: 5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atlas-flow-note[data-tone="you"] {
+  border-left-color: var(--gold);
+  color: var(--text);
+}
 
 .atlas-city-line,
 .atlas-citadel-line,
@@ -440,9 +463,9 @@
 }
 @keyframes atlasDrift {
   0% { transform: translate(-49%, 18%); opacity: 0; }
-  26% { opacity: .33; }
-  57% { opacity: .22; }
-  75% { opacity: .3; }
+  26% { opacity: .26; }
+  57% { opacity: .18; }
+  75% { opacity: .24; }
   100% { transform: translate(49%, -18%); opacity: 0; }
 }
 .atlas-spire, .atlas-flare {
@@ -456,14 +479,16 @@
   animation-duration: calc(var(--map-journey) / 3);
 }
 @keyframes atlasLantern {
-  0%, 100% { opacity: .25; }
-  32% { opacity: .84; }
-  45% { opacity: .59; }
-  56% { opacity: .75; }
+  0%, 100% { opacity: .22; }
+  32% { opacity: .76; }
+  45% { opacity: .54; }
+  56% { opacity: .68; }
 }
 .atlas[data-hidden] .atlas-weather * { animation-play-state: paused !important; }
-/* Leave the camera and delivery sparks moving while the delivery plays. */
-:root:has(> .effect-scene:is([data-name="delivered"], [data-name="live"])) .atlas-world
+/* Leave the camera and delivery sparks moving while a foreground moment plays or someone is typing. */
+:root:has(> .effect-scene:not([data-still])) .atlas-world
+  :is(.atlas-weather *, .atlas-city-glow, .atlas-embers i),
+.atlas:has(:is(textarea:focus, input[type="text"]:focus, [contenteditable="true"]:focus)) .atlas-world
   :is(.atlas-weather *, .atlas-city-glow, .atlas-embers i) {
   animation-play-state: paused;
 }

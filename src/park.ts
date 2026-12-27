@@ -10,34 +10,13 @@ const KEYS = "-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Z
 
 const PARKED_PREFIX = "refs/ichor/parked/"
 
-const PARK = `export GIT_TERMINAL_PROMPT=0 GIT_AUTHOR_NAME=Ichor GIT_AUTHOR_EMAIL=ichor@localhost GIT_COMMITTER_NAME=Ichor GIT_COMMITTER_EMAIL=ichor@localhost
-no() { echo "@no \${w##*/}: $1"; }
-# With a pass of Ichor's relay, that one is the password, and the stored one of the machine is left alone.
-helper='!f() { [ "$1" != get ] || printf "username=ichor\\npassword=%s\\n" "$PARK_TOKEN"; }; f'
-upload() {
-  [ -n "$PARK_TOKEN" ] || { git push "$@"; return; }
-  git -c "credential.$ICHOR_ORIGIN.helper=" -c "credential.$ICHOR_ORIGIN.helper=$helper" push "$@"
-}
-park() {
-  cd "$w" 2>/dev/null || return 0
-  b=$(git symbolic-ref -q --short HEAD || git rev-parse --short HEAD)
-  [ -z "$ONLY" ] || [ "$b" = "$ONLY" ] || return 0
-  lost=$(git ls-files -o -i --exclude-standard -- ':(glob)**/.env*' ':(exclude,glob)**/node_modules/**' | while IFS= read -r f; do
+const IGNORED_ENV = `  lost=$(git ls-files -o -i --exclude-standard -- ':(glob)**/.env*' ':(exclude,glob)**/node_modules/**' | while IFS= read -r f; do
     case "$f" in *.example|*.sample|*.template) continue ;; esac
-    [ -s "$f" ] && ! cmp -s "$f" "$d/$f" && printf '%s ' "$f"
+    if [ -s "$f" ] && ! cmp -s "$f" "$d/$f"; then printf '%s ' "$f"; fi
   done)
   [ -z "$lost" ] || { no "Git ignores \${lost}and it exists nowhere else"; return; }
-  status=$(git status --porcelain) || { no "Git cannot read it"; return; }
-  [ -n "$status" ] || [ -n "$(git rev-list -n 1 HEAD --not --remotes)" ] || return 0
-  # An own index, so that neither the folder nor what is staged changes.
-  t=$(mktemp -d)
-  cp "$(git rev-parse --git-path index)" "$t/index" 2>/dev/null
-  tree=$(GIT_INDEX_FILE="$t/index" git add -A && GIT_INDEX_FILE="$t/index" git write-tree)
-  rm -f "$t/index" "$t/index.lock"; rmdir "$t" 2>/dev/null || true
-  [ -n "$tree" ] || { no "Git could not put its files together"; return; }
-  c=$(git rev-parse HEAD)
-  [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ] || c=$(git commit-tree "$tree" -p HEAD -m "Parked by Ichor") || { no "Git could not commit"; return; }
-  # Everything that the repository does not have yet, also from commits in between.
+`
+const SCAN_COMMITS = `  # Everything that the repository does not have yet, also from commits in between.
   bad=$(set -o pipefail
   git -c core.quotePath=false rev-list --objects "$c" --not --remotes | while read -r oid path; do
     [ -n "$path" ] || continue
@@ -61,6 +40,32 @@ park() {
     if [ "\${codes[1]}" = 0 ]; then printf '%s\\n' "$path"; fi
   done | awk '!seen[$0]++ { printf "%s ", $0 }') || { no "Git could not check all files for keys"; return; }
   [ -z "$bad" ] || { no "\${bad}looks like it holds a key"; return; }
+`
+
+const PARK = `export GIT_TERMINAL_PROMPT=0 GIT_AUTHOR_NAME=Ichor GIT_AUTHOR_EMAIL=ichor@localhost GIT_COMMITTER_NAME=Ichor GIT_COMMITTER_EMAIL=ichor@localhost
+no() { echo "@no \${w##*/}: $1"; }
+# With a pass of Ichor's relay, that one is the password, and the stored one of the machine is left alone.
+helper='!f() { [ "$1" != get ] || printf "username=ichor\\npassword=%s\\n" "$PARK_TOKEN"; }; f'
+upload() {
+  [ -n "$PARK_TOKEN" ] || { git push "$@"; return; }
+  git -c "credential.$ICHOR_ORIGIN.helper=" -c "credential.$ICHOR_ORIGIN.helper=$helper" push "$@"
+}
+park() {
+  cd "$w" 2>/dev/null || return 0
+  b=$(git symbolic-ref -q --short HEAD || git rev-parse --short HEAD)
+  [ -z "$ONLY" ] || [ "$b" = "$ONLY" ] || return 0
+${IGNORED_ENV}
+  status=$(git status --porcelain) || { no "Git cannot read it"; return; }
+  [ -n "$status" ] || [ -n "$(git rev-list -n 1 HEAD --not --remotes)" ] || return 0
+  # An own index, so that neither the folder nor what is staged changes.
+  t=$(mktemp -d)
+  cp "$(git rev-parse --git-path index)" "$t/index" 2>/dev/null
+  tree=$(GIT_INDEX_FILE="$t/index" git add -A && GIT_INDEX_FILE="$t/index" git write-tree)
+  rm -f "$t/index" "$t/index.lock"; rmdir "$t" 2>/dev/null || true
+  [ -n "$tree" ] || { no "Git could not put its files together"; return; }
+  c=$(git rev-parse HEAD)
+  [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ] || c=$(git commit-tree "$tree" -p HEAD -m "Parked by Ichor") || { no "Git could not commit"; return; }
+${SCAN_COMMITS}
   ref=$(printf '%s\\n' "$BRANCHES" | awk -v b="$b" '$1 == b { print $2; exit }')
   [ -n "$ref" ] || ref="${PARKED_PREFIX}$(printf %s "$b" | tr -c 'A-Za-z0-9_-' -)"
   out=$(upload -q -f origin "$c:$ref" 2>&1) || no "it could not be pushed: $(printf %s "$out" | tail -n 2 | tr '\\n' ' ')"
@@ -108,14 +113,25 @@ export async function park(s: Server, onlyOrPass?: Run | Pass, maybePass?: Pass)
  * and pushes it to refs/heads/NEW. Prints `@from <commit>` or `@none`; on a merge conflict parked wins and OLD is named.
  */
 export const PICKUP = `: "\${B:?}" "\${NEW:?}"
+list_parked() {
+  # A failed filtered lookup is not proof of absence. Confirm against the
+  # full advertisement before falling back to OLD or the quest branch.
+  parked_ls=$(git ls-remote --refs origin "$PARKED") && return 0
+  parked_ls=$(git ls-remote --refs origin) || {
+    status=$?
+    echo "Could not look up $PARKED (git ls-remote exited $status)." >&2
+    exit "$status"
+  }
+}
 has_parked() {
   [ -n "\${PARKED:-}" ] || return 1
   printf '%s\\n' "$parked_ls" | awk -v r="$PARKED" '$2 == r { found=1 } END { exit !found }'
 }
 del_parked() {
+  [ -z "\${SNAPSHOT:-}" ] || return 0
   has_parked || return 0
   if ! git push -q origin --delete "$PARKED" 2>/dev/null; then
-    parked_ls=$(git ls-remote origin -- "$PARKED")
+    list_parked
     if has_parked; then
       echo "Could not remove $PARKED." >&2
       exit 1
@@ -124,13 +140,18 @@ del_parked() {
 }
 parked_ls=
 if [ -n "\${PARKED:-}" ]; then
-  parked_ls=$(git ls-remote origin -- "$PARKED")
+  list_parked
+  if [ -n "\${SNAPSHOT:-}" ] && ! has_parked; then
+    # Clean checkouts can be backed by an advertised branch tip.
+    git for-each-ref --format='%(objectname)' refs/remotes/origin | grep -Fx "$SNAPSHOT" >/dev/null || exit 1
+  fi
 fi
 old=
 if [ -n "\${OLD:-}" ]; then
   old=$(git rev-parse -q --verify "refs/remotes/origin/$OLD" 2>/dev/null) || old=
 fi
 if commit=$(git rev-parse -q --verify "refs/remotes/origin/$NEW" 2>/dev/null); then
+  if [ -n "\${SNAPSHOT:-}" ]; then git merge-base --is-ancestor "$SNAPSHOT" "$commit" || exit 1; fi
   del_parked
   if [ -n "$old" ] && ! git merge-base --is-ancestor "$old" "$commit"; then
     echo "@conflict $OLD"
@@ -138,10 +159,11 @@ if commit=$(git rev-parse -q --verify "refs/remotes/origin/$NEW" 2>/dev/null); t
   echo "@from $commit"
   exit 0
 fi
-parked=
+parked="\${SNAPSHOT:-}"
 if has_parked; then
   git fetch -q origin "$PARKED"
   parked=$(git rev-parse FETCH_HEAD)
+  [ -z "\${SNAPSHOT:-}" ] || [ "$parked" = "$SNAPSHOT" ] || exit 1
 fi
 if [ -n "$parked" ]; then
   if [ -n "$old" ] && ! git merge-base --is-ancestor "$old" "$parked"; then
@@ -173,3 +195,95 @@ if [ -n "$parked_want" ]; then
   parked_have=$(git ls-remote origin -- $parked_want | awk -v want="$parked_want" 'BEGIN { n = split(want, a, /\\n/); for (i = 1; i <= n; i++) if (a[i] != "") ok[a[i]] = 1 } ok[$2] && !seen[$2]++ { print $2 }')
   [ -z "$parked_have" ] || git push -q origin --delete $parked_have
 fi`
+
+/** The immutable tip keeps three individually recoverable parents (tracked
+ * working tree, index, original HEAD). Normal pickup never consumes these refs. */
+const WRITER = `set -eo pipefail
+export GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
+d="$HOME/ichor/projects/$ID"
+cd "$WORK"
+no() { exit 1; }
+identity() {
+  [ "$(pwd -P)" = "$WORK" ] || return 1
+  [ "$(git rev-parse --show-toplevel)" = "$WORK" ] || return 1
+  [ "$(git rev-parse --path-format=absolute --git-common-dir)" = "$d/.git" ] || return 1
+  [ "$(git symbolic-ref HEAD)" = "refs/heads/$BRANCH" ] || return 1
+  [ "$(git remote get-url --all origin)" = "$URL" ] || return 1
+  [ "$(git remote get-url --push --all origin)" = "$URL" ]
+}
+fingerprint() {
+  identity || exit 1
+  git rev-parse HEAD || exit 1
+  git ls-files -s -z || exit 1
+  git diff --no-ext-diff --no-textconv --binary || exit 1
+  git ls-files --others --exclude-standard -z | while IFS= read -r -d '' f; do
+    printf '%s\\0' "$f"
+    stat -c %f -- "$f"
+    if [ -L "$f" ]; then readlink -- "$f"; else [ -f "$f" ] && sha256sum -- "$f" || exit 1; fi
+  done
+}
+identity
+# Unmerged, skipped or ignored local work cannot be certified clean.
+[ -z "$(git ls-files -u)" ]
+flags=$(git ls-files -v)
+if grep -Eq '^[Sa-z] ' <<< "$flags"; then exit 1; fi
+${IGNORED_ENV}
+before=$(fingerprint | sha256sum)
+head=$(git rev-parse HEAD)
+status=$(git status --porcelain --untracked-files=all)
+localOnly=$(git rev-list -n 1 HEAD --not --remotes)
+dirty=clean
+[ -z "$status$localOnly" ] || dirty=changed
+if [ -z "$SAVE" ]; then
+  saved=none
+  if [ "$VERIFY" = yes ]; then
+    # An old remote-tracking ref alone cannot establish recoverability.
+    refs=$(git ls-remote --refs origin 'refs/heads/*' '${PARKED_PREFIX}writer-*')
+    while read -r oid ref; do
+      if [ "$oid" = "$head" ] && [ -z "$status" ]; then saved=$head; continue; fi
+      [ "$ref" = "${PARKED_PREFIX}writer-$oid" ] || continue
+      git cat-file -e "$oid^{commit}" 2>/dev/null || continue
+      [ "$(git log -1 --format=%s "$oid")" = "Ichor writer untracked \${before%% *}" ] || continue
+      [ "$(git rev-parse "$oid~3")" = "$head" ] || continue
+      saved=$oid
+      break
+    done <<< "$refs"
+  fi
+  [ "$(fingerprint | sha256sum)" = "$before" ]
+  echo "@writer \${before%% *} $dirty $saved"
+  exit 0
+fi
+[ "$SAVE" = "\${before%% *}" ]
+tmp=$(mktemp -d)
+trap 'rm -f "$tmp/index" "$tmp/index.lock"; rmdir "$tmp"' EXIT
+cp "$(git rev-parse --git-path index)" "$tmp/index"
+export GIT_INDEX_FILE="$tmp/index"
+export GIT_AUTHOR_NAME=Ichor GIT_AUTHOR_EMAIL=ichor@localhost GIT_COMMITTER_NAME=Ichor GIT_COMMITTER_EMAIL=ichor@localhost
+export GIT_AUTHOR_DATE="2001-01-01T00:00:00Z" GIT_COMMITTER_DATE="2001-01-01T00:00:00Z"
+c=$head
+for layer in staged tracked untracked; do
+  case "$layer" in tracked) git add -u ;; untracked) git add -A ;; esac
+  entries=$(git ls-files -s)
+  if grep -q '^160000 ' <<< "$entries"; then exit 1; fi
+  tree=$(git write-tree)
+  c=$(git commit-tree "$tree" -p "$c" -m "Ichor writer $layer $SAVE")
+done
+git diff --quiet
+unset GIT_INDEX_FILE
+${SCAN_COMMITS}
+[ "$(fingerprint | sha256sum)" = "$before" ]
+ref="${PARKED_PREFIX}writer-$c"
+git push -q origin "$c:$ref"
+[ "$(git ls-remote --refs origin "$ref")" = "$(printf '%s\\t%s' "$c" "$ref")" ]
+[ "$(fingerprint | sha256sum)" = "$before" ]
+echo "@saved $c"`
+
+export async function writerSnapshot(s: Server, id: string, url: string, branch: string, work: string, save = "", verify = false) {
+  const r = await run(s, WRITER, { ID: id, URL: url, BRANCH: branch, WORK: work, SAVE: save, VERIFY: verify ? "yes" : "no", KEYS }, "", 90_000)
+  if (!r.ok || r.lost) return
+  const line = r.out.trim()
+  const found = /^@writer ([a-f0-9]{64}) (changed|clean) (none|[a-f0-9]{40,64})$/.exec(line)
+  if (!save && found) return { fingerprint: found[1]!, changed: found[2] === "changed", saved: found[3] === "none" ? undefined : found[3] }
+  const saved = /^@saved ([a-f0-9]{40,64})$/.exec(line)
+  if (save && saved) return { fingerprint: save, changed: undefined, saved: saved[1]! }
+}

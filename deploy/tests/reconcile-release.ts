@@ -34,42 +34,52 @@ try {
     state: i ? "stuck" : "pushing", events: [{ at, what: "stuck", cause: "send" }],
     commit: tips[i], passed: tips[i], tested: { commit: release, tree, base, with: numbers },
   }))
-  const missing = { ...group[0]!, id: "99", n: 99, commit: commit("same tree, absent", base) }
-  const paused = { ...group[0]!, id: "98", n: 98 }
-  const all = [...group, missing, paused]
+  const missingTip = commit("same tree, absent", base)
+  const missing = { ...group[1]!, id: "99", n: 99, commit: missingTip, passed: missingTip,
+    tested: { commit: release, tree, base, with: [99] } }
+  const paused = { ...group[1]!, id: "98", n: 98, tested: { commit: release, tree, base, with: [98] } }
   const read: typeof git = async (_, script, env) => {
-    save("quest", { ...paused, state: "paused" })
-    const out = execFileSync("bash", ["-ec", script], { cwd: home, encoding: "utf8", env: { ...process.env, MAIN: p.branch, ...env } })
-    return { ready: true, ok: true, out, err: "" }
+    const r = Bun.spawnSync(["bash", "-ec", script], { cwd: home, env: { ...process.env, MAIN: p.branch, ...env } })
+    return { ready: true, ok: r.exitCode === 0, out: r.stdout.toString(), err: r.stderr.toString() }
   }
-  // Both versions can retry a push whose tip is already on main.
   save("quest", group[0]!)
   const local = spyOn(await import("../../src/git.ts"), "git").mockImplementation(read)
   try {
     await land(p)
     assert.equal(get("quest", "6")?.commit, release, "retry must recover the shared release, not the task tip")
+    const { recoveryBatch, recoverDeliveries } = await import("../../src/engine/delivery-recovery.ts")
+    const { probe } = await import("../../src/going.ts")
+    const { trying } = await import("../../src/tryout.ts")
+    trying.own = () => false
+    trying.page = async () => ({ at: Date.now(), how: "browser", checks: [{ what: "page", ok: true, saw: "Opened" }] })
+    const pending = [...group.slice(1), missing, paused].map(q => save("quest", q))
+    const batch = recoveryBatch(pending).get(p.id)
+    assert.deepEqual(batch, pending, "missing push events must not strand reviewed shared releases")
+    const timeout = save("quest", { ...get("quest", "6")!, state: "stuck",
+      events: [{ at, what: "stuck", cause: "live", why: "It is on main, but the host still runs an older version after 30 minutes." }] })
+    let running = base
+    probe.running = async () => {
+      if (running === later) save("quest", { ...paused, state: "paused" })
+      return { commit: running }
+    }
+    await recoverDeliveries(p, pending)
+    assert.equal(get("quest", timeout.id)?.state, "stuck")
+    assert.equal(get("quest", "17")?.state, "stuck")
+    running = later
+    await recoverDeliveries(p, pending)
+    for (const q of group) {
+      const now = get("quest", q.id)!
+      assert.equal(now.state, "delivered")
+      assert.equal(now.commit, release)
+      assert.equal(now.tip, q.commit)
+      assert.equal(now.base, base)
+    }
+    assert.equal(get("quest", timeout.id)?.pushed, timeout.pushed)
+    assert.equal(get("quest", missing.id)?.state, "stuck")
+    assert.equal(get("quest", paused.id)?.state, "paused")
   } finally {
     local.mockRestore()
   }
-
-  const { reconcile } = await import("../../src/engine/reconcile.ts")
-  for (const q of all) save("quest", q)
-  await reconcile(p, all, "", read)
-  for (const q of group) {
-    const now = get("quest", q.id)!
-    assert.equal(now.state, "going")
-    assert.equal(now.commit, release)
-    assert.equal(now.tip, q.commit)
-    assert.equal(now.base, base)
-  }
-  assert.equal(get("quest", missing.id)?.state, "pushing")
-  assert.equal(get("quest", paused.id)?.state, "paused")
-  const timedOut: Kept = { ...get("quest", "17")!, state: "stuck", events: [{ at, what: "stuck", cause: "live" }] }
-  save("quest", timedOut)
-  await reconcile(p, [timedOut], base, read)
-  assert.equal(get("quest", "17")?.state, "stuck")
-  await reconcile(p, [timedOut], later, read)
-  assert.equal(get("quest", "17")?.state, "going")
   assert.equal(run("rev-parse", "origin/main"), later)
   console.log("Quests 6, 10, 17 and 21 recovered one release. Main unchanged, paused and absent work untouched.")
 } finally {

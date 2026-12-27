@@ -52,6 +52,11 @@ export type Prefs = {
 
 export type MomentDetail = {
   name: MomentName
+  /** Public destination captured before later updates or replay. */
+  stateLabel?: string
+  stateExplanation?: string
+  /** No scene or sound belongs to this transition. */
+  captionOnly?: boolean
   questId?: string
   /** The God it belongs to: its city is where it plays when the quest itself is not in sight. */
   project?: string
@@ -73,6 +78,10 @@ export type MomentDetail = {
   delivery?: boolean
   /** All quest IDs covered by a coalesced delivery batch. */
   questIds?: string[]
+  /** The delivered quest was a report instead of a code delivery. */
+  report?: boolean
+  /** The decision an `asks` moment waits for. */
+  decision?: "plan" | "release"
 }
 
 export type MomentInfo = {

@@ -318,7 +318,8 @@
 }
 
 /* When one comes back: a line of light around each card or city with news. Only its edge, so that every word stays readable. */
-.back-lights { position: fixed; inset: 0; z-index: 39; pointer-events: none; overflow: hidden; contain: strict }
+.back-lights { position: fixed; inset: 0; z-index: 39; pointer-events: none; overflow: hidden; contain: strict; transition: opacity var(--move-fast) }
+:root:has(> #effect:not([data-still])) .back-lights { opacity: 0.28 }
 .back-light { position: absolute; left: 0; top: 0; clip-path: inset(-8px); --light: var(--blood-bright, var(--blood)) }
 .back-light[data-tone="you"] { --light: var(--gold) }
 .back-light[data-tone="part"] { --light: var(--silver) }
@@ -329,11 +330,94 @@
 /* The answer to a tap, over what was tapped (effects/answer.ts). */
 .tap-answer { position: fixed; z-index: 45; pointer-events: none; contain: layout }
 .tap-answer > i { position: absolute; inset: 0; border: 2px solid var(--bright) }
+.tap-answer[data-kind="close"] > i { border-color: var(--silver) }
+.tap-answer[data-kind="tick"] > i { border-color: var(--text) }
 .tap-answer[data-kind="send"] { overflow: hidden }
 .tap-answer[data-kind="switch"] > i { inset: auto 0 0; height: 3px; border: 0; transform-origin: 0 50%; background: var(--bright) }
 .tap-answer[data-side] > i { inset: 0 auto 0 0; width: 3px; height: auto }
-.tap-answer[data-kind="send"] > i { border: 0; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 40%, transparent), transparent) }
+.tap-answer[data-kind="send"] > i { border: 0; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 62%, transparent), transparent) }
 .gk-count { display: inline-block }
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) .back-lights {
+    transition: none !important;
+  }
+}
+
+/* Reserve a row outside the clipped stage and the writing area. */
+.app:has(> .effect-captions:not(:empty)),
+.atlas-full[open]:has(> .effect-captions:not(:empty)) { padding-top: var(--caption-height) }
+.effect-captions {
+  position: fixed;
+  z-index: 41;
+  inset: 0 0 auto;
+  background: var(--ground);
+  pointer-events: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+.effect-captions:empty { padding: 0 }
+[data-effect-caption] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: var(--space-1) var(--space-2);
+  margin-inline: auto;
+  max-width: 56rem;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--seam-2);
+  background: var(--plate);
+  color: var(--text);
+  font: 560 var(--size-3)/1.35 var(--font-body);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+[data-effect-caption] [data-effect-state] {
+  display: inline-block;
+  max-width: 100%;
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  color: var(--text);
+  font: 700 var(--size-2)/1.25 var(--font-head);
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+[data-effect-caption] [data-effect-text] {
+  min-width: 0;
+  color: var(--text-2);
+}
+[data-effect-caption][data-moment="asks"] [data-effect-state] {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+[data-effect-caption][data-moment="stuck"] [data-effect-state],
+[data-effect-caption][data-moment="wound"] [data-effect-state],
+[data-effect-caption][data-moment="back"] [data-effect-state] {
+  border-color: var(--bad-border);
+  background: var(--bad-soft);
+  color: var(--bad-bright);
+}
+[data-effect-caption][data-moment="taken"] [data-effect-state],
+[data-effect-caption][data-moment="judge"] [data-effect-state],
+[data-effect-caption][data-moment="task"] [data-effect-state],
+[data-effect-caption][data-moment="vein"] [data-effect-state] {
+  border-color: var(--blood-border);
+  background: var(--blood-soft);
+  color: var(--blood-bright);
+}
+[data-effect-caption][data-moment="passed"] [data-effect-state],
+[data-effect-caption][data-moment="delivered"] [data-effect-state],
+[data-effect-caption][data-moment="live"] [data-effect-state],
+[data-effect-caption][data-moment="healed"] [data-effect-state],
+[data-effect-caption][data-moment="level"] [data-effect-state],
+[data-effect-caption][data-moment="streak"] [data-effect-state] {
+  border-color: var(--done-border);
+  background: var(--done-soft);
+  color: var(--done-ink);
+}
 
 /* Overlapping replays finish behind the newest scene without stacking captions. */
 .effect-scene:not(#effect) {

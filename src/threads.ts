@@ -2,6 +2,9 @@
  * Clearing ended Ichor threads and quiet owner threads, removing safe worktrees of ended quests
  * and old care/God runs, and taking back settled threads without touching owner worktrees.
  */
+import { sending } from "./thread-sending.ts"
+import { eligibility } from "./thread-eligibility.ts"
+import { checkSavedThread } from "./thread-safety.ts"
 import { runWorktreeCleanup } from "./cleanup.ts"
 import type { Kept, KeptTask } from "./quests.ts"
 import { hide } from "./secret.ts"
@@ -40,11 +43,12 @@ export function questNumberFromThread(title: string, branch?: string | null): nu
   return undefined
 }
 
-export type StoreThreads = {
+export type StoreThreads = ReturnType<typeof eligibility> & {
   knownIds: Set<string>
   activeRunIds: Set<string>
   godPresentIds: Set<string>
   openQuestNamedIds: Set<string>
+  pendingTitles: Map<string, Set<string>>
   uncleanedQuestThreadIds: Set<string>
   openQuestNums: Map<string, Set<number>>
   uncleanedQuestNums: Map<string, Set<number>>
@@ -67,9 +71,11 @@ export function collectStoreThreads(docs: {
   tasks: readonly KeptTask[]
   routines: readonly Routine[]
 }): StoreThreads {
-  const knownIds = new Set<string>()
+  const evidence = eligibility(docs)
+  const knownIds = new Set(evidence.claims.keys())
   const activeRunIds = new Set<string>()
   const godPresentIds = new Set<string>()
+  const pendingTitles = new Map<string, Set<string>>()
   const openQuestNamedIds = new Set<string>()
   const uncleanedQuestThreadIds = new Set<string>()
   const openQuestNums = new Map<string, Set<number>>()
@@ -108,6 +114,10 @@ export function collectStoreThreads(docs: {
     questById.set(q.id, q)
     const ended = q.state === "delivered" || q.state === "stopped"
     const uncleaned = ended && q.cleaned !== true
+    if (q.workerStart) {
+      addMapSet(pendingTitles, q.project, q.workerStart.title)
+      addMapSet(activeBranchesByProject, q.project, q.workerStart.branch)
+    }
     if (!ended) {
       addMapSet(openQuestNums, q.project, q.n)
     } else if (uncleaned) {
@@ -127,15 +137,19 @@ export function collectStoreThreads(docs: {
 
     for (const r of [q.leader, q.judge, q.short?.by]) {
       if (!r) continue
-      trackRun(q.project, r)
+      trackRun(q.project, r, !ended)
       linkQuestThread(r.thread)
       if (!ended && r.thread) openQuestNamedIds.add(r.thread)
+    }
+    for (const a of q.agents ?? []) {
+      linkQuestThread(a.thread)
+      if (a.state === "running" || !a.ended) activeRunIds.add(a.thread)
     }
     for (const tid of q.threads ?? []) linkQuestThread(tid)
     for (const lt of q.lostTasks ?? []) {
       for (const r of [lt.run, lt.check]) {
         if (!r) continue
-        trackRun(q.project, r)
+        trackRun(q.project, r, true)
         linkQuestThread(r.thread)
       }
     }
@@ -160,9 +174,17 @@ export function collectStoreThreads(docs: {
       if (!r) continue
       trackRun(q?.project, r)
       linkTaskThread(r.thread)
-      if (q && !ended && r.thread) openQuestNamedIds.add(r.thread)
+      if (q && !ended && r.thread && !evidence.completions.has(r.thread)) openQuestNamedIds.add(r.thread)
     }
-    if (t.parked?.thread) linkTaskThread(t.parked.thread)
+    if (q && t.workerStart) {
+      addMapSet(pendingTitles, q.project, t.workerStart.title)
+      addMapSet(activeBranchesByProject, q.project, t.workerStart.branch)
+    }
+    if (t.parked?.thread) {
+      if (q && t.parked.branch) addMapSet(activeBranchesByProject, q.project, t.parked.branch)
+      linkTaskThread(t.parked.thread)
+      if (!ended) openQuestNamedIds.add(t.parked.thread)
+    }
   }
 
   for (const r of docs.routines) {
@@ -176,11 +198,17 @@ export function collectStoreThreads(docs: {
     }
   }
 
+  for (const id of evidence.blocked) {
+    const claim = evidence.claims.get(id)
+    if (claim?.branch) addMapSet(activeBranchesByProject, claim.project, claim.branch)
+  }
   return {
+    ...evidence,
     knownIds,
     activeRunIds,
     godPresentIds,
     openQuestNamedIds,
+    pendingTitles,
     uncleanedQuestThreadIds,
     openQuestNums,
     uncleanedQuestNums,
@@ -405,6 +433,23 @@ export function chooseIchorThread(
   if (ctx.snapshot.uncleanedQuestThreadIds.has(t.threadId)) {
     return { action: "skip", why: "cleanQuest still works on this quest" }
   }
+  const branchName = ctx.branches.get(t.threadId)
+  if (ctx.snapshot.taskIds.has(t.threadId) && ctx.snapshot.openQuestNamedIds.has(t.threadId)) {
+    return { action: "skip", why: "task is still reserved for work or lacks saved completion evidence" }
+  }
+  if (ctx.snapshot.pendingTitles.get(ctx.project.id)?.has(t.title) ||
+      (branchName && ctx.snapshot.activeBranchesByProject.get(ctx.project.id)?.has(branchName))) {
+    return { action: "skip", why: "worker launch or branch still in use" }
+  }
+  const claim = ctx.snapshot.claims.get(t.threadId)
+  const proof = ctx.snapshot.completions.get(t.threadId)
+  if (ctx.snapshot.blocked.has(t.threadId) || (claim && claim.project !== ctx.project.id) ||
+      (claim?.branch && ctx.branches.has(t.threadId) && branchName !== claim.branch)) {
+    return { action: "skip", why: "protected work or conflicting thread identity" }
+  }
+  if (proof && (branchName !== proof.branch || !t.title.startsWith(proof.tag) || proof.ended > ctx.now - MIN_AGE_MS)) {
+    return { action: "skip", why: "task identity or end time could not be confirmed" }
+  }
   if (ctx.snapshot.openQuestNamedIds.has(t.threadId)) {
     return { action: "skip", why: "open quest or task still names this thread" }
   }
@@ -415,8 +460,8 @@ export function chooseIchorThread(
       return { action: "skip", why: "cleanQuest still works on this quest" }
     }
     if (ctx.snapshot.openQuestNums.get(ctx.project.id)?.has(questN)) {
-      if (ctx.snapshot.openQuestNamedIds.has(t.threadId)) {
-        return { action: "skip", why: "open quest or task still names this thread" }
+      if (!proof && (/^\[Q\d+\]\[T\d+\]/.test(t.title) || /^ichor\/q\d+-\d+-/.test(branchName ?? ""))) {
+        return { action: "skip", why: "no matching completed task" }
       }
       return { action: "settle", category: "open-quest", questN }
     }
@@ -608,7 +653,8 @@ function mergeListAndShow(listed: t3.Listed, shown: Extract<t3.ThreadInfo, { ok:
     settled: shown.settled ?? listed.settled,
     waitingForInput: shown.waitingForInput ?? listed.waitingForInput,
     blockedOnThreadWait: shown.blockedOnThreadWait ?? listed.blockedOnThreadWait,
-    pendingRequestCount: shown.pendingRequestCount,
+    pendingRequestCount: shown.pendingRequestCount || shown.pendingApprovalCount || shown.pendingRequests?.length ||
+      shown.pendingQuestionRequestIds?.length || shown.pendingApprovalRequestIds?.length,
     pendingBackgroundTasks: shown.pendingBackgroundTasks !== undefined ? shown.pendingBackgroundTasks : listed.pendingBackgroundTasks,
     pinned: shown.pinned ?? listed.pinned,
     snoozed: shown.snoozed ?? listed.snoozed,
@@ -617,13 +663,38 @@ function mergeListAndShow(listed: t3.Listed, shown: Extract<t3.ThreadInfo, { ok:
   }
 }
 
+/** Even a settled intermediate child can have a live descendant. */
+function hasLiveDescendant(id: string, list: readonly t3.Listed[], snap: StoreThreads, now: number) {
+  const parents = new Map(list.map(t => [t.threadId, t.parentThreadId]))
+  for (const t of list) {
+    if (!t.parentThreadId) continue
+    if (t.settled && !snap.blocked.has(t.threadId) && checkQuiet({ ...t, settled: false }, {
+      now, minAgeMs: 0, minUpdatedMs: 0, checkSnoozed: true, activeRunIds: snap.activeRunIds,
+    }).ok) continue
+    const seen = new Set<string>()
+    let parent: string | null | undefined = t.parentThreadId
+    while (parent && !seen.has(parent)) {
+      if (parent === id) return true
+      seen.add(parent)
+      parent = parents.get(parent)
+    }
+  }
+  return false
+}
+
 function liveSnapshot(): StoreThreads {
-  return collectStoreThreads({
+  const snap = collectStoreThreads({
     projects: all("project"),
     quests: all("quest") as Kept[],
     tasks: all("task") as KeptTask[],
     routines: all("routine"),
   })
+  for (const id of sending.keys()) {
+    snap.activeRunIds.add(id)
+    const claim = snap.claims.get(id)
+    if (claim?.branch) addMapSet(snap.activeBranchesByProject, claim.project, claim.branch)
+  }
+  return snap
 }
 
 /**
@@ -635,6 +706,9 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
     if (opts?.paused?.()) throw new Error("Paused for an Ichor update.")
   }
   const now = opts?.now ?? Date.now()
+  // Historical direct callers predate schedule identity. Timed retries retain the original manual flag.
+  const direct = r.slot === undefined && r.manual === undefined && r.restartAttempt === undefined
+  const allowOwn = direct || r.manual === true
   const ownServers = all("server").filter(s => s.on && !s.rented).sort((a, b) => a.id.localeCompare(b.id))
   const activeProjects = all("project").filter(p => !p.archived).sort((a, b) => a.id.localeCompare(b.id))
 
@@ -648,7 +722,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
   await reconcileAll()
 
   const settled: NonNullable<Routine["threads"]> = []
-  let unsure = false
+  let unsure = !!get("routine", r.id)?.pendingThread
   /** Settles one thread and counts it. Resolves to why it was not cleared, or nothing. */
   const clear = async (item: (typeof settled)[number]): Promise<string | undefined> => {
     checkActive()
@@ -668,19 +742,16 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
   for (const s of ownServers) {
     checkActive()
     const days = s.quietThreads?.days ?? 7
-    if (s.load && !s.load.online) {
-      const why = sanitize(s.load.error || "server does not answer")
-      changes.push(`Could not reach ${s.id}: ${why}`)
-      ownResults[s.id] = { at: now, quiet: 0, days, why }
-      continue
-    }
-
     const hostKey = s.ssh ?? "@local"
     if (visitedHosts.has(hostKey)) continue
     const hostServers = serversByHost.get(hostKey) ?? new Set([s.id])
 
+    const available = () => {
+      const current = get("server", s.id)
+      return current?.on && !current.rented && (current.ssh ?? "@local") === hostKey
+    }
+    if (!available()) continue
     let serverAnswered = false
-    let unknownCareGodBranchOnServer = false
     const settledOnServer = new Set<string>()
     const settledCounts = { endedQuest: 0, openQuest: 0, care: 0, god: 0, lost: 0, own: 0 }
     let removedFolders = 0
@@ -689,12 +760,34 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
     const cachedInfo = new Map<string, t3.ThreadInfo>()
     const cachedByProjectId = new Map<string, t3.Listed[]>()
     const allBranchMap = new Map<string, string | null | undefined>()
-    const careGodProjects: { project: Project; keepBranches: Set<string> }[] = []
 
+    const inspect = (id: string) => t3.threadInfo(s, id).catch((): t3.ThreadInfo =>
+      ({ ok: false, gone: false, why: "thread details unavailable" }))
+    const readList = async (p: Project) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const rows = await Promise.race([
+          t3.listThreads(s, p, 8_000).catch(() => undefined),
+          new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 10_000) }),
+        ])
+        if (!rows) return
+        const ids = new Set<string>()
+        let projectId: string | undefined
+        for (const t of rows) {
+          if (!t || typeof t.threadId !== "string" || !t.threadId.trim() || ids.has(t.threadId) ||
+              typeof t.title !== "string" || (projectId && t.projectId && projectId !== t.projectId)) return
+          ids.add(t.threadId)
+          projectId ??= t.projectId
+        }
+        return rows
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
+      }
+    }
     const fetchInfo = async (threadId: string): Promise<t3.ThreadInfo> => {
       const hit = cachedInfo.get(threadId)
       if (hit) return hit
-      const info = await t3.threadInfo(s, threadId)
+      const info = await inspect(threadId)
       cachedInfo.set(threadId, info)
       if (info.ok) allBranchMap.set(threadId, info.thread.branch ?? null)
       else if (info.gone) allBranchMap.set(threadId, null)
@@ -702,13 +795,15 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
       return info
     }
 
+    const probeDeadline = Date.now() + 10_000
     // --- Part A: Ichor's own threads & worktrees across non-archived workspaces ---
     for (const p of activeProjects) {
       checkActive()
-      const list = await t3.listThreads(s, p)
+      if (!available()) break
+      const list = await readList(p)
       if (!list) {
         failedLines.push(`Could not list threads for ${p.name} on ${s.id}`)
-        unknownCareGodBranchOnServer = true
+        if (!serverAnswered && Date.now() >= probeDeadline) break
         continue
       }
       serverAnswered = true
@@ -718,7 +813,8 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
       const snap0 = liveSnapshot()
       const keepIds = new Set(get("schedule", "threads")?.keep ?? [])
       const branchMap = new Map<string, string | null | undefined>()
-      for (const t of needBranchForClassification(list, snap0.knownIds)) {
+      for (const t of list) {
+        if (t.settled || (!snap0.completions.has(t.threadId) && !(direct && isIchorTitle(t.title)))) continue
         const info = await fetchInfo(t.threadId)
         branchMap.set(t.threadId, info.ok ? (info.thread.branch ?? null) : info.gone ? null : undefined)
       }
@@ -731,61 +827,82 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
       for (const t of list) {
         if (t.settled) continue
         const cls = classes.get(t.threadId)
+        if (!direct && !snap0.claims.has(t.threadId)) continue
         if (cls === "unknown") {
           failedLines.push(`Left ${sanitize(t.title, 80) || t.threadId} (${t.threadId}) on ${s.id}: could not verify its branch`)
           continue
         }
-        if (cls !== "ichor" || unsure) continue
+        if (cls !== "ichor" || unsure || settledOnServer.has(t.threadId)) continue
 
         const decision = chooseIchorThread(t, { now, project: p, byId, branches: branchMap, snapshot: snap0, godProtected, keepIds })
         if (decision.action === "skip") {
-          if (decision.unknown) {
-            failedLines.push(`Left ${sanitize(t.title, 80) || t.threadId} (${t.threadId}) on ${s.id}: ${decision.why}`)
+          if (decision.unknown || (snap0.taskIds.has(t.threadId) && t.status === "completed")) {
+            failedLines.push(`Left thread ${t.threadId} on ${s.id}: ${sanitize(decision.why)}`)
           }
           continue
         }
 
-        // Look once more with `thread show` right before settling.
-        const freshInfo = await t3.threadInfo(s, t.threadId)
-        cachedInfo.set(t.threadId, freshInfo)
-        if (!freshInfo.ok) {
-          if (freshInfo.gone) continue
-          failedLines.push(`Left ${sanitize(t.title, 80) || t.threadId} (${t.threadId}) on ${s.id}: ${sanitize(freshInfo.why)}`)
+        const id = t.threadId
+        const left = (why: string) => failedLines.push(`Left thread ${id} on ${s.id}: ${sanitize(why)}`)
+        const before = await fetchInfo(id)
+        if (!before.ok) {
+          if (!before.gone) left(before.why)
           continue
         }
-        allBranchMap.set(t.threadId, freshInfo.thread.branch ?? null)
-        branchMap.set(t.threadId, freshInfo.thread.branch ?? null)
+        const { branch, worktreePath } = before.thread
+        const proof = snap0.completions.get(id)
+        if (!direct || snap0.claims.has(id)) {
+          if (!branch?.startsWith("ichor/") || (proof && proof.branch !== branch)) {
+            left("work branch could not be confirmed")
+            continue
+          }
+          const saved = await checkSavedThread(s, p.id, branch, worktreePath, proof?.commit)
+            .catch(() => ({ ok: false as const, why: "could not verify saved work" }))
+          if (!saved.ok) { left(saved.why); continue }
+        }
 
+        // A child, a new turn or a launch reservation can appear during the Git check.
+        const freshList = await readList(p)
+        const matches = freshList?.filter(x => x.threadId === id)
+        if (!freshList || matches?.length !== 1) {
+          left("thread identity or descendants could not be confirmed quiet")
+          continue
+        }
+        const current = matches[0]!
+        const freshInfo = await inspect(id)
+        if (!freshInfo.ok) { if (!freshInfo.gone) left(freshInfo.why); continue }
+        const shown = freshInfo.thread
         const freshSnap = liveSnapshot()
         const freshKeep = new Set(get("schedule", "threads")?.keep ?? [])
         const curProj = get("project", p.id)
-        if (!curProj || curProj.archived) continue
-        const freshGodProtected = protectedGodIds(curProj, list)
-        const merged = mergeListAndShow(t, freshInfo.thread)
-        const recheckQuiet = checkQuiet(merged, {
-          now,
-          minAgeMs: MIN_AGE_MS,
-          minUpdatedMs: MIN_AGE_MS,
-          checkSnoozed: false,
-          activeRunIds: freshSnap.activeRunIds,
-          keepIds: freshKeep,
-        })
-        if (!recheckQuiet.ok) {
-          if (recheckQuiet.unknown) {
-            failedLines.push(`Left ${sanitize(t.title, 80) || t.threadId} (${t.threadId}) on ${s.id}: ${recheckQuiet.why}`)
-          }
+        const claim = freshSnap.claims.get(id)
+        if (hasLiveDescendant(id, freshList, freshSnap, now)) {
+          left("a descendant thread may still be active")
           continue
         }
-        const recheckDecision = chooseIchorThread(t, {
-          now,
-          project: curProj,
-          byId,
-          branches: branchMap,
-          snapshot: freshSnap,
-          godProtected: freshGodProtected,
-          keepIds: freshKeep,
+        if (!available() || !curProj || curProj.archived || curProj.url !== p.url || curProj.branch !== p.branch ||
+            (!direct && (!claim || current.parentThreadId)) ||
+            (claim?.quest && !claim.branch && !branch?.startsWith(`ichor/q${freshSnap.threadQuestMap.get(id)?.questN}-`)) ||
+            (claim?.server && (!hostServers.has(claim.server) || get("server", claim.server)?.ssh !== s.ssh)) ||
+            JSON.stringify(claim) !== JSON.stringify(snap0.claims.get(id)) ||
+            JSON.stringify(proof) !== JSON.stringify(freshSnap.completions.get(id)) ||
+            current.projectId !== t.projectId || current.title !== t.title ||
+            (shown.threadId !== undefined && shown.threadId !== id) || (shown.title !== undefined && shown.title !== current.title) ||
+            (shown.projectId && current.projectId && shown.projectId !== current.projectId) ||
+            shown.branch !== branch || shown.worktreePath !== worktreePath) {
+          left("worker, workspace or task changed during inspection")
+          continue
+        }
+        branchMap.set(id, branch)
+        const recheckDecision = chooseIchorThread(current, {
+          now, project: curProj, byId: new Map(freshList.map(x => [x.threadId, x])),
+          branches: branchMap, snapshot: freshSnap, godProtected: protectedGodIds(curProj, freshList), keepIds: freshKeep,
         })
-        if (recheckDecision.action === "skip") continue
+        if (recheckDecision.action === "skip") { left(recheckDecision.why); continue }
+        const quiet = checkQuiet(mergeListAndShow(current, shown), {
+          now, minAgeMs: MIN_AGE_MS, minUpdatedMs: MIN_AGE_MS, checkSnoozed: true,
+        })
+        if (!quiet.ok) { left(quiet.why); continue }
 
         const why = await clear({ server: s.id, thread: t.threadId, title: sanitize(t.title, 120) })
         if (why === undefined) {
@@ -816,29 +933,65 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
         )
         .sort((a, b) => a.n - b.n)
 
-      for (const q of endedQuests) {
-        const unsettledQuestBranches: string[] = []
-        let unknownQuestBranch = false
-        for (const t of list) {
-          if (t.settled || settledOnServer.has(t.threadId)) continue
-          const qn = threadQuestNumber(t, p.id, byId, branchMap, snapAfter)
-          if (qn !== q.n) continue
-          const info = await fetchInfo(t.threadId)
-          if (!info.ok) {
-            if (!info.gone) { unknownQuestBranch = true; break }
-            continue
-          }
-          if (info.thread.branch) {
-            unsettledQuestBranches.push(info.thread.branch)
-          } else if (info.thread.status === "preparing" || t.title.startsWith(`[Q${q.n}]`)) {
-            unknownQuestBranch = true
-            break
-          }
-        }
-        if (unknownQuestBranch) continue
-
+      // Never reuse classification reads for deletion. Even a personal thread with
+      // an unrelated title can hold a branch matching the worktree script's prefix.
+      const sweep = async (q?: Quest) => {
+        if (unsure || !available()) return
+        const rows = await readList(p)
+        if (!rows) return
+        const snapshot = liveSnapshot()
+        const protectedIds = new Set(get("schedule", "threads")?.keep ?? [])
+        const needsBranch = (t: t3.Listed, snap: StoreThreads, keep: Set<string>) =>
+          !t.settled || !checkQuiet({ ...t, settled: false }, {
+            now, minAgeMs: MIN_AGE_MS, minUpdatedMs: MIN_AGE_MS, checkSnoozed: true,
+          }).ok || snap.claims.get(t.threadId)?.project !== p.id || snap.blocked.has(t.threadId) ||
+          snap.activeRunIds.has(t.threadId) || snap.godPresentIds.has(t.threadId) || keep.has(t.threadId)
+        const details = new Map<string, string | null>()
+        await poolLimit(rows.filter(t => needsBranch(t, snapshot, protectedIds)), OWNER_LIST_CONCURRENCY, async t => {
+          const info = await inspect(t.threadId)
+          if (!info.ok) return
+          const x = info.thread
+          if ((x.threadId && x.threadId !== t.threadId) || (x.projectId && t.projectId && x.projectId !== t.projectId)) return
+          if (!x.branch && (x.branch === undefined || x.worktreePath || x.status === "preparing" || isIchorTitle(t.title))) return
+          details.set(t.threadId, x.branch ?? null)
+        })
+        const latest = await readList(p)
         checkActive()
-        const wt = await runWorktreeCleanup(s, p.id, { mode: "quest", questN: q.n, unsettled: unsettledQuestBranches })
+        const project = get("project", p.id)
+        const snap = liveSnapshot()
+        const keep = new Set(get("schedule", "threads")?.keep ?? [])
+        if (!latest || !available() || !project || project.archived || project.url !== p.url || project.branch !== p.branch ||
+            snap.unknownActiveBranchProjects.has(p.id)) return
+        const branches = new Set(snap.activeBranchesByProject.get(p.id))
+        for (const id of keep) {
+          const claim = snap.claims.get(id)
+          if (claim?.project === p.id && claim.branch) branches.add(claim.branch)
+        }
+        const byThread = new Map(rows.map(t => [t.threadId, t]))
+        for (const t of latest) {
+          if (!needsBranch(t, snap, keep)) continue
+          const old = byThread.get(t.threadId)
+          if (!old || old.updatedAt !== t.updatedAt || old.title !== t.title || !details.has(t.threadId)) return
+        }
+        for (const branch of details.values()) if (branch) branches.add(branch.replace(/^refs\/heads\//, ""))
+        for (const god of [project.god, project.memberGod]) {
+          if (god && hostServers.has(god.server) && !god.branch && !details.get(god.thread)) return
+        }
+        if (q) {
+          const current = snap.endedCleanedQuests.get(p.id)?.get(q.n)
+          if (current?.id !== q.id || current.state !== q.state || current.ended !== q.ended ||
+              snap.openQuestNums.get(p.id)?.has(q.n) || snap.uncleanedQuestNums.get(p.id)?.has(q.n)) return
+        }
+        const wt = await runWorktreeCleanup(s, p.id, q
+          ? { mode: "quest", questN: q.n, unsettled: [...branches] }
+          : { mode: "other", keep: [...branches] })
+        return { wt, latest }
+      }
+
+      for (const q of endedQuests) {
+        const result = await sweep(q)
+        if (!result) { failedLines.push(`Left quest ${q.n} folders on ${s.id}: protections changed or could not be verified`); continue }
+        const { wt, latest } = result
         if (!wt.ok) {
           failedLines.push(`Could not clean quest ${q.n} folders on ${s.id}: ${wt.err || "worktree cleanup failed"}`)
           continue
@@ -851,7 +1004,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
           const removedSet = new Set(wt.removed.map(x => x.path))
           const keptSet = new Set(wt.kept.map(x => x.path))
           const nowSettled = new Set(settledOnServer)
-          for (const t of list) if (t.settled) nowSettled.add(t.threadId)
+          for (const t of latest) if (t.settled) nowSettled.add(t.threadId)
           const nextLeft = pruneQuestCleanupLeft(latestQ.cleanup.left, hostServers, nowSettled, removedSet, keptSet)
           if (nextLeft.length !== latestQ.cleanup.left.length) {
             save("quest", { ...latestQ, cleanup: { ...latestQ.cleanup, left: nextLeft } })
@@ -859,57 +1012,27 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
         }
       }
 
-      // Collect KEEP branches for care and old God worktrees on this workspace.
-      const keepBranches = new Set<string>(snapAfter.activeBranchesByProject.get(p.id) ?? [])
-      if (snapAfter.unknownActiveBranchProjects.has(p.id)) unknownCareGodBranchOnServer = true
-
-      for (const t of list) {
-        if (t.settled || settledOnServer.has(t.threadId)) continue
-        const info = await fetchInfo(t.threadId)
-        if (!info.ok) {
-          if (!info.gone) unknownCareGodBranchOnServer = true
-        } else if (info.thread.branch) {
-          keepBranches.add(info.thread.branch)
-        } else if (info.thread.status === "preparing" || t.title.startsWith("[GOD]") || t.title.startsWith("[CARE]")) {
-          unknownCareGodBranchOnServer = true
-        }
+      const other = await sweep()
+      if (!other) {
+        failedLines.push(`Left care and God folders on ${s.id}: protections changed or could not be verified`)
+      } else if (!other.wt.ok) {
+        failedLines.push(`Could not clean care and God folders for ${p.name} on ${s.id}: ${sanitize(other.wt.err || "worktree cleanup failed")}`)
+      } else {
+        removedFolders += other.wt.removed.length
+        for (const k of other.wt.kept) keptReasons.set(k.why, (keptReasons.get(k.why) ?? 0) + 1)
       }
-      const curProj = get("project", p.id) ?? p
-      for (const godRun of [curProj.god, curProj.memberGod]) {
-        if (!godRun || !hostServers.has(godRun.server)) continue
-        if (godRun.branch) { keepBranches.add(godRun.branch); continue }
-        const info = await fetchInfo(godRun.thread)
-        if (!info.ok) {
-          if (!info.gone) unknownCareGodBranchOnServer = true
-        } else if (info.thread.branch) {
-          keepBranches.add(info.thread.branch)
-        } else {
-          unknownCareGodBranchOnServer = true
-        }
-      }
-      careGodProjects.push({ project: curProj, keepBranches })
-    }
-
-    // Remove safe old care and God worktrees on this server (only when no unsettled/active branch was unknown).
-    if (!unknownCareGodBranchOnServer) {
-      for (const { project: p, keepBranches } of careGodProjects) {
-        checkActive()
-        const wt = await runWorktreeCleanup(s, p.id, { mode: "other", keep: [...keepBranches] })
-        if (!wt.ok) {
-          failedLines.push(`Could not clean care and God folders for ${p.name} on ${s.id}: ${wt.err || "worktree cleanup failed"}`)
-          continue
-        }
-        removedFolders += wt.removed.length
-        for (const k of wt.kept) keptReasons.set(k.why, (keptReasons.get(k.why) ?? 0) + 1)
-      }
-    } else if (careGodProjects.length > 0) {
-      failedLines.push(`Left care and God folders on ${s.id}: at least one thread's branch was unknown`)
     }
 
     // --- Part B: The owner's threads (strictly read-only SQLite, never touching any worktree, never logging titles) ---
     checkActive()
+    if (activeProjects.length && !serverAnswered) {
+      const why = "Worker did not return a workspace thread list. Will retry on the next pass."
+      changes.push(`Could not reach ${s.id}: ${why}`)
+      ownResults[s.id] = { at: now, quiet: 0, days, why }
+      continue
+    }
     const dbRes = await readT3Projects(s)
-    if (dbRes.answered) serverAnswered = true
+    if (!activeProjects.length && dbRes.ok) serverAnswered = true
 
     if (!dbRes.ok) {
       ownResults[s.id] = { at: now, quiet: 0, days, why: dbRes.why }
@@ -917,7 +1040,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
       const lists = await poolLimit(dbRes.projects, OWNER_LIST_CONCURRENCY, async proj => {
         const cached = cachedByProjectId.get(proj.id)
         if (cached) return cached
-        return await t3.listProjectThreads(s, proj.id)
+        return await t3.listProjectThreads(s, proj.id).catch(() => undefined)
       })
       if (lists.some(l => !l)) {
         ownResults[s.id] = { at: now, quiet: 0, days, why: "Could not list threads of all projects." }
@@ -950,7 +1073,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
           if (q.ok) quietOwn.push(t)
         }
 
-        if (!s.quietThreads?.on) {
+        if (!allowOwn || !s.quietThreads?.on) {
           ownResults[s.id] = { at: now, quiet: quietOwn.length, days }
           if (quietOwn.length > 0) {
             quietNotes.push(`${quietOwn.length} of your own threads on ${s.id} are older than ${plural(days, "day", "days")} and quiet.`)
@@ -959,7 +1082,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
           let remainingQuiet = quietOwn.length
           for (const t of quietOwn) {
             if (unsure) break
-            const freshInfo = await t3.threadInfo(s, t.threadId)
+            const freshInfo = await inspect(t.threadId)
             if (!freshInfo.ok) {
               if (freshInfo.gone) { remainingQuiet--; continue }
               failedLines.push(`Left your thread ${t.threadId} on ${s.id}: ${sanitize(freshInfo.why)}`)
@@ -967,6 +1090,12 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
             }
             const freshSnap = liveSnapshot()
             const freshKeep = new Set(get("schedule", "threads")?.keep ?? [])
+            if (!available() || !get("server", s.id)?.quietThreads?.on || freshSnap.knownIds.has(t.threadId) ||
+                freshSnap.blocked.has(t.threadId) || (freshInfo.thread.title && freshInfo.thread.title !== t.title) ||
+                (freshInfo.thread.threadId && freshInfo.thread.threadId !== t.threadId) ||
+                [...freshSnap.pendingTitles.values()].some(titles => titles.has(t.title)) ||
+                [...freshSnap.activeBranchesByProject.values()].some(branches => branches.has(freshInfo.thread.branch ?? "")) ||
+                hasLiveDescendant(t.threadId, combined, freshSnap, now)) continue
             const merged = mergeListAndShow(t, freshInfo.thread)
             const recheck = checkQuiet(merged, {
               now,
@@ -1016,7 +1145,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
     save("schedule", { ...sched, own: ownResults })
   }
 
-  const trimmedChanges = changes.slice(0, 100)
+  const trimmedChanges = changes.slice(0, 100).map(line => sanitize(line, 500))
   const why = trimmedChanges.length === 0
     ? (quietNotes.length ? `Nothing to clear. ${quietNotes.join(" ")}` : "Nothing to clear.")
     : undefined

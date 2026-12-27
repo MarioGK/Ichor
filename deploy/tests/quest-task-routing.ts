@@ -12,6 +12,7 @@ delete process.env.TS_KEY_FILE
 
 try {
   const { workerModels: m, workerRules } = await import("../../src/worker-rules.ts")
+  const { API_FLASH } = await import("../../src/model-sets.ts")
   const cheap = "opencode/opencode-go/deepseek-v4.1-flash"
   const astra = "codex/gpt-6.3-astra:medium"
   const stalePro = "opencode/deepseek/deepseek-v4-pro"
@@ -24,9 +25,14 @@ try {
       { id, key: provider + "/" + id, name: id, maker, levels: ["medium"], favorite: false },
     ] }
   }
+  const provider = (maker: string, ...keys: string[]) => ({
+    ...row(keys[0]!, maker), models: keys.flatMap(key => row(key, maker).models),
+  })
   writeFileSync(join(home, "models.json"), JSON.stringify({ v: 1, servers: [
-    { id: "stale", at: now - 3_600_000, ok: true, more: 0, providers: [row(stalePro, "DeepSeek")] },
-    { id: "listed", at: now, ok: true, more: 0, providers: [row(cheap, "DeepSeek"), row(m.flash, "DeepSeek"), row(m.helium, "Google"), row(m.neon, "Google"), row(strong, "Anthropic"), row(astra, "OpenAI")] },
+    { id: "stale", at: now - 3_600_000, ok: true, more: 0, providers: [provider("DeepSeek", stalePro, m.flash)] },
+    { id: "disabled", at: now, ok: true, more: 0, providers: [{ ...row(m.flash, "DeepSeek"), canRun: false }] },
+    { id: "direct", at: now, ok: true, more: 0, providers: [row(cheap, "DeepSeek")] },
+    { id: "listed", at: now, ok: true, more: 0, providers: [provider("DeepSeek", cheap, m.flash, API_FLASH), provider("Google", m.helium, m.neon), row(strong, "Anthropic"), row(astra, "OpenAI")] },
   ] }))
   const store = await import("../../src/store.ts")
   // Exercise the shared model policy before loading the newer dispatch helpers.
@@ -37,10 +43,12 @@ try {
   const { dispatchTask, readTasks } = await import("../../src/quests.ts")
   const { supportsTask } = await import("../../src/task-dispatch.ts")
   const { readTryOutcome } = await import("../../src/teach-try.ts")
-  for (const id of ["listed", "unknown", "stale"]) {
+  for (const id of ["listed", "unknown", "stale", "disabled", "direct"]) {
     const s = store.save("server", { id, on: true, ssh: null })
     store.show("server", { ...s, load: { online: true, at: now, cores: 8, freeGb: 12, totalGb: 16, diskGb: 100, load1: 0 } })
-    assert.equal(supportsTask(s, cheap), id === "listed")
+    assert.equal(supportsTask(s, m.flash), id === "listed")
+    assert.equal(supportsTask(s, API_FLASH), id === "listed")
+    assert.equal(supportsTask(s, cheap), id === "listed" || id === "direct")
   }
   const p: Project = {
     id: "p", name: "Routing", branch: "main", url: "", rule: "any", servers: [], push: "ask", teach: [], fallback: "auto",
@@ -81,11 +89,16 @@ try {
     const byQuest = dispatchTask(selected, task, { ...small, files: [path] })
     const byTask = dispatchTask(selected, { ...task, files: [path] }, small)
     for (const result of [byQuest, byTask]) assert("model" in result && result.model === strong, path)
-    assert("wait" in dispatchTask(selected, { ...task, files: [path] }, { ...small, own: { party: cheap } }))
+    const explicit = dispatchTask(selected, { ...task, files: [path] }, { ...small, own: { party: cheap } })
+    assert("model" in explicit && explicit.model === cheap, path)
   }
   const stale = { ...selected, teach: [{ ...card, model: stalePro }], allowed: { party: [cheap, stalePro] } }
   assert("wait" in dispatchTask(stale, task, small))
-  assert("wait" in dispatchTask({ ...p, models: { ...p.models, party: cheap } }, task, q))
+  const chosenParty = dispatchTask({ ...p, models: { ...p.models, party: cheap } }, task, q)
+  assert("model" in chosenParty && chosenParty.model === cheap, JSON.stringify(chosenParty))
+  assert.deepEqual(pick({ ...p, models: { ...p.models, leader: cheap, helper: cheap, god: cheap } }, "leader"), { model: cheap })
+  assert.deepEqual(pick({ ...p, models: { ...p.models, helper: cheap } }, "helper"), { model: cheap })
+  assert("wait" in pick({ ...p, models: { ...p.models, party: "openrouter/deepseek/deepseek-v4.1-flash" } }, "party"))
   const override = dispatchTask(selected, task, { ...small, own: { party: astra } })
   assert("model" in override && override.model === astra)
   const roles = { ...p, allowed: { party: [cheap, astra], leader: [cheap, astra], helper: [cheap, astra], judge: [cheap, astra] } }
@@ -106,7 +119,7 @@ try {
     allowed: { party: [m.flash, m.helium, m.neon] } }
   const planned = (rule: unknown, files = ["src/format.ts"]) =>
     readTasks([{ ...task, n: 1, files, model: "untrusted/model", rule }], configured)[0]!
-  const routed = (project: Project, part: ReturnType<typeof planned>, quest = q) => {
+  const routed = (project: Project, part: Parameters<typeof dispatchTask>[1], quest = q) => {
     const result = dispatchTask(project, part, quest)
     assert("model" in result, JSON.stringify(result))
     return result
@@ -127,9 +140,124 @@ try {
   assert.equal(routed({ ...configured, allowed: {} }, planned("R2")).model, astra)
   assert.equal(routed(configured, planned("R1"), { ...q, own: { party: m.neon } }).model, m.neon)
   assert.equal(routed(configured, planned("R2"), small).model, m.flash)
-  assert.equal(routed(configured, { ...planned("R1"), role: "scout" }).model, astra)
-  assert("wait" in pick(configured, "party", { wanted: m.flash }))
+  assert.equal(routed(configured, { ...planned("R1"), role: "scout" }).model, m.flash)
+  const edit = { ...planned(undefined), title: "Format short durations", brief: "Update the minutes label" }
+  const scout = { ...edit, role: "scout" as const, files: [], title: "Trace the duration formatter", brief: "List its callers" }
+  const test = { ...edit, role: "tester" as const, title: "Add regression coverage", files: ["deploy/tests/format.ts"] }
+  const ichor = { ...configured, name: "Ichor" }
+  assert.equal(routed(configured, edit).model, astra)
+  for (const name of ["Ichor", "Bryta"]) {
+    const project = { ...configured, name, teach: [] }
+    for (const part of [edit, scout, test]) {
+      const route = routed(project, part)
+      assert.equal(route.model, m.flash)
+      assert.equal(route.modelSource, "automatic")
+    }
+    assert.equal(routed(project, planned("R2")).model, astra)
+    assert.equal(routed({ ...project, teach: workerRules, allowed: { party: [m.flash] } }, planned("R2")).model, astra)
+    assert.equal(routed({ ...project, allowed: { party: [cheap] } }, edit).model, astra)
+    assert.equal(routed({ ...project, allowed: { party: [m.flash + ":medium"] } }, edit).model, m.flash + ":medium")
+    assert.equal(routed(project, edit, { ...q, own: { party: astra } }).model, astra)
+    assert.equal(routed(project, edit, { ...q, own: { party: m.flash } }).model, m.flash)
+    for (const server of ["unknown", "stale", "disabled", "direct"]) {
+      const restricted = { ...project, rule: "only" as const, servers: [server] }
+      assert.equal(routed(restricted, edit).model, astra)
+      assert("wait" in dispatchTask(restricted, edit, { ...q, own: { party: m.flash } }))
+    }
+  }
+  for (const rule of ["R2", "R3", "R4"])
+    assert.equal(routed(ichor, { ...edit, rule: planned(rule).rule }).model, workerRules[Number(rule[1]) - 1]!.model)
+  for (const path of ["../src/a.ts", "/src/a.ts", "src//a.ts", "src/./a.ts", "src/../a.ts", "src\\a.ts", "src/**/*.ts", "src/", "src", "src/auth.ts", "src/engine/part.ts", "assets/a.png", ".env", "package.json"]) {
+    for (const part of [edit, planned("R1"), test, scout])
+      assert.equal(routed(ichor, { ...part, files: [path] }).model, astra, path)
+  }
+  for (const files of [[], Array.from({ length: 9 }, (_, i) => i + ".ts")])
+    assert.equal(routed(ichor, { ...edit, files }).model, astra)
+  for (const brief of ["Compare screenshots", "Inspect image output", "Listen to audio", "Read binary output", "Review a PDF", "Resolve merge conflicts", "Fix a race condition", "Redesign the entire repository"]) {
+    assert.equal(routed(ichor, { ...edit, brief }).model, astra, brief)
+    assert.equal(routed(ichor, { ...planned("R1"), done_means: brief }).model, astra, brief)
+  }
+  assert.equal(routed(ichor, { ...edit, brief: "Run git diff --check and read bun test output", prove: [{ picture: "Phone screenshot" }] }).model, m.flash)
+  assert.equal(routed(ichor, { ...edit, done_means: "Angel will inspect screenshots." }).model, m.flash)
+  assert.equal(routed(ichor, { ...edit, done_means: "Inspect screenshots." }, small).model, astra)
+  assert.equal(routed(ichor, edit, { ...q, media: ["photo"] }).model, astra)
+  assert.equal(routed(ichor, { ...edit, title: "Do it", brief: "As discussed" }).model, astra)
+  assert.equal(routed(ichor, { ...scout, brief: "Review the whole codebase" }).model, astra)
+  assert.equal(routed(ichor, { ...edit, role: "repair" }).model, astra)
+  assert.equal(routed(ichor, { ...edit, retryMerge: { files: edit.files, questBranch: "q" } }).model, astra)
+  assert.equal(routed({ ...ichor, allowed: { party: [m.flash, cheap] } }, edit, { ...q, own: { party: cheap } }).model, cheap)
+  assert.equal(routed(ichor, edit, { ...q, files: ["src/auth.ts", ...edit.files] }).model, m.flash)
+  assert.equal(routed({ ...ichor, models: { ...ichor.models, party: m.flash }, allowed: { party: [astra] } }, { ...edit, files: ["src/auth.ts"] }).model, astra)
+  const bryta = (party: string): Project => ({
+    ...configured, name: "Bryta", models: { ...configured.models, party },
+    allowed: { party: [astra, strong, m.flash, cheap, API_FLASH, m.helium] },
+  })
+  const queued = { ...edit, rule: planned("R2").rule, model: m.helium, modelSource: "rule" as const }
+  for (const route of [cheap, m.flash, API_FLASH]) {
+    for (const party of [route, route + ":medium"]) {
+      const project = bryta(party)
+      const before = structuredClone(project)
+      for (const part of [edit, test, scout, queued, { ...edit, rule: planned("R3").rule }]) {
+        const actual = routed(part === queued ? { ...project, teach: [] } : project, part)
+        assert.equal(actual.model, party)
+        assert.equal(actual.modelSource, "automatic")
+        assert.equal(actual.rule, undefined)
+        assert.equal(actual.stands, undefined)
+        assert.doesNotMatch(actual.modelWhy ?? "", /limit|capacity/i)
+      }
+      assert.deepEqual(project, before)
+      const missing = { ...project, rule: "only" as const, servers: ["unknown"] }
+      assert("wait" in dispatchTask(missing, edit, q))
+    }
+  }
+  const saved = bryta(cheap + ":medium")
+  const only = { ...saved, allowed: { party: [saved.models.party] } }
+  assert.equal(routed({ ...saved, allowed: { party: [strong] }, teach: [] }, edit).model, saved.models.party)
+  assert.equal(routed(saved, queued).model, m.helium)
+  assert.equal(routed(saved, queued).modelSource, "rule")
+  assert.equal(routed(saved, { ...edit, rule: planned("R1").rule }).model, m.flash)
+  const explicit = routed(saved, queued, { ...q, own: { party: API_FLASH } })
+  assert.equal(explicit.model, API_FLASH)
+  assert.equal(explicit.modelSource, "owner")
+  assert.equal(routed(saved, edit, small).model, m.flash)
+  assert.equal(routed({ ...saved, teach: [] }, planned("R2")).model, astra)
+  assert.equal(routed(saved, planned("R3")).model, astra)
+  assert("wait" in dispatchTask({ ...bryta(API_FLASH), rule: "only", servers: ["direct"] }, edit, q))
+  for (const part of [
+    { ...edit, files: ["src/auth.ts"] }, { ...edit, brief: "Inspect a screenshot" },
+    { ...edit, role: "repair" as const }, { ...edit, retryMerge: { files: edit.files, questBranch: "q" } },
+  ]) {
+    const actual = routed(saved, part)
+    assert.equal(actual.model, astra)
+    assert.equal(actual.stands, undefined)
+    assert("wait" in dispatchTask(only, part, q))
+  }
+  assert.equal(routed(saved, edit, { ...q, media: ["photo"] }).model, astra)
+  assert.equal(routed(saved, { ...edit, role: "repair" }, small).model, astra)
+
+  const { overloaded } = await import("../../src/model-capacity.ts")
+  for (const event of ["quota", "capacity"]) {
+    if (event === "quota") spent(cheap, "429")
+    else overloaded(cheap)
+    const switched = routed(saved, edit)
+    assert.equal(switched.model, astra)
+    assert.equal(switched.stands?.why, "limit")
+    assert.equal(switched.modelWhy, saved.models.party + (event === "quota" ? " reached its limit." : " is at capacity.") + " Using " + astra + ".")
+    assert.equal(routed(bryta(API_FLASH), edit).model, API_FLASH)
+    const ask = { ...saved, fallback: "ask" as const }
+    assert("wait" in dispatchTask(ask, edit, q))
+    assert("wait" in dispatchTask({ ...saved, fallback: undefined }, edit, q))
+    assert.equal(routed(ask, edit, { ...q, instead: { party: strong } }).model, strong)
+    const restricted = dispatchTask(only, edit, { ...q, instead: { party: strong } })
+    assert("wait" in restricted && restricted.cause === (event === "quota" ? "limit" : "room"))
+    clearLimits()
+    assert.equal(routed(saved, edit).model, saved.models.party)
+  }
+  console.log("Bryta keeps each saved Flash route and effort across queued work, card changes and limit recovery.")
+  assert.deepEqual(pick(configured, "party", { wanted: m.flash }), { model: m.flash })
   spent(m.flash, "429")
+  assert.equal(routed(ichor, edit).model, astra)
+  assert("wait" in dispatchTask({ ...ichor, fallback: "ask" }, edit, q))
   assert.equal(routed(configured, planned("R1")).stands?.why, "limit")
   assert("wait" in pick(configured, "judge"))
   clearLimits()

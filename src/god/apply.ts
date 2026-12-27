@@ -1,5 +1,7 @@
+import { localNumber } from "../conversation-target.ts"
+import { mentioned, validSource, validTurn } from "./targets.ts"
 import { todoScope } from "./todo-review.ts"
-import { parseAnswers } from "../decide.ts"
+import { isOwnerNote, parseAnswers } from "../decide.ts"
 import { defaultZone, MAX_HABITS, setHabit } from "../habits.ts"
 import * as home from "../home.ts"
 import { alike } from "../leaders.ts"
@@ -16,6 +18,8 @@ import { checkWhen, readWhen, sayWhen } from "../when.ts"
 import { applyQuestChat } from "./apply-quest-chat.ts"
 import { applyQuestsAndSteers, pickupAnswer } from "./apply-quests.ts"
 import { consumeDeletion } from "./delete-quest.ts"
+import { automaticNotice, noticeId } from "./notices.ts"
+import { refinement } from "./refinement.ts"
 import { wish } from "./notes.ts"
 import { routineRequested, scheduleRequested } from "./schedule-request.ts"
 import {
@@ -226,16 +230,39 @@ export function applyStep(
   now = todoClock.now(),
 ): { left: Note[]; turn: RunTurn; follow?: FollowUp; nextNotes: Note[]; newlySaved: boolean; missWhy?: string; unhandled?: boolean } {
   const turn = cloneTurn(run, notes)
-  const allTurnNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
-  if (notes.some(m => m.questChat !== undefined) || allTurnNotes.some(m => m.questChat !== undefined)
-    || notes.some(m => !turn.notes.includes(m.id) && get("message", m.id)?.questChat !== undefined)) {
+  const original = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
+  const reject = () => {
+    const left = original.filter(m => m.project === p.id && m.note === "open")
+    return { left, turn, nextNotes: left, newlySaved: false, unhandled: true }
+  }
+  if (!original.length || !validTurn(p, turn) || original.some(m => !validSource(p, m))
+    || notes.some(m => m.project !== p.id || !turn.notes.includes(m.id))) return reject()
+  if (notes.some(m => m.questChat !== undefined) || original.some(m => m.questChat !== undefined)) {
     return applyQuestChat(p, notes, a, run, turn)
   }
-  const original = allTurnNotes.length ? allTurnNotes : notes
+  const source = original[0]
+  const prior = source && (source.todo || source.habit) ? get("message", noticeId(source.id)) : undefined
+  const pickupWake = source?.todo?.why === "now" && get("todo", source.todo.id)?.pickup
+  const notice = (prior || a.notice !== undefined) && !pickupWake
+    ? automaticNotice(p, notes, turn, a, prior) : undefined
+  if (notice) {
+    // Treat the notice as the sole answer. A replay can only finish settlement.
+    a = {
+      notes: [{ id: source!.id, became: "answer" }],
+      asks: notice.notice.kind === "request",
+      answers: prior ? prior.answers : a.answers,
+      ...(!prior && { read: a.read, save: a.save }),
+    }
+  } else if (prior || (a.notice !== undefined && !pickupWake)) {
+    const left = notes.filter(m => get("message", m.id)?.note === "open")
+    return { left, turn, nextNotes: left, newlySaved: false, unhandled: !!left.length }
+  }
+  notes = notes.map(m => original.find(o => o.id === m.id)!)
   const consumed = new Set<string>()
   // Match the whole reference. A foreign ID can end in a valid turn tag.
   // Only a unique tag printed beside a note can substitute for its full ID.
   const uniqueNote = (id: string, answer = false) => {
+    if (get("message", id) && !turn.notes.includes(id)) return undefined
     const matches = original.filter(m => id === m.id || id === tag(m.id) || (answer && id === `[${tag(m.id)}]`))
     return matches.length === 1 && !consumed.has(matches[0]!.id) ? matches[0] : undefined
   }
@@ -252,7 +279,7 @@ export function applyStep(
   for (const m of original) {
     const proposed = deletes.filter(s => s.note?.id === m.id).map(s => s.n)
     if (deletes.some(s => !s.note) && (original.length === 1 || /\bdelete\b/i.test(m.text))) proposed.push(undefined)
-    if (consumeDeletion(p, m, proposed)) consumed.add(m.id)
+    if (!notice && consumeDeletion(p, m, proposed)) consumed.add(m.id)
   }
   const notePool = original.filter(m => !consumed.has(m.id))
   if (consumed.size || deletes.length) {
@@ -293,7 +320,7 @@ export function applyStep(
       a = pickupAnswer(p, wake, turn, a, noteOf, previousQuestion)
     }
   }
-  const byNumber = (n: number) => all("quest").find(q => q.n === n && q.project === p.id)
+  const byNumber = (n: number) => localNumber(p.id, n)
   const reQuestOf = (m: Note) => {
     if (m.re?.quest) {
       const q = get("quest", m.re.quest)
@@ -321,19 +348,66 @@ export function applyStep(
   const authorOf = (m: Note) => m.todo ? todoOrigin(p, m).orig?.by : m.by
 
   const fallbackQuests = new Set<number>()
-  const said = list(a.notes, 100).flatMap(x => {
+  const classifications = list(a.notes, 100).flatMap(x => {
     if (typeof x?.id !== "string") return []
     const kind = typeof x.became === "string" ? x.became.split(":")[0]!.trim()
       : !Object.hasOwn(x, "became") && x.as === "answer" ? "answer" : ""
     const m = kind === "answer" ? uniqueNote(x.id, true) : noteOf(x.id)
     if (!m) return []
     let qn = Number(x.quest)
-    if (kind === "steer" && !byNumber(qn)) {
-      const rq = reQuestOf(m) ?? citeQuestOf(m)
+    if (kind === "steer" && (x.quest === undefined || qn === 0)) {
+      const typed = mentioned(m.text)
+      const rq = reQuestOf(m) ?? citeQuestOf(m) ?? (typed.length === 1 ? byNumber(typed[0]!) : undefined)
       if (rq) { qn = rq.n; fallbackQuests.add(rq.n) }
     }
     return [{ m, kind, quest: qn, why: clean(x.why, 300) }]
   })
+  // Zero is the historical "use my reply" marker. A supplied number or
+  // source ID that fails lookup must never trigger an implicit add instead.
+  const targetFits = (m: Note, n: number) => {
+    const direct = reQuestOf(m)
+    const cited = citeQuestOf(m)
+    const numbers = m.todo || m.habit || otherGodNote(m) ? [] : mentioned(m.text)
+    if (numbers.some(num => !byNumber(num))) return false
+    if (numbers.length && !numbers.includes(n)) return false
+    if (direct && direct.n !== n) return false
+    if (m.note === "open" && m.quest && byNumber(n)?.id !== m.quest) return false
+    if (cited && cited.n !== n) return false
+    return true
+  }
+  // Discard a conflicting model add when the same note independently
+  // proposes work and the owner's own words identify one local correction.
+  const redundant = new Set<typeof classifications[number]>()
+  const actions = list(a.steer, 20).filter(action => {
+    if (action?.do !== "add") return true
+    const m = noteOf(action.note), n = Number(action.quest)
+    if (!m || !isOwnerNote(m) || !byNumber(n) || targetFits(m, n)
+      || !classifications.some(s => s.m === m && s.kind === "quest")) return true
+    const request = refinement(m.text, [])
+    if (request.kind !== "target" || !byNumber(request.n) || !targetFits(m, request.n)) return true
+    for (const s of classifications) if (s.m === m && s.kind === "steer" && s.quest === n) redundant.add(s)
+    return false
+  })
+  const said = classifications.filter(s => !redundant.has(s))
+  for (const s of said) {
+    if (s.kind !== "steer" && s.kind !== "same" && s.kind !== "quest") continue
+    const explicit = reQuestOf(s.m) || citeQuestOf(s.m) || (!s.m.todo && !s.m.habit && !otherGodNote(s.m) && mentioned(s.m.text).length)
+    if (s.kind === "quest" && !(s.quest > 0)) continue
+    // With no source target, an unmatched model suggestion is still an
+    // ordinary wish. Duplicate local numbers are never a usable suggestion.
+    if (s.kind !== "steer" && !explicit && !all("quest").some(q => q.project === p.id && q.n === s.quest)) continue
+    if (!byNumber(s.quest) || !targetFits(s.m, s.quest)) return reject()
+    if (s.kind === "steer" && actions.length && !actions.some(x =>
+      (x?.note === undefined || noteOf(x.note) === s.m) && (Number(x?.quest) === s.quest || !Number(x?.quest)))) return reject()
+  }
+  for (const action of actions) {
+    const source = action?.note === undefined ? undefined : noteOf(action.note)
+    if (action?.note !== undefined && !source) return reject()
+    const n = Number(action?.quest)
+    const bound = source ? [source] : notePool
+    if (n > 0 && bound.length === 1 && !targetFits(bound[0]!, n)) return reject()
+    if (action?.quest !== undefined && n !== 0 && !byNumber(n) && said.some(s => s.kind === "steer" && bound.includes(s.m))) return reject()
+  }
   const wanted = list(a.quests, 25)
   const answerEntries = parseAnswers(a.answer)
   const readTargets = parseReadTargets(a.read)
@@ -365,7 +439,7 @@ export function applyStep(
   const namesNote = said.length > 0
     || wanted.some(q => list(q?.notes, 100).some(noteOf))
     || answerEntries.some(x => !!noteOf(x.note))
-    || list(a.steer, 20).some(s => !!noteOf(s?.note))
+    || actions.some(s => !!noteOf(s?.note))
   // An answer with a save, read, or to-do (or a final reply for already-closed notes) is still applied.
   if (!pickup && !namesNote && !hasSave && !readTargets.length && !hasTodo && (hasOpenNow || !reply)) {
     return { left: notes.filter(m => (get("message", m.id) ?? m).note === "open"), turn, nextNotes: notes, newlySaved: false, unhandled: true }
@@ -402,7 +476,7 @@ export function applyStep(
 
   const qs = applyQuestsAndSteers({
     p, first, notes, notePool, run, turn, said, wanted,
-    rawAnswer: a.answer, rawSteer: a.steer, fallbackQuests, readTargets, hasSave,
+    rawAnswer: a.answer, rawSteer: actions, fallbackQuests, readTargets, hasSave,
     trusted, pickup, followCapable, preClosed, closed,
     noteOf, byNumber, reQuestOf, questWords, joinQuestWords, authorOf, doneNote,
   })
@@ -517,7 +591,7 @@ export function applyStep(
   const incoming = turn.follow?.kind
   const afterRead = incoming === "read" || incoming === "read-refused"
   const afterRefusal = incoming === "save-refused" || incoming === "answer-only"
-  if (!pickup && followCapable && (afterRead || afterRefusal) && !reply && !readFailedWhy) {
+  if (!pickup && followCapable && (afterRead || afterRefusal) && !reply && !notice && !readFailedWhy) {
     const openAfter = notes.filter(m => !closed.has(m.id))
     return {
       left: openAfter,
@@ -538,10 +612,10 @@ export function applyStep(
   // Decision notices can also close notes as answers. Only collect the notes answered by this reply.
   const answered: Note[] = []
   const answerNote = (m: Note) => {
-    doneNote(m, "answer", undefined, undefined, reQuestOf(m)?.id ?? m.re?.quest)
+    doneNote(m, "answer", undefined, undefined, reQuestOf(m)?.id ?? citeQuestOf(m)?.id)
     if (m.from === "you" && !m.wake && !m.todo && !m.habit && !otherGodNote(m)) answered.push(m)
   }
-  if (!saveStrippedReply) {
+  if (!saveStrippedReply && !notice) {
     for (const s of said) {
       if (closed.has(s.m.id)) continue
       if (s.kind === "answer" && (reply || (turn.done.saved?.length ?? 0) > 0 || todoApplied > 0 || (turn.done.todos?.length ?? 0) > 0 || turn.refused.length > 0 || !!readFailedWhy || decideNotices.length > 0 || scheduleActivity || firstResults.length > 0)) {
@@ -589,20 +663,21 @@ export function applyStep(
       : replyText
 
   // A reply must never claim a save that did not happen, nor stand as an in-between "opening file..." reply.
-  const finalReply = clarify ? "Which quest should I update? Please give one quest number and the change." : unresolved ? question : readFailedWhy
+  const delivering = notice && !readFailedWhy && !newlyRefused.length ? notice : undefined
+  const finalReply = delivering ? delivering.text : clarify ? "Which quest should I update? Please give one quest number and the change." : unresolved ? question : readFailedWhy
     ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
     : decideStrippedReply || newlyRefused.length > 0
       ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
       : withFirstReply
 
-  const answers = asks && finalReply && finalReply === reply ? quickAnswers(a.answers) : []
+  const answers = asks && finalReply && (delivering || finalReply === reply) ? quickAnswers(a.answers) : []
 
   // What is said to another God, or because of it, is not for members who do not belong to that one.
   // What answers a to-do wake is only for the owner, never for members of a shared God.
   const otherGod = notePool.find(m => m.other)?.other
   const isPrivate = privateTurn(notePool)
   const privOpt = (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined
-  const replyId = previousQuestion?.id ?? `reply-${first.id}-${turn.started}`
+  const replyId = delivering?.id ?? previousQuestion?.id ?? `reply-${first.id}-${turn.started}`
   if ((finalReply || savedWithState.length) && !get("message", replyId)) {
     const savedReply = save("message", {
       id: replyId,
@@ -615,7 +690,8 @@ export function applyStep(
       ...(!decideStrippedReply && asks && theirs && { to: first.by }),
       ...(otherGod && { other: otherGod }),
       ...(todoTurn && { todoOnly: true }),
-      ...(isPrivate && { ownerOnly: true }),
+      ...(delivering && { notice: delivering.notice }),
+      ...((isPrivate || delivering) && { ownerOnly: true }),
       ...(!decideStrippedReply && answers.length > 0 && { answers }),
       ...(savedWithState.length && { saved: savedWithState }),
       at: Math.max(Date.now(), freshAt(p)),
@@ -630,6 +706,7 @@ export function applyStep(
       }
     }
   }
+  if (delivering && !closed.has(first.id)) doneNote(first, "answer")
   if (!asks && closed.size) releaseWishes(p.id, new Set([...closed].filter(id => !preClosed.has(id))))
   for (const m of qs.clarify) doneNote(m, "answer", undefined, finalReply)
   // Scan recovery must see the private question before it sees a closed wake.

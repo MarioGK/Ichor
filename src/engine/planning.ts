@@ -12,6 +12,7 @@ import { planProofProblems } from "../proving.ts"
 import { cutScope, keepProblem, scopeChange } from "../proof-scope.ts"
 import { questsWait } from "../shop.ts"
 import { lookOnly } from "../status.ts"
+import { WORKER_QUEUE } from "../status/shared.ts"
 import { all, get, remove, save } from "../store.ts"
 import { clockMayReplace, stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
@@ -31,41 +32,53 @@ import { attend, keepSlot, handleToolAsk, handleShorterAsking } from "./turn.ts"
 import { restOf, isRestChild, campaignSiblings, applySplit, readCut, applyCut } from "./cut.ts"
 import { canAutoCut } from "./hour.ts"
 import { buildOnBlockers, buildsOnWhy, holdBehind } from "./builds-on.ts"
-import { attemptKey, recoverWorker } from "./worker-start.ts"
+import { attemptKey, recoverWorker, workerSlot } from "./worker-start.ts"
 import { wakeQuest } from "../quests.ts"
+
+function planBlockers(q: Kept) {
+  if (q.anyway) {
+    const first = restOf(q)
+    return first ? [first] : []
+  }
+  const fromWords = !tasksOf(q).length && !q.replanned && !q.advice
+  return buildOnBlockers(q, { afterOnly: !fromWords }).filter(o => (q.after ?? []).includes(o.n) || !o.plan)
+}
 
 export async function planning(p: Project, q: Kept) {
   if (get("project", p.id)?.archived) return
   const B = branchOf(q)
   if (!q.leader) {
-    if (stepIsHeld(q, "leader")) return
+    if (q.state !== "planning" || q.resuming || stepIsHeld(q, "leader")) return
+    let token = q.workerStart?.token
     const adopt = (r: Awaited<ReturnType<typeof agent>>, had: number) => {
-      if ("wait" in r) return wait(q, r)
       const now = fresh(q)
-      if (now?.leader?.thread === r.thread) return
-      if (!now || now.leader || attemptKey(now) !== attemptKey(q)) return halt(r)
-      const leaderRun = hear(r, had)
+      if (!("wait" in r) && (now?.leader?.thread === r.thread || now?.threads?.includes(r.thread))) return
+      const pending = now?.workerStart
+      // A proven empty lookup clears its own intent before reporting the queue.
+      if (pending?.token !== token && (pending || !("wait" in r) || r.wait !== WORKER_QUEUE)) return
+      if (!now || !workerSlot(p, q).current() || planBlockers(now).length) {
+        if (!("wait" in r) && !pending && !token) return halt(r)
+        return
+      }
+      if (pending && (pending.key !== attemptKey(now) || (!("wait" in r) &&
+          (!token || pending.server !== r.server || pending.branch !== r.branch)))) return
+      if ("wait" in r) return wait(now, r)
+      const leaderRun = hear(r, pending?.had ?? had)
       if (get("project", p.id)?.archived || !move(q, { leader: leaderRun, workerStart: undefined, starts: (now.starts ?? 0) + 1, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, threads: withThread(now, r.thread), why: undefined }, ...closeWait(now), { what: "leader", who: now.hero, server: r.server, model: r.model, why: limitReason(p, now, "leader", r.model) })) return halt(r)
       const afterStart = fresh(q)
       if (afterStart && unheard(afterStart, leaderRun).length > 0) wakeQuest(q.id)
     }
-    if (q.workerStart) return adopt(await recoverWorker(p, q, q.workerStart), q.workerStart.had)
+    if (q.workerStart) {
+      if (planBlockers(q).length) return
+      return adopt(await recoverWorker(p, q, q.workerStart), q.workerStart.had)
+    }
     const existing = tasksOf(q)
     if (isLeftover(q) && !existing.length && questsWait() && Date.now() - q.at < 2 * LEFT.everyMs)
       return void wait(q, { wait: "Small things left over begin when no wish of a person waits for a workshop.", cause: "quest" })
     const doneTasks = existing.filter(t => t.state === "done")
     const keepBranch = !!q.replanned || !!q.advice || doneTasks.length > 0
-    const fromWords = !existing.length && !q.replanned && !q.advice
-    const first = restOf(q)
-    if (first && q.anyway) return void holdBehind(q, [first], { why: buildsOnWhy([first]) })
-    if (!q.anyway) {
-      // A quest that it builds on by name only has to have a plan: then this one is planned too, and is written the minute the other is live.
-      const blockers = buildOnBlockers(q, { afterOnly: !fromWords }).filter(o => (q.after ?? []).includes(o.n) || !o.plan)
-      if (blockers.length) {
-        holdBehind(q, blockers, { why: buildsOnWhy(blockers) })
-        return
-      }
-    }
+    const blockers = planBlockers(q)
+    if (blockers.length) return void holdBehind(q, blockers, { why: buildsOnWhy(blockers) })
     const waitedBeforePlan = !!q.behind?.length
     if (waitedBeforePlan) {
       const cleared = move(q, { behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, why: undefined }, ...closeWait(q))
@@ -114,7 +127,7 @@ fi`
     const maxParts = splitLimit(q.id, siblings)
     const allowCut = maxParts > 1 && !q.reviewOnly && !keepBranch && canCut({ ...q, isRest: isRestChild(q) }, doneTasks.length)
     const godNote = q.godNote?.step === "plan" ? q.godNote.text : undefined
-    const r = await agent(p, "leader", q.id, { title: t3.titles.leader(q, hero), base, had, branch: `${B}-plan-${starts}`, media: q.media, instead: q.instead, noteText: (q.words ?? []).join("\n"), forceWords: !!q.soundFailed?.leader,
+    const r = await agent(p, "leader", q.id, { onIntent: id => { token = id }, title: t3.titles.leader(q, hero), base, had, branch: `${B}-plan-${starts}`, media: q.media, instead: q.instead, noteText: (q.words ?? []).join("\n"), forceWords: !!q.soundFailed?.leader,
       message: files => keepBranch
         ? prompts.replan(p, q, { earlier: q.slow?.said, brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, questBranch: B, done: doneTasks, failed: existing.filter(t => t.state === "stuck"), left: existing.filter(t => t.state !== "done" && t.state !== "stuck"), startAt, siblings, autoCut: canAutoCut(q) })
         : prompts.leader(p, q, { earlier: q.slow?.said, on: buildOnBlockers(q), brief: brief(hero, q), remembered, godNote, tavern: tavernFor(p, q), files, siblings, maxParts, canCut: allowCut }) })

@@ -2,6 +2,7 @@
  * Pure rule for what needs the owner: work stands still until the owner answers, decides or repairs.
  * No store, no DOM; usable on the server and in the browser. Used by the page, icon badge, notifications and inbox.
  */
+import { secretQuestion } from "./ask-risk.ts"
 import { parseBlocks, plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
 import { quickAnswers } from "./quick-answer.ts"
@@ -33,10 +34,14 @@ export const inInbox = (n: Need) => n.kind === "question" && n.url.startsWith("/
 const inboxUrl = (id: string) => `/#inbox/${encodeURIComponent(id)}`
 
 export function settlesAsk(answer: Message, ask: Message, byId: ReadonlyMap<string, Message>): boolean {
-  if (answer.at <= ask.at || answer.project !== ask.project) return false
+  if (answer.project !== ask.project) return false
+  if (answer.projectAnswerTo) return answer.projectAnswerTo === ask.id
+  if (answer.at <= ask.at) return false
   const ref = answer.re?.message
+  if (answer.re?.project && answer.re.project !== ask.project) return false
   if (!ref || ref === ask.id) return true
   const other = byId.get(ref)
+  if (other && other.project !== ask.project) return false
   return other?.from !== "god" || other.asks !== true
 }
 
@@ -147,7 +152,9 @@ export function needsYou(
   now = Date.now(),
 ): boolean {
   const kind = questNeedKind(q, now)
-  return kind !== undefined && (!q.may || (kind !== "owner" && kind !== "question" && can(q, NEEDED[kind])))
+  if (!kind || !q.may) return !!kind
+  if (kind === "question") return shownQuestions(q, now).length > 0
+  return kind !== "owner" && can(q, NEEDED[kind])
 }
 
 function personAt(q: Quest): number {
@@ -163,7 +170,7 @@ function personAt(q: Quest): number {
 function questNeedAt(q: Quest, kind: QuestNeedKind, messageById?: Map<string, Message>): number {
   if (kind === "question") {
     const msg = q.help ? messageById?.get(`fix-${q.id}-${q.help.n}`) : undefined
-    return msg?.at ?? q.help?.case?.since ?? q.at
+    return (msg?.project === q.project ? msg.at : undefined) ?? q.help?.case?.since ?? q.at
   }
   const want = kind === "plan" ? "planned" : kind === "ready" ? "passed" : kind === "stuck" ? "stuck" : "waits"
   return q.events?.findLast(e => e.what === want)?.at ?? q.at
@@ -253,7 +260,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
   const messageById = new Map(x.messages.map(m => [m.id, m]))
   const tasks = x.tasks ?? []
 
-  const isArchivedPlace = (projectId: string) => Boolean(projectById.get(projectId)?.archived)
+  const isArchivedPlace = (projectId: string) => !projectById.has(projectId) || Boolean(projectById.get(projectId)?.archived)
   const isOwnerUser = (by?: string) => !by || by === "owner" || userById.get(by)?.role === "owner"
   const isPerson = (m: Message) =>
     m.from === "you" && !m.wake && !m.habit && !m.todo && !m.back && !(m.by && projectById.has(m.by))
@@ -277,9 +284,10 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
     }
 
     for (const q of x.quests) {
-      if (isArchivedPlace(q.project)) continue
+      const place = projectById.get(q.project)
+      if (isArchivedPlace(q.project) || (x.member && !place)) continue
       if (q.state !== "paused" && q.state !== "delivered" && q.state !== "stopped") {
-        if (!x.member) {
+        if (!x.member || (place?.projectOwner && q.may)) {
           for (const question of shownQuestions(q)) out.push(agentNeed(q, question, wsName(q.project)))
         }
         const ow = openWait(q)
@@ -291,7 +299,8 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       }
 
       const kind = questNeedKind(q)
-      if (!kind || !needsYou(q) || (x.member && kind === "question")) continue
+      if (!kind || !needsYou(q)) continue
+      if (x.member && (!q.may || kind === "question" || kind === "owner" || (kind === "ready" && !place?.projectOwner))) continue
       const isHelpCase = kind === "question" && CASE_STATES.has(q.state) && !!q.help?.case && q.help.state === "asked"
       const url = `/#w/${q.project}/quest/${q.id}`
       if (kind === "question" && !isHelpCase) continue
@@ -388,7 +397,8 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
     // Group person messages per chat in chronological order for fast settling & last-person checks.
     const personByChat = new Map<string, Message[]>()
     for (const m of x.messages) {
-      if (!isPerson(m) || messageById.get("status-" + m.id)?.from === "god") continue
+      const status = messageById.get("status-" + m.id)
+      if (!isPerson(m) || (!m.projectAnswerTo && status?.project === m.project && status.from === "god")) continue
       const ck = m.project
       const list = personByChat.get(ck)
       if (list) list.push(m)
@@ -401,7 +411,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
 
     for (const m of x.messages) {
       if (isArchivedPlace(m.project)) continue
-      if (x.member && m.ownerOnly) continue
+      if (x.member && (m.ownerOnly || !projectById.has(m.project))) continue
 
       // Unread failed person note
       if (isPerson(m) && m.note === "open" && m.state === "failed") {
@@ -431,7 +441,7 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       if (m.about) {
         if (x.member) continue
         const target = messageById.get(m.about)
-        if (!target || target.note !== "open" || target.state === "failed") continue
+        if (!target || target.project !== m.project || target.note !== "open" || target.state === "failed") continue
         if (isArchivedPlace(target.project)) continue
         const prev = waitsByNote.get(m.about)
         if (!prev) {
@@ -448,10 +458,10 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       const fresh = projectById.get(m.project)?.fresh?.at(-1)?.at
       if (fresh !== undefined && m.at < fresh) continue
       const chatPeople = personByChat.get(m.project) ?? []
-      // What the God asks a member waits for that member. What it asks the owner is answered only by the owner.
+      // What the God asks a member waits for that member. A scoped answer remains accepted across role changes.
       const to = m.to && !isOwnerUser(m.to) ? m.to : undefined
-      if (to !== x.member) continue
-      if (chatPeople.some(o => settlesAsk(o, m, messageById) && (to ? o.by === to : isOwnerUser(o.by)))) continue
+      if (to ? to !== x.member : x.member && !projectById.get(m.project)?.projectOwner) continue
+      if (chatPeople.some(o => settlesAsk(o, m, messageById) && (to ? o.by === to : o.projectAnswerTo === m.id || isOwnerUser(o.by)))) continue
 
       const ws = wsName(m.project)
       const parsed = parseBlocks(m.text, { brackets: true })
@@ -474,8 +484,9 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       }
       const title = clipWord(head ? `${ws}: ${head}` : `${ws}: question for you`, TITLE_MAX)
       const body = clipWord(bodyText, BODY_MAX)
-      const url = x.member ? `/#w/${m.project}/chat/${m.id}` : inboxUrl(m.id)
-      const answers = quickAnswers(m.answers).map((label): NeedAnswer => ({ label, do: "say", text: label }))
+      const url = x.member && to ? `/#w/${m.project}/chat/${m.id}` : inboxUrl(m.id)
+      const secret = secretQuestion({ about: "other", parts: [{ text: m.text, choices: m.answers ?? [] }] })
+      const answers = (secret ? [] : quickAnswers(m.answers)).map((label): NeedAnswer => ({ label, do: "say", text: label }))
 
       out.push({
         key: `ask:${m.id}`, kind: "question", at: m.at, project: m.project, message: m.id,

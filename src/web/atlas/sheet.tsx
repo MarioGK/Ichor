@@ -149,6 +149,7 @@ export type AtlasSheetViewProps = {
   open: boolean
   offline?: boolean
   owner?: boolean
+  projectOwner?: boolean
   error?: string
   canClose: boolean
   onClose: () => void
@@ -442,7 +443,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
   growthPanel,
   open,
   offline,
-  owner,
+  owner, projectOwner,
   error,
   canClose,
   onClose,
@@ -458,9 +459,9 @@ export const AtlasSheetView = memo(function AtlasSheetView({
   if (!data) return null
 
   const placeId = sheetPlaceAttr(data)
-  const canAnswer = data.kind === "quest" && owner && !data.archived
+  const canAnswer = data.kind === "quest" && (owner || projectOwner) && !data.archived
     && !["delivered", "stopped", "paused"].includes(data.quest.state)
-  const help = canAnswer && hasHelpAnswer(data.quest)
+  const help = owner && canAnswer && hasHelpAnswer(data.quest)
   const questions = canAnswer ? shownQuestions(data.quest) : []
   const answering = help || questions.length > 0
   const isNeeds =
@@ -501,7 +502,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
 
     <header className="atlas-sheet-head">
       <div className="atlas-sheet-meta">
-        {data.kind === "question" && owner &&
+        {data.kind === "question" && (owner || projectOwner) &&
           <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">Question from {data.workspace}</h2>}
         {data.kind === "city" && <>
           {cityCountLine && (
@@ -577,7 +578,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
     </header>
 
     <div key={placeId} className="atlas-sheet-body">
-      {data.kind === "question" && owner && <GodQuestion note={data.note} connected={!offline} />}
+      {data.kind === "question" && (owner || projectOwner) && <GodQuestion note={data.note} connected={!offline} />}
       {data.kind === "city" && <>
         <h2 ref={headingRef} tabIndex={-1} className="atlas-sheet-title">{data.city.name}</h2>
         <CityPanel
@@ -655,7 +656,7 @@ export const AtlasSheetView = memo(function AtlasSheetView({
                   <span className="atlas-citadel-stuck-you">{angelCopy(status.you)}</span>
                 </button>
                 <div className="atlas-citadel-stuck-acts">
-                  {owner && !data.archived && (hasHelpAnswer(quest) || shownQuestions(quest).length > 0) ? (
+                  {!data.archived && ((owner && hasHelpAnswer(quest)) || ((owner || projectOwner) && shownQuestions(quest).length > 0)) ? (
                     <Button kind="you" size="sm" className="atlas-need-act" onClick={() => onSelectQuest(quest.id)}>Answer</Button>
                   ) : !data.archived && status.act && (
                     <Button

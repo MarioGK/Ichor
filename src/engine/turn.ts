@@ -6,7 +6,7 @@ import { hasUnreadAsk, hear } from "../ask.ts"
 import { createAskRunner, type AttendTarget } from "../ask-run.ts"
 import { hasSplit } from "../campaign.ts"
 import { cleanPath, touches } from "../leaders.ts"
-import { all, get, remove, save } from "../store.ts"
+import { all, get, taskForQuest, remove, save } from "../store.ts"
 import * as t3 from "../t3.ts"
 import { joinAllWhy, pickRiders, rideWhy, type Car } from "../train.ts"
 import { turns, turnWhy, type Clash } from "../turn.ts"
@@ -83,7 +83,13 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
       if (target.who === "leader") return "tasks" in a || "waits" in a || !!hasSplit(a)
       return typeof a[target.who === "judge" ? "passed" : "done"] === "boolean"
     },
-    paused: () => quest()?.state === "paused",
+    paused: () => {
+      if (quest()?.state === "paused") return true
+      if (target.who !== "task") return false
+      // Do not send a missing-answer prompt while verifying a possible stop.
+      const recovery = (taskForQuest(target.questId, target.taskId) as KeptTask | undefined)?.providerRecovery
+      return !!recovery && (recovery.phase !== "waiting" || !!recovery.stop)
+    },
     keep: next => {
       const q = quest()
       if (!q) return false
@@ -94,7 +100,7 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
         save("quest", { ...q, [target.who]: cur.heard === undefined ? next : hear(next, cur.heard) } as Kept)
         return true
       }
-      const t = get("task", target.taskId) as KeptTask | undefined, key = target.who === "task" ? "run" : "check"
+      const t = taskForQuest(target.questId, target.taskId) as KeptTask | undefined, key = target.who === "task" ? "run" : "check"
       const cur = t?.[key]
       if (at !== "working" || t?.state !== "running" || !cur || !unchanged(cur, r)) return false
       save("task", { ...t, [key]: cur.heard === undefined ? next : hear(next, cur.heard) } as KeptTask)

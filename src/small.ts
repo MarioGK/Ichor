@@ -122,6 +122,7 @@ export const ICHOR_ENGINE_PATHS: ReadonlySet<string> = new Set([
   "src/unpack.ts",
   "src/task-dispatch.ts",
   "src/task-routing.ts",
+  "src/flash-work.ts",
   "src/task-routing-match.ts",
   "src/together.ts",
   "src/tryout.ts",

@@ -228,7 +228,17 @@ function Journey({
       return <Traveler key={member.key} avatar={role === "builder" ? builder++ : avatar} role={role} seed={outfit(member.key)} />
     })}
     {party.workers.length > 6 && <b aria-hidden="true">{party.workers.length}</b>}
-    <span className="atlas-party-tag" aria-hidden="true">#{party.n} {pct}%</span>
+    <span
+      className="atlas-journey-label"
+      data-motion-caption="party"
+      data-quest={id}
+      data-tone={party.needs ? "you" : held ? "wait" : moving ? "run" : "calm"}
+      aria-hidden="true"
+    >
+      <span className="atlas-party-tag">#{party.n} {pct}%</span>
+      <span className="atlas-journey-title">{party.title}</span>
+      <span className="atlas-journey-meta">{party.hero} · {party.status}</span>
+    </span>
     {open && (
       <PartyDetail
         projectId={projectId}

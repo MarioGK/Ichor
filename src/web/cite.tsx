@@ -1,5 +1,6 @@
 /** Cited passages: sources (`data-cite`), page-wide selection listener, chips with comments, sent cite cards, and `openCite`.
  *  Kept free of chat internals so other pages (quest pages, findings, tasks, changes) reuse the same parts directly. */
+import { readerKey } from "./reply-draft.ts"
 import { where } from "./where.ts"
 import { useEffect, useLayoutEffect, type ComponentProps, useRef, useSyncExternalStore } from "react"
 import { cut, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, standsInMarkdown } from "../cite.ts"
@@ -248,20 +249,22 @@ export function requestComposerFocus(chat: string) {
 const EMPTY_CITES: DraftCite[] = []
 
 function readCiteBox(chat: string): DraftCite[] {
-  let list = citeBoxes.get(chat)
+  const key = readerKey(chat)
+  let list = citeBoxes.get(key)
   if (!list) {
     try {
-      list = parseDraftCites(JSON.parse(localStorage.getItem(`cites ${chat}`) ?? "[]"), makeId)
+      list = parseDraftCites(JSON.parse(localStorage.getItem(`cites ${key}`) ?? "[]"), makeId)
     } catch {
       list = []
     }
-    citeBoxes.set(chat, list)
+    citeBoxes.set(key, list)
   }
   return list
 }
 
 function writeCiteBox(chat: string, list: DraftCite[]) {
-  citeBoxes.set(chat, list)
+  const key = readerKey(chat)
+  citeBoxes.set(key, list)
   try {
     if (list.length) {
       const safe = list.map(c => {
@@ -273,9 +276,9 @@ function writeCiteBox(chat: string, list: DraftCite[]) {
           ...(cleanNote !== undefined && cleanNote !== "" ? { note: cleanNote } : { note: undefined }),
         }
       })
-      localStorage.setItem(`cites ${chat}`, JSON.stringify(safe))
+      localStorage.setItem(`cites ${key}`, JSON.stringify(safe))
     } else {
-      localStorage.removeItem(`cites ${chat}`)
+      localStorage.removeItem(`cites ${key}`)
     }
   } catch {}
   emitCiteStore()

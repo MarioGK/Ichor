@@ -22,9 +22,11 @@ import { clock, mark, questPath } from "../ui.tsx"
 import { WentLine } from "../voice-message.tsx"
 import { foldStats, hashSigil } from "./chat/helpers.ts"
 import { Attachment } from "./chat/needs-bar.tsx"
+import { NoticeBanner, NoticeQuestLink, resolveNoticeQuest } from "./chat/notice.tsx"
 import { MessageOutcome, SavedLine, useInside } from "./chat/status-lines.tsx"
 import { ChatView } from "./chat/view.tsx"
 import { Glyph, SigilFrame, Tag } from "./kit.tsx"
+import { GodQuestion } from "./god-question.tsx"
 import { QuestionCard } from "./question.tsx"
 import chatCss from "./chat.css" with { type: "text" }
 import { injectStyleOnce } from "../style-once.ts"
@@ -133,13 +135,19 @@ export const Message = memo(function Message({
   const fromProject = projects.find(p => p.id === m.by)
   const mine = !fromProject && isMine(m, meId, users)
   const author = fromProject ? `The God of ${fromProject.name}` : god ? "God" : user?.name ?? "Somebody"
-  const quest = m.quest ? quests.find(q => q.id === m.quest) : undefined
-  const agentQuestion = m.question && quest ? quest.questions?.find(x => x.id === m.question) : undefined
+  const quest = m.quest ? quests.find(q => q.id === m.quest && q.project === m.project) : undefined
+  const agentQuestion = m.question && quest && (!quest.may || projects.some(p => p.id === quest.project && p.projectOwner)) ? quest.questions?.find(x => x.id === m.question) : undefined
   const isAsk = god && !!m.asks && (!agentQuestion || agentQuestion.state === "open")
+  const notice = god && !agentQuestion && !m.suggest && m.notice ? m.notice : undefined
+  const noticeQuest = notice ? resolveNoticeQuest(notice, m.project, quests) : undefined
+  const linkedQuest = notice
+    ? (notice.quest ? noticeQuest : (quest && quest.project === m.project ? quest : undefined))
+    : quest
+  const scopedAsk = isAsk && !guest && needsAnswer && !m.question && projects.some(p => p.id === m.project && p.projectOwner && !p.archived)
   const ownerAsk = isAsk && !agentQuestion && !m.to && !needsAnswer && users.find(u => u.id === meId)?.role === "guest"
   const byId = ownerAsk && messages ? new Map(messages.map(msg => [msg.id, msg])) : undefined
   const waitsForOwner = ownerAsk && !(byId && messages?.some(o => o.from === "you"
-    && users.find(u => u.id === o.by)?.role === "owner" && settlesAsk(o, m, byId)))
+    && (o.projectAnswerTo === m.id || users.find(u => u.id === o.by)?.role === "owner") && settlesAsk(o, m, byId)))
 
   const fold = useMemo(() => {
     if (m.suggest || !m.text) return { shouldFold: false, preview: "", extraLines: 0, extraWords: 0 }
@@ -175,18 +183,19 @@ export const Message = memo(function Message({
   }
 
   const isFolded = canToggle && !expanded
-  const showAuthor = !mine && (!follows || isAsk)
+  const showAuthor = !mine && (!follows || isAsk || !!notice)
   const msgCite = !m.suggest && m.text
     ? citeAttr({ message: m.id, sourceAt: m.at, project: m.project, where: mine ? "You" : author, from: god ? "god" : "you" })
     : {}
-  const showBody = isAsk || !!m.suggest || !!m.text || !!m.media?.length
+  const showBody = !(m.question && quest?.may && !agentQuestion) && (isAsk || !!notice || !!m.suggest || !!m.text || !!m.media?.length)
 
   return (
     <div
       className="gchat-msg"
       data-from={mine ? "me" : god || fromProject ? "god" : "them"}
-      data-follows={follows && !isAsk ? "true" : undefined}
+      data-follows={follows && !isAsk && !notice ? "true" : undefined}
       data-asks={isAsk ? "true" : undefined}
+      data-notice={notice?.kind}
       data-needs-answer={needsAnswer ? "true" : undefined}
     >
       {showAuthor && (
@@ -204,7 +213,19 @@ export const Message = memo(function Message({
       {!!m.cites?.length && <MessageCites cites={m.cites} messages={messages} projectId={m.project} />}
       {showBody && (
         <div className="gchat-msg-body">
-          {isAsk && !agentQuestion && (
+          {notice ? (
+            <NoticeBanner
+              notice={notice}
+              isAsk={isAsk && !agentQuestion}
+              needsAnswer={needsAnswer}
+              waitsForOwner={waitsForOwner}
+              replyAction={isAsk && !agentQuestion && needsAnswer && onReplyAsk ? (
+                <button type="button" className="gchat-ask-reply" onClick={e => { feel("open", { el: e.currentTarget }); onReplyAsk(m) }}>
+                  Reply
+                </button>
+              ) : undefined}
+            />
+          ) : isAsk && !agentQuestion && !scopedAsk && (
             <div className="gchat-ask-banner">
               <span className="gchat-ask-label">
                 <Glyph name="you" size={12} />
@@ -231,7 +252,7 @@ export const Message = memo(function Message({
                 onAnswerQuestion ? onAnswerQuestion(quest.id, questionId, text) : order("answer", { quest: quest.id, question: questionId, text })
               }
             />
-          ) : m.suggest ? (
+          ) : scopedAsk ? <GodQuestion note={m} connected={connected ?? false} /> : m.suggest ? (
             <SuggestionCard m={m} />
           ) : m.text ? (
             <>
@@ -296,12 +317,16 @@ export const Message = memo(function Message({
           <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} mine={mine} />
         </p>
       )}
-      {god && ((!agentQuestion && quest) || (!guest && m.turn && m.project)) && (
+      {god && ((notice ? (!guest && !!linkedQuest) : (!agentQuestion && !!quest)) || (!guest && inside && m.turn && m.project)) && (
         <p className="gchat-msg-meta">
-          {!agentQuestion && quest && (
-            <a className="gchat-sign" href={guest ? undefined : `#${questPath(quest)}`}>
-              <span>{guest ? quest.title : `Quest ${quest.n}: ${quest.title}`}</span>
-            </a>
+          {notice ? (
+            !guest && linkedQuest && <NoticeQuestLink quest={linkedQuest} />
+          ) : (
+            !agentQuestion && quest && (
+              <a className="gchat-sign" href={guest ? undefined : `#${questPath(quest)}`}>
+                <span>{guest ? quest.title : `Quest ${quest.n}: ${quest.title}`}</span>
+              </a>
+            )
           )}
           {!guest && inside && m.turn && m.project && (
             <a className="agent-open quiet-open gchat-agent-link" href={godTurnHref(m.project, m.turn)}>Open</a>
