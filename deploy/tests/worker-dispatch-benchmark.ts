@@ -268,9 +268,8 @@ try {
         goal: `Measure worker dispatch (${scenario.id})`,
         state: "working",
         round: 1,
-        began: now,
         at: now,
-      } satisfies Quest & { began: number })
+      } satisfies Quest)
       questIds.push(qid)
       questsByIndex.set(qi, q)
     }
