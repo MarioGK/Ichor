@@ -18,6 +18,8 @@ process.env.ICHOR_TEST = "1"
 delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 try {
+  // Load the engine through its entry point before part.ts enters the threads/turn cycle.
+  await import("../../src/quests.ts")
   const { byAgent } = await import("../../src/servers.ts")
   const { save } = await import("../../src/store.ts")
   const { look } = await import("../../src/t3.ts")
