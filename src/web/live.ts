@@ -8,6 +8,7 @@ import type { AgentJoinEntry } from "../agents.ts"
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult, SaveResult } from "../home.ts"
 import type { Hit } from "../search.ts"
 import type { SkillsView } from "../skills.ts"
+import { canAnswerQuest, openGodQuestion, questionVersion } from "./decisions.ts"
 import { isOwner } from "../rights.ts"
 import { hide } from "../secret.ts"
 import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
@@ -129,6 +130,10 @@ export const useLiveStore = answerView(createStore<LiveStore>((_set, get, api) =
 export const liveSnapshot = () => useLiveStore.getState().snap
 /** The quests as last heard, also when the page has not drawn them yet. */
 export const questsHeard = () => maps.quest.values()
+// Effects can arrive before the next React snapshot is published.
+export const projectHeard = (id: string) => maps.project.has(id)
+export const questHeard = (id: string) => maps.quest.get(id)
+export const leaderHeard = (id: string) => maps.leader.get(id)
 export const onLive = (f: () => void) => useLiveStore.subscribe((s, prev) => { if (s.snap !== prev.snap) f() })
 export const useLive = () => useLiveStore(s => s.snap)
 export const useLiveSlice = <T>(selector: (s: State) => T): T => useLiveStore(useShallow(selector))
@@ -333,7 +338,15 @@ holds.add(() => !!activeAnswer())
 attach(payload => {
   if (ws?.readyState !== 1) return false
   try { ws.send(JSON.stringify(payload)); return true } catch { return false }
-}, notice)
+}, notice, item => {
+  // A hello replaces the maps before React receives its next snapshot.
+  const note = maps.message.get(item.re?.message ?? "")
+  if (!note || !liveMe || liveMe.id !== item.person || note.project !== item.target.project ||
+      item.re?.question !== questionVersion(note)) return "stale"
+  const sent = maps.message.get(item.id)
+  if (sent?.from === "you" && sent.project === note.project && sent.re?.message === note.id) return "sent"
+  return openGodQuestion(liveMe, [...maps.project.values()], [...maps.user.values()], [...maps.message.values()], note) ? "open" : "stale"
+})
 
 function take(m: Incoming, ready?: () => void) {
   const cur = useLiveStore.getState()
@@ -548,6 +561,17 @@ function clean(name: string, x: object) {
 
 /** Sends an order. False when there is no connection, so that the caller keeps what was written. */
 export function order(name: string, x: object = {}) {
+  const action = x as { id?: string; what?: string; quest?: string; question?: string }
+  if (name === "answer") {
+    const quest = maps.quest.get(action.quest ?? "")
+    if (!canAnswerQuest(liveMe, quest && maps.project.get(quest.project), quest, action.question)) return false
+  }
+  if (name === "quest" && action.what === "push") {
+    const quest = maps.quest.get(action.id ?? "")
+    const project = quest && maps.project.get(quest.project)
+    if (!liveMe || !quest || quest.state !== "push?" || quest.wants || !project || project.archived ||
+        !(isOwner(liveMe) || (liveMe.role === "member" && project.projectOwner && quest.may?.includes("push")))) return false
+  }
   const quiet = QUIET_ORDERS.has(name)
   if (ws?.readyState !== 1) { if (!quiet) wrong("Ichor is not connected right now. Nothing was sent."); return false }
   if (!quiet) wrong("")

@@ -56,6 +56,7 @@ const EXTRA_KNOWN_DIRS: readonly string[] = [
   ".gemini/skills",
   ".gemini/antigravity/skills",
   ".gemini/antigravity-cli/skills",
+  ".opencode/skills",
   ".config/opencode/skills",
   ".config/opencode/skill",
 ]
@@ -84,7 +85,7 @@ export const skillsTiming = {
 
 export type SkillOn = {
   server: string
-  state: "same" | "different" | "missing" | "waiting" | "not-allowed" | "unknown"
+  state: "same" | "different" | "missing" | "waiting" | "unknown"
   ours: boolean
   by?: string
   hash?: string
@@ -95,7 +96,6 @@ export type SkillRow = {
   name: string
   description: string
   library: boolean
-  to?: "own" | "rented"
   accepted: boolean
   waiting?: { hash: string; who: string; why: string; at: number; changed: boolean }
   bad?: string
@@ -111,15 +111,12 @@ export type SkillsView = {
   skills: SkillRow[]
 }
 
-export type SkillTarget = "own" | "rented"
-
 // --- Private store: `skills_accepted` ---
 
 type AcceptedRow = {
   name: string
   hash: string
   commit_sha: string
-  target: SkillTarget
   files_json: string
   description: string
   at: number
@@ -131,7 +128,6 @@ type AcceptedSkill = {
   name: string
   hash: string
   commit: string
-  to: SkillTarget
   files: homeFolder.LibraryFile[]
   description: string
   at: number
@@ -148,12 +144,12 @@ function acceptedFiles(row: AcceptedRow): homeFolder.LibraryFile[] {
   })
 }
 
+// Legacy rows may have a target field. Acceptance now applies to every worker.
 function decodeAccepted(row: AcceptedRow): AcceptedSkill {
   return {
     name: row.name,
     hash: row.hash,
     commit: row.commit_sha,
-    to: row.target,
     get files() { return acceptedFiles(row) },
     description: row.description,
     at: row.at,
@@ -182,19 +178,18 @@ function allAccepted(): Map<string, AcceptedSkill> {
   return map
 }
 
-function saveAccepted(name: string, hash: string, commit: string, to: SkillTarget, files: readonly homeFolder.LibraryFile[], description: string) {
+function saveAccepted(name: string, hash: string, commit: string, files: readonly homeFolder.LibraryFile[], description: string) {
   acceptedTable.set(name, {
     name,
     hash,
     commit_sha: commit,
-    target: to,
     files_json: encodeFiles(files),
     description,
     at: Date.now(),
   })
 }
 
-// --- Hashing, binary detection, and USTAR tar builder ---
+// --- Hashing, binary detection, and tar builder ---
 
 /** Canonical SHA-256 over all file paths (byte-sorted), executable bits, and file bytes. Matches far-side `hash_dir`. */
 export function skillHash(files: readonly { path: string; data: Uint8Array; exec?: boolean }[]): string {
@@ -231,7 +226,7 @@ function parseDescriptionFromHead(name: string, headText: string): string {
   return m ? m[1]!.trim().replace(/^['"]|['"]$/g, "").slice(0, 1024) : ""
 }
 
-/** Pure-TypeScript POSIX USTAR tar encoder for a skill's files (supports binary data, subdirs, and 0755/0644 modes). */
+/** POSIX tar encoder with pax extended paths for a skill's files (supports binary data, subdirs, and 0755/0644 modes). */
 function makeTar(files: readonly homeFolder.LibraryFile[]): Uint8Array {
   const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
   const chunks: Uint8Array[] = []
@@ -245,31 +240,19 @@ function makeTar(files: readonly homeFolder.LibraryFile[]): Uint8Array {
     buf[offset + len - 1] = 0
   }
 
-  for (const f of sorted) {
+  function entry(path: string, data: Uint8Array, mode: number, type: "0" | "x") {
     const hdr = new Uint8Array(512)
-    let namePart = f.path
-    let prefixPart = ""
-    if (Buffer.byteLength(f.path, "utf8") > 100) {
-      const slash = f.path.lastIndexOf("/")
-      if (slash > 0 && slash <= 155 && f.path.length - slash - 1 <= 100) {
-        prefixPart = f.path.slice(0, slash)
-        namePart = f.path.slice(slash + 1)
-      } else {
-        throw new Error(`Skill file path too long for tar: ${f.path}`)
-      }
-    }
-    writeStr(hdr, 0, 100, namePart)
-    writeOct(hdr, 100, 8, f.exec ? 0o755 : 0o644)
+    writeStr(hdr, 0, 100, path)
+    writeOct(hdr, 100, 8, mode)
     writeOct(hdr, 108, 8, 0)
     writeOct(hdr, 116, 8, 0)
-    writeOct(hdr, 124, 12, f.data.byteLength)
+    writeOct(hdr, 124, 12, data.byteLength)
     writeOct(hdr, 136, 12, 0)
     hdr.fill(0x20, 148, 156)
-    hdr[156] = 0x30 // '0' regular file
+    hdr[156] = type.charCodeAt(0)
     writeStr(hdr, 257, 6, "ustar")
     hdr[262] = 0
     writeStr(hdr, 263, 2, "00")
-    if (prefixPart) writeStr(hdr, 345, 155, prefixPart)
 
     let sum = 0
     for (let i = 0; i < 512; i++) sum += hdr[i]!
@@ -279,12 +262,25 @@ function makeTar(files: readonly homeFolder.LibraryFile[]): Uint8Array {
     hdr[155] = 0x20
 
     chunks.push(hdr)
-    if (f.data.byteLength > 0) {
-      const paddedLen = Math.ceil(f.data.byteLength / 512) * 512
+    if (data.byteLength > 0) {
+      const paddedLen = Math.ceil(data.byteLength / 512) * 512
       const dataBlock = new Uint8Array(paddedLen)
-      dataBlock.set(f.data, 0)
+      dataBlock.set(data, 0)
       chunks.push(dataBlock)
     }
+  }
+
+  for (const f of sorted) {
+    if (Buffer.byteLength(f.path) > 100) {
+      // A POSIX pax path overrides the following header's short name. The
+      // record length includes its own decimal digits, the space and newline.
+      const field = ` path=${f.path}\n`
+      const bytes = Buffer.byteLength(field)
+      let length = bytes + 1
+      while (length !== bytes + String(length).length) length = bytes + String(length).length
+      entry("PaxHeader", Buffer.from(length + field), 0o644, "x")
+    }
+    entry(f.path, f.data, f.exec ? 0o755 : 0o644, "0")
   }
   chunks.push(new Uint8Array(1024)) // End-of-archive two zero blocks
   const total = chunks.reduce((n, c) => n + c.byteLength, 0)
@@ -451,6 +447,7 @@ type ServerSkillInfo = {
   hash?: string
   ours: boolean
   tampered?: boolean
+  conflict?: boolean
   by?: string
   description?: string
   places: string[]
@@ -479,7 +476,7 @@ const retryAfter = new Map<string, number>()
 const decisions = skillDispatch()
 const listeners = new Set<() => void>()
 
-/** Subscribe to changes in skill view state (acceptance, targets, scans, brings, library updates). */
+/** Subscribe to changes in skill view state (acceptance, scans, brings, library updates). */
 export const listenSkills = (f: () => void) => (listeners.add(f), () => void listeners.delete(f))
 
 function notifySkills() {
@@ -505,7 +502,7 @@ function reconcileRemovedFromLibrary() {
     }
   }
   if (removedAny) {
-    markAllServersForBring()
+    markAllServersForBring(true)
     notifySkills()
   }
 }
@@ -523,14 +520,16 @@ function markAllServersForBring(immediate = false) {
 function serverNeedsBring(server: Server, scan: ServerScanState): boolean {
   if (!isLibraryReady()) return false
   if (scan.unfinished.size) return true
-  const desired = desiredForServer(server)
+  const desired = desiredSkills()
   for (const [name, rec] of scan.ichor) {
     const want = desired.get(name)
     const info = scan.skills.get(name)
     if (!want || rec.hash !== want.hash || !info || !info.ours || info.tampered) return true
   }
   for (const name of desired.keys()) {
-    if (!scan.ichor.has(name) && !scan.lockBy.has(name) && !scan.anyPresent.has(name)) return true
+    if (scan.ichor.has(name) || scan.lockBy.has(name)) continue
+    // A foreign entry blocks writes, but a dangling link alone cannot supply a skill at startup.
+    if (!scan.anyPresent.has(name) || (server.rented?.state === "making" && !scan.skills.has(name))) return true
   }
   return false
 }
@@ -658,6 +657,7 @@ function parseScanOutput(out: string, full: boolean, prev?: ServerScanState): Se
       ...(diskHash && { hash: diskHash }),
       ours,
       ...(tampered && { tampered: true }),
+      conflict: list.some(entry => entry.realPath !== list[0]!.realPath),
       ...(by && { by }),
       ...(description && { description }),
       places,
@@ -680,10 +680,14 @@ function parseScanOutput(out: string, full: boolean, prev?: ServerScanState): Se
 // have been reused by the time a slow command returns.
 type CurrentServer = () => Server
 
-function currentServer(id: string, removed: AbortSignal, making = false): CurrentServer {
+function currentServer(id: string, removed: AbortSignal, requested?: Server): CurrentServer {
+  const expected = requested ?? get("server", id)
   return () => {
     const s = get("server", id)
-    if (!s || removed.aborted || !(canLoopTouch(s) || (making && s.rented?.state === "making"))) {
+    if (!s || !expected || removed.aborted || s.ssh !== expected.ssh ||
+        !!s.rented !== !!expected.rented || s.rented?.instance !== expected.rented?.instance ||
+        s.rented?.project !== expected.rented?.project || s.rented?.key !== expected.rented?.key ||
+        !(canLoopTouch(s) || (requested?.rented?.state === "making" && s.rented?.state === "making"))) {
       throw new Error("This server is no longer available.")
     }
     return s
@@ -754,23 +758,37 @@ async function checkServer(id: string, check: Check, removed: AbortSignal) {
 
 // --- Bringing accepted skills to one server ---
 
-function desiredForServer(server: Server): Map<string, AcceptedSkill> {
+function safeFiles(name: string, files: homeFolder.LibraryFile[]) {
+  return !looksSecret(name) && files.some(f => f.path === "SKILL.md") && files.every(f =>
+    homeFolder.validReadPath(`skills/${name}/${f.path}`) &&
+    !looksSecret(f.path) && !looksSecret(Buffer.from(f.data).toString("utf8")))
+}
+
+function desiredSkills(): Map<string, AcceptedSkill> {
   const lib = homeFolder.library()
   const out = new Map<string, AcceptedSkill>()
   for (const acc of allAccepted().values()) {
-    if (!lib.skills.has(acc.name)) continue
-    if (server.rented && acc.to !== "rented") continue
-    out.set(acc.name, acc)
+    if (!lib.skills.has(acc.name) || !/^[a-f0-9]{7,64}$/.test(acc.commit)) continue
+    // A newer HEAD can still be waiting. Validate the accepted snapshot itself.
+    const files = acc.files
+    if (!safeFiles(acc.name, files) || skillHash(files) !== acc.hash) continue
+    out.set(acc.name, { ...acc, files })
   }
   return out
 }
 
 /**
- * Brings the accepted skill set for this kind of server (`own` vs `rented`) and resolves when it is there.
+ * Brings every accepted shared skill to this server and resolves when it is there.
  * Throws if the server cannot be reached or the install fails; does nothing when the library is off or never read.
  */
 export async function bring(server: Server): Promise<void> {
-  return bringSkills(server)
+  await bringSkills(server)
+  // Background dispatch skips starting machines. Check the last full scan against
+  // current decisions, including withdrawals made while the worker was writing.
+  if (server.rented?.state === "making" && isLibraryReady()) {
+    const scan = serverStates.get(server.id)
+    if (!scan?.online || serverNeedsBring(server, scan)) throw new Error("The worker's skills are not current yet.")
+  }
 }
 
 function eligible(id: string, signal?: AbortSignal) {
@@ -791,7 +809,7 @@ async function bringSkills(server: Server): Promise<void> {
   reconcileRemovedFromLibrary()
 
   await checks.exclusive(server.id, async removed => {
-    const current = currentServer(server.id, removed, server.rented?.state === "making")
+    const current = currentServer(server.id, removed, server)
     await withFailureState(server.id, current, async () => {
       const scan = await scanServer(current, true)
       await installSkills(current, scan)
@@ -801,32 +819,42 @@ async function bringSkills(server: Server): Promise<void> {
 
 async function installSkills(current: CurrentServer, scan: ServerScanState, signal?: AbortSignal) {
   if (!isLibraryReady()) return
-  async function send(lines: string[]) {
+  async function send(lines: string[], desired: Map<string, AcceptedSkill>) {
+    // Agent fallback and multipart exec may resume after a revision changes or is withdrawn.
+    function recheck() {
+      if (signal?.aborted || !isLibraryReady()) throw new Error("Skill delivery stopped.")
+      current()
+      const latest = desiredSkills()
+      if (latest.size !== desired.size || [...desired].some(([name, skill]) => latest.get(name)?.hash !== skill.hash)) {
+        throw new Error("Shared library changed during delivery.")
+      }
+    }
     lines.push("END")
-    const r = await run(current(), BRING_SCRIPT, {}, lines.join("\n") + "\n", 120_000)
+    const r = await run(current(), BRING_SCRIPT, {}, lines.join("\n") + "\n", 120_000, recheck)
     if (!r.ok || !/^@done$/m.test(r.out)) throw new Error(r.err || "Could not bring skills to this server.")
   }
 
   // A fallback swap may also have stopped between renames, leaving only dangling links.
   // Let the locked script restore it before deciding whether an update is safe.
   if (scan.unfinished.size || [...scan.ichor.keys()].some(name => !scan.skills.has(name))) {
-    const desired = desiredForServer(current())
+    const desired = desiredSkills()
     const recovery: string[] = []
     for (const [name, rec] of scan.ichor) {
-      recovery.push(`PRE ${name} ${rec.hash} ${rec.commit || "0000000"}`)
+      const missing = !scan.skills.has(name) && !scan.unfinished.has(name)
+      recovery.push(`${missing ? "MISSING" : "PRE"} ${name} ${rec.hash} ${rec.commit || "0000000"}`)
     }
     for (const name of scan.unfinished) {
       const want = desired.get(name)
       recovery.push(`RECOVER ${name} ${want?.hash ?? "-"} ${want?.commit || "-"}`)
     }
-    await send(recovery)
+    await send(recovery, desired)
     if (signal?.aborted || !isLibraryReady()) return
     scan = await scanServer(current, true)
     if (scan.unfinished.size) throw new Error("Skill recovery is incomplete.")
     if (signal?.aborted || !isLibraryReady()) return
   }
 
-  const desired = desiredForServer(current())
+  const desired = desiredSkills()
   const lines: string[] = []
   let needsAction = false
 
@@ -861,24 +889,23 @@ async function installSkills(current: CurrentServer, scan: ServerScanState, sign
 
   if (!needsAction) return
 
-  await send(lines)
+  await send(lines, desired)
   if (signal?.aborted) return
 
   // Verify the actual disk after an install, including any foreign detections.
   await scanServer(current, true)
 }
 
-// --- Owner decisions: accept, where, ownerSaved, take ---
+// --- Owner decisions: accept, ownerSaved, take ---
 
 /**
  * Accepts the currently waiting version of a skill in the library.
  * Refuses if `hash` does not match the version currently waiting, if the skill is bad, or if it contains a secret.
  */
-export function accept(name: string, hash: string, to?: SkillTarget): { ok: true } | { ok: false; error: string } {
+export function accept(name: string, hash: string): { ok: true } | { ok: false; error: string } {
   if (homeFolder.status().state === "off") return { ok: false, error: "The God's folder is turned off." }
   if (!SLUG.test(name)) return { ok: false, error: "Invalid skill name." }
   if (!HEX64.test(hash)) return { ok: false, error: "Invalid skill hash." }
-  if (to !== undefined && to !== "own" && to !== "rented") return { ok: false, error: "Choose own or rented." }
 
   const lib = homeFolder.library()
   const sk = lib.skills.get(name)
@@ -891,28 +918,10 @@ export function accept(name: string, hash: string, to?: SkillTarget): { ok: true
   const prev = getAccepted(name)
   if (prev && prev.hash === curHash) return { ok: false, error: "This version is already accepted." }
 
-  for (const f of sk.files) {
-    if (looksSecret(f.path) || looksSecret(Buffer.from(f.data).toString("utf8"))) {
-      return { ok: false, error: "Refused: this skill contains text that looks like a key or secret." }
-    }
-  }
+  if (!safeFiles(name, sk.files)) return { ok: false, error: "Refused: this skill contains text that looks like a key or secret." }
 
-  const target: SkillTarget = to ?? prev?.to ?? "own"
   const desc = skillDescription(name, sk.files)
-  saveAccepted(name, curHash, lib.commit, target, sk.files, desc)
-  markAllServersForBring(true)
-  notifySkills()
-  return { ok: true }
-}
-
-/** Changes where an accepted skill may go (`"own"` or `"rented"`). Changing rented -> own removes it from rented machines. */
-export function where(name: string, to: SkillTarget): { ok: true } | { ok: false; error: string } {
-  if (to !== "own" && to !== "rented") return { ok: false, error: "Choose own or rented." }
-  const prev = getAccepted(name)
-  if (!prev) return { ok: false, error: "Accept this skill before choosing where it goes." }
-  if (prev.to === to) return { ok: true }
-  const row = acceptedTable.get(name)
-  if (row) acceptedTable.set(name, { ...row, target: to })
+  saveAccepted(name, curHash, lib.commit, sk.files, desc)
   markAllServersForBring(true)
   notifySkills()
   return { ok: true }
@@ -952,7 +961,7 @@ export function ownerSaved(paths: OwnerSavedInput): string[] {
     if (!m) continue
     const name = m[1]!
     const sk = lib.skills.get(name)
-    if (!sk || sk.bad) continue
+    if (!sk || sk.bad || !safeFiles(name, sk.files)) continue
 
     const headSkillMd = sk.files.find(f => f.path === "SKILL.md")
     if (!headSkillMd || headSkillMd.exec) continue
@@ -976,7 +985,7 @@ export function ownerSaved(paths: OwnerSavedInput): string[] {
     const curHash = skillHash(sk.files)
     if (prev?.hash !== curHash) changed = true
     const desc = skillDescription(name, sk.files)
-    saveAccepted(name, curHash, lib.commit, prev?.to ?? "own", sk.files, desc)
+    saveAccepted(name, curHash, lib.commit, sk.files, desc)
     acceptedNames.push(name)
   }
 
@@ -989,7 +998,7 @@ export function ownerSaved(paths: OwnerSavedInput): string[] {
 
 /**
  * Copies a server-only skill (not yet in the library) into the library in one commit, after verifying its exact hash,
- * file types, size/count limits, and absence of keys/secrets. Marks it accepted with `to = "own"`.
+ * file types, size/count limits, and absence of keys/secrets. Accepts it for every worker.
  * On the source server it stays foreign and is shown as `"same"`.
  */
 export async function take(name: string, serverId: string, hash: string): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -1051,21 +1060,16 @@ export async function take(name: string, serverId: string, hash: string): Promis
     return { ok: false, error: "The skill contents did not match the hash that was shown." }
   }
 
-  for (const f of files) {
-    if (looksSecret(f.path) || looksSecret(Buffer.from(f.data).toString("utf8"))) {
-      return { ok: false, error: "Refused: this skill contains text that looks like a key or secret." }
-    }
-  }
-
   const skillMd = files.find(f => f.path === "SKILL.md")
   if (!skillMd) return { ok: false, error: "Refused: this skill is missing SKILL.md." }
+  if (!safeFiles(name, files)) return { ok: false, error: "Refused: this skill contains text that looks like a key or secret." }
   const parsed = homeFolder.parseSkill(`skills/${name}/SKILL.md`, Buffer.from(skillMd.data).toString("utf8"))
   if (!parsed.ok) return { ok: false, error: `Refused: ${parsed.error}` }
 
   const saved = await homeFolder.saveSkill(name, files, `Take skill ${name} into the library`, "the owner")
   if (!saved.ok) return { ok: false, error: saved.error }
 
-  saveAccepted(name, hash, saved.commit, "own", files, parsed.description)
+  saveAccepted(name, hash, saved.commit, files, parsed.description)
   markAllServersForBring(true)
   notifySkills()
   return { ok: true }
@@ -1238,6 +1242,16 @@ export function view(): SkillsView {
       const lockBy = info?.by ?? scan.lockBy.get(name)
 
       if (inLibrary) {
+        // Only the primary copy is hashed. Another client can load a different directory.
+        if (info?.conflict) {
+          return {
+            server: s.id,
+            state: "different",
+            ours: false,
+            ...(lockBy && { by: lockBy }),
+            why: "Multiple copies on this server. Ichor leaves them alone.",
+          }
+        }
         if (libSk.bad) {
           if (info) {
             return {
@@ -1268,24 +1282,6 @@ export function view(): SkillsView {
           }
         }
         // Accepted skill in library
-        if (s.rented && acc.to === "own") {
-          if (info) {
-            return {
-              server: s.id,
-              state: "not-allowed",
-              ours: false,
-              ...(lockBy && { by: lockBy }),
-              ...(info.hash && { hash: info.hash }),
-              why: "Own servers only; foreign copy left alone.",
-            }
-          }
-          return {
-            server: s.id,
-            state: "not-allowed",
-            ours: false,
-            ...(lockBy && { by: lockBy }),
-          }
-        }
         if (info) {
           if (info.hash) {
             const same = info.hash === acc.hash
@@ -1341,7 +1337,6 @@ export function view(): SkillsView {
       name,
       description,
       library: inLibrary,
-      ...(acc && { to: acc.to }),
       accepted: !!acc,
       ...(waitingInfo && { waiting: waitingInfo }),
       ...(libSk?.bad && { bad: libSk.bad }),

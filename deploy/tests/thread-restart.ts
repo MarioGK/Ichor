@@ -88,7 +88,7 @@ byAgent.run = async (_, script, env) => {
         console.error(error)
         process.exit(1)
       }
-      await settled()
+      // No graceful flush. The intent must already be durable when the server acts.
       process.exit(42)
     }
     return success()

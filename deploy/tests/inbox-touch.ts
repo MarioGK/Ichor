@@ -1,12 +1,15 @@
 /** A recovered tool request can be finished, reloaded and sent by touch in the owner's Inbox. */
 import assert from "node:assert/strict"
 import { formatAnswerForAgent, parsePendingRequests } from "../../src/ask.ts"
-import type { Quest, Question } from "../../src/types.ts"
+import type { Message, Quest, Question } from "../../src/types.ts"
 import { byKey, project } from "../made-up.ts"
-import { findChromium, startIchor, withPage } from "../page-kit.ts"
+import { findChromium, startIchor, withPage, type Page } from "../page-kit.ts"
+import { findWebKit, WebKitBrowser } from "../phone.ts"
 
-if (!findChromium()) {
-  console.log("Inbox touch skipped (Chromium unavailable).")
+const chrome = findChromium()
+const wk = findWebKit()
+if (!chrome && !wk.bin) {
+  console.log("Inbox touch skipped (Chromium and WebKit unavailable).")
   process.exit(0)
 }
 
@@ -46,7 +49,7 @@ async function saved(id: string, text: string) {
 }
 
 try {
-  await withPage({ viewport: "phone" }, async page => {
+  if (chrome) await withPage({ viewport: "phone" }, async page => {
     const report = '.ib-item [data-question="report"]'
     const intro = '.ib-item [data-question="intro"]'
     const el = (selector: string) => `document.querySelector('${selector}')`
@@ -117,6 +120,214 @@ try {
     assert.equal(app.ts.get<Quest>("quest", byKey.asking!.id)?.state, "asking")
     console.log("390px touch: Return added a newline. Send answer stored both lines and left the decision untouched.")
   })
+
+  // Notification-to-answer and uninterrupted typing across 360, 390 and 1440 px (Chromium + WebKit).
+  console.log("NOTE: Notification navigation events are SIMULATED in headless engines (NOT actual Web Push device delivery).")
+  const WIDTHS = [
+    { width: 360, height: 740, mobile: true, label: "360px" },
+    { width: 390, height: 844, mobile: true, label: "390px" },
+    { width: 1440, height: 900, mobile: false, label: "1440px" },
+  ] as const
+
+  type EnginePage = {
+    eval<T = unknown>(expr: string): Promise<T>
+    waitFor(expr: string, label: string, ms?: number): Promise<void>
+    setViewport(w: number, h: number, mobile: boolean): Promise<void>
+    gotoHash(origin: string, hash: string): Promise<void>
+  }
+
+  async function runNotifyScenario(engine: "chromium" | "webkit", page: EnginePage, origin: string) {
+    for (const vp of WIDTHS) {
+      const tag = `${engine}-${vp.width}`
+      const targetId = `god-ask/${tag}?v=1`
+      const siblingId = `god-sib-${tag}`
+      const extraId = `god-extra-${tag}`
+      const arrivalId = `god-arr-${tag}`
+      const baseAt = Date.now()
+      const targetMsg: Message = {
+        id: targetId, project: project.id, from: "god", asks: true, at: baseAt - 20_000,
+        text: `Which window fits ${tag}?`, answers: ["Morning", "Afternoon"],
+      }
+      const siblingMsg: Message = {
+        id: siblingId, project: project.id, from: "god", asks: true, at: baseAt - 10_000,
+        text: `Keep sibling open ${tag}?`, answers: ["Yes", "Later"],
+      }
+      const extraMsg: Message = {
+        id: extraId, project: project.id, from: "god", asks: true, at: baseAt - 5_000,
+        text: `Remote settle target ${tag}?`, answers: ["Alpha", "Beta"],
+      }
+      app.ts.seed("message", targetMsg)
+      app.ts.seed("message", siblingMsg)
+      app.ts.seed("message", extraMsg)
+
+      await page.setViewport(vp.width, vp.height, vp.mobile)
+      await page.gotoHash(origin, "inbox")
+      await page.waitFor(`!!document.querySelector(".ib-filters [role=tab]:nth-child(3)")`, `${tag}: mixed tabs visible`)
+      // Filter to Decisions so the God question is hidden before the simulated notification tap.
+      await page.eval(`document.querySelector(".ib-filters [role=tab]:nth-child(3)").click()`)
+      await page.waitFor(
+        `!Array.from(document.querySelectorAll(".ib-item")).some(el => el.dataset.entry === ${JSON.stringify(targetId)})`,
+        `${tag}: target hidden under Decisions filter`,
+      )
+
+      // Simulated notification tap opens /#inbox/${encodeURIComponent(targetId)}.
+      await page.gotoHash(origin, `inbox/${encodeURIComponent(targetId)}`)
+      await page.waitFor(
+        `document.querySelector(".ib-item")?.dataset.entry === ${JSON.stringify(targetId)} && document.querySelector(".ib-item")?.dataset.focused === "true"`,
+        `${tag}: encoded target focused at index 0`,
+      )
+      const overflow = await page.eval<number>("document.documentElement.scrollWidth - innerWidth")
+      assert.ok(overflow <= 0, `${tag}: horizontal overflow (${overflow}px)`)
+
+      // Begin typing in the exact target textarea and hold a mid-text selection.
+      const draft = `Keep typing ${tag}`
+      await page.eval(`(() => {
+        const item = Array.from(document.querySelectorAll(".ib-item")).find(el => el.dataset.entry === ${JSON.stringify(targetId)});
+        const ta = item?.querySelector("textarea");
+        if (!ta) throw new Error("Missing target textarea");
+        ta.focus();
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+        setter.call(ta, ${JSON.stringify(draft)});
+        ta.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: ${JSON.stringify(draft)} }));
+        ta.setSelectionRange(5, 11, "forward");
+        const scroller = document.querySelector(".ib-page");
+        window.__ntSnap = {
+          node: ta,
+          active: document.activeElement,
+          scrollTop: scroller ? scroller.scrollTop : 0,
+        };
+      })()`)
+
+      // Passive live arrival + remote settlement of an unrelated request while typing.
+      app.ts.seed("message", {
+        id: arrivalId, project: project.id, from: "god", asks: true, at: Date.now(),
+        text: `Incoming unrelated ${tag}?`, answers: ["One", "Two"],
+      })
+      app.ts.seed("message", {
+        id: `reply-extra-${tag}`, project: project.id, from: "you", by: "owner", at: Date.now() + 1,
+        text: "Settled elsewhere", re: { message: extraId },
+      })
+      await page.waitFor(
+        `Array.from(document.querySelectorAll(".ib-item")).some(el => el.dataset.entry === ${JSON.stringify(arrivalId)}) && !Array.from(document.querySelectorAll(".ib-item")).some(el => el.dataset.entry === ${JSON.stringify(extraId)})`,
+        `${tag}: passive arrival landed and unrelated request settled`,
+      )
+
+      const after = await page.eval<{
+        sameNode: boolean
+        sameActive: boolean
+        value: string
+        selStart: number | null
+        selEnd: number | null
+        selDir: string | null
+        scrollTop: number
+        prevScrollTop: number
+      }>(`(() => {
+        const item = Array.from(document.querySelectorAll(".ib-item")).find(el => el.dataset.entry === ${JSON.stringify(targetId)});
+        const ta = item?.querySelector("textarea");
+        const scroller = document.querySelector(".ib-page");
+        return {
+          sameNode: !!ta && ta === window.__ntSnap.node,
+          sameActive: !!ta && document.activeElement === ta && window.__ntSnap.active === ta,
+          value: ta?.value ?? "",
+          selStart: ta?.selectionStart ?? null,
+          selEnd: ta?.selectionEnd ?? null,
+          selDir: ta?.selectionDirection ?? null,
+          scrollTop: scroller ? scroller.scrollTop : 0,
+          prevScrollTop: window.__ntSnap.scrollTop,
+        };
+      })()`)
+      assert.equal(after.sameNode, true, `${tag}: editor node replaced during passive arrival/settlement`)
+      assert.equal(after.sameActive, true, `${tag}: focus stolen during passive arrival/settlement`)
+      assert.equal(after.value, draft, `${tag}: draft text changed`)
+      assert.equal(after.selStart, 5, `${tag}: selectionStart changed`)
+      assert.equal(after.selEnd, 11, `${tag}: selectionEnd changed`)
+      assert.equal(after.selDir, "forward", `${tag}: selectionDirection changed`)
+      assert.ok(Math.abs(after.scrollTop - after.prevScrollTop) <= 2, `${tag}: scrollTop jumped (${after.prevScrollTop} -> ${after.scrollTop})`)
+
+      // Submit the targeted reply and verify only the exact target message settled.
+      await page.eval(`(() => {
+        const item = Array.from(document.querySelectorAll(".ib-item")).find(el => el.dataset.entry === ${JSON.stringify(targetId)});
+        const btn = item?.querySelector('button[type="submit"]');
+        if (!btn || btn.disabled) throw new Error("Submit button unavailable");
+        btn.click();
+      })()`)
+      await page.waitFor(
+        `!Array.from(document.querySelectorAll(".ib-item")).some(el => el.dataset.entry === ${JSON.stringify(targetId)})`,
+        `${tag}: target settled after submit`,
+      )
+      let replyMsg: Message | undefined
+      for (let i = 0; i < 100 && !replyMsg; i++) {
+        replyMsg = app.ts.docs<Message>("message").find(m => m.from === "you" && m.re?.message === targetId)
+        if (!replyMsg) await Bun.sleep(40)
+      }
+      assert.ok(replyMsg, `${tag}: targeted reply not stored`)
+      assert.equal(replyMsg!.text, draft)
+      const siblingStillOpen = await page.eval<boolean>(
+        `Array.from(document.querySelectorAll(".ib-item")).some(el => el.dataset.entry === ${JSON.stringify(siblingId)})`,
+      )
+      assert.equal(siblingStillOpen, true, `${tag}: sibling request must remain open`)
+
+      // Stale target shows explicit status without redirecting to another question.
+      await page.gotoHash(origin, `inbox/stale-${tag}`)
+      await page.waitFor(
+        `document.body.innerText.includes("That question is already answered.") && !document.querySelector('.ib-item[data-focused="true"]')`,
+        `${tag}: stale target did not redirect`,
+      )
+
+      // Clean up seeded messages before the next width so the Inbox stays small.
+      app.ts.seed("message", { id: `reply-sib-${tag}`, project: project.id, from: "you", by: "owner", at: Date.now() + 2, text: "Done", re: { message: siblingId } })
+      app.ts.seed("message", { id: `reply-arr-${tag}`, project: project.id, from: "you", by: "owner", at: Date.now() + 3, text: "Done", re: { message: arrivalId } })
+      console.log(`${engine} ${vp.label}: simulated notification-to-answer, uninterrupted typing, targeted reply, and stale target passed.`)
+    }
+  }
+
+  if (chrome) {
+    await withPage({ viewport: "phone" }, async (rawPage: Page) => {
+      await app.signIn(rawPage, "inbox")
+      const { origin } = new URL(app.url)
+      await runNotifyScenario("chromium", {
+        eval: <T>(expr: string) => rawPage.eval<T>(expr),
+        waitFor: (expr, label, ms) => rawPage.waitFor(expr, { label, timeout: ms }).then(() => undefined),
+        setViewport: (width, height, mobile) => rawPage.setViewport({ width, height, mobile, touch: mobile }),
+        gotoHash: async (orig, hash) => {
+          await rawPage.eval(`location.hash = ${JSON.stringify(hash)};`)
+          await Bun.sleep(100)
+          if (!(await rawPage.eval<boolean>(`location.origin === ${JSON.stringify(orig)}`))) {
+            await rawPage.goto(`${orig}/#${hash}`)
+          }
+        },
+      }, origin)
+    })
+  } else {
+    console.log("info [chromium] skipped (unavailable)")
+  }
+
+  if (!wk.bin) {
+    console.log(`info [webkit] skipped (unavailable: ${wk.why})`)
+  } else {
+    const browser = await WebKitBrowser.launch(wk.bin)
+    try {
+      const rawWk = await browser.newPage()
+      const login = await fetch(`${app.url}/open/${app.key}`, { redirect: "manual" })
+      const cookie = login.headers.getSetCookie().find(c => c.startsWith("ichor="))
+      if (!cookie) throw new Error(`WebKit sign-in failed (HTTP ${login.status})`)
+      const { origin } = new URL(app.url)
+      await rawWk.setCookie("ichor", cookie.slice("ichor=".length).split(";")[0]!, origin)
+      await rawWk.navigate(`${origin}/#inbox`)
+      await runNotifyScenario("webkit", {
+        eval: <T>(expr: string) => rawWk.eval<T>(expr),
+        waitFor: (expr, label, ms) => rawWk.waitFor(expr, label, ms),
+        setViewport: (width, height, mobile) => rawWk.setViewport(width, height, "dark", false, mobile),
+        gotoHash: async (_orig, hash) => {
+          await rawWk.eval(`location.hash = ${JSON.stringify(hash)};`)
+          await Bun.sleep(100)
+        },
+      }, origin)
+      await rawWk.close()
+    } finally {
+      await browser.close()
+    }
+  }
 } finally {
   await app.close()
 }

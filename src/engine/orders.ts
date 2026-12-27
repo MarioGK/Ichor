@@ -11,11 +11,12 @@ import { heroFor } from "../leaders.ts"
 import { isActiveState } from "../line.ts"
 import { allow, clearLimits } from "../models.ts"
 import { doubleOf, SURE, touched } from "../near.ts"
+import { newQuestId } from "../quest-id.ts"
 import { nextQuestNumber } from "../quest-numbers.ts"
 import { apart, joinInto } from "../same.ts"
 import { hide } from "../secret.ts"
 import { forgetWaiting, clearFirstClaim } from "../servers.ts"
-import { all, get, newId, remove, save } from "../store.ts"
+import { all, get, remove, save } from "../store.ts"
 import { clearedCaseHelp, clearQuestHelp, formatOwnerAnswer, isCaseStillActive, twiceResetMark, twiceStepKey } from "../stuck.ts"
 import type { Project, Quest, QuestHelp, QuestState, Run, Task, Tier } from "../types.ts"
 import { fitAddText } from "../cite.ts"
@@ -28,6 +29,7 @@ import { halt, over, intoThread, keepJudge, withWord } from "./threads.ts"
 import { taskWaits } from "./waits.ts"
 import { tickQuest } from "./turn.ts"
 import { resetTaskForRetry, reopenQuest } from "./again.ts"
+import { closeRetryQuestions, resumePendingPlan } from "./retry-flight.ts"
 import { restOf, makeLeft } from "./cut.ts"
 import { lineSnapshot } from "./line.ts"
 import { goingState } from "./live.ts"
@@ -38,8 +40,9 @@ import { allOf } from "../leftovers.ts"
 
 // --- Posting and steering ---
 
-export function post(p: Project, x: { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; small?: boolean; wished?: number }): Quest {
-  const n = nextQuestNumber(all("quest")), at = Date.now()
+export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; small?: boolean; wished?: number }): Quest {
+  const id = newQuestId()
+  const n = nextQuestNumber(p.id, all("quest")), at = Date.now()
   const small = x.small === true && !x.hero
   const after = x.after?.length
     ? [...new Set(x.after.filter(k => Number.isInteger(k) && k > 0 && k !== n))].sort((a, b) => a - b)
@@ -48,8 +51,9 @@ export function post(p: Project, x: { title: string; goal: string; words?: strin
     ? Math.min(x.whole, x.words?.length ?? 0)
     : undefined
   const q = save("quest", {
-    id: newId(), n, project: p.id,
+    id, n, project: p.id,
     ...requesterRoutes(p.id, x.notes),
+    ...(x.priority && { priority: x.priority, priorityReason: x.priorityReason }),
     ...(x.campaign && { campaign: x.campaign }),
     ...(after?.length && { after }),
     ...(whole && { whole }),
@@ -125,6 +129,18 @@ export function leftProblems(q: Kept): string[] {
   if (!q.left?.findings.length) return []
   const byN = new Map((q.findings ?? []).map(f => [f.n, f.text]))
   return q.left.findings.map(n => byN.get(n)).filter((s): s is string => !!s)
+}
+
+/** Older saved quests lack the origin flag. Match their open finding to a failed command exactly. */
+export function leftRepair(q: Kept) {
+  const left = q.left
+  const tested = left?.tested ?? !!left?.findings.some(n => {
+    const finding = q.findings?.find(f => f.n === n && f.open)
+    if (!finding) return false
+    const line = finding.text.split("\n", 1)[0]
+    return q.proofs?.some(p => p.state === "bad" && p.what.run && line === `$ ${hide(p.what.run).replace(/\r?\n/g, " ")}`)
+  })
+  return { files: left?.files, tested }
 }
 
 /** Stops everything running for an archived workspace and marks the runs ended in the documents. */
@@ -287,13 +303,17 @@ export function add(quest: Quest, text: string, media?: string[], x: { by?: stri
     return fresh(next) ?? next
   }
   if (at === "stuck") {
+    const pending = resumePendingPlan(base, { godNote: undefined, twiceReset: undefined })
+    if (pending) return pending
     const tasks = tasksOf(q)
     for (const t of tasks) if (t.state !== "done") resetTaskForRetry(t as KeptTask)
     const leftTexts = base.reviewOnly ? [] : leftProblems(q)
-    if (leftTexts.length) addRepairTask(base, leftTexts, { files: q.left?.files })
-    if (tasks.length && tasks.every(t => t.state === "done")) addTask(base, added(text, base))
+    const repair = leftRepair(q)
+    const guidingRepair = leftTexts.length && repair.tested
+    if (leftTexts.length) addRepairTask(base, guidingRepair ? [...leftTexts, text] : leftTexts, repair)
+    if (!guidingRepair && tasks.length && tasks.every(t => t.state === "done")) addTask(base, added(text, base))
     const next = writeQuest(base, { state: "posted", resuming: undefined, leader: tasks.length || leftTexts.length ? q.leader : undefined, absentAsked: undefined, cutAsked: undefined, retryShorter: undefined, judge: undefined, short: undefined, round: 1, merges: 0, found: [], left: undefined, tries: 0, replanned: undefined, lostTasks: undefined, advice: undefined, help: undefined, godNote: undefined, pushed: undefined, commit: undefined, provedCommit: undefined, stepFails: undefined, finishFails: undefined, why: undefined, clock: nextHour(q.clock) })
-    closeQuestions(next, "Trying the quest again.")
+    closeRetryQuestions(next)
     return fresh(next) ?? next
   }
   if (at !== "posted") {

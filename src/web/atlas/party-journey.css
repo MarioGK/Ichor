@@ -40,19 +40,53 @@
   color: var(--text);
   font: bold var(--size-1)/1 var(--mono);
 }
-.atlas-party-tag {
+.atlas-journey-label {
   position: absolute;
   left: 50%;
   bottom: -10px;
   translate: -50% 0;
-  padding: 1px 4px;
+  padding: var(--space-hair) var(--space-1);
   border: 1px solid var(--seam-2);
   background: color-mix(in srgb, var(--ground) 90%, transparent);
   color: var(--text);
-  font: bold 10px/1.1 var(--mono);
+  font: bold var(--size-1)/1.1 var(--mono);
   white-space: nowrap;
   pointer-events: none;
   font-variant-numeric: tabular-nums;
+}
+/* The layout reserves room for the compact tag. Expand a lone party outside overview. */
+.atlas-world:not([data-overview]) .atlas-journey:only-of-type .atlas-journey-label {
+  top: calc(100% + var(--space-half));
+  bottom: auto;
+  width: max-content;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 156px;
+  font-size: var(--size-1);
+  line-height: 1.25;
+}
+.atlas-journey-label[data-tone="run"] { border-left-color: var(--blood-bright); }
+.atlas-journey-label[data-tone="you"] { border-left-color: var(--gold); }
+.atlas-journey-label[data-tone="wait"] { border-left-color: var(--wait); }
+.atlas-journey-title,
+.atlas-journey-meta {
+  display: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atlas-journey-title {
+  font-weight: 600;
+  color: var(--text);
+}
+.atlas-journey-meta {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.atlas-world:not([data-overview]) .atlas-journey:only-of-type :is(.atlas-journey-title, .atlas-journey-meta) {
+  display: block;
 }
 .atlas-party-detail {
   --card: min(260px, 100% - 12px);
@@ -294,7 +328,9 @@
 .atlas-residents > div:nth-child(3n) i { animation-delay: calc(var(--map-journey) / -7); }
 .atlas-journeys[data-strength="none"] .atlas-traveler i,
 .atlas[data-hidden] .atlas-traveler i,
-:root:has(> .effect-scene:is([data-name="delivered"], [data-name="live"])) .atlas-traveler i {
+:root:has(> .effect-scene:is([data-name="delivered"], [data-name="live"])) .atlas-traveler i,
+:root:has(> .effect-scene:not([data-still])) .atlas-residents .atlas-traveler i,
+.atlas:has(:is(textarea:focus, input[type="text"]:focus, [contenteditable="true"]:focus)) .atlas-residents .atlas-traveler i {
   animation-play-state: paused;
 }
 @media (prefers-reduced-motion: reduce) {

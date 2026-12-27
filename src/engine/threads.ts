@@ -1,4 +1,5 @@
 /** Agents of a quest: start one, look at it, write to it, stop it. */
+import { sending } from "../thread-sending.ts"
 import { canResumeReview } from "../angel-review.ts"
 import { hasUnreadAsk } from "../ask.ts"
 import type { TellOpts } from "../ask-run.ts"
@@ -12,13 +13,15 @@ import { bringFilesWithSound, type BringSoundOptions } from "../files.ts"
 import { getHearing, needsTry } from "../hearing.ts"
 import { rentedName } from "../rent-models.ts"
 import { decideSound } from "../sound.ts"
-import { FLASH_ANGEL } from "../model-sets.ts"
+import { flashImageFailure } from "../flash-image-failure.ts"
+import { failedFlash } from "./flash-recovery.ts"
+import { FLASH_ANGEL, isFlash } from "../model-sets.ts"
 import { atLimit, modelFailure, limitHit, noServer, pick, recordModelError, recordModelFailure, type Wait } from "../models.ts"
 import * as prompts from "../prompts.ts"
 import { leftBehind } from "../behind.ts"
 import { whyHere } from "../spread.ts"
 import { forGods } from "../server-role.ts"
-import { place, run, takes, type Ran, reserve } from "../servers.ts"
+import { claimWorker, run, takes, type Ran } from "../servers.ts"
 import { refuseProvider } from "../project-providers.ts"
 import { eligibleBuilder, queueBuilder } from "./builder-dispatch.ts"
 import { angelPlace, reviewServer } from "./angel-place.ts"
@@ -33,6 +36,7 @@ import { routeAngel, routeTask } from "../task-routing.ts"
 import { scoutsOnly } from "../review-only.ts"
 import { TRIES, type Kept, type KeptTask, type KeptRun, message, hash, clean, fresh } from "./kept.ts"
 import { type Event, move, stepEvent, closeWait } from "./record.ts"
+import { attemptKey, checking, recoverWorker, workerSlot, type Selection, type WorkerSlot } from "./worker-start.ts"
 import { stuck } from "./say.ts"
 
 export const LOOK_MS = 2_500
@@ -44,7 +48,7 @@ export const LOST_MS = 180_000
 
 export type Pause = { at: number; runCount?: number; text: string }
 export type LookEntry = { at: number; look: t3.Look; started: number; lost?: number; empty?: number; pause?: Pause; refused?: number }
-export const sending = new Map<string, Promise<unknown>>()
+export { sending }
 export const looks = new Map<string, LookEntry>()
 /** A turn can end in the middle of the work, and T3 Code begins the next one by itself. Without the asked answer an end counts only after this. */
 export const pauseTiming = { ms: QUIET_MS, lookMs: LOOK_MS, lostMs: LOST_MS }
@@ -54,7 +58,9 @@ export type WaitAnswer = {
   requireFresh?: boolean
   /** Whether `text` holds the asked answer for this role. */
   answer: (text: string) => boolean
+  flashReview?: boolean
   followUp?: string
+  correctionGuard?: () => boolean
   /** Stores an updated Run (mark before/after asking). Returns false when the run is no longer current. */
   keep: (r: KeptRun) => boolean
   /** While true, hold any new question until the quest works again. */
@@ -96,6 +102,14 @@ export async function patient(r: KeptRun): Promise<Seen> {
 
 export type TellPayload = string | { text: string; sound?: t3.SoundSendOptions; went?: Went[] }
 
+function imageError(r: Run, e: unknown): Seen | undefined {
+  if (!(e instanceof t3.AgentFailure)) return
+  const error = { diagnostic: e.diagnostic, why: e.message }
+  if (!flashImageFailure(error)) return
+  looks.delete(r.thread)
+  return { state: "failed", text: "", link: r.link, ...error }
+}
+
 /**
  * Like `patient()`, but a turn that finishes without the asked answer waits a quiet time, asks once in the same thread,
  * and waits the quiet time again before counting the loss. One clock covers empty and in-between answers alike.
@@ -110,12 +124,18 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
   if (last && now - last.at < pauseTiming.lookMs && !heard(r)) return busy(last.look)
   let look: t3.Look
   try { look = await t3.look(r) } catch (e) {
+    const image = opts.flashReview && imageError(r, e)
+    if (image) return image
     if (e instanceof t3.AgentFailure && e.gone === "agent") return { state: "failed", text: "", link: r.link, gone: "agent", why: e.message }
     if (e instanceof t3.AgentFailure && e.gone === "server") return { state: "failed", text: "", link: r.link, gone: "server", lost: true, why: e.message }
     return { state: "failed", text: "", link: r.link, why: message(e), lost: true }
   }
   if (sending.has(r.thread)) return busy()
   const at = Date.now()
+  if (opts.flashReview && look.state !== "asks" && look.state !== "busy" && flashImageFailure(look)) {
+    looks.delete(r.thread)
+    return { ...look, state: "failed" }
+  }
   if (look.state === "unknown") {
     const lost = last?.lost ?? at
     looks.set(r.thread, { at, look, started: r.started, lost, pause: last?.pause, refused: last?.refused })
@@ -163,7 +183,9 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
     looks.delete(r.thread)
     return look
   }
-  const resumeSend = curRun.asked?.state === "sending"
+  // A restart can lose the acknowledgement. Without a turn count a resend could duplicate it.
+  const resumeSend = curRun.asked?.state === "sending" &&
+    (!opts.flashReview || (curRun.asked.count !== undefined && look.runCount === curRun.asked.count))
   const textHash = look.text ? hash(look.text) : ""
   const progressed = !!last?.pause && (
     textHash !== last.pause.text
@@ -176,7 +198,7 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
     looks.set(r.thread, { at, look, started: r.started, pause })
     return busy(look)
   }
-  if (curRun.asked?.state === "sent") {
+  if (curRun.asked && !resumeSend) {
     looks.delete(r.thread)
     return look
   }
@@ -191,9 +213,14 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
     await tellRun(marked, () => opts.followUp ?? prompts.askAnswer(), next => {
       const sent: KeptRun = { ...next, asked: { state: "sent", count, since: marked.asked!.since } }
       if (!opts.keep(sent)) void halt(sent)
-    })
+    }, opts.flashReview ? {
+      guardAsk: "judge",
+      guard: current => (count === undefined || current === count) && (opts.correctionGuard?.() ?? true),
+    } : opts.correctionGuard ? { guard: opts.correctionGuard } : undefined)
     return busy(look)
   } catch (e) {
+    const image = opts.flashReview && imageError(r, e)
+    if (image) return image
     if (e instanceof t3.AgentFailure && e.gone === "agent") {
       looks.delete(r.thread)
       return { ...look, state: "failed", gone: "agent", why: e.message }
@@ -220,6 +247,7 @@ export const runSince = (r: KeptRun) => r.asked?.since ?? r.started
 export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, keep: (r: KeptRun) => void, opts?: TellOpts): Promise<boolean> {
   const next = (sending.get(r.thread) ?? Promise.resolve()).catch(() => {}).then(async () => {
     const before = await t3.look(r)
+    if (opts?.guardAsk === "judge" && isFlash(r.model) && flashImageFailure(before)) return false
     if (opts?.guardAsk) {
       if (before.state === "asks" || before.state === "unknown" || before.state === "failed") {
         looks.delete(r.thread)
@@ -313,7 +341,8 @@ export async function bringHistory(s: Server, q: Quest): Promise<string> {
 export const placeFlashAngel = (p: Project, quest?: string) => reviewServer(p, FLASH_ANGEL, quest)
 
 type Prompt = { branch: string; message: (files: string, extra?: string) => string }
-type Start = { prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
+const dispatching = new Set<string>()
+type Start = { reviewGuard?: () => boolean; onIntent?: (token?: string) => void; had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
   & (Prompt | { review: (model: string) => Promise<Prompt> })
 
 /** Starts an agent of a tier where there is room, or says why it waits. */
@@ -325,6 +354,7 @@ export function agent(p: Project, tier: Tier, quest: string | undefined, x: Star
 async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: Start, commit?: () => void): Promise<Run | Wait> {
   if (get("project", p.id)?.archived) return { wait: "This workspace is archived." }
   const q = quest ? get("quest", quest) : undefined
+  if (quest !== undefined && q?.project !== p.id) return { wait: "The quest is missing from this workspace." }
   if (q?.reviewOnly && tier === "judge") {
     stuck(q, scoutsOnly, "plans")
     return { wait: scoutsOnly }
@@ -334,7 +364,7 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     const now = q && fresh(q)
     if (x.task) {
       const task = get("task", x.task.id) as KeptTask | undefined
-      if (!now || !task || task !== x.task || !eligibleBuilder(now, task)) return { wait: "The task changed." }
+      if (now?.project !== p.id || !task || !eligibleBuilder(now, task)) return { wait: "The task changed." }
       return decisionFor(project, now, task)
     }
     if (tier === "party") return { wait: "The task is missing." }
@@ -342,20 +372,51 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
       if (q && !now) return { wait: "The quest is missing." }
       return routeAngel(project, now ?? {}, now ? builtWith(now.id) : [], skip)
     }
-    return pickFor(project, tier, now, x.model, x.instead, x.fit, x.avoid, skip)
+    return pickFor(project, tier, now, x.model, now ? now.instead : x.instead, x.fit, x.avoid, skip)
   }
   const supports = x.task || tier === "judge" ? supportsTask : canRun
   // Merge repairs use the Leader model on workers.
   if (tier !== "judge" || x.task) {
-    const m = decide()
-    if ("wait" in m) return m
-    if (x.task && m.model !== x.model) return { wait: "The task model changed. Choosing again." }
-    const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
-    const s = place(p, quest, runModel, sv => supports(sv, runModel))
-    if ("full" in s) return { wait: s.none ? noServer(m.model) : s.full, ...(s.cause && { cause: s.cause }), ...(s.cause === "owner" && { owner: true }) }
-    const release = reserve(s.id, x.title)
-    commit?.()
-    return launch(p, tier, quest, x, m.model, runModel, s, release, () => decide(undefined, true), supports)
+    if (!q || q.project !== p.id) return { wait: "The quest is missing." }
+    const slot = workerSlot(p, q, x.task), key = attemptKey(q, x.task)
+    if (dispatching.has(key)) return { wait: "The agent is starting.", cause: "room" }
+    dispatching.add(key)
+    try {
+      const pending = slot.pending()
+      if (pending) {
+        x.onIntent?.(pending.token)
+        return await recoverWorker(p, q, pending, x.task)
+      }
+      // A retry changes the worker, not the checkout prepared for this turn.
+      const prepare = x.prepare
+      let prepared: Promise<string | Wait> | undefined
+      if (prepare) x = { ...x, prepare: () => prepared ??= prepare() }
+      const exclude = new Set<string>()
+      let selected = x.task ? x.model : undefined
+      for (;;) {
+        const project = get("project", p.id)
+        if (!project || !slot.unchanged() || slot.pending()) return { wait: "The assignment changed." }
+        const m = decide(undefined, true)
+        if ("wait" in m) return m
+        selected ??= m.model
+        if (m.model !== selected) return { wait: "The model changed. Choosing again." }
+        const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
+        const seat = claimWorker(project, quest, runModel, sv => supports(sv, runModel), x.title, exclude)
+        if ("full" in seat) {
+          return { wait: seat.none ? noServer(m.model) : seat.full, ...(seat.cause && { cause: seat.cause }), ...(seat.cause === "owner" && { owner: true }) }
+        }
+        if (!exclude.size) commit?.()
+        exclude.add(seat.server.id)
+        try {
+          return await launch(project, tier, quest, x, m.model, runModel, seat.server, seat.release, () => decide(undefined, true), supports, slot)
+        } catch (e) {
+          if (!(e instanceof t3.WorkerStartRefused)) throw e
+          x.onIntent?.()
+        }
+      }
+    } finally {
+      dispatching.delete(key)
+    }
   }
   const skip = new Set<string>()
   let waiting: Wait | undefined
@@ -364,7 +425,8 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     if ("wait" in m) return waiting ?? m
     if (waiting && skip.has(m.model)) return waiting
     const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
-    const seat = await angelPlace(p, quest, runModel, x.title)
+    if (x.reviewGuard && !isFlash(runModel)) return { wait: "Waiting for a Flash Angel." }
+    const seat = await angelPlace(p, quest, runModel)
     if ("wait" in seat) {
       if (get("project", p.id)?.archived) return seat
       waiting ??= seat
@@ -385,16 +447,20 @@ class ProjectRefusal extends Error {}
 
 async function launch(p: Project, tier: Tier, quest: string | undefined, x: Start, pickedModel: string,
   runModel: string, s: Server, release: () => void, decide: () => { model: string } | Wait,
-  supports: (server: Server, model: string) => boolean): Promise<Run | Wait> {
+  supports: (server: Server, model: string) => boolean, slot?: WorkerSlot): Promise<Run | Wait> {
   let hold: (() => void) | undefined = release
-  if (quest && x.n === undefined) {
-    const cur = get("quest", quest) as Kept | undefined
-    if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
-  }
+  const missing = () => quest !== undefined && get("quest", quest)?.project !== p.id
+  const changed = { wait: "The quest is missing from this workspace." }
   try {
+    if (missing()) return changed
+    if (quest && x.n === undefined) {
+      const cur = get("quest", quest) as Kept | undefined
+      if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
+    }
     const base = x.prepare ? await x.prepare() : x.base
     if (typeof base !== "string") return base
     const { branch, message: prompt } = "review" in x ? await x.review(runModel) : x
+    if (missing()) return changed
     const here = whyHere(s)
     if (quest) stepEvent(quest, "start", x.n)
     // Quest history can be shortened or omitted in an agent prompt. Only suppress
@@ -411,27 +477,60 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
           buildFallback: async () => prompt(await brought.buildFallbackText(), extra),
         }
       : undefined
+    const metadata = { here, ...(runModel !== pickedModel && { picked: pickedModel }), ...(brought?.went.length ? { went: [...brought.went] } : {}) }
+    const allowed = () => {
+      const current = decide(), server = get("server", s.id)
+      return !("wait" in current) && current.model === pickedModel && !!server?.on
+        && (slot ? slot.eligible(s, runModel) : forGods(server)) && supports(server, runModel)
+    }
+    const submission = slot?.submission({
+      server: s.id, title: x.title, branch, base, model: runModel, had: x.had ?? 0, fields: x.fields, ...metadata,
+    }, allowed)
     try {
-      if (x.task || tier === "judge") {
-        const current = decide()
-        if ("wait" in current) return current
-        const server = get("server", s.id)
-        if (current.model !== pickedModel || !server?.on || !(x.task ? takes(get("project", p.id) ?? p, server) : forGods(server)) || !supports(server, runModel))
-          return { wait: "Model availability changed. Choosing again." }
-      }
-      const starting = t3.start(s, p, { title: x.title, base, branch, model: runModel, message: prompt(files, extra), sound: soundOpt })
+      if (!(submission ? submission.guard() : allowed())) return { wait: "Model availability changed. Choosing again." }
+      const starting = t3.start(s, p, { questId: quest, title: x.title, base, branch, model: runModel, message: prompt(files, extra), sound: soundOpt,
+        guard: x.reviewGuard,
+        ...(submission && { guard: submission.guard, beforeSubmit: async () => {
+          await submission.beforeSubmit()
+          x.onIntent?.(slot?.pending()?.token)
+        } }) })
       hold(); hold = undefined
       const r = await starting
-      const run: Run = { ...r, here, ...(runModel !== pickedModel && { picked: pickedModel }), ...(brought?.went.length ? { went: [...brought.went] } : {}) }
+      if (submission && !submission.valid()) return checking(s.id)
+      const run: Run = { ...r, ...metadata }
       if (get("project", p.id)?.archived) {
         await halt(run)
         return { wait: "This workspace is archived." }
       }
       return run
     } catch (e) {
+      if (x.task && get("task", x.task.id)?.quest !== quest) return { wait: "The task changed." }
+      if (missing()) return changed
+      if (x.reviewGuard && e instanceof t3.SendCancelled) return { wait: "The review candidate changed." }
+      const refused = submission && e instanceof t3.WorkerStartRefused
+      const failure = modelFailure(message(e), runModel)
+      if (submission) {
+        if (e instanceof t3.WorkerStartUnknown) {
+          const saving = submission.uncertain()
+          if (!submission.submitted()) x.onIntent?.(slot?.pending()?.token)
+          if (!await saving) return { wait: "The worker assignment changed." }
+          return checking(s.id)
+        }
+        // T3 only raises SendCancelled at a guard before sending. An interrupted
+        // transport (even one reporting a model limit) gives no such guarantee.
+        if (e instanceof t3.SendCancelled) {
+          if (!submission.cancelledBeforeSend()) return checking(s.id)
+          submission.cancel()
+          x.onIntent?.()
+          return { wait: e.message, cause: "room" }
+        }
+        if (!submission.valid()) return checking(s.id)
+        if (refused || e instanceof t3.BranchTaken || !submission.submitted()) submission.cancel()
+        else if (!(e instanceof t3.SoundDeliveryUnknown)) return checking(s.id)
+      }
       if (e instanceof t3.SoundDeliveryUnknown && quest) {
         const current = get("quest", quest)
-        if (current) stuck(current, e.message, "error")
+        if (current?.project === p.id) stuck(current, e.message, "error")
         return { wait: e.message }
       }
       if (e instanceof t3.BranchTaken && quest) {
@@ -439,7 +538,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         // attempt so recovery after a restart looks for exactly the same work.
         if (x.task) {
           const task = get("task", x.task.id) as KeptTask | undefined
-          if (task?.state === "waiting" && task.branchRetry === x.task.branchRetry)
+          if (task?.state === "waiting" && task.quest === quest && task.branchRetry === x.task.branchRetry)
             save("task", { ...task, branchRetry: (task.branchRetry ?? 0) + 1 } as KeptTask)
         } else {
           const cur = get("quest", quest) as Kept | undefined
@@ -448,14 +547,15 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         }
         return { wait: "The branch name is taken. Retrying with a new name.", cause: "room" }
       }
-      const failure = modelFailure(message(e), runModel)
       if (tier === "judge" && !x.task && failure === "disabled") throw new ProjectRefusal(message(e))
       const blocked = recordModelError(pickedModel, e)
       if (blocked) {
         const next = decide()
         return "wait" in next ? next : { wait: blocked.why, cause: blocked.cause }
       }
-      if (blames(s.id, p.id, quest, message(e))) {
+      const blamed = blames(s.id, p.id, quest, message(e))
+      if (refused) throw e
+      if (blamed) {
         const wait = tier === "judge" && !x.task ? "The Angel could not start on beta. I will try again." : `${s.id} could not start it. It goes to another server.`
         return { wait, cause: "room" }
       }
@@ -464,7 +564,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
   } catch (e) {
     if (!(e instanceof TranscriptUnavailable) || !quest) throw e
     const current = get("quest", quest)
-    if (current) stuck(current, e.message, "error")
+    if (current?.project === p.id) stuck(current, e.message, "error")
     return { wait: e.message }
   } finally {
     hold?.()
@@ -504,6 +604,11 @@ export function withWord(q: Quest, text: string): Pick<Quest, "words" | "part" |
 
 /** A Leader or a judge that gave nothing to go on with. */
 export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: string) {
+  const flash = tier === "judge" && isFlash(r.model)
+  if (flash && flashImageFailure(l)) {
+    void t3.retireReview(r)
+    return failedFlash(q, over(r, l.link), true, what)
+  }
   void settle(r)
   const clearAsked = tier === "leader" ? { absentAsked: undefined, cutAsked: undefined, retryShorter: undefined } : {}
   const failure = recordModelFailure(limitModelOf(r), l)
@@ -520,6 +625,7 @@ export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, wha
     const why = l.why ?? "The agent is gone."
     return move(q, { [tier]: undefined, ...clearAsked, why }, { what: "lost", who: tier, server: r.server, model: r.model, cause: "answer", why })
   }
+  if (flash) return failedFlash(q, over(r, l.link), false, what)
   const tries = (q.tries ?? 0) + 1
   const why = `${what}: ${l.why ?? (clean(l.text, 300) || "it ended without a word")}`
   const lost: Event = { what: "lost", who: tier, server: r.server, model: r.model, cause: "answer", why }

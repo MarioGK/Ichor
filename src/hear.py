@@ -93,7 +93,8 @@ def tell(threads, name, w):
         item = role = at = None
         if state == "done" or (w.say and state == "busy"):
             item, role, at = threads.last(name)
-        now = (state, runs, w.ask) + ((item, at) if state == "done" else ())
+        provider = provider_signal(threads.db, name, runs) if state == "busy" else None
+        now = (state, runs, w.ask, provider) + ((item, at) if state == "done" else ())
         fresh = now != w.told
         writing = state == "busy" and w.say and role == "assistant" and (item, at) != (w.item, w.at)
         text = threads.text(item) if item and role == "assistant" and ((fresh and state == "done") or writing) else ""
@@ -101,7 +102,7 @@ def tell(threads, name, w):
         threads.db.execute("COMMIT")
     if fresh:
         w.told = now
-        out({"id": name, "n": w.ask, "state": state, "runs": runs, **({"role": role, "text": text} if state == "done" else {})})
+        out({"id": name, "n": w.ask, "state": state, "runs": runs, **({"provider": provider} if provider else {}), **({"role": role, "text": text} if state == "done" else {})})
     if writing:
         # Only what has been added goes out. Another message, or one that was written anew, begins at the start.
         if item != w.item or len(text) < w.sent:
@@ -135,8 +136,12 @@ def knock():
         time.sleep(4)
 
 
-def load(before):
-    sampled_at = time.time_ns() // 1_000_000
+def load(before, clock):
+    # The controller sent its timestamp before this helper received it.
+    # Add only elapsed monotonic time here. Transit can age a reading, never
+    # make an old reading fresh or put it in the controller's future.
+    sent, received = clock
+    sampled_at = sent + (time.monotonic_ns() - received) // 1_000_000
     with open("/proc/loadavg") as f:
         average = float(f.read().split()[0])
     mem = {}
@@ -161,6 +166,7 @@ def main():
         leave(f"T3 Code keeps its threads in another form now: {e}")
     threading.Thread(target=knock, daemon=True).start()
     out({"hi": begun[0] or "?"})
+    clock = None
     watched, rest, seen, due, before = {}, b"", None, time.monotonic() + 1, ticks()
     while True:
         ready, _, _ = select.select([0], [], [], STEP)
@@ -172,6 +178,9 @@ def main():
             *lines, rest = (rest + more).split(b"\n")
             for line in filter(None, lines):
                 x = json.loads(line)
+                if "clock" in x:
+                    clock = (x["clock"], time.monotonic_ns())
+                    continue
                 name = x["id"]
                 if x.get("drop"):
                     watched.pop(name, None)
@@ -186,9 +195,9 @@ def main():
             if name in watched:
                 tell(threads, name, watched[name])
         seen = now
-        if time.monotonic() >= due:
+        if clock is not None and time.monotonic() >= due:
             due = time.monotonic() + LOAD_EVERY
-            before = load(before)
+            before = load(before, clock)
             if runtime()[:2] != begun[:2]:
                 leave("T3 Code was started again.")
 

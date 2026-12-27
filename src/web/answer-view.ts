@@ -27,7 +27,7 @@ export function answerView(source: StoreApi<LiveStore>) {
     const shown = page.getState()
     if (next.state === "locked" || next.state === "nogod" || !next.seen ||
         next.me?.id !== shown.me?.id || next.me?.role !== shown.me?.role ||
-        (next.project !== previous.project && shown.project.some(p => !next.projectById.has(p.id)))) {
+        (next.project !== previous.project && shown.project.some(p => !next.projectById.has(p.id) || p.projectOwner !== next.projectById.get(p.id)?.projectOwner))) {
       endAnswer(answer.key)
       return
     }
@@ -40,7 +40,11 @@ export function answerView(source: StoreApi<LiveStore>) {
       })
       projectById = new Map(project.map(p => [p.id, p]))
     }
-    const { state, outage, me, wrong, note, store, update } = next
+    // Each hello reconstructs me. Keep the page and chat stream subscribed to the
+    // same person while read positions and delivery watermarks advance in the background.
+    const me = next.me?.name === shown.me?.name && next.me?.email === shown.me?.email &&
+      next.me?.at === shown.me?.at ? shown.me : next.me
+    const { state, outage, wrong, note, store, update } = next
     if (project === shown.project && state === shown.state && outage === shown.outage &&
         me === shown.me && wrong === shown.wrong && note === shown.note &&
         store === shown.store && update === shown.update) return

@@ -502,7 +502,7 @@ suite: try {
   const badRes = skillsMod.accept("broken-link-skill", "0".repeat(64))
   need(!badRes.ok, "Bad skill must not be accepted.")
 
-  // Scenario 2: Accept colliding foreign skills + show-finished-work (own-only default); verify foreign byte-for-byte & places!
+  // Scenario 2: Accept colliding foreign skills + show-finished-work; verify foreign byte-for-byte & places!
   const showText = skillsMod.text("show-finished-work")
   need(showText && showText.files.length === 1 && showText.files[0]!.path === "SKILL.md", `Unexpected text(): ${JSON.stringify(showText)}`)
   need(skillsMod.accept("show-finished-work", showText.hash).ok, "Accepting show-finished-work with exact hash must succeed.")
@@ -519,15 +519,14 @@ suite: try {
     skillsMod.bring(store.get("server", "rented-awake")!),
   ])
 
-  // Verify show-finished-work arrived in ALL places on own-a and own-b, and NEVER on rented-awake!
-  for (const h of [ownAHome, ownBHome]) {
+  // Verify show-finished-work arrived in ALL places on owned and awake rented workers.
+  for (const h of [ownAHome, ownBHome, rentedAwakeHome]) {
     need(existsSync(join(h, ".agents/skills/show-finished-work/SKILL.md")), "Missing canonical folder.")
     need(readlinkSync(join(h, ".claude/skills/show-finished-work")) === "../../.agents/skills/show-finished-work", "Wrong .claude symlink.")
     need(readlinkSync(join(h, ".gemini/config/skills/show-finished-work")) === "../../../.agents/skills/show-finished-work", "Wrong .gemini/config symlink.")
     const man = JSON.parse(readFileSync(join(h, ".ichor/skills.json"), "utf8"))
     need(man.skills["show-finished-work"]?.hash === showText.hash, "Manifest missing show-finished-work hash.")
   }
-  need(!existsSync(join(rentedAwakeHome, ".agents/skills/show-finished-work")), "own-only skill must NEVER reach rented machine.")
   need(!rentedCalls.includes("inst-asleep"), "Sleeping rented machine must NEVER be called.")
 
   // Verify second bring() changes nothing on disk (same inode & mtimeNs on SKILL.md and skills.json).
@@ -547,7 +546,7 @@ suite: try {
   need(!existsSync(join(ownAHome, ".agents/skills/lock-only-skill")), "Name only in .skill-lock.json must never be created.")
   need(!existsSync(join(ownAHome, ".agents/skills/codex-only")), "Name existing in ~/.codex/skills must never be created.")
 
-  // Verify view() shows `by: "TerraScale/workspace"`, ignores `.trash`/`synced`, shows `not-allowed` on rented, and `diff-skill` as different!
+  // Verify view() shows `by: "TerraScale/workspace"`, ignores `.trash`/`synced`, shows matching rented bytes, and `diff-skill` as different!
   await skillsMod.look()
   const v1 = skillsMod.view()
   need(!v1.skills.some(s => s.name === ".trash" || s.name === "synced"), "Hidden entries and non-SKILL.md folders must be ignored.")
@@ -557,22 +556,13 @@ suite: try {
     need(onA && !onA.ours && onA.by === "TerraScale/workspace", `Expected ${nm} on own-a to show by TerraScale/workspace: ${JSON.stringify(onA)}`)
   }
   const showOnRented = v1.skills.find(s => s.name === "show-finished-work")?.on.find(o => o.server === "rented-awake")
-  need(showOnRented?.state === "not-allowed", `Expected not-allowed on rented-awake, got ${JSON.stringify(showOnRented)}`)
+  need(showOnRented?.state === "same" && showOnRented.ours, `Expected managed copy on rented-awake, got ${JSON.stringify(showOnRented)}`)
   const diffRow = v1.skills.find(s => s.name === "diff-skill")
   need(
     diffRow?.on.find(o => o.server === "own-a")?.state === "different" &&
       diffRow?.on.find(o => o.server === "own-b")?.state === "different",
     `Two differing files must show as different: ${JSON.stringify(diffRow)}`,
   )
-
-  // Scenario 3: Changing `to` from own -> rented -> own installs on rented-awake then removes it!
-  need(skillsMod.where("show-finished-work", "rented").ok, "where -> rented failed")
-  await skillsMod.bring(store.get("server", "rented-awake")!)
-  need(existsSync(join(rentedAwakeHome, ".agents/skills/show-finished-work/SKILL.md")), "Rented skill should arrive on awake rented machine.")
-  need(skillsMod.where("show-finished-work", "own").ok, "where -> own failed")
-  await skillsMod.bring(store.get("server", "rented-awake")!)
-  need(!existsSync(join(rentedAwakeHome, ".agents/skills/show-finished-work")), "Changing to own must remove skill from rented machine.")
-  need(!existsSync(join(rentedAwakeHome, ".claude/skills/show-finished-work")), "Rented symlink must be removed too.")
 
   // Scenario 4: Changed accepted skill waits again and servers keep old version; executable bit + binary file arrive!
   const binBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02, 0xff, 0xfe, 0x00, 0x42])
@@ -896,7 +886,7 @@ suite: try {
   await skillsMod.look()
   const vAfterTake = skillsMod.view()
   const bundleRow = vAfterTake.skills.find(s => s.name === "big-bundle")
-  need(bundleRow?.library && bundleRow.accepted && bundleRow.to === "own", `Taken skill must be accepted with to=own: ${JSON.stringify(bundleRow)}`)
+  need(bundleRow?.library && bundleRow.accepted && !("to" in bundleRow), `Taken skill must be shared: ${JSON.stringify(bundleRow)}`)
   const bundleOnA = bundleRow.on.find(o => o.server === "own-a")
   const bundleOnB = bundleRow.on.find(o => o.server === "own-b")
   need(bundleOnA?.state === "same" && bundleOnA.ours === false, `On source server taken skill stays foreign and shows as same: ${JSON.stringify(bundleOnA)}`)
@@ -996,9 +986,9 @@ async function immediateDistribution() {
     const result = await homeMod.save(ops, "Update skills", "the owner")
     need(result.ok && result.pushed, "Fixture Git write failed")
   }
-  function accept(name = skill, target: "own" | "rented" = "rented") {
+  function accept(name = skill) {
     const hash = skillsMod.text(name)!.hash
-    need(skillsMod.accept(name, hash, target).ok, `Accept ${name} ${hash}`)
+    need(skillsMod.accept(name, hash).ok, `Accept ${name} ${hash}`)
     return hash
   }
   async function scanned(hash: string, ids = hosts, name = skill) {
@@ -1046,7 +1036,7 @@ async function immediateDistribution() {
       calls.length = 0
       const hash = skillsMod.text(skill)!.hash
       const accepted = performance.now()
-      need(skillsMod.accept(skill, hash, "rented").ok, `Accept revision ${revision}`)
+      need(skillsMod.accept(skill, hash).ok, `Accept revision ${revision}`)
       await Promise.all(hosts.map(async id => {
         await waitUntil(`revision ${revision} on ${id}`, () => matches(id, op.text), 20_000, 10)
         const installedMs = Math.round(performance.now() - accepted)
@@ -1104,12 +1094,9 @@ async function immediateDistribution() {
     const extra = write("owner-extra", "batch")
     await save(own, extra)
     need(skillsMod.ownerSaved([own, extra]).length === 2, "Owner batch refused")
-    await waitUntil("owner batch and own-only targeting", () =>
+    await waitUntil("owner batch on all workers", () =>
       matches("own-a", own.text) && matches("rented-awake", own.text) &&
-      matches("own-a", extra.text, "owner-extra") && matches("own-b", extra.text, "owner-extra"), 10_000, 20)
-    need(!existsSync(file("rented-awake", "owner-extra")), "Own-only batch skill on rental")
-    need(skillsMod.where(skill, "own").ok, "Narrowing target failed")
-    await waitUntil("remove former rented target", () => !existsSync(file("rented-awake")), 10_000, 20)
+      hosts.every(id => matches(id, extra.text, "owner-extra")), 10_000, 20)
 
     const name = "from-server"
     const source = makeSkillMd(name, "Foreign source.")
@@ -1118,25 +1105,25 @@ async function immediateDistribution() {
     const sourceHash = skillsMod.skillHash([{ path: "SKILL.md", data: Buffer.from(source) }])
     const taken = await skillsMod.take(name, "own-a", sourceHash)
     need(taken.ok, `Taking server skill failed: ${JSON.stringify(taken)}`)
-    await waitUntil("taken bytes installed on peer", () => matches("own-b", source, name), 10_000, 20)
+    await waitUntil("taken bytes installed on peer", () => matches("own-b", source, name) && matches("rented-awake", source, name), 10_000, 20)
     const update = write(name, "replacement")
     await save(update)
-    const replacement = accept(name, "own")
-    await scanned(replacement, ["own-b"], name)
+    const replacement = accept(name)
+    await scanned(replacement, ["own-b", "rented-awake"], name)
     need(matches("own-b", update.text, name), "New bytes missing on managed peer")
 
     // The wake has scheduled a serialized bring, but its callback has not run yet.
     const last = write("owner-extra", "queued")
     await save(last)
     calls.length = 0
-    const queued = accept("owner-extra", "own")
+    const queued = accept("owner-extra")
     await Promise.resolve()
     store.show("server", { ...store.get("server", "own-b")!, on: false })
     await scanned(queued, ["own-a"], "owner-extra")
     need(!calls.some(c => c.id === "own-b") && matches("own-b", extra.text, "owner-extra"), "Called disabled server")
     need(matches("own-a", source, name), "Foreign source overwritten")
     need(matches("own-b", local), "Local edits overwritten")
-    need(!existsSync(file("rented-awake", name)), "Taken skill reached rental")
+    need(matches("rented-awake", update.text, name), "Taken skill update missing on rental")
     need(hosts.every(id => !existsSync(file(id, "pending-only"))), "Pending Git bytes distributed")
     need(!rentedCalls.includes("inst-asleep") && !existsSync(file("rented-asleep")), "Sleeping rental contacted")
     console.log("Immediate distribution passed with polling held back, 0 sleeping rental calls")

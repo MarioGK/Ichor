@@ -131,10 +131,14 @@ export type Project = {
   members?: string[]
   /** Unique member ids granted ownership here. The global owner is implicit. */
   owners?: string[]
+  /** Member feed only. The viewer currently owns this workspace. */
+  projectOwner?: boolean
   /** Revision of members, owners and invitations together. Absent means zero. */
   peopleRev?: number
   /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
   expected?: string[]
+  /** Global-owner-only subset of pending addresses to promote on verified sign-in. */
+  expectedOwners?: string[]
   /** Ids of the rooms that became this chat, so that old links still lead here. */
   was?: string[]
   /** What it was called in addresses before, and since when it has its present name. `address.ts` alone reads and makes them. */
@@ -154,6 +158,7 @@ export type RunTold = {
   recoveryOnly?: true
   /** Marks of the fixed prompt and of the ability lines that stand in this thread. When they change, the new ones are sent once. */
   rules?: string
+  priorityRule?: string
   lines?: string
   abilities: AbilityKey[]
   quests: Record<string, string>
@@ -191,7 +196,7 @@ export type FollowUp =
   | { kind: "near"; what: string[] }
 
 /** A quest that Ichor held back once, because it looks like one that is open. */
-export type Held = { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; small?: boolean; wished?: number; near: number; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
+export type Held = Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; small?: boolean; wished?: number; near: number; nearId?: string; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
 
 export type PendingFollow = {
   follow: FollowUp
@@ -209,8 +214,8 @@ export type PendingFollow = {
 }
 
 export type TurnDone = {
-  quests?: { n: number; title: string; notes: string[] }[]
-  steers?: { quest: number; do: string; text?: string; notes: string[] }[]
+  quests?: { n: number; questId?: string; title: string; notes: string[] }[]
+  steers?: { quest: number; questId?: string; resultId?: string; do: string; text?: string; notes: string[] }[]
   answers?: { quest: number; question: string; note: string }[]
   saved?: SavedFile[]
   /** Keys of saves already queued in this turn so repeated saves are not queued twice. */
@@ -371,6 +376,8 @@ export type SavedFile = {
 export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
+  routineModel?: string
+  routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
   id: string
   /** The workspace whose God is meant. */
   project: string
@@ -379,6 +386,8 @@ export type Message = {
   by?: string
   text: string
   media?: string[]
+  /** Server-accepted targeted answer to a shared God question, independent of later role changes. */
+  projectAnswerTo?: string
   /** What this message answers to. */
   re?: ReplyRef
   /** Cited passages attached to this message. */
@@ -392,6 +401,8 @@ export type Message = {
   missed?: number
   state?: "failed"
   quest?: string
+  /** Private automatic update. Its link is not a quest acknowledgement. */
+  notice?: { kind: "message" | "progress" | "warning" | "request"; quest?: string }
   /** The open or answered agent question this message presents. */
   question?: string
   /** How many Gods passed it on, so that they never talk in circles. */
@@ -400,6 +411,7 @@ export type Message = {
   back?: boolean
   /** True when the God's reply asks the person something. */
   asks?: boolean
+  /** Proactive God notice metadata. Always rendered as an expanded God text row. */
   /** The `started` timestamp of the God turn that produced this reply. */
   turn?: number
   /** Whom it asks, when that is a member. Without it a question is for the owner. */
@@ -416,6 +428,8 @@ export type Message = {
   questChat?: string
   /** The habit that sent this message, when it came from an owner routine. */
   habit?: string
+  /** Snapshot of the cleanup restriction when this occurrence was queued. */
+  tidyOnly?: true
   /** The owner explicitly started this routine with Run now. */
   manualHabit?: true
   /** A suggestion from nightly care. Only for the owner. */
@@ -498,6 +512,8 @@ export type ProofCache = "fresh" | "store" | "inflight" | "server"
 /** One command run made by Ichor itself at a commit. */
 export type ProofRun = {
   key: string
+  /** Exact main revision exposed as origin/<branch> in this checkout. */
+  comparisonMain?: string
   /** Actual checked-out commit SHA (or ref if unresolved). */
   commit: string
   /** Requested checkout ref or commit before git resolution. */
@@ -765,6 +781,8 @@ export type Undo = {
   words?: string
 }
 
+export type QuestPriority = "critical" | "high" | "normal" | "low"
+
 export type Quest = {
   id: string
   n: number
@@ -843,6 +861,9 @@ export type Quest = {
   /** True once the current Leader thread was already asked once to cut a big plan. */
   cutAsked?: boolean
   anyway?: boolean
+  /** Missing on older quests means normal. */
+  priority?: QuestPriority
+  priorityReason?: string
   /** Marked "This one first": when it was marked, and numbers of unbegun quests that moved up with it. */
   first?: { at: number; with: number[] }
   /** Number of the marked quest that this quest moved up for. */
@@ -916,7 +937,7 @@ export type Quest = {
   /** Findings from the Judge and short check, kept in full with lasting numbers. */
   findings?: Finding[]
   /** Must findings that no repair task has got yet (kept when stuck on rounds). */
-  left?: { findings: number[]; files?: string[] }
+  left?: { findings: number[]; files?: string[]; tested?: boolean }
   /** Number of the quest made from open "later" findings. */
   laterQuest?: number
   /** What a quest that only looks found. `built` is `short`. */
@@ -1021,6 +1042,8 @@ export type Media = { id: string; name: string; type: string; size: number; by: 
 
 /** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
 export type Routine = {
+  routineModel?: string
+  routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
   id: string
   project: string
   kind: "tidy" | "improve" | "fresh" | "threads"
@@ -1045,7 +1068,7 @@ export type Routine = {
 
 export type When = { days: number[]; at: string } | { days: number[]; every: number; from?: string; to?: string }
 /** One recurring wish of the owner, sent to the workspace's God on schedule. */
-export type Habit = { id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
+export type Habit = { tidyOnly?: true; model?: string; id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
 
 export type TodoWhen = { now: true } | { at: number } | { after: string } | { with: string }
 export type TodoDueWhy = "now" | "time" | "live" | "stopped" | "old"
@@ -1082,6 +1105,7 @@ export type SchedulePlace = { waits?: { since: number; why: string }; skipped?: 
 export type ScheduleOwn = { at: number; quiet: number; days: number; why?: string }
 /** One built-in schedule owned by Ichor: memory tightening, learning, or clearing away threads. */
 export type Schedule = {
+  model?: string
   id: ScheduleId
   on: boolean
   tz: string

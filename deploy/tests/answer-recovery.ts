@@ -76,12 +76,22 @@ try {
     await page.eval('frame({wrong:"Please try later"})')
     await page.waitFor('!sendAll().disabled && report().innerText.includes("Please try later")')
     assert.equal(await page.eval('orders[0].text'), "1. Dates, Names\n2. Week one")
+    // Retry while the refusal is still visible. Flush the cleared error with
+    // an unrelated receipt, then tap again after React has painted the update.
+    await page.eval(`sendAll().click()
+      frame({got:"unrelated-message"})
+      new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`)
+    assert.equal(await page.eval('orders.length'), 2)
+    await page.eval('sendAll().click()')
+    assert.equal(await page.eval('orders.length'), 2, "Clearing the old refusal must not unlock a pending retry")
+    assert.ok(await page.eval('sendAll().disabled && orders[1].text === orders[0].text'))
+    console.log("A retry stayed locked after the previous refusal cleared.")
     const remote = { ...question, state: "answered", by: "owner", answer: "Another reply" }
     await page.eval(`frame({kind:"quest",doc:${JSON.stringify({ ...quest, questions: [remote] })}})`)
     await page.waitFor('report()?.innerText.includes("Copy")')
     assert.ok(await page.eval(`field.isConnected && field.value === "Week one" && sendAll().disabled &&
       report().querySelectorAll('[aria-pressed="true"]').length === 2 &&
-      sessionStorage["ichor:qparts:format"].includes("Week one") && orders.length === 1`))
+      sessionStorage["ichor:qparts:format"].includes("Week one") && orders.length === 2`))
     console.log("Multipart edits survived offline, reconnect, duplicate tap, refusal and a competing answer.")
 
     await page.eval('report().querySelector(".gask-status button").click()')
@@ -99,13 +109,13 @@ try {
     await page.keys("sk_test_" + "1234567890abcdef123456")
     await page.eval('card("god:which").querySelector("[type=submit]").click()')
     await page.waitFor('card("god:which").querySelector("textarea").value === ""')
-    assert.ok(await page.eval('!sessionStorage["ichor:qdraft:god:which"] && orders.length === 1'))
+    assert.ok(await page.eval('!sessionStorage["ichor:qdraft:god:which"] && orders.length === 2'))
     await page.eval('card("god:which").querySelector("textarea").focus()')
     await page.keys("April")
     await page.eval(`frame({kind:"message",doc:${JSON.stringify({ ...note, text: "Which year?" })}})`)
     await page.waitFor('card("god:which")?.innerText.includes("Copy")')
     assert.ok(await page.eval(`card("god:which").querySelector("[type=submit]").disabled &&
-      card("god:which").querySelector("textarea").value === "April" && orders.length === 1`))
+      card("god:which").querySelector("textarea").value === "April" && orders.length === 2`))
     console.log("Changed help generation and God message blocked. No secret stored or sent.")
 
     // The competing frames above were local. Reload the real, still open request.
@@ -122,8 +132,14 @@ try {
     await page.eval('window.reply = orders.find(x => x.order === "say"); frame({got:reply.id})')
     await page.waitFor('card("god:which").querySelector("[type=submit]").disabled')
     assert.equal(await page.eval('sessionStorage["ichor:qdraft:god:which"]'), "April")
-    await page.eval(`frame({kind:"message",doc:{id:reply.id,from:"you",project:reply.project,
-      text:reply.text,re:reply.re,at:Date.now()}})`)
+    await page.eval(`frame({kind:"message",doc:{id:reply.id,from:"you",by:"another-reader",project:reply.project,
+      text:reply.text,re:reply.re,at:Date.now()}})
+      new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`)
+    assert.ok(await page.eval('card("god:which")?.querySelector("[type=submit]").disabled'))
+    assert.equal(await page.eval('sessionStorage["ichor:qdraft:god:which"]'), "April")
+    // Deliver the captured order through the signed-in socket. The server
+    // stamps the author's identity, which must match before clearing a draft.
+    await page.eval('window.allow = true; socket.send(JSON.stringify(reply))')
     await page.waitFor('!card("god:which") && !sessionStorage["ichor:qdraft:god:which"]')
     console.log("Queued God reply cleared only when the matching message arrived.")
   })

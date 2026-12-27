@@ -101,7 +101,7 @@ const messages: Message[] = [
     note: "done",
     became: { kind: "dropped", why: "Already covered" },
   },
-  // Resolved #2 (latest 3: updated)
+  // Updated just before the latest three outcomes.
   {
     id: "msg-updated",
     project: project.id,
@@ -112,7 +112,18 @@ const messages: Message[] = [
     note: "done",
     became: { kind: "steer", quest: q3.id },
   },
-  // Resolved #3 (latest 3: answered with reply deep link)
+  // Recent dropped note with a reason that needs redaction.
+  {
+    id: "msg-dropped",
+    project: project.id,
+    from: "you",
+    by: "owner",
+    text: "Repeat map request",
+    at: now - 25_000,
+    note: "done",
+    became: { kind: "dropped", why: "Already covered token=secret1234" },
+  },
+  // Recent answer with reply deep link.
   {
     id: "msg-answered",
     project: project.id,
@@ -130,7 +141,7 @@ const messages: Message[] = [
     text: "Five cities are open right now.",
     at: now - 19_000,
   },
-  // Resolved #4 (latest 3: created with MULTIPLE quests)
+  // Recent message that created multiple quests.
   {
     id: "msg-created-multi",
     project: project.id,
@@ -302,6 +313,10 @@ try {
 
     const oldDroppedVisible = await page.eval<boolean>(`!!${query('.atlas-mp [data-message-id="msg-old-dropped"]')}`)
     assert.equal(oldDroppedVisible, false, "History must fold only the latest 3 resolved results")
+    const dropped = query('.atlas-mp-history[open] [data-message-id="msg-dropped"][data-stage="dropped"]')
+    const droppedText = await page.eval<string>(`${dropped}?.innerText || ""`)
+    assert.match(droppedText, /Already covered/, "Recent history must explain why the message was dropped")
+    assert.doesNotMatch(droppedText, /secret1234/, "The dropped message reason must hide secrets")
 
     // Multiple clickable quest links & confirmed reply deep link.
     const multiLinks = await page.eval<string[]>(`[...document.querySelectorAll('.atlas-mp [data-message-id="msg-created-multi"] a.atlas-mp-link')].map(a => a.getAttribute("href"))`)

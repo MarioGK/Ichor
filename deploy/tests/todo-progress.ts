@@ -99,6 +99,9 @@ try {
   save("quest", { ...q, id: "elsewhere", project: foreign.id, state: "delivered", title: "Private title" })
   save("todo", { id: "missing", project: p.id, text: "Missing", state: "open", by: "god",
     order: 3, when: { with: "elsewhere" }, at: now, changed: now })
+  deepStrictEqual(todosDue(++now), [], "a foreign quest is not a missing local quest")
+  equal(find("Missing").due, undefined)
+  save("todo", { ...find("Missing"), when: { with: "absent" } })
   const missing = todosDue(++now)
   equal(missing.length, 1)
   ok(!missing[0]!.text.includes("Private title"))

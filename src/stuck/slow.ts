@@ -1,6 +1,8 @@
 /**
  * Slow-step and silent-end watching, plus asynchronous execution of pending slow-case decisions.
  */
+import { technicalRecovery } from "./technical.ts"
+import { recoverProvider } from "../engine/provider-recovery.ts"
 import { reopenQuest, tasksOf, type Kept, type KeptTask } from "../quests.ts"
 import { endedTwice, limitWords, quietFor, readLife, slowSteps, slowTiming, usualOf, type EndedStep, type SlowKind, type UsualSample } from "../slow.ts"
 import { all, get, save } from "../store.ts"
@@ -115,27 +117,24 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
     }
   }
 
-  // 1. Task build or repair: park within 60s, mark run over, set task.parked, stop old thread, keep tries unchanged.
+  // 1. Quiet builders share the same preservation claim as provider recovery.
   if (hCase.step === "build" || hCase.step === "repair") {
     const t = tasksOf(cur).find(x => x.n === hCase.n) as KeptTask | undefined
     if (!t || t.state !== "running" || !t.run || t.run.ended !== undefined || t.run.thread !== hCase.thread) {
       dropQuestCase(cur, "The step moved on")
       return
     }
-    const s = get("server", t.run.server)
-    if (s?.load?.online && (!s.rented || s.rented.state === "awake")) {
-      await Promise.race([t3.park(s, t.run).catch(() => {}), Bun.sleep(60_000)])
-    }
+    await recoverProvider(p, cur, t, "Checking the quiet worker before restarting.")
     const cur2 = get("quest", questId) as Kept | undefined
     const p2 = cur2 && get("project", cur2.project)
     const t2 = get("task", t.id) as KeptTask | undefined
     if (!cur2 || !p2 || p2.archived || cur2.state !== "working") return
     if (cur2.help?.pending?.n !== pending.n || cur2.help.case?.key !== hCase.key) return
-    if (!t2 || t2.state !== "running" || !t2.run || t2.run.ended !== undefined || t2.run.thread !== hCase.thread) {
+    if (t2?.state === "running" && t2.run?.thread === hCase.thread) return
+    if (!t2 || t2.state !== "waiting" || !t2.run?.ended || t2.run.thread !== hCase.thread || !t2.providerRecovery || t2.workerStart) {
       dropQuestCase(cur2, "The step moved on")
       return
     }
-    const done: Run = { ...t2.run, ended: Date.now() }
     const addText = pending.text.trim()
     const nextBrief = addText && !t2.brief.includes(addText)
       ? `${t2.brief}\n\n${OVERRIDE_LINE}\n${addText}`
@@ -145,15 +144,9 @@ export async function executeSlowPending(questId: string, forwardLive?: LiveForw
       ...t2,
       brief: nextBrief,
       ...(alternative && { limitAlternative: alternative }),
-      state: "waiting",
-      run: done,
-      tries: Math.max(0, t2.tries - 1),
-      parked: { thread: t2.run.thread, branch: t2.run.branch },
-      retryRun: undefined,
       retryProof: undefined,
       retryMerge: undefined,
     } as KeptTask)
-    void t3.stop(done).catch(() => {})
     const logText = pending.model ? `${pending.tier}=${pending.model}${addText ? `: ${addText}` : ""}` : addText
     save("quest", { ...cur2, help: finishHelp(cur2.help!, pending.do, logText) })
     if (pending.do !== "owner") {
@@ -305,7 +298,7 @@ export function maybeOpenTwiceCase(
   const nextLooked = [...(cur.looked ?? []), picked.key].slice(-50)
   // Save help.case and looked in the SAME write so a restart never wakes twice for this case.
   const saved = save("quest", { ...cur, help: nextHelp, looked: nextLooked }) as Kept
-  ensureCaseWakeNote(p, saved, nextHelp, hCase)
+  if (!technicalRecovery(saved)) ensureCaseWakeNote(p, saved, nextHelp, hCase)
   return true
 }
 
@@ -376,11 +369,12 @@ export function slowWatchTick(
       }
       continue
     }
+    if (q.help.state === "asked" && q.help.question && technicalRecovery(q, q.help.question)) continue
     if (q.help.state === "looking") {
       const id = wakeNoteId(q.id, q.help.n)
       const note = get("message", id)
       if (!note) {
-        ensureCaseWakeNote(p, q, q.help, hCase)
+        if (!technicalRecovery(q)) ensureCaseWakeNote(p, q, q.help, hCase)
       } else if (note.note === "done" || (note.missed ?? 0) >= 3) {
         fallbackAsk(q.id, q.help.n)
       }

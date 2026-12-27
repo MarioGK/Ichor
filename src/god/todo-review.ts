@@ -24,7 +24,7 @@ const guidance = [
   "Review the list against owner notes, your promises and quest changes.",
   "Capture concrete unfinished or deferred actions even without a reminder request.",
   "Skip questions, suggestions, finished work and routine quest activity. Never copy a quest, repeat reminders or disclose private entries.",
-  "Reuse the matching id for changes or cancellation (drop). Ask if ambiguous. Respect owner edits and schedules.",
+  "Reuse the matching id for changes or cancellation (drop). Check context first. Ask only if the owner must disambiguate the target. Respect owner edits and schedules.",
   "Retry unsaved actions when space opens. Cite concrete evidence in why for done.",
   "with N = delivery fulfills it, after N = separate action once live. Use quest number or exact new title in this answer.",
 ].join(" ")

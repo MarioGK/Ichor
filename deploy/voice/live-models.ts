@@ -11,11 +11,13 @@ export function liveCandidates(
   const local = new Map(catalog.models.map(m => [m.key, m.servers.find(s => s.id === "local")]))
   const keys = [...local.keys(), ...flags.keys()]
   // Use the same relay names as the rented image's smoke test, even on a cold cache.
-  const first = rented && sound ? onRented(preferred + ":medium") ?? preferred : preferred
-  const choices = [first, ...(sound ? keys.filter(k => flags.get(k)) : []), ...keys.filter(k => maker(k) === sound)]
+  const relay = rented && sound ? onRented(preferred + ":medium") : undefined
+  const choices = [relay ?? preferred, ...(sound ? keys.filter(k => flags.get(k)) : []), ...keys.filter(k => maker(k) === sound)]
   if (rented && !sound) choices.push("codex/gpt-6.3-astra")
   const available = choices.filter(k => {
-    if (rented && onRented(k) !== k) return false
+    // The mapped Gemini route is already a destination. Mapping it again
+    // would discard it. Other catalog entries still need rental eligibility.
+    if (rented && k !== relay && onRented(k) !== k) return false
     const entry = local.get(k)
     return entry ? entry.can && !entry.until : !complete
   })

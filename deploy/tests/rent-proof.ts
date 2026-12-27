@@ -45,9 +45,9 @@ try {
   save("server", { id: "far", ssh: null, on: true, load: load(), rented: { instance: "i1", state: "awake", made: Date.now(), project: "p", shop: true } })
   const renew = setInterval(() => { for (const id of ["own", "far"]) show("server", { ...get("server", id)!, load: load() }) }, 500)
 
-  // A rented machine that is awake costs money, so it is taken first. Then the own workshop is taken too, and the proofs go to the rented one.
-  const paid = takeShop(p, "something first")!, busy = takeShop(p, "something else", "own")!
-  need(paid.server.id === "far" && busy.server.id === "own", `The rented machine is not the first one: ${paid.server.id}, ${busy.server.id}`)
+  // Keep the owned workshop occupied throughout the rental proofs and their independent retries.
+  const busy = takeShop(p, "something first")!, paid = takeShop(p, "something else")!
+  need(busy.server.id === "own" && paid.server.id === "far", `Expected owned first, then rental overflow: ${busy.server.id}, ${paid.server.id}`)
   paid.leave()
   const all = prove(p, { commit, wants: [{ run: "echo fine" }, { run: '[ -z "$RENTED" ] && echo here' }, { run: "echo wrong; exit 3" }, { run: `f="${root}/once-\${RENTED:-own}"; [ -e "$f" ] && echo steady || { touch "$f"; exit 1; }` }] })
   // The preparing, and each of the three commands.

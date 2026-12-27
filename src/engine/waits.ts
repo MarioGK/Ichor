@@ -1,13 +1,16 @@
 /** What a quest waits for, and how it says so. */
 import type { Wait } from "../models.ts"
+import { WORKER_QUEUE, workerChecking } from "../status/shared.ts"
 import { openWait } from "../status.ts"
 import { get } from "../store.ts"
 import { stepIsHeld } from "../stuck.ts"
 import type { Project, Quest } from "../types.ts"
 import { classifyWait, nextQuestWait } from "../waits.ts"
-import { type KeptTask, tasksOf, fresh } from "./kept.ts"
+import { type Kept, type KeptTask, tasksOf, fresh } from "./kept.ts"
 import { type Event, writeQuest, move, times } from "./record.ts"
 import { short, about } from "./say.ts"
+import { checking } from "./worker-start.ts"
+import { previousWorkerWait } from "./worker-terminal.ts"
 import { decisionFor } from "./threads.ts"
 
 export const MEASURING = "The servers are being measured."
@@ -18,28 +21,55 @@ export const sameWants = (a: Quest["wants"], b: Quest["wants"]) =>
     && a.models.every((x, i) => x.model === b.models[i]?.model && x.until === b.models[i]?.until))
 export const sameWait = (q: Quest, w: Wait) => q.why === w.wait && sameWants(q.wants, w.wants)
 
-/** What a working quest still waits for across its tasks: a model choice comes before full servers or git. */
-export function currentWait(p: Project, q: Quest): Wait | undefined {
+const launchCheck = (server: string) => checking(/^[\w.-]+$/.test(server) ? server : "the original server")
+
+/** A saved launch belongs to its original worker. Only fresh tasks need a model decision. */
+export function currentWait(p: Project, q: Kept): Wait | undefined {
+  if ((!q.anyway && q.behind?.length) || q.resuming) return
+  if (q.state === "planning") {
+    const start = q.workerStart
+    if (start && !q.leader && !stepIsHeld(q, "leader")) return launchCheck(start.server)
+    return
+  }
   if (q.state !== "working") return
   const tasks = tasksOf(q) as KeptTask[]
   const done = (n: number) => tasks.find(t => t.n === n)?.state === "done"
-  let owner: Wait | undefined
   for (const t of tasks) {
-    if (t.state === "waiting" && t.after.every(done)) {
-      if (stepIsHeld(q, "task", t.n)) continue
-      const m = decisionFor(p, q, t)
-      if ("wait" in m) {
-        if (m.wants) return m
-        owner ??= m
-      }
-    }
+    const recovery = t.providerRecovery
+    if (t.state === "running" && recovery?.why && recovery.thread === t.run?.thread)
+      return { wait: recovery.why, cause: recovery.phase === "waiting" ? "limit" : "room" }
+    if (t.state === "waiting" && !t.workerStart && recovery?.why &&
+        (recovery.phase !== "waiting" || (recovery.retryAt ?? 0) > Date.now()))
+      return { wait: recovery.why, cause: "room" }
   }
-  if (owner) return owner
+  let owner: Wait | undefined, pending: Wait | undefined, queued: Wait | undefined
+  let model: Wait | undefined, other: Wait | undefined
   for (const t of tasks) {
     if (t.state === "done" || t.state === "stuck") { taskWaits.delete(t.id); continue }
     const w = taskWaits.get(t.id)
-    if (w) return w
+    if (t.state === "waiting") {
+      if (!t.after.every(done) || stepIsHeld(q, "task", t.n)) continue
+      if (t.workerStart) {
+        pending ??= launchCheck(t.workerStart.server)
+        continue
+      }
+      if (t.parked?.verifyTerminal && w?.wait === previousWorkerWait.wait) {
+        pending ??= previousWorkerWait
+        continue
+      }
+      const m = decisionFor(p, q, t)
+      if ("wait" in m) {
+        if (m.wants) return m
+        if (m.owner || m.cause === "owner") owner ??= m
+        else model ??= m
+      }
+      if (w?.wait === WORKER_QUEUE) queued ??= w
+    }
+    if (!w || workerChecking(w.wait) || w.wait === WORKER_QUEUE) continue
+    if (w.owner || w.cause === "owner") owner ??= w
+    else other ??= w
   }
+  return owner ?? pending ?? queued ?? model ?? other
 }
 
 export function wait(q: Quest | undefined, w: Wait | string, taskId?: string) {
@@ -47,11 +77,18 @@ export function wait(q: Quest | undefined, w: Wait | string, taskId?: string) {
   const x: Wait = typeof w === "string" ? { wait: w, owner: false } : w
   // Right after a start nothing is known yet, which is nothing to show.
   if (x.wait.endsWith(MEASURING)) return
-  if (taskId) taskWaits.set(taskId, x)
+  // A check lives only as long as its saved intent, never in the transient cache.
+  const check = x.wait.startsWith("Checking whether the agent started on ")
+  if (taskId) {
+    if (check) taskWaits.delete(taskId)
+    else taskWaits.set(taskId, x)
+  }
   const now = fresh(q)
   if (!now) return
   const p = get("project", now.project)
-  const chosen = p && now.state === "working" ? currentWait(p, now) ?? x : x
+  const selected = x.cause === "owner" || x.wants ? x : p && currentWait(p, now)
+  if (!selected && (check || (taskId && x.wait === WORKER_QUEUE))) return
+  const chosen = selected ?? x
   const info = classifyWait(now, chosen, get("settings", "main"))
   const wState = nextQuestWait(now, info)
   const cur = openWait(now)
@@ -79,6 +116,10 @@ export function gitWait(err: string): Wait {
 export function updateQuestWait(p: Project, q: Quest, ...events: Event[]) {
   const nq = fresh(q)
   if (!nq) return
+  if ((!nq.anyway && nq.behind?.length) || nq.resuming) {
+    if (events.length) writeQuest(nq, {}, ...events)
+    return
+  }
   const still = currentWait(p, nq)
   const cur = openWait(nq)
   if (!still) {

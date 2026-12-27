@@ -1,0 +1,184 @@
+import { interruptLegacyCheck, legacyUnclaimed, lookupReceipt, originOf } from "./legacy-start.ts"
+import { openQuestionForThread, unsentAnswerForThread, wordsTotal } from "../ask.ts"
+import { unsentCorrectionForThread } from "../answer-delivery.ts"
+import { sending } from "../thread-sending.ts"
+import { sleepingCopy } from "../worker-backup.ts"
+import { reconcileWriter } from "./worker-ownership.ts"
+import { isIll } from "../ill.ts"
+import type { Wait } from "../models.ts"
+import { rentOf } from "../rent-money.ts"
+import { crowd, rentedCan, room, takes } from "../servers.ts"
+import { confirmWrite, get, newId, save } from "../store.ts"
+import { stepIsHeld } from "../stuck.ts"
+import * as t3 from "../t3.ts"
+import type { Project, Run, Server, Task } from "../types.ts"
+import type { Kept, KeptTask } from "./kept.ts"
+import { terminalRevision, previousWorkerWait } from "./worker-terminal.ts"
+
+export type Selection = Pick<Task, "model" | "modelSource" | "modelWhy" | "rule" | "stands">
+export type WorkerStart = Pick<Run, "server" | "model" | "here" | "picked" | "went"> & {
+  origin?: string
+  lookupReceipt?: string
+  phase?: "lookup" | "submit"
+  key: string
+  token: string
+  title: string
+  branch: string
+  base: string
+  had: number
+  fields?: Selection
+}
+
+// Model, host, title and current permissions are deliberately absent from this key.
+export function attemptKey(q: Kept, t?: KeptTask) {
+  return JSON.stringify([q.project, q.id, q.starts ?? 0, t
+    ? [t.id, t.role, t.tries, t.run?.thread, t.branchRetry ?? 0] : "leader"])
+}
+
+export const checking = (server: string): Wait => ({
+  wait: `Checking whether the agent started on ${server}. Waiting for a matching thread before continuing.`, cause: "room",
+})
+
+export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
+  const key = attemptKey(q, t)
+  let expected = t
+  const quest = () => get("quest", q.id) as Kept | undefined
+  const task = () => t && get("task", t.id) as KeptTask | undefined
+  const pending = () => (t ? task() : quest())?.workerStart
+  function current() {
+    const now = quest(), part = task(), project = get("project", p.id)
+    if (!project || project.archived || project.url !== p.url || project.branch !== p.branch ||
+        !now || now.project !== p.id || now.resuming || attemptKey(now, part) !== key) return false
+    return t ? now.state === "working" && !!part && part.quest === q.id && part.state === "waiting" && part.n === t.n
+      && part.brief === t.brief && part.title === t.title && part.parked?.thread === t.parked?.thread
+      && !stepIsHeld(now, "task", part.n)
+      : now.state === "planning" && !now.leader && !stepIsHeld(now, "leader")
+  }
+  const unchanged = () => task() === expected && current()
+  function eligible(s: Server, model: string) {
+    const project = get("project", p.id), server = get("server", s.id)
+    // Placement already counted the reservation. Recheck the measurement
+    // without charging the last available slot for this start a second time.
+    if (!project || !server?.on || originOf(server, p) !== originOf(s, p)) return false
+    const load = crowd(server.id, q.id)
+    return room(server, q.id, { ...load, memoryPending: Math.max(0, load.memoryPending - 1) }) > 0
+      && takes(project, server) && !isIll(server, p.id)
+      && (!server.rented || (server.rented.state === "awake" && !server.rented.drain
+        && rentedCan(model) && rentOf(p.id).use !== "tests"))
+  }
+  type Repairs = { workerRepairs?: { key: string; count: number } }
+  function repairs() {
+    const saved = ((t ? task() : quest()) as Repairs | undefined)?.workerRepairs
+    return saved?.key === key ? saved.count : 0
+  }
+  function write(workerStart?: WorkerStart, retry = false) {
+    const update = { workerStart, ...(retry && { workerRepairs: { key, count: repairs() + 1 } }) }
+    const part = task(), now = quest()
+    if (part) {
+      // Only our own intent writes may advance the queued task snapshot.
+      const next = save("task", { ...part, ...update } as KeptTask)
+      if (part === expected) expected = next
+    } else if (!t && now) save("quest", { ...now, ...update } as Kept)
+  }
+  const confirm = () => t ? confirmWrite("task", t.id) : confirmWrite("quest", q.id)
+  function submission(data: Omit<WorkerStart, "key" | "token" | "phase" | "origin" | "lookupReceipt">, allowed: () => boolean) {
+    const server = get("server", data.server)
+    const origin = server && originOf(server, p)
+    const record: WorkerStart = { ...data, key, token: newId(), origin }
+    let submitted = false, stoppedByGuard = false
+    const owns = () => pending() === record
+    const valid = () => {
+      const recovery = task()?.providerRecovery
+      if (t?.run && !recovery) return false
+      if (recovery && (!recovery.token || recovery.token !== t?.providerRecovery?.token ||
+          recovery.phase !== "waiting" || recovery.why || (recovery.retryAt ?? 0) > Date.now())) return false
+      if (recovery && t?.run) {
+        const now = quest(), thread = t.run.thread
+        if (!now || !t.run.ended || recovery.stop || recovery.thread !== thread || recovery.started !== t.run.started ||
+            recovery.server !== t.run.server || recovery.branch !== t.run.branch ||
+            (!recovery.runId && !(t.parked?.verifyTerminal && sleepingCopy(p, t))) ||
+            wordsTotal(now) !== data.had || sending.has(thread) || openQuestionForThread(now, thread) ||
+            unsentAnswerForThread(now, thread) || unsentCorrectionForThread(now, thread)) return false
+      }
+      const latest = get("server", record.server)
+      return !!latest && originOf(latest, p) === origin && unchanged() && (owns() || (!submitted && !pending()))
+    }
+    const guard = () => {
+      const ok = valid() && allowed()
+      if (!ok) stoppedByGuard = true
+      return ok
+    }
+    const uncertain = async () => {
+      if (!record.phase && !pending() && unchanged()) {
+        record.phase = "lookup"
+        record.lookupReceipt = lookupReceipt(record)
+        write(record)
+        await confirm()
+      }
+      return owns() && valid()
+    }
+    const cancel = () => { if (owns()) write(undefined) }
+    async function beforeSubmit() {
+      if (record.phase || pending() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
+      if (t?.providerRecovery) {
+        // Pickup and prompt preparation can outlive a change of ownership.
+        const report = await reconcileWriter(p, quest()!, t, "inspect")
+        if (report.state !== "clear") throw new t3.SendCancelled(report.why)
+        const parked = t.parked
+        if (pending() || !guard() || (parked?.snapshot &&
+            !report.evidence.some(e => e.thread === parked.thread && e.saved === parked.snapshot)))
+          throw new t3.SendCancelled("The worker assignment changed.")
+      }
+      record.phase = "submit"
+      write(record)
+      try { await confirm() } catch { throw new t3.SendCancelled("Waiting for storage to confirm the worker start.") }
+      if (t?.parked?.verifyTerminal) {
+        const revision = await terminalRevision(p, t, true)
+        if (!revision || !record.branch.endsWith(revision)) throw new t3.SendCancelled(previousWorkerWait.wait)
+      }
+      if (!owns() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
+      submitted = true
+    }
+    return { guard, valid, beforeSubmit, cancel, uncertain, submitted: () => submitted,
+      cancelledBeforeSend: () => !submitted || stoppedByGuard }
+  }
+  return { current, unchanged, eligible, submission, pending, repairs, retry: () => write(undefined, true) }
+}
+
+export type WorkerSlot = ReturnType<typeof workerSlot>
+
+// A slower read must never overrule a newer probe of the same intent.
+const probes = new WeakMap<WorkerStart, symbol>()
+
+export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?: KeptTask): Promise<Run | Wait> {
+  const slot = workerSlot(p, q, t), server = get("server", record.server), saved = slot.pending()
+  const wait = checking(record.server)
+  if (!saved || record.key !== attemptKey(q, t) || JSON.stringify(saved) !== JSON.stringify(record)) return wait
+  const probe = Symbol()
+  probes.set(saved, probe)
+  if (!server || !slot.current() || (saved.origin !== undefined && saved.origin !== originOf(server, p))) {
+    interruptLegacyCheck(saved)
+    return wait
+  }
+  const origin = originOf(server, p)
+  if (saved.phase === "lookup" && saved.lookupReceipt !== undefined && saved.lookupReceipt !== lookupReceipt(saved)) return wait
+  const same = () => {
+    const latest = get("server", saved.server)
+    return probes.get(saved) === probe && slot.pending() === saved && slot.current() &&
+      !!latest && originOf(latest, p) === origin
+  }
+  const run = await t3.findWorkerStart(server, p, saved).catch(() => undefined)
+  if (!same()) {
+    if (probes.get(saved) === probe) interruptLegacyCheck(saved)
+    return wait
+  }
+  const legacy = !saved.phase && await legacyUnclaimed(server, p, saved, run === null, same)
+  if (!same()) return wait
+  if (run === null && (saved.phase === "lookup" || legacy)) {
+    if (slot.repairs() >= 3) return { ...wait, wait: `${wait.wait} Three automatic retries have been used.` }
+    slot.retry()
+    return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
+  }
+  if (!run || run.server !== saved.server || run.branch !== saved.branch) return wait
+  return { ...run, here: saved.here, picked: saved.picked, went: saved.went }
+}
