@@ -84,7 +84,7 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
     flashReview: flash,
     correctionGuard,
     followUp: flash ? FLASH_CORRECTION : undefined,
-    requireFresh: target.who === "leader" && quest()?.absentAsked,
+    requireFresh: target.who === "judge" || (target.who === "leader" && quest()?.absentAsked),
     answer: text => {
       const a = t3.answer<Record<string, unknown>>(text)
       if (!a) return false

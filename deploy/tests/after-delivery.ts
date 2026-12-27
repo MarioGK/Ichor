@@ -30,6 +30,7 @@ const { afterTick, afterTiming, landed } = await import("../../src/engine/land.t
 const { cutScope } = await import("../../src/proof-scope.ts")
 const { collectQuestProofs, startFirst, mergeQuestProofs } = await import("../../src/proving.ts")
 const { takeShop, shopJobs } = await import("../../src/shop.ts")
+const { ichorRepo } = await import("../../src/suggest.ts")
 
 await openStore()
 const test = "bun test", phone = "bun run phone", proxy = "bun deploy/voice-proxy.ts", live = "bun deploy/voice-live.ts"
@@ -90,6 +91,80 @@ async function tick(id: string, bad: string[] = [], during?: () => void) {
 }
 
 const cases = { success: [], failFirst: [test], failSecond: [phone], both: [test, phone] }
+const suite = "bun run check"
+async function check(id: string, code: number | null, during?: () => void) {
+  let request: Parameters<NonNullable<Parameters<typeof afterTick>[1]>>[1] | undefined
+  afterTick(project(id), async (_, x) => {
+    request = x
+    during?.()
+    const pr = result(x.wants[0]!.run!, x.commit, code !== 0)
+    pr.now = { ...pr.now!, server: x.on!.id, code, late: code === null, ms: 300_700 }
+    return { proofs: [pr] }
+  })
+  for (let i = 0; i < 100 && busy.has(`after ${id}`); i++) await Bun.sleep(1)
+  assert.equal(busy.has(`after ${id}`), false)
+  assert.equal(fails.has(`after ${id}`), false)
+  return request
+}
+function release(id: string, run = suite, minutes?: number) {
+  save("project", { ...create(id), url: ichorRepo() })
+  land(id, [{ ...waiting(run), what: { run, minutes } }])
+}
+if (phase === "first") {
+  release("timeout")
+  const firstTry = await check("timeout", null, () => land("timeout", [waiting(phone)], second))
+  assert.deepEqual(queue("timeout"), [[suite, first], [phone, second]], "a cutoff lost the delivered check")
+  assert.equal(firstTry?.wants[0]!.minutes, 15)
+  assert.equal(project("timeout").after!.run.minutes, undefined, "the execution budget must not change future plans")
+  assert.equal(reports("timeout").length, 0)
+  land("timeout", [waiting(test)], second)
+} else {
+  const retry = await check("timeout", 0)
+  assert.equal(retry?.wants[0]!.minutes, 30)
+  assert.equal(retry?.commit, first)
+  assert.equal(retry?.on?.id, "local")
+  assert.deepEqual(queue("timeout"), [[phone, second], [test, second]])
+  assert.equal(reports("timeout").length, 0)
+  assert.equal((await check("timeout", 0))?.wants[0]!.minutes, undefined)
+
+  release("cut", "bun deploy/check.ts")
+  await check("cut", 143)
+  assert.equal(reports("cut").length, 0)
+  await check("cut", null)
+  assert.equal(project("cut").after?.state, "bad")
+  assert.equal(reports("cut").length, 1)
+  assert.match(reports("cut")[0]!.text, /did not finish/)
+  assert.equal(await check("cut", 0), undefined)
+
+  release("fault")
+  await check("fault", 137)
+  await check("fault", 1)
+  assert.equal(project("fault").after?.state, "bad")
+  assert.match(reports("fault")[0]!.text, /A check failed after release/)
+  release("planned", suite, 7)
+  assert.equal((await check("planned", 1))?.wants[0]!.minutes, 7)
+  assert.equal(project("planned").after?.state, "bad")
+  assert.equal(reports("planned").length, 1)
+  release("rental")
+  save("server", { ...get("server", "local")!, id: "spare", rented: {
+    project: "rental", instance: "test", state: "awake", made: 1, shop: true,
+  } })
+  const held = takeShop(project("rental"), "A quest goes first", "own")!
+  const rental = await check("rental", null)
+  assert.equal(rental?.on?.id, "spare")
+  assert.equal(rental?.wants[0]!.minutes, undefined, "paid capacity retains its original limit")
+  assert.equal(await check("rental", 0), undefined, "a retry must never run on paid capacity")
+  const limit = afterTiming.retryWaitMs
+  afterTiming.retryWaitMs = -1
+  assert.equal(await check("rental", 0), undefined)
+  afterTiming.retryWaitMs = limit
+  held.leave()
+  assert.equal(project("rental").after?.state, "bad")
+  assert.equal(reports("rental").length, 1)
+  assert.match(reports("rental")[0]!.text, /spare: timed out/)
+  assert.equal(shopJobs().length, 0)
+  console.log("A cutoff survived restart, retried once on owned capacity and preserved completed failures.")
+}
 for (const [id, bad] of Object.entries(cases)) {
   if (phase === "first") {
     create(id)

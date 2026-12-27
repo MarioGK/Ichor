@@ -1,9 +1,10 @@
 /**
  * Pure world-of-cities model and layout for a God's Blood Atlas:
- * sorts quests into cities by Leader field, keeps every city's slot fixed across updates,
+ * projects the city lifecycle onto the map, keeps every city's slot fixed across updates,
  * computes non-overlapping cards and gutter-only non-crossing roads, and formats screen-reader words.
  * Pure TypeScript only — zero UI framework imports and zero runtime host globals.
  */
+import { cityLife } from "../../city-life.ts"
 import type { Leader, Project, Quest } from "../../types.ts"
 import type { ScopeCounts } from "../counts.ts"
 import type { CityStage } from "../game/sigil/city.ts"
@@ -55,6 +56,9 @@ export type CitadelPlace = {
 
 export type WorldModel = {
   cities: City[]
+  /** Includes retired cities for history, growth and slot reservations. */
+  historyCities?: City[]
+  nextExpiry?: number
   citadel: CitadelPlace
 }
 
@@ -119,15 +123,6 @@ const RING1: readonly { col: -1 | 0 | 1; row: number }[] = [
   { col: 1, row: -1 },
   { col: -1, row: 1 },
 ]
-
-function cleanField(raw: string | undefined): string {
-  if (!raw) return ""
-  return raw.replace(/\s+/g, " ").trim()
-}
-
-function fieldKey(raw: string | undefined): string {
-  return cleanField(raw).toLowerCase()
-}
 
 function toneOf(needs: number, running: number): CityTone {
   if (needs > 0) return "you"
@@ -195,112 +190,37 @@ export function worldModel(input: {
   memory?: SlotMemory
   now?: number
 }): WorldModel {
-  const { project, quests, leaders, scope, model, memory } = input
+  const { project, quests, leaders, scope, model } = input
+  const memory = project.places ?? input.memory
   const now = input.now ?? Date.now()
   const holdCutoff = now - DAY_MS
 
-  // 1. Group leaders of this project by normalized field key.
-  const projectLeaders: Leader[] = []
-  for (let i = 0; i < leaders.length; i++) {
-    const l = leaders[i]!
-    if (l.project === project.id) projectLeaders.push(l)
-  }
+  const life = cityLife(project, quests, leaders, now)
+  const leaderById = new Map(leaders.filter(l => l.project === project.id).map(l => [l.id, l]))
+  const orderedDrafts = life.cities.map(city => ({
+    ...city,
+    quests: city.quests.filter(q => q.project === project.id && q.state !== "stopped"),
+    runningIds: [] as string[],
+    running: 0,
+    waiting: 0,
+    needs: 0,
+    delivered: 0,
+    slot: -1,
+  })).sort((a, b) => a.founderAt - b.founderAt || a.founder.localeCompare(b.founder) || a.key.localeCompare(b.key))
 
-  const leaderById = new Map<string, Leader>()
-  const groups = new Map<string, Leader[]>()
-  for (let i = 0; i < projectLeaders.length; i++) {
-    const l = projectLeaders[i]!
-    leaderById.set(l.id, l)
-    const key = fieldKey(l.field)
-    if (!key) continue
-    let arr = groups.get(key)
-    if (!arr) {
-      arr = []
-      groups.set(key, arr)
-    }
-    arr.push(l)
-  }
-
-  // Sort each field's leaders by earliest `at`, then `id` so founder and name are deterministic.
-  type CityDraft = {
-    key: string
-    name: string
-    founder: string
-    founderAt: number
-    allArchived: boolean
-    leaders: string[]
-    quests: Quest[]
-    runningIds: string[]
-    running: number
-    waiting: number
-    needs: number
-    delivered: number
-    slot: number
-  }
-
-  const drafts = new Map<string, CityDraft>()
-  const allLeaderKeys = new Set<string>()
-  for (const [key, list] of groups) {
-    allLeaderKeys.add(key)
-    list.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
-    const first = list[0]!
-    drafts.set(key, {
-      key,
-      name: cleanField(first.field),
-      founder: first.id,
-      founderAt: first.at,
-      allArchived: list.every(l => !!l.archived),
-      leaders: list.map(l => l.id),
-      quests: [],
-      runningIds: [],
-      running: 0,
-      waiting: 0,
-      needs: 0,
-      delivered: 0,
-      slot: -1,
-    })
-  }
-
-  // 2. Collect non-stopped quests of this project and find which archived-only fields have unfinished quests.
-  const projectQuests: Quest[] = []
-  const unfinishedKeys = new Set<string>()
-  for (let i = 0; i < quests.length; i++) {
-    const q = quests[i]!
-    if (q.project !== project.id || q.state === "stopped") continue
-    projectQuests.push(q)
-    if (q.state !== "delivered" && q.hero) {
-      const hero = leaderById.get(q.hero)
-      const key = hero ? fieldKey(hero.field) : ""
-      if (key) unfinishedKeys.add(key)
+  // Retirement changes the map, never the place credited for a delivery.
+  const placeOfQuest = new Map<string, typeof orderedDrafts[number]>()
+  for (const draft of orderedDrafts) {
+    for (const q of draft.quests) {
+      placeOfQuest.set(q.id, draft)
+      if (q.state === "delivered") draft.delivered++
     }
   }
+  const citadelQuests = quests.filter(q =>
+    q.project === project.id && q.state !== "stopped" && !placeOfQuest.has(q.id),
+  )
 
-  // Determine which cities are shown: active leaders, or archived-only leaders with at least one unfinished quest.
-  const shownDrafts = new Map<string, CityDraft>()
-  for (const [key, draft] of drafts) {
-    if (!draft.allArchived || unfinishedKeys.has(key)) {
-      shownDrafts.set(key, draft)
-    }
-  }
-
-  // 3. Assign every non-stopped project quest to exactly one place (shown city or citadel).
-  const placeOfQuest = new Map<string, string>()
-  const citadelQuests: Quest[] = []
-  for (let i = 0; i < projectQuests.length; i++) {
-    const q = projectQuests[i]!
-    const hero = q.hero ? leaderById.get(q.hero) : undefined
-    const key = hero ? fieldKey(hero.field) : ""
-    const target = key ? shownDrafts.get(key) : undefined
-    if (target) {
-      target.quests.push(q)
-      if (q.state === "delivered") target.delivered++
-      placeOfQuest.set(q.id, key)
-    } else {
-      citadelQuests.push(q)
-    }
-  }
-
-  // 4. NEVER COUNT AGAIN: group scope.runningQuests, scope.waitingQuests and scope.needs by place.
+  // Reuse counts: group scope.runningQuests, scope.waitingQuests and scope.needs by place.
   const runningQuestIds = new Set<string>()
   const waitingQuestIds = new Set<string>()
   const youQuestIds = new Set<string>()
@@ -315,8 +235,7 @@ export function worldModel(input: {
   for (let i = 0; i < scope.runningQuests.length; i++) {
     const q = scope.runningQuests[i]!
     runningQuestIds.add(q.id)
-    const key = placeOfQuest.get(q.id)
-    const target = key ? shownDrafts.get(key) : undefined
+    const target = placeOfQuest.get(q.id)
     if (target) {
       target.running++
       target.runningIds.push(q.id)
@@ -330,8 +249,7 @@ export function worldModel(input: {
   for (let i = 0; i < scope.waitingQuests.length; i++) {
     const q = scope.waitingQuests[i]!
     waitingQuestIds.add(q.id)
-    const key = placeOfQuest.get(q.id)
-    const target = key ? shownDrafts.get(key) : undefined
+    const target = placeOfQuest.get(q.id)
     if (target) target.waiting++
     else citadelWaiting++
   }
@@ -340,13 +258,12 @@ export function worldModel(input: {
   for (let i = 0; i < scope.needs.length; i++) {
     const n = scope.needs[i]!
     if (n.quest) needQuestIds.add(n.quest)
-    const key = n.quest ? placeOfQuest.get(n.quest) : undefined
-    const target = key ? shownDrafts.get(key) : undefined
+    const target = n.quest ? placeOfQuest.get(n.quest) : undefined
     if (target) target.needs++
     else citadelNeeds++
   }
 
-  // 5. Assign fixed slots using memory (preserving known keys, handling renames, surviving broken memory).
+  // Assign fixed slots using memory (preserving known keys, handling renames, surviving broken memory).
   const validMemory = new Map<string, { slot: number; founder: string }>()
   if (memory && typeof memory === "object") {
     const entries = Object.entries(memory).sort((a, b) => a[0].localeCompare(b[0]))
@@ -359,10 +276,7 @@ export function worldModel(input: {
     }
   }
 
-  const orderedDrafts = [...shownDrafts.values()].sort(
-    (a, b) => a.founderAt - b.founderAt || a.founder.localeCompare(b.founder) || a.key.localeCompare(b.key),
-  )
-
+  const byKey = new Map(orderedDrafts.map(d => [d.key, d]))
   const usedSlots = new Set<number>()
 
   // Pass 1: known keys keep their remembered slot (unless duplicate in broken memory).
@@ -375,10 +289,10 @@ export function worldModel(input: {
     }
   }
 
-  // Pass 2: a new key whose founder had a remembered key that no longer has any Leader (renamed field).
+  // Pass 2: a new key whose founder had a remembered key that is no longer in the record (renamed field).
   const orphanedByFounder = new Map<string, { key: string; slot: number }[]>()
   for (const [k, mem] of validMemory) {
-    if (allLeaderKeys.has(k) || usedSlots.has(mem.slot)) continue
+    if (byKey.has(k) || usedSlots.has(mem.slot)) continue
     let list = orphanedByFounder.get(mem.founder)
     if (!list) {
       list = []
@@ -392,7 +306,7 @@ export function worldModel(input: {
 
   for (let i = 0; i < orderedDrafts.length; i++) {
     const d = orderedDrafts[i]!
-    if (d.slot >= 0) continue
+    if (d.slot >= 0 || !d.founder) continue
     const orphans = orphanedByFounder.get(d.founder)
     if (!orphans) continue
     for (let j = 0; j < orphans.length; j++) {
@@ -420,7 +334,7 @@ export function worldModel(input: {
     nextSlot++
   }
 
-  // 6. Sort quests within each place: needs me -> running -> waiting -> delivered (newest first).
+  // Sort quests within each place: needs me -> running -> waiting -> delivered (newest first).
   const questRank = (q: Quest): number => {
     if (needQuestIds.has(q.id) || youQuestIds.has(q.id)) return 0
     if (runningQuestIds.has(q.id)) return 1
@@ -440,21 +354,21 @@ export function worldModel(input: {
     const ids: string[] = []
     for (let i = 0; i < sorted.length; i++) {
       const q = sorted[i]!
-      if (q.state !== "delivered" || (q.ended ?? q.at) >= holdCutoff) ids.push(q.id)
+      if (q.state !== "delivered" || (q.ended ?? q.at) > holdCutoff) ids.push(q.id)
     }
     return ids
   }
 
-  // 7. Build final City list (ordered by slot) and CitadelPlace.
-  const cities: City[] = orderedDrafts
+  // Build final City list (ordered by slot) and CitadelPlace.
+  const historyCities: City[] = orderedDrafts
     .sort((a, b) => a.slot - b.slot)
     .map(d => {
       const sorted = sortQuests(d.quests)
       const eta = bestEtaFor(d.runningIds, model)
       const parties: Party[] = []
       let delivered: Party | undefined
-      for (const q of sorted) {
-        if (q.state === "delivered" && (delivered || parties.length)) continue
+      for (const q of d.visible ? sorted : []) {
+        if (q.state === "delivered" && (delivered || d.delivered < sorted.length)) continue
         const detail = model.byId[q.id]
         const hero = q.hero && leaderById.get(q.hero)
         if (!hero || detail?.kind !== "quest") continue
@@ -512,32 +426,32 @@ export function worldModel(input: {
     holds: holdsFor(sortedCitadelQuests),
   }
 
-  return { cities, citadel }
+  const cities = historyCities.filter(c => byKey.get(c.key)!.visible)
+  return { cities, historyCities, citadel, nextExpiry: life.nextExpiry }
 }
 
 /** Returns updated slot memory, keeping reserved slots of hidden cities while dropping reclaimed/broken duplicates. */
 export function remember(world: WorldModel, before?: SlotMemory): SlotMemory {
-  const out: SlotMemory = {}
+  const out = new Map<string, SlotMemory[string]>()
   const takenSlots = new Set<number>()
-  for (let i = 0; i < world.cities.length; i++) {
-    const c = world.cities[i]!
-    out[c.key] = { slot: c.slot, founder: c.founder }
+  for (const c of world.historyCities ?? world.cities) {
+    out.set(c.key, { slot: c.slot, founder: c.founder })
     takenSlots.add(c.slot)
   }
   if (before && typeof before === "object") {
     const entries = Object.entries(before).sort((a, b) => a[0].localeCompare(b[0]))
     for (let i = 0; i < entries.length; i++) {
       const [k, v] = entries[i]!
-      if (k in out) continue
+      if (out.has(k)) continue
       if (!v || typeof v !== "object") continue
       if (typeof v.slot !== "number" || !Number.isInteger(v.slot) || v.slot < 0) continue
       if (typeof v.founder !== "string") continue
       if (takenSlots.has(v.slot)) continue
-      out[k] = { slot: v.slot, founder: v.founder }
+      out.set(k, { slot: v.slot, founder: v.founder })
       takenSlots.add(v.slot)
     }
   }
-  return out
+  return Object.fromEntries(out)
 }
 
 // ============================================================================

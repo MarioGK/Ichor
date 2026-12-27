@@ -3,7 +3,7 @@
  * - Short <=64px head + one tabular line of numbers without boxes.
  * - Working machines sit on quiet steel (two meters + agents as beings with elapsed time).
  * - Red frame ONLY on a broken/away machine, said once.
- * - Rented machines stand among the others, with everything that runs on them: agents and tests.
+ * - Rented machines follow the owned ones after a thin divider, with everything that runs on them: agents and tests.
  * - Orders of today have a tab of their own.
  */
 import { Usage } from "../settings/rent-parts.tsx"
@@ -471,7 +471,7 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
   }
 
   const byName = (a: Server, b: Server) => a.id.localeCompare(b.id)
-  // A rented machine is a server like the others: it only comes after them, and the ones that sleep come last.
+  // Rented machines follow the owned group after a divider, and the ones that sleep come last.
   const rented = useMemo(() => live.server.filter(s => s.rented).sort((a, b) => rentRank(a) - rentRank(b) || byName(a, b)), [live.server])
 
   const allAgents = useMemo(() => liveCounts({ ...live, task: tasks }, tasks, now).all.agents, [live, tasks, now])
@@ -720,7 +720,9 @@ export function Servers({ live: propLive, tasks: propTasks, own: propOwn, now: p
                   />
                 ))}
                 <OwnServerCard own={ownUse} now={now} />
-                {rented.length > 0 && (own.length > 0 || !!ownUse) && <div className="sv-rental-divider" aria-hidden="true" />}
+                {own.length > 0 && rented.length > 0 && (
+                  <div className="sv-machine-divider" aria-hidden="true" />
+                )}
                 {rented.map(s => (
                   <ForgeCard
                     key={s.id}

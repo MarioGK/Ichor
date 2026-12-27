@@ -29,7 +29,7 @@ import {
 } from "./phone-weight.ts"
 import { interactionChecks, interactions } from "./phone-interactions.ts"
 import { PhoneLifecycle, terminate, withPhoneLifecycle } from "./phone-lifecycle.ts"
-import { auditServers, betaCgroup, missingServerChecks, type ServerCheck } from "./phone-servers.ts"
+import { auditMachineGroups, auditServers, betaCgroup, missingServerChecks, type ServerCheck } from "./phone-servers.ts"
 import { measureSheet, type SheetLayout } from "./phone-sheet-layout.ts"
 import { keyboardChecks } from "./phone-transitions.ts"
 import { findWebKit } from "./phone-webkit.ts"
@@ -2033,7 +2033,10 @@ async function runOnePage(name: string, chromeBin: string, opts: PhoneRunOptions
     }
     await page.close()
 
-    if (name === "servers") faults.push(...missingServerChecks(serverChecks, "chromium"))
+    if (name === "servers") {
+      faults.push(...missingServerChecks(serverChecks, "chromium"))
+      faults.push(...await auditMachineGroups())
+    }
     const sheet = wantSheet ? await writeProofSheet(chromium, panels, tmp, faults, opts.sheetPath, "owner, dark") : {}
 
     return {
@@ -2250,7 +2253,8 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
 
     const chRes = await chromiumTasks()
     const wkRes = await webkitTasks()
-    faults.push(...chRes.faults, ...wkRes.faults, ...missingServerChecks(serverChecks, "chromium"))
+    const groupFaults = await auditMachineGroups()
+    faults.push(...chRes.faults, ...wkRes.faults, ...groupFaults, ...missingServerChecks(serverChecks, "chromium"))
     if (wkInfo.bin) faults.push(...missingServerChecks(serverChecks, "webkit"))
 
     const pairThemes = (dark: SheetPanel[], light: SheetPanel[]): SheetPanel[] => {

@@ -28,11 +28,11 @@ import { tradeRoads } from "./trade-roads.ts"
 import { roadNetwork } from "./road-geometry.ts"
 import { RoadLayers } from "./road-surface.tsx"
 import { landmarkLayout } from "./landmarks.ts"
-import { fortParts } from "./fort-parts.ts"
+import { cityParts } from "./city-parts.ts"
 import { pixelFort } from "./pixel-fort.ts"
 import { useCamera } from "./camera.ts"
 import { cathedralRoad, cathedralSite } from "./cathedral-road.ts"
-import { Cathedral, cathedralGate, type CathedralReview } from "./cathedral.tsx"
+import { Cathedral, cathedralGate, cathedralInControls, type CathedralReview } from "./cathedral.tsx"
 import { CathedralPanel } from "./cathedral-panel.tsx"
 import { Citadel, PlaceBody, boxStyle } from "./citadel.tsx"
 import {
@@ -52,7 +52,8 @@ const ROAD_ORDER: Record<"calm" | "run" | "you", number> = {
 }
 
 export function worldRoadNetwork(layout: WorldLayout, land: ReturnType<typeof territory>) {
-  const cathedral = cathedralSite(layout)
+  const site = cathedralSite(layout)
+  const cathedral = site.fallback ? cathedralInControls(layout) ?? site : site
   const { box, art } = cathedral
   const top = box.y + art.y
   const path = cathedralRoad(layout, cathedral)
@@ -113,7 +114,7 @@ const CityCard = memo(function CityCard({
 }) {
   const { box, art, border } = item
   const buildingSrc = useMemo(
-    () => svgUrl(pixelFort(city.slot, city.stage, city.tone, false, false, city.delivered, fortParts(city.founder, realmStyle))),
+    () => svgUrl(pixelFort(city.slot, city.stage, city.tone, false, false, city.delivered, cityParts(city.founder, realmStyle))),
     [city.slot, city.stage, city.tone, city.delivered, city.founder, realmStyle],
   )
   const glowSrc = useMemo(
@@ -266,7 +267,7 @@ export const WorldView = memo(function WorldView({
         ? "No quests yet."
         : `No quests yet. Write below what you want ${project.name} to do.`
     } else {
-      emptyNote = "No cities yet. The first Leader founds one."
+      emptyNote = "No active cities right now. New work opens one."
     }
   }
 
@@ -282,11 +283,15 @@ export const WorldView = memo(function WorldView({
   const { layout, cathedral } = network
   const worldStyle: CSSProperties = {
     width: land.width, height: land.height,
+    ...(cathedral.inControls && {
+      "--map-fit-height": (layout.height * layout.fit.z + 2 * layout.fit.y + CONTROLS_H) + "px",
+      "--map-fit-scale": layout.fit.z,
+    }),
     transform: layerRef ? undefined : `translate(${layout.fit.x}px, ${layout.fit.y}px) scale(${layout.fit.z})`,
   }
 
   return (
-    <section className="atlas-map" aria-label={`${project.name} map`} data-size={layout.size}>
+    <section className="atlas-map" aria-label={`${project.name} map`} data-size={layout.size} data-full-grid={cathedral.inControls}>
       <style>{css}</style>
       <div ref={stageRef} className="atlas-stage">
         <div ref={layerRef} className="atlas-world" style={worldStyle}
@@ -338,7 +343,7 @@ export const WorldView = memo(function WorldView({
                 )
               })}
             </ul>
-            <Journeys key={`journeys-${project.id}`} projectId={project.id} world={world} layout={layout} inactive={!!project.archived} />
+            <Journeys key={`journeys-${project.id}`} projectId={project.id} world={world} layout={layout} cathedral={cathedral} inactive={!!project.archived} />
             <AtlasParticles key={project.id} world={world} layout={layout} inactive={!!project.archived} />
           </div>
         </div>
@@ -357,7 +362,7 @@ export const WorldView = memo(function WorldView({
           if (needCities > 0) parts.push(`${needCities} ${needCities === 1 ? "needs" : "need"} you`)
           return (
             <p
-              className="atlas-flow-note"
+              className={cathedral.inControls ? "atlas-sr-only" : "atlas-flow-note"}
               data-motion-caption="vein"
               data-tone={needCities > 0 ? "you" : "run"}
               data-grid={layout.citadel.art.y >= 0 || undefined}

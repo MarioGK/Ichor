@@ -4,6 +4,7 @@ import { resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
+import type { OwnUse } from "../../src/own-use.ts"
 import type { Project, Server } from "../../src/types.ts"
 import { Servers } from "../../src/web/game/servers.tsx"
 import type { State } from "../../src/web/live.ts"
@@ -107,7 +108,7 @@ const servers: Server[] = [
   const rental: Server = { id: "a37-example", ssh: null, on: true, rented: { instance: "example", state: "awake", made: NOW } }
   const cards = (rows: Server[]) => renderToStaticMarkup(createElement(Servers, { live: makeServersFixture(rows), tasks: [], now: NOW }))
   const mixed = cards([rental, owned])
-  const line = 'class="sv-rental-divider"'
+  const line = 'class="sv-machine-divider"'
   need(mixed.includes(line) && mixed.indexOf(cardFor(mixed, owned.id)) < mixed.indexOf(line) && mixed.indexOf(line) < mixed.indexOf(cardFor(mixed, rental.id)), "Missing divider between owned and rented machines")
   for (const rows of [[rental], [owned], []]) need(!cards(rows).includes(line), "Only divide two visible groups")
 }
@@ -199,6 +200,191 @@ const html = renderToStaticMarkup(createElement(Servers, { live: makeServersFixt
   const block = match[1]!
   need(!/space-between/.test(block), `.sv-joins-fold > summary must not use space-between: ${block}`)
   need(/min-height\s*:\s*44px\b/.test(block), `.sv-joins-fold > summary must keep min-height: 44px: ${block}`)
+}
+
+
+// --- Normal and rented machine groups ---
+const ownStatus = { at: NOW - 60_000, online: true, cores: 8, load1: 1.0, freeGb: 12, totalGb: 32, diskGb: 120 }
+const betaOwn: OwnUse = {
+  name: "beta",
+  at: NOW - 1_000,
+  cores: 4,
+  busy: 0.2,
+  usedBytes: 491_184_128,
+  maxBytes: 2 * 1024 * 1024 * 1024,
+  fixedBytes: 380_000_000,
+  short: false,
+}
+const groupOwn: Server[] = [
+  { id: "husk", ssh: "builder@husk", on: true, load: { ...ownStatus } },
+  { id: "beta-gods", ssh: "ops@beta-gods", on: true, only: "gods", load: { ...ownStatus, freeGb: 6 } },
+  { id: "delta", ssh: "builder@delta", on: true, load: { ...ownStatus, freeGb: 10 } },
+]
+const makeRented = (id: string, state: NonNullable<Server["rented"]>["state"]): Server => ({
+  id,
+  ssh: `ichor@${id}`,
+  on: true,
+  ...(state === "awake" ? { load: { ...ownStatus, freeGb: 8 } } : {}),
+  rented: { instance: `inst-${id}`, state, made: NOW - 120_000, ...(state === "asleep" ? { idle_since: NOW - 60_000 } : {}) },
+})
+const groupRentedUnsorted: Server[] = [
+  makeRented("rent-asleep", "asleep"),
+  makeRented("rent-making", "making"),
+  makeRented("rent-awake-z", "awake"),
+  makeRented("rent-leaving", "leaving"),
+  makeRented("rent-awake-a", "awake"),
+]
+const unsortedMixed: Server[] = [
+  groupRentedUnsorted[0]!,
+  groupOwn[0]!,
+  groupRentedUnsorted[1]!,
+  groupOwn[2]!,
+  groupRentedUnsorted[2]!,
+  groupRentedUnsorted[3]!,
+  groupOwn[1]!,
+  groupRentedUnsorted[4]!,
+]
+const expectedOwnOrder = ["beta-gods", "delta", "husk"]
+const expectedRentedOrder = ["rent-awake-a", "rent-awake-z", "rent-leaving", "rent-making", "rent-asleep"]
+
+function renderServers(servers: Server[], own?: OwnUse | null): string {
+  const props: Parameters<typeof Servers>[0] = { live: makeServersFixture(servers), tasks: [], now: NOW }
+  if (own !== undefined) props.own = own
+  return renderToStaticMarkup(createElement(Servers, props))
+}
+
+function machinesSection(page: string): string {
+  const start = page.indexOf('<div class="sv-machines">')
+  need(start >= 0, "Missing .sv-machines grid")
+  const sectionEnd = page.indexOf("</section>", start)
+  need(sectionEnd > start, "Missing closing All servers section")
+  const end = page.lastIndexOf("</div>", sectionEnd)
+  need(end > start, "Missing closing .sv-machines grid")
+  return page.slice(start, end)
+}
+
+function dividerMarkup(page: string): string | undefined {
+  return page.match(/<div\b[^>]*\bclass="sv-machine-divider"[^>]*>[^<]*<\/div>/)?.[0]
+}
+
+function assertOwnCard(page: string, present: boolean) {
+  const own = page.match(/<article\b[^>]*\bclass="sv-machine sv-own"[^>]*>[\s\S]*?<\/article>/)?.[0]
+  need(Boolean(own) === present, `${present ? "Missing" : "Unexpected"} informational beta application card`)
+  if (present) {
+    need(own!.includes("Runs Ichor itself"), "Informational beta card must keep its description")
+    need(!own!.includes("sv-machine-divider"), "Informational beta card must not contain the divider")
+  }
+}
+
+function assertDivider(page: string, present: boolean, beforeId?: string) {
+  const dividers = countOf(page, /<div\b[^>]*\bclass="sv-machine-divider"[^>]*>/g)
+  need(dividers === (present ? 1 : 0), `Expected ${present ? 1 : 0} .sv-machine-divider, got ${dividers}`)
+  if (!present) {
+    need(!dividerMarkup(page), "Divider must not render when a group is empty")
+    return
+  }
+  const divider = dividerMarkup(page)
+  need(divider, `Missing noninteractive divider markup: ${page.slice(page.indexOf('<div class="sv-machine-divider"') - 80, page.indexOf('<div class="sv-machine-divider"') + 120)}`)
+  need(divider!.includes('aria-hidden="true"'), `Divider must be aria-hidden: ${divider}`)
+  need(!/button|href=|tabindex|role=/.test(divider!), `Divider must be noninteractive: ${divider}`)
+  const grid = machinesSection(page)
+  need(grid.includes(divider!), "Divider must be directly inside .sv-machines")
+  need(grid.includes("</article>" + divider! + "<article"), "Divider must sit between machine cards")
+  if (beforeId) need(page.indexOf(divider!) < page.indexOf(cardFor(page, beforeId)), "Divider must come before rented cards")
+}
+
+// Mixed input: owned group, one divider, then rented group; beta card is extra and never counted.
+for (const own of [undefined, betaOwn] as const) {
+  const page = renderServers(unsortedMixed, own)
+  assertOwnCard(page, own !== undefined)
+  assertDivider(page, true, "rent-awake-a")
+  const count = page.match(/Machines \((\d+)\)/g) ?? []
+  need(count.length === 1 && count[0] === "Machines (8)", `Expected one Machines (8) count, got ${JSON.stringify(count)}`)
+  const order = [...expectedOwnOrder, ...expectedRentedOrder]
+  const positions = order.map(id => page.indexOf(cardFor(page, id)))
+  need(positions.every((pos, i) => pos >= 0 && (i === 0 || pos > positions[i - 1]!)), `Mixed cards must follow exact group and rank order: ${JSON.stringify(order)}`)
+  const lastOwnEnd = page.indexOf("</article>", page.indexOf(cardFor(page, "husk"))) + "</article>".length
+  const dividerAt = page.indexOf(dividerMarkup(page)!)
+  const firstRentedAt = page.indexOf(cardFor(page, "rent-awake-a"))
+  need(dividerAt >= lastOwnEnd && dividerAt < firstRentedAt, "Divider must follow the owned cards and precede rented cards")
+  if (own) {
+    const betaAt = page.indexOf('<article class="sv-machine sv-own"')
+    need(betaAt > page.indexOf(cardFor(page, "husk")) && betaAt < dividerAt, "Informational beta card must sit inside the owned side before the divider")
+  }
+  for (const id of expectedOwnOrder) {
+    const card = cardFor(page, id)
+    need(/<button\b[^>]*>[\s\S]*?Pause[\s\S]*?<\/button>/.test(card), `Owned card ${id} must keep Pause action`)
+    need(/<button\b[^>]*>[\s\S]*?Remove[\s\S]*?<\/button>/.test(card), `Owned card ${id} must keep Remove action`)
+    need(!card.includes("sv-machine-divider"), `Card ${id} must not own the divider`)
+  }
+  for (const id of expectedRentedOrder) {
+    const card = cardFor(page, id)
+    need(!card.includes("sv-machine-divider"), `Rented card ${id} must not own the divider`)
+    if (id === "rent-asleep") {
+      need(card.includes("Costs nothing now"), "Asleep rented card must keep its asleep message")
+      need(!card.includes("sv-m-actions") && !/>Remove</.test(card), "Asleep rented card must not gain actions or Remove")
+    } else {
+      need(/<button\b[^>]*>[\s\S]*?Pause[\s\S]*?<\/button>/.test(card), `Rented card ${id} must keep Pause action`)
+      need(!card.includes(">Remove<") && !/\bRemove\b/.test(card), `Rented card ${id} must not gain Remove action`)
+    }
+  }
+  need(page.includes("Add server") && page.includes("Orders of today"), "Existing Servers controls must remain")
+}
+
+// Normal-only: no divider, even with or without the informational beta card.
+for (const own of [undefined, betaOwn] as const) {
+  const mixedNormal = [groupOwn[0]!, groupOwn[2]!, groupOwn[1]!]
+  const page = renderServers(mixedNormal, own)
+  assertOwnCard(page, own !== undefined)
+  assertDivider(page, false)
+  need(page.includes("Machines (3)"), "Normal-only count must exclude the beta card")
+  const positions = expectedOwnOrder.map(id => page.indexOf(cardFor(page, id)))
+  need(positions.every((pos, i) => pos >= 0 && (i === 0 || pos > positions[i - 1]!)), "Normal-only cards must keep rank and name order")
+  for (const id of expectedOwnOrder) {
+    const card = cardFor(page, id)
+    need(/<button\b[^>]*>[\s\S]*?Pause[\s\S]*?<\/button>/.test(card), `Normal-only card ${id} must keep Pause action`)
+    need(/<button\b[^>]*>[\s\S]*?Remove[\s\S]*?<\/button>/.test(card), `Normal-only card ${id} must keep Remove action`)
+  }
+}
+
+// Rented-only: no divider, even when the informational beta card is present.
+for (const own of [undefined, betaOwn] as const) {
+  const page = renderServers(groupRentedUnsorted, own)
+  assertOwnCard(page, own !== undefined)
+  assertDivider(page, false)
+  need(page.includes("Machines (5)"), "Rented-only count must exclude the beta card")
+  const positions = expectedRentedOrder.map(id => page.indexOf(cardFor(page, id)))
+  need(positions.every((pos, i) => pos >= 0 && (i === 0 || pos > positions[i - 1]!)), "Rented-only cards must keep rental-state and name order")
+  for (const id of ["rent-awake-a", "rent-awake-z", "rent-leaving", "rent-making"]) {
+    const card = cardFor(page, id)
+    need(/<button\b[^>]*>[\s\S]*?Pause[\s\S]*?<\/button>/.test(card), `Rented card ${id} must keep Pause action`)
+    need(!/\bRemove\b/.test(card), `Rented card ${id} must not gain Remove action`)
+  }
+  need(!cardFor(page, "rent-asleep").includes("sv-m-actions"), "Asleep rented card must keep its sleeping state without actions")
+}
+
+// Empty: no divider, empty message remains, beta card stays separate from machine counts.
+for (const own of [undefined, betaOwn] as const) {
+  const page = renderServers([], own)
+  assertOwnCard(page, own !== undefined)
+  assertDivider(page, false)
+  need(page.includes("Machines (0)"), "Empty count must stay zero")
+  need(page.includes("No server of your own yet."), "Owner empty message must remain")
+  need(!page.includes("Costs nothing now"), "Empty grid must not invent machines")
+  const cards = countOf(page, /<article\b[^>]*\bclass="sv-machine machine"/g)
+  need(cards === 0, `Empty grid must have no machine cards, got ${cards}`)
+}
+
+// CSS check: divider is one full-width 1px seam line with no margins.
+{
+  const css = readFileSync(resolve(import.meta.dir, "../../src/web/game/servers.css"), "utf8")
+  const match = css.match(/\.sv-machine-divider\s*\{([^}]*)\}/)
+  need(match, "Missing .sv-machine-divider rule in src/web/game/servers.css")
+  const block = match[1]!
+  need(/grid-column\s*:\s*1\s*\/\s*-1\s*;/.test(block), `.sv-machine-divider must span the grid: ${block}`)
+  need(/height\s*:\s*1px\s*;/.test(block), `.sv-machine-divider must be 1px high: ${block}`)
+  need(/background\s*:\s*var\(--seam\)\s*;/.test(block), `.sv-machine-divider must use var(--seam): ${block}`)
+  need(!/\bmargin/.test(block), `.sv-machine-divider must not add margins: ${block}`)
 }
 
 console.log("Servers card & Who joined summary checks passed.")

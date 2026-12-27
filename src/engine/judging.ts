@@ -1,5 +1,5 @@
 /** Step 4: the Angel tries it. */
-import { closeQuestions, hear, wordsTotal } from "../ask.ts"
+import { closeQuestions, hear, unheard, wordsTotal } from "../ask.ts"
 import { HOUR, replacedWhy } from "../clock.ts"
 import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW, canResumeReview } from "../angel-review.ts"
 import { candidate, currentReview, ichorReviewProof } from "../ichor-review-proof.ts"
@@ -32,7 +32,7 @@ import { FETCH_COMMIT } from "./part-join.ts"
 import { changedFiles, partFiles, shareOut, testing } from "./together.ts"
 import { readRawFindings, readMissingAsked, readGone, askedUsable, applyFindings } from "./findings.ts"
 import { flashStop } from "./flash-recovery.ts"
-import { flashEvidence, flashObservation } from "./flash-verdict.ts"
+import { flashEvidence, flashFindings, flashObservation } from "./flash-verdict.ts"
 import { repair } from "./repair.ts"
 
 export function readAsked(raw: unknown, knownIds: Set<string>): Quest["asked"] {
@@ -306,7 +306,8 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     return unusable(now, "judge", r, l, "The Angel gave no verdict with proof", missing ? now.commit : undefined)
   }
   const gone = readGone(a.gone)
-  let rawFindings = [...readRawFindings(a), ...readMissingAsked(a.asked)]
+  let rawFindings = flash ? flashFindings(a) : [...readRawFindings(a), ...readMissingAsked(a.asked)]
+  if (!rawFindings) return unusable(now, "judge", r, l, "The Angel gave an incomplete wish or a blocker without an observed failure")
   let applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
   if (!applied.musts.length && !a.passed && !rawFindings.length) {
     if (flash) return unusable(now, "judge", r, l, "The Angel rejected the change without identifying a material failure")
@@ -378,8 +379,10 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   if (judgeShots?.length && shotsRoom > 0) {
     takenShots = await fetchBounded(pictures(judge, p.id, judgeShots, shotsRoom), [])
   }
-  void settle(judge)
   const after = fresh(now)
+  // A report can arrive while pictures are fetched. Keep this Angel available to read it.
+  if (after?.state === "judging" && unchanged(after.judge, r) && unheard(after, after.judge).length) return
+  void settle(judge)
   if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r) || (ichor && !currentReview(after, r))) return
   const oldPair = (after.shots ?? []).filter(s => !!s.pair)
   const existingShots = (after.shots ?? []).filter(s => !s.pair)

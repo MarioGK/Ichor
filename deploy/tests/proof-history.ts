@@ -14,8 +14,28 @@ try {
   const { prove } = await import("../../src/proving.ts")
   const { coveredChecks } = await import("../../src/merged-checks.ts")
   const { byAgent } = await import("../../src/servers.ts")
+  // A user systemd bus is usually absent in CI. Model systemd-run's default
+  // expansion of Bash parameters as unset environment variables on husk.
+  writeFileSync(join(home, "systemd-run"), `#!/usr/bin/env bash
+literal=no
+while [[ "$1" == -* ]]; do
+  case "$1" in
+    --expand-environment=no) literal=yes ;;
+    -p) shift ;;
+  esac
+  shift
+done
+args=()
+for arg; do
+  if [[ "$literal" == no ]]; then
+    arg=$(printf %s "$arg" | sed 's/[$]{!#}//g; s/[$]{PIPESTATUS\\[@\\]}//g; s/[$]{p}//g')
+  fi
+  args+=("$arg")
+done
+exec "\${args[@]}"
+`, { mode: 0o755 })
   byAgent.run = async (_, script, env) => {
-    const proc = Bun.spawn(["bash", "-c", script], { env: { PATH: process.env.PATH!, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" })
+    const proc = Bun.spawn(["bash", "-c", script], { env: { PATH: home + ":" + process.env.PATH!, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" })
     const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
     return { ok: code === 0, out, err }
   }
@@ -46,14 +66,19 @@ try {
   const build = ".agents/skills/bryta-build/scripts/limited.sh dotnet build Bryta.slnx -c Release 2>&1 | tail -5"
   const reviewResult = await check(review)
   const buildResult = await check(build)
+  const pipeline = await check("(echo y; exit 7) | grep -q y")
   console.log("Q36 reported review and build exit codes", reviewResult.now?.code, buildResult.now?.code)
+  console.log("Short reader after a failed producer", pipeline.now?.code, pipeline.now?.last)
+  assert.equal(pipeline.now?.code, 7)
   assert.equal(reviewResult.state, "bad")
   assert.equal(reviewResult.now?.code, 2)
   assert.equal(reviewResult.now?.last, "review-diff exit 2")
   assert.equal(buildResult.state, "bad")
   assert.equal(buildResult.now?.code, 7)
   assert.equal((await check(review, 2)).state, "ok")
-  assert.equal((await check("(echo y; exit 7) | grep -q y")).now?.code, 7)
+  const index = await check('p=table:hash; test "${p}" = table:hash && test "${p%:*}" = table && test "${p#*:}" = hash && echo q34-index-ok')
+  assert.equal(index.now?.code, 0)
+  assert.equal(index.now?.last, "q34-index-ok")
   assert.equal((await check("echo ok | grep -q ok && (exit 3) | tail")).now?.code, 3)
   assert.equal((await check("false | tail; echo exit $?")).now?.code, 1)
   for (const cmd of ["false || echo handled", "false; rc=$?; test $rc -eq 1; echo matched", "yes | head -1", "yes | grep -q y", "echo ok | tail -5",
@@ -63,6 +88,8 @@ try {
   const ok = await check("git log --oneline origin/main..HEAD | grep -q 'add feature'")
   assert.equal(ok.state, "ok")
   const joined = { head, main, tree }
+  assert.equal(coveredChecks(tree, [index], joined).size, 1)
+  assert.equal(coveredChecks(tree, [{ ...index, now: { ...index.now!, key: "a".repeat(64) } }], joined).size, 0)
   assert.equal(coveredChecks(tree, [ok], joined).size, 1)
   assert.equal(coveredChecks(tree, [ok], { ...joined, head: other }).size, 0)
   assert.equal(coveredChecks(tree, [ok], { ...joined, main: other }).size, 0)

@@ -13,7 +13,7 @@
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { proofShell } from "../../src/proof-shell.ts"
+import { proofCachePrefix, proofShell } from "../../src/proof-shell.ts"
 import type { Project, Proof, ProofRun, Quest, Server, Task } from "../../src/types.ts"
 import { spawnGroup, tracker } from "../side.ts"
 
@@ -984,7 +984,7 @@ console.log("final tail marker");
   const countLines = (file: string) => existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).length : 0
   const c2Tree = git(["rev-parse", `${c2}^{tree}`], workRepo)
   const nowKeyFor = (cmd: string, sec = 300, pid = project.id) =>
-    createHash("sha256").update(JSON.stringify(["now", pid, c2Tree, proofShell(cmd), sec])).digest("hex")
+    proofCachePrefix(proofShell(cmd)) + createHash("sha256").update(JSON.stringify(["now", pid, c2Tree, proofShell(cmd), sec])).digest("hex")
   const seedRun = (key: string, over: Partial<ProofRun> = {}): ProofRun => ({
     key,
     commit: c2,
@@ -1275,7 +1275,7 @@ console.log("final tail marker");
   const countLines = (file: string) => existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).length : 0
   const c2Tree = git(["rev-parse", `${c2}^{tree}`], workRepo)
   const nowKeyFor = (cmd: string) =>
-    createHash("sha256").update(JSON.stringify(["now", project.id, c2Tree, proofShell(cmd), 300])).digest("hex")
+    proofCachePrefix(proofShell(cmd)) + createHash("sha256").update(JSON.stringify(["now", project.id, c2Tree, proofShell(cmd), 300])).digest("hex")
 
   // 19a. Transient failure bypasses stored failure, succeeds on 2nd execution, and publishes ok as final onUpdate result.
   const transLog = `${root}/retry-transient-count.txt`
