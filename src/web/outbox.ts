@@ -301,21 +301,33 @@ function parse(raw: string | null): OutboxItem[] {
   }
 }
 
+// A stored wish can outlive a failed write of its rejection or removal.
+// Apply those changes before replay and retry saving when space returns.
+const pending = new Map<string, { person: string; wrong?: string }>()
 function readStored(): OutboxItem[] {
-  try { return parse(localStorage.getItem(KEY)) } catch { return [] }
+  try {
+    const stored = parse(localStorage.getItem(KEY))
+    if (!pending.size) return stored
+    const next = stored.flatMap(m => {
+      const edit = pending.get(m.id)
+      if (edit?.person !== m.person) return [m]
+      return edit.wrong ? [{ ...m, wrong: edit.wrong }] : []
+    })
+    writeStored(next)
+    return next
+  } catch { return [] }
 }
 
 function writeStored(list: OutboxItem[]): boolean {
   try {
     if (list.length) localStorage.setItem(KEY, JSON.stringify(list))
     else localStorage.removeItem(KEY)
+    pending.clear()
     return true
   } catch {
     return false
   }
 }
-
-const byAge = (a: OutboxItem, b: OutboxItem) => a.at - b.at || a.id.localeCompare(b.id)
 
 // Memory-only fallback when localStorage cannot take writes (full or private window).
 let volatile: OutboxItem[] = []
@@ -326,7 +338,10 @@ const emit = () => { for (const f of listeners) f() }
 
 function refresh(stored = readStored()) {
   const seen = new Set(stored.map(m => m.id))
-  snapshot = [...stored, ...volatile.filter(m => !seen.has(m.id))].sort(byAge)
+  // Keep submission order on ties, including when storage recovers between two sends.
+  const prior = volatile.length && stored.length ? new Map(snapshot.map((m, i) => [m.id, i])) : undefined
+  const rank = (m: OutboxItem) => prior?.get(m.id) ?? snapshot.length
+  snapshot = [...stored, ...volatile.filter(m => !seen.has(m.id))].sort((a, b) => a.at - b.at || rank(a) - rank(b))
   emit()
 }
 refresh()
@@ -334,7 +349,7 @@ refresh()
 export const queuedReply = (person: string | undefined, project: string, message: string) =>
   snapshot.find(item => item.person === person && item.target.project === project && item.re?.message === message && !item.wrong)
 export const useOutbox = () => useSyncExternalStore(subscribe, () => snapshot, () => snapshot)
-export const hasVolatile = () => volatile.some(m => !m.wrong)
+export const hasVolatile = () => volatile.length > 0 || pending.size > 0
 
 let checkReply: ((item: OutboxItem) => "open" | "sent" | "stale") | undefined
 let sendRaw: (payload: object) => boolean = () => false
@@ -454,7 +469,7 @@ export function onRefused(id: string, why: string, again: boolean) {
   const stored = readStored()
   let changed = false
   const next = stored.map(m => m.id === id && m.person === who ? (changed = true, { ...m, wrong: why }) : m)
-  if (changed) writeStored(next)
+  if (changed && !writeStored(next)) pending.set(id, { person: who, wrong: why })
   refresh(next)
   drain()
 }
@@ -467,7 +482,7 @@ export function removeQueued(id: string) {
   volatile = volatile.filter(m => m.id !== id || m.person !== who)
   const stored = readStored()
   const next = stored.filter(m => m.id !== id || m.person !== who)
-  if (next.length !== stored.length) writeStored(next)
+  if (next.length !== stored.length && !writeStored(next)) pending.set(id, { person: who })
   refresh(next)
   drain()
 }

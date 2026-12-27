@@ -43,8 +43,6 @@ try {
   assert.equal(out.enqueue({ ...input, target: () => ({ project: b.project }) }).ok, false)
   assert.ok(out.enqueue({ ...input, chat: b.project, target: () => ({ project: b.project }), text: "Keep south", re: second }).ok)
   const other = queue().find(m => m.id !== id)!.id
-  // Fix chronology even when both enqueues landed in the same millisecond.
-  local.setItem("ichor.outbox", JSON.stringify(queue().map(m => ({ ...m, at: m.id === id ? 1 : 2 }))))
   assert.equal(out.queuedReply(owner, a.project, second.message), undefined)
   assert.equal(out.queuedReply(owner, b.project, second.message)?.id, other)
   out.onHello(owner)
@@ -60,6 +58,59 @@ try {
   local.setItem("ichor.outbox", JSON.stringify([{ ...input, id, at: 1, target: { project: b.project } }]))
   out.onHello(owner)
   assert.equal(sent.length, 3, "Conflicting stored destinations cannot replay")
+  // IDs end in random bytes. Replay must preserve enqueue order even when the clock ties.
+  const ids = ["f".repeat(24), "a".repeat(24)]
+  local.setItem("ichor.outbox", JSON.stringify(ids.map(id => ({ ...input, id, at: 1, target: input.target() }))))
+  out.onHello(owner)
+  for (const id of ids) {
+    assert.deepEqual(sent.at(-1), { ...expected, id }, "Equal timestamps must keep submission order")
+    out.onGot(id)
+  }
+  const now = Date.now, write = local.setItem
+  try {
+    Date.now = () => 1000
+    local.setItem = () => { throw new Error("No space") }
+    assert.ok(out.enqueue(input).ok)
+    const first = sent.at(-1) as { id: string }
+    local.setItem = write
+    assert.ok(out.enqueue({ ...input, text: "Second" }).ok)
+    assert.equal(sent.at(-1), first, "Storage recovery cannot jump an in-flight message")
+    out.onGot(first.id)
+    const secondId = queue()[0]!.id
+    assert.deepEqual(sent.at(-1), { ...expected, id: secondId, text: "Second" })
+    out.onGot(secondId)
+
+    // Quota can run out after the outgoing text fits, before its rejection does.
+    assert.ok(out.enqueue(input).ok)
+    const refused = queue()[0]!.id, count = sent.length
+    local.setItem = () => { throw new Error("No space") }
+    out.onRefused(refused, "Rejected", false)
+    out.onClose()
+    out.onHello(owner)
+    assert.equal(sent.length, count, "Reconnect must not replay a permanently rejected wish")
+    assert.ok(out.hasVolatile())
+    assert.ok(out.enqueue({ ...input, text: "Unrelated" }).ok)
+    const unrelated = sent.at(-1) as { id: string; text: string }
+    assert.equal(unrelated.text, "Unrelated")
+    out.onGot(unrelated.id)
+    local.setItem = write
+    out.onHello(owner)
+    assert.equal(queue()[0]?.wrong, "Rejected")
+    assert.equal(out.hasVolatile(), false)
+    assert.ok(out.enqueue({ ...input, text: "Another" }).ok)
+    local.setItem = () => { throw new Error("No space") }
+    out.removeQueued(refused)
+    out.onHello(owner)
+    assert.equal((sent.at(-1) as { text: string }).text, "Another", "Deletion must survive a failed write")
+    local.setItem = write
+    out.onHello(owner)
+    assert.equal(queue().length, 1)
+    out.onGot(queue()[0]!.id)
+    assert.equal(out.hasVolatile(), false)
+  } finally {
+    Date.now = now
+    local.setItem = write
+  }
 } finally {
   out.onClose()
 }

@@ -14,7 +14,6 @@ import {
 import { createPortal } from "react-dom"
 import type { Quest } from "../../types.ts"
 import { prefs, subscribePrefs } from "../effects/prefs.ts"
-import { Icon } from "../icons.tsx"
 import type { CathedralLayout } from "./cathedral.tsx"
 import type { Party, WorldLayout, WorldModel } from "./cities.ts"
 import { journeyState, type JourneyState } from "./journey-state.ts"
@@ -512,7 +511,6 @@ function PartyOverflow({
         aria-label={`Show ${label}`}
         onClick={() => setOpen(!open)}
       >
-        <Icon name="list" size={16} />
         <span>+{items.length}</span>
       </button>
       {open && (
@@ -751,20 +749,27 @@ export function Journeys({
 
   useEffect(() => {
     if (!active) return
+    const restore = () => {
+      inspect(undefined)
+      suppressFocusRef.current = active.target
+      active.target.focus({ preventScroll: true })
+      suppressFocusRef.current = null
+    }
     const outside = (e: PointerEvent) => {
       const node = e.target as Node
       if (active.target.contains(node) || detailRef.current?.contains(node)) return
+      // Empty land would blur the restored button. Other controls own their tap.
+      if (!active.hover && node instanceof Element && stage?.contains(node) && !node.closest("button,a,[tabindex]")) {
+        e.preventDefault()
+        return restore()
+      }
       inspect(undefined)
     }
     const escape = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('dialog[open]:not(.atlas-full), [aria-modal="true"]')) return
       e.preventDefault()
       e.stopPropagation()
-      const target = active.target
-      inspect(undefined)
-      suppressFocusRef.current = target
-      target.focus({ preventScroll: true })
-      suppressFocusRef.current = null
+      restore()
     }
     document.addEventListener("pointerdown", outside, true)
     document.addEventListener("keydown", escape, true)
@@ -772,7 +777,7 @@ export function Journeys({
       document.removeEventListener("pointerdown", outside, true)
       document.removeEventListener("keydown", escape, true)
     }
-  }, [active])
+  }, [active, stage])
 
   const layoutSize = { width: layout.width, height: layout.height, z: layout.fit.z }
 

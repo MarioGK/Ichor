@@ -4,6 +4,7 @@ import { statSync } from "node:fs"
 import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { words } from "../../src/address.ts"
+import { parseRoad, roadSvg } from "../../src/web/atlas/road-geometry.ts"
 import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
@@ -164,6 +165,7 @@ type MapAudit = {
   stage: { x: number; y: number; w: number; h: number }
   scrollOverflow: boolean
   roads: { id: string; d: string; len: number }[]
+  surfaces: string[]
   cities: string[]
   hasCathedral: boolean
   layeredRoads: boolean
@@ -230,6 +232,7 @@ const auditMap = (page: Page) =>
       stage: { x: sr.left, y: sr.top, w: sr.width, h: sr.height },
       scrollOverflow: document.documentElement.scrollWidth > innerWidth,
       roads,
+      surfaces: [...stage.querySelectorAll('.atlas-heartland .atlas-road-surface')].map(p => getComputedStyle(p).d),
       cities,
       hasCathedral: !!stage.querySelector('.atlas-cathedral'),
       layeredRoads: !!stage.querySelector('.atlas-roads[data-layered="true"]'),
@@ -268,11 +271,20 @@ const assertGeometry = (audit: MapAudit, parties: PartyBox[], label: string) => 
   for (const road of audit.roads) {
     assert.ok(road.d.startsWith("path(") && road.len > 0, `${label}: road "${road.id}" is empty or discontinuous`)
   }
-  const roadDs = new Set(audit.roads.map(r => r.d))
+  // Cathedral journeys join several roads and can walk a curve in reverse.
+  const segments = (css: string) => {
+    const path = /^path\("(M[^M"]+)"\)$/.exec(css)
+    assert.ok(path, `${label}: expected one continuous path, got ${css}`)
+    return parseRoad(path[1]!)
+  }
+  const painted = new Set(audit.surfaces.flatMap(path => segments(path).flatMap(({ a, b, c, d }) => [
+    roadSvg([{ a, b, c, d }]), roadSvg([{ a: b, b: a, c: d, d: c }]),
+  ])))
   for (const p of parties) {
     assert.ok(!p.overlapsCathedral, `${label}: party ${p.id} overlaps the Cathedral`)
     assert.ok(p.footVisible, `${label}: party ${p.id} feet clipped or hidden at (${p.footX.toFixed(1)}, ${p.footY.toFixed(1)})`)
-    assert.ok(roadDs.has(p.offsetPath), `${label}: party ${p.id} offsetPath does not match any rendered road`)
+    const route = segments(p.offsetPath)
+    assert.ok(route.length && route.every(edge => painted.has(roadSvg([edge]))), `${label}: party ${p.id} leaves the painted roads`)
   }
   console.log(
     `${label}: cathedral=${audit.hasCathedral} layered=${audit.layeredRoads} links=${audit.tradeLinks} bridges=${audit.bridgeGroups} gates=${audit.gateHooks} parties=${parties.length}`,

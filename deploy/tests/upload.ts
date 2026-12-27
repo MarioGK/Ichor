@@ -22,6 +22,7 @@ import { MAX_OPEN, MAX_OPEN_BYTES, MOST as LIMIT_MOST, OPEN_TTL_MS, PART } from 
 import { MOST as MEDIA_MOST, read as readMedia, serve, TooBig, upload as oldUpload } from "../../src/media.ts"
 import { parts, sweep } from "../../src/parts.ts"
 import { all, home, newId, save, savePeople } from "../../src/store.ts"
+import { active, send, UploadError } from "../../src/web/upload.ts"
 import { findChromium, serveModule, withPage } from "../page-kit.ts"
 
 const REPO = resolve(import.meta.dir, "..", "..")
@@ -484,6 +485,34 @@ Bun.serve({
 }
 
 console.log("OK server rules & process-restart persistence tests")
+
+// Headers can arrive before the connection drops or the user cancels a stalled JSON response.
+{
+  const original = globalThis.fetch
+  let attempts = 0
+  let aborted = false
+  try {
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      attempts++
+      const response = new Response()
+      response.text = async () => {
+        if (attempts === 1) throw new TypeError("Connection reset")
+        upload.stop()
+        aborted = !!init?.signal?.aborted
+        throw new DOMException("Aborted", "AbortError")
+      }
+      return response
+    }) as typeof fetch
+    const upload = send(new Blob(["abc"]), {}, { chunked: true, retryBaseMs: 10 })
+    const error = await upload.done.catch(e => e)
+    need(attempts === 2, "A lost response body must retry")
+    need(aborted, "Cancel must abort the response body after headers arrive")
+    need(error instanceof UploadError && error.cancelled && !active(), "Cancel must release the active upload")
+  } finally {
+    globalThis.fetch = original
+  }
+  console.log("OK lost response body retried and cancelled after headers")
+}
 
 // --- 3. Headless Chromium browser tests + old vs new benchmarks ---
 

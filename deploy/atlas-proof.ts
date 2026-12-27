@@ -32,20 +32,6 @@ export type VerifiedChromium = {
   version: string
 }
 
-function parsePositive(match: RegExpExecArray | null): number | undefined {
-  const raw = match?.[1]
-  if (raw === undefined) return undefined
-  const value = Number(raw)
-  return Number.isFinite(value) && value > 0 ? value : undefined
-}
-
-function parseNonNegative(match: RegExpExecArray | null): number | undefined {
-  const raw = match?.[1]
-  if (raw === undefined) return undefined
-  const value = Number(raw)
-  return Number.isFinite(value) && value >= 0 ? value : undefined
-}
-
 /** Validates the exit code and output of deploy/tests/atlas-perf.ts for the mandatory proof. */
 export function validateAtlasProofResult(res: AtlasProofRunResult): AtlasProofValidation {
   if (res.exitCode !== 0) {
@@ -73,12 +59,17 @@ export function validateAtlasProofResult(res: AtlasProofRunResult): AtlasProofVa
   }
 
   const missing: string[] = []
-  if (parsePositive(/\blayouts=(\d+)\b/.exec(summaryLine)) === undefined) missing.push("layout count")
-
-  const citadelMatch = /\bcitadel spill counter-test=PASS\b(?:\s*\((\d+)\))?/.exec(summaryLine)
-  if (!citadelMatch || (citadelMatch[1] !== undefined && parsePositive(citadelMatch) === undefined)) {
-    missing.push("citadel spill check")
+  const measure = (pattern: RegExp, label: string, min: number, max = Number.MAX_VALUE) => {
+    const value = Number(pattern.exec(summaryLine)?.[1])
+    if (!(value >= min && value <= max)) missing.push(label)
   }
+
+  // Four viewports, each with 12 layouts and 3 deliberate caption spills.
+  if (!/\blayouts=48,/.test(summaryLine)) missing.push("48 layouts")
+  if (!/\bcitadel spill counter-test=PASS \(12\)/.test(summaryLine)) missing.push("12 citadel spill checks")
+  measure(/\bminText=(\d+(?:\.\d+)?)px\b/, "text size", 11.9)
+  measure(/\bminBtn=(\d+(?:\.\d+)?)px\b/, "button size", 44)
+  measure(/\bminCard=(\d+(?:\.\d+)?)px\b/, "card size", 44)
 
   if (!/\btouch=ok\b/.test(summaryLine)) missing.push("touch interaction")
   if (!/\bmouse=ok\b/.test(summaryLine)) missing.push("mouse interaction")
@@ -86,16 +77,16 @@ export function validateAtlasProofResult(res: AtlasProofRunResult): AtlasProofVa
   if (!/\bbuttons?=ok\b/.test(summaryLine)) missing.push("button interaction")
   if (!/\bkeyboard=ok\b/.test(summaryLine)) missing.push("keyboard interaction")
 
-  if (parsePositive(/\b20c\/150q@4xCPU=(\d+(?:\.\d+)?)fps\b/.exec(summaryLine)) === undefined) missing.push("measured FPS")
-  if (parsePositive(/\bavg=(\d+(?:\.\d+)?)ms\b/.exec(summaryLine)) === undefined) missing.push("average frame timing")
-  if (parsePositive(/\bmax=(\d+(?:\.\d+)?)ms\b/.exec(summaryLine)) === undefined) missing.push("max frame timing")
+  measure(/\b20c\/150q@4xCPU=(\d+(?:\.\d+)?)fps\b/, "measured FPS", process.env.ICHOR_PERF ? 55 : 30)
+  measure(/\bavg=(\d+(?:\.\d+)?)ms\b/, "average frame timing", 0.1)
+  measure(/\bmax=(\d+(?:\.\d+)?)ms\b/, "max frame timing", 0.1)
   if (!/\breduced-motion=ok\b/.test(summaryLine)) missing.push("reduced-motion check")
-  if (parseNonNegative(/\bmaxCityDrift=(\d+(?:\.\d+)?)px\b/.exec(summaryLine)) === undefined) missing.push("city drift measurement")
+  measure(/\bmaxCityDrift=(\d+(?:\.\d+)?)px\b/, "city drift measurement", 0, 2)
 
   if (missing.length) {
     return {
       ok: false,
-      reason: `atlas-perf summary line is incomplete (missing ${missing.join(", ")}): ${summaryLine}`,
+      reason: `atlas-perf summary line is incomplete (missing or invalid ${missing.join(", ")}): ${summaryLine}`,
     }
   }
 

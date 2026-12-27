@@ -32,6 +32,7 @@ const atlas = await startIchor({
 const weather = 'document.querySelector(".atlas-weather")'
 const playing = `${weather}.getAnimations({ subtree: true }).some(animation => animation.playState === "running")`
 const partyMoves = 'document.querySelector(".atlas-journeys").getAnimations({subtree:true}).some(animation => animation.playState === "running")'
+const runningPulse = 'document.querySelector(".atlas-head [data-tone=run] .gk-tag-dot").getAnimations().some(animation => animation.playState === "running")'
 const progress = 'document.querySelector(".atlas-focus-track i")'
 const progressMoves = `parseFloat(getComputedStyle(${progress}).transitionDuration) > 0`
 const particles = 'document.querySelector(".atlas-particles")'
@@ -144,8 +145,10 @@ try {
 
     await setStrength(page, "none")
     await page.waitFor(`!(${playing}) && !${particles} && !(${progressMoves}) && !(${partyMoves})`, { label: "no motion with Effects set to None" })
+    need(!await page.eval(runningPulse), "The running count still pulses with Effects set to None.")
     await setStrength(page, "strong")
     await page.waitFor(`(${playing}) && (${partyMoves})`, { label: "motion resumed with Effects set to Strong" })
+    need(await page.eval(runningPulse), "The running count did not resume pulsing with Effects set to Strong.")
 
     await page.eval(`document.querySelector('[aria-label="Exit full map"]').click()`)
     await page.waitFor(`JSON.stringify(${pin}) === ${JSON.stringify(JSON.stringify(spot))}`, { label: "city back at original position" })

@@ -23,7 +23,7 @@ const COMPLETED_SUMMARY =
 {
   const res = validateAtlasProofResult({
     exitCode: 0,
-    stdout: `booting atlas harness\n${COMPLETED_SUMMARY}\n`,
+    stdout: `booting atlas harness\n${COMPLETED_SUMMARY.replace("12.0px", "11.9px").replace("0.00px", "2.00px")}\n`,
     stderr: "non-fatal chromium warning\n",
   })
   assert.equal(res.ok, true, "Expected complete Atlas proof output with leading logs to pass")
@@ -53,6 +53,17 @@ const COMPLETED_SUMMARY =
 const incompleteCases: Array<{ name: string; stdout: string }> = [
   { name: "empty stdout", stdout: "" },
   { name: "missing summary line", stdout: "atlas harness finished\n" },
+  { name: "partial viewport matrix", stdout: COMPLETED_SUMMARY.replace("layouts=48", "layouts=1") },
+  { name: "partial spill checks", stdout: COMPLETED_SUMMARY.replace("PASS (12)", "PASS (1)") },
+  { name: "uncounted spill checks", stdout: COMPLETED_SUMMARY.replace("PASS (12)", "PASS") },
+  { name: "missing text size", stdout: COMPLETED_SUMMARY.replace("minText=12.0px, ", "") },
+  { name: "missing button size", stdout: COMPLETED_SUMMARY.replace("minBtn=44px, ", "") },
+  { name: "missing card size", stdout: COMPLETED_SUMMARY.replace("minCard=44px, ", "") },
+  { name: "small text", stdout: COMPLETED_SUMMARY.replace("12.0px", "11.8px") },
+  { name: "small buttons", stdout: COMPLETED_SUMMARY.replace("minBtn=44px", "minBtn=43.9px") },
+  { name: "small cards", stdout: COMPLETED_SUMMARY.replace("minCard=44px", "minCard=43px") },
+  { name: "slow frames", stdout: COMPLETED_SUMMARY.replace("59.4fps", "29.9fps") },
+  { name: "excessive city drift", stdout: COMPLETED_SUMMARY.replace("0.00px", "2.01px") },
   {
     name: "missing interaction checks",
     stdout:

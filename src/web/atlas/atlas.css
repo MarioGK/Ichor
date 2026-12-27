@@ -631,7 +631,6 @@ main.atlas .atlas-needs-more {
 
 .atlas-next-list,
 .atlas-today-list,
-.atlas-srv-list,
 .atlas-fold-list,
 .atlas-citadel-stuck,
 .atlas-needs-sheet-list {
@@ -646,7 +645,6 @@ main.atlas .atlas-needs-more {
 
 .atlas-next-list > li,
 .atlas-today-list > li,
-.atlas-srv-list > li,
 .atlas-fold-list > li,
 .atlas-citadel-stuck > li,
 .atlas-needs-sheet-list > li {
@@ -790,18 +788,6 @@ main.atlas .atlas-needs-more {
   color: var(--dim);
 }
 
-.atlas-srv-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 36px;
-  padding: var(--space-1) var(--space-2);
-  background: var(--ground);
-  border: 1px solid var(--seam);
-  border-radius: var(--round);
-  font-size: var(--size-2);
-}
-
 .atlas-srv-dot {
   width: 8px;
   height: 8px;
@@ -809,10 +795,6 @@ main.atlas .atlas-needs-more {
   transform: rotate(45deg);
   background: var(--seam-2);
   flex: none;
-}
-
-.atlas-srv-row[data-up] .atlas-srv-dot {
-  background: var(--bright);
 }
 
 .atlas-srv-name {
@@ -1138,4 +1120,43 @@ main.atlas .atlas-needs-more {
 @container (max-width: 300px) {
   .atlas-level progress { display: none; }
   .atlas-who-line { gap: var(--space-1); }
+}
+
+/* Lived-in routes gain a solid line as the realm grows. Priority and active
+   roads retain their own styling. */
+.atlas[data-level]:not([data-level="1"]) .atlas-road[data-tone="calm"] {
+  stroke-dasharray: none;
+}
+
+/* Silver marks show exact city levels alongside the growing buildings. */
+.atlas[data-level] .atlas-city[data-pin]::after {
+  --city-level-pips: none;
+  position: absolute;
+  bottom: -3px;
+  left: 50%;
+  width: 4px;
+  height: 2px;
+  background: var(--silver-bright);
+  box-shadow: var(--city-level-pips);
+  transform: translateX(-50%);
+  pointer-events: none;
+  content: "";
+}
+
+.atlas[data-level] .atlas-city[data-pin][data-stage="2"]::after {
+  --city-level-pips: 6px 0 var(--silver-bright);
+  transform: translateX(-5px);
+}
+
+.atlas[data-level] .atlas-city[data-pin][data-stage="3"]::after {
+  --city-level-pips: -6px 0 var(--silver-bright), 6px 0 var(--silver-bright);
+}
+
+.atlas[data-level] .atlas-city[data-pin][data-stage="4"]::after {
+  --city-level-pips: -6px 0 var(--silver-bright), 6px 0 var(--silver-bright), 12px 0 var(--silver-bright);
+  transform: translateX(-5px);
+}
+
+.atlas[data-level] .atlas-city[data-pin][data-stage="5"]::after {
+  --city-level-pips: -12px 0 var(--silver-bright), -6px 0 var(--silver-bright), 6px 0 var(--silver-bright), 12px 0 var(--silver-bright);
 }

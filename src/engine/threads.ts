@@ -662,7 +662,8 @@ export function withWord(q: Quest, text: string, newMedia = false): Pick<Quest, 
 export function unusable(q: Kept, tier: "leader" | "judge", r: Run, l: Seen, what: string, noVerdictFor?: string) {
   const flash = tier === "judge" && isFlash(r.model)
   if (flash && flashImageFailure(l)) {
-    void t3.retireReview(r)
+    if (l.reviewEnded) void t3.settle(r)
+    else void t3.retireReview(r)
     return failedFlash(q, over(r, l.link), true, what, noVerdictFor)
   }
   void settle(r)

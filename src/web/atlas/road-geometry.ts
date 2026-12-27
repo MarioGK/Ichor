@@ -223,14 +223,20 @@ function crossings(water: Water, across: ReturnType<typeof riverMap>["across"], 
       if (start >= 0) {
         const before = points[start-1]
         if (coverEnds || (before && p && across(before.x+offset,before.y,p.x+offset,p.y))) {
-          const first = points[start]!, last = points[i-1]!
           // Keep the abutments on dry road, even beside a second bend.
           let lo = start, hi = i
           while (lo > 0 && start-lo < 5 && !water(points[lo-1]!.x,points[lo-1]!.y)) lo--
           while (hi < points.length && hi-i < 5 && !water(points[hi]!.x,points[hi]!.y)) hi++
-          const line = points.slice(lo,hi)
-          const near = (q: Point, path: Point[]) => path.some(r => distance(q,r) < 2)
-          if (!decks.some(deck => near(first,deck) && near(last,deck) && near(line[line.length>>1]!,deck))) decks.push(line)
+          // Shared lanes can diverge between the banks. Check every wet
+          // sample, trying the same index first for repeated grid trunks.
+          const near = (p: Point, q: Point) => (p.x-q.x)**2 + (p.y-q.y)**2 < 4
+          if (!decks.some(deck => {
+            for (let j = start; j < i; j++) {
+              const p = points[j]!, q = deck[j-lo]
+              if (!(q && near(p,q)) && !deck.some(r => near(p,r))) return false
+            }
+            return true
+          })) decks.push(points.slice(lo,hi))
         }
       }
       start = -1
@@ -250,6 +256,7 @@ export function roadNetwork(layout: WorldLayout, land: ReturnType<typeof territo
   const boxes = places.flatMap(({box,art}) => [box,{ ...art,x: box.x+art.x,y: box.y+art.y }])
   if (sky) boxes.push(sun)
   const full = boxes.map(r => ({ ...r,x: r.x+land.offset }))
+  if (entrance) boxes.push(...entrance.walls)
   // Outer lanes start or finish at a village center. Keep unrelated
   // cottages clear using the same scale as the outpost drawing.
   const scale = Math.min(3,Math.max(1,Math.floor(Math.min(land.offset/74,land.homeland.height/166))))
@@ -266,13 +273,19 @@ export function roadNetwork(layout: WorldLayout, land: ReturnType<typeof territo
     const original = parseRoad(path)
     const start = original[0]!.a, end = original.at(-1)!.b
     const approach = !outside && !party && path === entrance?.path ? entrance : undefined
-    const obstacles = outside ? full : approach ? [...boxes, ...approach.walls] : boxes
+    const obstacles = outside ? full : boxes
     const bounds = outside ? land : approach ? { width: layout.width, height: approach.height } : layout
     const floor = sky ? Math.min(ground,start.y,end.y) : 0
     const exit = gate(start,end,obstacles,bounds,floor)
     const entry = gate(end,start,obstacles,bounds,floor)
-    original[0]!.a = exit
-    original.at(-1)!.b = entry
+    // The phone layout chooses its bend before the Cathedral is placed.
+    // If the bend is now inside it, let the router pick a clear detour.
+    if (party && original.length === 2 && entrance?.walls.some(r => gap(original[0]!.b,r) < 4)) {
+      original.splice(0,2,{ a: exit, b: entry })
+    } else {
+      original[0]!.a = exit
+      original.at(-1)!.b = entry
+    }
     const parts = original.flatMap(part => refine(part,obstacles,outside ? river : water,
       bounds.width,bounds.height,floor,party))
     const spans = outside ? abroad : home
