@@ -429,3 +429,42 @@
   font-weight: 620;
 }
 .ib-context:not([open]) > summary .icon { transform: rotate(-90deg); }
+
+/* Keep the action and the editor within reach even when the suggestion is long. */
+.gask-suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border-left: 2px solid var(--gold);
+  background: var(--plate-2);
+  overflow-wrap: anywhere;
+}
+
+.gask-suggestion-text {
+  flex: 1 1 15rem;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--size-3);
+  line-height: 1.4;
+}
+
+.gask-suggestion-text > div {
+  color: var(--text-2);
+  font-size: var(--size-2);
+}
+
+.say .gask-suggestion-text {
+  max-height: min(6lh, 18dvh);
+  overflow-y: auto;
+}
+
+/* Stay above the touch minimum through the composer’s feedback animation. */
+.gask-suggestion .gk-btn { min-height: calc(var(--tap) + var(--space-1)); }
+
+.gask-suggestion .gk-btn:focus-visible {
+  outline: 2px solid var(--gold-ink);
+  outline-offset: -4px;
+}

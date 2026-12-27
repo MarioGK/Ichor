@@ -87,6 +87,8 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
 
 export type ReopenOpts = {
   decision?: QuestDecision
+  /** A pre-dispatch failure never invalidates pending tasks or their evidence. */
+  afterDispatchRepair?: boolean
   clearHelp?: boolean
   keepReplanned?: boolean
   parkStuck?: boolean
@@ -221,6 +223,10 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
 
   for (const t of openTasks) {
     const isStuck = !!opts.parkStuck && t.state === "stuck"
+    if (opts.afterDispatchRepair) {
+      if (isStuck) save("task", { ...t, state: "waiting", why: undefined, stepFails: undefined, parked: keptParked(t, true) } as KeptTask)
+      continue
+    }
     resetTaskForRetry(t, {
       parkWork: isStuck,
       repairText: isStuck ? repairText : undefined,

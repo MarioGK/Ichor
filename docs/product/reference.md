@@ -106,6 +106,7 @@ These are the [server permission rules](../../src/rights.ts) for the live connec
 | `home.refresh` | owner |  |  |
 | `home.save` | owner |  |  |
 | `home.takeBack` | owner |  |  |
+| `inbox.priority` | owner |  |  |
 | `leader` | member | leader | `id`, `name`, `field`, `avatar` |
 | `leader.forget` | owner |  |  |
 | `logo` | member | project | `project`, `pick`, `file` |

@@ -53,7 +53,7 @@ function decisionEvent(decision?: QuestDecision): Event[] {
   return decision ? [{ what: "decision", decision }] : []
 }
 
-export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; small?: boolean; wished?: number; [followUpDecision]?: QuestDecision },
+export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; repairFor?: Quest["repairFor"]; small?: boolean; wished?: number; [followUpDecision]?: QuestDecision },
   staged?: { id: string; release: string; reviewOnly?: boolean }): Quest {
   const decision = x[followUpDecision]
   const id = staged?.id ?? newQuestId()
@@ -75,6 +75,7 @@ export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> &
     ...(whole && { whole }),
     ...(x.part && { part: x.part }),
     ...(x.fault && { fault: x.fault }),
+    ...(x.repairFor && { repairFor: x.repairFor }),
     title: x.title.trim().slice(0, 120) || "Quest", goal: x.goal.trim().slice(0, 8_000),
     words: x.words, media: x.media, by: x.by, hero: x.hero, notes: x.notes,
     ...(small && { small: true }), ...(x.wished !== undefined && { wished: x.wished }),

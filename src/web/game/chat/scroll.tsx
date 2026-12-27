@@ -17,6 +17,7 @@ import { streamForMessage, useStreamKeys } from "../../saying.ts"
 import { Button, Glyph } from "../kit.tsx"
 import { chatArrivals } from "./arrivals.ts"
 import { useChatViewport } from "./use-chat-viewport.ts"
+import { useReplyPosition } from "./use-reply-position.ts"
 
 const EMPTY: Message[] = []
 
@@ -147,6 +148,7 @@ export function Scroll({
     placed(b)
   }, [box, inner, editing, placed, remember])
 
+  useReplyPosition(box, chatId)
   useChatViewport(box, inner, layout)
 
   const resume = () => {

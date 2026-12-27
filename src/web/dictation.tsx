@@ -27,7 +27,7 @@ export type DictationProps = {
   textarea: RefObject<HTMLTextAreaElement | null>
   /** Called once for the take the user explicitly asked to send. */
   onSend?: (takeId: string) => void
-  around?: (button: ReactNode) => ReactNode
+  around?: (button: ReactNode, voiceBusy: boolean) => ReactNode
   /** Offer a separate voice message action when automatic recognition must wait. */
   recordingOnly?: boolean
   /** Optional attachment handler for fields that hold files (such as Composer). */
@@ -1270,7 +1270,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
         onClick={() => startRecording(true)}
       ><Icon name="voice" size={21} /></button>}
       {(speech || isRecording) && button}
-    </>)}
+    </>, !!pending || tidying || isRecording || isEnding || isWaiting)}
   </div>
 }
 

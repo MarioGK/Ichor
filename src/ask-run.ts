@@ -30,6 +30,7 @@ import {
   openQuestionForThread, parseAsk, parsePendingRequests, recordQuestion, sameRequestIds, setAnswerHandler,
   unheard, unreadParts, unsentAnswerForThread, unsentAnswers, wordsTotal, type KeptQuestion,
 } from "./ask.ts"
+import { cancelRepair, deliverRepair, systemPending } from "./engine/repair-delivery.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { TranscriptUnavailable } from "./transcript-unavailable.ts"
 import { reserveAnswer } from "./servers.ts"
@@ -604,6 +605,36 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       && item.task === slot.task?.n && requestKey(slot.q, item) === requestKey(q, question)
   }
 
+  /** A repair and an owner answer both carry the step's outstanding instructions. */
+  function workContext(target: AttendTarget, slot: { q: Q; task?: T; run: Run }) {
+    const { q, task, run } = slot
+    const wantsWords = target.who === "leader" || target.who === "task" || (target.who === "judge" && canResumeReview(run))
+    const previous = effectiveHeard(task, run)
+    const words = wantsWords ? unheard(q, previous) : []
+    const added = words.length ? words : undefined
+    const clearRetry = target.who === "task" && !!task?.retryRun
+    const clearShorter = target.who === "leader" && !!q.retryShorter
+    const heard = added || clearRetry ? wordsTotal(q) : undefined
+    const project = get("project", q.project)
+    function extra(media: string) {
+      if (clearRetry && task) {
+        const branch = run.branch ?? d.branchOf(q)
+        const merge = task.retryMerge
+        return merge
+          ? merge.need
+            ? prompts.tookMain(merge.questBranch, merge.need, branch, added, media)
+            : prompts.redoMerge(merge.questBranch, merge.files, branch, added, media)
+          : task.together && !task.tries && project
+            ? prompts.mend(project, q, task, { questBranch: d.branchOf(q), branch, byAngel: !task.tested, added, files: media })
+            : prompts.redo(task.why ?? "The check did not pass.", branch, added, media, !!task.retryProof)
+      }
+      const shorter = clearShorter && q.retryShorter ? prompts.shorter(q.retryShorter.tooLong, q.retryShorter.badProof) : ""
+      const steer = added ? prompts.steer(added.join("\n"), media) : media
+      return [shorter, steer].filter(Boolean).join("\n\n") || undefined
+    }
+    return { extra, added, previous, clearRetry, clearShorter, heard }
+  }
+
   /** Sends a stored answer (plus all unheard words for Leader/builder) from inside the agent's own step. */
   async function deliverAnswer(questId: string, questionId: string, target: AttendTarget) {
     const slot = readSlot(target)
@@ -760,39 +791,14 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
               const c = allowedAnswer(curQuestion, curQuestion.answer ?? "")
               return c.ok && c.text !== curQuestion.answer ? { ...curQuestion, answer: c.text } : curQuestion
             })()
-          const curRun = curSlot.run
-          const curTask = curSlot.task
           if (!ready()) return ""
-          const wantsWords = target.who === "leader" || target.who === "task" || (target.who === "judge" && canResumeReview(curRun))
-          const previous = effectiveHeard(curTask, curRun)
-          const addedWords = wantsWords ? unheard(curQ, previous) : []
-          const added = addedWords.length ? addedWords : undefined
-          const ids = [...new Set([...answerMedia(curQ, sendQuestion), ...(added ? addedMedia(curQ, previous) ?? [] : [])])]
-          clearRetry = target.who === "task" && !!curTask?.retryRun
-          clearShorter = target.who === "leader" && !!curQ.retryShorter
-          if (added || clearRetry) {
-            heardTo = wordsTotal(curQ)
-            setQuestionSentHeard(curQ.id, curQuestion.id, heardTo)
-          }
-          const curP = get("project", curQ.project)
-          return d.voiceTurn(curRun, curQ.project, ids, media => {
-            if (clearRetry && curTask) {
-              const branch = curRun.branch ?? d.branchOf(curQ)
-              const merge = curTask.retryMerge
-              const redo = merge
-                ? merge.need
-                  ? prompts.tookMain(merge.questBranch, merge.need, branch, added, media)
-                  : prompts.redoMerge(merge.questBranch, merge.files, branch, added, media)
-                : curTask.together && !curTask.tries && curP
-                  ? prompts.mend(curP, curQ, curTask, { questBranch: d.branchOf(curQ), branch, byAngel: !curTask.tested, added, files: media })
-                  : prompts.redo(curTask.why ?? "The check did not pass.", branch, added, media, !!curTask.retryProof)
-              return formatDeliveryText(sendQuestion, redo)
-            }
-            const shorter = clearShorter && curQ.retryShorter
-              ? prompts.shorter(curQ.retryShorter.tooLong, curQ.retryShorter.badProof) : ""
-            const steer = added ? prompts.steer(added.join("\n"), media) : media
-            return formatDeliveryText(sendQuestion, [shorter, steer].filter(Boolean).join("\n\n") || undefined)
-          })
+          const work = workContext(target, curSlot)
+          const ids = [...new Set([...answerMedia(curQ, sendQuestion), ...(work.added ? addedMedia(curQ, work.previous) ?? [] : [])])]
+          clearRetry = work.clearRetry
+          clearShorter = work.clearShorter
+          heardTo = work.heard
+          if (heardTo !== undefined) setQuestionSentHeard(curQ.id, curQuestion.id, heardTo)
+          return d.voiceTurn(curSlot.run, curQ.project, ids, media => formatDeliveryText(sendQuestion, work.extra(media)))
         },
         stamp => {
           answerLost.delete(question.id)
@@ -1021,9 +1027,24 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       return { handled: true }
     }
 
+    const repair = slot.q.questions?.find(x => x.thread === r.thread && systemPending(x))
+    if (repair) {
+      await deliverRepair(d, target, slot, repair, () => readSlot(target),
+        async cur => {
+          const work = workContext(target, cur)
+          // The repair policy requires all words to be heard. Check legacy task
+          // stamps too, so an automated instruction never consumes owner media.
+          if (work.added) throw new t3.SendCancelled()
+          return { extra: work.extra(""), heard: work.heard, clearRetry: work.clearRetry, clearShorter: work.clearShorter }
+        },
+        (patch, work) => { stampSlot(target, r.thread, patch, work) })
+      return { handled: true }
+    }
+
     const l = await d.patient(r, target)
     const after = readSlot(target)
     if (!after || after.q.project !== p.id || after.run.server !== r.server || after.run.thread !== r.thread || after.run.started !== r.started) return { handled: true }
+    if (after.q.questions?.some(x => x.thread === r.thread && systemPending(x))) return { handled: true }
     if (l.state === "busy" && l.link && l.link !== after.run.link) {
       stampSlot(target, r.thread, { link: l.link })
     }
@@ -1088,7 +1109,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     const question = (q.questions as EngineQuestion[] | undefined)?.find(x => x.id === questionId)
     const needsSend = !!question && question.state === "answered" && !question.sent
     const needsCorr = !!question && !!question.correction && !question.correction.sent && question.by === "owner"
-    if (!needsSend && !needsCorr) return
+    if (!question || (!needsSend && !needsCorr && !systemPending(question))) return
     if (question.who === "leader" || question.who === "judge") {
       d.wakeQuest(q.id)
       return
@@ -1118,6 +1139,11 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     ensureOpenMessages(q)
     recoverRepeatMessages(q)
     if (q.state === "paused") return
+    for (const x of q.questions ?? []) {
+      if (!systemPending(x)) continue
+      if (hasLiveRunForQuestion(q, x)) wakeForQuestion(q.id, x.id)
+      else cancelRepair(q, x, true)
+    }
     for (const uq of unsentAnswers(q) as EngineQuestion[]) {
       if (!hasLiveRunForQuestion(q, uq)) {
         answerLost.delete(uq.id)

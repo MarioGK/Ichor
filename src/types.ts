@@ -428,6 +428,7 @@ export type Message = {
   wishes?: string[]
   /** Up to two short suggested answers for a God question (asks === true). */
   answers?: string[]
+  suggestion?: AnswerSuggestion
   /** On a God wait message: open note id it waits on. On a person's note: quest id this addition is about. */
   about?: string
   /** Quest id when this message belongs to that quest's God chat. */
@@ -583,7 +584,8 @@ export type StepFails = { n: number; until: number }
 export type QuestionAbout = "delete" | "money" | "keys" | "live" | "other" | "unknown"
 export type QuestionWho = "leader" | "task" | "check" | "judge"
 export type QuestionKind = "asked" | "unread" | "approval"
-export type QuestionPart = { text: string; choices: string[]; multi?: boolean; recommended?: string }
+export type AnswerSuggestion = { text: string; why?: string }
+export type QuestionPart = { text: string; choices: string[]; multi?: boolean; recommended?: string; suggestion?: AnswerSuggestion }
 export type RepeatEvidence = {
   version: 1
   source: "quest" | "folder" | "memory"
@@ -721,6 +723,8 @@ export type QuestHelp = {
   after?: number
   /** Quest id matching `after`, when known. */
   afterId?: string
+  /** Cause authenticated against the reverse link on a generated repair quest. */
+  repairKey?: string
   /** True when waiting on an urgent Ichor fault quest. */
   forIchor?: boolean
   /** Timestamp until which this stuck quest waits. */
@@ -900,6 +904,8 @@ export type Quest = {
   advice?: string
   /** Id of the stuck quest that this urgent Ichor quest was made for. */
   fault?: string
+  /** Set at posting time, before a Leader or another report can see the repair. */
+  repairFor?: { key: string; sources: string[] }
   shots?: Shot[]
   /** The lasting Leader who took it, and whether the God gave it. */
   hero?: string
@@ -1036,7 +1042,7 @@ export type Leader = { id: string; project: string; name: string; field: string;
 /** The board where the Leaders of a workspace talk. */
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
 
-export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: somebody who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number> }
+export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: somebody who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number>; inboxPriority?: Record<string, 1 | 2> }
 /** What is left of the rooms, until `move.ts` has made each a part of its God. */
 export type Room = { id: string; name: string; members: string[]; gods: string[]; archived?: number; expected?: string[]; moved?: number }
 export type Film = { stills: { id: string; at: number }[]; words?: string; missing?: string[]; length?: number }
