@@ -43,7 +43,7 @@ export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElem
   if (prefs().strength === "none") return false
   if (detail.name === "wound" && detail.repairCount) return true
   const delivery = !detail.captionOnly && (detail.name === "delivered" || detail.name === "live")
-  const ids = delivery && detail.questIds?.length ? new Set(detail.questIds) : [detail.questId]
+  const ids = new Set(delivery && detail.questIds?.length ? detail.questIds : [detail.questId])
   let covered = false
   for (const questId of ids) {
     const q = questId ? questHeard(questId) : undefined

@@ -51,7 +51,7 @@ try {
       { updatedAt: new Date(clock + 1000).toISOString() }, { updatedAt: new Date(clock - 10).toISOString() },
       { updatedAt: new Date(clock - 600_000).toISOString() }].map(change => [{ ...row("t"), ...change }])]) {
     response = { elapsedMs: 1, rows }
-    const before = shows
+    const before: number = shows
     await same()
     assert.equal(shows, before + 1, JSON.stringify(rows))
     response = undefined
