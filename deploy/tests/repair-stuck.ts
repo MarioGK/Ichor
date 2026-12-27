@@ -29,6 +29,20 @@ try {
   const notes = (q: Quest) => all("message").filter(m => m.wake?.quest === q.id)
   const asks = (q: Quest) => all("message").filter(m => m.quest === q.id && m.asks)
 
+  const mixed = make(51, { help: { ...help, state: "looking", question: undefined } })
+  const mixedNote = save("message", { id: wakeNoteId(mixed.id, 1), project: p.id, from: "you", at: 1, text: "Investigate",
+    note: "open", wake: { quest: mixed.id, n: 1 } })
+  assert.ok(applyWakeAnswer(p, mixedNote, { fix: { do: "ask", text: question }, reply: "Authorize the purchase?" }).ok)
+  assert.equal(current(mixed).help?.state, "asked", "the second line asks for a purchase")
+  const savedDecision = make(52)
+  save("message", { id: "fix-q52-1", project: p.id, quest: savedDecision.id, from: "god", asks: true,
+    text: "Authorize the purchase?\n" + question, at: 1 })
+  for (const held of [mixed, savedDecision]) {
+    stuckTick(reload(held))
+    assert.equal(current(held).help?.state, "asked", "the saved chat still needs an owner")
+    assert.equal(asks(held).length, 1)
+  }
+
   const prior: Question = {
     id: "previous", n: 1, who: "leader", thread: "previous", server: "a", at: 1,
     kind: "asked", about: "other", parts: [{ text: "Which files?", choices: [] }],

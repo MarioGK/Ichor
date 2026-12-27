@@ -190,7 +190,9 @@ export function parseAsk(raw: unknown): { parts: QuestionPart[]; about: Question
     parts.push(part)
   }
 
-  return finalizeParsedAsk(parts, markedSecret(raw) ? "keys" : rec.about, raw)
+  const parsed = finalizeParsedAsk(parts, markedSecret(raw) ? "keys" : rec.about, raw)
+  if (parsed.about === "other" && restrictedMetadata(raw)) parsed.about = "unknown"
+  return parsed
 }
 
 function nestedQuestionsOf(rec: Record<string, unknown>): unknown[] | undefined {

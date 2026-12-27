@@ -6,7 +6,8 @@ import { isFlash } from "../model-sets.ts"
 import { allow } from "../models.ts"
 import { finishRepair, pendingRepair } from "../repair-ledger.ts"
 import { diagnoseRepair } from "../repair-policy.ts"
-import { forGods, worker } from "../server-role.ts"
+import { forGods } from "../server-role.ts"
+import { allowed } from "../servers.ts"
 import { automationPaused, get, manualOnly, save } from "../store.ts"
 import * as t3 from "../t3.ts"
 import type { Quest, Run } from "../types.ts"
@@ -84,7 +85,7 @@ export async function deliverRepair<Q extends AskEngineQuest, T extends AskEngin
         (s.rented && s.rented.state !== "awake") || slot.run.toolAsking || slot.q.wants ||
         slot.q.help?.pending?.do === "owner" || x.kind !== "asked" || x.secret || x.about !== "other" ||
         !x.atTextHash) return
-    if (target.who === "judge" ? !isFlash(run.model) || !canResumeReview(run) || !forGods(s) : !worker(s)) return
+    if (target.who === "judge" ? !isFlash(run.model) || !canResumeReview(run) || !forGods(s) : !allowed(p, s)) return
     const tier = target.who === "task" ? "party" : target.who === "check" ? "helper" : target.who
     if (!allow(p, tier, run.picked ?? run.model)) return
     if (slot.q.questions?.some(i => i.thread === run.thread && i.id !== x.id &&

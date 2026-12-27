@@ -73,7 +73,8 @@ export function applyWakeAnswer(
   const replyRaw = typeof a.reply === "string" ? a.reply : ""
 
   const question = typeof fix.text === "string" ? fix.text.trim() : ""
-  if (fix.do === "ask" && (!question || !replyRaw.trim() || question === replyRaw.trim())
+  const sameQuestion = !question || !replyRaw.trim() || question === replyRaw.trim()
+  if (fix.do === "ask" && sameQuestion
     && technicalRecovery(q, question || replyRaw)) return { ok: true }
 
   if (hCase) {
@@ -157,7 +158,7 @@ export function applyWakeAnswer(
   if (action === "ask") {
     const qText = fixText || oneLine(hide(replyRaw))
     if (!qText) return { ok: false, why: 'Action "ask" needs a question in fix.text.' }
-    if (q.help.total < TOTAL_MAX_TRIES && reviewStuckRepair(q, qText)) {
+    if (sameQuestion && q.help.total < TOTAL_MAX_TRIES && reviewStuckRepair(q, qText)) {
       closeWakeNote(m.id, q.id, "answer")
       return { ok: true }
     }

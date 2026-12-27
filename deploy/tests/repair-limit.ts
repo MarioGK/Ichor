@@ -92,6 +92,7 @@ try {
 
     const snapshot = { p, q: current(), task: get("task", "t"), messages: all("message"), ledger: ledger.entries() }
     const child = Bun.spawnSync([process.execPath, import.meta.path, "--reload"], {
+      env: { ...process.env, ICHOR_HOME: home, ICHOR_TEST: "1" },
       stdin: Buffer.from(JSON.stringify(snapshot)), stdout: "inherit", stderr: "inherit",
     })
     assert.equal(child.exitCode, 0)

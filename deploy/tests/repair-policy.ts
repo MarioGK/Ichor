@@ -30,6 +30,11 @@ try {
   }
 
   assert.equal(fixture({}, {}, { why: undefined }), undefined, "a recommendation alone proves nothing")
+  const { parseAsk } = await import("../../src/ask.ts")
+  for (const marker of [{ kind: "approval" }, { about: "money" }, { about: "delete" }, { about: "live" }]) {
+    const nested = parseAsk({ about: "other", ask: [{ question: "Retry?", ...marker }] })!
+    assert.equal(fixture(nested), undefined, JSON.stringify(marker))
+  }
   const initial = fixture()
   assert.ok(initial)
   assert.match(initial.action, /once/)

@@ -136,7 +136,7 @@ for (const progress of [{ runCount: 8 }, { state: "busy" as const }]) {
   assert.equal(f.sent.length, 0)
   assert.equal(f.read().why, "System repair dispatched")
 }
-for (const change of ["request", "approval", "run", "count", "text", "owner", "revision", "archive"] as const) {
+for (const change of ["request", "approval", "run", "count", "text", "owner", "revision", "archive", "worker excluded"] as const) {
   const f = fixture()
   f.hooks.beforeGuard = () => {
     if (change === "request") look = { ...done, state: "asks", pendingQuestionRequestIds: ["different"] }
@@ -146,6 +146,7 @@ for (const change of ["request", "approval", "run", "count", "text", "owner", "r
     if (change === "text") look = { ...done, text: "another question" }
     if (change === "owner") save("quest", { ...f.q, questions: [{ ...f.question, state: "answered", by: "owner", answer: "Wait", answerRevision: 1 }] })
     if (change === "revision") save("quest", { ...f.q, questions: [{ ...f.question, state: "open", answerRevision: 1 }] })
+    if (change === "worker excluded") save("project", { ...p, rule: "only", servers: ["elsewhere"] })
     if (change === "archive") save("project", { ...p, archived: Date.now() })
   }
   await f.attend()
@@ -153,7 +154,7 @@ for (const change of ["request", "approval", "run", "count", "text", "owner", "r
   if (change === "owner") assert.equal(f.read().answer, "Wait")
   if (change === "revision") assert.equal(f.read().answerRevision, 1)
   if (change === "request" || change === "approval") assert.equal(f.read().state, "open")
-  if (change === "archive") save("project", p)
+  if (change === "archive" || change === "worker excluded") save("project", p)
 }
 // Task dependencies live outside the quest snapshot. Recheck them after
 // composing even when the ledger and quest revision have not changed.

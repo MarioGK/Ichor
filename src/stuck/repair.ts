@@ -116,13 +116,17 @@ export function reviewStuckRepair(q: Quest, question: string): boolean {
   const old = get("message", wakeNoteId(q.id, h.n))
   if ((old && !matchesWake(old, q, h.n)) || h.after !== undefined || h.afterId !== undefined
     || h.forIchor || h.until !== undefined || q.pushed || repairBlocked(q)) return false
+  // The card may hold only the retry line of a longer owner decision.
+  // Validate its chat mirror before retiring the card or starting any work.
+  const chat = helpChat(q)
+  if (get("message", fixChatId(q.id, h.n)) && (!chat ||
+    (chat.text !== question && chat.text !== `Quest ${q.n}: ${question}`))) return false
   const request: Question = {
     id: wakeNoteId(q.id, h.n), n: h.n, who: "leader", thread: "", server: "", at: q.at,
     kind: "asked", state: "open", about: "other", parts: [{ text: question, choices: [] }],
   }
   const d = diagnoseRepair(q, request)
   if (!d) return false
-  const chat = helpChat(q)
   if (chat && all("message").some(m => m.project === q.project && m.from === "you" && !m.wake
     && (m.projectAnswerTo === chat.id || m.re?.message === chat.id))) return false
   if (repairExhausted(q, d)) {
