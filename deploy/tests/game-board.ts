@@ -683,7 +683,9 @@ function makeRealTodayDataset() {
   }
 }
 
-function makeDataset(mode: "small" | "busy60" | "today" | "empty" | "quiet" | "blocked") {
+type FixtureMode = "small" | "busy60" | "today" | "empty" | "quiet" | "blocked" | "filters"
+
+function makeDataset(mode: FixtureMode) {
   const defaultServers = [
     { id: "north", ssh: null, on: true, load: { at: NOW, online: true, cores: 8, load1: 2.2, freeGb: 19, totalGb: 32, diskGb: 160, turns: 3 } },
     { id: "south", ssh: "south.internal", on: true, load: { at: NOW, online: true, cores: 8, load1: 1.5, freeGb: 24, totalGb: 32, diskGb: 210, turns: 2 } },
@@ -731,7 +733,7 @@ function makeDataset(mode: "small" | "busy60" | "today" | "empty" | "quiet" | "b
     const ids = new Set(qs.map(q => q.id))
     return { quests: qs, tasks: baseTasks.filter(t => ids.has(t.quest)), notes: [], suggestions: [], servers: defaultServers }
   }
-  // busy60: 2 needs-you quests + 1 suggestion (= 3 needing owner) + 5 running + 10 chained + 3 other waits + 3 today wins + 37 older done
+  // busy60: 2 needs-you quests + 1 separate suggestion + 5 running + 10 chained + 3 other waits + 3 today wins + 37 older done
   const openPick = [
     byKey.asking!,
     byKey.push_ask!,
@@ -814,11 +816,15 @@ function makeDataset(mode: "small" | "busy60" | "today" | "empty" | "quiet" | "b
       },
     },
   ]
+  if (mode === "filters") {
+    const qs = [byKey.asking!, byKey.working_tasks!, { ...byKey.posted!, title: "Marigold bookmarks" }, todayWins[0]!]
+    return { quests: qs, tasks: baseTasks.filter(t => qs.some(q => q.id === t.quest)), notes: [], suggestions, servers: defaultServers }
+  }
   return { quests: allQ, tasks: baseTasks, notes, suggestions, servers: defaultServers }
 }
 
 function Harness() {
-  const [mode, setMode] = useState<"small" | "busy60" | "today" | "empty" | "quiet" | "blocked">("busy60")
+  const [mode, setMode] = useState<FixtureMode>("busy60")
   const [guest, setGuest] = useState(false)
   const [data, setData] = useState(() => makeDataset("busy60"))
   const [opened, setOpened] = useState<string[]>([])
@@ -826,7 +832,7 @@ function Harness() {
 
   useEffect(() => {
     ;(window as any).__boardTest = {
-      setMode: (m: "small" | "busy60" | "today" | "empty" | "quiet" | "blocked", asGuest = false) => {
+      setMode: (m: FixtureMode, asGuest = false) => {
         setMode(m)
         setGuest(asGuest)
         setData(makeDataset(m))
@@ -869,6 +875,9 @@ function Harness() {
           leaders={leaders}
           servers={data.servers}
           project={project}
+          messages={mode === "filters" ? [
+            { id: "m-cover", project: project.id, from: "god", text: "Keep the indigo cover?", asks: true, at: NOW - M },
+          ] : undefined}
           notes={data.notes}
           suggestions={data.suggestions}
           chosen=""
@@ -1207,6 +1216,8 @@ try {
       };
     })()`)
     const tag = `${mode} board at ${w}x${h}`
+    need(await evalPage(`!document.querySelector(".gb-summary-line, .gb-summary-row:not(:has(.gb-alert-inline))")`),
+      `${tag}: no forecast should leave only the issue action, if present`)
     need(!audit.overflow.length, `${tag}: horizontal overflow: ${audit.overflow.join(", ")}`)
     need(!audit.clipped.length, `${tag}: clipped header content: ${audit.clipped.join(", ")}`)
     need(!audit.smallTargets.length, `${tag}: phone targets < 44px: ${audit.smallTargets.join(", ")}`)
@@ -1267,6 +1278,75 @@ try {
   need(!guestAudit.hasDevLine && guestAudit.beings === 0 && guestAudit.cardBtns === 0 && guestAudit.hasForOwner,
     `Guest browser audit failed: ${JSON.stringify(guestAudit)}`)
   await maybeShot("after-guest-390-dark.png")
+
+  // Each filter keeps workspace totals while search and live changes narrow its rows.
+  for (const guest of [true, false]) {
+    await evalPage(`window.__boardTest.setMode("filters", ${guest})`)
+    const groups = ["all", "you", "run", "wait", "done"]
+    const labels = ["All", guest ? "For owner" : "Needs you", "Running", "Waiting", "Done"]
+    const needs = guest ? ["q-asking"] : ["q-asking", "ask:m-cover"]
+    const all = [...needs, "q-working", "q-posted", "q-today-1"]
+    const initial = [all.length, needs.length, 1, 1, 1]
+    const snapshot = `(() => {
+      const buttons = [...document.querySelectorAll(".gb-state-tabs button")];
+      return {
+        groups: buttons.map(b => b.dataset.group),
+        labels: buttons.map(b => b.firstElementChild.textContent),
+        totals: buttons.map(b => Number(b.querySelector(".gb-ftab-n")?.textContent ?? 0)),
+        active: buttons.filter(b => b.getAttribute("aria-pressed") === "true").map(b => b.dataset.group),
+        rows: [...document.querySelectorAll(".gb-deck .gb-row[data-quest], .gb-deck .gb-need-item, .gb-deck .gb-win-item")].map(r => r.dataset.quest ?? r.dataset.need).sort(),
+        suggestions: document.querySelectorAll(".gb-deck .suggest-card").length,
+        query: document.querySelector(".gb-search").value,
+        summary: !!document.querySelector(".gb-summary-line, .gb-summary-row"),
+      };
+    })()`
+    const expectBoard = async (group: string, rows: string[], totals = initial, query = "") => {
+      const expected = { groups, labels, totals, active: [group], rows: [...rows].sort(),
+        suggestions: !guest && group === "all" && !query ? 1 : 0, query, summary: false }
+      // Wait for React transitions and animated CountUp badges to settle.
+      const json = JSON.stringify(expected)
+      await waitFor(`JSON.stringify(${snapshot}) === ${JSON.stringify(json)}`, json).catch(async error => {
+        throw new Error(`${error}; actual board: ${JSON.stringify(await evalPage(snapshot))}`)
+      })
+    }
+    const select = (group: string) => evalPage(`document.querySelector('.gb-ftab[data-group="${group}"]').click()`)
+    await expectBoard("all", all)
+    await select("you")
+    await expectBoard("you", needs)
+    await select("done")
+    await expectBoard("done", ["q-today-1"])
+    await select("run")
+    await expectBoard("run", ["q-working"])
+    await select("wait")
+    await expectBoard("wait", ["q-posted"])
+    await evalPage(`(() => {
+      const input = document.querySelector(".gb-search");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "marigold");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`)
+    await expectBoard("wait", ["q-posted"], initial, "marigold")
+    const mutate = (state: string) => evalPage(`window.__boardTest.mutateQuest("q-posted", "${state}")`)
+    const running = [all.length, needs.length, 2, 0, 1]
+    await mutate("planning")
+    await expectBoard("wait", [], running, "marigold")
+    await select("run")
+    await expectBoard("run", ["q-posted"], running, "marigold")
+    await evalPage(`document.querySelector(".gb-search-clear").click()`)
+    await expectBoard("run", ["q-working", "q-posted"], running)
+    await mutate("posted")
+    await expectBoard("run", ["q-working"])
+    await select("wait")
+    await expectBoard("wait", ["q-posted"])
+    await mutate("planning")
+    await expectBoard("wait", [], running)
+    await select("done")
+    await expectBoard("done", ["q-today-1"], running)
+    await mutate("delivered")
+    const delivered = [all.length, needs.length, 1, 0, 2]
+    await expectBoard("done", ["q-today-1", "q-posted"], delivered)
+    await select("all")
+    await expectBoard("all", all, delivered)
+  }
 
   // Restore busy60 owner mode at 1440 dark
   await evalPage(`window.__boardTest.setMode("busy60", false)`)

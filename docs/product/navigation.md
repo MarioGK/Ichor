@@ -13,6 +13,12 @@ The [Gods directory](../../src/web/game/world.tsx) lists the workspaces you can 
 
 Ichor [reserves the address](../../src/address.ts) `/eta` for reporting. A workspace named ETA uses [`/eta-2`](../../deploy/tests/address.ts). The [service worker](../../src/web/sw.js) also keeps reporting requests out of the [app shell](../../deploy/tests/address-page.ts).
 
+## Quests
+
+The filter buttons show the workspace totals once. Choose **All**, **Needs you** (**For owner** for guests), **Running**, **Waiting** or **Done**. Search narrows the results without changing the totals. As work changes state, the totals and matching rows update while your filter stays selected. **All** and **Needs you** include other requests for your attention, such as an open God question. Suggestions appear separately under **All** and don’t count toward the totals.
+
+Only the owner sees the [next expected delivery](../../src/web/game/board/model.ts) above the filters when running work has a current forecast. **Live** estimates when a change will go live and **Done** estimates when work will finish. Without a valid forecast the line disappears. An issue alert can still appear there. See the [board filter checks](../../deploy/tests/game-board.ts) and [forecast checks](../../deploy/tests/eta-compact-seen.ts).
+
 ## List warnings and server availability
 
 On **Quests**, the owner's inline issue alert counts only genuine quest problems: stuck quests, quests at a model limit and unanswered notes. Tapping it filters the board to **Needs you**. Offline servers never add an alert, a count or a load warning there: the load readout uses eligible online workers, weighted by cores, warns at 85% or more and falls back to neutral **no servers** when none are online. Check machine availability, offline reasons and connected agents on the **Servers** page (`#servers`), described in [Servers and threads](fleet.md). See the [quest-list telemetry model](../../src/web/game/board/model.ts) and the [board regression check](../../deploy/tests/game-board.ts).
