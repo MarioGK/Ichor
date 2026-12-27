@@ -6,7 +6,7 @@ export type Pickable = {
   maker: string
   levels: readonly string[]
   level?: string
-  servers: readonly { id: string; can: boolean; why?: string; until?: number }[]
+  servers: readonly { id: string; can: boolean; listed?: boolean; levels?: readonly string[]; why?: string; until?: number }[]
 }
 
 export type Family =

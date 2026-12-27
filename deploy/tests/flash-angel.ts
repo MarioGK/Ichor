@@ -94,7 +94,7 @@ try {
   assert.deepEqual(pick(p, "judge"), { model: FLASH_ANGEL })
   assert.deepEqual(pick(p, "judge", { own: { judge: other } }), { model: other })
   for (const preset of sets([{ key: FLASH_ANGEL, maker: "DeepSeek", name: "Flash", levels: [], servers: [{ id: "alpha", can: true }] }])) {
-    assert.equal(preset.models.judge, FLASH_ANGEL)
+    assert.equal(preset.models.judge, preset.id === "saving" ? undefined : FLASH_ANGEL)
     assert.ok(changes(configured.models, preset).find(x => x.tier === "judge")?.same)
   }
   assert.equal(changes(p.models, { judge: other }).find(x => x.tier === "judge")?.to, other)
