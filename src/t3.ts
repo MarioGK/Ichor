@@ -323,7 +323,8 @@ async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict
   // A CLI error or evidence for another turn cannot authorize a handoff.
   const failedTurn = strict === "writer" && d?.thread?.status === "failed" && !d.thread.activeRunId
     && !!d.error && (typeof d.error === "string"
-      ? d.thread.activeRunId === null && !!d.thread.latestRunId && d.thread.latestRunId === d.messages?.at(-1)?.runId
+      ? d.thread.activeRunId === null && !!d.thread.latestRunId && Array.isArray(d.messages)
+        && d.thread.latestRunId === d.messages.at(-1)?.runId
       : typeof d.error === "object" && !Array.isArray(d.error)
         && (!("runId" in d.error) || (!!d.thread.latestRunId && d.error.runId === d.thread.latestRunId)))
   return d?.thread && (!strict || (r.ok && !r.lost && (!d.error || failedTurn))) ? d : r
