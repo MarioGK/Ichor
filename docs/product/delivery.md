@@ -44,7 +44,7 @@ Trace matching repairs to Q17 [capacity](../../src/engine/builder-rounds.ts), Q1
 Run both comparisons from the repository root.
 
 - [`bun deploy/eta-paired.ts`](../../deploy/eta-paired.ts) compares old and new forecasts on the same eligible quests in a chronological held-out replay. Use only earlier information for each prediction. Compare coverage at the midpoint and upper bound, error, overestimation and worst misses alongside the eligible counts. Reconstructed proxies cannot tell us what the owner saw. With no eligible pairs, accuracy remains unknown.
-- [`bun deploy/eta-completion-benchmark.ts`](../../deploy/eta-completion-benchmark.ts) repeats identical workloads before and after the change. Compare time to completion across runs. These simulations measure the modeled workloads only. Q55 covers tracking subsequent real deliveries against their original estimates.
+- [`bun deploy/eta-completion-benchmark.ts`](../../deploy/eta-completion-benchmark.ts) repeats identical workloads before and after the change. Compare time to completion across runs. These simulations measure the modeled workloads only. The [Q55 reliability report](operations.md#track-first-estimate-reliability) tracks subsequent real deliveries against their original estimates.
 
 The [guide regression](../../deploy/tests/eta-corrections-guide.ts) checks the links, commands and evidence distinctions.
 

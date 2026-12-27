@@ -44,7 +44,7 @@ A [new request](../../src/god/notes.ts), a finished task or a [change of stage](
 
 ## Read the delivery estimate
 
-Use the **first estimate** Ichor showed you as the baseline. Compare delivery with that original deadline. A **revised estimate** answers “How much longer from here?” after a change such as a retry or a new dependency. It never resets the comparison. Q53 covers saving the original estimate through revisions.
+Use the **first estimate** Ichor showed you as the baseline. Compare delivery with that original deadline. A **revised estimate** answers “How much longer from here?” after a change such as a retry or a new dependency. It never resets the comparison. Q53 saves the [first numeric display](#first-and-current-estimates) through revisions. The [reliability report](operations.md#track-first-estimate-reliability) uses that saved promise even if delivery crosses an estimator release.
 
 In the [quest status](../../src/status/eta.ts), **about** gives the midpoint and **at most** gives the upper bound. A repair or full Angel review can show only an upper bound. **After your Go** or **after you decide** starts the clock at that action. Until then the deadline is pending. Ichor does not predict how long you will take to answer.
 
