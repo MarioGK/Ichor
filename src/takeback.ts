@@ -1,6 +1,9 @@
 /** Takes a quest back from main with a new commit (never force) and brings its work back onto the quest branch. */
 import { undoRange } from "./shapes.ts"
-import { git } from "./git.ts"
+import { git, type Git } from "./git.ts"
+import { needsIchorTypecheck, runIchorTypecheck, sameGitObjectFormat, validIchorTypecheck } from "./ichor-typecheck.ts"
+import { prove } from "./proving.ts"
+import { shopWait, takeShop } from "./shop.ts"
 import type { Project } from "./types.ts"
 
 export type TakeBackInput = {
@@ -64,6 +67,7 @@ for attempt in 1 2 3 4 5; do
     echo "@back $existing"
     exit 0
   fi
+  if [ "$VERIFY" = wait ]; then echo "@wait"; exit 0; fi
   git checkout -q --detach "origin/$MAIN"
   git reset -q --hard "origin/$MAIN"
   git clean -fdq
@@ -93,6 +97,10 @@ for attempt in 1 2 3 4 5; do
   if [ -n "$TITLE" ]; then msg="$msg: $TITLE"; fi
   git commit -q -m "$msg" -m "Ichor-Takes-Back: $commit_sha"
   back=$(git rev-parse HEAD)
+  if [ "$VERIFY" != no ]; then
+    echo "@candidate $back $(git rev-parse HEAD^{tree}) $PWD"
+    exit 0
+  fi
   if push_err=$(git push -q origin "$back:refs/heads/$MAIN" 2>&1); then
     echo "@back $back"
     exit 0
@@ -215,12 +223,61 @@ export async function takeBack(p: Project, input: TakeBackInput): Promise<TakeBa
   const commit = input.commit?.trim() ?? ""
   if (!from || !commit) return { why: "unknown" }
 
-  const g = await git(p, TAKE_BACK, {
-    FROM: from,
-    COMMIT: commit,
-    N: `${input.n}`,
-    TITLE: cleanTitle(input.title),
-  })
+  const env = { FROM: from, COMMIT: commit, N: String(input.n), TITLE: cleanTitle(input.title) }
+  if (!needsIchorTypecheck(p)) return taken(await git(p, TAKE_BACK, { ...env, VERIFY: "no" }))
+
+  // Keep the unpushed commit and both detached proof checkouts on the same worker.
+  const shop = takeShop(p, `Take back quest ${input.n}`, "own")
+  if (!shop) {
+    // A previous push may already have succeeded. Recover it even while all workshops are busy.
+    const g = await git(p, TAKE_BACK, { ...env, VERIFY: "wait" })
+    return /^@wait$/m.test(g.out) ? { why: "waits", err: shopWait(p).wait } : taken(g)
+  }
+  const on = shop.server
+  const worker: Project = { ...p, rule: "only", servers: [on.id] }
+  try {
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      const g = await git(worker, TAKE_BACK, { ...env, VERIFY: "yes" })
+      const candidate = /^@candidate ([a-f0-9]+) ([a-f0-9]+) (\/.+)$/m.exec(g.out)
+      if (!g.ready || !g.ok || !candidate) return taken(g)
+      const [, back, tree, url] = candidate
+      if (!back || !tree || !url || !sameGitObjectFormat(back, tree)) return { why: "waits", err: "Incomplete rollback commit." }
+
+      // Fetch from the worker's Git clone into its proof repository. The compiler can
+      // then check the same object without publishing an unchecked branch.
+      const run = "bun run starts"
+      const startup = await prove({ ...worker, url }, { on, commit: back, wants: [{ run }], freshRun: run })
+      if ("wait" in startup) return { why: "waits", err: startup.wait }
+      const start = startup.proofs[0]
+      if (start?.state === "bad") return { why: "failed", err: start.why }
+      if (start?.state !== "ok" || start.now?.commit !== back || start.now.tree !== tree || start.now.cache !== "fresh" || start.now.code !== 0)
+        return { why: "waits", err: "Missing startup proof for the rollback." }
+
+      const check = await runIchorTypecheck(worker, on, back, tree)
+      if ("wait" in check) return { why: "waits", err: check.wait }
+      if (check.state === "bad") return { why: "failed", err: check.why }
+      if (!validIchorTypecheck([check], back, tree)) return { why: "waits", err: "Missing TypeScript proof for the rollback." }
+
+      const sent = await git(worker, PUSH_CHECKED, { BACK: back, TREE: tree })
+      if (!sent.ok || !/^@moved$/m.test(sent.out)) return taken(sent)
+    }
+    const last = await git(worker, TAKE_BACK, { ...env, VERIFY: "wait" })
+    return /^@wait$/m.test(last.out) ? { why: "failed", err: "Could not take the quest back because the branch kept moving." } : taken(last)
+  } finally { shop.leave() }
+}
+
+const PUSH_CHECKED = `base=$(git rev-parse "$BACK^")
+if [ "$(git rev-parse "origin/$MAIN")" != "$base" ]; then echo @moved; exit 0; fi
+git checkout -q --detach "$BACK"
+[ "$(git rev-parse HEAD)" = "$BACK" ] && [ "$(git rev-parse HEAD^{tree})" = "$TREE" ] || exit 1
+status=$(git status --porcelain)
+[ -z "$status" ] || exit 1
+if git push -q origin "$BACK:refs/heads/$MAIN"; then echo "@back $BACK"; exit 0; fi
+git fetch -q --prune origin
+if [ "$(git rev-parse "origin/$MAIN")" != "$base" ]; then echo @moved; exit 0; fi
+echo @failed`
+
+function taken(g: Git): TakeBackResult {
   if (!g.ready) return { why: "waits", err: g.err || undefined }
   const back = /^@back ([0-9a-f]{40,64})$/m.exec(g.out)?.[1]
   if (g.ok && back) return { back }
