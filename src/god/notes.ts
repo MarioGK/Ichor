@@ -44,7 +44,7 @@ export function saveNotesWent(p: Project, notes: readonly Note[], went: readonly
     if (!cur) continue
     const ids = new Set([...(cur.media ?? []), ...(cur.re ? replyOrigin(p, cur.re).mediaIds : [])])
     const mine = went.filter(w => ids.has(w.media))
-    if (mine.length) save("message", { ...cur, went: mine } as Note)
+    if (mine.length) save("message", { ...cur, went: mine, transcriptFailedAtRetry: undefined } as Note)
   }
 }
 
@@ -224,7 +224,7 @@ function closeLinked(m: Note) {
 /** Fallback for an addition note (`Message.about`) when the God gave up or 10 minutes passed: put words into the quest via add() and close as steer, once. */
 export function fallbackAbout(p: Project, m: Note): boolean {
   const cur = get("message", m.id) as Note | undefined
-  if (!cur || cur.note !== "open" || !cur.about || cur.wake || cur.questChat !== undefined) return false
+  if (!cur || cur.note !== "open" || !cur.about || cur.wake || cur.questChat !== undefined || cur.soundUnknown || cur.transcriptFailedAtRetry !== undefined) return false
   if (project(p.id)?.archived) return false
   if (!validSource(p, cur)) return false
   if (consumeDeletion(p, cur)) return true

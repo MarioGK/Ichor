@@ -1,26 +1,12 @@
+import { roadPoints } from "./road-geometry.ts"
 import type { Box, WorldLayout } from "./cities.ts"
 
 type Point = { x: number; y: number }
 type Placement = { slot: number; dx: number; dy: number; overflow: boolean }
 
 // CSS offset-distance measures length, not the parameter of a Bézier curve.
-// Landmarks emit a single cubic and the grid emits straight M/L segments.
 function roadMeasure(d: string) {
-  const tokens = d.split(" ")
-  const point = (i: number) => ({ x: Number(tokens[i]), y: Number(tokens[i + 1]) })
-  const start = point(1)
-  const points = [start]
-  if (tokens[3] === "C") {
-    const a = point(4), b = point(6), end = point(8)
-    for (let i = 1; i <= 64; i++) {
-      const t = i / 64, u = 1 - t
-      const at = (k: keyof Point) =>
-        u ** 3 * start[k] + 3 * u * u * t * a[k] + 3 * u * t * t * b[k] + t ** 3 * end[k]
-      points.push({ x: at("x"), y: at("y") })
-    }
-  } else {
-    for (let i = 4; i < tokens.length; i += 3) points.push(point(i))
-  }
+  const points = roadPoints(d)
   let length = 0
   const segments = points.slice(1).map((to, i) => {
     const from = points[i]!

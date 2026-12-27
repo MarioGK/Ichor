@@ -1016,7 +1016,7 @@ process.exit(1)
           keep({ ...r, started: Date.now(), ended: undefined })
           return true
         },
-        bring: async () => "",
+        voiceTurn: async (_r, _project, _ids, format) => format(""),
         halt: async r => { halted.push(r.thread) },
         settle: async () => {},
         over: r => ({ ...r, ended: Date.now() }),
@@ -1175,7 +1175,7 @@ process.exit(1)
         const before = await t3.look(r, true)
         const body = await textFn()
         if (!body) return false
-        await t3.send(r, body, opts)
+        await t3.send(r, typeof body === "string" ? body : body.text, opts, typeof body === "string" ? undefined : body.sound)
         keep({
           ...r,
           started: Date.now(),
@@ -1185,7 +1185,7 @@ process.exit(1)
         })
         return true
       },
-      bring: async () => "",
+      voiceTurn: async (_r, _project, _ids, format) => format(""),
       halt: async r => { halted16.push(r.thread) },
       settle: async () => {},
       over: r => ({ ...r, ended: Date.now() }),

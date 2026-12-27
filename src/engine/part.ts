@@ -1,7 +1,9 @@
 /** One part of a quest, from its first agent until it is on the branch of the quest. */
 import { hear, unheard, wordsTotal } from "../ask.ts"
+import { addedMedia } from "../quest-media.ts"
 import { effectiveHeard } from "../ask-run.ts"
 import { readCommandFixes, withCommands } from "../command-fix.ts"
+import { holdVoice } from "./voice-hold.ts"
 import { TranscriptUnavailable } from "../transcript-unavailable.ts"
 import { git } from "../git.ts"
 import { sleepingCopy } from "../worker-backup.ts"
@@ -30,7 +32,7 @@ import { type Kept, type KeptRun, type KeptTask, message, hash, clean, list, tas
 import { type Event, record, stepEvent, taskOpen, rememberThread } from "./record.ts"
 import { cutText, stuck, questLine } from "./say.ts"
 import { suggestions } from "./plan.ts"
-import { sending, tellRun, settle, halt, over, serverOf, bringWithSound, decisionFor, bringHistory, agent } from "./threads.ts"
+import { sending, tellRun, settle, halt, over, serverOf, voiceTurn, decisionFor, bringHistory, agent } from "./threads.ts"
 import { taskWaits, wait, gitWait, updateQuestWait } from "./waits.ts"
 import { leaveLane } from "./lane.ts"
 import { keepSendBack, handleSendBackAsking, attend } from "./turn.ts"
@@ -42,6 +44,7 @@ import { takeMain, joinPart } from "./part-join.ts"
 import { partRefs } from "./part-refs.ts"
 import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-start.ts"
 import { terminalRevision, previousWorkerWait, readableWorker } from "./worker-terminal.ts"
+import { providerWait } from "./provider-wait.ts"
 import { progress, quotaWait, recoverProvider } from "./provider-recovery.ts"
 import { wakeAfterRetry, wakeTask } from "../quests.ts"
 
@@ -110,9 +113,9 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
     await Promise.race([t3.park(s, r).catch(() => {}), Bun.sleep(60_000)])
   }
   if (r && stays && !away) {
+    let had = wordsTotal(q)
     try {
       let sent: Run | undefined
-      let had = wordsTotal(q)
       const merge = t.retryMerge
       const byIchor = !!t.retryProof
       stepEvent(q, "start", t.n)
@@ -125,7 +128,9 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
           throw new Error("The task needs a new routing decision.")
         const curQ = fresh(q) ?? q
         had = wordsTotal(curQ)
-        const addedWords = unheard(curQ, effectiveHeard(task, task.run ?? r))
+        if (!unchanged(task.run, r) || task.run?.model !== r.model) throw new t3.SendCancelled()
+        const previous = effectiveHeard(task, r)
+        const addedWords = unheard(curQ, previous)
         const formatRedo = (media: string) => merge
           ? merge.need
             ? prompts.tookMain(merge.questBranch, merge.need, r.branch ?? branch, addedWords.length ? addedWords : undefined, media)
@@ -133,15 +138,15 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
           : t.together && !t.tries
           ? prompts.mend(p, q, t, { questBranch: branchOf(q), branch: r.branch ?? branch, byAngel: !t.tested, added: addedWords?.length ? addedWords : undefined, files: media })
           : prompts.redo(t.why ?? "The check did not pass.", r.branch ?? branch, addedWords?.length ? addedWords : undefined, media, byIchor)
-        if (!addedWords?.length || !curQ.media?.length) return formatRedo("")
-        const brought = await bringWithSound(server, curQ.media, { project: curQ.project, model: r.model, noteText: formatRedo(""), forceWords: !!t.soundFailed })
-        if (!taskForQuest(q.id, t.id)) return ""
-        return {
-          text: formatRedo(brought.text),
-          went: brought.went,
-          ...(brought.attachments.length ? { sound: { attachments: brought.attachments, buildFallback: async () => formatRedo(await brought.buildFallbackText()) } } : {}),
-        }
-      }, keepSendBack(q.id, t.id, r.thread, () => had, saved => { sent = saved }))
+        const payload = await voiceTurn(r, curQ.project, addedWords.length ? addedMedia(curQ, previous) : undefined, formatRedo, !!t.soundFailed)
+        return taskForQuest(q.id, t.id) ? payload : ""
+      }, keepSendBack(q.id, t.id, r.thread, () => had, saved => { sent = saved }), {
+        guard: () => {
+          const now = fresh(q), task = taskForQuest(q.id, t.id) as KeptTask | undefined
+          return now?.state === "working" && !!task?.retryRun && unchanged(task.run, r) && task.run?.model === r.model
+            && !get("project", p.id)?.archived
+        },
+      })
       if (!taskForQuest(q.id, t.id)) return false
       if (sent && !get("project", p.id)?.archived) {
         taskWaits.delete(t.id)
@@ -154,8 +159,9 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
       if (get("project", p.id)?.archived) return false
     } catch (e) {
       if (!taskForQuest(q.id, t.id)) return false
+      if (e instanceof t3.SendCancelled) return true
       if (e instanceof t3.SoundDeliveryUnknown || e instanceof TranscriptUnavailable) {
-        stuck(q, e.message, "error")
+        holdVoice(q, e, had)
         return true
       }
       if (e instanceof t3.Asking) {
@@ -225,7 +231,7 @@ export async function tooSlow(q: Kept, t: KeptTask, r: KeptRun, signal?: t3.Look
   const p = get("project", q.project)
   if (!p || !unchanged(t.run, r) || signal?.kind !== "stalled" || signal.at < r.started || signal.runCount <= (r.seenCount ?? 0)) return
   // A stalled signal's next unbounded backoff is not a quota reset.
-  const why = `${signal.reason || "Provider retry"} repeated ${signal.repeats ?? 2} times without progress.`
+  const { why } = providerWait(signal)
   await recoverProvider(p, q, t, why, signal)
 }
 
@@ -281,7 +287,7 @@ async function step(questId: string, id: string) {
         return wait(nq, r, id)
       }
       fields = pending?.fields ?? fields
-      let taskRun = hear(r, pending?.had ?? had)
+      let taskRun = hear(r, r.heard ?? pending?.had ?? had)
       if (cur.parked?.from && cur.parked.from !== taskRun.server) taskRun = { ...taskRun, from: cur.parked.from }
       if (taskRun.from && cur.parked?.why) taskRun = { ...taskRun, here: `${cur.parked.why} ${taskRun.here ?? ""}`.trim() }
       const recovery = now.providerRecovery
@@ -391,7 +397,7 @@ async function step(questId: string, id: string) {
     // identity so the ordinary same-title ambiguity rules still apply.
     const title = t3.titles.party(q, cur.providerRecovery?.attempts
       ? { ...cur, title: `Retry ${cur.providerRecovery.attempts} · ${cur.title}` } : cur)
-    const r = await agent(p, cur.merge ? "leader" : "party", q.id, { onIntent: id => { token = id }, title, base, branch, had, fields, media: isRepair ? (addedWords?.length ? q.media : undefined) : q.media, task: cur, model: choice.model, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed,
+    const r = await agent(p, cur.merge ? "leader" : "party", q.id, { onIntent: id => { token = id }, title, base, branch, had, fields, media: q.media, task: cur, model: choice.model, n: cur.n, noteText: (q.words ?? []).join("\n"), forceWords: !!cur.soundFailed,
       ...(cur.parked && { prepare: pickup }),
       ...(cur.role === "scout" && { extra: s => bringHistory(s, q) }),
       message: (files, history) => stood(cur, isRepair
@@ -436,7 +442,7 @@ async function step(questId: string, id: string) {
     return
   }
   if (!completed && signal?.kind === "quota" && (l.state === "busy" || (signal.retryAt ?? 0) > Date.now()))
-    return quotaWait(p, latest, now, signal.reason || "Waiting for the provider quota to reset.", signal.retryAt, !!signal.repeats)
+    return quotaWait(p, latest, now, providerWait(signal).why, signal.retryAt, !!signal.repeats)
   if (l.state === "busy") {
     if (old?.why) wait(latest, old.why, id)
     return

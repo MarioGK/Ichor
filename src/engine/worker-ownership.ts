@@ -28,7 +28,7 @@ export type WriterEvidence = {
   saved?: string
   blocker?: string
 }
-type Report = { state: "owned" | "clear" | "blocked"; why: string; evidence: WriterEvidence[] }
+type Report = { state: "owned" | "clear" | "blocked"; why: string; evidence: WriterEvidence[]; stop?: "denied" | "unconfirmed"; runId?: string }
 type Candidate = WriterEvidence & { obsolete?: boolean; current?: boolean }
 type Checked = {
   item: Candidate
@@ -39,6 +39,7 @@ type Checked = {
   changed: boolean
   stall?: string
   count: number
+  updated: number
 }
 const recovering = new Set<string>()
 function records(q: Kept, t: KeptTask) {
@@ -112,17 +113,21 @@ function protectedElsewhere(p: Project, q: Kept, t: KeptTask, item: Candidate) {
 }
 
 // The last message may be a queued user turn. Only activeRunId identifies
-// a writer. A terminal thread also needs a message for the recorded ordinal.
-function turn(d: t3.ThreadShown, expected: number) {
+// a writer. Verify the terminal ordinal from its message or read-only history.
+async function turn(server: Server, d: t3.ThreadShown, expected: number, requireCount: boolean) {
   const th = d.thread, last = d.messages?.at(-1)?.runId
   const active = th.status === "running"
-  const id = active ? th.activeRunId : last
+  if ((requireCount && th.pendingRequestCount !== 0) || th.queuedMessageCount || th.pendingMessageCount ||
+      [th.pendingRequests, th.pendingQuestionRequestIds, th.pendingApprovalRequestIds, th.queuedMessages, th.pendingMessages]
+        .some(list => list != null && (!Array.isArray(list) || list.length))) return
+  const id = active ? th.activeRunId : last ?? (!d.messages?.length && th.activeRunId === null
+    ? await t3.terminalWriter(server, th.threadId!, expected, th.status) : undefined)
   if (!Number.isSafeInteger(expected) || expected < 1 || th.runCount !== expected ||
-      (th.latestRunId && th.latestRunId !== id) ||
-      typeof id !== "string" || !id.endsWith(`:ordinal:${expected}`) || last !== id ||
+      (th.latestRunId != null && th.latestRunId !== id) ||
+      (d.latestRun && (d.latestRun.runId !== id || d.latestRun.status !== th.status)) ||
+      typeof id !== "string" || !id.endsWith(`:ordinal:${expected}`) || ((active || !!d.messages?.length) && last !== id) ||
       (active ? th.settled : th.activeRunId !== null || th.status === "idle") ||
-      th.pendingApprovalCount || th.pendingApprovalRequestIds?.length ||
-      th.pendingQuestionRequestIds?.length || th.pendingRequests?.length) return
+      th.pendingApprovalCount) return
   if (checkQuiet({ ...th, settled: false, status: active ? "completed" : th.status },
     { now: Date.now(), minAgeMs: -Infinity, minUpdatedMs: -Infinity, checkSnoozed: true }).ok) return id
 }
@@ -148,8 +153,10 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
     return !!project && !!quest && !!task && stamp(project, quest, task) === initial
   }
   const changed = "Worker assignment or task ownership changed."
-  const recover = mode !== "inspect"
-  const stalled = mode === "recover-stalled"
+  const claim = t.providerRecovery
+  if (claim && (!t.run || claim.thread !== t.run.thread || claim.started !== t.run.started)) return blocked(changed)
+  const recover = mode !== "inspect" && claim?.stop !== "denied"
+  const stalled = recover && mode === "recover-stalled"
   if (p.id !== q.project || t.quest !== q.id || !same()) return blocked(changed)
   if (recover && recovering.has(t.id)) return blocked("Recovery already in progress.")
   if (recover) recovering.add(t.id)
@@ -238,7 +245,10 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
         }
         if (!d || !th || !row || !row.projectId || th.projectId !== row.projectId || !branch.test(item.branch) ||
             th.branch !== item.branch || !th.worktreePath?.startsWith("/") || row.parentThreadId ||
-            row.status !== th.status || protectedElsewhere(p, q, t, item)) {
+            row.status !== th.status || Date.parse(row.updatedAt) > Date.parse(th.updatedAt) ||
+            ("activeRunId" in row && row.activeRunId !== th.activeRunId) ||
+            ("latestRunId" in row && th.latestRunId != null && row.latestRunId !== th.latestRunId) ||
+            protectedElsewhere(p, q, t, item)) {
           item.blocker = "Thread, project, branch, checkout or retention identity is uncertain."
           continue
         }
@@ -254,7 +264,9 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
           item.blocker = "A possible queued follow-up must stay with the active writer."
           continue
         }
-        const runId = turn(d, expected)
+        const runId = await turn(s, d, expected, !!claim?.stop || stalled)
+        if (!same()) return blocked(changed)
+        if (!timeout && claim?.thread === id && claim.runId && claim.runId !== runId) return blocked("The worker turn changed.")
         if (!runId || (item.active && !item.current && (!item.obsolete || !item.started))) {
           item.blocker = "Current turn or safe stop cannot be verified."
           continue
@@ -275,7 +287,7 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
           continue
         }
         item.saved = snapshot.saved
-        checked.push({ item, server: s, projectId: row.projectId, work: th.worktreePath, count,
+        checked.push({ item, server: s, projectId: row.projectId, work: th.worktreePath, count, updated: Date.parse(th.updatedAt),
           stall: stalled && item.current && item.active ? stall(d, item.started) : undefined,
           fingerprint: snapshot.fingerprint, changed: snapshot.changed })
       }
@@ -304,9 +316,9 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
         (live.length && (!owner?.item.active || t.state !== "running"))))
       return blocked("No unique superseding writer for recovery.")
 
+    if (recover && claim?.stop && (live.length || owner)) return blocked("The previous stop is still unconfirmed.")
     if (stalled && live.length) return blocked("Another writer is still active.")
     if (stalled && owner) {
-      const claim = t.providerRecovery
       if (!owner.stall || !t.run || t.state !== "running" || !claim?.token || claim.phase !== "preserving" ||
           claim.thread !== owner.item.thread || claim.started !== owner.item.started ||
           !Number.isSafeInteger(claim.attempts) || claim.attempts < 0 || claim.attempts >= 3 ||
@@ -323,8 +335,11 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       const observe = stalled && c === owner && item.active && !stopped
       const d = await t3.writerDetails(server, item.thread, observe), th = d?.thread
       if (!same() || !d || !th || th.projectId !== c.projectId || th.branch !== item.branch || th.worktreePath !== work || th.runCount !== c.count ||
-          turn(d, c.count) !== item.runId || (limited === item && !matchesQuota(d)) || (observe && stall(d, item.started) !== c.stall) ||
+          Date.parse(th.updatedAt) < c.updated ||
+          await turn(server, d, c.count, !!claim?.stop || stalled) !== item.runId ||
+          !same() || (limited === item && !matchesQuota(d)) || (observe && stall(d, item.started) !== c.stall) ||
           (stopped ? th.status === "running" : th.status !== item.status)) return false
+      c.updated = Date.parse(th.updatedAt)
       if (stopped) {
         item.active = false
         item.status = th.status
@@ -366,10 +381,13 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
       if ((owner !== c && !await verify(owner)) || !await verify(c)) return blocked(changed)
       if (!same() || protectedElsewhere(p, q, t, c.item) || protectedElsewhere(p, q, t, owner.item)) return blocked(changed)
       // A refusal or lost response must never fall back to an untargeted stop.
-      const accepted = await t3.interruptWriter(c.server, c.item.thread, c.item.runId!).catch(() => false)
-      if (accepted !== true) return blocked("Targeted interruption denied or uncertain. Owner review required.")
+      const stop = await t3.interruptWriter(c.server, c.item.thread, c.item.runId!)
+      if (stop.state === "denied")
+        return { ...blocked("Interruption denied. " + stop.reason), stop: "denied", runId: c.item.runId }
+      if (stop.state !== "requested")
+        return { ...blocked("Targeted interruption denied or uncertain. Owner review required."), stop: "unconfirmed", runId: c.item.runId }
       if (!await verify(c, true))
-        return blocked("The exact turn has not confirmed its stop.")
+        return { ...blocked("The exact turn has not confirmed its stop."), stop: "unconfirmed", runId: c.item.runId }
       if (!await preserve(c)) return blocked(c.item.blocker ?? changed)
     }
     if (refresh) await refresh()

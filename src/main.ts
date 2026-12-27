@@ -45,6 +45,7 @@ import { hearQuota, quotas } from "./quota-live.ts"
 import { resolveQuest } from "./quest-ref.ts"
 import { act, byHand, drainEngine, engine, haltEngine } from "./quests.ts"
 import { drainRelay, MOST as RELAY_MOST, relay } from "./relay.ts"
+import { etaSeen } from "./eta-seen.ts"
 import { readReport } from "./report-read.ts"
 import { inside, isMember, roleOf, seen } from "./member.ts"
 import type { OrderName } from "./rights.ts"
@@ -395,7 +396,7 @@ const server = Bun.serve<Socket>({
       // A large file over a phone connection takes a while.
       s.timeout(r, 255)
       const voiceMode = q.get("voice")
-      const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...parseAudioQuery(q), voiceDone: voiceMode === "done", take: q.get("take") ?? undefined })
+      const file = await upload(r, { name: q.get("name") ?? "file", by: me.id, project, ...parseAudioQuery(q), voiceMode, voiceDone: voiceMode === "done", take: q.get("take") ?? undefined })
       return Response.json(!speech() || !file.type.startsWith("audio/") ? file : await voice.recorded(file, me, project, voiceMode))
     }))))) },
     "/media/up": uploadParts,
@@ -447,6 +448,7 @@ const server = Bun.serve<Socket>({
       await refreshModels()
       return Response.json(modelsFor(me))
     }))))) },
+    "/eta/seen": { POST: route(readyOnly(withOrigin(withOwner(notStopping(({ r }) => etaSeen(r, "page")))))) },
     "/report": { POST: route(readyOnly(({ r }) => readReport(r, ours(r)))) },
     // Rented machines, with tokens of their own and no session.
     "/relay": route(activeOnly(({ r, url, ip, s }) => stopping ? new Response("Ichor is restarting.", { status: 503, headers: { "retry-after": "2" } }) : relay(r, url, ip, () => s.timeout(r, 0)))),
@@ -462,6 +464,7 @@ const server = Bun.serve<Socket>({
       return Response.json(p ? { project: p, history: history(qs, ts, p.id) } : all("project").map(proj => ({ project: proj, history: history(qs, ts, proj.id) })))
     })) },
     "/api/events": { GET: route(apiRoute(({ r, s }, p) => (s.timeout(r, 0), events(p)))) },
+    "/api/eta/seen": apiPost(({ r }, p) => etaSeen(r, r.headers.get("X-Ichor-CLI") === "1" ? "cli" : "api", p?.id)),
     "/api/say": apiPost(async ({ r }) => {
       const x = await body(r), to = byName(x.project) ?? no("There is no such workspace.")
       const mid = opt(x.id, msgId), existing = mid ? get("message", mid) : undefined

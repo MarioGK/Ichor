@@ -84,7 +84,7 @@ export function wait(q: Quest | undefined, w: Wait | string, taskId?: string) {
     else taskWaits.set(taskId, x)
   }
   const now = fresh(q)
-  if (!now) return
+  if (!now || (now.state === "stuck" && now.voiceHold)) return
   const p = get("project", now.project)
   const selected = x.cause === "owner" || x.wants ? x : p && currentWait(p, now)
   if (!selected && (check || (taskId && x.wait === WORKER_QUEUE))) return
