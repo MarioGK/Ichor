@@ -351,7 +351,7 @@ export class WorkerStartUnknown extends Error {
   }
 }
 
-type WorkerIdentity = { title: string; branch: string; model: string; questId?: string; key?: string }
+type WorkerIdentity = { title: string; branch: string; model: string; questId?: string; key?: string; phase?: string; token?: string }
 
 /** T3 scopes the list by checkout path. Its internal project UUID is not Ichor's project id. */
 export async function findWorkerStart(s: Server, p: Project, x: WorkerIdentity): Promise<Run | null | undefined> {
@@ -453,8 +453,15 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
   }
   const effort = ((s.rented || s.proxied) && rentedName(x.model)?.effort) || level
   const { key } = splitModel(x.model)
+  // Use the original worker clock for an exact durable launch match. This
+  // bounds first-turn evidence even on legacy intents without a dated token.
+  const now = Date.now(), task = x.key && /^ichor\/q\d+-\d+-/.test(x.branch)
+  const created = task && Date.parse(match.createdAt ?? "") || 0
+  const submitted = task && x.phase === "submit" && x.token && /^[a-f0-9]{24}$/.test(x.token)
+    ? Number.parseInt(x.token.slice(0, 12), 16) : 0
+  const since = Math.max(created, submitted)
   return { server: s.id, thread: id, link: match.link, branch: x.branch,
-    model: effort ? `${key}:${effort}` : key, started: Date.now() }
+    model: effort ? `${key}:${effort}` : key, started: since > 0 && since <= now ? since : now }
 }
 
 /** A thread with this title on this branch: the start of an earlier try that did get through. */

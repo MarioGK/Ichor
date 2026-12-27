@@ -113,6 +113,13 @@ export type KeptTask = Task & Preference & {
     thread: string
     started: number
     retryAt?: number
+    rolling?: boolean
+    providerRetryAt?: number
+    providerWhy?: string
+    server?: string
+    branch?: string
+    stop?: "denied" | "unconfirmed"
+    runId?: string
     token?: string
   }
   workerStart?: WorkerStart
@@ -158,7 +165,7 @@ export type KeptTask = Task & Preference & {
   /** Total quest words when a repair task was made, so only newer words are shown. */
   wordsAt?: number
   /** Previous run whose unfinished work may be parked, after a limit or lost server. */
-  parked?: { thread: string; branch?: string; /** The server it left, why, and its last words, for the one who goes on. */ from?: string; why?: string; said?: string }
+  parked?: { thread: string; branch?: string; snapshot?: string; /** The server it left, why, and its last words, for the one who goes on. */ from?: string; why?: string; said?: string }
   /** How often it changed its server only to make things even. */
   moves?: number
   /** Legacy word counter read once by effectiveHeard for tasks stored before Run.heard existed. */
