@@ -4,7 +4,7 @@
  * - Global owner, project Owner, and Member saved display names, distinct role labels, actions,
  *   and deterministic readable server date/time in UTC.
  * - Distinct wording for rejected, stopped, requested changes, recovery approval, release approval,
- *   publication, and verified deployment.
+ *   publication, and delivery.
  * - One visible entry per accepted decision without duplicating matching milestones, while never
  *   collapsing release approval into publication or deployment.
  * - Neutral wording for unknown/legacy/automatic events: no second-person "You" claims, no raw IDs
@@ -19,16 +19,6 @@ import { buildTimeline, formatServerTime, matchesTimeline } from "../../src/ques
 import type { Happened, Leader, Quest, Task, User } from "../../src/types.ts"
 import { QuestPageView, synthQuestAgents, type QuestPageViewProps } from "../../src/web/game/quest.tsx"
 import { leaders, NOW, project, titleOf } from "../made-up.ts"
-
-type DecisionShape = {
-  actor: { id: string; name: string; role: string }
-  action: string
-}
-
-type TestEvent = Omit<Happened, "what"> & {
-  what: Happened["what"] | "decision"
-  decision?: DecisionShape
-}
 
 const M = 60_000
 const T0 = Date.UTC(2026, 5, 15, 14, 5, 0)
@@ -84,15 +74,15 @@ function renderTimeline(q: Quest, over: Partial<QuestPageViewProps> = {}): strin
 }
 
 // 1. Complete active/delivered timeline with all three roles, long name, milestone deduplication,
-//    and distinct approval vs publication vs verified deployment.
+//    and distinct approval vs publication vs delivery.
 {
-  const events: TestEvent[] = [
+  const events: Happened[] = [
     { at: min(0), what: "posted" },
     { at: min(1), what: "planned" },
     {
       at: min(2),
       what: "go",
-      decision: { actor: { id: "u-olive", name: "Olive", role: "global-owner" }, action: "go" },
+      decision: { actor: { id: "u-olive", name: "Olive", role: "global" }, action: "go" },
     },
     // Duplicate decision + milestone at the exact same timestamp must collapse to one entry.
     {
@@ -103,7 +93,7 @@ function renderTimeline(q: Quest, over: Partial<QuestPageViewProps> = {}): strin
     {
       at: min(3),
       what: "decision",
-      decision: { actor: { id: "u-nora", name: "Nora", role: "project-owner" }, action: "change" },
+      decision: { actor: { id: "u-nora", name: "Nora", role: "project" }, action: "change" },
     },
     {
       at: min(4),
@@ -115,7 +105,7 @@ function renderTimeline(q: Quest, over: Partial<QuestPageViewProps> = {}): strin
     {
       at: min(5),
       what: "decision",
-      decision: { actor: { id: "u-olive", name: "Olive", role: "global-owner" }, action: "push" },
+      decision: { actor: { id: "u-olive", name: "Olive", role: "global" }, action: "push" },
     },
     { at: min(6), what: "pushing" },
     { at: min(7), what: "delivered" },
@@ -132,8 +122,7 @@ function renderTimeline(q: Quest, over: Partial<QuestPageViewProps> = {}): strin
     at: min(0),
     ended: min(7),
     commit: "abc1234",
-    tried: { commit: "abc1234", at: min(7), ok: true } as Quest["tried"],
-    events: events as unknown as Happened[],
+    events,
   }
 
   const timeline = buildTimeline(quest, [] as Task[], leaders, [olive, nora, rawOnlyUser])
@@ -172,7 +161,7 @@ function renderTimeline(q: Quest, over: Partial<QuestPageViewProps> = {}): strin
   assert.equal(pushItem?.decision?.action, "Approved release")
   assert.equal(publishingItem?.text, "Publishing update")
   assert.equal(publishingItem?.decision, undefined)
-  assert.equal(deployedItem?.text, "Verified deployment")
+  assert.equal(deployedItem?.text, "Delivered")
   assert.equal(deployedItem?.decision, undefined)
 
   // Citations must match decision name, role, action, server time, and preserved reason.
@@ -192,7 +181,7 @@ function renderTimeline(q: Quest, over: Partial<QuestPageViewProps> = {}): strin
   assert.equal(countOccurrences(html, "Approved recovery without a verdict"), 1)
   assert.equal(countOccurrences(html, "Approved release"), 1)
   assert.equal(countOccurrences(html, "Publishing update"), 1)
-  assert.equal(countOccurrences(html, "Verified deployment"), 1)
+  assert.equal(countOccurrences(html, '<p class="gq-tl-what">Delivered</p>'), 1)
   assert.equal(countOccurrences(html, "Global owner"), 2)
   assert.equal(countOccurrences(html, "Project Owner"), 1)
   assert.equal(countOccurrences(html, "Member"), 1)
@@ -210,7 +199,7 @@ function renderTimeline(q: Quest, over: Partial<QuestPageViewProps> = {}): strin
 // 2. Rejected vs stopped distinction, partial history, unknown/automatic neutrality,
 //    and never deriving names from raw IDs or inferring historic roles.
 {
-  const events: TestEvent[] = [
+  const events: Happened[] = [
     { at: min(10), what: "go" },
     { at: min(11), what: "added", who: rawOnlyUser.id, why: "Legacy note without saved name." },
     { at: min(12), what: "waits", cause: "owner", why: "Needs approval." },
@@ -218,20 +207,27 @@ function renderTimeline(q: Quest, over: Partial<QuestPageViewProps> = {}): strin
     {
       at: min(14),
       what: "stopped",
-      decision: { actor: { id: "u-olive", name: "Olive", role: "global-owner" }, action: "reject" },
+      decision: { actor: { id: "u-olive", name: "Olive", role: "global" }, action: "reject" },
       why: "Out of scope for this release.",
     },
     {
       at: min(15),
       what: "stopped",
-      decision: { actor: { id: "u-nora", name: "Nora", role: "project-owner" }, action: "stop" },
+      decision: { actor: { id: "u-nora", name: "Nora", role: "project" }, action: "stop" },
       why: "Paused work manually.",
     },
     // Unknown role string must not be guessed/inferred as historic role.
     {
       at: min(16),
       what: "decision",
-      decision: { actor: { id: "u-nora", name: "Nora", role: "unknown-legacy" }, action: "pause" },
+      decision: {
+        actor: {
+          id: "u-nora", name: "Nora",
+          // @ts-expect-error Simulate an unrecognized role in stored history.
+          role: "unknown-legacy",
+        },
+        action: "pause",
+      },
     },
   ]
 
@@ -245,7 +241,7 @@ function renderTimeline(q: Quest, over: Partial<QuestPageViewProps> = {}): strin
     round: 1,
     at: min(0),
     ended: min(16),
-    events: events as unknown as Happened[],
+    events,
   }
 
   const timeline = buildTimeline(quest, [], leaders, [olive, nora, rawOnlyUser])

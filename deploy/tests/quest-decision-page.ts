@@ -13,6 +13,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
+import type { Happened } from "../../src/types.ts"
 import { formatServerTime } from "../../src/quest-timeline.ts"
 
 const chromeBin = findChromium()
@@ -38,19 +39,19 @@ const VIEWPORTS = [
   { name: "1440", width: 1440, height: 900, mobile: false, touch: false },
 ] as const
 
-const activeEvents = [
+const activeEvents: Happened[] = [
   { at: min(0), what: "posted" },
   { at: min(1), what: "planned" },
   {
     at: min(2),
     what: "go",
-    decision: { actor: { id: "u-olive", name: "Olive", role: "global-owner" }, action: "go" },
+    decision: { actor: { id: "u-olive", name: "Olive", role: "global" }, action: "go" },
   },
   {
     at: min(3),
     what: "decision",
     why: "Adjust header padding before release.",
-    decision: { actor: { id: "u-nora", name: "Nora", role: "project-owner" }, action: "change" },
+    decision: { actor: { id: "u-nora", name: "Nora", role: "project" }, action: "change" },
   },
   {
     at: min(4),
@@ -62,28 +63,28 @@ const activeEvents = [
     at: min(5),
     what: "decision",
     why: "Rejected duplicate branch attempt.",
-    decision: { actor: { id: "u-olive", name: "Olive", role: "global-owner" }, action: "reject" },
+    decision: { actor: { id: "u-olive", name: "Olive", role: "global" }, action: "reject" },
   },
   {
     at: min(6),
     what: "decision",
     why: "Stopped temporary run manually.",
-    decision: { actor: { id: "u-nora", name: "Nora", role: "project-owner" }, action: "stop" },
+    decision: { actor: { id: "u-nora", name: "Nora", role: "project" }, action: "stop" },
   },
 ]
 
-const completedEvents = [
+const completedEvents: Happened[] = [
   { at: min(0), what: "posted" },
   { at: min(1), what: "planned" },
   {
     at: min(2),
     what: "go",
-    decision: { actor: { id: "u-olive", name: "Olive", role: "global-owner" }, action: "go" },
+    decision: { actor: { id: "u-olive", name: "Olive", role: "global" }, action: "go" },
   },
   {
     at: min(3),
     what: "decision",
-    decision: { actor: { id: "u-olive", name: "Olive", role: "global-owner" }, action: "push" },
+    decision: { actor: { id: "u-olive", name: "Olive", role: "global" }, action: "push" },
   },
   { at: min(4), what: "pushing" },
   { at: min(5), what: "delivered" },
@@ -114,7 +115,6 @@ const live = await fakeLive({
       at: min(0),
       ended: min(5),
       commit: "def5678",
-      tried: { commit: "def5678", at: min(5), ok: true },
       events: completedEvents,
     }),
   ],
@@ -178,14 +178,14 @@ try {
       await page.shot(join(SHOTS_DIR, `active-${vp.name}.png`), { fullPage: true })
     }
 
-    // 2. Completed (delivered) Details: release approval vs automatic publication vs verified deployment.
+    // 2. Completed (delivered) Details: release approval vs automatic publication vs delivery.
     for (const vp of VIEWPORTS) {
       await page.setViewport({ width: vp.width, height: vp.height, mobile: vp.mobile, touch: vp.touch })
       await page.goto(`${live.url}/#w/atlas/quest/q98/timeline`)
       const text = await inspectTimeline(page, `completed-${vp.name}`)
       assert.ok(text.includes("Approved release"), `completed-${vp.name}: missing Approved release`)
       assert.ok(text.includes("Publishing update"), `completed-${vp.name}: missing Publishing update`)
-      assert.ok(text.includes("Verified deployment"), `completed-${vp.name}: missing Verified deployment`)
+      assert.ok(text.includes("Delivered"), `completed-${vp.name}: missing Delivered`)
       await page.shot(join(SHOTS_DIR, `completed-${vp.name}.png`), { fullPage: true })
     }
 
