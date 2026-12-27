@@ -1176,7 +1176,7 @@ export function ModelPick({
             {partialServers[0]!.id} left out {partialServers[0]!.more} more {partialServers[0]!.more === 1 ? "model" : "models"}.
           </p>}
           {partialServers.length > 1 && <details className="mp-partial">
-            <summary>{partialServers.length} servers sent partial lists</summary>
+            <summary className="fold-sum"><Icon name="down" size={14} />{partialServers.length} servers sent partial lists</summary>
             {partialServers.map(s => <p key={s.id}>{s.id} omitted {s.more} {s.more === 1 ? "model" : "models"}</p>)}
           </details>}
         </div>}

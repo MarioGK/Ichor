@@ -69,9 +69,10 @@ async function firstAction(page: BrowserPage, action: string) {
       const r = el.getBoundingClientRect();
       return { x: r.left + 20, y: r.top + 10 };
     })()`)
-    await page.touchHold(x, y, { ms: 500, release: false })
+    // Chrome sends a compatibility click on release that collapses a scripted range.
+    // Install the system selection once the long press has completed.
+    await page.touchHold(x, y, { ms: 500 })
     await selectSubstring(page, source, words)
-    await page.touchEnd()
     await page.waitFor('document.querySelector(".hold-btn-cite")', "first touch selection")
     await tapCiteControl(page, ".hold-btn-cite")
   } else {

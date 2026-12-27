@@ -209,6 +209,26 @@ try {
   assert.equal(await terminalRevision(p, part()), undefined, "receipt must not survive another sleep")
   save("task", { ...part(), state: "done" })
   assert.equal(protectedDisk(s.id), false)
+  const { clearedBuilder } = await import("../../src/worker-terminal-probe.ts")
+  const tip = git("-C", checkout, "rev-parse", branch).toString().trim()
+  const cleared = (commit = tip) => Bun.spawnSync(["bash", "-c", clearedBuilder], {
+    env: { ...process.env, HOME: home, T3CODE_HOME: home + "/.t3", THREAD: "old", ID: "p",
+      BRANCH: branch, COMMIT: commit, WORK: tree },
+  }).stdout.toString().trim()
+  db.exec("DELETE FROM orchestration_v2_projection_runtime_requests; UPDATE orchestration_v2_projection_runs SET status='completed'; UPDATE orchestration_v2_projection_provider_threads SET payload_json='{}'")
+  const settle = (settledAt: string | null) => db.run("UPDATE orchestration_v2_projection_threads SET payload_json=? WHERE thread_id='old'",
+    [JSON.stringify({ branch, worktreePath: tree, settledAt })])
+  settle("2026-01-02")
+  assert.equal(cleared(), "", "Never skip an existing checkout")
+  git("-C", checkout, "worktree", "remove", "--force", tree)
+  settle(null)
+  assert.equal(cleared(), "", "A missing checkout alone is insufficient")
+  settle("2026-01-02")
+  assert.equal(cleared("a".repeat(tip.length)), "")
+  assert.match(cleared(), /^@cleared [a-f0-9]{16}$/)
+  db.run("INSERT INTO orchestration_v2_projection_runs VALUES('old','queued','late')")
+  assert.equal(cleared(), "", "Late queued work invalidates the receipt")
+  console.log("Verified the retained Git branch after cleanup. Wrong tips, missing settlement and queued work stayed blocked.")
   db.close()
   console.log("Saved edits survived sleep without a wake. A queued turn, wrong hash and later sleep each invalidated recovery.")
 } finally { rmSync(home, { recursive: true, force: true }) }

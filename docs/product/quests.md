@@ -70,6 +70,8 @@ After a restart, [each builder resumes](../../src/engine/part.ts) with the task 
 
 Use **Pause** for a temporary hold, **Stop** to end work and **Start anyway** only after checking a named prerequisite. A question from an agent can occur within a stage. It is separate from plan approval.
 
+The [Leader](../../src/prompts.ts) asks for plan approval when a decision is required before work begins. An authorized repair or merge conflict can proceed while publication still requires a later decision. The [prompt checks](../../deploy/tests/proof-prompts.ts) cover both initial and revised plans.
+
 ## Quest priority and queue order
 
 The owner can set or change a quest’s priority by asking the God in the workspace conversation (for example, marking a new wish as urgent or telling the God to raise or lower an existing quest’s priority). Only verified owner notes in an active workspace can change priority; member messages, unverified notes and archived workspaces cannot.

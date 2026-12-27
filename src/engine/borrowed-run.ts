@@ -5,6 +5,8 @@ import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { gitRead } from "../git.ts"
 import { sameGitObjectFormat } from "../git-object-format.ts"
 import { parkedRef, writerSnapshot } from "../park.ts"
+import { run } from "../servers.ts"
+import { clearedBuilder } from "../worker-terminal-probe.ts"
 import { confirmWrite, get, save, taskForQuest } from "../store.ts"
 import { answer, writerDetails } from "../t3.ts"
 import { sending } from "../thread-sending.ts"
@@ -13,7 +15,7 @@ import { eligibleBuilder } from "./builder-dispatch.ts"
 import { branchOf, fresh, tasksOf, type Kept, type KeptTask } from "./kept.ts"
 import { originOf } from "./legacy-start.ts"
 import { taskWaits, updateQuestWait } from "./waits.ts"
-import { terminalRevision } from "./worker-terminal.ts"
+import { readableWorker, terminalRevision } from "./worker-terminal.ts"
 
 function borrowedFrom(q: Kept, t: KeptTask) {
   const r = t.run, parked = t.parked, recovery = t.providerRecovery
@@ -73,12 +75,26 @@ export async function detachBorrowedRun(p: Project, q: Kept, t: KeptTask) {
   // The former task retains its own receipt. If its checkout still exists,
   // verify that it is terminal and fully pushed before relinquishing it.
   const revision = s && await terminalRevision(p, t, true)
+  let recheck: (() => Promise<boolean>) | undefined
   if (s) {
-    if (!revision) return false
+    if (!revision && (!t.parked?.unsentRepair || !s.load?.online || !readableWorker(s, p))) return false
     const thread = (await writerDetails(s, r.thread).catch(() => undefined))?.thread
     if (thread?.status !== "completed" || thread.activeRunId || thread.branch !== r.branch || !thread.worktreePath) return false
-    const files = await writerSnapshot(s, p.id, p.url, r.branch!, thread.worktreePath, "", true).catch(() => undefined)
-    if (files?.changed !== false || files.saved !== owner.commit) return false
+    if (revision) {
+      const files = await writerSnapshot(s, p.id, p.url, r.branch!, thread.worktreePath, "", true).catch(() => undefined)
+      if (files?.changed !== false || files.saved !== owner.commit) return false
+      recheck = async () => revision === await terminalRevision(p, t, true)
+    } else {
+      if (!thread.settled) return false
+      const env = { ID: p.id, THREAD: r.thread, BRANCH: r.branch!, WORK: thread.worktreePath, COMMIT: owner.commit! }
+      const cleared = async () => {
+        const check = await run(s, clearedBuilder, env, "", 30_000).catch(() => undefined)
+        if (check?.ok && !check.lost && /^@cleared [a-f0-9]{16}$/.test(check.out.trim())) return check.out.trim()
+      }
+      const receipt = await cleared()
+      if (!receipt) return false
+      recheck = async () => receipt === await cleared()
+    }
   } else if (!/^a37-[a-f0-9]{6}$/.test(r.server) || (!t.parked?.unsentRepair && t.parked?.why !== `${r.server} did not answer.`)) return false
   const B = branchOf(q), sibling = completedSibling(q, t)
   const checked = await gitRead(p, `[ "$(git remote get-url origin)" = "$URL" ]
@@ -91,7 +107,7 @@ git ls-remote --refs origin "refs/heads/$B" "refs/heads/$OLD" "refs/heads/$B-$N-
   const advanced = !refs.includes(`${q.commit}\trefs/heads/${B}`)
   if (!checked.ready || !checked.ok || refs.length !== 2 || !refs.includes(`${owner.commit}\trefs/heads/${r.branch}`) ||
       (advanced && (!sibling || !refs.includes(`${sibling.commit}\trefs/heads/${B}`)))) return false
-  if (s && revision !== await terminalRevision(p, t, true)) return false
+  if (recheck && !await recheck()) return false
   const latest = get("server", r.server)
   if (!current() || (advanced && completedSibling(q, t) !== sibling) ||
       (latest && originOf(latest, p)) !== (s && originOf(s, p))) return true
