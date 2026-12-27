@@ -1,5 +1,5 @@
 /** Step 4: the Angel tries it. */
-import { closeQuestions } from "../ask.ts"
+import { closeQuestions, hear, wordsTotal } from "../ask.ts"
 import { HOUR, replacedWhy } from "../clock.ts"
 import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW, canResumeReview } from "../angel-review.ts"
 import { candidate, currentReview, ichorReviewProof } from "../ichor-review-proof.ts"
@@ -256,7 +256,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     if (ichor && (!canStart() || !isFlash(r.model) || !canResumeReview(r))) return t3.retireReview(r)
     const judge = ichor ? { ...r, candidate: checked, reviewedThread: r.thread } : r
     const ev: Event[] = now && !judgeOpen(now, now.round) ? [{ what: "judge", n: now.round, server: r.server, model: r.model, why: limitReason(p, now, "judge", r.model) }] : []
-    if (get("project", p.id)?.archived || !move(beforeJudge, { judge, commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined,
+    if (get("project", p.id)?.archived || !move(beforeJudge, { judge: hear(judge, r.heard ?? wordsTotal(beforeJudge)), commit: beforeJudge.commit, starts, threads: withThread(now ?? beforeJudge, r.thread), why: undefined,
       ...(isFlash(r.model) && now?.slow?.told && { slow: { ...now.slow, told: undefined } }),
     }, ...closeWait(now ?? beforeJudge), ...ev)) return halt(r)
     return

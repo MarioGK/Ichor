@@ -44,12 +44,12 @@ try {
       patient: async () => ({ state: "busy", text: "", link: "" }),
       tellRun: async (run, words, keep, opts) => {
         const text = await words()
-        if (!text || !await opts?.guard?.()) return false
+        if (typeof text !== "string" || !text || !await opts?.guard?.()) return false
         sent.push([run.thread, text])
         keep({ ...run, started: Date.now() })
         return true
       },
-      bring: async () => "", halt: async () => {}, settle: async () => {}, over: r => r,
+      voiceTurn: async (_r, _project, _ids, format) => format(""), halt: async () => {}, settle: async () => {}, over: r => r,
       fresh: q => get("quest", q.id), tasksOf: () => [], serverOf: r => ({ id: r.server, on: true, ssh: null }),
       wakeQuest() {}, wakeTask() {}, clearLook() {}, clearTaskWait() {},
       branchOf: () => "main", hash: s => s, message: String, quietMs: 1000,
