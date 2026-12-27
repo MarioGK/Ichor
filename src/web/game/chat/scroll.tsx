@@ -24,6 +24,69 @@ const EMPTY: Message[] = []
 const relTop = (b: HTMLElement, el: HTMLElement) =>
   el.offsetParent === b ? el.offsetTop : el.getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop
 
+export function FreshControls({
+  away,
+  unreadCount = 0,
+  onJumpUnread,
+  unreadFailed = false,
+  onRetryUnread,
+  onToEnd,
+}: {
+  away: boolean
+  unreadCount?: number
+  onJumpUnread?: (viaKeyboard: boolean) => void
+  unreadFailed?: boolean
+  onRetryUnread?: () => void
+  onToEnd: () => void
+}) {
+  const hasUnread = unreadCount > 0 && !unreadFailed
+  const showUnreadCount = hasUnread && Boolean(onJumpUnread)
+  const showRetry = unreadFailed && Boolean(onRetryUnread)
+  if (!showUnreadCount && !showRetry && !away) return null
+  const unreadLabel = unreadCount === 1
+    ? "1 new entry, jump to first unread"
+    : `${unreadCount} new entries, jump to first unread`
+  return (
+    <div className="fresh-controls">
+      {showUnreadCount && (
+        <button
+          type="button"
+          className="fresh-count"
+          aria-label={unreadLabel}
+          onClick={e => {
+            onJumpUnread!(e.detail === 0)
+          }}
+        >
+          {unreadCount} new
+        </button>
+      )}
+      {showRetry && (
+        <button
+          type="button"
+          className="fresh-retry"
+          aria-label="Retry loading earlier unread messages"
+          onClick={() => {
+            onRetryUnread!()
+          }}
+        >
+          Retry unread
+        </button>
+      )}
+      {away && (
+        <button
+          type="button"
+          className="fresh"
+          data-unread={hasUnread || undefined}
+          onClick={onToEnd}
+        >
+          <span>To the end</span>
+          <Glyph name="down" size={14} />
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function Scroll({
   children,
   scrollRef,
@@ -45,6 +108,9 @@ export function Scroll({
   onResume,
   placingUnread = false,
   unreadCount = 0,
+  onJumpUnread,
+  unreadFailed = false,
+  onRetryUnread,
   onUserScroll,
   onToEnd,
   hasItems,
@@ -72,6 +138,9 @@ export function Scroll({
   onResume?: () => void
   placingUnread?: boolean
   unreadCount?: number
+  onJumpUnread?: (viaKeyboard: boolean) => void
+  unreadFailed?: boolean
+  onRetryUnread?: () => void
   onUserScroll?: (atEnd: boolean) => void
   onToEnd?: () => void
   hasItems?: boolean
@@ -206,8 +275,6 @@ export function Scroll({
   }, [first, last, count, divider, hellos, visible, visibilitySeq, focus, focusSeq,
     messages, historyBefore, streamKeys, hasNewLine, placingUnread, guarded, layout])
 
-  const showUnreadCount = unreadCount > 0 && away
-
   return (
     <div className="scroller" data-touch-cite={touchCite ? "" : undefined}>
       <div
@@ -252,17 +319,17 @@ export function Scroll({
           {children}
         </div>
       </div>
-      {away && (
-        <button type="button" className="fresh" data-unread={showUnreadCount || undefined} onClick={() => {
+      <FreshControls
+        away={away}
+        unreadCount={unreadCount}
+        onJumpUnread={onJumpUnread}
+        unreadFailed={unreadFailed}
+        onRetryUnread={onRetryUnread}
+        onToEnd={() => {
           resume()
           if (!editing()) onToEnd?.()
-        }}>
-          {showUnreadCount
-            ? <><span>To the end</span><span className="fresh-count">{unreadCount} new</span></>
-            : "To the end"}
-          <Glyph name="down" size={14} />
-        </button>
-      )}
+        }}
+      />
       {overlay}
     </div>
   )

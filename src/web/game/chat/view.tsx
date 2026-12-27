@@ -302,10 +302,22 @@ export function ChatView({
   }), [MessageComponent, actions, activeRovingKey, archived, visit.visitLineKey, data, jump, activeJump, guest, owners, slice.routine, slice.todo, slice.media, slice.wrong, allProjects, allQuests, allUsers, me?.id, named, chat, target, sentWishes, liveState, markOnDraft])
 
   const visitNew = useMemo(
-    () => (visit.visitMark !== undefined && visit.visitLineKey ? firstNew(data.seenEntries, visit.visitMark, me, allUsers) : undefined),
-    [data.seenEntries, visit.visitMark, visit.visitLineKey, me, allUsers],
+    () => (visit.unreadReady && !visit.unreadFailed && visit.visitMark !== undefined && visit.visitLineKey
+      ? firstNew(data.seenEntries, visit.visitMark, me, allUsers)
+      : undefined),
+    [data.seenEntries, visit.unreadReady, visit.unreadFailed, visit.visitMark, visit.visitLineKey, me, allUsers],
   )
-  const unreadCount = visit.reachedEndInVisit ? 0 : (visitNew?.count ?? 0)
+  const unreadCount = visit.reachedEndInVisit || !visit.unreadReady || visit.unreadFailed ? 0 : (visitNew?.count ?? 0)
+  const firstUnread = unreadCount > 0 ? visitNew?.first : undefined
+  const onJumpUnread = useMemo(() => {
+    if (!firstUnread) return undefined
+    if (firstUnread.quest) {
+      const questId = firstUnread.quest.id
+      return (viaKeyboard: boolean) => jump.jumpTo(questId, "quest", viaKeyboard)
+    }
+    const msgId = firstUnread.key
+    return (viaKeyboard: boolean) => jump.jumpTo(msgId, "msg", viaKeyboard)
+  }, [firstUnread, jump])
 
   return (
     <main className="chatpane gchat">
@@ -334,7 +346,12 @@ export function ChatView({
           activeJump.citeReq?.resolve("gone")
           setActiveJump(undefined)
         }}
-        unreadCount={unreadCount} onUserScroll={visit.onUserScroll} onToEnd={visit.onToEnd}
+        unreadCount={unreadCount}
+        onJumpUnread={onJumpUnread}
+        unreadFailed={visit.unreadFailed}
+        onRetryUnread={visit.retryUnread}
+        onUserScroll={visit.onUserScroll}
+        onToEnd={visit.onToEnd}
         hasItems={data.itemEntries.length > 0} hasNewLine={Boolean(visit.visitLineKey)} touchCite={Boolean(actions.touchCiteSel)}
         overlay={
           <>
