@@ -14,9 +14,9 @@ export const origin = process.env.ICHOR_ORIGIN ? new URL(process.env.ICHOR_ORIGI
 export const https = origin.startsWith("https://")
 
 // Only ASCII letters change: some other letters have an ASCII one as their small form and would make two addresses equal.
-const lower = (s: string) => s.trim().replace(/[A-Z]/g, c => c.toLowerCase())
-const ownerEmail = lower(process.env.ICHOR_OWNER ?? "")
-export const isOwnerEmail = (email: string) => ownerEmail.includes("@") && lower(email) === ownerEmail
+export const normalizeEmail = (s: string) => s.trim().replace(/[A-Z]/g, c => c.toLowerCase())
+const ownerEmail = normalizeEmail(process.env.ICHOR_OWNER ?? "")
+export const isOwnerEmail = (email: string) => ownerEmail.includes("@") && normalizeEmail(email) === ownerEmail
 
 export const sha = (s: string) => createHash("sha256").update(s).digest("hex")
 export const token = () => randomBytes(32).toString("base64url")
@@ -217,7 +217,7 @@ export async function callback(r: Request, door: Door) {
 
   if (claims?.iss !== base || ![claims.aud].flat().includes(c.client_id) || !(claims.exp * 1000 > Date.now()) || claims.nonce !== p.nonce
     || typeof claims.sub !== "string" || !claims.sub || info?.sub !== claims.sub) return no("This answer does not belong to your sign-in. Try again.")
-  const email = typeof info.email === "string" && info.email.length <= 254 && info.email.includes("@") ? lower(info.email) : ""
+  const email = typeof info.email === "string" && info.email.length <= 254 && info.email.includes("@") ? normalizeEmail(info.email) : ""
   if (!email) return no("TerraScale did not send an email address.", 403)
   // The owner's address counts only when TerraScale says it is verified. Silence is enough for somebody else, "no" is not.
   const verified = info.email_verified === true

@@ -137,6 +137,8 @@ export type Project = {
   peopleRev?: number
   /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
   expected?: string[]
+  /** Subset of expected invited as Owners. All other invitations grant membership only. */
+  expectedOwners?: string[]
   /** Ids of the rooms that became this chat, so that old links still lead here. */
   was?: string[]
   /** What it was called in addresses before, and since when it has its present name. `address.ts` alone reads and makes them. */

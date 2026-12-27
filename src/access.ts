@@ -1,6 +1,6 @@
 /** Who belongs to a God. This is the only place that says it, and the only one that changes it. The owner belongs to all of them. */
-import { isOwnerEmail, signedInAs, type Me } from "./auth.ts"
-import { all, get, save, savePeople } from "./store.ts"
+import { isOwnerEmail, normalizeEmail, signedInAs, type Me } from "./auth.ts"
+import { all, get, save, savePeople, type OwnerInvitation } from "./store.ts"
 import type { Project } from "./types.ts"
 
 const MOST = 100
@@ -42,15 +42,21 @@ function continuingOwners(p: Project, members: string[]) {
   return (p.owners ?? []).filter(id => p.members?.includes(id) && members.includes(id))
 }
 
-function changePeople(p: Project, members: string[], expected: string[]) {
-  savePeople(p.id, members, expected, continuingOwners(p, members), p.peopleRev ?? 0)
+function changePeople(p: Project, members: string[], expected: string[], invitation?: OwnerInvitation) {
+  savePeople(p.id, members, expected, continuingOwners(p, members), p.peopleRev ?? 0, invitation)
+}
+
+function checkRevision(p: Project, peopleRev: number | undefined) {
+  if (peopleRev === undefined || !Number.isSafeInteger(peopleRev) || peopleRev < 0 || peopleRev !== (p.peopleRev ?? 0)) {
+    throw new Error("People have changed. Refresh and try again.")
+  }
 }
 
 export function setProjectRole(me: Me, project: string, user: string, role: "owner" | "member", peopleRev: number): void {
   if (!me.owner || me.trying) throw new Error("Only the global owner can change project roles.")
   const p = there(project)
   if (role !== "owner" && role !== "member") throw new Error("Choose Owner or Member.")
-  if (!Number.isSafeInteger(peopleRev) || peopleRev < 0 || peopleRev !== (p.peopleRev ?? 0)) throw new Error("People have changed. Refresh and try again.")
+  checkRevision(p, peopleRev)
   if (globalOwner(user)) throw new Error("The owner is always in.")
   if (!get("user", user) || !p.members?.includes(user)) throw new Error("Choose a current member.")
   if (!!p.owners?.includes(user) === (role === "owner")) return
@@ -68,36 +74,53 @@ function managedProject(me: Me, project: string) {
 // A verified session can expire while its account still has a protected role.
 function checkAddress(me: Me, p: Project, email: string) {
   const known = signedInAs(email)
-  if (isOwnerEmail(email) || (known && globalOwner(known))) throw new Error("The owner is always in.")
-  if (!me.owner && [me.id, ...(p.owners ?? [])].some(id => id === known || get("user", id)?.email === email)) {
+  if (isOwnerEmail(email) || (known && globalOwner(known)) || all("user").some(u => u.role === "owner" && u.email === email)) throw new Error("The owner is always in.")
+  if (!me.owner && (p.expectedOwners?.includes(email) || [me.id, ...(p.owners ?? [])].some(id => id === known || get("user", id)?.email === email))) {
     throw new Error("Only the global owner can change project Owners.")
   }
   return known
 }
 
 /** Lets one person in by address: at once when they are signed in here, else as soon as they sign in with it. */
-export function invitePerson(me: Me, project: string, email: string) {
+export function invitePerson(me: Me, project: string, email: string, role: "owner" | "member" = "member", peopleRev?: number) {
   const p = managedProject(me, project)
+  if (role !== "owner" && role !== "member") throw new Error("Choose Owner or Member.")
+  const owner = role === "owner"
+  if (owner && !me.owner) throw new Error("Only the owner can do that.")
+  if (owner || peopleRev !== undefined) checkRevision(p, peopleRev)
+  email = normalizeEmail(email)
   const known = checkAddress(me, p, email)
-  if (known ? p.members?.includes(known) : p.expected?.includes(email)) return
+  if (p.expected?.includes(email)) {
+    if (!!p.expectedOwners?.includes(email) !== owner) throw new Error("Cancel the existing invitation before changing its role.")
+    return
+  }
+  const member = p.members?.find(id => id === known || get("user", id)?.email === email)
+  if (member) {
+    if (!!p.owners?.includes(member) !== owner) throw new Error("Change this person's role in People.")
+    return
+  }
   if (many(p) >= MOST) throw new Error("This God has too many people already.")
-  if (known) changePeople(p, [...(p.members ?? []), known], without(p.expected, email))
-  else changePeople(p, p.members ?? [], [...(p.expected ?? []), email])
+  if (known) changePeople(p, [...(p.members ?? []), known], p.expected ?? [], owner ? { admitOwner: known } : undefined)
+  else changePeople(p, p.members ?? [], [...(p.expected ?? []), email], owner ? { inviteOwner: email } : undefined)
 }
 /** Takes back an invitation that nobody has used yet. */
-export function uninvitePerson(me: Me, project: string, email: string) {
+export function uninvitePerson(me: Me, project: string, email: string, peopleRev?: number) {
   const p = managedProject(me, project)
+  if (peopleRev !== undefined) checkRevision(p, peopleRev)
+  email = normalizeEmail(email)
   checkAddress(me, p, email)
   if (p.expected?.includes(email)) changePeople(p, p.members ?? [], without(p.expected, email))
 }
 /** Takes somebody out. An invitation of their address would let them in again, so it ends too. */
-export function removePerson(me: Me, project: string, user: string) {
+export function removePerson(me: Me, project: string, user: string, peopleRev?: number) {
   const p = managedProject(me, project)
+  if (peopleRev !== undefined) checkRevision(p, peopleRev)
   if (!me.owner && (user === me.id || !p.members?.includes(user) || p.owners?.includes(user))) {
     throw new Error("Choose a current Member.")
   }
   const email = get("user", user)?.email ?? ""
   if (globalOwner(user)) throw new Error("The owner is always in.")
+  if (!me.owner && p.expectedOwners?.includes(email)) throw new Error("Only the global owner can cancel an Owner invitation.")
   if (p.members?.includes(user) || (email && p.expected?.includes(email))) changePeople(p, without(p.members, user), without(p.expected, email))
 }
 
@@ -106,8 +129,14 @@ const waitFor = (email: string) => email ? all("project").filter(p => p.expected
 export const admits = (user: string, email = "") => godsOf({ id: user, owner: false }).length > 0 || waitFor(email).length > 0
 /** Somebody whom the owner let in by address has signed in. */
 export function arrive(user: string, email: string) {
+  email = normalizeEmail(email)
   const owner = isOwnerEmail(email) || globalOwner(user)
-  for (const p of waitFor(email)) changePeople(p, owner || p.members?.includes(user) ? p.members ?? [] : [...(p.members ?? []), user], without(p.expected, email))
+  for (const p of waitFor(email)) {
+    const joining = !owner && !p.members?.includes(user)
+    const members = p.members ?? []
+    changePeople(p, joining ? [...members, user] : members, without(p.expected, email),
+      joining && p.expectedOwners?.includes(email) ? { admitOwner: user } : undefined)
+  }
 }
 
 // --- From rooms to Gods ---

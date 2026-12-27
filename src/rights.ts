@@ -47,9 +47,9 @@ export const ORDERS = {
   // Skills: the library and server sync stay owner-only.
   "skills.list": owner, "skills.look": owner, "skills.text": owner, "skills.accept": owner, "skills.where": owner, "skills.take": owner,
   // People and access.
-  "people.add": projectOwner("project", "project", "email"),
-  "people.unadd": projectOwner("project", "project", "email"),
-  "people.remove": projectOwner("project", "project", "user"),
+  "people.add": projectOwner("project", "project", "email", "role", "peopleRev"),
+  "people.unadd": projectOwner("project", "project", "email", "peopleRev"),
+  "people.remove": projectOwner("project", "project", "user", "peopleRev"),
   "people.role": owner,
 } as const satisfies Record<string, Right>
 export type OrderName = keyof typeof ORDERS

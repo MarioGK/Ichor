@@ -4,7 +4,7 @@
 
 ## Sharing a workspace
 
-The global owner or a project Owner adds an email under the workspace’s **People** settings. A known verified account can join immediately. Otherwise the invitation waits for sign-in with the verified address. Either can cancel a pending invite or remove a Member. Project Owners cannot remove themselves, another Owner or the global owner. Removal also cuts access on open pages.
+The global owner or a project Owner adds an email under the workspace’s **People** settings. A known verified account can join immediately. Otherwise the invitation waits for sign-in with the verified address. Either can cancel a pending Member invitation or remove a Member. Only the global owner can invite an Owner or cancel an Owner invitation. Project Owners cannot remove themselves, another Owner or the global owner. Removal also cuts access on open pages.
 
 | Audience | What to expect |
 | --- | --- |
@@ -19,13 +19,15 @@ Sharing exposes earlier chat too. Keep secrets in the appropriate settings. Each
 
 Several Members can be Owners of the same project. Only the permanent global owner can grant or revoke that role. The global owner always has access and cannot be demoted or removed. Project ownership gives no authority over other workspaces, credentials, infrastructure or global administration.
 
-Role changes are available through the [live order](../../src/orders/people.ts) only. Settings has no role selector yet. The global owner approved Member management and [release approval](delivery.md#release) within each owned project. For Bryta, the global owner explicitly approved Rafael answering **all** Bryta questions alongside the global owner, including sensitive approvals. Q32 handles the account assignments. Access follows the saved project role, never an email exception.
+The server checks each [role change](../../src/orders/people.ts) against the current project. The global owner approved Member management and [release approval](delivery.md#release) within each owned project. For Bryta, the global owner explicitly approved Rafael answering **all** Bryta questions alongside the global owner, including sensitive approvals. Q32 handles the account assignments. Access follows the saved project role, never an email exception.
 
 Promotion makes [pending and new questions](recovery.md#work-needs-a-person) available immediately. Demotion removes the extra controls and scoped Inbox access for that project while keeping Member access. Removal ends workspace access. These changes apply across open pages. After a reconnect or server restart, current saved roles determine access. The server refuses replies and release approvals sent with revoked permissions.
 
 Send `people.role` with exactly the workspace ID (`project`), an existing Member’s account ID (`user`), `role` (`owner` or `member`) and the current `peopleRev` (a nonnegative safe integer). The global owner’s project record holds the private `owners` list and revision. Missing values mean an empty list and revision zero. If the revision is stale, reload the project, review who still belongs and submit the intended change with the new revision.
 
-Choosing `member` removes ownership and keeps membership. Only the global owner can remove a project Owner, ending both roles. Inviting them back restores membership only.
+Choosing `member` removes ownership and keeps membership. Only the global owner can remove a project Owner, ending both roles. Inviting them back defaults to Member. A new Owner invitation requires the global owner to choose Owner again.
+
+The [People orders](../../src/orders/people.ts) accept the current `peopleRev` for invitations, cancellations and removals. An Owner invitation requires it. With `people.add`, omitting `role` means Member, including for older invitations. Pending Owner addresses are stored in `expectedOwners` until verified sign-in or cancellation. To change a pending role, cancel and invite again. For someone who already belongs, use `people.role`. The [People checks](../../deploy/tests/people.ts) cover both paths and stale requests.
 
 An old Owner entry for someone who has left gives them no access. The next membership or role change drops that entry in the same write, advancing the revision once. Rejected requests and choosing the current role leave the record untouched. The [access rules](../../src/access.ts) and [socket tests](../../deploy/tests/rights.ts) cover these changes and conflicting requests.
 

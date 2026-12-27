@@ -67,19 +67,28 @@ function preservePeople<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
   const old = maps.project.get(doc.id), next = doc as Project
   // Creation may seed legacy membership, but never grants or a revision.
   const { members, expected } = old ?? next
-  const owners = old?.owners, peopleRev = old?.peopleRev
-  if (members === next.members && expected === next.expected && owners === next.owners && peopleRev === next.peopleRev) return doc
-  return { ...next, members, expected, owners, peopleRev } as Docs[K]
+  const owners = old?.owners, expectedOwners = old?.expectedOwners, peopleRev = old?.peopleRev
+  if (members === next.members && expected === next.expected && expectedOwners === next.expectedOwners && owners === next.owners && peopleRev === next.peopleRev) return doc
+  return { ...next, members, expected, expectedOwners, owners, peopleRev } as Docs[K]
 }
 
+export type OwnerInvitation = { inviteOwner: string } | { admitOwner: string }
+
 /** The one way to change who belongs to a God. Only `access.ts` uses it. */
-export function savePeople(project: string, members: string[], expected: string[], owners?: string[], expectedRev?: number) {
+export function savePeople(project: string, members: string[], expected: string[], owners?: string[], expectedRev?: number,
+  invitation?: OwnerInvitation) {
   const old = maps.project.get(project)
   if (!old) return
   const rev = old.peopleRev ?? 0
-  if (expectedRev !== undefined && expectedRev !== rev) throw new Error("People have changed. Refresh and try again.")
+  if ((invitation || expectedRev !== undefined) && expectedRev !== rev) throw new Error("People have changed. Refresh and try again.")
 
-  // A grant requires uninterrupted membership, including when an invitation is accepted.
+  // Only an explicit invitation may add a grant across a break in membership.
+  const pending = new Set(old.expectedOwners?.filter(email => old.expected?.includes(email) && expected.includes(email)))
+  if (invitation && "inviteOwner" in invitation) {
+    const email = invitation.inviteOwner
+    if (!expected.includes(email) || old.expected?.includes(email)) throw new Error("Choose a new invitation.")
+    pending.add(email)
+  }
   // A project Owner may since have become global. Keeping that grant is not a new appointment.
   const retained = (id: string) => old.members?.includes(id) && members.includes(id) && id !== "owner"
     && (old.owners?.includes(id) || maps.user.get(id)?.role !== "owner")
@@ -87,14 +96,22 @@ export function savePeople(project: string, members: string[], expected: string[
     throw new Error("Only existing members can become project Owners.")
   }
   const grants = [...new Set((owners ?? old.owners ?? []).filter(retained))]
+  if (invitation && "admitOwner" in invitation) {
+    const id = invitation.admitOwner
+    if (!members.includes(id) || old.members?.includes(id) || id === "owner" || maps.user.get(id)?.role !== "guest") {
+      throw new Error("Choose a new member.")
+    }
+    grants.push(id)
+  }
   const same = (before: string[] | undefined, after: string[]) =>
     (before?.length ?? 0) === after.length && after.every((id, i) => before?.[i] === id)
   const sameOwners = (old.owners?.length ?? 0) === grants.length && grants.every(id => old.owners?.includes(id))
-  if (same(old.members, members) && same(old.expected, expected) && sameOwners) return old
+  if (same(old.members, members) && same(old.expected, expected) && sameOwners && same(old.expectedOwners, [...pending])) return old
   return keep("project", {
     ...old,
     members: members.length ? [...members] : undefined,
     expected: expected.length ? [...expected] : undefined,
+    expectedOwners: pending.size ? [...pending] : undefined,
     owners: grants.length ? grants : undefined,
     peopleRev: rev + 1,
   })

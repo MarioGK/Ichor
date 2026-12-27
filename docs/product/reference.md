@@ -116,10 +116,10 @@ These are the [server permission rules](../../src/rights.ts) for the live connec
 | `news` | all |  |  |
 | `note.retry` | owner |  |  |
 | `older` | all |  |  |
-| `people.add` | projectOwner | project | `project`, `email` |
-| `people.remove` | projectOwner | project | `project`, `user` |
+| `people.add` | projectOwner | project | `project`, `email`, `role`, `peopleRev` |
+| `people.remove` | projectOwner | project | `project`, `user`, `peopleRev` |
 | `people.role` | owner |  |  |
-| `people.unadd` | projectOwner | project | `project`, `email` |
+| `people.unadd` | projectOwner | project | `project`, `email`, `peopleRev` |
 | `places` | member | project | `project`, `places` |
 | `project` | member | project | `id`, `name`, `rule`, `servers`, `models`, `voiceDelivery`, `allowed`, `fallback` |
 | `push.look` | all |  |  |
