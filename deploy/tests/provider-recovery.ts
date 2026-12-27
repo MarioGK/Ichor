@@ -13,7 +13,6 @@ try {
   const { resetTaskForRetry } = await import("../../src/quests.ts")
   const { get, save } = await import("../../src/store.ts")
   const { taskStep, tooSlow } = await import("../../src/engine/part.ts")
-  const { recoverProvider } = await import("../../src/engine/provider-recovery.ts")
   const { workerSlot } = await import("../../src/engine/worker-start.ts")
   const { taskWaits, currentWait } = await import("../../src/engine/waits.ts")
   const { looks } = await import("../../src/engine/threads.ts")
@@ -52,6 +51,7 @@ try {
   assert.equal(get("quest", q.id)?.why, undefined)
   console.log("Long work retained, delayed quota restored, progress cleared the quest wait.")
 
+  const { recoverProvider } = await import("../../src/engine/provider-recovery.ts")
   const modes: string[] = []
   let writers = 1, submissions = 0
   const clear: typeof reconcileWriter = async (_, __, task, mode) => {
