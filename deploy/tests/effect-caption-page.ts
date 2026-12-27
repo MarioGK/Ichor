@@ -612,9 +612,9 @@ async function main() {
   })
 
   // Proof jobs keep the browser cache when HOME is replaced.
-  const cache = process.env.PLAYWRIGHT_BROWSERS_PATH
+  const cache = process.env.PLAYWRIGHT_BROWSERS_PATH?.trim() || "/opt/browsers"
   let webkit = findWebKit()
-  if (!webkit.bin && cache && existsSync(cache)) {
+  if (!webkit.bin && existsSync(cache)) {
     const wrappers = readdirSync(cache).filter(name => name.startsWith("webkit-"))
       .map(name => join(cache, name, "pw_run.sh")).filter(path => existsSync(path))
     if (wrappers.length) webkit = findWebKit(wrappers)
