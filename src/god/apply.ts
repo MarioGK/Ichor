@@ -18,6 +18,7 @@ import { checkWhen, readWhen, sayWhen } from "../when.ts"
 import { applyQuestChat } from "./apply-quest-chat.ts"
 import { applyQuestsAndSteers, pickupAnswer } from "./apply-quests.ts"
 import { consumeDeletion } from "./delete-quest.ts"
+import { automaticNotice, noticeId } from "./notices.ts"
 import { refinement } from "./refinement.ts"
 import { wish } from "./notes.ts"
 import { routineRequested, scheduleRequested } from "./schedule-request.ts"
@@ -239,6 +240,23 @@ export function applyStep(
   if (notes.some(m => m.questChat !== undefined) || original.some(m => m.questChat !== undefined)) {
     return applyQuestChat(p, notes, a, run, turn)
   }
+  const source = original[0]
+  const prior = source && (source.todo || source.habit) ? get("message", noticeId(source.id)) : undefined
+  const pickupWake = source?.todo?.why === "now" && get("todo", source.todo.id)?.pickup
+  const notice = (prior || a.notice !== undefined) && !pickupWake
+    ? automaticNotice(p, notes, turn, a, prior) : undefined
+  if (notice) {
+    // Treat the notice as the sole answer. A replay can only finish settlement.
+    a = {
+      notes: [{ id: source!.id, became: "answer" }],
+      asks: notice.notice.kind === "request",
+      answers: prior ? prior.answers : a.answers,
+      ...(!prior && { read: a.read, save: a.save }),
+    }
+  } else if (prior || (a.notice !== undefined && !pickupWake)) {
+    const left = notes.filter(m => get("message", m.id)?.note === "open")
+    return { left, turn, nextNotes: left, newlySaved: false, unhandled: !!left.length }
+  }
   notes = notes.map(m => original.find(o => o.id === m.id)!)
   const consumed = new Set<string>()
   // Match the whole reference. A foreign ID can end in a valid turn tag.
@@ -261,7 +279,7 @@ export function applyStep(
   for (const m of original) {
     const proposed = deletes.filter(s => s.note?.id === m.id).map(s => s.n)
     if (deletes.some(s => !s.note) && (original.length === 1 || /\bdelete\b/i.test(m.text))) proposed.push(undefined)
-    if (consumeDeletion(p, m, proposed)) consumed.add(m.id)
+    if (!notice && consumeDeletion(p, m, proposed)) consumed.add(m.id)
   }
   const notePool = original.filter(m => !consumed.has(m.id))
   if (consumed.size || deletes.length) {
@@ -573,7 +591,7 @@ export function applyStep(
   const incoming = turn.follow?.kind
   const afterRead = incoming === "read" || incoming === "read-refused"
   const afterRefusal = incoming === "save-refused" || incoming === "answer-only"
-  if (!pickup && followCapable && (afterRead || afterRefusal) && !reply && !readFailedWhy) {
+  if (!pickup && followCapable && (afterRead || afterRefusal) && !reply && !notice && !readFailedWhy) {
     const openAfter = notes.filter(m => !closed.has(m.id))
     return {
       left: openAfter,
@@ -597,7 +615,7 @@ export function applyStep(
     doneNote(m, "answer", undefined, undefined, reQuestOf(m)?.id ?? citeQuestOf(m)?.id)
     if (m.from === "you" && !m.wake && !m.todo && !m.habit && !otherGodNote(m)) answered.push(m)
   }
-  if (!saveStrippedReply) {
+  if (!saveStrippedReply && !notice) {
     for (const s of said) {
       if (closed.has(s.m.id)) continue
       if (s.kind === "answer" && (reply || (turn.done.saved?.length ?? 0) > 0 || todoApplied > 0 || (turn.done.todos?.length ?? 0) > 0 || turn.refused.length > 0 || !!readFailedWhy || decideNotices.length > 0 || scheduleActivity || firstResults.length > 0)) {
@@ -645,20 +663,21 @@ export function applyStep(
       : replyText
 
   // A reply must never claim a save that did not happen, nor stand as an in-between "opening file..." reply.
-  const finalReply = clarify ? "Which quest should I update? Please give one quest number and the change." : unresolved ? question : readFailedWhy
+  const delivering = notice && !readFailedWhy && !newlyRefused.length ? notice : undefined
+  const finalReply = delivering ? delivering.text : clarify ? "Which quest should I update? Please give one quest number and the change." : unresolved ? question : readFailedWhy
     ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
     : decideStrippedReply || newlyRefused.length > 0
       ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
       : withFirstReply
 
-  const answers = asks && finalReply && finalReply === reply ? quickAnswers(a.answers) : []
+  const answers = asks && finalReply && (delivering || finalReply === reply) ? quickAnswers(a.answers) : []
 
   // What is said to another God, or because of it, is not for members who do not belong to that one.
   // What answers a to-do wake is only for the owner, never for members of a shared God.
   const otherGod = notePool.find(m => m.other)?.other
   const isPrivate = privateTurn(notePool)
   const privOpt = (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined
-  const replyId = previousQuestion?.id ?? `reply-${first.id}-${turn.started}`
+  const replyId = delivering?.id ?? previousQuestion?.id ?? `reply-${first.id}-${turn.started}`
   if ((finalReply || savedWithState.length) && !get("message", replyId)) {
     const savedReply = save("message", {
       id: replyId,
@@ -671,7 +690,8 @@ export function applyStep(
       ...(!decideStrippedReply && asks && theirs && { to: first.by }),
       ...(otherGod && { other: otherGod }),
       ...(todoTurn && { todoOnly: true }),
-      ...(isPrivate && { ownerOnly: true }),
+      ...(delivering && { notice: delivering.notice }),
+      ...((isPrivate || delivering) && { ownerOnly: true }),
       ...(!decideStrippedReply && answers.length > 0 && { answers }),
       ...(savedWithState.length && { saved: savedWithState }),
       at: Math.max(Date.now(), freshAt(p)),
@@ -686,6 +706,7 @@ export function applyStep(
       }
     }
   }
+  if (delivering && !closed.has(first.id)) doneNote(first, "answer")
   if (!asks && closed.size) releaseWishes(p.id, new Set([...closed].filter(id => !preClosed.has(id))))
   for (const m of qs.clarify) doneNote(m, "answer", undefined, finalReply)
   // Scan recovery must see the private question before it sees a closed wake.

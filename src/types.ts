@@ -137,6 +137,8 @@ export type Project = {
   peopleRev?: number
   /** Addresses that the owner let in and that have not signed in yet. Only the owner sees them. */
   expected?: string[]
+  /** Global-owner-only subset of pending addresses to promote on verified sign-in. */
+  expectedOwners?: string[]
   /** Ids of the rooms that became this chat, so that old links still lead here. */
   was?: string[]
   /** What it was called in addresses before, and since when it has its present name. `address.ts` alone reads and makes them. */
@@ -374,6 +376,8 @@ export type SavedFile = {
 export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
+  routineModel?: string
+  routineLaunch?: { server: string; branch: string; title: string; model: string }
   id: string
   /** The workspace whose God is meant. */
   project: string
@@ -397,6 +401,8 @@ export type Message = {
   missed?: number
   state?: "failed"
   quest?: string
+  /** Private automatic update. Its link is not a quest acknowledgement. */
+  notice?: { kind: "message" | "progress" | "warning" | "request"; quest?: string }
   /** The open or answered agent question this message presents. */
   question?: string
   /** How many Gods passed it on, so that they never talk in circles. */
@@ -405,6 +411,7 @@ export type Message = {
   back?: boolean
   /** True when the God's reply asks the person something. */
   asks?: boolean
+  /** Proactive God notice metadata. Always rendered as an expanded God text row. */
   /** The `started` timestamp of the God turn that produced this reply. */
   turn?: number
   /** Whom it asks, when that is a member. Without it a question is for the owner. */
@@ -1031,6 +1038,8 @@ export type Media = { id: string; name: string; type: string; size: number; by: 
 
 /** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
 export type Routine = {
+  routineModel?: string
+  routineLaunch?: { server: string; branch: string; title: string; model: string }
   id: string
   project: string
   kind: "tidy" | "improve" | "fresh" | "threads"
@@ -1055,7 +1064,7 @@ export type Routine = {
 
 export type When = { days: number[]; at: string } | { days: number[]; every: number; from?: string; to?: string }
 /** One recurring wish of the owner, sent to the workspace's God on schedule. */
-export type Habit = { id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
+export type Habit = { model?: string; id: string; project: string; text: string; by: string; on: boolean; tz: string; when: When; at: number; last?: number; next?: number; skipped?: string }
 
 export type TodoWhen = { now: true } | { at: number } | { after: string } | { with: string }
 export type TodoDueWhy = "now" | "time" | "live" | "stopped" | "old"
@@ -1092,6 +1101,7 @@ export type SchedulePlace = { waits?: { since: number; why: string }; skipped?: 
 export type ScheduleOwn = { at: number; quiet: number; days: number; why?: string }
 /** One built-in schedule owned by Ichor: memory tightening, learning, or clearing away threads. */
 export type Schedule = {
+  model?: string
   id: ScheduleId
   on: boolean
   tz: string

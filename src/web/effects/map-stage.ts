@@ -17,11 +17,14 @@ export function combineMap(a: MomentDetail, b: MomentDetail): MomentDetail {
   if (!bloom(a) || !bloom(b)) return priority(a) > priority(b) ? a : b
   const ids = (d: MomentDetail) => d.questIds ?? (d.questId ? [d.questId] : [])
   const questIds = [...new Set([...ids(a), ...ids(b)])]
+  const report = (a.report === true && b.report === true) || undefined
   return {
     ...a,
     questIds,
     count: Math.max(questIds.length, (a.count ?? 1) + (b.count ?? 1)),
     ended: Math.max(a.ended ?? 0, b.ended ?? 0),
+    report,
+    ...(a.report && !report ? { stateLabel: undefined } : {}),
     silent: a.silent && b.silent,
   }
 }

@@ -159,7 +159,7 @@ async function write(version: string, ...names: string[]) {
 }
 function accept(name: string) {
   const hash = skills.text(name)!.hash
-  assert(skills.accept(name, hash, "rented").ok, name)
+  assert(skills.accept(name, hash).ok, name)
   return hash
 }
 function verified(name: string, hash: string) {
@@ -248,7 +248,8 @@ async function outage() {
   await write("changed", "edited", "foreign", "locked", "sample")
   for (const name of ["edited", "foreign", "locked"]) accept(name)
   const latest = accept("sample")
-  assert(skills.where("retired", "own").ok)
+  const removed = await home.save([{ op: "remove", path: "skills/retired/SKILL.md" }], "Withdraw shared skill", "the owner")
+  assert(removed.ok && removed.pushed)
   batches.length = 0
   reconnect()
   await until("latest targets", () => verified("sample", latest))

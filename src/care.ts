@@ -3,6 +3,7 @@
  * and proposes at most three changes: Leader skills/memory (applied with Undo) or setting/Ichor suggestions (cards in chat).
  * The agent only says what to change. Ichor checks everything, drops what cannot be checked, and never applies suggestions by itself.
  */
+import { canRun, modelList } from "./catalog.ts"
 import { checkCutChange, CUT_PATH, cutRows, formatCutSection } from "./cut.ts"
 import { history, tell } from "./history.ts"
 import * as home from "./home.ts"
@@ -23,8 +24,10 @@ import {
 import { LIMIT, limitHit, pick, spent } from "./models.ts"
 import { memoryRoom } from "./level.ts"
 import { interrupt, original, reportRestart, type Launch } from "./schedule-recovery.ts"
-import { allowed, place, room } from "./servers.ts"
-import { all, get, manualOnly, newId, remove, save } from "./store.ts"
+import { pickScheduleModel } from "./schedule-model.ts"
+import { positiveCatalogServers } from "./task-routing-match.ts"
+import { allowed, crowd, place, room } from "./servers.ts"
+import { all, confirmWrite, get, manualOnly, newId, remove, save } from "./store.ts"
 import {
   careLine,
   existingSuggestions,
@@ -47,7 +50,7 @@ import {
   protectedInMemory,
   tidyHash,
 } from "./tighten.ts"
-import type { Leader, Memory, Project, Routine, Run, Skill, Suggest } from "./types.ts"
+import type { Leader, Memory, Project, Routine, Run, Server, Skill, Suggest } from "./types.ts"
 
 const LOOK_MS = 3_000
 const LONGEST_MS = 10 * 60_000
@@ -383,6 +386,7 @@ async function applyTidy(p: Project, r: Routine, a: object, ctx?: FolderTidyCont
     }),
   )
 
+  if (!current(r)) throw new Error("Care no longer owns this run.")
   const prefix = `suggest-${r.id}-`
   const prior = existingSuggestions(cur.id).filter(m => !m.id.startsWith(prefix)).map(m => m.suggest!)
   const plan = planTighten({
@@ -407,6 +411,7 @@ async function applyTidy(p: Project, r: Routine, a: object, ctx?: FolderTidyCont
       ...(folder.version !== undefined && { base: folder.version }),
     }))
     const saveRes = await home.save(ops, `Tighten instructions for ${cur.name}`, "Ichor's care", saveId, { strict: true })
+    if (!current(r)) throw new Error("Care no longer owns this run.")
     if (saveRes.ok && saveRes.pushed) {
       savedFolder = { save: saveId }
       for (const fc of plan.fileChanges) appliedFileMap.set(fc.path, fc.after)
@@ -530,19 +535,66 @@ export function ownServer(p: Project) {
   return "full" in s ? undefined : s
 }
 
+// Keep the real scheduler, storage barriers and model selection in transport tests.
+export const careTransport = {
+  start: t3.start, find: t3.findRoutineLaunch, look: t3.look, settle: t3.settle,
+  delay: () => Bun.sleep(LOOK_MS),
+}
+
+const active = new Set<string>()
+const current = (r: Routine) => r.state === "running" && get("routine", r.id) === r
+  && !!get("project", r.project) && !get("project", r.project)?.archived
+
+function eligibleOwn(p: Project, model: string, pool = all("server")) {
+  return positiveCatalogServers(model, pool.filter(s => s.on && !s.rented && allowed(p, s)),
+    { list: modelList(), canRun }, Date.now())
+}
+
+function placement(p: Project, model?: string): { server: Server } | { wait: string } {
+  if (!model) {
+    const server = ownServer(p)
+    return server ? { server } : { wait: "No own server has room" }
+  }
+  const own = eligibleOwn(p, model)
+  const choice = pickScheduleModel(p, "helper", model, m => m === model && own.length > 0)
+  if ("wait" in choice) return { wait: `${model}: ${choice.wait}` }
+  const server = place({ ...p, rule: "only", servers: own.map(s => s.id) }, undefined, model, undefined, true)
+  return "full" in server ? { wait: `${model}: ${server.full}` } : { server }
+}
+
+export function placementWait(p: Project, model?: string) {
+  const at = placement(p, model)
+  if ("wait" in at) return at.wait
+}
+
+// T3 holds a reservation while it calls the guard. Do not charge that slot twice.
+function permitted(p: Project, server: Server, model?: string) {
+  const s = get("server", server.id), live = get("project", p.id)
+  if (!live || live.archived || live.url !== p.url || live.branch !== p.branch || !s?.on || s.rented ||
+      s.ssh !== server.ssh || s.proxied !== server.proxied || !allowed(live, s)) return false
+  const load = crowd(s.id)
+  if (!room(s, undefined, { ...load, memoryPending: Math.max(0, load.memoryPending - 1) })) return false
+  return !model || !("wait" in pickScheduleModel(live, "helper", model,
+    m => m === model && eligibleOwn(live, model, [s]).length > 0))
+}
+
 /** Waits for the answer of the run, then changes what it said. Also used to go on after a restart. */
 async function finish(r: Routine, run: Run, tidyCtx?: FolderTidyContext, learnCtx?: LessonContext) {
   let link = run.link, silent = 0, stopped = false
   try {
     for (;;) {
-      await Bun.sleep(LOOK_MS)
-      const cur = get("routine", r.id)
-      if (!cur || cur.state !== "running" || get("project", r.project)?.archived) { stopped = true; return }
-      const l = await t3.look(run).catch(e => ({ state: "unknown" as const, text: "", link, why: String(e) }))
+      await careTransport.delay()
+      if (!current(r)) { stopped = true; return }
+      const l = await careTransport.look(run).catch(e => ({ state: "unknown" as const, text: "", link, why: String(e) }))
       link = l.link || link
-      const now = get("routine", r.id), p = get("project", r.project)
-      if (!now || now.state !== "running" || p?.archived) { stopped = true; return }
+      const p = get("project", r.project)
+      if (!current(r)) { stopped = true; return }
       silent = l.state === "unknown" ? silent || Date.now() : 0
+      if (r.routineModel && silent) {
+        // Losing contact with an accepted thread does not authorize another submission.
+        stopped = true
+        return waitingForLaunch(r, `Waiting for ${run.model} on ${run.server}. Restore server access to resume this thread.`)
+      }
       if (silent && Date.now() - silent > 180_000) throw new Error(`${run.server} did not answer for three minutes.`)
       // A thread that has just been started can look finished before it began.
       const busy = l.state === "busy" || l.state === "unknown" || (l.state === "done" && !l.text && Date.now() - run.started < 20_000)
@@ -565,26 +617,33 @@ async function finish(r: Routine, run: Run, tidyCtx?: FolderTidyContext, learnCt
       if (p.archived || get("routine", r.id)?.state !== "running") { stopped = true; return }
       if (!a || !(r.kind === "tidy" ? "join" in a || "drop" in a || "edits" in a : "changes" in a || "skills" in a))
         throw new Error("The agent did not answer in the form that was asked.")
+      if (r.kind !== "tidy" && !learnCtx) learnCtx = (await loadLearnContext(p)).ctx
+      if (!current(r)) { stopped = true; return }
       const done = r.kind === "tidy"
         ? await applyTidy(p, r, a, tidyCtx)
-        : apply(p, r, a, learnCtx ?? (await loadLearnContext(p)).ctx)
+        : apply(p, r, a, learnCtx)
+      if (!current(r)) { stopped = true; return }
       const ended = Math.max(Date.now(), r.at)
-      const saved = update(r, { state: "done", ended, run: { ...run, link, ended }, ...done })
+      const saved = update(r, { state: "done", ended, why: undefined, retryAt: undefined, run: { ...run, link, ended }, ...done })
       pruneRoutines(r.project, r.kind)
       return saved
     }
   } catch (e) {
-    if (get("routine", r.id)?.state !== "running" || get("project", r.project)?.archived) { stopped = true; return }
+    if (!current(r)) { stopped = true; return }
     const ended = Math.max(Date.now(), r.at)
     const saved = update(r, { state: "failed", ended, run: { ...run, link, ended }, why: String(e instanceof Error ? e.message : e).slice(0, 300) })
     pruneRoutines(r.project, r.kind)
     return saved
   } finally {
-    if (!stopped) await t3.settle({ ...run, link })
+    if (!stopped) {
+      // A restart must see the result before the thread disappears from launch lookup.
+      await confirmWrite("routine", r.id)
+      await careTransport.settle({ ...run, link })
+    }
   }
 }
 
-async function start(r: Routine, p: Project, server: NonNullable<ReturnType<typeof ownServer>>) {
+async function start(r: Routine, p: Project, server: Server) {
   let message = ""
   let tidyCtx: FolderTidyContext | undefined
   let learnCtx: LessonContext | undefined
@@ -593,7 +652,7 @@ async function start(r: Routine, p: Project, server: NonNullable<ReturnType<type
     if (curP.archived || get("routine", r.id)?.state !== "running") return
     tidyCtx = await loadFolderForTidy(curP)
     const freshP = get("project", p.id) ?? curP
-    if (freshP.archived || get("routine", r.id)?.state !== "running") return
+    if (!current(r)) return
     const listOwners = owners(freshP)
     message = buildTidyPrompt(listOwners, tidyCtx.files)
     const hash = tidyHash(message)
@@ -613,7 +672,7 @@ async function start(r: Routine, p: Project, server: NonNullable<ReturnType<type
     if (curP.archived || get("routine", r.id)?.state !== "running") return
     const loaded = await loadLearnContext(curP)
     const freshP = get("project", p.id) ?? curP
-    if (freshP.archived || get("routine", r.id)?.state !== "running") return
+    if (!current(r)) return
     learnCtx = loaded.ctx
     if (!learnCtx.hasFresh) {
       const saved = update(r, { state: "done", ended: Math.max(Date.now(), r.at), changes: [], why: NOTHING_TO_LEARN })
@@ -622,28 +681,107 @@ async function start(r: Routine, p: Project, server: NonNullable<ReturnType<type
     }
     message = buildImproveMessage(freshP, learnCtx, loaded.folderSkills)
   }
-  const choice = pick(get("project", p.id) ?? p, "helper")
+  if (!current(r)) return
+  const live = get("project", p.id)!
+  const choice = r.routineModel ? pickScheduleModel(live, "helper", r.routineModel,
+    m => m === r.routineModel && eligibleOwn(live, m, [server]).length > 0) : pick(live, "helper")
+  let submitted = false
   let run: Run
   try {
     if ("wait" in choice) throw new Error(choice.wait)
-    run = await t3.start(server, p, { title: `[CARE] ${p.name}: ${r.kind === "tidy" ? "Tidy up" : "Improve"}`, message, model: choice.model, base: `origin/${p.branch}`, branch: `ichor/care-${newId().slice(-6)}` })
+    const title = `[CARE] ${p.name}: ${r.kind === "tidy" ? "Tidy up" : "Improve"}`
+    const launch = { server: server.id, title: `${title.slice(0, 74)} · ${r.id}`,
+      model: choice.model, branch: `ichor/care-${r.id}` }
+    const guard = () => current(r) && permitted(p, server, r.routineModel)
+    r = update(r, { routineLaunch: launch })
+    await confirmWrite("routine", r.id)
+    if (!guard()) throw new t3.SendCancelled("Workspace permissions or server availability changed. Check the selected model and server.")
+    const beforeSubmit = async () => {
+      await confirmWrite("routine", r.id)
+      if (!guard()) throw new t3.SendCancelled()
+      submitted = true
+    }
+    run = await careTransport.start(server, p, { ...launch, message, base: `origin/${p.branch}`,
+      exactRoutine: !!r.routineModel, guard, beforeSubmit })
   } catch (e) {
+    if (!current(r)) return
+    if (e instanceof t3.WorkerStartUnknown || (submitted && !(e instanceof t3.WorkerStartRefused || e instanceof t3.SendCancelled))) {
+      return waitingForLaunch(r)
+    }
     if ("model" in choice && e instanceof Error && LIMIT.test(e.message, choice.model)) spent(choice.model, e.message)
-    if (get("routine", r.id)?.state !== "running") return
-    const saved = update(r, { state: "failed", ended: Math.max(Date.now(), r.at), why: String(e instanceof Error ? e.message : e).slice(0, 300) })
+    const why = String(e instanceof Error ? e.message : e)
+    const saved = update(r, { state: "failed", routineLaunch: undefined, ended: Math.max(Date.now(), r.at),
+      why: (r.routineModel ? `${r.routineModel}: ${why}` : why).slice(0, 300) })
     pruneRoutines(r.project, r.kind)
     return saved
   }
-  const cur = get("routine", r.id)
-  if (get("project", p.id)?.archived || cur?.state !== "running") {
-    await t3.stop(run).catch(() => {})
-    const ended = cur?.ended ?? Math.max(Date.now(), r.at)
-    const saved = update(r, { state: "failed", ended, run: { ...run, ended }, why: cur?.why ?? "The workspace was archived." })
-    pruneRoutines(r.project, r.kind)
-    return saved
+  if (!current(r)) {
+    if (get("project", p.id)?.archived) await t3.stop(run).catch(() => {})
+    return
   }
-  update(r, { run })
-  return finish(r, run, tidyCtx, learnCtx)
+  return attach(r, run, tidyCtx, learnCtx)
+}
+
+function waitingForLaunch(r: Routine, reason?: string) {
+  const launch = r.routineLaunch ?? r.run!
+  const why = reason ?? `Checking whether ${launch.model} started on ${launch.server}. Restore server access to continue.`
+  const saved = update(r, { why, retryAt: Date.now() + 60_000 })
+  const id = r.kind === "tidy" ? "memory" : "learn"
+  const schedule = get("schedule", id)
+  if (schedule) save("schedule", { ...schedule, said: why })
+  return saved
+}
+
+async function attach(r: Routine, run: Run, tidyCtx?: FolderTidyContext, learnCtx?: LessonContext) {
+  const launch = r.routineLaunch!
+  if ((r.routineModel && run.model !== r.routineModel) || run.server !== launch.server ||
+      (run.branch && run.branch !== launch.branch)) {
+    return waitingForLaunch(r, `Check the thread on ${launch.server}. Its identity did not match ${launch.model} on ${launch.branch}.`)
+  }
+  const saved = update(r, { run, routineLaunch: undefined, why: undefined, retryAt: undefined })
+  return finish(saved, run, tidyCtx, learnCtx)
+}
+
+// The original document owns both the remote thread and any effects (including folder save IDs).
+async function resume(r: Routine) {
+  if (!current(r) || active.has(r.id)) return
+  active.add(r.id)
+  try {
+    if (r.run) {
+      if (r.routineModel && r.run.model !== r.routineModel) {
+        return update(r, { why: `Check the saved thread. Expected ${r.routineModel}, received ${r.run.model}.` })
+      }
+      return await finish(r, r.run)
+    }
+    const launch = r.routineLaunch!
+    const server = get("server", launch.server), p = get("project", r.project)!
+    const run = server?.on && !server.rented && allowed(p, server)
+      ? await careTransport.find(server, p, launch).catch(() => undefined) : undefined
+    if (!current(r)) return
+    if (run === undefined) return waitingForLaunch(r)
+    if (run === null) {
+      interrupt(update(r, { routineLaunch: undefined, retryAt: undefined }), Date.now(), r.pausedForDeploy)
+      return
+    }
+    return await attach(r, run)
+  } finally {
+    active.delete(r.id)
+  }
+}
+
+export async function resumeInterrupted(source: Routine) {
+  if (get("routine", source.id) !== source || active.has(source.id) ||
+      all("routine").some(r => r.project === source.project && r.state === "running")) return
+  const saved = await resume(update(source, { state: "running", ended: undefined, retryAt: undefined }))
+  if (saved) reportRestart(saved)
+}
+
+export function checkPending(now: number) {
+  for (const r of all("routine")) {
+    if (r.state !== "running" || (manualOnly && !r.manual) || (r.retryAt ?? 0) > now) continue
+    if (!r.routineLaunch && !(r.run && r.routineModel && r.retryAt)) continue
+    void resume(r).then(saved => { if (saved) reportRestart(saved) }).catch(e => console.error("Care lookup failed", e))
+  }
 }
 
 /** Starts a routine now. It throws when that cannot be, and `done` ends when the routine does. */
@@ -653,12 +791,13 @@ export function begin(p: Project, kind: Care, opts?: { at?: number } & Partial<L
   if (all("routine").some(r => r.project === p.id && r.state === "running")) throw new Error("A routine of this workspace runs already.")
   const why = nothing(p, kind)
   if (why) throw new Error(why)
-  const server = ownServer(p)
-  if (!server) throw new Error("No own server has room now. Care never uses a rented one.")
+  const atServer = placement(p, opts?.routineModel)
+  if ("wait" in atServer) throw new Error(opts?.routineModel ? atServer.wait : "No own server has room now. Care never uses a rented one.")
   const at = opts?.at ?? Date.now()
   const routine = save("routine", { id: newId(), project: p.id, kind, state: "running", ...original(at, true), ...opts, at })
   pruneRoutines(p.id, kind)
-  return { routine, done: start(routine, p, server) }
+  active.add(routine.id)
+  return { routine, done: start(routine, p, atServer.server).finally(() => active.delete(routine.id)) }
 }
 
 export function careNow(p: Project, kind: Care): Routine {
@@ -674,8 +813,8 @@ export function care(): void {
     if (r.project && get("project", r.project)?.archived) {
       if (r.run && !r.run.ended) void t3.stop(r.run).catch(() => {})
       update(r, { state: "failed", ended: Math.max(Date.now(), r.at), run: r.run ? { ...r.run, ended: r.run.ended ?? Date.now() } : undefined, why: "The workspace was archived." })
-    } else if (r.run) {
-      void finish(r, r.run).then(saved => {
+    } else if (r.run || r.routineLaunch) {
+      void resume(r).then(saved => {
         if (saved) reportRestart(saved)
       }).catch(e => console.error("A routine failed", e))
     } else if (r.kind !== "fresh") {
