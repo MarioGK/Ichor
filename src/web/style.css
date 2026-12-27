@@ -817,7 +817,7 @@ button.send:enabled { color: var(--bright) }
 
 .logo-choice-own { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--round); background: var(--plate); border: 1px solid var(--seam); min-width: 0 }
 .logo-choice-own:hover { border-color: var(--seam-2) }
-.logo-choice-own-radio { flex: 1 1 220px; padding: 0; border: 0; background: none; border-radius: var(--round) }
+.logo-choice-own-radio { flex: 1 1 220px; min-height: var(--tap); padding: 0; border: 0; background: none; border-radius: var(--round) }
 .logo-choice-own-radio[data-disabled] { cursor: default }
 .logo-choice-own-radio:hover { border-color: transparent }
 .logo-placeholder { flex: none; width: 36px; height: 36px; border-radius: 22%; border: 1.5px dashed var(--seam-2); display: inline-grid; place-items: center; color: var(--dim); background: var(--ground) }

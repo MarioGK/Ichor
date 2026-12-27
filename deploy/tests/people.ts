@@ -227,6 +227,9 @@ same([role("waiting"), get("project", "g1")!.expectedOwners], [undefined, undefi
 add(admin, waiting, appointment())
 const beforeArrival = rev(), count = changes.length
 arrive("waiting", waiting)
+same(role("waiting"), undefined, "Missing verified session granted ownership")
+signedIn("waiting", waiting)
+arrive("waiting", waiting)
 arrive("waiting", waiting)
 same([role("waiting"), rev(), changes.length], ["owner", beforeArrival + 1, count + 1], "Verified arrival must grant exactly once")
 need(!get("project", "g1")!.expected && !get("project", "g1")!.expectedOwners, "Accepted invitation survived")

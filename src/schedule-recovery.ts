@@ -3,6 +3,7 @@ import { all, get, save } from "./store.ts"
 import type { Routine, ScheduleId } from "./types.ts"
 
 export type Launch = Required<Pick<Routine, "slot" | "manual" | "restartAttempt">>
+  & Pick<Routine, "routineModel" | "routineLaunch">
 export const original = (slot: number, manual = false): Launch => ({ slot, manual, restartAttempt: 0 })
 const schedules = { tidy: "memory", improve: "learn", threads: "threads" } as const
 
@@ -12,11 +13,12 @@ function identity(r: Routine, id: ScheduleId): Launch {
   const timed = s?.on && s.slot !== undefined && s.slot <= r.at && (s.next === undefined || r.at < s.next)
     && (!r.project || get("project", r.project)?.care !== false)
   const manual = r.manual ?? !timed
-  return { slot: r.slot ?? (manual ? r.at : s?.slot ?? r.at), manual, restartAttempt: r.restartAttempt ?? 0 }
+  return { ...(id !== "threads" && { routineModel: r.routineModel, routineLaunch: r.routineLaunch }),
+    slot: r.slot ?? (manual ? r.at : s?.slot ?? r.at), manual, restartAttempt: r.restartAttempt ?? 0 }
 }
 
 export function interrupt(r: Routine, now: number, pausedForDeploy = false) {
-  if (r.kind === "fresh") return
+  if (r.kind === "fresh" || get("routine", r.id) !== r || r.state !== "running") return
   const id = schedules[r.kind]
   const launch = identity(r, id)
   const exhausted = !pausedForDeploy && launch.restartAttempt >= limit

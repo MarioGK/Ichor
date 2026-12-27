@@ -257,7 +257,7 @@ export async function attachWorklet(
           }
         }
 
-        if (pieces.length > 0) {
+        if (!rec.recordingOnly && pieces.length > 0) {
           for (const cut of pieces) {
             rec.pieces.push({
               n: rec.pieces.length,

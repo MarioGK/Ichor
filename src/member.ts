@@ -12,6 +12,7 @@ import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
 import { localOutcomes, localReference } from "./conversation-target.ts"
 import { all, get, listen } from "./store.ts"
+import type { VoiceMedia } from "./voice-intent.ts"
 import type { Cite, Docs, Kind, LogoFile, Media, Message, Project, Quest, Question, Run, Server, Task, Went } from "./types.ts"
 
 type Me = { id: string }
@@ -441,12 +442,9 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
       if (!s.owned?.has(p.id)) return base
       const current = get("project", p.id)
       if (!current?.members?.includes(s.me.id) || !current.owners?.includes(s.me.id)) return base
-      // A stale grant must never disclose an address outside the visible invitations.
-      const expectedOwners = current.expected?.filter(email => current.expectedOwners?.includes(email))
-      return {
-        ...base, projectOwner: true, owners: current.owners.filter(id => current.members?.includes(id)),
-        ...pick(current, "expected"), ...(expectedOwners?.length && { expectedOwners }),
-      } as Project
+      const expected = current.expected?.filter(email => !current.expectedOwners?.includes(email))
+      return { ...base, projectOwner: true, owners: current.owners.filter(id => current.members?.includes(id)),
+        ...(expected?.length && { expected }) } as Project
     }
     case "quest": {
       const q = doc as Quest
@@ -482,10 +480,10 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
       return s.gods.has(t.project) ? once(s, "tavern", t, () => deep(pick(t, "id", "project", "quest", "from", "kind", "text", "at")) as Docs["tavern"]) : undefined
     }
     case "media": {
-      const m = doc as Media
+      const m = doc as VoiceMedia
       if (!m.project || !s.gods.has(m.project) || ownerOnlyMedia(m)) return
       const makeMedia = (): Media => ({
-        ...pick(m, "id", "name", "type", "size", "by", "at", "project", "kind", "odd", "macros", "hearing", "seconds", "peaks"),
+        ...pick(m, "id", "name", "type", "size", "by", "at", "project", "kind", "odd", "macros", "hearing", "seconds", "peaks", "skipVoiceSTT"),
         ...(m.voice === true && { voice: true }),
         ...(m.words !== undefined && { words: m.by === s.me.id ? m.words : clean(m.words) }),
       }) as Media

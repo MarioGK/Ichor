@@ -85,8 +85,8 @@ function check(p: Page, owns: boolean) {
   assert.equal(p.hello.me.role, "member")
   assert.equal(project.projectOwner, owns || undefined)
   assert.deepEqual(project.owners, owns ? ["sam"] : undefined)
-  assert.deepEqual(project.expected, owns ? pending : undefined)
-  assert.deepEqual(project.expectedOwners, owns ? [protectedEmail] : undefined)
+  assert.deepEqual(project.expected, owns ? pending.slice(0, 1) : undefined)
+  assert.deepEqual(project.expectedOwners, undefined)
   assert.equal(project.peopleRev, undefined)
   if (!owns) memberOnly(project)
   assert.equal(q.may.includes("push"), owns)
@@ -142,11 +142,11 @@ try {
   await lee.refused("people.add", future)
   await admin.refused("people.add", { ...future, peopleRev: 0 })
   await admin.order("people.add", { ...future, email: protectedEmail.toUpperCase() })
-  await until(() => lee.read("project", "bay").expectedOwners?.includes(protectedEmail), "Pending Owner missing")
-  for (const p of [admin, lee]) {
-    assert.deepEqual(p.read("project", "bay").expected, pending)
-    assert.deepEqual(p.read("project", "bay").expectedOwners, [protectedEmail])
-  }
+  await until(() => admin.read("project", "bay").expectedOwners?.includes(protectedEmail), "Pending Owner missing")
+  assert.deepEqual(admin.read("project", "bay").expected, pending)
+  assert.deepEqual(admin.read("project", "bay").expectedOwners, [protectedEmail])
+  assert.deepEqual(lee.read("project", "bay").expected, pending.slice(0, 1))
+  assert.equal(lee.read("project", "bay").expectedOwners, undefined)
   assert.equal(lee.read("project", "bay").peopleRev, undefined)
   assert.equal(lee.read("user", "lee").email, invite.email)
   assert.equal(lee.read("user", "sam").email, "")
@@ -184,7 +184,7 @@ try {
     await until(() => !p.read("message", "card") && !p.read("message", reply)?.projectAnswerTo && !p.read("quest", "launch").questions, "Stale owner messages")
     check(p, false)
     assert(!p.read("message", "old"))
-    for (const key of ["projectOwner", "owners", "expected", "expectedOwners"]) {
+    for (const key of ["projectOwner", "owners", "expected"]) {
       assert(p.frames.some(m => m.kind === "project" && m.id === "bay" && m.drop?.includes(key)), key)
     }
   }
@@ -226,13 +226,13 @@ try {
   const closed = await page("sam")
   const restoredAdmin = await page("owner")
   await restoredAdmin.order("people.unadd", cancel)
-  await until(() => !after.read("project", "bay").expectedOwners?.length, "Cancelled Owner invitation remains")
+  await until(() => !restoredAdmin.read("project", "bay").expectedOwners?.length, "Cancelled Owner invitation remains")
   assert.deepEqual(after.read("project", "bay").expected, ["waiting@example.invalid"])
   const refreshed = await page("sam", closed.hello.mark)
   assert(!refreshed.hello.more)
   assert.deepEqual(refreshed.read("project", "bay").expected, ["waiting@example.invalid"])
   assert.equal(refreshed.read("project", "bay").expectedOwners, undefined)
-  for (const p of [...both, peer, promoted, after, lee, lost]) assert.doesNotMatch(JSON.stringify(p.frames), /PRIVATE-|owner@example|peopleRev|10\.1\.2\.3/)
+  for (const p of [...both, peer, promoted, after, lee, lost]) assert.doesNotMatch(JSON.stringify(p.frames), /PRIVATE-|owner@example|future@example|expectedOwners|peopleRev|10\.1\.2\.3/)
   assert.doesNotMatch(JSON.stringify(peer.frames), /waiting@example|future@example|expectedOwners|Approve release|projectAnswerTo|projectOwner/)
   console.log("Two pages refreshed ownership, questions and release rights across role changes, reconnects and restart.")
 } finally {

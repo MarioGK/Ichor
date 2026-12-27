@@ -432,6 +432,11 @@ try {
       )
       await page.eval(`(() => { const s = document.querySelector(".gq-scroll"); if (s) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)
       const fit = await measureFit('[data-golive-card="true"]')
+      const context = await page.eval<boolean>(`[".gq-summary", ".gq-priority"].every(selector => {
+        const rows = document.querySelectorAll(".gq-page " + selector);
+        return rows.length === 1 && rows[0].getClientRects().length > 0 && !rows[0].closest("details:not([open])");
+      })`)
+      need(context, `${q.id} @ ${vp.width}: summary and priority must each remain visible once outside closed folds`)
       need(!fit.overflowX, `${q.id} @ ${vp.width}x${vp.height}: horizontal overflow (${fit.scrollWidth} > ${fit.clientWidth})`)
       need(fit.rowsVisible, `${q.id} @ ${vp.width}x${vp.height}: all 3 answers must be visible above ${fit.barTop}px without scrolling (${JSON.stringify(fit)})`)
       need(fit.btnTop >= 0 && fit.btnBottom <= fit.barTop + 1, `${q.id} @ ${vp.width}x${vp.height}: Go live button (${fit.btnTop}..${fit.btnBottom}) must be fully visible above ${fit.barTop}px`)
@@ -455,6 +460,12 @@ try {
     need(chatFit.btnTop >= 0 && chatFit.btnBottom <= chatFit.barTop + 1, `chat card @ ${vp.width}x${vp.height}: Go live button (${chatFit.btnTop}..${chatFit.btnBottom}) must fit above ${chatFit.barTop}px`)
   }
 
+  await page.setViewport({ width: 1440, height: 900, mobile: false, theme: "dark" })
+  await page.eval(`location.hash = ${JSON.stringify(`#w/${goLiveProject.id}/quest/${liveData.byKey.harmless.id}`)}`)
+  await page.waitFor(`document.querySelector(".gq-page .gq-hud .gq-summary") && document.querySelector(".gq-page [data-golive-card]")`, "desktop decision")
+  const desktop = await measureFit('[data-golive-card="true"]')
+  need(desktop.rowsVisible && desktop.btnTop >= 0 && desktop.btnBottom <= desktop.barTop && !desktop.overflowX,
+    `desktop release decision must fit alongside the summary (${JSON.stringify(desktop)})`)
   // 3c. Tap picture switches Before -> After without height jump; tap Before tab switches back
   await page.setViewport({ width: 390, height: 664, mobile: true, theme: "dark" })
   await page.eval(`location.hash = ${JSON.stringify(`#w/${goLiveProject.id}/quest/${liveData.byKey.harmless.id}`)}`)

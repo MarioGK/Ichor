@@ -58,7 +58,7 @@ import {
 import { clearRetryTimerIfIdle, hasQueuedRealPieces, pump, sendEarlyPreview } from "./upload.ts"
 
 export async function startSession(
-  x: { field: string; person: string; target: Target; most?: number },
+  x: { field: string; person: string; target: Target; most?: number; recordingOnly?: boolean },
   requestMic: () => Promise<MediaStream>,
 ): Promise<void> {
   if (state.active) {
@@ -134,6 +134,7 @@ export async function startSession(
     state: "asking",
     since: now,
     seconds: 0,
+    recordingOnly: x.recordingOnly,
     whole: false,
     resumed: false,
     quiet: false,
@@ -285,7 +286,7 @@ export async function startSession(
 
     // One early preview, only for the opening words: every later request is a real piece.
     if (
-      !rec.whole &&
+      !rec.recordingOnly && !rec.whole &&
       !sess.previewed &&
       !state.usedUntil &&
       rec.pieces.length === 0 &&

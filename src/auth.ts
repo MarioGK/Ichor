@@ -229,7 +229,8 @@ export async function callback(r: Request, door: Door) {
   const name = (typeof info.name === "string" ? info.name.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 80) : "") || email.split("@")[0]!.slice(0, 80)
   keep(id, { name, email }, owner)
   // An address opens a door only when TerraScale says that it belongs to this person.
-  if (verified) door.arrive(id, email)
   logout(r)
-  return redirect(p.to, [forget, openSession(id, verified ? email : "", "ts")])
+  const sessionCookie = openSession(id, verified ? email : "", "ts")
+  if (verified) door.arrive(id, email)
+  return redirect(p.to, [forget, sessionCookie])
 }

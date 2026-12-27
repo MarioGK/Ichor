@@ -47,10 +47,25 @@
 
 /* --- Roads (static, ordered calm -> run -> you) --- */
 
+.atlas-roads,
+.atlas-outer-roads,
+.atlas-bridges {
+  pointer-events: none;
+}
+
 .atlas-road-bed {
   fill: none;
-  stroke: color-mix(in srgb, var(--ground) 68%, var(--road));
-  stroke-width: 7;
+  stroke: color-mix(in srgb, var(--ground) 72%, var(--road));
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.atlas-road-shoulder,
+.atlas-road-surface,
+.atlas-road-cobble,
+.atlas-road-rut {
+  fill: none;
+  pointer-events: none;
 }
 
 .atlas-road {
@@ -58,18 +73,19 @@
   stroke: var(--road);
   stroke-width: 2;
   stroke-linecap: round;
+  stroke-linejoin: round;
   stroke-dasharray: 4 4;
 }
 
 .atlas-road[data-tone="run"] {
   stroke: var(--live);
-  stroke-width: 2.5;
+  stroke-width: 2.6;
   stroke-dasharray: none;
 }
 
 .atlas-road[data-tone="you"] {
   stroke: var(--ask);
-  stroke-width: 2.5;
+  stroke-width: 2.6;
   stroke-dasharray: none;
 }
 
@@ -217,6 +233,11 @@
   pointer-events: none;
 }
 
+/* Use compact metrics so system font descenders fit the measured line height. */
+.atlas-map[data-size="tight"] :is(.atlas-city-body, .atlas-citadel-body) {
+  font-family: Arial, "Liberation Sans", sans-serif;
+}
+
 .atlas-city-name,
 .atlas-citadel-name,
 .atlas-citadel-caption,
@@ -265,6 +286,40 @@
 .atlas-party-name { color: var(--text-2); font-weight: 500; }
 .atlas-city-body, .atlas-citadel-body { text-shadow: 0 1px 3px var(--ground); }
 .atlas-empty-note { background: var(--scrim); color: var(--text); padding: var(--space-2); }
+.atlas-flow-note {
+  position: absolute;
+  left: var(--space-2);
+  margin: 0;
+  max-width: calc(100% - var(--space-4));
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--seam-2);
+  border-left: 2px solid var(--blood-bright);
+  background: color-mix(in srgb, var(--plate-2) 92%, transparent);
+  box-shadow: 0 2px 6px var(--shadow);
+  color: var(--text-2);
+  font-size: var(--size-1);
+  line-height: 1.25;
+  pointer-events: none;
+  z-index: 5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atlas-flow-note[data-grid] {
+  padding: 0 var(--space-1);
+  left: calc(var(--tap) + var(--space-4));
+  right: calc(3 * var(--tap) + var(--space-4));
+  bottom: var(--space-1);
+  min-height: var(--tap);
+  display: grid;
+  align-items: center;
+  white-space: normal;
+  text-align: center;
+}
+.atlas-flow-note[data-tone="you"] {
+  border-left-color: var(--gold);
+  color: var(--text);
+}
 
 .atlas-city-line,
 .atlas-citadel-line,
@@ -362,6 +417,7 @@
 .atlas-controls .atlas-ctrl-zoom {
   font-size: var(--size-5);
   font-weight: 700;
+  line-height: 1.35;
 }
 
 .atlas-controls .atlas-ctrl[data-kind]:disabled {
@@ -475,12 +531,16 @@
 
 .atlas-country { position: absolute; top: 0; width: 100%; height: 100%; }
 .atlas-heartland { position: absolute; top: 0; }
-.atlas-trade-bed { stroke-width: 5; }
+.atlas-trade-bed {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .atlas-trade {
   fill: none;
   stroke: color-mix(in srgb, var(--road) 74%, var(--silver));
-  stroke-width: 1.6;
-  stroke-dasharray: 5 2;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 5 2.5;
 }
 .atlas-full[open] {
   position: fixed;
@@ -575,8 +635,8 @@
 }
 
 .atlas-cathedral[data-tone="wait"] {
-  border-color: var(--gold-border);
-  border-top-color: var(--ask);
+  border-color: var(--wait-border);
+  border-top-color: var(--wait);
 }
 
 .atlas-cathedral[data-tone="failed"] {
@@ -614,7 +674,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: var(--space-hair);
   padding: 0;
   white-space: nowrap;
   pointer-events: none;
@@ -631,15 +691,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: calc(var(--space-1) + var(--space-hair));
   font-variant-numeric: tabular-nums;
 }
 
 .atlas-cathedral-cue {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  font-size: 12px;
+  gap: var(--space-half);
+  font-size: inherit;
   font-weight: 650;
   line-height: 1;
 }
@@ -654,7 +714,7 @@
 }
 
 .atlas-cathedral-cue[data-kind="waiting"] {
-  color: var(--ask);
+  color: var(--wait);
 }
 
 .atlas-cathedral-cue[data-kind="failed"] {

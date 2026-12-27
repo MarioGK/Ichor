@@ -2,7 +2,7 @@
  *  each document is written by itself, and a room goes only when nothing points to it any more. */
 import { movePeople } from "./access.ts"
 import { isOwnerNote } from "./decide.ts"
-import { all, get, remove, save } from "./store.ts"
+import { all, beginRoomMove, get, save } from "./store.ts"
 import type { Media, Message, Project, Run } from "./types.ts"
 
 type Old = { room?: string }
@@ -35,6 +35,7 @@ export function moveRooms() {
     const media = all("media").filter(m => (m as Old).room === room.id) as (Media & Old)[]
     // Without a God there is no chat that could take them. They stay until somebody looks.
     if (!home && (messages.length || media.length)) { console.error(`The room ${room.id} has ${messages.length} messages, but no God.`); continue }
+    const finishMove = beginRoomMove(room.id)
     // Identify outstanding direct owner notes (including failed notes) before removing any room references.
     const privateNotes = messages.filter(m => m.note === "open" && isOwnerNote(m))
     const privateNoteIds = new Set(privateNotes.map(m => m.id))
@@ -89,7 +90,7 @@ export function moveRooms() {
     }
     for (const q of all("quest")) if ((q as Old).room === room.id) { const { room: _, ...rest } = q as typeof q & Old; save("quest", rest) }
     for (const u of all("user")) if (u.looked && `r:${room.id}` in u.looked) save("user", { ...u, looked: Object.fromEntries(Object.entries(u.looked).filter(([k]) => k !== `r:${room.id}`)) })
-    remove("room", room.id)
+    finishMove()
     console.log(`The room ${room.id} is a part of its God now: ${messages.length} messages, ${media.length} files.`)
   }
 }

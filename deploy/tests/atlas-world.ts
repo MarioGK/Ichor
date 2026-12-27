@@ -1,14 +1,14 @@
 /**
  * Server-rendered checks for the Blood Atlas world map (citadel, cities, roads, controls, calm CSS):
  * - 0, 1, 8 and 20 cities with 3 and 150 quests: one button per city with its full name,
- *   no quest title drawn at rest and no quest id as data-place anywhere, one road per city (calm -> run -> you)
+ *   quest titles only on traveling parties and no quest id as data-place anywhere, one road per city (calm -> run -> you)
  * - at most one moving glow (.atlas-city-glow) in each running city/citadel and none in calm or gold ones
- * - gold only on places that need the owner
+ * - gold only on places that need the owner and the Cathedral's waiting cues
  * - all three controls named ('Zoom out', 'Whole world', 'Zoom in') outside .atlas-world, Whole world disabled when isWhole
  * - aria-labels on map section, Cities list, citadel, each city, and polite live region
  * - empty-world notes for 0 cities + 0 quests (active & archived) and 0 cities + quests
  * - citadel renders in all three states (whole, night, cracked) and all three stages (young, rising, grown)
- * - no font under 12 px, no data-quest, world-map.css has reduced-motion (:root:not([data-motion="anyway"])),
+ * - no font under 12 px, data-quest only on party captions, world-map.css has reduced-motion (:root:not([data-motion="anyway"])),
  *   hidden-page pause, touch-action: none on stage only, no filter/blur, and no light styles
  */
 import { readFileSync } from "node:fs"
@@ -19,6 +19,7 @@ import type { Project } from "../../src/types.ts"
 import { Citadel, citadelCaption, citadelStage } from "../../src/web/atlas/citadel.tsx"
 import { placeWords, worldLayout, worldModel, type Box, type CitadelPlace, type WorldLayout } from "../../src/web/atlas/cities.ts"
 import { atlasModel } from "../../src/web/atlas/model.ts"
+import { territory } from "../../src/web/atlas/territory.ts"
 import { WorldView } from "../../src/web/atlas/world-map.tsx"
 import { counts } from "../../src/web/counts.ts"
 import { madeUpWorld } from "../made-up-worlds.ts"
@@ -189,7 +190,6 @@ for (const cities of CITY_COUNTS) {
       need(html.includes('<svg class="atlas-svg" aria-hidden="true"'), `${label}: missing aria-hidden .atlas-svg`)
       need(html.includes('<ul class="atlas-cities" aria-label="Cities">'), `${label}: missing Cities list`)
       need(html.includes('aria-live="polite"') && html.includes("Interface needs you."), `${label}: missing polite live region announcement`)
-      need(!html.includes("data-quest"), `${label}: must never output data-quest`)
       need(!/\bJudg(?:e|ing)\b/.test(html), `${label}: must say Angel, never Judge`)
       assertNoTinyFonts(html, label)
 
@@ -289,10 +289,19 @@ for (const cities of CITY_COUNTS) {
         }
       }
 
-      // Roads: exactly one per city, ordered calm -> run -> you
+      // Roads: exactly one per city, ordered calm -> run -> you, with worn surface layers
       const roadTags = [...bodyHtml.matchAll(/<path\b[^>]*class="atlas-road"[^>]*>/g)].map(m => m[0]!)
       need(roadTags.length === world.cities.length, `${label}: expected ${world.cities.length} roads, got ${roadTags.length}`)
       need(roadTags.length === layout.roads.length, `${label}: rendered roads count differs from layout.roads`)
+      const roadIds = new Set(roadTags.map(tag => readAttr(tag, "data-road")))
+      for (const city of world.cities) {
+        need(roadIds.has(city.id), `${label}: missing road identity data-road="${city.id}"`)
+      }
+      if (world.cities.length > 0) {
+        need(bodyHtml.includes('class="atlas-road-shoulder"'), `${label}: missing worn road shoulder layer`)
+        need(bodyHtml.includes('class="atlas-road-surface"'), `${label}: missing joined road surface layer`)
+        need(bodyHtml.includes('class="atlas-road-cobble"'), `${label}: missing cobble texture layer`)
+      }
       const roadRank: Record<string, number> = { calm: 0, run: 1, you: 2 }
       let lastRank = -1
       for (const rTag of roadTags) {
@@ -303,17 +312,23 @@ for (const cities of CITY_COUNTS) {
         lastRank = rank
       }
 
-      // The party button names its quest for screen readers. Titles only appear visually on inspection.
-      const visibleText = unescapeHtml(bodyHtml.replace(/<[^>]+>/g, ""))
+      // A lone party may display its title. Static places never carry individual quest labels.
+      const visibleText = unescapeHtml(bodyHtml.replace(/<span class="atlas-journey-title">[^<]*<\/span>/g, "").replace(/<[^>]+>/g, ""))
+      for (const [tag] of bodyHtml.matchAll(/<[^>]+\bdata-quest="[^"]*"[^>]*>/g)) {
+        need(readAttr(tag, "class") === "atlas-journey-label" && readAttr(tag, "data-motion-caption") === "party"
+          && quests.some(q => q.id === readAttr(tag, "data-quest")), `${label}: quest marker outside a party caption`)
+      }
       for (const [tag] of bodyHtml.matchAll(/<button\b[^>]*class="atlas-journey"[^>]*>/g)) {
         const quest = quests.find(q => q.id === readAttr(tag, "data-party"))
         need(quest && readAttr(tag, "aria-label")?.startsWith(`#${quest.n} ${quest.title}.`), `${label}: wrong accessible quest name on a party`)
       }
       const allPlaceIds = new Set([...bodyHtml.matchAll(/data-place="([^"]+)"/g)].map(m => m[1]!))
-      const expectedPlaces = new Set(["citadel", ...world.cities.map(c => c.id)])
+      const expectedPlaces = new Set(["citadel", "cathedral", ...world.cities.map(c => c.id)])
+      need(allPlaceIds.has("cathedral"), `${label}: missing Cathedral`)
+      need(allPlaceIds.has("cathedral"), `${label}: missing Cathedral review landmark`)
       for (const id of allPlaceIds) {
-        need(expectedPlaces.has(id), `${label}: unexpected data-place="${id}"`)
-      }
+      need(expectedPlaces.has(id), `${label}: unexpected data-place="${id}"`)
+    }
       const allowedText = new Set([
         project.name,
         ...world.cities.map(c => c.name),
@@ -326,7 +341,7 @@ for (const cities of CITY_COUNTS) {
       for (const q of quests) {
         need(!allPlaceIds.has(q.id), `${label}: quest id ${q.id} appeared as data-place`)
         if (q.title.length >= 4 && !allowedText.has(q.title) && !world.cities.some(c => c.name.includes(q.title))) {
-          need(!visibleText.includes(q.title), `${label}: quest title "${q.title}" visible on the map before inspection`)
+          need(!visibleText.includes(q.title), `${label}: quest title "${q.title}" outside a party caption`)
         }
       }
 
@@ -497,7 +512,105 @@ for (const tone of ["you", "run", "calm"] as const) {
 }
 
 // =========================================================================
-// 4. CSS and source hygiene (world-map.css, world-map.tsx, citadel.tsx)
+// 4. Road surface, bridge deck crossing fixture and party path alignment
+// =========================================================================
+
+{
+  const { project, world, layout } = renderWorld({ cities: 8, quests: 40 }, { width: 1280, height: 760 })
+  const baseLand = territory(layout, world.citadel.delivered)
+  const crossingLand = {
+    ...baseLand,
+    offset: Math.max(baseLand.offset, 120),
+    width: Math.max(baseLand.width, layout.width + 240),
+    height: Math.max(baseLand.height, layout.height + 300),
+  }
+  const heartBridge = "M 40 120 C 90 118 140 122 190 120"
+  const outerBridge = "M 20 260 C 60 250 100 270 140 260"
+  const crossingNetwork = {
+    layout,
+    links: [] as string[],
+    outer: ["M 10 260 C 60 248 110 272 160 260"],
+    bridges: [heartBridge],
+    outerBridges: [outerBridge],
+  }
+  const html = renderToStaticMarkup(createElement(WorldView, {
+    project,
+    world,
+    layout,
+    land: crossingLand,
+    network: crossingNetwork,
+    selectedId: null,
+    onSelectCity: noop,
+    onSelectCitadel: noop,
+  }))
+  const bodyHtml = html.replace(/<style>[\s\S]*?<\/style>/g, "")
+
+  need(bodyHtml.includes("<pattern "), "Crossing fixture missing reusable cobble <pattern>")
+  need(bodyHtml.includes('class="atlas-road-shoulder"'), "Crossing fixture missing worn road shoulders")
+  need(bodyHtml.includes('class="atlas-road-surface"'), "Crossing fixture missing joined road surfaces")
+  need(bodyHtml.includes('class="atlas-road-cobble"'), "Crossing fixture missing cobble texture paths")
+  need(bodyHtml.includes('class="atlas-outer-roads"'), "Crossing fixture missing outer territory roads")
+
+  for (const cls of [
+    "atlas-bridges",
+    "atlas-bridge-shadow",
+    "atlas-bridge-supports",
+    "atlas-bridge-rail",
+    "atlas-bridge-edge",
+    "atlas-bridge-deck",
+    "atlas-bridge-planks",
+    "atlas-bridge-wear",
+  ]) {
+    need(bodyHtml.includes(`class="${cls}"`), `Crossing fixture missing .${cls}`)
+  }
+  need(bodyHtml.includes(`d="${heartBridge}"`), "Crossing fixture missing heartland bridge centerline")
+  need(bodyHtml.includes(`d="${outerBridge}"`), "Crossing fixture missing outer bridge centerline")
+  need(bodyHtml.includes('marker-start="url(#') && bodyHtml.includes('marker-end="url(#'), "Crossing fixture missing bridge bank abutment markers")
+
+  const bridgeGroups = [...bodyHtml.matchAll(/<g\b[^>]*class="atlas-bridges"[^>]*>/g)].map(m => m[0]!)
+  need(bridgeGroups.length === 2, `Expected 2 bridge groups (heartland + outer), got ${bridgeGroups.length}`)
+  for (const g of bridgeGroups) {
+    need(readAttr(g, "aria-hidden") === "true", "Bridge layers must be aria-hidden")
+  }
+  const outerRoadsTag = bodyHtml.match(/<g\b[^>]*class="atlas-outer-roads"[^>]*>/)?.[0]
+  need(outerRoadsTag && readAttr(outerRoadsTag, "aria-hidden") === "true", "Outer road layers must be aria-hidden")
+
+  const roadTags = [...bodyHtml.matchAll(/<path\b[^>]*class="atlas-road"[^>]*>/g)].map(m => m[0]!)
+  need(roadTags.length === world.cities.length, "Crossing fixture altered road count")
+  const roadByCity = new Map(layout.roads.map(r => [r.id, r]))
+  const roadRank: Record<string, number> = { calm: 0, run: 1, you: 2 }
+  let lastRank = -1
+  for (const rTag of roadTags) {
+    const id = readAttr(rTag, "data-road") ?? ""
+    const tone = readAttr(rTag, "data-tone") ?? ""
+    const expected = roadByCity.get(id)
+    need(expected, `Unexpected road identity "${id}"`)
+    need(readAttr(rTag, "d") === expected.d, `Road path d changed for "${id}"`)
+    need(tone === expected.tone, `Road tone changed for "${id}"`)
+    const rank = roadRank[tone] ?? -1
+    need(rank >= lastRank, "Crossing fixture broke calm -> run -> you tone order")
+    lastRank = rank
+  }
+
+  for (const tag of bodyHtml.matchAll(/<button\b[^>]*class="atlas-journey"[^>]*>/g)) {
+    const style = readAttr(tag[0], "style") ?? ""
+    const m = style.match(/offset-path:\s*path\("([^"]+)"\)/)
+    if (m) {
+      need(layout.roads.some(r => r.d === m[1]), "Journey offset-path does not match any rendered radial road d")
+    }
+  }
+
+  // Outer approach lanes curve outside city label boxes without rigid H/V stubs.
+  // Load the new helper only after checking rendered roads on the pre-quest map.
+  const { outpostRoads } = await import("../../src/web/atlas/outposts.tsx")
+  const outerPaths = outpostRoads(layout, crossingLand.width, crossingLand.height, crossingLand.offset)
+  for (const d of outerPaths) {
+    need(!/[HV]-?\d/.test(d), `Outer lane should not end with a straight H/V segment into a city: ${d}`)
+  }
+}
+
+// =========================================================================
+// 5. CSS and source hygiene (world-map.css, world-map.tsx, citadel.tsx, road-surface.tsx)
 // =========================================================================
 
 {
@@ -524,7 +637,7 @@ for (const tone of ["you", "run", "calm"] as const) {
   need(touchMatches.length === 1, `Expected touch-action: none once (on .atlas-stage), got ${touchMatches.length}`)
   need(/\.atlas-stage\s*\{[^}]*touch-action\s*:\s*none/.test(css), "touch-action: none must be on .atlas-stage")
 
-  // Every CSS rule mentioning --ask or gold must scope to [data-tone="you"] or [data-kind="needs"]
+  // The Cathedral also uses gold for waiting reviews, including during concurrent reviews.
   const strippedCss = css.replace(/\/\*[\s\S]*?\*\//g, "")
   for (const m of strippedCss.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
     const selList = m[1]!.trim()
@@ -533,13 +646,16 @@ for (const tone of ["you", "run", "calm"] as const) {
     for (const sel of selList.split(",")) {
       const s = sel.trim()
       need(
-        s.includes('[data-tone="you"]') || s.includes('[data-kind="needs"]'),
-        `world-map.css uses gold outside needs-you selector: "${s}"`,
+        s.includes('[data-tone="you"]') || s.includes('[data-kind="needs"]') ||
+          s === '.atlas-cathedral[data-tone="wait"]' || s === '.atlas-cathedral-cue[data-kind="waiting"]',
+        `world-map.css uses gold outside owner or Cathedral waiting cues: "${s}"`,
       )
     }
   }
 
-  for (const file of ["world-map.tsx", "world-map.css", "citadel.tsx"]) {
+  need(/\.atlas-roads[\s\S]*?pointer-events:\s*none/.test(css), "world-map.css must keep road and bridge layers noninteractive")
+
+  for (const file of ["world-map.tsx", "world-map.css", "citadel.tsx", "road-surface.tsx"]) {
     const src = readFileSync(join(atlasDir, file), "utf8")
     need(!src.includes("data-quest"), `src/web/atlas/${file} must never use data-quest`)
   }

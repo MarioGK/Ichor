@@ -14,7 +14,7 @@ export const orders = {
     const sid = one(x.id, SCHEDULE_IDS)
     const on = opt(x.on, flag)
     const tz = opt(x.tz, v => text(v, 80))
-    setSchedule({ id: sid, ...(on !== undefined && { on }), ...(tz !== undefined && { tz }), ...(x.when !== undefined && { when: x.when }) })
+    setSchedule({ id: sid, model: x.model, ...(on !== undefined && { on }), ...(tz !== undefined && { tz }), ...(x.when !== undefined && { when: x.when }) })
   },
   "schedule.run": async x => {
     const sid = parse(vRunScheduleId, x.id)

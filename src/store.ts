@@ -5,7 +5,8 @@
  */
 import { mkdirSync, existsSync, readFileSync } from "node:fs"
 import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sdk"
-import { loadPrivate, openPrivateStore, PRIVATE_COLLECTION, settledPrivate, takePrivateEvent } from "./private-store.ts"
+import { freshRead, missing, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
+import { loadPrivate, openPrivateStore, PRIVATE_COLLECTION, privateWritesPending, takePrivateEvent } from "./private-store.ts"
 import { deletedQuests } from "./deleted-quests.ts"
 import { rememberQuestNumber } from "./quest-numbers.ts"
 import { collections, kinds } from "./schema.ts"
@@ -27,10 +28,9 @@ const apiKey = secret("TS_KEY")
 export const terrascale = apiKey ? createClient({ url: process.env.TS_URL ?? "https://terrascale.tech", apiKey }) : undefined
 export const db: DatabaseClient | undefined = terrascale?.db(process.env.TS_DATABASE ?? "main")
 
-type Pending = { kind: Kind; id: string; json: string | null; rev: number }
-const pending = new Map<string, Pending>()
-let flushing = false
-
+const pending = writeQueue(failed => storageFailure("public", failed))
+const superseded = new Map<string, number>()
+const tombstones = new Set<string>()
 const maps = Object.fromEntries(kinds.map(k => [k, new Map()])) as unknown as { [K in Kind]: Map<string, Docs[K]> }
 const revs = new Map<string, number>()
 let last = 0
@@ -68,27 +68,21 @@ function preservePeople<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
   // Creation may seed legacy membership, but never grants or a revision.
   const { members, expected } = old ?? next
   const owners = old?.owners, expectedOwners = old?.expectedOwners, peopleRev = old?.peopleRev
-  if (members === next.members && expected === next.expected && expectedOwners === next.expectedOwners && owners === next.owners && peopleRev === next.peopleRev) return doc
-  return { ...next, members, expected, expectedOwners, owners, peopleRev } as Docs[K]
+  if (members === next.members && expected === next.expected && owners === next.owners && expectedOwners === next.expectedOwners && peopleRev === next.peopleRev) return doc
+  return { ...next, members, expected, owners, expectedOwners, peopleRev } as Docs[K]
 }
 
-export type OwnerInvitation = { inviteOwner: string } | { admitOwner: string }
+export type OwnerGrant = { invite: string } | { verifiedOwner: string }
 
 /** The one way to change who belongs to a God. Only `access.ts` uses it. */
 export function savePeople(project: string, members: string[], expected: string[], owners?: string[], expectedRev?: number,
-  invitation?: OwnerInvitation) {
+  grant?: OwnerGrant) {
   const old = maps.project.get(project)
   if (!old) return
   const rev = old.peopleRev ?? 0
-  if ((invitation || expectedRev !== undefined) && expectedRev !== rev) throw new Error("People have changed. Refresh and try again.")
+  if (expectedRev !== undefined && expectedRev !== rev) throw new Error("People have changed. Refresh and try again.")
 
-  // Only an explicit invitation may add a grant across a break in membership.
-  const pending = new Set(old.expectedOwners?.filter(email => old.expected?.includes(email) && expected.includes(email)))
-  if (invitation && "inviteOwner" in invitation) {
-    const email = invitation.inviteOwner
-    if (!expected.includes(email) || old.expected?.includes(email)) throw new Error("Choose a new invitation.")
-    pending.add(email)
-  }
+  // A grant requires uninterrupted membership, including when an invitation is accepted.
   // A project Owner may since have become global. Keeping that grant is not a new appointment.
   const retained = (id: string) => old.members?.includes(id) && members.includes(id) && id !== "owner"
     && (old.owners?.includes(id) || maps.user.get(id)?.role !== "owner")
@@ -96,22 +90,29 @@ export function savePeople(project: string, members: string[], expected: string[
     throw new Error("Only existing members can become project Owners.")
   }
   const grants = [...new Set((owners ?? old.owners ?? []).filter(retained))]
-  if (invitation && "admitOwner" in invitation) {
-    const id = invitation.admitOwner
-    if (!members.includes(id) || old.members?.includes(id) || id === "owner" || maps.user.get(id)?.role !== "guest") {
-      throw new Error("Choose a new member.")
+  // Like membership, a pending grant must survive continuously to carry forward.
+  const pendingOwners = (old.expectedOwners ?? []).filter(email => old.expected?.includes(email) && expected.includes(email))
+  if (grant) {
+    if (expectedRev === undefined) throw new Error("People have changed. Refresh and try again.")
+    if ("invite" in grant) {
+      if (!expected.includes(grant.invite)) throw new Error("Choose a pending invitation.")
+      if (!pendingOwners.includes(grant.invite)) pendingOwners.push(grant.invite)
+    } else {
+      // Only an explicit verified invitation can add a member and grant a role in one write.
+      const id = grant.verifiedOwner
+      if (!members.includes(id) || id === "owner" || maps.user.get(id)?.role !== "guest") throw new Error("Choose a verified account.")
+      if (!grants.includes(id)) grants.push(id)
     }
-    grants.push(id)
   }
   const same = (before: string[] | undefined, after: string[]) =>
     (before?.length ?? 0) === after.length && after.every((id, i) => before?.[i] === id)
   const sameOwners = (old.owners?.length ?? 0) === grants.length && grants.every(id => old.owners?.includes(id))
-  if (same(old.members, members) && same(old.expected, expected) && sameOwners && same(old.expectedOwners, [...pending])) return old
+  if (same(old.members, members) && same(old.expected, expected) && sameOwners && same(old.expectedOwners, pendingOwners)) return old
   return keep("project", {
     ...old,
     members: members.length ? [...members] : undefined,
     expected: expected.length ? [...expected] : undefined,
-    expectedOwners: pending.size ? [...pending] : undefined,
+    expectedOwners: pendingOwners.length ? pendingOwners : undefined,
     owners: grants.length ? grants : undefined,
     peopleRev: rev + 1,
   })
@@ -125,7 +126,7 @@ function deleted(kind: Kind, doc: { id: string; quest?: unknown }) {
 function keep<K extends Kind>(kind: K, doc: Docs[K]) {
   if (deleted(kind, doc)) return doc
   maps[kind].set(doc.id, doc)
-  write(kind, doc.id, JSON.stringify(doc))
+  write(kind, doc.id, doc)
   tell({ kind, doc } as Change)
   return doc
 }
@@ -135,7 +136,7 @@ export function saveQuiet<K extends Kind>(kind: K, doc: Docs[K]) {
   if (deleted(kind, doc)) return doc
   doc = preservePeople(kind, doc)
   maps[kind].set(doc.id, doc)
-  write(kind, doc.id, JSON.stringify(doc))
+  write(kind, doc.id, doc)
   return doc
 }
 
@@ -148,18 +149,38 @@ export function show<K extends Kind>(kind: K, doc: Docs[K]) {
   return doc
 }
 
+/** Keep the room until the references moved in this synchronous pass are durable. */
+export function beginRoomMove(id: string) {
+  const since = last
+  return () => erase("room", id, since)
+}
+
 export function remove(kind: Kind, id: string) {
-  if (kind === "quest") rememberQuestNumber(maps.quest.get(id)?.n)
+  erase(kind, id)
+}
+
+function erase(kind: Kind, id: string, after?: number) {
+  if (kind === "quest") rememberQuestNumber(maps.quest.get(id))
   if (!maps[kind].delete(id)) return
-  write(kind, id, null)
+  write(kind, id, null, after)
   tell({ kind, gone: id })
 }
 
-function write(kind: Kind, id: string, json: string | null) {
+function write(kind: Kind, id: string, doc: Docs[Kind] | null, after?: number) {
   const key = `${kind} ${id}`
   const rev = newRev()
+  const base = tombstones.has(key) ? undefined : revs.get(key)
   revs.set(key, rev)
-  if (db) { pending.set(key, { kind, id, json, rev }); wake() }
+  if (doc === null) tombstones.add(key)
+  else tombstones.delete(key)
+  if (db) pending.enqueue({
+    key, collection: collections[kind].name, id, rev,
+    json: doc === null ? null : JSON.stringify({ ...doc, id: undefined, rev }),
+    newer(data) {
+      superseded.set(key, Number(data.rev))
+      take(kind, id, data)
+    },
+  }, base, after)
 }
 
 // UUIDs of version 7 begin with the time, so the end is what keeps two of the same moment apart.
@@ -168,10 +189,17 @@ export const newId = () => { const x = Bun.randomUUIDv7().replaceAll("-", ""); r
 // --- TerraScale ---
 
 export const state: { kind: "memory" | "terrascale"; ok: boolean; why?: string } = { kind: db ? "terrascale" : "memory", ok: !db }
-let wake = () => {}
+const failures = new Set<string>()
+export function storageFailure(store: "public" | "private", failed: boolean) {
+  if (failed) {
+    failures.add(store)
+    console.error("TerraScale has unconfirmed writes in the", store, "store.")
+  } else failures.delete(store)
+  state.ok = !failures.size
+  state.why = state.ok ? undefined : "TerraScale has unconfirmed writes."
+}
 const wrong = (e: SdkError) => `${e.code}: ${e.message}`
 
-const forStorage = (json: string, rev: number) => { const { id: _, ...data } = JSON.parse(json); return { ...data, rev } }
 /** Declared fields without a value come back as null. */
 function fromStorage(id: string, data: Record<string, unknown>) {
   const { rev, ...rest } = data
@@ -182,9 +210,12 @@ function fromStorage(id: string, data: Record<string, unknown>) {
 /** Takes a document that came from TerraScale, unless this process knows something newer. */
 function take(kind: Kind, id: string, data: Record<string, unknown>) {
   const key = `${kind} ${id}`, { rev, doc } = fromStorage(id, data)
-  if (rev <= (revs.get(key) ?? 0) || pending.has(key)) return
-  if (deleted(kind, doc)) { write(kind, id, null); return }
+  if (!Number.isSafeInteger(rev) || rev <= (revs.get(key) ?? 0)) return
+  if (pending.has(key)) return pending.changed(key)
+  last = Math.max(last, rev)
   revs.set(key, rev)
+  tombstones.delete(key)
+  if (deleted(kind, doc)) { write(kind, id, null); return }
   ;(maps[kind] as Map<string, unknown>).set(id, doc)
   tell({ kind, doc } as unknown as Change)
 }
@@ -193,55 +224,13 @@ function take(kind: Kind, id: string, data: Record<string, unknown>) {
  * barrier, never permission to submit. The caller rechecks the saved identity. */
 export async function confirmWrite(kind: Kind, id: string) {
   const key = `${kind} ${id}`, deadline = Date.now() + 15_000
+  const revision = revs.get(key)
   while (pending.has(key)) {
     if (Date.now() >= deadline) throw new Error("Waiting for storage to confirm the worker start.")
     await Bun.sleep(10)
   }
-}
-
-function sentIfSame(x: Pending) {
-  const key = `${x.kind} ${x.id}`, cur = pending.get(key)
-  if (cur && cur.rev === x.rev) pending.delete(key)
-}
-
-async function flush() {
-  if (!db) return
-  for (;;) {
-    if (!pending.size) { state.ok = true; state.why = undefined; await new Promise<void>(done => { wake = done }); wake = () => {}; await Bun.sleep(15); continue }
-    const rows = [...pending.values()].sort((a, b) => a.rev - b.rev).slice(0, 200)
-    // A request holds at most 2 MiB.
-    let size = 0
-    const batch = rows.filter((r, i) => (size += r.json?.length ?? 100) < 1_000_000 || i === 0)
-    const one = async (part: Pending[]) => {
-      const puts = part.filter(r => r.json !== null)
-      if (puts.length) {
-        const r = await db.transaction(t => { for (const x of puts) t.upsert(collections[x.kind].name, x.id, forStorage(x.json!, x.rev)) })
-        if (!r.ok) return r.error
-        for (const x of puts) sentIfSame(x)
-      }
-      for (const x of part) if (x.json === null) {
-        const r = await db.collection(collections[x.kind].name).delete(x.id)
-        if (!r.ok && r.error.status !== 404) return r.error
-        sentIfSame(x)
-      }
-    }
-    flushing = true
-    let error: SdkError | undefined
-    try {
-      error = await one(batch)
-      // One document that TerraScale refuses must not hold up the others.
-      if (error && error.kind === "http" && !error.retryable && batch.length > 1) {
-        let lastErr: SdkError | undefined
-        for (const r of batch) {
-          const e = await one([r])
-          if (e) lastErr = e
-        }
-        error = lastErr
-      }
-    } finally {
-      flushing = false
-    }
-    if (error) { state.ok = false; state.why = wrong(error); console.error("TerraScale took not everything:", state.why); await Bun.sleep(error.retryable ? 1_000 : 10_000) }
+  if (Date.now() >= deadline || (revision !== undefined && (superseded.get(key) ?? 0) >= revision)) {
+    throw new Error("Storage did not confirm the worker start.")
   }
 }
 
@@ -255,30 +244,39 @@ async function follow() {
       if (e.collection === PRIVATE_COLLECTION) { takePrivateEvent(e); continue }
       const kind = kindOf.get(e.collection), id = e.documentId
       if (!kind || !id) continue
-      if (e.eventType === "delete") { if (!pending.has(`${kind} ${id}`)) forget(kind, id) }
-      else if (e.document) take(kind, id, e.document)
-      else { const r = await db.collection(e.collection).get(id); if (r.ok) take(kind, id, r.data.data) }
+      if (e.eventType !== "delete" && e.document) { take(kind, id, e.document); continue }
+      // A late delete event has no revision. Verify it before removing a recreation.
+      const key = `${kind} ${id}`, before = revs.get(key)
+      if (pending.has(key)) {
+        if (!tombstones.has(key) || e.eventType !== "delete") pending.changed(key)
+        continue
+      }
+      const r = await db.collection(e.collection).get(id, freshRead)
+      if (pending.has(key) || revs.get(key) !== before) continue
+      if (r.ok) take(kind, id, r.data.data)
+      else if (missing(r.error)) forget(kind, id)
     }
     if (sub.error) console.error("The live connection to TerraScale ended:", wrong(sub.error))
     await Bun.sleep(2_000)
   }
 }
 function forget(kind: Kind, id: string) {
-  if (kind === "quest") rememberQuestNumber(maps.quest.get(id)?.n)
+  if (kind === "quest") rememberQuestNumber(maps.quest.get(id))
   if (!maps[kind].delete(id)) return
   revs.delete(`${kind} ${id}`)
   tell({ kind, gone: id })
 }
 
 async function load(kind: Kind) {
-  const seen = new Set<string>(), began = last
+  const seen = new Set<string>(), began = last, writing = pending.keys()
   for await (const r of db!.collection(collections[kind].name).query().limit(500).includeTotal(false).streamItems()) {
     if (!r.ok) throw new Error(`TerraScale does not give ${collections[kind].name}: ${wrong(r.error)}`)
     seen.add(r.data.id)
-    take(kind, r.data.id, r.data.data)
+    const key = `${kind} ${r.data.id}`
+    if (!writing.has(key) || pending.has(key)) take(kind, r.data.id, r.data.data)
   }
   // What was removed meanwhile, but not what was made here since.
-  for (const id of maps[kind].keys()) if (!seen.has(id) && !pending.has(`${kind} ${id}`) && (revs.get(`${kind} ${id}`) ?? 0) <= began) forget(kind, id)
+  for (const id of maps[kind].keys()) if (!seen.has(id) && !writing.has(`${kind} ${id}`) && !pending.has(`${kind} ${id}`) && (revs.get(`${kind} ${id}`) ?? 0) <= began) forget(kind, id)
 }
 
 /** Before anything else runs: the collections exist, and every document is here. */
@@ -296,13 +294,26 @@ export async function openStore() {
   for (const kind of ["task", "quest"] as const) {
     for (const doc of all(kind)) if (deleted(kind, doc)) remove(kind, doc.id)
   }
-  state.ok = true
-  void flush()
+  state.ok = !failures.size
+  pending.start(terraStorage(db))
   void follow()
 }
 /** Waits until TerraScale has everything, for a clean end. */
 export async function settled(ms = 5_000) {
-  const end = Date.now() + ms
-  while (db && (pending.size > 0 || flushing) && Date.now() < end) await Bun.sleep(20)
-  await settledPrivate(Math.max(0, end - Date.now()))
+  if (db) await waitForWrites(() => pending.size > 0 || privateWritesPending(), ms)
+}
+
+/** Standalone diagnostics only. No collection creation, deletion replay, listeners or writes. */
+export async function readWorkerStore() {
+  if (!db) throw new Error("Worker inspection requires the persistent store.")
+  for (const kind of ["project", "quest", "task", "routine", "server"] as const) {
+    const rows = new Map<string, unknown>()
+    for await (const r of db.collection(collections[kind].name).query().limit(500).includeTotal(false).streamItems()) {
+      if (!r.ok) throw new Error("Worker records unavailable.")
+      rows.set(r.data.id, fromStorage(r.data.id, r.data.data).doc)
+    }
+    const map = maps[kind] as Map<string, unknown>
+    map.clear()
+    for (const [id, doc] of rows) map.set(id, doc)
+  }
 }

@@ -18,6 +18,13 @@ const sound = liveCandidates(neon, false, true, true, catalog, flags, maker)
 const words = liveCandidates(opus, false, false, true, catalog, flags, maker)
 assert.deepEqual(sound, [relay])
 assert.deepEqual(words, [opus, codex])
+const unrelated = "opencode/cliproxy/gemini-unlisted"
+const other = { ...catalog.models[1]!, key: unrelated }
+for (const entry of [{ can: false }, { can: true, until: Date.now() + 60_000 }]) {
+  const blocked = { ...catalog, models: [other, { ...catalog.models[1]!, servers: [{ id: "local", ...entry }] }] }
+  assert.deepEqual(liveCandidates(neon, false, true, true, blocked, flags, maker), [],
+    "Neither an unavailable mapped route nor an arbitrary relay can run the sound probe")
+}
 assert.deepEqual(liveCandidates(neon, true, true, true, catalog, flags, maker), [neon])
 const cold: ModelList = { at: 0, servers: [], models: [] }
 assert.deepEqual(liveCandidates(neon, false, true, true, cold, flags, maker), [relay])

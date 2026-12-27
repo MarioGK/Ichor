@@ -117,6 +117,7 @@ These are the [server permission rules](../../src/rights.ts) for the live connec
 | `note.retry` | owner |  |  |
 | `older` | all |  |  |
 | `people.add` | projectOwner | project | `project`, `email`, `role`, `peopleRev` |
+| `people.inviteOwner` | owner |  |  |
 | `people.remove` | projectOwner | project | `project`, `user`, `peopleRev` |
 | `people.role` | owner |  |  |
 | `people.unadd` | projectOwner | project | `project`, `email`, `peopleRev` |
@@ -148,7 +149,6 @@ These are the [server permission rules](../../src/rights.ts) for the live connec
 | `skills.look` | owner |  |  |
 | `skills.take` | owner |  |  |
 | `skills.text` | owner |  |  |
-| `skills.where` | owner |  |  |
 | `suggestion` | owner |  |  |
 | `tavern` | member | project | `project`, `text` |
 | `teach` | owner |  |  |

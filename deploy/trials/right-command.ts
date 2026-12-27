@@ -38,4 +38,36 @@ export default async ({ scenario, need: must, json, byRole }: Trial) => {
     need(c.mainFile(p, "val.txt") === "new\n", "It must be on main.")
     need(!done.replanned && done.proofs?.length === 1 && done.proofs[0]!.what.run === RIGHT && done.proofs[0]!.state === "ok", `Only the right command proves it: ${JSON.stringify(done.proofs)}`)
   })
+
+  await scenario("a comparison repair stops copying the product onto the old checkout", async c => {
+    c.rawAnswers(true)
+    const run = "grep -qx indexed ledger.txt"
+    const p = c.project({ push: "alone" }, { "ledger.txt": "old\n" })
+    let repairs = 0, repairSaw = "", angelSaw = ""
+    c.agent(byRole({
+      leader: json({ summary: "Index ledger.", tasks: [{ n: 1, title: "Index ledger", brief: "Write indexed to ledger.txt",
+        role: "builder", proof: [{ run, before: true, files: ["ledger.txt"] }], files: ["ledger.txt"], after: [] }] }),
+      builder: t => {
+        if (t.message.includes("also passes on the code from before")) {
+          repairSaw = t.message
+          repairs++
+          return json({ done: true, summary: "Only the comparison was wrong.",
+            commands: [{ was: run, use: run, files: [], why: "ledger.txt is the product" }] })
+        }
+        t.write("ledger.txt", "indexed\n")
+        t.ship("Index ledger")
+        return json({ done: true, summary: "Indexed ledger." })
+      },
+      judge: t => {
+        angelSaw = t.message
+        return json({ passed: true, evidence: ["ledger.txt contains indexed"], findings: [] })
+      },
+    }))
+    const q = c.post(p, { title: "Index ledger", goal: "Write indexed to ledger.txt" })
+    const done = await c.waitFor(q.id, x => x.state === "delivered" || repairs > 1 || x.state === "stuck")
+    const proof = done.proofs?.find(pr => pr.what.run === run)
+    need(done.state === "delivered" && repairs === 1 && proof?.what.before && !proof.what.files?.length &&
+      proof.before?.code === 1 && proof.now?.code === 0 && proof.state === "ok", JSON.stringify(proof))
+    need(repairSaw.includes('"files":[]') && angelSaw.includes("ledger.txt is the product"), "Missing comparison instructions or audit")
+  })
 }

@@ -11,8 +11,8 @@ Open the workspace you want to share, then go to **Settings → People**. The gl
 3. If the address is wrong, cancel the pending invitation. If the person has already joined, remove their access instead.
 
 - **Members** can see who belongs to the workspace. They cannot see other people’s account emails, pending invitations or management controls.
-- **Project Owners** can see project roles and pending invitations, invite and remove Members, and cancel Member invitations. They cannot remove themselves, another Owner or the global owner.
-- **The global owner** can also see account emails and choose roles. Only the global owner can cancel a pending Owner invitation. A project Owner cannot replace it with a Member invitation.
+- **Project Owners** can see project roles and pending Member invitations. They can invite Members, cancel Member invitations and remove Members unless they have a pending Owner invitation. They cannot remove themselves, another Owner or the global owner.
+- **The global owner** can also see account emails and pending Owner invitations, and choose roles. Only the global owner can cancel a pending Owner invitation. A project Owner cannot replace it with a Member invitation.
 
 | Audience | What to expect |
 | --- | --- |
@@ -40,6 +40,8 @@ Reinviting a former Owner defaults to Member. To restore ownership, the global o
 ### How the server checks a role change
 
 The server checks each change against the current project. Invitations, cancellations and removals accept the current `peopleRev`. An Owner invitation requires it. With `people.add`, omitting `role` means Member. The server stores pending Owner addresses in `expectedOwners` until verified sign-in or cancellation. Older invitations without this field grant Member access.
+
+The global owner can also send `people.inviteOwner` with exactly `project`, `email` and the current `peopleRev`. This can upgrade a pending Member invitation or promote a verified Member. A current verified session adds the account to both `members` and `owners` immediately. Otherwise the address stays in `expected` and the global owner’s private `expectedOwners` list until [verified sign-in](../../src/auth.ts). Pending invitations give no extra access. Only the global owner can cancel an Owner invitation with `people.unadd` (project and email). See the [invitation checks](../../deploy/tests/project-owner-invite.ts) and [restart checks](../../deploy/tests/store.ts).
 
 The `people.role` order takes exactly the workspace ID (`project`), an existing Member’s account ID (`user`), `role` (`owner` or `member`) and the current `peopleRev` (a nonnegative safe integer). The server checks the global owner’s authority and rejects a stale revision. Missing `owners` and `peopleRev` values mean an empty list and revision zero.
 

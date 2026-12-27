@@ -102,6 +102,15 @@ const servers: Server[] = [
   },
 ]
 
+{
+  const owned = servers[0]!
+  const rental: Server = { id: "a37-example", ssh: null, on: true, rented: { instance: "example", state: "awake", made: NOW } }
+  const cards = (rows: Server[]) => renderToStaticMarkup(createElement(Servers, { live: makeServersFixture(rows), tasks: [], now: NOW }))
+  const mixed = cards([rental, owned])
+  const line = 'class="sv-rental-divider"'
+  need(mixed.includes(line) && mixed.indexOf(cardFor(mixed, owned.id)) < mixed.indexOf(line) && mixed.indexOf(line) < mixed.indexOf(cardFor(mixed, rental.id)), "Missing divider between owned and rented machines")
+  for (const rows of [[rental], [owned], []]) need(!cards(rows).includes(line), "Only divide two visible groups")
+}
 const html = renderToStaticMarkup(createElement(Servers, { live: makeServersFixture(servers), tasks: [], now: NOW }))
 
 {
