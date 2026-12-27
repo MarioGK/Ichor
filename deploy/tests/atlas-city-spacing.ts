@@ -13,8 +13,8 @@ import { skyline } from "../../src/web/atlas/sky.ts"
 type Card = { box: Box; art: Box; font: number }
 type Stage = { width: number; height: number }
 
-function fixture(cities: number) {
-  const input = { ...madeUpWorld({ cities, quests: cities * 8 }), messages: [], now: NOW }
+function fixture(cities: number, quests = cities * 8) {
+  const input = { ...madeUpWorld({ cities, quests }), messages: [], now: NOW }
   const scope = counts({ ...input, projects: [input.project] }).forProject(input.project.id)
   const model = atlasModel({ ...input, sending: [] })
   const world = worldModel({ ...input, scope, model })
@@ -99,6 +99,26 @@ function compare(world: WorldModel, stage: Stage, name: string) {
     assert.ok(b.y*z + cam.y >= -.01 && (b.y+b.h)*z + cam.y <= view.height + .01, label)
   }
   return layout.cities.map(c => [c.id, c.box])
+}
+
+// Inspect the opening frame before showBox can hide a clipped outer column.
+for (const count of [8, 20]) {
+  const world = fixture(count, 150)
+  for (const height of [393, 414, 558]) {
+    const stage = { width: 360, height }
+    const original = worldLayout(world, stage)
+    assert.ok(original.whole, "fixture must fit before spacing")
+    const layout = landmarkLayout(world, stage)
+    const { x, y, z } = layout.fit
+    console.log("Opening frame", count, stage, layout.width, layout.height, layout.fit)
+    assert.ok(layout.whole, count + " cities must still open whole at 360x" + height)
+    if (layout.citadel.art.y >= 0) assert.equal(z, original.fit.z)
+    for (const card of [layout.citadel, ...layout.cities]) {
+      const b = bounds(card)
+      assert.ok(x + b.x*z >= 0 && x + (b.x+b.w)*z <= stage.width, "clipped column")
+      assert.ok(y + b.y*z >= 0 && y + (b.y+b.h)*z <= height - CONTROLS_H, "clipped row")
+    }
+  }
 }
 
 const ordinary = fixture(4), crowded = fixture(20)

@@ -897,10 +897,10 @@ function rowHeights(plan: PlanAttempt, availH: number, whole: boolean) {
 }
 
 function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: boolean, spread: boolean): WorldLayout {
-  const { size, zTarget, padX, padY, colW, maxAbsRow, rowCount } = plan
-  const { gapX, gapY } = spread ? gridSpacing(plan) : plan
-  const worldW = plan.worldW + 2 * (gapX - plan.gapX)
+  const { size, zTarget, colW, maxAbsRow, rowCount } = plan
   const rowH = rowHeights(plan, availH, whole)
+  const { gapX, gapY, padX, padY } = spread ? gridSpacing(plan, rowH, availH, whole) : plan
+  const worldW = 2 * padX + 3 * colW + 2 * gapX
 
   // Compute Y offsets for each row.
   const rowY = new Array<number>(rowCount)
@@ -951,8 +951,6 @@ function finalizePlan(plan: PlanAttempt, stageW: number, availH: number, whole: 
     roads.push({ id: mc.city.id, d, tone: mc.city.tone })
   }
 
-  // A larger grid can need panning even when its measured cards fit whole.
-  if (spread && (worldW * zTarget > stageW || worldH * zTarget > availH)) whole = false
   // Compute initial camera transform `fit`.
   let fit: { x: number; y: number; z: number }
   if (whole) {
