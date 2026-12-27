@@ -390,6 +390,8 @@ export type Message = {
   media?: string[]
   /** Server-accepted targeted answer to a shared God question, independent of later role changes. */
   projectAnswerTo?: string
+  /** Server-validated human attribution for an accepted reply that resolved a God question. */
+  conversationAnswer?: { name: string; role: "global-owner" | "project-owner" | "member" }
   /** What this message answers to. */
   re?: ReplyRef
   /** Cited passages attached to this message. */

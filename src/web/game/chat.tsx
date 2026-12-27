@@ -102,6 +102,38 @@ export type MessageProps = {
   onOpenReply?: (re: ReplyRef, viaKeyboard?: boolean) => void
 }
 
+type ConversationAnswerRole = NonNullable<MessageDoc["conversationAnswer"]>["role"]
+type ConversationAnswerView = { name: string; role: ConversationAnswerRole; roleLabel: string }
+
+const CONVERSATION_ANSWER_ROLES: Record<ConversationAnswerRole, string> = {
+  "global-owner": "Global owner",
+  "project-owner": "Project Owner",
+  member: "Member",
+}
+
+function conversationAnswerOf(m: MessageDoc, god: boolean, fromProject: boolean): ConversationAnswerView | undefined {
+  if (god || fromProject || m.todo || m.habit || m.wake) return undefined
+  const raw = m.conversationAnswer
+  if (!raw || typeof raw.name !== "string") return undefined
+  const name = raw.name.trim()
+  if (!name) return undefined
+  const roleLabel = CONVERSATION_ANSWER_ROLES[raw.role]
+  if (!roleLabel) return undefined
+  return { name, role: raw.role, roleLabel }
+}
+
+function ConversationAnswerMeta({ answer }: { answer: ConversationAnswerView }) {
+  return (
+    <span className="gchat-msg-answer" data-conversation-answer={answer.role}>
+      <b className="gchat-msg-answer-name">{answer.name}</b>
+      <span aria-hidden="true"> · </span>
+      <span className="gchat-msg-answer-role">{answer.roleLabel}</span>
+      <span aria-hidden="true"> · </span>
+      <span className="gchat-msg-answer-action">Answered</span>
+    </span>
+  )
+}
+
 export const Message = memo(function Message({
   m,
   users,
@@ -134,6 +166,13 @@ export const Message = memo(function Message({
   const user = god ? undefined : users.find(u => u.id === m.by)
   const fromProject = projects.find(p => p.id === m.by)
   const mine = !fromProject && isMine(m, meId, users)
+  const answer = conversationAnswerOf(m, god, !!fromProject)
+  const hasMetaOutcome = !!(
+    m.habit
+    || m.state === "failed"
+    || m.note === "open"
+    || (m.became && !(answer && m.became.kind === "answer"))
+  )
   const author = fromProject ? `The God of ${fromProject.name}` : god ? "God" : user?.name ?? "Somebody"
   const quest = m.quest ? quests.find(q => q.id === m.quest && q.project === m.project) : undefined
   const agentQuestion = m.question && quest && (!quest.may || projects.some(p => p.id === quest.project && p.projectOwner)) ? quest.questions?.find(x => x.id === m.question) : undefined
@@ -183,7 +222,8 @@ export const Message = memo(function Message({
   }
 
   const isFolded = canToggle && !expanded
-  const showAuthor = !mine && (!follows || isAsk || !!notice)
+  const showAuthor = !mine && (!follows || isAsk || !!notice || !!answer)
+  const answerDateTime = answer && Number.isFinite(m.at) ? new Date(m.at).toISOString() : undefined
   const msgCite = !m.suggest && m.text
     ? citeAttr({ message: m.id, sourceAt: m.at, project: m.project, where: mine ? "You" : author, from: god ? "god" : "you" })
     : {}
@@ -193,7 +233,7 @@ export const Message = memo(function Message({
     <div
       className="gchat-msg"
       data-from={mine ? "me" : god || fromProject ? "god" : "them"}
-      data-follows={follows && !isAsk && !notice ? "true" : undefined}
+      data-follows={follows && !isAsk && !notice && !answer ? "true" : undefined}
       data-asks={isAsk ? "true" : undefined}
       data-notice={notice?.kind}
       data-needs-answer={needsAnswer ? "true" : undefined}
@@ -203,8 +243,8 @@ export const Message = memo(function Message({
           {god || fromProject
             ? <SigilFrame src={mark} kind="workspace" tone={needsAnswer ? "you" : "run"} size={22} />
             : <SigilFrame sigil={hashSigil(user?.id ?? m.by ?? "person")} kind="person" tone="calm" size={22} />}
-          <b>{author}</b>
-          <time className="gchat-msg-time">{clock(m.at)}</time>
+          {answer ? <ConversationAnswerMeta answer={answer} /> : <b>{author}</b>}
+          <time className="gchat-msg-time" dateTime={answerDateTime}>{clock(m.at)}</time>
         </p>
       )}
       {m.re && (
@@ -306,15 +346,16 @@ export const Message = memo(function Message({
       )}
       {mine && (
         <p className="gchat-msg-meta">
-          <time className="gchat-msg-time">{clock(m.at)}</time>
+          {answer && <ConversationAnswerMeta answer={answer} />}
+          <time className="gchat-msg-time" dateTime={answerDateTime}>{clock(m.at)}</time>
           {m.habit && <Tag tone="calm" size="sm" shape="none">Routine</Tag>}
-          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} mine={mine} />
+          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} mine={mine} hideAnswered={!!answer} />
         </p>
       )}
-      {!mine && !god && (m.note || m.became || m.state === "failed") && (
+      {!mine && !god && hasMetaOutcome && (
         <p className="gchat-msg-meta">
           {m.habit && <Tag tone="calm" size="sm" shape="none">Routine</Tag>}
-          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} mine={mine} />
+          <MessageOutcome m={m} projects={projects} quests={quests} guest={guest} reading={reading} mine={mine} hideAnswered={!!answer} />
         </p>
       )}
       {god && ((notice ? (!guest && !!linkedQuest) : (!agentQuestion && !!quest)) || (!guest && inside && m.turn && m.project)) && (
