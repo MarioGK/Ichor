@@ -290,6 +290,8 @@ try {
   await until("A supported model did not get a rental.", () => rented().some(s => s.rented?.state === "awake"))
   servers.forgetWaiting("a")
   load()
+  const local = servers.place(mine, "upcoming", "codex/compatible", s => !!s.rented)
+  need("id" in local && local.id === "own", "Skipped compatible owned capacity.")
   const paid = servers.place(mine, "upcoming", "codex/compatible", s => !!s.rented)
   need("id" in paid && paid.id === one().id, "Ignored an already paid compatible server.")
   const local = servers.place(mine, "upcoming", "codex/compatible", () => true)
