@@ -32,6 +32,7 @@ try {
   const { probe } = await import("../../src/going.ts")
   const { trying } = await import("../../src/tryout.ts")
   const { byAgent } = await import("../../src/servers.ts")
+  const { isWakeActive, wakeNoteId } = await import("../../src/stuck.ts")
   const { save, get, all } = await import("../../src/store.ts")
   const p = save("project", { live: "https://example.invalid/version",
     id: "delivery", name: "Delivery", url: bare, branch: "main", rule: "any", servers: [], push: "ask",
@@ -112,7 +113,8 @@ try {
     events: [{ what: "pushing", at: old }, { what: "step", step: "send", at: old }, { what: "stuck", cause: "send", at: old + 1 }],
   }
   const a = quest(19, { ...stuck, tip: first, base, tested }), b = quest(26, { ...send, tested })
-  save("message", { id: "wake", project: p.id, from: "you", text: "Check", at, note: "open", wake: { quest: a.id, n: 1 } })
+  const wake = save("message", { id: wakeNoteId(a.id, 1), project: p.id, from: "you", text: "Check", at, note: "open", wake: { quest: a.id, n: 1 } })
+  assert.ok(isWakeActive(wake))
   const failed = quest(30, { ...send, commit: side })
   const blocked = [
     failed, quest(31, { ...stuck, undo: { state: "taken", at } }), quest(32, { ...stuck, broke: { saw: ["Broken"], at } }),
@@ -137,7 +139,7 @@ try {
   assert.equal(current(a).tip, first)
   assert.equal(current(b).tip, release)
   assert.equal(current(b).base, base)
-  assert.equal(get("message", "wake")?.note, "done")
+  assert.equal(get("message", wake.id)?.note, "done")
   assert.equal(requests - before, 1)
   assert.equal(pages, 2)
   for (const q of blocked) assert.equal(current(q).state, "stuck")
