@@ -169,7 +169,12 @@ export function partyLayout(
     if (old !== undefined && runs.some(run => old >= run[0]!.distance && old <= run.at(-1)!.distance &&
         place(at(run, old), run))) continue
     pending.push(() => {
-      const ideal = leg ? 100 * checkpoint : 16 + 68 * checkpoint
+      // Measure progress between the first and last clear leader positions.
+      // The smaller companion footprint can reach farther into either gate.
+      const samples = leg ? runs.flat() : []
+      const first = samples.find(s => clear(s.box))?.distance ?? 0
+      const last = samples.findLast(s => clear(s.box))?.distance ?? 100
+      const ideal = leg ? first + (last - first) * checkpoint : 16 + 68 * checkpoint
       const candidates = runs.flatMap(run => {
         const start = run[0]!.distance, end = run.at(-1)!.distance
         // Preserve 16–84% on open roads and compress the journey at obstructed gates.
