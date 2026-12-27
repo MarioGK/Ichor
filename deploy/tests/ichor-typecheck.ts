@@ -16,10 +16,11 @@ if (!mode) {
 }
 assert(["sha256", "sha1", "--sha256-positive", "--candidate"].includes(mode))
 const format = mode === "--sha256-positive" ? "sha256" : mode
-const home = mkdtempSync("/tmp/ichor-tsc-")
+const home = mkdtempSync(join(mode === "--candidate" ? process.env.HOME! : "/tmp", "ichor-tsc-"))
 const repo = mode === "--candidate" ? join(import.meta.dir, "../..") : join(home, format)
+const origin = mode === "--candidate" ? join(home, "candidate.git") : repo
 process.env.BUN_INSTALL_CACHE_DIR ??= join(process.env.HOME!, ".bun/install/cache")
-Object.assign(process.env, { HOME: home, ICHOR_HOME: home, ICHOR_REPO: repo, ICHOR_TEST: "1", T3CODE_HOME: join(home, "t3") })
+Object.assign(process.env, { HOME: home, ICHOR_HOME: home, ICHOR_REPO: origin, ICHOR_TEST: "1", T3CODE_HOME: join(home, "t3") })
 for (const key of ["TS_KEY", "TS_KEY_FILE", "FILES", "BASES", "CHECK_FILES", "TRIAL_SCAN", "ICHOR_RENTED"]) delete process.env[key]
 
 try {
@@ -28,18 +29,22 @@ try {
   const { save } = await import("../../src/store.ts")
   const { read } = await import("../../src/media.ts")
   const { byAgent } = await import("../../src/servers.ts")
-  const p = save("project", { id: `compiler-${format}-${crypto.randomUUID()}`, name: "Ichor", url: repo, branch: "main", rule: "any", servers: [], push: "ask",
+  const p = save("project", { id: `compiler-${format}-${crypto.randomUUID()}`, name: "Ichor", url: origin, branch: "main", rule: "any", servers: [], push: "ask",
     models: { god: "", leader: "", party: "", judge: "", helper: "" } })
   const on = save("server", { id: "local", ssh: null, on: true })
   const run = "bun x tsc --noEmit"
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim()
-  assert(needs(p) && !needs({ ...p, url: repo + "-other" }))
+  assert(needs(p) && !needs({ ...p, url: origin + "-other" }))
   const original = byAgent.run
   try {
     // A login shell can reset HOME. Export it inside the shell, then fall through
     // to the real local worker (including its bare clone and detached worktrees).
     byAgent.run = async (_, __, env) => {
       env.HOME = home
+      if (mode === "--candidate") {
+        env.BUN_INSTALL_CACHE_DIR = process.env.BUN_INSTALL_CACHE_DIR!
+        console.log("candidate worker", env.CMD ? "compile" : "prepare", new Date().toISOString())
+      }
       return undefined
     }
     await exercise()
@@ -83,6 +88,10 @@ try {
     }
     if (mode === "--candidate") {
       const ref = head()
+      // The outer proof is a detached worktree. Give the nested worker just its
+      // exact commit, without cloning every quest and the entire shared history.
+      git("init", "--bare", "-q", "-b", "main", `--object-format=${git("rev-parse", "--show-object-format")}`, origin)
+      git("-C", origin, "fetch", "--depth=1", "--no-tags", repo, `${ref[0]}:refs/heads/main`)
       await passed(ref)
       assert.deepEqual(head(), ref)
       return
