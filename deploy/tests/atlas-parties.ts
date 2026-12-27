@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
 import { CONTROLS_H, worldModel, worldLayout, type Box, type WorldLayout } from "../../src/web/atlas/cities.ts"
 import { atlasModel } from "../../src/web/atlas/model.ts"
 import { counts } from "../../src/web/counts.ts"
@@ -183,3 +184,142 @@ const all = dense.cities.flatMap(c => c.parties.map(p => ({ id: p.id, cityId: c.
 const results = verify(roadNetwork(grid, territory(grid, dense.citadel.delivered), [], []).layout, all)
 assert.ok([...results.values()].some(p => p.overflow))
 console.log("Atlas parties keep their feet on city roads, clear landmarks and retain stable targets or overflow.")
+
+// Regression image 01a2b52277c6eb6fd05045e7, 1325 × 840. The parties above
+// Scheduling and General had left both roads. Check the whole painted network,
+// including the two distinct Citadel exits, before looking at any placements.
+assert.ok(existsSync(new URL("../../src/web/atlas/party-routes.ts", import.meta.url)),
+  "Missing multi-leg routing from city gates to the Cathedral and back to the Citadel")
+const { journeyPath } = await import("../../src/web/atlas/party-routes.ts")
+const { worldRoadNetwork } = await import("../../src/web/atlas/world-map.tsx")
+const { cathedralGate } = await import("../../src/web/atlas/cathedral.tsx")
+const { riverField } = await import("../../src/web/atlas/river-field.ts")
+type Point = { x: number; y: number }
+const distance = (a: Point, b: Point) => Math.hypot(a.x-b.x, a.y-b.y)
+const near = (a: Point, b: Point) => distance(a,b) < .001
+
+// Compare oriented edges against SVG commands, independent of the planner.
+// A chord, reversed control handles or a hidden second move fails this check.
+function edges(d: string) {
+  const commands = Array.from(d.matchAll(/([MLC])([^MLC]*)/g))
+  assert.equal(commands.filter(m => m[1] === "M").length, 1)
+  const nodes = commands.map(m => m[2]!.trim().split(/[ ,]+/).map(Number))
+  return nodes.slice(1).map((n,i) => [...nodes[i]!.slice(-2), ...n])
+}
+function backwards(edge: number[]) {
+  const result: number[] = []
+  for (let i = edge.length-2; i >= 0; i -= 2) result.push(edge[i]!, edge[i+1]!)
+  return result
+}
+function foot(d: string, slot: number) {
+  const path = roadPoints(d)
+  const lengths = path.map((p,i) => i ? distance(p,path[i-1]!) : 0)
+  let remaining = lengths.reduce((a,b) => a+b,0)*slot/100
+  for (let i = 1; i < path.length; i++) {
+    const size = lengths[i]!
+    if (size && remaining <= size) {
+      const a = path[i-1]!, b = path[i]!
+      return { x: a.x+(b.x-a.x)*remaining/size, y: a.y+(b.y-a.y)*remaining/size }
+    }
+    remaining -= size
+  }
+  return path.at(-1)!
+}
+const legs = ["outbound", "review", "repair", "home"] as const
+let wetFeet = 0
+for (const [width,height,count] of [[1325,840,2],[360,640,20],[390,558,3],[1440,844,6]] as const) {
+  const cities = dense.cities.slice(0,count).map((c,i) => ({ ...c, slot: width === 1325 && i ? 11 : i }))
+  const raw = landmarkLayout({ ...dense, cities }, { width, height })
+  const land = territory(raw, dense.citadel.delivered)
+  const network = worldRoadNetwork(raw, land)
+  const { layout, cathedral, links, bridges } = network
+  const entrance = links.at(-1)!
+  const gate = cathedralGate(cathedral)
+  const painted = new Set<string>()
+  for (const d of [...layout.roads.map(r => r.d), ...(layout.gateRoads ?? []), entrance]) {
+    for (const e of edges(d)) {
+      painted.add(e.join())
+      painted.add(backwards(e).join())
+    }
+  }
+  const wet = riverField(land, layout.citadel.art.y < 0)
+  const decks = bridges.flatMap(roadPoints)
+  const starts = layout.roads.map(r => roadPoints(r.d)[0]!)
+  const traffic = layout.roads.flatMap(({ id, d }) => {
+    const cityGate = roadPoints(d).at(-1)!
+    const paths = legs.map(leg => {
+      const path = journeyPath(layout, entrance, id, leg)
+      assert.ok(path, width + " " + id + " " + leg)
+      for (const e of edges(path)) assert.ok(painted.has(e.join()), "unpainted shortcut " + e)
+      const points = roadPoints(path)
+      const start = points[0]!, end = points.at(-1)!
+      if (leg === "outbound") assert.equal(path, d)
+      if (leg === "review") assert.ok(near(start,cityGate) && near(end,gate))
+      if (leg === "repair") assert.ok(near(start,gate) && near(end,cityGate))
+      if (leg === "home") assert.ok(near(start,gate) && starts.some(s => near(s,end)))
+      for (const p of points) if (wet(p.x+land.offset,p.y)) {
+        wetFeet++
+        assert.ok(decks.some(q => distance(p,q) < 2.6), "missing bridge at " + JSON.stringify(p))
+      }
+      return path
+    })
+    assert.deepEqual(edges(paths[2]!), edges(paths[1]!).reverse().map(backwards))
+    return legs.map((leg,i) => ({ id: id+leg, cityId: id, leg, road: paths[i]!, crew: i*2, checkpoint: .5 }))
+  })
+  const placed = partyLayout(layout, traffic, new Map(), cathedral)
+  assert.deepEqual(placed, partyLayout(layout, traffic.slice().reverse(), new Map(), cathedral))
+  assert.equal(placed.size, traffic.length)
+  const ground = layout.citadel.art.y < 0 ? skyline(layout.width,layout.height+CONTROLS_H).ground : 0
+  const walls = [layout.citadel,...layout.cities,cathedral].flatMap(({box,art}) =>
+    [box, { ...art, x: box.x+art.x, y: box.y+art.y }])
+  for (const entry of traffic) {
+    const p = placed.get(entry.id)!
+    if (p.overflow) continue
+    assert.equal(p.feet.length, 1+entry.crew)
+    assert.equal(p.slot,p.feet[0])
+    assert.ok(near(foot(entry.road,p.slot),p))
+    for (const [i,slot] of p.feet.entries()) {
+      assert.ok(slot >= 0 && slot <= 100 && (!i || slot < p.feet[i-1]!))
+      const q = foot(entry.road,slot)
+      assert.ok(q.y >= ground)
+      assert.ok(!walls.some(b => q.x > b.x && q.x < b.x+b.w && q.y > b.y && q.y < b.y+b.h))
+    }
+  }
+  assert.equal(journeyPath(layout,"",cities[0]!.id,"review"), undefined)
+  assert.equal(journeyPath(layout,entrance,"absent","repair"), undefined)
+  assert.equal(journeyPath(layout,"M 1 1 L 2 2",cities[0]!.id,"review"), undefined)
+}
+assert.ok(wetFeet > 0)
+
+const opposing = Array.from({length: 24}, (_,i) => ({
+  ...traveler, id: "file"+String(i).padStart(2,"0"), leg: legs[i%4]!, crew: i%7,
+  road: i%2 ? "M 1000 620 L 440 620" : "M 440 620 L 1000 620",
+}))
+const files = partyLayout(clear, opposing, new Map())
+const targets: { left: number; right: number }[] = []
+for (const entry of opposing) {
+  const p = files.get(entry.id)!
+  if (p.overflow) continue
+  assert.equal(p.feet.length, 1+entry.crew)
+  const xs = p.feet.map(s => foot(entry.road,s).x)
+  const left = Math.min(p.x-40, ...xs.map(x => x-12))
+  const right = Math.max(p.x+40, ...xs.map(x => x+12))
+  for (const t of targets) assert.ok(left >= t.right || right <= t.left)
+  targets.push({left,right})
+}
+assert.ok(targets.length >= 3 && targets.length < opposing.length)
+// A party moving north across a horizontal file must never sweep through
+// its tap target, even though the two entries use different path strings.
+const crossing = [
+  { ...opposing[0]!, road: "M 440 620 L 1000 620" },
+  { ...opposing[1]!, road: "M 720 740 L 720 580", crew: 0 },
+]
+const open = { ...clear, cities: [], citadel: { ...clear.citadel, box: { ...clear.citadel.box, x: 0, y: 300 } } }
+const away = { ...cathedralLayout(clear), box: { ...cathedralLayout(clear).box, x: 100, y: 600 } }
+const moving = partyLayout(open, crossing, new Map(), away)
+const horizontal = moving.get(crossing[0]!.id)!, vertical = moving.get(crossing[1]!.id)!
+assert.ok(!horizontal.overflow && !vertical.overflow)
+assert.ok(foot(crossing[1]!.road, vertical.end).y >= horizontal.y+78)
+const reroute = { ...opposing[0]!, road: "M 440 70 L 1000 70" }
+assert.ok(partyLayout(clear,[reroute],new Map([[reroute.id,50]])).get(reroute.id)!.overflow)
+console.log("Every journey follows painted edges and bridge decks, with separate targets for opposing crews.")

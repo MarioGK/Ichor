@@ -107,6 +107,7 @@ export type WorldLayout = {
   citadel: CardLayout & { captionLines: string[] }
   cities: CityLayout[]
   roads: RoadLayout[]
+  gateRoads?: string[]
 }
 
 export const CONTROLS_H = 52
