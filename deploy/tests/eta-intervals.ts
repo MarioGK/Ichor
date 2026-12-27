@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
 import type { Happened } from "../../src/types.ts"
-import { intervals, type Cause } from "../eta-intervals.ts"
+import type { Cause } from "../eta-intervals.ts"
+
+assert.ok(await Bun.file(new URL("../eta-intervals.ts", import.meta.url)).exists(), "ETA audit must provide elapsed interval attribution")
+const { intervals } = await import("../eta-intervals.ts")
 
 const epoch = 1_780_000_000_000
 function event(ms: number, what: Happened["what"], fields: Partial<Happened> = {}): Happened {
