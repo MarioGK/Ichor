@@ -218,7 +218,7 @@ function buildWakeText(t: Todo, why: TodoDueWhy, quest?: Quest): string {
   ]
   if (t.pickup) lines.push(
     "Start this owner's work now. Match an existing quest first and reuse it, or create one concrete quest if none matches.",
-    "Respect dependencies and approvals. If blocked or unsure, keep the to-do open and ask the owner for the missing decision.",
+    "Respect dependencies and approvals. Resolve routine issues from evidence and prior answers in scope. If blocked, keep the to-do open. Ask one focused question only if the owner must supply a missing fact, decision or approval.",
   )
   if (fromSnippet) lines.push(`From message: "${fromSnippet}"`)
   return lines.join("\n")
