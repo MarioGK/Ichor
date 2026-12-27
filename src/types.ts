@@ -1080,6 +1080,8 @@ export type Routine = {
   restartAttempt?: number
   pausedForDeploy?: true
   retryAt?: number
+  resumes?: string
+  threadProgress?: { root: string; completed: string[] }
   pendingThread?: { server: string; thread: string; title: string; own?: boolean }
   run?: Run
   at: number

@@ -1219,7 +1219,7 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
   const latest = get("routine", r.id) ?? cur
   // Taking back a recovery attempt must not turn its failure into a successful schedule slot.
   const remaining = (latest.threads ?? []).filter(item => !restored.has(key(item)))
-  const failedRecovery = latest.state === "failed" && (latest.restartAttempt ?? 0) > 0
+  const failedRecovery = latest.state === "failed" && (!!latest.resumes || (latest.restartAttempt ?? 0) > 0)
   const open = latest.state === "interrupted" || failedRecovery || !!latest.pendingThread
   // Why it was cut off stays in front of what Take back says.
   const history = open ? (latest.why ?? "").split(/ ?(?:Brought back|Could not bring back)/)[0] : ""

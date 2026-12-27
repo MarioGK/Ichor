@@ -70,6 +70,8 @@ const ofProject = (p: string, kind: Care) => all("routine").filter(r => r.projec
 
 /** Keeps at most the 40 newest routines per kind and workspace, never dropping a running one. */
 export function pruneRoutines(project: string, kind: Care) {
+  // Cleanup records own settlement evidence and Take back, even after recovery.
+  if (kind === "threads") return
   const list = ofProject(project, kind)
   if (list.length <= MAX_ROUTINES) return
   let kept = 0
