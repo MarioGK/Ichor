@@ -240,7 +240,7 @@ export function Brainstorm({ me, project, template, templateKey, freshTemplate, 
       {resume && <Button full kind="main" disabled={pending || !connected || recording}
         onClick={() => void request({ action: "get", id: newId })}>Resume saved wish</Button>}
       {!plan && !!recentHere.length && <details open={savedOpen} onToggle={e => setSavedOpen(e.currentTarget.open)}>
-        <summary><Icon name="history" />Saved plans ({recentHere.length})</summary>
+        <summary className="fold-sum"><Icon name="down" size={14} />Saved plans ({recentHere.length})</summary>
         {recentHere.map(d => <Button className="brain-row" key={d.id} full disabled={pending || !connected || recording}
           onClick={() => void request({ action: "get", id: d.id })}>
           <strong className="brain-preview">{d.turns[0]?.text || "Plan"}</strong>

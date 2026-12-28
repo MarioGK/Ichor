@@ -162,7 +162,7 @@ async function benchmark(c: Context, plan: "serial" | "dependencies" | "large") 
         const assignments = c.tasks(q.id).map(t => t.run?.server ?? "")
         need(assignments.length === tasks.length && assignments.every(s => workers.includes(s)), "Unexpected worker assignment")
         console.log("LARGE QUEST", JSON.stringify({
-          plan, totalMs: q.ended - wish.at, godMs: q.at - wish.at, planMs: planned - q.at,
+          plan, creationToLiveMs: q.ended - q.at, totalMs: q.ended - wish.at, godMs: q.at - wish.at, planMs: planned - q.at,
           buildMs: firstProof - planned, proofMs: firstJudge - firstProof, angelAndPushMs: q.pushed - firstJudge,
           releaseMs: q.ended - q.pushed, peakBuilders, assignments, workerModelsUsed, turns, promptChars, delays,
         }))

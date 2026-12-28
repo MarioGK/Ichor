@@ -6,18 +6,17 @@ import { rentWait } from "../rent-money.ts"
 import { agentCapacity, clearFirstClaim } from "../servers.ts"
 import { openWait, WAIT_PLACE } from "../status.ts"
 import { all, get, save } from "../store.ts"
-import type { Task } from "../types.ts"
 import { classifyWait, nextQuestWait } from "../waits.ts"
 import { isLeftover } from "../leftovers.ts"
 import { buildsOnNumbers, orderGroup, syncFirstPlan } from "../first.ts"
 import { reviewDecision } from "../review-only.ts"
-import { type Kept, fresh, hasBegun, hasLiveAgent } from "./kept.ts"
+import { type Kept, type KeptTask, fresh, hasBegun, hasLiveAgent } from "./kept.ts"
 import { type Event, move, closeWait } from "./record.ts"
 import { buildsOnWhy, holdBehind } from "./builds-on.ts"
 
 export function lineSnapshot(): { quests: Kept[]; lineQuests: LineQuest[]; byId: Map<string, Kept>; byProjectN: Map<string, Kept> } {
   const archived = new Set(all("project").filter(p => p.archived).map(p => p.id))
-  const tasksByQuest = new Map<string, Task[]>()
+  const tasksByQuest = new Map<string, KeptTask[]>()
   for (const t of all("task")) {
     const arr = tasksByQuest.get(t.quest)
     if (arr) arr.push(t)
@@ -50,6 +49,8 @@ export function lineSnapshot(): { quests: Kept[]; lineQuests: LineQuest[]; byId:
       hard: q.plan?.hard,
       begun,
       liveAgent: begun && hasLiveAgent(q, tasks),
+      waitingOnOwner: q.wait?.owner,
+      pendingBuilder: tasks.some(t => t.state === "waiting" && t.workerStart),
       resuming: q.resuming,
       replanned: !!q.replanned,
       anyway: q.anyway,

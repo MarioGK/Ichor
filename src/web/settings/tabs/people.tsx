@@ -3,7 +3,7 @@ import { isOwner } from "../../../rights.ts"
 import type { Project, User } from "../../../types.ts"
 import { Button, Dialog, Tag } from "../../game/kit.tsx"
 import { change, useLiveSlice, type Answer } from "../../live.ts"
-import { Person } from "../../ui.tsx"
+import { Icon, Person } from "../../ui.tsx"
 import { Own, Section } from "../row.tsx"
 import { items, type Role, type Tab, type ViewProps } from "../tab.ts"
 
@@ -351,7 +351,7 @@ export function PeopleView({
       <div className="people-guide">
         <p className="people-guide-summary">Owners answer all questions including sensitive ones, approve releases and manage Members.</p>
         <details className="people-guide-details">
-          <summary>Role details</summary>
+          <summary className="fold-sum"><Icon name="down" size={14} />Role details</summary>
           <div className="people-guide-more">
             <p><strong>Shared history:</strong> Everyone here sees the same chat from the first message and the same quests.</p>
             <p><strong>Member:</strong> Works on shared quests here, with no keys or access to other Gods.</p>

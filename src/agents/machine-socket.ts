@@ -78,7 +78,11 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
     conn.version = version
     conn.welcomed = true
     setupAttempts.del(server)
-    conn.updating = false
+    // The old agent may already be draining and will not announce its update
+    // a second time. Close dispatch before waking any command waiters.
+    const target = program().sha
+    const quarantined = msg.bad && typeof msg.bad === "object" && (msg.bad as { sha?: unknown }).sha === target
+    conn.updating = msg.updating === true || (/^[a-f0-9]{64}$/.test(version) && version !== target && !quarantined)
 
     const badWhy = msg.bad && typeof msg.bad === "object" && typeof (msg.bad as { why?: unknown }).why === "string"
       ? (msg.bad as { why: string }).why.slice(0, 300)
@@ -97,7 +101,7 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
       else forget.push(id)
     }
 
-    sendFrame(conn, { t: "welcome", server, version: program().sha, want, forget, rental: watchRental(server) })
+    sendFrame(conn, { t: "welcome", server, version: target, want, forget, rental: watchRental(server) })
 
     for (const [id, p] of [...pending]) {
       if (p.server !== server) continue
@@ -116,7 +120,7 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
       }
     }
 
-    notifyReady(server)
+    if (!conn.updating) notifyReady(server)
     return
   }
 

@@ -91,26 +91,10 @@
 .brain-realm[data-many] .brain-project { flex: 1; justify-content: flex-start; text-align: left }
 .brainstorm details { border-top: 1px solid var(--seam); min-width: 0 }
 .brainstorm summary {
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
   min-height: var(--tap);
   cursor: pointer;
   font-weight: 630;
-  list-style: none;
 }
-.brainstorm summary::-webkit-details-marker { display: none }
-.brainstorm summary::after {
-  content: "";
-  flex: none;
-  width: var(--space-2);
-  height: var(--space-2);
-  border-right: 3px solid var(--text-2);
-  border-bottom: 3px solid var(--text-2);
-  margin: 0 var(--space-1) var(--space-1) auto;
-  transform: rotate(45deg);
-}
-.brainstorm details[open] > summary::after { transform: rotate(225deg); margin-bottom: 0 }
 .brain-round, .brain-input { gap: var(--space-2) }
 .brainstorm .brain-row {
   text-align: left;

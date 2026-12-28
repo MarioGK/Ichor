@@ -48,7 +48,9 @@ const idle = `!document.querySelector(".effect-scene,#effect,.back-lights") &&
 const notify = `document.dispatchEvent(new Event("visibilitychange")); dispatchEvent(new Event("focus"))`
 
 /** Full Chromium switches tabs/windows. Some headless shells have no window manager. */
-async function leave(page: Page, focusOnly: boolean) {
+async function prepareSwitch(page: Page, focusOnly: boolean) {
+  // Creating a target on a busy host can outlast the 700 ms between draws.
+  // Probe support once before the replay and keep native targets ready.
   let targetId: string | undefined
   try {
     const other = await page.cdp("Target.createTarget", { url: "about:blank", newWindow: focusOnly })
@@ -61,22 +63,27 @@ async function leave(page: Page, focusOnly: boolean) {
   await Bun.sleep(150)
   const gate = focusOnly ? "!document.hidden && !document.hasFocus()" : "document.hidden"
   const native = await page.eval<boolean>(gate)
-  if (!native) {
-    await page.cdp("Page.bringToFront")
-    await page.waitFor("!document.hidden && document.hasFocus()")
-    await page.eval(focusOnly
-      ? `Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false}); dispatchEvent(new Event("blur"))`
-      : `Object.defineProperty(document,"hidden",{configurable:true,value:true}); document.dispatchEvent(new Event("visibilitychange"))`)
-  }
+  await page.cdp("Page.bringToFront")
+  if (targetId && !native) await page.cdp("Target.closeTarget", { targetId })
+  await page.waitFor("!document.hidden && document.hasFocus()")
   console.log(focusOnly ? "window blur" : "tab switch", native ? "native" : "emulated gate after unsupported switch")
-  assert.ok(await page.eval(gate))
-  await page.eval(notify)
   return async () => {
-    if (!native) await page.eval(`delete document.hidden; delete document.hasFocus; ${notify}`)
-    await page.cdp("Page.bringToFront")
-    if (targetId) await page.cdp("Target.closeTarget", { targetId })
-    await page.waitFor("!document.hidden && document.hasFocus()")
+    if (native) {
+      await page.cdp("Target.activateTarget", { targetId })
+      await page.waitFor(gate)
+    } else {
+      await page.eval(focusOnly
+        ? `Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false}); dispatchEvent(new Event("blur"))`
+        : `Object.defineProperty(document,"hidden",{configurable:true,value:true}); document.dispatchEvent(new Event("visibilitychange"))`)
+    }
+    assert.ok(await page.eval(gate))
     await page.eval(notify)
+    return async () => {
+      if (native) await page.cdp("Page.bringToFront")
+      else await page.eval(`delete document.hidden; delete document.hasFocus; ${notify}`)
+      await page.waitFor("!document.hidden && document.hasFocus()")
+      await page.eval(notify)
+    }
   }
 }
 
@@ -124,7 +131,9 @@ async function run(page: Page, width: number, chat: boolean) {
     const sources = await Promise.all(scripts.map(url => fetch(url).then(r => r.text())))
     assert.ok(sources.length && !sources.some(s => s.includes("Quest effect failed")), "stage loaded on first page")
 
-    const tab = await leave(page, false)
+    const switchTab = await prepareSwitch(page, false)
+    const blurWindow = await prepareSwitch(page, true)
+    const tab = await switchTab()
     change(1, "judging", { title: "Already updated" })
     const ended = Date.now()
     change(2, "delivered", { ended })
@@ -139,12 +148,12 @@ async function run(page: Page, width: number, chat: boolean) {
     await resume(tab, 1)
     change(4, "working") // joins behind the other five, while the first scene still runs
     await count(2)
-    const windowBack = await leave(page, true)
+    const windowBack = await blurWindow()
     change(1, "judging")
     await quiet(2)
     await resume(windowBack, 3)
     await count(4)
-    const tabAgain = await leave(page, false)
+    const tabAgain = await switchTab()
     await quiet(4)
     await resume(tabAgain, 5)
     await count(7)
@@ -162,7 +171,7 @@ async function run(page: Page, width: number, chat: boolean) {
     assert.equal(await page.eval("lights"), 0, "return lights duplicated a scene")
 
     await motion(true)
-    const reducedBack = await leave(page, true)
+    const reducedBack = await blurWindow()
     change(1, "working")
     await quiet(7)
     await resume(reducedBack, 8)
@@ -170,7 +179,7 @@ async function run(page: Page, width: number, chat: boolean) {
     assert.ok(still.still && still.eligible && still.id === "back/q1" && still.words)
     await page.waitFor(idle)
     await page.eval(`dispatchEvent(new StorageEvent("storage",{key:"effects",newValue:JSON.stringify({strength:"none",offered:true})}))`)
-    const disabledBack = await leave(page, false)
+    const disabledBack = await switchTab()
     change(1, "stuck")
     await quiet(8)
     await disabledBack()
