@@ -724,7 +724,7 @@ async function preferences(page: PageHandle, strength: "none" | "strong", anyway
   })()`)
 }
 
-async function prepare(page: PageHandle) {
+async function prepareDraft(page: PageHandle) {
   await page.eval(`(() => {
     const ta=document.querySelector("${editor}")
     ta.focus()
@@ -732,12 +732,27 @@ async function prepare(page: PageHandle) {
     ta.dispatchEvent(new Event("input",{bubbles:true}))
     ta.setSelectionRange(5,9)
   })()`)
+  await page.waitFor('document.querySelector(".app[data-chat-focus] .gchat .write textarea:focus")', "focused draft")
   await painted(page)
-  await page.eval(`(() => {
+}
+
+// WebKit can snapshot the new scrollTop before Scroll.onScroll has switched
+// from following the end to remembering a row. Wait for its “To the end”
+// control at the requested position before starting the post and frame ledger.
+async function browseHistory(page: PageHandle, first?: string) {
+  const target = await page.eval<number>(`(() => {
     const chat=document.querySelector(".gchat .chat")
+    const row=${first ? `document.querySelector(${JSON.stringify(first)})` : "null"}
+    const top=row ? chat.scrollTop+row.getBoundingClientRect().top-chat.getBoundingClientRect().top-40
+      : Math.round((chat.scrollHeight-chat.clientHeight)/3)
     chat.dispatchEvent(Object.assign(new Event("touchmove",{bubbles:true}),{touches:[{clientX:100,clientY:240}]}))
-    chat.scrollTop=Math.round((chat.scrollHeight-chat.clientHeight)/3)
+    window.readingScroll=chat.scrollTop===top
+    if (!window.readingScroll) chat.addEventListener("scroll",()=>{ window.readingScroll=true },{once:true})
+    chat.scrollTop=top
+    return top
   })()`)
+  await page.waitFor(`window.readingScroll && !!document.querySelector(".gchat .fresh") && ${target} > 0 &&
+    Math.abs(document.querySelector(".gchat .chat").scrollTop - (${target})) <= 1`, "chat reading anchor")
   await painted(page)
 }
 
@@ -1140,7 +1155,8 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
     await Bun.sleep(900)
     check((await frames(p)).every(f => !f.id || f.id === live.id) && await p.eval(absent),"backfill leaked or repeated")
   })
-  await prepare(p)
+  await prepareDraft(p)
+  await browseHistory(p)
   await scenario("motion",async ({check,shot}) => {
     try {
       await preferences(p,"none",true)
@@ -1217,18 +1233,14 @@ async function busyChat(p: PageHandle, s: Session, width: number, flag: boolean,
       })()`)
       console.log("desktop reply toolbar",pointer)
     }
-    await prepare(p)
+    await prepareDraft(p)
     // With the keyboard up, ten phone rows leave no clear vertical gap.
     if (!desktop) {
       await p.setFakeVisualViewport!(560)
-      await painted(p)
+      await p.waitFor('Math.abs(document.querySelector(".gchat").getBoundingClientRect().bottom - 560) <= 1', "keyboard layout")
     }
     await p.waitFor(`document.querySelector('${first}')`, "running history")
-    await p.eval(`(() => {
-      const chat=document.querySelector('.gchat .chat')
-      chat.scrollTop+=document.querySelector('${first}').getBoundingClientRect().top-chat.getBoundingClientRect().top-40
-    })()`)
-    await painted(p)
+    await browseHistory(p,first)
     await p.eval("window.resetFrames()")
     const before = await current(p)
     const q = await s.post(1)
@@ -1340,7 +1352,7 @@ async function matrix(browser: Browser, width: Width, full: boolean, run: Run) {
         await p.waitFor('location.pathname === "/health" && !window.sample',"previous account unloaded")
       }
       await open(p,s,width,flag)
-      await prepare(p)
+      await prepareDraft(p)
       for (let j=1; j<=2; j++) await reproduce(p,s,width,flag,j+(flag ? 2 : 0),full && j === 1)
     }
   })
@@ -1350,7 +1362,8 @@ async function matrix(browser: Browser, width: Width, full: boolean, run: Run) {
     await fixture((p,s) => busyChat(p,s,width,flag,rows),true,rows)
     await fixture(async (p,s) => {
       await open(p,s,width,flag)
-      await prepare(p)
+      await prepareDraft(p)
+      await browseHistory(p)
       await supplemental(p,s,width,flag)
     },true,0,flag)
   }
