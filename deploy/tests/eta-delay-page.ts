@@ -879,6 +879,10 @@ async function bootReplay(wanted) {
     },
     setPhase(next) {
       if (next !== "before" && next !== "after") throw new Error("Unknown replay phase " + next)
+      const session = useLiveStore.getState()
+      if (session.state !== "open" || session.me?.id !== me.id) {
+        throw new Error("Replay session changed before " + next + ": " + session.state)
+      }
       currentPhase = next
       const phase = active[next]
       setStore(phase, projectFor(phase))
@@ -1808,7 +1812,12 @@ try {
   server = await serveModule({
     entry: harnessPath,
     title: "ETA Delay Page Scenario",
-    bodyHtml: '<div id="app"></div>',
+    // live.ts connects during import. A failed /live probe can close the fixture
+    // session and erase the previous visible estimate between replay phases.
+    bodyHtml: '<script src="/fixture-session.js"></script><div id="app"></div>',
+    extraFiles: {
+      "/fixture-session.js": { body: "window.WebSocket = undefined", type: "text/javascript" },
+    },
     async fetch(req, url) {
       if (url.pathname === "/live") {
         liveRequests++
