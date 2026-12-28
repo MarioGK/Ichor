@@ -67,7 +67,8 @@ async function exercise() {
       if (ops.some(put)) { next.resolve(); await send.promise }
       return undefined
     }
-    store.save("task", { ...task, failedRepair: { ...task.failedRepair!, asleep: 3 } })
+    const sleeping: KeptTask = { ...task, failedRepair: { ...task.failedRepair!, asleep: 3 } }
+    store.save("task", sleeping)
     store.save("task", accepted)
     reply.resolve()
     await next.promise
