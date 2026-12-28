@@ -42,7 +42,7 @@ export function isActiveProgressStage(stage: MessageProgress["stage"]): boolean 
 
 function preview(item: Message | OutboxItem) {
   const text = hide(item.text).trim().replace(/\s+/g, " ")
-  if (text) return text.length > 120 ? text.slice(0, 119) + "…" : text
+  if (text) return text.length > 120 ? text.slice(0, 119).replace(/[\uD800-\uDBFF]$/, "") + "…" : text
   if (item.media?.length || ("files" in item && item.files?.length)) return "Attachment"
   return item.cites?.length ? "Citation" : "Message"
 }

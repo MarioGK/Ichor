@@ -25,7 +25,7 @@ const WAVE = 6
 export const SHORT_MEMORY = "The servers are short of memory. It starts as soon as some is free."
 const WANTING_MS = 15_000
 
-export type Ran = { ok: boolean; out: string; err: string; lost?: boolean }
+export type Ran = { ok: boolean; out: string; err: string; lost?: boolean; notStarted?: true }
 export type AgentRunner = (server: Server, script: string, env: Record<string, string>, input: string, ms: number, recheck?: () => void) => Promise<Ran | undefined>
 /** Runs a command through a connected machine agent. Set by `agents.ts`, which needs `t3.ts` -> `servers.ts`. */
 export const byAgent: { run?: AgentRunner } = {}
@@ -81,7 +81,7 @@ export async function run(server: Server, script: string, env: Record<string, st
     const at = get("server", server.id)?.rented?.state ?? server.rented.state
     if (at === "asleep" || at === "leaving") {
       if (at === "asleep") wanted.add(server.rented.instance)
-      return { ok: false, out: "", err: "This rented machine sleeps." }
+      return { ok: false, out: "", err: "This rented machine sleeps.", notStarted: true }
     }
   }
   // An explicit exit in a login shell runs ~/.bash_logout. With set -e, a
@@ -92,7 +92,7 @@ export async function run(server: Server, script: string, env: Record<string, st
   if (viaAgent !== undefined) return viaAgent
   recheck?.()
   if (server.agent?.only || get("server", server.id)?.agent?.only || server.ssh?.endsWith(".invalid")) {
-    return { ok: false, out: "", err: "The Ichor agent there is not connected." }
+    return { ok: false, out: "", err: "The Ichor agent there is not connected.", notStarted: true }
   }
   if (server.rented) return exec(server.rented.instance, script, env, input, ms, recheck)
   const { cmd, payload } = command(server, script, env, ms)

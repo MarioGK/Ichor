@@ -37,7 +37,7 @@ export type WorkspaceGrowthInfo = {
 
 /**
  * Computes workspace progression strictly from delivered and active quests
- * and their Leaders — no city slots, forts, or map appearance themes.
+ * and their Leaders.
  */
 export function workspaceGrowth(
   project: Pick<Project, "id">,
@@ -303,7 +303,7 @@ export function WorkspaceProgress({
         <Icon name="trophy" size={16} />
         <span>Lv {growth.level}</span>
         <span className="gb-progress-sum-meta">
-          {growth.specialty && <span>{growth.specialty}</span>}
+          {owner && growth.specialty && <span>{growth.specialty}</span>}
           <span>{releaseLabel}</span>
           {owner && reviewSummary.total > 0 && (
             <span>
@@ -337,7 +337,7 @@ export function WorkspaceProgress({
           </span>
         </div>
 
-        {growth.specialties.length > 0 && (
+        {owner && growth.specialties.length > 0 && (
           <section className="gb-progress-specialties" aria-label="Workspace specialties">
             <div className="gb-progress-sec-head">
               <span>Specialties</span>

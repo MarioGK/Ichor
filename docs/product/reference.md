@@ -146,6 +146,7 @@ These are the [server permission rules](../../src/rights.ts) for the live connec
 | `server.gone` | owner |  |  |
 | `server.quiet` | owner |  |  |
 | `skills.accept` | owner |  |  |
+| `skills.gateway` | owner |  |  |
 | `skills.list` | owner |  |  |
 | `skills.look` | owner |  |  |
 | `skills.take` | owner |  |  |

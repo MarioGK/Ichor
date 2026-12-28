@@ -301,11 +301,10 @@ export function ChatView({
     projectById: data.projectById, titleByProject: data.titleByProject, usualByProject: data.usualByProject, tasksByQuest: data.tasksByQuest,
   }), [MessageComponent, actions, activeRovingKey, archived, visit.visitLineKey, data, jump, activeJump, guest, owners, slice.routine, slice.todo, slice.media, slice.wrong, allProjects, allQuests, allUsers, me?.id, named, chat, target, sentWishes, liveState, markOnDraft])
 
-  const visitNew = useMemo(
-    () => (visit.visitMark !== undefined && visit.visitLineKey ? firstNew(data.seenEntries, visit.visitMark, me, allUsers) : undefined),
-    [data.seenEntries, visit.visitMark, visit.visitLineKey, me, allUsers],
+  const unreadCount = useMemo(
+    () => firstNew(data.seenEntries, visit.countAfter, me, allUsers).count,
+    [data.seenEntries, visit.countAfter, me, allUsers],
   )
-  const unreadCount = visit.reachedEndInVisit ? 0 : (visitNew?.count ?? 0)
 
   return (
     <main className="chatpane gchat">
@@ -325,7 +324,8 @@ export function ChatView({
         divider={latestFreshId} count={rows.length} first={rows[0]?.key} last={rows.at(-1)?.key}
         focus={activeJump && (activeJump.source !== "cite" || jump.citeVerified) ? activeJump.key : undefined}
         focusSeq={activeJump?.seq ?? 0} onReached={jump.onReached}
-        messages={data.messages} historyBefore={data.historyBefore} hellos={slice.hellos}
+        messages={data.messages} hellos={slice.hellos}
+        recoverMessage={to => order("older", { project: projectId, before: data.historyBefore, to })}
         visible={visit.visible} visibilitySeq={visit.visibilitySeq} placingUnread={placingUnread}
         onResume={() => {
           if (!activeJump) return

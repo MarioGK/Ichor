@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Model, ModelList, ModelServer } from "../../src/model-list.ts"
-import { BALANCED, changes, sets } from "../../src/model-sets.ts"
+import { BALANCED, changes, FLASH_ANGEL, sets } from "../../src/model-sets.ts"
 import type { Project, Settings } from "../../src/types.ts"
 import { ModelSettings } from "../../src/web/model-settings.tsx"
 import { formatUntil, mergeModels } from "../../src/web/models.tsx"
@@ -11,7 +11,8 @@ const now = Date.now()
 const hour = 3_600_000
 const until = now + hour
 const expired = now - hour
-const key = "claudeAgent/claude-sonnet-5-6"
+const key = "codex/gpt-6.3-astra"
+const beta = { id: "beta-gods", can: true }
 const free = { id: "delta", can: true }
 const limited = { id: "gamma", can: true, until }
 const reset = { id: "epsilon", can: true, until: expired }
@@ -21,17 +22,17 @@ const p: Project = {
   models: { ...BALANCED, god: `${key}:low` },
 }
 
-function model(key: string, name: string, servers: ModelServer[] = [free]): Model {
-  return { key, name, servers, maker: "Anthropic", levels: ["low", "medium", "high"], star: false }
+function model(key: string, name: string, servers: ModelServer[] = [beta, free]): Model {
+  return { key, name, servers, maker: "", levels: ["low", "medium", "high"], star: false }
 }
 
 function preview(servers: ModelServer[], limits: Settings["limits"] = []) {
   const list: ModelList = {
     at: now - 2 * hour, servers: [],
     models: [
-      model(key, "Claude Sonnet 5.6", servers),
+      model(key, "GPT-6.3 Astra", servers),
       model("claudeAgent/claude-opus-5-6", "Claude Opus 5.6"),
-      model("antigravity/gemini-4-helium", "Gemini Helium"),
+      model(FLASH_ANGEL, "DeepSeek V4.1 Flash"),
     ],
   }
   // Merge before the resets, then render the same catalog after time has passed.
@@ -42,6 +43,7 @@ function preview(servers: ModelServer[], limits: Settings["limits"] = []) {
   const saving = sets(merged.models).find(s => s.id === "saving")!
   const diff = changes(p.models, saving)
   assert.equal(diff.find(d => d.tier === "god")?.to, `${key}:low`)
+  assert.equal(diff.find(d => d.tier === "god")?.same, true)
   assert.equal(diff.find(d => d.tier === "leader")?.to, `${key}:medium`)
   const catalog = { ...merged, list, loading: false, refreshing: false, error: "" }
   const html = renderToStaticMarkup(createElement(ModelSettings, { p, catalog, initialPreview: "saving" }))
@@ -49,28 +51,34 @@ function preview(servers: ModelServer[], limits: Settings["limits"] = []) {
   return [...content.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(m => m[1]!.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim())
 }
 
-const full = preview([free], [{ model: `${key}:high`, until }])
+const full = preview([beta, free], [{ model: `${key}:high`, until }])
 const notice = formatUntil(until, now).replace(/\s+/g, " ")
 assert.ok(full[0]?.includes(notice), "Saving must show the active reset beside God")
 assert.ok(full[1]?.includes(notice), "Saving must show the active reset beside Leader")
-assert.match(full[0]!, /^God Claude Sonnet 5\.6, low — stays the same/)
-assert.match(full[1]!, /^Leader .*→ Claude Sonnet 5\.6, medium/)
+assert.equal(full[0], `God GPT-6.3 Astra, low ${notice} Then Claude Opus 5.6, low`)
+assert.match(full[1]!, /^Leader .*→ GPT-6\.3 Astra, medium/)
+assert.match(full[1]!, /Then Claude Opus 5\.6, medium$/)
+assert.match(full[4]!, /^Helpers .* — stays the same$/)
 assert.deepEqual(full.map(row => row.split(" ")[0]), ["God", "Leader", "Party", "Angel", "Helpers"])
 assert.equal(full.filter(row => row.includes("At its limit")).length, 2)
 
-for (const servers of [[reset, limited, free], [limited, reset, free], [reset, limited]]) {
+for (const servers of [
+  [reset, limited, beta, free],
+  [limited, reset, beta, free],
+  [reset, limited, { ...beta, until: expired }], // All limited when merged, only gamma when rendered.
+]) {
   const rows = preview(servers)
   assert.equal(rows.length, 5)
   for (const row of rows.slice(0, 2)) {
     assert.ok(row.includes(notice.replace("At its limit", "At its limit on gamma")), row)
-    assert.doesNotMatch(row, /epsilon|delta|At its limit until/)
+    assert.doesNotMatch(row, /epsilon|delta|beta-gods|At its limit until/)
   }
 }
 for (const rows of [
-  preview([free]),
-  preview([free], [{ model: "antigravity/claude-sonnet-5-6:high", until }]),
-  preview([free], [{ model: `${key}:high`, until: expired }]),
-  preview([reset, free]),
+  preview([beta, free]),
+  preview([beta, free], [{ model: "antigravity/gpt-6.3-astra:high", until }]),
+  preview([beta, free], [{ model: `${key}:high`, until: expired }]),
+  preview([beta, reset, free]),
 ]) {
   assert.equal(rows.length, 5)
   assert.doesNotMatch(rows.join(" "), /At its limit/)

@@ -49,6 +49,8 @@ need(realCurl, "curl must be available on PATH.")
 // Wrap curl to record every command-line argument so we can prove the token never enters argv.
 writeFileSync(`${binDir}/curl`, `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "${curlArgsLog}"
+# The local T3 session must never be sent to an inherited proxy.
+export http_proxy=http://127.0.0.1:1 no_proxy="" NO_PROXY=""
 exec "${realCurl}" "$@"
 `)
 chmodSync(`${binDir}/curl`, 0o755)
@@ -241,6 +243,11 @@ async function proofReply(r: Request, rpc: RequestRpc) {
     notifications++
     if (scenario === "bad-notify") return new Response(SECRET_PLAN, { status: 400 })
     return new Response(null, { status: 202 })
+  }
+  if (rpc.method === "tools/call" && rpc.params?.name === "t3_project_list") {
+    need(JSON.stringify(rpc.params.arguments) === '{"limit":1}', "Gateway must request a single project")
+    const projects = scenario === "bad-project" ? null : [{ title: SECRET_EMAIL }]
+    return Response.json({ ...envelope, result: { structuredContent: { projects } } })
   }
   if (rpc.method !== "tools/call" || rpc.params?.name !== "orchestrator_capabilities") return new Response(null, { status: 400 })
   const search = rpc.params.arguments?.search
@@ -594,6 +601,18 @@ async function catalogProof() {
   await trial("expired-twice", false, 2, 2, 2)
   await trial("search-expired", true, 2, 2)
   await trial("timeout", true, 2, 1)
+  const { checkGateway } = await import("../../src/skill-gateway.ts")
+  for (scenario of ["json", "bad-project", "wrong-id", "bad-init"]) {
+    const before = issues.length
+    limitsRead = 0
+    const run = checkGateway()
+    need(run === checkGateway(), "Concurrent gateway reads must share a run")
+    const { workers } = await run
+    const expected = [{ server: "alpha", project: ["json", "wrong-id"].includes(scenario), models: ["json", "bad-project"].includes(scenario) }]
+    need(JSON.stringify(workers) === JSON.stringify(expected), "Unexpected gateway results or private fields in " + scenario)
+    need(issues.length === before + 1 && !limitsRead && !alphaState.sessions.size, "Unexpected session or usage call")
+    origLog("Gateway", scenario, JSON.stringify(workers))
+  }
   origLog("Catalog MCP proof passed")
 }
 

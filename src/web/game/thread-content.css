@@ -1,0 +1,18 @@
+.full-thread .thread-text .md pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--size-3);
+}
+
+.full-thread .thread-text a {
+  text-decoration: underline;
+}
+
+.full-thread .thread-text {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.thread-export {
+  display: contents;
+}
