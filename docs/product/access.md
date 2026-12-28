@@ -83,6 +83,14 @@ The [Answered label](../../src/web/game/chat.tsx) beside the reply identifies th
 
 The [server](../../src/conversation-answer.ts) verifies the signed-in author and the link to the question the reply resolved. Ordinary messages, automated responses and older replies with ambiguous evidence stay unlabeled. See [answering in chat](conversation.md#who-answered-a-gods-question), [answer checks](../../deploy/tests/conversation-answer.ts) and [privacy checks](../../deploy/tests/conversation-answer-privacy.ts).
 
+### Decision visibility
+
+[Search → Decisions](navigation.md#find-a-past-decision) uses your current permissions in each workspace, even under **All Gods**. Hidden questions and answers cannot produce matches. Masked answer text cannot match a topic or appear in results or snippets. A visible decision gives you no additional access.
+
+After demotion or revocation, search shows only what you can still see. Opening a link checks access again at the destination, so an old result cannot open work you can no longer view.
+
+See the [decision journal](../../src/decision-journal.ts), [Search](../../src/web/game/search.tsx), [journal checks](../../deploy/tests/decision-journal.ts) and [Search page checks](../../deploy/tests/decision-journal-page.ts).
+
 ### How the server checks a role change
 
 The server checks each change against the current project. Invitations, cancellations and removals accept the current `peopleRev`. An Owner invitation requires it. With `people.add`, omitting `role` means Member. The server stores pending Owner addresses in `expectedOwners` until verified sign-in or cancellation. Older invitations without this field grant Member access.
