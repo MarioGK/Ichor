@@ -667,6 +667,11 @@ try {
       touch = mobile
       await driver.setViewport(w, h, mobile)
       await waitFor(`location.href === "about:blank" || innerWidth === ${w}`, `${engine} viewport ${w}`, 4000)
+      // WebKit can report the new innerWidth before painting the resized app.
+      if (wk && await evalPage("!!document.querySelector('.app')")) {
+        await waitFor(`Math.round(visualViewport.width) === ${w}`, `WebKit visual viewport ${w}`, 4000)
+        await settle()
+      }
     }
     const checkLayout = async (label: string, mobile: boolean) => {
       assert.deepEqual(await evalPage(`(${MEASURE_EXPR})(${mobile})`),
@@ -918,7 +923,8 @@ try {
       await editText(localOther)
       await link(proven)
       await activate(make)
-      await waitFor('document.querySelector("[data-skill-draft][data-dirty=true]")', "dirty Hero recovered after switching")
+      // Local recovery marks the loading skeleton dirty before the open reply mounts the field.
+      await waitFor('document.querySelector("[data-skill-draft][data-status=draft][data-dirty=true] textarea[name=skill-text]")', "dirty Hero recovered after switching")
       assert.equal(await evalPage('document.querySelector("[name=skill-text]").value'), HERO_EDITED_DRAFT_TEXT)
       assert.deepEqual(await evalPage(`${orders}.map(o => [o.action,o.source.id])`),
         [["open", proven], ["open", other], ["open", proven]])
@@ -1291,7 +1297,14 @@ try {
       async fetch(req) {
         const { pathname, search } = new URL(req.url)
         if (pathname === "/fixture.js") return new Response(mockInitScript, { headers: { "content-type": "text/javascript" } })
-        const response = await fetch(baseUrl + pathname + search)
+        // Canonical deep-link reloads need the navigation Accept header, and
+        // authenticated resources need the isolated browser session.
+        const headersIn = new Headers()
+        for (const name of ["accept", "cookie"]) {
+          const value = req.headers.get(name)
+          if (value) headersIn.set(name, value)
+        }
+        const response = await fetch(baseUrl + pathname + search, { headers: headersIn })
         if (!response.headers.get("content-type")?.includes("text/html")) return response
         const headers = new Headers(response.headers)
         headers.delete("content-length")
@@ -1305,6 +1318,11 @@ try {
       if (isHero) {
         const page = await wk.newPage({ active: true })
         try {
+          const login = await fetch(`${baseUrl}/open/${encodeURIComponent(key)}`, { redirect: "manual" })
+          assert.equal(login.status, 303)
+          const token = login.headers.get("set-cookie")?.match(/^ichor=([^;]+)/)?.[1]
+          need(token, "WebKit fixture session missing")
+          await page.setCookie("ichor", token, `http://127.0.0.1:${fixture.port}`)
           // The baseline PageHandle only exposes tap. Use the same proxy as
           // touchTap for native mouse and key events in this single-page context.
           const [pageProxyId] = wk["pagePrefs"].keys()
