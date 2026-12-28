@@ -162,21 +162,35 @@ async function browserStorage(home: string) {
     return
   }
   const build = await Bun.build({ entrypoints: [import.meta.dir + "/admin-device-browser.ts"],
-    target: "browser", format: "iife", outdir: home, splitting: false })
+    target: "browser", format: "esm", splitting: false, define: { "process.env.NODE_ENV": '"production"' } })
   assert.ok(build.success, build.logs.join("\n"))
+  const entry = build.outputs.find(o => o.kind === "entry-point" && o.path.endsWith(".js"))
+  assert.ok(entry, "Missing device browser entry point")
+  const source = await entry.text()
   const file = home + "/device.html"
-  await Bun.write(file, '<script>window.WebSocket=undefined</script><script src="./admin-device-browser.js"></script>')
+  await Bun.write(file, '<!doctype html><body id="device-test"></body>')
   const browser = await startBrowser({ chromeBin })
   try {
     const page = await browser.newPage({ isolated: true })
+    async function initialize() {
+      // Page.reload returns before navigation commits. Never reuse the old handler.
+      await page.waitFor("document.body?.id === 'device-test' && !window.handleAdminDevice", "fresh device document")
+      // Await module evaluation so Chromium reports the actual startup exception.
+      await page.eval(`(async () => {
+        window.WebSocket = undefined
+        const url = URL.createObjectURL(new Blob([${JSON.stringify(source)}], { type: "text/javascript" }))
+        try { await import(url) } finally { URL.revokeObjectURL(url) }
+      })()`)
+      assert.equal(await page.eval("typeof window.handleAdminDevice"), "function")
+    }
     await page.goto(new URL("file://" + file).href)
-    await page.waitFor("typeof handleAdminDevice === 'function'", "device handler")
+    await initialize()
     const request = { kind: "apply", field: "enter", operation: crypto.randomUUID(), challenge: crypto.randomUUID(),
       expectedRevision: deviceRevision("enter", "send"), value: "line", expires: Date.now() + 12000 }
     const reply = await page.eval("handleAdminDevice(" + JSON.stringify(request) + ")")
     assert.equal(reply.kind, "ack")
     await page.reload()
-    await page.waitFor("typeof handleAdminDevice === 'function'", "device handler after reload")
+    await initialize()
     assert.equal(await page.eval('JSON.parse(localStorage.getItem("device")).enter'), "line")
     const read = { kind: "read", field: "enter", operation: request.operation, challenge: crypto.randomUUID(),
       expectedRevision: reply.revision, expires: Date.now() + 12000 }
