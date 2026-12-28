@@ -1,5 +1,6 @@
 /** Runs task and quest proofs on an own server in a fresh checkout, hides secrets, and keeps the real output. */
 import { createHash } from "node:crypto"
+import { afterKey, afterOwner, afterTree, afterWorker, publishAfter, readAfter, type AfterAttempt } from "./after-attempt.ts"
 import { agentWorkshop } from "./agent-workshop.ts"
 import { agentFailure, agentFinish, agentProof, agentSetup, agentWait, providerWait } from "./agent-proof.ts"
 import { sameGitObjectFormat } from "./git-object-format.ts"
@@ -168,6 +169,7 @@ type RunSpec = {
   cmd: string
   limitSec: number
   expectedExit?: number
+  afterAttempt?: AfterAttempt
   bounded?: boolean
   coverage?: string
   comparisonMain?: string
@@ -495,6 +497,7 @@ mark="$KEY-\${wt##*/wt-}"
 # What was already run for exactly this code is not run again.
 shop="$root/shop"; mkdir -p "$shop" "$root/done"
 find "$root/done" -maxdepth 1 -type f -mmin +1440 -delete 2>/dev/null || true
+if [ -z "\${AFTER_CHECK:-}" ]; then
 exec 8>"$root/done/$KEY.lock"
 if [ -z "\${AGAIN:-}" ]; then
   # What was cut off counts again only for one that would give it the same time.
@@ -525,6 +528,7 @@ else
   # Who asks for the same after a restart waits for this second try, and does not begin it again.
   flock -n 8 || true
 fi
+fi
 waited=0
 while [ "$JOB" != light ]; do
   exec 7>"$shop/lock"; flock 7
@@ -538,7 +542,7 @@ while [ "$JOB" != light ]; do
   exec 7>&-
   waited=$((waited + 1))
   # Ichor gives each server one job at a time. So another one is left over from before Ichor was started again, and nobody waits for it.
-  if [ "$waited" -eq 10 ]; then
+  if [ "$waited" -eq 10 ] && [ -z "\${AFTER_CHECK:-}" ]; then
     for f in "$shop"/run-*; do
       j=$(cat "$f" 2>/dev/null) || continue
       [ -n "$j" ] && [ "$j" != "$JOB" ] && [ "$j" != light ] || continue
@@ -719,6 +723,11 @@ set_if MISE_DATA_DIR "$real/.local/share/mise"; set_if MISE_CONFIG_DIR "$real/.c
 set_if PLAYWRIGHT_BROWSERS_PATH "$real/.cache/ms-playwright"; set_if BUN_INSTALL_CACHE_DIR "$real/.bun/install/cache"; set_if npm_config_cache "$real/.npm"
 set_if NUGET_PACKAGES "$real/.nuget/packages"; set_if CARGO_HOME "$real/.cargo"; set_if RUSTUP_HOME "$real/.rustup"; set_if GOMODCACHE "$real/go/pkg/mod"
 ${agent ? agentSetup : 'set_if GIT_CONFIG_GLOBAL "$real/.gitconfig"'}
+if [ -n "\${AFTER_CHECK:-}" ]; then
+  [ "$head_sha" = "$CHECKOUT" ] && [ "$head_tree" = "$EXPECTED_TREE" ] || exit 1
+  [ ! -e "$root/after/$PROOF_OF.cancel" ] || exit 1
+  touch "$receipt.started"
+fi
 t0=$(date +%s%3N)
 set +e
 (
@@ -749,6 +758,7 @@ if [ -z "$got" ] && { [ "$trc" -eq 124 ] || [ "$trc" -eq 137 ]; }; then
   late=1
   code=""
 elif [ -z "$got" ]; then
+  [ -z "\${AFTER_CHECK:-}" ] || exit 1
   code="$trc"
 fi
 
@@ -800,7 +810,7 @@ else
 fi
 printf '@proof-done\\n'
 }
-${agent || strict ? "answer; exit 0" : ""}
+${agent || strict ? "answer; exit 0" : publishAfter}
 # What was cut off says nothing for one that gives it longer. But it is kept for now runs: tests that were cut off at four minutes began again after each release
 # of Ichor and never came to an end (quests 38 and 57, 26 December 2026). Inconclusive before runs are never cached on disk.
 inconclusive=0
@@ -1015,7 +1025,7 @@ async function executeRun(
   /** Another job works on that server, and this one neither waits for it nor ends it. */
   beside = false,
 ): Promise<RunResult> {
-  return withServerSlot(server.id, async () => {
+  return withServerSlot<RunResult>(server.id, async () => {
     const env: Record<string, string> = {
       ID: repoId(p.id),
       ROLE: spec.role,
@@ -1033,13 +1043,23 @@ async function executeRun(
       JOB: server.rented || beside ? "light" : job,
       // Its cores are all for tests, so the whole check may use every one of them.
       ...(server.rented && { ICHOR_RENTED: "1" }),
-      PROOF_OF: job,
+      PROOF_OF: spec.afterAttempt ? afterOwner(server, p, spec.checkout, spec.afterAttempt.id) : job,
+      AFTER_CHECK: spec.afterAttempt ? "1" : "",
+      ...(spec.afterAttempt && { EXPECTED_TREE: spec.tree, FILES: "" }),
       ...(anew ? { AGAIN: "1" } : {}),
       ...(spec.files.length ? { FILES: spec.files.join("\n") } : {}),
     }
     const outerMs = spec.limitSec * 1000 + 300_000
+    const script = RUN_SCRIPT(!!agentProof(p, spec.cmd), !!spec.coverage)
+    const r = await run(server, spec.afterAttempt ? afterWorker(script) : script, env, "", outerMs).catch(e => ({ ok: false, out: "", err: String(e) }))
+    if (spec.afterAttempt && (!r.ok || ("lost" in r && r.lost) || afterTree(r.out, spec.key, spec.checkout) !== spec.tree))
+      return { wait: "Waiting for the worker's post-release result.", cause: "room" }
+    return parseAnswer(server, p, spec, r)
+  }, job === "light", !!spec.coverage)
+}
+
+async function parseAnswer(server: Server, p: Project, spec: RunSpec, r: Awaited<ReturnType<typeof run>>): Promise<RunResult> {
     const probe = agentProof(p, spec.cmd)
-    const r = await run(server, RUN_SCRIPT(!!probe, !!spec.coverage), env, "", outerMs).catch(e => ({ ok: false, out: "", err: String(e) }))
     if (probe && (!r.ok || /^@agent-unavailable$/m.test(r.out) || !/^@proof-done$/m.test(r.out))) return agentWait
     if (/^@busy$/m.test(r.out)) return { wait: `Server ${server.id} still ends its last job.`, cause: "room" }
     if (!r.ok || !/^@proof-done$/m.test(r.out)) {
@@ -1173,7 +1193,6 @@ async function executeRun(
       ...(outId ? { out: outId } : {}),
     }
     return { run: proofRun, failure }
-  }, job === "light", !!spec.coverage)
 }
 
 function runOrReuse(
@@ -1226,13 +1245,41 @@ export const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause;
   return server ? { server, leave: () => {} } : shopWait(p)
 }
 
-/** Ends everything that runs on a server for one version of a repository. */
-export const endProof = (server: Server, p: Project, commit: string) => run(server, `for i in 1 2 3 4 5; do
+/** Inspect the assigned worker without preparing a checkout, waking a rental or submitting a command. */
+export async function readAfterAttempt(server: Server, p: Project, commit: string, what: Prove, attempt: AfterAttempt):
+  Promise<{ state: "running" | "absent" | "unknown" } | { state: "done"; proof: Proof }> {
+  const key = afterKey(server, p, commit, what, attempt)
+  const current = get("server", server.id) ?? server
+  if (!key || !server.on || !worker(server) || !worker(current) || !current.on || agentProof(p, what.run) ||
+      (current.rented && current.rented.state !== "awake") || current.rented?.instance !== server.rented?.instance)
+    return { state: "unknown" }
+  const r = await run(server, readAfter, { KEY: key }, "", 15_000).catch(() => undefined)
+  if (!r?.ok || r.lost) return { state: "unknown" }
+  if (r.out.trim() === "@running") return { state: "running" }
+  if (r.out.trim() === "@absent") return { state: "absent" }
+  const tree = afterTree(r.out, key, commit)
+  if (!tree) return { state: "unknown" }
+  const result = await parseAnswer(server, p, {
+    role: "now", key, checkout: commit, requested: commit, tree, newCommit: commit, files: [], fileManifest: [],
+    cmd: what.run!, expectedExit: what.exit, limitSec: attempt.limitSec, afterAttempt: attempt,
+  }, r)
+  if (!("run" in result)) return { state: "unknown" }
+  const now = result.run
+  return { state: "done", proof: { id: "P1", what: { ...what, run: hide(what.run!) }, now, ...verdict(what, now) } }
+}
+
+/** Cancel only this submission when an attempt ID is supplied, including a delayed launch. */
+export const endProof = (server: Server, p: Project, commit: string, attemptId?: string) => run(server, `if [ "$SCOPED" = 1 ]; then
+  mkdir -p "$HOME/ichor/proofs/after"
+  touch "$HOME/ichor/proofs/after/$END.cancel"
+fi
+for i in 1 2 3 4 5; do
   pids=$(grep -z -l -F -x -- "PROOF_OF=$END" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||') || true
   [ -n "$pids" ] || break
   kill -KILL $pids 2>/dev/null || true
   sleep 0.2
-done`, { END: `${repoId(p.id)}:${commit}` }, "", 30_000).catch(() => undefined)
+done`, { END: attemptId === undefined ? `${repoId(p.id)}:${commit}` : afterOwner(server, p, commit, attemptId),
+  SCOPED: attemptId === undefined ? "0" : "1" }, "", 30_000).catch(() => undefined)
 
 /** Whether two runs failed with the same words. Numbers such as times and ports may differ. */
 async function sameFault(a: ProofRun, b: ProofRun): Promise<boolean> {
@@ -1268,9 +1315,15 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { resumed?: readonly Pick<Quest, "id" | "proofs">[]; freshChecks?: ReadonlySet<number>; freshRun?: string; quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { afterAttempt?: AfterAttempt; resumed?: readonly Pick<Quest, "id" | "proofs">[]; freshChecks?: ReadonlySet<number>; freshRun?: string; quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<ProofWait | { proofs: Proof[] }> {
   const wants = x.wants ?? []
+  const attempt = x.afterAttempt
+  const attemptKey = attempt && x.on && wants.length === 1 && afterKey(x.on, p, x.commit, wants[0]!, attempt)
+  if (attempt && (!attemptKey || x.main || agentProof(p, wants[0]?.run) ||
+      (wants[0]?.minutes !== undefined && attempt.limitSec > limitSeconds(wants[0])) ||
+      (x.most !== undefined && attempt.limitSec > x.most)))
+    return { wait: "Invalid post-release assignment.", cause: "room" }
   if (!wants.length) return { proofs: [] }
 
   const idOf = (i: number) => x.ids?.[i] || `P${i + 1}`
@@ -1336,6 +1389,7 @@ export async function prove(
     const trialFilterList = [...trialFilters]
     const prep = await prepRepo(server, p, x.commit, bases, [...uniqueFiles], trialFilterList)
     if ("wait" in prep) return onlyAgents && prep.cause === "room" ? agentWait : prep
+    if (attempt && prep.commitSha !== x.commit) return { wait: "The post-release checkout changed.", cause: "git" }
     const comparisonMain = main ? prep.baseShas.get(main) : x.main === x.commit ? prep.commitSha : undefined
     if (x.main && !sameGitObjectFormat(prep.commitSha, comparisonMain)) {
       return { wait: "Waiting for the verified main commit for this comparison.", cause: "git" }
@@ -1396,7 +1450,7 @@ export async function prove(
           return { proof }
         }
         const cmd = w.run
-        const lim = Math.min(cutoff(w), limitSeconds(w))
+        const lim = attempt?.limitSec ?? Math.min(cutoff(w), limitSeconds(w))
         const expectedExit = w.exit ?? 0
         const pathErr = pathErrors.get(i)
         if (pathErr) {
@@ -1429,13 +1483,14 @@ export async function prove(
         const probe = probes[i]
         const target = probe && !onlyAgents ? await (agent ??= prepareAgent()) : { server }
         if ("wait" in target) return target
-        const recheck = x.freshChecks?.has(i) || x.freshRun === cmd
+        const recheck = !!attempt || x.freshChecks?.has(i) || x.freshRun === cmd
         const check = (spec: RunSpec) => recheck ? executeRun(target.server, p, spec, job, true) : runOrReuse(target.server, p, spec, job, x.resumed)
         const nowKey = executionKey(["now", p.id, prep.commitTree], cmd, limitSeconds(w), comparisonKey(p, prep.commitSha, comparisonMain))
         const nowSpec: RunSpec = {
           role: "now",
           comparisonMain,
-          key: nowKey,
+          key: attemptKey || nowKey,
+          afterAttempt: attempt,
           checkout: prep.commitSha,
           requested: x.commit,
           tree: prep.commitTree,
