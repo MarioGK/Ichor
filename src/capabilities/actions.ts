@@ -1,10 +1,12 @@
 import { projectRole } from "../access.ts"
 import { allow } from "../allow.ts"
 import { checkAngelModels } from "../angel-model.ts"
+import { live } from "../auth.ts"
 import { isOwnerNote } from "../decide.ts"
 import { restOf } from "../engine/cut.ts"
 import { decisionActor } from "../engine/decision-actor.ts"
 import type { Kept } from "../engine/kept.ts"
+import { planLaunched, reviewed } from "../engine/plan-launch.ts"
 import { planNeeds, staging } from "../engine/plan-release.ts"
 import { canMarkFirst } from "../first.ts"
 import { allOf } from "../leftovers.ts"
@@ -13,6 +15,7 @@ import { allow as allowedModel } from "../models.ts"
 import type { PlanDraft } from "../plan-draft.ts"
 import { privateTable } from "../private-store.ts"
 import { questConfirmation } from "../quest-confirmation.ts"
+import { validateDeadline } from "../quest-deadline.ts"
 import { questionCard, uniqueQuestion } from "../question-target.ts"
 import { canRejectQuest } from "../reject-quest.ts"
 import { MOVES, type OrderName } from "../rights.ts"
@@ -125,7 +128,7 @@ function action({ key, title, description, scope, audience, sources = [control(k
   const preview = move && ["pause", "resume", "again", "first", "anyway", "model", "later"].includes(move)
   const consequences = [description]
   function inspect(c: Context, target?: string): Observation {
-    const denied = (unknown: string): Observation => ({ unknown, evidence: [], freshness: unknown === stale ? "stale" : "unknown" })
+    const denied = (unknown: string, outdated = unknown === stale): Observation => ({ unknown, evidence: [], freshness: outdated ? "stale" : "unknown" })
     try {
       const user = get("user", c.me.id)
       if (!user || c.me.trying || (user.role === "owner") !== c.me.owner || (audience === "owner" && !c.me.owner)
@@ -139,6 +142,15 @@ function action({ key, title, description, scope, audience, sources = [control(k
       if (scope === "quest") {
         const q = c.quest && get("quest", c.quest.id) as Kept | undefined
         if (!p || !q || q.project !== p.id || (target !== undefined && target !== q.id)) return denied(missing)
+        if (key === "quest.deadline") {
+          const session = live(c.me.session)
+          if (!session?.owner || session.trying || session.id !== user.id || decisionActor(p.id, user.id)?.role !== "global"
+            || c.quest?.project !== p.id || c.quest.id !== q.id) return denied(missing)
+          const rev = q.deadlineRev ?? 0
+          if (!Number.isSafeInteger(rev) || rev < 0 || (c.quest.deadlineRev ?? 0) !== rev) return denied("The deadline changed. Review it again.", true)
+          const current = q.deadline ? { at: q.deadline.at, zone: q.deadline.zone } : null
+          return { current, effective: current, evidence: [description, `Deadline revision ${rev}.`], freshness: "fresh", at: c.now }
+        }
         const reason = questGate(key, q, p, c, move)
         if (reason === stale || reason === missing) return denied(reason)
         const current = q.state === "judging" ? "Angel review" : q.state
@@ -153,6 +165,16 @@ function action({ key, title, description, scope, audience, sources = [control(k
         const reply = draft.turns.at(-1)?.reply
         const current = draft.quests ? "started" : draft.starting ? "launch pending" : draft.busy ? "processing"
           : draft.error ? "interrupted" : reply?.phase ?? "draft"
+        if (key === "brainstorm.reviewed") {
+          const session = live(c.me.session)
+          if (!session || session.trying || session.id !== user.id || session.owner !== c.me.owner
+            || draft.id !== target || !draft.projects.length || new Set(draft.projects).size !== draft.projects.length
+            || !Number.isSafeInteger(draft.version) || draft.version < 0) return denied(missing)
+          let ready = !draft.quests && !draft.starting && !planLaunched(target)
+          try { reviewed(draft) } catch { ready = false }
+          return { current: ready && draft.reviewedTurn === draft.turns.length - 1 ? "acknowledged" : current,
+            effective: ready ? "review in Ichor" : "unavailable", evidence: [description], freshness: "fresh", at: c.now }
+        }
         const available = read || (!draft.quests && !draft.busy && (key === "brainstorm.start"
           ? reply?.phase === "review" && reply.briefs?.length && reply.proof?.trim()
           : !draft.starting && (key === "brainstorm.send" || (draft.error && !reply))))
@@ -182,6 +204,24 @@ function action({ key, title, description, scope, audience, sources = [control(k
   function validate(c: Context, change: Change): Validation {
     const fail = (reason: string): Validation => ({ ok: false, reason })
     const state = inspect(c, change.target)
+    // Explain stale or invalid form data without ever authorizing these protected steps.
+    if (change.id === id && state.freshness === "fresh" && (key === "brainstorm.reviewed" || key === "quest.deadline")) {
+      const value = change.value
+      if (key === "brainstorm.reviewed" && change.target && state.effective === "review in Ichor") {
+        const draft = privateTable<PlanDraft>("planning").get(change.target)
+        if (!value || typeof value !== "object" || !("version" in value) || value.version !== draft?.version)
+          return fail("This draft changed. Reopen it to review the latest version.")
+      }
+      if (key === "quest.deadline") {
+        if (!value || typeof value !== "object" || !("expectedRev" in value) || value.expectedRev !== (c.quest?.deadlineRev ?? 0))
+          return fail("The deadline changed. Review it again.")
+        if (!("deadline" in value)) return fail("Choose a deadline or clear it.")
+        if (value.deadline !== null) {
+          const checked = validateDeadline(value.deadline, c.now)
+          if (typeof checked === "string") return fail(checked)
+        }
+      }
+    }
     if (!preview || change.id !== id) return fail(read ? "This view is read-only." : protectedStep)
     if (state.effective !== "preview") return fail(state.unknown ?? state.evidence[0] ?? unavailable)
     if (c.snapshot.planFirst === true || c.audience !== "private") return fail("This conversation is read-only for quest changes.")
@@ -220,7 +260,7 @@ const nav = (key: string, title: string, description: string, link: string, scop
   action({ key, title, description, link, scope, audience, read: true })
 const plan = (verb: string, title: string, description: string, read = false) => action({
   key: "brainstorm." + verb, title, description, read, scope: "personal", audience: "member",
-  sources: [order("brainstorm", verb), ...(verb === "send" ? [order("brainstorm")] : [])], link: "#w/:workspace/chat",
+  sources: [order("brainstorm", verb), ...(verb === "send" ? [order("brainstorm")] : [])], link: "#w/{project}/chat",
 })
 const chat = "#w/:workspace/chat", board = "#w/:workspace/board", detail = "#w/:workspace/quest/:quest"
 export const entries: Entry[] = [
@@ -228,6 +268,9 @@ export const entries: Entry[] = [
     key: "quest." + move, move, title: moves[move][0], description: moves[move][1], scope: "quest", audience: MOVES[move],
     sources: [{ kind: "move", what: move }, ...(move === "say" ? [order("quest")] : [])],
   })),
+  action({ key: "quest.deadline", title: "Set or clear a quest deadline", scope: "quest", audience: "owner",
+    description: "Only the global owner can save a future minute and time zone or clear the deadline at its current revision. This does not reschedule work.",
+    link: "#w/{project}/quest/{quest}", sources: [order("quest.deadline")] }),
   quest("quest.reject", "Reject quest", "Confirm rejection of an unpushed wish and close its open questions."),
   quest("quest.help", "Answer recovery question", "Reply to the exact current wake and question before resuming work."),
   quest("quest.help.retry", "Retry without a reply", "Restart the stuck quest only while this recovery question is current."),
@@ -259,6 +302,7 @@ export const entries: Entry[] = [
   plan("get", "Resume saved wish", "Refresh your draft and review current delivery progress.", true),
   plan("send", "Plan first", "Brainstorm privately or update a plan. Even a reply saying start cannot launch work."),
   plan("retry", "Retry planning", "Retry an interrupted private turn without starting a quest."),
+  plan("reviewed", "Acknowledge a plan review", "Record the author’s viewed revision privately for the next comparison. Retry saving review in Plan first. Only Start launches quests."),
   plan("start", "Start reviewed plan", "Only the author can launch reviewed briefs after scope, version and evidence checks."),
   action({ key: "news", title: "Got it", description: "Dismiss updates through the newest displayed delivery.", scope: "personal", audience: "member", sources: [order("news")] }),
   nav("nav.home", "All Gods", "Choose an accessible workspace.", "#", "global", "all"),
@@ -277,14 +321,21 @@ export const entries: Entry[] = [
   nav("inbox.entry", "Open alert", "Check whether the original request still needs an answer.", "#inbox/:entry", "global", "projectOwner"),
   nav("inbox.questions", "Filter questions", "Show pending requests for an answer.", "#inbox", "global", "projectOwner"),
   nav("inbox.decisions", "Filter decisions", "Show pending approvals and recovery decisions.", "#inbox", "global", "projectOwner"),
+  nav("inbox.impact", "What this answer unblocks", "Expand the affected quests and open an accessible quest before answering.", "#inbox", "global", "projectOwner"),
   nav("inbox.more", "Show all", "Expand the remaining visible requests.", "#inbox", "global", "projectOwner"),
   nav("chat.next", "Next decision", "Jump to a request needing attention.", chat),
+  nav("chat.fold", "Expand or collapse a reply", "Read the full message or return to its compact preview.", "#w/{project}/chat"),
   nav("chat.latest", "Latest messages", "Return to new arrivals in chat.", chat),
   nav("chat.replyTarget", "Original message", "Follow a reply to its visible source.", chat),
   nav("chat.citation", "Open citation", "Inspect the referenced message or quest evidence.", chat),
   nav("plan.sources", "Sources", "Check supplied references in your private plan.", chat, "personal"),
   nav("plan.review", "Review proposed quests", "Inspect each brief, prerequisite and required proof before Start.", chat, "personal"),
+  nav("plan.history", "Earlier plan reviews", "Expand an earlier review in your private conversation to compare briefs and proof.", "#w/{project}/chat", "personal"),
   nav("plan.revisit", "Revisit choices", "Compare alternatives before sending a revised answer.", chat, "personal"),
+  nav("quest.deliveryRecovery", "Open delivery recovery", "Open a stuck delivery from the board to review the next step.", "#w/{project}/quest/{quest}", "quest", "owner"),
+  nav("schedule.runs.more", "Older cleanup runs", "Expand the next page of thread cleanup history.", "#schedules", "global", "owner"),
+  nav("schedule.runs.all", "All cleanup runs", "Show all recorded thread cleanup runs.", "#schedules", "global", "owner"),
+  nav("schedule.runs.fewer", "Fewer cleanup runs", "Collapse cleanup history to the latest runs.", "#schedules", "global", "owner"),
   nav("quest.details", "Quest details", "Inspect the plan, decisions and amendments.", detail, "quest"),
   nav("quest.findings", "Problems found", "Inspect open and resolved Angel findings.", detail, "quest"),
   nav("quest.changes", "Changes", "Compare the quest with its base.", detail + "/changes/quest", "quest", "owner"),
@@ -301,6 +352,9 @@ const ui = (id: string, reason: string): Exclusion => ({ source: control(id), ki
 export const exclusions: Exclusion[] = [
   { source: order("typing"), kind: "internal", reason: "Transient presence reflects real composer activity." },
   { source: order("feast"), kind: "internal", reason: "The effects renderer acknowledges deliveries already celebrated on screen." },
+  ui("quest.deadline.edit", "Only the owner’s active editor holds the unsaved local time and zone."),
+  ui("quest.deadline.cancel", "Discarding an unsaved deadline requires the owner at the open editor."),
+  ui("quest.deadline.latest", "The owner compares the latest saved revision with the local draft before retrying."),
   ui("quest.approveMissingVerdict", "Only a direct owner answer to the current recovery question can invoke the three-attempt Flash exception with verified proof."),
   ui("quest.delete", "Permanent removal requires the owner’s explicit targeted request and dependency checks."),
   ui("quest.rejectDelete", "Reject and delete needs an explicit owner choice on the current question."),
