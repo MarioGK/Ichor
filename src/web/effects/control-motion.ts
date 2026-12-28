@@ -9,8 +9,8 @@ const active = new Map<Element, Stop>()
 let preview: Stop | undefined
 const departures = new Map<string, Stop>()
 
-export function cancelControlMotion(el: HTMLElement): void {
-  active.get(el)?.()
+export function cancelControlMotion(el: Element | null): void {
+  if (el) active.get(el)?.()
 }
 
 function stopAll() {
@@ -93,12 +93,12 @@ function bounds(el: Element) {
 }
 
 // A component transition during dispatch owns the visual instead of the trigger's fallback.
-let claim: ((el: HTMLElement) => void) | undefined
-export function onControlMotion(listener: (el: HTMLElement) => void) {
+let claim: ((el: Element) => void) | undefined
+export function onControlMotion(listener: (el: Element) => void) {
   claim = listener
 }
 
-export function controlMotion(el: HTMLElement, phase: Phase, shape: Shape): Stop {
+export function controlMotion(el: Element, phase: Phase, shape: Shape): Stop {
   claim?.(el)
   return edge(el, phase, shape)
 }

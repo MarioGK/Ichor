@@ -5,6 +5,7 @@ import { findChromium, withPage } from "../page-kit.ts"
 
 const chromeBin = findChromium()
 if (!chromeBin) {
+  if (process.argv.includes("--require-browser")) throw new Error("Context menu requires Chromium")
   console.log("Context menu skipped (Chromium unavailable).")
   process.exit(0)
 }
@@ -18,38 +19,37 @@ try {
   await withPage({ chromeBin }, async page => {
     await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `
       Object.defineProperty(navigator, 'clipboard', {value: {writeText: async t => window.copied = t}})
-      window.__startExitWatch = () => {
-        const el = document.querySelector('.context-menu[open]')
-        const enter = new Set(el ? el.getAnimations({ subtree: true }) : [])
-        const seen = new Set()
-        let active = true
-        const deadline = performance.now() + 600
-        const step = () => {
-          for (const anim of document.getAnimations({ subtree: true })) {
-            if (!enter.has(anim) && (anim.playState === 'running' || anim.playState === 'pending')) {
-              const target = anim.effect?.target
-              if (target instanceof Element && (target.matches('.context-menu') || target.closest('.context-menu') || target.getAttribute('aria-hidden') === 'true' || target.dataset.controlMotion || target.dataset.exit || anim.effect?.getKeyframes?.().length)) {
-                seen.add(anim)
-              }
-            }
-          }
-          if (active && performance.now() < deadline) requestAnimationFrame(step)
-        }
-        requestAnimationFrame(step)
-        window.__exitWatch = {
-          stop: () => { active = false; return seen.size },
-          count: () => seen.size,
-          enterCount: enter.size,
-          activeCount: () => [...enter, ...seen].filter(a => a.playState === 'running' || a.playState === 'pending').length,
-        }
-        return enter.size
-      }
     ` })
+    const watchMenu = async () => page.eval(`(() => {
+      // The animated rim lives in a separate paint layer and can finish between CDP calls.
+      const seen = { enter: [], exit: [] }
+      let bounds
+      const observer = new MutationObserver(records => {
+        for (const record of records) for (const node of record.addedNodes) {
+          if (!(node instanceof Element) || !node.matches('[data-shape="menu"][data-control-motion]')) continue
+          const phase = node.dataset.controlMotion
+          if (phase === 'enter') bounds = document.querySelector('.context-menu[open]')?.getBoundingClientRect()
+          if (!bounds || (phase !== 'enter' && phase !== 'exit')) continue
+          const rect = node.getBoundingClientRect()
+          if (!['x','y','width','height'].every(k => Math.abs(rect[k] - bounds[k]) < 1)) continue
+          for (const animation of node.getAnimations({ subtree: true })) {
+            if (animation.playState === 'running') seen[phase].push({ animation, node })
+          }
+        }
+      })
+      observer.observe(document.documentElement, { childList: true })
+      window.__menuMotion = {
+        count: phase => seen[phase].length,
+        stop: () => observer.disconnect(),
+        settled: () => [...seen.enter, ...seen.exit].every(({ animation, node }) =>
+          !node.isConnected && !animation.pending && animation.playState !== 'running'),
+      }
+    })()`)
     const menu = "document.querySelector('.context-menu[open]')"
     const opened = () => page.waitFor(`!!${menu}`, { timeout: 1800, label: "Ichor context menu open" })
     const closed = () => page.waitFor(`!${menu}`, { timeout: 300, label: "menu dismissed immediately" })
     const noStaleDialog = () => page.waitFor(`document.querySelectorAll('dialog.context-menu').length === 0`, { timeout: 300, label: "context-menu dialog removed" })
-    const noRunningMotion = () => page.waitFor(`!window.__exitWatch || window.__exitWatch.activeCount() === 0`, { timeout: 900, label: "exit animation settled and cleaned up" })
+    const noRunningMotion = () => page.waitFor(`window.__menuMotion.settled()`, { timeout: 900, label: "exit animation settled and cleaned up" })
     const items = () => page.eval<string[]>(`[...${menu}.querySelectorAll('[role=menuitem]')].map(b => b.textContent.trim())`)
     const point = (selector: string) => page.eval<{ x: number; y: number }>(`(() => {
       const r = document.querySelector('${selector}').getBoundingClientRect()
@@ -67,20 +67,21 @@ try {
     await page.goto(live.url + "/#w/Lantern")
     await page.waitFor("!!document.querySelector('.gb-row[data-quest=q1]')")
     const scrollBeforeMenu = await page.eval<number>("window.scrollY")
+    await watchMenu()
     await right(".mn-row")
     assert.ok((await items()).includes("Quest board"))
-    await page.waitFor(`(${menu}).getAnimations().length > 0`, { timeout: 500, label: "context-menu entrance animation started on popup" })
-    const enterCount = await page.eval<number>("window.__startExitWatch()")
-    assert.ok(enterCount > 0, "entrance animation is active on the popup")
+    await page.waitFor(`window.__menuMotion.count('enter') > 0`, { timeout: 500, label: "context-menu entrance animation started on popup" })
+    assert.equal(await page.eval("window.__menuMotion.count('enter')"), 1, "one entrance animation on the popup")
     await page.press("End")
     await page.press("Home")
     assert.equal(await page.eval("document.activeElement.textContent.trim()"), (await items())[0]!)
+    assert.equal(await page.eval("window.__menuMotion.count('exit')"), 0, "no exit before dismissal")
     await page.press("Escape")
     await closed()
     await noStaleDialog()
-    await page.waitFor("window.__exitWatch.count() > 0", { timeout: 500, label: "distinct exit animation observed after logical close" })
-    const exitCount = await page.eval<number>("window.__exitWatch.stop()")
-    assert.ok(exitCount > 0, "distinct exit animation ran after immediate logical close")
+    await page.waitFor("window.__menuMotion.count('exit') > 0", { timeout: 500, label: "distinct exit animation observed after logical close" })
+    await page.eval("window.__menuMotion.stop()")
+    assert.equal(await page.eval("window.__menuMotion.count('exit')"), 1, "one distinct exit after immediate logical close")
     await noRunningMotion()
     assert.equal(await page.eval<number>("window.scrollY"), scrollBeforeMenu, "closing menu does not scroll the page")
     await right(".mn-row")
