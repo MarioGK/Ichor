@@ -111,7 +111,12 @@ try {
     // A tap ends the lights, but the three return captions still get their
     // full reading time. Start the live checks on a normal, up-to-date visit.
     live.quietly("user", "me", { feast: now - 1 })
-    await page.reload()
+    // Load the real quest module before measuring its entrance. The route
+    // controller stops watching lazy placeholders after 1200 ms.
+    await page.goto(`${live.url}/?current=1#w/Lantern/quest/q4`)
+    await page.waitFor(`document.querySelector('.gq-page[data-quest="q4"] .gq-scroll')?.offsetWidth`,
+      { label: "Quest 4 ready before the board visit" })
+    await page.eval('location.hash = "w/Lantern/board"')
     const showRow = async (id: string) => {
       const row = `document.querySelector('.gb-row[data-quest="${id}"]')`
       await page.waitFor(`${row}?.getBoundingClientRect().width > 0`)
@@ -123,6 +128,9 @@ try {
       })()`, { label: `visible meter for ${id}` })
     }
     await showRow("q4")
+    await page.waitFor(`!document.querySelector(".app[data-pending]") &&
+      !document.querySelector(".gb-panel").getAnimations().some(a => a.id === "ichor-view-content")`,
+      { label: "board entrance finished" })
     live.change("task", "t4-1", { state: "done" })
     const vein = await plays(page, "vein", "q4")
     need(vein.waited < 3000, `A part that is done shows after ${vein.waited} ms.`)
@@ -208,9 +216,10 @@ try {
     need(await page.eval(`JSON.parse(localStorage.getItem("effects")).offered === true && JSON.parse(localStorage.getItem("effects")).sound === false`), "The offer would come again, or sound is on without a yes.")
     // --- On the page of a quest each plays once. The page itself comes from the right. ---
     await page.eval(`window.__moves.length = 0; location.hash = "w/Lantern/quest/q4"`)
-    await page.waitFor(`window.__moves.some(m => m[1].includes("translate"))`, { label: "the page to glide in", timeout: 5000 })
+    await page.waitFor(`document.querySelector('.gq-page[data-quest="q4"] .gq-scroll')?.offsetWidth &&
+      window.__moves.some(m => String(m[0]).includes("gq-scroll") && m[1].includes("translate"))`,
+      { label: "Quest 4 content to glide in" })
     await page.waitFor(`!document.querySelector(".effect-offer")`, { label: "the offer to go with its page", timeout: 3000 })
-    await page.waitFor(`!!document.querySelector('.gq-page[data-quest="q4"]')`, { label: "the page of the quest" })
     const n = (await played(page)).length
     live.change("quest", "q4", { state: "judging" })
     await plays(page, "judge", "q4")

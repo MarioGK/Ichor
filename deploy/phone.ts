@@ -1418,7 +1418,7 @@ export class WebKitBrowser {
         // WPE can report the requested innerHeight while 100dvh still resolves
         // to zero. Measure the unit independently of the app and the simulated
         // visual-only keyboard. Never resize in response to a clipped control.
-        const { width, height, mobile, theme } = self.pagePrefs.get(pageProxyId)!
+        const { width, height, mobile } = self.pagePrefs.get(pageProxyId)!
         const ready = (w: number, h: number) => `(() => {
           if (innerWidth !== ${w} || innerHeight !== ${h}) return false;
           const probe = document.createElement("div");
@@ -1428,11 +1428,19 @@ export class WebKitBrowser {
           finally { probe.remove(); }
         })()`
         if (await evalFn(ready(width, height))) return
+        // As for the folder keyboard, leave fixed layout to refresh WPE's
+        // viewport units. Restore the requested size before re-enabling it.
+        // Only the final mobile layout is evidence for the audit.
+        const resize = (w: number, fixedLayout: boolean) => self.send("Emulation.setDeviceMetricsOverride", {
+          width: w, height, fixedLayout, deviceScaleFactor: 1,
+        }, { pageProxyId })
         try {
-          await this.setViewport(width + 1, height + 1, theme, false, mobile)
-          await waitFor(ready(width + 1, height + 1), "WebKit CSS viewport reflow", 4000)
+          await resize(width + 1, false)
+          await waitFor(`innerWidth === ${width + 1} && innerHeight === ${height}`, "WebKit fluid reflow", 4000)
+          await resize(width, false)
+          await waitFor(`innerWidth === ${width} && innerHeight === ${height}`, "WebKit fluid width", 4000)
         } finally {
-          await this.setViewport(width, height, theme, false, mobile)
+          await resize(width, mobile)
         }
         await waitFor(ready(width, height), `WebKit ${width}x${height} CSS viewport`, 4000)
       },
