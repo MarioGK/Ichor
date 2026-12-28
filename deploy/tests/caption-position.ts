@@ -76,7 +76,7 @@ function wrapChromium(page: Page): Driver {
         const val = JSON.stringify(next)
         localStorage.setItem("effects", val)
         dispatchEvent(new StorageEvent("storage", { key: "effects", newValue: val }))
-      })()`).catch(() => {})
+      })()`)
     },
     async setStrength(strength) {
       await page.eval(`(() => {
@@ -129,7 +129,7 @@ function wrapWebKit(handle: PageHandle): Driver {
         const val = JSON.stringify(next)
         localStorage.setItem("effects", val)
         dispatchEvent(new StorageEvent("storage", { key: "effects", newValue: val }))
-      })()`).catch(() => {})
+      })()`)
     },
     async setStrength(strength) {
       await handle.eval(`(() => {
@@ -386,6 +386,8 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
 
     const checkFold = extended || width === 390 || CAPTURE === "after"
     if (checkFold) {
+      assert.ok(await driver.eval('!!document.querySelector("[data-god-caption=card]:not([data-paused]):not([data-still])")'),
+        `${tag}: expected an unpaused card with motion enabled`)
       const p1 = await driver.eval<number>(COUNTDOWN_WIDTH)
       await Bun.sleep(900)
       const p2 = await driver.eval<number>(COUNTDOWN_WIDTH)

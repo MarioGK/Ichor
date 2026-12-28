@@ -94,11 +94,17 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
   useLayoutEffect(() => {
     const line = countdown.current
     if (!line || !active || active.paused || still) return
-    const animation = line.animate(
-      [{ transform: `scaleX(${1 - active.elapsedMs / FOLD_MS})` }, { transform: "scaleX(0)" }],
-      { duration: FOLD_MS - active.elapsedMs, fill: "forwards" },
-    )
-    return () => animation.cancel()
+    // Write the sampled transform to the element so WebKit's layout geometry
+    // tracks the visible line even when transforms are composited.
+    const end = performance.now() + FOLD_MS - active.elapsedMs
+    let frame: number
+    const draw = () => {
+      const left = Math.max(0, end - performance.now())
+      line.style.transform = `scaleX(${left / FOLD_MS})`
+      if (left > 0) frame = requestAnimationFrame(draw)
+    }
+    frame = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(frame)
   }, [active, still])
 
   // Measure both ends of the fold in viewport coordinates.
