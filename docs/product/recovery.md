@@ -28,6 +28,10 @@ The global owner can use [**Project priorities**](../../src/web/game/inbox-prior
 
 Filters narrow the list without changing priorities. The order updates after you finish an active answer. If saving fails, reconnect if needed and choose the level again. Priorities have no effect on scheduling, model choice, delivery or notifications. See [storage and privacy](../../deploy/tests/inbox-priority-store.ts), [touch controls](../../deploy/tests/inbox-priority-control.ts) and [live ordering and links](../../deploy/tests/inbox-priority-live.ts).
 
+Tap **This answer unblocks 3 quests** on an Inbox question to see which quests are waiting on that answer alone. The [count and list](../../src/web/game/inbox-impact.ts) include only quests you can access. If one also needs another quest to finish, the count drops to two and the open list updates as you type. When none qualify, the control disappears. You can still answer the open question.
+
+After reconnecting, check the updated list and resume your draft on the same question. Once someone answers, the list goes away. If the question closes while you’re typing and you see a warning, copy any text you want to keep before leaving. See the [live Inbox example](../../deploy/tests/inbox-impact-page.ts).
+
 Opening a notification brings the linked card to the top, temporarily showing **All projects** and **All** as needed. Open Inbox normally to return to your saved project, or choose another project to save it immediately. See the [Inbox browser checks](../../deploy/tests/inbox-projects-page.ts).
 
 1. Open **Answer** in God chat, in Inbox or on a quest. Read all parts and the choices. For ordinary questions you can choose a marked recommendation or write your own answer. Spending, deletion and release decisions require your judgment. For a [stuck quest](../../deploy/tests/help-answer.ts), the suggested retry and **Write a different answer** appear above **Why it stopped**. Open it for a short reason, then **Full details** for the report. See [answer checks](../../deploy/tests/questions.ts). Put credentials in Settings. If the agent’s question could not be read, use **Try again** to recover it.
