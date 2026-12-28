@@ -515,6 +515,9 @@ export const reviewed: Record<string, readonly string[]> = {
     "module/addEventListener:\"keydown\", event => { if (event.isTrusted && !event.repeat && (event.altKey || event.key === \"Enter\" || event.key === \"Escape\") && soundEligible()) queueCue(event) }, true @ window",
     "module/addEventListener:\"submit\", event => { if (event.isTrusted && activation?.event.target instanceof Node && event.submitter?.contains(activation.event.target)) activation.event = event }, true @ window",
   ],
+  "web/effects/impact.ts": [
+    "startImpact/addEventListener:\"visibilitychange\", onVisibility @ document",
+  ],
   "web/effects/inbox-moment.ts": [
     "ensureWatching/addEventListener:\"blur\", onBlur @ window",
     "ensureWatching/addEventListener:\"focus\", onFocus @ window",
