@@ -53,12 +53,17 @@ check({ days: [5, 1, 2, 3, 4], at: "09:00" }, ny, "2026-03-06T13:00Z", [
   ["2026-03-09T13:00Z", "2026-03-09 09:00", /^Sat, Sun not selected\.$/],
   ["2026-03-10T13:00Z", "2026-03-10 09:00"],
 ])
-// Exactly at 01:50. The gap collapses 02:10, 02:30 and 02:50 to 03:00.
-// The next candidate at 03:10 is too close, and the window ends at 03:30.
+// 03:00 is only ten elapsed minutes after 01:50, so no gap candidate survives.
 check({ days: [...ALL_DAYS], every: 20, from: "01:50", to: "03:30" }, ny, "2026-03-08T06:50Z", [
-  ["2026-03-08T07:00Z", "2026-03-08 03:00", /02:10.*first available minute/],
+  ["2026-03-08T07:10Z", "2026-03-08 03:10"],
   ["2026-03-08T07:30Z", "2026-03-08 03:30"],
   ["2026-03-09T05:50Z", "2026-03-09 01:50"],
+])
+// From 01:40 the same 02:10 candidate clears the 15-minute minimum, then 03:10 is too close.
+check({ days: [...ALL_DAYS], every: 30, from: "01:40", to: "03:40" }, ny, "2026-03-08T06:40Z", [
+  ["2026-03-08T07:00Z", "2026-03-08 03:00", /02:10.*first available minute/],
+  ["2026-03-08T07:40Z", "2026-03-08 03:40"],
+  ["2026-03-09T05:40Z", "2026-03-09 01:40"],
 ])
 
 assert.throws(() => previewRuns({ days: [], at: "09:00" }, ny, 0), /Pick at least one day/)
