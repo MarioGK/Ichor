@@ -464,14 +464,19 @@ async function runExtendedMatrix(driver: Driver) {
         { n: 2, open: true, weight: "must", text: "Repair second finding" },
       ],
     })
-    live.change("quest", "q64", { state: "working", hero: "Liv" })
     await driver.waitFor('document.querySelectorAll("[data-effect-caption]").length === 1', `${tag} single burst caption`)
     const first = await driver.eval<ActionInfo>(ACTION_EXPR)
     assert.equal(first.count, 1, `${tag}: stacked captions during burst`)
     assert.equal(first.quest, "q63", `${tag}: wrong first burst caption`)
+    // The Angel return loads the effects stage. Send the caption-only update
+    // once the first card is visible so we exercise queueing behind it.
+    live.change("quest", "q64", { state: "working", hero: "Liv" })
     await driver.tap("[data-god-caption-toggle]")
     await driver.waitFor('!!document.querySelector("[data-god-caption=details]")', `${tag} burst details`)
-    assert.ok((await driver.eval<ActionInfo>(ACTION_EXPR)).text.includes("2 problems"), `${tag}: missing combined findings wording`)
+    const expanded = await driver.eval<ActionInfo>(ACTION_EXPR)
+    assert.equal(expanded.count, 1, `${tag}: stacked captions during expansion`)
+    assert.equal(expanded.quest, "q63", `${tag}: queued update replaced the Angel return`)
+    assert.ok(expanded.text.includes("2 problems"), `${tag}: missing combined findings wording`)
     await driver.tap("[data-god-caption-dismiss]")
     await driver.waitFor('document.querySelector("[data-effect-caption]")?.dataset.quest === "q64"', `${tag} second burst caption`)
     assert.equal((await driver.eval<ActionInfo>(ACTION_EXPR)).count, 1, `${tag}: stacked after first dismissal`)
