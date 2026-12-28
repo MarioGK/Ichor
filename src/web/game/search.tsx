@@ -31,50 +31,14 @@ import {
 } from "./search-decision.tsx"
 import { anyUiIcon, type AnyUiIconName } from "./sigil/icons-more.ts"
 import { uiIcon, type SigilTone } from "./sigil/icons.ts"
+import { closeSearch, emitJump, getSearchOpen, openSearch, subscribeSearchOpen, useJumpSeq } from "./search-state.ts"
+export { closeSearch, emitJump, openSearch, useJumpSeq } from "./search-state.ts"
+export { SearchTrigger } from "./search-trigger.tsx"
 import "./search.css"
 
 // ==========================================================================
-// 1. SHARED OPEN/CLOSE STATE & JUMP SIGNAL (exact compatibility with old search.tsx)
+// 1. SHARED OPEN/CLOSE STATE & JUMP SIGNAL (re-exported from ./search-state.ts)
 // ==========================================================================
-
-let isOpen = false
-let restoreEl: HTMLElement | null = null
-const openListeners = new Set<() => void>()
-const subscribeOpen = (f: () => void) => (openListeners.add(f), () => void openListeners.delete(f))
-const tellOpen = () => { for (const f of openListeners) f() }
-
-let jumpSeq = 0
-const jumpListeners = new Set<() => void>()
-const subscribeJump = (f: () => void) => (jumpListeners.add(f), () => void jumpListeners.delete(f))
-export const useJumpSeq = () => useSyncExternalStore(subscribeJump, () => jumpSeq, () => jumpSeq)
-
-export function emitJump() {
-  jumpSeq++
-  for (const f of jumpListeners) f()
-}
-
-export function openSearch() {
-  if (!isOpen) {
-    restoreEl = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    isOpen = true
-    feel("open")
-    tellOpen()
-  }
-}
-
-export function closeSearch(restoreFocus = true) {
-  if (!isOpen) return
-  const target = restoreEl
-  restoreEl = null
-  isOpen = false
-  feel("close")
-  tellOpen()
-  if (restoreFocus && target && target.isConnected) {
-    requestAnimationFrame(() => { if (target.isConnected) target.focus() })
-  }
-}
-
-const isApple = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
 
 // ==========================================================================
 // 2. RESULT TYPES, ICONS & LOCAL MATCHING
@@ -123,19 +87,6 @@ function KindGlyph({ kind, tone, size = 15 }: { kind: SearchGroupKind; tone: Sig
       className="sr-hit-icon"
       style={{ display: "inline-flex", width: size, height: size, flex: "none" }}
       aria-hidden="true"><SvgArt svg={anyUiIcon(KIND_ICONS[kind], { tone, size })} /></span>
-  )
-}
-
-export function SearchTrigger({ label = "Search or move…" }: { label?: string }) {
-  const tone = useArtTone()
-  return (
-    <div className="sr-trigger-wrap">
-      <button type="button" className="sr-trigger" onClick={openSearch} aria-label="Search">
-        <SearchGlyph size={15} tone={tone} />
-        <span className="sr-trigger-text">{label}</span>
-        <kbd className="sr-trigger-kbd">{isApple ? "⌘K" : "Ctrl K"}</kbd>
-      </button>
-    </div>
   )
 }
 
@@ -554,13 +505,14 @@ export type SearchPanelProps = {
 }
 
 export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
-  const open = useSyncExternalStore(subscribeOpen, () => isOpen, () => isOpen)
+  const open = useSyncExternalStore(subscribeSearchOpen, getSearchOpen, getSearchOpen)
   const inputRef = useRef<HTMLInputElement>(null)
   const escHandlerRef = useRef<(() => boolean) | undefined>(undefined)
 
   // Global Ctrl+K / Cmd+K (anywhere) and `/` (when not typing in a field), unless Add workspace is open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const isOpen = getSearchOpen()
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
         if (addIsOpen()) return
         e.preventDefault()

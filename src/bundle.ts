@@ -4,10 +4,20 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { DIFF_LANGUAGES, DIFF_WORKER_PREFIX, DIFF_WORKER_URL } from "./web/diff-langs.ts"
+import { precompress } from "./http-compress.ts"
 
 export { DIFF_WORKER_PREFIX, DIFF_WORKER_URL }
 
-export type BundledFile = { body: Blob; cache: string; type?: string; lazyChunk?: string }
+export type BundledFile = {
+  body: Blob
+  cache: string
+  type?: string
+  lazyChunk?: string
+  etag?: string
+  br?: Uint8Array
+  gz?: Uint8Array
+  rawBytes?: Uint8Array
+}
 
 function builtContentType(path: string, type: string): string {
   if (type && type !== "application/octet-stream") return type
@@ -41,14 +51,31 @@ const NO_CACHE = "no-cache"
 const IMMUTABLE = "public, max-age=31536000, immutable"
 
 type WorkerManifest = {
-  files: Array<{ urlPath: string; file: string; type: string; isEntry: boolean }>
+  files: Array<{
+    urlPath: string
+    file: string
+    type: string
+    isEntry: boolean
+    etag?: string
+    brFile?: string
+    gzFile?: string
+  }>
 }
 
 type DistManifest = {
   version: string
   minify: boolean
   fingerprint: string
-  files: Array<{ urlPath: string; file: string; cache: string; type: string; isLazyChunk?: boolean }>
+  files: Array<{
+    urlPath: string
+    file: string
+    cache: string
+    type: string
+    isLazyChunk?: boolean
+    etag?: string
+    brFile?: string
+    gzFile?: string
+  }>
 }
 
 const urlToDiskRel = (urlPath: string) => urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "")
@@ -83,10 +110,33 @@ function loadDiffWorkerCache(dir: string, dev: boolean): Map<string, BundledFile
       const diskPath = join(dir, entry.file)
       const st = statSync(diskPath)
       if (!st.isFile() || st.size === 0) return undefined
+      let etag = entry.etag
+      let br: Uint8Array | undefined
+      let gz: Uint8Array | undefined
+      if (!dev) {
+        if (entry.brFile) {
+          const brPath = join(dir, entry.brFile)
+          if (existsSync(brPath)) br = new Uint8Array(readFileSync(brPath))
+        }
+        if (entry.gzFile) {
+          const gzPath = join(dir, entry.gzFile)
+          if (existsSync(gzPath)) gz = new Uint8Array(readFileSync(gzPath))
+        }
+        if (!etag) {
+          const raw = new Uint8Array(readFileSync(diskPath))
+          const pc = precompress(raw, entry.type)
+          etag = pc.etag
+          br = pc.br
+          gz = pc.gz
+        }
+      }
       files.set(entry.urlPath, {
         body: Bun.file(diskPath),
         cache: dev || entry.isEntry ? NO_CACHE : IMMUTABLE,
         type: entry.type,
+        ...(etag ? { etag } : {}),
+        ...(br ? { br } : {}),
+        ...(gz ? { gz } : {}),
       })
     }
     return files
@@ -95,7 +145,10 @@ function loadDiffWorkerCache(dir: string, dev: boolean): Map<string, BundledFile
   }
 }
 
-async function saveDiffWorkerCache(dir: string, entries: Array<{ urlPath: string; file: string; type: string; isEntry: boolean; bytes: Uint8Array }>): Promise<void> {
+async function saveDiffWorkerCache(
+  dir: string,
+  entries: Array<{ urlPath: string; file: string; type: string; isEntry: boolean; bytes: Uint8Array; etag?: string; br?: Uint8Array; gz?: Uint8Array }>,
+): Promise<void> {
   const tmp = `${dir}.tmp-${process.pid}-${Date.now()}`
   try {
     mkdirSync(tmp, { recursive: true })
@@ -104,7 +157,25 @@ async function saveDiffWorkerCache(dir: string, entries: Array<{ urlPath: string
       const dest = join(tmp, entry.file)
       mkdirSync(dirname(dest), { recursive: true })
       await Bun.write(dest, entry.bytes)
-      manifest.files.push({ urlPath: entry.urlPath, file: entry.file, type: entry.type, isEntry: entry.isEntry })
+      let brFile: string | undefined
+      let gzFile: string | undefined
+      if (entry.br) {
+        brFile = `${entry.file}.br`
+        await Bun.write(join(tmp, brFile), entry.br)
+      }
+      if (entry.gz) {
+        gzFile = `${entry.file}.gz`
+        await Bun.write(join(tmp, gzFile), entry.gz)
+      }
+      manifest.files.push({
+        urlPath: entry.urlPath,
+        file: entry.file,
+        type: entry.type,
+        isEntry: entry.isEntry,
+        ...(entry.etag ? { etag: entry.etag } : {}),
+        ...(brFile ? { brFile } : {}),
+        ...(gzFile ? { gzFile } : {}),
+      })
     }
     writeFileSync(join(tmp, "manifest.json"), JSON.stringify(manifest))
     try {
@@ -171,10 +242,23 @@ async function loadDistBundle(distDir: string, minify: boolean): Promise<Map<str
       const diskPath = join(distDir, entry.file)
       const st = statSync(diskPath)
       if (!st.isFile() || st.size === 0) return undefined
+      let br: Uint8Array | undefined
+      let gz: Uint8Array | undefined
+      if (entry.brFile) {
+        const brPath = join(distDir, entry.brFile)
+        if (existsSync(brPath)) br = new Uint8Array(readFileSync(brPath))
+      }
+      if (entry.gzFile) {
+        const gzPath = join(distDir, entry.gzFile)
+        if (existsSync(gzPath)) gz = new Uint8Array(readFileSync(gzPath))
+      }
       const file: BundledFile = {
         body: Bun.file(diskPath),
         cache: entry.cache,
         type: entry.type,
+        ...(entry.etag ? { etag: entry.etag } : {}),
+        ...(br ? { br } : {}),
+        ...(gz ? { gz } : {}),
       }
       files.set(entry.urlPath, file)
       if (entry.isLazyChunk) {
@@ -216,9 +300,14 @@ export async function writeWebBundle(distDir?: string, options: BundleOptions = 
       const rel = urlToDiskRel(urlPath)
       const dest = join(tmp, rel)
       mkdirSync(dirname(dest), { recursive: true })
+      const brFile = file.br ? `${rel}.br` : undefined
+      const gzFile = file.gz ? `${rel}.gz` : undefined
       writes.push((async () => {
-        if (file.lazyChunk !== undefined) await Bun.write(dest, file.lazyChunk)
+        if (file.rawBytes !== undefined) await Bun.write(dest, file.rawBytes)
+        else if (file.lazyChunk !== undefined) await Bun.write(dest, file.lazyChunk)
         else await Bun.write(dest, new Uint8Array(await file.body.arrayBuffer()))
+        if (file.br && brFile) await Bun.write(join(tmp, brFile), file.br)
+        if (file.gz && gzFile) await Bun.write(join(tmp, gzFile), file.gz)
       })())
       manifest.files.push({
         urlPath,
@@ -226,6 +315,9 @@ export async function writeWebBundle(distDir?: string, options: BundleOptions = 
         cache: file.cache,
         type: file.type ?? builtContentType(rel, file.body.type),
         ...(file.lazyChunk !== undefined ? { isLazyChunk: true } : {}),
+        ...(file.etag ? { etag: file.etag } : {}),
+        ...(brFile ? { brFile } : {}),
+        ...(gzFile ? { gzFile } : {}),
       })
     }
     await Promise.all(writes)
@@ -335,13 +427,30 @@ export async function bundleWeb(options: BundleOptions = {}): Promise<Map<string
     for (const o of page.outputs) {
       const path = o.path.startsWith("./") ? o.path.slice(1) : o.path.startsWith("/") ? o.path : `/${o.path}`
       const type = builtContentType(path, o.type)
-      if (path.endsWith(".html")) files.set("/", { body: o, cache: NO_CACHE, type })
-      else files.set(path, {
-        body: o,
-        cache: IMMUTABLE,
-        type,
-        ...(o.kind === "chunk" && path.endsWith(".js") ? { lazyChunk: await o.text() } : {}),
-      })
+      const rawBytes = new Uint8Array(await o.arrayBuffer())
+      const pc = precompress(rawBytes, type)
+      if (path.endsWith(".html")) {
+        files.set("/", {
+          body: new Blob([rawBytes], { type }),
+          cache: NO_CACHE,
+          type,
+          rawBytes,
+          etag: pc.etag,
+          ...(pc.br ? { br: pc.br } : {}),
+          ...(pc.gz ? { gz: pc.gz } : {}),
+        })
+      } else {
+        files.set(path, {
+          body: new Blob([rawBytes], { type }),
+          cache: IMMUTABLE,
+          type,
+          rawBytes,
+          etag: pc.etag,
+          ...(pc.br ? { br: pc.br } : {}),
+          ...(pc.gz ? { gz: pc.gz } : {}),
+          ...(o.kind === "chunk" && path.endsWith(".js") ? { lazyChunk: new TextDecoder().decode(rawBytes) } : {}),
+        })
+      }
     }
   }
 
@@ -366,15 +475,28 @@ export async function bundleWeb(options: BundleOptions = {}): Promise<Map<string
       plugins: [trimDiffsPlugin(true)],
     })
     failIfBroken("diff worker", worker)
-    const toCache: Array<{ urlPath: string; file: string; type: string; isEntry: boolean; bytes: Uint8Array }> = []
+    const toCache: Array<{ urlPath: string; file: string; type: string; isEntry: boolean; bytes: Uint8Array; etag?: string; br?: Uint8Array; gz?: Uint8Array }> = []
     for (const o of worker.outputs) {
       const rel = o.path.replace(/^\.\/?/, "")
       const path = `${DIFF_WORKER_PREFIX}${rel}`
       const isEntry = path === DIFF_WORKER_URL
       const type = builtContentType(path, o.type)
       const bytes = new Uint8Array(await o.arrayBuffer())
-      toCache.push({ urlPath: path, file: rel, type, isEntry, bytes })
-      files.set(path, { body: new Blob([bytes], { type }), cache: dev || isEntry ? NO_CACHE : IMMUTABLE, type })
+      const pc = dev ? undefined : precompress(bytes, type)
+      toCache.push({
+        urlPath: path,
+        file: rel,
+        type,
+        isEntry,
+        bytes,
+        ...(pc ? { etag: pc.etag, br: pc.br, gz: pc.gz } : {}),
+      })
+      files.set(path, {
+        body: new Blob([bytes], { type }),
+        cache: dev || isEntry ? NO_CACHE : IMMUTABLE,
+        type,
+        ...(pc ? { rawBytes: bytes, etag: pc.etag, ...(pc.br ? { br: pc.br } : {}), ...(pc.gz ? { gz: pc.gz } : {}) } : {}),
+      })
     }
     await saveDiffWorkerCache(workerCache, toCache)
   }

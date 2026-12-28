@@ -78,6 +78,7 @@ export type Kept = Quest & {
   resetBranch?: boolean
   /** Joined commit for which quest.proofs already passed, avoiding repeated joins and proof runs. */
   provedCommit?: string
+  reviewCheckpoint?: import("./review-checkpoint.ts").ReviewCheckpoint
   /** One fresh comparison per candidate after a missing remote main ref. */
   mainProofRetry?: { commit: string; run: string }
   /** Newer main was merged into this branch before the last join. */
@@ -124,8 +125,9 @@ export type Kept = Quest & {
   undo?: NonNullable<Quest["undo"]> & { revision?: string }
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
-export type KeptRun = Run & { seen?: string }
+export type KeptRun = Run & { repairTurns?: import("./repair-turns.ts").RepairTurn[] }
 export type KeptTask = Task & Preference & {
+  run?: KeptRun
   failedRepair?: import("../failed-repair-backup.ts").FailedRepair
   /** Token of a detached offer cancelled by a guard before transport. Only
    * the adjacent historical submit and clear versions prove cancellation. */

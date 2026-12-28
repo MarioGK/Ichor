@@ -12,7 +12,7 @@ import { hasInbox, inboxNeeds } from "../decisions.ts"
  */
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react"
 import { godAt } from "../device.ts"
-import { plain } from "../../blocks.ts"
+import { menuPlainSnippet } from "./menu-snippet.ts"
 import { spaceLine } from "../../status.ts"
 import type { Project, Task } from "../../types.ts"
 import { isMultiRepo } from "../../repos.ts"
@@ -27,7 +27,7 @@ import { scheduleStatus } from "../schedule-status.ts"
 import { go, Icon, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { Tag } from "./kit.tsx"
 import { multiRepoCountLabel, repoSummaryTip } from "./repo-ui.ts"
-import { SearchTrigger } from "./search.tsx"
+import { SearchTrigger } from "./search-trigger.tsx"
 import "./menu.css"
 
 /** Half-minute clock for "Delivered N min ago" lines without ticking every second. */
@@ -50,7 +50,7 @@ function useHalfMinute(override?: number): number {
 const latestMessage = (live: State, match: (m: State["message"][number]) => boolean) =>
   live.message.reduce<State["message"][number] | undefined>((a, m) => (match(m) && (!a || m.at > a.at) ? m : a), undefined)
 
-export const snippet = (m: State["message"][number], live: Pick<State, "quest" | "project">) => plain(m.text, {
+export const snippet = (m: State["message"][number], live: Pick<State, "quest" | "project">) => menuPlainSnippet(m.text, {
   brackets: m.from === "god",
   questTitle: n => live.quest.find(q => q.project === m.project && q.n === n)?.title,
   workspace: live.project.find(p => p.id === m.project)?.name,

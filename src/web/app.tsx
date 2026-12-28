@@ -17,10 +17,10 @@ import { later, loadRest, quiet } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
 import { usePageGlide } from "./game/pages.ts"
 import { RejectQuestHost } from "./game/reject-quest.tsx"
-import { RetryPreviewHost } from "./game/retry-preview.tsx"
-import { openSearch, SearchPanel, useJumpSeq } from "./game/search.tsx"
+import { RetryPreviewLazyHost } from "./game/retry-preview-host.tsx"
+import { SearchHost } from "./game/search-host.tsx"
+import { openSearch, useJumpSeq } from "./game/search-state.ts"
 import { useWideWorkspace, WorkspacePane } from "./game/workspace-pane.tsx"
-import { World } from "./game/world.tsx"
 import { liveSnapshot, useAllTasks, useLeader, useLiveSlice, useLiveStore, useProject, useTasks, type State } from "./live.ts"
 import { scheduleMediaPrefetch } from "./media-chunks.ts"
 import { liveNeeds, useNotify } from "./notify.tsx"
@@ -71,6 +71,7 @@ const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, 
 const SchedulesPage = later(async () => (await import("./schedules.tsx")).SchedulesPage, "div")
 const SettingsPage = later(async () => (await import("./settings/index.tsx")).Settings, "div")
 const EffectsPage = later(async () => (await import("./game/effects-page.tsx")).EffectsPage, "div")
+const World = later(async () => (await import("./game/world.tsx")).World, "div")
 
 function labelForBack(to: string, quests: readonly Quest[]): string {
   const clean = to.startsWith("#") ? to.slice(1) : to
@@ -397,9 +398,9 @@ function App() {
       {speech && <WaitingVoice route={route} project={project} view={view} />}
       <ShareHost />
       <Files />
-      <SearchPanel project={project} />
+      <SearchHost project={project} />
       {owner && <RejectQuestHost />}
-      <RetryPreviewHost />
+      <RetryPreviewLazyHost />
       <ContextMenu project={project?.id} />
       <AddWorkspaceHost />
       <TipAnnouncer />

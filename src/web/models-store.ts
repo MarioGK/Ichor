@@ -4,6 +4,17 @@ import { modelChoices, type Model, type ModelList, type ModelServer, type Server
 import { splitModel } from "../model-words.ts"
 import type { Settings } from "../types.ts"
 import { liveSnapshot, onLive } from "./live.ts"
+import { fetchTimeoutMs } from "./rtt.ts"
+
+function timeoutSignal(baseMs: number): { signal: AbortSignal; done: () => void } {
+  const ms = fetchTimeoutMs(baseMs)
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    return { signal: AbortSignal.timeout(ms), done: () => {} }
+  }
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), ms)
+  return { signal: ac.signal, done: () => clearTimeout(timer) }
+}
 
 const STALE_MS = 10 * 60_000
 const CHECK_MS = 60_000
@@ -66,9 +77,14 @@ function cancelRecovery() {
 }
 
 async function fetchModelList(): Promise<ModelList | undefined> {
-  const res = await fetch("/models", { credentials: "same-origin" })
-  if (!res.ok) return undefined
-  return await res.json() as ModelList
+  const t = timeoutSignal(15_000)
+  try {
+    const res = await fetch("/models", { credentials: "same-origin", signal: t.signal })
+    if (!res.ok) return undefined
+    return await res.json() as ModelList
+  } finally {
+    t.done()
+  }
 }
 
 function isNewerList(list: ModelList, prevAt: number): boolean {
@@ -130,8 +146,9 @@ export async function loadModels(): Promise<void> {
   if (inflight) return inflight
   const run = (async () => {
     setStore({ loading: !store.list, error: "" })
+    const t = timeoutSignal(15_000)
     try {
-      const res = await fetch("/models", { credentials: "same-origin" })
+      const res = await fetch("/models", { credentials: "same-origin", signal: t.signal })
       if (!res.ok) {
         const data = await res.json().catch(() => null) as { wrong?: unknown } | null
         throw new Error(typeof data?.wrong === "string" && data.wrong ? data.wrong : "Could not read the model list.")
@@ -145,6 +162,8 @@ export async function loadModels(): Promise<void> {
         error: e instanceof Error && e.message ? e.message : "Could not read the model list.",
         fetchedAt: Date.now(),
       })
+    } finally {
+      t.done()
     }
   })().finally(() => { inflight = undefined })
   inflight = run
@@ -166,8 +185,9 @@ async function refreshModelsNow(): Promise<void> {
   const run = (async () => {
     setStore({ refreshing: true, error: "" })
     let status = 0
+    const t = timeoutSignal(30_000)
     try {
-      const res = await fetch("/models/refresh", { method: "POST", credentials: "same-origin" })
+      const res = await fetch("/models/refresh", { method: "POST", credentials: "same-origin", signal: t.signal })
       status = res.status
       if (!res.ok) {
         const data = await res.json().catch(() => null) as { wrong?: unknown } | null
@@ -191,6 +211,8 @@ async function refreshModelsNow(): Promise<void> {
       if (retryable && ownerNow && storeListeners.size) {
         scheduleRecovery(prevAt, recoveryGen)
       }
+    } finally {
+      t.done()
     }
   })().finally(() => { refreshInflight = undefined })
   refreshInflight = run
