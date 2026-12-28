@@ -92,7 +92,8 @@ function seedFixture(app: Awaited<ReturnType<typeof startIchor>>) {
 }
 
 async function openEditor(page: Page, touch: boolean) {
-  await page.waitFor(`!!document.querySelector('${TRIGGER_SEL}')`)
+  // Escape can restore focus while the previous press still scales the button.
+  await page.waitFor(`document.querySelector('${TRIGGER_SEL}')?.getAnimations().length === 0`)
   const point = await page.eval<[number, number]>(`(() => {
     const btn = document.querySelector('${TRIGGER_SEL}')
     if (!btn) throw Error("Missing deadline trigger button")
@@ -300,6 +301,7 @@ for (const [width, height] of VIEWPORTS) {
       // 5. Offline failure preserves dirty draft.
       await page.setNetwork("offline")
       await page.eval(`window.dispatchEvent(new Event("offline"))`)
+      await page.waitFor(`!!document.querySelector('.gq-deadline-offline')`)
       await page.eval(`(() => {
         const btn = [...document.querySelectorAll('${SHEET_SEL} button')].find(b => b.textContent.trim() === 'Save deadline')
         btn?.click()
@@ -307,6 +309,7 @@ for (const [width, height] of VIEWPORTS) {
       await page.waitFor(`document.querySelector('${INPUT_SEL}')?.value === 'Friday by 4 pm'`)
       await page.setNetwork("online")
       await page.eval(`window.dispatchEvent(new Event("online"))`)
+      await page.waitFor(`!document.querySelector('.gq-deadline-offline')`)
       await page.waitFor(`document.querySelector('${INPUT_SEL}')?.value === 'Friday by 4 pm'`)
 
       // 6. Save deadline for real & verify persisted display across reload.
@@ -354,7 +357,8 @@ for (const [width, height] of VIEWPORTS) {
       })
       await page.waitFor(`document.querySelector('.gq-deadline')?.dataset.deadlineZone === 'America/Chicago'`)
       await openEditor(page, touch)
-      await setInput(page, "2026-12-30 16:00")
+      const edit = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10) + " 16:00"
+      await setInput(page, edit)
       await page.waitFor(`document.querySelector('[data-deadline-preview] .gq-deadline-preview-zone')?.textContent?.trim() === 'America/Chicago'`)
 
       // Bump revision on server while editor is open -> conflict notice shown, dirty text kept.
@@ -371,7 +375,7 @@ for (const [width, height] of VIEWPORTS) {
         deadlineRev: 3,
       })
       await page.waitFor(`!!document.querySelector('[data-deadline-conflict]')`)
-      assert.equal(await page.eval<string>(`document.querySelector('${INPUT_SEL}').value`), "2026-12-30 16:00")
+      assert.equal(await page.eval<string>(`document.querySelector('${INPUT_SEL}').value`), edit)
       await page.eval(`(() => {
         const btn = [...document.querySelectorAll('[data-deadline-conflict] button')].find(b => b.textContent.trim() === 'Review latest')
         btn?.click()
