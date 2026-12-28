@@ -41,13 +41,16 @@ function ownerMessage(m: Docs["message"]) {
   return conversationAnswer ? { ...stripped, conversationAnswer } : stripped
 }
 export function hasPersonalFields(user: Docs["user"]) {
-  return user.inboxPriority !== undefined || user.godCaptionStyle !== undefined
+  return user.inboxSnoozes !== undefined || user.inboxPriority !== undefined || user.godCaptionStyle !== undefined
 }
 
 /** Only the signed-in account gets its own preferences. Shared feeds have no viewer. */
 function personalView(user: Docs["user"], viewer?: string): Docs["user"] {
-  if (user.id === viewer || !hasPersonalFields(user)) return user
-  const { inboxPriority, godCaptionStyle, ...rest } = user
+  if (!hasPersonalFields(user)) return user
+  // Even the account itself must go through the live eligibility check in shared.ts.
+  const { inboxSnoozes, ...preferences } = user
+  if (user.id === viewer) return preferences
+  const { inboxPriority, godCaptionStyle, ...rest } = preferences
   return rest
 }
 

@@ -566,7 +566,7 @@ const server = Bun.serve<Socket>({
       const joined = shared.connect(me, send, () => ws.close(4001, "Sign in again."), ws.data.since, ws)
       ws.data.off = joined.off
       ws.data.mark = joined.mark
-      const user = get("user", me.id) ?? { id: me.id, name: "", email: "", at: 0 }
+      const user = joined.user ?? { id: me.id, name: "", email: "", at: 0 }
       const store = { kind: state.kind, ok: state.ok, why: me.owner ? state.why : undefined }
       const home = me.owner ? homeFolder.status() : undefined
       const skillsWaiting = me.owner ? skills.waiting() : undefined

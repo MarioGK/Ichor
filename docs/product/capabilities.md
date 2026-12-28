@@ -2625,6 +2625,9 @@ Internal steps serve Ichor itself. Protected steps stay in their original interf
 <a id="excluded-control.notifications.timezone"></a>
 **`control.notifications.timezone`** (internal) — Quiet hours use the subscribing device’s time zone, detected automatically.
 
+<a id="excluded-order.inbox.snooze"></a>
+**`order.inbox.snooze`** (protected-ui) — Set or clear a private reminder on the open Inbox question you can answer.
+
 <a id="excluded-control.inbox.project"></a>
 **`control.inbox.project`** (protected-ui) — The Inbox project filter is a browser-local navigation choice tied to the signed-in reader and currently accessible projects.
 
