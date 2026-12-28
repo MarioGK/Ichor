@@ -90,6 +90,10 @@ The [guide regression](../../deploy/tests/eta-corrections-guide.ts) checks the l
 
 ## Release
 
+When delivery stalls, open [**Try again**](recovery.md#preview-try-again) on the quest. If Ichor already recorded the push and commit, it keeps that commit. With a live address it checks the running version again. Without one it records repository delivery at **$0** extra cost. Neither path repeats the build or pushes again. An unknown cost is no promise of free work.
+
+Cancel to leave delivery unchanged. If the release changed, reopen the quest and review the new preview. Retrying earlier work still requires the usual checks, independent Angel review and any required release approval. See the [preview](../../src/engine/retry-preview.ts), [delivery transition](../../src/engine/again.ts) and [pushed commit regression](../../deploy/tests/retry-preview-recovery.ts).
+
 Ichor [checks the final merge](../../src/engine/land.ts) before pushing it. It can reuse the Angel’s compiler result only for the exact commit and tree that passed in this process. A new merge, a different commit with the same files or a restart requires fresh compiler evidence. A worker outage leaves the release waiting. A TypeScript error goes back for repair, including when only a test under `deploy/tests` fails. [The release regression](../../deploy/tests/ichor-landing.ts) uses a real SHA-256 repository and verifies the pushed commit. The [batch checks](../../deploy/tests/ichor-typecheck-batch.ts) cover shared failures and unaffected projects.
 
 Only the global owner sets the policy in [Going live](../../src/web/settings/tabs/live.tsx). With **Ask me first**, the global owner or a [project Owner](access.md#project-ownership) for that quest’s workspace can approve **Go live** or **Update repository** from the quest or [Inbox](recovery.md#work-needs-a-person). Members cannot approve a release. See the [quest permissions](../../src/rights.ts) and [Inbox approval checks](../../deploy/tests/inbox-golive.ts).
