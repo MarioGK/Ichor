@@ -184,7 +184,9 @@ try {
       await enterPlanner(page)
       await click(page, ".brainstorm summary", "Saved plans")
       await click(page, ".brainstorm button", draftTitle)
-      await wait(page, '!!document.querySelector("[data-plan-diff=none]") && !document.querySelector("[data-plan-diff=unchanged]")')
+      await wait(page, '!!document.querySelector(".brain-start button") && document.querySelector(".brainstorm")?.innerText.includes(' + JSON.stringify(baselineReview.text) + ')')
+      assert.ok(await page.eval<boolean>('!!document.querySelector("[data-plan-diff=none]") && !document.querySelector("[data-plan-diff=unchanged]")'),
+        width + "px first review must distinguish no earlier review from an unchanged plan")
       const ackedRow = await waitPrivateChange(baseline.id, initialJson)
       await Bun.sleep(300)
       const revisedVersion = Math.max(Number(ackedRow.version ?? 10), 10) + 2
