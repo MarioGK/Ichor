@@ -630,7 +630,7 @@ async function main() {
     } else {
       const browser = await WebKitBrowser.launch(webkit.bin)
       try {
-        const handle = await browser.newPage()
+        const handle = await browser.newPage({ focused: true })
         try {
           const driver = wrapWebKit(handle)
           for (const width of WIDTHS) {
