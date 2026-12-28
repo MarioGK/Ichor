@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { dirname, resolve } from "node:path"
 import { checkApproval } from "../capability-docs.ts"
 
-const read = (path: string) => readFileSync(resolve(import.meta.dir, "../../docs/product", path), "utf8")
+const read = (path: string, from = ".") => readFileSync(resolve(import.meta.dir, "../../docs/product", from, path), "utf8")
 checkApproval(read("recovery.md"))
 assert.ok(read("recovery.md").includes('<a id="option-c"></a>'))
 
@@ -16,7 +16,7 @@ function bodyOf(page: string, title: string) {
 function checkLinks(page: string, body: string, links: string[]) {
   for (const link of links) {
     assert.ok(body.includes(`](${link})`), `${page} needs a link to ${link}`)
-    assert.ok(read(link.split("#")[0]!).trim(), `Empty file at ${link}`)
+    assert.ok(read(link.split("#")[0]!, dirname(page)).trim(), `Empty file at ${link}`)
   }
 }
 
@@ -85,4 +85,40 @@ assert.match(plan, /one-off change.*ordinary God chat.*send the request yourself
 assert.match(plan, /policy proposal.*No standing policy is enabled by default.*Neither the .*chat tools.*can authorize one/)
 assert.match(plan, /separate owner authorization.*workspace.*budget and duration/)
 assert.match(plan, /no approval for spending, key operations, sign-in changes, deletion of owner data or bypassing release gates/)
-console.log("Checked Q135 chat, private confirmation and recovery, read-only planning and option C limits.")
+
+const evidencePage = "../god-admin-evidence.md"
+const evidenceLink = evidencePage + "#signed-in-administration"
+checkLinks("conversation.md", chat, [evidenceLink, "../../deploy/tests/god-admin-journey.ts"])
+assert.match(chat, /Set my Enter key to insert a new line.*manual change away and back.*fresh preview/)
+const access = bodyOf("access.md", "Who can change a control")
+checkLinks("access.md", access, [evidenceLink, "recovery.md#option-c",
+  "recovery.md#verify-an-administrative-change", "../../deploy/tests/admin-device.ts"])
+assert.match(access, /protected step.*original control.*required approval/)
+for (const guide of [chat, access]) {
+  assert.match(guide, /Device receipts and their Undo are available only on the original connection/)
+}
+
+const evidence = bodyOf(evidencePage, "Signed-in administration")
+checkLinks(evidencePage, evidence, [
+  "product/conversation.md#manage-a-setting-in-god-chat", "product/access.md#who-can-change-a-control",
+  "product/recovery.md#option-c", "product/recovery.md#verify-an-administrative-change",
+  "../deploy/god-admin-cases.ts", "../deploy/god-admin-browser-cases.ts", "../deploy/god-admin-journey.ts",
+  "../deploy/tests/god-admin-case-coverage.ts", "../deploy/tests/god-admin-journey.ts", "../deploy/tests/admin-policy-journey.ts",
+])
+const reports = evidence.split("### Owner reports\n")[1]?.split("\n### ")[0] ?? ""
+assert.match(reports, /de60fcbc4.*6\/12/)
+assert.match(reports, /c8ef1385d.*10\/12/)
+assert.match(reports, /reconstructed wording.*reconstructed fixtures/)
+assert.match(evidence, /### Measured results\n\n.*SHA.*exit code.*actual output.*reproduced totals separate from owner reports/)
+assert.match(evidence, /git checkout --detach de60fcbc4.*git checkout --detach c8ef1385d/)
+assert.match(evidence, /Copy only.*Leave historical application code intact/)
+assert.ok(evidence.includes("`bun deploy/god-admin-journey.ts --owner-only --width=360`"))
+for (const name of ["ichor-mcp-catalog", "god-admin-discovery", "admin-writers", "admin-device",
+  "capability-audit", "god-admin-intent", "god-admin-journey", "god-admin-case-coverage",
+  "admin-policy-journey", "god-admin-handbook", "product-docs"]) {
+  assert.ok(evidence.split("\n").includes(`bun deploy/tests/${name}.ts`), `Missing separate command for ${name}`)
+}
+assert.match(evidence, /Party and fallback without live grants/)
+assert.match(evidence, /independent wording review.*independent visual review.*vision-capable reviewer.*Flash Angel/)
+assert.match(evidence, /Deterministic provider replies.*Loopback services.*Simulated subscriptions.*physical phone.*iPhone Safari unverified/)
+console.log("Checked option C, private confirmation and recovery, read-only planning and signed-in evidence.")

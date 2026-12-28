@@ -43,6 +43,8 @@ For quiet hours, use private God chat on the signed-in device where notification
 
 Check both times on the private receipt. Ichor must [read back both saved values](../../src/web/admin-device.ts) on the original connection before reporting success. See the [paired device checks](../../deploy/tests/admin-quiet-device.ts) and [what to do after an interruption](recovery.md#interrupted-administration).
 
+For “Set my Enter key to insert a new line”, check the saved Enter preference after reloading. For “Turn off care at night”, a manual change away and back still requires a fresh preview. See the [signed-in chat checks](../../deploy/tests/god-admin-journey.ts) and [reload cases and evidence limits](../god-admin-evidence.md#signed-in-administration).
+
 After **Confirm** or **Undo**, look for the verified inline receipt in **Private administration**. The title and close button stay clear. If a request fails, read the error before retrying. See [receipt timing checks](../../deploy/tests/admin-receipt-page.ts).
 
 As global owner, send a single private message such as “Draft a policy for this workspace, when Party quota is exhausted for 5 minutes, set fallback to Ask me, duration 7 days, cooldown 1 hour, recovery 10 minutes, max 2 actions, 2 changes, no spending.” For replacement, substitute “switch Party to MODEL if available” using the exact route from Models. “Show policies” lists existing terms. A draft is inactive until you [review and authorize it in Settings](automation.md#standing-policies). See [accepted wording](../../src/god/admin-policy-intent.ts), [private request checks](../../src/admin/mcp-policy.ts) and [draft tests](../../deploy/tests/god-policy-draft.ts).
