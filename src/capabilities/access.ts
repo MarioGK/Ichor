@@ -230,3 +230,11 @@ export function reader(c: Context) {
     },
   }
 }
+
+/** Server-only identity, never taken from a device message or from snapshot data. */
+export function preferenceOrigin(c: Context) {
+  const a = current(c)
+  if (a.audience !== "private" || !a.p || a.p.archived || !c.device ||
+    !("socket" in a) || !a.socket || typeof a.socket !== "object") deny()
+  return { socket: a.socket, turn: a.actor.owner ? a.p.god : a.p.memberGod, project: a.p.id, revision: a.p.peopleRev }
+}

@@ -1,0 +1,166 @@
+import assert from "node:assert/strict"
+import { deviceRevision, pushField, type DeviceField, type DeviceRequest, type DeviceValue } from "../src/admin-device-protocol.ts"
+import { defaultPushPrefs, type PushPrefs } from "../src/device-preferences.ts"
+import type { AdminCase, AdminFixture } from "./admin-fixture.ts"
+
+const changes: Record<DeviceField, [string, DeviceValue]> = {
+  enter: ["setting.ichor.you.enter", "line"], read: ["setting.ichor.look.read", "largest"],
+  strength: ["setting.ichor.look.strength", "calm"], sound: ["setting.ichor.look.sound", false],
+  volume: ["setting.ichor.look.volume", 0], anyway: ["control.effects.anyway", true],
+  speed: ["control.voice.speed", 1.5],
+  needs: ["setting.ichor.notifications.needs", false], live: ["setting.ichor.notifications.live", true],
+  called: ["setting.ichor.notifications.called", false], quiet: ["setting.ichor.notifications.quiet", false],
+  from: ["setting.ichor.notifications.from", "23:10"], to: ["setting.ichor.notifications.to", "06:30"],
+}
+
+// The test runner gives each case a new process. Only browser APIs and the
+// socket boundary are simulated. The preference routes use the isolated store.
+async function run(f: AdminFixture, field: DeviceField) {
+  const [id, value] = changes[field]
+  const { deviceWriters, handleDeviceReply } = await import("../src/admin/device.ts")
+  const { openAdminSocket, closeAdminSocket } = await import("../src/admin/origin.ts")
+  const { context } = await import("../src/capabilities/access.ts")
+  const { privateTable } = await import("../src/private-store.ts")
+  const { sha } = await import("../src/auth.ts")
+  const { route } = await import("../src/push.ts")
+  const { useLiveStore } = await import("../src/web/live.ts")
+  const { handleAdminDevice } = await import("../src/web/admin-device.ts")
+  const { getPushState } = await import("../src/web/notify.tsx")
+  const writer = deviceWriters.find(w => w.ids.includes(id))!
+  assert.ok(writer)
+  const actor = field === "called" ? f.member : f.owner
+  const socket = actor.owner ? f.socket : {}
+  if (!actor.owner) openAdminSocket(socket, actor)
+  const current = () => actor.owner ? f.context() :
+    context(actor, { project: "harbor", audience: "private" }, socket)
+  const c = current(), x = { id, value }
+  const snap = { ...useLiveStore.getState().snap, state: "open" as const, me: f.read("user", actor.id) }
+  useLiveStore.setState({ ...snap, snap })
+  const data = new Map([["effects", JSON.stringify({ sound: true, volume: 63, offered: true })],
+    ["device", JSON.stringify({ read: "large", enter: "send" })]])
+  let writes = 0
+  function provide(key: string, value: unknown) {
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+  }
+  provide("localStorage", { getItem: (k: string) => data.get(k) ?? null,
+    setItem(k: string, v: string) { data.set(k, v); writes++ } })
+  provide("matchMedia", () => ({ matches: true }))
+  const endpoint = "https://example.invalid/isolated"
+  const devices = privateTable<{ id: string; user: string; session: string; endpoint: string; prefs: string; tz: string }>("push_devices")
+  const prefs = defaultPushPrefs(actor.owner)
+  devices.set(sha(endpoint), { id: sha(endpoint), user: actor.id, session: actor.session, endpoint,
+    prefs: JSON.stringify({ ...prefs, v: 3 }), tz: "UTC" })
+  const saved = () => JSON.parse(devices.get(sha(endpoint))!.prefs) as PushPrefs
+  if (pushField(field)) {
+    const notification = { permission: "granted", requestPermission: () => assert.fail("No permission prompt") }
+    provide("window", { Notification: notification, PushManager: {} })
+    provide("Notification", notification)
+    provide("navigator", { serviceWorker: { getRegistration: async () => ({
+      pushManager: { getSubscription: async () => ({ endpoint }) },
+    }) } })
+    Object.assign(getPushState(), { on: true, endpoint, prefs, savedPrefs: prefs })
+    provide("fetch", async (path: string, init: RequestInit) => {
+      assert.ok(path === "/push/status" || path === "/push/prefs")
+      const token = actor.id + f.store.home
+      const headers = new Headers(init.headers)
+      headers.set("cookie", "ichor=" + token + "; __Host-ichor=" + token)
+      if (path === "/push/prefs") writes++
+      return route(new Request("https://example.invalid" + path, { ...init, headers }), path.slice(6), true, false)
+    })
+  }
+  const requests: DeviceRequest[] = []
+  let failure: unknown
+  Object.assign(socket, { send(raw: string) {
+    assert.ok(!raw.includes(actor.session) && !raw.includes(endpoint) && !raw.includes(f.canary))
+    const request = JSON.parse(raw).adminDevice as DeviceRequest
+    requests.push(request)
+    void (async () => {
+      const reply = await handleAdminDevice(request)
+      assert.ok(reply)
+      assert.equal(await handleAdminDevice(request), undefined)
+      assert.equal(handleDeviceReply({}, reply), false)
+      assert.equal(handleDeviceReply(socket, { ...reply, field: "unknown" }), false)
+      assert.equal(handleDeviceReply(socket, { ...reply, operation: crypto.randomUUID() }), false)
+      assert.equal(handleDeviceReply(socket, { ...reply, expires: 0 }), false)
+      assert.equal(handleDeviceReply(socket, { ...reply, snapshot: {} }), false)
+      if (field === "speed" && reply.kind === "ack") return // drop the actual save receipt
+      assert.equal(handleDeviceReply(socket, reply), true)
+      assert.equal(handleDeviceReply(socket, reply), false)
+    })().catch(e => { failure = e })
+    return 1
+  } })
+  const before = await writer.read(c, x)
+  assert.notEqual(before.value, value)
+  assert.equal(writes, 0)
+  await writer.apply(c, x, { operation: crypto.randomUUID(), recheck: current })
+  const after = await writer.read(c, x)
+  if (failure) throw failure
+  assert.equal(writer.verify(before, after, x), true)
+  assert.equal(writes, 1)
+  assert.equal(requests.filter(r => r.kind === "apply").length, 1)
+  assert.equal(new Set(requests.map(r => r.challenge)).size, requests.length)
+  assert.equal(requests.at(-1)?.kind, "read")
+  if (pushField(field)) {
+    assert.deepEqual(saved(), { ...prefs, v: 3, [field]: value })
+  } else if (field === "speed") assert.equal(data.get("ichor.voice.speed"), "1.5")
+  else {
+    const local = JSON.parse(data.get(field === "read" || field === "enter" ? "device" : "effects")!)
+    assert.equal(local[field], value)
+    if (field === "enter") assert.equal(local.read, "large")
+    if (field === "volume") assert.equal(local.sound, true)
+  }
+
+  if (field === "read") {
+    data.set("device", JSON.stringify({ read: "usual", enter: "line" }))
+    const undo = { id, value: before.value }
+    await assert.rejects(writer.apply(c, undo, { operation: crypto.randomUUID(), recheck: current }))
+    assert.equal(writes, 1)
+    assert.deepEqual(JSON.parse(data.get("device")!), { read: "usual", enter: "line" })
+  }
+  if (field === "sound") {
+    const request = { kind: "read", field: "volume", operation: crypto.randomUUID(), challenge: crypto.randomUUID(),
+      expectedRevision: null, expires: Date.now() + 10000 }
+    assert.deepEqual(await handleAdminDevice(request), { ...request, kind: "unavailable", value: null })
+    assert.equal(await handleAdminDevice({ ...request, expires: 0 }), undefined)
+    assert.equal(await handleAdminDevice({ ...request, kind: "apply", expectedRevision: deviceRevision("volume", 63), value: null }), undefined)
+  }
+  if (field === "enter") await browserStorage(f.store.home)
+  closeAdminSocket(socket)
+  await assert.rejects(writer.read(c, x))
+  if (failure) throw failure
+}
+
+export const deviceCases: AdminCase[] = (Object.keys(changes) as DeviceField[]).map(field => ({
+  id: changes[field][0], run: f => run(f, field),
+}))
+
+async function browserStorage(home: string) {
+  const { findChromium, startBrowser } = await import("./page.ts")
+  const chromeBin = findChromium()
+  if (!chromeBin) {
+    console.log("Chromium unavailable. Real browser storage remains unverified.")
+    return
+  }
+  const build = await Bun.build({ entrypoints: [import.meta.dir + "/admin-device-browser.ts"],
+    target: "browser", format: "iife", outdir: home, splitting: false })
+  assert.ok(build.success, build.logs.join("\n"))
+  const file = home + "/device.html"
+  await Bun.write(file, '<script>window.WebSocket=undefined</script><script src="./admin-device-browser.js"></script>')
+  const browser = await startBrowser({ chromeBin })
+  try {
+    const page = await browser.newPage({ isolated: true })
+    await page.goto(new URL("file://" + file).href)
+    await page.waitFor("typeof handleAdminDevice === 'function'", "device handler")
+    const request = { kind: "apply", field: "enter", operation: crypto.randomUUID(), challenge: crypto.randomUUID(),
+      expectedRevision: deviceRevision("enter", "send"), value: "line", expires: Date.now() + 12000 }
+    const reply = await page.eval("handleAdminDevice(" + JSON.stringify(request) + ")")
+    assert.equal(reply.kind, "ack")
+    await page.reload()
+    await page.waitFor("typeof handleAdminDevice === 'function'", "device handler after reload")
+    assert.equal(await page.eval('JSON.parse(localStorage.getItem("device")).enter'), "line")
+    const read = { kind: "read", field: "enter", operation: request.operation, challenge: crypto.randomUUID(),
+      expectedRevision: reply.revision, expires: Date.now() + 12000 }
+    assert.equal((await page.eval("handleAdminDevice(" + JSON.stringify(read) + ")")).value, "line")
+    console.log("Chromium reread the saved Enter preference after reload.")
+  } finally { await browser.close() }
+}

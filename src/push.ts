@@ -1454,6 +1454,11 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
   const x = await readJson(r)
   const endpoint = asString(x.endpoint, 2_000)
   if (action === "status") {
+    if (x.readOnly === true) {
+      const d = endpoint ? pushDevices.get(sha(endpoint)) : undefined
+      return Response.json(d && d.user === me.id && d.session === me.session && x.user === me.id
+        ? { subscribed: true, prefs: parsePrefs(d.prefs, me.owner) } : { subscribed: false })
+    }
     const key = (await loadKeys()).publicKey
     const defaults = defaultPrefs(me.owner)
     const d = endpoint ? pushDevices.get(sha(endpoint)) : undefined
@@ -1494,6 +1499,14 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
         if (k === "endpoint" || k === "tz") continue
         patch[k] = v
       }
+    }
+    if (x.expected !== undefined) {
+      const d = pushDevices.get(sha(endpoint))
+      const expected = x.expected as Record<string, unknown>
+      if (!d || d.user !== me.id || d.session !== me.session || expected?.user !== me.id ||
+        typeof expected.expires !== "number" || expected.expires <= Date.now() ||
+        JSON.stringify(parsePrefs(d.prefs, me.owner)) !== expected.revision)
+        return wrong(409, "Check Notifications again before saving.")
     }
     const prefs = setPrefs(me, endpoint, patch, typeof x.tz === "string" ? x.tz : undefined)
     return Response.json({ ok: true, prefs })
