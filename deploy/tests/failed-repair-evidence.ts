@@ -27,7 +27,7 @@ try {
   const commit = (msg: string) => { git("commit", "--allow-empty", "-qm", msg); return git("rev-parse", "HEAD") }
   const author = commit("builder"), base = commit("joined"), saved = commit("repair"), later = commit("later")
   const branch = "ichor/q103-4-36gpu", old = "refs/heads/" + branch, B = "refs/heads/ichor/q103"
-  git("push", "-q", "origin", base + ":" + B, saved + ":" + old, later + ":main")
+  git("push", "-q", "origin", base + ":" + B, saved + ":" + old, later + ":refs/heads/main")
   git("clone", "-q", url, checkout)
   git("-C", checkout, "worktree", "add", "-q", "-b", branch, tree, saved)
 
