@@ -20,16 +20,17 @@ import { orderProofs } from "./proof-order.ts"
 import { worker } from "./server-role.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
+import { ProofQueue } from "./proof-queue.ts"
 import { elsewhere, queued, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
-import type { Project, Proof, ProofFile, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
+import type { Project, Proof, ProofFile, ProofRun, Prove, Quest, Server, Task, WaitCause } from "./types.ts"
 
 export { checksAll, collectQuestProofs, mergeProve, mergeQuestProofs, OLD_MAIN, planProveAll, proveKey, startFirst, type QuestProofPlan } from "./proof-comparison.ts"
 export { classifyBeforeOutputFailure, failedLines, hasBeforeProvenance, inconclusiveBeforeReason, isInconclusiveRun, verdict } from "./proof-evidence.ts"
 
 /** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. On a rented machine more than it has cores: a test of a page mostly waits for its browser. */
-const perServer = (id: string) => {
+export const perServer = (id: string) => {
   if (typeof timing.slots === "number" && Number.isFinite(timing.slots) && timing.slots >= 1) return Math.floor(timing.slots)
   const s = get("server", id), cores = s?.load?.cores ?? 0
   return Math.max(3, s?.rented ? Math.ceil(cores * 1.5) : Math.floor(cores / 12))
@@ -91,7 +92,7 @@ function repoId(projectId: string): string {
 const GIT_AUTH = /permission denied|authentication failed|could not read username|repository not found/i
 
 // The commands running side by side on a server, bounded by perServer(id).
-type ServerSlot = { active: number; queue: (() => void)[] }
+type ServerSlot = { active: number; compiling: number; queue: ProofQueue }
 const serverSlots = new Map<string, ServerSlot>()
 
 /** Whether a rented machine can run one command more than it has cores: those that wait for a browser need hardly any. Not when memory is short. */
@@ -105,42 +106,52 @@ function lookForRoom() {
   looking ??= setInterval(() => {
     let waits = false
     for (const [id, slot] of serverSlots) {
-      const head = slot.queue[0]
-      if (head && slot.active >= perServer(id) && roomForMore(get("server", id), slot.active)) { slot.queue.shift(); slot.active++; head() }
-      queued.set(id, slot.queue.length)
+      if (slot.active < perServer(id)) drainServerSlot(id, slot)
+      else if (slot.queue.length && roomForMore(get("server", id), slot.active)) startQueued(id, slot)
       if (slot.queue.length) waits = true
     }
     if (!waits) { clearInterval(looking); looking = undefined; queued.clear() }
   }, 2_000)
 }
 
+function startQueued(serverId: string, slot: ServerSlot) {
+  const next = slot.queue.shift(slot.compiling > 0)
+  if (slot.queue.length) queued.set(serverId, slot.queue.length)
+  else queued.delete(serverId)
+  slot.active++
+  if (next.compiler) slot.compiling++
+  next.start()
+}
+
 function drainServerSlot(serverId: string, slot: ServerSlot) {
-  while (slot.queue.length > 0 && slot.active < perServer(serverId)) {
-    const head = slot.queue.shift()!
-    slot.active++
-    head()
-  }
+  while (slot.queue.length > 0 && slot.active < perServer(serverId)) startQueued(serverId, slot)
   if (slot.active === 0 && slot.queue.length === 0) {
     serverSlots.delete(serverId)
   }
 }
 
-async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, free = false): Promise<T> {
+async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, free: boolean, compiler: boolean): Promise<T> {
   if (free) return await fn()
   let slot = serverSlots.get(serverId)
   if (!slot) {
-    slot = { active: 0, queue: [] }
+    slot = { active: 0, compiling: 0, queue: new ProofQueue() }
     serverSlots.set(serverId, slot)
   }
   if (slot.queue.length === 0 && slot.active < perServer(serverId)) {
     slot.active++
+    if (compiler) slot.compiling++
   } else {
-    await new Promise<void>(resolve => { slot!.queue.push(resolve); lookForRoom() })
+    await new Promise<void>(resolve => {
+      slot!.queue.push(resolve, compiler)
+      queued.set(serverId, slot!.queue.length)
+      lookForRoom()
+    })
   }
   try {
     return await fn()
   } finally {
     slot.active--
+    if (compiler) slot.compiling--
     drainServerSlot(serverId, slot)
   }
 }
@@ -173,7 +184,8 @@ function executionKey(inputs: unknown[], command: string, seconds: number, histo
 /** Looks up a reusable finished `ProofRun` with the same key and valid provenance already stored on a task or quest of this project. */
 function findCachedRun(
   projectId: string,
-  spec: Pick<RunSpec, "role" | "key" | "tree" | "fileManifest" | "expectedExit">,
+  resumed: readonly Pick<Quest, "id" | "proofs">[] | undefined,
+  spec: RunSpec,
 ): { run: ProofRun; from: string } | undefined {
   const usable = (r: ProofRun | undefined): r is ProofRun =>
     !!r && r.key === spec.key && (spec.role === "before" || r.code === (spec.expectedExit ?? 0)) && canReuseCachedRun(r, {
@@ -190,6 +202,17 @@ function findCachedRun(
     }
   }
   const questIds = new Set(quests.map(q => q.id))
+  // The progress callback replaces the store's proofs with "runs" before
+  // lookup. Check its pre-update snapshot with the same provenance rules.
+  for (const q of resumed ?? []) if (questIds.has(q.id)) {
+    for (const pr of q.proofs ?? []) {
+      const run = spec.role === "before" ? pr.before : pr.now
+      if ((pr.state === "ok" || pr.state === "runs") && usable(run) &&
+          run.commit === spec.checkout && run.comparisonMain === spec.comparisonMain &&
+          (spec.role !== "before" || run.from === spec.newCommit))
+        return { run, from: `quest:${q.id}:${pr.id}` }
+    }
+  }
   for (const t of all("task")) {
     if (!questIds.has(t.quest)) continue
     for (const pr of t.proofs ?? []) {
@@ -947,8 +970,8 @@ async function makeErrorRun(
   }
 }
 
-/** The caller holds this worker's workshop. Never use the ordinary tree cache or retry policies. */
-export async function independentTypecheck(p: Project, server: Server, commit: string, tree: string, cmd: string, coverage: string): Promise<RunResult> {
+/** The caller holds the workshop or a separate owned retry slot. Never use the ordinary tree cache or retry policies. */
+export async function independentTypecheck(p: Project, server: Server, commit: string, tree: string, cmd: string, coverage: string, beside = false): Promise<RunResult> {
   if (!sameGitObjectFormat(commit, tree) || !coverage.trim() || !cmd.trim()) return { wait: "Incomplete TypeScript request.", cause: "room" }
   if (!worker(server) || !worker(get("server", server.id) ?? server)) return { wait: "TypeScript needs a worker.", cause: "room" }
   const prep = await prepRepo(server, p, commit, [], [], [], tree)
@@ -956,7 +979,7 @@ export async function independentTypecheck(p: Project, server: Server, commit: s
   return executeRun(server, p, {
     role: "now", key: crypto.randomUUID(), checkout: prep.commitSha, requested: commit, tree: prep.commitTree,
     newCommit: commit, files: [], fileManifest: [], cmd, coverage, limitSec: limitSeconds({ minutes: 5 }),
-  }, `${repoId(p.id)}:${commit}`, true)
+  }, `${repoId(p.id)}:${commit}`, true, beside)
 }
 
 // Bind both stages to this invocation. Reject duplicate, missing and cached fields,
@@ -1150,7 +1173,7 @@ async function executeRun(
       ...(outId ? { out: outId } : {}),
     }
     return { run: proofRun, failure }
-  }, job === "light")
+  }, job === "light", !!spec.coverage)
 }
 
 function runOrReuse(
@@ -1158,9 +1181,10 @@ function runOrReuse(
   p: Project,
   spec: RunSpec,
   job: string,
+  resumed?: readonly Pick<Quest, "id" | "proofs">[],
 ): Promise<RunResult> {
   if (agentProof(p, spec.cmd)) return executeRun(server, p, spec, job, true)
-  const cached = findCachedRun(p.id, spec)
+  const cached = findCachedRun(p.id, resumed, spec)
   if (cached) {
     return Promise.resolve({
       run: cloneProofRun(cached.run, {
@@ -1244,7 +1268,7 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { freshChecks?: ReadonlySet<number>; freshRun?: string; quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { resumed?: readonly Pick<Quest, "id" | "proofs">[]; freshChecks?: ReadonlySet<number>; freshRun?: string; quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<ProofWait | { proofs: Proof[] }> {
   const wants = x.wants ?? []
   if (!wants.length) return { proofs: [] }
@@ -1406,7 +1430,7 @@ export async function prove(
         const target = probe && !onlyAgents ? await (agent ??= prepareAgent()) : { server }
         if ("wait" in target) return target
         const recheck = x.freshChecks?.has(i) || x.freshRun === cmd
-        const check = (spec: RunSpec) => recheck ? executeRun(target.server, p, spec, job, true) : runOrReuse(target.server, p, spec, job)
+        const check = (spec: RunSpec) => recheck ? executeRun(target.server, p, spec, job, true) : runOrReuse(target.server, p, spec, job, x.resumed)
         const nowKey = executionKey(["now", p.id, prep.commitTree], cmd, limitSeconds(w), comparisonKey(p, prep.commitSha, comparisonMain))
         const nowSpec: RunSpec = {
           role: "now",
@@ -1516,6 +1540,13 @@ export async function prove(
             check(nowSpec),
             check(beforeSpec),
           ])
+          // A lost connection on one side need not discard the other side.
+          // This is progress only. The verdict still needs both results.
+          if ("wait" in nowRes || "wait" in beforeRes) {
+            publish(i, { id, ...taskN, what: resolvedWhat, state: "runs",
+              ...("run" in nowRes && !nowRes.failure && { now: nowRes.run }),
+              ...("run" in beforeRes && !beforeRes.failure && { before: beforeRes.run }) })
+          }
           if ("wait" in nowRes) return nowRes
           if ("wait" in beforeRes) return beforeRes
           if ("bad" in nowRes) {
