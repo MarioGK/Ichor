@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import type { Context, Entry } from "../../src/capabilities/types.ts"
 import type { Me } from "../../src/auth.ts"
 import type { Quest } from "../../src/types.ts"
-import { MOVES } from "../../src/rights.ts"
+import { MOVES, ORDERS } from "../../src/rights.ts"
 
 const home = mkdtempSync("/tmp/ichor-capability-actions-")
 process.env.ICHOR_HOME = home
@@ -139,6 +139,11 @@ try {
   update({ state: "stopped" })
   assert.equal(inspect("move.again", requester), "preview")
   assert.equal(inspect("move.again", member), undefined)
+  if (Object.hasOwn(ORDERS, "quest.retryPreview")) {
+    assert.equal(inspect("order.quest.retryPreview", requester), "view")
+    assert.equal(inspect("order.quest.retryPreview", member), undefined)
+    assert.equal(find("order.quest.retryPreview").adapter.intent.kind, "inspect")
+  }
   update({ state: "stopped", undo: { state: "taken", at: 5 } })
   assert.equal(inspect("move.again"), "unavailable")
   assert.equal(inspect("control.quest.back.repair"), "review in Ichor")

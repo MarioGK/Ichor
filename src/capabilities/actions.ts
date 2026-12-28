@@ -18,7 +18,7 @@ import { questConfirmation } from "../quest-confirmation.ts"
 import { validateDeadline } from "../quest-deadline.ts"
 import { questionCard, uniqueQuestion } from "../question-target.ts"
 import { canRejectQuest } from "../reject-quest.ts"
-import { MOVES, type OrderName } from "../rights.ts"
+import { MOVES, ORDERS, type OrderName } from "../rights.ts"
 import { stage } from "../same.ts"
 import { checkQuestChat, view } from "../shared.ts"
 import type { ActionWhat } from "../status.ts"
@@ -151,7 +151,7 @@ function action({ key, title, description, scope, audience, sources = [control(k
           const current = q.deadline ? { at: q.deadline.at, zone: q.deadline.zone } : null
           return { current, effective: current, evidence: [description, `Deadline revision ${rev}.`], freshness: "fresh", at: c.now }
         }
-        const reason = questGate(key, q, p, c, move)
+        const reason = questGate(key, q, p, c, key === "quest.retryPreview" ? "again" : move)
         if (reason === stale || reason === missing) return denied(reason)
         const current = q.state === "judging" ? "Angel review" : q.state
         return { current, effective: reason ? "unavailable" : read ? "view" : preview ? "preview" : "review in Ichor",
@@ -263,11 +263,17 @@ const plan = (verb: string, title: string, description: string, read = false) =>
   sources: [order("brainstorm", verb), ...(verb === "send" ? [order("brainstorm")] : [])], link: "#w/{project}/chat",
 })
 const chat = "#w/:workspace/chat", board = "#w/:workspace/board", detail = "#w/:workspace/quest/:quest"
+const retryPreview = "quest.retryPreview"
 export const entries: Entry[] = [
   ...(Object.keys(moves) as ActionWhat[]).map(move => action({
     key: "quest." + move, move, title: moves[move][0], description: moves[move][1], scope: "quest", audience: MOVES[move],
     sources: [{ kind: "move", what: move }, ...(move === "say" ? [order("quest")] : [])],
   })),
+  ...(Object.hasOwn(ORDERS, retryPreview) ? [action({
+    key: retryPreview, title: "Preview Try again", scope: "quest", audience: "member", read: true,
+    description: "Review what the quest will keep and recheck. Opening this preview does not restart work.",
+    sources: [order(retryPreview as OrderName)],
+  })] : []),
   action({ key: "quest.deadline", title: "Set or clear a quest deadline", scope: "quest", audience: "owner",
     description: "Only the global owner can save a future minute and time zone or clear the deadline at its current revision. This does not reschedule work.",
     link: "#w/{project}/quest/{quest}", sources: [order("quest.deadline")] }),

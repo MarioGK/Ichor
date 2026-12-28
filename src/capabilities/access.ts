@@ -191,7 +191,8 @@ function permits(a: Access, e: Entry, target: string | undefined, change: boolea
     if (right.who === "projectOwner" && !settings.p?.projectOwner) return false
     if (right.of === "quest") {
       if (!q || s.name === "quest" && !e.sources.some(x => x.kind === "move")) return false
-      if (s.name !== "quest") allow(actor, s.name, { quest: q.id })
+      if (e.id === "order.quest.retryPreview") allow(actor, s.name, { id: q.id, what: "again" })
+      else if (s.name !== "quest") allow(actor, s.name, { quest: q.id })
     } else if (right.of === "project") {
       const field = s.field ? { [s.field]: true } : {}
       allow(actor, s.name, s.name === "project" ? { id: p.id, ...field } : { project: p.id, ...field })
