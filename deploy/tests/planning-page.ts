@@ -71,7 +71,13 @@ async function checkResume(page: BrowserPage, width: number) {
   const reply = `document.querySelector('.brainstorm textarea[aria-label="Your reply"]')`
   const restored = reply + `?.value === "Keep this unsent" && !!document.querySelector('[aria-label="Remove notes.txt"]')`
   const observe = async () => {
-    await wait(page, 'document.querySelector("[data-plan-resume=ichor]")?.innerText.includes("Which outage should we measure?")')
+    await wait(page, '!!document.querySelector(".wd-god-row[data-god=ichor]")')
+    // The directory also loads on the baseline. Give its private read time to settle, then assert the visible result.
+    const preview = 'document.querySelector("[data-plan-resume=ichor]")?.innerText'
+    const deadline = Date.now() + 15_000
+    while (!await page.eval(preview) && Date.now() < deadline) await Bun.sleep(50)
+    assert.ok(await page.eval('!!document.querySelector(".wd-god-row[data-god=ichor]")'), "Ichor left the directory")
+    assert.match(await page.eval<string>(preview + ' ?? ""'), /Which outage should we measure\?/, "Ichor must show the latest unanswered question")
     // Observe the real socket and, once, return a different valid draft for a stale selection.
     await page.eval(`(() => {
       window.requests = []
