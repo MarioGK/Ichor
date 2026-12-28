@@ -23,6 +23,7 @@ import {
 } from "./lessons.ts"
 import { LIMIT, limitHit, pick, spent } from "./models.ts"
 import { memoryRoom } from "./level.ts"
+import { threadEvidence } from "./thread-retention.ts"
 import { interrupt, original, reportRestart, type Launch } from "./schedule-recovery.ts"
 import { pickScheduleModel } from "./schedule-model.ts"
 import { positiveCatalogServers } from "./task-routing-match.ts"
@@ -66,16 +67,20 @@ const owners = (p: Project): Owner[] => [
   { kind: "project", id: p.id, name: p.name, memory: get("project", p.id)?.memory ?? [], skills: [] },
   ...leaders(p.id).map((l: Leader) => ({ kind: "leader" as const, id: l.id, name: l.name, level: l.level, memory: l.memory, skills: l.skills })),
 ]
-const ofProject = (p: string, kind: Care) => all("routine").filter(r => r.project === p && r.kind === kind).sort((a, b) => b.at - a.at)
+function ofProject(p: string, kind: Care) {
+  const list = all("routine").filter(r => r.project === p && r.kind === kind)
+  // Multiple Run now requests can finish in one millisecond. Prefer the last insertion on ties.
+  if (kind === "threads") list.reverse()
+  return list.sort((a, b) => b.at - a.at)
+}
 
-/** Keeps at most the 40 newest routines per kind and workspace, never dropping a running one. */
+/** Keep the newest 40 per kind and workspace, plus outstanding work and its evidence. */
 export function pruneRoutines(project: string, kind: Care) {
   const list = ofProject(project, kind)
   if (list.length <= MAX_ROUTINES) return
-  let kept = 0
-  for (const r of list) {
-    if (r.state === "running" || r.pendingThread || r.routineLaunch) { kept++; continue }
-    if (kept < MAX_ROUTINES) { kept++; continue }
+  const protectedIds = kind === "threads" ? threadEvidence(list, MAX_ROUTINES) : undefined
+  for (const r of list.slice(MAX_ROUTINES)) {
+    if (r.state === "running" || r.pendingThread || r.routineLaunch || protectedIds?.has(r.id)) continue
     remove("routine", r.id)
   }
 }
