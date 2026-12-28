@@ -720,7 +720,7 @@ async function main() {
       process.env.WEBKIT_FORCE_VBLANK_TIMER = "1"
       const browser = await WebKitBrowser.launch(webkit.bin)
       try {
-        const handle = await browser.newPage({ focused: true })
+        const handle = await browser.newPage({ active: true })
         try {
           const driver = wrapWebKit(handle)
           for (const width of WIDTHS) {

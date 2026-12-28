@@ -1,6 +1,7 @@
 /** What the pages of the owner get of a document: no link of an agent's thread, no list of agents, and no name of the program that runs them. */
 import { ownerDecisionView } from "./quest-decision-view.ts"
 import { conversationAnswerOf } from "./conversation-answer.ts"
+import { godChoices } from "./quick-answer.ts"
 import { secretQuestion } from "./ask-risk.ts"
 import type { Docs, Kind, Run } from "./types.ts"
 import { scrubEngineText } from "./engine-text.ts"
@@ -24,7 +25,11 @@ export function stripInternalProvenance<T extends object>(item: T): T {
 }
 
 function ownerMessage(m: Docs["message"]) {
-  const stripped = stripInternalProvenance(m)
+  let stripped = stripInternalProvenance(m)
+  if (m.options !== undefined || m.multi !== undefined) {
+    const { options, multi, answers, ...rest } = stripped
+    stripped = { ...rest, ...godChoices(m.text, m, m.from === "god" && !!m.asks && !m.question && !m.notice) }
+  }
   const conversationAnswer = conversationAnswerOf(m)
   return conversationAnswer ? { ...stripped, conversationAnswer } : stripped
 }

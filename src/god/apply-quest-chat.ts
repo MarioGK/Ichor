@@ -3,7 +3,7 @@ import { separateRequest } from "./refinement.ts"
 import { isOwnerNote } from "../decide.ts"
 import { clean } from "../quest-text.ts"
 import { writtenAsk } from "../god-suggestion.ts"
-import { quickAnswers } from "../quick-answer.ts"
+import { godChoices } from "../quick-answer.ts"
 import { improve, refinementStage } from "../same.ts"
 import { all, get, save } from "../store.ts"
 import type { Project, Quest, Run, RunTurn } from "../types.ts"
@@ -42,11 +42,12 @@ export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, t
   const previous = all("message").find(r => r.project === p.id && r.from === "god" && r.ownerOnly
     && r.questChat === m.questChat && r.id.startsWith(prefix) && /^\d+$/.test(r.id.slice(prefix.length)))
   const id = prefix + turn.started
-  const finish = (text: string, asks = false, target?: Quest, answers?: string[]) => {
-    const suggestion = asks && answers && !answers.length ? writtenAsk(text, a) : undefined
+  const finish = (text: string, asks = false, target?: Quest, offered?: Answer) => {
+    const choices = offered ? godChoices(text, offered) : {}
+    const suggestion = asks && offered && !choices.answers ? writtenAsk(text, a) : undefined
     if (!previous && !get("message", id)) save("message", {
       id, project: p.id, from: "god", questChat: m.questChat, ownerOnly: true,
-      text, asks, ...(answers?.length && { answers }), ...(suggestion && { suggestion }),
+      text, asks, ...choices, ...(suggestion && { suggestion }),
       turn: run.started, at: Math.max(Date.now(), m.at),
     })
     close(m, target ? target.id === selected?.id ? "steer" : "quest" : "answer", target)
@@ -104,5 +105,5 @@ export function applyQuestChat(p: Project, notes: Note[], a: Answer, run: Run, t
     return finish("Nothing changed. What exact refinement, if any, do you want me to apply to this quest now?", true)
   }
   if (!reply || !bound || kind !== "answer") return retry()
-  return finish(reply, a.asks === true, undefined, a.asks === true ? quickAnswers(a.answers) : undefined)
+  return finish(reply, a.asks === true, undefined, a.asks === true ? a : undefined)
 }

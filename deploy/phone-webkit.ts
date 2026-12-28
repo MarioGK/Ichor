@@ -55,9 +55,17 @@ function discoverCandidates(): string[] {
   if (process.env.HOME) homes.add(process.env.HOME)
   try { homes.add(userInfo().homedir) } catch {}
   homes.add(homedir())
-  for (const h of homes) {
-    const base = join(h, ".cache", "ms-playwright")
-    if (!existsSync(base)) continue
+  // Proofs run with a temporary HOME. The worker image can supply WebKit
+  // separately even when the preserved Playwright cache only has Chromium.
+  const caches = new Set([
+    process.env.PLAYWRIGHT_BROWSERS_PATH?.trim(),
+    ...Array.from(homes, h => join(h, ".cache", "ms-playwright")),
+    process.env.XDG_CACHE_HOME && join(process.env.XDG_CACHE_HOME, "ms-playwright"),
+    "/opt/browsers",
+    "/ms-playwright",
+  ])
+  for (const base of caches) {
+    if (!base || !existsSync(base)) continue
     try {
       for (const d of readdirSync(base).filter(x => x.startsWith("webkit-")).sort().reverse()) {
         add(join(base, d, "pw_run.sh"))
@@ -70,9 +78,9 @@ function discoverCandidates(): string[] {
     try {
       const entries = readdirSync("/nix/store")
       for (const e of entries) {
-        if (e.endsWith("-playwright-webkit")) {
+        if (/-playwright-webkit(?:-\d[\w.-]*)?$/.test(e)) {
           add(join("/nix/store", e, "pw_run.sh"))
-        } else if (e.endsWith("-playwright-browsers")) {
+        } else if (/-playwright-browsers(?:-\d[\w.-]*)?$/.test(e)) {
           const bdir = join("/nix/store", e)
           try {
             for (const sub of readdirSync(bdir).filter(x => x.startsWith("webkit-"))) {
@@ -100,39 +108,39 @@ function resolveCandidates(explicit?: readonly string[]): string[] {
   return out
 }
 
-export function webKitEnv(): Record<string, string> {
+// Proofs can see the Playwright cache without the worker's login environment.
+// Use the same loader paths for the wrapper probe and its inspector session.
+export function webKitEnv(bin: string, root = "/"): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined) env[k] = v
   }
-  let store: string[] = []
-  if (existsSync("/nix/store")) {
-    try { store = readdirSync("/nix/store") } catch {}
-  }
-  // Playwright's WPE launcher replaces LD_LIBRARY_PATH. On NixOS the
-  // controller library can be installed outside nix-ld's default search path.
-  const lib = "/run/current-system/sw/share/nix-ld/lib"
-  if (existsSync(join(lib, "ld.so"))) {
-    const paths = new Set([...(env.NIX_LD_LIBRARY_PATH || "").split(":").filter(Boolean), lib])
-    const soname = "libmanette-0.2.so.0"
-    if (![...paths].some(dir => existsSync(join(dir, soname)))) {
-      const pkg = store.find(name =>
-        name.includes("-libmanette-") && existsSync(join("/nix/store", name, "lib", soname)))
-      if (pkg) {
-        paths.add(join("/nix/store", pkg, "lib"))
-        env.NIX_LD ||= join(lib, "ld.so")
-        env.NIX_LD_LIBRARY_PATH = [...paths].join(":")
-      }
+  const lib = join(root, "run/current-system/sw/share/nix-ld/lib")
+  const store = join(root, "nix/store")
+  if (!bin.startsWith(store + "/") && existsSync(join(lib, "ld.so")) && existsSync(store)) {
+    env.NIX_LD ||= join(lib, "ld.so")
+    const paths = new Set([...(env.NIX_LD_LIBRARY_PATH ?? "").split(":").filter(Boolean), lib])
+    // Keep the configured libraries first. Only add installed WebKit dependencies,
+    // including parallel JPEG XL versions with different sonames.
+    for (const name of readdirSync(store)) {
+      if (!/-(?:libmanette|libsoup|libjxl|libbacktrace)-(?:unstable-)?[0-9]/.test(name)) continue
+      const dir = join(store, name, "lib")
+      if (existsSync(dir)) paths.add(dir)
     }
+    env.NIX_LD_LIBRARY_PATH = [...paths].join(":")
   }
   // Under stripped test environments (e.g. deploy/tests.ts on NixOS), WPE WebKit needs Mesa's EGL vendor JSON.
   if (!env.__EGL_VENDOR_LIBRARY_FILENAMES) {
     const eglCandidates = ["/run/opengl-driver/share/glvnd/egl_vendor.d/50_mesa.json"]
-    for (const e of store) {
-      if (e.includes("-mesa-")) {
-        const p = join("/nix/store", e, "share/glvnd/egl_vendor.d/50_mesa.json")
-        if (existsSync(p)) { eglCandidates.push(p); break }
-      }
+    if (existsSync("/nix/store")) {
+      try {
+        for (const e of readdirSync("/nix/store")) {
+          if (e.includes("-mesa-")) {
+            const p = join("/nix/store", e, "share/glvnd/egl_vendor.d/50_mesa.json")
+            if (existsSync(p)) { eglCandidates.push(p); break }
+          }
+        }
+      } catch {}
     }
     const found = eglCandidates.find(p => existsSync(p))
     if (found) env.__EGL_VENDOR_LIBRARY_FILENAMES = found
@@ -208,7 +216,7 @@ function probeWrapper(bin: string): ProbeOutcome {
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
-        env: webKitEnv(),
+        env: webKitEnv(bin),
         timeout: PROBE_SYNC_TIMEOUT_MS,
       },
     )
@@ -250,7 +258,13 @@ export function findWebKit(candidates?: readonly string[]): { bin?: string; why:
   const list = resolveCandidates(candidates)
   const failures: string[] = []
   for (const bin of list) {
-    const res = probeWrapper(bin)
+    let res = probeWrapper(bin)
+    // A busy worker can lose the short-lived probe before the inspector even
+    // starts. Confirm once with a fresh helper, never retry an interrupt.
+    if (candidates === undefined && res.kind === "fail" && !LINKER_ERROR_RE.test(res.reason)) {
+      console.warn(`WebKit probe failed at ${bin}: ${res.reason}. Retrying once.`)
+      res = probeWrapper(bin)
+    }
     if (res.kind === "ok") {
       return { bin, why: `WebKit found at ${bin}` }
     }
@@ -267,6 +281,7 @@ export function findWebKit(candidates?: readonly string[]): { bin?: string; why:
   const why = failures.length
     ? `WebKit binary found but could not launch (${failures.join("; ")}). ${hint}`
     : `WebKit is not installed here. ${hint}`
+  if (candidates === undefined && process.env.ICHOR_PROOF) console.warn(why)
   return { why }
 }
 
@@ -335,6 +350,23 @@ async function writeProbeResult(result: ProbeResult): Promise<void> {
 
 async function runProbeHelper(bin: string, observeMs: number): Promise<void> {
   const parentPid = process.ppid
+  // The detached wrapper can publish its PID before spawn returns. Catch group
+  // interrupts first so the helper stays alive to stop and reap the wrapper.
+  let interruptedSig: "SIGINT" | "SIGTERM" | null = null
+  let resolveDone!: () => void
+  const done = new Promise<void>(resolve => { resolveDone = resolve })
+  let finished = false
+  const finish = () => {
+    if (finished) return
+    finished = true
+    resolveDone()
+  }
+
+  const onSigInt = () => { if (!interruptedSig) interruptedSig = "SIGINT"; finish() }
+  const onSigTerm = () => { if (!interruptedSig) interruptedSig = "SIGTERM"; finish() }
+  process.on("SIGINT", onSigInt)
+  process.on("SIGTERM", onSigTerm)
+
   let child: ChildProcess
   try {
     child = spawn(bin, [...PROBE_ARGS], {
@@ -368,7 +400,6 @@ async function runProbeHelper(bin: string, observeMs: number): Promise<void> {
   let exitSignal: string | null = null
   let spawnError: string | undefined
   let timedOut = false
-  let interruptedSig: "SIGINT" | "SIGTERM" | null = null
   let parentDied = false
 
   const onExitFallback = () => {
@@ -377,15 +408,6 @@ async function runProbeHelper(bin: string, observeMs: number): Promise<void> {
     }
   }
   process.on("exit", onExitFallback)
-
-  let resolveDone!: () => void
-  const done = new Promise<void>(resolve => { resolveDone = resolve })
-  let finished = false
-  const finish = () => {
-    if (finished) return
-    finished = true
-    resolveDone()
-  }
 
   child.once("error", err => {
     spawnError = err.message
@@ -404,11 +426,6 @@ async function runProbeHelper(bin: string, observeMs: number): Promise<void> {
   child.once("close", () => { closed = true })
 
   const observeTimer = setTimeout(() => { timedOut = true; finish() }, observeMs)
-  const onSigInt = () => { if (!interruptedSig) interruptedSig = "SIGINT"; finish() }
-  const onSigTerm = () => { if (!interruptedSig) interruptedSig = "SIGTERM"; finish() }
-  process.on("SIGINT", onSigInt)
-  process.on("SIGTERM", onSigTerm)
-
   const parentWatch = setInterval(() => {
     if (parentPid > 1 && (process.ppid !== parentPid || !pidAlive(parentPid))) {
       parentDied = true

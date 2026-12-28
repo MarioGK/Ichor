@@ -10,7 +10,7 @@ import { onlyOf, ownerOnlyMessage } from "../member.ts"
 import { questFormatter } from "../quest-text.ts"
 import { clean, list, tellChat } from "../quests.ts"
 import { writtenAsk } from "../god-suggestion.ts"
-import { quickAnswers } from "../quick-answer.ts"
+import { godChoices } from "../quick-answer.ts"
 import { runNow, SCHEDULE_IDS, setSchedule } from "../schedules.ts"
 import { hide, looksSecret } from "../secret.ts"
 import { all, get, newId, save } from "../store.ts"
@@ -680,9 +680,10 @@ export function applyStep(
       ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
       : withFirstReply
 
-  const answers = asks && finalReply && (delivering || finalReply === reply) ? quickAnswers(a.answers) : []
+  const choices = asks && finalReply && (delivering || finalReply === reply)
+    ? godChoices(finalReply, a, !delivering && !pickupWake && !clarify && a.asks === true) : {}
 
-  const suggestion = asks && !decideStrippedReply && !clarify && !answers.length && finalReply === reply
+  const suggestion = asks && !decideStrippedReply && !clarify && !choices.answers && finalReply === reply
     ? writtenAsk(reply, a) : undefined
 
   // What is said to another God, or because of it, is not for members who do not belong to that one.
@@ -705,7 +706,7 @@ export function applyStep(
       ...(todoTurn && { todoOnly: true }),
       ...(delivering && { notice: delivering.notice }),
       ...((isPrivate || delivering) && { ownerOnly: true }),
-      ...(!decideStrippedReply && answers.length > 0 && { answers }),
+      ...(!decideStrippedReply && choices),
       ...(suggestion && { suggestion }),
       ...(savedWithState.length && { saved: savedWithState }),
       at: Math.max(Date.now(), freshAt(p)),

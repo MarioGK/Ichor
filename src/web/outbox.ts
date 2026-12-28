@@ -41,6 +41,10 @@ export type DraftReply = {
   who: string
   text: string
 }
+function wireReply(re: DraftReply | undefined) {
+  if (re?.message) return { re: { message: re.message, ...(re.question?.startsWith("rich/") && { version: re.question }) } }
+  return re?.quest ? { re: { quest: re.quest } } : {}
+}
 export type DraftCiteChange = Omit<CiteChange, "commit">
 export type DraftCite = {
   key: string
@@ -425,7 +429,7 @@ function drain(): void {
     ...(next.target.questChat ? { questChat: next.target.questChat } : {}),
     text: next.text,
     ...(next.media?.length ? { media: next.media } : {}),
-    ...(next.re?.message ? { re: { message: next.re.message } } : next.re?.quest ? { re: { quest: next.re.quest } } : {}),
+    ...wireReply(next.re),
     ...(wireCites?.length ? { cites: wireCites } : {}),
   }
   const ok = sendRaw(payload)
@@ -547,7 +551,7 @@ export function enqueue(input: { person?: string; chat: string; target: (text: s
       ...(target.questChat ? { questChat: target.questChat } : {}),
       text: clean,
       ...(media ? { media } : {}),
-      ...(re?.message ? { re: { message: re.message } } : re?.quest ? { re: { quest: re.quest } } : {}),
+      ...wireReply(re),
       cites: cites.map(toWireCite),
     })
     if (new TextEncoder().encode(wire).byteLength > MAX_SOCKET_BYTES) {

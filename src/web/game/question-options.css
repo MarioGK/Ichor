@@ -1,0 +1,273 @@
+/* ==========================================================================
+   ICHOR ADAPTIVE QUESTION OPTIONS (src/web/game/question-options.css)
+   Dark-only layouts for ordinary question choices: compact list, local colour
+   preview gallery, and aligned pros/cons comparison (stacked on phones).
+   - >= 44px tap targets; wrapping labels; zero horizontal overflow at 360/390/1440px
+   - Uses only shared tokens from src/web/design/tokens.css
+   ========================================================================== */
+
+.gqopt {
+  container: qopt / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.gqopt-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.gqopt-gallery {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+}
+
+.gqopt-sample {
+  flex: 1 1 100%;
+  min-width: 0;
+  padding: var(--space-2);
+  background: var(--ground);
+  color: var(--text);
+  font-size: var(--size-2);
+  font-weight: 450;
+}
+
+.gqopt :is(p, pre, blockquote) {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.gqopt-compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.gqopt-compare-head {
+  display: none;
+}
+
+.gqopt-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--plate-2);
+}
+
+.gqopt-item[data-selected="true"] {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+}
+
+.gqopt-item[data-recommended="true"]:not([data-selected="true"]) {
+  border-color: var(--gold-border);
+}
+
+.gqopt-btn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-1) var(--space-2);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--tap);
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  box-sizing: border-box;
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: var(--size-3);
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition: background var(--move-fast), border-color var(--move-fast), color var(--move-fast);
+}
+
+.gqopt-btn > .gk-btn-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+.gqopt-btn > .gqopt-detail {
+  flex: 1 1 100%;
+}
+
+.gqopt-item > .gqopt-btn {
+  padding: var(--space-2);
+  border-color: transparent;
+  background: transparent;
+}
+
+.gqopt-btn:hover:not(:disabled) {
+  background: var(--raise);
+  border-color: var(--gold-border);
+}
+
+.gqopt-btn:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.gqopt-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.gqopt-btn[aria-pressed="true"] {
+  border-color: var(--gold);
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+
+.gqopt-item[data-selected="true"] > .gqopt-btn[aria-pressed="true"] {
+  border-color: transparent;
+  background: transparent;
+}
+
+.gqopt-btn[data-recommended="true"]:not([aria-pressed="true"]) {
+  border-color: var(--gold-border);
+}
+
+.gqopt-btn-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+}
+
+.gqopt-check {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gold);
+  margin-top: var(--space-half);
+}
+
+.gqopt-label-wrap {
+  display: grid;
+  gap: var(--space-half);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.gqopt-rec {
+  font-size: var(--size-1);
+  font-weight: 600;
+  color: var(--gold);
+  line-height: 1.2;
+}
+
+.gqopt-label {
+  display: block;
+  min-width: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gqopt-btn[aria-pressed="true"] .gqopt-label {
+  color: var(--gold);
+}
+
+.gqopt-swatch {
+  display: block;
+  width: 100%;
+  height: var(--space-6);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--plate);
+  box-sizing: border-box;
+}
+
+.gqopt-detail {
+  color: var(--text-2);
+  font-size: var(--size-2);
+  font-weight: 450;
+  line-height: 1.4;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gqopt-compare-cell {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--seam);
+}
+
+.gqopt-compare-label {
+  font-size: var(--size-1);
+  font-weight: 680;
+  color: var(--dim);
+}
+
+.gqopt-compare-label[data-kind="pros"] {
+  color: var(--done-ink);
+}
+
+.gqopt-compare-label[data-kind="cons"] {
+  color: var(--bad-bright);
+}
+
+.gqopt-compare-items {
+  margin: 0;
+  display: grid;
+  gap: var(--space-1);
+  color: var(--text-2);
+  font-size: var(--size-2);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+@container qopt (min-width: 580px) {
+  .gqopt-compare-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-3);
+    padding: 0 var(--space-2);
+    font-size: var(--size-1);
+    font-weight: 680;
+    color: var(--dim);
+  }
+
+  .gqopt-compare .gqopt-item {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-3);
+  }
+
+  .gqopt-compare-cell {
+    padding-top: var(--space-2);
+    border-top: 0;
+    border-left: 1px solid var(--seam);
+    padding-left: var(--space-3);
+  }
+
+  .gqopt-compare-label {
+    display: none;
+  }
+}

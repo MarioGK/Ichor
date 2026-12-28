@@ -796,6 +796,7 @@ function buildKeyboardCheckScript(idx: number, remH: number, width: number): str
 
 export type PageHandle = {
   engine: "chromium" | "webkit"
+  touchTap?(x: number, y: number): Promise<void>
   desktopPage?: () => Promise<PageHandle>
   setCookie(name: string, value: string, url: string): Promise<void>
   clearCookies(): Promise<void>
@@ -942,6 +943,10 @@ export class ChromiumBrowser {
 
     return {
       engine: "chromium",
+      async touchTap(x, y) {
+        await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+        await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      },
       async setCookie(name, value, url) {
         await cdp("Network.setCookie", { name, value, url, path: "/", httpOnly: true, sameSite: "Lax" })
       },
@@ -1114,7 +1119,7 @@ export class WebKitBrowser {
 
   static async launch(webkitBin: string, life = new PhoneLifecycle()): Promise<WebKitBrowser> {
     life.check()
-    const env = webKitEnv()
+    const env = webKitEnv(webkitBin)
     // Nix puts playbin and wavparse outside GStreamer's core plugin directory.
     if (webkitBin.startsWith("/nix/store/") && !env.GST_PLUGIN_PATH_1_0 && !env.GST_PLUGIN_PATH) {
       const plugins = readdirSync("/nix/store")
@@ -1142,7 +1147,7 @@ export class WebKitBrowser {
     })
     try {
       const b = new WebKitBrowser(proc, stop)
-      // send already bounds startup by WEBKIT_TIMEOUT, including cold launches.
+      // send already bounds the inspector handshake by WEBKIT_TIMEOUT, including cold starts.
       await Promise.race([
         b.send("Playwright.enable"),
         exited.then(() => { throw new Error("WebKit exited during startup") }),
@@ -1226,7 +1231,7 @@ export class WebKitBrowser {
     return result
   }
 
-  async newPage(opts: { ignoreHttpErrors?: boolean; focused?: boolean } = {}): Promise<PageHandle> {
+  async newPage(opts: { ignoreHttpErrors?: boolean; active?: boolean } = {}): Promise<PageHandle> {
     // Only retry an unused blank page. Never replay navigation or an audit action.
     try {
       return await this.openPage(opts)
@@ -1237,7 +1242,7 @@ export class WebKitBrowser {
     }
   }
 
-  private async openPage(opts: { ignoreHttpErrors?: boolean; focused?: boolean }): Promise<PageHandle> {
+  private async openPage(opts: { ignoreHttpErrors?: boolean; active?: boolean }): Promise<PageHandle> {
     const { browserContextId } = await this.send<{ browserContextId: string }>("Playwright.createContext", {})
     const discard = () => this.send("Playwright.deleteContext", { browserContextId }).catch(() => {})
     const { pageProxyId } = await this.send<{ pageProxyId: string }>("Playwright.createPage", { browserContextId })
@@ -1255,9 +1260,8 @@ export class WebKitBrowser {
       await discard()
     }
     try {
+      if (opts.active) await this.send("Emulation.setActiveAndFocused", { active: true }, { pageProxyId })
       await this.sendTarget(pageProxyId, "Runtime.evaluate", { expression: "1", returnByValue: true })
-      // Foreground-only effects need an active page even in headless WebKit.
-      if (opts.focused) await this.send("Emulation.setActiveAndFocused", { active: true }, { pageProxyId })
     } catch (error) {
       await close()
       throw error
@@ -1297,6 +1301,9 @@ export class WebKitBrowser {
     return {
       engine: "webkit",
       desktopPage: () => self.newPage(),
+      async touchTap(x, y) {
+        await self.send("Input.dispatchTapEvent", { x, y, modifiers: 0 }, { pageProxyId })
+      },
       async setCookie(name, value, url) {
         const u = new URL(url)
         await self.send("Playwright.setCookies", {
@@ -1938,14 +1945,12 @@ async function runNonRouteChecks(opts: {
     testVisualViewport: page.engine === "webkit",
   }))
   await page.eval(`[...document.querySelectorAll(".sr-back button")].find(b => b.textContent.trim() === "Close")?.click()`)
-  await Bun.sleep(30)
+  await page.waitFor('!document.querySelector(".sr-back")', "search closed before Share")
+  if (page.engine === "webkit") await page.waitFor("document.hasFocus() && !document.hidden", "active Share document")
 
   // WebKit has one non-route pass. Keep the same signed-in owner for both Share widths.
   const sizes = [{ width, height }]
-  if (page.engine === "webkit") {
-    await page.waitFor("document.hasFocus() && !document.hidden", "Share page in foreground")
-    sizes.push({ width: 360, height: 640 })
-  }
+  if (page.engine === "webkit") sizes.push({ width: 360, height: 640 })
   for (const size of sizes) {
     await page.setViewport(size.width, size.height, theme, safeArea)
     const share = await interactions({ ...opts, ...size }, "share", auditPage)
@@ -2217,8 +2222,8 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
         }).finally(() => wMember.close())
 
         const wNonRouteErr = await wk.newPage({ ignoreHttpErrors: true })
-        // Open the owner page last and keep it active for Share’s CSS :focus checks.
-        const wNonRoute = await wk.newPage({ focused: true })
+        // Share checks the actual :focus outline. Keep its page active alongside the error tab.
+        const wNonRoute = await wk.newPage({ active: true })
         const c = await runNonRouteChecks({
           page: wNonRoute, httpErrorsPage: wNonRouteErr, much, empty, offlineUrl: offline.url,
           width: 390, height: 664, theme: "dark", safeArea: false,
