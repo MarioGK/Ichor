@@ -79,6 +79,7 @@ const describe = e => e && [e.tagName,e.className,e.dataset.nav,e.dataset.tab,e.
 window.begin = (hold=false,stable="",body="") => {
   window.bodySelector=body
   window.runs=[]
+  window.interruption=null
   window.hold=hold
   window.audioStart=effectStatus()?.audio.played || 0
   window.eventsStart=effectStatus()?.played.length || 0
@@ -103,6 +104,10 @@ Element.prototype.animate=function(...args) {
   const run={a,e,frames,body,target:describe(e),duration:a.effect.getTiming().duration,
     placeholder:!!e.closest(".gk-later") || !!e.querySelector(".gk-later")}
   runs.push(run)
+  if(a.id==="ichor-view-content" && window.onIncoming) {
+    window.onIncoming(run)
+    window.onIncoming=null
+  }
   if(hold) { a.pause(); a.currentTime=0 }
   const sample=()=>{
     const s=getComputedStyle(e), [x,y,w,h]=box(e)
@@ -132,6 +137,7 @@ window.report=(panel,chosen)=>{
     displacement:first?first.x-end:0,translate:first?.dx || 0,edge:stripe?.edge,
     sizes:[...new Set(i?.frames.filter(f=>f.visible && f.image!=="none").map(f=>f.size))],
     frames:c?.frames.map(f=>[f.x,f.dx]) || [],
+    interruption:window.interruption,
     cancelled:content.filter(r=>r.a.playState==="idle").length,
     associated:!!c && !c.placeholder && !!el && (c.e===el || el.contains(c.e) || c.e.contains(el))
       && !c.e.matches(".app,.mn-rail,.mn-phonebar,body,html"),
@@ -304,21 +310,37 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
   }
   await media(false)
   await evaluate('prefs("strong")')
-  for (const interrupt of ["reverse","disable"] as const) {
-    await step("rapid-"+interrupt,()=>evaluate(`new Promise((resolve,reject)=>{
-      const until=performance.now()+2000
-      q("${filter("run")}").click()
-      function next(){
-        if(q("${pressed("run")}")){
-          window.interrupted=runs.some(r=>r.a.playState==="running")
-          ${interrupt==="reverse"?'q(".gb-ftab[data-group=all]").click()':'prefs("none")'}
-          resolve(true)
-        } else if(performance.now()>until) reject(Error("filter did not commit"))
-        else requestAnimationFrame(next)
+  // An aria change alone does not prove the animation has started. Interrupt
+  // the first content animation as soon as the browser resolves its ready task.
+  // The baseline has no such animation, so capture its committed DOM instead.
+  function interruptAtStart(start: string, committed: string, follow: string) {
+    return () => evaluate(`new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error("No interruptible transition")),3000)
+      function proceed(run) {
+        clearTimeout(timer)
+        if (!(${committed})) return reject(Error("Destination not committed"))
+        if (run) {
+          const state=run.a.playState, dx=parseFloat(getComputedStyle(run.e).translate)
+          window.interruption={state,dx,target:run.target}
+          if(state!=="running" || !dx) return reject(Error("No visible motion at interruption: "+JSON.stringify(window.interruption)))
+        }
+        ${follow}
+        resolve(true)
       }
-      requestAnimationFrame(next)
-    })`),deck,interrupt==="reverse"?-1:1,{interrupt,selected:pressed(interrupt==="reverse"?"all":"run")})
-    if(capture!=="before") assert.ok(await evaluate("interrupted"),"missed in-flight change")
+      if (${capture==="before"}) {
+        const observer=new MutationObserver(()=>{
+          if (${committed}) { observer.disconnect(); proceed() }
+        })
+        observer.observe(document.body,{attributes:true,childList:true,subtree:true})
+      } else window.onIncoming=run=>run.a.ready.then(()=>proceed(run)).catch(reject)
+      ${start}
+    })`)
+  }
+  for (const interrupt of ["reverse","disable"] as const) {
+    await step("rapid-"+interrupt,interruptAtStart(
+      `q("${filter("run")}").click()`, `q("${pressed("run")}")`,
+      interrupt==="reverse"?'q(".gb-ftab[data-group=all]").click()':'prefs("none")',
+    ),deck,interrupt==="reverse"?-1:1,{interrupt,selected:pressed(interrupt==="reverse"?"all":"run")})
   }
   await evaluate('prefs("strong",false,true)')
   await step("one-sound",filter("all"),deck,-1,{selected:pressed("all"),audio:true,
@@ -344,20 +366,9 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
   await step("browser-back",()=>evaluate("history.back()"),backPanel,-1,{body:boardBody,ready:'visible(".gb-deck")'})
   await step("browser-forward",()=>evaluate("history.forward()"),detail,1)
   assert.equal(await evaluate("location.href"),address)
-  await step("rapid-history",()=>evaluate(`new Promise((resolve,reject)=>{
-    const until=performance.now()+3000
-    history.back()
-    function reverse(){
-      if(visible(".gb-deck") && !q(".app[data-pending]")){
-        window.reversing=runs.some(r=>r.a.playState==="running")
-        history.forward()
-        resolve(true)
-      } else if(performance.now()>until) reject(Error("Back did not commit"))
-      else requestAnimationFrame(reverse)
-    }
-    requestAnimationFrame(reverse)
-  })`),detail,1,{interrupt:"reverse"})
-  if(capture!=="before") assert.ok(await evaluate("reversing"),"history reversal missed the first transition")
+  await step("rapid-history",interruptAtStart(
+    "history.back()", 'visible(".gb-deck") && !q(".app[data-pending]")', "history.forward()",
+  ),detail,1,{interrupt:"reverse"})
   assert.equal(await evaluate("location.href"),address)
   await step("sibling-quest",()=>evaluate('location.hash="w/lantern/quest/q2"'),".gq-page[data-quest=q2]",1)
   await step("sibling-back",()=>evaluate("history.back()"),detail,-1)
