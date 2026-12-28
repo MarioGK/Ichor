@@ -1,4 +1,6 @@
 /** Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs. */
+import { proofBatches } from "./proof-batches.ts"
+import { proveAcross } from "./proof-workers.ts"
 import { usable } from "../startup-memory.ts"
 import { angelProofMinutes, overdueAngelProof } from "../angel-proof-minutes.ts"
 import { checkKey, coveredChecks, mergedPlan } from "../merged-checks.ts"
@@ -9,9 +11,9 @@ import { comparisonMain } from "./comparison-main.ts"
 import { git } from "../git.ts"
 import { cleanPath } from "../leaders.ts"
 import type { Wait } from "../models.ts"
-import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, prove, proveKey } from "../proving.ts"
+import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, proveKey } from "../proving.ts"
 import { required } from "../proof-scope.ts"
-import { began, hot, shopOpen, shopServers, shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
+import { type Shop, began, hot, shopOpen, shopServers, shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
 import { WAIT_SHOP } from "../status.ts"
 import { all, get, save } from "../store.ts"
 import { blame, bestOwner, halves, JOIN_ALL, OWN, readJoin, type Joined, type Owner } from "../together.ts"
@@ -177,7 +179,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const retry = !landing && group.length === 1 ? group[0]?.mainProofRetry : undefined
   const freshRun = retry?.commit === j.head ? retry.run : undefined
   const freshChecks = new Set(plans.flatMap(({ id, where }) => revised.has(id) ? where.filter((i): i is number => typeof i === "number") : []))
-  const planned = () => prove(p, { freshChecks, freshRun, quest: group[0]!.id, commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show })
+  const planned = () => proveAcross(p, { resumed: quests, freshChecks, freshRun, quest: group[0]!.id, commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show }, landWaits.size > 0)
   // Both paths use isolated checkouts of this exact commit and the same
   // bounded command queue. Keep the workshop until both have settled.
   const worker = on && (get("server", on.id) ?? on)
@@ -359,26 +361,33 @@ export function testTick(p: Project) {
     }
     return
   }
-  // Ichor was started again in the middle of a test: the same quests go on with the same version.
-  const going_ = ready.find(q => q.trying)?.trying?.commits
-  const same = going_ === undefined ? [] : ready.filter(q => q.trying?.commits === going_)
-  const group = same.length && same.length === going_!.split("\n").length ? same
-    : ready[0]!.clash || ready[0]!.turn?.with?.length ? [ready[0]!] : ready.filter(q => !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
-  // A rental can lose the compiler on each restart before it reports a retryable failure.
-  // Let owned machines finish measuring, then give one existing workshop up to two minutes to open.
-  const lead = group[0]!, previous = lead.trying?.server
-  const preferOwned = previous && get("server", previous)?.rented && !lead.turn?.with?.length
-    && overdueAngelProof(group, now) && now - (lead.wait?.at ?? now) < 120_000
-    && (now - began.from < began.ms || shopServers(p).some(s => !s.rented))
-  const shop = landWaits.size && !shopSpare(p) ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, preferOwned ? "own" : undefined, preferOwned ? undefined : previous)
-  if (!shop) {
-    for (const q of ready) {
-      const holding = preferOwned && q.id === lead.id
-      if (!holding) shopWaits(p, `Test of quest ${q.n}`)
-      wait(q, holding ? { wait: WAIT_SHOP, cause: "room" } : shopWait(p))
+  // A batch waiting for its original worker must not stall other workshops.
+  const holding = new Set<string>()
+  const blocked = landWaits.size && !shopSpare(p)
+  for (const group of proofBatches(ready, TOGETHER_MOST)) {
+    const lead = group[0]!, previous = lead.trying?.server
+    // Give an overdue Angel retry up to two minutes for an owned workshop.
+    const preferOwned = previous && get("server", previous)?.rented && !lead.turn?.with?.length
+      && overdueAngelProof(group, now) && now - (lead.wait?.at ?? now) < 120_000
+      && (now - began.from < began.ms || shopServers(p).some(s => !s.rented))
+    const shop = blocked ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, preferOwned ? "own" : undefined, preferOwned ? undefined : previous)
+    if (shop) return startBatch(p, group, shop)
+    if (preferOwned) {
+      holding.add(lead.id)
+      wait(lead, { wait: WAIT_SHOP, cause: "room" })
+    } else if (!blocked && now - began.from >= began.ms) {
+      // With no restart preference left, the same workshops serve every batch.
+      break
     }
-    return
   }
+  for (const q of ready) if (!holding.has(q.id)) {
+    shopWaits(p, `Test of quest ${q.n}`)
+    wait(q, shopWait(p))
+  }
+}
+
+function startBatch(p: Project, group: Kept[], shop: Shop) {
+  const lead = group[0]!
   for (const q of group) {
     testing.add(q.id)
     const cur = fresh(q)
