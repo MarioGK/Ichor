@@ -16,8 +16,386 @@ import { fakeTs } from "../fake-ts.ts"
 import { byKey, leaders, project } from "../made-up.ts"
 import { ChromiumBrowser, WebKitBrowser, findChromium, findWebKit, type PageHandle } from "../phone.ts"
 import { freePort } from "../side.ts"
-import { captionMotionObserver, sampleCaptionMotion as phase } from "./_god-caption-motion.ts"
-import { captionTextFits, captureCaptionPixels } from "./_god-caption-pixels.ts"
+// The before checkout receives only this file. Keep both probes here so it
+// measures the same frames as the joined build without copying product code.
+type Phase = "arrival" | "overshoot" | "hop" | "rest" | "fold" | "header" | "exit" | "settled"
+type Track = {
+  name: string
+  duration: number
+  delay: number
+  easing: string
+  frames: { computedOffset: number; transform?: string; opacity?: string; easing?: string }[]
+}
+
+// Shared with the contract test. Keep this function self-contained for injection.
+// Resolve transforms from the rendered element below (percentages depend on its box).
+export function motionPlan(kind: string, tracks: Track[]): Record<string, number> {
+  if (kind === "none" || kind === "still" || kind === "static") {
+    if (tracks.length) throw Error("Unexpected motion in " + kind)
+    return {}
+  }
+  const flag = kind === "flag"
+  const exit = kind.endsWith("-out")
+  const main = flag ? "flag-in" : kind === "card" || kind === "details" ? "land" : kind
+  const duration = exit ? 190 : flag ? 440 : kind === "fold" ? 340 : kind === "details" ? 280 : 420
+  const track = tracks.find(t => t.name === "god-cap-" + main)
+  if (!track || !Number.isFinite(track.duration) || Math.abs(track.duration - duration) > .1 || track.delay !== 0)
+    throw Error("Missing or mistimed " + main)
+  const peak = flag ? .65 : .62
+  for (const offset of exit || kind === "fold" ? [0, 1] : [0, peak, 1]) {
+    if (!track.frames.some(f => Math.abs(f.computedOffset - offset) < .0001 && f.transform))
+      throw Error("Missing transform at " + offset + " for " + main)
+  }
+  if (exit) return { exit: duration / 2, settled: duration }
+  if (kind === "fold") return { arrival: 0, fold: duration / 2, header: duration }
+  if (kind === "card") {
+    const hop = tracks.find(t => t.name === "god-cap-hop")
+    const sparks = tracks.filter(t => t.name === "god-cap-spark")
+    const text = tracks.find(t => t.name === "god-cap-arrive")
+    if (!hop || !(hop.easing.startsWith("steps(") || hop.frames[0]?.easing?.startsWith("steps(")) ||
+        !hop.frames.some(f => Math.abs(f.computedOffset - .3) < .0001 && f.transform))
+      throw Error("Missing stepped portrait hop")
+    if (sparks.length !== 2 || sparks.some(t => !t.frames.some(f => Number(f.opacity) === 1)))
+      throw Error("Missing sparks")
+    if (!text || text.delay <= 0 || text.delay >= duration || !text.frames.some(f => Number(f.opacity) === 0))
+      throw Error("Missing delayed text")
+    return { arrival: 0, between: text.delay * .8, hop: hop.delay + hop.duration * .3,
+      overshoot: duration * peak, spark: sparks[0]!.delay + sparks[0]!.duration * .2,
+      rest: Math.max(...tracks.map(t => t.duration + t.delay)) }
+  }
+  return { arrival: 0, between: duration / 4, overshoot: duration * peak, rest: duration }
+}
+
+export const captionMotionObserver = String.raw`(() => {
+  window.stopCaptionMotion?.()
+  const plan = (${motionPlan.toString()})
+  const evidence = window.captionMotion = []
+  const identities = new WeakMap()
+  const owners = new WeakMap()
+  let serial = 0, active, lastExit, release = () => {}
+  const matrix = el => {
+    const value = getComputedStyle(el).transform
+    return new DOMMatrix(value === 'none' ? undefined : value)
+  }
+  function record(run, phase, time) {
+    const {node, entry, animations} = run
+    for (const a of animations) {
+      if (a.playState === 'idle') throw Error('Cancelled ' + a.animationName)
+      a.currentTime = time
+    }
+    const frame = window.sample()
+    const portrait = node.querySelector('.god-cap-portrait')
+    const body = node.querySelector('.god-cap-body')
+    const point = {phase, time, at:performance.now(), tx:frame.tx, ty:frame.ty, scale:frame.scale,
+      opacity:frame.opacity, text:+getComputedStyle(body).opacity, bodyY:matrix(body).f,
+      portraitY:portrait && matrix(portrait).f,
+      sparks:portrait && ['::before','::after'].map(p => +getComputedStyle(portrait,p).opacity)}
+    entry.samples.push(point)
+    window.samples.push({...frame, motionPhase:phase, occurrence:entry.occurrence})
+    return point
+  }
+  function verify(kind, s, width) {
+    const near = (a,b,t=.1) => Math.abs(a-b) <= t
+    if (kind === 'card' || kind === 'details') {
+      if (!near(s.arrival.ty,-24) || !near(s.arrival.scale,.94,.001) ||
+          !near(s.overshoot.ty,2) || !near(s.overshoot.scale,1.01,.001))
+        throw Error('Incorrect landing transforms')
+      if (kind === 'card' && !(s.arrival.portraitY-s.hop.portraitY >= 4 &&
+          s.between.text < s.between.opacity && s.rest.text === 1 && s.spark.sparks.some(x => x > 0)))
+        throw Error('Missing hop, spark or text movement')
+    } else if (kind === 'flag' && (!near(s.arrival.tx,width*1.05,1) || !near(s.overshoot.tx,-width*.05,1)))
+      throw Error('Incorrect flag slide')
+    else if (kind === 'header-in' && !(s.arrival.bodyY > 5 && near(s.overshoot.bodyY,-2)))
+      throw Error('Missing busy header movement')
+    else if (kind === 'fold' && !(Math.abs(s.fold.tx)+Math.abs(s.fold.ty) > 1 ||
+        Math.abs(s.fold.scale-1) > .02)) throw Error('Missing intermediate fold')
+    else if (s.exit && !(s.exit.opacity > 0 && s.exit.opacity < .999)) throw Error('Missing intermediate exit')
+    const end = s.rest || s.header
+    if (end && (!near(end.tx,0) || !near(end.ty,0) || !near(end.scale,1,.001)))
+      throw Error('Notice did not settle')
+  }
+  function observe() {
+    const node = document.querySelector('[data-god-caption]')
+    const mode = node?.dataset.godCaption
+    const crowded = node?.hasAttribute('data-crowded')
+    const exiting = node?.hasAttribute('data-exiting')
+    const kind = !node ? 'none' : node.hasAttribute('data-still') ? 'still' :
+      exiting ? (mode === 'folded' ? 'fold' : mode === 'flag' ? 'flag' : 'card')+'-out' :
+      mode === 'folded' ? (crowded ? 'header-in' : 'fold') :
+      crowded && mode === 'details' ? 'static' : mode
+    if (active?.node === node && active?.entry.kind === kind) return
+    release()
+    if (active) active.entry.until = performance.now()
+    active = undefined
+    if (!node) return
+    if (!identities.has(node)) identities.set(node, {occurrence:++serial, firstSeen:performance.now()})
+    const {occurrence, firstSeen} = identities.get(node)
+    const animations = node.getAnimations({subtree:true}).filter(a => a.animationName?.startsWith('god-cap-'))
+    const tracks = animations.map(a => {
+      const {duration,delay,easing} = a.effect.getTiming()
+      return {name:a.animationName, duration, delay, easing, frames:a.effect.getKeyframes(),
+        state:a.playState, initial:a.currentTime}
+    })
+    const entry = {occurrence, firstSeen, id:node.dataset.quest, moment:node.dataset.moment,
+      kind, mode, at:performance.now(), tracks, samples:[], playback:[]}
+    evidence.push(entry)
+    const run = active = {node, entry, animations}
+    if (exiting) lastExit = run
+    run.trace = window.samples
+    // Sweep synchronously before the first paint, including exits that the app
+    // removes on a timer. Return every animation to its original playback time.
+    try {
+      for (const a of animations) {
+        if (owners.has(a) && owners.get(a) !== occurrence) throw Error('Reused animation '+a.animationName)
+        owners.set(a, occurrence)
+        if (a.playState === 'paused' || a.playbackRate === 0) throw Error('Inactive '+a.animationName)
+        a.addEventListener('cancel', () => {
+          entry.cancelledAt = performance.now()
+          if (active === run && node.isConnected && !node.hasAttribute('data-swiping')) {
+            entry.error = 'Cancelled '+a.animationName
+            release()
+          }
+        }, {once:true})
+      }
+      run.times = plan(kind, tracks)
+      const points = {}
+      for (const [phase,time] of Object.entries(run.times)) points[phase] = record(run,phase,time)
+      verify(kind,points,node.offsetWidth)
+    } catch (e) {
+      entry.error = String(e)
+    } finally {
+      animations.forEach((a,i) => { if (a.playState !== 'idle') a.currentTime = tracks[i].initial ?? 0 })
+    }
+    // WebKit can deliver several callbacks at time zero or suspend frame
+    // delivery under load. The driver also reads the live animation directly.
+    run.readPlayback = () => {
+      const a = animations[0]
+      if (!a || run.held) return
+      const time = a.currentTime
+      if (entry.playback.at(-1)?.time === time) return
+      entry.playback.push({at:performance.now(), time, state:a.playState,
+        transform:getComputedStyle(a.effect.target || node).transform})
+    }
+    const playback = () => {
+      if (active !== run || entry.playback.length >= 3 || !animations.length) return
+      run.readPlayback()
+      if (animations[0].playState !== 'finished') requestAnimationFrame(playback)
+    }
+    requestAnimationFrame(playback)
+  }
+  const observer = new MutationObserver(observe)
+  observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,
+    attributeFilter:['data-god-caption','data-crowded','data-exiting','data-still']})
+  window.stopCaptionMotion = () => { observer.disconnect(); release(); active = undefined }
+  window.captionPlaying = (id,kind) => {
+    if (!active || active.entry.id !== id || active.entry.kind !== kind) return false
+    active.readPlayback()
+    return active.entry.playback.some(t => t.time > 0 && (t.state === 'running' || t.state === 'finished'))
+  }
+  window.sampleCaptionMotion = phase => {
+    release()
+    observe()
+    const failed = evidence.find(e => e.error)
+    if (failed) throw Error(failed.kind+' '+failed.error)
+    const run = phase === 'exit' ? lastExit : active
+    if (!run || (phase === 'exit' && run.trace !== window.samples)) {
+      if (phase === 'settled') return true
+      throw Error('No notification for '+phase)
+    }
+    const {entry,animations,times} = run
+    if (entry.kind === 'still' || entry.kind === 'static') return true
+    if (!run.node.isConnected && run === lastExit) return true
+    const key = phase === 'settled' ? ('header' in times ? 'header' : 'rest' in times ? 'rest' : phase) :
+      phase === 'header' && entry.kind === 'header-in' ? 'rest' :
+      phase === 'rest' && entry.kind === 'fold' ? 'header' : phase
+    if (!(key in times)) throw Error('Invalid '+phase+' for '+entry.kind)
+    if (animations.some(a => a.playState === 'idle')) throw Error('Cancelled '+entry.kind)
+    const running = animations.filter(a => a.playState !== 'paused')
+    release = () => {
+      run.held = false
+      for (const a of running) {
+        if (a.playState !== 'paused') continue
+        // play() rewinds a finished animation. Keep shorter tracks at their end.
+        if (a.currentTime >= a.effect.getComputedTiming().endTime) a.finish()
+        else a.play()
+      }
+      release = () => {}
+    }
+    try {
+      run.held = true
+      running.forEach(a => a.pause())
+      record(run,phase,times[key])
+      if (['rest','header','settled'].includes(phase)) release()
+      return true
+    } catch (e) { release(); throw e }
+  }
+  observe()
+  return true
+})()`
+
+export async function sampleCaptionMotion(page: PageHandle, phase: Phase): Promise<void> {
+  await page.eval<boolean>(`window.sampleCaptionMotion(${JSON.stringify(phase)})`)
+}
+
+const phase = sampleCaptionMotion
+
+// Range includes leading and font descent even for a line of digits. Measure
+// the ink around the em centre, then intersect with real overflow clips.
+export const captionTextFits = String.raw`(el => {
+  const text = el.innerText.trim()
+  if (!text) return false
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  const r = range.getBoundingClientRect()
+  const style = getComputedStyle(el)
+  const ctx = window.captionMetrics ??= document.createElement('canvas').getContext('2d')
+  ctx.font = [style.fontStyle,style.fontWeight,style.fontSize,style.fontFamily].join(' ')
+  ctx.textBaseline = 'middle'
+  const m = ctx.measureText(text)
+  const scale = el.offsetHeight ? el.getBoundingClientRect().height / el.offsetHeight : 1
+  const top = (r.top+r.bottom)/2 - m.actualBoundingBoxAscent*scale
+  const bottom = (r.top+r.bottom)/2 + m.actualBoundingBoxDescent*scale
+  const left = r.left - m.actualBoundingBoxLeft*scale
+  const right = r.right + (m.actualBoundingBoxRight-m.width)*scale
+  const v = visualViewport
+  if (!(r.width > 0 && bottom > top && left >= v.offsetLeft-1 && right <= v.offsetLeft+v.width+1 &&
+      top >= v.offsetTop-1 && bottom <= v.offsetTop+v.height+1)) return false
+  for (let p=el; p; p=p.parentElement) {
+    const s = getComputedStyle(p)
+    if (s.overflowX === 'visible' && s.overflowY === 'visible') continue
+    const b = p.getBoundingClientRect()
+    const sx = p.offsetWidth ? b.width/p.offsetWidth : 1
+    const sy = p.offsetHeight ? b.height/p.offsetHeight : 1
+    const x = b.left + p.clientLeft*sx, y = b.top + p.clientTop*sy
+    if (s.overflowX !== 'visible' && (left < x-1 || right > x+p.clientWidth*sx+1)) return false
+    if (s.overflowY !== 'visible' && (top < y-1 || bottom > y+p.clientHeight*sy+1)) return false
+  }
+  return true
+})`
+
+type CropBox = { x: number; y: number; w: number; h: number }
+type Viewport = CropBox & { innerWidth: number; innerHeight: number; dpr: number; zoom: number; visibleHeight: number }
+type Sample = { frame: any; viewport: Viewport; sameNode: boolean; exiting: boolean }
+
+// Shared verbatim with the synthetic raster contract. Never search nearby
+// pixels for a better match, particularly for the two CSS pixel countdown.
+export function captionCrop(box: CropBox, viewport: CropBox, width: number, height: number) {
+  const sx = width / viewport.w, sy = height / viewport.h
+  const x = Math.round((box.x - viewport.x) * sx), y = Math.round((box.y - viewport.y) * sy)
+  const right = Math.round((box.x + box.w - viewport.x) * sx)
+  const bottom = Math.round((box.y + box.h - viewport.y) * sy)
+  const clipped = box.x < viewport.x || box.y < viewport.y || box.x + box.w > viewport.x + viewport.w ||
+    box.y + box.h > viewport.y + viewport.h || right <= x || bottom <= y
+  return { x, y, w: right - x, h: bottom - y, clipped }
+}
+
+export function captionInk(data: Uint8ClampedArray) {
+  let bright = 0, low = 255, high = 0, chroma = 0
+  const colors = new Set<number>()
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i]!, g = data[i+1]!, b = data[i+2]!, v = Math.max(r,g,b)
+    colors.add((r >> 4)*256 + (g >> 4)*16 + (b >> 4))
+    if (v > 115) bright++
+    if (v - Math.min(r,g,b) > 36) chroma++
+    low = Math.min(low,v)
+    high = Math.max(high,v)
+  }
+  return { pixels: data.length / 4, bright, chroma, range: high - low, colors: colors.size }
+}
+
+function sample(before: boolean) {
+  return `(() => {
+    const node = document.querySelector('[data-god-caption]')
+    const v = visualViewport
+    // setFakeVisualViewport shadows height for keyboard layout only. Both
+    // screenshot APIs still capture the native viewport from its own origin.
+    const height = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(v),'height')?.get?.call(v) ?? v.height
+    if (${before}) window.captionCaptureNode = node
+    return {frame:window.sample(),sameNode:window.captionCaptureNode === node,
+      exiting:!!node?.hasAttribute('data-exiting'),
+      viewport:{x:v.offsetLeft,y:v.offsetTop,w:v.width,h:height,visibleHeight:v.height,innerWidth,innerHeight,
+        dpr:devicePixelRatio,zoom:v.scale}}
+  })()`
+}
+
+export function sameCaption(a: Sample, b: Sample) {
+  const f = a.frame, g = b.frame
+  if (!b.sameNode || a.exiting !== b.exiting || JSON.stringify(a.viewport) !== JSON.stringify(b.viewport)) return false
+  for (const key of ["id","moment","mode","words","count","painted","compact","crowded","phase"]) {
+    if (f[key] !== g[key]) return false
+  }
+  for (const key of ["r","portrait","line","close","toggle","headline","title","number"]) {
+    const p = f[key]?.rect ?? f[key], q = g[key]?.rect ?? g[key]
+    if (!p || !q) {
+      if (!!p !== !!q) return false
+      continue
+    }
+    for (const dim of ["x","y","w","h"]) {
+      // Its left edge stays fixed. Only the live deadline can shorten it.
+      if (key === "line" && dim === "w" && q.w <= p.w && q.w > 0) continue
+      if (Math.abs(p[dim] - q[dim]) > .5) return false
+    }
+  }
+  return true
+}
+
+async function decode(page: PageHandle, png: Buffer, { frame: f, viewport }: Sample) {
+  const boxes = { portrait:f.portrait ?? null, line:f.line ?? null, headline:f.headline?.rect ?? null, title:f.title?.rect ?? null,
+    card:f.r, edge:f.r && {...f.r,w:4}, close:f.close }
+  // WebKit Runtime.evaluate does not await promises. Decode the captured
+  // image at native resolution on a detached canvas and poll for completion.
+  await page.eval(`(() => {
+    window.pixelReport = null
+    const img = new Image()
+    img.onload = () => {
+      const canvas = document.createElement('canvas')
+      const width = canvas.width = img.naturalWidth, height = canvas.height = img.naturalHeight
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(img,0,0)
+      const viewport = ${JSON.stringify(viewport)}
+      const report = {width:Math.round(viewport.w),height:Math.round(viewport.h),viewport,
+        image:{width,height,scaleX:width/viewport.w,scaleY:height/viewport.h},crops:{}}
+      for (const [name,box] of Object.entries(${JSON.stringify(boxes)})) {
+        const crop = box && (${captionCrop.toString()})(box,viewport,width,height)
+        report.crops[name] = {css:box,image:crop}
+        report[name] = !crop || crop.clipped ? null :
+          (${captionInk.toString()})(ctx.getImageData(crop.x,crop.y,crop.w,crop.h).data)
+      }
+      window.pixelReport = report
+    }
+    img.onerror = () => window.pixelReport = {error:'Invalid caption PNG'}
+    img.src = 'data:image/png;base64,${png.toString("base64")}'
+  })()`)
+  await page.waitFor("window.pixelReport", "decoded caption screenshot", 4000)
+  const report = await page.eval("window.pixelReport")
+  if (report.error) throw new Error(report.error)
+  return report
+}
+
+export async function captureCaptionPixels(page: PageHandle, analyze: boolean):
+    Promise<{ png: Buffer; frame: any; report: any }> {
+  const picture = page.picture ?? page.screenshot
+  if (!picture) throw new Error("Missing caption screenshot API")
+  let mismatch = ""
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await page.eval(`(() => {
+      window.captionPainted = false
+      requestAnimationFrame(() => requestAnimationFrame(() => { window.captionPainted = true }))
+    })()`)
+    await page.waitFor("window.captionPainted", "caption paint", 2500)
+    const before = await page.eval<Sample>(sample(true))
+    const png = await picture()
+    const after = await page.eval<Sample>(sample(false))
+    if (!sameCaption(before, after)) {
+      mismatch = JSON.stringify({before,after})
+      continue
+    }
+    // Never resample based on ink. Even a completely blank crop is evidence.
+    const report = analyze ? await decode(page, png, before) : undefined
+    return { png, frame: before.frame, report }
+  }
+  throw new Error("Caption changed during screenshot: " + mismatch)
+}
 
 type Engine = "chromium" | "webkit"
 type Width = 360 | 390 | 1440
@@ -443,7 +821,14 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
       await phase(p,"overshoot")
       await shot("overshoot",flag)
     }
-    await phase(p,"rest")
+    try {
+      await phase(p,"rest")
+    } catch (error) {
+      // The original chip has different keyframes. Keep that failure, but
+      // let it settle naturally so we still capture the label before and after ×.
+      check(false,String(error))
+      await Bun.sleep(540)
+    }
     const f = await shot("rest", detailed)
     check(f.id === q.id && f.moment === "posted" && f.painted && f.words?.includes("#"+q.n), "wrong rendered post")
     check(f.mode === (flag ? "flag" : "card"), "wrong saved style")
@@ -975,7 +1360,14 @@ async function main() {
     }
     const browser = await launch(engine)
     try {
-      for (const width of widths) await shard(engine,width,full,browser)
+      // Each width records four posts. Report failures after all twelve,
+      // including when the first width reproduces the original defect.
+      const errors: unknown[] = []
+      for (const width of widths) {
+        try { await shard(engine,width,full,browser) }
+        catch (error) { errors.push(error) }
+      }
+      if (errors.length) throw new AggregateError(errors, errors.map(String).join("\n"))
     } finally { await bounded(browser.close(),"browser shutdown") }
   }
 }
