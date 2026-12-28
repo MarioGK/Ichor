@@ -18,12 +18,21 @@ import { fakeTs } from "../fake-ts.ts"
 const home = mkdtempSync(join(tmpdir(), "ichor-lazy-window-"))
 const queryCounts = { media: 0, private_kv: 0 }
 let conflicts = 0
+const reads = new Map<string, number>()
+const replyOnce = new Map<string, (response: Response) => Response | Promise<Response>>()
 
 const ts = fakeTs({
   async intercept(path, respond) {
     if (path.endsWith("/collections/media/query") || path.endsWith("/collections/media/documents")) queryCounts.media++
     if (path.endsWith("/collections/private_kv/query") || path.endsWith("/collections/private_kv/documents")) queryCounts.private_kv++
     const res = await respond()
+    const id = path.match(/\/collections\/media\/documents\/([^/]+)$/)?.[1]
+    if (id) {
+      reads.set(id, (reads.get(id) ?? 0) + 1)
+      const reply = replyOnce.get(id)
+      replyOnce.delete(id)
+      if (reply) return reply(res)
+    }
     if (res.status === 409 && path.endsWith("/transactions")) conflicts++
     return res
   },
@@ -56,6 +65,7 @@ for (let i = 0; i < 600; i++) {
 for (let i = 0; i < 600; i++) {
   ts.seed("media", { id: `proof${String(i).padStart(4, "0")}`, name: `proof-abc${i}.txt`, type: "text/plain", size: 200, by: "ichor", project: "p1", at: now - i * 1000 })
 }
+ts.seed("media", { id: "foreign", name: "proof-secret.txt", type: "text/plain", size: 20, by: "ichor", project: "p2", at: now })
 ts.seed("media", { id: "img0001", name: "shot.png", type: "image/png", size: 1200, by: "owner", project: "p1", at: now })
 ts.seed("media", { id: "txt0001", name: "notes.txt", type: "text/plain", size: 150, by: "owner", project: "p1", at: now })
 ts.seed("message", { id: "m1", project: "p1", from: "you", by: "owner", text: "See attached", media: ["txt0001"], at: now })
@@ -106,6 +116,59 @@ try {
   const memMe = { id: "mem", owner: false, session: "s-mem" }
   const proofDoc = await shared.mayReadAsync(ownerMe, "proof0042")
   assert.equal(proofDoc?.name, "proof-abc42.txt", "mayReadAsync must load proof-*.txt on demand")
+
+  assert.equal(await shared.mayReadAsync(memMe, "foreign"), undefined)
+  assert.equal(store.get("media", "foreign")?.project, "p2", "permission checked even after loading")
+
+  // Both interfaces share a fresh read. An outage must neither cache absence nor poison retry.
+  replyOnce.set("proof0001", () => Response.json({ error: { code: "busy", message: "busy" } }, { status: 503 }))
+  const [failed, legacy] = await Promise.all([store.lookupMedia("proof0001"), store.ensureMedia("proof0001")])
+  assert.deepEqual(failed, { status: "unavailable" })
+  assert.equal(legacy, undefined)
+  assert.equal(reads.get("proof0001"), 1)
+  assert.equal(store.get("media", "proof0001"), undefined)
+  const [retry, same] = await Promise.all([store.ensureMedia("proof0001"), store.lookupMedia("proof0001")])
+  assert.equal(retry?.id, "proof0001")
+  assert.deepEqual(same, { status: "found", doc: retry })
+  assert.equal(reads.get("proof0001"), 2)
+  assert.deepEqual(await store.lookupMedia("absent"), { status: "missing" })
+  replyOnce.set("proof0002", () => Response.json({ error: { code: "collection_not_found", message: "unknown collection" } }, { status: 404 }))
+  assert.deepEqual(await store.lookupMedia("proof0002"), { status: "unavailable" })
+
+  for (const bad of [{ id: "proof0000" }, { data: null }, { data: { rev: 1 } },
+    { data: { ...ts.rawCollection("media").get("proof0003"), id: "proof0000" } }]) {
+    replyOnce.set("proof0003", async response => Response.json({ ...await response.json() as Record<string, unknown>, ...bad }))
+    assert.deepEqual(await store.lookupMedia("proof0003"), { status: "invalid" })
+    assert.equal(store.get("media", "proof0003"), undefined)
+  }
+  assert.equal((await store.lookupMedia("proof0003")).status, "found")
+
+  // Mutate after fakeTs captured the old row, before the SDK receives it.
+  replyOnce.set("proof0004", response => {
+    store.remove("media", "proof0004")
+    return response
+  })
+  assert.deepEqual(await store.lookupMedia("proof0004"), { status: "missing" })
+  assert.equal(store.get("media", "proof0004"), undefined)
+
+  const replacement = { ...proofDoc!, id: "proof0005", name: "proof-replaced.txt" }
+  replyOnce.set(replacement.id, async response => {
+    const row = await response.json() as { data: Record<string, unknown> }
+    // The captured response is stale. Leave the backing ID free for the new local create.
+    ts.rawCollection("media").delete(replacement.id)
+    store.saveQuiet("media", replacement)
+    // Even a higher remote revision must not overwrite a concurrent local edit.
+    return Response.json({ ...row, data: { ...row.data, rev: Number.MAX_SAFE_INTEGER } })
+  })
+  assert.deepEqual(await store.lookupMedia(replacement.id), { status: "found", doc: replacement })
+  assert.equal(store.get("media", replacement.id), replacement)
+  await store.settled()
+  store.remove("media", replacement.id)
+  assert.deepEqual(await store.lookupMedia(replacement.id), { status: "missing" })
+  await store.settled()
+  assert.deepEqual(await store.lookupMedia(replacement.id), { status: "missing" })
+  assert.equal(store.get("media", "proof0000"), undefined)
+  assert.equal(reads.has("proof0000"), false, "unrelated proof must stay cold")
 
   // 3. Initial WebSocket hello trims finished quests & excludes proof-*.txt
   const ownerFrames: Record<string, unknown>[] = []
