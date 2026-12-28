@@ -415,7 +415,7 @@ export function buildAuditScript(opts: {
     const tabbar = document.querySelector(".tabbar");
     const tabbarRect = tabbar && getComputedStyle(tabbar).display !== "none" ? tabbar.getBoundingClientRect() : null;
 
-    const checkHit = (el, label) => {
+    const checkHit = (el, label, centered = false) => {
       if (modalOpen && modalRoot && !modalRoot.contains(el)) return;
       const r = el.getBoundingClientRect();
       if (r.width < 1 || r.height < 1) return;
@@ -438,6 +438,12 @@ export function buildAuditScript(opts: {
         // Allow label <-> input pairing.
         const lbl = el.closest("label");
         if (lbl && lbl.contains(hit)) return;
+        // A multiline composer can put the floating jump button at the
+        // midpoint of the chat. Try scrolling past it, then check again.
+        if (centered && el.closest(".chat") && hit.closest(".fresh-controls")) {
+          el.scrollIntoView({ block: "start", inline: "nearest" });
+          return checkHit(el, label);
+        }
         add("covered", label + " covered at center by " + describeEl(hit));
       }
     };
@@ -445,7 +451,8 @@ export function buildAuditScript(opts: {
     const safeBottom = tabbarRect ? tabbarRect.top - 1.5 : vh - 1.5;
     for (const el of interactive) {
       if (modalOpen && modalRoot && !modalRoot.contains(el)) continue;
-      if (!el.closest(".tabbar, .bar-top")) {
+      const centered = !el.closest(".tabbar, .bar-top");
+      if (centered) {
         const r0 = el.getBoundingClientRect();
         const inView = r0.width >= 1 && r0.height >= 1 && r0.top >= 1.5 && r0.bottom <= safeBottom && r0.left >= -1.5 && r0.right <= vw + 1.5;
         if (inView) {
@@ -458,7 +465,7 @@ export function buildAuditScript(opts: {
         }
         el.scrollIntoView({ block: "center", inline: "nearest" });
       }
-      checkHit(el, describeEl(el));
+      checkHit(el, describeEl(el), centered);
     }
 
     // Explicitly scroll the active scroll container to the very bottom and verify the last control against the bottom bar.
