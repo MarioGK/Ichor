@@ -34,7 +34,7 @@ const quest = card("quest", 60), inbox = card("inbox", 90)
 let rows = [card("offscreen", 900), chat], route = "chat", reduce = false
 Object.assign(globalThis, {
   DOMRect: Rect, window: { visualViewport: { offsetLeft: 0, offsetTop: 0, width: 360, height: 740 } },
-  matchMedia: () => ({ matches: reduce }),
+  matchMedia: () => Object.assign(new EventTarget(), { matches: reduce }),
   document: {
     querySelector: (s: string) => s === ".ib-page" ? inbox : null,
     querySelectorAll: (s: string) => s.startsWith('[data-quest="q7"]') ? rows
