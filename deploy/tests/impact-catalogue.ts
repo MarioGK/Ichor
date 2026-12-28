@@ -3,8 +3,10 @@
  * Verifies exact index ordering, surface mapping, deterministic Play all coverage with every legacy moment,
  * and inert miniature selector contracts on the Effects page.
  */
-import { buildPlayAllSequence, IMPACT_FACTS, MOMENT_FACTS, MOTION_FACTS, MOVE_FACTS } from "../../src/web/effects/catalogue.ts"
 import { MOMENTS, MOVE_FEELS } from "../../src/web/effects/types.ts"
+
+// The pre-Impact catalogue must reach the scene count assertion even without the new exports.
+const { buildPlayAllSequence, IMPACT_FACTS, MOMENT_FACTS, MOTION_FACTS, MOVE_FACTS } = await import("../../src/web/effects/catalogue.ts")
 
 let passed = 0
 function need(ok: unknown, what: string): asserts ok {
@@ -19,7 +21,7 @@ const EXPECTED_SURFACES = [
   "chat", "chat", "chat",
 ] as const
 
-need(IMPACT_FACTS.length === 9, `Expected 9 IMPACT_FACTS entries, got ${IMPACT_FACTS.length}`)
+need(IMPACT_FACTS?.length === 9, `Expected 9 contextual Impact scenes, got ${IMPACT_FACTS?.length ?? 0}`)
 
 const labels = new Set<string>()
 for (let i = 0; i < 9; i++) {
@@ -35,6 +37,7 @@ for (let i = 0; i < 9; i++) {
 }
 
 // --- Deterministic Play all coverage: every Impact scene (0–8) and every legacy moment exactly once ---
+need(typeof buildPlayAllSequence === "function", "Effects catalogue must provide a Play all sequence")
 const seqA = buildPlayAllSequence()
 const seqB = buildPlayAllSequence()
 need(seqA.length === IMPACT_FACTS.length + MOMENTS.length, `Expected Play all length ${IMPACT_FACTS.length + MOMENTS.length}, got ${seqA.length}`)
