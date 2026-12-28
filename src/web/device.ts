@@ -1,15 +1,10 @@
 /** What this device keeps for itself: what Enter does, and how large the words are that one reads. */
 import { useSyncExternalStore } from "react"
 
-export type Device = { enter: "send" | "line"; read: "usual" | "large" | "largest" }
-export const usualDevice: Device = { enter: "send", read: "usual" }
+import { readDevice, type Device } from "../device-preferences.ts"
+export { readDevice, usualDevice, type Device } from "../device-preferences.ts"
 const KEY = "device", LARGER = { usual: "", large: "1.14", largest: "1.3" } as const
 
-export function readDevice(raw: string | null | undefined): Device {
-  let x: Partial<Device> = {}
-  try { x = JSON.parse(raw ?? "{}") ?? {} } catch {}
-  return { enter: x.enter === "line" ? "line" : "send", read: x.read === "large" || x.read === "largest" ? x.read : "usual" }
-}
 const stored = () => { try { return localStorage.getItem(KEY) } catch { return null } }
 let now = readDevice(stored())
 const listeners = new Set<() => void>()
