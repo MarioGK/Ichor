@@ -34,7 +34,8 @@ const question: Question = { id: "edition-choice", n: 1, who: "leader", thread: 
     { text: "Which editions?", choices: ["Print", "Digital", "Audio"], multi: true },
     { text: "Which cover?", choices: [] },
   ] }
-const source: Quest = { id: "edition", project: shared.id, n: 1, title: "Choose editions", goal: "Make a guide for #7",
+const campaign = { id: "print-run", name: "Print run", order: 1 }
+const source: Quest = { id: "edition", project: shared.id, n: 1, title: "Choose editions", goal: "Make a guide", campaign,
   state: "planning", round: 1, at, leader, questions: [question], events: [{ what: "asks", at }] }
 function held(id: string, n: number, title: string): Quest {
   return { id, n, title, project: shared.id, goal: "Build on quest 1", state: "planning", round: 1, at,
@@ -47,7 +48,7 @@ const hidden = { ...held("private-print", 4, "Confidential printing"), project: 
 const paper: Quest = { id: "paper", project: shared.id, n: 5, title: "Order paper", goal: "Choose stock",
   state: "posted", round: 1, at }
 const press: Quest = { id: "press", project: shared.id, n: 7, title: "Prepare print press", goal: "Set up press",
-  state: "working", round: 1, at }
+  state: "working", round: 1, at, campaign: { ...campaign, order: 2 } }
 const studioPress: Quest = { id: "studio-press", project: spare.id, n: 7, title: "Studio duplicate press",
   goal: "Different workspace same quest number", state: "working", round: 1, at }
 const privatePress: Quest = { id: "private-press", project: restricted.id, n: 8, title: "Confidential press",
@@ -195,8 +196,6 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
     for (const doc of [source, cover, index, hidden, paper, press, studioPress, privatePress, { ...paper, id: "plan", n: 6, state: "asking" }])
       ts.seed("quest", doc)
     ts.seed("message", god)
-    ts.seed("message", { id: "press-link", project: shared.id, from: "god", at: at + 2, questChat: source.id,
-      text: "Coordinates with #7 before print." })
     ts.seed("message", { ...god, id: "studio-note", project: spare.id, at: at - 1, text: "Which format?" })
     const offset = morning - Date.now()
     await start(offset)
@@ -250,6 +249,8 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
     }
     // Exercise linked-quest Snooze alongside the 3 → 2 blocker drop before time Snooze.
     await page.activate(snooze(question.id), "open Snooze for linked quest")
+    await page.waitFor(`${snooze(question.id)}?.getAttribute("aria-expanded") === "true"`)
+    page.mark("linked quest choices")
     const questChoice = `${card(question.id)}?.querySelector('[data-snooze-quest="${press.id}"]')`
     await page.waitFor(`!!${questChoice} && !document.querySelector('[data-snooze-quest="${studioPress.id}"]') &&
       !document.querySelector('[data-snooze-quest="${privatePress.id}"]')`)
