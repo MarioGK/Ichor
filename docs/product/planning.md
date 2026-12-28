@@ -25,10 +25,12 @@ The [God](../../src/god/brainstorm-turn.ts) challenges the idea by default. Tap 
 | Phase | What to look for |
 | --- | --- |
 | Ideas | Which outcome matters, a different approach and what it would cost. |
-| Research | What the evidence says, what remains unknown and which projects need work. Open **Sources** for references when supplied. |
+| Research | Read the question first, then the main trade-off if the God supplied one. On older drafts without a separate trade-off, compare the consequences shown under each choice. |
 | Doubts | A concrete failure case and how you want it handled. |
 | Proof | An observable test for success. |
 | Review | The proposed quests, where each goes, prerequisites, release rules and the combined test. Expand a quest to inspect its goal and proof. |
+
+Open **Reasoning** to read the full explanation, including what remains unknown and which projects need work. When references are available, open **Sources** to see what each one contributed. You can open and close either section without sending or losing the reply you’re writing.
 
 The [planning session](../../src/god/brainstorm.ts) uses the first selected workspace’s God model and recent quest titles. Global owner sessions can also use excerpts from the selected projects’ available repository snapshots. For uncertain work, ask for research-only quests that end with findings.
 
@@ -62,7 +64,8 @@ Open the saved plan again to see the delivery count, current status and short re
 - [Directory checks](../../deploy/tests/gods-directory.ts) cover access to Grand God.
 - [Private return](../../deploy/tests/plan-resume-page.ts) checks the question, resumed conversation and unsent reply when switching accounts on one device.
 - [Phone and desktop](../../deploy/tests/planning-page.ts) exercise both entry points, a saved wish with no model available, reload and a three-quest launch across two workspaces.
-- [Planning turns](../../deploy/tests/brainstorm-god.ts) drive all five phases through a local provider fixture and change repository evidence before Start.
+- In the [planning page fixture](../../deploy/tests/planning-page.ts), check that [PlanQuestion](../../src/web/game/brainstorm-parts.tsx) shows the question and supplied trade-off without scrolling at 360, 390 and 1440 px, even with a long explanation. Type a reply, expand and collapse **Reasoning** and **Sources**, and check that the text stays unsent and intact. Repeat with an older draft and check the consequences under each choice.
+- [Planning turns](../../deploy/tests/brainstorm-god.ts) check the [reply contract](../../src/plan-draft.ts) and [how Ichor reads the God’s replies](../../src/god/brainstorm-turn.ts), drive all five phases through a local provider fixture and change repository evidence before Start.
 - [Web research](../../deploy/tests/plan-search.ts) checks query filtering, public page excerpts and unavailable sources.
 - [Firecrawl fallback](../../deploy/tests/firecrawl.ts) checks when a second search runs, which data it receives and what happens if it fails.
 - [Private uploads](../../deploy/tests/plan-files.ts) check owner uploads, retry, resume and member isolation.
