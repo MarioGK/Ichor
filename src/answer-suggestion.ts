@@ -35,7 +35,7 @@ const protectedTopics = [
   /\b(?:aprov\w*|aprob\w*|autoriz\w*|permit\w*|permis\w*|pagar\w*|gast\w*|compr\w*|dinheiro|dinero|custo\w*|apagar\w*|exclu\w*|elimin\w*|borrar\w*|deletar\w*|publicar\w*|producao|produccion|liberar\w*|senha\w*|chaves?|contrasena\w*|segur\w*|acesso|acceso|sim|pode seguir)\b/,
 ]
 
-function unsafe(value: string): boolean {
+export function unsafeQuestionText(value: string): boolean {
   if (!value.trim() || looksSecret(value) || asksForSecret(value) || /\p{Default_Ignorable_Code_Point}/u.test(value)) return true
   const words = value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}\p{Sc}]+/gu, " ").trim()
   const compact = words.replaceAll(" ", "")
@@ -49,7 +49,7 @@ function unsafe(value: string): boolean {
 
 function plain(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length <= max && /\p{L}/u.test(value)
-    && !/[\p{C}\p{Zl}\p{Zp}<>{}\[\]`*]|__|~~|^\s*(?:#|[-+]\s)|:\/\//u.test(value) && !unsafe(value)
+    && !/[\p{C}\p{Zl}\p{Zp}<>{}\[\]`*]|__|~~|^\s*(?:#|[-+]\s)|:\/\//u.test(value) && !unsafeQuestionText(value)
 }
 
 /** Only written parts may use this. A protected sibling also rules out a suggested reply. */
@@ -64,6 +64,6 @@ export function safeSuggestion(raw: unknown, context: Context): AnswerSuggestion
     || restrictedMetadata({ ...context, about: "other" })
     || parts.some(p => !p || restrictedMetadata(p) || typeof p.text !== "string" || !Array.isArray(p.choices) || p.choices.some(c => typeof c !== "string"))
     || !parts.some(p => !p.choices.length) || secretQuestion({ about, parts: [...parts] })
-    || parts.some(p => unsafe(p.text) || p.choices.some(unsafe))) return
+    || parts.some(p => unsafeQuestionText(p.text) || p.choices.some(unsafeQuestionText))) return
   return typeof why === "string" ? { text: text.trim(), why: why.trim() } : { text: text.trim() }
 }

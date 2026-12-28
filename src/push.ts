@@ -368,13 +368,14 @@ function singleProjectOf(projects: readonly (string | undefined)[]): string | un
 
 function buttonsFor(need: Need): NeedAnswer[] {
   if (need.kind !== "question") return need.answers.slice(0, 2)
+  if (need.multi) return []
   const labels = quickAnswers(need.answers.map(a => a.text))
-  return need.answers.filter(a => a.do === "say" && a.label === a.text && labels.includes(a.label)).slice(0, 2)
+  return need.answers.filter(a => a.do === "say" && a.label === a.text && !/[<>\[\]`*\p{Cf}]|:\/\//u.test(a.label) && labels.includes(a.label)).slice(0, 2)
 }
 
 // A position from an older notification must never select a different reply.
-function actionId(key: string, answer: NeedAnswer, index: number): string {
-  return answer.do === "say" ? sha(JSON.stringify([key, answer.text])).slice(0, 20) : String(index)
+function actionId({ key, version }: Need, answer: NeedAnswer, index: number): string {
+  return answer.do === "say" ? sha(JSON.stringify(version ? [key, answer.text, version] : [key, answer.text])).slice(0, 20) : String(index)
 }
 
 /**
@@ -484,7 +485,7 @@ export function decide(input: {
     const n = sendNeeds[0]!
     const icon = n.project ? iconOf?.(n.project) : undefined
     const buttons = device.v >= 2 ? buttonsFor(n) : []
-    const actions = buttons.map((a, i) => ({ action: actionId(n.key, a, i), title: a.label }))
+    const actions = buttons.map((a, i) => ({ action: actionId(n, a, i), title: a.label }))
     return finish({
       send: {
         payload: {
@@ -905,7 +906,7 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
   if (project && need.project !== project) return { ok: false, url: "/" }
   if (need.project && !activeFor(me, need.project)) return { ok: false, url: "/" }
   if (receipt?.models && receipt.models !== modelChoices(need)) return { ok: false, url: need.url }
-  const chosen = buttonsFor(need).find((a, i) => actionId(need.key, a, i) === x.action)
+  const chosen = buttonsFor(need).find((a, i) => actionId(need, a, i) === x.action)
   if (!chosen) return { ok: false, url: need.url }
 
   if (chosen.do === "model") {
@@ -928,7 +929,7 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
     if (!p || p.archived) return { ok: false, url: need.url }
     const question = need.message && get("message", need.message)
     if (!question || question.project !== p.id || question.from !== "god" || !question.asks ||
-        !Array.isArray(question.answers) || !question.answers.includes(chosen.text) ||
+        question.multi || !Array.isArray(question.answers) || !question.answers.includes(chosen.text) ||
         !quickAnswers(question.answers).includes(chosen.text)) return { ok: false, url: need.url }
     const msgId = sha(`push-answer:${need.key}`).slice(0, 24)
     if (get("message", msgId)) return { ok: false, url: need.url }
