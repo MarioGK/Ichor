@@ -37,6 +37,7 @@ import { go, mark, useRoute } from "../../ui.tsx"
 import { SigilFrame, TipAnnouncer, useKeys } from "../kit.tsx"
 import { useJumpSeq } from "../search.tsx"
 import { renderChatEntry, Speaking } from "./entry.tsx"
+import { GodCaptionView } from "./god-caption.tsx"
 import { GodHead, type GodHeadMember } from "./head.tsx"
 import { OffscreenNeedsBar } from "./needs-bar.tsx"
 import { ChatRequests, openQuestionIds } from "./requests.tsx"
@@ -319,6 +320,7 @@ export function ChatView({
         onSettings={!guest ? () => go(`w/${project!.id}/setup`) : undefined}
         actions={<FreshHeadActions project={project} guest={guest} archived={archived} openNotes={data.openNotes} />}
       />
+      <GodCaptionView projectId={projectId} />
       <OffscreenNeedsBar scrollRef={scrollRef} items={data.gold} total={guest || archived ? 0 : data.chatScope.needsYou} onJump={jump.jumpGold} />
       <Scroll
         key={project!.id} scrollRef={scrollRef} innerRef={streamInnerRef} chatKey={chatKey}
