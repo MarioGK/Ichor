@@ -74,6 +74,7 @@ async function compare(storage: string) {
     // scoped directory used for the actual bind takes the name past 107.
     const long = short.padEnd(70, "x")
     symlinkSync(storage, long)
+    probe?.useImageChromium()
     probe?.install(receipt)
     let selection: unknown
     let executable: string | undefined

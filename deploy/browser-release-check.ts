@@ -1,4 +1,5 @@
-/** Copy this file alone into 3578113a. All suite helpers come from the checkout being measured. */
+/** Copy this runner and browser-startup-probe.ts into 3578113a. Use that checkout’s suite helpers. */
+import { prepare, useImageChromium } from "./browser-startup-probe.ts"
 import { ownTmp } from "./own-tmp.ts"
 import { limit, runParts, tracker, type RunPart } from "./side.ts"
 import { testParts } from "./tests.ts"
@@ -38,9 +39,8 @@ export function browserEvidence(name: string, code: number, stdout: string, stde
 
 // Keep the suite process group, cwd and isolated environment. Only fixed labels leave the worker.
 async function observe(mode: string, name: string, cmd: string[]) {
-  const companion = "./browser-startup-probe.ts"
-  const probe: { command: string[]; report(code: number, evidence: string): void } | undefined =
-    mode.startsWith("diagnostic-") ? (await import(companion)).prepare(mode, name, cmd) : undefined
+  useImageChromium()
+  const probe = mode.startsWith("diagnostic-") ? prepare(mode, name, cmd) : undefined
   const child = Bun.spawn(probe?.command ?? cmd, { stdin: "ignore", stdout: "pipe", stderr: "pipe" })
   const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
   let evidence = required.includes(name) ? browserEvidence(name, code, out, err, mode === "baseline")

@@ -3,6 +3,24 @@ import { accessSync, appendFileSync, constants, readFileSync, readdirSync, statf
 import { freemem, tmpdir } from "node:os"
 import { basename, join } from "node:path"
 
+// The rental image installs Playwright outside HOME. Resolve only the image's
+// full Chromium here, without forwarding the parent environment or probing
+// --version twice. The launcher still validates the executable itself.
+export function useImageChromium() {
+  if (process.env.ICHOR_CHROME?.trim()) return
+  const root = "/opt/browsers"
+  const dirs = sample(() => readdirSync(root)) ?? []
+  for (const dir of dirs.filter(d => /^chromium-\d+$/.test(d)).sort((a, b) => b.localeCompare(a, "en", { numeric: true }))) {
+    for (const platform of ["chrome-linux64", "chrome-linux"]) {
+      const bin = join(root, dir, platform, "chrome")
+      if (sample(() => statSync(bin).isFile())) {
+        process.env.ICHOR_CHROME = bin
+        return
+      }
+    }
+  }
+}
+
 const categories = {
   source: ["override", "path", "playwright"],
   family: ["shell", "full"],
