@@ -555,6 +555,9 @@ if (!capture && !replayOnly) {
         if (mobile) await page.tap(point)
         else for (const type of ["mousePressed","mouseReleased"]) await page.cdp("Input.dispatchMouseEvent", { type, x: point[0], y: point[1], button: "left", clickCount: 1 })
         await page.waitFor('choice.getAttribute("aria-pressed")==="true"')
+        // The choice button took focus. Resume editing and select "my" before leaving.
+        await page.eval('editor.focus(); editor.setSelectionRange(5, 7)')
+        assert(await page.eval('document.activeElement === editor && editor.selectionStart === 5 && editor.selectionEnd === 7'))
         // Second return on the active answer card: multiple hidden transitions keep
         // one current result and leave draft, focus, selection and open decision intact.
         await page.eval('Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false}); dispatchEvent(new Event("blur"))')
@@ -577,6 +580,8 @@ if (!capture && !replayOnly) {
         })`)
         console.log(width, "active-answer-return", JSON.stringify({ ...activeReturnState, openIdsBefore }))
         assert.ok(activeReturnState.focused && activeReturnState.draft === "keep my draft" && !activeReturnState.scene)
+        assert.deepEqual([activeReturnState.start, activeReturnState.end], [5, 7])
+        assert(await page.eval('editor.closest(".ib-item").querySelector(".gask-choice").getAttribute("aria-pressed") === "true"'))
         assert.deepEqual(((live.get("quest", "q51") as Quest).questions ?? []).map(q => q.id), openIdsBefore)
         if (shots) await page.shot(shots + "/" + width + "-active-answer-return.png")
         await page.eval('dispatchEvent(new StorageEvent("storage",{key:"effects",newValue:JSON.stringify({strength:"none",offered:true})}))')
