@@ -8,6 +8,7 @@ import { about as aboutIchor, noteVersion } from "./about.ts"
 import { allow } from "./allow.ts"
 import { defaultAngelModels } from "./angel-model.ts"
 import * as add from "./add.ts"
+import { openAdminSocket, closeAdminSocket } from "./admin/origin.ts"
 import { runWithOwnerApi, runWithOwnerSocket, type OwnerActionKind, type OwnerTarget } from "./owner-action.ts"
 import { forOwnerApi } from "./owner-view.ts"
 import { answerQuestion } from "./ask.ts"
@@ -522,6 +523,7 @@ const server = Bun.serve<Socket>({
     open(ws) {
       if (ws.data.kind === "agent") return agents.onOpen(ws as ServerWebSocket<agents.AgentSocketData>)
       const { me } = ws.data
+      openAdminSocket(ws, me)
       // Very small ones only grow when they are packed.
       const send = (t: string) => { ws.send(t, t.length > 300) }
       const joined = shared.connect(me, send, () => ws.close(4001, "Sign in again."), ws.data.since)
@@ -583,6 +585,7 @@ const server = Bun.serve<Socket>({
     },
     close(ws) {
       if (ws.data.kind === "agent") return agents.onClose(ws as ServerWebSocket<agents.AgentSocketData>)
+      closeAdminSocket(ws)
       ws.data.off?.()
       push.unlook(ws)
     },
