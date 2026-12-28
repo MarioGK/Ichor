@@ -1,10 +1,15 @@
 import assert from "node:assert/strict"
-import { answerEligible, type ImpactQuest } from "../../src/answer-blockers.ts"
+import { existsSync } from "node:fs"
+import type { ImpactQuest } from "../../src/answer-blockers.ts"
 import type { Need } from "../../src/needs.ts"
 import type { Quest, Question, Task, User } from "../../src/types.ts"
-import { answerImpact } from "../../src/web/game/inbox-impact.ts"
 import { inboxProjects } from "../../src/web/game/inbox-projects.ts"
 import { NOW, project } from "../made-up.ts"
+
+assert.ok(existsSync(new URL("../../src/web/game/inbox-impact.ts", import.meta.url)),
+  "Inbox cannot list the quests waiting solely on an answer")
+const { answerImpact } = await import("../../src/web/game/inbox-impact.ts")
+const { answerEligible } = await import("../../src/answer-blockers.ts")
 
 const me: User = { id: "owner", role: "owner", at: NOW, name: "Owner", email: "" }
 const leader = { thread: "planning", server: "fixture", model: "fixture", started: NOW, link: "" }
