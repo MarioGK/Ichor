@@ -224,8 +224,12 @@ async function tap(page: Page, selector: string, text?: string) {
   const point = await page.waitFor<{x: number; y: number}>(`(async () => {
     const el = [...document.querySelectorAll('${selector}')].find(e => !e.disabled && e.offsetWidth &&
       (${JSON.stringify(text)} === undefined || e.innerText.trim() === ${JSON.stringify(text)}))
-    if (!el) return false
-    el.scrollIntoView({block:'center', behavior:'instant'})
+    if (!el || el.closest('.gk-sheet')?.getAnimations().length) return false
+    // A synchronous hit test sees the new scroll offset before Chrome has
+    // painted it for touch input. Leave reachable controls where they are.
+    const initial = el.getBoundingClientRect()
+    if (!el.contains(document.elementFromPoint(initial.left + initial.width/2, initial.top + initial.height/2)))
+      el.scrollIntoView({block:'center', behavior:'instant'})
     const r = el.getBoundingClientRect(), x = r.left+r.width/2, y = r.top+r.height/2
     for (let i = 0; i < 4; i++) {
       await new Promise(resolve => requestAnimationFrame(resolve))
@@ -234,9 +238,14 @@ async function tap(page: Page, selector: string, text?: string) {
           next.left !== r.left || next.top !== r.top || next.width !== r.width || next.height !== r.height ||
           !el.contains(document.elementFromPoint(x,y))) return false
     }
+    if (${JSON.stringify(text)} === "Confirm") {
+      window.journeyConfirmed = false
+      el.addEventListener('click', () => { window.journeyConfirmed = true }, {capture:true, once:true})
+    }
     return {x,y}
   })()`, { label: text ?? selector })
   await page.tap(point)
+  if (text === "Confirm") await page.waitFor("window.journeyConfirmed", { label: "Confirm received the touch" })
 }
 async function open(page: Page, selector: string) {
   await page.waitFor(`!!document.querySelector('${selector}, .gadm-trigger-btn')`)
@@ -310,10 +319,18 @@ async function interactive(page: Page, f: Fixture) {
   console.log("MCP read", reads)
   await page.reload()
   await say(page, stopSwitching)
+  await page.waitFor(`!!document.querySelector('[data-admin-progress="completed"]')`)
   await open(page, review)
   assert.match(await page.eval<string>(`document.querySelector('${review}').innerText`), /Ask me/)
   await tap(page, review + " button", "Confirm")
-  const id = await page.waitFor<string>(`!document.querySelector('${review}') && document.querySelector('${verified}')?.dataset.adminReceipt`)
+  const id = await page.waitFor<string>(`!document.querySelector('${review}') && document.querySelector('${verified}')?.dataset.adminReceipt`).catch(async error => {
+    console.error("Confirm", await page.eval(`({
+      clicked: window.journeyConfirmed, review: !!document.querySelector('${review}'),
+      error: !!document.querySelector('.gadm-error'),
+      statuses: [...document.querySelectorAll('[data-admin-receipt]')].map(el => el.dataset.adminStatus)
+    })`), "intents", f.ts.privateRows("admin_intent").length, "receipts", f.ts.privateRows("admin_receipt").length)
+    throw error
+  })
   await unobstructed(page)
   await tap(page, verified + " a", "View setting")
   await selected("ask")
