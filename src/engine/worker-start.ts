@@ -75,7 +75,8 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     return saved?.key === key ? saved.count : 0
   }
   function write(workerStart?: WorkerStart, retry = false) {
-    const update = { workerStart, ...(retry && { workerRepairs: { key, count: repairs() + 1 } }) }
+    const update = { workerStart, ...(retry && { workerRepairs: { key, count: repairs() + 1,
+      ...(t?.role === "scout" && pending()?.phase === "submit" && { scoutQueuedAt: Date.now() }) } }) }
     const part = task(), now = quest()
     if (part) {
       // Only our own intent writes may advance the queued task snapshot.

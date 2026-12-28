@@ -98,16 +98,31 @@ function assertEtaInHtml(html: string, expected: QuestEta, label: string) {
   if (expected.longer) {
     need(hasText(html, expected.longer), `${label}: missing exact eta().longer "${expected.longer}"`)
     need(html.includes('class="eta-line-mark"'), `${label}: longer reason must include non-colour mark`)
+  } else {
+    need(!html.includes("Takes longer:") && !html.includes('class="eta-line-mark"'), `${label}: unexplained estimate must have no reason or mark`)
   }
   need(!expected.text.includes("%"), `${label}: eta().text must not contain percentages`)
   if (expected.stepText) need(!expected.stepText.includes("%"), `${label}: eta().stepText must not contain percentages`)
 }
 
 // 1. Required cases: building, second round, waiting for another quest, too early.
-const cases: { name: string; q: Quest; usualMap: Usual; expectKnown: boolean; expectLonger?: boolean }[] = [
+const secondRound = byKey.judging_round2!
+const returned: Quest = {
+  ...secondRound,
+  state: "working",
+  judge: undefined,
+  events: secondRound.events!.slice(0, secondRound.events!.findIndex(e => e.what === "back") + 1),
+}
+need(usualFull.forecast, "placement fixtures need a forecast")
+const longRepair = {
+  ...usualFull,
+  forecast: { ...usualFull.forecast, model: { ...usualFull.forecast.model, repairDurs: Float64Array.of(60) } },
+}
+const cases: { name: string; q: Quest; usualMap: Usual; expectKnown: boolean; expectLonger?: string }[] = [
   { name: "building", q: byKey.working_tasks!, usualMap: usualFull, expectKnown: true },
-  { name: "second-round", q: byKey.judging_round2!, usualMap: usualFull, expectKnown: true, expectLonger: true },
-  { name: "waiting-for-quest", q: byKey.working_behind!, usualMap: usualFull, expectKnown: true, expectLonger: true },
+  { name: "returned", q: returned, usualMap: longRepair, expectKnown: true, expectLonger: "Takes longer: the Angel requested a fix" },
+  { name: "second-round", q: secondRound, usualMap: longRepair, expectKnown: true },
+  { name: "waiting-for-quest", q: byKey.working_behind!, usualMap: usualFull, expectKnown: true, expectLonger: "Takes longer: it waits for another quest" },
   { name: "too-early", q: byKey.working_tasks!, usualMap: usualEmpty, expectKnown: false },
 ]
 
@@ -119,9 +134,7 @@ for (const c of cases) {
   if (!c.expectKnown) {
     need(expected.text === "Too early to say", `${c.name}: expected "Too early to say", got "${expected.text}"`)
   }
-  if (c.expectLonger) {
-    need(Boolean(expected.longer), `${c.name}: expected a longer reason from eta()`)
-  }
+  need(expected.longer === c.expectLonger, `${c.name}: unexpected explanation ${expected.longer}`)
 
   const boardHtml = renderBoardCard(c.q, c.usualMap, true)
   const plainHtml = renderPlainCard(c.q, c.usualMap, true)

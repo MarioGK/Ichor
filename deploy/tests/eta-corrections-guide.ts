@@ -29,6 +29,14 @@ links(delivery, [
   "../../src/engine/worker-start.ts", "../../deploy/tests/worker-dispatch.ts",
   "../../deploy/tests/builder-rounds.ts", "../../deploy/tests/delivery-recovery.ts",
 ])
+for (const body of [quest, delivery]) {
+  links(body, ["../../src/status/eta-delay.ts", "../../deploy/tests/eta-delay.ts", "../../deploy/tests/eta-delay-page.ts"])
+  assert.match(body, /Takes longer.*Angel requested a fix.*review sent the work back/i)
+  assert.match(body, /failed check.*joining changes.*failed live verification/i)
+  assert.match(body, /missing, stale or ambiguous.*revised (estimate|forecast).*without a reason/i)
+  assert.match(body, /private first estimate stays unchanged/i)
+}
+
 for (const script of ["eta-paired", "eta-completion-benchmark"]) {
   const path = `deploy/${script}.ts`
   links(delivery, [`../../${path}`])
