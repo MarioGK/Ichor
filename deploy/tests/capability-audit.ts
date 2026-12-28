@@ -29,6 +29,7 @@ for (const key of [
   "setting.god.models.fallback", "order.project", "order.skills.gateway", "move.pause", "control.voice.speed",
   "order.rent:cpu", "order.brainstorm:retry", "control.home.local.read", "order.brainstorm:reviewed", "order.quest.deadline",
   "control.quest.deadline.edit", "control.quest.deadline.cancel", "control.quest.deadline.latest",
+  "order.brainstorm:resume", "control.plan.resume",
   "control.plan.history", "control.plan.save", "control.plan.attach", "control.quest.deliveryRecovery", "control.chat.fold",
   "control.inbox.impact", "control.schedule.runs.more", "control.schedule.runs.all", "control.schedule.runs.fewer",
 ]) {

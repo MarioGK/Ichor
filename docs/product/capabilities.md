@@ -206,6 +206,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Choose Leader face](#order.leader.avatar) · workspace — leader avatar
 - [Archive Leader](#order.leader.archive) · workspace — leader archive
 - [Restore Leader](#order.leader.restore) · workspace — leader restore
+- [Continue your plan](#order.brainstorm.resume) · personal — brainstorm resume
 - [Saved plans](#order.brainstorm.list) · personal — brainstorm list
 - [Resume saved wish](#order.brainstorm.get) · personal — brainstorm get
 - [Plan first](#order.brainstorm.send) · personal — brainstorm send
@@ -1822,6 +1823,15 @@ Rank this project in your private Inbox across devices.
 - **Effect** Return to active Leaders.
 - **Risk** protected · **Reversibility** none · **Policy eligible** no
 - **Sources** `order.leader:restore`
+
+<a id="order.brainstorm.resume"></a>
+### Continue your plan
+
+- **Where** `#` · personal · member
+- **Choices** No fixed list
+- **Effect** Open your latest unanswered plan in All Gods. If the shortcut is missing, check Saved plans. Opening a plan never starts quests.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `order.brainstorm:resume`, `control.plan.resume`
 
 <a id="order.brainstorm.list"></a>
 ### Saved plans
