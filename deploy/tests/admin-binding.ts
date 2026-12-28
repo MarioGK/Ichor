@@ -7,6 +7,9 @@ import { capabilityFixture } from "../capability-fixture.ts"
 const f = await capabilityFixture()
 const { owner, member, manager, project, quest, store, sessions } = f
 const { get, save, newId } = store
+// Exercise the existing context factory before loading the new turn modules.
+assert.throws(() => f.context(member, { project: project.id, audience: "private" }, {}),
+  /Control unavailable/, "A valid session must not authorize an unregistered connection.")
 const { openAdminSocket, closeAdminSocket } = await import("../../src/admin/origin.ts")
 const { bindAdminTurn, resolveAdmin, endAdminTurn } = await import("../../src/admin/binding.ts")
 const { acceptAdminTurn } = await import("../../src/admin/intake.ts")
