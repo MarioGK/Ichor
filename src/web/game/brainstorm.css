@@ -17,6 +17,16 @@
   font-weight: 400;
 }
 .brainstorm textarea { resize: vertical; max-height: 30dvh }
+.brainstorm[data-template] textarea { min-height: 160px; max-height: 45dvh }
+.brain-template-fresh {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.brain-template-fresh .gk-btn { justify-self: end }
+@media (max-width: 420px) {
+  .brain-template-fresh { grid-template-columns: minmax(0, 1fr) }
+  .brain-template-fresh .gk-btn { justify-self: start }
+}
 .brain-start { width: 100%; gap: var(--space-1) }
 .brain-intro, .brain-line, .brain-actions, .brain-stage {
   display: flex;

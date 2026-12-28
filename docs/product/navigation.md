@@ -19,6 +19,14 @@ When you open **All Gods**, **Needs you** lists decisions waiting for you across
 
 Ichor [reserves the address](../../src/address.ts) `/eta` for reporting. A workspace named ETA uses [`/eta-2`](../../deploy/tests/address.ts). The [service worker](../../src/web/sw.js) also keeps reporting requests out of the [app shell](../../deploy/tests/address-page.ts).
 
+## Find a past decision
+
+Open **Search → Decisions** and type words from the topic, such as “release timing”. Search the current workspace or choose **All Gods** to include other workspaces you can access. If nothing matches, try fewer words or check the workspace.
+
+Check the workspace and [who answered and when](recovery.md#read-a-past-decision), then follow the result’s link to open the affected work. [Access rules](access.md#decision-visibility) apply even to an old link. For an unanswered question, use **Decisions** in God chat.
+
+See [Search](../../src/web/game/search.tsx), the [decision journal](../../src/decision-journal.ts), [journal checks](../../deploy/tests/decision-journal.ts) and [Search page checks](../../deploy/tests/decision-journal-page.ts).
+
 ## List warnings and server availability
 
 On **Quests**, the owner sees **Work is waiting for server capacity** only when the scheduler confirms that a visible quest in this workspace is waiting for capacity. High load or an offline server alone won’t trigger it. The warning clears when the wait ends. The separate issue alert still counts stuck quests, quests at a model limit and unanswered notes. Tap it to filter to **Needs you**.
