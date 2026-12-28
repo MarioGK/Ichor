@@ -16,7 +16,9 @@ import { checkQuiet, collectStoreThreads } from "../threads.ts"
 import type { Project, Server } from "../types.ts"
 import type { Kept, KeptTask } from "./kept.ts"
 import { settledHistory } from "./settled-history.ts"
-import { attemptKey } from "./worker-start.ts"
+import { inspectFailedRepair } from "./failed-repair.ts"
+import { eligibleBuilder } from "./builder-dispatch.ts"
+import { attemptKey, type WorkerStart } from "./worker-start.ts"
 
 export type WriterEvidence = {
   server: string
@@ -30,7 +32,9 @@ export type WriterEvidence = {
   saved?: string
   blocker?: string
 }
-type Report = { state: "owned" | "clear" | "blocked"; why: string; evidence: WriterEvidence[]; stop?: "denied" | "unconfirmed"; runId?: string }
+export type RecoveryClaim = NonNullable<KeptTask["providerRecovery"]> & { failedRepair?: string }
+export const repairReceipt = (t: KeptTask) => (t.providerRecovery as RecoveryClaim | undefined)?.failedRepair
+type Report = { failedRepair?: string; stillClear?: () => boolean; state: "owned" | "clear" | "blocked"; why: string; evidence: WriterEvidence[]; stop?: "denied" | "unconfirmed"; runId?: string }
 type Candidate = WriterEvidence & { obsolete?: boolean; current?: boolean }
 type Checked = {
   item: Candidate
@@ -98,10 +102,11 @@ function stamp(p: Project, q: Kept, t: KeptTask) {
   return JSON.stringify([p.id, p.url, p.branch, p.archived, q.n, q.at, q.wished, q.state, q.resuming, q.threads,
     q.agents?.filter(a => a.n === t.n).map(a => [a.thread, a.server, a.branch, a.role, a.started, a.ended, a.state]), q.lostTasks,
     attemptKey(q, t), t.quest, t.n, t.state, t.workerStart, t.run, t.parked, t.sleepCopy, t.providerRecovery,
-    t.why, t.tried?.at(-1), lastFailure(q, t), q.words, q.wordsCut, q.questions, hosts])
+    t.why, t.tried?.at(-1), lastFailure(q, t), q.words, q.wordsCut, q.questions, hosts,
+    t.failedRepair && [t.failedRepair, t.workerRepairs, q.commit, q.behind, q.agents, q.workerStart, q.help]])
 }
 
-function protectedElsewhere(p: Project, q: Kept, t: KeptTask, item: Candidate) {
+function protectedElsewhere(p: Project, q: Kept, t: KeptTask, item: Candidate, author?: KeptTask) {
   const now = get("quest", q.id) as Kept | undefined
   if (!now || sending.has(item.thread) || unsentAnswerForThread(now, item.thread) ||
       unsentCorrectionForThread(now, item.thread) || stepIsHeld(now, "task", t.n)) return true
@@ -128,7 +133,7 @@ function protectedElsewhere(p: Project, q: Kept, t: KeptTask, item: Candidate) {
   return (owner && owner.questId !== q.id) || index.blocked.has(item.thread) || index.activeRunIds.has(item.thread) ||
     index.godPresentIds.has(item.thread) || index.activeBranchesByProject.get(p.id)?.has(item.branch) ||
     index.unknownActiveBranchProjects.has(p.id) ||
-    tasks.some(other => other.id !== t.id && (other.run?.thread === item.thread || other.parked?.thread === item.thread)) ||
+    tasks.some(other => other.id !== t.id && ((other !== author && other.run?.thread === item.thread) || other.parked?.thread === item.thread)) ||
     all("quest").some(other => other.id !== q.id && (other as Kept).threads?.includes(item.thread))
 }
 
@@ -163,8 +168,13 @@ function stall(d: t3.ThreadShown, started: number) {
 /** Never write the task, release an intent, launch, settle or remove a checkout.
  * The caller still owns the compare-and-swap on the task after this returns. */
 export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "inspect" | "recover" | "recover-stalled",
-  refresh?: () => Promise<void>, quota?: t3.Look): Promise<Report> {
-  const ids = records(q, t)
+  refresh?: () => Promise<void>, quota?: t3.Look, intent?: WorkerStart): Promise<Report> {
+  // Only the submitting closure holds this exact object. A persisted start
+  // found on restart must go through recoverWorker, even on an empty list.
+  const own = intent && intent === t.workerStart && intent.phase === "submit" &&
+    intent.key === attemptKey(q, t) && repairReceipt(t) && mode === "inspect"
+  const source = own ? { ...t, workerStart: undefined } : t
+  const ids = records(q, source)
   const evidence: Candidate[] = [...ids.values()]
   const blocked = (why: string): Report => ({ state: "blocked", why, evidence })
   const initial = stamp(p, q, t)
@@ -185,6 +195,86 @@ export async function reconcileWriter(p: Project, q: Kept, t: KeptTask, mode: "i
     const branch = new RegExp(`^ichor/q${q.n}-${t.n}-[a-z0-9]+$`)
     const hosts = all("server").filter(s => readableWorker(s, p))
     const checked: Checked[] = []
+    if (intent && !own) return blocked("The repair launch changed. Check the pending start.")
+    if (repairReceipt(t) || (t.role === "repair" && t.run?.ended && !get("server", t.run.server) &&
+        t.parked && !t.sleepCopy && !t.parked.unsentRepair && !t.workerStart)) {
+      const proof = await inspectFailedRepair(p, q, source)
+      if (!same()) return blocked(changed)
+      if (proof.state === "blocked") return blocked(proof.why)
+      if (proof.state === "other" && repairReceipt(t)) return blocked("Failed repair evidence is no longer available.")
+      if (proof.state === "verified") {
+        const item = ids.get(proof.thread)
+        if (!item || item.blocker || evidence.length !== 1 || item.started !== proof.started ||
+            item.branch !== proof.branch || item.server !== proof.server || get("server", proof.server) ||
+            claim?.stop || claim?.phase === "preserving" || (claim?.saved && claim.saved !== proof.saved) ||
+            (claim?.runId && claim.runId !== proof.runId)) return blocked("The failed repair no longer matches its saved turn.")
+        const author = (all("task") as KeptTask[]).find(x => x.quest === q.id && x.id !== t.id &&
+          x.state === "done" && x.run?.thread === proof.thread && x.run.server === proof.server &&
+          x.run.branch === proof.branch && x.run.ended && x.run.ended <= proof.started &&
+          x.commit && x.proved === x.commit && !x.workerStart && !x.providerRecovery && !x.parked)
+        if (!author) return blocked("Check the completed builder's proof before resuming this repair.")
+        const dependency = t.failedRepair?.resume && get("quest", t.failedRepair.resume.dependency)
+        const completed = (all("task") as KeptTask[]).filter(x => x.quest === q.id && x.state === "done")
+        const clear = () => {
+          const now = get("quest", q.id) as Kept | undefined
+          return get("task", author.id) === author && same() && get("task", t.id) === t && now === q &&
+            get("project", p.id) === p && !!dependency && get("quest", dependency.id) === dependency &&
+            completed.every(x => get("task", x.id) === x) &&
+            !get("server", proof.server) && !now.help?.mustAsk && !now.help?.pending && !now.planHold &&
+            eligibleBuilder(now, t) && !now.behind?.length && !now.workerStart && !now.voiceLaunch && !now.voiceHold &&
+            !now.questions?.some(x => x.state === "open") && !unheard(now, effectiveHeard(t, t.run!)).length &&
+            !protectedElsewhere(p, now, t, item, author) &&
+            !(all("task") as KeptTask[]).some(x => x.id !== t.id && (x.check?.thread === item.thread ||
+              x.providerRecovery?.thread === item.thread || (x.quest === q.id && (x.n === t.n ||
+                x.workerStart || (x !== author && x.run?.branch === item.branch)))))
+        }
+        if (q.questions?.some(x => x.state === "open") || q.help?.mustAsk || q.help?.pending)
+          return blocked("Resolve the pending question or approval before resuming this repair.")
+        if (q.behind?.length || !eligibleBuilder(q, t)) return blocked("Waiting for the repair dependencies and permission to resume.")
+        if (unheard(q, effectiveHeard(t, t.run!)).length) return blocked("Review pending instructions on the failed repair.")
+        if (!clear()) return blocked("Another claim or a change of ownership prevents repair pickup.")
+        const available = all("server").filter(s => worker(s) && (!s.rented || s.rented.project === p.id))
+        if (!hosts.length || hosts.length !== available.length) return blocked("Waiting for a complete worker inventory.")
+        const inventory = async () => {
+          const seen = new Set<string>(), rows: unknown[] = []
+          for (const host of hosts) {
+            const list = await t3.listThreads(host, p, 30_000, true)
+            if (!list || !clear() || new Set(list.map(x => x?.projectId)).size > 1) return
+            for (const row of list) {
+              if (!row?.threadId || !row.projectId || typeof row.title !== "string" || !row.status ||
+                  seen.has(row.threadId)) return
+              seen.add(row.threadId)
+              const name = (row as t3.Listed & { branch?: string }).branch
+              // Untitled or renamed live threads cannot be ruled out by title.
+              if (!name && !row.settled && (!["completed", "interrupted", "failed", "cancelled"].includes(row.status) ||
+                  row.waitingForInput || row.blockedOnThreadWait)) {
+                const details = await t3.writerDetails(host, row.threadId)
+                const th = details?.thread
+                if (!clear() || !th || th.projectId !== row.projectId || th.status !== row.status ||
+                    !th.branch || th.branch === item.branch || th.branch.startsWith(`ichor/q${q.n}-${t.n}-`)) return
+                rows.push([host.id, th.branch, th.activeRunId, th.runCount])
+              }
+              if (row.threadId === item.thread || row.title.startsWith(prefix) ||
+                  row.title.startsWith(`[Q${q.n}][T${author.n}]`) || name === item.branch ||
+                  name?.startsWith(`ichor/q${q.n}-${t.n}-`) ||
+                  (q.threads?.includes(row.threadId) && !q.agents?.some(a => a.thread === row.threadId))) return
+              rows.push([host.id, row])
+            }
+          }
+          return JSON.stringify(rows)
+        }
+        const before = await inventory()
+        if (!before) return blocked("A competing worker or incomplete thread inventory prevents repair pickup.")
+        const again = await inspectFailedRepair(p, q, source)
+        if (again.state !== "verified" || again.fingerprint !== proof.fingerprint ||
+            again.saved !== proof.saved || again.runId !== proof.runId || !clear())
+          return blocked(again.state === "blocked" ? again.why : "The failed turn or saved repair changed.")
+        if (await inventory() !== before || !clear()) return blocked("Worker inventory or repair ownership changed.")
+        if (repairReceipt(t) && repairReceipt(t) !== proof.fingerprint) return blocked("The saved repair evidence changed.")
+        Object.assign(item, { active: false, status: "failed", saved: proof.saved, runId: proof.runId })
+        return { state: "clear", why: "Verified the failed repair and its saved work.", evidence, failedRepair: proof.fingerprint, stillClear: clear }
+      }
+    }
     // A completed result belongs to the normal reader. The exception is a
     // quota-only assistant message confirmed again on the same terminal turn.
     const matchesQuota = (d: t3.ThreadShown) => {
