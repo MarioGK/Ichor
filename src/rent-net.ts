@@ -12,8 +12,9 @@ import { get, save, secret } from "./store.ts"
 const API = process.env.TAILSCALE_URL ?? "https://api.tailscale.com/api/v2", TAG = "tag:agent37", VERSION = "1.106.6"
 /** So long a key may wait until it is used. */
 const KEY_S = 300
-/** After a join that failed the next try comes so much later. */
-export const timing = { again: 10 * 60_000 }
+/** After a join that failed the next try comes so much later. Transient warm-up errors retry sooner. */
+export const timing = { again: 10 * 60_000, warmUpAgain: 60_000 }
+const isWarmUp = (why: string) => /\b503\b.*\btry_again\b|not on this host right now/i.test(why)
 
 /** The login lies beside the other secrets, also where the program that starts Ichor does not know it yet. */
 function login(name: "TAILSCALE_ID" | "TAILSCALE_SECRET") {
@@ -75,13 +76,20 @@ export async function join(id: string) {
     note(id, instance, { ip, at: Date.now() })
   } catch (e) {
     const why = clean(e instanceof Error ? e.message : String(e)).slice(0, 300)
-    console.error("Agent 37:", id, "is not in the network.", why)
+    const prev = get("server", id)?.rented?.net
+    const warmUp = isWarmUp(why)
+    if (warmUp && !(prev?.why && isWarmUp(prev.why))) console.warn("Agent 37:", id, "is warming up before joining the network.", why)
+    else console.error("Agent 37:", id, "is not in the network.", why)
     note(id, instance, { why, at: Date.now() })
   } finally { joining.delete(id) }
 }
 /** For a machine that was awake before Ichor started, and again after a join that failed. */
-export function look(now: number, awake: { id: string; rented: { net?: { ip?: string; at: number } } }[]) {
-  if (known()) for (const s of awake) if (!s.rented.net?.ip && now - (s.rented.net?.at ?? 0) > timing.again) void join(s.id)
+export function look(now: number, awake: { id: string; rented: { net?: { ip?: string; why?: string; at: number } } }[]) {
+  if (known()) for (const s of awake) {
+    if (s.rented.net?.ip) continue
+    const delay = s.rented.net?.why && isWarmUp(s.rented.net.why) ? timing.warmUpAgain : timing.again
+    if (now - (s.rented.net?.at ?? 0) > delay) void join(s.id)
+  }
 }
 /** Before it sleeps or is deleted. A machine that does not answer is taken out by Tailscale itself, because it is ephemeral. */
 export async function leave(instance: string, ip: string | undefined) {

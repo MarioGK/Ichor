@@ -2,7 +2,7 @@
 import { checkout, writeCleanup } from "./repair-admission.ts"
 import { cleanRepair, type Repair, type RepairOutcome } from "./repair-cleanup.ts"
 import { questSnapshot } from "./quest-thread-snapshot.ts"
-import { readQuestInventory } from "./quest-thread-inventory.ts"
+import { fastListThreads, readQuestInventory } from "./quest-thread-inventory.ts"
 import { inspectHost, settleMember, sweepFolders } from "./cleanup-capacity.ts"
 import { withQuestThread } from "./thread-pending.ts"
 import { hasLiveDescendant, liveSnapshot, poolLimit } from "./threads.ts"
@@ -325,8 +325,46 @@ check_wt() {
     return 0
   fi
   current=$(listing) || exit 1
-  if ! registered "$current" "$w" "$branch" "$head" ||
-     ! clean_tree "$w" || ! now=$(identity "$w" "$branch" "$head") || [ "$now" != "$stamp" ]; then
+  if ! registered "$current" "$w" "$branch" "$head"; then
+    printf '@retry %s\\t%s\\n' "worktree changed or is in use" "$w"
+    return 0
+  fi
+  if ! clean_tree "$w"; then
+    if [ -z "$EXACT_BRANCH" ] && [ -z "\${REPAIR_BRANCH:-}" ]; then
+      st_now=$(git -C "$w" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null) || {
+        printf '@retry %s\\t%s\\n' "worktree changed or is in use" "$w"
+        return 0
+      }
+      if [ -z "$st_now" ]; then
+        ign_now=$(git -C "$w" -c core.quotePath=false ls-files -o -i --exclude-standard -- . ':(exclude,glob)node_modules/**' ':(exclude,glob)**/node_modules/**' 2>/dev/null) || {
+          printf '@retry %s\\t%s\\n' "worktree changed or is in use" "$w"
+          return 0
+        }
+        if [ -n "$ign_now" ]; then
+          env_now=$(git -C "$w" -c core.quotePath=false ls-files -o -i --exclude-standard -- ':(glob).env*' ':(glob)**/.env*' ':(exclude,glob)node_modules/**' ':(exclude,glob)**/node_modules/**' 2>/dev/null) || {
+            printf '@retry %s\\t%s\\n' "worktree changed or is in use" "$w"
+            return 0
+          }
+          env_lost=""
+          if [ -n "$env_now" ]; then
+            while IFS= read -r f; do
+              [ -n "$f" ] || continue
+              if [ -s "$w/$f" ] || [ ! -r "$w/$f" ] || [ -L "$w/$f" ]; then
+                env_lost="$env_lost$f "
+              fi
+            done <<< "$env_now"
+          fi
+          if [ -z "$env_lost" ] && now=$(identity "$w" "$branch" "$head") && [ "$now" = "$stamp" ]; then
+            printf '@kept %s\\t%s\\n' "has ignored files" "$w"
+            return 0
+          fi
+        fi
+      fi
+    fi
+    printf '@retry %s\\t%s\\n' "worktree changed or is in use" "$w"
+    return 0
+  fi
+  if ! now=$(identity "$w" "$branch" "$head") || [ "$now" != "$stamp" ]; then
     printf '@retry %s\\t%s\\n' "worktree changed or is in use" "$w"
     return 0
   fi
@@ -463,7 +501,7 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
       for (const s of aliases) {
         if (!valid()) return
         if (!online(s)) continue
-        const list = await (members.length ? readQuestInventory(s, p, "initial") : t3.listThreads(s, p)).catch(() => undefined)
+        const list = await (members.length ? readQuestInventory(s, p, "initial") : fastListThreads(s, p)).catch(() => undefined)
         if (list && online(s)) return { s, list }
       }
     })
@@ -513,11 +551,12 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
     }
     if (recovery) return left
     const candidates = list.filter(t => t.title.startsWith(prefix) && !t.settled && !repairs.has(t.threadId))
-    const failures = await poolLimit(candidates, 3, t => settleMember(async () => {
+    const failures = await poolLimit(candidates, 6, t => settleMember(async () => {
       if (!current()) return
       const id = t.threadId
       const retained = held()
       if (retained?.threads.has(id) || retained?.titles.has(t.title)) return
+      let worktreePath = "worktreePath" in t && typeof t.worktreePath === "string" ? t.worktreePath : undefined
       const res = await withQuestThread(s.id, id, async (): Promise<t3.Settled> => {
         if (!current()) return { ok: false }
         // A concurrent open-quest pass or Take back may have won the guard.
@@ -527,40 +566,57 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
         const info = await t3.threadInfo(s, id, true)
         if (!info.ok) return { ok: info.gone }
         const shown = info.thread
-        if (shown.threadId !== id || (shown.title !== undefined && shown.title !== t.title) ||
-            (shown.projectId && t.projectId && shown.projectId !== t.projectId) ||
-            (before?.branch && shown.branch !== before.branch) ||
-            (!before && !shown.branch?.startsWith(`ichor/q${n}-`)) ||
-            shown.activeRunId != null || busyThread(shown))
-          return { ok: false, why: "thread identity or activity changed" }
+        if (shown.worktreePath) worktreePath = shown.worktreePath
+        const change = shown.threadId !== id ? "threadId"
+          : (shown.title !== undefined && shown.title !== t.title) ? "title"
+          : (shown.projectId && t.projectId && shown.projectId !== t.projectId) ? "project"
+          : (before?.branch && shown.branch !== before.branch) ? "branch"
+          : (!before && !shown.branch?.startsWith(`ichor/q${n}-`)) ? "branch-prefix"
+          : shown.activeRunId != null ? "active-run"
+          : busyThread(shown) ? "busy"
+          : undefined
+        if (change) return { ok: false, why: `thread identity or activity changed (${change})` }
         if (shown.settled) return { ok: true }
         const snap = liveSnapshot()
         const claim = snap.claims.get(id)
         const hold = held()
-        if (!current() || snap.repairReuses.has(id) || JSON.stringify(before) !== JSON.stringify(claim) || busyThread(t) ||
-            hasLiveDescendant(id, list, snap, Date.now(), { questId: quest?.id ?? "" }) ||
-            list.some(other => other !== t && other.threadId === id) ||
-            hold?.threads.has(id) || hold?.titles.has(t.title) ||
-            snap.pendingTitles.get(p.id)?.has(t.title) || snap.blocked.has(id) || snap.activeRunIds.has(id) ||
-            get("schedule", "threads")?.keep?.includes(id) ||
-            all("routine").some(r => r.lifecyclePending?.some(item => item.thread === id)) ||
-            (claim?.branch && snap.activeBranchesByProject.get(p.id)?.has(claim.branch)) ||
-            (claim && (!quest || claim.project !== p.id || claim.quest !== quest.id ||
-              (claim.server && !aliases.some(a => a.id === claim.server)))))
-          return { ok: false, why: "thread is active or protected" }
+        const guard = !current() ? "server-offline"
+          : snap.repairReuses.has(id) ? "repair-reuse"
+          : JSON.stringify(before) !== JSON.stringify(claim) ? "claim-changed"
+          : busyThread(t) ? "busy"
+          : hasLiveDescendant(id, list, snap, Date.now(), { questId: quest?.id ?? "" }) ? "live-descendant"
+          : list.some(other => other !== t && other.threadId === id) ? "duplicate-thread"
+          : (hold?.threads.has(id) || hold?.titles.has(t.title)) ? "retained"
+          : snap.pendingTitles.get(p.id)?.has(t.title) ? "pending-title"
+          : snap.blocked.has(id) ? "blocked"
+          : snap.activeRunIds.has(id) ? "active-run"
+          : get("schedule", "threads")?.keep?.includes(id) ? "keep-list"
+          : all("routine").some(r => r.lifecyclePending?.some(item => item.thread === id)) ? "lifecycle-pending"
+          : (claim?.branch && snap.activeBranchesByProject.get(p.id)?.has(claim.branch)) ? "active-branch"
+          : (claim && (!quest || claim.project !== p.id || claim.quest !== quest.id ||
+              (claim.server && !aliases.some(a => a.id === claim.server)))) ? "claim-mismatch"
+          : undefined
+        if (guard) return { ok: false, why: `thread is active or protected (${guard})` }
         return t3.settle({ server: s.id, thread: id })
       }).catch(e => ({ ok: false, why: String(e) }))
       if (!current() || res.ok) return
       const branch = await t3.threadBranch(s, id).catch(() => undefined)
       const item: LeftOver = { kind: "thread", server: s.id, thread: id, title: sanitize(t.title, 120),
         ...(t.link ? { link: t.link } : {}), why: sanitize(res.why || "could not be settled") }
-      return { item, branch }
+      return { item, branch, worktreePath }
     }))
     if (!valid()) return left
     const unsettled: string[] = []
+    const unsettledByPath = new Map<string, string>()
     let unknown = false
     for (const failure of failures) if (failure) {
       left.push(failure.item)
+      if (failure.item.kind === "thread") {
+        console.log(`Quest ${n} cleanup (${s.id}): kept thread ${failure.item.thread}: ${failure.item.why}`)
+        if (failure.worktreePath) {
+          unsettledByPath.set(failure.worktreePath.replace(/\/+$/, ""), `thread=${failure.item.thread}: ${failure.item.why}`)
+        }
+      }
       if (failure.branch === undefined) unknown = true
       else if (failure.branch) unsettled.push(failure.branch)
     }
@@ -578,7 +634,8 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
     else {
       for (const rem of result.removed) console.log(`Quest ${n} cleanup (${s.id}): removed ${rem.path} (${rem.branch})`)
       for (const kept of result.kept) {
-        console.log(`Quest ${n} cleanup (${s.id}): kept ${kept.path}: ${kept.why}`)
+        const detail = kept.why === "its thread is not settled" ? unsettledByPath.get(kept.path.replace(/\/+$/, "")) : undefined
+        console.log(`Quest ${n} cleanup (${s.id}): kept ${kept.path}: ${detail ? `${kept.why} [${detail}]` : kept.why}`)
         left.push({ kind: "worktree", server: s.id, ...kept })
       }
     }
@@ -673,6 +730,19 @@ async function inspectRecorded(q: Quest, ids: Set<string>, ordinary: boolean) {
   if (left.some(item => item.kind === "thread" && targets.has(item.thread) && (item.repairTries ?? 0) < 3)) return "held"
 }
 
+function transientLeftOver(x: LeftOver): boolean {
+  if (x.kind === "server") {
+    return x.why.includes("Worktrees changed during fetch") ||
+      x.why === "server did not list its threads" ||
+      x.why === "server changed during cleanup"
+  }
+  if (x.kind === "thread") {
+    return x.why === "thread is active or protected (active-run)" ||
+      x.why === "thread is active or protected (lifecycle-pending)"
+  }
+  return false
+}
+
 function busyThread(t: t3.Listed | Extract<t3.ThreadInfo, { ok: true }>["thread"]) {
   return !t3.endedWorker(t) || t3.pendingTurn(t) || t.pinned || t.snoozed ||
     ("activeRunId" in t && t.activeRunId != null)
@@ -727,10 +797,11 @@ async function finishCleanup(q: Quest, opts: { once?: boolean; after?: (retained
   if (latest.cleaned) return
   const tries = (latest.cleanup?.tries ?? 0) + 1
   const normal = hasRetryable ? cleanupTiming.waits[tries - 1] : undefined
-  const transient = left.some(x => x.kind === "thread" || (x.kind === "server" &&
-    (x.why.includes("Worktrees changed during fetch") || x.why === "server did not list its threads" ||
-      x.why === "server changed during cleanup")))
-  const waitMs = normal !== undefined && tries <= 3 && transient ? Math.min(normal, 2_000 * tries) : normal
+  const transient = left.some(transientLeftOver)
+  const fastWaits = [2_000, 5_000, 15_000, 30_000, 60_000]
+  const waitMs = normal !== undefined && transient && tries <= fastWaits.length
+    ? Math.min(normal, fastWaits[tries - 1]!)
+    : normal
   if (waitMs === undefined && opts.after) {
     if (!stillOver(start)) return
     await opts.after(result.retained)

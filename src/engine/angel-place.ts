@@ -5,6 +5,7 @@ import type { Wait } from "../models.ts"
 import { projectProvider } from "../project-providers.ts"
 import { forGods, GOD_HOME } from "../server-role.ts"
 import { crowd, reserve, room } from "../servers.ts"
+import { usable } from "../startup-memory.ts"
 import { get } from "../store.ts"
 import { ready } from "../t3.ts"
 import { supportsTask } from "../task-dispatch.ts"
@@ -17,7 +18,11 @@ const wait = (why: string): Wait => ({ cause: "room", wait: "The Angel is waitin
 export function reviewServer(p: Project, model: string, quest?: string): Server | Wait {
   if ((get("project", p.id) ?? p).archived) return { wait: "This workspace is archived." }
   const s = get("server", GOD_HOME)
-  if (!s?.on || !forGods(s) || isIll(s, p.id) || !room(s, quest)) return wait("Beta is unavailable or full.")
+  if (!s?.on || !forGods(s)) return wait("Beta is unavailable.")
+  if (isIll(s, p.id)) return wait("Beta is recovering from a recent failure.")
+  if (!s.load || (s.load.online && !usable(s.load, Date.now()))) return wait("Beta is being measured.")
+  if (!s.load.online) return wait("Beta does not answer right now.")
+  if (!room(s, quest)) return wait("Beta is full right now.")
   if (!supportsTask(s, model)) return wait("Beta does not currently offer the selected model.")
   const c = crowd(s.id, quest, s.load)
   const afterAngel = { ...c, agents: c.agents + 1, fresh: c.fresh + 1, memoryPending: c.memoryPending + 1 }
