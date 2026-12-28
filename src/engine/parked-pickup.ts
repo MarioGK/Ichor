@@ -26,7 +26,7 @@ const commit = (id: string) => sameGitObjectFormat(id) && !/^0+$/.test(id)
 export function workerRepairs(q: Kept, t: KeptTask) {
   const prior = t.workerRepairs
   // Dependency resume changes starts and tries, but keeps this exact turn.
-  if (prior && t.failedRepair?.resume && t.parked && t.run?.ended && t.run.seenCount === 1 &&
+  if (prior && t.failedRepair?.resume && t.parked && t.run?.ended &&
       t.parked.thread === t.run.thread && !t.parked.verifyTerminal) return prior.count
   return prior?.key === attemptKey(q, t) ? prior.count : 0
 }
@@ -69,8 +69,8 @@ export async function repairPickup(p: Project, q: Kept, t: KeptTask, branch: str
   const result = await gitRead(p, `export GIT_NO_REPLACE_OBJECTS=1
 [ "$(git remote get-url --all origin)" = "$URL" ]
 git merge-base --is-ancestor "$QUEST" "$SAVED"
-git ls-remote --refs origin "refs/heads/$B" "refs/heads/$OLD" "refs/heads/$NEW" "refs/heads/$NEW-parked"`,
-    { URL: p.url, QUEST: q.commit, SAVED: saved, B: branchOf(q), OLD: t.run.branch, NEW: branch },
+git ls-remote --refs origin "refs/heads/$B" "refs/heads/$OLD" "refs/heads/$B-$N-*" "$PARKED"`,
+    { URL: p.url, QUEST: q.commit, SAVED: saved, B: branchOf(q), OLD: t.run.branch, N: String(t.n), PARKED: t3.parkedRef(t.run) },
     { need: [q.commit, saved], noFetch: true }).catch(() => undefined)
   const lines = result?.out.trim().split("\n")
   return !!result?.ready && result.ok && !result.lost && lines?.length === 3 &&
@@ -143,7 +143,7 @@ export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: st
   }
   const recheck = async () => {
     const report = await reconcileWriter(p, fresh(q)!, t, "inspect")
-    if (report.state !== "clear" || report.failedRepair !== repair)
+    if (report.state !== "clear" || report.failedRepair !== repair || !report.stillClear?.())
       return { wait: report.why, cause: "owner" as const, owner: true }
   }
   if (repair) {
