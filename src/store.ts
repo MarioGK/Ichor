@@ -75,13 +75,20 @@ export function save<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
     const outcomeId = next.state === "stuck" || next.state === "stopped"
       ? old?.state === next.state ? old.outcomeId : newId()
       : undefined
-    if (next.outcomeId !== outcomeId) return keep(kind, { ...next, outcomeId } as Docs[K])
+    if (next.outcomeId !== outcomeId) doc = { ...next, outcomeId } as Docs[K]
   }
-  return keep(kind, preservePeople(kind, doc))
+  return keep(kind, preserveGuardedFields(kind, doc))
 }
 
-/** Every ordinary replacement keeps the current access list, even local-only updates. */
-function preservePeople<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
+/** Ordinary replacements keep independently edited fields, even on local-only updates. */
+function preserveGuardedFields<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
+  if (kind === "quest") {
+    const old = maps.quest.get(doc.id), next = doc as Quest
+    if (next.deadline === old?.deadline && next.deadlineRev === old?.deadlineRev) return doc
+    const { deadline, deadlineRev, ...rest } = next
+    return (old?.deadlineRev === undefined ? rest
+      : { ...rest, deadline: old.deadline, deadlineRev: old.deadlineRev }) as Docs[K]
+  }
   if (kind !== "project") return doc
   const old = maps.project.get(doc.id), next = doc as Project
   // Creation may seed legacy membership, but never grants or a revision.
@@ -89,6 +96,14 @@ function preservePeople<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
   const owners = old?.owners, expectedOwners = old?.expectedOwners, peopleRev = old?.peopleRev
   if (members === next.members && expected === next.expected && owners === next.owners && expectedOwners === next.expectedOwners && peopleRev === next.peopleRev) return doc
   return { ...next, members, expected, owners, expectedOwners, peopleRev } as Docs[K]
+}
+
+/** Compare and replace only the deadline on the latest quest, including a revision on clear. */
+export function saveDeadline(id: string, expectedRev: number, deadline: Required<Quest>["deadline"]) {
+  const q = maps.quest.get(id)
+  if (!q || deleted("quest", q)) throw new Error("There is no such quest.")
+  if ((q.deadlineRev ?? 0) !== expectedRev) throw new Error("The deadline changed. Review it and try again.")
+  return keep("quest", { ...q, deadline, deadlineRev: expectedRev + 1 })
 }
 
 export type OwnerGrant = { invite: string } | { verifiedOwner: string }
@@ -153,7 +168,7 @@ function keep<K extends Kind>(kind: K, doc: Docs[K]) {
 /** Stores a document locally and queues it for TerraScale without waking live listeners (for fields stripped from sockets). */
 export function saveQuiet<K extends Kind>(kind: K, doc: Docs[K]) {
   if (deleted(kind, doc)) return doc
-  doc = preservePeople(kind, doc)
+  doc = preserveGuardedFields(kind, doc)
   maps[kind].set(doc.id, doc)
   write(kind, doc.id, doc)
   return doc
@@ -162,7 +177,7 @@ export function saveQuiet<K extends Kind>(kind: K, doc: Docs[K]) {
 /** For what is worthless a moment later, such as the load of a server: it is told, but not stored. */
 export function show<K extends Kind>(kind: K, doc: Docs[K]) {
   if (deleted(kind, doc)) return doc
-  doc = preservePeople(kind, doc)
+  doc = preserveGuardedFields(kind, doc)
   maps[kind].set(doc.id, doc)
   tell({ kind, doc } as Change)
   return doc
@@ -222,7 +237,7 @@ const wrong = (e: SdkError) => `${e.code}: ${e.message}`
 /** Declared fields without a value come back as null. */
 function fromStorage(id: string, data: Record<string, unknown>) {
   const { rev, ...rest } = data
-  for (const k in rest) if (rest[k] === null && k !== "ssh") delete rest[k]
+  for (const k in rest) if (rest[k] === null && k !== "ssh" && !(k === "deadline" && rest.deadlineRev != null)) delete rest[k]
   return { rev: Number(rev ?? 0), doc: { ...rest, id } }
 }
 
