@@ -78,18 +78,19 @@ function saved(p: Project, x: Change) {
   return deny()
 }
 
-type Reading = { saved: unknown; effective: unknown; inherited?: boolean; position?: number }
+type Reading = { saved: unknown; effective: unknown; inherited?: boolean; position?: number; count?: number }
 const reading = (o: Observed) => o.value as Reading
 
 function observe(c: Context, x: Change): Observed {
   const { entry, fresh } = resolve(c, x)
   const { project: p, quest: q } = fresh
   const inspected = entry.adapter.inspect(fresh, x.target)
-  let current: unknown, identity: unknown, position: number | undefined
+  let current: unknown, identity: unknown, position: number | undefined, count: number | undefined
   const tier = overrides.get(x.id)
   if (x.id === star) {
     const key = favorite(x)
     const stars = get("settings", "main")?.stars ?? modelList().models.filter(m => m.star).map(m => m.key)
+    count = stars.length
     position = stars.indexOf(key.model)
     current = position >= 0
     identity = [key.model, stars]
@@ -103,7 +104,7 @@ function observe(c: Context, x: Change): Observed {
     identity = x.id === voice ? voiceRoute(x) : null
   }
   const effective = x.id === voice || x.id === star ? current : inspected.effective ?? null
-  const value = { saved: current, effective, ...(x.id === star && { position, inherited: !get("settings", "main")?.stars }) }
+  const value = { saved: current, effective, ...(x.id === star && { position, count, inherited: !get("settings", "main")?.stars }) }
   if (current === undefined || looksSecret(JSON.stringify(value))) deny()
   return {
     value: structuredClone(value),
@@ -137,6 +138,20 @@ function restoreChoices(r: Reading, x: Change) {
     if (!equal(old.allowed[t], next.allowed[t])) allowed[t] = old.allowed[t] ?? []
   }
   return { restore: true, models, allowed }
+}
+
+// Store the exact forward edit in the same form as the reverse edit. A
+// preset name can resolve differently later, and a removed star has an index.
+export function workspaceReceipt(before: Observed, x: Change, back: Change) {
+  const r = reading(before)
+  if (x.id === preset) return restoreChoices({ ...r, saved: expectedChoices(r.saved as Choices, x) }, back)
+  if (x.id === star) {
+    const { model, on, position, inherit } = favorite(x)
+    return on && !inherit ? { model, on, position: position ?? r.count } : x.value
+  }
+  if (x.id === voice) return { model: voiceRoute(x), mode: expected(r, x) }
+  if (fields.get(x.id) === "live") return expected(r, x) ?? ""
+  return expected(r, x)
 }
 
 export const workspaceWriters: readonly Writer[] = [{

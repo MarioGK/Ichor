@@ -12,6 +12,7 @@ import { adminOrigin, resolveAdmin, type AdminBinding } from "./binding.ts"
 import { preferenceField } from "../capabilities/personal.ts"
 import { deviceValue } from "../admin-device-protocol.ts"
 import { beginAdmin, advanceAdmin, adminRevision, getAdmin, type AdminRecord, type AdminTarget } from "./journal.ts"
+import { workspaceReceipt } from "./workspace.ts"
 import { writers } from "./writers.ts"
 import { parseRequest, requireAdmin, validId } from "./input.ts"
 
@@ -296,8 +297,10 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
     source: who.source, turn: who.turn, origin: who.origin,
     items: steps.map(s => {
       const back = inverse(s)
+      const workspace = s.entry.adapter.intent.kind === "workspace" && back
       return { id: s.x.id, target: s.x.target, resource: s.resource, revision: s.revision,
-        before: scalar(back ? back.value : s.before.value), after: scalar(s.x.value), reversible: !!back }
+        before: workspace ? workspace.value : scalar(back ? back.value : s.before.value),
+        after: workspace ? workspaceReceipt(s.before, s.x, workspace) : scalar(s.x.value), reversible: !!back }
     }),
   })
   const { operationId } = record
