@@ -15,7 +15,7 @@ if (!home) {
     process.exitCode = await child.exited
   } finally { rmSync(root, { recursive: true, force: true }) }
 } else {
-  const { save, all } = await import("../../src/store.ts")
+  const { save, all, get } = await import("../../src/store.ts")
   const { privateTable } = await import("../../src/private-store.ts")
   const { BALANCED } = await import("../../src/model-sets.ts")
   const { splitModel, defaultOptionId } = await import("../../src/model-list.ts")
@@ -33,6 +33,11 @@ if (!home) {
   project("ideas")
   const server = save("server", { id: "beta-gods", only: "gods", on: true, ssh: null,
     load: { at: Date.now(), online: true, freeGb: 16, totalGb: 32, cores: 8, load1: 0.2, diskGb: 200 } })
+  // This fixture has no load monitor. A full interview can outlast placeGod's 60s freshness window.
+  function heartbeat() {
+    const current = get("server", server.id)!
+    save("server", { ...current, load: { ...current.load!, at: Date.now() } })
+  }
   for (const p of [a, b]) privateTable("gods_home_ready").set(server.id + " " + p.id, { at: Date.now() })
 
   const draft: PlanDraft = { id: "first", by: owner.id, version: 1, updated: Date.now(),
@@ -155,7 +160,9 @@ esac
       writeFileSync(cwd + "/README.md", "local-evidence-" + p.id + " reconnects")
       assert.equal(Bun.spawnSync(["bash", "-ec", "git init -q --object-format=sha256 -b main && git add README.md && git -c user.name=test -c user.email=test@example.invalid commit -qm test && git update-ref refs/remotes/origin/main HEAD"], { cwd }).exitCode, 0)
     }
+    heartbeat()
     assert.equal((await brainstorm(draft, owner)).question, ideas.question)
+    heartbeat()
     const reply = await brainstorm({ ...draft, projects: [a.id], by: member.id }, member)
     assert.equal(reply.phase, "ideas")
     assert.equal(reply.sources?.[0]?.url, undefined)
@@ -178,6 +185,7 @@ esac
     // A private query must fail closed. Give the same turn a chance to answer without a web citation.
     writeFileSync(home + "/lookup", JSON.stringify({ thread: { status: "completed", runCount: 1, link: "", updatedAt: new Date().toISOString() },
       messages: [{ role: "assistant", text: JSON.stringify({ search: "harbor reconnects" }) }] }))
+    heartbeat()
     const fallback = await brainstorm(draft, owner)
     assert.equal(launches.length, 4)
     assert.equal(fallback.phase, "ideas")
@@ -197,6 +205,7 @@ esac
     async function turn(text: string, response: PlanReply) {
       writeFileSync(home + "/answer", JSON.stringify({ thread: { status: "completed", runCount: 1, link: "", updatedAt: new Date().toISOString() },
         messages: [{ role: "assistant", text: JSON.stringify(response) }] }))
+      heartbeat()
       let result = await planning({ action: "send", id, version, text, projects: [a.id, b.id] }, owner) as PlanDraft
       const deadline = Date.now() + 15_000
       while (result.busy && Date.now() < deadline) {
