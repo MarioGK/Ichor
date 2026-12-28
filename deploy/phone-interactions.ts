@@ -203,6 +203,8 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
       await inspect(name)
       await retained(page, edit, draft)
     }
+    // A preceding field audit can leave a simulated height over WPE's native viewport.
+    if (page.engine === "webkit") await page.setFakeVisualViewport?.(null)
     await keyboard(() => check("folder-keyboard"))
     if (page.setFakeVisualViewport) await keyboard(() => check("folder-visualViewport"), true)
     await retained(page, edit, draft)
