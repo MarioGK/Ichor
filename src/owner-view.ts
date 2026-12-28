@@ -33,10 +33,14 @@ function ownerMessage(m: Docs["message"]) {
   const conversationAnswer = conversationAnswerOf(m)
   return conversationAnswer ? { ...stripped, conversationAnswer } : stripped
 }
-/** Only the signed-in account gets its own Inbox preferences. Shared feeds have no viewer. */
+export function hasPersonalFields(user: Docs["user"]) {
+  return user.inboxPriority !== undefined || user.godCaptionStyle !== undefined
+}
+
+/** Only the signed-in account gets its own preferences. Shared feeds have no viewer. */
 function personalView(user: Docs["user"], viewer?: string): Docs["user"] {
-  if (user.id === viewer || user.inboxPriority === undefined) return user
-  const { inboxPriority, ...rest } = user
+  if (user.id === viewer || !hasPersonalFields(user)) return user
+  const { inboxPriority, godCaptionStyle, ...rest } = user
   return rest
 }
 
