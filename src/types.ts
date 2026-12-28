@@ -649,6 +649,7 @@ export type Happened = {
   server?: string
   model?: string
   cause?: FailCause | WaitCause | StuckCause
+  repairSource?: "judge" | "check" | "merge" | "live"
   step?: StepKind
   from?: MergeFrom
   why?: string

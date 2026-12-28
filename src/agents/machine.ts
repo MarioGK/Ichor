@@ -173,7 +173,7 @@ export async function runOnAgent(server: Server, script: string, env: Record<str
     if (!server.agent?.only) return undefined
     conn = await waitForReady(server.id, Math.min(ms, 15_000))
     recheck?.()
-    if (!conn) return { ok: false, out: "", err: "The Ichor agent there is not connected." }
+    if (!conn) return { ok: false, out: "", err: "The Ichor agent there is not connected.", notStarted: true }
   }
   if (!conn?.welcomed) return undefined
 
@@ -184,7 +184,7 @@ export async function runOnAgent(server: Server, script: string, env: Record<str
   if (!server.agent?.only) return undefined
   const retryConn = conns.get(server.id)
   if (!retryConn?.welcomed || retryConn.updating) {
-    return { ok: false, out: "", err: "The Ichor agent there is not connected." }
+    return { ok: false, out: "", err: "The Ichor agent there is not connected.", notStarted: true }
   }
   recheck?.()
   const second = await sendOnce(retryConn, script, env, input, ms)
