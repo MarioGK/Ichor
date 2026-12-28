@@ -131,6 +131,8 @@ async function assertNoOverflow(page: Page, label: string) {
 }
 
 async function runSaveUnitChecks() {
+  assert.ok(await Bun.file(new URL("../../src/web/game/quest/deadline-save.ts", import.meta.url)).exists(),
+    "The quest editor needs a save controller to confirm deadline changes and reject stale edits")
   const { questDeadlineSave, sameDeadline } = await import("../../src/web/game/quest/deadline-save.ts")
   assert.equal(sameDeadline(undefined, undefined), true)
   assert.equal(sameDeadline({ at: 1000, zone: "UTC" }, { at: 1000, zone: "UTC" }), true)
