@@ -1,14 +1,18 @@
 import assert from "node:assert/strict"
-import { entries, exclusions } from "../../src/capabilities/fleet.ts"
-import { settings } from "../../src/capabilities/settings.generated.ts"
+import { existsSync } from "node:fs"
 import type { Context } from "../../src/capabilities/types.ts"
 import { defaults, hourly } from "../../src/rent-sizes.ts"
 import { ORDERS } from "../../src/rights.ts"
 import type { Project, Server, Settings } from "../../src/types.ts"
 
+// The original checkout has fleet orders but no classifications. Audit those orders first.
+const { entries, exclusions } = existsSync(new URL("../../src/capabilities/fleet.ts", import.meta.url))
+  ? await import("../../src/capabilities/fleet.ts")
+  : { entries: [], exclusions: [] }
 const sources = [...entries.flatMap(e => e.sources), ...exclusions.map(e => e.source)]
 for (const name of Object.keys(ORDERS).filter(n => /^(server|agent|rent)(\.|$)/.test(n)))
-  assert.equal(sources.filter(s => s.kind === "order" && s.name === name && !s.field).length, 1, name)
+  assert.equal(sources.filter(s => s.kind === "order" && s.name === name && !s.field).length, 1, `Expected exactly one classification for fleet order ${name}`)
+const { settings } = await import("../../src/capabilities/settings.generated.ts")
 for (const m of settings.filter(s => s.item && ["servers", "rent"].includes(s.tab)))
   assert.equal(sources.filter(s => s.kind === "setting" && s.place === m.place && s.tab === m.tab && s.item === m.item).length, 1, m.name)
 for (const field of ["rule", "servers"])
