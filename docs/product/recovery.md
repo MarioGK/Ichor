@@ -82,7 +82,7 @@ When you ask for [3–9 alternatives](conversation.md#asking-for-choices), inclu
 
 Each card fits its available panel according to the number and length of choices. Short choices and examples can share a row. Short pros and cons sit side by side when they fit. Long labels wrap and longer examples can stack, even on a desktop with a narrow pane.
 
-**Recommended** is a suggestion. A check marks your selection without shifting the label. On a tall multi-select card the selected count and **Send** stay in reach as you scroll through that question. They leave the next card clear and return to the card while you type or when space is tight. After reconnecting, resume your draft on the same open question and check which choices still apply.
+**Recommended** is a suggestion. A check marks your selection without shifting the label. With nothing selected, the disabled **Send** button stays below the choices. After you select an answer on a tall card, the selected count and **Send** stay in reach at the bottom of the scrolling area. The controls leave the next card clear and return to the card while you type or when space is tight. Your choices go together in the order shown. After reconnecting, resume your draft on the same open question and check which choices still apply.
 
 See [choice rendering](../../src/web/game/question-options.tsx), [responsive styles](../../src/web/game/question-options.css), [action positioning](../../src/web/game/question-actions.ts), [layout checks](../../deploy/tests/adaptive-layout.ts) and [reply delivery](../../deploy/tests/adaptive-page.ts).
 

@@ -89,7 +89,7 @@
 .gqopt-btn {
   --gqopt-check-w: 14px;
   display: grid;
-  grid-template-columns: var(--gqopt-check-w) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) var(--gqopt-check-w);
   grid-auto-rows: max-content;
   align-content: start;
   align-items: start;
@@ -122,7 +122,7 @@
 }
 
 .gqopt-btn > .gqopt-check {
-  grid-column: 1;
+  grid-column: 2;
   grid-row: 1;
   width: var(--gqopt-check-w);
   min-height: 1.35em;
@@ -134,7 +134,7 @@
 }
 
 .gqopt-btn > .gk-btn-label {
-  grid-column: 2;
+  grid-column: 1;
   grid-row: 1;
   min-width: 0;
   white-space: normal;

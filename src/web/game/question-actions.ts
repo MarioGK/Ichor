@@ -114,6 +114,20 @@ export function useQuestionActionsMode(
     const typingEl = actionsEl.closest<HTMLElement>(typingSelector) ?? cardEl
     const scroller = findScrollContainer(actionsEl)
 
+    // Browsers can consider a button visible even when its centre is behind
+    // a sticky sibling. Keep focus on that button and reveal the whole row.
+    const revealChoice = () => {
+      const choice = document.activeElement
+      if (!(choice instanceof HTMLElement) || !choice.matches("[data-option-btn]") || !cardEl?.contains(choice)) return
+      if (getComputedStyle(actionsEl).position !== "sticky") return
+      const row = choice.closest(".gqopt-item") ?? choice
+      const rect = row.getBoundingClientRect()
+      const bar = actionsEl.getBoundingClientRect()
+      if (rect.bottom > bar.top) {
+        choice.scrollIntoView({ block: "center", behavior: "instant" })
+      }
+    }
+
     const measure = () => {
       frameRef.current = null
       const vvHeight = readViewportHeight()
@@ -121,6 +135,9 @@ export function useQuestionActionsMode(
       const visibleHeight = containerHeight > 0 ? Math.min(containerHeight, vvHeight) : vvHeight
       const cardHeight = cardEl ? cardEl.getBoundingClientRect().height : 0
       const actionHeight = actionsEl.getBoundingClientRect().height
+      // Sticky bottom:0 stops at the content edge of a padded scrollport.
+      actionsEl.style.setProperty("--question-scroll-padding", scroller ? getComputedStyle(scroller).paddingBottom : "0px")
+      cardEl?.style.setProperty("--question-action-height", actionHeight + "px")
       const focusedText = !!typingEl && isTextEntry(document.activeElement) && typingEl.contains(document.activeElement)
       const next = questionActionsMode({
         eligible,
@@ -144,6 +161,7 @@ export function useQuestionActionsMode(
     window.addEventListener("resize", schedule, { passive: true })
     vv?.addEventListener("resize", schedule, { passive: true })
     vv?.addEventListener("scroll", schedule, { passive: true })
+    cardEl?.addEventListener("focusin", revealChoice)
     typingEl?.addEventListener("focusin", schedule)
     typingEl?.addEventListener("focusout", schedule)
 
@@ -163,6 +181,9 @@ export function useQuestionActionsMode(
       window.removeEventListener("resize", schedule)
       vv?.removeEventListener("resize", schedule)
       vv?.removeEventListener("scroll", schedule)
+      cardEl?.removeEventListener("focusin", revealChoice)
+      cardEl?.style.removeProperty("--question-action-height")
+      actionsEl.style.removeProperty("--question-scroll-padding")
       typingEl?.removeEventListener("focusin", schedule)
       typingEl?.removeEventListener("focusout", schedule)
       ro?.disconnect()

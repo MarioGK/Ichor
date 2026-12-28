@@ -182,9 +182,9 @@ export function benchmarkCases(tracker = "/adaptive-tracker"): BenchmarkCase[] {
       recommended: "Keep the full archived quest history visible beside the active workspace notes",
       labels: [
         "Keep the full archived quest history visible beside the active workspace notes",
-        "Group unresolved owner decisions by workspace with unread counters and timestamps",
+        "Group unfinished reading notes by bookshelf with unread counters and timestamps",
         "Preserve draft replies across offline reconnects and rapid tab switches on phones",
-        "Show the latest Angel verification summary above the remaining follow-up tasks",
+        "Show the latest reading journal summary above the remaining discussion topics",
       ],
       options: [
         {
@@ -192,15 +192,15 @@ export function benchmarkCases(tracker = "/adaptive-tracker"): BenchmarkCase[] {
           detail: "Shows every completed quest with full proof links and timestamps without clipping.",
         },
         {
-          label: "Group unresolved owner decisions by workspace with unread counters and timestamps",
+          label: "Group unfinished reading notes by bookshelf with unread counters and timestamps",
           detail: "Keeps urgent workspace prompts grouped together so nothing gets buried.",
         },
         {
           label: "Preserve draft replies across offline reconnects and rapid tab switches on phones",
-          detail: "Protects unfinished text and selected picks until the server confirms receipt.",
+          detail: "Keeps unfinished text and selected picks together while the reader is offline.",
         },
         {
-          label: "Show the latest Angel verification summary above the remaining follow-up tasks",
+          label: "Show the latest reading journal summary above the remaining discussion topics",
           detail: "Highlights the exact command output and screenshot path before the next round.",
         },
       ],
@@ -224,12 +224,12 @@ export function benchmarkCases(tracker = "/adaptive-tracker"): BenchmarkCase[] {
         {
           label: "Timeline report",
           detail: "Lists every state change in chronological order with exact timestamps and actors.",
-          sample: "<p><strong>Chronological log</strong></p><p>Tracks each planning turn, build attempt, and verification pass so regressions are easy to trace.</p>",
+          sample: "<p><strong>Chronological log</strong></p><p>Tracks each planning turn, chapter outline, and revision so regressions are easy to trace.</p>",
         },
         {
           label: "Checklist view",
-          detail: "Shows pass/fail criteria side by side with remaining blockers and owner approvals.",
-          sample: "<p><strong>Release readiness</strong></p><p>Verifies mobile touch targets, desktop split panes, and exact reply delivery before shipping.</p>",
+          detail: "Shows pass/fail criteria side by side with remaining chapters and reading notes.",
+          sample: "<p><strong>Reading progress</strong></p><p>Lists recent chapters, illustrated side notes, and the next reading group discussion topics.</p>",
         },
       ],
       expectStackedOnPhone: true,
@@ -240,7 +240,7 @@ export function benchmarkCases(tracker = "/adaptive-tracker"): BenchmarkCase[] {
       layout: "gallery",
       expectedRenderedLayout: "gallery",
       multi: false,
-      question: `Verify **inert** <em>HTML</em> safety <img src="${tracker}" onerror="window.adaptiveBad=1"><button id="forged">Fake choice</button><script>window.adaptiveBad=1</script>`,
+      question: `Which **card** <em>style</em> reads best? <img src="${tracker}" onerror="window.adaptiveBad=1"><button id="forged">Fake choice</button><script>window.adaptiveBad=1</script>`,
       recommended: "Safe card",
       labels: ["Safe card", "Clean split", "Quiet list", "Compact row"],
       options: [
@@ -274,7 +274,7 @@ export function benchmarkCases(tracker = "/adaptive-tracker"): BenchmarkCase[] {
         },
         {
           label: "Table map",
-          detail: "Aligned key-value entries",
+          detail: "Aligned table entries",
           sample: "<pre><code>const modes = {\n  phone:   2,\n  desktop: 3,\n}</code></pre>",
         },
       ],
@@ -287,7 +287,7 @@ export function benchmarkCases(tracker = "/adaptive-tracker"): BenchmarkCase[] {
       layout: "list",
       expectedRenderedLayout: "list",
       multi: false,
-      question: "Confirm **partial** <em>metadata</em> falls back cleanly.",
+      question: "Which **chapter** <em>name</em> fits best?",
       recommended: "Alpha",
       labels: ["Alpha", "Beta", "Gamma", "Delta"],
       options: [
@@ -322,6 +322,7 @@ export function benchmarkCases(tracker = "/adaptive-tracker"): BenchmarkCase[] {
 export function fixtureFingerprint(cases: readonly BenchmarkCase[]): string {
   const canonical = cases.map(c => ({
     id: c.id,
+    question: c.question.replace(/http:\/\/127\.0\.0\.1:\d+\/adaptive-tracker/g, "/adaptive-tracker"),
     layout: c.layout,
     expectedRenderedLayout: c.expectedRenderedLayout,
     multi: c.multi,

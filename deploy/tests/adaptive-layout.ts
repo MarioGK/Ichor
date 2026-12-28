@@ -7,12 +7,14 @@
  *   bun deploy/tests/adaptive-layout.ts --require-browser --engines chromium,webkit --capture=before
  *   bun deploy/tests/adaptive-layout.ts --require-browser --engines chromium,webkit --capture=after
  *
- * Zero new production imports: works on both pre-change and post-change checkouts
+ * Uses the same production choice filters on both pre-change and post-change checkouts
  * using only test helpers, existing selectors, and `[data-question-actions]` when present.
  */
 import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { godChoices } from "../../src/quick-answer.ts"
+import { questionLayout } from "../../src/question-options.ts"
 import type { Message, Quest, QuestionPart } from "../../src/types.ts"
 import type { PlanDraft, PlanReply } from "../../src/plan-draft.ts"
 import { byKey, project } from "../made-up.ts"
@@ -382,6 +384,11 @@ function runSelfTest() {
   const casesB = benchmarkCases("/adaptive-tracker")
   assert.equal(fixtureFingerprint(casesA), fixtureFingerprint(casesB), "fixture fingerprint must be deterministic")
 
+  for (const spec of casesA) {
+    if (spec.id !== "long-labels") makeGodMessage("self-test", spec, 1)
+    else assert.ok(spec.labels.every(label => label.length > 30), "quest fixture must exercise long labels")
+  }
+
   // Verify unique IDs and exact reuse of script(pageWish(1))
   const ids = new Set(casesA.map(c => c.id))
   assert.equal(ids.size, casesA.length, "benchmark case IDs must be unique")
@@ -592,7 +599,7 @@ async function tapElement(page: PageHandle, expr: string, opts: { scrollCenter?:
   const [x, y, mobile] = await page.eval<[number, number, boolean]>(`(()=>{
     const e=${expr}, r=e.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2
     const hit=document.elementFromPoint(x,y)
-    if(!hit || (hit!==e && !e.contains(hit) && !hit.contains(e))) {
+    if(!hit || (hit!==e && !e.contains(hit))) {
       throw Error('Covered: '+e.outerHTML.slice(0,120)+' by '+(hit?hit.outerHTML.slice(0,120):'null'))
     }
     return [Math.round(x), Math.round(y), innerWidth<600]
@@ -654,8 +661,12 @@ function buildSampleExpr(rootExpr: string, spec: BenchmarkCase): string {
     const group = root.querySelector('[data-question-options]');
     if (!group) throw Error("Missing [data-question-options]");
     const labels = ${json(spec.labels)};
+    if (group.querySelectorAll('[data-option-btn]').length !== labels.length) throw Error("Wrong option count for " + ${json(spec.id)});
     const buttons = labels.map(l => group.querySelector('[data-option-btn=' + JSON.stringify(l) + ']'));
     if (buttons.some(b => !b)) throw Error("Missing expected option buttons");
+    if (${json(spec.id)} === "partial-metadata" && group.querySelector('.gqopt-sample,.gqopt-swatch,.gqopt-compare-cell')) {
+      throw Error("Partial metadata leaked into the fallback list");
+    }
     const rootRect = root.getBoundingClientRect();
     const groupRect = group.getBoundingClientRect();
     const buttonRects = buttons.map(b => {
@@ -812,7 +823,7 @@ async function measureCase(
       const x = Math.min(innerWidth - 1, Math.max(1, r.left + r.width / 2));
       const y = Math.min(innerHeight - 1, Math.max(1, r.top + r.height / 2));
       const hit = document.elementFromPoint(x, y);
-      const ok = !!hit && (hit === el || el.contains(hit) || hit.contains(el));
+      const ok = !!hit && (hit === el || el.contains(hit));
       if (!ok) coveredDetails.push(name + ' covered by ' + (hit ? hit.tagName + '.' + String(hit.className) : 'null'));
       return ok;
     };
@@ -893,7 +904,7 @@ async function measureCase(
         const tr = tabbar && getComputedStyle(tabbar).display !== 'none' ? tabbar.getBoundingClientRect() : null;
         const lowerEdge = Math.min(innerHeight, sr.bottom, tr ? tr.top : innerHeight);
         const items = [...root.querySelectorAll('.gqopt-item, [data-option-btn]')];
-        const emptyBarObscuresChoices = items.some(el => {
+        const emptyBarObscuresChoices = pos === 'sticky' || pos === 'fixed' || items.some(el => {
           const r = el.getBoundingClientRect();
           return Math.min(br.bottom, r.bottom) - Math.max(br.top, r.top) > 2 &&
             Math.min(br.right, r.right) - Math.max(br.left, r.left) > 2;
@@ -913,6 +924,21 @@ async function measureCase(
         };
       })()`)
       details.push(emptyCheck.note)
+      const middle = spec.id === "short-comparisons-8" ? ["Reading 3"] : ["Cards", "Priority"]
+      for (const label of middle) {
+        const choice = btnExpr(label)
+        const ownsCenter = await page.eval<boolean>(`(() => {
+          const c = ${choice}, r = c.getBoundingClientRect();
+          const y = r.top + r.height / 2;
+          const port = c.closest('.ib-page, .chat');
+          if (y >= port.getBoundingClientRect().bottom) c.scrollIntoView({block: 'center', behavior: 'instant'});
+          const box = c.getBoundingClientRect();
+          return c.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+        })()`)
+        if (!ownsCenter) hitTesting.coveredDetails.push("Empty bar: " + label)
+      }
+      await page.eval(`(${rootExpr}).scrollIntoView({ block: 'start', behavior: 'instant' })`)
+      await waitSettled(page)
 
       // 2. Tap top choice and check active bar reachability, lower scroll edge meeting, and middle choice hit points
       await tapElement(page, btnExpr(firstLabel), { scrollCenter: false })
@@ -931,6 +957,7 @@ async function measureCase(
         middleChoiceHitsSend: boolean
         selectedCount: number
         edgeNote: string
+        boundaryLabels: string[]
       }>(`(() => {
         const root = ${rootExpr};
         const bar = root.querySelector(${json(actionSel)});
@@ -941,7 +968,7 @@ async function measureCase(
             present: false, usesDataQuestionActions: false, position: '', reachable: false,
             obscuresChoices: false, obscuresNextCard: false, obscuresComposer: false,
             activeBarGapToScrollEdgePx: 0, activeBarSliverBelow: false, middleChoiceHitsSend: false,
-            selectedCount: pressed, edgeNote: 'missing-bar',
+            selectedCount: pressed, edgeNote: 'missing-bar', boundaryLabels: [],
           };
         }
         const br = bar.getBoundingClientRect();
@@ -955,53 +982,43 @@ async function measureCase(
 
         const inView = sr.width > 0 && sr.height > 0 && sr.top >= 0 && sr.bottom <= lowerEdge + 1.5 && sr.left >= 0 && sr.right <= innerWidth + 1;
         const hit = inView ? document.elementFromPoint(sr.left + sr.width / 2, sr.top + sr.height / 2) : null;
-        const reachable = inView && !!hit && (hit === send || send.contains(hit) || hit.contains(send));
+        const count = bar.querySelector('[role=status]');
+        const reachable = !send.disabled && count?.textContent === pressed + ' selected' &&
+          count.getClientRects().length > 0 && inView && !!hit && (hit === send || send.contains(hit));
 
         const choices = [...root.querySelectorAll('[data-option-btn]')];
         const items = [...root.querySelectorAll('.gqopt-item, [data-option-btn]')];
-        const obscuresChoices = choices.some(c => {
-          const cr = c.getBoundingClientRect();
-          const overlapY = Math.min(br.bottom, cr.bottom) - Math.max(br.top, cr.top);
-          const overlapX = Math.min(br.right, cr.right) - Math.max(br.left, cr.left);
-          return overlapY > 2 && overlapX > 2 && cr.top < br.top - 2;
-        });
-
-        // Check if active sticky bar meets the real lower scroll edge with no option sliver peeking underneath
-        const hasOptionBelowBar = items.some(el => {
-          const r = el.getBoundingClientRect();
-          return r.bottom > br.bottom + 2 && r.top < lowerEdge - 2;
-        });
-        const isPinned = (pos === 'sticky' || pos === 'fixed') && hasOptionBelowBar;
-        const activeBarGapToScrollEdgePx = isPinned ? Math.max(0, Math.round((lowerEdge - br.bottom) * 10) / 10) : 0;
-        const activeBarSliverBelow = isPinned && activeBarGapToScrollEdgePx > 4;
-
-        // Check actual middle hit points of visible choices (e.g. Cards, Priority, Reading 3) so none hit Send/bar
+        // Only an edge-aligned sticky row can define the bottom of the
+        // visible answers. Probe the visible part of every intersecting row,
+        // then reveal and hit-test the complete buttons below.
+        let obscuresChoices = false;
         let middleChoiceHitsSend = false;
+        const boundaryLabels = [];
         for (const c of choices) {
           const cr = c.getBoundingClientRect();
-          const cy = cr.top + cr.height / 2;
-          const cx = cr.left + cr.width / 2;
-          if (cy > 1 && cy < lowerEdge - 1 && cx > 1 && cx < innerWidth - 1) {
-            const h = document.elementFromPoint(cx, cy);
-            if (h && (h === bar || bar.contains(h) || h === send || send.contains(h))) {
-              middleChoiceHitsSend = true;
-              break;
+          const cx = cr.left + cr.width / 2, cy = cr.top + cr.height / 2;
+          if (cy > 0 && cy < lowerEdge) {
+            const hit = document.elementFromPoint(cx, cy);
+            if (hit && bar.contains(hit)) {
+              boundaryLabels.push(c.dataset.optionBtn);
+              if (cy < br.top || cy >= br.bottom) middleChoiceHitsSend = true;
             }
           }
-        }
-        // Also verify keyboard focus on a middle choice does not leave its center under the action bar
-        if (choices.length >= 3) {
-          const midChoice = choices[Math.floor(choices.length / 2)];
-          midChoice.focus();
-          const cr = midChoice.getBoundingClientRect();
-          const cy = cr.top + cr.height / 2;
-          const cx = cr.left + cr.width / 2;
-          const hit = document.elementFromPoint(cx, cy);
-          if (document.activeElement !== midChoice || !hit || !midChoice.contains(hit)) {
-            middleChoiceHitsSend = true;
+          if (cr.bottom <= br.top || cr.top >= br.bottom) continue;
+          if (pos !== 'sticky' || Math.abs(br.bottom - lowerEdge) > 2) obscuresChoices = true;
+          if (cr.top < br.top - 2) {
+            const hit = document.elementFromPoint(cr.left + cr.width / 2, (cr.top + br.top) / 2);
+            if (!c.contains(hit)) middleChoiceHitsSend = true;
           }
         }
 
+        // Check if active sticky bar meets the real lower scroll edge with no option sliver peeking underneath
+        const hasOptionBelowBar = items.some(el => el.getBoundingClientRect().bottom > br.bottom + 2);
+        const isPinned = (pos === 'sticky' || pos === 'fixed') && hasOptionBelowBar;
+        const activeBarGapToScrollEdgePx = isPinned ? Math.max(0, Math.round((lowerEdge - br.bottom) * 10) / 10) : 0;
+        const activeBarSliverBelow = isPinned && activeBarGapToScrollEdgePx > 1;
+
+        // Check containment before moving focus (which can scroll the card).
         const rootRect = root.getBoundingClientRect();
         let obscuresNextCard = br.bottom > rootRect.bottom + 2 || br.top < rootRect.top - 2;
         const nextCard = ${ctx.nextCardExpr ?? "null"};
@@ -1012,7 +1029,6 @@ async function measureCase(
             obscuresNextCard = true;
           }
         }
-
         let obscuresComposer = false;
         const composer = ${ctx.composerExpr ?? "null"};
         if (composer) {
@@ -1035,10 +1051,40 @@ async function measureCase(
           activeBarSliverBelow,
           middleChoiceHitsSend,
           selectedCount: pressed,
+          boundaryLabels,
           edgeNote: 'active-pos=' + pos + ' y=' + Math.round(br.top) + '..' + Math.round(br.bottom) + ' edge=' + Math.round(lowerEdge) + ' gap=' + activeBarGapToScrollEdgePx,
         };
       })()`)
-      details.push(topCheck.edgeNote)
+      details.push(topCheck.edgeNote, "Choices at scroll boundary: " + topCheck.boundaryLabels.join(", "))
+      const saveState = async (state: string) =>
+        saveShot(ctx.shotPath.replace(/\.png$/, "-" + state + ".png"), await capturePng(page))
+      await saveState("selected-top")
+
+      // Focus in reading order without pre-scrolling. Even an option that
+      // started directly under Send must become independently tappable.
+      for (const label of spec.labels.slice(1, -1)) {
+        const choice = btnExpr(label)
+        await page.eval(`(${choice}).focus()`)
+        await waitSettled(page)
+        const ownsCenter = await page.eval<boolean>(`(() => {
+          const c = ${choice}, r = c.getBoundingClientRect();
+          const bar = (${rootExpr}).querySelector(${json(actionSel)});
+          return document.activeElement === c && c.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+            && r.bottom <= bar.getBoundingClientRect().top + 1;
+        })()`)
+        if (!ownsCenter) {
+          topCheck.middleChoiceHitsSend = true
+          details.push("Covered focus: " + label)
+          continue // Never dispatch a tap to a covered coordinate.
+        }
+        if (!middle.includes(label) && !topCheck.boundaryLabels.includes(label)) continue
+        await saveState("focus-" + label.replaceAll(" ", "-"))
+        for (const selected of [true, false]) {
+          await tapElement(page, choice, { scrollCenter: false })
+          await page.waitFor(`(${choice})?.getAttribute("aria-pressed") === "${selected}" &&
+            (${btnExpr(firstLabel)})?.getAttribute("aria-pressed") === "true"`, "middle toggle " + label)
+        }
+      }
 
       // Scroll to bottom choice, tap it, and check Send reachability WITHOUT auto-centering Send!
       await page.eval(`(${btnExpr(lastLabel)}).scrollIntoView({ block: 'center', behavior: 'instant' })`)
@@ -1055,13 +1101,17 @@ async function measureCase(
         const sr = send.getBoundingClientRect();
         const inView = sr.width > 0 && sr.height > 0 && sr.top >= 0 && sr.bottom <= innerHeight + 1;
         const hit = inView ? document.elementFromPoint(sr.left + sr.width / 2, sr.top + sr.height / 2) : null;
-        const reachable = inView && !!hit && (hit === send || send.contains(hit) || hit.contains(send));
+        const count = bar.querySelector('[role=status]');
+        const reachable = !send.disabled && count?.textContent === pressed + ' selected' &&
+          count.getClientRects().length > 0 && inView && !!hit && (hit === send || send.contains(hit));
         const lastBtn = ${btnExpr(lastLabel)};
         const lr = lastBtn.getBoundingClientRect();
         const obscuresChoices = Math.min(br.bottom, lr.bottom) - Math.max(br.top, lr.top) > 2 &&
           Math.min(br.right, lr.right) - Math.max(br.left, lr.left) > 2;
         return { reachable, obscuresChoices, selectedCount: pressed };
       })()`)
+
+      await saveState("selected-bottom")
 
       // Open custom reply if collapsed, focus textarea, simulate virtual keyboard, and verify sticky release
       let releasedOnTyping = true
@@ -1097,6 +1147,7 @@ async function measureCase(
           const released = pos !== 'sticky' && !overlapsTa;
           return { released, taVisible, note: 'pos=' + pos + ' overlapsTa=' + overlapsTa };
         })()`)
+        await saveState("keyboard")
         releasedOnTyping = kbState.released
         textareaVisibleWithKeyboard = kbState.taVisible
         details.push(`simulated-keyboard(420px): ${kbState.note}`)
@@ -1197,6 +1248,10 @@ function makeGodMessage(id: string, spec: BenchmarkCase, at: number): Message {
   const text = spec.recommended
     ? `${spec.question}\nRecommended: ${spec.recommended}`
     : spec.question
+  const offered = godChoices(text, { answers: spec.labels, options: spec.options, multi: spec.multi })
+  assert.deepEqual(offered.answers, spec.labels, spec.id + ": God quick answers changed")
+  assert.equal(!!offered.multi, spec.multi, spec.id + ": multi flag changed")
+  assert.equal(questionLayout(offered.options ?? []), spec.expectedRenderedLayout, spec.id + ": filtered layout")
   return {
     id,
     project: project.id,
@@ -1366,13 +1421,16 @@ async function runEngine(
             const spec = byId.get(id)!
             clearBenchMessages()
             const msgId = `bench-msg-${id}-${width}`
-            app.ts.seed("message", makeGodMessage(msgId, spec, Date.now()))
+            clearBenchQuests()
+            const quest = id === "long-labels"
+            if (quest) app.ts.seed("quest", makeQuestWithCase("bench-long", msgId, spec, Date.now()))
+            else app.ts.seed("message", makeGodMessage(msgId, spec, Date.now()))
             await open("#inbox")
             if (opts.simulatedZoom) {
               await page.eval(`document.documentElement.style.fontSize = '125%'`)
               await waitSettled(page)
             }
-            const rootExpr = inboxExpr(msgId)
+            const rootExpr = quest ? questionExpr(msgId, '.ib-list .ib-item[data-quest="bench-long"] ') : inboxExpr(msgId)
             await waitForInbox(page, `${panel}/${id}`, rootExpr)
             const m = await measureCase(page, rootExpr, spec, {
               width,
@@ -1388,6 +1446,7 @@ async function runEngine(
             failures.push(...evaluateCaseAssertions(m, spec))
           }
           clearBenchMessages()
+          clearBenchQuests()
         }
 
         // 1. 360x780 phone touch — full case matrix on single-card Inbox (matches reviewed 360x780 Chrome check)
@@ -1462,7 +1521,7 @@ async function runEngine(
           const firstLabel = spec.labels[0]!
           await tapElement(page, optionBtnExpr(rootExpr, lastLabel))
           await tapElement(page, optionBtnExpr(rootExpr, firstLabel))
-          await tapElement(page, `(${rootExpr}).querySelector('[aria-label="Send selected answers"]')`)
+          await tapElement(page, `(${rootExpr}).querySelector('[aria-label="Send selected answers"]')`, { scrollCenter: captureMode === "before" })
           const expected = `${firstLabel}, ${lastLabel}`
           await eventually("chat multi reply", () =>
             app.ts.docs<Message>("message").some(msg => msg.from === "you" && msg.re?.message === msgId))
@@ -1534,6 +1593,8 @@ async function runEngine(
             panel: "inbox-split",
             shotPath: shotPath(1440, "inbox-split", "short-comparisons-8"),
             captureMode,
+            testStickyAndKeyboard: true,
+            nextCardExpr: gallery,
           })
           measurements.push(m1, m2)
           failures.push(...evaluateCaseAssertions(m1, s1), ...evaluateCaseAssertions(m2, s2))
