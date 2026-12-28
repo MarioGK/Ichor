@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { insufficientHeroEvidence } from "./hero-method.ts"
 import { library, status } from "./home.ts"
 import { validateMethod, type SkillDraft, type SkillSource } from "./skill-method.ts"
 import { publishMethod } from "./skills.ts"
@@ -68,7 +69,10 @@ async function operate(input: Request, generate: () => Method): Promise<SkillDra
   if (action === "open" && !draft) {
     let method: Method
     try { method = checked(generate()) }
-    catch { throw new Error("There is too little safe evidence. Choose a better documented delivery.") }
+    catch {
+      throw new Error(source.kind === "hero" ? insufficientHeroEvidence
+        : "There is too little safe evidence. Choose a better documented delivery.")
+    }
     return write(path, { draft: { source, ...method, revision: randomUUID(), status: "draft" } })
   }
   if (!draft || (action !== "open" && !(action === "cancel" && !revision) && revision !== draft.revision)) {
