@@ -155,6 +155,7 @@ export const workspaceCases: AdminCase[] = [
   } },
   projectCase("setting.god.general.name", "Renamed", p => p.name),
   projectCase("setting.god.general.url", "https://example.org/repo.git", p => p.url),
+  projectCase("setting.god.general.repos", [{ id: "docs", name: "Docs", url: "https://example.org/docs.git", branch: "main" }], p => p.repos ?? []),
   projectCase("setting.god.general.branch", "next", p => p.branch),
   projectCase("setting.god.live.site", "https://example.org/health", p => p.live),
   projectCase("setting.god.models.voiceDelivery", { model: astra, mode: "transcript" }, p => p.voiceDelivery?.[astra], "transcript"),

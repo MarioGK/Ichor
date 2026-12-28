@@ -201,20 +201,25 @@ export function watchRental(server: string) {
     (s.on || !!s.rented.drain) && !s.agent?.revoked
 }
 
-export function sendFrame(conn: Conn, msg: object) {
-  try { conn.ws.send(JSON.stringify(msg)) } catch {}
+export function sendFrame(conn: Conn, msg: object): boolean {
+  try { return conn.ws.send(JSON.stringify(msg)) > 0 } catch { return false }
 }
 
 export function pumpOutbound(conn: Conn, o: OutboundCmd) {
   while (o.nextSeq < o.parts && o.inFlight.size < WINDOW) {
     const seq = o.nextSeq++
     o.inFlight.add(seq)
+    const sent = sendFrame(conn, { t: "run.part", id: o.id, seq, d: o.b64.slice(seq * CHUNK, (seq + 1) * CHUNK) })
+    if (!sent) {
+      o.inFlight.delete(seq)
+      o.nextSeq = seq
+      return
+    }
     if (o.nextSeq >= o.parts) {
       o.sentAll = true
       // Keep this beyond socket replacement, even if the final acknowledgement is lost.
       const p = pending.get(o.id)
       if (p) p.sentAll = true
     }
-    sendFrame(conn, { t: "run.part", id: o.id, seq, d: o.b64.slice(seq * CHUNK, (seq + 1) * CHUNK) })
   }
 }

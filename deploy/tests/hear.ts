@@ -126,6 +126,107 @@ try {
   db.transaction(() => { run("e1", 2, "running"); item("e1", 3, "user_message", "More") })()
   ok("the new turn is heard", await until(() => hear.word(S)?.state === "busy" && hear.word(S)?.runs === 2) >= 0)
 
+  // A malformed or non-object line must not throw or reset liveness.
+  const dummyLine = { server: "here", last: 123, open: true, proven: true, wrong: 0, send() {}, end() {} }
+  let tookMalformed = true
+  try {
+    hear.take("here", dummyLine, "{not-json")
+    hear.take("here", dummyLine, "null")
+    hear.take("here", dummyLine, '"str"')
+  } catch { tookMalformed = false }
+  ok("malformed and non-object lines are ignored safely", tookMalformed && dummyLine.last === 123)
+
+  // A done -> busy race with fresh updatedAt does not distrust the server; stale updatedAt does.
+  const R = thread("race")
+  run("race", 1, "completed"); item("race", 1, "assistant_message", "Finished"); hear.heard(R)
+  await until(() => hear.word(R)?.state === "done")
+  const raceBefore = hear.word(R)!
+  const beforeQuiet = get("server", "here")?.quiet
+  hear.compare(R, raceBefore, { state: "busy", text: "Finished", runCount: 2, updatedAt: new Date().toISOString() })
+  hear.compare(R, raceBefore, { state: "busy", text: "Finished", runCount: 2, updatedAt: new Date().toISOString() })
+  ok("fresh done->busy transition race does not distrust the server", get("server", "here")?.quiet === beforeQuiet)
+
+  // CHECK_MS expiry on cached done entries.
+  const realNow = Date.now
+  const exp = thread("exp")
+  run("exp", 1, "completed"); item("exp", 1, "assistant_message", "Cached"); hear.heard(exp)
+  await until(() => hear.word(exp)?.state === "done")
+  ok("fresh cached done entry is trusted", hear.heard(exp)?.state === "done")
+  Date.now = () => realNow() + 5 * 60_000 + 1
+  try {
+    ok("cached done entry expires after CHECK_MS", hear.heard(exp) === undefined)
+  } finally {
+    Date.now = realNow
+  }
+
+  // Python helper guards: None/invalid JSON payloads, locked DB retry, and HTTPConnection close in finally.
+  const pyCheck = Bun.spawnSync(["python3", "-I", "-c", `
+import sqlite3, json, time, http.client, io, sys
+src = open("src/hear.py").read()
+ns = {"__name__": "test_hear"}
+exec(src.split("try:\\n    main()")[0], ns)
+
+# 1. None / invalid JSON payloads in turn_items and provider_threads.
+db = sqlite3.connect(":memory:")
+P = ns["P"]
+db.execute(f"CREATE TABLE {P}runs (run_id TEXT PRIMARY KEY, thread_id TEXT, ordinal INTEGER, status TEXT)")
+db.execute(f"CREATE TABLE {P}runtime_requests (id TEXT, thread_id TEXT, status TEXT)")
+db.execute(f"CREATE TABLE {P}provider_threads (id TEXT, thread_id TEXT, payload_json TEXT)")
+db.execute(f"CREATE TABLE {P}turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT, ordinal INTEGER, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT)")
+db.execute(f"INSERT INTO {P}runs VALUES ('r1', 't1', 1, 'completed')")
+db.execute(f"INSERT INTO {P}provider_threads VALUES ('p1', 't1', NULL)")
+db.execute(f"INSERT INTO {P}provider_threads VALUES ('p2', 't1', '{{bad')")
+db.execute(f"INSERT INTO {P}turn_items VALUES ('i1', 't1', 1, 'assistant_message', 'completed', 'u1', NULL)")
+db.execute(f"INSERT INTO {P}turn_items VALUES ('i2', 't1', 2, 'assistant_message', 'completed', 'u2', '{{bad')")
+th = ns["Threads"].__new__(ns["Threads"])
+th.db = db
+assert th.text("i1") == ""
+assert th.text("i2") == ""
+assert th.look("t1") == ("done", 1)
+
+# 2. knock() closes HTTPConnection in finally even when request raises OSError.
+closed = []
+class FakeConn:
+    def __init__(self, *a, **kw): pass
+    def request(self, *a): raise OSError("boom")
+    def close(self): closed.append(True)
+ns["http"].client.HTTPConnection = FakeConn
+ns["runtime"] = lambda: ("v", "s", 1)
+def stop_sleep(_): raise KeyboardInterrupt()
+ns["time"].sleep = stop_sleep
+try:
+    ns["knock"]()
+except KeyboardInterrupt:
+    pass
+assert closed == [True], f"expected close on error, got {closed}"
+
+# 3. database is locked in main() retries instead of crashing.
+calls = {"n": 0, "told": 0}
+class FakeThreads:
+    def version(self):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return 1
+ns["os"].path.exists = lambda _: True
+ns["Threads"] = FakeThreads
+ns["tell"] = lambda threads, name, w: calls.__setitem__("told", calls["told"] + 1)
+class FakeThread:
+    def __init__(self, *a, **kw): pass
+    def start(self): pass
+ns["threading"].Thread = FakeThread
+ns["ticks"] = lambda: (0, 0)
+ns["time"].sleep = lambda _: None
+ns["select"].select = lambda *a: ([0], [], [])
+reads = [b'{"id":"t1","n":1}\\n', b'\\n', b'']
+ns["os"].read = lambda fd, n: reads.pop(0) if reads else b''
+ns["out"] = lambda x: None
+ns["main"]()
+assert calls["n"] >= 2 and calls["told"] == 1, f"expected retry after lock, got {calls}"
+print("PY_OK")
+`], { cwd: join(import.meta.dir, "../..") })
+  ok("hear.py guards None/invalid JSON, closes HTTPConnection, and retries locked DB", pyCheck.exitCode === 0 && pyCheck.stdout.toString().includes("PY_OK"), pyCheck.stderr.toString())
+
   // What T3 Code shows is different from what is heard: it is not believed any more, and the server says so.
   for (const id of ["w1", "w2"]) {
     const W = thread(id)

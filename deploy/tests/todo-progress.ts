@@ -11,7 +11,7 @@ process.env.ICHOR_DEV = "1"
 try {
   const god = await import("../../src/god.ts")
   const { save, get, all, listen } = await import("../../src/store.ts")
-  const { applyGodTodos, todosDue, setOwnerTodo, clearHeardTodoNews } = await import("../../src/todos.ts")
+  const { applyGodTodos, todosDue, setOwnerTodo, clearHeardTodoNews } = await import("../legacy-todos.ts")
   const owner = save("user", { id: "owner", name: "Alex", email: "a@test.invalid", role: "owner", at: 1 })
   const models = { god: "a/b:medium", leader: "a/b:high", party: "a/b:medium", judge: "a/b:high", helper: "a/b:low" }
   const workspace = (id: string) => save("project", { id, name: id, url: "https://example.invalid/test.git",

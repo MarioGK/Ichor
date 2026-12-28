@@ -9,7 +9,7 @@ export type Write = Readonly<{
   id: string
   rev: number
   json: string | null
-  newer?: (data: Record<string, unknown>) => void
+  newer?: (data: Record<string, unknown>, updatedAt?: string) => void
 }>
 type Slot = {
   current: Write
@@ -27,11 +27,13 @@ type Failure = Pick<SdkError, "kind" | "status" | "retryable" | "outcomeUnknown"
 type Remote = { data: Record<string, unknown>; updatedAt: string } | null
 export type Storage = {
   version?(key: string, base: number): string | undefined
+  seedVersion?(key: string, rev: number, updatedAt: string): void
   read(row: Write): Promise<{ value: Remote } | { error: Failure }>
   send(rows: Write[], guard?: string | null): Promise<Failure | undefined>
 }
-const request = { timeoutMs: 3000, maxAttempts: 1 }
-export const freshRead = { ...request, cache: "no-store", headers: {} } as const
+const readRequest = { timeoutMs: 3000, maxAttempts: 1 }
+const writeRequest = { timeoutMs: 6000, maxAttempts: 1 }
+export const freshRead = { ...readRequest, cache: "no-store", headers: {} } as const
 export const missing = (e: SdkError) => e.status === 404 && (e.code === "not_found" || e.code === "document_not_found")
 const unknown: Failure = { kind: "network", status: null, outcomeUnknown: true }
 const conflict: Failure = { kind: "http", status: 412 }
@@ -65,14 +67,33 @@ function failureClass(error: Failure) {
 export function terraStorage(db: DatabaseClient): Storage {
   // Reuse only a receipt for the exact local base. The server still checks
   // the version atomically, and recovery always reads the current document.
+  const MAX_VERSIONS = 4096
   const versions = new Map<string, { rev: number; at: string }>()
+  function setVersion(key: string, rev: number, at: string) {
+    versions.delete(key)
+    if (versions.size >= MAX_VERSIONS) versions.delete(versions.keys().next().value!)
+    versions.set(key, { rev, at })
+  }
   return {
     version(key, base) {
       const v = versions.get(key)
-      return v?.rev === base ? v.at : undefined
+      if (v?.rev !== base) return undefined
+      versions.delete(key)
+      versions.set(key, v)
+      return v.at
+    },
+    seedVersion(key, rev, updatedAt) {
+      if (!updatedAt || !Number.isSafeInteger(rev) || rev <= 0) return
+      const prev = versions.get(key)
+      if (prev && prev.rev > rev) return
+      setVersion(key, rev, updatedAt)
     },
     async read(row) {
-      const r = await db.collection(row.collection).get(row.id, freshRead)
+      let r = await db.collection(row.collection).get(row.id, freshRead)
+      if (!r.ok && failureClass(r.error) === "network_reset") {
+        await Bun.sleep(30)
+        r = await db.collection(row.collection).get(row.id, freshRead)
+      }
       if (!r.ok) return missing(r.error) ? { value: null } : { error: r.error }
       if (r.data.id !== row.id || !r.data.updatedAt || !r.data.data) return { error: unknown }
       return { value: r.data }
@@ -83,25 +104,22 @@ export function terraStorage(db: DatabaseClient): Storage {
       if (first.json === null) {
         if (!guard) return conflict
         versions.delete(first.key)
-        const r = await collection.delete(first.id, { ...request, expectedUpdatedAt: guard })
+        const r = await collection.delete(first.id, { ...writeRequest, expectedUpdatedAt: guard })
         if (!r.ok) return missing(r.error) ? undefined : r.error
         return r.data.deleted && r.data.id === first.id ? undefined : unknown
       }
       if (typeof guard === "string") {
-        const r = await collection.upsert(first.id, JSON.parse(first.json), { ...request, expectedUpdatedAt: guard })
+        const r = await collection.upsert(first.id, JSON.parse(first.json), { ...writeRequest, expectedUpdatedAt: guard })
         if (!r.ok) return r.error
         if (r.data.id !== first.id || !matches(first, r.data)) return unknown
-        if (r.data.updatedAt) {
-          if (versions.size >= 2048) versions.delete(versions.keys().next().value!)
-          versions.set(first.key, { rev: first.rev, at: r.data.updatedAt })
-        }
+        if (r.data.updatedAt) setVersion(first.key, first.rev, r.data.updatedAt)
         return undefined
       }
       const r = await db.transaction(tx => {
         for (const row of rows) {
           tx.create(row.collection, JSON.parse(row.json!), { id: row.id })
         }
-      }, { ...request, returnDocuments: false })
+      }, { ...writeRequest, returnDocuments: false })
       if (!r.ok) return r.error
       return confirmed(r.data, rows, "Create") ? undefined : unknown
     },
@@ -259,7 +277,7 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       const rev = remote?.data.rev
       if (remote && row.newer && typeof rev === "number" && Number.isSafeInteger(rev) && rev > row.rev) {
         slots.delete(row.key)
-        row.newer(remote.data)
+        row.newer(remote.data, remote.updatedAt)
         return
       }
       // Only the known base or our own unacknowledged predecessor can

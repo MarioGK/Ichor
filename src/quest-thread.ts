@@ -111,7 +111,7 @@ export async function settleFinishedQuestThreads(questId: string, snapshotNow = 
         const listed = inventories.get(server.id)
         if (!listed?.some(row => row?.threadId === id && !row.settled)) continue
         await release(questId, id, initial, snapshotNow, p, server, listed)
-      } catch { console.warn("Could not verify finished quest thread", questId, server.id, id) }
+      } catch (e) { console.warn("Could not verify finished quest thread", questId, server.id, id, hide(String(e)).slice(0, 200)) }
     }
   })
 }
