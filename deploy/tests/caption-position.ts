@@ -303,8 +303,12 @@ function captionSettled(mode: "folded" | "card" | "flag" | "details") {
   return `(() => {
     const el = document.querySelector("[data-god-caption=${mode}]")
     if (!el) return false
-    const { opacity, transform } = getComputedStyle(el)
-    if (opacity !== "1" || (transform !== "none" && !new DOMMatrix(transform).isIdentity)) return false
+    const parts = "${mode}" === "flag" ? [el, el.querySelector(".god-cap-body")] : [el]
+    for (const part of parts) {
+      if (!part) return false
+      const { opacity, transform } = getComputedStyle(part)
+      if (opacity !== "1" || (transform !== "none" && !new DOMMatrix(transform).isIdentity)) return false
+    }
     if ("${mode}" !== "folded") return true
     const head = el.closest(".gchat-head")?.getBoundingClientRect()
     const box = el.getBoundingClientRect()

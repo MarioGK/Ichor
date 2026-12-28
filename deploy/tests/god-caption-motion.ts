@@ -59,6 +59,7 @@ function fixture(peak: number) {
   const page = {
     samples: [], captionMotion: [] as { occurrence: number; samples: unknown[] }[],
     sampleCaptionMotion: (_phase: string) => false,
+    captionPlaying: (_id: string, _kind: string) => false,
     sample: () => ({ tx: animation.currentTime === 0 ? 105 : animation.currentTime === 286 ? peak : 0, ty: 0, scale: 1 }),
   }
   const inject = new Function("window", "document", "MutationObserver", "requestAnimationFrame",
@@ -75,6 +76,12 @@ function fixture(peak: number) {
   animation = { ...animation, playState: "running", currentTime: 0 }
   current = { ...node }
   observe()
+  // No rAF callbacks. Require natural progress on this occurrence, never
+  // the synchronous keyframe sweep or playback from the previous node.
+  assert.equal(page.captionPlaying("one","flag"), false)
+  animation.currentTime = 25
+  assert.equal(page.captionPlaying("one","flag-out"), false)
+  assert.equal(page.captionPlaying("one","flag"), true)
   page.sampleCaptionMotion("settled")
   assert.deepEqual(page.captionMotion.map(e => e.occurrence), [1, 2])
   assert.doesNotThrow(() => JSON.stringify(page.captionMotion))

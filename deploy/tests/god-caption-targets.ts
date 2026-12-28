@@ -335,9 +335,9 @@ async function runViewport(page: Page, vp: { width: number; height: number; mobi
     await page.waitFor('!!document.querySelector("[data-god-caption=flag]")', { label: `${tag} flag shown`, timeout: 6000 })
     await page.eval(`(() => {
       const el = document.querySelector("[data-god-caption=flag]")
-      if (el) for (const a of el.getAnimations()) a.finish()
+      if (el) for (const a of el.getAnimations({ subtree: true })) a.finish()
     })()`)
-    await page.waitFor('(() => { const el = document.querySelector("[data-god-caption=flag]"); if (!el) return false; const { opacity, transform } = getComputedStyle(el); return opacity === "1" && (transform === "none" || new DOMMatrix(transform).isIdentity) })()', { label: `${tag} flag settled`, timeout: 3000 })
+    await page.waitFor('(() => { const el = document.querySelector("[data-god-caption=flag] .god-cap-body"); if (!el) return false; const { opacity, transform } = getComputedStyle(el); return opacity === "1" && (transform === "none" || new DOMMatrix(transform).isIdentity) })()', { label: `${tag} flag settled`, timeout: 3000 })
     assertTargets(await page.eval<TargetReport>(SAMPLE_EXPR(true)), `${tag} flag settled`, { checkHit: true, checkClearance: true })
     await checkPressedDismiss(page, `${tag} flag settled`, { checkClearance: true })
     await page.eval('document.querySelector("[data-god-caption-dismiss]")?.click()')

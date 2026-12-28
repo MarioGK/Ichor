@@ -222,7 +222,9 @@ const observer = String.raw`(() => {
   const fits = (${captionTextFits})
   const sample = () => {
     const a = one('[data-god-caption]'), ta = one('.gchat .write textarea')
-    const s = a && getComputedStyle(a), m = new DOMMatrix(s && s.transform !== 'none' ? s.transform : undefined)
+    const sliding = a?.matches('[data-god-caption=flag]:not([data-exiting],[data-swiping])')
+    const s = a && getComputedStyle(sliding ? a.querySelector('.god-cap-body') : a)
+    const m = new DOMMatrix(s && s.transform !== 'none' ? s.transform : undefined)
     const stray = [...document.querySelectorAll('.effect-words,.effect-live-status,[data-effect-caption],.effect-scene strong,[data-effect-text]')]
       .filter(e=>!e.closest('[data-god-caption]') && visible(e) && (e.textContent.trim() || e.dataset.title))
       .map(e=>[e.className,e.textContent,e.dataset.title,rect(e)])
@@ -237,7 +239,7 @@ const observer = String.raw`(() => {
       body:a && getComputedStyle(a.querySelector('.god-cap-body')).opacity,
       bodyTop:a && rect(a.querySelector('.god-cap-body')).y-rect(a).y,
       count:document.querySelectorAll('[data-god-caption]').length, mode:a?.dataset.godCaption, moment:a?.dataset.moment,
-      id:a?.dataset.quest, words:a?.innerText, painted:visible(a), r:rect(a), opacity:s && +s.opacity,
+      sliding, id:a?.dataset.quest, words:a?.innerText, painted:visible(a), r:rect(a), opacity:s && +s.opacity,
       tx:m.e,ty:m.f,scale:m.a, compact:a?.hasAttribute('data-compact'), crowded:a?.hasAttribute('data-crowded'),
       animation:s?.animationName, duration:s?.animationDuration, headline:text(headline), title:text(title),
       portrait:box('.god-cap-portrait'), line:box('[data-god-caption-countdown]'),
@@ -258,7 +260,7 @@ type Label = { value: string; visible: boolean; size: number; weight: number; fi
 type Frame = {
   ms: number; art?: string; phase: string; stray: unknown[]; count: number; mode?: string; moment?: string; id?: string
   words?: string; painted: boolean; r?: Box; opacity: number; tx: number; ty: number; scale: number
-  icon: boolean; number?: Label; sparks?: string; body?: string; bodyTop?: number
+  sliding?: boolean; icon: boolean; number?: Label; sparks?: string; body?: string; bodyTop?: number
   animation?: string; duration?: string; crowded?: boolean; compact?: boolean
   headline?: Label; title?: Label; portrait?: Box; line?: Box
   toggle?: Box & { clear: boolean }; close?: Box & { clear: boolean }
@@ -355,7 +357,8 @@ function evidence(page: PageHandle, width: number, name: string) {
     writeFileSync(join(shots, file), png)
     pictures.push({ file, frame: f, pixels: report })
     if (analyze) {
-      check(report.width === width && report.close?.range > 35, "missing × pixels or wrong viewport")
+      check(report.width === width, "wrong viewport width")
+      check(report.close?.range > 35 && report.close?.bright >= 10, "missing × pixels")
       if (f.mode === "card") {
         check(report.portrait?.colors >= 4 && report.portrait?.range > 55 && report.portrait?.bright >= 15, "blank portrait")
         if (f.moment === "posted") check(report.portrait?.chroma > 100, "missing colored workspace character")
@@ -372,6 +375,9 @@ function evidence(page: PageHandle, width: number, name: string) {
     check(trace.length && pictures.length && motion.length,"missing frame or motion evidence")
     check(trace.every(frame => frame.mode !== "card" ||
       [frame.close,frame.toggle].every(t => t && t.w >= 44 && t.h >= 44)),"card controls below 44px during entry")
+    check(trace.every(frame => !frame.sliding || (frame.close?.clear && frame.close.w >= 44 &&
+      frame.close.h >= 44 && frame.close.right <= width && near(frame.close.right,frame.pane.right,1))),
+      "flag dismiss target clipped or blocked during entry")
     for (const entry of motion) if (entry.error) check(false,entry.error)
     const stray = trace.filter(f => f.stray.length)
     check(!stray.length, "visible text outside presenter")
@@ -396,26 +402,46 @@ function targets(f: Frame, check: ReturnType<typeof evidence>["check"]) {
     f.r.bottom <= Math.min(f.composer.y,f.viewport)+1 && f.overflow <= 1, "clipping or composer overlap")
 }
 
+// Use the queue's existing dialog pause while seeking and capturing frames.
+// The CSS timeline still runs. Start measuring reading time only on resume.
+async function pauseReading(page: PageHandle) {
+  await page.eval(`(() => {
+    const pause = document.createElement("dialog")
+    pause.id = "caption-capture-pause"
+    pause.style.display = "none"
+    pause.open = true
+    document.body.append(pause)
+  })()`)
+}
+
+function resumeReading(page: PageHandle) {
+  return page.eval<number>(`(() => {
+    document.getElementById("caption-capture-pause")?.remove()
+    return performance.now()-window.startTime
+  })()`)
+}
+
 async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean, i: number, detailed: boolean) {
   const { check, shot, finish } = evidence(p,width,(flag ? "E" : "A") + i)
   await p.eval("window.resetFrames()")
   const before = await current(p)
   let q: Identity | undefined
   try {
+    if (detailed && !flag) await pauseReading(p)
     q = await s.post(i)
     await p.waitFor(`document.querySelector("${cap}")?.dataset.quest === ${JSON.stringify(q.id)}`, "post " + i, 4500)
     if (detailed) {
       // Require actual playback as well as the helper's keyframe sweep.
-      await p.waitFor(`window.captionMotion.some(e => e.id === ${JSON.stringify(q.id)} &&
-        e.playback.some(t => t.time > 0 && (t.state === "running" || t.state === "finished")))`,"running entrance",1800)
+      await p.waitFor(`window.captionPlaying(${JSON.stringify(q.id)}, "${flag ? "flag" : "card"}")`,
+        "running entrance",5000)
       await phase(p,"arrival")
-      await shot("entrance")
+      await shot("entrance",flag)
       // The quarter-slide is an additional in-page motionPlan point.
       if (flag) await p.eval('window.sampleCaptionMotion("between")')
       else await phase(p,"hop")
-      await shot("between")
+      await shot("between",flag)
       await phase(p,"overshoot")
-      await shot("overshoot")
+      await shot("overshoot",flag)
     }
     await phase(p,"rest")
     const f = await shot("rest", detailed)
@@ -445,6 +471,8 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
         check(Math.max(...hop)-Math.min(...hop) >= 4, "portrait did not hop")
         check(entrance.some(x => x.sparks && x.sparks !== "none") &&
           entrance.some(x => Number(x.body) < x.opacity) && Number(f.body) === 1, "missing sparks or delayed text")
+        check(await p.eval('!!document.querySelector("[data-god-caption=card][data-paused]")'),"capture clock not paused")
+        const resumed = await resumeReading(p)
         await p.waitFor(`window.sample().line?.w < ${(f.line?.w ?? 0)-20}`,"visible countdown drain",2000)
         const mid = await shot("drain",true)
         check(mid.line && f.line && mid.line.w < f.line.w-20, "line did not drain")
@@ -456,7 +484,7 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
         await phase(p,"header")
         const folded = await shot("header")
         const fold = (await frames(p)).filter(x => x.mode === "folded")
-        check(near((fold[0]?.ms ?? 0)-(entrance[0]?.ms ?? 0),4000,260), "fold time")
+        check(near((fold[0]?.ms ?? 0)-resumed,4000,260), "fold time")
         check(near(parseFloat(folded.duration || "")*1000,340,20) &&
           fold.some(x => Math.abs(x.ty)>1 || Math.abs(x.tx)>1 || Math.abs(x.scale-1)>.02), "missing fold motion")
         check(folded.r && folded.r.bottom <= folded.head.bottom+2 && folded.words?.includes("#"+q.n), "missing numbered header")
@@ -499,6 +527,7 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
     await p.eval('document.querySelector("[data-god-caption-dismiss]")?.click()').catch(() => {})
     await p.waitFor(absent,"failed post cleanup",1500)
   } finally {
+    if (detailed && !flag) await resumeReading(p)
     await finish(q)
   }
 }
@@ -508,7 +537,7 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
   const base = flag ? 15 : 5
   const mode = flag ? "flag" : "card"
   const shown = (q: Identity, moment = "posted") => p.waitFor(
-    `document.querySelector('[data-god-caption][data-quest="${q.id}"][data-moment="${moment}"]')`,
+    `document.querySelector('[data-god-caption][data-quest="${q.id}"][data-moment="${moment}"]:not([data-exiting])')`,
     q.title + " " + moment, 4200)
   async function clear() {
     await tap(p,dismiss,width)
@@ -568,36 +597,43 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
     await clear()
   })
   await scenario("replacement",async ({check,shot}) => {
-    const q = await s.post(base+1)
-    await s.fixture("claim "+q.id)
-    const next = await s.post(base+2)
-    await shown(q)
-    await phase(p,"settled")
-    await shot("posted")
-    await tap(p,dismiss,width)
-    await shown(q,"taken")
-    await phase(p,"arrival")
-    await shot("planning-start")
-    await phase(p,"overshoot")
-    await shot("planning-between")
-    await phase(p,"settled")
-    const planning = await shot("planning")
-    check(planning.mode === mode && planning.words?.includes("#"+q.n),"missing planning notice")
-    if (!flag) check(/plan/i.test(planning.words || ""),"stale posted headline")
-    await tap(p,dismiss,width)
-    await shown(next)
-    await phase(p,"arrival")
-    await shot("next-start")
-    await phase(p,"overshoot")
-    await shot("next-between")
-    await phase(p,"settled")
-    const rest = await shot("next")
-    check(rest.mode === mode && rest.words?.includes("#"+next.n),"replacement identity")
-    const trace = await frames(p)
-    for (const [id,moment] of [[q.id,"taken"],[next.id,"posted"]]) {
-      check(trace.some(f => f.id === id && f.moment === moment && (flag ? f.tx > 1 : f.ty < -1)), "missing fresh animation "+moment)
+    await pauseReading(p)
+    try {
+      const q = await s.post(base+1)
+      await s.fixture("claim "+q.id)
+      const next = await s.post(base+2)
+      await shown(q)
+      await p.waitFor('document.querySelector("[data-god-caption][data-paused]")',"queue paused for capture")
+      await phase(p,"settled")
+      const posted = await shot("posted")
+      check(posted.id === q.id && posted.moment === "posted","missing initial post")
+      await tap(p,dismiss,width)
+      await shown(q,"taken")
+      await phase(p,"arrival")
+      await shot("planning-start")
+      await phase(p,"overshoot")
+      await shot("planning-between")
+      await phase(p,"settled")
+      const planning = await shot("planning")
+      check(planning.id === q.id && planning.moment === "taken" && planning.mode === mode && planning.words?.includes("#"+q.n),"missing planning notice")
+      if (!flag) check(/plan/i.test(planning.words || ""),"stale posted headline")
+      await tap(p,dismiss,width)
+      await shown(next)
+      await phase(p,"arrival")
+      await shot("next-start")
+      await phase(p,"overshoot")
+      await shot("next-between")
+      await phase(p,"settled")
+      const rest = await shot("next")
+      check(rest.id === next.id && rest.moment === "posted" && rest.mode === mode && rest.words?.includes("#"+next.n),"replacement identity")
+      const trace = await frames(p)
+      for (const [id,moment] of [[q.id,"taken"],[next.id,"posted"]]) {
+        check(trace.some(f => f.id === id && f.moment === moment && (flag ? f.tx > 1 : f.ty < -1)), "missing fresh animation "+moment)
+      }
+      await clear()
+    } finally {
+      await resumeReading(p)
     }
-    await clear()
     await Bun.sleep(800)
     check(await p.eval(absent),"repeated arrival after dismissal")
   })
@@ -735,15 +771,34 @@ async function busyChat(p: PageHandle, s: Session, width: number, flag: boolean,
     await shot("arrival")
     await phase(p,"settled")
     const f = await shot("settled",true)
+    // The stored reader is a guest, but active membership promotes the
+    // authenticated /live role to member. Both roles here can open quests.
+    const account = flag ? "reader" : "owner"
+    await p.eval(`(() => {
+      window.captionViewer = null
+      const ws = new WebSocket("ws://" + location.host + "/live")
+      ws.onmessage = event => {
+        const message = JSON.parse(event.data)
+        if (message.hello === undefined) return
+        window.captionViewer = {id:message.me.id, role:message.me.role}
+        ws.close()
+      }
+    })()`)
+    await p.waitFor("!!window.captionViewer","busy account hello")
+    const viewer = await p.eval<{id:string; role:string}>("window.captionViewer")
+    check(viewer.id === account && viewer.role === (flag ? "member" : "owner"),"wrong busy account or role")
     const rowRight = await p.eval<number>(`document.querySelector('${first}').getBoundingClientRect().right`)
-    const history = await p.eval<{id:string; guest:boolean; right:number}[]>(`[...document.querySelectorAll('.gchat-qrow[data-tier=run]')].map(el=>({
-      id:el.dataset.quest,guest:el.hasAttribute("data-guest"),right:el.getBoundingClientRect().right
+    const history = await p.eval<{id:string; guest:boolean; linked:boolean; number:string; right:number}[]>(`[...document.querySelectorAll('.gchat-qrow[data-tier=run]')].map(el=>({
+      id:el.dataset.quest,guest:el.hasAttribute("data-guest"),right:el.getBoundingClientRect().right,
+      linked:!!el.querySelector("a.gchat-qrow-hit[href]"),number:el.querySelector(".gchat-qrow-num")?.innerText
     }))`)
     for (let i=0; i<rows; i++) {
       const row = history.find(item => item.id === draftId(700+i))
-      check(row && row.guest === flag && near(row.right,rowRight),"missing or misaligned running row "+i)
+      check(row && near(row.right,rowRight),"missing or misaligned running row "+i)
+      check(row && row.guest === (viewer.role === "guest") && row.linked && row.number === "#"+(i+1),
+        "wrong running row capabilities "+i)
     }
-    console.log("busy layout",JSON.stringify({width,rows,flag,wideRows,gap:f.pane.right-rowRight,notice:f.r}))
+    console.log("busy layout",JSON.stringify({width,rows,flag,wideRows,viewer,history,gap:f.pane.right-rowRight,notice:f.r}))
     check(f.painted && f.number?.visible && f.number.value === "#"+q.n && f.number.fits,"busy update unreadable")
     targets(f,check)
     const trace = (await frames(p)).filter(x => x.id === q.id)

@@ -82,10 +82,10 @@
 .god-cap-slot > [data-effect-caption][data-god-caption="flag"] {
   width: auto;
   min-height: 46px;
-  margin-inline-end: -1px;
-  border-inline-end: 0;
-  border-radius: 3px 0 0 3px;
-  background: var(--accent-soft);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
   transform-origin: right center;
 }
 
@@ -233,7 +233,12 @@
   animation: god-cap-arrive var(--cap-text) var(--cap-text-delay) var(--cap-ease) both;
 }
 
-.god-cap-slot > [data-god-caption="flag"]:not([data-still], [data-exiting]) {
+/* Slide the status behind the fixed dismiss target. Clip at the pane edge,
+ * including on desktop where the chat ends before the viewport does. */
+.god-cap-slot:has(> [data-god-caption="flag"]) {
+  clip-path: inset(-16px 0 -16px -16px);
+}
+.god-cap-slot > [data-god-caption="flag"]:not([data-still], [data-exiting]) .god-cap-body {
   animation: god-cap-flag-in var(--cap-flag) var(--cap-ease) both;
 }
 
@@ -313,11 +318,11 @@
 @keyframes god-cap-flag-in {
   0% {
     opacity: 1;
-    transform: translateX(105%);
+    transform: translateX(calc((100% + var(--tap)) * 1.05));
   }
   65% {
     opacity: 1;
-    transform: translateX(-5%);
+    transform: translateX(calc((100% + var(--tap)) * -.05));
   }
   100% {
     opacity: 1;
@@ -459,8 +464,19 @@
 }
 
 .god-cap-slot > [data-effect-caption][data-god-caption="flag"] .god-cap-toggle {
-  gap: var(--space-2);
+  padding: 0;
+  overflow: visible;
+  background: transparent;
+}
+[data-god-caption="flag"] .god-cap-body {
+  align-self: stretch;
+  align-content: center;
   padding: 0 var(--space-2) 0 var(--space-3);
+  border-block: 1px solid var(--accent-border);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 3px 0 0 3px;
+  box-shadow: 8px 0 var(--accent-soft);
+  background: var(--accent-soft);
 }
 
 /* Natural headline styling — no generic pill prefix box. */
@@ -586,9 +602,16 @@
 }
 
 [data-god-caption="flag"] .god-cap-dismiss {
+  position: relative;
+  z-index: 1;
+  width: var(--tap);
+  background: var(--accent-soft);
+  border-block: 1px solid var(--accent-border);
   border-inline-start-color: var(--accent-border);
 }
 
+[data-god-caption="flag"] .god-cap-dismiss:hover,
+[data-god-caption="flag"] .god-cap-toggle:hover .god-cap-body,
 .god-cap-dismiss:hover {
   background: var(--raise);
   color: var(--text);

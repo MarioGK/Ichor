@@ -148,11 +148,20 @@ export const captionMotionObserver = String.raw`(() => {
     } finally {
       animations.forEach((a,i) => { if (a.playState !== 'idle') a.currentTime = tracks[i].initial ?? 0 })
     }
+    // WebKit can deliver several callbacks at time zero or suspend frame
+    // delivery under load. The driver also reads the live animation directly.
+    run.readPlayback = () => {
+      const a = animations[0]
+      if (!a || run.held) return
+      const time = a.currentTime
+      if (entry.playback.at(-1)?.time === time) return
+      entry.playback.push({at:performance.now(), time, state:a.playState,
+        transform:getComputedStyle(a.effect.target || node).transform})
+    }
     const playback = () => {
       if (active !== run || entry.playback.length >= 3 || !animations.length) return
-      if (!run.held) entry.playback.push({at:performance.now(), time:animations[0].currentTime,
-        state:animations[0].playState, transform:getComputedStyle(node).transform})
-      requestAnimationFrame(playback)
+      run.readPlayback()
+      if (animations[0].playState !== 'finished') requestAnimationFrame(playback)
     }
     requestAnimationFrame(playback)
   }
@@ -160,6 +169,11 @@ export const captionMotionObserver = String.raw`(() => {
   observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,
     attributeFilter:['data-god-caption','data-crowded','data-exiting','data-still']})
   window.stopCaptionMotion = () => { observer.disconnect(); release(); active = undefined }
+  window.captionPlaying = (id,kind) => {
+    if (!active || active.entry.id !== id || active.entry.kind !== kind) return false
+    active.readPlayback()
+    return active.entry.playback.some(t => t.time > 0 && (t.state === 'running' || t.state === 'finished'))
+  }
   window.sampleCaptionMotion = phase => {
     release()
     observe()
@@ -179,9 +193,7 @@ export const captionMotionObserver = String.raw`(() => {
     if (!(key in times)) throw Error('Invalid '+phase+' for '+entry.kind)
     if (animations.some(a => a.playState === 'idle')) throw Error('Cancelled '+entry.kind)
     const running = animations.filter(a => a.playState !== 'paused')
-    let timeout
     release = () => {
-      clearTimeout(timeout)
       run.held = false
       for (const a of running) {
         if (a.playState !== 'paused') continue
@@ -196,7 +208,6 @@ export const captionMotionObserver = String.raw`(() => {
       running.forEach(a => a.pause())
       record(run,phase,times[key])
       if (['rest','header','settled'].includes(phase)) release()
-      else timeout = setTimeout(release,750)
       return true
     } catch (e) { release(); throw e }
   }
