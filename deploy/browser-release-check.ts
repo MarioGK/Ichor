@@ -38,11 +38,16 @@ export function browserEvidence(name: string, code: number, stdout: string, stde
 
 // Keep the suite process group, cwd and isolated environment. Only fixed labels leave the worker.
 async function observe(mode: string, name: string, cmd: string[]) {
-  const child = Bun.spawn(cmd, { stdin: "ignore", stdout: "pipe", stderr: "pipe" })
+  const companion = "./browser-startup-probe.ts"
+  const probe: { command: string[]; report(code: number, evidence: string): void } | undefined =
+    mode.startsWith("diagnostic-") ? (await import(companion)).prepare(mode, name, cmd) : undefined
+  const child = Bun.spawn(probe?.command ?? cmd, { stdin: "ignore", stdout: "pipe", stderr: "pipe" })
   const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
-  const evidence = required.includes(name) ? browserEvidence(name, code, out, err, mode === "baseline")
+  let evidence = required.includes(name) ? browserEvidence(name, code, out, err, mode === "baseline")
     : code ? "failed" : /skipping browser|skipped \(no Chromium|Chromium not installed/i.test(out + err) ? "skipped" : "peer"
-  console.log(`${name} first-attempt exit=${code} evidence=${evidence}`)
+  if (probe && evidence === "incomplete") evidence = browserEvidence(name, code, out, err, true)
+  if (probe) probe.report(code, evidence)
+  else console.log(`${name} first-attempt exit=${code} evidence=${evidence}`)
   if (code || !(evidence.startsWith("browser-") || evidence === "peer")) process.exitCode = code || 1
 }
 
@@ -51,11 +56,13 @@ async function check(mode: string) {
   await ownTmp()
   const parts = testParts(), jobs = limit(2), track = tracker()
   const roots = new Set<string>()
-  function select(name: string): RunPart {
+  const diagnostic = mode === "diagnostic"
+  function select(name: string, phase: "isolated" | "loaded"): RunPart {
     const matches = parts.filter(p => p.name === name)
     const part = matches[0], make = part?.mkTmp
     if (matches.length !== 1 || !part || !make) throw new Error(`Expected one isolated ${name}`)
-    return { ...part, cmd: [process.execPath, import.meta.path, "--observe", mode, name, ...part.cmd],
+    return { ...part, name: diagnostic ? name.slice("deploy/tests/".length, -3) : name,
+      cmd: [process.execPath, import.meta.path, "--observe", diagnostic ? `diagnostic-${phase}` : mode, name, ...part.cmd],
       mkTmp() {
         const root = make()
         if (roots.has(root)) throw new Error("Repeated test root")
@@ -64,21 +71,21 @@ async function check(mode: string) {
       },
     }
   }
-  const targets = required.map(select)
   let failed = false
   async function batch(group: RunPart[], parallel: number) {
     const results = await runParts(group, parallel, track)
     if (results.length !== group.length || group.some((p, i) => results[i]?.name !== p.name || !results[i]?.ok)) failed = true
   }
   console.log(`mode=${mode} release=${Boolean(process.env.ICHOR_PROOF)} suiteJobs=${jobs}`)
-  for (let round = 1; round <= (mode === "baseline" ? 1 : 3); round++) {
+  for (let round = 1; round <= (mode === "baseline" || diagnostic ? 1 : 3); round++) {
     if (mode !== "loaded") {
       console.log(`isolated round=${round}`)
-      await batch(targets, 1)
+      await batch(required.map(name => select(name, "isolated")), 1)
     }
     if (mode !== "isolated") {
       console.log(`loaded round=${round}`)
-      const load = peers.slice(0, Math.max(2, jobs - 2)).map(select)
+      const targets = required.map(name => select(name, "loaded"))
+      const load = peers.slice(0, Math.max(2, jobs - 2)).map(name => select(name, "loaded"))
       if (jobs === 2) {
         for (const target of targets) await batch([target, ...load], jobs)
       } else await batch([...targets, ...load], jobs)
@@ -89,7 +96,15 @@ async function check(mode: string) {
 
 if (import.meta.main) {
   const [mode, parent, name, ...cmd] = process.argv.slice(2)
-  if (mode === "--observe" && parent && name && cmd.length) await observe(parent, name, cmd)
+  if (mode === "diagnostic" || (mode === "--observe" && parent?.startsWith("diagnostic-"))) {
+    // side.ts includes the sandbox path on cleanup failure. Keep its failing status private-safe.
+    process.stderr.write = () => { console.log("diagnostic-error"); return true }
+    try {
+      if (mode === "diagnostic") await check(mode)
+      else if (parent && name && cmd.length) await observe(parent, name, cmd)
+      else process.exitCode = 1
+    } catch { console.log("diagnostic-unavailable"); process.exitCode = 1 }
+  } else if (mode === "--observe" && parent && name && cmd.length) await observe(parent, name, cmd)
   else if (mode === "baseline" || mode === "isolated" || mode === "loaded") await check(mode)
-  else throw new Error("Expected baseline, isolated or loaded")
+  else throw new Error("Expected baseline, isolated, loaded or diagnostic")
 }
