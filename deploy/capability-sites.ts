@@ -111,7 +111,12 @@ export function sites(file: string, source: string): string[] {
       const name = ts.isPropertyAccessExpression(n.expression) ? n.expression.name.text :
         ts.isIdentifier(n.expression) ? n.expression.text : compact(n.expression).split(".").pop() ?? ""
       const first = n.arguments[0]
-      if (first && live.has(name) && !["web/composer.tsx", "web/voice-upload.ts", "web/saying.ts", "web/game/takeback.tsx"].includes(file)) {
+      // These callbacks receive an already identified retry payload, not an order name.
+      // Bind both the intercept and its final transport calls to the reviewed receiver and arguments.
+      if (file === "web/live.ts" && (["retryPreviewIntercept.order", "retryPreviewIntercept.change"].includes(compact(n.expression))
+        || name === "sendOrder" || name === "sendChange")) {
+        record("call:" + compact(n))
+      } else if (first && live.has(name) && !["web/composer.tsx", "web/voice-upload.ts", "web/saying.ts", "web/game/takeback.tsx"].includes(file)) {
         const dispatch = (arg: ts.Expression): void => {
           if (ts.isConditionalExpression(arg)) { dispatch(arg.whenTrue); dispatch(arg.whenFalse); return }
           if (ts.isStringLiteralLike(arg)) { record("order:" + arg.text); return }

@@ -29,6 +29,9 @@ for (const key of [
   "setting.god.models.fallback", "order.project", "order.skills.gateway", "move.pause", "control.voice.speed",
   "order.rent:cpu", "order.brainstorm:retry", "control.home.local.read", "order.brainstorm:reviewed", "order.quest.deadline",
   "control.quest.deadline.edit", "control.quest.deadline.cancel", "control.quest.deadline.latest",
+  "order.quest.retryPreview", "move.again",
+  "control.quest.retry.confirm", "control.quest.retry.cancel", "control.quest.retry.reload", "control.quest.retry.expand",
+  "control.plan.reasoning", "control.search.dates", "control.search.literal",
   "order.brainstorm:resume", "control.plan.resume",
   "order.brainstorm:template", "control.plan.template", "control.plan.useFresh", "control.search.decision", "control.search.source",
   "control.plan.history", "control.plan.save", "control.plan.attach", "control.quest.deliveryRecovery", "control.chat.fold",
@@ -83,6 +86,14 @@ for (const [code, anchor] of [
   const file = "web/new-control.tsx"
   rejects(anchor, () => checkSites(new Map(rows).set(file, sites(file, code)), orders))
 }
+// The retry intercept takes a payload. Other receivers must still resolve an order name.
+const live = "web/live.ts"
+const transport = readFileSync("src/" + live, "utf8")
+const redirected = sites(live, transport.replace('sendOrder("quest", x)', 'sendOrder("other", x)'))
+rejects('confirmQuestRetryOrder/call:sendOrder("other", x)', () => checkSites(new Map(rows).set(live, redirected), orders))
+const unknown = sites(live, transport + "\nother.order(input.name, payload)")
+rejects("unresolved dynamic dispatch", () => checkSites(new Map(rows).set(live, unknown), orders))
+
 const routes = new Map(rows)
 routes.set("main.ts", [...rows.get("main.ts")!, ...sites("main.ts", 'const routes = { "/new/direct": { POST: save } }')])
 rejects("route:/new/direct", () => checkSites(routes, orders))

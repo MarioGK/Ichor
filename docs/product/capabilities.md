@@ -244,6 +244,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Original message](#control.chat.replyTarget) · workspace — chat replyTarget
 - [Open citation](#control.chat.citation) · workspace — chat citation
 - [Sources](#control.plan.sources) · personal — plan sources
+- [Read Plan first reasoning](#control.plan.reasoning) · personal — plan reasoning
 - [Review proposed quests](#control.plan.review) · personal — plan review
 - [Earlier plan reviews](#control.plan.history) · personal — plan history
 - [Revisit choices](#control.plan.revisit) · personal — plan revisit
@@ -1648,7 +1649,7 @@ Rank this project in your private Inbox across devices.
 - **Choices** No fixed list
 - **Effect** Review what the quest will keep and recheck. Opening this preview does not restart work.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
-- **Sources** `order.quest.retryPreview`
+- **Sources** `order.quest.retryPreview`, `control.quest.retry.reload`, `control.quest.retry.expand`
 
 <a id="order.quest.deadline"></a>
 ### Set or clear a quest deadline
@@ -1773,9 +1774,9 @@ Rank this project in your private Inbox across devices.
 
 - **Where** `#` · global · all
 - **Choices** No fixed list
-- **Effect** Find visible messages, quests and notes by text.
+- **Effect** Find visible messages, quests and notes by text. Filter quests by requester, state, local dates or screenshots. Remove filters, reset the query or switch between filters and literal words.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
-- **Sources** `order.search`
+- **Sources** `order.search`, `control.search.requester`, `control.search.state`, `control.search.dates`, `control.search.screenshots`, `control.search.literal`, `control.search.filters`, `control.search.remove`, `control.search.reset`
 
 <a id="control.search.decision"></a>
 ### Open a decision result
@@ -2174,6 +2175,15 @@ Rank this project in your private Inbox across devices.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `control.plan.sources`
 
+<a id="control.plan.reasoning"></a>
+### Read Plan first reasoning
+
+- **Where** `#w/{project}/chat` · personal · member
+- **Choices** No fixed list
+- **Effect** Expand Reasoning in a private Plan first research reply to read the explanation behind the choices.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.plan.reasoning`
+
 <a id="control.plan.review"></a>
 ### Review proposed quests
 
@@ -2514,6 +2524,12 @@ Internal steps serve Ichor itself. Protected steps stay in their original interf
 
 <a id="excluded-order.feast"></a>
 **`order.feast`** (internal) — The effects renderer acknowledges deliveries already celebrated on screen.
+
+<a id="excluded-control.quest.retry.confirm"></a>
+**`control.quest.retry.confirm`** (protected-ui) — Only the viewer can confirm Try again against the exact quest and task state shown in the open preview.
+
+<a id="excluded-control.quest.retry.cancel"></a>
+**`control.quest.retry.cancel`** (protected-ui) — Cancel dismisses the active retry request on this device without restarting work.
 
 <a id="excluded-control.quest.deadline.edit"></a>
 **`control.quest.deadline.edit`** (protected-ui) — Only the owner’s active editor holds the unsaved local time and zone.
