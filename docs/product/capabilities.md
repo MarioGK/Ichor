@@ -125,6 +125,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Edit shared instructions, skills or plans](#order.home.save) · global
 - [Take back a shared commit](#order.home.takeBack) · global
 - [Refresh shared library](#order.home.refresh) · global
+- [Skills library](#setting.ichor.skills.library) · global — Skills, skills, proposals, worker, copies, mcp, review, library, waiting, approval, scan
 - [Review skills](#order.skills.list) · global
 - [Check the T3 MCP gateway](#order.skills.gateway) · global — Check MCP, MCP ready, MCP issue, Check gateway
 - [Check servers for skills](#order.skills.look) · global
@@ -132,7 +133,8 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Make a skill from a delivered quest](#order.skills.draft) · quest
 - [Accept a reviewed skill](#order.skills.accept) · global
 - [Take a server’s copy of a skill](#order.skills.take) · global
-- [Schedules](#setting.god.routines.schedules) · workspace — Routines and care, habit, schedule, cron, repeat, every, day, recurring, tidy, improve, nightly, clean, undo, care
+- [Schedules](#setting.ichor.schedules.schedules) · global — Schedules, habit, schedule, cron, repeat, every, day, recurring, routines, recurring, wishes, tidy, improve, nightly, clean, undo, care, nightly, care, schedules
+- [Schedules](#setting.god.routines.schedules) · workspace — Routines and care, habit, schedule, cron, repeat, every, day, recurring, routines, recurring, wishes, tidy, improve, nightly, clean, undo, care, nightly, care, schedules
 - [Care at night](#setting.god.routines.night) · workspace — Routines and care, tidy, improve, nightly, automatic, off, quota
 - [Configure memory, learning or thread cleanup](#order.schedule) · global — interval, days, time zone, effort, nightly
 - [Edit a recurring wish schedule](#order.habit) · workspace — repeat, routine model, thinking effort, pause
@@ -1190,6 +1192,15 @@ Optional Git address for shared instructions, skills and plans.
 - **Risk** protected · **Reversibility** none · **Policy eligible** no
 - **Sources** `order.home.refresh`, `order.home.refresh:ask`
 
+<a id="setting.ichor.skills.library"></a>
+### Skills library
+Open Skills to review proposals, compare worker copies and manage MCP links.
+- **Where** [Open Settings](https://ichor.mariogk.com/#settings/skills/library) · global · global owner
+- **Choices** No fixed list
+- **Effect** Proposed skills wait for your approval before spreading to workers. Worker copies show which servers match, and MCP links connect tools.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `setting.ichor.skills.library`
+
 <a id="order.skills.list"></a>
 ### Review skills
 
@@ -1252,6 +1263,15 @@ Optional Git address for shared instructions, skills and plans.
 - **Effect** Check the server and exact hash before copying instructions into the shared library.
 - **Risk** protected · **Reversibility** none · **Policy eligible** no
 - **Sources** `order.skills.take`, `order.skills.take:name`, `order.skills.take:server`, `order.skills.take:hash`
+
+<a id="setting.ichor.schedules.schedules"></a>
+### Schedules
+Routines and care live together on the Schedules page.
+- **Where** [Open Settings](https://ichor.mariogk.com/#settings/schedules/schedules) · global · global owner
+- **Choices** No fixed list
+- **Effect** Tightening memory, learning, clearing away threads and your own recurring wishes are all set, run and taken back on Schedules.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `setting.ichor.schedules.schedules`
 
 <a id="setting.god.routines.schedules"></a>
 ### Schedules

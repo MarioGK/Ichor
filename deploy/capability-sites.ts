@@ -57,7 +57,8 @@ export function sites(file: string, source: string): string[] {
     return n.attributes.properties.flatMap(a => {
       if (ts.isJsxSpreadAttribute(a)) return ["{..." + compact(a.expression) + "}"]
       const key = a.name.getText(tree)
-      if (!event.test(key) && !target.test(key)) return []
+      const launcher = n.tagName.getText(tree) === "SchedulesLauncher" && (key === "owner" || key === "historyHref")
+      if (!launcher && !event.test(key) && !target.test(key)) return []
       const value = a.initializer
       if (!value) return [key]
       return [key + "=" + (ts.isJsxExpression(value) && value.expression ? "{" + compact(value.expression) + "}" : compact(value))]
@@ -85,7 +86,7 @@ export function sites(file: string, source: string): string[] {
       const tag = compact(n.tagName)
       const attrs = n.attributes.properties.map(a => ts.isJsxAttribute(a) ? a.name.getText(tree) : "...")
       const handlers = attrs.filter(k => event.test(k)).sort()
-      if (handlers.length || /^(button|select|textarea|input|form|a|summary)$|Button$|Switch$|Toggle$|Choice$|Control$|Picker$|Slider$|MenuItem$|^Text$/.test(tag)) {
+      if (handlers.length || tag === "SchedulesLauncher" || /^(button|select|textarea|input|form|a|summary)$|Button$|Switch$|Toggle$|Choice$|Control$|Picker$|Slider$|MenuItem$|^Text$/.test(tag)) {
         record(tag + "." + handlers.join(",") + ":" + attributes(n).join(" "))
       }
     }
