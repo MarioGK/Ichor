@@ -19,7 +19,9 @@ const terms: PolicyTerms = {
 mkdirSync(shots, { recursive: true })
 const owner = made.user!.find(u => u.id === "owner")!
 owner.id = "olive"
-Object.assign(made.project!.find(p => p.id === project), { allowed: { party: [replacement] } })
+const workspace = made.project?.find(p => p.id === project)
+assert(workspace, "Missing Harbor workspace in Settings fixture")
+Object.assign(workspace, { allowed: { party: [replacement] } })
 
 // A second same-origin socket independently reads what the app actually saved.
 async function inspect(page: PageHandle, actor: string) {

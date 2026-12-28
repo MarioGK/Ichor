@@ -6,6 +6,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+import { Button } from "../../src/web/game/kit.tsx"
 import { FreshControls, Scroll } from "../../src/web/game/chat/scroll.tsx"
 import { firstNew, type SeenEntry } from "../../src/web/seen.ts"
 
@@ -18,12 +19,13 @@ function collectButtons(node: ReactNode, out: ReactElement<AnyProps>[] = []): Re
   }
   if (!isValidElement(node)) return out
   const props = node.props as AnyProps
-  if (node.type === "button") out.push(node as ReactElement<AnyProps>)
+  if (node.type === "button" || node.type === Button) out.push(node as ReactElement<AnyProps>)
   if (props.children !== undefined) collectButtons(props.children as ReactNode, out)
   return out
 }
 
 const noop = () => {}
+const retryButton = /<button(?=[^>]*type="button")(?=[^>]*class="gk-btn fresh-retry")(?=[^>]*aria-label="[^"]*retry[^"]*")[^>]*><span class="gk-btn-label">Retry unread<\/span><\/button>/i
 
 // 1. Bottom state with positive unread backlog: standalone .fresh-count only, no .fresh.
 {
@@ -37,7 +39,7 @@ const noop = () => {}
   assert.match(html, /<button[^>]*type="button"[^>]*class="fresh-count"[^>]*>3 new<\/button>/)
   assert.match(html, /aria-label="[^"]*3[^"]*first unread[^"]*"/i)
   assert.doesNotMatch(html, /class="fresh"/)
-  assert.doesNotMatch(html, /class="fresh-retry"/)
+  assert.doesNotMatch(html, /fresh-retry/)
 }
 
 // 2. Bottom state with singular unread count.
@@ -102,7 +104,7 @@ const noop = () => {}
     onRetryUnread: noop,
     onToEnd: noop,
   }))
-  assert.match(html, /<button[^>]*type="button"[^>]*class="fresh-retry"[^>]*aria-label="[^"]*retry[^"]*"[^>]*>Retry unread<\/button>/i)
+  assert.match(html, retryButton)
   assert.doesNotMatch(html, /fresh-count/)
   assert.doesNotMatch(html, /5 new/)
   assert.doesNotMatch(html, /class="fresh"/)
@@ -118,7 +120,7 @@ const noop = () => {}
     onRetryUnread: noop,
     onToEnd: noop,
   }))
-  assert.match(html, /class="fresh-retry"/)
+  assert.match(html, retryButton)
   assert.match(html, /class="fresh"/)
   assert.doesNotMatch(html, /data-unread/)
   assert.doesNotMatch(html, /fresh-count/)
@@ -209,7 +211,7 @@ const noop = () => {}
     onJumpUnread: noop,
     onRetryUnread: noop,
   }))
-  assert.match(bottomFailed, /class="fresh-retry"/)
+  assert.match(bottomFailed, retryButton)
   assert.doesNotMatch(bottomFailed, /fresh-count/)
 }
 
