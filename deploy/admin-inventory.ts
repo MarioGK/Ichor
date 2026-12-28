@@ -180,6 +180,7 @@ control.chat.quest protected protected-ui none control.chat.quest
 order.answer protected protected-ui none order.answer
 order.say protected protected-ui none order.say
 order.older read inspect none order.older
+order.quests.older read inspect none order.quests.older
 order.search read inspect none control.search.dates control.search.filters control.search.literal control.search.remove control.search.requester control.search.reset control.search.screenshots control.search.state order.search
 control.search.decision read inspect none control.search.decision
 control.search.source read inspect none control.search.source
