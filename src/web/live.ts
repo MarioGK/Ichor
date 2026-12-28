@@ -71,7 +71,7 @@ export type LiveHello = {
 }
 
 export type Found = { ask: number; hits: Hit[] }
-export type OlderReply = { key: string; to?: string; since?: number; count: number; lost?: boolean }
+export type OlderReply = { token?: symbol; key: string; to?: string; since?: number; count: number; lost?: boolean }
 export type FolderReply = {
   localFile?: import("../local-files.ts").LocalResult
   ask?: number
@@ -304,7 +304,7 @@ function update() {
 /** Up to where this page has heard everything. */
 let mark = ""
 let ws: WebSocket | undefined, version = ""
-type AskedOlder = { key: string; before?: number; to?: string; since?: number }
+type AskedOlder = { token?: symbol; key: string; before?: number; to?: string; since?: number }
 let asked: AskedOlder[] = []
 function dropAsked() {
   if (!asked.length) return
@@ -312,7 +312,7 @@ function dropAsked() {
   asked = []
   for (const req of dropped) {
     emitOlder({
-      key: req.key,
+      key: req.key, ...(req.token && { token: req.token }),
       ...(req.to !== undefined ? { to: req.to } : {}),
       ...(req.since !== undefined ? { since: req.since } : {}),
       count: 0,
@@ -459,11 +459,16 @@ function take(m: Incoming, ready?: () => void) {
       const gap = (req.before !== undefined && req.before < start && Number.isFinite(start))
         || (req.to && m.older.length === REACH_MAX && m.older.at(-1)!.at < start)
       const at = m.older[0]!.at
+      // A short since page includes context before the first hit. If even
+      // that context is newer than since, all earlier history is exhausted.
+      if (!gap && req.token && req.since !== undefined && !req.to && m.older.length < REACH_MAX && at > req.since) {
+        set({ first: { ...(pending.first ?? cur.first), [req.key]: true } })
+      }
       set(!gap && at < start ? { historyStart: { ...starts, [req.key]: at } } : {})
     } else set({})
     if (req) {
       emitOlder({
-        key: req.key,
+        key: req.key, ...(req.token && { token: req.token }),
         ...(req.to !== undefined ? { to: req.to } : {}),
         ...(req.since !== undefined ? { since: req.since } : {}),
         count: m.older.length,
@@ -564,7 +569,8 @@ function clean(name: string, x: object) {
 }
 
 /** Sends an order. False when there is no connection, so that the caller keeps what was written. */
-export function order(name: string, x: object = {}) {
+// Local correlation only. Retain FIFO identity even after a caller times out.
+export function order(name: string, x: object = {}, token?: symbol) {
   const action = x as { id?: string; what?: string; quest?: string; question?: string }
   if (name === "answer") {
     const quest = maps.quest.get(action.quest ?? "")
@@ -585,7 +591,7 @@ export function order(name: string, x: object = {}) {
     const o = body as { project?: string; before?: number; to?: string; since?: number; questChat?: string }
     const key = typeof o.questChat === "string" && o.questChat ? `${o.project ?? ""}\0${o.questChat}` : (o.project ?? "")
     asked.push({
-      key,
+      key, token,
       before: o.before,
       ...(typeof o.to === "string" && o.to ? { to: o.to } : {}),
       ...(typeof o.since === "number" && Number.isFinite(o.since) ? { since: o.since } : {}),
