@@ -1432,9 +1432,7 @@ try {
         // True guest: no workspace at all.
         for (const hash of ["schedules", "skills", "settings/schedules", "settings/skills", "settings/folder"]) {
           await openAs(roleSrv.guestToken, `guest-${hash.replaceAll("/", "-")}`, hash)
-          if (hash.startsWith("settings")) {
-            await browser.waitFor(`document.body.innerText.includes("No God yet")`, `${width}px true guest gated at ${hash}`)
-          }
+          await browser.waitFor(`document.body.innerText.includes("No God yet")`, `${width}px true guest gated at ${hash}`)
           need(!(await browser.evalPage<boolean>(restrictedSelector)) && !(await browser.evalPage<boolean>(`Boolean(document.querySelector(".st-side, .sched-page, .sk-shell"))`)),
             `${width}px true guest reached ${hash}`)
           need(!/Open Schedules|Open Skills|Schedule failed|Schedule waiting|proposals waiting/i.test(await browser.evalPage<string>("document.body.innerText")),
@@ -1698,7 +1696,7 @@ try {
       }
     }
 
-    console.log("All schedules-page checks passed (routes, guest isolation, server persistence, wrong-time refusal, live draft preservation, rule/skill cards, waits/skipped, Take back, own servers, 20 routines, no workspace, offline, 360/390px dark & light, 1440px).")
+    console.log("All schedules-page checks passed (routes, Settings destinations/status/bookmarks/role isolation at 360/390 touch and 1440 desktop, server persistence, wrong-time refusal, live/offline draft preservation, rule/skill cards, waits/skipped, Take back, own servers, 20 routines, no workspace, offline, 360/390px dark & light, 1440px). Settings journey and role isolation ran in Chromium only; Safari on a real iPhone was not tried.")
   } finally {
     await browser.close()
   }
