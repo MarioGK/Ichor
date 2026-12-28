@@ -3,7 +3,7 @@ import { belongs, myGod } from "./access.ts"
 import { sha, tooMany, type Me } from "./auth.ts"
 import { launchPlan, planLaunched, planReleased, reviewed } from "./engine/plan-launch.ts"
 import { brainstorm, checkEvidence, PlanningIssue, type PlanningReply } from "./god/brainstorm.ts"
-import type { PlanDraft, PlanRequest, PlanTurn } from "./plan-draft.ts"
+import type { PlanDraft, PlanRequest, PlanResult, PlanResume, PlanTurn } from "./plan-draft.ts"
 import { confirmPrivate, privateTable } from "./private-store.ts"
 import { hide } from "./secret.ts"
 import { get } from "./store.ts"
@@ -125,8 +125,20 @@ async function start(d: Stored, me: Me, scopeKey: string): Promise<PlanDraft> {
 }
 
 /** Request identity and version are checked before any asynchronous work. Retrying Start joins the same launch. */
-export async function planning(req: PlanRequest, me: Me, interview: Interview = brainstorm): Promise<PlanDraft | PlanDraft[]> {
+export function planning<T extends PlanRequest>(req: T, me: Me, interview?: Interview): Promise<PlanResult<T>>
+export async function planning(req: PlanRequest, me: Me, interview: Interview = brainstorm): Promise<PlanResult<PlanRequest>> {
   if (me.trying) throw new Error("This session can only look.")
+  if (req.action === "resume") {
+    const results: PlanResume[] = []
+    for (const d of drafts.all()) {
+      if (!allowed(d, me) || !d.projects.length || d.projects.some(id => get("project", id)?.archived)) continue
+      const { id, projects, updated, turns, starting, quests } = current(d)
+      const question = turns.at(-1)?.reply?.question?.trim()
+      if (!question || d.busy || starting || quests || planLaunched(id)) continue
+      results.push({ id, projects, question, updated })
+    }
+    return results.sort((a, b) => b.updated - a.updated || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  }
   if (req.action === "list") {
     return drafts.all().filter(d => allowed(d, me)).sort((a, b) => b.updated - a.updated)
       .map(d => {
