@@ -378,11 +378,9 @@ export async function captureCaptionPixels(page: PageHandle, analyze: boolean):
   if (!picture) throw new Error("Missing caption screenshot API")
   let mismatch = ""
   for (let attempt = 1; attempt <= 3; attempt++) {
-    await page.eval(`(() => {
-      window.captionPainted = false
-      requestAnimationFrame(() => requestAnimationFrame(() => { window.captionPainted = true }))
-    })()`)
-    await page.waitFor("window.captionPainted", "caption paint", 2500)
+    // WebKit's picture() below paints the viewport itself. Bracket that
+    // single snapshot with layout reads even when WPE suspends frame callbacks.
+    if (page.engine !== "webkit") await painted(page)
     const before = await page.eval<Sample>(sample(true))
     const png = await picture()
     const after = await page.eval<Sample>(sample(false))
@@ -656,6 +654,11 @@ async function bounded<T>(promise: Promise<T>, label: string, ms = 5000) {
 }
 
 async function painted(p: PageHandle) {
+  if (p.engine === "webkit") {
+    // Page.snapshotRect requests a real paint without waiting for a display tick.
+    await p.picture!()
+    return
+  }
   await p.eval("window.readyPaint=false; requestAnimationFrame(()=>requestAnimationFrame(()=>window.readyPaint=true))")
   await p.waitFor("window.readyPaint","layout painted",3000)
 }

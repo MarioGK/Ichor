@@ -82,9 +82,13 @@ assert(!readable())
 let captures = 0
 const blank = { portrait: captionInk(new Uint8ClampedArray(64)), line: null }
 const page = {
+  engine: "webkit",
   picture: async () => { captures++; return Buffer.alloc(0) },
-  eval: async (expr: string) => expr === "window.pixelReport" ? blank : sample,
-  waitFor: async () => {},
+  eval: async (expr: string) => {
+    assert.doesNotMatch(expr, /requestAnimationFrame/, "WebKit frame callbacks can be suspended")
+    return expr === "window.pixelReport" ? blank : sample
+  },
+  waitFor: async (expr: string) => assert.equal(expr, "window.pixelReport"),
 } as unknown as PageHandle
 assert.deepEqual((await captureCaptionPixels(page, true)).report, blank)
 assert.equal(captures, 1)
