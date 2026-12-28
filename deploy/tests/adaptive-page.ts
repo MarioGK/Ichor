@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { Message, Quest } from "../../src/types.ts"
 import type { PlanDraft } from "../../src/plan-draft.ts"
+import { questionLayout } from "../../src/question-options.ts"
 import { byKey, project } from "../made-up.ts"
 import { startIchor, type IchorApp } from "../page.ts"
 import { ChromiumBrowser, WebKitBrowser, findChromium, findWebKit, type PageHandle } from "../phone.ts"
@@ -129,13 +130,18 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
     const planFor = () => plans().find(p => p.turns[0]?.text === request)
     const answers = () => messages().filter(m => m.from === "you" && m.re?.message === target?.id)
     if (!plan && !quest) assert.ok(target)
+    if (plan) {
+      const options = planFor()?.turns[0]?.reply?.choices
+      assert.ok(options)
+      assert.equal(questionLayout(options), f.layout)
+    }
     await page.eval(`(()=>{
       const root=${root}, labels=${json(f.labels)}, layout=${json(f.layout)}
       if(window.adaptiveBad || document.querySelector('#forged') ||
         window.__phoneErrors.some(e=>e.includes('adaptive-tracker')) ||
         performance.getEntriesByType('resource').some(r=>r.name.includes('adaptive-tracker')) ||
         root.querySelector('iframe,script,img[src*="adaptive-tracker"],[onerror]')) throw Error('Active content')
-      if(![...root.querySelectorAll('strong,b')].some(e=>e.textContent==='reading') ||
+      if(![...root.querySelectorAll('strong,b')].some(e=>e.textContent===${json(f.subject)}) ||
          ![...root.querySelectorAll('em,i')].some(e=>e.textContent==='style')) throw Error('Missing Markdown or HTML')
       if(!/recommended|suggested/i.test(root.innerText)) throw Error('Recommendation missing')
       const buttons=[...root.querySelectorAll('button')].filter(e=>e.getClientRects().length)
@@ -148,7 +154,14 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
           throw Error('Clipped choice: '+b.outerHTML.slice(0,200))
       }
       const style=[root,...root.querySelectorAll('*')].map(e=>getComputedStyle(e).backgroundColor)
-      const gallery=style.includes('rgb(34, 68, 102)')
+      const swatch=style.includes('rgb(34, 68, 102)')
+      const samples=choices.map(b=>[...b.querySelectorAll('strong,b')].find(e=>
+        !labels.includes(e.textContent.trim()) && !/suggested|recommended/i.test(e.textContent))?.textContent)
+      if(${f.samples} && (swatch || samples.some(s=>!s) || new Set(samples).size!==9 ||
+        !samples.includes('Next decision') || !samples.includes('Keep on top') ||
+        choices.some(b=>b.querySelector('a,input,button,img,iframe,script,[onclick]'))))
+        throw Error('Missing or unsafe formatted Inbox previews: '+JSON.stringify(samples))
+      const gallery=swatch || (samples.every(Boolean) && new Set(samples).size===labels.length)
       const comparison=root.innerText.includes('Shows 2 lines') && root.innerText.includes('Needs 2 pages')
       if(gallery!==(layout==='gallery') || comparison!==(layout==='comparison')) throw Error('Wrong layout: '+layout)
       ;(${first}).scrollIntoView({behavior:'instant',block:'center'})
