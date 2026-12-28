@@ -4,7 +4,7 @@ import { cleanRepair, type Repair, type RepairOutcome } from "./repair-cleanup.t
 import { questSnapshot } from "./quest-thread-snapshot.ts"
 import { fastListThreads, readQuestInventory } from "./quest-thread-inventory.ts"
 import { inspectHost, settleMember, sweepFolders } from "./cleanup-capacity.ts"
-import { withQuestThread } from "./thread-pending.ts"
+import { settleQuestThread, withQuestThread } from "./thread-pending.ts"
 import { hasLiveDescendant, liveSnapshot, poolLimit } from "./threads.ts"
 import { retainedWork } from "./worker-backup.ts"
 import { threadGitSafety } from "./thread-safety.ts"
@@ -654,6 +654,85 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
   return { outcomes, cleared, retained, left, hasRetryable: left.some(x => x.kind !== "worktree" || !x.final) }
 }
 
+/** Settle non-repair leftover threads recorded on an already-cleaned terminal quest (thread UI only, never removes folders). */
+export function recoverTerminalThreads(q: Quest, ids: Set<string>) {
+  return writeCleanup(q.id, async () => {
+    const start = stillOver(q)
+    const p = start && get("project", start.project)
+    const cleanup = start?.cleanup
+    if (!start || !p || !cleanup || !start.cleaned || !repairsEnabled() || start.cleanup !== q.cleanup) return
+    const snap0 = liveSnapshot()
+    const keep = new Set(get("schedule", "threads")?.keep ?? [])
+    const held0 = retainedWork(start)
+    const items = cleanup.left.filter((item): item is Extract<LeftOver, { kind: "thread" }> =>
+      item.kind === "thread" && ids.has(item.thread) && (item.repairTries ?? 0) < 3 &&
+      !snap0.repairReuses.has(item.thread) && !snap0.blocked.has(item.thread) &&
+      !snap0.activeRunIds.has(item.thread) && !keep.has(item.thread) && !held0.threads.has(item.thread))
+    if (!items.length) return
+    const valid = () => {
+      const project = get("project", p.id), now = stillOver(start)
+      return now?.cleanup === cleanup && now.cleaned === true && project?.url === p.url &&
+        project.branch === p.branch && repairsEnabled()
+    }
+    const byServer = new Map<string, typeof items>()
+    for (const item of items) {
+      const s = get("server", item.server)
+      if (!s?.on || s.rented || s.load?.online === false) continue
+      const list = byServer.get(s.id) ?? []
+      list.push(item)
+      byServer.set(s.id, list)
+    }
+    const settled = new Set<string>(), held = new Set<string>(), deferred = new Set<string>()
+    await Promise.all([...byServer].map(async ([serverId, members]) => {
+      const s = get("server", serverId)
+      if (!s || !valid()) return
+      const rows = await fastListThreads(s, p).catch(() => undefined)
+      if (!rows || !valid()) {
+        for (const item of members) deferred.add(`${serverId}\0${item.thread}`)
+        return
+      }
+      await poolLimit(members, 4, async item => {
+        const key = `${serverId}\0${item.thread}`
+        const row = rows.find(t => t?.threadId === item.thread)
+        if (!row || row.settled) { settled.add(key); return }
+        const outcome = await withQuestThread(serverId, item.thread, async () => {
+          if (!valid()) return "deferred" as const
+          const info = await t3.threadInfo(s, item.thread, true).catch(() => undefined)
+          if (!info) return "deferred" as const
+          if (!info.ok) return info.gone ? "settled" as const : info.unavailable ? "deferred" as const : "held" as const
+          const shown = info.thread
+          if (shown.settled) return "settled" as const
+          if (shown.threadId !== item.thread || shown.activeRunId != null || busyThread(shown) || busyThread(row)) return "held" as const
+          const snap = liveSnapshot(), hold = retainedWork(stillOver(start) ?? start)
+          const claim = snap.claims.get(item.thread)
+          if (!valid() || snap.blocked.has(item.thread) || snap.activeRunIds.has(item.thread) ||
+              snap.repairReuses.has(item.thread) || hold.threads.has(item.thread) ||
+              get("schedule", "threads")?.keep?.includes(item.thread) ||
+              hasLiveDescendant(item.thread, rows, snap, Date.now(), { questId: start.id }) ||
+              (claim && (claim.project !== p.id || claim.quest !== start.id))) return "held" as const
+          const res = await settleQuestThread({ server: serverId, thread: item.thread, title: sanitize(row.title, 120) }, valid)
+          return res.ok ? "settled" as const : res.unsure ? "deferred" as const : "held" as const
+        }).catch(() => "deferred" as const)
+        if (outcome === "settled") settled.add(key)
+        else if (outcome === "held") held.add(key)
+        else deferred.add(key)
+      })
+    }))
+    const now = stillOver(start)
+    if (!now || !valid() || (!settled.size && !held.size)) return deferred.size ? "deferred" : undefined
+    const left: LeftOver[] = cleanup.left.flatMap((item): LeftOver[] => {
+      if (item.kind !== "thread") return [item]
+      const key = `${item.server}\0${item.thread}`
+      if (settled.has(key)) return []
+      if (held.has(key)) return [{ ...item, repairTries: (item.repairTries ?? 0) + 1 }]
+      return [item]
+    })
+    save("quest", { ...now, cleanup: { ...cleanup, left } })
+    await confirmWrite("quest", start.id)
+    if (deferred.size) return "deferred"
+  })
+}
+
 /** Resume only the recorded members. Keep delivery, branch retirement and the
  * ordinary finish deadline independent of this bounded repair pass. */
 export function recoverRepairs(q: Quest, ids: Set<string>) {
@@ -667,7 +746,7 @@ export function recoverRepairs(q: Quest, ids: Set<string>) {
 // pending ordinary deadline. It never increments or resets repairTries.
 async function inspectRecorded(q: Quest, ids: Set<string>, ordinary: boolean) {
   const p = get("project", q.project), cleanup = q.cleanup
-  if (!p || !cleanup || q.state !== "delivered" || !repairsEnabled()) return
+  if (!p || !cleanup || (q.state !== "delivered" && !(q.state === "stopped" && q.cleaned && !ordinary)) || !repairsEnabled()) return
   const snap = liveSnapshot(undefined, { questId: q.id })
   const targets = new Map<string, Repair>()
   for (const item of cleanup.left) {
