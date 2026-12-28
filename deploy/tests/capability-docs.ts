@@ -17,6 +17,12 @@ function detail(id: string) {
   return section
 }
 
+const retry = detail("order.quest.retryPreview")
+assert(retry.includes("**Sources** `order.quest.retryPreview`"))
+assert(retry.includes("**Risk** read · **Reversibility** none · **Policy eligible** no"))
+assert(retry.includes("recovery.md#preview-try-again"))
+assert(retry.includes("Confirmation in Ichor belongs to the viewer"))
+
 // Pin the order variant and the separate deadline order independently of registry iteration.
 const reference = readFileSync(guide("reference"), "utf8")
 for (const id of ["order.brainstorm.reviewed", "order.quest.deadline"]) {

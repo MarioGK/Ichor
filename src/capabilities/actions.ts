@@ -18,7 +18,7 @@ import { questConfirmation } from "../quest-confirmation.ts"
 import { validateDeadline } from "../quest-deadline.ts"
 import { questionCard, uniqueQuestion } from "../question-target.ts"
 import { canRejectQuest } from "../reject-quest.ts"
-import { MOVES, ORDERS, type OrderName } from "../rights.ts"
+import { MOVES, type OrderName } from "../rights.ts"
 import { stage } from "../same.ts"
 import { checkQuestChat, view } from "../shared.ts"
 import type { ActionWhat } from "../status.ts"
@@ -269,11 +269,11 @@ export const entries: Entry[] = [
     key: "quest." + move, move, title: moves[move][0], description: moves[move][1], scope: "quest", audience: MOVES[move],
     sources: [{ kind: "move", what: move }, ...(move === "say" ? [order("quest")] : [])],
   })),
-  ...(Object.hasOwn(ORDERS, retryPreview) ? [action({
+  action({
     key: retryPreview, title: "Preview Try again", scope: "quest", audience: "member", read: true,
     description: "Review what the quest will keep and recheck. Opening this preview does not restart work.",
-    sources: [order(retryPreview as OrderName)],
-  })] : []),
+    sources: [order(retryPreview)],
+  }),
   action({ key: "quest.deadline", title: "Set or clear a quest deadline", scope: "quest", audience: "owner",
     description: "Only the global owner can save a future minute and time zone or clear the deadline at its current revision. This does not reschedule work.",
     link: "#w/{project}/quest/{quest}", sources: [order("quest.deadline")] }),
@@ -368,7 +368,6 @@ const ui = (id: string, reason: string): Exclusion => ({ source: control(id), ki
 export const exclusions: Exclusion[] = [
   { source: order("typing"), kind: "internal", reason: "Transient presence reflects real composer activity." },
   { source: order("feast"), kind: "internal", reason: "The effects renderer acknowledges deliveries already celebrated on screen." },
-  { source: order("quest.retryPreview"), kind: "protected-ui", reason: "Try again shows what will be kept and repeated. Its confirmation belongs to the viewer and the exact quest and task state they reviewed." },
   ui("quest.deadline.edit", "Only the owner’s active editor holds the unsaved local time and zone."),
   ui("quest.deadline.cancel", "Discarding an unsaved deadline requires the owner at the open editor."),
   ui("quest.deadline.latest", "The owner compares the latest saved revision with the local draft before retrying."),

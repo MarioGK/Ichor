@@ -185,6 +185,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Make a follow-up quest](#move.later) · quest — quest later
 - [Use report suggestion](#move.make) · quest — quest make
 - [Take it back](#move.back) · quest — quest back
+- [Preview Try again](#order.quest.retryPreview) · quest — quest retryPreview
 - [Set or clear a quest deadline](#order.quest.deadline) · quest — quest deadline
 - [Reject quest](#control.quest.reject) · quest — quest reject
 - [Answer recovery question](#control.quest.help) · quest — quest help
@@ -1638,6 +1639,16 @@ Rank this project in your private Inbox across devices.
 - **Effect** Check whether this delivered commit can be removed safely before deciding.
 - **Risk** protected · **Reversibility** none · **Policy eligible** no
 - **Sources** `move.back`
+
+<a id="order.quest.retryPreview"></a>
+### Preview Try again
+
+- **Where** `#w/:workspace/quest/:quest` · quest · member
+- **Access** Workspace members can [preview a retry](recovery.md#preview-try-again) on a stuck quest. For a stopped quest, only the global owner or requester can retry. Confirmation in Ichor belongs to the viewer and the exact quest and task state they reviewed.
+- **Choices** No fixed list
+- **Effect** Review what the quest will keep and recheck. Opening this preview does not restart work.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `order.quest.retryPreview`
 
 <a id="order.quest.deadline"></a>
 ### Set or clear a quest deadline
