@@ -52,6 +52,8 @@ In Models, the global owner can set the [Party order](models.md#choose-the-party
 | Ichor | Notifications `notifications` | all | What reaches you when Ichor is closed. |
 | Ichor | Servers `servers` | member | Your own machines, on which the agents work. |
 | Ichor | God’s folder `folder` | owner | Browse, edit and review each God’s files. |
+| Ichor | Skills `skills` | owner | Review skill proposals, worker copies and MCP links. |
+| Ichor | Schedules `schedules` | owner | Manage built-in care schedules and recurring wishes. |
 | Ichor | Look and sound `look` | all | How much moves, and what you hear. |
 | Ichor | Voice `voice` | owner | How dictation writes down what you say. |
 | Ichor | Rented machines `rent` | owner | Machines that Ichor rents when your own are full, and what they may cost. |

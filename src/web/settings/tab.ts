@@ -8,6 +8,7 @@ import { may, type Item, type Named, type Place, type Role, type Who } from "../
 export { addressOf, may, type Item, type Named, type Place, type Role, type Who } from "../../setting-metadata.ts"
 
 export type Seen = { live: State; role: Role; p?: Project }
+export type TabMark = { text: string; tone: "you" | "bad" | "quiet" | "wait"; label?: string }
 export type ViewProps = { p?: Project }
 export type Tab = {
   id: string
@@ -22,6 +23,8 @@ export type Tab = {
   items: Record<string, Named>
   /** The most important values in a few words, for the list. */
   now?: (s: Seen) => string | undefined
+  /** Optional status badge or offline/attention mark for the list row. */
+  mark?: (s: Seen) => TabMark | undefined
   /** False hides it, such as the archive when nothing is in it. */
   shows?: (s: Seen) => boolean
   View: ComponentType<ViewProps>
