@@ -182,7 +182,7 @@ async function startMockLive(docs: Docs, me: Docs["user"][number], initialWatch:
   const keyFor = (questId: string) => `${String(me.id)}:${questId}`
   const readWatch = (questId: string): WatchRecord => watchMap.get(keyFor(questId)) ?? { watching: false, deadlineAt: null }
   const hello = () => JSON.stringify({
-    hello: `h${++hellosSent}`,
+    hello: "one", // The server version stays fixed across reconnects. A change triggers a page reload.
     me,
     docs: all,
     mark: "m1",
@@ -203,6 +203,7 @@ async function startMockLive(docs: Docs, me: Docs["user"][number], initialWatch:
     websocket: {
       open(ws) {
         open.add(ws)
+        hellosSent++
         ws.send(hello())
       },
       message(ws, m) {
