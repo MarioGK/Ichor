@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
-import { deviceRequest, quietPair, quietRequest, quietRevision, quietRevisionMatches, repeatedKeys } from "../../src/admin-device-protocol.ts"
+const { deviceRequest, quietPair, quietRequest, quietRevision, quietRevisionMatches, repeatedKeys } =
+  await import("../../src/admin-device-protocol.ts")
 
 const home = mkdtempSync("/tmp/ichor-quiet-")
 const origin = "https://ichor.example.test"
@@ -79,7 +80,7 @@ try {
   async function prepare(active = () => true) {
     const request = frame()
     const reply = await handle(request, active)
-    assert.ok(reply?.kind === "readback" && reply.field === "quietHours")
+    assert.ok(reply?.kind === "readback" && reply.field === "quietHours", "Expected both quiet-hour times from the originating device")
     assert.ok(quietRevisionMatches(reply.revision, reply.value))
     assert.ok(!JSON.stringify(reply).includes(endpoint) && !JSON.stringify(reply).includes("needs"))
     assert.equal(await handle(request), undefined)
