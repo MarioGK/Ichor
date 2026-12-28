@@ -32,7 +32,7 @@ function tally(parts: readonly Task[]) {
   return parts.length ? { total: parts.length, done: parts.filter(t => t.state === "done").length } : {}
 }
 
-export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<Quest>, leaderName?: string, parts?: readonly Task[], live?: string): MomentDetail[] {
+export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<Quest>, leaderName?: string, parts?: readonly Task[], live?: string, created?: boolean): MomentDetail[] {
   const at = {
     questId: q.id,
     project: q.project,
@@ -43,9 +43,8 @@ export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<
   }, list: MomentDetail[] = []
   const taken = () => list.push({ ...at, name: "taken" })
   if (!old) {
-    // Already-running and completed quests can arrive in a backfill.
-    if (q.state === "posted") list.push({ ...at, name: "posted" })
-    if (q.state === "planning") taken()
+    if (!created) return []
+    list.push({ ...at, name: "posted", ...(q.state === "planning" && { stateLabel: "Planning" }) })
   } else {
     if (old.state === "posted" && q.state === "planning") taken()
     if (old.state !== "judging" && q.state === "judging") list.push({ ...at, name: "judge" })

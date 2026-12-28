@@ -32,7 +32,7 @@ if (findChromium()) {
         const idle = `!${status}.playing && !${status}.queued`
         await Bun.sleep(300)
         assert.equal(await page.eval(count), 0, "snapshot replayed")
-        live.say("quest", fresh(3))
+        live.create("quest", fresh(3))
         if (width === 1440) live.change("quest", "q3", { state: "planning", hero: "Ash" })
         await page.waitFor(`!!${canvas}`)
         await Bun.sleep(480)
@@ -62,7 +62,7 @@ if (findChromium()) {
         }
         if (width === 360) {
           await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
-          live.say("quest", fresh(4))
+          live.create("quest", fresh(4))
           await page.waitFor(`!!${canvas}`)
           const still = await page.eval(picture)
           await Bun.sleep(200)
@@ -70,7 +70,7 @@ if (findChromium()) {
           if (shots) await page.shot(shots + "/still.png")
           await page.eval(`dispatchEvent(new StorageEvent("storage",{key:"effects",newValue:JSON.stringify({strength:"none",sound:false})}))`)
           await page.waitFor(idle)
-          live.say("quest", fresh(5))
+          live.create("quest", fresh(5))
           await page.waitFor(`${count} === 3`)
           assert.equal(await page.eval(`!!${canvas} || ${status}.audio.played > 0`), false)
           console.log("Reduced motion stayed still. Effects off stayed silent and drew no canvas.")

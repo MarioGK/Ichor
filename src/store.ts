@@ -59,7 +59,22 @@ const newRev = () => (last = Math.max(Date.now() * 1000, last + 1))
 
 const listeners = new Set<(c: Change) => void>()
 export const listen = (f: (c: Change) => void) => (listeners.add(f), () => void listeners.delete(f))
-const tell = (c: Change) => { for (const f of listeners) try { f(c) } catch (e) { console.error("A listener failed", e) } }
+const notify = (c: Change) => { for (const f of listeners) try { f(c) } catch (e) { console.error("A listener failed", e) } }
+
+// A listener can claim a quest synchronously. Finish notifying every listener of
+// its creation before delivering nested edits to that same quest.
+const arriving = new Map<string, Change[]>()
+function tell(c: Change) {
+  if (c.kind !== "quest") return notify(c)
+  const id = "gone" in c ? c.gone : c.doc.id
+  const pending = arriving.get(id)
+  if (pending) { pending.push(c); return }
+  if ("gone" in c || !c.created) return notify(c)
+  const queue: Change[] = [c]
+  arriving.set(id, queue)
+  try { for (const change of queue) notify(change) }
+  finally { arriving.delete(id) }
+}
 
 export const get = <K extends Kind>(kind: K, id: string) => maps[kind].get(id)
 export function taskForQuest(questId: string, taskId: string) {
@@ -70,6 +85,15 @@ export const all = <K extends Kind>(kind: K) => [...maps[kind].values()] as Docs
 
 /** Saves a document. Who belongs to a God stays as it is: whoever saves an older copy of a workspace must not let somebody in again. */
 export function save<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
+  return saveDocument(kind, doc)
+}
+
+/** Only the engine's creation path opts in. Ordinary saves can restore history. */
+export function createQuest(doc: Quest): Quest {
+  return saveDocument("quest", doc, !maps.quest.has(doc.id))
+}
+
+function saveDocument<K extends Kind>(kind: K, doc: Docs[K], created = false): Docs[K] {
   if (kind === "quest") {
     // Persist the transition and its identity in one write, even for direct saves.
     // A stale copy must neither erase a current id nor revive one after recovery.
@@ -79,7 +103,7 @@ export function save<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
       : undefined
     if (next.outcomeId !== outcomeId) doc = { ...next, outcomeId } as Docs[K]
   }
-  return keep(kind, preserveGuardedFields(kind, doc))
+  return keep(kind, preserveGuardedFields(kind, doc), created)
 }
 
 /** Ordinary replacements keep independently edited fields, even on local-only updates. */
@@ -175,10 +199,10 @@ function replaceStored<K extends Kind>(kind: K, doc: Docs[K]) {
   if (kind === "project") noteProjectWrite(old, doc as Project, previous, documentRevision(kind, doc.id))
 }
 
-function keep<K extends Kind>(kind: K, doc: Docs[K]) {
+function keep<K extends Kind>(kind: K, doc: Docs[K], created = false) {
   if (deleted(kind, doc)) return doc
   replaceStored(kind, doc)
-  tell({ kind, doc } as Change)
+  tell({ kind, doc, ...(created && { created: true }) } as Change)
   return doc
 }
 
