@@ -30,6 +30,7 @@ try {
     decisionFor: () => ({ model }),
     agent: async (...[, , , x]: Parameters<typeof threads.agent>) => {
       assert.ok(x.task)
+      assert.ok("branch" in x, "Expected a builder launch, not an Angel review")
       launches.push({ id: x.task.id, edits: structuredClone(x.task.parked) })
       return { ...run("retry-" + x.task.id), branch: x.branch }
     },
