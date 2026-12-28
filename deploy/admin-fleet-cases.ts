@@ -40,6 +40,15 @@ async function change(f: AdminFixture, x: Change, read: () => unknown) {
   const result = await confirmAdmin(f.human, preview.previewId)
   assert.equal(result.status, "verified", result.reason)
   assert.deepEqual(read(), x.value)
+  if (x.id === "setting.god.servers.rule" || x.id === "setting.ichor.servers.use") {
+    assert.ok(result.undo && result.operationId)
+    const plan = await f.undo(result.operationId)
+    assert.equal(plan.status, "confirmation", plan.reason)
+    assert.ok(plan.previewId)
+    const restored = await confirmAdmin(f.human, plan.previewId)
+    assert.equal(restored.status, "verified", restored.reason)
+    assert.deepEqual(read(), before)
+  }
   return result
 }
 
