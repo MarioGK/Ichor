@@ -68,6 +68,7 @@ function seed(n: number, pairs: number[][], cleaned = true) {
 const events: string[] = [], settlements: string[] = [], folders: string[] = [], unexpected: string[] = []
 const ok = (out = "") => ({ ok: true, out, err: "" })
 let unavailable = false, locked = ""
+let folderReply: { ok: boolean; out: string; err: string; lost?: boolean } | undefined
 let child = "", foreign = "", race = "", changed = "", dirty = ""
 byAgent.run = async (s, script, env, _, __, recheck) => {
   if (s.id !== husk.id) unexpected.push(s.id)
@@ -98,6 +99,7 @@ byAgent.run = async (s, script, env, _, __, recheck) => {
   } else if (env.REPAIR_BRANCH) {
     recheck?.()
     folders.push(env.REPAIR_BRANCH)
+    if (folderReply) return folderReply
   } else {
     unexpected.push("unscoped cleanup")
     return { ok: false, out: "", err: "unexpected command" }
@@ -204,6 +206,35 @@ stop()
 assert.deepEqual(record(142).left, [unrelated])
 assert.equal(settlements.filter(id => id === "thread-142-2").length, 1)
 console.log("Inventory loss and a real busy Git lock preserved recovery", events.slice(beforeList))
+
+// A confirmed settlement survives folder contention. The next pass
+// rechecks the checkout without spending another settlement or losing a try.
+const racing = seed(146, [[2, 13]])
+const target = rows.get("thread-146-2")!
+const fetchRace = { ok: false, out: "", err: "Worktrees changed during fetch\n" }
+const retryFolder = (path: string) => ok(`@retry worktree changed or is in use\t${path}\n@done\n`)
+for (const [reply, expected] of [
+  [fetchRace, 0], [retryFolder(target.worktreePath), 0], [fetchRace, 0],
+  [retryFolder(target.worktreePath + "-other"), 1], [{ ...fetchRace, lost: true }, 2],
+] as const) {
+  folderReply = reply
+  const count = folders.length
+  stop = watchCleanup([get("quest", racing.id)!], dispatchEnd)
+  await until(() => folders.length > count, "Missing repair folder check")
+  await Bun.sleep(50)
+  stop()
+  assert.equal(tries(146), expected, JSON.stringify(reply))
+  assert.equal(folders.length, count + 1)
+  assert(target.settled && existsSync(target.worktreePath))
+}
+folderReply = undefined
+stop = watchCleanup([get("quest", racing.id)!], dispatchEnd)
+await until(() => record(146).left.length === 1, "Folder contention exhausted recovery")
+stop()
+assert.deepEqual(record(146).left, [unrelated])
+assert(!existsSync(target.worktreePath))
+assert.equal(settlements.filter(id => id === target.threadId).length, 1)
+console.log("Three folder deferrals, two charged uncertain replies, one settlement", record(146))
 
 // Only an old exhausted record with a pending ordinary deadline can
 // advance. A held checkout must not repeat on subsequent startups.
