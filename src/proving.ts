@@ -20,6 +20,7 @@ import { orderProofs } from "./proof-order.ts"
 import { worker } from "./server-role.ts"
 import { hide } from "./secret.ts"
 import { run, takes } from "./servers.ts"
+import { ProofQueue } from "./proof-queue.ts"
 import { elsewhere, queued, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
@@ -91,7 +92,7 @@ function repoId(projectId: string): string {
 const GIT_AUTH = /permission denied|authentication failed|could not read username|repository not found/i
 
 // The commands running side by side on a server, bounded by perServer(id).
-type ServerSlot = { active: number; queue: (() => void)[] }
+type ServerSlot = { active: number; compiling: number; queue: ProofQueue }
 const serverSlots = new Map<string, ServerSlot>()
 
 /** Whether a rented machine can run one command more than it has cores: those that wait for a browser need hardly any. Not when memory is short. */
@@ -105,42 +106,52 @@ function lookForRoom() {
   looking ??= setInterval(() => {
     let waits = false
     for (const [id, slot] of serverSlots) {
-      const head = slot.queue[0]
-      if (head && slot.active >= perServer(id) && roomForMore(get("server", id), slot.active)) { slot.queue.shift(); slot.active++; head() }
-      queued.set(id, slot.queue.length)
+      if (slot.active < perServer(id)) drainServerSlot(id, slot)
+      else if (slot.queue.length && roomForMore(get("server", id), slot.active)) startQueued(id, slot)
       if (slot.queue.length) waits = true
     }
     if (!waits) { clearInterval(looking); looking = undefined; queued.clear() }
   }, 2_000)
 }
 
+function startQueued(serverId: string, slot: ServerSlot) {
+  const next = slot.queue.shift(slot.compiling > 0)
+  if (slot.queue.length) queued.set(serverId, slot.queue.length)
+  else queued.delete(serverId)
+  slot.active++
+  if (next.compiler) slot.compiling++
+  next.start()
+}
+
 function drainServerSlot(serverId: string, slot: ServerSlot) {
-  while (slot.queue.length > 0 && slot.active < perServer(serverId)) {
-    const head = slot.queue.shift()!
-    slot.active++
-    head()
-  }
+  while (slot.queue.length > 0 && slot.active < perServer(serverId)) startQueued(serverId, slot)
   if (slot.active === 0 && slot.queue.length === 0) {
     serverSlots.delete(serverId)
   }
 }
 
-async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, free = false): Promise<T> {
+async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, free: boolean, compiler: boolean): Promise<T> {
   if (free) return await fn()
   let slot = serverSlots.get(serverId)
   if (!slot) {
-    slot = { active: 0, queue: [] }
+    slot = { active: 0, compiling: 0, queue: new ProofQueue() }
     serverSlots.set(serverId, slot)
   }
   if (slot.queue.length === 0 && slot.active < perServer(serverId)) {
     slot.active++
+    if (compiler) slot.compiling++
   } else {
-    await new Promise<void>(resolve => { slot!.queue.push(resolve); lookForRoom() })
+    await new Promise<void>(resolve => {
+      slot!.queue.push(resolve, compiler)
+      queued.set(serverId, slot!.queue.length)
+      lookForRoom()
+    })
   }
   try {
     return await fn()
   } finally {
     slot.active--
+    if (compiler) slot.compiling--
     drainServerSlot(serverId, slot)
   }
 }
@@ -959,8 +970,8 @@ async function makeErrorRun(
   }
 }
 
-/** The caller holds this worker's workshop. Never use the ordinary tree cache or retry policies. */
-export async function independentTypecheck(p: Project, server: Server, commit: string, tree: string, cmd: string, coverage: string): Promise<RunResult> {
+/** The caller holds the workshop or a separate owned retry slot. Never use the ordinary tree cache or retry policies. */
+export async function independentTypecheck(p: Project, server: Server, commit: string, tree: string, cmd: string, coverage: string, beside = false): Promise<RunResult> {
   if (!sameGitObjectFormat(commit, tree) || !coverage.trim() || !cmd.trim()) return { wait: "Incomplete TypeScript request.", cause: "room" }
   if (!worker(server) || !worker(get("server", server.id) ?? server)) return { wait: "TypeScript needs a worker.", cause: "room" }
   const prep = await prepRepo(server, p, commit, [], [], [], tree)
@@ -968,7 +979,7 @@ export async function independentTypecheck(p: Project, server: Server, commit: s
   return executeRun(server, p, {
     role: "now", key: crypto.randomUUID(), checkout: prep.commitSha, requested: commit, tree: prep.commitTree,
     newCommit: commit, files: [], fileManifest: [], cmd, coverage, limitSec: limitSeconds({ minutes: 5 }),
-  }, `${repoId(p.id)}:${commit}`, true)
+  }, `${repoId(p.id)}:${commit}`, true, beside)
 }
 
 // Bind both stages to this invocation. Reject duplicate, missing and cached fields,
@@ -1162,7 +1173,7 @@ async function executeRun(
       ...(outId ? { out: outId } : {}),
     }
     return { run: proofRun, failure }
-  }, job === "light")
+  }, job === "light", !!spec.coverage)
 }
 
 function runOrReuse(
