@@ -8,12 +8,12 @@ import { inferStuckCause } from "../status.ts"
 import { get, save } from "../store.ts"
 import { OVERRIDE_LINE } from "../stuck.ts"
 import type { Project, QuestHelp, StuckCause } from "../types.ts"
-import { reviewDecision } from "../review-only.ts"
+import { retryDelivery, retryTask, retryWork } from "./retry-preview.ts"
 import { ROUNDS, type Kept, type KeptTask, tasksOf, fresh, hasBegun, hasLiveAgent } from "./kept.ts"
 import { type Event, writeQuest } from "./record.ts"
 import { settle, halt, over } from "./threads.ts"
 import { taskWaits } from "./waits.ts"
-import { claim, addRepairTask, leftProblems, leftRepair } from "./orders.ts"
+import { claim, addRepairTask, leftRepair } from "./orders.ts"
 import { keptParked } from "./lane.ts"
 import { goingState } from "./live.ts"
 import { deliver } from "./land.ts"
@@ -32,17 +32,12 @@ export type ResetTaskOpts = {
 /** Shared reset for one task: tries 0, waiting, optionally keeping its pushed/parked work, override text and model. */
 export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): KeptTask {
   const t = (get("task", task.id) as KeptTask | undefined) ?? task
-  // An active sibling may already have returned its result while the quest was stuck.
-  if (t.state === "running" && get("quest", t.quest)?.state === "stuck") return t
-  if (t.workerStart) return t.state === "stuck"
-    ? save("task", { ...t, state: "waiting", stepFails: undefined } as KeptTask) as KeptTask
+  const step = retryTask(t, t.state === "running" && get("quest", t.quest)?.state === "stuck", opts.parkWork)
+  if (step.kind === "running") return t
+  if (step.kind !== "reset") return t.state === "stuck"
+    ? save("task", { ...t, state: step.state, stepFails: undefined } as KeptTask) as KeptTask
     : t
-  // A retry cannot revoke a writer or forget a recovery in progress.
-  if (t.providerRecovery || (t.run && !t.run.ended)) {
-    if (t.state !== "stuck") return t
-    return save("task", { ...t, state: t.run && !t.run.ended ? "running" : "waiting", stepFails: undefined } as KeptTask) as KeptTask
-  }
-  const interrupted = t.run && (t.parked?.verifyTerminal || t.why === "Not done in time." || !t.run.ended)
+  const { interrupted, parked } = step
   if (t.run && !interrupted) void settle(t.run)
   if (t.check) void (t.check.ended ? settle(t.check) : halt(t.check))
   taskWaits.delete(t.id)
@@ -50,9 +45,6 @@ export function resetTaskForRetry(task: KeptTask, opts: ResetTaskOpts = {}): Kep
   const nextBrief = repairText && !t.brief.includes(repairText)
     ? `${t.brief}\n\n${OVERRIDE_LINE}\n${repairText}`
     : t.brief
-  const parked = interrupted && t.run
-    ? { ...t.parked, thread: t.run.thread, branch: t.run.branch, from: t.run.server, verifyTerminal: true }
-    : keptParked(t, opts.parkWork)
   return save("task", {
     ...t,
     brief: nextBrief,
@@ -119,8 +111,9 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
   const set = (change: Partial<Kept>, ...events: Event[]) => writeQuest(q, { clock: nextHour(q.clock), ...change }, ...events)
 
   const resumed: Event = { what: "resumed", decision: opts.decision }
-  if (q.pushed && q.commit) {
-    if (p.live) set({ ...helpUpdate, state: "going", pushed: Date.now(), resuming: undefined, broke: undefined, backWanted: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, resumed, { what: "pushing" })
+  const delivery = retryDelivery(p, q)
+  if (delivery) {
+    if (delivery === "live") set({ ...helpUpdate, state: "going", pushed: Date.now(), resuming: undefined, broke: undefined, backWanted: undefined, ended: undefined, why: undefined, closed: false, cleaned: false, cleanup: undefined }, resumed, { what: "pushing" })
     else {
       if (opts.clearHelp || opts.help) writeQuest(q, helpUpdate)
       deliver(p, fresh(q) ?? q, undefined, opts.decision)
@@ -165,7 +158,7 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
 
   const tasks = tasksOf(q) as KeptTask[]
   // The start counter is part of every saved worker's attempt key.
-  const starts = tasks.some(t => t.workerStart || t.providerRecovery) ? q.starts : (q.starts ?? 0) + 1
+  const { starts, review, leftTexts, openTasks } = retryWork(q, tasks)
   const cause = opts.cause ?? inferStuckCause(q)
   const repairText = opts.repairText?.trim() || ""
 
@@ -176,9 +169,6 @@ export function reopenQuest(p: Project, quest: Kept, opts: ReopenOpts = {}) {
       }
     : {}
 
-  const review = reviewDecision(q, tasks)
-  const leftTexts = review ? [] : leftProblems(q)
-  const openTasks = tasks.filter(t => t.state !== "done")
   const repairFiles = q.left?.files?.length ? [...new Set([...(q.files ?? []), ...q.left.files])] : undefined
 
   if (!review && opts.parkStuck && (cause === "rounds" || leftTexts.length > 0)) {

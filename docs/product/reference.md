@@ -128,6 +128,7 @@ These are the [server permission rules](../../src/rights.ts) for the live connec
 | `quest` | member | quest | `id`, `what`, `text`, `confirmation` |
 | `quest.deadline` | owner |  |  |
 | `quest.model` | owner |  |  |
+| `quest.retryPreview` | member | quest | `id`, `what`, `ticket` |
 | `quest.watch` | member | quest | `id`, `watching` |
 | `rent` | owner |  |  |
 | `rent.console` | owner |  |  |
