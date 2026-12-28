@@ -6,7 +6,8 @@ import { appendQuestionEvent as appendEvent, buildAnsweredUpdate, classifyRepeat
 import { acceptedAnswerActions, commitCanonicalOwnerAnswer, ownerActionFor, validOwnerAnswer } from "./owner-action.ts"
 import { asksForSecret, secretQuestion, settingsParts, SECRET_CHOICES, SECRET_NOTICE } from "./ask-risk.ts"
 import { currentQuestion, questionCard, uniqueQuestion } from "./question-target.ts"
-import { restrictedMetadata, safeSuggestion } from "./answer-suggestion.ts"
+import { normalizeOptions } from "./question-options.ts"
+import { restrictedMetadata, safeSuggestion, unsafeQuestionText } from "./answer-suggestion.ts"
 import { cancelQuestionRepair, escalated, prepareRepairRecord, unsentRepair } from "./engine/repair-questions.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { hide, looksSecret } from "./secret.ts"
@@ -75,13 +76,14 @@ function choiceText(raw: unknown): string | undefined {
   return undefined
 }
 
-type ParsedPart = QuestionPart & { candidate?: unknown }
+type ParsedPart = QuestionPart & { candidate?: unknown; evidence?: unknown }
 
 function parsePart(item: unknown, allowExtraTextKeys = false): ParsedPart | undefined {
   let text: string | undefined
   const choices: string[] = []
   let multi = false
   let candidate: unknown
+  let evidence: unknown
   let recommended: string | undefined
   if (typeof item === "string") {
     text = fullCleanText(item, MAX_QUESTION_TEXT)
@@ -137,11 +139,13 @@ function parsePart(item: unknown, allowExtraTextKeys = false): ParsedPart | unde
       }
     }
     if (!choices.length) candidate = obj.suggestion
+    else if (obj.options != null) evidence = obj.options
+    else if (Array.isArray(rawChoices) && rawChoices.some(c => typeof c === "object")) evidence = rawChoices
     const explicit = fullCleanText(obj.recommended, MAX_CHOICE_TEXT)
     if (explicit && choices.includes(explicit)) recommended = explicit
   }
   if (!text) return undefined
-  return { text, choices, candidate, ...(multi && choices.length > 0 && { multi: true }), ...(recommended && { recommended }) }
+  return { text, choices, candidate, evidence, ...(multi && choices.length > 0 && { multi: true }), ...(recommended && { recommended }) }
 }
 
 function finalizeParsedAsk(
@@ -149,13 +153,22 @@ function finalizeParsedAsk(
   rawAbout: unknown,
   raw: unknown,
 ): { parts: QuestionPart[]; about: QuestionAbout; secret?: boolean } {
-  const parts = parsed.map(({ candidate, ...part }) => part)
+  const parts: QuestionPart[] = parsed.map(({ candidate, evidence, ...part }) => part)
   const normAbout = typeof rawAbout === "string" ? rawAbout.trim().toLowerCase() : ""
   const said: QuestionAbout = (ABOUT_VALUES as readonly string[]).includes(normAbout)
     ? (normAbout as QuestionAbout)
     : "unknown"
   if (secretQuestion({ about: said, parts })) return { parts: settingsParts(parts), about: "keys", secret: true }
-  if (parsed.some(p => p.candidate !== undefined) && !restrictedMetadata(raw)) {
+  // Classification covers all envelopes and siblings before adding any presentation data.
+  if (!restrictedMetadata(raw)) {
+    const ordinary = said === "other" && parsed.some(p => Array.isArray(p.evidence))
+      && !parts.some(p => unsafeQuestionText(p.text) || p.choices.some(unsafeQuestionText))
+    if (ordinary) parsed.forEach(({ evidence }, i) => {
+      if (!Array.isArray(evidence)) return
+      const part = parts[i]!
+      const options = normalizeOptions(evidence, part.choices)
+      if (options.some(o => o.preview || o.detail || o.pros || o.cons)) part.options = options
+    })
     const context = { kind: "asked", about: said, parts }
     parsed.forEach(({ candidate }, i) => {
       const suggestion = safeSuggestion(candidate, context)
