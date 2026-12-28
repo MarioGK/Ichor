@@ -121,6 +121,7 @@ export type Kept = Quest & {
   leader?: Run & { absentRetry?: { since: number; at: number } }
   /** It went live in one train: the others of it, its own version before they were joined, and the quest made to take it out. */
   train?: Train
+  undo?: NonNullable<Quest["undo"]> & { revision?: string }
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }

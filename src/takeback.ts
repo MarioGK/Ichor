@@ -7,6 +7,7 @@ import { shopWait, takeShop } from "./shop.ts"
 import type { Project } from "./types.ts"
 
 export type TakeBackInput = {
+  expectedMain?: string
   from?: string
   commit: string
   n: number
@@ -67,6 +68,7 @@ for attempt in 1 2 3 4 5; do
     echo "@back $existing"
     exit 0
   fi
+  if [ -n "$EXPECTED_MAIN" ] && [ "$(git rev-parse "origin/$MAIN")" != "$EXPECTED_MAIN" ]; then echo "@unknown"; exit 0; fi
   if [ "$VERIFY" = wait ]; then echo "@wait"; exit 0; fi
   git checkout -q --detach "origin/$MAIN"
   git reset -q --hard "origin/$MAIN"
@@ -223,7 +225,7 @@ export async function takeBack(p: Project, input: TakeBackInput): Promise<TakeBa
   const commit = input.commit?.trim() ?? ""
   if (!from || !commit) return { why: "unknown" }
 
-  const env = { FROM: from, COMMIT: commit, N: String(input.n), TITLE: cleanTitle(input.title) }
+  const env = { EXPECTED_MAIN: input.expectedMain ?? "", FROM: from, COMMIT: commit, N: String(input.n), TITLE: cleanTitle(input.title) }
   if (!needsIchorTypecheck(p)) return taken(await git(p, TAKE_BACK, { ...env, VERIFY: "no" }))
 
   // Keep the unpushed commit and both detached proof checkouts on the same worker.

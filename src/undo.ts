@@ -2,9 +2,13 @@
 import { undoRange } from "./shapes.ts"
 import { git } from "./git.ts"
 import type { Project, UndoFound } from "./types.ts"
+import { undoPreview } from "./undo-preview.ts"
 import { undoTouches, type UndoFile } from "./undo-data.ts"
 
-export type UndoQuest = { n: number; title: string; base?: string; tip?: string; commit?: string }
+export type UndoQuest = {
+  n: number; title: string; base?: string; tip?: string; commit?: string
+  built?: string; customers?: string; delivered?: boolean; privateSource?: boolean
+}
 export type UndoRange = { base: string; tip: string }
 /** taken: it was taken back since then; it is handed over only so that its commits are known, is never named and covers no file. */
 export type UndoLater = UndoQuest & { earlier?: UndoRange[]; builds?: boolean; taken?: boolean }
@@ -63,6 +67,7 @@ if [ -n "$taken" ]; then echo "@taken $taken"; exit 0; fi
 commit_sha=$(resolve "$COMMIT")
 if [ -z "$commit_sha" ]; then echo "@unknown"; exit 0; fi
 echo "@range $from_sha $tip_sha"
+if git merge-base --is-ancestor "$tip_sha" "$commit_sha" && git merge-base --is-ancestor "$commit_sha" "$main_sha"; then echo "@landed"; fi
 
 # The same reverse apply as taking it back, on a detached main, thrown away again.
 git checkout -q --detach "$main_sha"
@@ -133,17 +138,26 @@ while read -r i base tip gone; do
   [ -n "$i" ] || continue
   b=$(resolve "$base")
   t=$(resolve "$tip")
-  if [ -z "$b" ] || [ -z "$t" ]; then continue; fi
+  if [ -z "$b" ] || [ -z "$t" ]; then echo "@missing"; continue; fi
   git rev-list "$b..$t" >> "$tmp/known"
   if [ "$gone" = 1 ]; then continue; fi
   f0=$(git merge-base "$b" "$t" 2>/dev/null || true)
-  [ -n "$f0" ] || continue
+  if [ -z "$f0" ]; then echo "@missing"; continue; fi
   git diff --name-only --no-renames -z "$f0" "$t" > "$tmp/later"
   shared=""
   while IFS= read -r -d '' f; do
     if [ -n "\${mine["$f"]:-}" ]; then covered["$f"]=1; shared=1; fi
   done < "$tmp/later"
-  if [ -n "$shared" ]; then echo "@later $i"; fi
+  if [ -n "$shared" ]; then
+    echo "@later $i"
+  elif [ "$can" = yes ] && [ -s "$tmp/later" ] && [ "$(wc -c < "$tmp/later")" -le "$MAX_FILE" ] &&
+       git merge-base --is-ancestor "$commit_sha" "$t" && git merge-base --is-ancestor "$t" "$main_sha"; then
+    # Only promise work whose entire changed set still matches its delivered tree after the reverse apply.
+    mapfile -d '' -t paths < "$tmp/later"
+    if [ "\${#paths[@]}" -le "$MAX_FILES" ] && git diff --quiet --no-ext-diff --no-textconv "$t" "$left" -- "\${paths[@]}"; then
+      echo "@retained $i"
+    fi
+  fi
 done <<< "$LATER
 $EARLIER"
 
@@ -207,9 +221,9 @@ function changed(diff: string): string[] {
   return lines
 }
 
-const unknown = (main: string): UndoLook => ({ found: { main, can: "unknown", newer: [], data: "unsure", payments: "unsure" } })
+const unknown = (main: string): UndoLook => ({ found: { main, can: "unknown", newer: [], data: "unsure", payments: "unsure", preview: { removes: [], stays: [], risks: [], incomplete: true } } })
 
-export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLater[], keep: readonly UndoKeep[] = []): Promise<UndoLook> {
+export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLater[], keep: readonly UndoKeep[] = [], disposable = false): Promise<UndoLook> {
   const base = rev(q.base), tip = rev(q.tip), commit = rev(q.commit)
   const compared = later
     .map((x, i) => ({ i, base: rev(x.base), tip: rev(x.tip), taken: x.taken ? 1 : 0 }))
@@ -217,7 +231,8 @@ export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLat
     .slice(-COMPARED)
 
   // Keep a separate bounded value so repairs never displace a current file comparison.
-  const earlier = later.flatMap(x => x.earlier ?? [])
+  const repairs = later.flatMap(x => x.earlier ?? [])
+  const earlier = repairs
     .map(x => ({ base: rev(x.base), tip: rev(x.tip) }))
     .filter(x => x.base && x.tip)
     .slice(-COMPARED)
@@ -232,7 +247,7 @@ export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLat
     MAX_FILES: `${FILES}`,
     MAX_FILE: `${FILE_BYTES}`,
     MAX_ALL: `${ALL_BYTES}`,
-  })
+  }, disposable)
   if (!g.ready) return { wait: g.err || "Git is not ready." }
 
   const main = /^@main ([0-9a-f]{40,64})$/m.exec(g.out)?.[1]
@@ -259,15 +274,19 @@ export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLat
     files.push({ path: text(m[3]!), ...(old ? { old } : {}), ...(binary && { binary }), ...(cut && { cut }), lines: changed(text(m[5]!)) })
   }
 
+  const found: UndoFound = {
+    main,
+    can,
+    // A change made outside of a quest has no number and comes last; it must not fall off the list unseen.
+    newer: newer.length > NEWER && !newer.at(-1)!.n ? [...newer.slice(0, NEWER - 1), newer.at(-1)!] : newer.slice(0, NEWER),
+    ...(newer.length > NEWER && { more: newer.length - NEWER }),
+    ...undoTouches(files, whole),
+  }
+  const retained = new Set([...g.out.matchAll(/^@retained (\d+)$/gm)].map(m => Number(m[1])))
+  const complete = whole && !/^@missing$/m.test(g.out) && compared.length === later.length && earlier.length === repairs.length
+  found.preview = undoPreview(q, later, found, retained, /^@landed$/m.test(g.out), complete, NEWER)
   return {
-    found: {
-      main,
-      can,
-      // A change made outside of a quest has no number and comes last; it must not fall off the list unseen.
-      newer: newer.length > NEWER && !newer.at(-1)!.n ? [...newer.slice(0, NEWER - 1), newer.at(-1)!] : newer.slice(0, NEWER),
-      ...(newer.length > NEWER && { more: newer.length - NEWER }),
-      ...undoTouches(files, whole),
-    },
+    found,
     from: range[1]!,
     tip: range[2]!,
   }
