@@ -239,11 +239,11 @@ async function verifyPlantedFaults() {
       .chat { height:96px; overflow-y:auto }
       .chat::before { content:""; display:block; height:200px }
       button { display:block; width:100%; height:44px }
-      .last { width:64px; margin-top:200px }
+      .last { margin-top:200px; margin-bottom:64px }
       .fresh-controls { position:absolute; top:0; width:100%; height:96px; pointer-events:none }
       .fresh { position:absolute; left:25%; width:50%; bottom:8px; height:${blocked ? 88 : 44}px; pointer-events:auto }
     </style><div class="chat"><button>Open message</button><button class="last">Last</button></div>
-    <div class="fresh-controls"><button class="fresh">To the end</button></div>`
+    <div class="fresh-controls"><button class="fresh"><span>To the end</span></button></div>`
   const fixtures: Record<string, string> = {
     ...layoutFixtures(),
     shortChat: shortChat(false),
@@ -315,8 +315,10 @@ async function verifyPlantedFaults() {
         })
         if (c.expectKind) {
           if (c.path === "blockedChat") {
-            need(found.some(f => f.kind === "covered" && f.detail.includes("Open message") && f.detail.includes("button.fresh")),
+            need(found.some(f => f.kind === "covered" && f.detail.includes("Open message") && f.detail.includes("To the end")),
               `Chat action must still fail when scrolling cannot uncover it: ${JSON.stringify(found)}`)
+            need(found.some(f => f.kind === "covered" && f.detail.includes("last control button.last") && f.detail.includes("To the end")),
+              `Last chat action must still fail when scrolling cannot uncover it: ${JSON.stringify(found)}`)
           }
           if (c.path === "blockedForm") {
             need(found.some(f => f.kind === "keyboard" && f.detail.includes("Continue) covered with keyboard open by aside")),
