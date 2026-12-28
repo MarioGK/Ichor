@@ -966,7 +966,11 @@ async function runBrowser(chromeBin: string) {
       if (panel) panel.scrollTop = 0;
       document.querySelector('[data-group="all"]')?.click();
     })()`)
-    await Bun.sleep(80)
+    // useGlide translates the resumed quest between columns, temporarily extending scrollWidth.
+    await waitFor(`document.querySelector('[data-group="all"][aria-pressed="true"]') &&
+      [...document.querySelectorAll(".gb-deck [data-quest]")].every(row =>
+        !row.getAnimations().some(a => a.effect?.getKeyframes().some(frame => frame.translate)))`,
+      mode + " board rows settled")
     await maybeShot(`board-${mode}-${w}.png`)
   }
   if (captureOnly) {
