@@ -184,6 +184,8 @@ async function run() {
             console.log(width + "px delivered SDK fixture lacks " + action)
             continue
           }
+          const buttons = await p.eval<string[]>('[...document.querySelectorAll(".gq-page-live button")].map(b => b.textContent.trim())')
+          assert.ok(buttons.some(label => label.includes(action)), width + "px delivered SDK quest is missing " + action)
           await tap(p, ".gq-page button", action)
           await check(copy)
           await shot("copy")
