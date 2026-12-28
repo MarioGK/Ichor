@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { resolve } from "node:path"
-import type { Quest } from "../../src/types.ts"
+import type { Happened, Quest, Question } from "../../src/types.ts"
 import { fakeLive, god, leader, quest } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
@@ -65,7 +65,7 @@ const instrument = `
       for (const node of r.addedNodes) {
         if (node.className === "back-lights") lights++
         if (node.id === "effect" || node.className === "effect-scene") mounted.push(node.querySelector("canvas"))
-        if (node instanceof HTMLElement && node.matches("[data-effect-caption]")) {
+        if (node instanceof HTMLElement && node.matches("[data-effect-caption]") && !node.hasAttribute("aria-hidden")) {
           const label = node.querySelector("strong[data-effect-state]")?.textContent?.trim() || ""
           const text = (node.innerText || node.textContent || "").trim()
           captions.push({ questId: node.dataset.quest || "", moment: node.dataset.moment || "", label, text, at: performance.now() })
@@ -87,7 +87,9 @@ const idle = `!document.querySelector(".effect-scene,#effect,.back-lights") &&
 const notify = `document.dispatchEvent(new Event("visibilitychange")); dispatchEvent(new Event("focus"))`
 
 /** Full Chromium switches tabs/windows. Some headless shells have no window manager. */
-async function leave(page: Page, focusOnly: boolean) {
+async function prepareSwitch(page: Page, focusOnly: boolean) {
+  // Creating a target on a busy host can outlast the 700 ms between draws.
+  // Probe support once before the replay and keep native targets ready.
   let targetId: string | undefined
   try {
     const other = await page.cdp("Target.createTarget", { url: "about:blank", newWindow: focusOnly })
@@ -100,33 +102,38 @@ async function leave(page: Page, focusOnly: boolean) {
   await Bun.sleep(150)
   const gate = focusOnly ? "!document.hidden && !document.hasFocus()" : "document.hidden"
   const native = await page.eval<boolean>(gate)
-  if (!native) {
-    await page.cdp("Page.bringToFront")
-    await page.waitFor("!document.hidden && document.hasFocus()")
-    await page.eval(focusOnly
-      ? `Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false}); dispatchEvent(new Event("blur"))`
-      : `Object.defineProperty(document,"hidden",{configurable:true,value:true}); document.dispatchEvent(new Event("visibilitychange"))`)
-  }
+  await page.cdp("Page.bringToFront")
+  if (targetId && !native) await page.cdp("Target.closeTarget", { targetId })
+  await page.waitFor("!document.hidden && document.hasFocus()")
   console.log(focusOnly ? "window blur" : "tab switch", native ? "native" : "emulated gate after unsupported switch")
-  assert.ok(await page.eval(gate))
-  await page.eval(notify)
   return async () => {
-    if (!native) await page.eval(`delete document.hidden; delete document.hasFocus; ${notify}`)
-    await page.cdp("Page.bringToFront")
-    if (targetId) await page.cdp("Target.closeTarget", { targetId })
-    await page.waitFor("!document.hidden && document.hasFocus()")
+    if (native) {
+      await page.cdp("Target.activateTarget", { targetId })
+      await page.waitFor(gate)
+    } else {
+      await page.eval(focusOnly
+        ? `Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false}); dispatchEvent(new Event("blur"))`
+        : `Object.defineProperty(document,"hidden",{configurable:true,value:true}); document.dispatchEvent(new Event("visibilitychange"))`)
+    }
+    assert.ok(await page.eval(gate))
     await page.eval(notify)
+    return async () => {
+      if (native) await page.cdp("Page.bringToFront")
+      else await page.eval(`delete document.hidden; delete document.hasFocus; ${notify}`)
+      await page.waitFor("!document.hidden && document.hasFocus()")
+      await page.eval(notify)
+    }
   }
 }
 
 async function run(page: Page, width: number, chat: boolean) {
   const baseAt = Date.now() - 60_000
-  const openDecision = {
+  const openDecision: Question = {
     id: "dec-q1-open", n: 1, thread: "thread-q1", server: "local", who: "leader" as const,
-    kind: "asked" as const, state: "open" as const, at: baseAt,
+    about: "other", kind: "asked" as const, state: "open" as const, at: baseAt,
     parts: [{ text: "Keep this question open?", choices: ["Yes", "No"] }],
   }
-  const initialEvents = [{ at: baseAt, what: "posted" as const }, { at: baseAt + 1000, what: "taken" as const }]
+  const initialEvents: Happened[] = [{ at: baseAt, what: "posted" as const }, { at: baseAt + 1000, what: "taken" as const }]
   const live = await fakeLive({
     project: [god("Lantern")], leader: [leader("Sable", "Lantern")],
     quest: [
@@ -194,6 +201,8 @@ async function run(page: Page, width: number, chat: boolean) {
     const sources = await Promise.all(scripts.map(url => fetch(url).then(r => r.text())))
     assert.ok(sources.length && !sources.some(s => s.includes("Quest effect failed")), "stage loaded on first page")
 
+    const switchTab = await prepareSwitch(page, false)
+    const blurWindow = await prepareSwitch(page, true)
     if (chat) {
       await page.eval(`(() => {
         window.editor = document.querySelector(".gchat .write textarea")
@@ -208,19 +217,19 @@ async function run(page: Page, width: number, chat: boolean) {
 
     // --- First absence: five hidden transitions on q1 (ending in Working) and q2 (ending in Delivered),
     // plus q3 (Delivered), q4 (judging -> working), and q5 (waiting caption-only state where supported). ---
-    const tab = await leave(page, false)
+    const tab = await switchTab()
     const now = Date.now()
     // q1: 5 hidden transitions ending in Working
-    const q1States: Quest["state"][] = ["judging", "working", "judging", "stuck", "working"]
+    const q1States: Quest["state"][] = ["judging", "working", "stuck", "judging", "working"]
     for (let i = 0; i < q1States.length; i++) {
       q1Events.push({ at: now + i, what: q1States[i] === "judging" ? "judge" : q1States[i] === "stuck" ? "stuck" : "back" })
       change(1, q1States[i]!, { events: [...q1Events], ...(i === q1States.length - 1 ? { title: "Already updated" } : {}) })
     }
     // q2: 5 hidden transitions ending in Delivered
-    const ended = now + 10
+    const ended = now + 14
     const q2States: Quest["state"][] = ["judging", "working", "judging", "pushing", "delivered"]
     for (let i = 0; i < q2States.length; i++) {
-      q2Events.push({ at: now + 10 + i, what: q2States[i] === "judging" ? "judge" : q2States[i] === "delivered" ? "delivered" : "back" })
+      q2Events.push({ at: now + 10 + i, what: q2States[i] === "judging" ? "judge" : q2States[i] === "delivered" ? "delivered" : q2States[i] === "pushing" ? "pushing" : "back" })
       change(2, q2States[i]!, { events: [...q2Events], ...(q2States[i] === "delivered" ? { ended } : {}) })
     }
     change(3, "delivered", { ended: ended + 1 })
@@ -239,15 +248,17 @@ async function run(page: Page, width: number, chat: boolean) {
     await snap("return-1")
 
     // Repeated blur/hide/show during drain
-    const windowBack = await leave(page, true)
+    await count(2)
+    const windowBack = await blurWindow()
     change(1, "judging")
-    await quiet(1)
-    await resume(windowBack, 2)
+    await quiet(2)
+    await resume(windowBack, 3)
     await snap("return-2")
 
-    const tabAgain = await leave(page, false)
-    await quiet(2)
-    await resume(tabAgain, 3)
+    const tabAgain = await switchTab()
+    await quiet(3)
+    await resume(tabAgain, 4)
+    await count(5)
     await page.waitFor(idle, { timeout: 12_000 })
 
     // Live arrival after drain finishes
@@ -255,6 +266,7 @@ async function run(page: Page, width: number, chat: boolean) {
     await page.waitFor(`starts.some(s => s.questId === "q4" && s.name === "judge")`, { timeout: 5000, label: "live arrival" })
     await page.waitFor(idle, { timeout: 6000 })
 
+    if (!capture) await page.waitFor('captions.some(c => c.questId === "q2")', { timeout: 15000, label: "delivery caption" })
     const starts = await page.eval<Start[]>("starts")
     const captions = await page.eval<CaptionLog[]>("captions")
     const announcements = await page.eval<AnnouncementLog[]>("announcements")
@@ -262,12 +274,8 @@ async function run(page: Page, width: number, chat: boolean) {
     const historyAfterQ1 = ((live.get("quest", "q1") as Quest).events ?? []).length
     const decisionsAfterQ1 = ((live.get("quest", "q1") as Quest).questions ?? []).map(q => q.id)
 
-    // Measure inter-quest cadence across distinct returned quests
-    const firstBatch = starts.filter(s => s.questId !== "q4" || s.name !== "judge")
-    const distinctGaps: number[] = []
-    for (let i = 1; i < starts.length; i++) {
-      if (starts[i]!.questId !== starts[i - 1]!.questId) distinctGaps.push(starts[i]!.at - starts[i - 1]!.at)
-    }
+    // Exclude both pauses. Between q4 and q1, q5 takes one caption-only slot.
+    const distinctGaps = [1, 4].flatMap(i => starts[i] ? [starts[i]!.at - starts[i - 1]!.at] : [])
 
     const summary = {
       width, surface, mode: capture ?? "assert",
@@ -294,26 +302,32 @@ async function run(page: Page, width: number, chat: boolean) {
       const q3Starts = starts.filter(s => s.questId === "q3")
       assert.equal(q3Starts.length, 1, `${label} expected 1 scene for q3`)
       assert.equal(q3Starts[0]?.name, "delivered")
-      // No duplicate consecutive scene for the same quest during the first return batch
-      assert.ok(firstBatch.filter(s => s.questId === "q1").length <= 2, `${label} q1 replayed outdated hidden states: ${JSON.stringify(starts)}`)
+      assert.deepEqual(starts.map(s => s.id), ["back/q1", "delivered/q2", "delivered/q3", "back/q4", "judge/q1", "judge/q4"])
+      assert.deepEqual(captions.slice(0, 2).map(c => [c.questId, c.label]), [["q1", "Working"], ["q2", "Delivered"]])
+      for (const c of captions.slice(0, 2)) {
+        assert.equal(announcements.filter(a => a.text === c.text).length, 1, label + " duplicate announcement " + c.text)
+      }
       assert.ok(starts.every(s => s.eligible && !s.still))
       assert.equal(await page.eval("lights"), 0, "return lights duplicated a scene")
       // History and open decision identities preserved
       assert.equal(historyAfterQ1, historyBeforeQ1 + q1States.length, `${label} history lost events`)
+      assert.deepEqual(live.get("quest", "q1").events, q1Events)
+      assert.deepEqual(live.get("quest", "q2").events, q2Events)
       assert.deepEqual(decisionsAfterQ1, decisionsBeforeQ1, `${label} open decision identities changed`)
       // Editor state preserved in chat
       if (chat) {
         assert.deepEqual(editorAfter, editorBefore, `${label} draft, focus, selection or scroll changed`)
       }
-      for (const ms of distinctGaps.slice(0, 2)) {
-        assert.ok(ms >= 620 && ms <= 950, `${label} inter-quest cadence out of range: ${ms}ms`)
+      for (const [i, ms] of distinctGaps.entries()) {
+        const slots = i + 1
+        assert.ok(ms >= 620 * slots && ms <= 820 * slots, `${label} inter-quest cadence out of range: ${ms}ms`)
       }
     }
 
     // Reduced-motion still mode check
     const beforeStill = starts.length
     await motion(true)
-    const reducedBack = await leave(page, true)
+    const reducedBack = await blurWindow()
     change(1, "working")
     await quiet(beforeStill)
     await resume(reducedBack, beforeStill + 1)
@@ -324,7 +338,7 @@ async function run(page: Page, width: number, chat: boolean) {
 
     // Strength "none": no canvas mounted, single status announcement
     await page.eval(`dispatchEvent(new StorageEvent("storage",{key:"effects",newValue:JSON.stringify({strength:"none",offered:true})}))`)
-    const disabledBack = await leave(page, false)
+    const disabledBack = await switchTab()
     change(1, "stuck")
     await quiet(beforeStill + 1)
     await disabledBack()

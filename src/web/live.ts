@@ -87,6 +87,7 @@ export type FolderReply = {
 export type SkillTextFile = { path: string; text: string; was?: string; binary?: boolean }
 export type SkillText = { name: string; hash: string; files: SkillTextFile[] }
 export type SkillsReply = {
+  skillGateway?: import("../skill-gateway.ts").GatewayReport
   skills?: SkillsView
   skillText?: SkillText | null
   name?: string
@@ -439,7 +440,7 @@ function take(m: Incoming, ready?: () => void) {
     const reply = m as FolderReply
     if (reply.home) set({ home: reply.home })
     emitFolder(reply)
-  } else if ("skills" in m || "skillText" in m || "skillTaken" in m || "skillsRev" in m || "skillsWaiting" in m) {
+  } else if ("skillGateway" in m || "skills" in m || "skillText" in m || "skillTaken" in m || "skillsRev" in m || "skillsWaiting" in m) {
     const reply = m as SkillsReply
     if (typeof reply.skillsWaiting === "number") set({ skillsWaiting: reply.skillsWaiting })
     else if (reply.skills) set({ skillsWaiting: reply.skills.state === "off" ? 0 : reply.skills.skills.filter(s => !!s.waiting).length })
@@ -550,7 +551,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
 }
 
 const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add", "brainstorm"])
-const QUIET_ORDERS = new Set(["typing", "look", "push.look", "search", "home.list", "home.read", "home.history", "home.refresh", "skills.list", "skills.text", "agent.list"])
+const QUIET_ORDERS = new Set(["typing", "look", "push.look", "search", "home.list", "home.read", "home.history", "home.refresh", "skills.list", "skills.text", "skills.gateway", "agent.list"])
 
 /** Takes keys out of what goes to a God or a leader, and says so. */
 function clean(name: string, x: object) {
