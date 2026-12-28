@@ -10,7 +10,7 @@ import { findChromium, withPage, type Page } from "../page-kit.ts"
 
 let passed = 0
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
-const names = (old: object | undefined, now: object, others: object[] = []) => questMoments(old as Quest | undefined, now as Quest, others as Quest[]).map(m => m.count && m.count > 1 ? `${m.name} ${m.count}` : m.name).join(", ")
+const names = (old: object | undefined, now: object, others: object[] = []) => questMoments(old as Quest | undefined, now as Quest, others as Quest[], undefined, undefined, undefined, !old).map(m => m.count && m.count > 1 ? `${m.name} ${m.count}` : m.name).join(", ")
 const f = (n: number, open: boolean, weight = "must") => ({ n, text: "x", weight, rounds: [1], open })
 const same = (is: string, want: string, what: string) => need(is === want, `${what}: "${is}" instead of "${want}"`)
 

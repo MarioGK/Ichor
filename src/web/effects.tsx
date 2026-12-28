@@ -190,7 +190,7 @@ const bloomedIds = new Set<string>()
 function queueDelivery(d: PendingDelivery, missed = !foreground()) {
   d.staged = false
   d.replaying = d.silent = d.past = true
-  remember({ name: "delivered", delivery: true, questId: d.id, questIds: [d.id],
+  remember({ name: "delivered", reaction: "delivery", delivery: true, questId: d.id, questIds: [d.id],
     impact: d.impact, project: d.project, questN: d.n, questTitle: d.title, ended: d.ended, report: d.report,
     ...(d.stateLabel ? { stateLabel: d.stateLabel } : {}), count: 1 }, missed)
 }
@@ -288,6 +288,7 @@ function flushDeliveries() {
   for (const d of list) d.staged = true
   const detail: MomentDetail = {
     name: "delivered",
+    reaction: "delivery",
     questId: primary.id,
     impact: list.length === 1 ? primary.impact : undefined,
     project: primary.project,

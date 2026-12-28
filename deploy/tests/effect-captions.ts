@@ -203,7 +203,7 @@ same(captionFor({ ...full, name: "streak", count: 5 }), "Leader Sable passed 5 q
 const f = (n: number, open: boolean, weight = "must") => ({ n, text: "x", weight, rounds: [1], open })
 const party = (q: number, n: number, state: string, title: string) => ({ id: `t${q}-${n}`, quest: `q${q}`, n, title, brief: "b", after: [], tries: 0, state }) as unknown as Task
 
-const posted = questMoments(undefined, questDoc(12, "posted"), [], "Sable")
+const posted = questMoments(undefined, questDoc(12, "posted"), [], "Sable", undefined, undefined, true)
 same(posted.length, 1, "posted emission")
 same(captionFor(posted[0]!), 'Quest #12 "Fix the lamp" was posted to the board.', "posted enriched caption")
 const taken = questMoments(questDoc(12, "posted"), questDoc(12, "planning", { hero: "l1" }), [], "Sable")
