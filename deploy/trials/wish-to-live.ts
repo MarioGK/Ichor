@@ -70,7 +70,7 @@ await scenario("wish to live benchmark with production scheduler", async c => {
         need(probes >= 2 && checked === q.commit && checked === c.mainCommit(p) && checked !== prior, "Missing live confirmation")
         need(q.proofs?.length === 2 && q.proofs.every(pr => pr.state === "ok" && pr.before?.code === 1 && pr.now?.code === 0), "Missing regression proof")
         need(files.every(f => c.mainFile(p, f) === "after\n"), "Missing edit")
-        console.log("WISH TO LIVE", JSON.stringify({ totalMs: q.ended - wish.at, toPostMs: q.at - wish.at,
+        console.log("WISH TO LIVE", JSON.stringify({ creationToLiveMs: q.ended - q.at, totalMs: q.ended - wish.at, toPostMs: q.at - wish.at,
           postToPushMs: q.pushed - q.at, pushToLiveMs: q.ended - q.pushed, probes, turns: c.turns.length }))
         return
       }

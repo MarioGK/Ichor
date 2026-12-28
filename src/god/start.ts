@@ -1,5 +1,5 @@
 import { arrived, receipt, uncertainTurns } from "../voice-receipt.ts"
-import { groupLine } from "../groups.ts"
+import { firstMessage } from "../agent-search.ts"
 import { tellShape } from "../shapes.ts"
 import { validSource, validTurn } from "./targets.ts"
 import { previousScope, todoScope } from "./todo-review.ts"
@@ -542,7 +542,7 @@ export async function starting(p: Kept, snapshot: Project) {
     if (e instanceof t3.SoundDeliveryUnknown) {
       // A God start can configure and send to an existing titled thread.
       uncertainTurns.set(e, receipt({ server: s.id, model: chosen.model, thread: "", link: "", started: Date.now(), went: brought?.went },
-        [groupLine(now, title) + tellShape(built.message, now), tellShape(built.message), tellShape(built.message + t3.OLD_COPY)], title))
+        [firstMessage(now, title, built.message), tellShape(built.message), tellShape(built.message + t3.OLD_COPY)], title))
       return holdDelivery(e)
     }
     if (e instanceof TranscriptUnavailable) return holdDelivery(e)

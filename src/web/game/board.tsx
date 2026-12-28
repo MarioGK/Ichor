@@ -370,7 +370,9 @@ export const QuestsView = memo(function QuestsView({
   const youTitle = guest ? "Waits for the owner" : "Needs you"
   const youTotal = guest ? data.scope.forOwner : data.scope.needsYou
   const totalMatches = data.filtered.you.length + data.filteredOtherNeeds.length + data.filtered.run.length + data.filtered.wait.length + data.filtered.done.length
-  const hasMainCol = data.filtered.you.length > 0 || data.filteredOtherNeeds.length > 0 || data.openSuggestions.length > 0 || data.remainingNotes.length > 0 || data.filtered.run.length > 0
+  const showSuggestions = stateFilter === "all" && !data.qNorm && data.openSuggestions.length > 0
+  const showNotes = stateFilter === "all" && !data.qNorm && data.remainingNotes.length > 0
+  const hasMainCol = data.filtered.you.length > 0 || data.filteredOtherNeeds.length > 0 || showSuggestions || showNotes || data.filtered.run.length > 0
   const hasSideCol = data.waitGroups.length > 0 || data.todayWins.length > 0 || data.olderDone.length > 0
   const filterTabs: FilterTab[] = [
     { id: "all", label: "All", count: quests.length + data.otherNeeds.length },
@@ -426,7 +428,7 @@ export const QuestsView = memo(function QuestsView({
         />
       )}
 
-      {data.isFiltered && totalMatches === 0 && !data.openSuggestions.length ? (
+      {data.isFiltered && totalMatches === 0 && !showSuggestions ? (
         <Empty
           title="No quests match this filter"
           text="Try clearing the search text or switching back to all states."
@@ -446,11 +448,11 @@ export const QuestsView = memo(function QuestsView({
                 onGo={onGo}
                 rowNode={rowNode}
               />
-              {stateFilter === "all" && !data.qNorm && (
+              {showSuggestions && (
                 <SuggestionsSection suggestions={data.openSuggestions} projectById={data.projectById} connected={connected} onSuggest={onSuggest} />
               )}
               <RunningSection quests={data.filtered.run} rowNode={rowNode} />
-              {data.remainingNotes.length > 0 && stateFilter === "all" && !data.qNorm && (
+              {showNotes && (
                 <OpenNotesSection notes={data.remainingNotes} projects={projects ?? (project ? [project] : undefined)} users={users} todos={todos} me={me} now={overrideNow} />
               )}
             </div>
