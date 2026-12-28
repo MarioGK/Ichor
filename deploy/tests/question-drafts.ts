@@ -408,7 +408,7 @@ try {
   await waitFor(`document.querySelector(${JSON.stringify(multiInputSel)})`, "multipart input on board")
 
   await cdp.eval(`(() => {
-    const btn = [...document.querySelectorAll('.gb-shell [data-question="${qMultiAsk.id}"] button.gask-choice')]
+    const btn = [...document.querySelectorAll('.gb-shell [data-question="${qMultiAsk.id}"] button[data-option-btn]')]
       .find(b => b.textContent.trim() === "Markdown");
     btn.click();
     document.querySelector(${JSON.stringify(multiInputSel)}).focus();
@@ -418,7 +418,7 @@ try {
 
   const beforeReloadState = await cdp.eval<{ pressed: string | null; title: string; sendDisabled: boolean }>(`(() => {
     const card = document.querySelector('.gb-shell [data-question="${qMultiAsk.id}"]');
-    const md = [...card.querySelectorAll('button.gask-choice')].find(b => b.textContent.trim() === "Markdown");
+    const md = [...card.querySelectorAll('button[data-option-btn]')].find(b => b.textContent.trim() === "Markdown");
     const send = [...card.querySelectorAll('button')].find(b => b.textContent.trim() === "Send");
     return {
       pressed: md.getAttribute("aria-pressed"),
@@ -433,7 +433,7 @@ try {
   await reloadAndWait(multiInputSel, "multipart input after reload")
   const afterReloadState = await cdp.eval<{ pressed: string | null; title: string; sendDisabled: boolean }>(`(() => {
     const card = document.querySelector('.gb-shell [data-question="${qMultiAsk.id}"]');
-    const md = [...card.querySelectorAll('button.gask-choice')].find(b => b.textContent.trim() === "Markdown");
+    const md = [...card.querySelectorAll('button[data-option-btn]')].find(b => b.textContent.trim() === "Markdown");
     const send = [...card.querySelectorAll('button')].find(b => b.textContent.trim() === "Send");
     return {
       pressed: md.getAttribute("aria-pressed"),
@@ -461,7 +461,7 @@ try {
   const multiSecretSel = `.gb-shell [data-question="${qMultiSecretAsk.id}"] input.gask-part-input`
   await waitFor(`document.querySelector(${JSON.stringify(multiSecretSel)})`, "multipart secret input on board")
   await cdp.eval(`(() => {
-    const btn = [...document.querySelectorAll('.gb-shell [data-question="${qMultiSecretAsk.id}"] button.gask-choice')]
+    const btn = [...document.querySelectorAll('.gb-shell [data-question="${qMultiSecretAsk.id}"] button[data-option-btn]')]
       .find(b => b.textContent.trim() === "Markdown");
     btn.click();
     document.querySelector(${JSON.stringify(multiSecretSel)}).focus();

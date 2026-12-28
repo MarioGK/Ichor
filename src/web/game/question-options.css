@@ -1,13 +1,26 @@
 /* ==========================================================================
    ICHOR ADAPTIVE QUESTION OPTIONS (src/web/game/question-options.css)
-   Dark-only layouts for ordinary question choices: compact list, local colour
-   preview gallery, and aligned pros/cons comparison (stacked on phones).
-   - >= 44px tap targets; wrapping labels; zero horizontal overflow at 360/390/1440px
-   - Uses only shared tokens from src/web/design/tokens.css
+   Dark-only container-responsive layouts for ordinary question choices:
+   compact list, formatted or colour preview gallery, and aligned pros/cons
+   comparison.
+   - Outer .gqopt is the inline-size container; inner grids respond to it so
+     split panes adapt independently of the viewport.
+   - Reserves check column width before selection (eliminates 22px jump).
+   - >= 44px tap targets; wrapping labels; zero horizontal overflow at 360/390/1440px.
+   - Uses only shared tokens from src/web/design/tokens.css.
    ========================================================================== */
 
 .gqopt {
   container: qopt / inline-size;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.gqopt-list,
+.gqopt-gallery,
+.gqopt-compare {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
@@ -16,37 +29,32 @@
   box-sizing: border-box;
 }
 
-.gqopt-list {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.gqopt-gallery {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+.gqopt[data-density="compact"] .gqopt-gallery .gqopt-btn {
+  padding-block: calc(var(--space-1) + var(--space-half));
 }
 
 .gqopt-sample {
-  flex: 1 1 100%;
+  display: block;
   min-width: 0;
-  padding: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--round);
   background: var(--ground);
   color: var(--text);
   font-size: var(--size-2);
   font-weight: 450;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .gqopt :is(p, pre, blockquote) {
   margin: 0;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.gqopt-compare {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
-  min-width: 0;
+.gqopt :is(code, pre) {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
 }
 
 .gqopt-compare-head {
@@ -56,7 +64,7 @@
 .gqopt-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
+  gap: var(--space-1);
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
@@ -67,7 +75,7 @@
 }
 
 .gqopt-item[data-selected="true"] {
-  border-color: var(--gold-border);
+  border-color: var(--gold);
   background: var(--gold-soft);
 }
 
@@ -75,17 +83,28 @@
   border-color: var(--gold-border);
 }
 
+.gqopt-compare-cells {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+}
+
 .gqopt-btn {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-1) var(--space-2);
+  --gqopt-check-w: 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--gqopt-check-w);
+  grid-auto-rows: max-content;
+  align-content: start;
+  align-items: start;
+  column-gap: var(--space-2);
+  row-gap: var(--space-1);
   width: 100%;
+  height: 100%;
   min-width: 0;
   min-height: var(--tap);
   max-width: 100%;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2);
   box-sizing: border-box;
   border: 1px solid var(--seam-2);
   border-radius: var(--round);
@@ -101,8 +120,26 @@
   transition: background var(--move-fast), border-color var(--move-fast), color var(--move-fast);
 }
 
+.gqopt-btn > .gqopt-swatch {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
+.gqopt-btn > .gqopt-check {
+  grid-column: 2;
+  grid-row: 1;
+  width: var(--gqopt-check-w);
+  min-height: 1.35em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gold);
+  margin-top: 0;
+}
+
 .gqopt-btn > .gk-btn-label {
-  flex: 1 1 auto;
+  grid-column: 1;
+  grid-row: 1;
   min-width: 0;
   white-space: normal;
   overflow: visible;
@@ -110,12 +147,39 @@
   overflow-wrap: anywhere;
 }
 
+.gqopt-btn:has(> .gqopt-swatch) > .gqopt-check,
+.gqopt-btn:has(> .gqopt-swatch) > .gk-btn-label {
+  grid-row: 2;
+}
+
 .gqopt-btn > .gqopt-detail {
-  flex: 1 1 100%;
+  grid-column: 1 / -1;
+}
+
+.gqopt-btn > .gqopt-sample {
+  grid-column: 1 / -1;
+  align-self: stretch;
+}
+
+.gqopt[data-has-sample="true"] .gqopt-btn {
+  grid-template-rows: max-content minmax(0, 1fr);
+}
+
+.gqopt[data-has-sample="true"][data-has-detail="true"] .gqopt-btn {
+  grid-template-rows: max-content max-content minmax(0, 1fr);
+}
+
+.gqopt[data-has-swatch="true"] .gqopt-btn {
+  grid-template-rows: max-content minmax(0, 1fr);
+}
+
+.gqopt[data-has-swatch="true"][data-has-detail="true"] .gqopt-btn {
+  grid-template-rows: max-content max-content minmax(0, 1fr);
 }
 
 .gqopt-item > .gqopt-btn {
-  padding: var(--space-2);
+  height: auto;
+  padding: var(--space-1) var(--space-2);
   border-color: transparent;
   background: transparent;
 }
@@ -148,54 +212,19 @@
 
 .gqopt-btn[data-recommended="true"]:not([aria-pressed="true"]) {
   border-color: var(--gold-border);
-}
-
-.gqopt-btn-row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  width: 100%;
-  min-width: 0;
-}
-
-.gqopt-check {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--gold);
-  margin-top: var(--space-half);
-}
-
-.gqopt-label-wrap {
-  display: grid;
-  gap: var(--space-half);
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.gqopt-rec {
-  font-size: var(--size-1);
-  font-weight: 600;
-  color: var(--gold);
-  line-height: 1.2;
-}
-
-.gqopt-label {
-  display: block;
-  min-width: 0;
+  background: var(--plate-2);
   color: var(--text);
-  overflow-wrap: anywhere;
 }
 
-.gqopt-btn[aria-pressed="true"] .gqopt-label {
-  color: var(--gold);
+.gqopt-item[data-recommended="true"]:not([data-selected="true"]) > .gqopt-btn[data-recommended="true"] {
+  border-color: transparent;
+  background: transparent;
 }
 
 .gqopt-swatch {
   display: block;
   width: 100%;
-  height: var(--space-6);
+  height: var(--space-5);
   border: 1px solid var(--seam-2);
   border-radius: var(--round);
   background: var(--plate);
@@ -206,14 +235,15 @@
   color: var(--text-2);
   font-size: var(--size-2);
   font-weight: 450;
-  line-height: 1.4;
+  line-height: 1.35;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .gqopt-compare-cell {
   display: grid;
-  gap: var(--space-1);
+  align-content: start;
+  gap: var(--space-half);
   min-width: 0;
   padding-top: var(--space-1);
   border-top: 1px solid var(--seam);
@@ -239,11 +269,43 @@
   gap: var(--space-1);
   color: var(--text-2);
   font-size: var(--size-2);
-  line-height: 1.4;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
-@container qopt (min-width: 580px) {
+/* Short pros and cons sit side by side on phones (360px/390px). */
+@container qopt (min-width: 240px) {
+  .gqopt[data-density="compact"] .gqopt-compare-cells {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+}
+
+/* Compact lists and formatted/colour galleries fit two abreast on 360px/390px phones. */
+@container qopt (min-width: 260px) {
+  .gqopt[data-density="compact"] .gqopt-list,
+  .gqopt[data-density="compact"] .gqopt-gallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Balance concise choices into 3 columns on tablet/desktop containers (9 -> 3x3, 6 -> 2x3, 3 -> 1x3). */
+@container qopt (min-width: 480px) {
+  .gqopt[data-density="compact"] .gqopt-list,
+  .gqopt[data-density="compact"] .gqopt-gallery {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .gqopt[data-density="compact"][data-count="2"] .gqopt-list,
+  .gqopt[data-density="compact"][data-count="2"] .gqopt-gallery,
+  .gqopt[data-density="compact"][data-count="4"] .gqopt-list,
+  .gqopt[data-density="compact"][data-count="4"] .gqopt-gallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Aligned three-column comparison table when the panel itself is wide enough. */
+@container qopt (min-width: 560px) {
   .gqopt-compare-head {
     display: grid;
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr);
@@ -260,8 +322,14 @@
     gap: var(--space-3);
   }
 
+  .gqopt-compare-cells {
+    grid-column: 2 / 4;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
   .gqopt-compare-cell {
-    padding-top: var(--space-2);
+    padding-top: var(--space-1);
     border-top: 0;
     border-left: 1px solid var(--seam);
     padding-left: var(--space-3);

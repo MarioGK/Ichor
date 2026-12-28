@@ -1,10 +1,11 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import type { PlanDraft, PlanReply, PlanTurn } from "../../plan-draft.ts"
 import type { Project } from "../../types.ts"
 import { useQuests } from "../live.ts"
 import { Icon, State, go, questPath, safeLink, WorkspaceLogo } from "../ui.tsx"
 import { Button, Field, Tag } from "./kit.tsx"
 import { QuestionContent } from "./question-content.tsx"
+import { useQuestionActionsMode } from "./question-actions.ts"
 import type { QuestionOption } from "../../question-options.ts"
 import { QuestionOptions } from "./question-options.tsx"
 
@@ -174,6 +175,14 @@ export function PlanQuestion({
   const options = toPlanQuestionOptions(choices)
   const recommended = choices.find(choice => choice.recommended)?.label
   const selectedLabels = selected.filter(label => choices.some(choice => choice.label === label))
+  const actionsRef = useRef<HTMLDivElement>(null)
+  const hasActions = multi && options.length > 0 && selectedLabels.length > 0 && !!onSendSelected
+  const actionsMode = useQuestionActionsMode(actionsRef, {
+    eligible: hasActions,
+    writing,
+    cardSelector: ".brain-round",
+    typingSelector: ".brainstorm",
+  })
   const optionsBlock = options.length > 0 && <>
     <QuestionOptions
       options={options}
@@ -183,7 +192,7 @@ export function PlanQuestion({
       disabled={disabled}
       onPick={onPick}
     />
-    {multi && selectedLabels.length > 0 && onSendSelected && <div className="brain-multi-actions">
+    {multi && selectedLabels.length > 0 && onSendSelected && <div ref={actionsRef} className="brain-multi-actions" data-question-actions={actionsMode}>
       {writing && <small>Send or clear your reply before sending selections.</small>}
       <div className="brain-multi-buttons">
         <Button kind="you" full icon={<Icon name="send" />} loading={sending} disabled={sendDisabled} onClick={onSendSelected}>
