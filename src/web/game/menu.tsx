@@ -164,6 +164,10 @@ function MenuView({
         <Icon name="inbox" size={18} /><span>Inbox</span>
         {inboxCount > 0 && <span className="mn-badge mn-foot-badge" data-tone="you" aria-label={needsLabel(inboxCount)}>{inboxCount}</span>}
       </button>}
+      {owner && <button type="button" className="mn-foot-btn mn-agents" data-nav="menu/agents" aria-label="Agents" aria-current={route.name === "agents-overview" ? "page" : undefined}
+        onClick={() => { feel("switch"); nav("menu/agents") }}>
+        <Icon name="cpu" size={18} /><span>Agents</span>
+      </button>}
 
       <div className="mn-scroll" {...listProps}>
         {!guest && orderedProjects.length > 1 && (
@@ -430,6 +434,9 @@ export type PhoneBarProps = {
   onOpenInbox?: () => void
   inboxCount?: number
   inboxActive?: boolean
+  /** Only the global owner has the Agents dashboard. */
+  onOpenAgents?: () => void
+  agentsActive?: boolean
   onGo?: (to: string) => void
 }
 
@@ -460,12 +467,15 @@ function PhoneBarView({
   onOpenInbox,
   inboxCount = 0,
   inboxActive,
+  onOpenAgents,
+  agentsActive,
   onGo,
 }: Omit<PhoneBarProps, "live" | "tasks"> & { live: BarLiveState; tasks: Task[] }) {
   const [, startTransition] = useTransition()
   const rawNav = onGo ?? go
   const nav = useCallback((to: string) => startTransition(() => rawNav(to)), [rawNav, startTransition])
-  const guest = live.me?.role === "guest"
+  const guest = live.me?.role === "guest", owner = isOwner(live.me)
+  const showAgents = owner && !!onOpenAgents
 
   const id = project?.id
   const allCounts = liveCounts(live as State, tasks)
@@ -481,14 +491,14 @@ function PhoneBarView({
     [project?.god, project?.memberGod].some(run => run && !run.ended)
 
   const base = `w/${encodeURIComponent(id ?? "")}`
-  const cols = onOpenInbox ? 4 : 3
+  const cols = 3 + (onOpenInbox ? 1 : 0) + (showAgents ? 1 : 0)
 
   return (
     <footer className="tabbar mn-phonebar" data-cols={cols} aria-label="Navigation">
       <button
         type="button"
         className="mn-ptab" data-nav="menu"
-        aria-current={view === "menu" || (view === "page" && !inboxActive) ? "page" : undefined}
+        aria-current={view === "menu" || (view === "page" && !inboxActive && !agentsActive) ? "page" : undefined}
         onClick={() => { feel("switch"); nav("menu") }}
       >
         <Icon name="home" size={18} />
@@ -544,6 +554,19 @@ function PhoneBarView({
           {inboxCount > 0 && (
             <span className="mn-ptab-badge" data-tone="you" aria-label={needsLabel(inboxCount)}>{inboxCount}</span>
           )}
+        </button>
+      )}
+
+      {owner && onOpenAgents && (
+        <button
+          type="button"
+          className="mn-ptab" data-nav="menu/agents"
+          aria-label="Agents"
+          aria-current={agentsActive ? "page" : undefined}
+          onClick={() => { feel("switch"); startTransition(() => onOpenAgents()) }}
+        >
+          <Icon name="cpu" size={18} />
+          <span className="mn-ptab-label">Agents</span>
         </button>
       )}
     </footer>
