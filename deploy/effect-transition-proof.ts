@@ -106,10 +106,10 @@ const observe = String.raw`(() => {
 
 export async function transitionProof(driver: Browser, tag: string, width: number, snap: (name: string) => Promise<void>) {
   const titles = ["Raise the beacon", "Harbor lights", "Bridge repairs", "Choose a lens", "Tower foundations",
-    "Survey the coast", "Open the port", "Send the signal"]
+    "Survey the coast", "Open the port", "Send the signal", "Calm the strait"]
   const live = await fakeLive({
     project: [god("Lantern")], leader: [leader("Sable", "Lantern")],
-    quest: titles.map((title, i) => quest(i+1, "Lantern", ["working","going","working","working","working","planning","pushing","going"][i]!, {
+    quest: titles.map((title, i) => quest(i+1, "Lantern", ["working","going","working","working","working","planning","pushing","going","working"][i]!, {
       title: i ? title : title + " for the north shore " + "LongUnbrokenName".repeat(6),
       hero: "Sable", ...(i === 2 ? { may: [] } : {}),
     })),
@@ -177,16 +177,20 @@ export async function transitionProof(driver: Browser, tag: string, width: numbe
     await driver.waitFor(`!!document.querySelector('.gb-row[data-quest="q1"][data-state="judging"]')`, tag + " updated during blur")
     change(1, { state: "working" })
     await driver.waitFor(`!!document.querySelector('.gb-row[data-quest="q1"][data-state="working"]')`, tag + " rapid return")
+    change(9, { state: "judging" })
+    await driver.waitFor(`!!document.querySelector('.gb-row[data-quest="q9"][data-state="judging"]')`, tag + " second quest updated during blur")
     await Bun.sleep(800)
     check(await driver.eval("!proof.rows.length && !proof.scenes.length"), "played while blurred")
     await snap("blurred")
     const centerCard = () => driver.eval(`document.querySelector('.gb-row[data-quest="q1"]').scrollIntoView({block:"center",behavior:"instant"})`)
     await centerCard()
     await driver.eval(`delete document.hasFocus; dispatchEvent(new Event("focus"))`)
-    const replay = await batch("cards-rapid-replay", [[1,"Angel review",/review|check/i], [1,"Working",/repair|back|fix|work/i]])
+    const replay = await batch("cards-rapid-replay", [[1,"Working",/repair|back|fix|work|build|team/i], [9,"Angel review",/review|check/i]])
     const [first, second] = replay.scenes
-    check(replay.scenes.length === 2 && first?.name === "judge" && second?.name === "back" && second.at-first.at >= 620 &&
-      replay.scenes.every(s => s.id === "q1" && !s.still) && replay.rows[0]?.label === "Angel review", "replay " + JSON.stringify(replay))
+    check(replay.scenes.length === 2 && first?.id === "q1" && (first.name === "back" || first.name === "taken") &&
+      second?.id === "q9" && second?.name === "judge" && second.at - first.at >= 620 &&
+      replay.scenes.every(s => !s.still) && replay.rows.filter(r => r.id === "q1").length === 1 &&
+      replay.rows.filter(r => r.id === "q9").length === 1, "replay " + JSON.stringify(replay))
 
     await centerCard()
     await driver.setMotion("reduced")

@@ -377,6 +377,8 @@ export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
   routineModel?: string
+  /** Actual request for this attempt, independent of a saved choice or confirmation. */
+  routineRequestedModel?: string
   /** Exact provider route and effort of the accepted recurring wish turn. */
   routineUsedModel?: string
   routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
@@ -954,7 +956,11 @@ export type Quest = {
   /** Proofs run at the quest's joined commit. */
   proofs?: Proof[]
   /** Judge's check of each numbered wish, and which proofs back it. */
-  asked?: { of: number; what: string; there: boolean; saw: string; proofs?: string[] }[]
+  asked?: {
+    of: number; what: string; there: boolean; saw: string; proofs?: string[]
+    /** Half-open UTF-16 offsets in the trimmed numbered wish. */
+    promises?: { start: number; end: number; proofs: string[] }[]
+  }[]
   commit?: string
   /** What broke on the live page since this is there. The owner decides whether it is taken back. */
   broke?: { saw: string[]; at: number }
@@ -1083,6 +1089,8 @@ export type Media = { id: string; name: string; type: string; size: number; by: 
 /** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
 export type Routine = {
   routineModel?: string
+  /** Actual request for this attempt, independent of a saved choice or confirmation. */
+  routineRequestedModel?: string
   routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
   id: string
   project: string
@@ -1093,6 +1101,8 @@ export type Routine = {
   restartAttempt?: number
   pausedForDeploy?: true
   retryAt?: number
+  /** Present only on quest lifecycle history, never a scheduled slot. */
+  lifecyclePending?: NonNullable<Routine["threads"]>
   resumes?: string
   threadProgress?: { root: string; completed: string[] }
   pendingThread?: { server: string; thread: string; title: string; own?: boolean }
