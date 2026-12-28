@@ -302,6 +302,27 @@ export async function confirmWrite(kind: Kind, id: string) {
   }
 }
 
+/** Follow pending public writes through local coalescing. A newer remote
+ * revision also clears a slot, but cannot certify the local handoff.
+ * Callers must recheck the attempt and rental lifecycle after awaiting. */
+export async function confirmRepairWrites(ms: number): Promise<boolean> {
+  if (!db || !pending.size) return true
+  if (!Number.isFinite(ms) || ms <= 0) return false
+  const deadline = performance.now() + ms
+  const targets = [...pending.keys()].map(key => ({ key, rev: revs.get(key)! }))
+  for (;;) {
+    let waiting = false
+    for (const { key, rev } of targets) {
+      if ((superseded.get(key) ?? 0) >= rev) return false
+      if (pending.has(key)) waiting = true
+    }
+    const remaining = deadline - performance.now()
+    if (remaining <= 0) return false
+    if (!waiting) return true
+    await Bun.sleep(Math.min(10, remaining))
+  }
+}
+
 const kindOf = new Map(kinds.map(k => [collections[k].name as string, k]))
 function forget(kind: Kind, id: string) {
   if (kind === "quest") rememberQuestNumber(maps.quest.get(id))
