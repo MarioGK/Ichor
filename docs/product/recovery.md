@@ -19,14 +19,20 @@ Quest 131 delivers a [read-only registry](capabilities.md) for finding, inspecti
 
 ## Verify an administrative change
 
+If the God asks for clarification, send the [one-off request](conversation.md#manage-a-setting-in-god-chat) privately with the exact target and value. Check the separate coding wish in chat before sending it again. For a protected action, follow the link to the original control and check who must act. Rewording the request cannot grant access.
+
+A stale request cannot authorize a change. If the private **Confirm** card expires after five minutes, the setting changes or your access changes, check the current value and request a fresh preview if still permitted. Only you can confirm that exact revision.
+
 1. Open **View setting** when offered to check the saved value in its original workspace. Compare it with the private history for the change, including who requested it, why, the evidence, before and after values and the result. Ichor independently reads back the resulting state before reporting success.
 2. For a device preference, check the originating device. Only a verified acknowledgement for this change on the original connection counts. After reconnecting, inspect the value there. Another device or an old reply cannot confirm the change.
 3. If the receipt was lost or Ichor restarted, check the original operation before submitting anything new. Ichor uses its durable record and current state to reconcile the request without repeating the effect. An uncertain result proves neither success nor failure. If it stays uncertain, inspect the original control and seek help with the operation details privately.
 4. Use **Undo** when offered for a verified reversible change. Ichor checks current access and the saved revision again before restoring the previous value and verifying it. A conflict preserves the newer edit. Review the latest setting before making a fresh change.
 
+For an overnight interval, compare both times on the verified receipt with **Settings → Notifications → Quiet hours** on the original phone. For example, if you requested 23:10 to 06:30, check **From** (23:10) and **To** (06:30) in local time. One matching time alone cannot verify the interval. If either is missing or different, [check the original operation](#interrupted-administration) before retrying.
+
 If Undo is unavailable, open the original control and restore the earlier choice manually where permitted. Keep any newer edits you want. Existing [deadline recovery](#recover-a-deadline-edit), [People controls](access.md#project-ownership) and [release safeguards](delivery.md#release) still apply.
 
-See [device requests and replies](../../src/admin-device-protocol.ts), [manual Settings saves](../../src/web/settings/save.ts), [save and conflict checks](../../deploy/tests/settings.ts) and [handbook checks](../../deploy/tests/admin-handbook.ts).
+See [request validation](../../src/admin/intake.ts), [execution](../../src/admin/execute.ts), [confirmation checks](../../deploy/tests/god-admin-confirmation.ts), [device checks](../../deploy/tests/admin-device.ts), [receipt recovery checks](../../deploy/tests/admin-recovery.ts), [device requests and replies](../../src/admin-device-protocol.ts), [manual Settings saves](../../src/web/settings/save.ts), [save and conflict checks](../../deploy/tests/settings.ts) and [handbook checks](../../deploy/tests/admin-handbook.ts).
 
 ## Interrupted administration
 
