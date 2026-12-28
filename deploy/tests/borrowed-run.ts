@@ -6,7 +6,7 @@ import { join } from "node:path"
 import type { Kept, KeptTask } from "../../src/engine/kept.ts"
 
 const home = mkdtempSync("/tmp/ichor-borrowed-")
-Object.assign(process.env, { HOME: home, ICHOR_HOME: home, ICHOR_TEST: "1", T3CODE_HOME: home })
+Object.assign(process.env, { ICHOR_HOME: home, ICHOR_TEST: "1", T3CODE_HOME: home })
 delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 try {
@@ -498,4 +498,19 @@ try {
   }
   assert.equal(contacts, 0)
   console.log("Successive clean merges", longer, "blocked cases", cases.length, "validation and submission races", races.length * 2, "sleeping worker contacts", contacts)
+
+  // Keep the original builder's end time when a second task reused its
+  // thread just to prove the same revision. Both receipts must survive.
+  reset()
+  const rental = save("server", { ...machine, agent: { joined: at - 86_405_000, connected: false },
+    rented: { ...machine.rented!, made: at - 86_400_000 } })
+  const proof = { seenCount: 1, seen: "builder result" }
+  save("task", { ...sleepingOriginal, commit: tip, proved: tip } as KeptTask)
+  save("task", { ...source, run: { ...source.run!, ...proof } } as KeptTask)
+  save("task", { ...pending, run: { ...pending.run!, ...proof }, sleepCopy: undefined } as KeptTask)
+  save("quest", { ...mergedQuest, agents: mergedQuest.agents!.map(agent => agent.thread === thread
+    ? { ...agent, ended: sleepingOriginal.run!.ended } : agent) } as Kept)
+  const { retiredSibling } = await import("./retired-sibling-fixture.ts")
+  await retiredSibling({ home, rental, destination, joined, injected, wrongBase, tip, head, builderRef, savedRef, questRef, rightRef })
+  assert.equal(contacts, 0)
 } finally { rmSync(home, { recursive: true, force: true }) }
