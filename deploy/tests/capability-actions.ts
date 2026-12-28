@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import type { Context, Entry } from "../../src/capabilities/types.ts"
 import type { Me } from "../../src/auth.ts"
 import type { Quest } from "../../src/types.ts"
@@ -15,7 +15,11 @@ try {
   const { setProjectRole } = await import("../../src/access.ts")
   const { privateTable } = await import("../../src/private-store.ts")
   const { WHAT } = await import("../../src/asked.ts")
-  const { entries, exclusions } = await import("../../src/capabilities/actions.ts")
+  // The pre-registry checkout has zero classified moves. Let coverage report
+  // those omissions, while surfacing any import error in an existing registry.
+  const { entries, exclusions } = existsSync(new URL("../../src/capabilities/actions.ts", import.meta.url))
+    ? await import("../../src/capabilities/actions.ts")
+    : { entries: [], exclusions: [] }
   const { view } = await import("../../src/shared.ts")
   const find = (id: string) => {
     const item = entries.find(e => e.id === id)
