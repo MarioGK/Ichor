@@ -219,32 +219,27 @@ export type WorkerSlot = ReturnType<typeof workerSlot>
 // A slower read must never overrule a newer probe of the same intent.
 const probes = new WeakMap<WorkerStart, symbol>()
 const PROBE_BACKOFF_MS = [2_000, 5_000, 15_000, 30_000, 60_000] as const
-type ProbeBackoff = { token: string; phase?: string; branch: string; server: string; repairs: number; step: number; nextAt: number }
-const probeBackoffs = new Map<string, ProbeBackoff>()
+type ProbeBackoff = { repairs: number; step: number; nextAt: number }
+let probeBackoffs = new WeakMap<WorkerStart, ProbeBackoff>()
 
-export function clearProbeBackoffs() { probeBackoffs.clear() }
+export function clearProbeBackoffs() { probeBackoffs = new WeakMap() }
 
 function activeProbeBackoff(saved: WorkerStart, repairs: number, now: number) {
-  const prev = probeBackoffs.get(saved.key)
+  const prev = probeBackoffs.get(saved)
   if (!prev) return undefined
-  if (prev.token !== saved.token || prev.phase !== saved.phase || prev.branch !== saved.branch ||
-      prev.server !== saved.server || prev.repairs !== repairs) {
-    probeBackoffs.delete(saved.key)
+  if (prev.repairs !== repairs) {
+    probeBackoffs.delete(saved)
     return undefined
   }
   return now < prev.nextAt ? prev : undefined
 }
 
 function recordProbeBackoff(q: Kept, saved: WorkerStart, repairs: number, now: number) {
-  const prev = probeBackoffs.get(saved.key)
-  const sameAttempt = prev && prev.token === saved.token && prev.phase === saved.phase &&
-    prev.branch === saved.branch && prev.server === saved.server && prev.repairs === repairs
+  const prev = probeBackoffs.get(saved)
+  const sameAttempt = prev && prev.repairs === repairs
   const step = sameAttempt ? Math.min(prev.step + 1, PROBE_BACKOFF_MS.length - 1) : 0
   const waitMs = PROBE_BACKOFF_MS[step]!
-  probeBackoffs.set(saved.key, {
-    token: saved.token, phase: saved.phase, branch: saved.branch, server: saved.server,
-    repairs, step, nextAt: now + waitMs,
-  })
+  probeBackoffs.set(saved, { repairs, step, nextAt: now + waitMs })
   if (!sameAttempt || prev.step !== step) {
     console.warn(`Worker lookup unresolved for Q${q.n} ${saved.branch} on ${saved.server} (token ${saved.token.slice(0, 8)}); retrying in ${waitMs / 1000}s.`)
   }
@@ -253,7 +248,7 @@ function recordProbeBackoff(q: Kept, saved: WorkerStart, repairs: number, now: n
 export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?: KeptTask): Promise<Run | Wait> {
   const slot = workerSlot(p, q, t), server = get("server", record.server), saved = slot.pending()
   const wait = checking(record.server)
-  if (!saved) { probeBackoffs.delete(record.key); return wait }
+  if (!saved) return wait
   if (record.key !== attemptKey(q, t) || JSON.stringify(saved) !== JSON.stringify(record)) return wait
   const repairs = slot.repairs()
   if (!server || (server.rented && !readableWorker(server, p)) || !slot.current() || (saved.origin !== undefined && saved.origin !== originOf(server, p))) {
@@ -282,15 +277,15 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   // A replacement intent is adoption-only, even if its lookup is empty.
   if (t?.collisionRetry && (saved.phase !== "submit" || !run)) {
     if (run === undefined) recordProbeBackoff(q, saved, repairs, Date.now())
-    else probeBackoffs.delete(saved.key)
+    else probeBackoffs.delete(saved)
     return wait
   }
   if (run === undefined && t && saved.phase === "lookup" && await queueCollision(p, q, t, saved, same)) {
-    probeBackoffs.delete(saved.key)
+    probeBackoffs.delete(saved)
     return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
   }
   if (!run && t && !saved.phase && await recoverObstruction(p, q, t, server, same)) {
-    probeBackoffs.delete(saved.key)
+    probeBackoffs.delete(saved)
     return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
   }
   if (run !== null) interruptScoutCheck(saved)
@@ -298,7 +293,7 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   const legacy = !saved.phase && await legacyUnclaimed(server, p, saved, run === null, same)
   if (!same()) return wait
   if (run === null && (saved.phase === "lookup" || legacy || scout)) {
-    probeBackoffs.delete(saved.key)
+    probeBackoffs.delete(saved)
     const prior = t && repairReceipt(t) ? t.providerRecovery!.attempts : 0
     if (slot.repairs() + prior >= 3) return { ...wait, wait: `${wait.wait} Three automatic retries have been used.` }
     slot.retry()
@@ -308,7 +303,7 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
     recordProbeBackoff(q, saved, repairs, Date.now())
     return wait
   }
-  probeBackoffs.delete(saved.key)
+  probeBackoffs.delete(saved)
   if (!run || run.server !== saved.server || run.branch !== saved.branch) return wait
   return { ...run, here: saved.here, picked: saved.picked, went: saved.went }
 }
