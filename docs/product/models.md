@@ -4,6 +4,10 @@
 
 Compare the [model and quota controls](capabilities.md#workspace) with the quest override before interpreting a workspace default. An old quota reading cannot confirm that a model is available.
 
+## When Party runs out of quota
+
+To change fallback now, [ask God](conversation.md#manage-a-setting-in-god-chat) and confirm the preview. For a future limit, the global owner can authorize [Party replacement or Ask me fallback](automation.md#standing-policies). Replacement requires fresh capacity on a compatible online server for the exact allowed account route and effort. Ask me affects workspace fallback across roles and can make work wait without changing any saved model. Neither changes the Angel or overrides a quest’s own Party choice. See [availability checks](../../src/policies/evidence.ts) and [execution tests](../../deploy/tests/policy-execution.ts).
+
 ## Choose a model
 
 Open the workspace’s **Models** settings. The God handles conversation, a Leader plans, the party executes tasks, helpers assist with checks and an Angel reviews. Start with a preset or pick individual role models. The [preset definitions](../../src/model-sets.ts) contain the current provider routes and thinking levels. A provider route matters even when two accounts offer the same model name.

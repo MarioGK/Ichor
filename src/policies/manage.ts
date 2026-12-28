@@ -31,7 +31,8 @@ function terms(c: Context, input: PolicyTerms) {
     const entry = controls.get(change.id)
     requireAdmin(entry?.policyEligible && authorized(c, entry, change.target, "change") &&
       entry.adapter.validate(c, change).ok && typeof change.value === "string" &&
-      allowedFor(c.project!, "party").includes(change.value))
+      (change.id === "setting.god.models.fallback" ? change.value === "ask" :
+        change.id === "setting.god.models.party" && allowedFor(c.project!, "party").includes(change.value)))
   }
 }
 

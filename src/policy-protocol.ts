@@ -11,13 +11,14 @@ export type PolicyTerms = {
   maxActions: number
   budget: PolicyBudget
   cooldownMs: number
+  recoveryMs?: number
   durationMs: number
 }
 export type PolicyEvidence = {
   exhaustedSince: number
   observedAt: number
   model: string
-  replacement: string
+  replacement?: string
 }
 export type PolicyReview = { id: string; revision: number; terms: PolicyTerms; at: number }
 export type PolicyResult = "verified" | "conflicted" | "uncertain"

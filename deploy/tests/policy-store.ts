@@ -35,6 +35,7 @@ if (!phase) {
       finally { clearTimeout(timer) }
     }
     assert.equal(refuse, false)
+    assert.equal(server.privateRows("policy_episodes").length, 1, "one durable occurrence across three processes")
     assert.deepEqual(server.privateRows("unrelated"), [{ retained: true }])
     assert.equal(server.get("project", "one")?.fallback, "auto")
     assert.equal(server.privateRows("policy_events").filter(r => r.kind === "reserve").length, 4)
@@ -48,6 +49,10 @@ if (!phase) {
   const { openStore, get } = await import("../../src/store.ts")
   await openStore()
   const { createPolicyStore, validateTerms } = await import("../../src/policies/store.ts")
+  const { observeEpisode, assertEpisode } = await import("../../src/policies/episodes.ts")
+  const occurrence = await observeEpisode("isolated", phase === "reserve" ? "codex/current" : "codex/other", true, Date.now(), 2000)
+  assert.ok(occurrence)
+  assertEpisode("isolated", occurrence)
   let now = 100_000
   const store = createPolicyStore(() => now)
   const project = "one"
@@ -143,12 +148,17 @@ if (!phase) {
     const again = await authorize(await review(stopped))
     assert.throws(() => store.assertCurrent(c, held))
     now += 3000
+    await assert.rejects(store.reserve(c, input(again, "final")))
+    await store.settle(c, held, { result: "conflicted" })
     const final = await store.reserve(c, input(again, "final"))
     const revoked = await store.revoke(c, { ...ref(again), action: "revoke" })
     assert.throws(() => store.assertCurrent(c, final))
     await assert.rejects(review(revoked))
     const temporary = await authorize(await review(await draft("temporary")))
-    const expiring = await store.reserve(c, input(temporary))
+    await assert.rejects(store.reserve(c, input(temporary, "expiring")))
+    await store.settle(c, final, { result: "conflicted" })
+    await assert.rejects(store.reserve(c, input(temporary, "held")))
+    const expiring = await store.reserve(c, input(temporary, "expiring"))
     now += terms.durationMs
     assert.throws(() => store.assertCurrent(c, expiring))
     assert.equal(store.inspect(c, temporary.id)[0]!.status, "expired")

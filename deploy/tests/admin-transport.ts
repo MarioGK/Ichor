@@ -88,8 +88,55 @@ try {
   assert.deepEqual(other.last().history, [])
   await second.request({ ...history, project: "dock" })
   assert.deepEqual(second.last().history, [])
-  await first.request({ kind: "undo", operationId: receipt.operationId })
-  if (first.last().result.previewId) await first.request({ kind: "confirm", previewId: first.last().result.previewId })
+  const { subscribeAdmin, sendAdmin } = await import("../../src/web/admin-channel.ts")
+  const { adminConnected, adminDisconnected, receiveAdmin } = await import("../../src/web/admin-socket.ts")
+  // Deliver the real Undo reply without the later history refresh. The same
+  // snapshot must show the verified reversal and remove its confirmation.
+  const outgoing: string[] = []
+  const phone = { readyState: 1, send(text: string) { outgoing.push(text) } } as unknown as WebSocket
+  adminConnected(phone)
+  let snapshot: import("../../src/web/game/admin-model.ts").AdminSnapshot
+  const stop = subscribeAdmin(s => { snapshot = s }, { workspaceId: project, actorId: owner.id })
+  assert.ok(receiveAdmin(phone, first.frames.at(-1)!))
+  const review = sendAdmin({ kind: "undo", id: receipt.operationId, changeId: receipt.operationId })
+  const undo = JSON.parse(outgoing.at(-1)!).admin
+  assert.equal(undo.kind, "undo")
+  await first.request(undo)
+  const undoId = first.last().result.previewId
+  assert.ok(undoId)
+  assert.ok(receiveAdmin(phone, first.frames.at(-1)!))
+  assert.equal((await review).status, "pending_confirmation")
+  assert.equal(JSON.parse(outgoing.at(-1)!).admin.kind, "undo")
+  assert.equal(snapshot!.confirmations[0]?.id, undoId)
+  const reversal = sendAdmin({ kind: "confirm", id: undoId, previewId: undoId, revision: undoId })
+  const command = JSON.parse(outgoing.at(-1)!).admin
+  assert.equal(command.kind, "confirm")
+  await first.request(command)
+  assert.ok(receiveAdmin(phone, first.frames.at(-1)!))
+  assert.ok((await reversal).ok)
+  assert.equal(snapshot!.history[0]?.status, "verified")
+  assert.equal(snapshot!.history[0]?.id, first.last().result.operationId)
+  assert.deepEqual(snapshot!.confirmations, [])
+  // A competing workspace save consumes the stale review without a journal row.
+  await first.request(preview)
+  const staleId = first.last().result.previewId
+  assert.ok(staleId)
+  assert.ok(receiveAdmin(phone, first.frames.at(-1)!))
+  const current = store.get("project", project)!
+  store.save("project", { ...current, name: "Renamed" })
+  const stale = sendAdmin({ kind: "confirm", id: staleId, previewId: staleId, revision: staleId })
+  const staleCommand = JSON.parse(outgoing.at(-1)!).admin
+  assert.equal(staleCommand.previewId, staleId)
+  await first.request(staleCommand)
+  assert.equal(first.last().result.status, "blocked")
+  assert.ok(receiveAdmin(phone, first.frames.at(-1)!))
+  assert.equal((await stale).ok, false)
+  assert.deepEqual(snapshot!.confirmations, [])
+  assert.equal(snapshot!.history[0]?.status, "failed")
+  assert.equal(snapshot!.history[0]?.id, staleCommand.requestId)
+  assert.deepEqual(JSON.parse(outgoing.at(-1)!).admin, staleCommand)
+  stop()
+  adminDisconnected(phone)
   assert.equal(store.get("project", project)?.fallback, "auto")
 
   await first.request(preview)
@@ -126,8 +173,6 @@ try {
   await first.request(preview)
   const revoked = first.last().result.previewId
   assert.ok(revoked)
-  const { subscribeAdmin, sendAdmin } = await import("../../src/web/admin-channel.ts")
-  const { adminConnected, adminDisconnected, receiveAdmin } = await import("../../src/web/admin-socket.ts")
   const client = { readyState: 1, send() {} } as unknown as WebSocket
   const another = { readyState: 1, send() {} } as unknown as WebSocket
   let visible = ""

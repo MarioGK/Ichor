@@ -27,7 +27,7 @@ assert.equal(recovery.split('<a id="option-c"></a>').length, 2)
 const approval = section(recovery, "Major changes to Ichor").split('<a id="option-c"></a>')[1]!
 assert.ok(approval.includes("[Q134](https://ichor.mariogk.com/ichor/134)"))
 assert.ok(approval.includes("](access.md#who-can-change-a-control)"))
-assert.match(approval, /God chat integration \(Q135\).*standing policy controls \(Q136\).*separate future work/)
+assert.match(approval, /God chat integration \(Q135\).*standing policy controls \(Q136\).*Q137.*background scheduler/)
 
 const execution = section(access, "Who can change a control")
 assert.ok(execution.includes("](recovery.md#option-c)"))

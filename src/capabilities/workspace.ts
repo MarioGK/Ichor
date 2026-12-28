@@ -177,7 +177,7 @@ function define(d: Definition) {
           return { id, target: x.target, before, after, consequences, conflicts: [],
             eligible: !!d.policy && before.freshness === "fresh" && after.freshness === "fresh" &&
               !boundQuest(c)?.own?.party && typeof x.value === "string" && after.effective === x.value &&
-              allowedFor(c.project!, "party").includes(x.value) }
+              (id === "setting.god.models.fallback" ? x.value === "ask" : allowedFor(c.project!, "party").includes(x.value)) }
         } catch {
           return { id, before, after: before, consequences, conflicts: ["This change is unavailable or invalid."], eligible: false }
         }
@@ -200,7 +200,7 @@ function draft(c: Context, fields: Record<string, unknown>): Context {
 }
 
 define({
-  setting: ["god", "models", "fallback"], sources: order("project", "fallback"),
+  setting: ["god", "models", "fallback"], policy: true, sources: order("project", "fallback"),
   choices: [{ label: "Only with a rule", value: null }, { label: "Ask me", value: "ask" }, { label: "Go on with another", value: "auto" }],
   aliases: ["ask me", "only with a rule", "wait", "go on with another"],
   description: "Ask me waits for a choice or recovery. Clearing switches only for a matching rule without an explicit override. Automatic can borrow another role’s model except for Angel reviews.",

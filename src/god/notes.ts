@@ -1,3 +1,4 @@
+import { policyCandidate } from "./admin-policy-intent.ts"
 import { applySettledCorrection, hideSecretReply, isOwnerNote } from "../decide.ts"
 import { consumeDeletion } from "./delete-quest.ts"
 import { validSource } from "./targets.ts"
@@ -191,6 +192,8 @@ export function wish(p: Project, m: { id?: string; inferredSender?: boolean; pro
   const routine = m.habit && get("habit", m.habit)
   const restricted = routine && routine.project === p.id && routine.tidyOnly
   const note = { id, ...(m.inferredSender && { inferredSender: true }), ...(restricted && { tidyOnly: true }), ...(m.projectAnswerTo && { projectAnswerTo: m.projectAnswerTo }), ...(m.questChat && { questChat: m.questChat, ownerOnly: true }), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.habit && m.routineModel !== undefined && { routineModel: m.routineModel }), ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
+  // Classify before the first store broadcast, including for future members.
+  if (ownerAction && policyCandidate(text) && get("user", m.by ?? "")?.role === "owner") note.ownerOnly = true
   if (m.conversationAnswer && !hidden) note.conversationAnswer = m.conversationAnswer
   const saved = (!note.questChat ? directStatus(p, note) : undefined) ?? save("message", note)
   const evidence = !hidden && routeReviewEvidence(p, saved)

@@ -15,6 +15,7 @@ const f = await capabilityFixture()
 const { store, owner, project: original } = f
 const { policyStore: policies, createPolicyStore } = await import("../../src/policies/store.ts")
 const { observePolicy, executePolicy } = await import("../../src/policies/execute.ts")
+const { recordPartyQuota } = await import("../../src/policies/quota.ts")
 const { limited } = await import("../../src/models.ts")
 const catalog = await import("../../src/catalog.ts")
 const { writers } = await import("../../src/admin/writers.ts")
@@ -22,6 +23,7 @@ const { beginAdmin, getAdmin, startAdminRecovery } = await import("../../src/adm
 const { bindAdminPage } = await import("../../src/admin/binding.ts")
 const { openAdminSocket } = await import("../../src/admin/origin.ts")
 const { undoAdmin, confirmAdmin, executeAdmin } = await import("../../src/admin/execute.ts")
+const { observeEpisode } = await import("../../src/policies/episodes.ts")
 const project = original.id, socket = {}
 openAdminSocket(socket, owner)
 const page = bindAdminPage(socket, owner, project, () => true)
@@ -42,23 +44,37 @@ const saved = () => store.get("project", project)!
 function reset(routes = [source, target]) {
   limited.set(source, now + 300_000)
   store.save("project", { ...original, models: { ...original.models, party: source }, allowed: { party: routes } })
+  recordPartyQuota(project, source, true, now)
 }
 const terms: PolicyTerms = {
   project, conditions: [{ kind: "partyQuotaExhausted", sustainedMs: 100 }, { kind: "replacementAvailable" }],
-  actions: [change], maxActions: 2, budget: { changes: 2, usdCents: 0 }, cooldownMs: 100, durationMs: 5000,
+  recoveryMs: 1, actions: [change], maxActions: 2, budget: { changes: 2, usdCents: 0 }, cooldownMs: 100, durationMs: 5000,
 }
 const ref = ({ id, revision }: PolicyView) => ({ project, id, revision, requestId: crypto.randomUUID() })
+let occurrenceId: string
 async function active() {
+  // Independent guard scenarios must relinquish the previous workspace grant.
+  for (const old of policies.inspect(c)) if (old.status === "active")
+    await policies.pause(c, { ...ref(old), action: "pause" })
   const draft = await policies.draft(c, { project, requestId: crypto.randomUUID(), action: "draft", terms })
+  // Each scenario starts after a complete recovery, including those that
+  // exercise the same model twice. Never manufacture an episode identifier.
+  await observeEpisode(project, source, false, ++now, 1)
+  await observeEpisode(project, source, false, ++now, 1)
+  const episode = await observeEpisode(project, source, true, ++now, 1)
+  assert.ok(episode)
+  occurrenceId = episode
+  reset()
   const review = await policies.review(c, { ...ref(draft), action: "review" })
   return policies.authorize(c, { ...ref(review), action: "authorize", reviewId: review.review!.id })
 }
 function sample(view: PolicyView): PolicyExecution {
   assert.ok(observePolicy(project, target))
   now += 101
+  recordPartyQuota(project, source, true, now)
   const evidence = observePolicy(project, target)
   assert.ok(evidence)
-  return { policyId: view.id, revision: view.revision, occurrenceId: "quota-1", change, evidence }
+  return { policyId: view.id, revision: view.revision, occurrenceId, change, evidence }
 }
 const history = (v: PolicyView) => policies.inspect(c, v.id)[0]!.history
 
@@ -87,6 +103,7 @@ reset()
 assert.equal((await executePolicy(old)).status, "blocked", "even an equal replacement invalidates observations")
 
 // Simulate a future writer introducing an unreviewed field after preview.
+const guarded = await active()
 const applyReal = writer.apply
 const extra = spyOn(writer, "apply").mockImplementation(async (ctx, x, guard) => {
   return applyReal(ctx, x, { ...guard, beforeSave(next) {
@@ -94,7 +111,7 @@ const extra = spyOn(writer, "apply").mockImplementation(async (ctx, x, guard) =>
   } })
 })
 try {
-  assert.equal((await executePolicy(sample(first))).status, "blocked")
+  assert.equal((await executePolicy(sample(guarded))).status, "blocked")
   assert.equal(extra.mock.calls.length, 1)
   assert.equal(saved().models.judge, original.models.judge)
   assert.equal(saved().models.party, source)
@@ -131,7 +148,7 @@ for (const stop of ["pause", "revoke", "edit", "expiry", "owner", "manual", "quo
       case "expiry": now = view.expiresAt!; break
       case "owner": store.save("user", { ...account, role: "guest" }); break
       case "manual": store.save("project", { ...saved(), models: { ...saved().models, party: original.models.god } }); break
-      case "quota": limited.delete(source); break
+      case "quota": limited.delete(source); recordPartyQuota(project, source, false, ++now); break
       case "availability": store.save("server", { ...server, on: false }); break
     }
   })
@@ -139,6 +156,7 @@ for (const stop of ["pause", "revoke", "edit", "expiry", "owner", "manual", "quo
   assert.equal(saved().models.party, stop === "manual" ? original.models.god : source, stop)
   store.save("user", account)
   store.save("server", server)
+  if (stop === "owner") await startAdminRecovery()
 }
 
 reset()

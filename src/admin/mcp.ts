@@ -11,6 +11,7 @@ import { looksSecret } from "../secret.ts"
 import { adminOrigin, resolveAdmin, type AdminBinding } from "./binding.ts"
 import { executeAdmin, previewAdmin, undoAdmin } from "./execute.ts"
 import { copyAdminData, requireAdmin } from "./input.ts"
+import { callPolicy, policySubmission } from "./mcp-policy.ts"
 import type { AdminAuthorize, IchorCall, IchorReply } from "./mcp-contract.ts"
 
 const object = (properties: Record<string, object>, required: string[]) =>
@@ -19,15 +20,29 @@ const label = (maxLength: number) => ({ type: "string", minLength: 1, maxLength,
 const lookup = { id: label(128), target: label(256) }
 const changes = { type: "array", minItems: 1, maxItems: 32,
   items: object({ ...lookup, value: {} }, ["id", "value"]) }
+const positive = { type: "integer", minimum: 1 }
+const cap = { ...positive, maximum: 1000 }
+const policyDraft = object({
+  conditions: { type: "array", minItems: 1, maxItems: 2, items: { oneOf: [
+    object({ kind: { const: "partyQuotaExhausted" }, sustainedMs: positive }, ["kind", "sustainedMs"]),
+    object({ kind: { const: "replacementAvailable" } }, ["kind"]),
+  ] } },
+  actions: { type: "array", minItems: 1, maxItems: 1, items: { oneOf: [
+    object({ id: { const: "setting.god.models.party" }, value: label(120) }, ["id", "value"]),
+    object({ id: { const: "setting.god.models.fallback" }, value: { const: "ask" } }, ["id", "value"]),
+  ] } },
+  budget: object({ changes: cap, usdCents: { const: 0 } }, ["changes", "usdCents"]),
+  maxActions: cap, durationMs: positive, cooldownMs: positive, recoveryMs: positive,
+}, ["conditions", "actions", "budget", "maxActions", "durationMs", "cooldownMs", "recoveryMs"])
 const tools: Tool[] = [
   { name: "ichor_search", description: "Find visible controls by intent or stable ID.", inputSchema: object({ query: label(256) }, ["query"]) },
   { name: "ichor_explain", description: "Explain a control, its choices and consequences.", inputSchema: object(lookup, ["id"]) },
   { name: "ichor_inspect", description: "Read saved and effective state with evidence.", inputSchema: object(lookup, ["id"]) },
   { name: "ichor_preview", description: "Preview one proposal or compare two without applying either.",
     inputSchema: object({ changes, compare: changes }, ["changes"]) },
-  { name: "ichor_execute", description: "Request a one-time change or undo. Confirmation stays with the human. No policy grants.",
-    inputSchema: { ...object({ changes, undoOperationId: { ...label(100), pattern: "^[a-zA-Z0-9_-]+$" } }, []),
-      oneOf: [{ required: ["changes"] }, { required: ["undoOperationId"] }] } },
+  { name: "ichor_execute", description: "Request a one-time change, undo or inactive private policy draft. Confirmation stays with the human. No policy grants.",
+    inputSchema: { ...object({ changes, policyDraft, undoOperationId: { ...label(100), pattern: "^[a-zA-Z0-9_-]+$" } }, []),
+      oneOf: [{ required: ["changes"] }, { required: ["undoOperationId"] }, { required: ["policyDraft"] }] } },
 ]
 const ajv = new Ajv({ ownProperties: true })
 const validators = new Map(tools.map(t => [t.name, ajv.compile(t.inputSchema)]))
@@ -42,6 +57,12 @@ function visible(value: unknown) {
 
 async function dispatch(binding: AdminBinding, call: IchorCall): Promise<IchorReply> {
   const c = resolveAdmin(binding)
+  if (call.name === "ichor_execute" && (call.arguments.policyDraft || policySubmission(binding)) ||
+      call.name === "ichor_inspect" && call.arguments.id.startsWith("control.policy.")) {
+    const reply = await callPolicy(binding, call)
+    visible(JSON.parse(reply.text))
+    return reply
+  }
   switch (call.name) {
     case "ichor_search": return { text: visible(search(c, call.arguments.query)) }
     case "ichor_explain": return { text: visible(explain(c, call.arguments.id, call.arguments.target)) }
@@ -55,9 +76,13 @@ async function dispatch(binding: AdminBinding, call: IchorCall): Promise<IchorRe
     }
     case "ichor_execute": {
       const { changes, undoOperationId } = call.arguments
-      const result = changes ? await executeAdmin(binding, {
-        changes, requestId: sha(JSON.stringify([adminOrigin(binding).turn, call])),
-      }) : await undoAdmin(binding, undoOperationId)
+      let result
+      if (changes) {
+        result = await executeAdmin(binding, { changes, requestId: sha(JSON.stringify([adminOrigin(binding).turn, call])) })
+      } else {
+        requireAdmin(undoOperationId)
+        result = await undoAdmin(binding, undoOperationId)
+      }
       return { text: visible({ status: result.status, reason: result.reason }), result }
     }
   }
