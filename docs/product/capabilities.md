@@ -156,6 +156,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 ### Adjust personal and device preferences
 
 - [Enter](#setting.ichor.you.enter) · device — You, return, key, send, new, line, write, shift
+- [God chat quest updates](#setting.ichor.you.godCaptionStyle) · personal — You, caption, fold, header, side, flag, notification, toast, quest, update, workspace
 - [Signed in as](#setting.ichor.you.account) · personal — You, account, email, user, profile
 - [Sign out](#setting.ichor.you.out) · personal — You, logout, leave
 - [Download your data](#setting.ichor.you.data) · personal — You, export, backup, json, save, copy
@@ -1396,6 +1397,15 @@ What this key does while you write.
 - **Effect** With Ctrl or Cmd it always sends. On a phone, a new line is handy for longer wishes: the arrow sends. Only this browser profile. Requires verified acknowledgement from the originating device.
 - **Risk** low · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.you.enter`
+
+<a id="setting.ichor.you.godCaptionStyle"></a>
+### God chat quest updates
+How quest updates appear in workspace God chat on all your devices.
+- **Where** [Open Settings](https://ichor.mariogk.com/#settings/you/godCaptionStyle) · personal · only you
+- **Choices** Fold into header · Side flag
+- **Effect** Applies to your signed-in account across sessions and devices. Strength of effects None keeps them hidden without changing this choice. Fold into header is the default. Change this in Your account.
+- **Risk** protected · **Reversibility** none · **Policy eligible** no
+- **Sources** `setting.ichor.you.godCaptionStyle`, `order.god.captionStyle`
 
 <a id="setting.ichor.you.account"></a>
 ### Signed in as

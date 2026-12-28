@@ -38,6 +38,8 @@ These are internal hash patterns from [routes](../../src/web/routes.ts). The app
 
 The [tab registry](../../src/web/settings/tabs.ts) supplies the minimum audience and default order. Individual controls can be more restricted. Some tabs only appear when relevant.
 
+Under You → Your account, [God chat quest updates](capabilities.md#setting.ichor.you.godCaptionStyle) uses `god.captionStyle` to save [your choice](navigation.md#quest-updates) only for the signed-in account.
+
 In Routines and care, only the global owner can open [Standing policies](capabilities.md#control.policy.inspect). See [review, stop and undo](automation.md#standing-policies) for [Party replacement](capabilities.md#setting.god.models.party) and [Ask me fallback](capabilities.md#setting.god.models.fallback).
 
 | Scope | Tab | Minimum audience | Purpose |
@@ -102,6 +104,7 @@ The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewe
 | `brainstorm` | all |  |  |
 | `feast` | all |  |  |
 | `fresh` | owner |  |  |
+| `god.captionStyle` | all |  |  |
 | `habit` | owner |  |  |
 | `habit.gone` | owner |  |  |
 | `home` | owner |  |  |

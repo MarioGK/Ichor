@@ -49,7 +49,7 @@ for (const s of settings) {
   assert.equal(parseRoute(e.link).target, s.item)
 }
 const sources = [...entries.flatMap(e => e.sources), ...exclusions.map(e => e.source)]
-for (const name of ["look", "push.look", "words", "word", "word.add", "word.gone", "inbox.priority"])
+for (const name of ["look", "push.look", "words", "word", "word.add", "word.gone", "god.captionStyle", "inbox.priority"])
   assert.equal(sources.filter(s => s.kind === "order" && s.name === name).length, 1, name)
 for (const e of entries) {
   assert.ok(parseRoute(e.link).matched, e.link)
@@ -66,6 +66,24 @@ const enter = setting("you.enter"), sound = setting("look.sound"), volume = sett
 assert.equal(preferenceScope(enter), "browser")
 assert.equal(preferenceScope(setting("notifications.from")), "device")
 assert.equal(preferenceScope(setting("you.account")), "account")
+const caption = setting("you.godCaptionStyle")
+assert.equal(preferenceScope(caption), "account")
+assert.equal(caption.audience, "own")
+assert.equal(caption.risk, "protected")
+assert.equal(caption.adapter.intent.kind, "protected-ui")
+assert.deepEqual(caption.choices.map(c => [c.value, c.label]), [["fold", "Fold into header"], ["flag", "Side flag"]])
+assert.deepEqual(caption.sources, [
+  { kind: "setting", place: "ichor", tab: "you", item: "godCaptionStyle" },
+  { kind: "order", name: "god.captionStyle" },
+])
+for (const c of [phone, { ...phone, me: { ...me, owner: false } }, shared]) {
+  for (const value of ["fold", "flag"]) {
+    const proposal = { id: caption.id, value }
+    assert.equal(caption.adapter.validate(c, proposal).ok, false)
+    assert.equal(caption.adapter.simulate(c, proposal).eligible, false)
+    assert.equal(deviceIntent(c, proposal), undefined)
+  }
+}
 const change = { id: enter.id, value: "send" }
 const forged = { device: "phone-private", deviceStorage: '{"enter":"line"}' }
 bindVerifiedPreferences(phone, forged)

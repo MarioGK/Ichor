@@ -108,6 +108,7 @@ type Definition = {
   description?: string
   link?: string
   sources?: Source[]
+  choices?: Entry["choices"]
   scope?: Entry["scope"]
   owner?: boolean
   protected?: boolean
@@ -187,7 +188,7 @@ function entry(key: string, options: Definition = {}): Entry {
   return {
     id, sources, title: options.title ?? meta!.name, description: options.description ?? meta!.what,
     aliases: meta ? [meta.tabName, ...(meta.words?.split(" ") ?? [])] : [key],
-    consequences, choices, link, scope, audience: owner ? "owner" : scope === "global" ? "all" : "own",
+    consequences, choices: options.choices ?? choices, link, scope, audience: owner ? "owner" : scope === "global" ? "all" : "own",
     risk: options.protected ? "protected" : field || priority ? "low" : "read",
     reversibility: field || priority ? "manual" : "none", policyEligible: false, adapter,
   }
@@ -195,6 +196,11 @@ function entry(key: string, options: Definition = {}): Entry {
 
 export const entries: Entry[] = [
   entry("you.enter", { field: "enter" }),
+  entry("you.godCaptionStyle", {
+    protected: true, sources: [{ kind: "order", name: "god.captionStyle" }],
+    choices: [{ value: "fold", label: "Fold into header" }, { value: "flag", label: "Side flag" }],
+    extra: "Fold into header is the default. Change this in Your account.",
+  }),
   entry("you.account"),
   entry("you.out", { protected: true, extra: "Use the signed-in account form to end all sessions." }),
   entry("you.data", { protected: true, extra: "Download the private archive directly in your browser." }),
@@ -236,7 +242,6 @@ export function deviceIntent(c: Context, change: Parameters<Adapter["validate"]>
 }
 
 export const exclusions: Exclusion[] = [
-  { source: { kind: "order", name: "god.captionStyle" }, kind: "protected-ui", reason: "Choose the private God chat update style in personal settings." },
   { source: { kind: "order", name: "look" }, kind: "internal", reason: "Viewing a chat advances the signed-in reader’s timestamp. A command cannot establish that they read it." },
   { source: { kind: "order", name: "push.look" }, kind: "internal", reason: "Visibility heartbeats suppress duplicate alerts and require the browser’s private push endpoint." },
   { source: { kind: "order", name: "words" }, kind: "protected-ui", reason: "Bulk replacement can erase the owner’s entire vocabulary. Review individual changes in Voice." },

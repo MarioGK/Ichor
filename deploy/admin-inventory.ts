@@ -125,6 +125,7 @@ order.routine.undo protected protected-ui none order.routine.undo order.routine.
 order.suggestion protected protected-ui none order.suggestion order.suggestion:id order.suggestion:what
 order.todo consequential work manual control.priorities.todo control.todo.when order.todo order.todo:id order.todo:project order.todo:state order.todo:text order.todo:top order.todo:when
 setting.ichor.you.enter low device manual setting.ichor.you.enter
+setting.ichor.you.godCaptionStyle protected protected-ui none order.god.captionStyle setting.ichor.you.godCaptionStyle
 setting.ichor.you.account read inspect none setting.ichor.you.account
 setting.ichor.you.out protected protected-ui none setting.ichor.you.out
 setting.ichor.you.data protected protected-ui none setting.ichor.you.data
@@ -288,7 +289,6 @@ control.todo.done protected-ui
 control.todo.dropped protected-ui
 control.todo.open protected-ui
 control.todo.top protected-ui
-order.god.captionStyle protected-ui
 order.look internal
 order.push.look internal
 order.words protected-ui
