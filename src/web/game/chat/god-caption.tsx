@@ -166,7 +166,7 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
     active: boolean
     cancelled: boolean
   } | null>(null)
-  const suppressClick = useRef(false)
+  const suppressClick = useRef<number | null>(null)
   const suppressTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const detailsId = useId()
   const { strength, still } = useMotionSnapshot()
@@ -349,10 +349,10 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
     ? `Dismiss update${questLabel ? ` for quest ${questLabel}` : ""}`
     : ""
 
-  const armSuppressClick = () => {
-    suppressClick.current = true
+  const armSuppressClick = (id: number) => {
+    suppressClick.current = id
     clearTimeout(suppressTimer.current)
-    suppressTimer.current = setTimeout(() => { suppressClick.current = false }, SWIPE_SUPPRESS_MS)
+    suppressTimer.current = setTimeout(() => { suppressClick.current = null }, SWIPE_SUPPRESS_MS)
   }
 
   const resetSwipeStyle = (el: HTMLElement) => {
@@ -408,7 +408,7 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
     swipe.current = null
     resetSwipeStyle(e.currentTarget)
     if (!s.active) return
-    armSuppressClick()
+    armSuppressClick(s.id)
     const threshold = Math.min(SWIPE_DISMISS_MIN_PX, e.currentTarget.offsetWidth * 0.4)
     if (active && s.id === active.id && s.dx >= threshold) {
       feel("close", { el: e.currentTarget })
@@ -421,12 +421,12 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
     if (!s || s.pointerId !== e.pointerId) return
     swipe.current = null
     resetSwipeStyle(e.currentTarget)
-    if (s.active) armSuppressClick()
+    if (s.active) armSuppressClick(s.id)
   }
 
   const consumeSuppressedClick = (e: MouseEvent<HTMLButtonElement>) => {
-    if (!suppressClick.current) return false
-    suppressClick.current = false
+    if (suppressClick.current !== active?.id) return false
+    suppressClick.current = null
     clearTimeout(suppressTimer.current)
     e.preventDefault()
     e.stopPropagation()
