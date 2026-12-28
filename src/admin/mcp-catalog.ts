@@ -4,6 +4,7 @@ import { explain, inspect, search } from "../capabilities/read.ts"
 import { authorized, reader } from "../capabilities/access.ts"
 import { registry } from "../capabilities/registry.ts"
 import type { Context, Entry } from "../capabilities/types.ts"
+import { MAX_EXTRA_REPOS } from "../repos.ts"
 import { SCHEDULE_IDS } from "../schedules.ts"
 import { MAX_EVERY, MIN_EVERY } from "../when.ts"
 import { writers } from "./writers.ts"
@@ -41,12 +42,6 @@ function valueSchema(e: Entry) {
       break
     case "work":
       if (id === "setting.god.routines.night") return options
-      if (id === "order.todo") return object({
-        id: { ...string, description: "Open item ID from current" },
-        changed: { type: "integer", description: "Copy changed from that same item" },
-        when: { oneOf: [clear, object({ at: { type: "integer", description: "Future Unix milliseconds" } }),
-          object({ after: { ...string, description: "Open quest ID in this workspace" } })] },
-      })
       if (id === "order.schedule" || id === "order.habit") {
         const schedule = id === "order.schedule"
         return { ...object({
@@ -68,6 +63,8 @@ function valueSchema(e: Entry) {
         return { type: "array", items: model, maxItems: 20 }
       if (id.startsWith("setting.god.models.")) return model
       if (id === "setting.god.general.name") return { ...string, maxLength: 80 }
+      if (id === "setting.god.general.repos") return { type: "array", maxItems: MAX_EXTRA_REPOS,
+        items: object({ id: string, name: string, url: string, branch: string, live: string }, ["id", "name", "url", "branch"]) }
       if (id === "setting.god.general.branch") return { ...string, pattern: "^(?!-)(?!.*\\.\\.)[\\w./-]{1,200}$" }
       if (id === "setting.god.general.url" || id === "setting.god.live.site")
         return { ...string, maxLength: 2000, description: "Public address without credentials, query or fragment." }

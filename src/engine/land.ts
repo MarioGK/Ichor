@@ -13,7 +13,7 @@ import { recordPlan } from "../home.ts"
 import { delivered, rested } from "../leaders.ts"
 import * as liveTry from "../live-try.ts"
 import { trying } from "../tryout.ts"
-import { collectQuestProofs, endProof, prove, readAfterAttempt } from "../proving.ts"
+import { collectQuestProofs, endProof, prove, readAfterAttempt, timing as provingTiming } from "../proving.ts"
 import { began, questsWait, shopFree, shopSpare, shopWait, takeShop } from "../shop.ts"
 import { all, confirmWrite, get, manualOnly, save } from "../store.ts"
 import { clearQuestHelp } from "../stuck.ts"
@@ -413,7 +413,8 @@ export function afterTick(project: Project, run = prove, read = readAfterAttempt
   const want = suite && !shop.server.rented && a.run.minutes === undefined ? { ...a.run, minutes: retry ? 30 : 15 } : a.run
   const minutes = want.minutes && Number.isFinite(want.minutes) && want.minutes > 0 ? Math.min(30, want.minutes) : 5
   const started = Date.now()
-  const attempt = { id: crypto.randomUUID(), server: shop.server.id, started, retry: !!retry, limitSec: Math.max(1, Math.round(minutes * 60)) }
+  const limitSec = provingTiming.seconds !== undefined ? Math.max(1, Math.round(provingTiming.seconds)) : Math.max(1, Math.round(minutes * 60))
+  const attempt = { id: crypto.randomUUID(), server: shop.server.id, started, retry: !!retry, limitSec }
   const head: After = { ...a, attempt, on: { server: attempt.server, since: started },
     interrupted: retry && { ...retry, started } }
   save("project", { ...p, after: head })

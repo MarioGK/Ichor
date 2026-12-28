@@ -226,6 +226,104 @@
   border-color: var(--bad-bright);
 }
 
+.gb-repos-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--round);
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  min-width: 0;
+}
+
+.gb-repos-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--size-1);
+  font-weight: 600;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.gb-repos-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.gb-repo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--tap);
+  padding: 0 var(--space-3);
+  border-radius: var(--round);
+  border: 1px solid var(--seam);
+  background: var(--ground);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--size-2);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--move-fast), border-color var(--move-fast), color var(--move-fast);
+}
+
+.gb-repo-pill:hover,
+.gb-repo-pill:focus-visible {
+  background: var(--raise);
+  color: var(--text);
+  border-color: var(--seam-2);
+}
+
+.gb-repo-pill[aria-pressed="true"] {
+  background: var(--blood-soft);
+  border-color: var(--blood-border);
+  color: var(--text);
+}
+
+.gb-repos-manage {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  padding: 0 var(--space-2);
+  font-size: var(--size-2);
+  color: var(--dim);
+  text-decoration: none;
+}
+
+.gb-repos-manage:hover,
+.gb-repos-manage:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.gb-row-repos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-half);
+}
+
+.gb-row-repo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-hair) var(--space-2);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  font-family: var(--mono);
+  font-size: var(--size-1);
+  color: var(--text-2);
+}
+
 /* Filter bar: compact state filter tabs + 16px search + Leader select */
 .gb-filter-bar {
   display: flex;
@@ -1129,6 +1227,30 @@
   gap: var(--space-1) var(--space-3);
 }
 
+.gb-details-commits {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.gb-details-commit {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.gb-commit-ext {
+  display: inline-flex;
+  align-items: center;
+  color: var(--dim);
+  padding: var(--space-hair);
+}
+
+.gb-commit-ext:hover,
+.gb-commit-ext:focus-visible {
+  color: var(--text);
+}
+
 .gb-details-commit code {
   font-family: var(--mono);
   color: var(--text);
@@ -1562,6 +1684,7 @@ a.gb-win-item:hover {
     column-gap: var(--space-3);
   }
 
+  .gb-repos-bar,
   .gb-filter-bar { grid-column: 1 / -1 }
 }
 

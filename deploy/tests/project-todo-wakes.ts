@@ -11,7 +11,7 @@ process.env.ICHOR_DEV = "1"
 try {
   await import("../../src/god.ts")
   const { all, get, remove, save, savePeople } = await import("../../src/store.ts")
-  const { formatTodoPromptLine, setOwnerTodo, todosDue, todoWakeId } = await import("../../src/todos.ts")
+  const { formatTodoPromptLine, setOwnerTodo, todosDue, todoWakeId } = await import("../legacy-todos.ts")
   const { view } = await import("../../src/shared.ts")
   const now = Date.UTC(2026, 11, 26)
   const project = (id: string) => save("project", {

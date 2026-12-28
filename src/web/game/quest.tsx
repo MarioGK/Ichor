@@ -366,7 +366,7 @@ export function QuestPageView({
   )
   const devDetailsSection = hasDevDetails && (
     <QuestDevDetailsSection
-      q={q} qBase={qBase} project={project} hero={hero} leaders={leaders} allQuests={allQuests} me={me} visibleNotes={visibleNotes}
+      q={q} qBase={qBase} tasks={tasks} project={project} hero={hero} leaders={leaders} allQuests={allQuests} me={me} visibleNotes={visibleNotes}
       timeline={timeline} guest={guest} locked={locked} citeDisabled={citeDisabled} flashed={flashed} clockNow={clockNow} scope={scope}
       place={place} knownThreadSet={knownThreadSet} target={target} canStartAnyway={canStartAnyway} hasRuns={hasRuns}
       hasShortJudge={hasShortJudge} hasLearned={hasLearned} hasTimeline={hasTimeline} hasNotes={hasNotes}

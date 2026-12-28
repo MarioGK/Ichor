@@ -130,7 +130,7 @@ eq(halves([1, 2], [1, 2]), [[2], [1]], "when all are suspects too, so that it en
 
 {
   const machine = (load1: number, freeGb: number, rented = true) => ({ id: "m", ssh: null, on: true, load: { at: Date.now(), online: true, cores: 4, load1, freeGb, totalGb: 8, diskGb: 10 }, ...(rented && { rented: { instance: "i", state: "awake", made: 1, project: "a" } }) }) as never
-  eq([roomForMore(machine(2, 5), 4), roomForMore(machine(3.6, 5), 4), roomForMore(machine(1, 2), 4), roomForMore(machine(1, 5), 12), roomForMore(machine(1, 5, false), 3)], [true, false, false, false, false], "one more only with cores and memory left, on a rented machine")
+  eq([roomForMore(machine(2, 5), 3), roomForMore(machine(3.6, 5), 3), roomForMore(machine(1, 2), 3), roomForMore(machine(1, 5), 4), roomForMore(machine(1, 5, false), 3)], [true, false, false, false, false], "one more only with cores and memory left, on a rented machine")
 }
 
 {
