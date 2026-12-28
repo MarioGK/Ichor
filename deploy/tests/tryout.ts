@@ -6,7 +6,7 @@
  * - real headless Chromium against a made-up local page: fine, script error, empty page,
  *   missing words, failed own script, signed-out page, signed-in Ichor layout, retries, and clean teardown
  */
-import { mkdtempSync, readdirSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -21,6 +21,7 @@ import {
   type TryCheck,
 } from "../../src/tryout.ts"
 import type { Project } from "../../src/types.ts"
+import { checkBrowserCleanup, optionalBrowserMissing } from "./_release-browser.ts"
 import { freePort } from "../side.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -402,6 +403,7 @@ const fast = { publicOnly: false, totalMs: 15_000, retryMs: 800, retries: 2, loo
 // Other live-page tests run Chromium at the same time. Give this test a
 // private profile parent even when launched directly from a shared /tmp.
 const { byAgent } = await import("../../src/servers.ts")
+let completed = false
 const previousRunner = byAgent.run
 const profiles = mkdtempSync(join(tmpdir(), "try-"))
 byAgent.run = async (_, __, env) => {
@@ -416,10 +418,9 @@ try {
     url: `${baseUrl}/health`,
     look: { path: "/", words: "welcome to ichor live" },
   })
-  if (!fineRes.ok && fineRes.noChrome) {
-    console.log("Chromium not installed; skipping browser checks in deploy/tests/tryout.ts.")
-  } else {
+  if (!optionalBrowserMissing(fineRes)) {
     need(fineRes.ok, `fine page failed to run: ${!fineRes.ok ? fineRes.why : ""}`)
+    need(fineRes.tried.how === "browser", "Expected a real browser run.")
     const pageC = fineRes.tried.checks.find(c => c.what === "page")
     const lookC = fineRes.tried.checks.find(c => c.what === "look")
     need(pageC?.ok === true, `fine page should pass: ${JSON.stringify(fineRes.tried)}`)
@@ -511,16 +512,10 @@ try {
     const retryPage = retryRes.tried.checks.find(c => c.what === "page")
     need(retryPage?.ok === true && flakyHits >= 2, `retry should recover after 503 (hits=${flakyHits}): ${JSON.stringify(retryPage)}`)
     console.log(`browser retry recovery: passed on attempt ${flakyHits}`)
+    completed = true
   }
 
-  const leakedProfiles = readdirSync(profiles).filter(n => n.startsWith("ichor-tryout-"))
-  need(!leakedProfiles.length, `Browser temp profiles left behind: ${leakedProfiles.join(", ")}`)
-  const ps = Bun.spawnSync(["ps", "-eo", "pid,args"], { stdout: "pipe", stderr: "pipe" })
-  if (ps.exitCode === 0) {
-    const prefix = `--user-data-dir=${join(profiles, "ichor-tryout-")}`
-    const orphans = ps.stdout.toString().split("\n").filter(line => line.includes(prefix))
-    need(!orphans.length, `Browser processes left behind:\n${orphans.join("\n")}`)
-  }
+  if (completed) checkBrowserCleanup(profiles)
 } finally {
   server.stop(true)
   if (previousRunner) byAgent.run = previousRunner
@@ -528,4 +523,4 @@ try {
   rmSync(profiles, { recursive: true, force: true })
 }
 
-console.log("All tryout checks passed.")
+if (completed) console.log("Chromium tryout passed: page faults, redaction, sign-in, 503 recovery, cleanup.")

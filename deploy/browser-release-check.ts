@@ -13,10 +13,13 @@ const peers = ["proof-overview", "ichor-typecheck", "game-chat", "first-page", "
 
 export function browserEvidence(name: string, code: number, stdout: string, stderr: string, baseline = false) {
   const output = stdout + "\n" + stderr
-  if (/No browser here|No Bun or Chromium found|Chromium not installed|required Chromium unavailable|no Chromium found/i.test(output)) return "unavailable"
-  if (/\bskip(?:ped|ping)?\b/i.test(output)) return "skipped"
+  // Bun can quote nearby source (including the skip branch) in an exception.
   if (output.includes("The browser stopped before it was ready")) return "startup-early-exit"
   if (output.includes("The browser did not start in time")) return "startup-timeout"
+  const startup = /Browser startup failed \((profile-create|spawn|(?:cdp-timeout|cdp-eof|cdp-read|early-exit), (?:unknown|socket-length|library|singleton|storage|memory|file-limit|resource-limit|permission), (?:shell|full), (?:pending|exit=-?\d+|SIG[A-Z0-9]{1,12}), \d+ms)\)/.exec(output)
+  if (startup) return `startup-${startup[1]}`
+  if (/^No browser here|^Chromium not installed|No Bun or Chromium found|required Chromium unavailable|no Chromium found/im.test(output)) return "unavailable"
+  if (/\bskip(?:ped|ping)?\b/i.test(output)) return "skipped"
   if (code !== 0) return "failed"
   const lines = stdout.trim().split(/\r?\n/)
   if (name === own) {

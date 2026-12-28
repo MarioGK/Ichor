@@ -329,6 +329,14 @@ Wait with `bun deploy/ichor.ts live COMMIT` using the full commit ID. Check heal
 
 The [full check](../../deploy/check.ts) discovers [the handbook check](../../deploy/tests/product-docs.ts). Run it directly as `bun deploy/tests/product-docs.ts` when editing these pages. See the [handbook workflow](README.md) for handling concurrent changes.
 
+### Reproduce release browser failures
+
+On the affected check host, use a disposable checkout of `3578113a` with its dependencies and the release job’s existing HOME and ICHOR_PROOF. Copy only [the runner](../../deploy/browser-release-check.ts) into that checkout at the same path. Run `bun deploy/browser-release-check.ts baseline` for one isolated and one loaded pass. The checkout supplies its own [test sandboxes](../../deploy/tests.ts) and [worker limit](../../deploy/side.ts).
+
+Read the first-attempt exit and evidence together. An unavailable browser or a skip can exit zero on the old revision. An early exit or timeout means Chromium did not reach its debugging endpoint. Neither identifies the cause alone. Keep raw browser logs, paths, cookies and environment values private.
+
+On the candidate, run `bun deploy/browser-release-check.ts isolated` and `bun deploy/browser-release-check.ts loaded`. Require three clean rounds each of [read-only session checks](../../deploy/tests/try-own.ts) and [page faults and recovery](../../deploy/tests/tryout.ts). [Negative fixtures](../../deploy/tests/browser-release-check.ts) reject missing or partial evidence. A separate Flash Angel must record the commit and commands, repeat both modes and compare the original failure with the candidate. Reject skips, leaks, weakened protections and causes unsupported by the baseline.
+
 ### Inspect overlapping builders
 
 On the controller with store access, run [the read-only diagnostic](../../deploy/worker-ownership.ts) with `bun deploy/worker-ownership.ts 30:4 22:2 44:6 44:3 50:3`. Add `--project ID` before the pairs for ambiguous quest numbers. The count covers confirmed running writers only. A blocked report means the count cannot authorize a replacement.
