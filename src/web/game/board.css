@@ -151,6 +151,7 @@
 .gb-dev-item {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
   min-height: 26px;
   padding: var(--space-hair) var(--space-1);
   border: 0;
@@ -161,6 +162,12 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.gb-dev-item[data-telem="capacity"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 .gb-dev-item:hover,
