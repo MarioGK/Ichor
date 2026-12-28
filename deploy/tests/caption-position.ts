@@ -297,13 +297,13 @@ const COUNTDOWN_WIDTH = 'document.querySelector("[data-god-caption-countdown]")?
 
 // Both entrance and fold end at full opacity with no translation or scale.
 // Measure that rendered endpoint even when WebKit retains a fill-mode animation.
-function captionSettled(mode: "folded" | "card") {
+function captionSettled(mode: "folded" | "card" | "details") {
   return `(() => {
     const el = document.querySelector("[data-god-caption=${mode}]")
     if (!el) return false
     const { opacity, transform } = getComputedStyle(el)
     if (opacity !== "1" || (transform !== "none" && !new DOMMatrix(transform).isIdentity)) return false
-    if ("${mode}" === "card") return true
+    if ("${mode}" !== "folded") return true
     const head = el.closest(".gchat-head")?.getBoundingClientRect()
     const box = el.getBoundingClientRect()
     return head && box.width > 0 && box.height > 0 && box.top >= head.top && box.bottom <= head.bottom &&
@@ -432,12 +432,12 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
     assert.ok(details.text.includes("#63") && details.text.includes("Restore skill synchronization on Agent 37 workers"), `${tag}: details missing full title`)
     assert.ok(details.text.includes("Angel found a problem"), `${tag}: missing finding on return`)
     assert.ok(details.text.includes("Liv"), `${tag}: details missing leader name`)
+    // Check the rendered details themselves. A snapshot need not be followed
+    // by another animation frame while the reading clock is stopped.
+    await driver.waitFor(captionSettled("details"), `${tag} details settled`)
     if (SHOTS_DIR && CAPTURE === "after") {
       await driver.shot(shotPath(width, driver.engine, "details"))
-      // WebKit can suspend frames after a screenshot. Keep details open
-      // (reading clock paused) until the browser is rendering again.
-      await driver.eval("window.detailsFrame = false; requestAnimationFrame(() => { window.detailsFrame = true })")
-      await driver.waitFor('window.detailsFrame && !!document.querySelector("[data-god-caption=details]")', `${tag} details frame after capture`)
+      assert.ok(await driver.eval(captionSettled("details")), `${tag}: details changed during capture`)
     }
     await verifyHitTests(driver, `${tag} details`)
     assert.deepEqual(await driver.eval(LAYOUT_EXPR), before, `${tag}: layout shifted in details`)
@@ -695,6 +695,9 @@ async function main() {
       if (REQUIRE_WEBKIT) throw new Error(`Runnable WebKit browser not found (required). ${webkit.why}`)
       console.log(`SKIP WebKit: ${webkit.why}`)
     } else {
+      // Headless WPE has no physical display to supply refresh interrupts.
+      // Drive its native CSS animations from WebKit's timer even during snapshots.
+      process.env.WEBKIT_FORCE_VBLANK_TIMER = "1"
       const browser = await WebKitBrowser.launch(webkit.bin)
       try {
         const handle = await browser.newPage({ focused: true })
