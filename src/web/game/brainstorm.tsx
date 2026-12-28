@@ -12,10 +12,11 @@ import { Icon, short } from "../ui.tsx"
 import { useVoice } from "../voice/take.ts"
 import { BeingArt } from "./art.tsx"
 import { AnswerHistory, PlanQuestion, PlanReview, ProjectPicker } from "./brainstorm-parts.tsx"
+import { ResumePlan } from "./brainstorm-resume.tsx"
 import { Button, Field, Sheet, Tag } from "./kit.tsx"
 import css from "./brainstorm.css" with { type: "text" }
 
-type Props = { me: User; project?: string; close: () => void }
+type Props = { me: User; project?: string; resumeId?: string; close: () => void }
 type Request = Extract<PlanRequest, { id: string }>
 const problem = (error: unknown) => error instanceof Error ? error.message : "Reopen the draft and try again."
 
@@ -26,19 +27,27 @@ function remember(key: string, value?: string) {
   try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key) } catch {}
 }
 
-export function Brainstorm({ me, project, close }: Props) {
+export function Brainstorm(props: Props) {
+  if (props.resumeId === undefined) return <Conversation {...props} />
+  return <ResumePlan {...props} resumeId={props.resumeId}>
+    {saved => <Conversation {...props} saved={saved} />}
+  </ResumePlan>
+}
+
+function Conversation({ me, project, close, saved }: Props & { saved?: PlanDraft }) {
   const owner = me.role === "owner"
   const { all, connected, hello } = useLiveSlice(s => ({ all: s.project, connected: s.state === "open", hello: s.hellos }))
   const projects = all.filter(p => !p.archived)
   const names = new Map(projects.map(p => [p.id, p.name]))
   const storage = (key: string) => JSON.stringify(["plan", me.id, key])
   const origin = storage("new " + (project ?? ""))
-  const [newId] = useState(() => remembered(origin) || makeId())
-  const [plan, setPlan] = useState<PlanDraft>()
+  const [newId] = useState(() => saved?.id ?? (remembered(origin) || makeId()))
+  const [plan, setPlan] = useState<PlanDraft | undefined>(saved)
   const [recent, setRecent] = useState<PlanDraft[]>([])
   const [selected, setSelected] = useState<string[]>(() => {
-    const saved = owner && remembered(storage("scope " + newId))
-    if (saved) return saved.split(",")
+    if (saved) return saved.projects
+    const scope = owner && remembered(storage("scope " + newId))
+    if (scope) return scope.split(",")
     return project ? [project] : projects.length === 1 ? [projects[0]!.id] : []
   })
   const [beforeEdit, setBeforeEdit] = useState<string[]>()
@@ -47,6 +56,11 @@ export function Brainstorm({ me, project, close }: Props) {
   const [pending, setPending] = useState(false)
   const [savedOpen, setSavedOpen] = useState(false)
   const lock = useRef(false)
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const top = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
@@ -69,9 +83,10 @@ export function Brainstorm({ me, project, close }: Props) {
   const resume = !plan && recent.find(d => d.id === newId)
 
   useLayoutEffect(() => {
+    if (saved) return
     remember(origin, newId)
     if (project) copyPlanInput("plan " + newId, project)
-  }, [project, newId, origin])
+  }, [project, newId, origin, saved])
 
   useEffect(() => {
     if (!plan && !editing && owner && remembered(origin) === newId) remember(storage("scope " + newId), selected.join(","))
@@ -84,11 +99,11 @@ export function Brainstorm({ me, project, close }: Props) {
 
   useEffect(() => {
     let gone = false
-    if (connected) void planRequest({ action: "list" }).then(plans => {
+    if (connected && !saved) void planRequest({ action: "list" }).then(plans => {
       if (!gone) setRecent(plans)
     }, reason => { if (!gone) setError(problem(reason)) })
     return () => { gone = true }
-  }, [connected, hello])
+  }, [connected, hello, saved])
 
   function receive(next: PlanDraft) {
     setPlan(next)
@@ -126,7 +141,7 @@ export function Brainstorm({ me, project, close }: Props) {
         if (action.action !== "send" || plan) throw reason
         return planRequest({ action: "get", id: action.id }).catch(() => { throw reason })
       })
-      if (useLiveStore.getState().me?.id !== me.id) return
+      if ((saved && !mounted.current) || useLiveStore.getState().me?.id !== me.id) return
       const first = found.turns[0]
       const initial = !plan && found.id === newId
       if (initial) {
