@@ -6,6 +6,7 @@ import { privateTable } from "../private-store.ts"
 import type { Writer } from "./contracts.ts"
 
 type Answer = Extract<DeviceReply, { revision: string }>
+class LostReply extends Error {}
 const waiting = new Map<string, (socket: object, reply: DeviceReply) => boolean>()
 const unavailable = () => new Error("Check this setting on the originating device in a private conversation.")
 
@@ -30,13 +31,13 @@ function channel(c: Context, change: Change, guard: () => void) {
   }
   function exchange(request: DeviceRequest) {
     return new Promise<Answer>((resolve, reject) => {
-      const finish = (reply?: Answer) => {
+      const finish = (reply?: Answer, error?: Error) => {
         clearTimeout(timer)
         waiting.delete(request.challenge)
         if (reply) resolve(reply)
-        else reject(unavailable())
+        else reject(error ?? unavailable())
       }
-      const timer = setTimeout(() => finish(), Math.max(0, request.expires - Date.now()))
+      const timer = setTimeout(() => finish(undefined, new LostReply()), Math.max(0, request.expires - Date.now()))
       waiting.set(request.challenge, (socket, reply) => {
         if (socket !== origin.socket || reply.operation !== operation || reply.field !== field ||
           reply.expires !== request.expires || reply.expectedRevision !== request.expectedRevision ||
@@ -58,7 +59,7 @@ function channel(c: Context, change: Change, guard: () => void) {
       try {
         check()
         const socket = origin.socket as { send(data: string): unknown }
-        if (socket.send(JSON.stringify({ adminDevice: request })) === 0) finish()
+        if (socket.send(JSON.stringify({ adminDevice: request, actorId: c.me.id })) === 0) finish()
       } catch { finish() }
     })
   }
@@ -114,9 +115,8 @@ function writer(id: string, field: DeviceField): Writer {
       // the requested value can settle an ambiguous delivery.
       if (before.value !== intent.value) {
         try { await connection.apply(before.revision, intent.value) }
-        catch {
-          const current = await connection.read()
-          if (current.revision !== expected) throw unavailable()
+        catch (error) {
+          if (!(error instanceof LostReply)) throw unavailable()
         }
       }
       const verified = await connection.read()

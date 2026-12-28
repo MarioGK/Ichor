@@ -12,7 +12,7 @@ import type { Observed, Writer } from "./contracts.ts"
 import { adminOrigin, resolveAdmin, type AdminBinding } from "./binding.ts"
 import { preferenceField } from "../capabilities/personal.ts"
 import { deviceValue } from "../admin-device-protocol.ts"
-import { beginAdmin, advanceAdmin, adminRevision, getAdmin, unchangedForUndo, type AdminRecord, type AdminTarget } from "./journal.ts"
+import { beginAdmin, advanceAdmin, adminRevision, getAdmin, unchangedForUndo, permittedRecord, type AdminRecord, type AdminTarget } from "./journal.ts"
 import { workspaceReceipt } from "./workspace.ts"
 import { writers } from "./writers.ts"
 import { parseRequest, requireAdmin, validId } from "./input.ts"
@@ -276,7 +276,7 @@ const digest = (x: unknown) => sha(JSON.stringify(x))
 /** Shared by private history and idempotent retries. Journal values are
  * deliberately narrower than those displayed in a live preview. */
 export function adminReceipt(c: Context, record: AdminRecord): AdminResult {
-  requireAdmin(c.me.id === record.actor && c.project?.id === record.workspace && c.audience === "private")
+  requireAdmin(c.audience === "private" && permittedRecord(c, record))
   const items = record.items.map((row): AdminItem => {
     const info = explain(c, row.id, row.target)
     requireAdmin(info?.canChange)
@@ -293,9 +293,11 @@ export function adminReceipt(c: Context, record: AdminRecord): AdminResult {
   const n = items.filter(i => i.status === "verified").length
   const status = n === items.length ? "verified" : n ? "partial" : items.some(i => i.status === "uncertain") ?
     "uncertain" : items.some(i => i.status === "conflict") ? "conflict" : "pending"
+  const devicePending = status !== "verified" && items.some(i => i.scope === "device")
   return { requestId: record.requestId, operationId: record.operationId, status, items,
     undo: status === "verified" && items.every(i => i.undo),
-    reason: status === "verified" ? "Verified against saved state." : "Review each result before retrying." }
+    reason: status === "verified" ? "Verified against saved state." : devicePending ?
+      "Check Settings on the original device before trying again." : "Review each result before retrying." }
 }
 
 function prior(binding: AdminBinding, request: AdminRequest, undoOf?: string, who = live(binding).who) {
