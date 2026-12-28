@@ -1,3 +1,4 @@
+import { conditions } from "../../../setting-metadata.ts"
 import { Button } from "../../game/kit.tsx"
 import { order, useProjects } from "../../live.ts"
 import { short, Tile } from "../../ui.tsx"
@@ -14,4 +15,4 @@ function View() {
     <div className="orders"><a className="button" href={`#w/${x.id}`}>Read</a><Button feelKind={false} onClick={() => order("project", { id: x.id, archived: false })}>Bring back</Button></div>
   </li>)}</ul></Own></Section>
 }
-export const archived: Tab = { id: "archive", place: "ichor", name: "Archive", what: "Gods that rest.", icon: "archive", who: "owner", items: S, now: s => `${away(s).length} there`, shows: s => away(s).length > 0, View }
+export const archived: Tab = { id: "archive", place: "ichor", name: "Archive", what: "Gods that rest.", icon: "archive", who: "owner", items: S, now: s => `${away(s).length} there`, shows: conditions.archived, View }

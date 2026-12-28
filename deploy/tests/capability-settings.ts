@@ -1,0 +1,62 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { generatedSettings, metadata } from "../capability-settings.ts"
+import { settings, settingSource } from "../../src/capabilities/settings.generated.ts"
+import { addressOf, seesSetting } from "../../src/setting-metadata.ts"
+import { parseRoute } from "../../src/web/routes.ts"
+import { may, seesTab, type Seen } from "../../src/web/settings/tab.ts"
+import { tabs } from "../../src/web/settings/tabs.ts"
+
+const file = new URL("../../src/capabilities/settings.generated.ts", import.meta.url)
+assert.equal(readFileSync(file, "utf8"), generatedSettings(), "Run bun deploy/capability-settings.ts --write")
+assert.equal(settings.length, tabs.reduce((n, t) => n + 1 + Object.keys(t.items).length, 0))
+assert.throws(() => metadata([...tabs, tabs[0]!]), /Duplicate Settings tab/)
+assert.throws(() => metadata([{ ...tabs[0]!, shows: () => true }]), /Unhandled shows predicate/)
+assert.throws(() => settingSource("god", "models", "missing"), /Unknown setting/)
+
+for (const tab of tabs) {
+  for (const item of [undefined, ...Object.values(tab.items)]) {
+    const row = settingSource(tab.place, tab.id, item?.id)
+    assert.equal(row.tabName, tab.name)
+    assert.equal(row.tabWho, tab.who)
+    assert.equal(row.scope, tab.scope)
+    assert.equal(row.name, (item ?? tab).name)
+    assert.equal(row.what, (item ?? tab).what)
+    assert.equal(row.words, item?.words)
+    assert.equal(row.help, item?.help)
+    assert.equal(row.who, item?.who ?? tab.who)
+    for (const key of ["now", "View", "shows", "value"]) assert.ok(!(key in row))
+    const link = addressOf(row.place, "x/y #1", row.tab, row.item)
+    const route = parseRoute("#" + link)
+    assert.ok(route.matched, link)
+    if (tab.place === "god") assert.equal(route.id, "x/y #1")
+    assert.equal(tab.place === "god" ? route.quest : route.id, tab.id)
+    assert.equal(route.target, item?.id)
+  }
+}
+
+for (const id of ["teach", "servers", "archive", "rent"]) {
+  const global = settingSource("ichor", id), local = settingSource("god", id)
+  assert.equal(addressOf(global.place, "p", global.tab), `settings/${id}`)
+  assert.equal(addressOf(local.place, "p", local.tab), `w/p/setup/${id}`)
+}
+assert.equal(addressOf("god", "a/b", "c d", "é#?%"), "w/a%2Fb/setup/c%20d/%C3%A9%23%3F%25")
+
+for (const role of ["guest", "member", "owner"] as const) for (const projectOwner of [false, true]) {
+  for (const speech of [false, true]) for (const archived of [false, true]) {
+    const s = { role, p: { projectOwner }, live: { speech, project: archived ? [{}, { archived: 1 }] : [{}] } } as unknown as Seen
+    for (const tab of tabs) {
+      const visible = seesTab(tab, s)
+      assert.equal(seesSetting(settingSource(tab.place, tab.id), s), visible)
+      for (const item of Object.values(tab.items)) {
+        const row = settingSource(tab.place, tab.id, item.id)
+        assert.equal(seesSetting(row, s), visible && may(item.who, role, s.p), JSON.stringify({ row, s }))
+      }
+    }
+    assert.equal(seesSetting(settingSource("ichor", "voice", "words"), s), role === "owner" && speech)
+    assert.equal(seesSetting(settingSource("ichor", "archive", "back"), s), role === "owner" && archived)
+    assert.equal(seesSetting(settingSource("god", "archive"), s), role === "owner")
+    assert.equal(seesSetting(settingSource("god", "people", "add"), s), role === "owner" || (role === "member" && projectOwner))
+  }
+}
+console.log(`Settings match ${tabs.length} tabs and ${settings.length - tabs.length} named items across roles, speech and archive states.`)
