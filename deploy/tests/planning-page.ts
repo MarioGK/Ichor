@@ -78,14 +78,63 @@ const review: PlanReply = {
   ],
   proof: "A phone shows the right quests after a disconnect.",
 }
-const seed = (n: number, text: string, reply: PlanReply) => {
-  const d: PlanDraft = { id: String(n).padStart(24, "0"), by: owner.id, updated: Date.now(), version: 10,
-    projects: ["ichor", "terra"], turns: reply.phase === "review"
+const baselineReview: PlanReply = {
+  phase: "review",
+  text: "Baseline plan for reconnects across Ichor and TerraScale.",
+  briefs: [
+    { project: "ichor", title: "Measure reconnect delays", goal: "Capture baseline reconnect timing on a phone.", proof: "Repeat one disconnect and log timings.", after: [], reviewOnly: true },
+    { project: "terra", title: "Expose catch-up completion", goal: "Emit a completion event when replay ends.", proof: "Unit test shows event fires after replay.", after: [] },
+    { project: "ichor", title: "Remove stale draft banners", goal: "Clear outdated banners after reconnect.", proof: "Banner clears once state catches up.", after: [0] },
+  ],
+  proof: "A phone shows current quests after a brief disconnect.",
+}
+const skippedReview: PlanReply = {
+  phase: "review",
+  text: "Intermediate draft skipped before opening the latest review.",
+  briefs: [
+    { project: "ichor", title: "Measure reconnect delays", goal: "Capture baseline reconnect timing on Wi-Fi and LTE.", proof: "Repeat one disconnect and log timings.", after: [], reviewOnly: true },
+    { project: "terra", title: "Expose catch-up completion", goal: "Emit a completion event when replay ends.", proof: "Unit test shows event fires after replay.", after: [] },
+  ],
+  proof: "A phone shows current quests on both Wi-Fi and LTE.",
+}
+const revisedReview: PlanReply = {
+  phase: "review",
+  text: "Revised plan: drop banner cleanup, add reload guard, tighten timing and proof.",
+  briefs: [
+    { project: "ichor", title: "Measure reconnect delays", goal: "Capture reconnect timing on a phone after a 15-second drop.", proof: "Repeat one disconnect and log timings.", after: [], reviewOnly: true },
+    { project: "terra", title: "Expose catch-up completion", goal: "Emit a completion event when replay ends.", proof: "Prove a missed deletion is detected on reconnect.", after: [] },
+    { project: "ichor", title: "Avoid unnecessary reloads", goal: "Adopt the catch-up signal before reloading state.", proof: "Verify a missed deletion on a phone without full reload.", after: [0, 1] },
+  ],
+  proof: "A phone shows the right quests after a 15-second disconnect with no missed deletions.",
+}
+const staleUpdateReview: PlanReply = {
+  phase: "review",
+  text: "Newer revision saved in another tab after your review opened.",
+  briefs: [
+    ...revisedReview.briefs!.slice(0, 2),
+    { project: "ichor", title: "Avoid unnecessary reloads", goal: "Adopt the catch-up signal before reloading state and preserve drafts.", proof: "Verify a missed deletion on a phone without full reload.", after: [0, 1] },
+  ],
+  proof: "A phone shows current quests and keeps unsent drafts after a 15-second disconnect.",
+}
+const seed = (n: number, text: string, reply: PlanReply, extraTurns?: PlanDraft["turns"]) => {
+  const id = String(n).padStart(24, "0")
+  const d: PlanDraft = { id, by: owner.id, updated: Date.now(), version: 10,
+    projects: ["ichor", "terra"], turns: extraTurns ?? (reply.phase === "review"
       ? [{ text, reply: question }, { text: "Keep the SDK feature", reply }]
-      : [{ text, reply }] }
+      : [{ text, reply }]) }
   app.ts.seedPrivate("planning", d.id, { ...d, ownerContext: true })
+  return d
 }
 const wait = (page: BrowserPage, exp: string) => page.waitFor(exp, exp, 15_000)
+async function waitPrivateChange(id: string, beforeJson: string) {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const row = app.ts.privateRows<PlanDraft & Record<string, unknown>>("planning").find(r => r.id === id)
+    if (row && JSON.stringify(row) !== beforeJson) return row
+    await Bun.sleep(100)
+  }
+  throw new Error("Timed out waiting for reviewed acknowledgement on draft " + id)
+}
 async function click(page: BrowserPage, selector: string, label = "") {
   const find = '[...document.querySelectorAll(' + JSON.stringify(selector) + ')].find(x=>x.textContent.includes(' + JSON.stringify(label) + ') && !x.disabled)'
   await wait(page, '!!' + find)
@@ -105,29 +154,50 @@ try {
   seed(2, "Better reconnects", review)
   seed(3, "Plan offline replay", longResearch)
   seed(4, "Legacy long research", legacyLong)
+  seed(5, "Reconnects revision", revisedReview, [
+    { text: "Reconnects revision", reply: question },
+    { text: "Keep the SDK feature", reply: baselineReview },
+    { text: "Try dropping the last quest", reply: skippedReview },
+    { text: "Drop banner cleanup and add reload guard", reply: revisedReview },
+  ])
   await app.restart()
-  for (const width of [360, 390, 1440]) {
+  const widths = [360, 390, 1440] as const
+  const makeShot = (page: BrowserPage, width: number) => async (step: string) => {
+    await Bun.sleep(250)
+    const sizes = await page.eval(`[...document.querySelectorAll(".brainstorm, .brainstorm textarea, .brainstorm button, .brain-start button, .brainstorm summary, .brain-diff, .brain-diff-item, .brain-history-review")].filter(el => el.getBoundingClientRect().height).filter(el => {
+      const r=el.getBoundingClientRect()
+      const checkHeight = el.matches('.brainstorm, textarea, button, summary')
+      return r.x < -1 || r.right > innerWidth+1 || (checkHeight && r.height < 43.9) || el.scrollWidth > el.clientWidth + 1 || (el.matches('textarea') && parseFloat(getComputedStyle(el).fontSize)<16)
+    }).map(el=>[el.tagName,el.className,el.clientWidth,el.scrollWidth,el.getBoundingClientRect().height])`)
+    const docOverflow = await page.eval<boolean>('document.documentElement.scrollWidth > innerWidth + 1')
+    if (dir) await page.screenshot(dir + "/" + width + "-" + step + ".png")
+    if (captureBefore) return
+    assert.deepEqual(sizes, [], width+" "+step+" "+JSON.stringify(sizes))
+    assert.equal(docOverflow, false, width+" "+step+" document overflowed horizontally")
+  }
+  const enterPlanner = async (page: BrowserPage) => {
+    await page.goto(app.url + "/")
+    await click(page, "[data-plan-open=grand]")
+    await wait(page, '!!document.querySelector(".brainstorm [data-plan-project]")')
+  }
+  const openSaved = async (page: BrowserPage, title: string) => {
+    await page.reload()
+    await click(page, "[data-plan-open=grand]")
+    await click(page, ".brainstorm summary", "Saved plans")
+    await click(page, ".brainstorm button", title)
+  }
+
+  // Phase 1: Capture matching seeded review screens using only pre-existing selectors
+  // so old-code runs save all three widths before any new-selector assertion.
+  for (const width of widths) {
     const page = await browser.newPage({ width, height: width === 360 ? 740 : 844, mobile: true, isolated: true })
-    const shot = async (step: string) => {
-      await Bun.sleep(250)
-      const sizes = await page.eval(`[...document.querySelectorAll(".brainstorm, .brainstorm textarea, .brainstorm button, .brain-start button, .brainstorm summary")].filter(el => el.getBoundingClientRect().height).filter(el => {
-        const r=el.getBoundingClientRect()
-        return r.x < -1 || r.right > innerWidth+1 || r.height < 43.9 || el.scrollWidth > el.clientWidth + 1 || (el.matches('textarea') && parseFloat(getComputedStyle(el).fontSize)<16)
-      }).map(el=>[el.tagName,el.className,el.clientWidth,el.scrollWidth,el.getBoundingClientRect().height])`)
-      if (dir) await page.screenshot(dir + "/" + step + ".png")
-      if (!captureBefore) assert.deepEqual(sizes, [], width+" "+step+" "+JSON.stringify(sizes))
-    }
-    const enter = async () => {
-      await page.goto(app.url + "/")
-      await click(page, "[data-plan-open=grand]")
-      await wait(page, '!!document.querySelector(".brainstorm [data-plan-project]")')
-    }
+    const shot = makeShot(page, width)
     try {
       await page.setCookie({ name: "ichor", value: "planning", url: app.url })
-      await enter()
+      await enterPlanner(page)
       await click(page, "[data-plan-project=ichor]")
       await click(page, "[data-plan-project=terra]")
-      await shot(width + "-projects")
+      await shot("projects")
       await click(page, ".brainstorm summary", "Saved plans")
       await click(page, ".brainstorm button", "Plan offline replay")
       await wait(page, 'document.querySelector(".brain-round h3")?.textContent.includes(' + JSON.stringify(longResearch.question!) + ')')
@@ -183,7 +253,7 @@ try {
         console.log("BEFORE " + width + "px captured baseline shots.")
         continue
       }
-      await shot(width + "-research-open")
+      await shot("research-open")
       assert.equal(opening.scrollTop, 0, width + " opening view should start at scrollTop 0")
       assert.ok(opening.question?.seen, width + " question not fully visible unobscured: " + JSON.stringify(opening))
       assert.equal(opening.tradeoff?.text, longTradeoff, width + " tradeoff text mismatch")
@@ -220,7 +290,7 @@ try {
         }
       })()`)
       assert.deepEqual(sourcesOk, { localNoLink: true, localFinding: true, httpsOk: true, httpsFinding: true }, width + " sources check failed")
-      await shot(width + "-research-expanded")
+      await shot("research-expanded")
       // Toggle Reasoning and Sources with unsent text and verify composer identity is preserved.
       await click(page, ".brain-round summary", "Reasoning")
       await click(page, ".brain-round summary", "Sources")
@@ -233,10 +303,7 @@ try {
       })`)
       assert.deepEqual(keptDraft, { value: unsent, sameNode: true, choicesDisabled: true }, width + " composer state changed while toggling disclosures")
       // Reopen the saved draft after reload and verify input, history, and unchanged decisions.
-      await page.reload()
-      await click(page, "[data-plan-open=grand]")
-      await click(page, ".brainstorm summary", "Saved plans")
-      await click(page, ".brainstorm button", "Plan offline replay")
+      await openSaved(page, "Plan offline replay")
       await wait(page, 'document.querySelector(".brain-round h3")?.textContent.includes(' + JSON.stringify(longResearch.question!) + ')')
       const reopened = await page.eval<{ value: string; tradeoff: string; labels: string[]; recommended: string[]; choicesDisabled: boolean }>(`({
         value: document.querySelector(".brainstorm textarea").value,
@@ -260,10 +327,7 @@ try {
         el.dispatchEvent(new Event("input", { bubbles: true }))
       })()`)
       // Legacy research reply without tradeoff: no invented summary, consequences up front, full text reachable.
-      await page.reload()
-      await click(page, "[data-plan-open=grand]")
-      await click(page, ".brainstorm summary", "Saved plans")
-      await click(page, ".brainstorm button", "Legacy long research")
+      await openSaved(page, "Legacy long research")
       await wait(page, 'document.querySelector(".brain-round h3")?.textContent.includes(' + JSON.stringify(legacyLong.question!) + ')')
       const legacyState = await page.eval<{ hasTradeoff: boolean; consequences: string[]; reasoningClosed: boolean }>(`(() => {
         const rd = document.querySelector(".brain-round .brain-reasoning")
@@ -283,23 +347,153 @@ try {
       assert.ok(await page.eval<boolean>('document.querySelector(".brain-round .brain-reasoning").innerText.includes(' + JSON.stringify(legacyTail) + ')'), width + " legacy Reasoning missing full tail")
       await click(page, ".brain-round summary", "Sources")
       await wait(page, 'document.querySelector(".brain-round").innerText.includes("Local legacy fixture")')
-      await page.reload()
-      await click(page, "[data-plan-open=grand]")
-      await click(page, ".brainstorm summary", "Saved plans")
-      await click(page, ".brainstorm button", "Make Ichor faster")
+      await openSaved(page, "Make Ichor faster")
       await wait(page, '!!document.querySelector(".brain-round [data-recommend]")')
-      await shot(width + "-challenge")
-      await page.reload()
-      await click(page, "[data-plan-open=grand]")
-      await click(page, ".brainstorm summary", "Saved plans")
-      await click(page, ".brainstorm button", "Better reconnects")
+      await shot("challenge")
+      await openSaved(page, "Better reconnects")
       await wait(page, '!!document.querySelector(".brain-start button")')
-      await shot(width + "-review")
+      await shot("review")
+      await openSaved(page, "Reconnects revision")
+      await wait(page, '!!document.querySelector(".brain-start button") && document.querySelector(".brainstorm")?.innerText.includes(' + JSON.stringify(revisedReview.text) + ')')
+      await shot("revised-review")
+      console.log(width + "px · captured projects, challenge, first review and seeded revision review.")
+    } catch (error) {
+      console.error((await page.eval<string>("document.body.innerText")).slice(-900))
+      throw error
+    } finally { await page.close() }
+  }
+
+  // Phase 2: Verify acknowledgement, labelled changes, persistent comparison, history,
+  // unchanged vs no baseline, stale Start recovery, Retry Start and draft recovery.
+  for (const [idx, width] of widths.entries()) {
+    if (captureBefore) break
+    const page = await browser.newPage({ width, height: width === 360 ? 740 : 844, mobile: true, isolated: true })
+    const shot = makeShot(page, width)
+    const draftTitle = "Plan review " + width
+    const baseline = seed(10 + idx, draftTitle, baselineReview)
+    await Bun.sleep(200)
+    const initialJson = JSON.stringify(app.ts.privateRows("planning").find(r => r.id === baseline.id))
+    try {
+      await page.setCookie({ name: "ichor", value: "planning", url: app.url })
+      await enterPlanner(page)
+      await click(page, ".brainstorm summary", "Saved plans")
+      await click(page, ".brainstorm button", draftTitle)
+      await wait(page, '!!document.querySelector(".brain-start button") && document.querySelector(".brainstorm")?.innerText.includes(' + JSON.stringify(baselineReview.text) + ')')
+      assert.ok(await page.eval<boolean>('!!document.querySelector("[data-plan-diff=none]") && !document.querySelector("[data-plan-diff=unchanged]")'),
+        width + "px first review must distinguish no earlier review from an unchanged plan")
+      const ackedRow = await waitPrivateChange(baseline.id, initialJson)
+      await Bun.sleep(300)
+      const revisedVersion = Math.max(Number(ackedRow.version ?? 10), 10) + 2
+      const revisedTurns: PlanDraft["turns"] = [
+        ...ackedRow.turns,
+        { text: "Try dropping the last quest", reply: skippedReview },
+        { text: "Drop banner cleanup and add reload guard", reply: revisedReview },
+      ]
+      app.ts.seedPrivate("planning", baseline.id, { ...ackedRow, version: revisedVersion, updated: Date.now(), turns: revisedTurns })
+      await Bun.sleep(200)
+      const preRevisedJson = JSON.stringify(app.ts.privateRows("planning").find(r => r.id === baseline.id))
+      await openSaved(page, draftTitle)
+      await wait(page, '!!document.querySelector("[data-plan-diff=changed]") && document.querySelector(".brainstorm")?.innerText.includes(' + JSON.stringify(revisedReview.text) + ')')
+      const diffCheck = await page.eval<{ kinds: string[]; text: string }>(`({
+        kinds: [...document.querySelectorAll("[data-plan-diff=changed] [data-kind]")].map(el => el.getAttribute("data-kind") || ""),
+        text: document.querySelector("[data-plan-diff=changed]")?.innerText || "",
+      })`)
+      for (const kind of ["added", "revised", "dropped", "check"]) {
+        assert.ok(diffCheck.kinds.includes(kind), width + "px missing change kind " + kind + " in " + JSON.stringify(diffCheck))
+      }
+      assert.match(diffCheck.text, /Before/)
+      assert.match(diffCheck.text, /Now/)
+      assert.match(diffCheck.text, /1 skipped/)
+      assert.match(diffCheck.text, /Avoid unnecessary reloads/)
+      assert.match(diffCheck.text, /Measure reconnect delays/)
+      assert.match(diffCheck.text, /Remove stale draft banners/)
+      assert.match(diffCheck.text, /Expose catch-up completion/)
+      await shot("review-changes")
+
+      // Expand full current plan item and combined proof.
+      await click(page, ".brain-brief summary", "Avoid unnecessary reloads")
+      await click(page, ".brain-round details summary", "How we’ll prove it")
+      await wait(page, 'document.querySelector(".brain-round")?.innerText.includes("Adopt the catch-up signal before reloading state.")')
+      await shot("review-current-expanded")
+
+      // Wait for acknowledgement of the revised turn, then verify comparison persists after reload.
+      const ackedRevised = await waitPrivateChange(baseline.id, preRevisedJson)
+      await Bun.sleep(300)
+      await openSaved(page, draftTitle)
+      await wait(page, '!!document.querySelector("[data-plan-diff=changed]") && document.querySelectorAll("[data-plan-diff=changed] [data-kind]").length >= 4')
+
+      // Expand historical structured reviews in Conversation; ensure no Start or quest status appears inside history.
+      await click(page, ".brainstorm summary", "Revisit choices")
+      await wait(page, 'document.querySelectorAll("[data-plan-history-review]").length === 3')
+      await click(page, '[data-plan-history-review="1"] summary')
+      await click(page, '[data-plan-history-review="2"] summary')
+      const historyCheck = await page.eval<{ text: string; hasStart: boolean; skippedLabel: boolean; questStatus: boolean }>(`(() => {
+        const nodes = [...document.querySelectorAll("[data-plan-history-review]")]
+        const text = nodes.map(n => n.innerText).join("\\n")
+        return {
+          text,
+          hasStart: nodes.some(n => [...n.querySelectorAll("button")].some(b => /Start/i.test(b.textContent || ""))),
+          skippedLabel: /Skipped/i.test(document.querySelector('[data-plan-history-review="2"]')?.innerText || ""),
+          questStatus: /\\bQ\\d+\\b|delivered/i.test(text),
+        }
+      })()`)
+      assert.equal(historyCheck.hasStart, false, width + "px history must never attach Start buttons")
+      assert.equal(historyCheck.skippedLabel, true, width + "px skipped review must be labelled")
+      assert.equal(historyCheck.questStatus, false, width + "px history must never show live quest status")
+      assert.match(historyCheck.text, /Clear outdated banners after reconnect\./)
+      assert.match(historyCheck.text, /After Measure reconnect delays/)
+      assert.match(historyCheck.text, /Wi-Fi and LTE/)
+      await shot("review-history-expanded")
+
+      // Trigger stale Start rejection from an outdated tab while keeping unsent input and no automatic approval.
+      const staleVersion = Math.max(Number(ackedRevised.version ?? revisedVersion), revisedVersion) + 1
+      app.ts.seedPrivate("planning", baseline.id, {
+        ...ackedRevised,
+        version: staleVersion,
+        updated: Date.now(),
+        turns: [...ackedRevised.turns, { text: "Keep unsent drafts on reconnect", reply: staleUpdateReview }],
+      })
+      await Bun.sleep(250)
+      await click(page, ".brain-start button", "Start 3 quests")
+      await wait(page, '!!document.querySelector("[data-plan-refresh=stale]") && document.querySelector(".brain-start button").disabled')
+      assert.equal(app.ts.docs("quest").length, 0, width + "px stale Start must not launch quests")
+      await click(page, ".brainstorm textarea")
+      await page.type("Keep my unsent note")
+      await shot("stale-start")
+      await click(page, "[data-plan-refresh=stale]", "Reopen latest review")
+      await wait(page, 'document.querySelector(".brainstorm")?.innerText.includes(' + JSON.stringify(staleUpdateReview.text) + ')')
+      assert.equal(await page.eval<string>('document.querySelector(".brainstorm textarea").value'), "Keep my unsent note")
+      assert.equal(app.ts.docs("quest").length, 0, width + "px reopening latest review must not auto-start quests")
+
+      if (width === 390) {
+        const same = seed(20, "Unchanged check", baselineReview)
+        await Bun.sleep(200)
+        const sameInitial = JSON.stringify(app.ts.privateRows("planning").find(r => r.id === same.id))
+        await openSaved(page, "Unchanged check")
+        await wait(page, '!!document.querySelector("[data-plan-diff=none]")')
+        const sameAcked = await waitPrivateChange(same.id, sameInitial)
+        await Bun.sleep(300)
+        app.ts.seedPrivate("planning", same.id, {
+          ...sameAcked,
+          version: Math.max(Number(sameAcked.version ?? 10), 10) + 1,
+          updated: Date.now(),
+          turns: [...sameAcked.turns, { text: "Confirm unchanged plan", reply: baselineReview }],
+        })
+        await Bun.sleep(200)
+        await openSaved(page, "Unchanged check")
+        await wait(page, '!!document.querySelector("[data-plan-diff=unchanged]") && !document.querySelector("[data-plan-diff=none]")')
+        assert.match(await page.eval<string>('document.querySelector("[data-plan-diff=unchanged]").innerText'), /Unchanged/)
+        console.log("390px · verified unchanged review is distinct from no baseline.")
+      }
+
       if (width === 360) {
+        await openSaved(page, "Better reconnects")
+        await wait(page, '!!document.querySelector(".brain-start button")')
         await click(page, ".brainstorm summary", "Revisit choices")
         await click(page, ".brainstorm button", "Compare with Measure first")
         await wait(page, 'document.querySelector(".brainstorm textarea").value.includes("Measure first") && document.querySelector(".brain-start button").disabled')
         await click(page, ".gk-sheet-close")
+        const beforeRows = app.ts.privateRows("planning").length
         await page.eval('location.hash="#w/ichor/chat"')
         await click(page, ".gchat .write textarea")
         await page.type("start my private wish")
@@ -313,14 +507,17 @@ try {
         await click(page, ".brainstorm button", "Save for later")
         await wait(page, 'document.querySelector(".gchat .write textarea")?.value === ""')
         assert.equal(app.ts.docs("quest").length + app.ts.docs("message").length, 0)
-        assert.equal(app.ts.privateRows("planning").length, 5)
+        assert.equal(app.ts.privateRows("planning").length, beforeRows + 1)
         console.log("Plan first saved the typed wish when the God was unavailable. Chat cleared and typing start created no work.")
       }
+
       if (width === 1440) {
         assert.equal(app.ts.docs("quest").length, 0)
+        await openSaved(page, "Better reconnects")
+        await wait(page, '!!document.querySelector(".brain-start button")')
         await click(page, ".brain-start button", "Start 3 quests")
         await wait(page, 'document.querySelector(".brainstorm")?.innerText.includes("Q1")')
-        await shot(width + "-started")
+        await shot("started")
         const progress = await page.eval<string>('document.querySelector(".brain-round").innerText')
         assert.ok(!progress.includes(review.text), "Pre-start review is still shown as live progress")
         assert.match(progress, /0 of 3 delivered/)
@@ -352,7 +549,7 @@ try {
         await wait(page, 'document.querySelector(".brainstorm textarea")?.value === "Plan this instead privately"')
         console.log("Plan first picked up the next wish after direct Send and kept separate planner edits across reload.")
       }
-      console.log(width + "px · selected projects, opened a challenge and resumed the review after reload.")
+      console.log(width + "px · verified changes, persistence, history, stale Start recovery and accessible controls.")
     } catch (error) {
       console.error((await page.eval<string>("document.body.innerText")).slice(-900))
       throw error

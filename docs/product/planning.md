@@ -32,11 +32,19 @@ If those pages yield no matching passages, Ichor can ask [local Firecrawl](../..
 
 Type or dictate a reply where speech is enabled. The global owner can add [private files](../../src/parts.ts) directly in the planner. These stay outside workspace chat, including when an upload resumes. Your own files already attached in chat retain their workspace access. Files inform the current turn. Only the reviewed briefs and their proof requirements go to quests.
 
+## Compare reviews before Start
+
+The first time you open a review, read the full plan. There’s no earlier review to compare. On later revisions, the [review comparison](../../src/web/game/brainstorm.tsx) shows what changed since the last review you opened. If you opened the first review and skipped the second, the third compares directly with the first. All three remain in the plan history.
+
+Look for added work, revised or dropped requirements and changes to each quest’s proof or the combined check. If nothing changed, the review says so. You can still read the [full current plan](../../src/web/game/brainstorm-parts.tsx), expand each quest and open **How we’ll prove it**. Use the conversation history to read earlier reviews, including any you skipped.
+
 ## Start or return later
 
 **Save for later** closes the planner. Reopen **Saved plans** from Grand God or a participating workspace to continue, even after a reload. Sent turns are saved on the server. Keep unsent input on the same device. If the God is unavailable, use **Try again** or send another reply. Losing membership hides the draft. Restore archived workspaces or update the selection before continuing.
 
-Only the draft author can press **Start**. Send or clear outstanding edits first. Review any changes to the workspace audience or release policy. If the local excerpts used at review changed, ask for an updated review. Start records up to 12 quests. Each workspace sees its own briefs and applies its normal [release rules](delivery.md). Include the end-to-end check in the relevant brief so the team can run it. The overall planning conversation stays private.
+Only the draft author can press **Start**. Send or clear outstanding edits first. Start approves only the revision you reviewed. If another tab updates the plan, the [server rejects the outdated Start](../../src/planning.ts) without launching quests. Tap **Refresh draft** or reopen the plan in the same browser on this device. Refreshing keeps your unsent reply and attachments. Read the latest changes and the full plan before starting again.
+
+Review any changes to the workspace audience or release policy. If the local excerpts used at review changed, ask for an updated review. Start records up to 12 quests. Each workspace sees its own briefs and applies its normal [release rules](delivery.md). Include the end-to-end check in the relevant brief so the team can run it. The overall planning conversation stays private.
 
 Open the saved plan again to see the delivery count, current status and short research findings. The original review stays in Conversation. Independent quests can begin together. A dependent quest waits for its prerequisites to deliver, including split parts. Reports stay in their own workspace. Include any agreed shared contract in the reviewed briefs. To compare findings later, open each quest from the saved plan. A stopped or stuck prerequisite needs recovery in its own workspace. **Start anyway** cannot skip it. If saving the set was interrupted, reopen it and use **Retry Start**. The [launch record](../../src/engine/plan-launch.ts) reuses the same quest IDs and [holds the work](../../src/engine/plan-release.ts) until the full set is stored.
 
@@ -51,3 +59,4 @@ Open the saved plan again to see the delivery count, current status and short re
 - [Private uploads](../../deploy/tests/plan-files.ts) check owner uploads, retry, resume and member isolation.
 - [Private drafts](../../deploy/tests/planning.ts) check the [access and version rules](../../src/planning.ts), interrupted turns and duplicate Start.
 - [Launch and recovery](../../deploy/tests/plan-launch.ts) interrupt storage, restart and verify that dependencies survive matching quest numbers, stops, splits and deletion attempts.
+- In the [planning page fixture](../../deploy/tests/planning-page.ts), open a first review, skip a revision, then revise one requirement, remove another, add work and change a check. Compare against the first review at 360, 390 and 1440 px. Check the full plan, skipped review and unchanged case. Try Start from an older tab and verify [stale rejection](../../deploy/tests/planning.ts), then refresh with an unsent reply and attachment and check that both survive.

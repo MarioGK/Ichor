@@ -1,5 +1,5 @@
 /**
- * "Since you left" card on top of All Gods.
+ * "Since you left" card on All Gods (below Needs you, or first when nothing waits).
  * Lists quests that went live since the user's last "Got it" mark:
  * quest sigil, one plain sentence of what is new, God name + #number,
  * and a "Try it" link when q.look is non-empty and a safe URL exists.

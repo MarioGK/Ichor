@@ -16,15 +16,27 @@ Run `bun install` and `bun run dev` for local development. Open `http://127.0.0.
 | Programmatic inspection | Authenticated `/api/state`, `/api/history`, `/api/events` and individual quest, message and media endpoints. Keep responses private. |
 | Actions | Read `bun deploy/ichor.ts help` first. Sending a wish, answering, changing a plan and approving a push affect real work. |
 
+For a quest waiting on TypeScript evidence, look for `Incomplete TypeScript proof` in the service log. The [compiler](../../src/ichor-typecheck.ts) records the worker, commit prefix, primary or retry attempt, failure category and elapsed milliseconds. [The diagnostic](../../deploy/tests/ichor-typecheck-ids.ts) omits raw worker errors. A retry still needs a fresh result for the exact candidate.
+
 ## Measure creation to deployment
 
 Run `bun deploy/trial.ts "wish to live benchmark with production scheduler"` or `bun deploy/trial.ts "large quest benchmark with practical plan and mixed models"`. Compare the median `creationToLiveMs` across repeated runs on each revision. The [two-builder](../../deploy/trials/wish-to-live.ts) and [mixed-model](../../deploy/trials/large-wish-to-live.ts) trials start that clock at quest creation, include queue time, proof, Angel review and push, and stop after the release and page checks. They use local Git and simulated agents and deployment. For production, compare matching workloads with a verified live receipt for the released commit. Keep approval waits in elapsed time.
 
-## Private planning search on beta
+To reproduce interrupted verification, run `bun deploy/trial.ts "large quest benchmark with two interrupted proof attempts"`. The [trial](../../deploy/trials/large-wish-to-live.ts) simulates two connection losses and empty worker caches, with six three-second regression checks on both revisions. It verifies all edits, comparison commits, exit codes, Angel review and a matching live version. Compare this scenario separately from uninterrupted quests.
+
+## Firecrawl on beta
 
 Run [the Firecrawl installer](../../deploy/firecrawl/up.sh) on beta with [its search worker](../../deploy/firecrawl/search.cjs) beside it. It installs pinned Firecrawl and SearXNG containers on the Apple VM bridge with the host’s autostart label. Only the search worker runs inside Firecrawl. The local SearXNG service queries external search engines. Ichor reads the resulting public pages with its usual network restrictions. No hosted Firecrawl account is needed.
 
 Check `curl -fsS http://192.168.64.1:18382/health` and `curl -fsS http://192.168.64.1:18381/healthz` on beta. Keep these unauthenticated endpoints on the VM bridge. The installer enables the fallback by creating `/data/ichor/firecrawl` in `ichor-app`. Removing that marker disables the fallback immediately. For local development, set `ICHOR_FIRECRAWL_PORT` to the loopback port of a self-hosted Firecrawl v2 instance. [Fallback tests](../../deploy/tests/firecrawl.ts) run against an isolated service.
+
+On a paired machine, run this as the account that runs the [machine agent](../../src/agent.ts).
+
+```sh
+curl -qfsS --noproxy '*' --max-time 20 --unix-socket "$HOME/.ichor/agent/tmp/firecrawl.sock" --data-raw 'MDN AbortSignal timeout back-forward cache' http://localhost/search
+```
+
+The socket is private to the worker account. The [request](../../src/agents/research.ts) travels over the existing authenticated connection. No extra network port or search key is needed. If the socket is missing, check that the machine agent has updated and connected since Firecrawl was enabled. HTTP 503 means the worker is unavailable or busy. Each worker can send up to three requests at once and twelve a minute. Paused automation, disabled machines and sleeping or draining rentals cannot search. An empty `untrustedSources` list means no page was verified, including when screening rejected the keywords. See [agent guidance](fleet.md#public-research-for-agents) and [the paired worker test](../../deploy/tests/agent-firecrawl.ts).
 
 ## Audit first estimates against delivery logs
 

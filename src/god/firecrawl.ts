@@ -9,6 +9,8 @@ function localEndpoint() {
   if (home && existsSync(home + "/firecrawl")) return "http://192.168.64.1:18382"
 }
 
+export const firecrawlEnabled = () => !!localEndpoint()
+
 export async function firecrawlSearch(query: string): Promise<string[]> {
   const endpoint = localEndpoint()
   if (!endpoint) return []
