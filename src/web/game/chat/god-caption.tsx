@@ -94,17 +94,18 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
   useLayoutEffect(() => {
     const line = countdown.current
     if (!line || !active) return
-    // Paint the scale directly so WebKit exposes the same progress it draws.
+    // WebKit can suspend animation frames while the foreground clock runs.
+    // Sample the deadline on a timer so delayed ticks never accumulate drift.
     const remaining = FOLD_MS - active.elapsedMs
     const end = performance.now() + remaining
-    let frame = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
     const draw = (left: number) => {
       line.style.transform = `scaleX(${left / FOLD_MS})`
-      if (!active.paused && !still && left > 0) frame = requestAnimationFrame(tick)
+      if (!active.paused && !still && left > 0) timer = setTimeout(tick, 1000 / 60)
     }
     const tick = () => draw(Math.max(0, end - performance.now()))
     draw(remaining)
-    return () => cancelAnimationFrame(frame)
+    return () => clearTimeout(timer)
   }, [active, still])
 
   // Measure both ends of the fold in viewport coordinates.
