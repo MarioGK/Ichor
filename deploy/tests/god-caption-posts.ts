@@ -766,8 +766,13 @@ async function browseHistory(page: PageHandle, first?: string) {
       : Math.round((chat.scrollHeight-chat.clientHeight)/3)
     chat.dispatchEvent(Object.assign(new Event("touchmove",{bubbles:true}),{touches:[{clientX:100,clientY:240}]}))
     window.readingScroll=chat.scrollTop===top
-    if (!window.readingScroll) chat.addEventListener("scroll",()=>{ window.readingScroll=true },{once:true})
     chat.scrollTop=top
+    if (!window.readingScroll) {
+      // Let Scroll remember the row in this task, before a pending viewport
+      // layout can follow the end again. Still wait for WebKit's native event.
+      chat.dispatchEvent(new Event("scroll"))
+      chat.addEventListener("scroll",()=>{ window.readingScroll=true },{once:true})
+    }
     return top
   })()`)
   await page.waitFor(`window.readingScroll && !!document.querySelector(".gchat .fresh")`, "chat reading anchor")
