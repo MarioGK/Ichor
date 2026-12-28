@@ -182,10 +182,12 @@ try {
       await profile1.eval(`document.querySelector('.st-search input[type="search"]').focus()`)
       await profile1.cdp("Input.insertText", { text: "God chat quest updates" })
       await profile1.waitFor(
-        `!![...document.querySelectorAll('.st-hits a')].find(a => a.getAttribute("href") === "#settings/you/godCaptionStyle")`,
-        { label: "search hit for godCaptionStyle" },
+        `!!document.querySelector('.st-side-scroll .st-hits, .st-side-scroll .st-none')`,
+        { label: "settings search results" },
       )
-      await profile1.eval(`document.querySelector('.st-hits a[href="#settings/you/godCaptionStyle"]').click()`)
+      const hit = '.st-hits a[href="#settings/you/godCaptionStyle"]'
+      assert.ok(await profile1.eval<boolean>(`!!document.querySelector('${hit}')`), "Settings search is missing God chat quest updates")
+      await profile1.eval(`document.querySelector('${hit}').click()`)
       await profile1.waitFor(`document.querySelector('${SETTING}') !== null`, { label: "navigated to godCaptionStyle" })
 
       // Verify visible control, explanations, scope note, 44px touch targets, and default "fold".
