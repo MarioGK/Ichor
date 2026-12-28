@@ -95,7 +95,7 @@ function HelpReply({ quest: current }: { quest: Quest }) {
         session.finish()
       } else {
         setPending(false)
-        setError(result.why)
+        setError(result.cancelled ? "" : result.why)
       }
     } catch {
       setPending(false)

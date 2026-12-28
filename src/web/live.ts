@@ -101,7 +101,7 @@ export type AgentReply = { agentCode?: AgentCode; agents?: AgentJoinEntry[] }
 type Part = { kind: Kind; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
 type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
-type Incoming = { brainstorm: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; wrong?: string; again?: boolean } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
+type Incoming = { brainstorm: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | { retryPreview: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; wrong?: string; again?: boolean } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, schedule: true, todo: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -420,6 +420,8 @@ function take(m: Incoming, ready?: () => void) {
     answers.get(m.rentConsole.ticket)?.({ ok: true, output: m.rentConsole.output })
   } else if ("brainstorm" in m) {
     answers.get(m.brainstorm.ticket)?.({ ok: true, output: m.brainstorm.output })
+  } else if ("retryPreview" in m) {
+    answers.get(m.retryPreview.ticket)?.({ ok: true, output: m.retryPreview.output })
   } else if ("ack" in m) {
     const { ack, wrong, again } = m
     // The change itself came just before, and shows after 4 ms. Its answer comes after that.
@@ -569,9 +571,18 @@ function clean(name: string, x: object) {
   return { ...body, [field]: text }
 }
 
-/** Sends an order. False when there is no connection, so that the caller keeps what was written. */
+type RetryPreviewIntercept = {
+  order: (x: object) => boolean
+  change: (x: object, ms: number) => Promise<Answer>
+}
+let retryPreviewIntercept: RetryPreviewIntercept | undefined
+export function registerRetryPreview(handler: RetryPreviewIntercept | undefined) {
+  retryPreviewIntercept = handler
+}
+const isRetryQuestOrder = (name: string, x: object) => name === "quest" && (x as { what?: unknown }).what === "again"
+
 // Local correlation only. Retain FIFO identity even after a caller times out.
-export function order(name: string, x: object = {}, token?: symbol) {
+function sendOrder(name: string, x: object = {}, token?: symbol) {
   const action = x as { id?: string; what?: string; quest?: string; question?: string }
   if (name === "answer") {
     const quest = maps.quest.get(action.quest ?? "")
@@ -601,14 +612,23 @@ export function order(name: string, x: object = {}, token?: symbol) {
   return true
 }
 
+/** Sends an order. False when there is no connection or when a retry waits for preview confirmation. */
+export function order(name: string, x: object = {}, token?: symbol) {
+  if (isRetryQuestOrder(name, x)) {
+    if (ws?.readyState !== 1) { wrong("Ichor is not connected right now. Nothing was sent."); return false }
+    wrong("")
+    return retryPreviewIntercept ? retryPreviewIntercept.order(x) : false
+  }
+  return sendOrder(name, x, token)
+}
+
 /** What came of a change. `offline`: no answer, so it may have arrived or not, and sending the same again is safe. */
-export type Answer = { ok: true; output?: string } | { ok: false; why: string; offline?: boolean }
+export type Answer = { ok: true; output?: string } | { ok: false; why: string; offline?: boolean; cancelled?: boolean }
 const answers = new Map<string, (a: Answer) => void>()
 let acks = 0
 const unanswered = () => { for (const f of [...answers.values()]) f({ ok: false, why: "No connection.", offline: true }) }
 
-/** Sends an order and waits for what Ichor says to it. A refusal is told only here, not in the general notice. */
-export function change(name: string, x: object = {}, ms = 8_000): Promise<Answer> {
+function sendChange(name: string, x: object = {}, ms = 8_000): Promise<Answer> {
   const socket = ws
   if (socket?.readyState !== 1) return Promise.resolve({ ok: false, why: "No connection.", offline: true })
   const ack = `c${++acks}`
@@ -616,6 +636,33 @@ export function change(name: string, x: object = {}, ms = 8_000): Promise<Answer
     const end = (a: Answer) => { clearTimeout(late); answers.delete(ack); done(a) }
     const late = setTimeout(() => end({ ok: false, why: "Ichor does not answer.", offline: true }), ms)
     answers.set(ack, end)
-    socket.send(JSON.stringify({ ...clean(name, x), ...((name === "rent.console" || name === "brainstorm") && { ticket: ack }), order: name, ack }))
+    socket.send(JSON.stringify({ ...clean(name, x), ...((name === "rent.console" || name === "brainstorm" || name === "quest.retryPreview") && { ticket: ack }), order: name, ack }))
   })
+}
+
+/** Sends an order and waits for what Ichor says to it. A refusal is told only here, not in the general notice. */
+export function change(name: string, x: object = {}, ms = 8_000): Promise<Answer> {
+  if (isRetryQuestOrder(name, x)) {
+    if (ws?.readyState !== 1) return Promise.resolve({ ok: false, why: "No connection.", offline: true })
+    if (!retryPreviewIntercept) return Promise.resolve({ ok: false, why: "Retry preview is unavailable right now. Nothing was sent." })
+    return retryPreviewIntercept.change(x, ms)
+  }
+  return sendChange(name, x, ms)
+}
+
+/** Sends a quest retry order only after explicit confirmation in RetryPreviewHost. */
+export function confirmQuestRetryOrder(x: { id: string; what: "again"; confirmation: string; [key: string]: unknown }) {
+  if (x.what !== "again" || typeof x.confirmation !== "string" || !x.confirmation.trim()) return false
+  return sendOrder("quest", x)
+}
+
+/** Sends a quest retry change only after explicit confirmation in RetryPreviewHost. */
+export function confirmQuestRetryChange(
+  x: { id: string; what: "again"; confirmation: string; [key: string]: unknown },
+  ms = 8_000,
+): Promise<Answer> {
+  if (x.what !== "again" || typeof x.confirmation !== "string" || !x.confirmation.trim()) {
+    return Promise.resolve({ ok: false, why: "Review the retry preview before trying again." })
+  }
+  return sendChange("quest", x, ms)
 }
