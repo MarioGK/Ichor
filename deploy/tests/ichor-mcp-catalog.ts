@@ -1,7 +1,10 @@
 import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
 import { adminFixture } from "../admin-fixture.ts"
 import { obligations } from "../admin-inventory.ts"
 
+assert.ok(existsSync(new URL("../../src/admin/mcp-catalog.ts", import.meta.url)),
+  "God needs a permission-filtered MCP catalog to discover eligible changes by stable ID.")
 const f = await adminFixture("move.pause")
 try {
   const { catalogFor, describeControl, searchControls } = await import("../../src/admin/mcp-catalog.ts")
