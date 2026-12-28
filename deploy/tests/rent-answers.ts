@@ -87,3 +87,36 @@ await restarted.ask("far", limitedAt + 1_200_001)
 assert.equal(calls, previousCalls + 1)
 assert.equal(answer(), limitedAt + 1_200_001)
 console.log("A restart kept the 429 deadline and retried once it expired.")
+
+// One upstream quota applies to the same relay route on every rental.
+// A long Retry-After must survive a service restart and a newly added host.
+const longStart = limitedAt + 1_200_001 + timing.freshMs
+reply = `@silent ${model} 429:66833\n`
+await restarted.ask("far", longStart)
+const limitedCalls: number = calls
+await restarted.ask("far", longStart + timing.freshMs + 1)
+assert.equal(calls, limitedCalls, "do not truncate a provider deadline at six hours")
+save("server", { id: "other", ssh: null, on: true, rented: {
+  instance: "two", made: longStart, state: "awake", project: "p",
+} })
+const coldModule = "../../src/rent-answers.ts?new-host"
+const cold: typeof import("../../src/rent-answers.ts") = await import(coldModule)
+await cold.ask("other", longStart + 66_832_000)
+assert.equal(calls, limitedCalls, "a new host must respect the same upstream limit")
+reply = `@answers ${model}\n`
+await cold.ask("other", longStart + 66_833_001)
+assert.equal(calls, limitedCalls + 1)
+assert.ok(get("server", "other")!.rented!.answers?.[model])
+console.log("Long provider cooldown survived 6 hours, restart and a new rental. One probe ran after reset.")
+
+// Once the quota expires, two machines coming due together must not cause
+// duplicate requests. A local relay slot limit still leaves the other usable.
+const due = longStart + 66_833_001 + timing.freshMs
+reply = `@silent ${model} relay-full\n`
+await Promise.all([cold.ask("far", due), cold.ask("other", due)])
+assert.equal(calls, limitedCalls + 2)
+reply = `@answers ${model}\n`
+await cold.ask("other", due + 1)
+assert.equal(calls, limitedCalls + 3)
+assert.equal(get("server", "other")!.rented!.answers?.[model], due + 1)
+console.log("Concurrent rentals shared one probe and a full local relay left the other machine usable.")

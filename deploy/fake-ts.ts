@@ -16,7 +16,7 @@ export type FakeTsMutation = {
   op: "upsert" | "delete"
   collection: string
   id: string
-  source: "transaction" | "delete"
+  source: "transaction" | "delete" | "put"
   atMs: number
   count: number
   tx: number
@@ -79,6 +79,12 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
   const buckets = new Map<string, Map<string, { bytes: Uint8Array; type: string; sha256: string }>>()
   const subscribers = new Set<ReadableStreamDefaultController<Uint8Array>>()
   const enc = new TextEncoder()
+  const versions = new WeakMap<object, string>()
+  let lastVersion = 0
+  function version(data: object) {
+    if (!versions.has(data)) versions.set(data, new Date(lastVersion = Math.max(Date.now(), lastVersion + 1)).toISOString())
+    return versions.get(data)!
+  }
   let lastRev = 0
   let seq = 0
   let txs = 0
@@ -90,7 +96,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
     op: "upsert" | "delete",
     collection: string,
     id: string,
-    source: "transaction" | "delete",
+    source: "transaction" | "delete" | "put",
     tx: number,
   ) => {
     if (!trackingMutations) return
@@ -144,7 +150,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
       collection: name,
       data,
       createdAt: nowIso,
-      updatedAt: nowIso,
+      updatedAt: version(data),
     }))
     return {
       items,
@@ -260,7 +266,19 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
             const data = col(name).get(id)
             if (!data) return Response.json({ error: { code: "not_found", message: "missing" } }, { status: 404 })
             const nowIso = new Date().toISOString()
-            return Response.json({ id, collection: name, data, createdAt: nowIso, updatedAt: nowIso })
+            return Response.json({ id, collection: name, data, createdAt: nowIso, updatedAt: version(data) })
+          }
+          const data = req.method === "PUT" ? await req.json() as Record<string, unknown> : undefined
+          const expected = url.searchParams.get("expectedUpdatedAt")
+          const current = col(name).get(id)
+          if (expected !== null && (!current || expected !== version(current))) {
+            return Response.json({ error: { code: "conflict", message: "revision changed" } }, { status: 412 })
+          }
+          if (data) {
+            col(name).set(id, data)
+            recordMutation("upsert", name, id, "put", 0)
+            broadcast("upsert", name, id, data)
+            return Response.json({ id, collection: name, data, updatedAt: version(data) })
           }
           if (req.method === "DELETE") {
             if (!col(name).delete(id)) {
