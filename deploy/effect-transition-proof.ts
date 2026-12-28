@@ -85,6 +85,11 @@ const observe = String.raw`(() => {
         const editor = document.querySelector(".gchat .write textarea")
         if (document.activeElement !== editor) throw Error("Chat update moved composer focus")
         if (el.dataset.godCaption === "card" || (el.dataset.godCaption === "folded" && el.hasAttribute("data-crowded"))) {
+          // Queue changes can land just before a poll. A fractional entrance
+          // translation can round a 44px DOMRect short. Keep the row pending
+          // until the rendered endpoint, without restarting its reading clock.
+          const { opacity, transform } = getComputedStyle(el)
+          if (opacity !== "1" || (transform !== "none" && !new DOMMatrix(transform).isIdentity)) continue
           const rect = el.getBoundingClientRect()
           const head = el.closest(".gchat-head").getBoundingClientRect()
           row.placement = el.dataset.godCaption
@@ -92,10 +97,14 @@ const observe = String.raw`(() => {
             throw Error("Chat update outside viewport " + el.dataset.quest)
           if (row.placement === "folded" && (rect.top < head.top || rect.bottom > head.bottom ||
               rect.left < head.left || rect.right > head.right)) throw Error("Compact update outside header")
+          if (!el.querySelector("button[data-god-caption-toggle]") || !el.querySelector("button[data-god-caption-dismiss]"))
+            throw Error("Missing chat action " + el.dataset.quest)
           for (const button of el.querySelectorAll("button")) {
             const r = button.getBoundingClientRect()
-            if (r.width < 44 || r.height < 44 || !button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)))
-              throw Error("Unreachable chat control " + button.className + " " + el.dataset.quest)
+            const hit = document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+            if (r.width < 44 || r.height < 44 || !button.contains(hit))
+              throw Error("Unreachable chat control " + button.className + " " + el.dataset.quest +
+                " " + row.placement + " " + r.width + "x" + r.height + " hit " + hit?.tagName + "." + hit?.getAttribute("class"))
           }
           row.opened = performance.now()
           el.querySelector("[data-god-caption-toggle]").click()
