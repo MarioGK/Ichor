@@ -58,6 +58,7 @@ export type TurnCarry = {
 }
 
 export type Answer = {
+  admin?: import("./admin-intent.ts").AdminDecision
   notice?: unknown
   reply?: unknown
   asks?: unknown
