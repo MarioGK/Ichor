@@ -89,6 +89,10 @@ export function sites(file: string, source: string): string[] {
         record(tag + "." + handlers.join(",") + ":" + attributes(n).join(" "))
       }
     }
+    // Broken releases get their rollback action from the stuck status. The
+    // delivered quest's TakeBack button now only opens a local preview.
+    if (file === "status/owner.ts" && ts.isPropertyAssignment(n) && compact(n.name) === "what" &&
+        ts.isStringLiteral(n.initializer) && n.initializer.text === "back") record(compact(n))
     if (!web && ts.isCallExpression(n) && ts.isIdentifier(n.expression) && ["deleteQuest", "approveMissingVerdict"].includes(n.expression.text)) {
       let parent: ts.Node | undefined = n.parent
       while (parent && !ts.isFunctionDeclaration(parent) && !ts.isMethodDeclaration(parent)) parent = parent.parent

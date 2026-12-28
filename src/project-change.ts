@@ -22,6 +22,7 @@ export type ProjectFacts = {
   projects: readonly Project[]
   servers: readonly Server[]
   catalog: () => ModelList
+  preserveReviewer?: boolean
 }
 
 /** Validate and build a new document from supplied facts. No writes or dispatch. */
@@ -63,7 +64,7 @@ export function projectChange(old: Project | undefined, x: Record<string, unknow
   if (chosen?.judge && chosen.judge !== old?.models.judge) newReviewers.push(chosen.judge)
   if (newReviewers.length) validateAngelModels(newReviewers, facts.catalog())
   if (old) {
-    const next: Project = { ...old, ...change, ...(change.name !== undefined && renamed(old, change.name, facts.projects, facts.now)), models: { ...old.models, judge: old.models.judge?.trim() || FLASH_ANGEL, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? facts.now) : undefined }
+    const next: Project = { ...old, ...change, ...(change.name !== undefined && renamed(old, change.name, facts.projects, facts.now)), models: { ...old.models, judge: facts.preserveReviewer ? old.models.judge : old.models.judge?.trim() || FLASH_ANGEL, ...chosen }, archived: archived === undefined ? old.archived : archived ? (old.archived ?? facts.now) : undefined }
     if (x.fallback === null) delete next.fallback
     return next
   }

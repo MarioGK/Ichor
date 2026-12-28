@@ -12,7 +12,7 @@ import { FirstWishes } from "../add.tsx"
 import { MessageBlocks } from "../blocks.tsx"
 import { citeAttr, MessageCites } from "../cite.tsx"
 import { feel } from "../effects/feel.ts"
-import { order } from "../live.ts"
+import { order, useMe } from "../live.ts"
 import type { Target } from "../outbox.ts"
 import { godTurnHref } from "../places.ts"
 import { isMine, ReplyQuote } from "../reply.tsx"
@@ -28,6 +28,7 @@ import { useReplyFold } from "./chat/use-reply-fold.ts"
 import { ChatView } from "./chat/view.tsx"
 import { Glyph, SigilFrame, Tag } from "./kit.tsx"
 import { GodQuestion } from "./god-question.tsx"
+import { quiet } from "./later.tsx"
 import { QuestionCard } from "./question.tsx"
 import chatCss from "./chat.css" with { type: "text" }
 import { injectStyleOnce } from "../style-once.ts"
@@ -398,6 +399,15 @@ export const Message = memo(function Message({
   )
 })
 
+const LazyAdminPanel = quiet(async () => (await import("./admin.tsx")).AdminPanel)
+
 export function Chat({ project, focus }: { project?: Project; focus?: string }) {
-  return <ChatView project={project} focus={focus} MessageComponent={Message} />
+  const me = useMe()
+  const showAdmin = !!project && !!me && me.role !== "guest"
+  return (
+    <>
+      {showAdmin && <LazyAdminPanel workspaceId={project.id} actorId={me.id} guest={false} />}
+      <ChatView project={project} focus={focus} MessageComponent={Message} />
+    </>
+  )
 }
