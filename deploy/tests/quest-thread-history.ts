@@ -42,6 +42,12 @@ if (child) {
     from: now - 5000, slot: now - 1000, next: now + 10000, last: now - 2000 })
   save("routine", { id: "retry", kind: "threads", project: "", at: now - 1000, state: "interrupted",
     slot: now - 1000, retryAt: now, restartAttempt: 1, manual: false })
+  // Exercise the shared history API before calling any new settlement helpers on the old engine.
+  const receipt = { id: "restored", kind: "threads" as const, project: "", at: now, state: "undone" as const,
+    lifecyclePending: [], threads: [item("restored")] }
+  const status = scheduleStatus("threads", schedule(), [...all("routine"), receipt], [])
+  assert.equal(status.retryAt, now, "Taking back a quest receipt must leave the scheduled retry visible")
+  assert.equal(status.threadHistory?.byId.get(receipt.id)?.status, "undone")
   await settled()
   byAgent.run = async (_, script) => {
     if (script.includes("thread settle")) process.exit(42)
