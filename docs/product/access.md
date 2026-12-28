@@ -61,6 +61,14 @@ Promotion makes [pending and new questions](recovery.md#work-needs-a-person) ava
 
 Reinviting a former Owner defaults to Member. To restore ownership, the global owner must choose Owner again. To change a pending role, cancel the invitation and invite the person again. If they have already joined, change their role in People.
 
+### Which quests an Inbox answer unblocks
+
+The global owner sees [Inbox questions](recovery.md#work-needs-a-person) across active projects. Project Owners see them only in projects they own. A question addressed directly to a Member stays with that recipient. Membership alone gives no access to the project Inbox.
+
+Tap **This answer unblocks 3 quests** to see the three quests waiting only for that answer. The [count and list](../../src/web/game/inbox-impact.ts) use the same accessible quests in the question’s project. A quest in another workspace cannot change either result, even if it has the same number. If another blocker appears, the quest drops out of both without revealing private blocker details.
+
+Demotion or removal immediately clears that project’s impact counts and lists, even for a previously open card. Archived projects stay out of Inbox. See the [member view](../../src/member.ts) and [impact privacy checks](../../deploy/tests/inbox-impact-access.ts).
+
 ### Visibility of conversation answers
 
 For a shared question from the God, the server accepts the first valid direct reply from a project Owner or the global owner, whether sent in chat or through **Inbox**. If the God asks a Member directly, only that Member can answer. Stale replies and submissions made with revoked permissions receive no credit. If someone else answers first, your draft stays saved.
@@ -92,6 +100,12 @@ See [PeopleView](../../src/web/settings/tabs/people.tsx), [server orders](../../
 ## When a control is missing
 
 Check the workspace, the user’s role, who requested the quest and its current state. For example a member may pause a shared quest, but **Go** and **Stop** require their own wish. Members and project Owners can [send wishes and create quests](conversation.md#what-happens-after-send) directly in each workspace they belong to. Project Owners can approve a push and [put a quest first](quests.md#quest-priority-and-queue-order) within their project. Joining, taking a quest back and choosing the first quest across all workspaces require the global owner. A visible settings tab does not grant every operation within it. Members see a reduced [quota view](../quota.md).
+
+## Quest deadline privacy
+
+Only the global owner can see, set, edit or clear a [quest deadline](quests.md#set-a-quest-deadline). Project Owners, Members and guests have no deadline controls. The [member view](../../src/member.ts) omits both the deadline and its revision from initial data and live updates.
+
+The [`quest.deadline` order](../../src/orders/quest-deadline.ts) checks current global ownership and rejects impersonated requests, missing quests and archived workspaces. Each accepted change advances the deadline revision, including a clear. An unauthorized or [outdated request](recovery.md#recover-a-deadline-edit) leaves the saved value untouched. See the [permission and persistence checks](../../deploy/tests/quest-deadline-store.ts).
 
 ## When two workspaces have Q1
 
