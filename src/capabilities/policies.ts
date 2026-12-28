@@ -1,3 +1,4 @@
+import { partyQuota } from "../policies/quota.ts"
 import type { PolicyCommand } from "../policy-protocol.ts"
 import type { Context, Entry, Exclusion, Observation, Source } from "./types.ts"
 
@@ -17,7 +18,12 @@ function inspect(c: Context, target?: string): Observation {
     (target === undefined || target === c.project.id) && c.snapshot.policyState
   if (!state)
     return { freshness: "unknown", evidence: [], unknown: "Open private workspace Settings to check standing policies." }
-  return state as Observation
+  const view = state as Observation
+  const reading = c.project && partyQuota(c.project.id)
+  if (!reading?.exhausted || !Array.isArray(view.effective) || view.effective.length) return view
+  return { ...view, evidence: [...view.evidence,
+    "Party reported a quota limit at " + new Date(reading.at).toISOString() +
+    ". Review allowed alternatives or Ask me in Models. No standing policy is active."] }
 }
 
 export const exclusions: Exclusion[] = []

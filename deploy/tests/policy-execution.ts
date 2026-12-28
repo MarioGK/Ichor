@@ -15,6 +15,7 @@ const f = await capabilityFixture()
 const { store, owner, project: original } = f
 const { policyStore: policies, createPolicyStore } = await import("../../src/policies/store.ts")
 const { observePolicy, executePolicy } = await import("../../src/policies/execute.ts")
+const { recordPartyQuota } = await import("../../src/policies/quota.ts")
 const { limited } = await import("../../src/models.ts")
 const catalog = await import("../../src/catalog.ts")
 const { writers } = await import("../../src/admin/writers.ts")
@@ -42,6 +43,7 @@ const saved = () => store.get("project", project)!
 function reset(routes = [source, target]) {
   limited.set(source, now + 300_000)
   store.save("project", { ...original, models: { ...original.models, party: source }, allowed: { party: routes } })
+  recordPartyQuota(project, source, true, now)
 }
 const terms: PolicyTerms = {
   project, conditions: [{ kind: "partyQuotaExhausted", sustainedMs: 100 }, { kind: "replacementAvailable" }],
@@ -56,6 +58,7 @@ async function active() {
 function sample(view: PolicyView): PolicyExecution {
   assert.ok(observePolicy(project, target))
   now += 101
+  recordPartyQuota(project, source, true, now)
   const evidence = observePolicy(project, target)
   assert.ok(evidence)
   return { policyId: view.id, revision: view.revision, occurrenceId: "quota-1", change, evidence }
@@ -131,7 +134,7 @@ for (const stop of ["pause", "revoke", "edit", "expiry", "owner", "manual", "quo
       case "expiry": now = view.expiresAt!; break
       case "owner": store.save("user", { ...account, role: "guest" }); break
       case "manual": store.save("project", { ...saved(), models: { ...saved().models, party: original.models.god } }); break
-      case "quota": limited.delete(source); break
+      case "quota": limited.delete(source); recordPartyQuota(project, source, false, ++now); break
       case "availability": store.save("server", { ...server, on: false }); break
     }
   })
