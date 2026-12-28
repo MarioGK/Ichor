@@ -12,6 +12,7 @@ These are internal hash patterns from [routes](../../src/web/routes.ts). The app
 | --- | --- | --- |
 | `home` | `#` | Owner, member, guest |
 | `menu` | `#menu` | Owner, member, guest |
+| `agents-overview` | `#menu/agents` | Owner |
 | `workspace-home` | `#w/:workspace` | Owner, member |
 | `workspace-chat` | `#w/:workspace/chat` | Owner, member |
 | `workspace-board` | `#w/:workspace/board` | Owner, member |
