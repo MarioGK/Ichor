@@ -314,7 +314,7 @@ async function checkLayout(page: Page, label: string, requireTouch44: boolean) {
 }
 
 async function waitQuest(page: Page, questId: string) {
-  await page.waitFor(`!!document.querySelector('[data-quest="${questId}"] .gq-title')`, {
+  await page.waitFor(`!!document.querySelector('[data-quest="${questId}"] h1:is(.gq-title, .jf-v-title)')`, {
     label: `quest ${questId} rendered`,
   })
 }
