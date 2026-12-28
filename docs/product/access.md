@@ -53,6 +53,12 @@ Promotion makes [pending and new questions](recovery.md#work-needs-a-person) ava
 
 Reinviting a former Owner defaults to Member. To restore ownership, the global owner must choose Owner again. To change a pending role, cancel the invitation and invite the person again. If they have already joined, change their role in People.
 
+### Private Inbox reminders
+
+The global owner and project Owners can [**Snooze**](recovery.md#work-needs-a-person) an open Inbox question from a quest or God chat only if they can answer it in that project. The reminder is private to your account and syncs across your devices. Everyone else’s queue stays the same. Snoozing leaves the question unanswered and the work blocked. It grants no permissions or approvals.
+
+The [reminder order](../../src/orders/inbox-snooze.ts) checks your current access when you set a time or choose **Return now**. If you lose answer rights, the reminder disappears and the server refuses changes from an old page. A question answered elsewhere stays out of your Inbox, even after reconnecting or restarting. See the [privacy and revocation checks](../../deploy/tests/inbox-snooze-store.ts).
+
 ### Visibility of conversation answers
 
 For a shared question from the God, the server accepts the first valid direct reply from a project Owner or the global owner, whether sent in chat or through **Inbox**. If the God asks a Member directly, only that Member can answer. Stale replies and submissions made with revoked permissions receive no credit. If someone else answers first, your draft stays saved.
