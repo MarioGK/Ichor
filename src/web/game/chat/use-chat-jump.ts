@@ -8,7 +8,7 @@ import { highlightPassageInElement, passageStillInText, readCiteSource, register
 import { onLive, onOlder, order } from "../../live.ts"
 import type { JumpFeedback } from "../../reply.tsx"
 import type { GoldItem } from "./stream.tsx"
-import { JUMP_TIMEOUT_MS, type InFlightJump, type InFlightUnread, type JumpTarget } from "./types.ts"
+import { JUMP_TIMEOUT_MS, type InFlightJump, type JumpTarget } from "./types.ts"
 
 export function useChatJump(opts: {
   projectId: string
@@ -30,12 +30,6 @@ export function useChatJump(opts: {
   itemRefs: RefObject<Map<string, HTMLDivElement>>
   setRovingKey: (k: string | undefined) => void
   clearHold: () => void
-  inFlightUnread: RefObject<InFlightUnread | undefined>
-  unreadOlderDoneRef: RefObject<boolean>
-  setPlacingUnread: (v: boolean) => void
-  setUnreadOlderTick: (f: (t: number) => number) => void
-  offUnreadFlush: RefObject<(() => void) | undefined>
-  cancelInFlightUnread: () => void
 }) {
   const {
     projectId,
@@ -57,12 +51,6 @@ export function useChatJump(opts: {
     itemRefs,
     setRovingKey,
     clearHold,
-    inFlightUnread,
-    unreadOlderDoneRef,
-    setPlacingUnread,
-    setUnreadOlderTick,
-    offUnreadFlush,
-    cancelInFlightUnread,
   } = opts
 
   const [, startTransition] = useTransition()
@@ -217,15 +205,15 @@ export function useChatJump(opts: {
     showJumpNotice("gone", "That message is no longer here.", 4500)
   }, [cancelInFlight, clearHold, clearJumpNotice, nextJumpSeq, setActiveJump, showJumpNotice])
 
-  const jumpTo = useCallback((id: string, type: "msg" | "quest") => {
+  const jumpTo = useCallback((id: string, type: "msg" | "quest", viaKeyboard?: boolean) => {
     clearHold()
     cancelInFlight()
     clearJumpNotice()
     const seq = ++nextJumpSeq.current
     setActiveJump(
       type === "quest"
-        ? { key: `quest-${id}`, seq, source: "gold", questId: id }
-        : { key: id, seq, source: "gold", messageId: id },
+        ? { key: `quest-${id}`, seq, source: "gold", viaKeyboard, questId: id }
+        : { key: id, seq, source: "gold", viaKeyboard, messageId: id },
     )
   }, [cancelInFlight, clearHold, clearJumpNotice, nextJumpSeq, setActiveJump])
 
@@ -233,26 +221,9 @@ export function useChatJump(opts: {
     jumpTo(item.targetId, item.targetType)
   }, [jumpTo])
 
-  // Subscribe to `older` answers for in-flight jump requests and unread `since`.
+  // A visit can ask for the same timestamp as a quest jump.
   useEffect(() => onOlder(reply => {
-    const unreadReq = inFlightUnread.current
-    if (unreadReq && reply.key === unreadReq.scopeKey && reply.to === undefined && reply.since === unreadReq.since) {
-      cancelInFlightUnread()
-      if (reply.lost) {
-        unreadOlderDoneRef.current = true
-        setPlacingUnread(false)
-        setUnreadOlderTick(t => t + 1)
-        return
-      }
-      const off = onLive(() => {
-        off()
-        if (offUnreadFlush.current === off) offUnreadFlush.current = undefined
-        unreadOlderDoneRef.current = true
-        setUnreadOlderTick(t => t + 1)
-      })
-      offUnreadFlush.current = off
-      return
-    }
+    if (reply.token) return
     const req = inFlight.current
     if (!req || reply.key !== req.scopeKey) return
     if (req.to !== undefined && reply.to !== req.to) return
@@ -289,7 +260,7 @@ export function useChatJump(opts: {
       })
     })
     offFlush.current = off
-  }), [cancelInFlight, cancelInFlightUnread, showJumpNotice, inFlightUnread, unreadOlderDoneRef, setPlacingUnread, setUnreadOlderTick, offUnreadFlush, activeJumpRef, setActiveJump, setRevealedQuests, setAnsweredSeq])
+  }), [cancelInFlight, showJumpNotice, activeJumpRef, setActiveJump, setRevealedQuests, setAnsweredSeq])
 
   // If the active jump target is not loaded yet, ask the server with `older` (or report gone/offline).
   useEffect(() => {
