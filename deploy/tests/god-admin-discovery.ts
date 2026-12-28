@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { adminFixture } from "../admin-fixture.ts"
 
 const mute = "Please mute the sounds on this phone"
+const question = "Can you make this workspace ask before it switches to a backup model?"
 
 // The store binds its home at import time. Give each fixture its own process.
 if (process.argv[2] === "default") {
@@ -30,6 +31,18 @@ if (process.argv[2] === "default") {
       const id = line.split("|")[0]!
       assert.ok(eligible.has(id) && writers.has(id), id)
     }
+    // A missing enum must remove even a preferred hint for ordinary wording.
+    const fallback = registry.find(e => e.id === "setting.god.models.fallback")!
+    const choices = fallback.choices
+    const suggestsFallback = () => writerHints(owner, question).some(line => line.startsWith(fallback.id + "|"))
+    assert.ok(suggestsFallback())
+    try {
+      fallback.choices = []
+      assert.equal(suggestsFallback(), false, "Incomplete writer still offered in God chat")
+      assert.deepEqual(writerHints(owner, mute), hints)
+    } finally {
+      fallback.choices = choices
+    }
     const output = JSON.stringify([rows, hints])
     for (const value of [f.canary, f.owner.session, f.read("user", f.owner.id).email, f.project.url, f.note.text, mute])
       assert.ok(!output.includes(value), "Private data in discovery")
@@ -45,7 +58,6 @@ assert.equal(probe.exitCode, 0, "Default owner discovery")
 const f = await adminFixture("move.pause")
 try {
   const { adminPlan, adminRequest, fallback } = await import("../../src/god/admin-intent.ts")
-  const question = "Can you make this workspace ask before it switches to a backup model?"
   const execute = (id: string, value: unknown) => ({ name: "ichor_execute", arguments: { changes: [{ id, value }] } })
   const off = execute("setting.ichor.look.sound", false)
   assert.deepEqual(adminPlan(mute, off)?.calls, [off], mute)
