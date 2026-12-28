@@ -142,8 +142,21 @@ export const captionMotionObserver = String.raw`(() => {
     const run = active = {node, entry, animations}
     if (exiting) lastExit = run
     run.trace = window.samples
-    // Sweep synchronously before the first paint, including exits that the app
-    // removes on a timer. Return every animation to its original playback time.
+    // Leave the detailed entrance untouched until its own CSS clock advances.
+    // Seeking a pending WebKit animation can strand it at zero. Short-lived
+    // transitions (especially exits) still need their sweep before first paint.
+    const sweep = () => {
+      const saved = animations.map(a => a.currentTime)
+      try {
+        const points = {}
+        for (const [phase,time] of Object.entries(run.times)) points[phase] = record(run,phase,time)
+        verify(kind,points,node.offsetWidth)
+      } catch (e) {
+        entry.error = String(e)
+      } finally {
+        animations.forEach((a,i) => { if (a.playState !== 'idle') a.currentTime = saved[i] ?? 0 })
+      }
+    }
     try {
       for (const a of animations) {
         if (owners.has(a) && owners.get(a) !== occurrence) throw Error('Reused animation '+a.animationName)
@@ -158,18 +171,18 @@ export const captionMotionObserver = String.raw`(() => {
         }, {once:true})
       }
       run.times = plan(kind, tracks)
-      const points = {}
-      for (const [phase,time] of Object.entries(run.times)) points[phase] = record(run,phase,time)
-      verify(kind,points,node.offsetWidth)
+      if (window.liveEntrance === kind) {
+        window.liveEntrance = null
+        run.pendingSweep = sweep
+      } else sweep()
     } catch (e) {
       entry.error = String(e)
-    } finally {
-      animations.forEach((a,i) => { if (a.playState !== 'idle') a.currentTime = tracks[i].initial ?? 0 })
     }
     // WebKit can deliver several callbacks at time zero or suspend frame
     // delivery under load. The driver also reads the live animation directly.
+    const primary = kind === 'card' ? 'god-cap-land' : kind === 'flag' ? 'god-cap-flag-in' : null
+    const a = primary ? animations.find(track => track.animationName === primary) : animations[0]
     run.readPlayback = () => {
-      const a = animations[0]
       if (!a || run.held) return
       const time = a.currentTime
       if (entry.playback.at(-1)?.time === time) return
@@ -179,7 +192,7 @@ export const captionMotionObserver = String.raw`(() => {
     const playback = () => {
       if (active !== run || entry.playback.length >= 3 || !animations.length) return
       run.readPlayback()
-      if (animations[0].playState !== 'finished') requestAnimationFrame(playback)
+      if (a && a.playState !== 'finished') requestAnimationFrame(playback)
     }
     requestAnimationFrame(playback)
   }
@@ -190,7 +203,10 @@ export const captionMotionObserver = String.raw`(() => {
   window.captionPlaying = (id,kind) => {
     if (!active || active.entry.id !== id || active.entry.kind !== kind) return false
     active.readPlayback()
-    return active.entry.playback.some(t => t.time > 0 && (t.state === 'running' || t.state === 'finished'))
+    if (!active.entry.playback.some(t => t.time > 0 && (t.state === 'running' || t.state === 'finished'))) return false
+    active.pendingSweep?.()
+    active.pendingSweep = undefined
+    return true
   }
   window.sampleCaptionMotion = phase => {
     release()
@@ -441,6 +457,7 @@ const runs = new WeakMap<PageHandle, Run>()
 const widths = [360,390,1440] as const
 const engines = ["chromium","webkit"] as const
 const draftId = (i: number) => i.toString(16).padStart(24, "0")
+const archive = Array.from({length:50}, (_,i) => draftId(100+i))
 const title = (i: number) => "Restore login " + i
 const editor = ".gchat .write textarea"
 const cap = "[data-god-caption]"
@@ -514,8 +531,8 @@ async function isolated(run: (s: Session) => Promise<void>, history = false, run
         title: "Restore skill sync", at: now - 75500 + i })
     }
     // Plain, short history for a real non-bottom reading position.
-    for (let i = 0; i < (history ? 50 : 1); i++) db.seed("message", {
-      id: draftId(100 + i), project: project.id, from: "god", text: "Archive entry " + i, at: now - 100000 + i * 1000,
+    for (let i = 0; i < (history ? archive.length : 1); i++) db.seed("message", {
+      id: archive[i]!, project: project.id, from: "god", text: "Archive entry " + i, at: now - 100000 + i * 1000,
     })
     const app = Bun.spawn([process.execPath, import.meta.path, "--service"], {
       cwd: resolve(import.meta.dir, "../.."), stdin: "pipe", stdout: "ignore", stderr: "inherit",
@@ -635,6 +652,35 @@ const observer = String.raw`(() => {
       el.contains(document.elementFromPoint(r.x+r.w*f,r.y+r.h/2)))}
   }
   const fits = (${captionTextFits})
+  // Main paints arrivals on a separate overlay. It has no quest ID, so require
+  // actual ink inside the matching animated row, never just a mounted overlay.
+  const paintedRows = new WeakMap()
+  const rowArtwork = () => {
+    const ids = []
+    for (const canvas of document.querySelectorAll('canvas[data-reaction-kind=arrival]:not([data-reaction-notice])')) {
+      if (!canvas.style.width || !visible(canvas)) continue
+      const box = rect(canvas)
+      for (const row of document.querySelectorAll('.gchat :is(.gchat-qrow,.gchat-qcard)[data-reaction=arrival][data-quest]')) {
+        if (!visible(row)) continue
+        const id = row.dataset.quest
+        if (!paintedRows.has(canvas)) {
+          const r = rect(row), sx = canvas.width/box.w, sy = canvas.height/box.h
+          const pixels = canvas.getContext('2d').getImageData((r.x-box.x)*sx,(r.y-box.y)*sy,r.w*sx,r.h*sy)
+          if (pixels.data.some((v,i) => i%4 === 3 && v > 0)) paintedRows.set(canvas,id)
+        }
+        if (paintedRows.get(canvas) === id) ids.push(id)
+      }
+    }
+    return ids
+  }
+  const reading = () => {
+    if (!window.readingKey) return
+    const chat = one('.gchat .chat')
+    const row = chat?.querySelector('[data-item="'+CSS.escape(window.readingKey)+'"]')
+    if (!row) return
+    const r = rect(row), pane = rect(chat)
+    if (r.bottom > pane.y && r.y < pane.bottom) return {key:row.dataset.item, offset:r.y-pane.y, range:chat.scrollHeight-chat.clientHeight}
+  }
   const sample = () => {
     const a = one('[data-god-caption]'), ta = one('.gchat .write textarea')
     const sliding = a?.matches('[data-god-caption=flag]:not([data-exiting],[data-swiping])')
@@ -643,12 +689,17 @@ const observer = String.raw`(() => {
     const stray = [...document.querySelectorAll('.effect-words,.effect-live-status,[data-effect-caption],.effect-scene strong,[data-effect-text]')]
       .filter(e=>!e.closest('[data-god-caption]') && visible(e) && (e.textContent.trim() || e.dataset.title))
       .map(e=>[e.className,e.textContent,e.dataset.title,rect(e)])
+    // Earlier scenes may still be finishing. Stage.draw positions each canvas
+    // on its first draw, after mounting and sizing it.
+    const artwork = [...document.querySelectorAll('.effect-scene[data-name=posted] canvas')]
+      .filter(canvas => visible(canvas) && (canvas.style.transform || canvas.classList.contains('impact-overlay')))
+      .map(canvas => canvas.parentElement.dataset.questId).concat(rowArtwork())
     const headline = a?.querySelector('.god-cap-headline, [data-effect-state], strong')
     const title = a?.querySelector('.god-cap-title')
     const text = (el,clip={}) => el && {value:el.innerText, visible:visible(el), size:parseFloat(getComputedStyle(el).fontSize),
       weight:+getComputedStyle(el).fontWeight, fits:fits(el,clip), clip, rect:rect(el)}
     return {ms:Math.round(performance.now()-window.startTime), phase:window.phase, stray,
-      art:one('.effect-scene[data-name=posted] canvas')?.parentElement.dataset.questId,
+      art:artwork.at(-1), artwork,
       icon:visible(one('.god-cap-state-icon')), iconRect:box('.god-cap-state-icon svg'), number:text(one('.god-cap-num')),
       sparks:a && getComputedStyle(a.querySelector('.god-cap-portrait') || a,'::before').animationName,
       body:a && getComputedStyle(a.querySelector('.god-cap-body')).opacity,
@@ -661,7 +712,7 @@ const observer = String.raw`(() => {
       toggle:target(one('[data-god-caption-toggle]')), close:target(one('[data-god-caption-dismiss]')),
       head:box('.gchat-head'), pane:box('.gchat'), composer:box('.gchat .write'), viewport:visualViewport.height,
       focus:ta===document.activeElement, draft:ta?.value, selection:[ta?.selectionStart,ta?.selectionEnd],
-      scroll:one('.gchat .chat')?.scrollTop, overflow:document.documentElement.scrollWidth-innerWidth}
+      reading:reading(), scroll:one('.gchat .chat')?.scrollTop, overflow:document.documentElement.scrollWidth-innerWidth}
   }
   window.sample = sample
   window.resetFrames = () => { window.samples=[]; window.startTime=performance.now(); window.phase='arrival' }
@@ -673,13 +724,14 @@ const observer = String.raw`(() => {
 type Box = { x: number; y: number; w: number; h: number; right: number; bottom: number }
 type Label = { value: string; visible: boolean; size: number; weight: number; fits: boolean; clip: Clip; rect: Box }
 type Frame = {
-  ms: number; art?: string; phase: string; stray: unknown[]; count: number; mode?: string; moment?: string; id?: string
+  ms: number; art?: string; artwork: string[]; phase: string; stray: unknown[]; count: number; mode?: string; moment?: string; id?: string
   words?: string; painted: boolean; r?: Box; opacity: number; tx: number; ty: number; scale: number
   sliding?: boolean; icon: boolean; iconRect?: Box; number?: Label; sparks?: string; body?: string; bodyTop?: number
   animation?: string; duration?: string; crowded?: boolean; compact?: boolean
   headline?: Label; title?: Label; portrait?: Box; line?: Box
   toggle?: Box & { clear: boolean }; close?: Box & { clear: boolean }
   head: Box; pane: Box; composer: Box; viewport: number; focus: boolean; draft: string; selection: number[]
+  reading?: { key: string; offset: number; range: number }
   scroll: number; overflow: number
 }
 
@@ -743,23 +795,27 @@ async function settleHistory(page: PageHandle) {
   await page.eval(`(() => {
     window.historyReady=false
     const chat=document.querySelector(".gchat .chat")
+    const archive=${JSON.stringify(archive)}
     let previous, stable=0
     function tick() {
       const layout=[chat.scrollTop,chat.scrollHeight,chat.clientHeight].join()
-      stable=document.fonts.status==="loading" ? 0 : layout===previous ? stable+1 : 1
+      const mounted=new Set([...chat.querySelectorAll("[data-msg]")].map(row=>row.dataset.msg))
+      const ready=archive.every(id=>mounted.has(id)) && chat.scrollHeight>chat.clientHeight &&
+        document.fonts.status!=="loading"
+      stable=!ready ? 0 : layout===previous ? stable+1 : 1
       previous=layout
       if (stable>=4) window.historyReady=true
       else requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
   })()`)
-  await page.waitFor("window.historyReady","stable chat history layout",5000)
+  await page.waitFor("window.historyReady","all archive rows 100–149 mounted with stable scroll range",5000)
 }
 
 async function browseHistory(page: PageHandle, first?: string) {
-  await page.waitFor(`!!document.querySelector('.gchat .chat [data-msg="${draftId(149)}"]')`, "archive loaded")
+  // A phone initially mounts only the last 24 entries, including message 149.
   await settleHistory(page)
-  const target = await page.eval<number>(`(() => {
+  const target = await page.eval<{top:number; range:number}>(`(() => {
     const chat=document.querySelector(".gchat .chat")
     const row=${first ? `document.querySelector(${JSON.stringify(first)})` : "null"}
     const top=row ? chat.scrollTop+row.getBoundingClientRect().top-chat.getBoundingClientRect().top-40
@@ -773,14 +829,23 @@ async function browseHistory(page: PageHandle, first?: string) {
       chat.dispatchEvent(new Event("scroll"))
       chat.addEventListener("scroll",()=>{ window.readingScroll=true },{once:true})
     }
-    return top
+    const pane=chat.getBoundingClientRect()
+    const anchor=row?.closest("[data-item]") ?? [...chat.querySelectorAll(".gchat-item[data-msg]")]
+      .find(el=>el.getBoundingClientRect().top>=pane.top)
+    window.readingKey=anchor?.dataset.item
+    return {top,range:chat.scrollHeight-chat.clientHeight}
   })()`)
   await page.waitFor(`window.readingScroll && !!document.querySelector(".gchat .fresh")`, "chat reading anchor")
   await settleHistory(page)
   const position = await current(page)
-  assert(target > 0 && near(position.scroll,target,1) && position.focus &&
+  assert(target.top > 0 && near(position.scroll,target.top,1) && position.reading && position.focus &&
     position.draft === "Keep this draft" && position.selection.join() === "5,9",
     "chat reading anchor "+JSON.stringify({target,position}))
+}
+
+function sameReading(before: Frame, frame: Frame) {
+  return before.reading && frame.reading && frame.reading.key === before.reading.key &&
+    near(frame.reading.offset,before.reading.offset,1) && near(frame.scroll,before.scroll)
 }
 
 async function tap(page: PageHandle, selector: string, width: number) {
@@ -802,7 +867,9 @@ async function swipe(page: PageHandle) {
 }
 
 const current = (p: PageHandle) => p.eval<Frame>("window.sample()")
-const frames = (p: PageHandle) => p.eval<Frame[]>("window.samples")
+// Transfer the ledger as one string instead of walking every nested rectangle
+// through the inspector's return-by-value object serializer.
+const frames = async (p: PageHandle): Promise<Frame[]> => JSON.parse(await p.eval<string>("JSON.stringify(window.samples)"))
 const near = (a: number, b: number, tolerance = 2) => Math.abs(a-b) <= tolerance
 const absent = `!document.querySelector("${cap}")`
 
@@ -923,7 +990,8 @@ function resumeReading(page: PageHandle) {
 
 async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean, i: number, detailed: boolean) {
   const { check, shot, finish } = evidence(p,width,(flag ? "E" : "A") + i)
-  await p.eval("window.resetFrames()")
+  const entranceKind = flag ? "flag" : "card"
+  await p.eval(`window.resetFrames(); window.liveEntrance=${JSON.stringify(detailed ? entranceKind : null)}`)
   const before = await current(p)
   let q: Identity | undefined
   try {
@@ -932,7 +1000,7 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
     await p.waitFor(`document.querySelector("${cap}")?.dataset.quest === ${JSON.stringify(q.id)}`, "post " + i, 4500)
     if (detailed) {
       // Require actual playback as well as the helper's keyframe sweep.
-      await p.waitFor(`window.captionPlaying(${JSON.stringify(q.id)}, "${flag ? "flag" : "card"}")`,
+      await p.waitFor(`window.captionPlaying(${JSON.stringify(q.id)}, "${entranceKind}")`,
         "running entrance",5000)
       await phase(p,"arrival")
       await shot("entrance",flag)
@@ -1010,6 +1078,8 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
       await p.waitFor('document.querySelector("[data-god-caption]:not([data-god-caption=details])")',"collapsed details",2000)
       await phase(p,"settled")
     }
+    await p.waitFor(`window.samples.some(f => f.artwork.includes(${JSON.stringify(q.id)}))`,
+      "drawn posted artwork "+q.id,3500).catch(error => check(false,String(error)))
     await p.eval('window.phase="closing"')
     if (flag && detailed) await swipe(p)
     else await tap(p,dismiss,width)
@@ -1024,7 +1094,7 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
     const observation = detailed ? 750 : 1550
     await Bun.sleep(Math.max(observation,1850-(await current(p)).ms))
     const trace = await frames(p)
-    check(trace.some(x => x.art === q!.id), "posted artwork never appeared")
+    check(trace.some(x => x.artwork.includes(q!.id)), "posted artwork never appeared")
     if (detailed) check(trace.some(x => x.phase === "closing" && x.r && x.opacity > 0 && x.opacity < .999), "no intermediate exit")
     check(!(await current(p)).count, "notice returned")
     check(trace.length > 0 && trace.every(x => x.focus && x.draft === "Keep this draft" &&
@@ -1069,10 +1139,10 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
     await phase(p,"settled")
     await shot("anchored")
     await clear()
-    const changed = [...await frames(p),await current(p)].find(f => !near(f.scroll,before.scroll) ||
+    const changed = [...await frames(p),await current(p)].find(f => !sameReading(before,f) ||
       f.draft !== before.draft || !f.focus || f.selection.join() !== "5,9")
     check(before.scroll > 0 && !changed,"reading position or selection changed "+JSON.stringify({
-      before:before.scroll, ms:changed?.ms, scroll:changed?.scroll, focus:changed?.focus,
+      anchor:before.reading, observed:changed?.reading, before:before.scroll, ms:changed?.ms, scroll:changed?.scroll, focus:changed?.focus,
       selection:changed?.selection, draftChanged:changed && changed.draft !== before.draft,
     }))
   })
@@ -1109,6 +1179,7 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
     await clear()
   })
   await scenario("replacement",async ({check,shot}) => {
+    const before = await current(p)
     await pauseReading(p)
     try {
       const q = await s.post(base+1)
@@ -1148,6 +1219,8 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
     }
     await Bun.sleep(800)
     check(await p.eval(absent),"repeated arrival after dismissal")
+    check((await frames(p)).every(x => sameReading(before,x) && x.focus && x.draft === before.draft &&
+      x.selection.join() === "5,9"),"replacement changed reading position or selection")
   })
   await scenario("replay",async ({check,shot}) => {
     await p.eval(`Object.defineProperty(document,"hidden",{configurable:true,value:true});document.dispatchEvent(new Event("visibilitychange"))`)
@@ -1338,7 +1411,7 @@ async function busyChat(p: PageHandle, s: Session, width: number, flag: boolean,
       check(late.id === q.id && (desktop && !wideRows ? late.mode === "flag" : late.crowded),"lost flag after four seconds")
     }
     check((await frames(p)).every(x => x.focus && x.selection.join() === "5,9" &&
-      x.draft === before.draft && near(x.scroll,before.scroll)), "busy notice disrupted editing or reading")
+      x.draft === before.draft && sameReading(before,x)), "busy notice disrupted editing or reading")
     await p.setFakeVisualViewport!(null)
     await p.eval('document.querySelector(".gchat .chat").scrollTop=0')
     await p.waitFor(`document.querySelector("[data-god-caption=${flag ? "flag" : "card"}]")`,"busy space restored",1700)
@@ -1409,6 +1482,9 @@ async function launch(engine: Engine): Promise<Browser> {
   }
   const webkit = findWebKitBin()
   assert(webkit.bin,"WebKit required but unavailable: "+webkit.why)
+  // Concurrent software-rendered shards otherwise each ask Mesa for a pool
+  // sized to the whole host, starving the WebKit display clock.
+  process.env.LP_NUM_THREADS ??= "2"
   process.env.WEBKIT_FORCE_VBLANK_TIMER = "1"
   return WebKitBrowser.launch(webkit.bin)
 }

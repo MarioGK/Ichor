@@ -58,6 +58,7 @@ function fixture(peak: number) {
   let current: typeof node | null = null
   const page = {
     samples: [], captionMotion: [] as { occurrence: number; samples: unknown[] }[],
+    liveEntrance: null as string | null,
     sampleCaptionMotion: (_phase: string) => false,
     captionPlaying: (_id: string, _kind: string) => false,
     sample: () => ({ tx: animation.currentTime === 0 ? 105 : animation.currentTime === 286 ? peak : 0, ty: 0, scale: 1 }),
@@ -75,13 +76,17 @@ function fixture(peak: number) {
   assert.equal(page.captionMotion[0]?.samples.length, 5)
   animation = { ...animation, playState: "running", currentTime: 0 }
   current = { ...node }
+  page.liveEntrance = "flag"
   observe()
   // No rAF callbacks. Require natural progress on this occurrence, never
   // the synchronous keyframe sweep or playback from the previous node.
   assert.equal(page.captionPlaying("one","flag"), false)
+  assert.equal(page.captionMotion[1]?.samples.length, 0)
   animation.currentTime = 25
   assert.equal(page.captionPlaying("one","flag-out"), false)
   assert.equal(page.captionPlaying("one","flag"), true)
+  assert.equal(page.captionMotion[1]?.samples.length, 4)
+  assert.equal(animation.currentTime, 25)
   page.sampleCaptionMotion("settled")
   assert.deepEqual(page.captionMotion.map(e => e.occurrence), [1, 2])
   assert.doesNotThrow(() => JSON.stringify(page.captionMotion))
