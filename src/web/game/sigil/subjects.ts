@@ -62,15 +62,16 @@ export const SUBJECTS: Record<SubjectId, SubjectPiece> = {
   map: {
     id: "map",
     form: "flat",
+    // Keep the stored subject ID for existing quests. The mark shows a page layout.
     facets: [
-      { d: "M13 19L25.5 13.5V45.5L13 51Z", t: "hi" },
-      { d: "M25.5 13.5L38.5 19V51L25.5 45.5Z", t: "lo" },
-      { d: "M38.5 19L51 13.5V45.5L38.5 51Z", t: "mid" },
-      { d: "M32 25.5L36.5 32L32 38.5L27.5 32Z", t: "void" },
+      { d: "M13 15H51V23H13Z", t: "hi" },
+      { d: "M13 26H24V49H13Z", t: "mid" },
+      { d: "M27 26H51V39H27Z", t: "hi" },
+      { d: "M27 42H51V49H27Z", t: "lo" },
     ],
     sockets: {
-      heart: [32, 32], crown: [32, 16], flankL: [13, 34], flankR: [51, 30], base: [32, 48.5], span: [19, 18.5], cutAngle: -34,
-      forgePart: ["M38.5 19L51 13.5V31L38.5 34Z", "M44 16.5L51 13.5V31L44 32.5Z"],
+      heart: [32, 32], crown: [32, 15], flankL: [13, 32], flankR: [51, 32], base: [32, 49], span: [19, 17], cutAngle: -34,
+      forgePart: ["M27 26H51V39H27Z", "M27 26H51L46 30H27Z"],
     },
   },
   voice: {

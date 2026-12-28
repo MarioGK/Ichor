@@ -77,9 +77,20 @@ assert.deepEqual(rows(render([open[0]!, open[3]!, ...ended])), ["q2", "q5"])
 assert.deepEqual(rows(render(ended)), [])
 assert.deepEqual(importantQuests(project, [...open, question], [], NOW).map(q => q.id), ["q1", "q4", "q3"])
 
-// 2. Private workspace to-dos vs God follow-ups, schedules, limits, offline, archive, empty
+// 2. Only resolve quest references in this workspace, including delivered quests.
+const linked = render(ended, { todos: [
+  { ...task, id: "local", due: { at: NOW, why: "live", quest: "q6" } },
+  { ...task, id: "stale", due: { at: NOW, why: "live", quest: "q8" } },
+  { ...task, id: "after", by: "god", text: "Follow up", when: { after: "q8" } },
+  { ...task, id: "with", when: { with: "q8" } },
+] })
+assert.deepEqual([...linked.matchAll(/<small>([^<]+)<\/small><\/span>/g)].map(m => m[1]), [
+  "Quest 6 is live", "Quest unavailable", "After quest", "Closes with quest",
+])
+assert.match(linked, /Follow up/)
 assert.match(page, /Private to this workspace/)
-assert.match(page, /Separate from God follow-ups/)
+assert.match(page, /The God picks up new to-dos when free/)
+assert.doesNotMatch(page, /Separate from God follow-ups/)
 assert.doesNotMatch(page, /Pending wish|Hidden|Servers/)
 assert.deepEqual([...page.matchAll(/data-todo="([^"]+)"/g)].map(m => m[1]), ["due", "base", "next"])
 assert.match(page, /Due now/)
@@ -95,7 +106,7 @@ for (const viewer of [{ ...me, role: "member" as const }, { ...me, role: "guest"
 // 4. Archive, full list, empty, offline states
 const archived = render(open, { project: { ...project, archived: NOW } })
 assert.match(archived, /Read only/)
-assert.doesNotMatch(archived, /New to-do|Complete Review/)
+assert.doesNotMatch(archived, /New to-do|Complete Review|picks up new to-dos/)
 
 const full = render(open, { todos: Array.from({ length: 20 }, (_, i) => ({ ...task, id: String(i) })) })
 assert.match(full, /List full/)
@@ -156,7 +167,9 @@ assert.doesNotMatch(src, /from\s+["'][^"']*atlas\//)
 
 const css = readFileSync(new URL("../../src/web/game/board/priorities.css", import.meta.url), "utf8")
 assert.match(css, /min-height:\s*44px/)
-assert.match(css, /font-size:\s*16px/)
+const tokens = readFileSync(new URL("../../src/web/design/tokens.css", import.meta.url), "utf8")
+assert.match(css, /\.gb-priority-todos input\s*\{[^}]*font-size:\s*var\(--size-4\)/)
+assert.match(tokens, /--size-4:\s*16px;/)
 assert.doesNotMatch(css, /prefers-color-scheme:\s*light|color-scheme:\s*light|data-theme=["']?light/)
 
 console.log("Workspace priorities passed: decision-first ordering, owner-only private to-dos, draft retention, board entry point, and touch CSS.")

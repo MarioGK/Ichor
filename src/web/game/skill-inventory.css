@@ -1,0 +1,157 @@
+/* The app rail changes the usable width independently of the viewport. */
+.sk-shell { container-type: inline-size }
+.sk-head .sk-head-title { font-size: var(--size-6) }
+.sk-head .si-health { color: var(--gk-accent-text); background: none; border-color: transparent }
+.sk-page .sk-wrap { max-width: 1180px }
+.si-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  background: var(--plate);
+  border: 1px solid var(--seam-2);
+  border-left: 3px solid var(--live);
+  padding: 0 var(--space-3);
+  color: var(--dim);
+}
+.si-search:focus-within { border-color: var(--blood-bright) }
+.si-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font: var(--size-4)/1.4 var(--font-body);
+  outline: none;
+  border: none;
+}
+.si-search input::placeholder { color: var(--dim); opacity: 1 }
+.si-search input::-webkit-search-cancel-button { display: none }
+.si-layout, .si-content, .si-library, .si-sections, .si-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+  min-width: 0;
+}
+.si-inspector { min-width: 0 }
+.si-focus.gk-plate { background: var(--plate) }
+.si-bar { display: flex; background: var(--gk-tint) }
+.si-bar .gk-btn {
+  border: none;
+  background: transparent;
+  color: var(--gk-accent-text);
+}
+.si-bar .gk-btn:first-child { flex: 1; justify-content: start }
+.si-bar .gk-btn-label {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: var(--space-2);
+}
+.si-bar .gk-btn-label span { font-size: var(--size-2); font-weight: 450 }
+.si-bar .gk-btn-label svg { margin-left: auto }
+.si-content {
+  padding: var(--space-3);
+  gap: var(--space-2);
+  font-size: var(--size-3);
+  overflow-wrap: anywhere;
+}
+.si-content h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: 680 var(--size-5)/1.25 var(--font-body);
+}
+.si-content h2 svg { flex: none }
+.si-content .gk-btn-label, .si-compare .gk-btn-label { white-space: normal }
+.si-content .sk-reader-files { max-height: 180px; overflow: auto }
+.si-content .sk-code { max-height: none; overflow: visible; font-family: var(--font-body) }
+.si-content .folder-diff li { min-width: 0; padding: var(--space-2) }
+.si-content .folder-diff li[data-kind=add] { background: var(--done-soft); color: var(--done-ink); border-left: 3px solid var(--done) }
+.si-content .folder-diff li[data-kind=del] { background: var(--bad-soft); color: var(--bad-bright); border-left: 3px solid var(--bad) }
+.si-content .folder-diff code, .si-content .sk-code code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  font: var(--size-3)/1.45 var(--font-body);
+}
+.si-content .fold-sum { min-height: var(--tap); color: var(--text-2) }
+.si-check, .si-copy { border-top: 1px solid var(--seam); padding-block: var(--space-2) }
+.si-checks > p, .si-copy small { color: var(--dim); font-size: var(--size-2) }
+.si-check > div, .si-copy { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) }
+.si-check b { color: var(--gk-accent-text) }
+.si-copy small { flex-basis: 100% }
+.si-next { display: none }
+.si-library .gk-tab { flex: 1; padding-inline: var(--space-1); gap: var(--space-1) }
+.si-sections { gap: var(--space-4) }
+.si-sections:empty { display: none }
+.si-sections h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  font: 600 var(--size-5)/1.25 var(--pixel);
+}
+.si-sections h3::after { content: ""; flex: 1; border-top: 1px solid var(--seam) }
+.si-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); align-items: stretch }
+.si-grid .si-tile:only-child { grid-column: 1 / -1 }
+.si-grid .si-tile {
+  --surface: var(--plate);
+  --outline: var(--seam);
+  position: relative;
+  isolation: isolate;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+  border: none;
+  min-height: 124px;
+  background: var(--surface);
+  padding: var(--space-5) var(--space-2) var(--space-3);
+}
+.si-grid .si-tile:not([data-tone="calm"]) { --surface: var(--gk-tint); --outline: var(--gk-border) }
+.si-grid .si-tile::before, .si-grid .si-tile::after { content: ""; position: absolute; clip-path: inherit; pointer-events: none }
+.si-grid .si-tile::before { inset: 0; background: var(--outline); z-index: -2 }
+.si-grid .si-tile::after { inset: 1px; background: var(--surface); z-index: -1 }
+.si-grid .si-tile[aria-pressed="true"], .si-grid .si-tile:is(:focus-visible,:hover):not(:disabled) { --outline: var(--gk-accent) }
+.si-grid .si-tile:is([aria-pressed="true"],:focus-visible)::after { inset: 2px }
+.si-tile .gk-btn-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+.si-tile .gk-btn-label > svg { margin-bottom: var(--space-1) }
+.si-tile .gk-btn-label > span, .si-legend { font-size: var(--size-2); color: var(--gk-accent-text, var(--dim)); font-weight: 450 }
+.si-tile .si-kind { position: absolute; top: 6px; left: 8px; font-family: var(--pixel) }
+.si-marks { position: absolute; top: 10px; right: 12px; display: flex; gap: var(--space-half); width: 48%; justify-content: end }
+.si-marks i { flex: 0 1 6px; height: 4px; background: var(--seam-2) }
+.si-marks i[data-state="same"] { background: var(--done-ink) }
+.si-marks i[data-state="different"] { background: var(--hist-room) }
+.si-marks i[data-state="waiting"] { background: var(--gold) }
+.si-marks i[data-state="missing"] { background: var(--bad-bright) }
+.si-legend { overflow-wrap: anywhere; text-align: center }
+@container (max-width: 379px) {
+  .sk-head .sk-head-title { font-size: var(--size-5) }
+  .sk-head .si-health { padding-inline: var(--space-1); gap: var(--space-1) }
+}
+@container (min-width: 680px) {
+  .si-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: var(--space-4) }
+  .si-content { padding: var(--space-4) }
+  .si-next { display: block; margin-top: var(--space-5) }
+  .si-next h3 { font-size: var(--size-3); margin-bottom: var(--space-2) }
+  .si-next .gk-btn { justify-content: start; gap: var(--space-3); padding: var(--space-3) var(--space-1); border: 0; border-top: 1px solid var(--seam); background: none }
+  .si-next .gk-btn-label { display: grid; text-align: left; gap: var(--space-1); white-space: normal; overflow-wrap: anywhere }
+  .si-next .gk-btn-label span { color: var(--dim); font-size: var(--size-2); font-weight: 450 }
+  .si-content .sk-reader-files { max-height: 340px }
+}
+@container (min-width: 960px) {
+  .si-layout { grid-template-columns: minmax(315px, 1fr) minmax(580px, 1.9fr); gap: var(--space-5) }
+  .si-sections { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5) var(--space-4) }
+  .si-wide { grid-column: 1 / -1 }
+  .si-wide .si-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  .si-grid .si-tile { min-height: 148px }
+  .si-content { gap: var(--space-3) }
+}

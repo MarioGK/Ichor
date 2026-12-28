@@ -85,8 +85,23 @@ for (const [label, text] of [["leader", leaderPrompt], ["replan", replanPrompt]]
   const proofLine = text.split("\n").find(l => l.startsWith('"proof":'))
   need(proofLine && /fresh checkout/i.test(proofLine) && /before:true/i.test(proofLine), `${label} prompt must explain proof rules`)
   need(/never forbid/i.test(text) && /follow the change/i.test(text) && /lock files/i.test(text), `${label} prompt must forbid blocking follow-up files in brief/done_means`)
-  need(/nobody compiles or tests a single task/.test(text) && /word for word in each brief/.test(text), `${label} prompt must ask for parts that are written side by side`)
+  need(/one builder per independent change with "after":\[\]/i.test(text) && /exact names, types and formats in briefs/i.test(text),
+    `${label} prompt must let independent builders start together with the same interfaces`)
+  need(/nobody compiles or tests a single task/.test(text), `${label} prompt must reserve checks for the joined work`)
   need(text.includes('{"waits":[N]}') && /origin\/ichor\/qN/.test(text), `${label} prompt must allow answering {"waits":[N]} for files only in another open quest`)
+}
+
+// A planned assertion can be wrong even when the requested work is complete.
+const nullableCheck = "jq -e '.opensAt and .closesAt' settings.json"
+const draft = prompts.party(project, quest, { ...builderTask, prove: [{ run: nullableCheck }] },
+  { base: "origin/ichor/q22", branch: "ichor/q22-1", files: "", before: ["Hours disabled. Both times are null."] })
+need(draft.includes(nullableCheck) && !draft.includes("If a plan command is wrong, answer done:false"),
+  "An invalid planned check alone must not discard a completed builder branch")
+need(draft.includes("keep the original check") && draft.includes("additional proof") && draft.includes("done:false for unfinished work"),
+  "Builders must preserve the original proof and still report unfinished work")
+for (const text of [leaderPrompt, replanPrompt]) {
+  need(text.includes("disabled settings") && text.includes("null") && text.includes("temporary directories"),
+    "Checks must reflect actual settings and create their own temporary directories")
 }
 
 // Judge prompt: allows files that had to follow and shows task notes beside Done means.

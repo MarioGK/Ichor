@@ -435,10 +435,10 @@ eq(planLimits({
   const replanOut = prompts.replan(project, qLead, { brief: "You are a Leader.", tavern: "", files: "", questBranch: "ichor/q23", done: [tDone], failed: [], left: [], startAt: 2 })
 
   for (const [label, text] of [["leader", leaderOut], ["replan", replanOut]] as const) {
-    need(text.includes("one after the other"), `${label} must keep shared-file ordering rule`)
+    need(text.includes("Give each file one writer") && text.includes("Shared files serialize edits."), `${label} must keep shared-file ordering rule`)
     need(/No task that only measures, tests, tries out/i.test(text) && /the Angel tries/i.test(text), `${label} must forbid a final test-only task`)
     need(/never tell a builder to merge the main branch/i.test(text) && /Ichor does it/i.test(text), `${label} must forbid telling builders to merge main`)
-    need(/new code in new files/i.test(text), `${label} must tell Leaders to put new code in new files where it fits`)
+    need(/prefer new files where useful/i.test(text), `${label} must tell Leaders to put new code in new files where it fits`)
     need(text.includes("your lasting field of work"), `${label} must keep field rule`)
     need(text.includes('"plain":'), `${label} must keep plain rule`)
     const dmLine = text.split("\n").find(l => l.startsWith('"done_means":'))
