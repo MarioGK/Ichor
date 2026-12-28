@@ -165,10 +165,10 @@ absent(work)
 folders = {home / "worktrees" / key for key in (env["ID"], env["PROJECT"])}
 require(work.parent in folders and re.fullmatch(re.escape(target.replace("/", "-")) + r"-[a-f0-9]{16}", work.name))
 trees = {}
-for record in git("worktree", "list", "--porcelain", "-z").split("\0\0"):
-    if not record:
+for worktree in git("worktree", "list", "--porcelain", "-z").split("\0\0"):
+    if not worktree:
         continue
-    first, *fields = record.split("\0")
+    first, *fields = worktree.split("\0")
     require(first.startswith("worktree ") and not related(first))
     path = Path(first[9:])
     branch, = [v[7:] for v in fields if v.startswith("branch ")]
