@@ -17,7 +17,7 @@ export function deliveryChecks(p: Project, commit: string, proofs: Proof[], join
   const done = (item: { commit: string; run: Prove }) => item.commit === commit && covered.has(key(item.run))
   const pending = after.pending?.filter(item => !done(item))
   const remaining = { ...after, pending: pending?.length ? pending : undefined }
-  return remaining.state === "waits" && done(remaining) ? finishAfter(remaining, "ok") : remaining
+  return remaining.state === "waits" && !remaining.attempt && !remaining.interrupted && done(remaining) ? finishAfter(remaining, "ok") : remaining
 }
 
 /** Match only the full Ichor suite, including its direct and install-first forms. */
@@ -34,4 +34,5 @@ export function reportFailure(p: Project, text: string, incomplete = false) {
   const verdict = incomplete ? "A check did not finish after release." : "A check failed after release."
   const report = `${verdict} No repair has started. Ask for a fix if you want one.\nCommit ${a.commit}, expected exit ${a.run.exit ?? 0}\n${hide(text)}`
   tellChat(id, p.id, report, { ownerOnly: true })
+  return id
 }

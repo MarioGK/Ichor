@@ -677,7 +677,7 @@ if (!automationPaused) {
   if (!process.env.ICHOR_EMPTY) defaultAngelModels()
   moveRooms()
   moveProofs()
-  // The previous process owned this assignment. A held check has no worker.
+  // Clear only the workshop display. The worker attempt still needs reconciliation when automation resumes.
   if (manualOnly) for (const p of all("project")) {
     if (p.after?.state === "waits" && p.after.on) save("project", { ...p, after: { ...p.after, on: undefined } })
   }
