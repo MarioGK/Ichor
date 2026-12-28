@@ -73,9 +73,13 @@ export const actionCases: AdminCase[] = [
 export const workCases: AdminCase[] = [
   { id: "setting.god.routines.night", async run(f) {
     const other = f.read("project", "foreign")
+    // A legacy workspace can have no explicit Angel. Editing care must leave it alone.
+    const models = { ...f.project.models, judge: "" }
+    f.save("project", { ...f.project, models })
     assert.notEqual(f.project.care, false)
     await execute(f, { id: "setting.god.routines.night", value: false })
     assert.equal(f.read("project", f.project.id).care, false)
+    assert.deepEqual(f.read("project", f.project.id).models, models)
     assert.deepEqual(f.read("project", "foreign"), other)
   } },
   { id: "order.schedule", async run(f) {
