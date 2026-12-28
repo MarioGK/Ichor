@@ -8,7 +8,13 @@ For a [Grand Quest](planning.md), check each brief’s required proof and the in
 
 ## Build and prove
 
-In **Quests**, open a quest and inspect **Proof**. The global owner can also expand **Lv** and choose **Proof** from an [Angel review](../../src/web/game/board/reviews.ts). A [passing check](../../deploy/tests/workspace-reviews.ts) cannot hide another linked failure or missing result. Each planned check needs [matching evidence](../../src/proven.ts). A planned repair comparison needs a conclusive failure on the old code and a passing result on the new code. A saved picture can satisfy a picture request. [Proven](../../deploy/tests/quest-summary.ts) also requires a verified command or page.
+In **Quests**, open the quest and choose **Proof**. The global owner can also expand **Lv** and choose **Proof** from an [Angel review](../../src/web/game/board/reviews.ts). Each [promise row](../../src/wish-proof.ts) shows the owner’s exact words from the original wish or a later amendment alongside the evidence for that promise. Tap the row to inspect the result.
+
+- **Picture** — Open the thumbnail to see the saved screenshot. It can satisfy a request for a picture. It cannot verify that a command passed or a page opened.
+- **Proven** — Inspect the command’s output and exit code or the page’s response status. Each planned check needs [matching evidence](../../src/proven.ts). A planned repair comparison needs a conclusive failure on the old code and a passing result on the new code. The row also needs at least one [verified command or page](../../deploy/tests/quest-summary.ts). A [passing check](../../deploy/tests/workspace-reviews.ts) cannot hide another linked failure or missing result.
+- **Not proven** — Expand the row to see what is missing. If a [promise link](../../deploy/tests/promise-verdict.ts) is absent, out of date or ambiguous, Ichor cannot credit that result to the promise. On older quests, a link for the whole wish counts only when it clearly identifies a single promise. You can still inspect the task checks separately.
+
+An unrelated check tests something else, the Angel’s verdict covers the quest as a whole and a live release confirms which version is running. None supplies missing evidence for a promise. In the [three-promise example](../../deploy/tests/wish-proof.ts), [open the first promise’s screenshot and the second promise’s command output](../../deploy/tests/proof-overview.ts). The third stays **Not proven** even after delivery.
 
 1. Each task specifies a result and a way to demonstrate it. Ichor collects the branches against current main and resolves conflicts before review. Builders finishing together can [share a fresh fetch](../../src/engine/part-refs.ts). Each result still uses its [own commit and merge base](../../deploy/tests/part-refs.ts). A builder needing new upstream work can receive it earlier.
 2. A [workshop](../../src/shop.ts) serializes heavy installs, builds, tests and browsers per server across workspaces, including after a restart. Release work takes priority. Up to six finished quests in a workspace can be [checked together](../../src/together.ts). When a batch fails, file names or smaller batches isolate the cause. The responsible agents get the failure in their own threads.
@@ -128,10 +134,18 @@ For older shared releases missing the push event, [recovery](../../src/engine/de
 
 ## Take it back
 
-As the global owner, open a live quest and choose **Take it back**. Review later dependencies and data warnings before confirming. Ichor creates a reversing commit. Stored data changes remain. If the quest shipped in a group, Ichor tries to remove just its changes. When they cannot be separated safely, it names the related quests and offers follow-up work to preserve them.
+Only the [global owner](../../src/rights.ts) can open **Take it back** on a delivered quest. The first tap opens a [review](../../src/web/game/takeback.tsx). Before you decide, check three things.
+
+1. **What would disappear?** Ichor [tries removing the quest’s changes](../../src/undo.ts) from a temporary copy of the current branch. When it can verify the delivery and isolate the change, the [preview](../../src/undo-preview.ts) uses the recorded delivery description to identify the behavior you could lose. Missing or incomplete evidence means the effect is uncertain. A clean reversal alone cannot show how the page will behave.
+2. **What would remain?** Ichor lists a later quest as staying when its files still match the delivered version after the simulated reversal. Work shipped together can also stay if it can be separated. A later quest that builds on the removed feature may stop working even if its code remains. Changes in the [same file](../../deploy/tests/undo.ts) signal possible overlap. An omitted quest carries no guarantee.
+3. **What cannot be undone?** Ichor [checks changed paths and lines](../../src/undo-data.ts) for signs of stored data changes and payments. Removing a migration leaves any changes it already made in place. The earlier code may no longer fit the data. Payments already made are not refunded. These [warnings](../../deploy/tests/undo-data.ts) cannot tell you which records changed or which payments went through.
+
+For example, in the [two order totals scenarios](../../deploy/tests/undo.ts), taking back the isolated change removes totals from the orders page. In the second case, the separate help page stays, exporting totals may break and any database column already added remains.
+
+Choose **Keep it live** to cancel. To request a reversing commit, explicitly confirm with **Take it back** or, when warned, **Take it back anyway**. Ichor [checks the review again](../../src/engine/takeback-preview.ts). If the evidence changes or the review expires, reopen **Take it back** and review the fresh preview before confirming. A successful reversal adds a commit and preserves the original history. See [Recovery](recovery.md#when-take-it-back-is-uncertain-or-blocked) for blocked changes and repairs.
 
 During a [shared rollback](../../src/engine/live.ts), a late page or proof result cannot mark a [quest being rolled back](../../deploy/tests/reconcile-live.ts) as delivered or replace its evidence. A check for a previous live address cannot clear verification for a new address.
 
 For Ichor, [Take back](../../src/takeback.ts) checks startup and TypeScript on the exact rollback commit before pushing. If main moves, the [new rollback is checked again](../../deploy/tests/ichor-takeback.ts).
 
-Check [proof comparison](../../src/proof-comparison.ts), [live recovery](../../deploy/tests/live-recovery.ts), [delivery recovery](../../deploy/tests/delivery-recovery.ts), [post-delivery checks](../../deploy/tests/after-delivery.ts) and [group reversal](../../deploy/tests/undo-train.ts).
+See the [confirmation controls](../../deploy/tests/takeback-page.ts), [proof comparison](../../src/proof-comparison.ts), [live recovery](../../deploy/tests/live-recovery.ts), [delivery recovery](../../deploy/tests/delivery-recovery.ts), [post-delivery checks](../../deploy/tests/after-delivery.ts) and [group reversal](../../deploy/tests/undo-train.ts).

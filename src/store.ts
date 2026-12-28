@@ -32,7 +32,25 @@ export const db: DatabaseClient | undefined = terrascale?.db(process.env.TS_DATA
 const pending = writeQueue((failed, reason, count) => storageFailure("public", failed, reason, count))
 const superseded = new Map<string, number>()
 const tombstones = new Set<string>()
-const maps = Object.fromEntries(kinds.map(k => [k, new Map()])) as unknown as { [K in Kind]: Map<string, Docs[K]> }
+// Local mutation generations include quiet saves, transient updates and remote
+// replacements. Persistence revisions alone miss show(), forget() and reloads.
+class Collection<T> extends Map<string, T> {
+  generation = 0
+  override set(id: string, doc: T) {
+    this.generation++
+    return super.set(id, doc)
+  }
+  override delete(id: string) {
+    this.generation++
+    return super.delete(id)
+  }
+  override clear() {
+    this.generation++
+    super.clear()
+  }
+}
+const maps = Object.fromEntries(kinds.map(k => [k, new Collection()])) as unknown as { [K in Kind]: Collection<Docs[K]> }
+export const generation = (kind: Kind) => maps[kind].generation
 const revs = new Map<string, number>()
 let last = 0
 const newRev = () => (last = Math.max(Date.now() * 1000, last + 1))

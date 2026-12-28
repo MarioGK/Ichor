@@ -339,6 +339,9 @@ export function QuestPageView({
   const proofSection = !lookOnly(tasks) && (!beforeWork || !!q.proofs?.length || !!q.asked?.length) && (
     <ProofList q={q} tasks={tasks} citeDisabled={citeDisabled} citeRevealSeq={proofRevealSeq} now={clockNow} initialOpenKeys={openProofKeys} outputs={proofOutputs} onMark={markProof} />
   )
+  const proofTabSection = !lookOnly(tasks) && (!beforeWork || !!q.proofs?.length || !!q.asked?.length) && (
+    <ProofList q={q} tasks={tasks} citeDisabled={citeDisabled} citeRevealSeq={proofRevealSeq} now={clockNow} initialOpenKeys={openProofKeys} outputs={proofOutputs} onMark={markProof} tasksOnly />
+  )
   const planSection = (
     <QuestPlanSection q={q} qBase={qBase} getsText={glance.gets} canAct={canAct} status={status} citeDisabled={citeDisabled} flashed={flashed} place={place} planOpen={planOpen} onTogglePlan={togglePlan} />
   )
@@ -394,7 +397,7 @@ export function QuestPageView({
         tabsBar={tabsBar} subHeader={subHeader} q={q} qBase={qBase} here={here} scope={scope} project={project} tasks={tasks} hero={hero}
         laterQuest={laterQuest} rounds={rounds} locked={locked} guest={guest} canAct={canAct} citeDisabled={citeDisabled}
         fightCiteOpen={fightCiteOpen} flashed={flashed} clockNow={clockNow} place={place} target={target} goneCite={goneCite}
-        onClearGoneCite={() => setGoneCite(undefined)} proofSection={proofSection} proofRevealSeq={proofRevealSeq} agents={agents} loadAgents={loadAgents}
+        onClearGoneCite={() => setGoneCite(undefined)} proofSection={proofSection} proofTabSection={proofTabSection} proofRevealSeq={proofRevealSeq} openProofKeys={openProofKeys} proofOutputs={proofOutputs} agents={agents} loadAgents={loadAgents}
         changesLoad={changesLoad} changesInitial={changesInitial} markProof={markProof} tell={tell} onRestore={onRestore}
         navigate={navigate} onSelectTaskForQuest={selectTask} onSwitchTab={switchTab} onTry={handleTry} />
     )
