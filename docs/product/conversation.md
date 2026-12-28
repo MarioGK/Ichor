@@ -10,6 +10,8 @@ For a private discussion before committing to work, tap [Plan first](planning.md
 
 In ordinary God chat, ask in your own words. The God can find a [control](capabilities.md), explain its choices and compare the saved value with what actually applies. Questions and quoted examples change nothing.
 
+In private chat, the God looks up only controls you can see in the current workspace. If Ichor cannot validate the input format for one setting, the God cannot offer that change. Other permitted settings and suggestions still work. If Ichor cannot verify your access to the workspace, discovery returns no controls, suggestions or private values. Check your sign-in and workspace before trying again. See the [control catalog](../../src/admin/mcp-catalog.ts) and [catalog checks](../../deploy/tests/ichor-mcp-catalog.ts).
+
 | Ask or say | What to expect |
 | --- | --- |
 | “Please mute the sounds on this phone” | In private chat, the phone must report that sounds are off before you see a verified receipt. Other devices keep their settings. |
@@ -210,7 +212,15 @@ When a pickup is blocked, the to-do stays open and visible in the list without a
 
 ## Multiple repositories in one workspace
 
-The global owner can attach up to 12 additional repositories under **Settings → Name and repository → Additional repositories** ([`ReposSection`](../../src/web/settings/repos.tsx), validated by [`projectChange`](../../src/project-change.ts)). When a workspace has multiple repositories, the God receives the full repository list — names, URLs, main branches and local checkout paths (`~/ichor/projects/<id>--<repo-id>`) — on its first turn and immediately on the next delta turn whenever repositories change ([`buildTurn`](../../src/god/prompt.ts)). Members never see private repository URLs or additional repository settings ([`member.ts`](../../src/member.ts), [`rights.ts`](../../src/rights.ts)). See the [multi-repo checks](../../deploy/tests/multi-repo.ts). Crashes, scans and restarts reuse the same wake and quest, so work is not duplicated. Pickups stay idle in manual-only mode and on archived workspaces.
+Under **Settings → Name and repository**, [Repository](capabilities.md#setting.god.general.url) is the primary Git address. Only the global owner can change it or manage [Additional repositories](capabilities.md#setting.god.general.repos). The additional list holds up to 12 other repositories. Changing it replaces the whole list and leaves the primary address alone.
+
+In **Private administration**, check the workspace and compare the saved list with the complete list Ichor would save. For example, if the list is empty and you supply only `https://example.org/docs.git`, the preview shows one entry with the derived name `docs` and default branch `main`. Check that every repository you want to keep is still present. If an address duplicates another repository (including the primary one) or contains embedded credentials, Ichor rejects the change and keeps the saved list.
+
+Tap **Confirm** only if the preview matches your intent. Ichor reads the saved list back before issuing a verified private receipt. Use **View setting** to check it. **Undo** restores and verifies the previous list only if you still have access and the saved revision matches. If someone has edited it since, [review the current list](recovery.md#verify-an-administrative-change) before requesting another change.
+
+See the [Settings editor](../../src/web/settings/repos.tsx), [repository validation and defaults](../../src/project-change.ts), [workspace preview](../../src/capabilities/workspace.ts), [save and verification](../../src/admin/workspace.ts) and [writer checks](../../deploy/tests/admin-writers.ts).
+
+When a workspace has multiple repositories, the God receives the full repository list — names, URLs, main branches and local checkout paths (`~/ichor/projects/<id>--<repo-id>`) — on its first turn and immediately on the next delta turn whenever repositories change ([`buildTurn`](../../src/god/prompt.ts)). Members never see private repository URLs or additional repository settings ([`member.ts`](../../src/member.ts), [`rights.ts`](../../src/rights.ts)). See the [multi-repo checks](../../deploy/tests/multi-repo.ts). Crashes, scans and restarts reuse the same wake and quest, so work is not duplicated. Pickups stay idle in manual-only mode and on archived workspaces.
 
 The list, its wake messages and pickup questions are owner-only. Members and guests never see them, and private to-do or original wording stays out of member views. See [to-do pickup and recovery](../../src/todos.ts), [priority on a free God turn](../../src/god/start.ts), [quest links and approval holds](../../src/god/apply-quests.ts), [pickup checks](../../deploy/tests/todo-pickup.ts), [priority and restart checks](../../deploy/tests/god-todo-priority.ts) and [quest reuse checks](../../deploy/tests/todo-pickup-work.ts).
 
