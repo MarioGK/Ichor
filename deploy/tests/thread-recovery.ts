@@ -163,6 +163,7 @@ for (const state of ["done", "failed"] as const) {
 // The restored owner thread still looks quiet on the next pass.
 const attempts: string[] = []
 byAgent.run = async (_, script, env) => {
+  if (env.FAST_INVENTORY) return failure
   if (script.includes("thread list")) return success(JSON.stringify([owner]))
   if (script.includes("thread show")) return success(JSON.stringify({ thread: owner }))
   if (env.MODE === "other") return success("@done")

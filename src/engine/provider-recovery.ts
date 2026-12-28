@@ -1,6 +1,9 @@
 import { openQuestionForThread, unheard, unsentAnswerForThread } from "../ask.ts"
 import { canCarryWords, effectiveHeard } from "../ask-run.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
+import { overloaded } from "../model-capacity.ts"
+import { spent } from "../models.ts"
+import { limitModelOf } from "../small.ts"
 import { confirmWrite, get, newId, save, taskForQuest } from "../store.ts"
 import { stepIsHeld } from "../stuck.ts"
 import { sleepingCopy } from "../worker-backup.ts"
@@ -40,7 +43,7 @@ function store(t: KeptTask, providerRecovery: Recovery) {
   return save("task", { ...t, providerRecovery } as KeptTask) as KeptTask
 }
 
-export function quotaWait(p: Project, q: Kept, t: KeptTask, why: string, retryAt?: number, rolling = false) {
+export function quotaWait(p: Project, q: Kept, t: KeptTask, why: string, retryAt?: number, rolling = false, signal?: ProviderSignal) {
   if (!current(p, q, t) || !t.run) return
   const old = t.providerRecovery
   if (old && (old.stop || old.phase !== "waiting" || old.thread !== t.run.thread || old.started !== t.run.started))
@@ -49,10 +52,33 @@ export function quotaWait(p: Project, q: Kept, t: KeptTask, why: string, retryAt
     const deadline = new Date(retryAt).toISOString()
     if (!why.includes(deadline)) why += ` Retry at ${deadline}.`
   }
-  if (old?.thread === t.run.thread && old.phase === "waiting" && old.why === why && old.retryAt === retryAt && !!old.rolling === rolling)
-    return wait(q, why, t.id)
-  store(t, { attempts: old?.attempts ?? 0, phase: "waiting", why, retryAt, rolling, providerRetryAt: retryAt, providerWhy: why, thread: t.run.thread, started: t.run.started })
+  const now = Date.now()
+  // Stop pick() from dispatching concurrent quests into the same 429'd or exhausted model.
+  if (signal?.kind === "quota") {
+    const model = limitModelOf(t.run)
+    if (signal.failureClass === "usage_limit") {
+      spent(model, retryAt && retryAt > now ? `resets at ${new Date(retryAt).toISOString()}` : "You hit your usage limit.")
+    } else if (signal.reason === "HTTP 429") {
+      const hasReset = !!retryAt && retryAt > now && (!signal.retryDelayMs || Math.abs(retryAt - (signal.at + signal.retryDelayMs)) > 2_000)
+      if (hasReset) spent(model, `resets at ${new Date(retryAt).toISOString()}`)
+      else overloaded(model)
+    } else if (retryAt && retryAt > now) {
+      spent(model, `resets at ${new Date(retryAt).toISOString()}`)
+    }
+  }
+  const unchangedWait = old?.thread === t.run.thread && old.phase === "waiting" && old.why === why && old.retryAt === retryAt && !!old.rolling === rolling
+  if (!unchangedWait) {
+    store(t, { attempts: old?.attempts ?? 0, phase: "waiting", why, retryAt, rolling, providerRetryAt: retryAt, providerWhy: why, thread: t.run.thread, started: t.run.started })
+  }
+  const prevLast = fresh(q)?.events?.at(-1)
   wait(q, why, t.id)
+  const latest = fresh(q)
+  const last = latest?.events?.at(-1)
+  if (latest && last && last !== prevLast && last.what === "waits" && (!last.model || !last.server)) {
+    const events = [...(latest.events ?? [])]
+    events[events.length - 1] = { ...last, model: t.run.model, server: t.run.server }
+    save("quest", { ...latest, events })
+  }
 }
 
 /** The task snapshot is the in-process compare-and-set. Only a confirmed claim

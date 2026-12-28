@@ -128,4 +128,84 @@ try {
   assert.equal(quest().wait?.key, "server:full")
   assert.match(visible(), /free server/)
   console.log("With no launch pending and no memory left,", visible())
+
+  // In-flight cliStart() (dispatching) must not stamp worker:checking; non-dispatching workerStart must.
+  server(12)
+  const { spyOn } = await import("bun:test")
+  const t3 = await import("../../src/t3.ts")
+  const { agent, isDispatching } = await import("../../src/engine/threads.ts")
+  const { recoverWorker } = await import("../../src/engine/worker-start.ts")
+  const liveQ: Kept = save("quest", { ...q, id: "q-dispatch", n: 21, state: "planning", leader: undefined, wait: undefined, why: undefined, events: [] } as Kept)
+  const key = attemptKey(liveQ)
+  const entered = Promise.withResolvers<void>()
+  const startedGate = Promise.withResolvers<never>()
+  const startSpy = spyOn(t3, "start").mockImplementation(async (_s, _p, opts) => {
+    await opts.beforeSubmit?.()
+    assert.equal(isDispatching(key), true)
+    waitsTick()
+    assert.equal(get("quest", liveQ.id)?.wait, undefined, "in-flight dispatching must not stamp worker:checking")
+    entered.resolve()
+    return startedGate.promise
+  })
+  const launching = agent(p, "leader", liveQ.id, {
+    title: "[Q21][LEADER] Plan", base: "origin/main", branch: "ichor/q21-plan-1",
+    message: () => "plan",
+  })
+  await entered.promise
+  startedGate.reject(new t3.WorkerStartUnknown("lost reply"))
+  const launchResult = await launching
+  startSpy.mockRestore()
+  assert.equal(isDispatching(key), false)
+  assert.equal("wait" in launchResult && launchResult.wait, checking(s.id).wait)
+  waitsTick()
+  assert.equal(get("quest", liveQ.id)?.wait?.key, "worker:checking", "non-dispatching workerStart must stamp worker:checking")
+  console.log("In-flight dispatching suppressed spurious worker:checking; non-dispatching workerStart stamped it.")
+
+  // Repeated undefined lookups in recoverWorker() must back off (2s -> 5s -> 15s -> 30s -> 60s) and reset on token change.
+  const realNow = Date.now
+  const realWarn = console.warn
+  const warnings: string[] = []
+  let fakeNow = 1_700_000_000_000
+  let listCalls = 0
+  Date.now = () => fakeNow
+  console.warn = (...args: unknown[]) => { warnings.push(args.join(" ")) }
+  try {
+    const findSpy = spyOn(t3, "findWorkerStart").mockImplementation(async () => { listCalls++; return undefined })
+    try {
+      const ws = (get("quest", liveQ.id) as Kept).workerStart!
+      await recoverWorker(p, get("quest", liveQ.id) as Kept, ws)
+      assert.equal(listCalls, 1)
+      assert.equal(warnings.length, 1)
+      fakeNow += 1_500
+      await recoverWorker(p, get("quest", liveQ.id) as Kept, ws)
+      assert.equal(listCalls, 1, "must back off during 2s step")
+      fakeNow += 500
+      await recoverWorker(p, get("quest", liveQ.id) as Kept, ws)
+      assert.equal(listCalls, 2, "must retry at 2s")
+      assert.equal(warnings.length, 2)
+      fakeNow += 4_999
+      await recoverWorker(p, get("quest", liveQ.id) as Kept, ws)
+      assert.equal(listCalls, 2, "must back off during 5s step")
+      fakeNow += 1
+      await recoverWorker(p, get("quest", liveQ.id) as Kept, ws)
+      assert.equal(listCalls, 3, "must retry at 5s")
+      assert.equal(warnings.length, 3)
+      // Token change resets backoff immediately.
+      const ws2 = { ...ws, token: "new-token" }
+      save("quest", { ...get("quest", liveQ.id)!, workerStart: ws2 } as Kept)
+      await recoverWorker(p, get("quest", liveQ.id) as Kept, ws2)
+      assert.equal(listCalls, 4, "token change must reset backoff")
+      // Returning null clears backoff.
+      findSpy.mockImplementationOnce(async () => { listCalls++; return null })
+      fakeNow += 2_000
+      await recoverWorker(p, get("quest", liveQ.id) as Kept, ws2)
+      assert.equal(listCalls, 5)
+    } finally {
+      findSpy.mockRestore()
+    }
+  } finally {
+    Date.now = realNow
+    console.warn = realWarn
+  }
+  console.log("Repeated undefined lookups backed off (2s -> 5s), logged once per step, and reset on token change.")
 } finally { rmSync(home, { recursive: true, force: true }) }
