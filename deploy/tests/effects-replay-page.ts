@@ -261,8 +261,15 @@ async function run(page: Page, width: number, chat: boolean) {
     await count(5)
     await page.waitFor(idle, { timeout: 12_000 })
 
-    // Live arrival after drain finishes
+    // Unlike replay, a live review needs a visible card. On phones the row
+    // can be below the fold or move when the board regroups it.
+    const centerReview = () => page.eval(`document.querySelector('.gb-row[data-quest="q4"]').scrollIntoView({block:"center",behavior:"instant"})`)
+    if (!chat) await centerReview()
     change(4, "judging")
+    if (!chat) {
+      await page.waitFor(`!!document.querySelector('.gb-row[data-quest="q4"][data-state="judging"]')`, { interval: 15, label: label + " live review row" })
+      await centerReview()
+    }
     await page.waitFor(`starts.some(s => s.questId === "q4" && s.name === "judge")`, { timeout: 5000, label: "live arrival" })
     await page.waitFor(idle, { timeout: 6000 })
 
