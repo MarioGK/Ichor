@@ -203,7 +203,7 @@ const { openStore, all, get, save, confirmWrite, settled } = await import("../..
 const { byAgent } = await import("../../src/servers.ts")
 const { taskStep } = await import("../../src/engine/part.ts")
 const { attemptKey } = await import("../../src/engine/worker-start.ts")
-const { pickupHold } = await import("../../src/engine/parked-pickup.ts")
+const { pickupHold, workerRepairs } = await import("../../src/engine/parked-pickup.ts")
 const { taskWaits } = await import("../../src/engine/waits.ts")
 const { spyOn } = await import("bun:test")
 const t3 = await import("../../src/t3.ts")
@@ -216,10 +216,13 @@ const claim = t.providerRecovery
 const previous = readFileSync(home + "/prior", "utf8")
 assert.notEqual(previous, attemptKey(q, t))
 if (phase === "priorBudget") {
-  // Two earlier recoveries plus the durable reservation. Resume changed both
-  // starts and tries, so matching only the current key would allow a fourth.
+  // Two prior charges still allow the already reserved third attempt.
   assert.equal(claim?.attempts, 1)
-  save("task", { ...t, workerRepairs: { key: previous, count: 2 } } as KeptTask)
+  const reserved = { ...t, workerRepairs: { key: previous, count: 2 } }
+  assert.equal(workerRepairs(q, reserved), 2, "Multi-turn resume lost the two prior charges")
+  assert.equal(pickupHold(q, reserved), undefined, "The reserved third attempt is still available")
+  // With all three spent before resume, no new reservation may be made.
+  save("task", { ...t, providerRecovery: undefined, workerRepairs: { key: previous, count: 3 } } as KeptTask)
 }
 if (phase === "staleClaim") save("task", { ...t, providerRecovery: { ...claim!, token: undefined } } as KeptTask)
 if (phase === "legacy") save("task", { ...t, failedRepair: undefined, repairEvidence: undefined,
@@ -284,7 +287,10 @@ spyOn(t3, "start").mockImplementation(async (s, _, x) => {
 await Promise.all(Array.from({ length: 4 }, () => taskStep(q.id, id)))
 if (["claim", "publish", "lost"].includes(phase))
   assert.fail(read().providerRecovery?.why || taskWaits.get(id)?.wait || "Did not reach " + phase)
-if (phase === "priorBudget") assert.ok(priorHold, "Multi-turn resume lost two prior attempts plus its reserved third attempt")
+if (phase === "priorBudget") {
+  assert.ok(priorHold && priorHold.owner, "Three prior charges must block a fourth attempt")
+  assert.equal(read().providerRecovery, undefined)
+}
 if (phase === "inventory") assert.ok(inventories >= 2)
 if (phase === "absent" || phase === "adopt") assert.ok(probes > 0)
 if (["sourceRef", "pickupRef", "replaceToken"].includes(phase)) assert.ok(raced, phase)
