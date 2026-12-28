@@ -13,6 +13,7 @@ import { attachDropped, attachPicked, ComposerNotes, FolderButton, mergeNotes, t
 import { attachActive, startAttach, type AttachFile } from "./attach.ts"
 import { fromOutboxFiles, parseTrayFiles, planIncoming, serializeTrayFiles, toStoredFiles } from "./chip.tsx"
 import { addCite, clearCites, ComposerCites, getDraftCites, OutboxCites, registerComposerFocus, replaceCites, useDraftCites } from "./cite.tsx"
+import { localChatSend } from "./game/chat/arrivals.ts"
 import { Dictation, notifySent, sendWhenSpoken, type RecordingMeta } from "./dictation.tsx"
 import { openGodQuestion, questionVersion } from "./decisions.ts"
 import { holds, liveSnapshot, onLive, useLiveStore, useProject, type State } from "./live.ts"
@@ -515,6 +516,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       endAnswer(replyKeyRef.current)
       replyKeyRef.current = undefined
     }
+    localChatSend(chat)
     notifySent(chat, text)
     // The previews of the browser end here; a file that comes back shows from the server.
     for (const f of now.files) if (f.preview) URL.revokeObjectURL(f.preview)

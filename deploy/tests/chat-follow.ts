@@ -1,7 +1,7 @@
 /** bun deploy/tests/chat-follow.ts — production chat against a private, replayable live feed. */
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { bundleWeb } from "../../src/bundle.ts"
 import type { Message, Quest, User } from "../../src/types.ts"
@@ -35,12 +35,14 @@ function row(n: number): Message {
 
 function fixture() {
   const history = Array.from({ length: 319 }, (_, i) => row(i))
+  history[100]!.re = { message: "m10", project: project.id, from: "god", text: row(10).text }
   const messages: Message[] = [
     ...history.slice(20),
     { ...row(319), asks: true, question: "title", quest: quest.id, text: "What title should I use?" },
   ]
   const looks: number[] = []
   let connections = 0
+  let quoteRequests = 0
   let send: (data: object) => void = () => { throw new Error("No live connection") }
   let disconnect: () => void = () => { throw new Error("No live connection") }
   function append(doc: Message) {
@@ -64,15 +66,21 @@ function fixture() {
         connections++
         send = data => { socket.send(JSON.stringify(data)) }
         disconnect = () => socket.close()
-        send({ hello: "fixture", me: owner, docs: { project: [project], user: [owner], quest: [quest], message: messages } })
+        send({ hello: "fixture", me: owner, docs: { project: [project], user: [owner], quest: [quest], message: messages.slice(-300) } })
       },
       message(socket, raw) {
         if (String(raw) === "?") return void socket.send("{}")
         const req = JSON.parse(String(raw))
         if (req.order === "look") looks.push(req.at)
         if (req.order === "older") {
+          if (req.to === "m10" && ++quoteRequests === 1) {
+            // Interrupt a real pending quote. The new snapshot also includes
+            // a send from the same account on a different device.
+            messages.push({ ...row(320.5), id: "remote", from: "you", by: owner.id, text: "Other device" })
+            disconnect()
+            return
+          }
           const older = history.filter(m => m.at < req.before)
-          messages.unshift(...older)
           send({ older })
         }
         if (req.order === "say") {
@@ -84,8 +92,8 @@ function fixture() {
   })
   return {
     url: "http://127.0.0.1:" + server.port + "/" + route,
-    append, looks, send: (data: object) => send(data), disconnect: () => disconnect(),
-    connections: () => connections, close: () => server.stop(true),
+    append, looks, send: (data: object) => send(data), replay: (doc: Message) => { messages.push(doc); disconnect() },
+    connections: () => connections, quoteRequests: () => quoteRequests, close: () => server.stop(true),
   }
 }
 
@@ -128,15 +136,163 @@ async function measure(page: PageHandle, label: string, target?: string) {
   return m
 }
 
-async function browse(page: PageHandle, id: string) {
+async function browse(page: PageHandle, id: string, backlog = true) {
   await page.eval(`(() => {
     const b = ${box}, row = b.querySelector('[data-msg="${id}"]')
     b.dispatchEvent(innerWidth < 600 ? Object.assign(new Event("touchmove", { bubbles: true }), { touches: [{ clientX: 100, clientY: 240 }] }) :
       new WheelEvent("wheel", { bubbles: true, deltaY: -500 }))
     b.scrollTop = row.dataset.msg === "m20" ? 0 : b.scrollTop + row.getBoundingClientRect().top - b.getBoundingClientRect().top + 6
   })()`)
-  await page.waitFor('document.querySelector(".gchat .fresh[data-unread]")', "browsing with unread backlog")
+  await page.waitFor(backlog ? 'document.querySelector(".gchat .fresh[data-unread]")' : 'document.querySelector(".gchat .fresh")', "browsing")
   return measure(page, "browse", id)
+}
+
+const capture = process.argv.find(arg => arg.startsWith("--capture="))?.slice(10)
+if (capture) assert(["before", "after"].includes(capture))
+const drift: string[] = []
+
+async function reading(page: PageHandle, feed: ReturnType<typeof fixture>) {
+  const width = await page.eval<number>("innerWidth")
+  const field = 'document.querySelector(".gchat .say textarea")'
+  const draft = "Keep my report draft"
+  const shot = async (stage: string) => {
+    if (!capture || !page.screenshot) return
+    const dir = join(homedir(), "ichor/shots/chat-follow", capture)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, width + "-" + stage + ".png"), await page.screenshot())
+  }
+  const setDraft = async () => {
+    await page.eval(`(() => {
+      const t = ${field}
+      t.focus({ preventScroll: true })
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(t, "${draft}")
+      t.dispatchEvent(new Event("input", { bubbles: true }))
+      t.setSelectionRange(5, 14, "backward")
+    })()`)
+    await settle(page)
+  }
+  const rowShown = (n: number) => `${box}.querySelector('[data-msg="m${n}"]')`
+  const check = async (stage: string, id: string, top: number, count: number) => {
+    await settle(page)
+    const state = await page.eval(`(() => {
+      const b = ${box}, t = ${field}, r = b.querySelector('[data-msg="${id}"]')
+      const ids = [...b.querySelectorAll("[data-msg]")].map(el => el.dataset.msg)
+      return {
+        id: r?.dataset.msg, top: r && r.getBoundingClientRect().top - b.getBoundingClientRect().top,
+        gap: b.scrollHeight - b.clientHeight - b.scrollTop, rows: ids.length, unique: new Set(ids).size,
+        count: document.querySelector(".fresh-count")?.textContent, divider: ${unread},
+        draft: t.value, selection: [t.selectionStart, t.selectionEnd, t.selectionDirection]
+      }
+    })()`)
+    const info = JSON.stringify({ width, stage, top, count, actual: state, connections: feed.connections(), mark, looks: feed.looks })
+    console.log(page.engine, info)
+    await shot(stage)
+    assert.equal(state.rows, state.unique, info)
+    assert.equal(state.draft, draft, info)
+    assert.deepEqual(state.selection, [5, 14, "backward"], info)
+    assert(state.divider && feed.looks.every(n => n <= mark), info)
+    // Collect each old-code failure so the same run can show all three widths.
+    if (state.id !== id || Math.abs(state.top - top) > 2 || state.gap <= 2 || state.count !== count + " new") drift.push(info)
+  }
+
+  await setDraft()
+  const plain = await browse(page, "m100")
+  await check("browsing", "m100", plain.top, 169)
+  feed.append(row(320))
+  await page.waitFor(rowShown(320), "incoming message")
+  await check("incoming", "m100", plain.top, 170)
+  if (!await page.eval('Boolean(document.querySelector(".fresh"))')) await browse(page, "m100")
+  const openQuote = `${rowShown(100)}.querySelector(".reply-quote-btn").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }))`
+  await page.eval(openQuote)
+  await page.waitFor(`${box}.querySelector('[data-msg="remote"]') && !document.querySelector('.jump-notice[data-kind="loading"]')`, "pending quote replay")
+  await settle(page)
+  console.log(page.engine, width, "pending quote", { connections: feed.connections(), requests: feed.quoteRequests() })
+  if (feed.quoteRequests() !== 2 || !await page.eval(`Boolean(${rowShown(10)})`)) {
+    drift.push(width + " pending quote lost on reconnect")
+    // Reopen a lost quote to collect the remaining before pictures.
+    await page.eval(openQuote)
+  }
+  await page.waitFor(`${rowShown(10)}?.hasAttribute("data-flash")`, "quote reached older history")
+  const jump = await measure(page, "quoted original", "m10")
+  assert(jump.top >= 0 && jump.bottom <= jump.visibleBottom, "quoted message outside view")
+  await check("quote", "m10", jump.top, 170)
+  await page.eval(`${rowShown(6)}.style.paddingBottom = "140px"`)
+  await check("expanded", "m10", jump.top, 170)
+  feed.append({ ...row(321), from: "you", by: "colleague", text: "Please include the appendix." })
+  await page.waitFor(rowShown(321), "another person's message")
+  await check("reply", "m10", jump.top, 171)
+
+  const key = "appendix"
+  const start = "Here is the appendix."
+  const chunk = " More information.".repeat(100) + " Last detail."
+  feed.send({ saying: { key, at: at(322), project: project.id, text: start } })
+  await page.waitFor('document.querySelector(".gchat-speaking")', "first chunk")
+  await check("first-chunk", "m10", jump.top, 171)
+  feed.send({ saying: { key, from: start.length, text: chunk } })
+  await page.waitFor('document.querySelector(".gchat-speaking")?.textContent.includes("Last detail.")', "growth")
+  await check("growth", "m10", jump.top, 171)
+  feed.append({ ...row(323), turn: at(322), text: start + chunk })
+  feed.send({ saying: { key, end: true } })
+  await page.waitFor(`${rowShown(323)} && !document.querySelector(".gchat-speaking")`, "saved reply")
+  await check("saved", "m10", jump.top, 172)
+
+  const connections = feed.connections()
+  await page.eval(`window.original = ${rowShown(10)}; void 0`)
+  feed.replay(row(324))
+  await page.waitFor(`${rowShown(324)} && ${ready}`, "new socket replayed unseen reply")
+  assert(feed.connections() > connections, "no new socket")
+  if (await page.eval('Boolean(document.querySelector(".fresh"))')) {
+    await page.waitFor(`${rowShown(10)} && !window.original.isConnected`, "older row restored by identity")
+  }
+  await check("replay", "m10", jump.top, 173)
+
+  // Only after recording skipped marks do we explicitly acknowledge the backlog.
+  if (!await page.eval('Boolean(document.querySelector(".fresh"))')) await browse(page, "m100")
+  await page.eval('document.querySelector(".fresh").click()')
+  assert.equal((await measure(page, "button return")).id, "m324")
+  await shot("return")
+  const acknowledged = async (n: number) => {
+    const deadline = Date.now() + 4000
+    while (!feed.looks.includes(at(n)) && Date.now() < deadline) await Bun.sleep(30)
+    console.log(page.engine, width, "after deliberate return", n, feed.looks)
+    assert(feed.looks.includes(at(n)), "return did not acknowledge m" + n)
+  }
+  await acknowledged(324)
+
+  for (const n of [325, 328]) {
+    if (n === 328) {
+      await browse(page, "m100", false)
+      feed.append(row(327))
+      await page.waitFor(rowShown(327), "later arrival")
+      await settle(page)
+      if (await page.eval('Boolean(document.querySelector(".fresh"))')) {
+        assert.equal(await page.eval('document.querySelector(".fresh-count")?.textContent'), "1 new")
+        assert(feed.looks.every(n => n < at(327)), "later arrival acknowledged before scrolling")
+        await page.eval(`(() => {
+          const b = ${box}
+          b.dispatchEvent(innerWidth < 600 ? Object.assign(new Event("touchmove", { bubbles: true }), { touches: [{ clientX: 100, clientY: 100 }] }) :
+            new WheelEvent("wheel", { bubbles: true, deltaY: 500 }))
+          b.scrollTop = b.scrollHeight
+        })()`)
+        await acknowledged(327)
+      } else drift.push(width + " later arrival forced the end")
+      await page.waitFor('!document.querySelector(".fresh")', "manual return")
+      assert.equal((await measure(page, "scroll return")).id, "m327")
+    }
+    const key = "live-" + n
+    feed.send({ saying: { key, at: at(n), project: project.id, text: start } })
+    await page.waitFor('document.querySelector(".gchat-speaking")', "following again")
+    const first = await measure(page, "live start " + n)
+    feed.send({ saying: { key, from: start.length, text: chunk } })
+    await page.waitFor('document.querySelector(".gchat-speaking")?.textContent.includes("Last detail.")', "live growth")
+    const grown = await measure(page, "live growth " + n)
+    assert(grown.height > first.height + 50)
+    await shot(key)
+    feed.append({ ...row(n + 1), turn: at(n), text: start + chunk })
+    feed.send({ saying: { key, end: true } })
+    await page.waitFor(`${rowShown(n + 1)} && !document.querySelector(".gchat-speaking")`, "live completion")
+    await measure(page, "live saved " + n)
+  }
 }
 
 async function follow(page: PageHandle, feed: ReturnType<typeof fixture>) {
@@ -162,17 +318,6 @@ async function follow(page: PageHandle, feed: ReturnType<typeof fixture>) {
   await page.eval(`${box}.querySelector('[data-msg="m80"]').style.paddingBottom = "175px"`)
   const resized = await measure(page, "expanded above reader", "m100")
   assert(resized.scrollHeight > reading.scrollHeight + 150 && Math.abs(resized.top - reading.top) <= 2, "lost reading anchor")
-
-  feed.append({ ...row(320), re: { message: "m70", project: project.id, from: "god", text: row(70).text } })
-  await page.waitFor(`${box}.querySelector('[data-msg="m320"] .reply-quote-btn')`, "incoming quote")
-  await end("incoming while browsing", "m320")
-  await page.eval(`${box}.querySelector(".reply-quote-btn").click()`)
-  await page.waitFor(`${box}.querySelector('[data-msg="m70"][data-flash]')`, "quote reached original")
-  const jump = await measure(page, "quoted original", "m70")
-  assert(jump.top >= 0 && jump.bottom <= jump.visibleBottom, "quoted message outside view")
-  await page.eval(`${box}.querySelector('[data-msg="m60"]').style.paddingBottom = "140px"`)
-  const anchored = await measure(page, "quoted original after expansion", "m70")
-  assert(Math.abs(anchored.top - jump.top) <= 2, "jump drifted")
 
   await browse(page, "m95")
   await page.eval(`(() => {
@@ -215,13 +360,6 @@ async function follow(page: PageHandle, feed: ReturnType<typeof fixture>) {
   const expanded = await end("delayed expansion", "m323")
   assert(Math.abs(expanded.height - saved.height) <= 2, "reply did not regain its full height")
 
-  await browse(page, "m90")
-  const connections = feed.connections()
-  feed.disconnect()
-  await page.waitFor(`!${box}.closest(".scroller").querySelector(".fresh") && ${ready}`, "reconnect replay")
-  assert(feed.connections() > connections, "no new socket")
-  await end("reconnected", "m323")
-  assert.equal(await page.eval(`${box}.querySelectorAll('[data-msg="m323"]').length`), 1)
   assert(feed.looks.every(n => n <= mark), "skipped unread messages acknowledged: " + feed.looks)
   console.log("unread m151 preserved, look orders", feed.looks)
 }
@@ -230,7 +368,7 @@ const widths = [360, 390, 1440] as const
 
 async function runWidth(browser: ChromiumBrowser | WebKitBrowser, width: number) {
   // Fresh contexts restore the identical question, composer, history and viewport before each helper.
-  for (const check of [follow, checkChatKeyboard, checkChatAnswer]) {
+  for (const check of [reading, follow, checkChatKeyboard, checkChatAnswer]) {
     const page = await browser.newPage({ ignoreHttpErrors: true })
     const feed = fixture()
     try {
@@ -280,3 +418,5 @@ try {
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }
+
+assert.deepEqual(drift, [], "passive updates changed reading position or count: " + drift.join("\n"))
