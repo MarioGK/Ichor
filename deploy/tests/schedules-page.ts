@@ -1237,6 +1237,8 @@ try {
               await handle.setViewport(w, h, "dark", false, mobile)
               await handle.setCookie("ichor", srvMixed.ownerToken, srvMixed.url)
               await handle.navigate(`${srvMixed.url}/#schedules`)
+              // WebKit navigation reapplies fixed layout even for desktop pages.
+              if (!mobile) await handle.setViewport(w, h, "dark", false, false)
               await verifyMixed(handle.eval, handle.waitFor, w, "webkit", srvMixed.ts)
             } finally {
               srvMixed.app.kill("SIGTERM")

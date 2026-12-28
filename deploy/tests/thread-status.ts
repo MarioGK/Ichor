@@ -6,7 +6,9 @@ import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { resolve } from "node:path"
 import type { Project, Routine, Schedule } from "../../src/types.ts"
-import { projectThreadHistory, scheduleStatus, type ThreadRoutine } from "../../src/web/schedule-status.ts"
+import type { ThreadRoutine } from "../../src/web/schedule-status.ts"
+
+const { scheduleStatus, projectThreadHistory } = await import("../../src/web/schedule-status.ts")
 
 const REPO = resolve(import.meta.dir, "../..")
 const base = Date.UTC(2026, 11, 27, 17, 0)
@@ -25,7 +27,33 @@ function run(id: string, overrides: Partial<ThreadRoutine> = {}): ThreadRoutine 
   return { id, project: "", kind: "threads", state: "interrupted", at: base, ...overrides }
 }
 
-// 1. Update pause awaiting retry (including deploy pause past normal retryLimit).
+// 1. Active recovery even at restartAttempt === 0 (via resumes or threadProgress.root).
+{
+  const schedule = activeSchedule()
+  const prev = run("prev-0", { at: min(0), ended: min(1), pausedForDeploy: true, retryAt: min(5), restartAttempt: 0 })
+  const active = run("rec-0", {
+    at: min(5),
+    state: "running",
+    restartAttempt: 0,
+    resumes: "prev-0",
+    threadProgress: { root: "prev-0", completed: ["t-1"] },
+  })
+  // Exercise the original schedule API before using the new history projection.
+  const st = scheduleStatus("threads", schedule, [prev, active], [])
+  assert.equal(st.running, true)
+  assert.equal(st.failed, false, "An active cleanup resuming after an update must not show as failed")
+  assert.equal(st.recovering, true)
+
+  const proj = projectThreadHistory([prev, active], schedule, [])
+  assert.equal(proj.byId.get("prev-0")?.status, "superseded")
+  assert.equal(proj.byId.get("prev-0")?.supersededBy, "rec-0")
+  assert.equal(proj.byId.get("prev-0")?.retryAt, undefined)
+  assert.equal(proj.byId.get("rec-0")?.status, "recovering")
+  assert.equal(proj.summary.recovering, 1)
+  assert.equal(proj.summary.superseded, 1)
+}
+
+// 2. Update pause awaiting retry (including deploy pause past normal retryLimit).
 {
   const schedule = activeSchedule({ last: min(10) })
   const r0 = run("upd-0", {
@@ -56,31 +84,6 @@ function run(id: string, overrides: Partial<ThreadRoutine> = {}): ThreadRoutine 
   const proj3 = projectThreadHistory([r3Deploy], schedule, [])
   assert.equal(proj3.byId.get("upd-3")?.status, "paused_for_update")
   assert.equal(proj3.byId.get("upd-3")?.retryAt, min(25))
-}
-
-// 2. Active recovery even at restartAttempt === 0 (via resumes or threadProgress.root).
-{
-  const schedule = activeSchedule()
-  const prev = run("prev-0", { at: min(0), ended: min(1), pausedForDeploy: true, retryAt: min(5), restartAttempt: 0 })
-  const active = run("rec-0", {
-    at: min(5),
-    state: "running",
-    restartAttempt: 0,
-    resumes: "prev-0",
-    threadProgress: { root: "prev-0", completed: ["t-1"] },
-  })
-  const proj = projectThreadHistory([prev, active], schedule, [])
-  assert.equal(proj.byId.get("prev-0")?.status, "superseded")
-  assert.equal(proj.byId.get("prev-0")?.supersededBy, "rec-0")
-  assert.equal(proj.byId.get("prev-0")?.retryAt, undefined)
-  assert.equal(proj.byId.get("rec-0")?.status, "recovering")
-  assert.equal(proj.summary.recovering, 1)
-  assert.equal(proj.summary.superseded, 1)
-
-  const st = scheduleStatus("threads", schedule, [prev, active], [])
-  assert.equal(st.running, true)
-  assert.equal(st.recovering, true)
-  assert.equal(st.failed, false)
 }
 
 // 3. Confirmed recovered interruption via exact `resumes` chain (multi-hop, even if final is manual).
