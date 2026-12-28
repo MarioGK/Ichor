@@ -100,23 +100,39 @@ function resolveCandidates(explicit?: readonly string[]): string[] {
   return out
 }
 
-function probeEnv(): Record<string, string> {
+export function webKitEnv(): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined) env[k] = v
   }
+  let store: string[] = []
+  if (existsSync("/nix/store")) {
+    try { store = readdirSync("/nix/store") } catch {}
+  }
+  // Playwright's WPE launcher replaces LD_LIBRARY_PATH. On NixOS the
+  // controller library can be installed outside nix-ld's default search path.
+  const lib = "/run/current-system/sw/share/nix-ld/lib"
+  if (existsSync(join(lib, "ld.so"))) {
+    const paths = new Set([...(env.NIX_LD_LIBRARY_PATH || "").split(":").filter(Boolean), lib])
+    const soname = "libmanette-0.2.so.0"
+    if (![...paths].some(dir => existsSync(join(dir, soname)))) {
+      const pkg = store.find(name =>
+        name.includes("-libmanette-") && existsSync(join("/nix/store", name, "lib", soname)))
+      if (pkg) {
+        paths.add(join("/nix/store", pkg, "lib"))
+        env.NIX_LD ||= join(lib, "ld.so")
+        env.NIX_LD_LIBRARY_PATH = [...paths].join(":")
+      }
+    }
+  }
   // Under stripped test environments (e.g. deploy/tests.ts on NixOS), WPE WebKit needs Mesa's EGL vendor JSON.
   if (!env.__EGL_VENDOR_LIBRARY_FILENAMES) {
     const eglCandidates = ["/run/opengl-driver/share/glvnd/egl_vendor.d/50_mesa.json"]
-    if (existsSync("/nix/store")) {
-      try {
-        for (const e of readdirSync("/nix/store")) {
-          if (e.includes("-mesa-")) {
-            const p = join("/nix/store", e, "share/glvnd/egl_vendor.d/50_mesa.json")
-            if (existsSync(p)) { eglCandidates.push(p); break }
-          }
-        }
-      } catch {}
+    for (const e of store) {
+      if (e.includes("-mesa-")) {
+        const p = join("/nix/store", e, "share/glvnd/egl_vendor.d/50_mesa.json")
+        if (existsSync(p)) { eglCandidates.push(p); break }
+      }
     }
     const found = eglCandidates.find(p => existsSync(p))
     if (found) env.__EGL_VENDOR_LIBRARY_FILENAMES = found
@@ -192,7 +208,7 @@ function probeWrapper(bin: string): ProbeOutcome {
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
-        env: probeEnv(),
+        env: webKitEnv(),
         timeout: PROBE_SYNC_TIMEOUT_MS,
       },
     )

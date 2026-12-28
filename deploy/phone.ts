@@ -32,7 +32,7 @@ import { PhoneLifecycle, terminate, withPhoneLifecycle } from "./phone-lifecycle
 import { auditMachineGroups, auditServers, betaCgroup, missingServerChecks, type ServerCheck } from "./phone-servers.ts"
 import { measureSheet, type SheetLayout } from "./phone-sheet-layout.ts"
 import { keyboardChecks } from "./phone-transitions.ts"
-import { findWebKit } from "./phone-webkit.ts"
+import { findWebKit, webKitEnv } from "./phone-webkit.ts"
 import { freePort } from "./side.ts"
 
 export const REPO = resolve(import.meta.dir, "..")
@@ -1114,23 +1114,7 @@ export class WebKitBrowser {
 
   static async launch(webkitBin: string, life = new PhoneLifecycle()): Promise<WebKitBrowser> {
     life.check()
-    const env: NodeJS.ProcessEnv = { ...process.env }
-    // Under stripped test environments (e.g. deploy/tests.ts on NixOS), WPE WebKit needs Mesa's EGL vendor JSON.
-    if (!env.__EGL_VENDOR_LIBRARY_FILENAMES) {
-      const eglCandidates = ["/run/opengl-driver/share/glvnd/egl_vendor.d/50_mesa.json"]
-      if (existsSync("/nix/store")) {
-        try {
-          for (const e of readdirSync("/nix/store")) {
-            if (e.includes("-mesa-")) {
-              const p = join("/nix/store", e, "share/glvnd/egl_vendor.d/50_mesa.json")
-              if (existsSync(p)) { eglCandidates.push(p); break }
-            }
-          }
-        } catch {}
-      }
-      const found = eglCandidates.find(p => existsSync(p))
-      if (found) env.__EGL_VENDOR_LIBRARY_FILENAMES = found
-    }
+    const env = webKitEnv()
     // Nix puts playbin and wavparse outside GStreamer's core plugin directory.
     if (webkitBin.startsWith("/nix/store/") && !env.GST_PLUGIN_PATH_1_0 && !env.GST_PLUGIN_PATH) {
       const plugins = readdirSync("/nix/store")
