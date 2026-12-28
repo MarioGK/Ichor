@@ -224,6 +224,7 @@ function clarifyLostReply(p: Project, m: Note) {
 
 // A crash can leave several campaign parts saved before the note closes.
 function closeLinked(m: Note) {
+  if (m.coverage) return false
   const [first, ...rest] = all("quest").filter(q => q.project === m.project && q.notes?.includes(m.id))
   const revised = m.about && get("quest", m.about)
   if (revised && revised.project === m.project && !rest.length && (!first || first.id === revised.id)
