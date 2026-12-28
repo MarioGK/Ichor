@@ -85,6 +85,12 @@ If a choice is stale, open the question again to see what still needs an answer.
 
 See [open requests](../../src/needs.ts), [delivery and answers](../../src/push.ts), [notification taps](../../src/web/sw.js), [worker navigation](../../src/web/worker.ts), [Inbox](../../src/web/game/inbox.tsx), [God questions](../../src/web/game/god-question.tsx), [answer session guard](../../src/web/answer-session.ts), [two-workspace restart checks](../../deploy/tests/push-project.ts), [offline tap checks](../../deploy/tests/notify-page.ts), [Inbox page checks](../../deploy/tests/inbox-page.ts) and [Inbox touch checks](../../deploy/tests/inbox-touch.ts).
 
+## Recover a failed delivery
+
+If a push or deployment fails, the global owner can choose **Recover delivery** on the collapsed [quest card](../../src/web/game/board/quest-card.tsx) in **Quests**. **Lv → Delivery recovery → Recover delivery** still opens the same quest. Check the workspace and quest title, especially when another workspace has the same quest number.
+
+Open **Developer details** (Details) and check the failure and release history in **Timeline**. Confirm whether the commit reached the branch or went live before choosing **Try again**. Opening either link leaves attempts, history, drafts and pending approvals intact. A [release approval](delivery.md#release) still requires its own decision. See the [navigation and access checks](../../deploy/tests/board-delivery-recovery-page.ts).
+
 ## Routine repair decisions
 
 The owner explicitly delegates only routine, clear technical recovery decisions to Ichor. Clear, corroborated transport failures (ECONNRESET, ETIMEDOUT, EAI_AGAIN, ENETUNREACH, ECONNREFUSED, an unavailable server or lost agent) whose exact question asks to retry, continue or fix the same step are handled as a **system repair**; ambiguous questions and protected approvals still reach the owner immediately. A system repair is a continuation of the asking thread, not an owner answer: Ichor never fabricates an owner answer, sets owner attribution or creates an owner receipt, and sends a labelled "System repair instruction from Ichor. No owner answer or approval was given." only after rechecking the current work.
