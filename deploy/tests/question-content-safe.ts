@@ -19,7 +19,7 @@ globalThis.fetch = new Proxy(original, {
 })
 try {
   const mixed = display('<p class="choice">**Speed** or <i>cost</i>?<br>Use <code>1 &lt; 2</code>.</p>')
-  assert.match(mixed, /<p><strong>Speed<\/strong> or <em>cost<\/em>\?<br\s*\/?><code>/)
+  assert.match(mixed, /<p><strong>Speed<\/strong> or <em>cost<\/em>\?<br\s*\/?>Use <code>/)
   assert.ok(mixed.includes("1 &lt; 2"))
   const blocks = display("> Keep *both*\n\n- **Fast**\n- `Cheap`\n\n1. Review\n2. Choose\n\n```js\na < b\n```")
   for (const tag of ["blockquote", "ul", "ol", "li", "em", "strong", "code", "pre"])

@@ -5,28 +5,14 @@ import { useQuests } from "../live.ts"
 import { Icon, State, go, questPath, safeLink, WorkspaceLogo } from "../ui.tsx"
 import { Button, Field } from "./kit.tsx"
 import { QuestionContent } from "./question-content.tsx"
-import { QuestionOptions, type QuestionOption } from "./question-options.tsx"
+import type { QuestionOption } from "../../question-options.ts"
+import { QuestionOptions } from "./question-options.tsx"
 
-export type PlanQuestionChoice = NonNullable<PlanReply["choices"]>[number] & {
-  preview?: QuestionOption["preview"]
-  pros?: string[]
-  cons?: string[]
-}
-
-export type AdaptivePlanReply = PlanReply & {
-  tradeoff?: string
-  multi?: boolean
-  choices?: PlanQuestionChoice[]
-}
+export type PlanQuestionChoice = NonNullable<PlanReply["choices"]>[number]
+export type AdaptivePlanReply = PlanReply
 
 export function toPlanQuestionOptions(choices?: readonly PlanQuestionChoice[]): QuestionOption[] {
-  return (choices ?? []).map(choice => ({
-    label: choice.label,
-    ...(choice.detail !== undefined && { detail: choice.detail }),
-    ...(choice.preview !== undefined && { preview: choice.preview }),
-    ...(choice.pros !== undefined && { pros: choice.pros }),
-    ...(choice.cons !== undefined && { cons: choice.cons }),
-  }))
+  return (choices ?? []).map(({ recommended, ...option }) => option)
 }
 
 export function formatPlanChoices(choices: readonly PlanQuestionChoice[] | undefined, selected: readonly string[]): string {

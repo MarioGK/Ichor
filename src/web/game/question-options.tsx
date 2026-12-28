@@ -1,6 +1,6 @@
 /**
  * Adaptive choice renderer for ordinary questions (src/web/game/question-options.tsx).
- * Picks compact list, local colour preview gallery, or aligned pros/cons comparison
+ * Picks compact list, formatted or colour preview gallery, or aligned pros/cons comparison
  * via questionLayout(options) while preserving plain accessible labels, 44px targets,
  * keyboard focus rings, pressed state, and exact label delivery on pick.
  */
@@ -21,52 +21,15 @@ export type QuestionOptionsProps = {
   onPick: (label: string) => void
 }
 
-type RichOption = QuestionOption & {
-  detail?: string
-  description?: string
-  preview?: unknown
-  color?: unknown
-  colour?: unknown
-  swatch?: unknown
-  pros?: readonly string[]
-  cons?: readonly string[]
-}
-
-const HEX_COLOUR = /^#(?:[\da-f]{3}|[\da-f]{6})$/i
-
-function localSwatch(option: RichOption): string | undefined {
-  for (const candidate of [option.swatch, option.color, option.colour, option.preview]) {
-    if (typeof candidate === "string") {
-      const clean = candidate.trim()
-      if (HEX_COLOUR.test(clean)) return clean
-    }
-  }
-  return undefined
-}
-
-function optionDetail(option: RichOption): string | undefined {
-  const raw = typeof option.detail === "string"
-    ? option.detail
-    : typeof option.description === "string"
-      ? option.description
-      : ""
-  const clean = raw.trim()
-  return clean || undefined
-}
-
-function stringItems(value: readonly string[] | undefined): string[] {
-  if (!Array.isArray(value)) return []
-  return value.filter(item => typeof item === "string" && item.trim().length > 0).map(item => item.trim())
-}
-
 function optionKey(label: string, index: number, counts: Map<string, number>): string {
   return (counts.get(label) ?? 0) > 1 ? `${label}::${index}` : label
 }
 
-function OptionFace({ label, detail, swatch, isSelected, isRecommended }: {
+function OptionFace({ label, detail, swatch, sample, isSelected, isRecommended }: {
   label: string
   detail?: string
   swatch?: string
+  sample?: string
   isSelected: boolean
   isRecommended: boolean
 }) {
@@ -84,6 +47,10 @@ function OptionFace({ label, detail, swatch, isSelected, isRecommended }: {
   )}<span className="gk-btn-label">{isRecommended && <span className="gask-recommended">Recommended</span>}{label}</span>{detail && (
     <span className="gqopt-detail">
       <QuestionContent text={detail} />
+    </span>
+  )}{sample && (
+    <span className="gqopt-sample">
+      <QuestionContent text={sample} />
     </span>
   )}</>
 }
@@ -113,14 +80,9 @@ export function QuestionOptions({ options, multi, selected, recommended, disable
           <span>Pros</span>
           <span>Cons</span>
         </div>
-        {options.map((raw, index) => {
-          const option = raw as RichOption
+        {options.map((option, index) => {
           const isSelected = selected.includes(option.label)
           const isRecommended = recommended !== undefined && option.label === recommended
-          const detail = optionDetail(option)
-          const swatch = localSwatch(option)
-          const pros = stringItems(option.pros)
-          const cons = stringItems(option.cons)
           return (
             <div
               key={optionKey(option.label, index, counts)}
@@ -142,36 +104,17 @@ export function QuestionOptions({ options, multi, selected, recommended, disable
               >
                 <OptionFace
                   label={option.label}
-                  detail={detail}
-                  swatch={swatch}
+                  detail={option.detail}
                   isSelected={isSelected}
                   isRecommended={isRecommended}
                 />
               </button>
-              <div className="gqopt-compare-cell">
-                <span className="gqopt-compare-label" data-kind="pros">Pros</span>
-                {pros.length > 0 ? (
-                  <ul className="gqopt-compare-items">
-                    {pros.map((item, i) => (
-                      <li key={i}><QuestionContent text={item} /></li>
-                    ))}
-                  </ul>
-                ) : (
-                  <span className="gqopt-compare-empty">None listed</span>
-                )}
-              </div>
-              <div className="gqopt-compare-cell">
-                <span className="gqopt-compare-label" data-kind="cons">Cons</span>
-                {cons.length > 0 ? (
-                  <ul className="gqopt-compare-items">
-                    {cons.map((item, i) => (
-                      <li key={i}><QuestionContent text={item} /></li>
-                    ))}
-                  </ul>
-                ) : (
-                  <span className="gqopt-compare-empty">None listed</span>
-                )}
-              </div>
+              {(["pros", "cons"] as const).map(field => (
+                <div key={field} className="gqopt-compare-cell">
+                  <span className="gqopt-compare-label" data-kind={field}>{field === "pros" ? "Pros" : "Cons"}</span>
+                  <div className="gqopt-compare-items"><QuestionContent text={option[field]!} /></div>
+                </div>
+              ))}
             </div>
           )
         })}
@@ -189,12 +132,9 @@ export function QuestionOptions({ options, multi, selected, recommended, disable
       data-layout={layout}
       data-multi={multi || undefined}
     >
-      {options.map((raw, index) => {
-        const option = raw as RichOption
+      {options.map((option, index) => {
         const isSelected = selected.includes(option.label)
         const isRecommended = recommended !== undefined && option.label === recommended
-        const detail = optionDetail(option)
-        const swatch = localSwatch(option)
         return (
           <button
             key={optionKey(option.label, index, counts)}
@@ -210,8 +150,9 @@ export function QuestionOptions({ options, multi, selected, recommended, disable
           >
             <OptionFace
               label={option.label}
-              detail={detail}
-              swatch={swatch}
+              detail={option.detail}
+              swatch={layout === "gallery" && /^#[0-9a-f]{6}$/i.test(option.preview ?? "") ? option.preview : undefined}
+              sample={layout === "gallery" ? option.sample : undefined}
               isSelected={isSelected}
               isRecommended={isRecommended}
             />

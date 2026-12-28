@@ -9,7 +9,7 @@ import { byKey, project } from "../made-up.ts"
 import { startIchor, type IchorApp } from "../page.ts"
 import { ChromiumBrowser, WebKitBrowser, findChromium, findWebKit, type PageHandle } from "../phone.ts"
 import { withPhoneLifecycle } from "../phone-lifecycle.ts"
-import { layouts, script, surfaces, wish } from "./adaptive-fixtures.ts"
+import { layouts, pageWish, script, surfaces } from "./adaptive-fixtures.ts"
 
 const arg = process.argv.indexOf("--engines")
 const engines = arg < 0 ? ["chromium", "webkit"] : (process.argv[arg + 1] ?? "").split(",")
@@ -90,13 +90,13 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
 
   for (let i = 0; i < surfaces.length * layouts.length; i++) {
     const surface = surfaces[Math.floor(i / 3)]!
-    const request = wish(i), f = script(request)
+    const request = pageWish(i), f = script(request)
     const plan = surface === "plan", quest = surface === "quest"
     const marker = "example " + i + "?"
     const route = quest ? "#w/lantern/quest/example" : surface === "inbox" ? "#inbox" : chat
     const root = plan ? node(".brainstorm") :
       `[...document.querySelectorAll('.gask[data-state=open]')].find(e=>e.textContent.includes(${json(marker)}))`
-    const choice = (label: string) => button(root, label)
+    const choice = (label: string) => `(${root}).querySelector(${json('[data-option-btn="' + label + '"]')})`
     const first = choice(f.labels[0]!), last = choice(f.labels.at(-1)!)
     const ready = async (writing = false) => {
       await page.waitFor(`(${root}) && (${last}) && (${writing} || !(${last}).disabled)`, surface + " " + request, 18000)
@@ -141,11 +141,14 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
         window.__phoneErrors.some(e=>e.includes('adaptive-tracker')) ||
         performance.getEntriesByType('resource').some(r=>r.name.includes('adaptive-tracker')) ||
         root.querySelector('iframe,script,img[src*="adaptive-tracker"],[onerror]')) throw Error('Active content')
-      if(![...root.querySelectorAll('strong,b')].some(e=>e.textContent===${json(f.subject)}) ||
-         ![...root.querySelectorAll('em,i')].some(e=>e.textContent==='style')) throw Error('Missing Markdown or HTML')
+      const heading=root.querySelector('.gask-text,.brain-question')
+      if(!heading?.getClientRects().length || !heading.innerText.includes(${json(f.subject)}) ||
+        !heading.innerText.includes('style') || heading.innerText.includes('Fake choice')) throw Error('Hidden or unsafe question')
+      if(![...heading.querySelectorAll('strong,b')].some(e=>e.textContent===${json(f.subject)}) ||
+         ![...heading.querySelectorAll('em,i')].some(e=>e.textContent==='style')) throw Error('Missing Markdown or HTML')
       if(!/recommended|suggested/i.test(root.innerText)) throw Error('Recommendation missing')
       const buttons=[...root.querySelectorAll('button')].filter(e=>e.getClientRects().length)
-      const choices=labels.map(label=>buttons.find(b=>b.textContent.includes(label)))
+      const choices=labels.map(label=>buttons.find(b=>b.dataset.optionBtn===label))
       if(choices.includes(undefined)||new Set(choices).size!==labels.length) throw Error('Incomplete choices')
       if(document.documentElement.scrollWidth>innerWidth+1 || innerWidth!==${width}) throw Error('Viewport overflow')
       for(const b of choices){
@@ -155,14 +158,20 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
       }
       const style=[root,...root.querySelectorAll('*')].map(e=>getComputedStyle(e).backgroundColor)
       const swatch=style.includes('rgb(34, 68, 102)')
-      const samples=choices.map(b=>[...b.querySelectorAll('strong,b')].find(e=>
-        !labels.includes(e.textContent.trim()) && !/suggested|recommended/i.test(e.textContent))?.textContent)
+      const samples=choices.map(b=>[...b.querySelectorAll('.gqopt-sample strong')].find(e=>
+        e.getClientRects().length && b.innerText.includes(e.textContent) && !labels.includes(e.textContent.trim()) && !/suggested|recommended/i.test(e.textContent))?.textContent)
       if(${f.samples} && (swatch || samples.some(s=>!s) || new Set(samples).size!==9 ||
         !samples.includes('Next decision') || !samples.includes('Keep on top') ||
         choices.some(b=>b.querySelector('a,input,button,img,iframe,script,[onclick]'))))
         throw Error('Missing or unsafe formatted Inbox previews: '+JSON.stringify(samples))
       const gallery=swatch || (samples.every(Boolean) && new Set(samples).size===labels.length)
-      const comparison=root.innerText.includes('Shows 2 lines') && root.innerText.includes('Needs 2 pages')
+      const comparison=root.querySelector('[data-layout="comparison"]')!==null
+      if(comparison) choices.forEach((b,i)=>{
+        const cells=[...b.closest('.gqopt-item').querySelectorAll('.gqopt-compare-items')]
+        if(cells.length!==2 || cells.some(c=>!c.getClientRects().length) ||
+          cells[0].innerText.trim()!=='Shows '+(i+2)+' lines' || cells[1].innerText.trim()!=='Needs '+(i+2)+' pages')
+          throw Error('Wrong trade-offs for '+labels[i])
+      })
       if(gallery!==(layout==='gallery') || comparison!==(layout==='comparison')) throw Error('Wrong layout: '+layout)
       ;(${first}).scrollIntoView({behavior:'instant',block:'center'})
     })()`)
@@ -181,7 +190,7 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
       if (plan) assert.equal(planFor()?.turns.length, 1)
       else if (quest) assert.equal(questions().find(q => q.id === question?.id)?.state, "open")
       else assert.equal(answers().length, 0)
-      await tap(page, `[...(${root}).querySelectorAll('button')].find(b=>!b.disabled && b.getClientRects().length && /send|reply/i.test(b.getAttribute('aria-label')||b.textContent))`)
+      await tap(page, plan ? button(root, "Send 2 selected") : `(${root}).querySelector('[aria-label="Send selected answers"]')`)
     } else if (f.layout === "comparison") {
       expected = "Try a quieter reading room " + i
       const field = `(${root}).querySelector('textarea')`
@@ -251,7 +260,10 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
       assert.equal(answers().length, 1)
     }
     if (f.multi) {
-      await page.waitFor(`Object.keys(sessionStorage).every(k=>
+      await page.waitFor(plan
+        ? `Object.keys(localStorage).every(k=>!k.startsWith('${json(["plan", owner.id]).slice(0, -1)},"picks ') ||
+            !localStorage.getItem(k).includes(${json(f.labels[0])}))`
+        : `Object.keys(sessionStorage).every(k=>
         !/^ichor:(selection|qpicks):/.test(k) || !sessionStorage.getItem(k).includes(${json(f.labels[0])}))`,
         "cleared picks after confirmed completion")
     }

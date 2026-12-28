@@ -33,13 +33,13 @@ import { findChromium, startBrowser, startIchor, type BrowserPage } from "../pag
     label: `Option ${i + 1}`,
     detail: `Detail for option ${i + 1}`,
     ...(i === 2 && { recommended: true }),
-    ...(i === 0 && { pros: ["Fast"], cons: ["Narrow"] }),
+    ...(i === 0 && { pros: "Fast", cons: "Narrow" }),
   }))
   const converted = toPlanQuestionOptions(nineChoices)
   assert.equal(converted.length, 9)
   assert.equal(converted[0]!.label, "Option 1")
-  assert.deepEqual(converted[0]!.pros, ["Fast"])
-  assert.deepEqual(converted[0]!.cons, ["Narrow"])
+  assert.deepEqual(converted[0]!.pros, "Fast")
+  assert.deepEqual(converted[0]!.cons, "Narrow")
   assert.equal(converted[8]!.detail, "Detail for option 9")
 
   // Exact labels sent in canonical choice order; stale labels dropped.
@@ -74,15 +74,15 @@ const nineChoiceResearch = {
     "Keeping reasoning collapsed keeps the question, trade-off and all nine choices visible first.",
   multi: true,
   choices: [
-    { label: "Alpha", detail: "Minimal change, quickest proof.", recommended: true, pros: ["Fast"], cons: ["Narrow"] },
-    { label: "Beta", detail: "Shared helper across views.", pros: ["Consistent"], cons: ["More files"] },
-    { label: "Gamma", detail: "Server-first normalization.", pros: ["One source"], cons: ["Slower deploy"] },
-    { label: "Delta", detail: "Offline cache first.", pros: ["Resilient"], cons: ["Storage sync"] },
-    { label: "Epsilon", detail: "Touch-tuned grid.", pros: ["Scannable"], cons: ["Taller sheet"] },
-    { label: "Zeta", detail: "Compact comparison.", pros: ["Clear trade-offs"], cons: ["Denser text"] },
-    { label: "Eta", detail: "Progressive detail.", pros: ["Light default"], cons: ["Extra tap"] },
-    { label: "Theta", detail: "Strict schema guard.", pros: ["Safe parsing"], cons: ["Less flexible"] },
-    { label: "Iota", detail: "Full manual fallback.", pros: ["Zero surprises"], cons: ["Manual step"] },
+    { label: "Alpha", detail: "Minimal change, quickest proof.", recommended: true, pros: "Fast", cons: "Narrow" },
+    { label: "Beta", detail: "Shared helper across views.", pros: "Consistent", cons: "More files" },
+    { label: "Gamma", detail: "Server-first normalization.", pros: "One source", cons: "Slower deploy" },
+    { label: "Delta", detail: "Offline cache first.", pros: "Resilient", cons: "Storage sync" },
+    { label: "Epsilon", detail: "Touch-tuned grid.", pros: "Scannable", cons: "Taller sheet" },
+    { label: "Zeta", detail: "Compact comparison.", pros: "Clear trade-offs", cons: "Denser text" },
+    { label: "Eta", detail: "Progressive detail.", pros: "Light default", cons: "Extra tap" },
+    { label: "Theta", detail: "Strict schema guard.", pros: "Safe parsing", cons: "Less flexible" },
+    { label: "Iota", detail: "Full manual fallback.", pros: "Zero surprises", cons: "Manual step" },
   ],
 } as AdaptivePlanReply
 

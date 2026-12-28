@@ -23,12 +23,18 @@ export function wish(index: number) {
   return `Give me ${index % 2 ? count + 3 : counts[count]} options for ${themes[index % 3]} in the ${surfaces[Math.floor(index / 3)]} example.`
 }
 
+// Keep the count sweep independent from the nine-layout rendering exercises.
+export function pageWish(index: number) {
+  if (index === 1 || index === 7) return inboxWish + " Use the " + (index === 1 ? "chat" : "quest") + " example."
+  return wish(index)
+}
+
 export function script(request: string, tracker = "/adaptive-tracker") {
-  const index = Array.from({ length: 12 }, (_, i) => i).find(i => wish(i) === request)
+  const index = Array.from({ length: 12 }, (_, i) => i).find(i => wish(i) === request || pageWish(i) === request)
   if (index === undefined) throw Error("Unexpected request: " + request)
   const layout = layouts[index % 3]!
   const count = index % 7 + 3
-  const samples = request === inboxWish
+  const samples = request.startsWith(inboxWish)
   const labels = samples ? inbox.map(([label]) => label) : Array.from({ length: count }, (_, i) => i === count - 1 ? "Evening reading by the window" : "Reading " + (i + 1))
   const subject = samples ? "Inbox" : "reading"
   const question = `Which **${subject}** <em>style</em> fits example ${index}? <img src="${tracker}" onerror="window.adaptiveBad=1"><button id="forged">Fake choice</button><script>window.adaptiveBad=1</script>`

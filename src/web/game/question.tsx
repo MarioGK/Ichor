@@ -18,8 +18,9 @@ import { useAnswerEditor, useAnswerState, type AnswerState } from "./answer-edit
 import { AnswerSuggestionControl, suggestedDraft, useSuggestionKey } from "./answer-suggestion.tsx"
 import { Icon } from "../icons.tsx"
 import { feel } from "../effects/feel.ts"
-import type { QuestionOption } from "../../question-options.ts"
+import { normalizeOptions, type QuestionOption } from "../../question-options.ts"
 import { Button, Glyph, Plate, Tag } from "./kit.tsx"
+import { QuestionContent } from "./question-content.tsx"
 import { QuestionOptions } from "./question-options.tsx"
 import { RejectQuest } from "./reject-quest.tsx"
 import { injectStyleOnce } from "../style-once.ts"
@@ -47,29 +48,16 @@ type OptionModel = {
 }
 
 function buildOptionModel(part: QuestionPart): OptionModel {
-  const rich = (part as QuestionPart & { options?: readonly QuestionOption[] }).options
   const byDisplay = new Map<string, string>()
   const byOriginal = new Map<string, string>()
-  if (Array.isArray(rich) && rich.length > 0) {
-    const options = rich.map(option => {
-      const stripped = option.label.replace(RECOMMENDATION_SUFFIX, "").trim()
-      const displayLabel = stripped && !byDisplay.has(stripped) ? stripped : option.label
-      if (!byDisplay.has(displayLabel)) byDisplay.set(displayLabel, option.label)
-      byOriginal.set(option.label, displayLabel)
-      return displayLabel === option.label ? option : { ...option, label: displayLabel }
-    })
-    return {
-      options,
-      original: label => byDisplay.get(label) ?? label,
-      display: choice => byOriginal.get(choice) ?? choice,
-    }
-  }
-  const options = part.choices.map(choice => {
+  const canonical = new Set(part.choices)
+  const options = normalizeOptions(part.options, part.choices).map(option => {
+    const choice = option.label
     const stripped = choice.replace(RECOMMENDATION_SUFFIX, "").trim()
-    const displayLabel = stripped && !byDisplay.has(stripped) ? stripped : choice
-    if (!byDisplay.has(displayLabel)) byDisplay.set(displayLabel, choice)
+    const displayLabel = stripped && !byDisplay.has(stripped) && !canonical.has(stripped) ? stripped : choice
+    byDisplay.set(displayLabel, choice)
     byOriginal.set(choice, displayLabel)
-    return { label: displayLabel }
+    return { ...option, label: displayLabel }
   })
   return {
     options,
@@ -788,10 +776,10 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
                 const recommended = canRecommend ? recommendedChoice(part) : undefined
                 return (
                   <li key={i} className="gask-part">
-                    <p className="gask-text" role="heading" aria-level={3}>
+                    <div className="gask-text" role="heading" aria-level={3}>
                       <span className="gask-part-num">{i + 1}. </span>
-                      {part.text}
-                    </p>
+                      {isOrdinary ? <QuestionContent text={part.text} /> : part.text}
+                    </div>
                     {part.choices.length > 0 ? (
                       isOpen && owner ? (
                         <>
@@ -878,7 +866,9 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
           </>
         ) : (
           <>
-            {body ?? <p className="gask-text" role="heading" aria-level={3}>{singlePart.text}</p>}
+            {body ?? <div className="gask-text" role="heading" aria-level={3}>
+              {isOrdinary ? <QuestionContent text={singlePart.text} /> : singlePart.text}
+            </div>}
             {singlePart.choices.length > 0 && isOpen && owner && (
               <>
                 <p className="gask-hint">{singlePart.multi ? "Pick one or more" : "Choose an answer to send it now"}</p>

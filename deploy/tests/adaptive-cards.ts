@@ -7,7 +7,8 @@ import assert from "node:assert/strict"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Message, Quest, Question } from "../../src/types.ts"
-import type { QuestionOption } from "../../src/question-options.ts"
+import { inboxWish, script } from "./adaptive-fixtures.ts"
+import { normalizeOptions, type QuestionOption } from "../../src/question-options.ts"
 import { QuestionOptions } from "../../src/web/game/question-options.tsx"
 import {
   QuestionCard,
@@ -73,10 +74,10 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
 // 2. Local colour preview gallery layout (and rejects unsafe swatch URLs)
 {
   const options = [
-    { label: "Amber", swatch: "#ffcf84", detail: "Warm highlight" },
-    { label: "Crimson", swatch: "#a71d3a", detail: "Strong accent" },
-    { label: "Mint", swatch: "#84edc9", detail: "Calm status" },
-  ] as unknown as QuestionOption[]
+    { label: "Amber", preview: "#ffcf84", detail: "Warm highlight" },
+    { label: "Crimson", preview: "#a71d3a", detail: "Strong accent" },
+    { label: "Mint", preview: "#84edc9", detail: "Calm status" },
+  ] satisfies QuestionOption[]
   const html = render(createElement(QuestionOptions, {
     options,
     multi: true,
@@ -90,9 +91,9 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
   assert.ok(html.includes("Warm highlight"), "gallery renders option detail")
 
   const unsafe = [
-    { label: "Bad", swatch: "url(https://tracker.example/x.png)" },
-    { label: "Good", swatch: "#123456" },
-  ] as unknown as QuestionOption[]
+    { label: "Bad", preview: "url(https://tracker.example/x.png)" },
+    { label: "Good", preview: "#123456" },
+  ] satisfies QuestionOption[]
   const unsafeHtml = render(createElement(QuestionOptions, {
     options: unsafe,
     multi: false,
@@ -106,15 +107,16 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
 
 // 3. Comparison layout with aligned pros/cons (and stacked phone labels)
 {
-  const options = [
-    { label: "Fast path", pros: ["Ships quickly"], cons: ["Less flexible"] },
-    { label: "Full redesign", pros: ["Clean architecture", "Easy to extend"], cons: ["Takes longer"] },
-    { label: "Keep current", pros: ["No risk"], cons: ["Leaves debt"] },
-  ] as unknown as QuestionOption[]
+  const rows = [
+    { label: "Fast path", pros: "**Quick setup**", cons: "Less flexible" },
+    { label: "Redesign", pros: "Easy to extend", cons: "<em>Takes longer</em>" },
+    { label: "Keep current", pros: "Familiar layout", cons: "Leaves debt" },
+  ]
+  const options = normalizeOptions(rows.toReversed(), rows.map(row => row.label))
   const html = render(createElement(QuestionOptions, {
     options,
     multi: false,
-    selected: ["Full redesign"],
+    selected: ["Redesign"],
     recommended: "Fast path",
     disabled: false,
     onPick: () => {},
@@ -123,7 +125,10 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
   assert.ok(html.includes("gqopt-compare-head"), "comparison includes desktop column headers")
   assert.ok(html.includes('data-kind="pros">Pros</span>'), "comparison includes stacked phone Pros label")
   assert.ok(html.includes('data-kind="cons">Cons</span>'), "comparison includes stacked phone Cons label")
-  assert.ok(html.includes("Ships quickly") && html.includes("Leaves debt"), "comparison renders pros and cons")
+  assert.doesNotMatch(html, /None listed/)
+  assert.deepEqual([...html.matchAll(/class="gqopt-compare-items"><p>(.*?)<\/p>/g)].map(m => m[1]), [
+    "<strong>Quick setup</strong>", "Less flexible", "Easy to extend", "<em>Takes longer</em>", "Familiar layout", "Leaves debt",
+  ])
 }
 
 // 4. QuestionOptions interaction & disabled state guard
@@ -160,13 +165,14 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
 {
   const singleHtml = render(createElement(QuestionCard, {
     question: makeQuestion({
-      parts: [{ text: "Choose one", choices: ["Option 1", "Option 2", "Option 3", "Option 4", "Option 5", "Option 6", "Option 7", "Option 8", "Option 9"] }],
+      parts: [{ text: "Choose **one** <em>format</em>", choices: ["Option 1", "Option 2", "Option 3", "Option 4", "Option 5", "Option 6", "Option 7", "Option 8", "Option 9"] }],
     }),
     quest,
     owner: true,
     connected: true,
     onAnswer: () => true,
   }))
+  assert.ok(singleHtml.includes("Choose <strong>one</strong> <em>format</em>"))
   assert.ok(singleHtml.includes('data-question-options=""'), "ordinary single-part card uses QuestionOptions")
   for (let i = 1; i <= 9; i++) {
     assert.ok(singleHtml.includes(`Option ${i}`), `single-part card renders all 9 choices (missing Option ${i})`)
@@ -190,8 +196,8 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
     question: makeQuestion({
       id: "q-multipart",
       parts: [
-        { text: "Part one", choices: ["One", "Two", "Three"] },
-        { text: "Part two", choices: ["Red", "Blue", "Green"], multi: true },
+        { text: "**Part one**", choices: ["One", "Two", "Three"] },
+        { text: "<i>Part two</i>", choices: ["Red", "Blue", "Green"], multi: true },
       ],
     }),
     quest,
@@ -199,6 +205,7 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
     connected: true,
     onAnswer: () => true,
   }))
+  assert.ok(multipartHtml.includes("<strong>Part one</strong>") && multipartHtml.includes("<em>Part two</em>"))
   assert.equal((multipartHtml.match(/data-question-options=""/g) ?? []).length, 2, "multi-part card uses QuestionOptions for each choice part")
   assert.ok(multipartHtml.includes("0 of 2 ready"), "multi-part card preserves required completion status")
   assert.ok(multipartHtml.includes("Send all answers"), "multi-part card preserves Send all answers button")
@@ -253,7 +260,7 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
     onAnswer: () => true,
   }))
   assert.ok(!secretHtml.includes('data-question-options=""'), "secret card must not use adaptive QuestionOptions")
-  assert.ok(secretHtml.includes(SECRET_NOTICE), "secret card keeps secret notice")
+  assert.ok(secretHtml.includes(SECRET_NOTICE.replaceAll("'", "&#x27;")), "secret card keeps secret notice")
   for (const c of SECRET_CHOICES) assert.ok(secretHtml.includes(c), `secret card keeps choice ${c}`)
 
   for (const kind of ["unread", "approval"] as const) {
@@ -318,6 +325,29 @@ const quest: Pick<Quest, "id" | "n" | "title" | "project"> = {
   const props = element.props as QuestionCardProps
   assert.equal(props.onAnswer(props.question.id, "Export as Markdown"), true)
   assert.deepEqual(sent, ["Export as Markdown (Recommended)"], "GodQuestionView delivers exact original answer label")
+}
+
+// The God body override and quest card must render the same inert samples.
+{
+  const f = script(inboxWish)
+  const options = normalizeOptions(f.options, f.labels)
+  const note: Message = { id: "gallery", project: "map", from: "god", at: 1, asks: true,
+    text: f.god.reply, answers: f.labels, options, multi: true }
+  const god = render(createElement(GodQuestionView, {
+    note, connected: true, projects: [], quests: [], reply: replyToGod,
+  }))
+  const card = render(createElement(QuestionCard, {
+    question: makeQuestion({ parts: [{ text: f.question, choices: f.labels, options, multi: true }] }),
+    quest, connected: true, onAnswer: () => true,
+  }))
+  for (const html of [god, card]) {
+    assert.match(html, /Which <strong>Inbox<\/strong> <em>style<\/em>/)
+    assert.doesNotMatch(html, /adaptive-tracker|Fake choice|adaptiveBad/)
+    assert.match(html, /data-layout="gallery" data-multi="true"/)
+    assert.deepEqual([...html.matchAll(/data-option-btn="([^"]+)"/g)].map(m => m[1]), f.labels)
+    assert.deepEqual([...html.matchAll(/class="gqopt-sample">.*?<strong>(.*?)<\/strong>/g)].map(m => m[1]),
+      ["Next decision", "Two waiting", "Queue", "Library", "Book title", "Urgent", "Today", "Waiting", "Keep on top"])
+  }
 }
 
 // 9. Scoped draft and pick persistence across re-renders
