@@ -951,7 +951,11 @@ export type Quest = {
   /** Proofs run at the quest's joined commit. */
   proofs?: Proof[]
   /** Judge's check of each numbered wish, and which proofs back it. */
-  asked?: { of: number; what: string; there: boolean; saw: string; proofs?: string[] }[]
+  asked?: {
+    of: number; what: string; there: boolean; saw: string; proofs?: string[]
+    /** Half-open UTF-16 offsets in the trimmed numbered wish. */
+    promises?: { start: number; end: number; proofs: string[] }[]
+  }[]
   commit?: string
   /** What broke on the live page since this is there. The owner decides whether it is taken back. */
   broke?: { saw: string[]; at: number }
