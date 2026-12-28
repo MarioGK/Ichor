@@ -1,7 +1,8 @@
 /**
  * GOD HEAD — One compact row on phone, developer details in Sheet on tap.
  */
-import { Fragment, memo, useMemo, useState, type ReactNode } from "react"
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { isMultiRepo, projectRepos } from "../../../repos.ts"
 import { eta, usual, type QuestEta, type Usual } from "../../../status.ts"
 import type { Leader, Message as MessageDoc, Project, Quest, Routine, Run, Settings, Task, User } from "../../../types.ts"
 import { counts, formatCountLine, needsLabel, type ScopeCounts } from "../../counts.ts"
@@ -12,15 +13,18 @@ import { Icon, WorkspaceLogo } from "../../ui.tsx"
 import {
   Button,
   Glyph,
+  pushToast,
   Sheet,
   SigilFrame,
   Stats,
+  Tag,
   Tip,
   useSlowClock,
   type GodGlance,
   type Stat,
   type Tone,
 } from "../kit.tsx"
+import { copyRepoText, repoBrowseUrl, repoSummaryTip, safeLiveUrl, shortRepoUrl } from "../repo-ui.ts"
 import { serverSummary } from "./helpers.ts"
 
 export type GodHeadMember = { id: string; name: string; here?: boolean; isMe?: boolean }
@@ -85,10 +89,18 @@ export const GodHead = memo(function GodHead({
   now: overrideNow,
 }: GodHeadProps) {
   const [infoOpen, setInfoOpen] = useState(false)
+  const [copiedRepo, setCopiedRepo] = useState<string | null>(null)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current) }, [])
   const etaNow = useSlowClock(overrideNow)
   const title = project?.name ?? "Ichor"
   const activeRun = thinking[0]?.run
   const shared = members.length > 1
+  const workspaceRepos = useMemo(
+    () => (!guest && project?.url ? projectRepos(project) : []),
+    [guest, project],
+  )
+  const multiRepo = !guest && isMultiRepo(project)
 
   const scope = useMemo<ScopeCounts>(() => {
     if (countsScope) return countsScope
@@ -189,6 +201,14 @@ export const GodHead = memo(function GodHead({
         mono: true,
         action: onSettings,
       },
+      ...(multiRepo ? [{
+        key: "repos",
+        name: "Repos",
+        value: String(workspaceRepos.length),
+        tip: `${workspaceRepos.length} repositories: ${repoSummaryTip(project)}. Tap to inspect.`,
+        tone: "calm" as Tone,
+        action: () => setInfoOpen(true),
+      }] : []),
       {
         key: "running",
         name: "Running",
@@ -225,7 +245,7 @@ export const GodHead = memo(function GodHead({
       })
     }
     return chips
-  }, [guest, project, gods, activeRun, nextEta, runningCount, waitingCount, needsCount, onSettings, onBoard])
+  }, [guest, project, gods, activeRun, nextEta, runningCount, waitingCount, needsCount, onSettings, onBoard, multiRepo, workspaceRepos.length])
 
   const logoId = project?.logo?.show?.id
   const canOpenSheet = !guest
@@ -310,7 +330,8 @@ export const GodHead = memo(function GodHead({
                   data-key={c.key}
                   onClick={e => {
                     feel("open", { el: e.currentTarget })
-                    if (onSelectStat) onSelectStat(c)
+                    if (c.key === "repos") setInfoOpen(true)
+                    else if (onSelectStat) onSelectStat(c)
                     else c.action?.()
                   }}
                 >
@@ -412,7 +433,7 @@ export const GodHead = memo(function GodHead({
         <div className="gchat-sheet-section">
           {!guest && devChips.length > 0 && (
             <Stats
-              items={devChips}
+              items={devChips.filter(c => c.key !== "repos")}
               label="God status numbers"
               onSelect={s => {
                 setInfoOpen(false)
@@ -431,12 +452,86 @@ export const GodHead = memo(function GodHead({
               ))}
             </div>
           )}
-          {!guest && project?.url && (
-            <small>{project.url.replace(/^(https:\/\/|ssh:\/\/|git@)/, "").replace(/\.git$/, "")}</small>
+          {!guest && workspaceRepos.length > 0 && (
+            <section className="gchat-repos" aria-label="Repositories">
+              <div className="gchat-repos-head">
+                <span className="gchat-repos-title">
+                  <Icon name="repo" size={14} />
+                  <span>{workspaceRepos.length === 1 ? "Repository" : `Repositories (${workspaceRepos.length})`}</span>
+                </span>
+                {onSettings && (
+                  <Button
+                    kind="quiet"
+                    size="sm"
+                    onClick={() => {
+                      setInfoOpen(false)
+                      onSettings()
+                    }}
+                  >
+                    Manage
+                  </Button>
+                )}
+              </div>
+              <ul className="gchat-repos-list" role="list">
+                {workspaceRepos.map(r => {
+                  const browse = repoBrowseUrl(r.url)
+                  const liveHref = safeLiveUrl(r.live)
+                  const copyKey = r.primary ? "primary" : r.id
+                  return (
+                    <li key={copyKey} className="gchat-repo-card" data-primary={r.primary || undefined}>
+                      <div className="gchat-repo-top">
+                        <span className="gchat-repo-name">{r.name}</span>
+                        <span className="gchat-repo-tags">
+                          {workspaceRepos.length > 1 && r.primary && <Tag tone="calm">Primary</Tag>}
+                          <Tag tone="calm"><Icon name="branch" size={11} /> {r.branch}</Tag>
+                        </span>
+                      </div>
+                      <div className="gchat-repo-sub">
+                        <span className="gchat-repo-url">{shortRepoUrl(r.url)}</span>
+                        <span className="gchat-repo-acts">
+                          <Button
+                            kind="quiet"
+                            size="sm"
+                            aria-label={`Copy ${r.name} URL`}
+                            icon={<Icon name={copiedRepo === copyKey ? "check" : "copy"} size={13} />}
+                            onClick={() => {
+                              void copyRepoText(r.url).then(ok => {
+                                if (!ok) return
+                                setCopiedRepo(copyKey)
+                                pushToast(`Copied ${r.name} URL`, { tone: "calm" })
+                                if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+                                copyTimerRef.current = setTimeout(() => setCopiedRepo(null), 1600)
+                              })
+                            }}
+                          >
+                            {copiedRepo === copyKey ? "Copied" : "Copy"}
+                          </Button>
+                          {browse && (
+                            <a
+                              className="gchat-repo-ext"
+                              href={browse}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={`Open ${r.name} in a new tab`}
+                            >
+                              <Icon name="out" size={13} />
+                              <span>Open</span>
+                            </a>
+                          )}
+                        </span>
+                      </div>
+                      {liveHref && (
+                        <a className="gchat-repo-live" href={liveHref} target="_blank" rel="noreferrer">
+                          <span>Live: {liveHref.replace(/^https?:\/\//i, "")}</span>
+                          <Icon name="out" size={12} />
+                        </a>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
           )}
-          {!guest && project?.repos?.map(r => (
-            <small key={r.id}>{r.url.replace(/^(https:\/\/|ssh:\/\/|git@)/, "").replace(/\.git$/, "")} ({r.branch})</small>
-          ))}
         </div>
       </Sheet>
     </>
