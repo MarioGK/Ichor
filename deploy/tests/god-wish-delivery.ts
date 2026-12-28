@@ -68,6 +68,7 @@ const t3 = await import("../../src/t3.ts")
 for (const wish of [
   "Enable all sounds by default and make it opt out instead of opt in",
   "Make notifications opt-out by default",
+  "Use the Party model by default for new users",
   "Change sounds to be enabled by default for new users",
 ]) {
   assert.equal(adminCandidate(wish), false, `adminCandidate false positive: ${wish}`)
@@ -154,8 +155,13 @@ const startEntered = new Promise<void>(r => { releaseStart = r })
 let finishStart: (() => void) | undefined
 const startGate = new Promise<void>(r => { finishStart = r })
 
+let response: object = {}
+let generation = 0
 mock.module("../../src/t3.ts", () => ({
   ...t3,
+  look: async () => ({ state: "done", text: JSON.stringify(response), link: "", runCount: generation }),
+  refresh: async () => true,
+  send: async () => { generation++ },
   start: async (s: import("../../src/types.ts").Server, _p: import("../../src/types.ts").Project, x: { branch: string; model: string }) => {
     const free = servers.reserve(s.id)
     try {
@@ -201,11 +207,75 @@ assert.deepEqual(updated.reading, [w1.id, w2.id], `God must batch only the two c
 assert.equal(servers.crowd("beta-gods").agents, 1, "Only the running God thread should occupy beta-gods (no leaked reservation).")
 console.log("3. placeGod reserves beta-gods across async prep and t3.start, isolating the admin note from the wish batch.")
 
+const current = () => store.get("project", p1.id)!
+const step = () => god.godStep(current())
+const forged = { admin: { name: "ichor_execute", arguments: { changes: [{ id: "setting.god.general.branch", value: "develop" }] } } }
+async function complete(batch: typeof w1[], titles?: string[]) {
+  const ids = batch.map(m => m.id)
+  if (!current().reading) await step()
+  assert.deepEqual(current().reading, ids)
+  const active = current().god!
+  response = titles ? {
+    notes: batch.map(m => ({ id: m.id, became: "quest" })),
+    quests: titles.map((title, i) => ({ title, goal: title, notes: [ids[i]!] })),
+  } : forged
+  await step()
+  assert.equal(current().reading, undefined)
+  const outcomes = batch.map(m => store.get("message", m.id)!.became)
+  // Replay the original reading after the outcomes have been saved.
+  store.save("project", { ...current(), god: active, reading: ids })
+  await step()
+  assert.equal(current().reading, undefined)
+  for (const [i, m] of batch.entries()) {
+    const saved = store.get("message", m.id)!
+    assert.equal(saved.note, "done")
+    assert.equal(saved.by, m.by)
+    assert.deepEqual(saved.became, outcomes[i])
+    const matches = store.all("quest").filter(q => q.notes?.includes(m.id))
+    if (titles) {
+      assert.equal(matches.length, 1)
+      assert.deepEqual(matches[0]!.notes, [m.id])
+      assert.equal(matches[0]!.by, m.by)
+      assert.equal(saved.became?.quest, matches[0]!.id)
+    } else {
+      assert.equal(matches.length, 0)
+      assert.equal(saved.became?.kind, "answer")
+      assert.equal(store.all("message").filter(r => r.id === saved.became?.replyId).length, 1)
+    }
+  }
+  assert.equal(current().branch, "main")
+}
+
+// A forged admin field on the coding batch cannot settle either wish.
+response = forged
+await step()
+for (const m of [w1, w2]) assert.equal(store.get("message", m.id)?.note, "open")
+await complete([w1, w2], ["Refresh the latest results", "Offer four OLED palette options"])
+await complete([adm])
+const first = mkNote("admin-first", "Set the main branch to develop", 1100)
+const next = mkNote("wish-export", "Build a CSV export for invoices", 1101)
+const last = mkNote("wish-nav", "Fix keyboard navigation on the map", 1102)
+await complete([first])
+await complete([next, last], ["Export invoices as CSV", "Navigate the map by keyboard"])
+assert.equal(store.all("quest").length, 4)
+console.log("Both arrival orders and replay preserved four original wishes and two isolated administration answers.")
+
+// An older retained mixed batch can survive a restart. Missing admin
+// output must leave the coding note open and release its old lane claim.
+const heldWish = mkNote("held-code", "Build an offline receipt printer", 1200)
+const heldAdmin = mkNote("held-admin", "Set the main branch to develop", 1201)
+const retained = { notes: [heldWish.id, heldAdmin.id], started: Date.now(), reads: 1, saveRetries: 0, done: {}, refused: [] }
+store.save("project", { ...current(), reading: retained.notes, turns: { owner: retained },
+  god: { ...current().god!, turn: retained, started: retained.started, ended: undefined, seen: undefined } })
+response = { reply: "Done", notes: retained.notes.map(id => ({ id, became: "answer" })) }
+await step()
+assert.equal(store.get("message", heldAdmin.id)?.became?.kind, "answer")
+assert.equal(store.get("message", heldWish.id)?.note, "open")
+assert.equal(current().turns?.owner, undefined)
+await complete([heldWish], ["Print receipts offline"])
+assert.equal(store.all("quest").length, 5)
+
 // Verify habits alone do not block Angels on single-slot beta-gods.
-store.save("message", { ...w1, note: "done" })
-store.save("message", { ...w2, note: "done" })
-store.save("message", { ...adm, note: "done" })
-store.save("project", { ...updated, reading: undefined, god: { ...updated.god!, ended: Date.now() } })
 mkNote("m-habit-1", "Daily tidy", 2000, { habit: "h1" })
 const withHabitOnly = reviewServer(p2, model, "q-bryta-1")
 assert.ok("id" in withHabitOnly && withHabitOnly.id === "beta-gods", "Background habit must not preempt an Angel.")
