@@ -115,6 +115,10 @@ try {
     need(await page.eval(`${lights} === 0`), "A tap does not end the lights.")
 
     // --- While one looks: on the board ---
+    // A tap ends the lights, but the three return captions still get their
+    // full reading time. Start the live checks on a normal, up-to-date visit.
+    live.quietly("user", "me", { feast: now - 1 })
+    await page.reload()
     const showRow = async (id: string) => {
       const row = `document.querySelector('.gb-row[data-quest="${id}"]')`
       await page.waitFor(`${row}?.getBoundingClientRect().width > 0`)

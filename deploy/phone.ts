@@ -465,6 +465,18 @@ export function buildAuditScript(opts: {
           }
         }
         el.scrollIntoView({ block: "center", inline: "nearest" });
+        // WebKit can center a control on the top edge after expanding details.
+        // Try a real scroll within the visible pane before measuring again.
+        const centered = el.getBoundingClientRect();
+        if (centered.top < 0 || centered.bottom > vh) {
+          for (let p = el.parentElement; p; p = p.parentElement) {
+            if (p.scrollHeight <= p.clientHeight || !["auto", "scroll"].includes(getComputedStyle(p).overflowY)) continue;
+            const top = p.getBoundingClientRect().top + p.clientTop;
+            const start = Math.max(0, top), end = Math.min(safeBottom, top + p.clientHeight);
+            if (end > start) p.scrollTop += (centered.top + centered.bottom - start - end) / 2;
+            break;
+          }
+        }
       }
       checkHit(el, describeEl(el));
     }

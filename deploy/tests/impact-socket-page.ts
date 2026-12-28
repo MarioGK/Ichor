@@ -288,14 +288,23 @@ async function exercise(page: Page, width: number) {
     await page.waitFor('document.querySelector(target)?.dataset.state==="going"')
     check(await page.eval('!starts.some(s=>s.name==="live"||s.name==="delivered")'),"going is not delivery")
     await open("reconnect","42",detail)
-    await stop()
+    // Disconnect only the reader. Seeding storage behind a stopped server
+    // bypasses the feed sequence used to resume from the browser's mark.
+    await page.cdp("Network.enable")
+    await page.cdp("Network.setBlockedURLs",{urls:["*/live?*"]})
+    await page.eval("connection.close()")
     await page.waitFor("closedCount>0")
     await evidence("disconnected",false)
     const missed = deliver()
-    ts.seed("quest",{...ts.get<Quest>("quest","q42")!,...missed})
-    await boot()
+    await change(missed)
+    const until = Date.now()+6000
+    while (ts.get<Quest>("quest","q42")?.ended!==missed.ended) {
+      if (Date.now()>=until) throw Error("Missing persisted delivery while disconnected")
+      await Bun.sleep(25)
+    }
+    check(await page.eval('hellos===1&&!wire.some(m=>m.id==="q42"&&m.state==="delivered")'),"delivery missed while disconnected")
+    await page.cdp("Network.setBlockedURLs",{urls:[]})
     await page.waitFor("hellos>=2",{timeout:20000})
-    // A persisted feed mark can resume across restart. Either hello must carry this exact delivery.
     check(await page.eval(`wire.some(m=>m.hello===2&&m.quests?.some(([id,state,ended])=>id==="q42"&&state==="delivered"&&ended===${missed.ended}))`),"fresh hello contains unseen delivery")
     await scene("live|delivered","delivered","Live")
     await page.eval("connection.close()")
