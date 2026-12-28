@@ -210,6 +210,8 @@ async function captureScene(page:Page,width:number,index:number) {
     let ink=0
     for(const [i,[phase,t]] of checkpoints.entries()){
       if(before) await Bun.sleep(Math.max(0,start+t*durations[index]!-Date.now()))
+      // A received update can still be waiting for React and the lazy stage.
+      // Sample in the same browser turn as the threshold, before cleanup can remove the canvas.
       const frame=before ? await page.eval<Frame>("frame()") :
         await page.waitFor<Frame>(`progress()>=${t} && frame()`,{interval:20,timeout:10000,label:key+" "+phase})
       ink+=frame.ink
@@ -218,7 +220,7 @@ async function captureScene(page:Page,width:number,index:number) {
       if(!before) await page.eval(`advanceTo(${checkpoints[i+1]?.[1] ?? 2})`)
       phases.push({phase,file,...frame})
       check(frame.draft&&frame.pointer==="none"&&!frame.unsafe&&frame.progress>=t,
-        key+" "+phase+" unsafe or missing frame "+JSON.stringify({progress:frame.progress,unsafe:frame.unsafe,pointer:frame.pointer,draft:frame.draft}))
+        key+" "+phase+" unsafe or missing frame "+JSON.stringify({draft:frame.draft,pointer:frame.pointer,unsafe:frame.unsafe,progress:frame.progress}))
       check(!frame.sound.played,key+" sound while muted")
       if(phase==="contact" && [0,2,6,7].includes(index)){
         const art=frame.art
