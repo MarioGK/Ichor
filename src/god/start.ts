@@ -9,6 +9,7 @@ import { clearGodWait, recordGodWait } from "../god-waits.ts"
 import { placeGod, staysAt } from "../gods-home.ts"
 import * as home from "../home.ts"
 import { localInstructions } from "../home/local.ts"
+import { FLASH_ANGEL } from "../model-list.ts"
 import { allowedFor, godModelLine, LIMIT, pick, recordModelError, type Wait } from "../models.ts"
 import { scrubEngineText } from "../owner-view.ts"
 import * as prompts from "../prompts.ts"
@@ -327,13 +328,15 @@ export async function starting(p: Kept, snapshot: Project) {
   }
   const prior = first.routineRequestedModel ?? first.routineUsedModel
   const fresh = habit && !carriedTurn && !first.missed && !first.retrySeq && !first.done && !prior
+  // Only ordinary retries depend on the current God choices. Check the routine route separately below.
+  const routineRoute = (cur: Project, model: string) => model === FLASH_ANGEL || allowedFor(cur, "god").includes(model)
   const select = (cur: Project): { model: string; ordinary?: boolean } | Wait => {
     if (pin !== undefined) return pickScheduleModel(cur, "god", pin, eligible, get("server", GOD_HOME))
     const target = get("server", GOD_HOME)
     const preferred = fresh && target && preferredRoutineFlash(cur, "god", eligible, target)
     if (preferred && !("full" in placeGod(cur, preferred, s => canRun(s, preferred)))) return { model: preferred }
     const ordinary = pick(cur, "god", { eligible })
-    if (habit && prior && (!first.missed || first.routineUsedModel) && allowedFor(cur, "god").includes(prior)) {
+    if (habit && prior && (!first.missed || first.routineUsedModel) && routineRoute(cur, prior)) {
       const retry = pickScheduleModel(cur, "god", prior, eligible, target)
       if ("model" in retry) return retry
     }
@@ -540,7 +543,7 @@ export async function starting(p: Kept, snapshot: Project) {
             const result = pick(cur, "god", { eligible })
             return "model" in result && result.model === launch.model && eligible(launch.model)
           }
-          return (pin !== undefined || allowedFor(cur, "god").includes(launch.model))
+          return (pin !== undefined || routineRoute(cur, launch.model))
             && "model" in pickScheduleModel(cur, "god", launch.model, eligible, target)
         }
         await confirmWrite("message", first.id)

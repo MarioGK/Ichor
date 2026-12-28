@@ -38,9 +38,10 @@ const { WorkerStartUnknown, SendCancelled } = await import("../../src/t3.ts")
 const now = Date.now()
 const worker = save("server", { id: "worker", ssh: "worker", on: true,
   load: { at: now, online: true, cores: 8, freeGb: 32, totalGb: 64, load1: 0, diskGb: 100 } })
-const models = { ...BALANCED, helper: "codex/gpt-6.3-astra:medium" }
+const astra = "codex/gpt-6.3-astra:medium"
+const models = { ...BALANCED, god: astra, helper: astra }
 const project: Project = { id: "p", name: "Care", branch: "main", url: "https://example.invalid/p", push: "ask",
-  rule: "only", servers: ["worker"], fallback: "auto", models, allowed: { helper: [models.helper] },
+  rule: "only", servers: ["worker"], fallback: "auto", models, allowed: { god: [astra], helper: [astra] },
   memory: [{ id: "000001", at: now, text: "Old planning note" }, { id: "000002", at: now, text: "Owner text", said: true }] }
 const accepted = home + "/accepted.json"
 const starts: string[] = []
@@ -89,7 +90,7 @@ assert.equal(routine(remote.thread).run, undefined)
 assert.equal(get("schedule", "memory")?.model, flash)
 orders.schedule({ id: "memory", model: null })
 assert.equal(get("schedule", "memory")?.model, undefined)
-const changed = { ...models, god: models.helper }
+const changed = { ...models, god: BALANCED.god }
 save("project", { ...get("project", project.id)!, models: changed })
 let visible = false
 careTransport.find = async (server, p, launch) => {
@@ -169,20 +170,21 @@ for (const [id, kind] of [["learn", "improve"], ["memory", "tidy"]] as const) {
   const beforeManual = settlements
   const manual = runNow(id, project.id) as Routine
   await until(() => routine(manual.id).state === "done" && settlements === beforeManual + 1)
-  assert.equal(routine(manual.id).run?.model, models.helper)
+  assert.equal(routine(manual.id).run?.model, flash)
+  assert.equal(routine(manual.id).routineModel, undefined)
   save("project", project)
   for (const r of all("routine")) remove("routine", r.id)
   save("routine", { id: "cut", kind, state: "interrupted", at: slot, manual: true, slot, restartAttempt: 0,
     project: project.id, pausedForDeploy: true, retryAt: slot })
   setSchedule({ id, model: flash })
   await Promise.all([look(slot), look(slot)])
-  assert.deepEqual(starts, [flash, flash, models.helper, models.helper])
+  assert.deepEqual(starts, [flash, flash, flash, models.helper])
   assert.equal(all("routine").at(-1)?.restartAttempt, 0)
   assert.deepEqual(get("project", project.id)?.models, models)
   console.log(id, "kept Flash through retry, waited without paid fallback and preserved an unpinned manual deploy recovery.")
 }
 
-const eligible: Project = { ...project, servers: ["disabled", "worker"], allowed: { helper: [models.helper, flash] } }
+const eligible: Project = { ...project, servers: ["disabled", "worker"] }
 const full = { ...worker, load: { ...worker.load!, freeGb: 0 } }
 const available = { ...worker, load: { ...worker.load!, load1: 6 } }
 const reset = (p = eligible) => {
@@ -203,6 +205,7 @@ for (const [id, kind] of [["learn", "improve"], ["memory", "tidy"]] as const) {
     assert.equal(r.run?.server, server)
     assert.equal(r.routineModel, pin)
     assert.equal(get("schedule", id)?.model, pin)
+    assert.deepEqual(get("project", project.id)?.models, models)
   }
   const manual = async () => {
     const count = settlements
@@ -221,6 +224,7 @@ for (const [id, kind] of [["learn", "improve"], ["memory", "tidy"]] as const) {
   const timed = all("routine")[0]!
   check("legacy timed", timed, flash, worker.id)
   assert.equal(timed.manual, false)
+  assert.deepEqual(get("project", project.id)?.allowed, project.allowed)
   const high = flash + ":high"
   setSchedule({ id, on: false, model: high })
   reset()
@@ -241,15 +245,16 @@ for (const [id, kind] of [["learn", "improve"], ["memory", "tidy"]] as const) {
   assert.equal(empty.run, undefined)
   assert.deepEqual(starts, [flash])
 
-  for (const reason of ["forbidden", "unlisted", "busy", "limited", "full"]) {
-    reset(reason === "forbidden" ? project : reason === "unlisted" ? { ...eligible, servers: ["disabled"] } : eligible)
+  for (const reason of ["forbidden", "offline", "busy", "limited", "full"]) {
+    reset(reason === "forbidden" ? { ...eligible, servers: ["disabled"] } : eligible)
+    if (reason === "offline") save("server", { ...available, on: false })
     if (reason === "busy") overloaded(flash)
     if (reason === "limited") spent(flash)
     if (reason === "full") save("server", full)
-    check(reason, await manual(), models.helper, reason === "forbidden" ? worker.id : "disabled")
+    check(reason, await manual(), models.helper, "disabled")
   }
   const alternate = "codex/gpt-6.3-neon:medium"
-  reset({ ...eligible, allowed: { helper: [models.helper, flash, alternate] } })
+  reset({ ...eligible, allowed: { helper: [models.helper, alternate] } })
   overloaded(flash)
   overloaded(models.helper)
   check("ordinary automatic fallback", await manual(), alternate, "disabled")
@@ -285,7 +290,7 @@ for (const [id, kind] of [["learn", "improve"], ["memory", "tidy"]] as const) {
   const send = careTransport.start
   careTransport.start = async (s, p, x) => {
     if (x.model === flash) {
-      save("project", { ...eligible, allowed: project.allowed })
+      save("project", { ...eligible, servers: ["disabled"] })
       assert.equal(x.guard?.(), false)
       throw new SendCancelled()
     }

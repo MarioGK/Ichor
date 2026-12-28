@@ -6,7 +6,7 @@ import type { Message, Project, Run, Server } from "../../src/types.ts"
 
 const flash = "opencode/cliproxy/opencode-go/deepseek-v4.1-flash"
 const high = flash + ":high"
-const chat = "claudeAgent/claude-opus-5-6:medium"
+const chat = "codex/gpt-6.3-astra:medium"
 const nightly = "Tidy only stale God planning and to-do notes. Preserve active tasks, history, owner-authored text and approvals. Never archive, delete or change historical quest plans."
 const phase = process.env.ICHOR_HABIT_MODEL_PHASE
 if (!phase) {
@@ -18,6 +18,9 @@ if (!phase) {
       id: "beta-gods", at: Date.now(), ok: true, more: 0, providers: [{
         id: "opencode", driver: "opencode", canRun: true, more: 0,
         models: [{ id: flash.slice("opencode/".length), key: flash, name: "Flash", maker: "DeepSeek", levels: ["high"], optionId: "variant", favorite: false }],
+      }, {
+        id: "codex", driver: "codex", canRun: true, more: 0,
+        models: [{ id: "gpt-6.3-astra", key: chat.split(":")[0], name: "Astra", maker: "OpenAI", levels: ["medium"], favorite: false }],
       }],
     }] }))
     for (const part of ["create", "accept", "recover", "accept-default", "reload", "unlisted"]) {
@@ -116,9 +119,10 @@ if (!phase) {
   const step = () => godStep(current())
   const overlap = () => Promise.all([step(), step(), step()])
   const models = { god: chat, leader: chat, party: chat, judge: flash, helper: chat }
+  const allowed = { god: [chat], helper: [chat] }
   if (phase === "create") {
     save("project", { id: "p", name: "Ichor", branch: "main", url: "https://example.invalid/p.git",
-      rule: "any", servers: [], push: "ask", models: { ...models, god: "claudeAgent/claude-haiku-5-5" }, allowed: { god: [flash] } })
+      rule: "any", servers: [], push: "ask", models, allowed })
     assert.throws(() => allow({ id: "guest" }, "habit", { project: "p", model: flash }))
     edit({ project: "p", text: nightly, tz: "UTC", when: { days: [0, 1, 2, 3, 4, 5, 6], at: "02:00" }, model: flash })
     assert.equal(habit().model, flash)
@@ -238,14 +242,13 @@ if (!phase) {
     await fallback("busy")
     spent(flash)
     await fallback("limited")
-    save("project", { ...current(), allowed: { god: [high] } })
-    await fallback("only another effort allowed")
+    assert.deepEqual(current().allowed, allowed)
     const limitedGod = "codex/limited"
-    save("project", { ...current(), models: { ...models, god: limitedGod }, fallback: "auto", allowed: { god: [flash, chat] } })
+    save("project", { ...current(), models: { ...models, god: limitedGod }, fallback: "auto", allowed })
     spent(limitedGod)
     overloaded(flash)
     await fallback("workspace automatic stand-in")
-    save("project", { ...current(), models, fallback: "ask", allowed: { god: [flash] } })
+    save("project", { ...current(), models, fallback: "ask", allowed })
     const denied = paused()
     forbidden = true
     await overlap()
@@ -275,6 +278,12 @@ if (!phase) {
     await overlap()
     evidence(waiting.id, flash)
     await step()
+    edit({ id: habit().id, model: chat })
+    const pinnedAstra = paused()
+    assert.equal(pinnedAstra.routineModel, chat)
+    await overlap()
+    evidence(pinnedAstra.id, chat)
+    await step()
     edit({ id: habit().id, model: high })
     edit({ id: habit().id, text: "Review recent progress" })
     const exact = paused()
@@ -300,6 +309,8 @@ if (!phase) {
     save("habit", legacy)
     assert.deepEqual(current().models, models)
   } else if (phase === "accept-default") {
+    assert.deepEqual(current().allowed, allowed)
+    assert.deepEqual(current().models, models)
     assert.ok(!("model" in habit()))
     const [note] = habitsDue(habit().next!)
     assert.ok(note && !note.routineModel)
@@ -345,7 +356,7 @@ if (!phase) {
     console.log("accepted once across restart", original.thread, accepted().map(r => r.model))
   } else {
     assert.equal(phase, "unlisted")
-    save("project", { ...current(), models, allowed: { god: [flash] } })
+    save("project", { ...current(), models, allowed })
     edit({ id: habit().id, on: false, model: null })
     const note = runNow("habit:" + habit().id) as Message
     await overlap()

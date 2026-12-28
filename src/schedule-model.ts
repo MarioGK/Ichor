@@ -1,7 +1,7 @@
 import { canRun, modelList, optionFor } from "./catalog.ts"
 import { atCapacity } from "./model-capacity.ts"
 import { FLASH_ANGEL, isFlash, MODEL_SPEC_RE, modelRouteAllowed, splitModel } from "./model-list.ts"
-import { allowedFor, atLimit, deepSeek, type Wait } from "./models.ts"
+import { atLimit, deepSeek, type Wait } from "./models.ts"
 import { rentedName } from "./rent-models.ts"
 import { forGods } from "./server-role.ts"
 import { allowed, room } from "./servers.ts"
@@ -53,10 +53,9 @@ export function pickScheduleModel(p: Project, tier: "god" | "helper", model: str
   return { model }
 }
 
-/** Only the exact allowed account, on a server that can take this work now. */
+/** Use the same permissions as a saved routine, independently of ordinary role choices. */
 export function preferredRoutineFlash(p: Project, tier: "god" | "helper", eligible: (model: string) => boolean,
   target?: Server): string | undefined {
-  if (!allowedFor(p, tier).includes(FLASH_ANGEL)) return
   for (const server of target ? [target] : all("server")) {
     if (server.load?.online && room(server) && "model" in pickScheduleModel(p, tier, FLASH_ANGEL, eligible, server))
       return FLASH_ANGEL
