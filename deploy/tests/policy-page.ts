@@ -21,7 +21,10 @@ const owner = made.user!.find(u => u.id === "owner")!
 owner.id = "olive"
 const workspace = made.project?.find(p => p.id === project)
 assert(workspace, "Missing Harbor workspace in Settings fixture")
-Object.assign(workspace, { allowed: { party: [replacement] } })
+assert("models" in workspace && workspace.models && typeof workspace.models === "object" &&
+  "party" in workspace.models && typeof workspace.models.party === "string")
+// The current primary and an unsupported account alias must never appear as replacements.
+Object.assign(workspace, { allowed: { party: [workspace.models.party, "codex/opencode-go/alias", replacement] } })
 
 // A second same-origin socket independently reads what the app actually saved.
 async function inspect(page: PageHandle, actor: string) {
@@ -112,6 +115,11 @@ async function exercise(page: PageHandle, url: string, width: number) {
   await click("Review terms")
   await wait("document.querySelector('.pol-ack input')", "first review")
   const firstReview = await page.eval<string>("document.querySelector('[data-policy-review]').dataset.policyReview")
+  const reviewed = await inspect(page, "olive")
+  assert(reviewed.ok && reviewed.views[0]?.status === "reviewed")
+  assert.equal(reviewed.views[0].review?.id, firstReview)
+  assert.deepEqual(reviewed.views[0].review?.terms, terms)
+  assert.equal(reviewed.views[0].authorizedAt, null)
   await page.navigate(url + "/?review=1" + hash)
   await wait("window.__phoneURL?.includes('?review=1')", "fresh review session")
   await status("reviewed")
