@@ -64,6 +64,66 @@ assert(checkSites(new Map(rows).set(plan, same), orders).has("control.plan.save"
 const changed = sites(plan, renamed.replace("onClick={close}", "onClick={erase}"))
 rejects("onClick={erase}", () => checkSites(new Map(rows).set(plan, changed), orders))
 
+// Start each mutation from deployed source. Require the entire sorted inventory
+// to change by just the intended occurrence, even when two buttons look alike.
+function rejectSiteChange(file: string, from: string, to: string, anchor = from) {
+  const original = readFileSync("src/" + file, "utf8")
+  const mutated = original.replace(from, () => to)
+  assert.notEqual(mutated, original, from)
+  const expected = [...rows.get(file)!]
+  const matches = expected.filter(site => site.includes(anchor))
+  assert.equal(matches.length, 1, anchor)
+  const old = matches[0]!
+  expected.splice(expected.indexOf(old), 1)
+  let diagnostic = `-1 stale site src/${file} ${old}`
+  if (to) {
+    const next = old.replace(from, () => to)
+    assert.notEqual(next, old, anchor)
+    expected.push(next)
+    diagnostic = `+1 unclassified site src/${file} ${next}`
+  }
+  const actual = sites(file, mutated)
+  assert.deepEqual(actual, expected.sort(), from)
+  rejects(diagnostic, () => checkSites(new Map(rows).set(file, actual), orders))
+}
+
+const policies = "web/game/policies.tsx"
+rejectSiteChange(policies, 'onChange={() => setKind("ask")}', 'onChange={() => setKind("replace")}')
+rejectSiteChange(policies, 'onChange={() => setKind("replace")}', 'onChange={() => setKind("ask")}')
+rejectSiteChange(policies, 'update("recoveryMinutes", e.target.value)', 'update("cooldownMinutes", e.target.value)')
+const authorization = "disabled={!acked || stale || !connected || busy}"
+rejectSiteChange(policies, authorization, "disabled={!acked || !connected || busy}")
+rejectSiteChange(policies, authorization, "disabled={stale || !connected || busy}")
+rejectSiteChange(policies, "disabled={stale || !connected || busy}", "disabled={!connected || busy}")
+rejectSiteChange(policies, "onClick={() => onUndo(entry)}", "onClick={() => undefined}")
+rejectSiteChange(policies, "onUndo={undo}", "onUndo={() => undefined}")
+
+const model = "web/game/policy-model.ts"
+const draftKey = "draftStorageKey(actorId, projectId)"
+rejectSiteChange(model, `sessionStorage.setItem(${draftKey}, JSON.stringify(form))`, "",
+  `saveDraftToStorage/setItem:${draftKey}, JSON.stringify(form) @ sessionStorage`)
+rejectSiteChange(model, `sessionStorage.removeItem(${draftKey})`, "",
+  `clearSavedDraft/removeItem:${draftKey} @ sessionStorage`)
+
+const heroes = "web/game/heroes.tsx"
+rejectSiteChange(heroes, "onClick={onOpenSkillDraft}", "onClick={onOpenPicker}")
+rejectSiteChange(heroes, "onOpenSkillDraft={() => setSkillDraftOpen(true)}", "onOpenSkillDraft={() => setSkillDraftOpen(false)}")
+const sheet = "web/game/skill-draft.tsx"
+const sheetSource = readFileSync("src/" + sheet, "utf8")
+const closeButton = sheetSource.match(/<Button kind="main" onClick=\{onClose\}>[^<]*<\/Button>/)?.[0]
+assert(closeButton)
+const closeSite = "SkillDraftSheet/Button.onClick:onClick={onClose}"
+const otherSites = rows.get(sheet)!.filter(site => site !== closeSite)
+assert.equal(rows.get(sheet)!.length - otherSites.length, 2)
+for (const [replacement, count, diagnostic] of [
+  ["null", 1, "-1 stale"],
+  [`<>${closeButton}${closeButton}</>`, 3, "+1 unclassified"],
+] as const) {
+  const actual = sites(sheet, sheetSource.replace(closeButton, () => replacement))
+  assert.deepEqual(actual, [...otherSites, ...Array<string>(count).fill(closeSite)].sort())
+  rejects(`${diagnostic} site src/${sheet} ${closeSite}`, () => checkSites(new Map(rows).set(sheet, actual), orders))
+}
+
 const first = exclusions[0]!
 rejects("invalid exclusion " + identity(first.source), () => audit(required, registry, [{ ...first, reason: "" }, ...exclusions.slice(1)]))
 rejects("wildcard exclusion control.*", () => audit(required, registry, [{ ...first, source: { kind: "control", id: "*" } }, ...exclusions.slice(1)]))
