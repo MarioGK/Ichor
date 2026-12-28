@@ -659,7 +659,7 @@ try {
     input(method: string, params: Record<string, unknown>): Promise<unknown>
   }
 
-  async function heroes(driver: HeroDriver) {
+  async function heroes(driver: HeroDriver, run: "all" | "workflow" | typeof WIDTHS[number] = "all") {
     const { engine, evalPage, waitFor, navigate, shot, input } = driver
     const wk = engine === "webkit"
     let touch = false
@@ -692,7 +692,8 @@ try {
     }
     const settle = async () => {
       await evalPage("window.__painted = false; requestAnimationFrame(() => requestAnimationFrame(() => window.__painted = true)); void 0")
-      await waitFor("window.__painted", "two painted frames", 3000)
+      // Allow the WebKit driver’s normal wait budget for throttled frames.
+      await waitFor("window.__painted", "two painted frames", wk ? undefined : 3000)
       await Bun.sleep(100)
     }
     const activate = async (selector: string, label?: string) => {
@@ -764,7 +765,8 @@ try {
         ["open", "cancel"].map(action => [action, { kind: "hero", id: other }]))
     }
 
-    if (!isBefore) for (const [w, h, mobile] of WIDTHS) {
+    const switchWidths = run === "all" ? WIDTHS : run === "workflow" ? [] : [run]
+    if (!isBefore) for (const [w, h, mobile] of switchWidths) {
       const tag = `hero-switch-${revision}-${engine}-${w}`
       let observed: unknown, refreshed: unknown
       try {
@@ -788,6 +790,7 @@ try {
         await activate(make)
         await otherEditor()
         assert.deepEqual(await evalPage(`${orders}.map(o => o.action)`), ["open"])
+        console.log(`${tag} source=${JSON.stringify(await evalPage(`${orders}[0].source`))}`)
         await settle()
         await shot(`${tag}-editor.png`)
         assert.deepEqual(await evalPage("[...window.__pageErrors,...window.__cspErrors]"), [])
@@ -800,7 +803,7 @@ try {
         console.log(`${tag} expected=${other} observed=${JSON.stringify(observed)} refreshed=${JSON.stringify(refreshed)}`)
       }
     }
-    if (switchOnly) return
+    if (switchOnly || typeof run !== "string") return
     if (!isBefore) {
       await setViewport(390, 844, true)
       await navigate(`/?mockRole=owner#w/${PROJECT.id}/leaders`)
@@ -1331,35 +1334,41 @@ try {
     try {
       const wk = await WebKitBrowser.launch(webkitInfo.bin, life)
       if (isHero) {
-        const page = await wk.newPage({ active: true })
-        try {
-          const login = await fetch(`${baseUrl}/open/${encodeURIComponent(key)}`, { redirect: "manual" })
-          assert.equal(login.status, 303)
-          const token = login.headers.get("set-cookie")?.match(/^ichor=([^;]+)/)?.[1]
-          need(token, "WebKit fixture session missing")
-          await page.setCookie("ichor", token, `http://127.0.0.1:${fixture.port}`)
-          // The baseline PageHandle only exposes tap. Use the same proxy as
-          // touchTap for native mouse and key events in this single-page context.
-          const [pageProxyId] = wk["pagePrefs"].keys()
-          need(pageProxyId && wk["pagePrefs"].size === 1, "one WebKit Hero page")
-          need(page.touchTap && page.picture, "WebKit Hero input and screenshots required")
-          await heroes({
-            engine: "webkit", evalPage: page.eval, waitFor: page.waitFor, tap: page.touchTap,
-            input: (method, params) => wk["send"](method, params, { pageProxyId }),
-            setViewport: (w, h, mobile) => page.setViewport(w, h, "dark", false, mobile),
-            navigate: path => page.navigate(`http://127.0.0.1:${fixture.port}${path}`),
-            async shot(name) {
-              const out = join(shotsDir, `${prefix}${name.startsWith("hero-switch-") ? "" : "webkit-"}${name}`)
-              writeFileSync(out, await page.picture!())
-              savedShots.push(out)
-            },
-          })
-          assert.deepEqual(await page.takeErrors(), [])
-        } catch (error) {
-          failures.push(`webkit: ${error}`)
-        } finally {
-          await page.close()
+        const login = await fetch(`${baseUrl}/open/${encodeURIComponent(key)}`, { redirect: "manual" })
+        assert.equal(login.status, 303)
+        const token = login.headers.get("set-cookie")?.match(/^ichor=([^;]+)/)?.[1]
+        need(token, "WebKit fixture session missing")
+        // Resize only within the stateful workflow. Each switching case starts
+        // at its own size so it never waits for frames on the outgoing mobile page.
+        const runPage = async (run: "workflow" | typeof WIDTHS[number]) => {
+          const page = await wk.newPage({ active: true })
+          try {
+            await page.setCookie("ichor", token, `http://127.0.0.1:${fixture.port}`)
+            // The baseline PageHandle only exposes tap. Use the same proxy as
+            // touchTap for native mouse and key events in this single-page context.
+            const [pageProxyId] = wk["pagePrefs"].keys()
+            need(pageProxyId && wk["pagePrefs"].size === 1, "one WebKit Hero page")
+            need(page.touchTap && page.picture, "WebKit Hero input and screenshots required")
+            await heroes({
+              engine: "webkit", evalPage: page.eval, waitFor: page.waitFor, tap: page.touchTap,
+              input: (method, params) => wk["send"](method, params, { pageProxyId }),
+              setViewport: (w, h, mobile) => page.setViewport(w, h, "dark", false, mobile),
+              navigate: path => page.navigate(`http://127.0.0.1:${fixture.port}${path}`),
+              async shot(name) {
+                const out = join(shotsDir, `${prefix}${name.startsWith("hero-switch-") ? "" : "webkit-"}${name}`)
+                writeFileSync(out, await page.picture!())
+                savedShots.push(out)
+              },
+            }, run)
+            assert.deepEqual(await page.takeErrors(), [])
+          } catch (error) {
+            failures.push(`webkit: ${error}`)
+          } finally {
+            await page.close()
+          }
         }
+        if (!isBefore) for (const size of WIDTHS) await runPage(size)
+        if (!switchOnly) await runPage("workflow")
       } else {
         for (const [w, h, mobile] of WIDTHS) {
           const page = await wk.newPage()
