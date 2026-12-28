@@ -362,6 +362,7 @@ const ui = (id: string, reason: string): Exclusion => ({ source: control(id), ki
 export const exclusions: Exclusion[] = [
   { source: order("typing"), kind: "internal", reason: "Transient presence reflects real composer activity." },
   { source: order("feast"), kind: "internal", reason: "The effects renderer acknowledges deliveries already celebrated on screen." },
+  { source: order("quest.retryPreview"), kind: "protected-ui", reason: "Try again shows what will be kept and repeated. Its confirmation belongs to the viewer and the exact quest and task state they reviewed." },
   ui("quest.deadline.edit", "Only the owner’s active editor holds the unsaved local time and zone."),
   ui("quest.deadline.cancel", "Discarding an unsaved deadline requires the owner at the open editor."),
   ui("quest.deadline.latest", "The owner compares the latest saved revision with the local draft before retrying."),
