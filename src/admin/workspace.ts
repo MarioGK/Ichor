@@ -10,10 +10,11 @@ import { MODEL_KEY_RE, splitModel } from "../model-list.ts"
 import { TIERS } from "../model-sets.ts"
 import { setProject } from "../orders/project.ts"
 import { orders as quests } from "../orders/quest.ts"
+import { parseExtraRepos } from "../project-change.ts"
 import { goodAddress } from "../going.ts"
 import { looksSecret } from "../secret.ts"
 import { confirmWrite, get } from "../store.ts"
-import type { Project, Tier } from "../types.ts"
+import type { Project, ProjectRepo, Tier } from "../types.ts"
 import { voiceDeliveryFor } from "../voice-delivery.ts"
 import type { Observed, Writer } from "./contracts.ts"
 
@@ -66,11 +67,8 @@ type Choices = { models: Project["models"]; allowed: NonNullable<Project["allowe
 function saved(p: Project, x: Change) {
   const field = fields.get(x.id), tier = primary.get(x.id), alt = alternatives.get(x.id)
   if (field) {
-    if (field === "repos") {
-      const list = p.repos ?? []
-      if (list.some(r => /[?#]|:\/\/[^/]*@/.test(r.url) || (r.live && /[?#]|:\/\/[^/]*@/.test(r.live)))) deny()
-      return list
-    }
+    // resolve() validates that the saved list can be replayed exactly.
+    if (field === "repos") return p.repos ?? []
     const value = p[field] ?? null
     // A masked address cannot safely become an inverse or appear in history.
     if ((field === "url" || field === "live") && value && /[?#]|:\/\/[^/]*@/.test(value)) deny()
@@ -83,7 +81,7 @@ function saved(p: Project, x: Change) {
   return deny()
 }
 
-type Reading = { saved: unknown; effective: unknown; inherited?: boolean; position?: number; count?: number }
+type Reading = { proposedRepos?: ProjectRepo[]; saved: unknown; effective: unknown; inherited?: boolean; position?: number; count?: number }
 const reading = (o: Observed) => o.value as Reading
 
 function observe(c: Context, x: Change): Observed {
@@ -109,7 +107,11 @@ function observe(c: Context, x: Change): Observed {
     identity = x.id === voice ? voiceRoute(x) : null
   }
   const effective = x.id === voice || x.id === star ? current : inspected.effective ?? null
-  const value = { saved: current, effective, ...(x.id === star && { position, count, inherited: !get("settings", "main")?.stars }) }
+  // Bind the canonical proposal to this authorized read. Verification and
+  // receipts need neither the primary address nor a second workspace lookup.
+  const value = { saved: current, effective,
+    ...(fields.get(x.id) === "repos" && { proposedRepos: parseExtraRepos(x.value, p!.url, p!.name) }),
+    ...(x.id === star && { position, count, inherited: !get("settings", "main")?.stars }) }
   if (current === undefined || looksSecret(JSON.stringify(value))) deny()
   return {
     value: structuredClone(value),
@@ -127,6 +129,7 @@ function expected(r: Reading, x: Change) {
   if (x.id === preset) return expectedChoices(r.saved as Choices, x)
   if (x.id === voice) return (x.value as Record<string, unknown>).mode
   if (x.id === star) return favorite(x).on
+  if (fields.get(x.id) === "repos") return r.proposedRepos ?? deny()
   if (fields.get(x.id) === "name") return line(x.value, 80)
   if (fields.get(x.id) === "live") {
     const address = text(x.value, 2000).trim()
@@ -202,6 +205,7 @@ export const workspaceWriters: readonly Writer[] = [{
   verify(before, after, x) {
     const r = reading(before), next = expected(r, x)
     if (equal(r.saved, next) || !equal(reading(after).saved, next)) return false
+    if (fields.get(x.id) === "repos") return equal(reading(after).proposedRepos, next)
     if (x.id !== star) return true
     const { inherit, position } = favorite(x)
     return reading(after).inherited === inherit && (position === undefined || reading(after).position === position)
