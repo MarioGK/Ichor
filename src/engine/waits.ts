@@ -12,6 +12,7 @@ import { type Event, writeQuest, move, times } from "./record.ts"
 import { short, about } from "./say.ts"
 import { attemptKey, checking } from "./worker-start.ts"
 import { activeLaunchBackoff } from "./launch-backoff.ts"
+import { failedRepairWait } from "./failed-repair-wait.ts"
 import { pickupHold } from "./parked-pickup.ts"
 import { previousWorkerWait, queuedWait } from "./worker-terminal.ts"
 import { decisionFor, isDispatching } from "./threads.ts"
@@ -47,6 +48,10 @@ export function currentWait(p: Project, q: Kept): Wait | undefined {
   const tasks = tasksOf(q) as KeptTask[]
   const done = (n: number) => tasks.find(t => t.n === n)?.state === "done"
   for (const t of tasks) {
+    if (t.state === "waiting" && t.parked && !t.workerStart && t.after.every(done) && !stepIsHeld(q, "task", t.n)) {
+      const repair = failedRepairWait(p, q, t, pickupHold(q, t))
+      if (repair) return repair
+    }
     const recovery = t.providerRecovery
     if (t.state === "running" && recovery?.why && recovery.thread === t.run?.thread) {
       if (recovery.phase === "blocked" && (recovery.attempts >= 3 || isRecoveryReviewWait(recovery.why)))

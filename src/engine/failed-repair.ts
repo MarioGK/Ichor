@@ -13,7 +13,7 @@ import { verifiedRepairTurns } from "./repair-turns.ts"
 
 type Inspection = { state: "other" } | { state: "blocked"; why: string } |
   { state: "verified"; server: string; thread: string; branch: string; started: number; runId: string; saved: string; fingerprint: string }
-const blocked = (why: string): Inspection => ({ state: "blocked", why: why + " Keep the refs and request a read-only ownership review." })
+const blocked = (why: string): Inspection => ({ state: "blocked", why })
 
 function original(q: Kept, t: KeptTask, r: Run) {
   const peers = (tasksOf(q) as KeptTask[]).filter(x => x.id !== t.id && (x.run?.thread === r.thread || x.run?.branch === r.branch))
@@ -170,6 +170,14 @@ done <<< "$WORK"
 echo @verified`
 
 export async function inspectFailedRepair(p: Project, q: Kept, t: KeptTask): Promise<Inspection> {
+  const records = inspectRepairRecords(p, q, t)
+  const result = typeof records === "function" ? await records() : records
+  return result.state === "blocked" ? blocked(result.why + " Keep the refs and request a read-only ownership review.") : result
+}
+
+// Wait projection may inspect stored evidence synchronously. Only the full
+// inspection runs the remote read and can return verified clearance.
+export function inspectRepairRecords(p: Project, q: Kept, t: KeptTask): Inspection | (() => Promise<Inspection>) {
   const r = t.run, f = t.failedRepair, park = t.parked
   const evidence = t.repairEvidence
   if (evidence && r?.ended && t.role === "repair") {
@@ -239,14 +247,17 @@ export async function inspectFailedRepair(p: Project, q: Kept, t: KeptTask): Pro
   if (stored !== t && !(claimed && stored?.workerStart?.phase === "submit" &&
       stored.workerStart.branch + "-parked" === pickup && stored.workerStart.base === "origin/" + pickup &&
       digest({ ...stored, workerStart: undefined }) === digest(t))) return blocked("Repair task changed before inspection.")
-  const result = await gitRead(p, read, { URL: p.url, B: branchOf(q), OLD: r.branch, N: String(t.n),
-    WORK: work.map(([, tip]) => tip).join("\n"), PICKUP: pickup, PARKED: parkedRef(r), BASE: q.commit!, AUTHOR: owner.commit!, SAVED: f.saved }, { noFetch: true }).catch(() => undefined)
-  if (!result?.ready || !result.ok || result.lost || result.out.trim() !== "@verified")
-    return blocked(result?.out.trim() === "@refs" ? "A repair, parked or joined remote ref is missing or changed." :
-      "Cannot verify the saved repair contains the joined branch and completed builder work.")
-  if (get("project", p.id) !== p || get("quest", q.id) !== q || get("task", t.id) !== stored ||
-      digest(completed()) !== digest(work) || get("quest", dep.id) !== dep || get("server", r.server) || original(q, t, r) !== owner ||
-      competing(q, t, r) || all("server").some(s => s.rented && rentalIdentity(s) === f.rental))
-    return blocked("Repair evidence changed during inspection.")
-  return { state: "verified", server: r.server, thread: r.thread, branch: r.branch, started: r.started, runId: f.runId, saved: f.saved, fingerprint }
+  const branch = r.branch
+  return async (): Promise<Inspection> => {
+    const result = await gitRead(p, read, { URL: p.url, B: branchOf(q), OLD: branch, N: String(t.n),
+      WORK: work.map(([, tip]) => tip).join("\n"), PICKUP: pickup, PARKED: parkedRef(r), BASE: q.commit!, AUTHOR: owner.commit!, SAVED: f.saved }, { noFetch: true }).catch(() => undefined)
+    if (!result?.ready || !result.ok || result.lost || result.out.trim() !== "@verified")
+      return blocked(result?.out.trim() === "@refs" ? "A repair, parked or joined remote ref is missing or changed." :
+        "Cannot verify the saved repair contains the joined branch and completed builder work.")
+    if (get("project", p.id) !== p || get("quest", q.id) !== q || get("task", t.id) !== stored ||
+        digest(completed()) !== digest(work) || get("quest", dep.id) !== dep || get("server", r.server) || original(q, t, r) !== owner ||
+        competing(q, t, r) || all("server").some(s => s.rented && rentalIdentity(s) === f.rental))
+      return blocked("Repair evidence changed during inspection.")
+    return { state: "verified", server: r.server, thread: r.thread, branch, started: r.started, runId: f.runId, saved: f.saved, fingerprint }
+  }
 }
