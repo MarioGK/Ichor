@@ -652,6 +652,40 @@
   font-weight: 600;
 }
 
+/* Reserve real space for the unread / "To the end" controls in God chat so they
+ * never overlap message text, shift the reading anchor, or leave empty space when absent.
+ * Leave --vv-bottom out here because .gchat[data-chat-viewport] already sizes to visualViewport. */
+.gchat > .scroller:has(> .fresh-controls):not(:has(> .hold-bar)) {
+  display: flex;
+  flex-direction: column;
+}
+
+.gchat > .scroller:has(> .fresh-controls):not(:has(> .hold-bar)) > .chat {
+  position: relative;
+  inset: auto;
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+.gchat > .scroller:has(> .fresh-controls):not(:has(> .hold-bar)) > .fresh-controls {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  translate: none;
+  flex: none;
+  align-self: stretch;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  background: var(--ground);
+  border-top: 1px solid var(--seam);
+}
+
+.gchat > .scroller:has(> .fresh-controls):not(:has(> .hold-bar)) > .jump-notice {
+  bottom: calc(var(--tap) + var(--space-4));
+}
+
 @media (max-width: 759px), (pointer: coarse) {
   .fresh,
   .fresh-count,

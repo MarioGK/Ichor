@@ -9,6 +9,7 @@ import { project } from "../made-up.ts"
 import { ChromiumBrowser, findChromium, findWebKit, WebKitBrowser, type PageHandle } from "../phone.ts"
 import { checkChatAnswer } from "./chat-answer.ts"
 import { checkChatKeyboard } from "./chat-keyboard.ts"
+import { checkUnreadVisible } from "./chat-unread-visible.ts"
 
 const chrome = findChromium()
 const webkit = findWebKit()
@@ -29,16 +30,31 @@ const quest: Quest = {
     parts: [{ text: "What title should I use?", choices: [] }], kind: "asked", about: "other", state: "open",
   }],
 }
-function row(n: number): Message {
-  return { id: "m" + n, project: project.id, from: "god", at: at(n) - (n < 20 ? 86_400_000 : 0), text: "Report entry " + n }
+function row(n: number, text = "Report entry " + n): Message {
+  return { id: "m" + n, project: project.id, from: "god", at: at(n) - (n < 20 ? 86_400_000 : 0), text }
 }
 
-function fixture() {
+function fixture(opts?: { markAt?: number; longTail?: boolean }) {
+  const markAt = opts?.markAt ?? mark
+  const viewer: User = markAt === mark ? owner : {
+    ...owner,
+    looked: { ["w:" + project.id]: markAt },
+  }
   const history = Array.from({ length: 319 }, (_, i) => row(i))
   history[100]!.re = { message: "m10", project: project.id, from: "god", text: row(10).text }
   const messages: Message[] = [
     ...history.slice(20),
-    { ...row(319), asks: true, question: "title", quest: quest.id, text: "What title should I use?" },
+    {
+      ...row(
+        319,
+        opts?.longTail
+          ? "Vou abrir a leitura do texto e do plano completos antes da aprovação, sem deixar o aviso cobrir o fim da linha."
+          : "What title should I use?",
+      ),
+      asks: true,
+      question: "title",
+      quest: quest.id,
+    },
   ]
   const looks: number[] = []
   let connections = 0
@@ -66,7 +82,7 @@ function fixture() {
         connections++
         send = data => { socket.send(JSON.stringify(data)) }
         disconnect = () => socket.close()
-        send({ hello: "fixture", me: owner, docs: { project: [project], user: [owner], quest: [quest], message: messages.slice(-300) } })
+        send({ hello: "fixture", me: viewer, docs: { project: [project], user: [viewer], quest: [quest], message: messages.slice(-300) } })
       },
       message(socket, raw) {
         if (String(raw) === "?") return void socket.send("{}")
@@ -92,15 +108,19 @@ function fixture() {
   })
   return {
     url: "http://127.0.0.1:" + server.port + "/" + route,
-    append, looks, send: (data: object) => send(data), replay: (doc: Message) => { messages.push(doc); disconnect() },
+    append, looks, row, at, mark: markAt, ownerId: owner.id,
+    send: (data: object) => send(data), replay: (doc: Message) => { messages.push(doc); disconnect() },
     connections: () => connections, quoteRequests: () => quoteRequests, close: () => server.stop(true),
   }
 }
 
 const box = 'document.querySelector(".gchat .chat")'
 const unread = 'document.querySelector(".new-line")?.nextElementSibling?.dataset.msg === "m151"'
-const ready = `${box}?.querySelectorAll("[data-msg]").length >= 300 && ${unread} &&
-  ${box}.querySelector(".gask textarea:not(:disabled)") && document.querySelector(".gchat .say textarea:not(:disabled)")`
+const readyFor = (firstUnread: string) =>
+  `${box}?.querySelectorAll("[data-msg]").length >= 300 && ` +
+  `document.querySelector(".new-line")?.nextElementSibling?.dataset.msg === "${firstUnread}" && ` +
+  `${box}.querySelector(".gask textarea:not(:disabled)") && document.querySelector(".gchat .say textarea:not(:disabled)")`
+const ready = readyFor("m151")
 
 // WebKit's PageHandle evaluates synchronously. Wait for observer delivery and its queued frame in both engines.
 async function settle(page: PageHandle) {
@@ -149,6 +169,7 @@ async function browse(page: PageHandle, id: string, backlog = true) {
 
 const capture = process.argv.find(arg => arg.startsWith("--capture="))?.slice(10)
 if (capture) assert(["before", "after"].includes(capture))
+const unreadOnly = process.argv.includes("--unread-only")
 const drift: string[] = []
 
 async function reading(page: PageHandle, feed: ReturnType<typeof fixture>) {
@@ -366,7 +387,28 @@ async function follow(page: PageHandle, feed: ReturnType<typeof fixture>) {
 
 const widths = [360, 390, 1440] as const
 
+async function runUnreadWidth(browser: ChromiumBrowser | WebKitBrowser, width: number) {
+  const page = await browser.newPage({ ignoreHttpErrors: true })
+  const feed = fixture({ markAt: at(317), longTail: true })
+  try {
+    console.log(page.engine, width, "checkUnreadVisible")
+    const height = width === 360 ? 640 : width === 390 ? 844 : 900
+    const mobile = width < 600
+    await page.setViewport(width, height, "dark", false, mobile)
+    await page.navigate(feed.url)
+    await page.waitFor(readyFor("m318"), "long chat with two unread entries and composer", 60_000)
+    assert.equal(await page.eval("innerWidth"), width)
+    await checkUnreadVisible(page, feed, { capture })
+    assert.deepEqual(await page.takeErrors(), [])
+  } finally {
+    await page.close()
+    await feed.close()
+  }
+  console.log("PASS", browser instanceof ChromiumBrowser ? "chromium" : "webkit", width, "unread-visible")
+}
+
 async function runWidth(browser: ChromiumBrowser | WebKitBrowser, width: number) {
+  if (unreadOnly) return runUnreadWidth(browser, width)
   // Fresh contexts restore the identical question, composer, history and viewport before each helper.
   for (const check of [reading, follow, checkChatKeyboard, checkChatAnswer]) {
     const page = await browser.newPage({ ignoreHttpErrors: true })
@@ -389,6 +431,7 @@ async function runWidth(browser: ChromiumBrowser | WebKitBrowser, width: number)
       await feed.close()
     }
   }
+  await runUnreadWidth(browser, width)
   console.log("PASS", browser instanceof ChromiumBrowser ? "chromium" : "webkit", width)
 }
 
@@ -407,7 +450,7 @@ try {
       const safari = await WebKitBrowser.launch(bin)
       try { await runWidth(safari, width) } finally { await safari.close() }
     }
-  } else if (process.argv.includes("--require-webkit")) {
+  } else if (unreadOnly || process.argv.includes("--require-webkit")) {
     throw new Error(webkit.why)
   } else {
     console.log(`WebKit absent; skipping WebKit checks in chat-follow.ts (${webkit.why}).`)
