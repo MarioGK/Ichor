@@ -182,8 +182,8 @@ function narrow(a: Access, e: Entry, target?: string): Access {
 
 function permits(a: Access, e: Entry, target: string | undefined, change: boolean) {
   const { p, q, actor, owner, settings, audience } = a
-  if (a.policy && (change ? e.id !== "setting.god.models.party" || !e.policyEligible :
-    !/^setting[.]god[.]models[.](party|leader|god|helper|judge)$/.test(e.id))) return false
+  if (a.policy && (change ? !["setting.god.models.party", "setting.god.models.fallback"].includes(e.id) || !e.policyEligible :
+    !/^setting[.]god[.]models[.](party|leader|god|helper|judge|fallback)$/.test(e.id))) return false
   if (!registered.has(e) || target !== undefined && !valid(target)) return false
   if (audience === "shared" && (e.scope !== "workspace" && e.scope !== "quest" || e.audience === "own")) return false
   if (!owner) {

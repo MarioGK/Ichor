@@ -5,6 +5,8 @@ import { parseRequest, validId } from "../admin/input.ts"
 import { assertObservedEpisode } from "./episodes.ts"
 import type { Change, Context } from "../capabilities/types.ts"
 import { MODEL_SPEC_RE, modelRouteAllowed } from "../model-list.ts"
+import { unchangedPolicyChoices } from "../project-revision.ts"
+import { documentRevision } from "../store.ts"
 import { createPrivateOnce, privateTable } from "../private-store.ts"
 import type {
   PolicyBudget, PolicyCommand, PolicyEvidence, PolicyHistory, PolicyResult, PolicyTerms, PolicyView,
@@ -80,7 +82,7 @@ type Row = {
   workspaceSlot?: number
   actor: string; project: string; id: string; slot: number; nonce: string; at: number; revision: number
 } & (
-  | { kind: "decision"; command: Decision; state: State }
+  | { kind: "decision"; command: Decision; state: State; projectRevision?: number }
   | { kind: "reserve"; input: PolicyReservationInput; reviewId: string }
   | { kind: "settle"; token: string; outcome: Settlement }
 )
@@ -94,6 +96,15 @@ function scope(c: Context) {
   check(c.audience === "private" && c.me.owner === true && !c.me.trying && !c.project?.archived && validId(c.me.id) && c.project &&
     validId(c.project.id) && (!c.quest || c.quest.project === c.project.id))
   return { actor: c.me.id, project: c.project.id }
+}
+
+// Keep the original manual configuration boundary private and durable. A
+// later review of the same policy revision gets its own independent baseline.
+export function reviewedRevision(id: string, reviewId: string) {
+  for (const row of rows.all()) {
+    if (row.id === id && row.kind === "decision" && row.command.action === "review" &&
+        row.state.review?.id === reviewId) return row.projectRevision
+  }
 }
 
 function read(c: Context, id: string, now: number): Ledger | undefined {
@@ -252,6 +263,7 @@ export function createPolicyStore(clock: () => number = Date.now) {
     return async (c: Context, input: Extract<Decision, { action: A }>): Promise<PolicyView> => {
       const command: Decision = { ...copy<Decision>(input) }
       const owner = scope(c)
+      const projectRevision = documentRevision("project", owner.project)
       check(command.action === action && command.project === owner.project && validId(command.requestId))
       const keys = ["action", "project", "requestId"]
       if (command.action !== "draft") {
@@ -272,9 +284,14 @@ export function createPolicyStore(clock: () => number = Date.now) {
           return null
         }
         const state = decide(command, ledger?.view, at)
-        if (command.action === "authorize") exclusive(owner.project, id, at)
+        if (command.action === "authorize") {
+          exclusive(owner.project, id, at)
+          const baseline = reviewedRevision(id, command.reviewId)
+          check(baseline !== undefined && unchangedPolicyChoices(owner.project, baseline, documentRevision("project", owner.project)))
+        }
         return { ...owner, id, at, slot: ledger?.rows.length ?? 0, nonce: crypto.randomUUID(),
-          revision: state.revision, kind: "decision", command, state }
+          revision: state.revision, kind: "decision", command, state,
+          ...(command.action === "review" && { projectRevision }) }
       })
       return inspect(c, id)[0]!
     }
