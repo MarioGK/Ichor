@@ -13,7 +13,7 @@ import { started as healthy } from "../pace.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
 const project = "harbor", owner = "owner@example.invalid"
-type Write = { id: string; create?: "posted" | "planning" | "rapid"; quest?: Partial<Quest>; task?: Task; members?: string[] }
+type Write = { id: string; feast?: number; create?: "posted" | "planning" | "rapid"; quest?: Partial<Quest>; task?: Task; members?: string[] }
 type Receipt = { id: string; error?: string }
 async function writer() {
   assert(process.send && process.env.TS_URL?.startsWith("http://127.0.0.1:") && process.env.ICHOR_EMPTY)
@@ -46,6 +46,11 @@ async function writer() {
           if (create) create(q)
           else save("quest", q)
         }
+      } else if (x.feast !== undefined) {
+        const q = get("quest", id)!
+        assert(q.state === "delivered" && q.ended === x.feast)
+        const { orders } = await import("../../src/orders/feast.ts")
+        orders.feast({ at: x.feast }, { id: "boss", owner: true, session: "boss" })
       } else if (x.members) savePeople(project, x.members, [])
       else if (x.task) save("task", x.task)
       else {
@@ -80,6 +85,12 @@ async function bounded<T>(p: Promise<T>, ms: number) {
 const observe = String.raw`
   window.feed=[]; window.hellos=0; window.starts=[]; window.notices=[]
   window.WebSocket=class extends WebSocket {
+    send(data){
+      super.send(data)
+      if(this!==window.socket || typeof data!=="string" || !data.includes('"feast"'))return
+      const m=JSON.parse(data)
+      if(m.order==="feast")feed.push({order:"feast",at:performance.now(),feast:m.at})
+    }
     constructor(...args){
       super(...args)
       if(new URL(this.url).pathname!=="/live")return
@@ -399,7 +410,8 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   await page.cdp("Network.setBlockedURLs", { urls: ["*/live?*"] })
   await page.eval("socket.close()")
   await wait("socket.readyState===3")
-  await write(change({ state: "delivered", ended: Date.now(), built: "Safe harbour", look: "https://example.invalid/harbor" }))
+  const ended = Date.now()
+  await write(change({ state: "delivered", ended, built: "Safe harbour", look: "https://example.invalid/harbor" }))
   await page.cdp("Network.setBlockedURLs", { urls: [] })
   await wait("hellos===2", 15000)
   await contact(id)
@@ -419,13 +431,21 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     "missing or repeated artwork, caption or unexpected sound across reconnects")
   record({ hit, first, ...await page.eval<object>("({starts,notices,feed,hellos,played:stats().played})") })
 
+  // The paused server drops page signals (src/main.ts). After proving the
+  // second reconnect stays quiet, persist the browser's acknowledgement so
+  // reduced motion won't queue a missed delivery ahead of the next caption.
+  const acknowledged = await page.eval<boolean>(`feed.some(m=>m.order==="feast" && m.feast===${ended})`)
+  check(acknowledged, "missing delivery acknowledgement")
+  if (acknowledged) await write({ id, feast: ended })
+
   for (const [strength, reduce, anyway, sound] of [
     ["none", false, false, false], ["calm", false, false, false], ["wild", false, false, false],
     ["strong", true, false, false], ["strong", true, true, true],
   ] as const) {
     log.step = width + "-" + strength + (anyway ? "-override" : "")
     await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }] })
-    await open("/harbor/41", ".gq-page")
+    await open("/harbor/41", `.gq-page[data-quest="${posted}"]`)
+    check(await page.eval(`feed[0]?.feast===${ended}`), "delivery acknowledgement missing from hello")
     if (sound) await page.eval(`window.AudioContext=class extends AudioContext {
       constructor(...args){super(...args);window.deviceAudio=this}
     }`)
@@ -452,7 +472,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     }
     await quiet()
     check(await page.eval(`(stats().audio.played>0)===${sound}`), "opt-in audio")
-    record({ hit, strength, reduce, anyway, sound })
+    record({ hit, strength, reduce, anyway, sound, trace: await page.eval("({feed,starts,notices})") })
   }
 }
 
