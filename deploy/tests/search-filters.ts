@@ -96,7 +96,8 @@ try {
     scoped("others", { ...filters, owner: "others" }, alice ? theirs : mine)
     scoped("any requester", { state: filters.state, range: filters.range, screenshots: true },
       [...mine, ...theirs, "unknown", "concealed"])
-    scoped("any state", { owner: "mine", range: filters.range, screenshots: true }, alice ? [...mine, "active"] : theirs)
+    scoped("state removed, posted in range", { owner: "mine", range: filters.range, screenshots: true },
+      alice ? ["active", "undated"] : ["after"])
     scoped("any date", { owner: "mine", state: "delivered", screenshots: true },
       alice ? [...mine, "before", "undated"] : [...theirs, "after"])
     scoped("without screenshots", { ...filters, screenshots: false }, alice ? ["plain"] : [])

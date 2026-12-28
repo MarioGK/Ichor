@@ -16,7 +16,7 @@ export function readFilters(value: unknown) {
 export function matchesQuest(me: Me, q: Quest, filters: QuestFilters, tasks: Task[] = []) {
   if (filters.state && q.state !== filters.state) return false
   if (filters.range) {
-    const at = q.state === "delivered" ? q.ended : q.at
+    const at = filters.state === "delivered" ? q.ended : q.at
     if (!at || !Number.isSafeInteger(at) || at < filters.range.from || at >= filters.range.until) return false
   }
   if (filters.owner) {
