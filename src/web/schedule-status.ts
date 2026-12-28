@@ -78,8 +78,13 @@ function orderChain(chain: ThreadRoutine[]): ThreadRoutine[] {
   const visited = new Set<string>()
   const visiting = new Set<string>()
   const ordered: ThreadRoutine[] = []
+  let cyclic = false
   const visit = (r: ThreadRoutine) => {
-    if (visited.has(r.id) || visiting.has(r.id)) return
+    if (visited.has(r.id)) return
+    if (visiting.has(r.id)) {
+      cyclic = true
+      return
+    }
     visiting.add(r.id)
     if (r.resumes && r.resumes !== r.id) {
       const pred = byId.get(r.resumes)
@@ -90,7 +95,8 @@ function orderChain(chain: ThreadRoutine[]): ThreadRoutine[] {
     ordered.push(r)
   }
   for (const r of base) visit(r)
-  return ordered
+  // A cycle cannot establish precedence. Keep the newest attempt last.
+  return cyclic ? base : ordered
 }
 
 // Pure projection over raw thread cleanup history. Never mutates input routines.
@@ -107,6 +113,16 @@ export function projectThreadHistory(
     b.at - a.at || resultAt(b) - resultAt(a) || b.id.localeCompare(a.id),
   )
   const byRunId = new Map(runs.map(r => [r.id, r]))
+  // As in recoveries(), a newer timed slot or a later success retires a wait.
+  // Neither establishes that the interrupted work itself was completed.
+  let newestTimed = -1
+  const lastSuccess = new Map<string, number>()
+  for (const r of runs) {
+    if (r.manual === false) newestTimed = Math.max(newestTimed, r.slot ?? r.at)
+    if (r.state === "done" || r.state === "undone") {
+      lastSuccess.set(r.project, Math.max(lastSuccess.get(r.project) ?? -1, r.at))
+    }
+  }
 
   // Disjoint set keyed by routine id.
   const parent = new Map<string, string>()
@@ -208,7 +224,9 @@ export function projectThreadHistory(
       const rawRetryAt = r.state === "interrupted" || r.state === "failed"
         ? recoveryTime(r, routines, schedule, byProject.get(r.project))
         : undefined
-      const retryAt = !laterAny ? rawRetryAt : undefined
+      const displaced = r.at < (lastSuccess.get(r.project) ?? -1)
+        || (r.manual === false && (r.slot ?? r.at) < newestTimed)
+      const retryAt = !laterAny && !displaced ? rawRetryAt : undefined
 
       let status: ThreadRunStatus
       let label: string
@@ -351,9 +369,12 @@ export function scheduleStatus(
   }
 
   const paused = schedule?.on === false
-  const result = latest && (paused ? !!latest.manual : resultAt(latest) >= (schedule?.last ?? 0)) ? latest : undefined
+  const threadRetry = latest && threadHistory?.byId.get(latest.id)?.retryAt
+  const result = latest && (paused ? !!latest.manual
+    : threadRetry !== undefined || resultAt(latest) >= (schedule?.last ?? 0)) ? latest : undefined
   const retryAt = result && !running
-    ? recoveryTime(result, routines, schedule, byId.get(result.project)) : undefined
+    ? threadHistory ? threadRetry : recoveryTime(result, routines, schedule, byId.get(result.project))
+    : undefined
   const pending = recovering || retryAt !== undefined
   const summary = pending ? undefined : result ? describe(result) : paused ? undefined : schedule?.said
   const failed = !pending && (result

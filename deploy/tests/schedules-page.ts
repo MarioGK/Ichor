@@ -1052,6 +1052,33 @@ try {
 
     for (const width of [360, 390, 1440]) await modelWorkflow(browser, width)
 
+    async function verifyTakeBack(
+      evalFn: BrowserSession["evalPage"], waitFn: BrowserSession["waitFor"], id: string, label: string,
+    ) {
+      const button = `document.querySelector('[data-routine="${id}"] button')`
+      need(await evalFn(`${button}?.textContent.trim() === "Take back"`), `${label}: missing Take back on ${id}`)
+      await evalFn(`(() => {
+        window.__undoSent = [];
+        window.__origSend = WebSocket.prototype.send;
+        WebSocket.prototype.send = function(data) {
+          if (typeof data === "string" && data.startsWith("{")) {
+            const msg = JSON.parse(data);
+            if (msg.order === "routine.undo") { window.__undoSent.push(msg.id); return; }
+          }
+          return window.__origSend.call(this, data);
+        };
+        ${button}.click();
+      })()`)
+      try {
+        await waitFn(`${button}?.textContent.trim() === "Bring threads back?"`, `${label}: confirm ${id}`)
+        need(await evalFn("window.__undoSent.length === 0"), `${label}: first tap sent an order`)
+        const sent = await evalFn<string[]>(`(() => { ${button}.click(); return window.__undoSent })()`)
+        need(sent.length === 1 && sent[0] === id, `${label}: expected one undo for ${id}, got ${JSON.stringify(sent)}`)
+      } finally {
+        await evalFn("void (WebSocket.prototype.send = window.__origSend)")
+      }
+    }
+
     for (const state of ["waiting", "queued", "failed", "success", "independent"] as const) {
       const fixture = recoveryFixture(state)
       const srv = await startTestServer(join(tmp, state), tmp, procs, put => {
@@ -1102,14 +1129,17 @@ try {
         }
         if (row("cut-0").querySelector("button") || row("cut-1").querySelector("button")) return "Unconfirmed or undone action";
         const partial = row("cut-2");
-        const undo = partial.querySelector("button");
-        const historyState = state === "queued" || state === "independent" ? "failed" : "interrupted";
-        if (!partial.textContent.includes(historyState) || undo?.textContent !== "Take back") return "Missing partial Take back";
-        undo.click();
+        const failed = state === "queued" || state === "independent";
+        const raw = failed ? "failed" : "interrupted";
+        const status = failed ? "failed" : state === "waiting" ? "waiting" : "superseded";
+        const expectedLabel = failed ? "failed · retrying" : state === "waiting" ? "interrupted · retrying" : "superseded";
+        const label = partial.querySelector(".gk-tag-text")?.textContent;
+        if (partial.dataset.state !== raw || partial.dataset.threadStatus !== status || label !== expectedLabel)
+          return "Wrong cut-2 history: " + [partial.dataset.state, partial.dataset.threadStatus, label].join(", ");
         return "ok";
       })()`)
       need(result === "ok", `${state}: ${result}`)
-      await browser.waitFor(`document.querySelector('[data-routine="cut-2"] button')?.textContent === "Bring threads back?"`, "confirm interrupted cleanup")
+      await verifyTakeBack(browser.evalPage, browser.waitFor, "cut-2", state)
       srv.app.kill("SIGTERM")
     }
 
@@ -1161,36 +1191,11 @@ try {
           const oldRow = card.querySelector('[data-routine="old-interrupted"]');
           if (!oldRow.innerText.includes("Old Pending Quest")) return "Missing pendingThread uncertainty on old-interrupted";
           if (document.documentElement.scrollWidth > window.innerWidth + 1) return "Horizontal overflow at " + innerWidth + "px";
-          const btn = oldRow.querySelector("button");
-          if (!btn || btn.textContent.trim() !== "Take back") return "Missing Take back on old-interrupted";
-          window.__mixedUndoSent = [];
-          window.__mixedOrigSend = WebSocket.prototype.send;
-          WebSocket.prototype.send = function(data) {
-            if (typeof data === "string" && data.startsWith("{")) {
-              const msg = JSON.parse(data);
-              if (msg.order === "routine.undo") { window.__mixedUndoSent.push(msg.id); return; }
-            }
-            return window.__mixedOrigSend.call(this, data);
-          };
-          btn.click();
           return "ok";
         })()`)
         need(step2 === "ok", `${engine} ${width}px mixed thread history (expanded): ${step2}`)
-        await waitFn(`document.querySelector('[data-routine="old-interrupted"] button')?.textContent?.trim() === "Bring threads back?"`, `${engine} ${width}px armed old Take back`)
-        const step3 = await evalFn<string>(`(() => {
-          try {
-            if (window.__mixedUndoSent.length !== 0) return "First click on old Take back must arm confirmation";
-            const btn = document.querySelector('[data-routine="old-interrupted"] button');
-            btn.click();
-            if (window.__mixedUndoSent.length !== 1 || window.__mixedUndoSent[0] !== "old-interrupted") {
-              return "Second click must undo old-interrupted, got " + JSON.stringify(window.__mixedUndoSent);
-            }
-            return "ok";
-          } finally {
-            if (window.__mixedOrigSend) WebSocket.prototype.send = window.__mixedOrigSend;
-          }
-        })()`)
-        need(step3 === "ok", `${engine} ${width}px mixed thread history (undo): ${step3}`)
+        await verifyTakeBack(evalFn, waitFn, "old-interrupted", `${engine} ${width}px`)
+        console.log(`PASS ${engine} ${width}px mixed cleanup history, pending settlement and confirmed Take back order`)
       }
       for (const [w, h, mobile] of [[360, 640, true], [390, 844, true], [1440, 900, false]] as const) {
         await browser.clearCookies()
@@ -1205,17 +1210,16 @@ try {
       } else {
         const wkBrowser = await WebKitBrowser.launch(wk.bin)
         try {
-          const handle = await wkBrowser.newPage()
-          try {
-            for (const [w, h, mobile] of [[360, 640, true], [390, 844, true], [1440, 900, false]] as const) {
-              await handle.clearCookies()
+          for (const [w, h, mobile] of [[360, 640, true], [390, 844, true], [1440, 900, false]] as const) {
+            const handle = await wkBrowser.newPage()
+            try {
               await handle.setViewport(w, h, "dark", false, mobile)
               await handle.setCookie("ichor", srvMixed.ownerToken, srvMixed.url)
               await handle.navigate(`${srvMixed.url}/#schedules`)
               await verifyMixed(handle.eval, handle.waitFor, w, "webkit")
+            } finally {
+              await handle.close()
             }
-          } finally {
-            await handle.close()
           }
         } finally {
           await wkBrowser.close()

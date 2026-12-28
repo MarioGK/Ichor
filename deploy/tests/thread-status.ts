@@ -3,7 +3,7 @@
  * scheduleStatus consistency (`src/web/schedule-status.ts`, `src/web/schedules.tsx`).
  */
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { resolve } from "node:path"
 import type { Project, Routine, Schedule } from "../../src/types.ts"
 import { projectThreadHistory, scheduleStatus, type ThreadRoutine } from "../../src/web/schedule-status.ts"
@@ -21,14 +21,9 @@ const activeSchedule = (overrides: Partial<Schedule> = {}): Schedule => ({
   ...overrides,
 })
 
-const run = (id: string, overrides: Partial<ThreadRoutine> = {}): ThreadRoutine => ({
-  id,
-  project: "",
-  kind: "threads",
-  state: "interrupted",
-  at: base,
-  ...overrides,
-})
+function run(id: string, overrides: Partial<ThreadRoutine> = {}): ThreadRoutine {
+  return { id, project: "", kind: "threads", state: "interrupted", at: base, ...overrides }
+}
 
 // 1. Update pause awaiting retry (including deploy pause past normal retryLimit).
 {
@@ -125,9 +120,14 @@ const run = (id: string, overrides: Partial<ThreadRoutine> = {}): ThreadRoutine 
   const earlierDone = run("done-first", { at: min(90), ended: min(91), slot: min(90), state: "done" })
   const laterCut = run("cut-after", { at: min(95), ended: min(96), slot: min(90), retryAt: min(100) })
 
+  assert.equal(projectThreadHistory([slotA], schedule, []).byId.get("slot-a")?.status, "paused_for_update")
+  assert.equal(projectThreadHistory([noSlotA], schedule, []).byId.get("noslot-a")?.status, "waiting")
   const proj = projectThreadHistory([slotA, unrelatedSlotB, unrelatedManual, noSlotA, noSlotB, earlierDone, laterCut], schedule, [])
-  assert.equal(proj.byId.get("slot-a")?.status, "paused_for_update")
-  assert.equal(proj.byId.get("noslot-a")?.status, "waiting")
+  // A later success cancels the wait without proving this slot recovered.
+  for (const id of ["slot-a", "noslot-a"]) {
+    assert.equal(proj.byId.get(id)?.status, "unresolved")
+    assert.equal(proj.byId.get(id)?.retryAt, undefined)
+  }
   assert.equal(proj.byId.get("cut-after")?.status, "waiting")
   assert.equal(proj.summary.recovered, 0)
 }
@@ -147,19 +147,43 @@ const run = (id: string, overrides: Partial<ThreadRoutine> = {}): ThreadRoutine 
 
 // 7. Unresolved interruption vs exhausted failure vs queued retry.
 {
-  const schedule = activeSchedule({ last: min(12) })
+  const schedule = activeSchedule({ last: min(12), slot: min(10), next: min(40) })
   const unresolved = run("unres", { at: min(0), ended: min(1), restartAttempt: 3, slot: min(0) })
   const projU = projectThreadHistory([unresolved], schedule, [])
   assert.equal(projU.byId.get("unres")?.status, "unresolved")
   assert.equal(projU.byId.get("unres")?.retryAt, undefined)
 
-  const queued = run("q-fail", { at: min(10), ended: min(11), restartAttempt: 1, slot: min(10), state: "failed", why: "SSH down." })
+  const queued = run("q-fail", { manual: false, at: min(10), ended: min(11), restartAttempt: 1, slot: min(10), state: "failed", why: "SSH down." })
   const projQ = projectThreadHistory([queued], schedule, [])
   assert.equal(projQ.byId.get("q-fail")?.status, "failed")
   assert.equal(projQ.byId.get("q-fail")?.retryAt, min(16))
   const stQ = scheduleStatus("threads", schedule, [queued], [])
   assert.equal(stQ.failed, false)
   assert.equal(stQ.retryAt, min(16))
+
+  // The scheduler uses the slot owner, not the summary timestamp, to decide.
+  const home = mkdtempSync("/tmp/ichor-thread-status-")
+  process.env.ICHOR_HOME = home
+  delete process.env.TS_KEY
+  delete process.env.TS_KEY_FILE
+  try {
+    const { save } = await import("../../src/store.ts")
+    const { recoveries } = await import("../../src/schedule-recovery.ts")
+    save("schedule", schedule)
+    save("routine", queued)
+    assert.deepEqual(recoveries().map(j => [j.source.id, j.due]), [[queued.id, stQ.retryAt]])
+
+    const newer = run("new-slot", { manual: false, slot: min(40), at: min(40), ended: min(41), state: "failed", restartAttempt: 3 })
+    save("routine", newer)
+    assert.deepEqual(recoveries(), [])
+    const superseded = scheduleStatus("threads", schedule, [queued, newer], [])
+    assert.equal(superseded.threadHistory?.byId.get(queued.id)?.retryAt, undefined)
+    assert.equal(superseded.threadHistory?.byId.get(queued.id)?.status, "failed")
+    assert.equal(superseded.retryAt, undefined)
+    assert.equal(superseded.failed, true)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
 
   const secondFail = run("q-fail-2", { at: min(16), ended: min(17), restartAttempt: 2, slot: min(10), state: "failed", why: "Still down." })
   const stExhausted = scheduleStatus("threads", activeSchedule({ last: min(16) }), [queued, secondFail], [])
