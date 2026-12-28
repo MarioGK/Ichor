@@ -40,6 +40,33 @@
   max-width: 960px;
 }
 
+.gq-template-open {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+}
+
+.gq-template-open .gk-btn {
+  min-height: 44px;
+  max-width: 100%;
+  padding-block: var(--space-2);
+  white-space: normal;
+}
+
+.gq-template-open .gk-btn-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.gq-template-warn {
+  margin: 0;
+  font-size: var(--size-2);
+  line-height: 1.4;
+  color: var(--bad-bright);
+  overflow-wrap: anywhere;
+}
+
 .gq-live-nav,
 .gq-missing-head {
   display: flex;
