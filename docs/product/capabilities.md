@@ -185,6 +185,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Make a follow-up quest](#move.later) · quest — quest later
 - [Use report suggestion](#move.make) · quest — quest make
 - [Take it back](#move.back) · quest — quest back
+- [Set or clear a quest deadline](#order.quest.deadline) · quest — quest deadline
 - [Reject quest](#control.quest.reject) · quest — quest reject
 - [Answer recovery question](#control.quest.help) · quest — quest help
 - [Retry without a reply](#control.quest.help.retry) · quest — quest help retry
@@ -209,6 +210,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Resume saved wish](#order.brainstorm.get) · personal — brainstorm get
 - [Plan first](#order.brainstorm.send) · personal — brainstorm send
 - [Retry planning](#order.brainstorm.retry) · personal — brainstorm retry
+- [Acknowledge a plan review](#order.brainstorm.reviewed) · personal — brainstorm reviewed
 - [Start reviewed plan](#order.brainstorm.start) · personal — brainstorm start
 - [Got it](#order.news) · personal — news
 - [All Gods](#control.nav.home) · global — nav home
@@ -227,14 +229,21 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Open alert](#control.inbox.entry) · global — inbox entry
 - [Filter questions](#control.inbox.questions) · global — inbox questions
 - [Filter decisions](#control.inbox.decisions) · global — inbox decisions
+- [What this answer unblocks](#control.inbox.impact) · global — inbox impact
 - [Show all](#control.inbox.more) · global — inbox more
 - [Next decision](#control.chat.next) · workspace — chat next
+- [Expand or collapse a reply](#control.chat.fold) · workspace — chat fold
 - [Latest messages](#control.chat.latest) · workspace — chat latest
 - [Original message](#control.chat.replyTarget) · workspace — chat replyTarget
 - [Open citation](#control.chat.citation) · workspace — chat citation
 - [Sources](#control.plan.sources) · personal — plan sources
 - [Review proposed quests](#control.plan.review) · personal — plan review
+- [Earlier plan reviews](#control.plan.history) · personal — plan history
 - [Revisit choices](#control.plan.revisit) · personal — plan revisit
+- [Open delivery recovery](#control.quest.deliveryRecovery) · quest — quest deliveryRecovery
+- [Older cleanup runs](#control.schedule.runs.more) · global — schedule runs more
+- [All cleanup runs](#control.schedule.runs.all) · global — schedule runs all
+- [Fewer cleanup runs](#control.schedule.runs.fewer) · global — schedule runs fewer
 - [Quest details](#control.quest.details) · quest — quest details
 - [Problems found](#control.quest.findings) · quest — quest findings
 - [Changes](#control.quest.changes) · quest — quest changes
@@ -1624,6 +1633,16 @@ Rank this project in your private Inbox across devices.
 - **Risk** protected · **Reversibility** none · **Policy eligible** no
 - **Sources** `move.back`
 
+<a id="order.quest.deadline"></a>
+### Set or clear a quest deadline
+
+- **Where** `#w/{project}/quest/{quest}` · quest · global owner
+- **Access** Only the global owner can see or change the [deadline](access.md#quest-deadline-privacy). After a conflict, [compare the saved deadline with your draft](recovery.md#recover-a-deadline-edit).
+- **Choices** No fixed list
+- **Effect** Only the global owner can save a future minute and time zone or clear the deadline at its current revision. This does not reschedule work.
+- **Risk** protected · **Reversibility** none · **Policy eligible** no
+- **Sources** `order.quest.deadline`
+
 <a id="control.quest.reject"></a>
 ### Reject quest
 
@@ -1807,7 +1826,7 @@ Rank this project in your private Inbox across devices.
 <a id="order.brainstorm.list"></a>
 ### Saved plans
 
-- **Where** `#w/:workspace/chat` · personal · member
+- **Where** `#w/{project}/chat` · personal · member
 - **Choices** No fixed list
 - **Effect** List only your private drafts in workspaces you can still access.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
@@ -1816,7 +1835,7 @@ Rank this project in your private Inbox across devices.
 <a id="order.brainstorm.get"></a>
 ### Resume saved wish
 
-- **Where** `#w/:workspace/chat` · personal · member
+- **Where** `#w/{project}/chat` · personal · member
 - **Choices** No fixed list
 - **Effect** Refresh your draft and review current delivery progress.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
@@ -1825,7 +1844,7 @@ Rank this project in your private Inbox across devices.
 <a id="order.brainstorm.send"></a>
 ### Plan first
 
-- **Where** `#w/:workspace/chat` · personal · member
+- **Where** `#w/{project}/chat` · personal · member
 - **Choices** No fixed list
 - **Effect** Brainstorm privately or update a plan. Even a reply saying start cannot launch work.
 - **Risk** protected · **Reversibility** none · **Policy eligible** no
@@ -1834,16 +1853,26 @@ Rank this project in your private Inbox across devices.
 <a id="order.brainstorm.retry"></a>
 ### Retry planning
 
-- **Where** `#w/:workspace/chat` · personal · member
+- **Where** `#w/{project}/chat` · personal · member
 - **Choices** No fixed list
 - **Effect** Retry an interrupted private turn without starting a quest.
 - **Risk** protected · **Reversibility** none · **Policy eligible** no
 - **Sources** `order.brainstorm:retry`
 
+<a id="order.brainstorm.reviewed"></a>
+### Acknowledge a plan review
+
+- **Where** `#w/{project}/chat` · personal · member
+- **Access** Only the draft author can record a [Plan first comparison](planning.md#compare-reviews-before-start). The review stays out of shared chat.
+- **Choices** No fixed list
+- **Effect** Record the author’s viewed revision privately for the next comparison. Retry saving review in Plan first. Only Start launches quests.
+- **Risk** protected · **Reversibility** none · **Policy eligible** no
+- **Sources** `order.brainstorm:reviewed`
+
 <a id="order.brainstorm.start"></a>
 ### Start reviewed plan
 
-- **Where** `#w/:workspace/chat` · personal · member
+- **Where** `#w/{project}/chat` · personal · member
 - **Choices** No fixed list
 - **Effect** Only the author can launch reviewed briefs after scope, version and evidence checks.
 - **Risk** protected · **Reversibility** none · **Policy eligible** no
@@ -2002,6 +2031,15 @@ Rank this project in your private Inbox across devices.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `control.inbox.decisions`
 
+<a id="control.inbox.impact"></a>
+### What this answer unblocks
+
+- **Where** `#inbox` · global · project Owner
+- **Choices** No fixed list
+- **Effect** Expand the affected quests and open an accessible quest before answering.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.inbox.impact`
+
 <a id="control.inbox.more"></a>
 ### Show all
 
@@ -2019,6 +2057,15 @@ Rank this project in your private Inbox across devices.
 - **Effect** Jump to a request needing attention.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `control.chat.next`
+
+<a id="control.chat.fold"></a>
+### Expand or collapse a reply
+
+- **Where** `#w/{project}/chat` · workspace · member
+- **Choices** No fixed list
+- **Effect** Read the full message or return to its compact preview.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.chat.fold`
 
 <a id="control.chat.latest"></a>
 ### Latest messages
@@ -2065,6 +2112,15 @@ Rank this project in your private Inbox across devices.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `control.plan.review`
 
+<a id="control.plan.history"></a>
+### Earlier plan reviews
+
+- **Where** `#w/{project}/chat` · personal · member
+- **Choices** No fixed list
+- **Effect** Expand an earlier review in your private conversation to compare briefs and proof.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.plan.history`
+
 <a id="control.plan.revisit"></a>
 ### Revisit choices
 
@@ -2073,6 +2129,42 @@ Rank this project in your private Inbox across devices.
 - **Effect** Compare alternatives before sending a revised answer.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `control.plan.revisit`
+
+<a id="control.quest.deliveryRecovery"></a>
+### Open delivery recovery
+
+- **Where** `#w/{project}/quest/{quest}` · quest · global owner
+- **Choices** No fixed list
+- **Effect** Open a stuck delivery from the board to review the next step.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.quest.deliveryRecovery`
+
+<a id="control.schedule.runs.more"></a>
+### Older cleanup runs
+
+- **Where** `#schedules` · global · global owner
+- **Choices** No fixed list
+- **Effect** Expand the next page of thread cleanup history.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.schedule.runs.more`
+
+<a id="control.schedule.runs.all"></a>
+### All cleanup runs
+
+- **Where** `#schedules` · global · global owner
+- **Choices** No fixed list
+- **Effect** Show all recorded thread cleanup runs.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.schedule.runs.all`
+
+<a id="control.schedule.runs.fewer"></a>
+### Fewer cleanup runs
+
+- **Where** `#schedules` · global · global owner
+- **Choices** No fixed list
+- **Effect** Collapse cleanup history to the latest runs.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.schedule.runs.fewer`
 
 <a id="control.quest.details"></a>
 ### Quest details
@@ -2351,6 +2443,15 @@ Internal steps serve Ichor itself. Protected steps stay in their original interf
 
 <a id="excluded-order.feast"></a>
 **`order.feast`** (internal) — The effects renderer acknowledges deliveries already celebrated on screen.
+
+<a id="excluded-control.quest.deadline.edit"></a>
+**`control.quest.deadline.edit`** (protected-ui) — Only the owner’s active editor holds the unsaved local time and zone.
+
+<a id="excluded-control.quest.deadline.cancel"></a>
+**`control.quest.deadline.cancel`** (protected-ui) — Discarding an unsaved deadline requires the owner at the open editor.
+
+<a id="excluded-control.quest.deadline.latest"></a>
+**`control.quest.deadline.latest`** (protected-ui) — The owner compares the latest saved revision with the local draft before retrying.
 
 <a id="excluded-control.quest.approveMissingVerdict"></a>
 **`control.quest.approveMissingVerdict`** (protected-ui) — Only a direct owner answer to the current recovery question can invoke the three-attempt Flash exception with verified proof.
