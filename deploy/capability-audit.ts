@@ -3,103 +3,43 @@ import ts from "typescript"
 import type { Entry, Exclusion, Source } from "../src/capabilities/types.ts"
 import { reviewed, controls, fields, permissionFields, operationLists, inputs } from "./capability-controls.ts"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { sites } from "./capability-sites.ts"
+import { reviewDiff } from "./capability-diff.ts"
+export { sites, reviewDiff }
 
-export function sites(file: string, source: string) {
-  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
-  const found: string[] = []
-  const wire = new Set<string>()
-  const web = file.startsWith("web/") || file.endsWith(".tsx")
-  const compact = (n: ts.Node) => n.getText(tree).replace(/\s+/g, " ").trim()
-  const live = new Set(["order", "change"])
-  for (const s of tree.statements) {
-    if (!ts.isImportDeclaration(s) || !s.moduleSpecifier.getText().includes("live.ts")) continue
-    const names = s.importClause?.namedBindings
-    if (names && ts.isNamedImports(names)) for (const e of names.elements)
-      if (live.has((e.propertyName ?? e.name).text)) live.add(e.name.text)
-  }
-  function visit(n: ts.Node, scope: string) {
-    if ((ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isVariableDeclaration(n)) && n.name && ts.isIdentifier(n.name))
-      scope = n.name.text
-    if (web && (ts.isVariableDeclaration(n) || ts.isParameter(n)) && n.initializer && ts.isIdentifier(n.initializer) && live.has(n.initializer.text) && ts.isIdentifier(n.name))
-      live.add(n.name.text)
-    const record = (key: string) => { found.push(scope + "/" + key) }
-    if (web && (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n))) {
-      const tag = compact(n.tagName)
-      const attrs = n.attributes.properties.map(a => ts.isJsxAttribute(a) ? compact(a.name) : "...")
-      const handlers = attrs.filter(k => /^(on[A-Z]|save$|apply$|select$|press$|confirm$|update$|commit$|execute$|trigger$|write$|checked$|on$|data-setting$|tabIndex$|onchange$|send$|submit$|act$|choose$|toggle$|run$|pick$|href$|action$|tell$|set[A-Z])/.test(k))
-      if (handlers.length || /^(button|select|textarea|input|form|a|summary)$|Button$|Switch$|Toggle$|Choice$|Control$|Picker$|Slider$|MenuItem$|^Text$/.test(tag)) {
-        const callbacks = n.attributes.properties.filter(a => ts.isJsxAttribute(a) && handlers.includes(compact(a.name)))
-        const keys = n.attributes.properties.filter(a => ts.isJsxAttribute(a) && /^(s|id|name|title|label|aria-label|type|action|href)$/.test(compact(a.name)))
-        const label = ts.isJsxElement(n.parent) ? n.parent.children.find(ts.isJsxText)?.text.trim() : ""
-        record(tag + "." + handlers.join(",") + ":" + [keys.map(compact).join(" ").slice(0, 48), label?.slice(0, 32), ...callbacks.map(a => compact(a).slice(0, 64))].filter(Boolean).join(" "))
-      }
-    }
-    if (!web && ts.isCallExpression(n) && ts.isIdentifier(n.expression) && ["deleteQuest", "approveMissingVerdict"].includes(n.expression.text)) {
-      let parent: ts.Node | undefined = n.parent
-      while (parent && !ts.isFunctionDeclaration(parent) && !ts.isMethodDeclaration(parent)) parent = parent.parent
-      found.push((parent?.name?.getText(tree) ?? scope) + "/" + n.expression.text)
-    }
-    if (inputs[file]) {
-      if (ts.isPropertyAccessExpression(n) && compact(n.expression) === "x") wire.add(n.name.text)
-      if (ts.isElementAccessExpression(n) && compact(n.expression) === "x") {
-        if (!ts.isStringLiteralLike(n.argumentExpression)) throw Error("unresolved order field " + file + " " + compact(n))
-        wire.add(n.argumentExpression.text)
-      }
-      if (ts.isCallExpression(n) && compact(n.expression) === "Object.hasOwn" && n.arguments[0] && compact(n.arguments[0]) === "x") {
-        const key = n.arguments[1]
-        if (!key || !ts.isStringLiteralLike(key)) throw Error("unresolved order field " + file + " " + compact(n))
-        wire.add(key.text)
-      }
-    }
-    if (file === "orders/habit.ts" && ts.isPropertyAccessExpression(n) && compact(n) === "x.tidyOnly") record("field:tidyOnly")
-    if (web && ts.isCallExpression(n)) {
-      const name = compact(n.expression).split(".").pop() ?? ""
-      const first = n.arguments[0]
-      if (first && live.has(name) && !["web/composer.tsx", "web/voice-upload.ts", "web/saying.ts", "web/game/takeback.tsx"].includes(file)) {
-        const dispatch = (arg: ts.Expression): void => {
-          if (ts.isConditionalExpression(arg)) { dispatch(arg.whenTrue); dispatch(arg.whenFalse); return }
-          if (ts.isStringLiteralLike(arg)) { record("order:" + arg.text); return }
-          record("dynamic:" + compact(arg))
-        }
-        dispatch(first)
-        const body = n.arguments[1]
-        if (body && ts.isObjectLiteralExpression(body))
-          for (const p of body.properties) record("payload:" + compact(first) + "." + (p.name ? compact(p.name) : compact(p)))
-      } else if (first && (live.has(name) || /^(fetch|setItem|removeItem|savePrefs|saveDevice|addEventListener|tell|move|dispatch|sendBeacon|requestSubmit)$/.test(name)
-        || (file === "web/settings/rent-controls.tsx" && name === "request")
-        || (file === "web/settings/rent-console.tsx" && name === "run")
-        || (file === "web/habits.tsx" && name === "act") || (file === "web/settings/rent-parts.tsx" && name === "send")))
-        record(name + ":" + compact(first).slice(0, 80))
-    }
-    if (web && ts.isArrayLiteralExpression(n) && (/actions|commands|buttons|options|moves|tools|menu|routes|tabs/i.test(scope) ||
-      (ts.isPropertyAccessExpression(n.parent) && n.parent.name.text === "map") ||
-      n.elements.some(e => ts.isObjectLiteralExpression(e) && e.properties.some(p => p.name && /^(action|command|run|onClick|execute|what|handler)$/.test(compact(p.name))))))
-      for (const e of n.elements) record("option:" + compact(e).slice(0, 100))
-    if (web && ts.isPropertyAssignment(n) && /^(action|what|command|handler|on[A-Z]\w*)$/.test(compact(n.name))
-      && !(compact(n.name) === "what" && ts.isStringLiteral(n.initializer) && n.initializer.text.includes(" ")))
-      record(compact(n).slice(0, 80))
-    if (web && ts.isBinaryExpression(n) && /(?:Storage\[|Storage\.|\.on(?:click|submit|change)$)/.test(compact(n.left)) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-      record("write:" + compact(n.left))
-    if (web && ts.isObjectLiteralExpression(n) && /^(actions|commands|moves|handlers|menu|shortcuts)$/i.test(scope))
-      for (const p of n.properties) record("command:" + (p.name ? compact(p.name) : compact(p)))
-    if (file === "main.ts" && ts.isPropertyAssignment(n) && ts.isStringLiteral(n.name) && n.name.text.startsWith("/"))
-      record("route:" + n.name.text)
-    if (!web && (scope === "route" || file === "rent-console.ts") && ts.isBinaryExpression(n) && ts.isStringLiteral(n.right) && /^(what|action|path|rest)$/.test(compact(n.left)))
-      record(compact(n.left) + ":" + n.right.text)
-    ts.forEachChild(n, child => visit(child, scope))
-  }
-  visit(tree, "module")
-  if (inputs[file]) equalSets(wire, inputs[file], file + " order field")
-  return found.sort()
+type ReadSource = (file: string) => string
+const readSource: ReadSource = file => readFileSync("src/" + file, "utf8")
+
+function finish(errors: string[]) {
+  if (errors.length) throw Error(errors.join("\n"))
 }
-export function inventory() {
+
+function scan(read: ReadSource, errors: string[], includeOperations = false) {
   const rows = new Map<string, string[]>()
-  for (const file of readdirSync("src", { recursive: true, encoding: "utf8" }).sort()) {
+  const files = readdirSync("src", { recursive: true, encoding: "utf8" })
+  for (const file of files.map(name => name.toString()).sort()) {
     if (!/\.[jt]sx?$/.test(file) || file.startsWith("capabilities/")) continue
-    const entries = sites(file, readFileSync("src/" + file, "utf8"))
+    const source = read(file)
+    const entries: string[] = []
+    try {
+      entries.push(...sites(file, source))
+    } catch (error) {
+      errors.push("src/" + file + " " + String(error))
+    }
+    if (inputs[file] || operationLists[file]) {
+      const operations = validatorSites(file, source, errors)
+      if (includeOperations) entries.push(...operations)
+    }
     if (entries.length) rows.set(file, entries)
   }
-  for (const file of Object.keys(inputs)) if (!existsSync("src/" + file)) throw Error("stale order input file " + file)
+  for (const file of Object.keys(inputs)) if (!existsSync("src/" + file)) errors.push("stale order input file " + file)
+  return rows
+}
+
+export function inventory() {
+  const errors: string[] = []
+  const rows = scan(readSource, errors)
+  finish(errors)
   return rows
 }
 
@@ -112,13 +52,16 @@ function unique(values: readonly string[], label: string) {
   return seen
 }
 
-function equalSets(actual: Iterable<string>, expected: Iterable<string>, label: string) {
+function differences(actual: Iterable<string>, expected: Iterable<string>, label: string) {
   const have = new Set(actual), want = new Set(expected)
-  const errors = [
+  return [
     ...[...want].filter(k => !have.has(k)).map(k => `missing ${label} ${k}`),
     ...[...have].filter(k => !want.has(k)).map(k => `stale ${label} ${k}`),
   ]
-  if (errors.length) throw Error(errors.join("\n"))
+}
+
+function equalSets(actual: Iterable<string>, expected: Iterable<string>, label: string) {
+  finish(differences(actual, expected, label))
 }
 
 const dynamic: Record<string, readonly [string, string, readonly string[]]> = {
@@ -128,36 +71,37 @@ const dynamic: Record<string, readonly [string, string, readonly string[]]> = {
 }
 
 export function checkSites(rows: ReadonlyMap<string, readonly string[]>, orders: ReadonlySet<string>) {
+  return validateSites(rows, orders, [])
+}
+
+function validateSites(rows: ReadonlyMap<string, readonly string[]>, orders: ReadonlySet<string>, errors: string[]) {
+  errors.push(...reviewDiff(rows, new Map(Object.entries(reviewed))))
   const required = new Set<string>()
-  for (const file of new Set([...rows.keys(), ...Object.keys(reviewed)])) {
+  for (const file of [...new Set([...rows.keys(), ...Object.keys(dynamic)])].sort()) {
     const actual = rows.get(file) ?? []
-    const remaining = [...reviewed[file] ?? []]
     for (const anchor of actual) {
-      const index = remaining.indexOf(anchor)
       if (anchor.includes("/dynamic:") && dynamic[file]?.[0] !== anchor)
-        throw Error(`unresolved dynamic dispatch src/${file} ${anchor}`)
-      if (index === -1) throw Error(`unclassified site src/${file} ${anchor}`)
-      remaining.splice(index, 1)
+        errors.push(`unresolved dynamic dispatch src/${file} ${anchor}`)
       const order = anchor.match(/^[^/]+\/order:([\w.]+)$/)?.[1]
-      if (order && !orders.has(order)) throw Error(`unknown order.${order} src/${file}`)
+      if (order !== undefined && !orders.has(order)) errors.push(`unknown order.${order} src/${file}`)
     }
-    if (remaining.length) throw Error(`stale site src/${file} ${remaining[0]}`)
     const rule = dynamic[file]
     if (rule) {
       const [dispatch, wrapper, names] = rule
-      if (!actual.includes(dispatch)) throw Error(`stale dynamic dispatch ${file} ${dispatch}`)
+      if (!actual.includes(dispatch)) errors.push(`stale dynamic dispatch ${file} ${dispatch}`)
       const calls = actual.filter(a => a.includes("/" + wrapper + ":") && a !== "a/send:next")
-      equalSets(calls.map(a => a.slice(a.indexOf(":") + 1)), names.map(n => JSON.stringify(n)), file)
+      errors.push(...differences(calls.map(a => a.slice(a.indexOf(":") + 1)), names.map(n => JSON.stringify(n)), file))
       for (const name of names) {
         const order = wrapper === "request" ? "rent." + name : name
-        if (!orders.has(order)) throw Error(`unknown order.${order} src/${file}`)
+        if (!orders.has(order)) errors.push(`unknown order.${order} src/${file}`)
       }
     }
   }
   for (const [id, [file, anchor]] of Object.entries(controls)) {
-    if (!anchor || !rows.get(file)?.some(a => a.includes(anchor))) throw Error(`stale control.${id} src/${file} ${anchor}`)
+    if (!anchor || !rows.get(file)?.some(a => a.includes(anchor))) errors.push(`stale control.${id} src/${file} ${anchor}`)
     required.add("control." + id)
   }
+  finish(errors)
   return required
 }
 
@@ -171,34 +115,57 @@ export function identity(source: Source): string {
   }
 }
 
-// Follow the validators, including owner-only operations absent from the member allowlist.
-function checkServer(rows: Map<string, string[]>, orders: Record<string, { who: string; fields?: readonly string[] }>) {
-  const restricted = Object.entries(orders).filter(([, right]) => right.fields)
-  equalSets(restricted.map(([name]) => name), Object.keys(permissionFields), "permission field list")
-  for (const [name, right] of restricted)
-    equalSets(unique(right.fields!, name), permissionFields[name]!.split(" "), "order." + name + " field")
-
-  for (const [file, expected] of Object.entries(operationLists)) {
-    const tree = ts.createSourceFile(file, readFileSync("src/" + file, "utf8"), ts.ScriptTarget.Latest, true)
-    const variants: string[] = []
-    function visit(node: ts.Node) {
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && ["one", "vOne"].includes(node.expression.text)) {
-        const values = node.arguments[node.expression.text === "one" ? 1 : 0]
-        if (!values || !ts.isArrayLiteralExpression(values)) throw Error("unresolved operations in " + file)
-        for (const el of values.elements) {
-          if (!ts.isStringLiteralLike(el)) throw Error("unresolved operation " + file + " " + el.getText())
+// The reviewed site inventory already includes operationLists. Add only observed
+// literals here so a validator edit and a UI edit appear in the same comparison.
+function validatorSites(file: string, source: string, errors: string[]) {
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
+  const variants: string[] = []
+  const wire = new Set<string>()
+  function field(node: ts.Node, key?: ts.Expression) {
+    if (key && ts.isStringLiteralLike(key)) wire.add(key.text)
+    else errors.push("unresolved order field " + file + " " + node.getText(tree))
+  }
+  function visit(node: ts.Node) {
+    if (inputs[file]) {
+      if (ts.isPropertyAccessExpression(node) && node.expression.getText(tree) === "x") wire.add(node.name.text)
+      if (ts.isElementAccessExpression(node) && node.expression.getText(tree) === "x") field(node, node.argumentExpression)
+      if (ts.isCallExpression(node) && node.expression.getText(tree) === "Object.hasOwn" && node.arguments[0]?.getText(tree) === "x")
+        field(node, node.arguments[1])
+    }
+    if (operationLists[file] && ts.isCallExpression(node) && ts.isIdentifier(node.expression) && ["one", "vOne"].includes(node.expression.text)) {
+      const values = node.arguments[node.expression.text === "one" ? 1 : 0]
+      if (!values || !ts.isArrayLiteralExpression(values) || !values.elements.length) errors.push("unresolved operations in " + file)
+      else for (const el of values.elements) {
+        if (!ts.isStringLiteralLike(el)) errors.push("unresolved operation " + file + " " + el.getText())
+        else {
+          if (variants.includes(el.text)) errors.push(`duplicate ${file} ${el.text}`)
           variants.push(el.text)
         }
       }
-      ts.forEachChild(node, visit)
     }
-    visit(tree)
-    equalSets(unique(variants, file), expected, file + " operation")
-    rows.set(file, [...rows.get(file) ?? [], ...variants.map(v => "operation:" + v)])
+    ts.forEachChild(node, visit)
+  }
+  visit(tree)
+  if (inputs[file]) errors.push(...fieldDiff(wire, inputs[file], file, file + " order field"))
+  return variants.map(v => "operation:" + v)
+}
+
+function fieldDiff(actual: Iterable<string>, expected: Iterable<string>, file: string, label: string) {
+  return differences(actual, expected, label).sort().map(message =>
+    (message.startsWith("missing ") ? "-1" : "+1") + " src/" + file + " " + message)
+}
+
+function checkPermissions(orders: Record<string, { who: string; fields?: readonly string[] }>, errors: string[]) {
+  const restricted = Object.entries(orders).filter(([, right]) => right.fields)
+  errors.push(...fieldDiff(restricted.map(([name]) => name), Object.keys(permissionFields), "rights.ts", "permission field list"))
+  for (const [name, right] of restricted) {
+    const names = right.fields!
+    if (new Set(names).size !== names.length) errors.push("duplicate " + name + " field")
+    errors.push(...fieldDiff(names, permissionFields[name]?.split(" ") ?? [], "rights.ts", "order." + name + " field"))
   }
 }
 
-export async function discover() {
+export async function discover(read: ReadSource = readSource) {
   const { tabs } = await import("../src/web/settings/tabs.ts")
   const { ORDERS, MOVES } = await import("../src/rights.ts")
   const { WHAT } = await import("../src/asked.ts")
@@ -214,13 +181,14 @@ export async function discover() {
     return `setting.${t.place}.${t.id}.${name}`
   }))
   unique(tabs.map(t => t.place + "." + t.id), "tab")
-  const rows = inventory()
-  checkServer(rows, ORDERS)
-  const outside = checkSites(rows, orders)
+  const errors: string[] = []
+  const rows = scan(read, errors, true)
+  checkPermissions(ORDERS, errors)
   const { rentFields } = await import("../src/fleet-change.ts")
-  equalSets(rentFields, fields.rent!, "order.rent field")
-  equalSets(rentFields.filter(k => !k.startsWith("all_")), fields["rent.of"]!, "order.rent.of field")
-  equalSets(operationLists["orders/brainstorm.ts"]!, fields.brainstorm!, "order.brainstorm variant")
+  errors.push(...fieldDiff(rentFields, fields.rent!, "fleet-change.ts", "order.rent field"))
+  errors.push(...fieldDiff(rentFields.filter(k => !k.startsWith("all_")), fields["rent.of"]!, "fleet-change.ts", "order.rent.of field"))
+  errors.push(...fieldDiff(operationLists["orders/brainstorm.ts"]!, fields.brainstorm!, "orders/brainstorm.ts", "order.brainstorm variant"))
+  const outside = validateSites(rows, orders, errors)
   const variants = Object.entries(fields).flatMap(([order, names]) => names.map(name => `order.${order}:${name}`))
   const required = unique([...settings, ...[...orders].map(k => "order." + k), ...WHAT.map(k => "move." + k), ...outside, ...variants], "source")
   const totals = { tabs: tabs.length, settings: settings.length, orders: orders.size, moves: WHAT.length,
