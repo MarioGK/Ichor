@@ -39,7 +39,10 @@ try {
     await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: captureSocket })
     await enter(page, ichor.url, "owner", "settings")
     await page.waitFor(`!!${tag(teach)}?.getClientRects().length`, { label: "Teach models in primary settings" })
-    await page.waitFor(`!!${tag(folderLink)}?.getClientRects().length`, { label: "God’s folder in primary settings" })
+    // Teach and the other primary links render together. A missing folder is a placement failure.
+    if (!await page.eval<boolean>(`!!${tag(folderLink)}?.getClientRects().length`)) {
+      throw new Error(`God’s folder must be visible in primary settings at ${width}px.`)
+    }
     await page.waitFor(`!${tag(advanced)}.open`, { label: "Effects folded" })
     const primaryOrder = await page.eval<string[]>(`[...document.querySelectorAll(${JSON.stringify(primary + " a")})].map(a => a.getAttribute("href"))`)
     const expectedPrimary = ["#settings/you", "#settings/teach", "#settings/notifications", "#settings/servers", "#settings/folder"]
