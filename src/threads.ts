@@ -3,7 +3,7 @@
  * and old care/God runs, and taking back settled threads without touching owner worktrees.
  */
 import { sending } from "./thread-sending.ts"
-import { eligibility } from "./thread-eligibility.ts"
+import { eligibility, type Lifecycle } from "./thread-eligibility.ts"
 import { checkSavedThread } from "./thread-safety.ts"
 import { runWorktreeCleanup } from "./cleanup.ts"
 import type { Kept, KeptTask } from "./quests.ts"
@@ -70,8 +70,8 @@ export function collectStoreThreads(docs: {
   quests: readonly Kept[]
   tasks: readonly KeptTask[]
   routines: readonly Routine[]
-}): StoreThreads {
-  const evidence = eligibility(docs)
+}, lifecycle?: Lifecycle): StoreThreads {
+  const evidence = eligibility(docs, lifecycle)
   const knownIds = new Set(evidence.claims.keys())
   const activeRunIds = new Set<string>()
   const godPresentIds = new Set<string>()
@@ -137,9 +137,10 @@ export function collectStoreThreads(docs: {
 
     for (const r of [q.leader, q.judge, q.short?.by]) {
       if (!r) continue
-      trackRun(q.project, r, !ended)
+      const passed = r === q.judge && evidence.completions.get(r.thread)?.passedReview
+      trackRun(q.project, r, !ended && !passed)
       linkQuestThread(r.thread)
-      if (!ended && r.thread) openQuestNamedIds.add(r.thread)
+      if (!ended && !passed && r.thread) openQuestNamedIds.add(r.thread)
     }
     for (const a of q.agents ?? []) {
       linkQuestThread(a.thread)
@@ -412,15 +413,19 @@ export function chooseIchorThread(
     byId: ReadonlyMap<string, t3.Listed>
     branches: ReadonlyMap<string, string | null | undefined>
     snapshot: StoreThreads
+    lifecycle?: Lifecycle
     godProtected: ReadonlySet<string>
     keepIds: ReadonlySet<string>
   },
 ): IchorDecision {
+  const immediate = ctx.lifecycle && ctx.snapshot.claims.get(t.threadId)?.quest === ctx.lifecycle.questId &&
+    ctx.snapshot.completions.has(t.threadId)
+  const age = immediate ? 0 : MIN_AGE_MS
   const quiet = checkQuiet(t, {
     now: ctx.now,
-    minAgeMs: MIN_AGE_MS,
-    minUpdatedMs: MIN_AGE_MS,
-    checkSnoozed: false,
+    minAgeMs: age,
+    minUpdatedMs: age,
+    checkSnoozed: !!immediate,
     activeRunIds: ctx.snapshot.activeRunIds,
     keepIds: ctx.keepIds,
   })
@@ -447,7 +452,7 @@ export function chooseIchorThread(
       (claim?.branch && ctx.branches.has(t.threadId) && branchName !== claim.branch)) {
     return { action: "skip", why: "protected work or conflicting thread identity" }
   }
-  if (proof && (branchName !== proof.branch || !t.title.startsWith(proof.tag) || proof.ended > ctx.now - MIN_AGE_MS)) {
+  if (proof && (branchName !== proof.branch || !t.title.startsWith(proof.tag) || proof.ended > ctx.now - age)) {
     return { action: "skip", why: "task identity or end time could not be confirmed" }
   }
   if (ctx.snapshot.openQuestNamedIds.has(t.threadId)) {
@@ -646,7 +651,7 @@ function needBranchForClassification(list: readonly t3.Listed[], knownIds: Reado
   return [...wanted].map(id => byId.get(id)!).filter(Boolean)
 }
 
-function mergeListAndShow(listed: t3.Listed, shown: Extract<t3.ThreadInfo, { ok: true }>["thread"]): QuietCheckInput {
+export function mergeListAndShow(listed: t3.Listed, shown: Extract<t3.ThreadInfo, { ok: true }>["thread"]): QuietCheckInput {
   return {
     threadId: listed.threadId,
     status: shown.status,
@@ -664,11 +669,12 @@ function mergeListAndShow(listed: t3.Listed, shown: Extract<t3.ThreadInfo, { ok:
 }
 
 /** Even a settled intermediate child can have a live descendant. */
-function hasLiveDescendant(id: string, list: readonly t3.Listed[], snap: StoreThreads, now: number) {
+export function hasLiveDescendant(id: string, list: readonly t3.Listed[], snap: StoreThreads, now: number, lifecycle?: Lifecycle) {
   const parents = new Map(list.map(t => [t.threadId, t.parentThreadId]))
   for (const t of list) {
     if (!t.parentThreadId) continue
-    if (t.settled && !snap.blocked.has(t.threadId) && checkQuiet({ ...t, settled: false }, {
+    const pending = lifecycle && (("activeRunId" in t && t.activeRunId != null) || t3.pendingTurn(t))
+    if (t.settled && !pending && !snap.blocked.has(t.threadId) && checkQuiet({ ...t, settled: false }, {
       now, minAgeMs: 0, minUpdatedMs: 0, checkSnoozed: true, activeRunIds: snap.activeRunIds,
     }).ok) continue
     const seen = new Set<string>()
@@ -682,14 +688,14 @@ function hasLiveDescendant(id: string, list: readonly t3.Listed[], snap: StoreTh
   return false
 }
 
-function liveSnapshot(checking?: Routine["pendingThread"]): StoreThreads {
+export function liveSnapshot(checking?: Routine["pendingThread"], lifecycle?: Lifecycle): StoreThreads {
   const snap = collectStoreThreads({
     projects: all("project"),
     quests: all("quest") as Kept[],
     tasks: all("task") as KeptTask[],
     // Ignore only this candidate's own reservation, retaining every other protection.
     routines: all("routine").map(r => checking && r.pendingThread === checking ? { ...r, pendingThread: undefined } : r),
-  })
+  }, lifecycle)
   for (const id of sending.keys()) {
     snap.activeRunIds.add(id)
     const claim = snap.claims.get(id)
