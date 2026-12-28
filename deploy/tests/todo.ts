@@ -24,7 +24,7 @@ try {
   const store = await import("../../src/store.ts")
   const shared = await import("../../src/shared.ts")
   const member = await import("../../src/member.ts")
-  const todos = await import("../../src/todos.ts")
+  const todos = await import("../legacy-todos.ts")
   const words = await import("../../src/todowords.ts")
   const searchMod = await import("../../src/search.ts")
   const pushMod = await import("../../src/push.ts")

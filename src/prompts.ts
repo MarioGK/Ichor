@@ -75,7 +75,7 @@ export const ABILITIES: Record<AbilityKey, string> = {
   remember: `- remember: "remember":["lasting fact"] answer`,
   folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] how-to,not facts;say path;"read":["path|dir"]. skills/<k>/SKILL.md (---name:<k>,description---),god/[<ws>/]INSTRUCTIONS.md`,
   cut: `- cut: To split one wish, first "read":["skills/cut-a-wish/SKILL.md"].`,
-  todo: `- todo: "todo":[{"id":"","text":"","note":"","when":"now|YYYY-MM-DD HH:MM|after N|with N","do":"done|drop|keep","why":""}] Track unfinished requests, promises and follow-ups. Cite note tag. Omit id to add, reuse to revise. Done needs proof.`,
+  todo: `- todo: "todo":[{"id":"","text":"","note":"","when":"now|YYYY-MM-DD HH:MM|after N|with N","do":"done|drop|keep|top|reopen","why":""}] Track open requests, promises and tasks. Cite note tag. Omit id to add, reuse to revise. Done needs proof.`,
   shared: `- shared: Several write; hide other Gods/folder`,
 }
 export const ABILITIES_ORDER: readonly AbilityKey[] = ["steer", "leader", "small", "tell", "routines", "remember", "folder", "cut", "todo", "shared"]

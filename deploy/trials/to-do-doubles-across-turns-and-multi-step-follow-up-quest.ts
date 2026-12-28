@@ -84,6 +84,7 @@ await scenario("to-do: doubles across turns and multi-step follow-up, quest numb
       }
       return json({
         reply: "Acknowledged.",
+        ...(step === 8 ? { todo: [{ id: scheduleId, do: "drop" }, { text: "Twenty-first overflow item" }] } : {}),
         asks: false,
         notes: tags.map(id => ({ id, became: "answer" })),
       })
@@ -124,7 +125,13 @@ await scenario("to-do: doubles across turns and multi-step follow-up, quest numb
   need(godPrompts[6]!.includes("Not noted (20 open limit reached): Twenty-first overflow item"),
     `God's next turn must name the unnoted 21st to-do:\n${godPrompts[6]}`)
 
-  await sendAndWait("Turn 7 no repeat")
-  need(!godPrompts[7]!.includes("Twenty-first overflow item"),
-    `Missed 21st notice must clear after being heard:\n${godPrompts[7]}`)
+  await sendAndWait("Cancel Send weekly schedule to Alice and retry the overflow item.")
+  need(godPrompts[7]!.includes("Not noted (20 open limit reached): Twenty-first overflow item"),
+    "Keep the unsaved request until there is room.")
+  need(c.store.get("todo", scheduleId)?.state === "dropped" &&
+    c.store.all("todo").some(t => t.project === p.id && t.state === "open" && t.text === "Twenty-first overflow item"),
+    "Save the overflow item when a slot opens.")
+  await sendAndWait("What's left?")
+  need(!godPrompts[8]!.includes("Not noted (20 open limit reached)") && !c.store.get("project", p.id)?.todoMissed?.length,
+    "Clear saved items and keep routine questions out of overflow.")
 })
