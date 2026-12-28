@@ -21,7 +21,7 @@ import { modelList } from "./catalog.ts"
 import { routineGuidance } from "./worker-rules.ts"
 import { rulesOf } from "./taught.ts"
 import { teachText } from "./teach.ts"
-import { FLASH_REVIEW, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
+import { flashReview, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
 import { isFlash } from "./model-sets.ts"
 
 export { FOLDER_LIMIT, type FolderInput, formatFolder } from "./prompt-folder.ts"
@@ -558,7 +558,7 @@ export const judge = (p: Project, q: Quest, x: { model?: string; tasks: Task[]; 
 Quest: ${q.title}
 ${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part(q.part ? PART_HEAD : "Campaign:", campaign)}${scope(q.rest)}${part("The God says:", x.godNote)}${part("Ichor proof (do not rerun):", x.proofs)}${part("Previous blockers:", earlier)}${part("Review scope:", recheck)}${part("Files:", x.files)}${part("Tests changed in repair (check that they still prove the feature):", bullets(x.righted))}${part("Joined quests:", x.cars?.length ? carsSay(x.cars) : undefined)}
 ${x.passed ? "" : `Use git diff origin/${p.branch}...HEAD.`}${x.with?.length ? ` This copy also holds quests ${x.with.join(", ")}. To isolate the quest's own changes use git diff origin/${p.branch}...origin/ichor/q${q.n}.` : ""}${x.early ? ` This review is before joining newer ${p.branch}. Ignore missing upstream changes.` : ""}
-${FLASH_REVIEW}
+${flashReview(wishes, x.proofs)}
 ${ANGEL_RULE}
 
 ${json(FLASH_REVIEW_SHAPE)}`
@@ -628,7 +628,7 @@ export const look = (p: Project, q: Quest, x: { model?: string; files: string; p
 Quest: ${q.title}
 ${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part("Ichor proof (do not rerun):", x.proofs)}${part("Files:", x.files)}${part("Recheck the prior blockers:", flashBlockers(q))}
 Use git diff origin/${p.branch}...HEAD. Answer "small":false only if the diff falls outside the fast lane's clear riskless scope.
-${FLASH_REVIEW}
+${flashReview(wishes, x.proofs)}
 ${ANGEL_RULE}
 
 ${json(FLASH_REVIEW_SHAPE.replace('{"passed":true', '{"passed":true,"small":true'))}`
