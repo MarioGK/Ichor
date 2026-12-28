@@ -1,0 +1,92 @@
+/** Copy this file alone into 3578113a. All suite helpers come from the checkout being measured. */
+import { ownTmp } from "./own-tmp.ts"
+import { limit, runParts, tracker, type RunPart } from "./side.ts"
+import { testParts } from "./tests.ts"
+import { refuseInWriter } from "./writer.ts"
+
+const own = "deploy/tests/try-own.ts"
+const trial = "deploy/tests/tryout.ts"
+const required = [own, trial]
+const peers = ["proof-overview", "ichor-typecheck", "game-chat", "first-page", "game-board",
+  "folder-page", "game-quest", "gods-list", "files-page", "model-picker", "angel-picker",
+  "question-drafts", "changes-page", "game-notes"].map(file => `deploy/tests/${file}.ts`)
+
+export function browserEvidence(name: string, code: number, stdout: string, stderr: string, baseline = false) {
+  const output = stdout + "\n" + stderr
+  if (/No browser here|No Bun or Chromium found|Chromium not installed|required Chromium unavailable|no Chromium found/i.test(output)) return "unavailable"
+  if (/\bskip(?:ped|ping)?\b/i.test(output)) return "skipped"
+  if (output.includes("The browser stopped before it was ready")) return "startup-early-exit"
+  if (output.includes("The browser did not start in time")) return "startup-timeout"
+  if (code !== 0) return "failed"
+  const lines = stdout.trim().split(/\r?\n/)
+  if (name === own) {
+    const marker = baseline ? "Ichor sees its own page as well when it is, and its session can only look."
+      : "Chromium try-own passed: HTTP and WebSocket read-only, signed in, revoked 401, signed-out hard fault, cleanup."
+    return lines.includes(marker) ? "browser-read-only-and-revocation" : "incomplete"
+  }
+  if (name !== trial) return "incomplete"
+  const marker = baseline ? "All tryout checks passed."
+    : "Chromium tryout passed: page faults, redaction, sign-in, 503 recovery, cleanup."
+  const stages = ["fine", "script error (empty)", "script error (visible)", "empty page", "failed own script",
+    "missing words", "signed-out", "signed-in", "retry recovery"]
+  return lines.includes(marker) && stages.every(stage => lines.some(line => line.startsWith(`browser ${stage}: `)))
+    ? "browser-faults-recovery-and-cleanup" : "incomplete"
+}
+
+// Keep the suite process group, cwd and isolated environment. Only fixed labels leave the worker.
+async function observe(mode: string, name: string, cmd: string[]) {
+  const child = Bun.spawn(cmd, { stdin: "ignore", stdout: "pipe", stderr: "pipe" })
+  const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+  const evidence = required.includes(name) ? browserEvidence(name, code, out, err, mode === "baseline")
+    : code ? "failed" : /skipping browser|skipped \(no Chromium|Chromium not installed/i.test(out + err) ? "skipped" : "peer"
+  console.log(`${name} first-attempt exit=${code} evidence=${evidence}`)
+  if (code || !(evidence.startsWith("browser-") || evidence === "peer")) process.exitCode = code || 1
+}
+
+async function check(mode: string) {
+  refuseInWriter(`${import.meta.dir}/..`)
+  await ownTmp()
+  const parts = testParts(), jobs = limit(2), track = tracker()
+  const roots = new Set<string>()
+  function select(name: string): RunPart {
+    const matches = parts.filter(p => p.name === name)
+    const part = matches[0], make = part?.mkTmp
+    if (matches.length !== 1 || !part || !make) throw new Error(`Expected one isolated ${name}`)
+    return { ...part, cmd: [process.execPath, import.meta.path, "--observe", mode, name, ...part.cmd],
+      mkTmp() {
+        const root = make()
+        if (roots.has(root)) throw new Error("Repeated test root")
+        roots.add(root)
+        return root
+      },
+    }
+  }
+  const targets = required.map(select)
+  let failed = false
+  async function batch(group: RunPart[], parallel: number) {
+    const results = await runParts(group, parallel, track)
+    if (results.length !== group.length || group.some((p, i) => results[i]?.name !== p.name || !results[i]?.ok)) failed = true
+  }
+  console.log(`mode=${mode} release=${Boolean(process.env.ICHOR_PROOF)} suiteJobs=${jobs}`)
+  for (let round = 1; round <= (mode === "baseline" ? 1 : 3); round++) {
+    if (mode !== "loaded") {
+      console.log(`isolated round=${round}`)
+      await batch(targets, 1)
+    }
+    if (mode !== "isolated") {
+      console.log(`loaded round=${round}`)
+      const load = peers.slice(0, Math.max(2, jobs - 2)).map(select)
+      if (jobs === 2) {
+        for (const target of targets) await batch([target, ...load], jobs)
+      } else await batch([...targets, ...load], jobs)
+    }
+  }
+  if (failed) process.exitCode = 1
+}
+
+if (import.meta.main) {
+  const [mode, parent, name, ...cmd] = process.argv.slice(2)
+  if (mode === "--observe" && parent && name && cmd.length) await observe(parent, name, cmd)
+  else if (mode === "baseline" || mode === "isolated" || mode === "loaded") await check(mode)
+  else throw new Error("Expected baseline, isolated or loaded")
+}
