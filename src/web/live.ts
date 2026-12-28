@@ -519,7 +519,9 @@ function take(m: Incoming, ready?: () => void) {
         refreshMarks()
       }
       if (greeted) {
-        const moments = m.kind === "quest" ? questMoments(old as Quest | undefined, m.doc, maps.quest.values(), m.doc.hero ? maps.leader.get(m.doc.hero)?.name : undefined)
+        const moments = m.kind === "quest" ? questMoments(old as Quest | undefined, m.doc, maps.quest.values(), m.doc.hero ? maps.leader.get(m.doc.hero)?.name : undefined,
+          (old as Quest | undefined)?.state !== m.doc.state ? [...maps.task.values()].filter(t => t.quest === m.doc.id) : undefined,
+          maps.project.get(m.doc.project)?.live)
           : m.kind === "task" ? taskMoments(old as Task | undefined, m.doc, maps.quest.get(m.doc.quest), [...maps.task.values()].filter(t => t.quest === m.doc.quest))
           : m.kind === "leader" ? leaderMoments(old as Leader | undefined, m.doc) : []
         for (const x of moments) emitMoment(x)
