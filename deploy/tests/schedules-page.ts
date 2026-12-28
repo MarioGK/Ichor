@@ -1425,7 +1425,7 @@ try {
       { id: "lead", email: "lead@example.invalid" },
     ])
     try {
-      const restrictedSelector = `Boolean(document.querySelector('a[href^="#settings/folder"], a[href^="#settings/skills"], a[href^="#settings/schedules"], [data-tab="folder"], [data-tab="skills"], [data-tab="schedules"], .sk-shell, .sched-page, .sched-create, nav.mn-rail [data-nav="skills"], nav.mn-rail [data-nav="schedules"]'))`
+      const restrictedSelector = `Boolean(document.querySelector('a:is([href^="#settings/folder"], [href^="#settings/skills"], [href^="#settings/schedules"], [href^="/settings/folder"], [href^="/settings/skills"], [href^="/settings/schedules"]), [data-tab="folder"], [data-tab="skills"], [data-tab="schedules"], .sk-shell, .sched-page, .sched-create, nav.mn-rail [data-nav="skills"], nav.mn-rail [data-nav="schedules"]'))`
       for (const width of [360, 390, 1440]) {
         const mobile = width < 1000
         const height = width === 360 ? 740 : width === 390 ? 844 : 900
@@ -1434,13 +1434,20 @@ try {
           await browser.clearCookies()
           await browser.setCookie("ichor", token, roleSrv.url)
           await browser.navigate(`${roleSrv.url}/?role=${width}-${suffix}#${hash}`)
-          await browser.waitFor(`Boolean(document.querySelector(".app")) || document.body.innerText.includes("No God yet")`, `${width}px role ${suffix} ${hash}`)
+          // Restricted Settings tabs fall back to the permitted list, which loads after the app shell.
+          const ready = hash.startsWith("settings/")
+            ? `document.querySelector('.st-side a:is([href="#settings/you"],[href="/settings/you"])')`
+            : `document.querySelector(".app")`
+          await browser.waitFor(ready, `${width}px role ${suffix} ${hash}`)
         }
         // True guest: no workspace at all.
         for (const hash of ["schedules", "skills", "settings/schedules", "settings/skills", "settings/folder"]) {
           await openAs(roleSrv.guestToken, `guest-${hash.replaceAll("/", "-")}`, hash)
-          await browser.waitFor(`document.body.innerText.includes("No God yet")`, `${width}px true guest gated at ${hash}`)
-          need(!(await browser.evalPage<boolean>(restrictedSelector)) && !(await browser.evalPage<boolean>(`Boolean(document.querySelector(".st-side, .sched-page, .sk-shell"))`)),
+          if (!hash.startsWith("settings/")) {
+            await browser.waitFor(`document.body.innerText.includes("No God yet")`, `${width}px true guest gated at ${hash}`)
+            need(!(await browser.evalPage<boolean>(`Boolean(document.querySelector(".st-side"))`)), `${width}px unexpected Settings at ${hash}`)
+          }
+          need(!(await browser.evalPage<boolean>(restrictedSelector)),
             `${width}px true guest reached ${hash}`)
           need(!/Open Schedules|Open Skills|Schedule failed|Schedule waiting|proposals waiting/i.test(await browser.evalPage<string>("document.body.innerText")),
             `${width}px true guest saw owner status at ${hash}`)
@@ -1459,7 +1466,6 @@ try {
           }
           for (const hash of ["settings/folder", "settings/skills", "settings/schedules"]) {
             await openAs(token, `${who}-${hash.replaceAll("/", "-")}`, hash)
-            await browser.waitFor(`Boolean(document.querySelector(".app"))`, `${width}px ${who} direct ${hash}`)
             need(!(await browser.evalPage<boolean>(restrictedSelector)), `${width}px ${who} reached ${hash}`)
             need(!/Open Schedules|Open Skills|Schedule failed|Schedule waiting|proposals waiting/i.test(await browser.evalPage<string>("document.body.innerText")),
               `${width}px ${who} saw owner status at ${hash}`)
