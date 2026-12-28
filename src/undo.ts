@@ -209,7 +209,7 @@ function changed(diff: string): string[] {
 
 const unknown = (main: string): UndoLook => ({ found: { main, can: "unknown", newer: [], data: "unsure", payments: "unsure" } })
 
-export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLater[], keep: readonly UndoKeep[] = []): Promise<UndoLook> {
+export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLater[], keep: readonly UndoKeep[] = [], disposable = false): Promise<UndoLook> {
   const base = rev(q.base), tip = rev(q.tip), commit = rev(q.commit)
   const compared = later
     .map((x, i) => ({ i, base: rev(x.base), tip: rev(x.tip), taken: x.taken ? 1 : 0 }))
@@ -232,7 +232,7 @@ export async function lookUndo(p: Project, q: UndoQuest, later: readonly UndoLat
     MAX_FILES: `${FILES}`,
     MAX_FILE: `${FILE_BYTES}`,
     MAX_ALL: `${ALL_BYTES}`,
-  })
+  }, disposable)
   if (!g.ready) return { wait: g.err || "Git is not ready." }
 
   const main = /^@main ([0-9a-f]{40,64})$/m.exec(g.out)?.[1]
