@@ -33,6 +33,7 @@ function reference() {
     ])),
     "## Settings",
     "The [tab registry](../../src/web/settings/tabs.ts) supplies the minimum audience and default order. Individual controls can be more restricted. Some tabs only appear when relevant.",
+    "In Routines and care, only the global owner can open [Standing policies](capabilities.md#control.policy.inspect). See [review, stop and undo](automation.md#standing-policies).",
     table(["Scope", "Tab", "Minimum audience", "Purpose"], tabs.map(t => [
       t.place === "god" ? "Workspace" : "Ichor", t.name + " " + code(t.id), t.who, t.what,
     ])),
