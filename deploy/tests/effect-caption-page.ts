@@ -436,6 +436,8 @@ async function runScenario(
     await driver.goto(`${live.url}/#w/Lantern`)
     await driver.setMotion("normal")
     await driver.waitFor(`!!document.querySelector(".gchat [data-quest]")`, `${tag} quest in chat`)
+    need(await driver.eval<boolean>(`document.querySelector(".gchat .chat").clientHeight > 0`),
+      `${tag} chat has no visible height`)
     await Bun.sleep(300)
     await recorder.snap("chat-normal")
     await checkLayout(driver, `${tag} chat`, vp.mobile)

@@ -124,7 +124,7 @@ export function ProjectPicker({ projects, selected, disabled, toggle }: {
 function Sources({ reply }: { reply: PlanReply }) {
   if (!reply.sources?.length) return null
   return <details>
-    <summary><Icon name="link" />Sources ({reply.sources.length})</summary>
+    <summary className="fold-sum"><Icon name="down" size={14} />Sources ({reply.sources.length})</summary>
     {reply.sources.map((s, i) => <div className="brain-reading" key={i}>
       {safeLink(s.url) ? <a href={s.url} rel="noopener noreferrer" target="_blank">{s.title} <Icon name="out" size={14} /></a> : <b>{s.title}</b>}
       <p>{s.finding}</p>
@@ -172,7 +172,8 @@ export function PlanReview({ draft, reply, projects, close, comparison }: {
       const p = projects.find(p => p.id === brief.project)
       const q = launched[index]
       return <details key={index} className="brain-brief">
-        <summary>
+        <summary className="fold-sum">
+          <Icon name="down" size={14} />
           <WorkspaceLogo projectId={brief.project} logoId={p?.logo?.show?.id} size={32} surface="plate" />
           <span>
             <small>{p?.name ?? "Unavailable"}{q && " · Q" + q.n}</small>
@@ -191,7 +192,7 @@ export function PlanReview({ draft, reply, projects, close, comparison }: {
         </div>
       </details>
     })}
-    <details><summary><Icon name="tests" />How we’ll prove it</summary><p>{reply.proof}</p></details>
+    <details><summary className="fold-sum"><Icon name="down" size={14} />How we’ll prove it</summary><p>{reply.proof}</p></details>
     <Sources reply={reply} />
     {!started && <small>Each workspace receives only its own briefs. Members can see those quests. The conversation stays private.</small>}
   </>
@@ -246,7 +247,7 @@ export function AnswerHistory({ turns, projects, comparison, started, revise }: 
 }) {
   let seenReviews = 0
   return <details>
-    <summary><Icon name="chat" />{revise ? "Revisit choices · Conversation" : "Conversation"} ({turns.length})</summary>
+    <summary className="fold-sum"><Icon name="down" size={14} />{revise ? "Revisit choices · Conversation" : "Conversation"} ({turns.length})</summary>
     {turns.map((turn, i) => {
       const structured = isReviewReply(turn.reply)
       const ordinal = structured ? ++seenReviews : 0

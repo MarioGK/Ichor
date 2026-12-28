@@ -208,13 +208,14 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
 
   async function run(batch: Slot[]) {
     const rows = batch.map(slot => slot.current)
-    const slot = batch[0]!, row = rows[0]!
+    const slot = batch[0]!
     let guard: string | null | undefined
     if (slot.failures) {
       slot.changed = false
       const early = time.now() < slot.due
       slot.verifyAt = undefined
-      const result = await io!.read(row).catch(() => ({ error: unknown }))
+      const requested = rows[0]!
+      const result = await io!.read(requested).catch(() => ({ error: unknown }))
       if ("error" in result) {
         defer(slot, result.error)
         if ((result.error.status ?? 500) >= 500 || result.error.status === 429) {
@@ -224,7 +225,14 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
         }
         return
       }
-      if (slot.current !== row || slot.changed) { slot.due = Math.max(slot.due, time.now() + 15); return }
+      // A recovery read checks the remote document, so local edits can
+      // share it. Recheck deletes and any overlapping remote change.
+      const row = slot.current
+      if (slot.changed || (row !== requested && (row.json === null || requested.json === null))) {
+        slot.due = Math.max(slot.due, time.now() + 15)
+        return
+      }
+      rows[0] = row
       const remote = result.value
       if (matches(row, remote)) return acknowledged(slot, row)
       // A read before the retry deadline can only confirm. If the original

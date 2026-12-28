@@ -130,14 +130,14 @@ const clearSent = () => writeFileSync(logFile, "")
 setT3State({ runCount: 1 })
 clearSent()
 
-const makeRunner = () =>
+const makeRunner = (loseReceipt = false) =>
   askRun.createAskRunner<Quest, Task>({
     patient: async r => ({ state: "done" as const, text: "done", link: r.link, runCount: (JSON.parse(readFileSync(stateFile, "utf8")).runCount ?? 1) }),
     tellRun: async (r, textFn, keep, opts) => {
       const body = await textFn()
       if (!body) return false
       await t3.send(r, typeof body === "string" ? body : body.text, opts, typeof body === "string" ? undefined : body.sound)
-      keep({ ...r, started: Date.now(), seenCount: r.seenCount })
+      if (!loseReceipt) keep({ ...r, started: Date.now(), seenCount: r.seenCount })
       return true
     },
     voiceTurn: async (_r, _project, _ids, format) => format(""),
@@ -441,6 +441,39 @@ await check("3b. omitted runCount in show() does not fall back to stale run.seen
   assert.equal(after.correction?.sent, false)
   assert.equal(after.correction?.atRunCount, undefined, `must not stamp stale run.seenCount=1 when show() omitted runCount, got=${after.correction?.atRunCount}`)
 })
+
+for (const first of ["automatic", "owner"] as const) {
+  await check(`4. restart after lost ${first} delivery receipt sends the owner's answer exactly once`, async () => {
+    clearSent()
+    setT3State({ runCount: 1, bumpOnSend: true })
+    const q = makeQuest("q-lost-" + first, first === "automatic" ? 10 : 11, "thr-lost-" + first)
+    const { question } = ask.recordQuestion(q, {
+      who: "leader", run: q.leader!, parts: exactParts, about: "other", kind: "asked",
+      atRunCount: 1, atTextHash: oa.contentHash("done"), repeatEligible: true,
+    })
+    const override = () => ownerWish(p, {
+      text: "Table", by: ownerUser.id,
+      re: { message: `settled-${question.id}`, from: "god", text: "Answered" },
+    })
+    const target = { who: "leader", questId: q.id } as const
+    const current = () => store.get("quest", q.id)!.questions![0]!
+    assert.equal(question.answer, "List")
+    if (first === "owner") override()
+    await makeRunner(true).attend(p, target)
+    assert.equal(readSent().length, 1)
+    assert.ok(readSent()[0]!.text.includes(first === "automatic" ? "List" : "Table"))
+    if (first === "automatic") override()
+    assert.equal(current().answer, "Table")
+    assert.ok(!current().sent)
+
+    // Resume from the saved question after T3 accepted the send but Ichor lost the receipt.
+    const recovered = makeRunner()
+    for (let i = 0; i < 3; i++) await recovered.attend(p, target)
+    assert.equal(readSent().filter(m => m.text.includes("Table")).length, 1)
+    assert.equal(current().sent, true)
+    assert.equal(current().correction?.sent, first === "automatic" ? true : undefined)
+  })
+}
 
 if (failures.length) {
   console.error(`\n${failures.length} check(s) failed.`)

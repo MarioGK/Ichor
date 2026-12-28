@@ -11,8 +11,8 @@
  *    - Reply bar above composer: who + first words, 44px cancel button, synchronous textarea focus,
  *      replaces on new Reply, isolated per chat, survives reload, gone after cross or send
  *    - Sent reply shows clickable ReplyQuote button on top of bubble
- *    - Offline & reconnect: reply written offline shows in Outbox with reply line and arrives with `re`
- *      after reconnect; server refusal shows sentence and Edit restores reply line
+ *    - Offline & reconnect: reply written offline shows in message progress with reply line and arrives with `re`
+ *      after reconnect; server refusal shows a safe failure message and Edit restores the reply line
  *    - Phone 360px & 390px (dark & light): real touch hold (~450ms), >10px move cancels, short tap /
  *      button hold ignored, picture hold works with contextmenu suppressed only on pictures,
  *      survives pointercancel & contextmenu, text stays selectable, >=48px buttons, 0 horizontal overflow,
@@ -703,12 +703,19 @@ try {
     await ownerPage.waitFor(`document.querySelector(".say .note")?.textContent?.includes("No connection")`, "composer offline notice")
     await ownerPage.type("Written offline as a reply.")
     await ownerPage.key("Enter")
-    await ownerPage.waitFor(`document.querySelector(".outbox .outbox-reply") && document.querySelector(".outbox-text")?.textContent?.includes("Written offline as a reply.")`, "outbox shows reply line offline")
+    const offlineRow = `[...document.querySelectorAll(".gchat-mp[data-offline] [data-stage=waiting]")]
+      .find(row => row.querySelector(".gchat-mp-preview")?.textContent === "Written offline as a reply.")`
+    await ownerPage.waitFor(`(${offlineRow})?.querySelector(".outbox-reply")?.textContent.includes("Check")
+      && (${offlineRow}).querySelector(".gchat-mp-status")?.textContent.includes("Waiting for connection")`, "progress shows reply line offline")
+    const queuedId = await ownerPage.eval<string>(`(${offlineRow}).dataset.messageId`)
+    const stored = `JSON.parse(localStorage.getItem("ichor.outbox") || "[]")`
+    need(await ownerPage.eval<boolean>(`${stored}.some(m => m.id === "${queuedId}" && m.re?.message === "m-owner-md")`), "offline reply target saved")
     eq(await ownerPage.eval<boolean>(`Boolean(document.querySelector(".composer-reply"))`), false, "composer reply cleared after queuing")
 
     // Restart Ichor -> outbox drains and message arrives WITH re!
     await ichor.restart()
-    await ownerPage.waitFor(`!document.querySelector(".outbox") && [...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Written offline as a reply."))`, "offline reply delivered after reconnect")
+    await ownerPage.waitFor(`!${stored}.length && document.querySelector('.gchat-item[data-msg="${queuedId}"] .gchat-msg')
+      ?.textContent.includes("Written offline as a reply.")`, "offline reply delivered after reconnect")
     const offlineQuote = await ownerPage.eval<string>(`(() => {
       const msg = [...document.querySelectorAll(".gchat-msg")].find(m => m.textContent.includes("Written offline as a reply."));
       return msg?.querySelector(".reply-quote")?.textContent?.trim() || "";
@@ -730,10 +737,13 @@ try {
       }]));
       window.dispatchEvent(new StorageEvent("storage", { key: "ichor.outbox" }));
     })()`)
-    await ownerPage.waitFor(`document.querySelector(".outbox .outbox-reply")`, "seeded offline reply visible in outbox")
+    const seeded = '.gchat-mp-row[data-message-id="999999999999999999999991"]'
+    await ownerPage.waitFor(`document.querySelector('${seeded}[data-stage=waiting] .outbox-reply')?.textContent.includes("Vanished note")`, "seeded offline reply visible in progress")
     await ichor.restart()
-    await ownerPage.waitFor(`document.querySelector(".outbox li[data-wrong] .outbox-state")?.textContent?.includes("not here")`, "server refusal sentence shown")
-    await ownerPage.eval(`document.querySelector(".outbox li[data-wrong] .outbox-actions button").click()`)
+    // Progress shows a safe reason. Verify the original server refusal in the saved outbox.
+    await ownerPage.waitFor(`document.querySelector('${seeded}[data-stage=failed] .gchat-mp-reason')?.textContent === "Could not send"
+      && ${stored}.some(m => m.id === "999999999999999999999991" && m.wrong?.includes("not here"))`, "missing reply refused with safe failure message")
+    await ownerPage.eval(`[...document.querySelectorAll('${seeded} .gchat-mp-actions button')].find(b => b.textContent.trim() === "Edit").click()`)
     await ownerPage.waitFor(`document.querySelector(".composer-reply-text")?.textContent === "Vanished note" && document.querySelector(".say textarea").value === "Reply to vanished message"`, "Edit restored reply line and text")
     await ownerPage.eval(`document.querySelector(".reply-cancel").click()`)
     await ownerPage.eval(`(() => {
@@ -902,9 +912,11 @@ try {
 
     // Hold on picture works and suppresses browser contextmenu ONLY there; hold on button does nothing
     await ownerPage.setViewport({ width: 390, height: 800, mobile: true, theme: "dark" })
+    // A scroll event during a long press cancels it. Let centering finish before touching the tiny image.
+    await ownerPage.eval(`document.querySelector('.gchat-item[data-msg="m-pic"] .shot img').scrollIntoView({ block: "center" })`)
+    await ownerPage.eval(chatLayout)
     const picTarget = await ownerPage.eval<{ x: number; y: number; prevented: boolean }>(`(() => {
       const img = document.querySelector('.gchat-item[data-msg="m-pic"] .shot img');
-      img.scrollIntoView({ block: "center" });
       const r = img.getBoundingClientRect();
       const cm = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
       img.dispatchEvent(cm);
