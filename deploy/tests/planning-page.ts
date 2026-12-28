@@ -67,11 +67,11 @@ async function click(page: BrowserPage, selector: string, label = "") {
 async function checkResume(page: BrowserPage, width: number) {
   const before = app.ts.privateRows("planning")
   const action = "Continue your plan"
-  const open = () => click(page, "button, a", action)
+  const open = () => click(page, "[data-plan-resume=ichor]", action)
   const reply = `document.querySelector('.brainstorm textarea[aria-label="Your reply"]')`
   const restored = reply + `?.value === "Keep this unsent" && !!document.querySelector('[aria-label="Remove notes.txt"]')`
   const observe = async () => {
-    await wait(page, 'document.body.innerText.includes("Which outage should we measure?")')
+    await wait(page, 'document.querySelector("[data-plan-resume=ichor]")?.innerText.includes("Which outage should we measure?")')
     // Observe the real socket and, once, return a different valid draft for a stale selection.
     await page.eval(`(() => {
       window.requests = []
@@ -121,8 +121,11 @@ async function checkResume(page: BrowserPage, width: number) {
   await open()
   await wait(page, restored)
   await reads(2)
-  await page.eval("window.planSocket.close()")
-  await wait(page, 'window.requests.filter(([a]) => a === "get").length >= 3 && ' + restored)
+  // Disconnect clears the private selection. Reopen only after the new hello refreshes the directory.
+  await page.eval("window.beforeDisconnect = window.requests.length; window.planSocket.close()")
+  await wait(page, 'window.requests.slice(window.beforeDisconnect).some(([a]) => a === "resume") && !document.querySelector(".brainstorm")')
+  await open()
+  await wait(page, restored)
   await reads(3)
   await page.reload()
   await wait(page, 'typeof window.requests === "undefined" && !!document.querySelector("[data-plan-open=grand]")')
