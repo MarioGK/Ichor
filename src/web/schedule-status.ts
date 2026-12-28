@@ -118,7 +118,7 @@ export function projectThreadHistory(
   let newestTimed = -1
   const lastSuccess = new Map<string, number>()
   for (const r of runs) {
-    // Quest receipts stay visible for Take back but never retire a scheduled retry.
+    // Quest receipts stay visible in history for Take back but never retire a scheduled retry.
     if (r.lifecyclePending) continue
     if (r.manual === false) newestTimed = Math.max(newestTimed, r.slot ?? r.at)
     if (r.state === "done" || r.state === "undone") {
