@@ -29,7 +29,7 @@ if (!phase) {
       return git("rev-parse", "HEAD")
     }
     const author = edit("author"), quest = edit("joined"), saved = edit("inbox-snooze-live.ts")
-    git("push", "origin", quest + ":main", quest + ":" + ref(B), saved + ":" + ref(branch))
+    git("push", "origin", quest + ":" + ref("main"), quest + ":" + ref(B), saved + ":" + ref(branch))
     git("clone", "-q", url, home + "/ichor/git/p")
     writeFileSync(log, "")
     const at = Date.now() - 20_000, run = { server, thread, branch, model, link: "", heard: 0 }
