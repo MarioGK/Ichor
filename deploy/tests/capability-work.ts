@@ -6,6 +6,9 @@ import { join } from "node:path"
 import type { Context } from "../../src/capabilities/types.ts"
 import type { Project } from "../../src/types.ts"
 
+assert.ok(await Bun.file(new URL("../../src/capabilities/work.ts", import.meta.url)).exists(),
+  "Ichor must provide scoped work capabilities for people, memory, files, skills and routines.")
+
 const home = mkdtempSync(join(tmpdir(), "ichor-work-"))
 process.on("exit", () => rmSync(home, { recursive: true, force: true }))
 process.env.ICHOR_HOME = home
