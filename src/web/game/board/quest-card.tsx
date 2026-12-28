@@ -25,7 +25,7 @@ import {
 } from "../../live.ts"
 import { useLimitNames } from "../../model-places.tsx"
 import { proofHref } from "../../places.ts"
-import { questPath } from "../../ui.tsx"
+import { Icon, questPath } from "../../ui.tsx"
 import type { EtaModel } from "../glance.ts"
 import { GoLiveCard } from "../golive.tsx"
 import { Button, FirstMark, Meter, Tag, useSlowClock, type Move, type Tone } from "../kit.tsx"
@@ -58,6 +58,8 @@ export type QuestCardViewProps = {
   titleOf?: (n: number) => string | undefined
   owner: boolean
   locked?: boolean
+  /** Optional direct hash destination to the existing delivery recovery page for a global owner. */
+  deliveryRecoveryHref?: string
   /** Overrides say().group when counts.ts classifies an archived-room quest as waiting. */
   groupOverride?: StatusGroup
   full?: boolean
@@ -90,6 +92,7 @@ export const QuestCardView = memo(function QuestCardView({
   titleOf,
   owner,
   locked,
+  deliveryRecoveryHref,
   groupOverride,
   full,
   chosen,
@@ -312,6 +315,21 @@ export const QuestCardView = memo(function QuestCardView({
           ) : null}
         </div>
       </div>
+
+      {canAct && deliveryRecoveryHref && (
+        <div className="gb-row-recovery">
+          <a
+            className="gk-btn gb-row-recovery-link"
+            data-kind="main"
+            data-size="sm"
+            data-recovery="delivery"
+            href={deliveryRecoveryHref}
+          >
+            <Icon name="open-quest" size={16} />
+            <span className="gk-btn-label">Recover delivery</span>
+          </a>
+        </div>
+      )}
 
       {rowKind !== "done" && (
         <div className="gb-row-bar" data-motion-caption="progress" data-quest={q.id}>
