@@ -107,9 +107,13 @@ export const personalCases: AdminCase[] = [
     assert.ok(result.operationId)
     assert.equal(owner().inboxPriority?.["other-project"], 1)
     const view = seen(f.member)
-    assert.ok(view.gods.has(project))
+    // The accepted owner turn must stay private. Exercise member projection
+    // through a second workspace where both accounts actually belong.
+    assert.ok(!view.gods.has(project))
+    assert.ok(view.gods.has(f.sharedProject.id))
     assert.ok(!Object.hasOwn(member(view, "user", owner())!, "inboxPriority"))
-    const reader = context(f.member, { project, audience: "private" })
+    assert.throws(() => context(f.member, { project, audience: "private" }))
+    const reader = context(f.member, { project: f.sharedProject.id, audience: "private" })
     await denied(writer(id), reader, x)
     await assert.rejects(writer(id).read(reader, x))
     await denied(writer("order.server.quiet"), reader, { id: "order.server.quiet", target: "fleet-worker", value: { on: true, days: 3 } })

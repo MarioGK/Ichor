@@ -10,7 +10,12 @@ export type AdminCase = { id: string, run: (fixture: AdminFixture) => Promise<vo
 
 /** One fresh process per case. No engine clock, provider, server, or real login. */
 export async function adminFixture(id = "") {
+  for (const key of Object.keys(process.env)) {
+    if (/(?:^|_)(?:KEY|TOKEN|BEARER|SECRET|PASSWORD|OAUTH|CREDENTIALS)(?:_|$)/i.test(key)) delete process.env[key]
+  }
   process.env.ICHOR_EMPTY = "1"
+  Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true,
+    value: async () => { throw Error("External requests are disabled in the administration fixture") } })
   const base = await capabilityFixture()
   const { store, owner } = base
   const { get, save, newId } = store
@@ -56,10 +61,12 @@ export async function adminFixture(id = "") {
     if ("requestId" in x) return executeAdmin(binding, x)
     const plan = await preview(x)
     assert.ok(plan.previewId, id + " missing preview")
-    if (plan.status === "confirmation") await confirm(plan.previewId)
-    return executeAdmin(binding, { requestId: newId(), changes: changes(x), previewId: plan.previewId })
+    const result = plan.status === "confirmation" ? await confirm(plan.previewId) :
+      await executeAdmin(binding, { requestId: plan.requestId, changes: changes(x), previewId: plan.previewId })
+    assert.equal(result.status, "verified", id + " " + result.reason)
+    return result
   }
-  return { ...base, project: get("project", project.id)!, quest, habit, todo, now, ...origin, bind,
+  return { ...base, sharedProject: base.project, project: get("project", project.id)!, quest, habit, todo, now, ...origin, bind,
     context: () => resolveAdmin(binding), preview, confirm, execute, undo, read, get, save,
     close() { endAdminTurn(binding); closeAdminSocket(origin.socket); base.close() } }
 }
