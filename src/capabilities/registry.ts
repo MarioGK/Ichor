@@ -4,6 +4,7 @@ import type { Entry, Exclusion, Source } from "./types.ts"
 import * as workspace from "./workspace.ts"
 import * as fleet from "./fleet.ts"
 import * as work from "./work.ts"
+import * as policies from "./policies.ts"
 import * as personal from "./personal.ts"
 import * as actions from "./actions.ts"
 
@@ -110,7 +111,7 @@ export function buildRegistry(entries: readonly Entry[], excluded: readonly Excl
   return Object.freeze([...entries])
 }
 
-const domains: readonly { entries: readonly Entry[]; exclusions: readonly Exclusion[] }[] = [workspace, fleet, work, personal, actions]
+const domains: readonly { entries: readonly Entry[]; exclusions: readonly Exclusion[] }[] = [workspace, fleet, work, policies, personal, actions]
 export const exclusions = Object.freeze(domains.flatMap(domain => domain.exclusions))
 export const registry = buildRegistry(domains.flatMap(domain => domain.entries), exclusions, [
   ...Object.keys(ORDERS).map((name): Source => ({ kind: "order", name: name as OrderName })),

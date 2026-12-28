@@ -139,6 +139,18 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Review a care proposal](#order.suggestion) · workspace
 - [Private priorities and to-do reminders](#order.todo) · workspace — after a quest, follow up, remind, private priorities
 
+<a id="policies"></a>
+### Manage standing policies
+
+- [Inspect standing policies](#control.policy.inspect) · workspace — automation, policies, inspect
+- [Draft a standing policy](#control.policy.draft) · workspace — automation, policies, draft
+- [Edit a standing policy](#control.policy.edit) · workspace — automation, policies, edit
+- [Review a standing policy](#control.policy.review) · workspace — automation, policies, review
+- [Authorize a standing policy](#control.policy.authorize) · workspace — automation, policies, authorize
+- [Pause a standing policy](#control.policy.pause) · workspace — automation, policies, pause
+- [Revoke a standing policy](#control.policy.revoke) · workspace — automation, policies, revoke
+- [Undo a policy change](#control.policy.undo) · workspace — automation, policies, undo
+
 <a id="personal"></a>
 ### Adjust personal and device preferences
 
@@ -1286,6 +1298,81 @@ Ichor tidies the memory and improves the skills by itself.
 - **Effect** Use the item ID and changed timestamp to choose a future time, wait for an open quest here or clear the reminder. Rescheduling can close an outstanding wake. Reopen completed items from To-do.
 - **Risk** consequential · **Reversibility** manual · **Policy eligible** no
 - **Sources** `order.todo`, `order.todo:id`, `order.todo:project`, `order.todo:text`, `order.todo:state`, `order.todo:when`, `order.todo:top`, `control.todo.when`, `control.priorities.todo`
+
+## Manage standing policies
+
+<a id="control.policy.inspect"></a>
+### Inspect standing policies
+See saved terms, evidence, limits and private history.
+- **Where** `#w/{project}/setup/routines/policies` · workspace · global owner
+- **Access** Only the global owner can manage [standing policies](automation.md#standing-policies) in private workspace Settings.
+- **Choices** Inspect standing policies
+- **Effect** Inspection grants no authority.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.policy.inspect`, `setting.god.routines.policies`
+
+<a id="control.policy.draft"></a>
+### Draft a standing policy
+You or your God in private chat can propose exact workspace terms.
+- **Where** `#w/{project}/setup/routines/policies` · workspace · global owner
+- **Choices** Draft a standing policy
+- **Effect** A draft stays inactive until you review and authorize it in Settings.
+- **Risk** protected · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.policy.draft`
+
+<a id="control.policy.edit"></a>
+### Edit a standing policy
+Only you can replace the terms in Settings.
+- **Where** `#w/{project}/setup/routines/policies` · workspace · global owner
+- **Choices** Edit a standing policy
+- **Effect** Editing ends authority and requires a new review.
+- **Risk** protected · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.policy.edit`
+
+<a id="control.policy.review"></a>
+### Review a standing policy
+Check the exact conditions, actions, budget, cooldown and duration in Settings.
+- **Where** `#w/{project}/setup/routines/policies` · workspace · global owner
+- **Choices** Review a standing policy
+- **Effect** Review alone enables nothing.
+- **Risk** protected · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.policy.review`
+
+<a id="control.policy.authorize"></a>
+### Authorize a standing policy
+Only you can authorize the reviewed revision in Settings.
+- **Where** `#w/{project}/setup/routines/policies` · workspace · global owner
+- **Choices** Authorize a standing policy
+- **Effect** Eligible changes can run without another prompt until stopped or expired.
+- **Risk** protected · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.policy.authorize`
+
+<a id="control.policy.pause"></a>
+### Pause a standing policy
+Only you can pause the policy in Settings.
+- **Where** `#w/{project}/setup/routines/policies` · workspace · global owner
+- **Choices** Pause a standing policy
+- **Effect** Authority ends immediately. Previous changes remain.
+- **Risk** protected · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.policy.pause`
+
+<a id="control.policy.revoke"></a>
+### Revoke a standing policy
+Only you can revoke the policy in Settings.
+- **Where** `#w/{project}/setup/routines/policies` · workspace · global owner
+- **Choices** Revoke a standing policy
+- **Effect** Revocation ends authority permanently and preserves history.
+- **Risk** protected · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.policy.revoke`
+
+<a id="control.policy.undo"></a>
+### Undo a policy change
+Only you can request reversal of a recorded change in Settings.
+- **Where** `#w/{project}/setup/routines/policies` · workspace · global owner
+- **Choices** Undo a policy change
+- **Effect** A newer change blocks reversal. Confirm when asked.
+- **Risk** protected · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.policy.undo`
 
 ## Adjust personal and device preferences
 

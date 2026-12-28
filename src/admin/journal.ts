@@ -6,6 +6,8 @@ import { registry } from "../capabilities/registry.ts"
 import type { Context } from "../capabilities/types.ts"
 import { confirmPrivate, createPrivateOnce, privateRevision, privateTable } from "../private-store.ts"
 import { confirmWrite, documentRevision, newId } from "../store.ts"
+import type { AdminBinding } from "./binding.ts"
+import { policyGrant } from "../policies/execute.ts"
 import { parseRequest } from "./input.ts"
 import { writtenRevision } from "../write-revision.ts"
 import type { Kind } from "../types.ts"
@@ -118,7 +120,17 @@ function safe(id: string, value: unknown): Value | undefined {
   if (typeof value === "string" && registry.find(e => e.id === id)?.choices.some(choice => choice.value === value)) return value
 }
 
-export async function beginAdmin(c: Context, input: AdminIntent): Promise<AdminRecord> {
+export async function beginAdmin(c: Context, input: AdminIntent, binding?: AdminBinding): Promise<AdminRecord> {
+  const grant = binding && policyGrant(binding)
+  if (input.source === "policy" || input.policy !== undefined || grant) {
+    const item = input.items[0]
+    if (!grant || input.source !== "policy" || input.policy !== grant.policy || input.undoOf ||
+        input.requestId !== grant.requestId || input.turn !== grant.requestId || input.items.length !== 1 ||
+        !item || item.id !== grant.change.id || item.target !== grant.change.target ||
+        item.after !== grant.change.value || !item.reversible || !("kind" in item.resource) ||
+        item.resource.kind !== "project" || item.resource.id !== c.project?.id) throw unavailable()
+    grant.check(c, grant.change)
+  }
   if (!input.items.length || !input.requestId || !input.turn || !/^[a-f0-9]{64}$/.test(input.identity) ||
       !["human", "god", "policy"].includes(input.source) || input.undoOf && !/^[a-f0-9]{64}$/.test(input.undoOf)) throw unavailable()
   const requestId = hash(input.requestId)
@@ -169,6 +181,8 @@ export type AdminEffect = {
   resource: AdminTarget
   /** Recheck exact preview, authority and confirmation synchronously before dispatch. */
   ready(): boolean
+  /** Only a guarded writer can prove it never reached its synchronous save. */
+  refused?(): boolean
   apply(): void | Promise<void>
   verify(): boolean | Promise<boolean>
 }
@@ -209,7 +223,16 @@ export async function advanceAdmin(c: Context, operationId: string, i: number, e
       } else {
         const revision = await writtenRevision("ns" in resource
           ? { store: "private", collection: resource.ns, id: resource.id }
-          : { store: "public", collection: resource.kind, id: resource.id }, () => effect.apply())
+          : { store: "public", collection: resource.kind, id: resource.id }, async () => {
+            try { await effect.apply() }
+            catch (error) {
+              if (row.source !== "policy" || !effect.refused?.()) throw error
+            }
+          })
+        if (!revision && row.source === "policy" && effect.refused?.()) {
+          await finish(row, i, { phase: "conflicted", at: Date.now(), evidence: "guard-refused" })
+          return record(row)
+        }
         await confirm(resource)
         if (!revision || revision <= item.revision || (await effect.verify()) !== true || revision !== adminRevision(resource)) throw unavailable()
         const proof = await once<Outcome>(evidence, k, { phase: "verified", revision, at: Date.now(), evidence: "confirmed-write-and-readback" })
@@ -248,4 +271,8 @@ export async function recoverAdmin() {
   }
 }
 
-export const startAdminRecovery = recoverAdmin
+export async function startAdminRecovery() {
+  await recoverAdmin()
+  const { recoverPolicies } = await import("../policies/execute.ts")
+  await recoverPolicies()
+}

@@ -1,3 +1,4 @@
+import type { PolicyCommand, PolicyReply } from "../policy-protocol.ts"
 /** Private live frames never enter the document cache, order queue or reconnect replay. */
 import type { Change } from "../capabilities/types.ts"
 import type { AdminResult } from "../admin-protocol.ts"
@@ -7,9 +8,11 @@ export type AdminCommand = { project: string; requestId: string } & (
   | { kind: "confirm" | "cancel"; previewId: string }
   | { kind: "undo"; operationId: string }
   | { kind: "history" }
+  | { kind: "policy"; command: PolicyCommand }
 )
 export type AdminEvent = { actorId?: string } & (
   | { kind: "clear" }
+  | { kind: "policy"; project: string; requestId: string; reply: PolicyReply }
   | { kind: "result"; project: string; requestId: string; result: AdminResult }
   | { kind: "history"; project: string; requestId: string; history: readonly (AdminResult & { at: number })[]; pending: readonly AdminResult[] }
   | { kind: "error"; project: string; requestId: string }

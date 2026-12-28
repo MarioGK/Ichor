@@ -38,6 +38,8 @@ These are internal hash patterns from [routes](../../src/web/routes.ts). The app
 
 The [tab registry](../../src/web/settings/tabs.ts) supplies the minimum audience and default order. Individual controls can be more restricted. Some tabs only appear when relevant.
 
+In Routines and care, only the global owner can open [Standing policies](capabilities.md#control.policy.inspect). See [review, stop and undo](automation.md#standing-policies).
+
 | Scope | Tab | Minimum audience | Purpose |
 | --- | --- | --- | --- |
 | Ichor | You `you` | all | Your account, and how Ichor works for you. |
