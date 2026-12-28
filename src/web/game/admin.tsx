@@ -41,7 +41,7 @@ import {
   type AdminSubscribe,
 } from "./admin-model.ts"
 import adminCss from "./admin.css" with { type: "text" }
-import { Button, Empty, Field, Plate, pushToast, Sheet, Skeleton, Tag } from "./kit.tsx"
+import { Button, Empty, Field, Plate, Sheet, Skeleton, Tag } from "./kit.tsx"
 
 injectStyleOnce("admin", adminCss)
 
@@ -818,6 +818,7 @@ export function AdminPanel({
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | undefined>(undefined)
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [statusNote, setStatusNote] = useState("")
   const [draftVersion, setDraftVersion] = useState(0)
   const [now, setNow] = useState(() => Date.now())
   const prevActorRef = useRef<string | undefined>(actorId)
@@ -828,6 +829,7 @@ export function AdminPanel({
       clearAllAdminDrafts()
       setSnapshot(EMPTY_ADMIN_SNAPSHOT)
       setErrors({})
+      setStatusNote("")
       setLoading(false)
       prevActorRef.current = actorId
       return
@@ -836,6 +838,7 @@ export function AdminPanel({
       clearOtherActorAdminDrafts(actorId)
       setSnapshot(EMPTY_ADMIN_SNAPSHOT)
       setErrors({})
+      setStatusNote("")
     }
     prevActorRef.current = actorId
   }, [actorId, guest])
@@ -855,6 +858,7 @@ export function AdminPanel({
       if (!clean.authorized) {
         clearAllAdminDrafts()
         setErrors({})
+        setStatusNote("")
       }
       setSnapshot(clean)
       setLoading(false)
@@ -889,9 +893,10 @@ export function AdminPanel({
     itemId: string,
     action: AdminAction,
     onSuccess?: () => void,
-    successToast?: string,
+    successAnnouncement?: string,
   ) => {
     setBusyId(itemId)
+    setStatusNote("")
     setErrors(prev => {
       if (!(itemId in prev)) return prev
       const next = { ...prev }
@@ -902,7 +907,12 @@ export function AdminPanel({
       const result = await send(action)
       if (result.ok) {
         onSuccess?.()
-        if (successToast) pushToast(result.message || successToast, { tone: "done" })
+        if (successAnnouncement) {
+          const text = result.message && formatAdminValue(result.message) !== "Hidden for safety"
+            ? result.message
+            : successAnnouncement
+          setStatusNote(text)
+        }
       } else {
         setErrors(prev => ({ ...prev, [itemId]: result.why || "Action could not be completed." }))
       }
@@ -993,6 +1003,9 @@ export function AdminPanel({
     <>
       <span className="sr-only" role="status" data-admin-progress={stage}>
         {stage && { submitted: "Submitted", processing: "Processing", clarification: "Needs an answer", completed: "Reply received" }[stage]}
+      </span>
+      <span className="sr-only" role="status" aria-live="polite" data-admin-action-status={statusNote ? "done" : undefined}>
+        {statusNote}
       </span>
       {openProp === undefined && hasTrigger && (
         <div ref={triggerWrapRef} className="gadm-trigger" data-pending={pendingCount > 0 || undefined}>
