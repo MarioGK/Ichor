@@ -257,7 +257,9 @@ export function reader(c: Context) {
     inspect(e: Entry, target?: string) {
       const fresh = narrow(current(c), e, target)
       if (!permits(fresh, e, target, false)) deny()
-      const result = e.adapter.inspect(e.id.startsWith("control.policy.") ? c : snapshot(fresh), target)
+      // Device evidence and the private policy ledger are bound to the original context.
+      const bound = e.scope === "device" || e.id.startsWith("control.policy.")
+      const result = e.adapter.inspect(bound ? c : snapshot(fresh), target)
       if (target && e.id === "control.fleet.capacity" && result.at === undefined) {
         return { ...result, at: get("server", target)?.load?.at }
       }

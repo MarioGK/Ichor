@@ -1,33 +1,161 @@
 /** Adapter loaded with the private sheet. One subscription per displayed workspace.
  * No snapshots, drafts, pending callbacks or device replies survive a socket change. */
 import type { AdminResult } from "../admin-protocol.ts"
-import type { AdminConfirmation, AdminReceipt, AdminSend, AdminSendResult, AdminSnapshot, AdminSubscribe } from "./game/admin-model.ts"
+import {
+  readAdminPresentation,
+  unwrapSavedEffective,
+  type AdminConfirmation,
+  type AdminItem,
+  type AdminPhase,
+  type AdminReceipt,
+  type AdminSend,
+  type AdminSendResult,
+  type AdminSnapshot,
+  type AdminSubscribe,
+} from "./game/admin-model.ts"
 import { sendAdminFrame, watchAdminFrames, type AdminCommand } from "./admin-socket.ts"
 
 const views = new Set<{ project: string; read(): AdminSnapshot }>()
 const waiting = new Map<string, { project: string; finish(result: AdminSendResult): void }>()
 const lost = { ok: false, why: "Check your private history before retrying." } as const
 
-function present(r: AdminResult, actorId: string, workspaceId: string) {
-  const items = r.items.map(i => ({
-    id: i.id, title: i.title, target: i.target, scope: i.scope, link: i.link,
-    before: { current: i.before }, proposed: { current: i.proposed, proposed: i.proposed },
-    after: { current: i.after }, consequences: i.consequences,
-  }))
-  return { actorId, workspaceId, items, title: items.map(i => i.title).join(", ") || "Settings",
-    scope: items[0]?.scope ?? "workspace" as const, link: items[0]?.link }
+function mapItemStatus(status: AdminResult["items"][number]["status"]): AdminItem["status"] {
+  if (status === "preview") return "pending_confirmation"
+  if (status === "blocked") return "failed"
+  if (status === "pending") return "device_pending"
+  if (status === "skipped") return "cancelled"
+  return status
 }
-function receipt(r: AdminResult & { at?: number }, actor: string, project: string): AdminReceipt {
-  return { ...present(r, actor, project), id: r.operationId ?? r.requestId, changeId: r.operationId,
-    at: r.at ?? Date.now(), reason: r.reason, verified: r.status === "verified", canUndo: r.undo,
+
+function present(r: AdminResult & { presentation?: unknown }, actorId: string, workspaceId: string) {
+  const presentation = readAdminPresentation(r.presentation?.kind === "clarification"
+    ? { ...r.presentation, phase: "clarification", readOnly: true } : r.presentation)
+  const items: AdminItem[] = r.items.map(i => {
+    const labelMeta = presentation?.itemLabels?.[i.id]
+    const beforeUnwrapped = unwrapSavedEffective(i.before)
+    const afterUnwrapped = unwrapSavedEffective(i.after)
+    const proposedUnwrapped = unwrapSavedEffective(i.proposed)
+    return {
+      id: i.id,
+      title: labelMeta?.title ?? i.title,
+      target: i.target,
+      targetLabel: labelMeta?.targetLabel,
+      scope: i.scope,
+      link: i.link,
+      before: {
+        current: beforeUnwrapped.wrapped ? beforeUnwrapped.saved : i.before,
+        ...(beforeUnwrapped.effective !== undefined ? { effective: beforeUnwrapped.effective } : {}),
+      },
+      proposed: {
+        current: proposedUnwrapped.wrapped ? proposedUnwrapped.saved : i.proposed,
+        proposed: proposedUnwrapped.wrapped ? proposedUnwrapped.saved : i.proposed,
+      },
+      ...(i.after !== undefined
+        ? {
+          after: {
+            current: afterUnwrapped.wrapped ? afterUnwrapped.saved : i.after,
+            ...(afterUnwrapped.effective !== undefined ? { effective: afterUnwrapped.effective } : {}),
+          },
+        }
+        : {}),
+      consequences: i.consequences,
+      evidence: i.evidence,
+      reason: i.reason,
+      status: mapItemStatus(i.status),
+      reversibility: i.undo ? "undo" : "manual",
+      ...(labelMeta?.choices ? { choices: labelMeta.choices } : {}),
+      ...(labelMeta?.before ? { beforeLabel: labelMeta.before } : {}),
+      ...(labelMeta?.beforeEffective ? { beforeEffectiveLabel: labelMeta.beforeEffective } : {}),
+      ...(labelMeta?.proposed ? { proposedLabel: labelMeta.proposed } : {}),
+      ...(labelMeta?.after ? { afterLabel: labelMeta.after } : {}),
+      ...(labelMeta?.afterEffective ? { afterEffectiveLabel: labelMeta.afterEffective } : {}),
+    }
+  })
+  const firstItem = items[0]
+  const title = presentation?.title
+    ?? (items.length === 1 ? (firstItem?.title || "Settings") : items.map(i => i.title).filter(Boolean).join(", ") || "Settings")
+  return {
+    actorId,
+    workspaceId,
+    workspaceName: presentation?.workspaceName,
+    presentation,
+    items,
+    title,
+    scope: firstItem?.scope ?? "workspace" as const,
+    link: firstItem?.link,
+  }
+}
+
+function phaseForResult(r: AdminResult, readOnly: boolean, presentedPhase?: AdminPhase): AdminPhase | undefined {
+  if (presentedPhase) return presentedPhase
+  if (readOnly && r.status === "preview") return "comparison"
+  switch (r.status) {
+    case "confirmation": return "confirmation"
+    case "preview": return "preview"
+    case "blocked": return "blocked"
+    case "pending": return "pending"
+    case "uncertain": return "uncertain"
+    case "verified": return "verified"
+    case "conflict":
+    case "partial": return "recovery"
+    default: return undefined
+  }
+}
+
+function receipt(r: AdminResult & { at?: number; presentation?: unknown }, actor: string, project: string): AdminReceipt {
+  const base = present(r, actor, project)
+  const phase = phaseForResult(r, base.presentation?.readOnly === true, base.presentation?.phase)
+  return {
+    ...base,
+    id: r.operationId ?? r.requestId,
+    changeId: r.operationId,
+    at: r.at ?? Date.now(),
+    reason: r.reason,
+    phase,
+    verified: r.status === "verified",
+    canUndo: r.status === "verified" && r.undo,
     status: r.status === "blocked" ? "failed" : r.status === "pending" ? "device_pending"
-      : r.status === "confirmation" || r.status === "preview" ? "pending_confirmation" : r.status }
+      : r.status === "confirmation" || r.status === "preview" ? "pending_confirmation" : r.status,
+  }
 }
-function confirmation(r: AdminResult, actor: string, project: string): AdminConfirmation[] {
+
+function confirmation(r: AdminResult & { presentation?: unknown }, actor: string, project: string): AdminConfirmation[] {
   if (!r.previewId || !r.expiresAt || !["preview", "confirmation"].includes(r.status)) return []
-  return [{ ...present(r, actor, project), id: r.previewId, previewId: r.previewId, revision: r.previewId,
-    createdAt: Date.now(), expiresAt: r.expiresAt, requiresConfirmation: true, summary: r.reason,
-    consequences: r.items.flatMap(i => i.consequences), risk: r.status === "confirmation" ? "consequential" : "low" }]
+  const base = present(r, actor, project)
+  const readOnly = base.presentation?.readOnly === true || base.presentation?.phase === "comparison"
+  const phase = phaseForResult(r, readOnly, base.presentation?.phase)
+  return [{
+    ...base,
+    id: r.previewId,
+    previewId: r.previewId,
+    revision: r.previewId,
+    createdAt: Date.now(),
+    expiresAt: r.expiresAt,
+    requiresConfirmation: !readOnly,
+    readOnly,
+    phase,
+    summary: base.presentation?.summary ?? r.reason,
+    consequences: base.presentation?.consequence
+      ? [base.presentation.consequence]
+      : r.items.flatMap(i => i.consequences),
+    risk: readOnly ? "read" : r.status === "confirmation" ? "consequential" : "low",
+  }]
+}
+
+export function presentAdminReceipt(
+  r: AdminResult & { at?: number; presentation?: unknown },
+  actor: string,
+  project: string,
+): AdminReceipt {
+  return receipt(r, actor, project)
+}
+
+export function presentAdminConfirmation(
+  r: AdminResult & { presentation?: unknown },
+  actor: string,
+  project: string,
+): AdminConfirmation[] {
+  return confirmation(r, actor, project)
 }
 
 export const subscribeAdmin: AdminSubscribe = (listener, scope) => {
@@ -48,7 +176,7 @@ export const subscribeAdmin: AdminSubscribe = (listener, scope) => {
       refresh()
       return
     }
-    if (event.kind === "policy" || event.project !== project || event.actorId !== actor) return
+    if (event.kind === "progress" || event.kind === "policy" || event.project !== project || event.actorId !== actor) return
     const pending = waiting.get(event.requestId)
     const finish = pending?.project === project ? pending.finish : undefined
     if (event.kind === "history") {

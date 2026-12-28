@@ -1,4 +1,5 @@
 import { isDeepStrictEqual as equal } from "node:util"
+import { onlyChatSince } from "../project-revision.ts"
 import { policyGrant } from "../policies/execute.ts"
 import { sha } from "../auth.ts"
 import { authorized, context, explain } from "../capabilities/read.ts"
@@ -12,7 +13,7 @@ import type { Observed, Writer } from "./contracts.ts"
 import { adminOrigin, resolveAdmin, type AdminBinding } from "./binding.ts"
 import { preferenceField } from "../capabilities/personal.ts"
 import { deviceValue } from "../admin-device-protocol.ts"
-import { beginAdmin, advanceAdmin, adminRevision, getAdmin, type AdminRecord, type AdminTarget } from "./journal.ts"
+import { beginAdmin, advanceAdmin, adminRevision, getAdmin, unchangedForUndo, permittedRecord, type AdminRecord, type AdminTarget } from "./journal.ts"
 import { workspaceReceipt } from "./workspace.ts"
 import { writers } from "./writers.ts"
 import { parseRequest, requireAdmin, validId } from "./input.ts"
@@ -100,6 +101,7 @@ function resourceFor(c: Context, entry: Entry, x: Change): AdminTarget {
 type Step = { fingerprint: string; resource: AdminTarget; revision: number; entry: Entry; writer: Writer; x: Change; before: Observed }
 type Plan = {
   binding: AdminBinding
+  handedOff?: ReturnType<typeof live>["who"]
   device?: Context
   request: AdminRequest
   key: string
@@ -110,10 +112,10 @@ type Plan = {
 }
 const pending = new Map<string, Plan>()
 
-function current(binding: AdminBinding, key: string, changes: readonly Change[] = []): Context {
+function current(binding: AdminBinding, key: string, changes: readonly Change[] = [], originalQuest?: string): Context {
   const a = live(binding)
   requireAdmin(a.key === key)
-  const quest = changes.find(x => controls.get(x.id)?.scope === "quest")?.target
+  const quest = originalQuest ?? changes.find(x => controls.get(x.id)?.scope === "quest")?.target
   if (!quest || a.c.quest) return a.c
   requireAdmin(a.c.project)
   // The live binding remains authoritative. A workspace may narrow to a quest
@@ -164,7 +166,10 @@ async function prepare(binding: AdminBinding, request: AdminRequest, undoOf?: st
   }
   requireAdmin(projection(device ?? current(binding, key, changes), changes).fingerprint === fingerprint)
   const confirm = steps.some(s => s.entry.risk === "consequential")
-  const result = safe<AdminResult>({ requestId, previewId: crypto.randomUUID(), expiresAt: Date.now() + lifetime,
+  const origin = adminOrigin(binding)
+  const deadline = Date.now() + lifetime
+  const expiresAt = origin.source === "policy" ? deadline : Math.min(deadline, origin.expires)
+  const result = safe<AdminResult>({ requestId, previewId: crypto.randomUUID(), expiresAt,
     status: confirm ? "confirmation" : "preview", items, undo: false,
     reason: confirm ? "Confirm these exact changes. Earlier changes may remain if a later one fails." : "Ready to apply." })
   return { binding, device, request, key, steps, fingerprint, result, undoOf }
@@ -193,12 +198,37 @@ function restricted(binding: AdminBinding, request: AdminRequest): AdminResult |
   }
 }
 
-export async function previewAdmin(binding: AdminBinding, changes: readonly Change[]): Promise<AdminResult> {
+export async function previewAdmin(binding: AdminBinding, changes: readonly Change[], requireReview = false): Promise<AdminResult> {
   const requestId = crypto.randomUUID()
   try {
     const request = parseRequest({ requestId, changes })
-    return restricted(binding, request) ?? remember(await prepare(binding, request))
+    const blocked = restricted(binding, request)
+    if (blocked) return blocked
+    const plan = await prepare(binding, request)
+    if (requireReview && plan.result.status === "preview") {
+      plan.result.status = "confirmation"
+      plan.result.reason = "Check this interpretation before applying the change."
+    }
+    return remember(plan)
   } catch { return failure(requestId) }
+}
+
+/** Move the server-owned plan once. The page gets no God handle or Context.
+ * Presentation is optional and never supplies a target, value or permission. */
+export function transferConfirmation(original: AdminBinding, page: AdminBinding, result: AdminResult) {
+  const { presentation, ...review } = result
+  const plan = review.previewId && pending.get(review.previewId)
+  requireAdmin(plan && plan.binding === original && !plan.handedOff &&
+    review.status === "confirmation" && equal(review, plan.result) && plan.result.expiresAt! > Date.now() &&
+    (!presentation?.kind || presentation.kind === "change"))
+  const { who, key } = live(original)
+  requireAdmin(who.source === "god" && key === plan.key)
+  human(page, original)
+  const next = live(page)
+  // Never transfer evidence bound to the expired model context. The new
+  // page must read the same value and revision again before any write.
+  pending.set(plan.result.previewId!, { ...plan, binding: page, key: next.key, handedOff: who,
+    device: plan.device ? next.c : undefined })
 }
 
 function take(binding: AdminBinding, id: string) {
@@ -208,6 +238,17 @@ function take(binding: AdminBinding, id: string) {
   if (binding !== plan.binding) human(binding, plan.binding)
   pending.delete(id)
   requireAdmin(plan.result.expiresAt! > Date.now())
+  if (plan.handedOff) {
+    // Freeze the current persistence revision before the first await. Every
+    // subsequent read, journal claim and writer guard still requires it exactly.
+    return { ...plan, steps: plan.steps.map(step => {
+      const r = step.resource
+      if (!("kind" in r) || r.kind !== "project") return step
+      const revision = adminRevision(r)
+      requireAdmin(revision === step.revision || onlyChatSince(r.id, step.revision, revision))
+      return { ...step, revision }
+    }) }
+  }
   return plan
 }
 
@@ -218,8 +259,7 @@ export function cancelAdmin(binding: AdminBinding, id: string): AdminResult {
   } catch { return failure() }
 }
 
-// Only the authenticated page can supply the second binding. The original turn
-// must still be live, even when the page and the God have different turn IDs.
+// Validate both live handles at handoff. Afterwards only the exact page binding can take the plan.
 function human(binding: AdminBinding, original: AdminBinding) {
   const a = live(binding), b = live(original)
   requireAdmin((original === binding || b.who.source === "god") && a.who.source === "human" && a.who.origin === b.who.origin &&
@@ -258,7 +298,7 @@ const digest = (x: unknown) => sha(JSON.stringify(x))
 /** Shared by private history and idempotent retries. Journal values are
  * deliberately narrower than those displayed in a live preview. */
 export function adminReceipt(c: Context, record: AdminRecord): AdminResult {
-  requireAdmin(c.me.id === record.actor && c.project?.id === record.workspace && c.audience === "private")
+  requireAdmin(c.audience === "private" && permittedRecord(c, record))
   const items = record.items.map((row): AdminItem => {
     const info = explain(c, row.id, row.target)
     requireAdmin(info?.canChange)
@@ -275,13 +315,15 @@ export function adminReceipt(c: Context, record: AdminRecord): AdminResult {
   const n = items.filter(i => i.status === "verified").length
   const status = n === items.length ? "verified" : n ? "partial" : items.some(i => i.status === "uncertain") ?
     "uncertain" : items.some(i => i.status === "conflict") ? "conflict" : "pending"
+  const devicePending = status !== "verified" && items.some(i => i.scope === "device")
   return { requestId: record.requestId, operationId: record.operationId, status, items,
     undo: status === "verified" && items.every(i => i.undo),
-    reason: status === "verified" ? "Verified against saved state." : "Review each result before retrying." }
+    reason: status === "verified" ? "Verified against saved state." : devicePending ?
+      "Check Settings on the original device before trying again." : "Review each result before retrying." }
 }
 
-function prior(binding: AdminBinding, request: AdminRequest, undoOf?: string) {
-  const { c, who } = live(binding)
+function prior(binding: AdminBinding, request: AdminRequest, undoOf?: string, who = live(binding).who) {
+  const { c } = live(binding)
   const operationId = digest([c.me.id, digest(request.requestId)])
   const record = getAdmin(c, operationId)
   if (!record) return
@@ -292,19 +334,26 @@ function prior(binding: AdminBinding, request: AdminRequest, undoOf?: string) {
 async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
   const { binding, request, steps, key, undoOf } = plan
   const { requestId, changes } = request
-  const { who } = live(binding)
+  const who = plan.handedOff ?? live(binding).who
   const grant = policyGrant(binding)
   if (grant) requireAdmin(!approver && !undoOf && requestId === grant.requestId &&
     steps.length === 1 && equal(changes, [grant.change]))
+  const refresh = () => current(binding, key, changes, who.quest)
   const check = () => {
     if (approver) human(approver, binding)
     requireAdmin(plan.result.expiresAt! > Date.now())
-    const fresh = current(binding, key, changes)
+    const fresh = refresh()
     grant?.check(fresh, changes[0]!)
     return plan.device ?? fresh
   }
   requireAdmin(approver || plan.result.status !== "confirmation" || grant)
-  const replay = prior(binding, request, undoOf)
+  if (plan.device && plan.handedOff) {
+    const step = steps[0]!
+    requireAdmin(approver && steps.length === 1 && step.entry.scope === "device")
+    const observation = observed(await step.writer.read(check(), step.x))
+    requireAdmin(sameReading(step.before, observation))
+  }
+  const replay = prior(binding, request, undoOf, who)
   if (replay) return replay
   const exact = () => {
     const c = check()
@@ -359,23 +408,23 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
               dispatched = true
             } : undefined,
           })
-          const c = current(binding, key, changes)
+          const c = refresh()
           requireAdmin(authorized(c, entry, x.target, "inspect"))
         },
         async verify() {
-          const c = current(binding, key, changes)
+          const c = refresh()
           requireAdmin(authorized(c, entry, x.target, "inspect"))
           const after = observed(await writer.read(c, x))
-          requireAdmin(authorized(current(binding, key, changes), entry, x.target, "inspect"))
+          requireAdmin(authorized(refresh(), entry, x.target, "inspect"))
           if (writer.verify(before, after, x) !== true) return false
           readings.set(index, after)
           return true
         },
       })
-      current(binding, key, changes)
+      refresh()
       if (record.items[index]?.phase !== "verified") break
     } catch {
-      const latest = getAdmin(current(binding, key, changes), operationId)
+      const latest = getAdmin(refresh(), operationId)
       requireAdmin(latest)
       // A storage error can leave speculative local evidence. Never present it
       // as a confirmed receipt until the journal has reconciled it.
@@ -386,7 +435,7 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
       break
     }
   }
-  const result = adminReceipt(current(binding, key, changes), record)
+  const result = adminReceipt(refresh(), record)
   result.requestId = requestId
   for (const [i, item] of result.items.entries()) {
     const after = readings.get(i)
@@ -413,7 +462,7 @@ export async function executeAdmin(binding: AdminBinding, input: AdminRequest): 
     requestId = request.requestId
     if (request.previewId) {
       const plan = pending.get(request.previewId)
-      requireAdmin(plan && plan.key === live(binding).key && plan.request.requestId === requestId &&
+      requireAdmin(plan && !plan.handedOff && plan.key === live(binding).key && plan.request.requestId === requestId &&
         equal(plan.request.changes, request.changes) && plan.result.expiresAt! > Date.now())
       if (plan.result.status === "confirmation") return structuredClone(plan.result)
       return await run(take(binding, request.previewId))
@@ -435,7 +484,7 @@ export async function undoAdmin(binding: AdminBinding, operationId: string): Pro
     const changes = record.items.map(i => ({ id: i.id, ...(i.target && { target: i.target }), value: i.inverse }))
     const request = parseRequest({ requestId: sha("undo:" + operationId), changes })
     const plan = await prepare(binding, request, operationId)
-    requireAdmin(plan.key === key && plan.steps.every((s, i) => s.revision === record.items[i]!.result?.revision))
+    requireAdmin(plan.key === key && plan.steps.every((s, i) => unchangedForUndo(s.resource, record.items[i]!.result?.revision, s.revision)))
     if (plan.result.status === "confirmation") return remember(plan)
     return await run(plan)
   } catch { return failure() }

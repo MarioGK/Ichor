@@ -355,6 +355,11 @@ refresh()
 
 export const queuedReply = (person: string | undefined, project: string, message: string) =>
   snapshot.find(item => item.person === person && item.target.project === project && item.re?.message === message && !item.wrong)
+export function watchOutbox(listener: (items: readonly OutboxItem[]) => void) {
+  const read = () => listener(snapshot)
+  read()
+  return subscribe(read)
+}
 export const useOutbox = () => useSyncExternalStore(subscribe, () => snapshot, () => snapshot)
 export const hasVolatile = () => volatile.length > 0 || pending.size > 0
 
