@@ -5,7 +5,10 @@ import { Button } from "./game/kit.tsx"
 import { Component, Fragment, memo, useEffect, useRef, useState, type ReactNode } from "react"
 import { formatValue, parseBlocks, type Align, type BracketBlock, type ChartBlock, type TableBlock } from "../blocks.ts"
 import { DiffBlock } from "./diff-lazy.tsx"
-import { isT3Link, type PlaceFn } from "./places.ts"
+import { isT3Link, type PlaceFn as Resolver } from "./places.ts"
+
+// Readers with a file index can opt in to resolving relative paths in prose and inline code.
+type PlaceFn = Resolver & { file?: Resolver }
 
 export type { PlaceFn }
 
@@ -64,12 +67,21 @@ function resolveLinkToken(
   return target
 }
 
+function relativeFiles(text: string, names: string[], place: PlaceFn | undefined, key: string): ReactNode {
+  if (!place?.file || !text.includes(".")) return plainText(text, names, key)
+  const parts = text.split(/((?<![\w./-])(?:\.\/)?(?:[\w.-]+\/)*[\w-]+\.[\w-]+(?::\d+|#L\d+)?)(?![\w/-])/g)
+  return parts.map((part, i) => {
+    const file = i % 2 ? place.file?.(part) : undefined
+    return file?.href?.startsWith("#") ? renderLink(file.href, part, key + i, true) : <Fragment key={key + i}>{plainText(part, names, key + i)}</Fragment>
+  })
+}
+
 function renderPlain(text: string, names: string[], place: PlaceFn | undefined, keyPrefix: string): ReactNode[] {
   const out: ReactNode[] = []
   let last = 0, k = 0
   for (const m of text.matchAll(BARE_TARGET)) {
     const idx = m.index ?? 0
-    if (idx > last) out.push(<Fragment key={`${keyPrefix}-p${k}`}>{plainText(text.slice(last, idx), names, `${keyPrefix}-m${k}`)}</Fragment>)
+    if (idx > last) out.push(<Fragment key={`${keyPrefix}-p${k}`}>{relativeFiles(text.slice(last, idx), names, place, `${keyPrefix}-m${k}`)}</Fragment>)
     const [all, bareUrl, barePath] = m
     const key = `${keyPrefix}-b${k++}`
     if (bareUrl !== undefined) {
@@ -89,7 +101,7 @@ function renderPlain(text: string, names: string[], place: PlaceFn | undefined, 
     }
     last = idx + all.length
   }
-  if (last < text.length) out.push(<Fragment key={`${keyPrefix}-end`}>{plainText(text.slice(last), names, `${keyPrefix}-me`)}</Fragment>)
+  if (last < text.length) out.push(<Fragment key={`${keyPrefix}-end`}>{relativeFiles(text.slice(last), names, place, `${keyPrefix}-me`)}</Fragment>)
   return out
 }
 
@@ -97,8 +109,11 @@ function renderInlineTokens(tokens: readonly Token[], names: string[], place: Pl
   return tokens.map((tok, i) => {
     const k = `${keyPrefix}-${i}`
     switch (tok.type) {
-      case "codespan":
-        return <code key={k}>{(tok as Tokens.Codespan).text}</code>
+      case "codespan": {
+        const text = (tok as Tokens.Codespan).text
+        const file = place?.file?.(text)
+        return <code key={k}>{file?.href?.startsWith("#") ? renderLink(file.href, text, k, true) : text}</code>
+      }
       case "strong":
         return <strong key={k}>{renderInlineTokens((tok as Tokens.Strong).tokens, names, place, k)}</strong>
       case "em":
@@ -477,11 +492,12 @@ export function Chart({ block }: { block: ChartBlock }) {
   </figure>
 }
 
-export const Markdown = memo(function Markdown({ text, names = [], place, renderBracket }: {
+export const Markdown = memo(function Markdown({ text, names = [], place, renderBracket, renderFence }: {
   text: string
   names?: string[]
   place?: PlaceFn
   renderBracket?: (block: BracketBlock, key: string) => ReactNode
+  renderFence?: (lang: string, code: string, key: string) => ReactNode
 }) {
   const blocks = parseBlocks(text, { brackets: !!renderBracket })
   const out: ReactNode[] = []
@@ -491,7 +507,7 @@ export const Markdown = memo(function Markdown({ text, names = [], place, render
     if (b.kind === "text") {
       out.push(...renderBlockTokens(newLexer().lex(b.text), names, place, key))
     } else if (b.kind === "code") {
-      out.push(renderCodeBlock(b.lang, b.code, key))
+      out.push(renderFence?.(b.lang, b.code, key) ?? renderCodeBlock(b.lang, b.code, key))
     } else if (b.kind === "table") {
       out.push(<MarkdownTable key={key} block={b} names={names} place={place} />)
     } else if (b.kind === "chart") {

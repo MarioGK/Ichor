@@ -48,6 +48,7 @@ import {
 } from "../../src/web/places.ts"
 import { findChromium } from "../logo-shots.ts"
 import { threadFixture } from "../full-thread-browser.ts"
+import { missionFixture } from "../mission-browser.ts"
 
 const REPO = resolve(import.meta.dir, "../..")
 
@@ -775,6 +776,7 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
     ]
 
     const fullThread = threadFixture()
+    const mission = missionFixture()
     const port = await freePort()
     const baseUrl = `http://127.0.0.1:${port}`
 
@@ -815,6 +817,8 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
           liveMarkVer++
           return Response.json({ ok: true })
         }
+        const missionResponse = mission.fetch(url)
+        if (missionResponse) return missionResponse
         if (url.pathname === "/agents/quest/q15") {
           return Response.json({ agents: agentList }, { headers: { "cache-control": "no-store" } })
         }
@@ -1265,6 +1269,7 @@ async function checkInBrowser(writeShots: boolean, shotsDir: string) {
     const listPng = join(tmp, "agent-list.png")
     if (writeShots) { await Bun.sleep(120); await cdp.shot(listPng) }
 
+    await mission.check(cdp, waitFor, writeShots ? shotsDir : undefined)
     need(consoleErrors.length === 0, `Browser console was not empty:\n${consoleErrors.join("\n")}`)
     need(externalRequests.length === 0, `Unexpected external network requests:\n${externalRequests.join("\n")}`)
 
