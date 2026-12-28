@@ -327,7 +327,9 @@ async function restart(stage: string) {
     await race()
     await tick()
     const reason = taskWaits.get("repair")?.wait
-    assert.equal(reason, "Automatic recovery stopped after three attempts. Saved work could not be verified.")
+    assert.equal(reason, "Q53 task 24 used all three attempts at automatic recovery (3/3). " +
+      "The detached repair has zero tries, no recorded start and no pending launch. Keep the receipt and branches. " +
+      "Review the launch and cancellation records before any further work.")
     assert.equal(current().state, "working")
     assert.equal(read().workerStart, undefined)
     assert.equal(checks + intents + probes + replays, 0)
