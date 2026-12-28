@@ -1,10 +1,14 @@
 import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
 import { spyOn } from "bun:test"
 import { capabilityFixture } from "../capability-fixture.ts"
 import { BALANCED } from "../../src/model-sets.ts"
 import type { ModelList } from "../../src/model-list.ts"
 import { splitModel } from "../../src/model-words.ts"
 
+// Check the feature before the fixture loads its server-side authorization dependencies.
+assert.ok(existsSync(new URL("../../src/capabilities/preview.ts", import.meta.url)),
+  "Ichor must provide a read-only entry point for previewing and comparing multiple changes.")
 const fixture = await capabilityFixture()
 const { store, owner, member, context: resolve, search, explain, inspect } = fixture
 const { kinds } = await import("../../src/schema.ts")
