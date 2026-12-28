@@ -30,6 +30,28 @@ try {
   assert.ok(display("A &amp; B").includes("A &amp; B"))
   assert.ok(display("[Read](javascript:alert(1))").includes("Read"))
 
+  // "Show nine Inbox layouts with a short formatted example for each."
+  // The layout supplies only the sample to QuestionContent. Labels stay
+  // independent so a stripped preview never removes the answer.
+  const gallery = [
+    ["Focus", "<blockquote><strong>Review release</strong><br>2 more waiting</blockquote>"],
+    ["Compact", "Review release · **now**\nCheck copy · 10m\nPick icon · 1h"],
+    ["Split", "<pre>Release | Review changes\nCopy    | 3 files</pre>"],
+    ["By project", "**Shop**\nReview release\n**Docs**\nCheck copy"],
+    ["Cards", "<p><strong>Review release</strong><br>Shop</p><p><strong>Check copy</strong><br>Docs</p>"],
+    ["Priority", "1. **Urgent** Review release\n2. Check copy"],
+    ["Timeline", "`09:00` Review release\n`10:00` Check copy"],
+    ["Columns", "<pre>New     Waiting\nRelease Copy\nIcon    Logo</pre>"],
+    ["Pinned", "**Pinned** · Review release\n\n- Check copy\n- Pick icon"],
+  ] as const
+  const samples = gallery.map(([, sample]) => display(sample))
+  assert.equal(new Set(samples).size, 9)
+  for (const sample of samples) {
+    assert.match(sample, /<(?:strong|pre|code)>/)
+    assert.match(sample, /release/i)
+  }
+  assert.doesNotMatch(display('<img src="//BAD"><button>BAD</button>'), /BAD/)
+
   for (const attack of [
     '<script>BAD()</script><STYLE>@import "https://BAD"</STYLE>',
     '<img src="//BAD" srcset="//BAD 1x" onerror="BAD()"><link rel=preload href="//BAD">',
