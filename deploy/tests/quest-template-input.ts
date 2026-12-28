@@ -5,12 +5,14 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { spyOn } from "bun:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { moves } from "../../src/rights.ts"
 import type { Project, Quest, Undo, User } from "../../src/types.ts"
 import { peekPlanInput } from "../../src/web/composer.tsx"
 import { Brainstorm } from "../../src/web/game/brainstorm.tsx"
+import * as kit from "../../src/web/game/kit.tsx"
 import { QuestPageView } from "../../src/web/game/quest.tsx"
 import {
   canUseQuestTemplate,
@@ -249,6 +251,7 @@ assert.equal(new Set([kOwnerQ1, kOwnerQ2, kOtherWs, kOtherUser, kDirect, ordinar
 const prevStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
 const prevStore = useLiveStore.getState()
 const { data: lsData, storage: lsMock } = memoryStorage()
+const sheet = spyOn(kit, "Sheet")
 try {
   Object.defineProperty(globalThis, "localStorage", { value: lsMock, configurable: true, writable: true })
   useLiveStore.setState({
@@ -292,6 +295,8 @@ try {
   // Brainstorm renders editable template mode without truncation or auto-send.
   const overText = "z".repeat(MAX_PLAN_TEXT + 5)
   saveReplyDraft("plan tpl-over", owner.id, overText)
+  // Sheet skips SSR. Dialog renders the same OverlayFrame and children without a document.
+  sheet.mockImplementation(kit.Dialog)
   const overHtml = renderToStaticMarkup(createElement(Brainstorm, {
     me: owner,
     project: project.id,
@@ -302,6 +307,7 @@ try {
     close: () => {},
   }))
   assert.ok(overHtml.includes('data-template="true"'))
+  assert.ok(overHtml.includes(`>${overText}</textarea>`))
   assert.ok(overHtml.includes('aria-invalid="true"'))
   assert.ok(overHtml.includes("Keeping your unsent template draft."))
   assert.ok(overHtml.includes("Use fresh copy"))
@@ -310,6 +316,7 @@ try {
   assert.ok(!overHtml.includes('maxLength="20000"') && !overHtml.includes('maxlength="20000"'))
   assert.ok(overHtml.includes("Nothing is sent or started until you choose Brainstorm."))
 } finally {
+  sheet.mockRestore()
   useLiveStore.setState(prevStore)
   if (prevStorage) Object.defineProperty(globalThis, "localStorage", prevStorage)
   else delete (globalThis as Record<string, unknown>).localStorage
