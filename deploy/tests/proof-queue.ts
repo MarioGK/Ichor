@@ -12,11 +12,12 @@ try {
   const { prove, timing } = await import("../../src/proving.ts")
   const { queued } = await import("../../src/shop.ts")
   const { runIchorTypecheck, validIchorTypecheck } = await import("../../src/ichor-typecheck.ts")
-  const { save } = await import("../../src/store.ts")
+  const { save, show } = await import("../../src/store.ts")
   const { byAgent } = await import("../../src/servers.ts")
   const p = save("project", { id: "p", name: "Ichor", url: home, branch: "main", rule: "any", servers: [], push: "ask",
     models: { god: "", leader: "", party: "", judge: "", helper: "" } })
-  const on = save("server", { id: "worker", on: true, ssh: null })
+  const on = save("server", { id: "worker", on: true, ssh: null,
+    load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100 } })
   timing.slots = 2
   const tree = "f".repeat(40)
   const samples: number[] = [], orders: string[][] = [], waiting: number[] = []
@@ -63,4 +64,112 @@ try {
     assert.ok(order.indexOf("c") >= 4 && order.indexOf("c") <= 5)
   }
   assert.deepEqual(waiting, [12, 12, 12])
+
+  timing.slots = undefined
+  const { compilerFits, COMPILER_GB } = await import("../../src/compiler-capacity.ts")
+  const { compilerHeadroom, reserve } = await import("../../src/servers.ts")
+  assert.equal(compilerFits(COMPILER_GB, 4, 0, []), true)
+  assert.equal(compilerFits(COMPILER_GB - 0.01, 4, 0, []), false)
+  assert.equal(compilerFits(2.5, 4.1, 1, []), false)
+  assert.equal(compilerFits(2.5, 4.1, 1, [6.1]), true)
+  assert.equal(compilerFits(2.5, 4.1, 1, [4.1]), false)
+  assert.equal(compilerFits(4, 6, 2, [8, 8]), false, "one measured drop cannot pay twice")
+
+  const load = { ...on.load!, cores: 4, totalGb: 8, load1: 2.4, freeGb: 4, at: Date.now() }
+  const report = (freeGb: number, at = Date.now()) => show("server", { ...on, load: { ...load, freeGb, at } })
+  const limited = report(4)
+  assert.equal(compilerHeadroom({ ...limited, load: { ...load, diskGb: 1 } }), undefined)
+  assert.equal(compilerHeadroom({ ...limited, load: undefined }), undefined)
+  const unreserve = reserve(on.id)
+  assert.ok(compilerHeadroom(limited)! < COMPILER_GB)
+  unreserve()
+  assert.ok(compilerHeadroom(limited)! >= COMPILER_GB)
+
+  const starts: string[] = []
+  let gate = Promise.withResolvers<void>()
+  byAgent.run = async (_, _script, env) => {
+    if (env.COMMIT) return { ok: true, out: `@commit-sha ${env.COMMIT}\n@commit-tree ${tree}\n@prep-ok\n`, err: "" }
+    const label = env.COVERAGE ? env.CHECKOUT![0]! : env.CMD!
+    starts.push(label)
+    if (env.COVERAGE) await gate.promise
+    if (label === "a") throw new Error("lost connection")
+    if (label === "b") return { ok: false, out: "", err: "It took too long." }
+    if (label === "c") return { ok: true, out: "@proof-done\n", err: "" }
+    const prefix = env.COVERAGE ? `@prepared ${env.KEY}\n@executed ${env.KEY}\n@prov 3\n` : ""
+    return { ok: true, err: "", out: prefix + `@commit ${env.CHECKOUT}\n@tree ${tree}\n@code 0\n@late 0\n@ms 1\n@size 0\n@all \n@proof-done\n` }
+  }
+  const check = (label: string, server = on) => runIchorTypecheck(p, server, label.repeat(40), tree)
+  report(5, Date.now() - 60_000)
+  const blocked = ["a", "b", "c", "d"].map(label => check(label))
+  await Bun.sleep(20)
+  assert.equal(queued.get(on.id), 4)
+  assert.deepEqual(starts, [])
+  report(3)
+  const ordinary = await prove(p, { on, commit: "e".repeat(40), wants: [{ run: "ordinary" }] })
+  assert("proofs" in ordinary && ordinary.proofs[0]?.state === "ok")
+  assert.deepEqual(starts, ["ordinary"])
+  report(4)
+  await Bun.sleep(2200)
+  assert.deepEqual(starts, ["ordinary", "a"])
+  assert.equal(queued.get(on.id), 3)
+  gate.resolve()
+  const results = await Promise.all(blocked)
+  assert.deepEqual(results.map(r => "wait" in r), [true, true, true, false])
+  assert.deepEqual(starts, ["ordinary", "a", "b", "c", "d"])
+  assert(!queued.has(on.id))
+  console.log("Stale then low memory, ordinary progress, FIFO after exception, timeout and incomplete reply", starts)
+
+  const waitMs = timing.shopWaitMs
+  timing.shopWaitMs = 30
+  report(3)
+  assert("wait" in await check("e"))
+  assert(!queued.has(on.id))
+  timing.shopWaitMs = waitMs
+
+  // Three base commands, one extra compiler fits. The next poll sees the
+  // very same free memory and must still charge all four starts.
+  const rental = save("server", { id: "rental", ssh: null, on: true,
+    rented: { project: p.id, instance: "test", made: 1, state: "awake" },
+    load: { ...load, at: Date.now(), cores: 2, load1: 0, totalGb: 32, freeGb: 13 } })
+  starts.length = 0
+  gate = Promise.withResolvers<void>()
+  const extra = ["1", "2", "3", "4", "5"].map(label => check(label, rental))
+  await Bun.sleep(4300)
+  assert.deepEqual(starts, ["1", "2", "3", "4"])
+  assert.equal(queued.get(rental.id), 1)
+  report(5)
+  const other = check("6")
+  await Bun.sleep(20)
+  assert.deepEqual(starts, ["1", "2", "3", "4", "6"])
+  gate.resolve()
+  const receipts = await Promise.all([...extra, other])
+  assert.deepEqual(starts, ["1", "2", "3", "4", "6", "5"])
+  receipts.forEach((r, i) => assert("now" in r && validIchorTypecheck([r], String(i + 1).repeat(40), tree)))
+  assert.equal(queued.size, 0)
+  console.log("Extra slot, independent worker and final queued receipt", starts)
+
+  // A separate retry slot skips the main workshop lock, not the memory charge.
+  const worker = byAgent.run
+  const attempts: string[] = []
+  byAgent.run = async (server, script, env, ...rest) => {
+    if (env.COVERAGE && env.CHECKOUT === "8".repeat(40)) {
+      attempts.push(server.id + "/" + env.JOB)
+      if (server.rented) return { ok: false, out: "", err: "disconnected" }
+    }
+    return worker(server, script, env, ...rest)
+  }
+  gate = Promise.withResolvers<void>()
+  const primary = check("7")
+  await Bun.sleep(20)
+  const retry = check("8", rental)
+  await Bun.sleep(20)
+  assert.deepEqual(attempts, ["rental/light"])
+  assert.equal(queued.get(on.id), 1)
+  gate.resolve()
+  const [first, second] = await Promise.all([primary, retry])
+  assert("now" in first && validIchorTypecheck([first], "7".repeat(40), tree))
+  assert("now" in second && validIchorTypecheck([second], "8".repeat(40), tree))
+  assert.deepEqual(attempts, ["rental/light", "worker/light"])
+  assert.equal(queued.size, 0)
+  console.log("Retry shares compiler capacity", attempts)
 } finally { rmSync(home, { recursive: true, force: true }) }

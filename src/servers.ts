@@ -393,6 +393,11 @@ export function room(s: Server, quest?: string, occupancy?: Crowd): number {
   return Math.max(0.01, best - h.siblings * 0.15)
 }
 
+/** Fresh worker memory after host reserve and unmeasured agent starts. */
+export function compilerHeadroom(s: Server): number | undefined {
+  return worker(s) ? serverHeadroom(s)?.memHead : undefined
+}
+
 /** Whether a server has the memory and disk for one job of compiling and testing. */
 export function shopFits(s: Server): boolean {
   if (!worker(s)) return false
