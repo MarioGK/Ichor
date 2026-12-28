@@ -13,6 +13,55 @@ const changes: Record<DeviceField, [string, DeviceValue]> = {
   from: ["setting.ichor.notifications.from", "23:10"], to: ["setting.ichor.notifications.to", "06:30"],
 }
 
+function provide(key: string, value: unknown) {
+  Object.defineProperty(globalThis, key, { configurable: true, value })
+}
+
+export async function isolatedPush(f: AdminFixture, actor: AdminFixture["owner"], enabled: boolean,
+  onWrite: (patch: Partial<PushPrefs>) => void) {
+  const { privateTable } = await import("../src/private-store.ts")
+  const { sha } = await import("../src/auth.ts")
+  const { route } = await import("../src/push.ts")
+  const { getPushState, existingPush } = await import("../src/web/notify.tsx")
+  const endpoint = "https://example.invalid/isolated"
+  const devices = privateTable<{ id: string; user: string; session: string; endpoint: string; prefs: string; tz: string }>("push_devices")
+  const prefs = defaultPushPrefs(actor.owner)
+  devices.set(sha(endpoint), { id: sha(endpoint), user: actor.id, session: actor.session, endpoint,
+    prefs: JSON.stringify({ ...prefs, v: 3 }), tz: "UTC" })
+  const saved = () => JSON.parse(devices.get(sha(endpoint))!.prefs) as PushPrefs
+  if (enabled) {
+    const notification = { permission: "granted", requestPermission: () => assert.fail("No permission prompt") }
+    provide("window", { Notification: notification, PushManager: {} })
+    provide("Notification", notification)
+    provide("navigator", { serviceWorker: { getRegistration: async () => ({
+      pushManager: { getSubscription: async () => ({ endpoint }) },
+    }) } })
+    Object.assign(getPushState(), { on: true, endpoint, prefs, savedPrefs: prefs })
+    provide("fetch", async (path: string, init: RequestInit) => {
+      assert.ok(path === "/push/status" || path === "/push/prefs")
+      const token = actor.id + f.store.home
+      const headers = new Headers(init.headers)
+      headers.set("cookie", "ichor=" + token + "; __Host-ichor=" + token)
+      if (path === "/push/prefs") onWrite(JSON.parse(String(init.body)).prefs)
+      return route(new Request("https://example.invalid" + path, { ...init, headers }), path.slice(6), true, false)
+    })
+  }
+  const edit = (patch: Partial<PushPrefs>, session = actor.session) => {
+    const row = devices.get(sha(endpoint))!
+    devices.set(row.id, { ...row, session, prefs: JSON.stringify({ ...saved(), ...patch }) })
+  }
+  async function reload() {
+    // Discard the page's values. Only the subscription identity survives.
+    const fresh = defaultPushPrefs(actor.owner)
+    Object.assign(getPushState(), { on: true, endpoint, prefs: fresh, savedPrefs: fresh })
+    const read = await existingPush(actor.id, () => true)
+    assert.ok(read)
+    assert.deepEqual(getPushState().savedPrefs, read)
+    return read
+  }
+  return { endpoint, prefs, saved, edit, reload, getPushState }
+}
+
 // The test runner gives each case a new process. Only browser APIs and the
 // socket boundary are simulated. The preference routes use the isolated store.
 async function run(f: AdminFixture, field: DeviceField) {
@@ -21,9 +70,6 @@ async function run(f: AdminFixture, field: DeviceField) {
   const { openAdminSocket, closeAdminSocket } = await import("../src/admin/origin.ts")
   const { bindAdminPage, resolveAdmin } = await import("../src/admin/binding.ts")
   const { executeAdmin } = await import("../src/admin/execute.ts")
-  const { privateTable } = await import("../src/private-store.ts")
-  const { sha } = await import("../src/auth.ts")
-  const { route } = await import("../src/push.ts")
   const { useLiveStore } = await import("../src/web/live.ts")
   const { handleAdminDevice } = await import("../src/web/admin-device.ts")
   const { getPushState } = await import("../src/web/notify.tsx")
@@ -40,9 +86,6 @@ async function run(f: AdminFixture, field: DeviceField) {
   const data = new Map([["effects", JSON.stringify({ sound: true, volume: 63, offered: true })],
     ["device", JSON.stringify({ read: "large", enter: "send" })]])
   let writes = 0
-  function provide(key: string, value: unknown) {
-    Object.defineProperty(globalThis, key, { configurable: true, value })
-  }
   provide("localStorage", { getItem: (k: string) => data.get(k) ?? null,
     setItem(k: string, v: string) {
       if (k === "effects-met-since") return // Module startup, independent of preferences.
@@ -50,29 +93,7 @@ async function run(f: AdminFixture, field: DeviceField) {
       writes++
     } })
   provide("matchMedia", () => ({ matches: true }))
-  const endpoint = "https://example.invalid/isolated"
-  const devices = privateTable<{ id: string; user: string; session: string; endpoint: string; prefs: string; tz: string }>("push_devices")
-  const prefs = defaultPushPrefs(actor.owner)
-  devices.set(sha(endpoint), { id: sha(endpoint), user: actor.id, session: actor.session, endpoint,
-    prefs: JSON.stringify({ ...prefs, v: 3 }), tz: "UTC" })
-  const saved = () => JSON.parse(devices.get(sha(endpoint))!.prefs) as PushPrefs
-  if (pushField(field)) {
-    const notification = { permission: "granted", requestPermission: () => assert.fail("No permission prompt") }
-    provide("window", { Notification: notification, PushManager: {} })
-    provide("Notification", notification)
-    provide("navigator", { serviceWorker: { getRegistration: async () => ({
-      pushManager: { getSubscription: async () => ({ endpoint }) },
-    }) } })
-    Object.assign(getPushState(), { on: true, endpoint, prefs, savedPrefs: prefs })
-    provide("fetch", async (path: string, init: RequestInit) => {
-      assert.ok(path === "/push/status" || path === "/push/prefs")
-      const token = actor.id + f.store.home
-      const headers = new Headers(init.headers)
-      headers.set("cookie", "ichor=" + token + "; __Host-ichor=" + token)
-      if (path === "/push/prefs") writes++
-      return route(new Request("https://example.invalid" + path, { ...init, headers }), path.slice(6), true, false)
-    })
-  }
+  const { endpoint, prefs, saved } = await isolatedPush(f, actor, pushField(field), () => writes++)
   const requests: DeviceRequest[] = []
   let failure: unknown
   Object.assign(socket, { send(raw: string) {

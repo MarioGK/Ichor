@@ -1,4 +1,5 @@
-import { deviceRequest, deviceRevision, deviceValue, pushField, type DeviceReply, type DeviceRequest } from "../admin-device-protocol.ts"
+import { handleQuiet } from "./admin-quiet.ts"
+import { quietRequest, type QuietReply, deviceRequest, deviceRevision, deviceValue, pushField, type DeviceReply, type DeviceRequest } from "../admin-device-protocol.ts"
 import { parseSpeed, readDevice, readEffects } from "../device-preferences.ts"
 import { isOwner } from "../rights.ts"
 import { saveDevice } from "./device.ts"
@@ -6,10 +7,18 @@ import { deviceAsksLess, savePrefs } from "./effects/prefs.ts"
 import { liveSnapshot } from "./live.ts"
 import { existingPush, updatePrefs } from "./notify.tsx"
 
+export { repeatedKeys } from "../admin-device-protocol.ts"
+
 const used = new Map<string, number>()
 
 /** Called only on the private socket. Never forward a storage record, endpoint or error. */
-export async function handleAdminDevice(input: unknown, connected = () => true, actorId?: string): Promise<DeviceReply | undefined> {
+export async function handleAdminDevice(input: unknown, connected = () => true, actorId?: string): Promise<DeviceReply | QuietReply | undefined> {
+  for (const [key, until] of used) if (until <= Date.now()) used.delete(key)
+  if (quietRequest(input)) {
+    if (used.has(input.challenge)) return
+    used.set(input.challenge, input.expires)
+    return handleQuiet(input, connected, actorId)
+  }
   if (!deviceRequest(input)) return
   const { operation, challenge, field, expires, expectedRevision } = input
   const envelope = { operation, challenge, field, expires, expectedRevision }
@@ -21,7 +30,6 @@ export async function handleAdminDevice(input: unknown, connected = () => true, 
     return connected() && (typeof navigator === "undefined" || navigator.onLine !== false) &&
       s.state === "open" && s.hellos === hellos && s.me?.id === me.id && s.me.role === me.role && Date.now() < expires
   }
-  for (const [key, until] of used) if (until <= Date.now()) used.delete(key)
   if (!active() || used.has(challenge)) return
   used.set(challenge, expires)
 

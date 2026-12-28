@@ -193,9 +193,11 @@ export function FileAttachment({
   }
 
   if (!blocked && kind === "video") {
+    const posterId = media.film?.stills?.[0]?.id
+    const posterUrl = posterId ? `/media/${encodeURIComponent(posterId)}` : undefined
     return (
       <div className="fc-media fc-media-video" data-kind="video" data-media-id={id}>
-        <video src={url} controls preload="metadata" playsInline aria-label={media.name} />
+        <video src={url} poster={posterUrl} controls preload="metadata" playsInline aria-label={media.name} />
         <div className="fc-media-bar">
           <a
             className="fc-media-dl"

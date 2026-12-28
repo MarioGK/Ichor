@@ -173,6 +173,7 @@ The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewe
 | `teach.try` | owner |  |  |
 | `todo` | owner |  |  |
 | `typing` | all |  |  |
+| `watch.servers` | all |  |  |
 | `word` | owner |  |  |
 | `word.add` | owner |  |  |
 | `word.gone` | owner |  |  |

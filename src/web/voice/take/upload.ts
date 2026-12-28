@@ -2,6 +2,7 @@
  * Upload queue, early preview, speaking-order reconciliation, retry backoff,
  * and quota coalescing (joinWaiting) for POST /voice.
  */
+import { fetchTimeoutMs, isConstrainedNetwork } from "../../rtt.ts"
 import { readPcm } from "../keep.ts"
 import { encodeWav, SAMPLE_RATE } from "../wav.ts"
 import { flushSessionPcm } from "./audio.ts"
@@ -30,10 +31,11 @@ import {
 function joinWaiting(rec: TakeRecord) {
   if (rec.whole || rec.state === "failed") return
   const waits = (p: PieceRecord) => !p.done && !p.inFlight
+  const maxSamples = isConstrainedNetwork() ? Math.round(SAMPLE_RATE * 10) : MAX_WAV_SAMPLES
   let joined = false
   for (let i = 0; i + 1 < rec.pieces.length;) {
     const a = rec.pieces[i]!, b = rec.pieces[i + 1]!
-    if (!waits(a) || !waits(b) || b.endSample - a.startSample > MAX_WAV_SAMPLES) { i++; continue }
+    if (!waits(a) || !waits(b) || b.endSample - a.startSample > maxSamples) { i++; continue }
     a.endSample = b.endSample
     a.samples = undefined
     a.tries = Math.max(a.tries, b.tries)
@@ -237,7 +239,7 @@ async function sendPiece(rec: TakeRecord, piece: PieceRecord) {
   state.inFlightCount++
   const controller = new AbortController()
   piece.abort = controller
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(), Math.max(FETCH_TIMEOUT_MS, fetchTimeoutMs(FETCH_TIMEOUT_MS)))
 
   const sentAt = Date.now()
   try {
@@ -363,6 +365,7 @@ export async function sendEarlyPreview(sess: ActiveSession) {
   const now = Date.now()
   if (now - state.last429At < EARLY_COOLDOWN_429_MS || now < state.globalRetryUntil) return
   if (typeof navigator !== "undefined" && navigator.onLine === false) return
+  if (isConstrainedNetwork()) return
 
   const prev = sess.cutter.preview()
   if (!prev || prev.durationMs < EARLY_DELAY_MS) return
@@ -373,7 +376,7 @@ export async function sendEarlyPreview(sess: ActiveSession) {
   sess.cutter.wait()
   const controller = new AbortController()
   sess.earlyAbort = controller
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(), Math.max(FETCH_TIMEOUT_MS, fetchTimeoutMs(FETCH_TIMEOUT_MS)))
 
   try {
     const wav = encodeWav(clampWavSamples(prev.samples), SAMPLE_RATE)
