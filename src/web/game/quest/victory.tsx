@@ -1,7 +1,7 @@
 /** Live Victory Mode layout for a delivered quest. */
 import type { ReactNode, RefObject } from "react"
 import type { QuestEta, QuestStep, Status } from "../../../status.ts"
-import type { Project, Quest, Task } from "../../../types.ts"
+import type { Project, Quest, Task, User } from "../../../types.ts"
 import { CiteGoneBanner, questCiteAttr, type CiteOpenRequest, type CiteTarget } from "../../cite.tsx"
 import { feel } from "../../effects/feel.ts"
 import { order } from "../../live.ts"
@@ -19,6 +19,7 @@ import type { QuestGlance } from "../types.ts"
 import type { QuestTab } from "./helpers.ts"
 import { QuestJourney } from "./journey.tsx"
 import { PartsMap } from "./parts-map.tsx"
+import { QuestDeadline } from "./deadline.tsx"
 import { QuestPriorityLine } from "./priority.tsx"
 import { QuietDevLine, type DevChip } from "./pulse.tsx"
 import { QuestAdditionsList, StepBreakdown } from "./shared.tsx"
@@ -32,6 +33,7 @@ export function QuestVictoryView({
   activeTab,
   tabsBar,
   q,
+  me,
   qBase,
   tasks,
   allQuests,
@@ -92,6 +94,7 @@ export function QuestVictoryView({
   activeTab: QuestTab
   tabsBar: ReactNode
   q: Quest
+  me?: User
   qBase: string
   tasks: Task[]
   allQuests?: Quest[]
@@ -188,6 +191,7 @@ export function QuestVictoryView({
           </header>
 
           <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
+          <QuestDeadline key={q.id} q={q} me={me} guest={guest} locked={locked} readOnly connected={connected} now={clockNow} />
 
           {/* The best second of the day: quest sigil lit up, what is new, Try it, proof, small beaten Angel */}
           {goneCite && <CiteGoneBanner cite={goneCite} onClose={onClearGoneCite} />}

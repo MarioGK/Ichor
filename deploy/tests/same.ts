@@ -1,9 +1,10 @@
 /** One wish, one quest: every way that a message can go, with the real turns of the God and a make-believe model. */
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Message, Project, Quest, QuestState, Task } from "../../src/types.ts"
+import { copyWorkerSource } from "../notes.ts"
 import { FAKE } from "../same.ts"
 
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
@@ -12,10 +13,7 @@ delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 process.env.ICHOR_HOME = join(root, "home")
 process.env.ICHOR_DEV = "1"
-mkdirSync(tree)
-cpSync(join(repo, "src"), join(tree, "src"), { recursive: true })
-cpSync(join(repo, "deploy/rent/Dockerfile"), join(tree, "deploy/rent/Dockerfile"))
-symlinkSync(join(repo, "node_modules"), join(tree, "node_modules"))
+copyWorkerSource(join(repo, "src"), root)
 renameSync(join(tree, "src/t3.ts"), join(tree, "src/t3-real.ts"))
 writeFileSync(join(tree, "src/t3.ts"), FAKE)
 // The make-believe model answers at once, so nobody waits between two looks.
