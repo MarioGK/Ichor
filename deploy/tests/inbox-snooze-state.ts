@@ -1,9 +1,12 @@
 /** Deterministic clock, record and local-time checks for Inbox snooze grouping. */
 import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
 import type { Need } from "../../src/needs.ts"
 import type { InboxSnooze } from "../../src/inbox-snooze.ts"
 
 process.env.TZ = "America/New_York"
+assert.ok(existsSync(new URL("../../src/web/game/inbox-snooze-state.ts", import.meta.url)),
+  "Inbox needs snooze state to separate unresolved questions until their return time")
 const { splitSnoozes, localSnoozeChoices, useSnoozeNow } = await import("../../src/web/game/inbox-snooze-state.ts")
 
 const base = Date.UTC(2026, 5, 10, 14, 0, 0)
