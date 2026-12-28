@@ -1,11 +1,16 @@
 import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
 import type { AgentOverview } from "../../src/agents/overview.ts"
-import {
+
+// The comparison checkout predates the dashboard. Assert availability before loading it.
+assert.ok(existsSync(new URL("../../src/web/game/agents-overview-model.ts", import.meta.url)),
+  "The Agents dashboard must provide its summary calculations")
+const {
   DEFAULT_FILTERS,
   HEARTBEAT_STALE_MS,
   summarizeOverview,
   UNKNOWN_KEY,
-} from "../../src/web/game/agents-overview-model.ts"
+} = await import("../../src/web/game/agents-overview-model.ts")
 
 const MIN = 60_000
 const HOUR = 60 * MIN
