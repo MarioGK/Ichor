@@ -5,7 +5,7 @@ import { Button } from "./kit.tsx"
 import { later } from "./later.tsx"
 import "./brainstorm-open.css"
 
-const Planner = later(async () => (await import("./brainstorm.tsx")).Brainstorm, "div")
+export const Planner = later(async () => (await import("./brainstorm.tsx")).Brainstorm, "div")
 
 /** The private planner loads only on demand. Regular Send never enters this path. */
 export function PlanOpen({ project, disabled }: { project?: string; disabled?: boolean }) {
