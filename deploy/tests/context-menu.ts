@@ -18,10 +18,38 @@ try {
   await withPage({ chromeBin }, async page => {
     await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `
       Object.defineProperty(navigator, 'clipboard', {value: {writeText: async t => window.copied = t}})
+      window.__startExitWatch = () => {
+        const el = document.querySelector('.context-menu[open]')
+        const enter = new Set(el ? el.getAnimations({ subtree: true }) : [])
+        const seen = new Set()
+        let active = true
+        const deadline = performance.now() + 600
+        const step = () => {
+          for (const anim of document.getAnimations({ subtree: true })) {
+            if (!enter.has(anim) && (anim.playState === 'running' || anim.playState === 'pending')) {
+              const target = anim.effect?.target
+              if (target instanceof Element && (target.matches('.context-menu') || target.closest('.context-menu') || target.getAttribute('aria-hidden') === 'true' || target.dataset.controlMotion || target.dataset.exit || anim.effect?.getKeyframes?.().length)) {
+                seen.add(anim)
+              }
+            }
+          }
+          if (active && performance.now() < deadline) requestAnimationFrame(step)
+        }
+        requestAnimationFrame(step)
+        window.__exitWatch = {
+          stop: () => { active = false; return seen.size },
+          count: () => seen.size,
+          enterCount: enter.size,
+          activeCount: () => [...enter, ...seen].filter(a => a.playState === 'running' || a.playState === 'pending').length,
+        }
+        return enter.size
+      }
     ` })
     const menu = "document.querySelector('.context-menu[open]')"
     const opened = () => page.waitFor(`!!${menu}`, { timeout: 1800, label: "Ichor context menu open" })
-    const closed = () => page.waitFor(`!${menu}`, { label: "menu dismissed" })
+    const closed = () => page.waitFor(`!${menu}`, { timeout: 300, label: "menu dismissed immediately" })
+    const noStaleDialog = () => page.waitFor(`document.querySelectorAll('dialog.context-menu').length === 0`, { timeout: 300, label: "context-menu dialog removed" })
+    const noRunningMotion = () => page.waitFor(`!window.__exitWatch || window.__exitWatch.activeCount() === 0`, { timeout: 900, label: "exit animation settled and cleaned up" })
     const items = () => page.eval<string[]>(`[...${menu}.querySelectorAll('[role=menuitem]')].map(b => b.textContent.trim())`)
     const point = (selector: string) => page.eval<{ x: number; y: number }>(`(() => {
       const r = document.querySelector('${selector}').getBoundingClientRect()
@@ -38,20 +66,35 @@ try {
     await page.setViewport({ width: 1440, height: 900, mobile: false })
     await page.goto(live.url + "/#w/Lantern")
     await page.waitFor("!!document.querySelector('.gb-row[data-quest=q1]')")
+    const scrollBeforeMenu = await page.eval<number>("window.scrollY")
     await right(".mn-row")
     assert.ok((await items()).includes("Quest board"))
+    await page.waitFor(`(${menu}).getAnimations().length > 0`, { timeout: 500, label: "context-menu entrance animation started on popup" })
+    const enterCount = await page.eval<number>("window.__startExitWatch()")
+    assert.ok(enterCount > 0, "entrance animation is active on the popup")
     await page.press("End")
     await page.press("Home")
     assert.equal(await page.eval("document.activeElement.textContent.trim()"), (await items())[0]!)
     await page.press("Escape")
     await closed()
+    await noStaleDialog()
+    await page.waitFor("window.__exitWatch.count() > 0", { timeout: 500, label: "distinct exit animation observed after logical close" })
+    const exitCount = await page.eval<number>("window.__exitWatch.stop()")
+    assert.ok(exitCount > 0, "distinct exit animation ran after immediate logical close")
+    await noRunningMotion()
+    assert.equal(await page.eval<number>("window.scrollY"), scrollBeforeMenu, "closing menu does not scroll the page")
+    await right(".mn-row")
+    await page.press("Escape")
+    await closed()
     await right(".gb-row[data-quest=q1]")
+    assert.equal(await page.eval<number>("document.querySelectorAll('.context-menu[open]').length"), 1, "rapid reopen keeps only one open menu")
     assert.ok((await items()).includes("Open quest"))
     await shot("menu-quest")
     await page.eval(`${menu}.querySelector('[data-action="copy-link"]').click()`)
     await closed()
+    await noStaleDialog()
     assert.match(await page.eval<string>("window.copied"), /\/lantern\/.*1/)
-    console.log("Desktop God and quest menus, arrow focus, Escape and canonical quest link passed")
+    console.log("Desktop God and quest menus, enter/exit motion, rapid reopen, arrow focus, Escape and canonical quest link passed")
     await page.press("j")
     await page.waitFor("!!document.querySelector('.gb-row[data-quest=q1][data-selected]')")
     await right(".gb-row[data-quest=q1]")
@@ -62,6 +105,7 @@ try {
     await closed()
     assert.equal(await page.eval("window.copied"), "#1", "Enter chooses the menu action even with a quest selected")
     await page.eval("document.querySelector('.mn-row').focus()")
+    const scrollBeforeKeyMenu = await page.eval<number>("window.scrollY")
     await page.press("F10", { shift: true })
     await opened()
     assert.ok((await items()).includes("Workspace settings"))
@@ -69,7 +113,9 @@ try {
     assert.equal(await page.eval("document.activeElement.textContent.trim()"), (await items())[1]!)
     await page.press("Escape")
     await closed()
+    await noStaleDialog()
     assert.ok(await page.eval("document.activeElement.matches('.mn-row')"))
+    assert.equal(await page.eval<number>("window.scrollY"), scrollBeforeKeyMenu, "keyboard focus recovery does not scroll")
     await right(".mn-row")
     await page.eval(`${menu}.querySelector('[data-action="open-board"]').click()`)
     await page.waitFor("location.pathname === '/lantern/board' && !!document.querySelector('.gb-row[data-quest=q1]')")
