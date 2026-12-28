@@ -272,7 +272,7 @@ No task that only measures, tests, tries out or takes pictures: Ichor tests, the
 "gets" (what owner has live) & task "plain" (what it's for): 1 plain sentence <=90 chars, user's language, for non-coders (no code/file names).
 "done_means": proven from repository and commands alone — never from a picture, server or long trial.
 "proof": <=6, <=30m; 1 of run|picture|page. Ichor runs each command in a fresh checkout (install deps; no server). Fix/feature: use before:true to fail on old code. Ichor copies proof "files" onto the old checkout. List only test helpers needed there, never product files. For a self-contained command use "files":[]. Copy/UI/docs: why + picture|page. Refactor: run + why. Scout: none. Pictures are taken by the Angel.
-Never name commands that change HOME (then mise does not find bun); isolate inside the test or with ICHOR_HOME.
+Create any temporary directories in the check. Keep HOME unchanged so mise can find bun. Isolate inside the test or with ICHOR_HOME. Verify disabled settings and legitimate null values against the contract. Never guess values a scout must discover.
 Set plan "ask":true only for missing approval required before implementation (including unnamed deletions, costs or keys). State exactly what needs approval. Release approval is separate and stays in force after the Angel passes. For an authorized repair or merge conflict with only that later decision, use "ask":false. Never guess a key.
 "field": your lasting field of work (1-2 words; keep if right). "tavern": for Leaders ([]). "helped": helpful (tag)s.
 "sigil": quest picture from list below, inside the one plan JSON (no 2nd JSON):
@@ -414,7 +414,7 @@ export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: 
     ? ""
     : x.needsProof && !proveList
       ? `\nName at least one "proof" entry: a test command with before:true (fails on old code), or why + picture/page.`
-      : `\nYou may add "proof" entries. If a plan command is wrong, answer done:false and say why.`
+      : `\nYou may add "proof" entries. If only a planned check is wrong and the requested work is complete and pushed, keep the original check for Ichor to run, explain the mismatch in summary and supply a corrected command as additional proof. Never change real values to satisfy a faulty assertion. Answer done:false for unfinished work.`
   const shape = t.role === "scout"
     ? `{"done":true,"result":"short answer, <=160 chars","summary":"full report in Markdown, <=20000 chars","suggests":[{"title":"","goal":""}]}`
     : `{"done":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[],"shots":[]}`
