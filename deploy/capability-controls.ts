@@ -1876,6 +1876,7 @@ export const reviewed: Record<string, readonly string[]> = {
     "QuestActiveView/ProofShots.onMark:onMark={markProof}",
     "QuestActiveView/QuestLeft.onItem:onItem={l => onLeftItem(l.key)}",
     "QuestActiveView/QuestNow.onSelect:onSelect={onNowSelect}",
+    "QuestActiveView/QuestWatchButton.:",
     "QuestActiveView/QuestionCard.onAnswer:onAnswer={onAnswer}",
     "QuestActiveView/QuestionCard.onAnswer:onAnswer={onAnswer}",
     "QuestActiveView/QuietDevLine.onOpen:onOpen={onOpenDetails}",
@@ -1907,7 +1908,7 @@ export const reviewed: Record<string, readonly string[]> = {
     "QuestDeadline/Button.onClick:onClick={openEditor}",
     "QuestDeadline/Sheet.onClose:onClose={closeEditor}",
     "QuestDeadline/form.onSubmit:onSubmit={e => { e.preventDefault(); handleSave() }}",
-    "QuestDeadline/input.onChange:disabled={saver.pending} name=\"deadline\" onChange={e => handleInputChange(e.target.value)} type=\"text\" value={draft}",
+    "QuestDeadline/input.onChange:disabled={saver.pending} name=\"deadline\" onChange={e => handleInputChange(e.target.value)} type=\"text\" value={draft || prefill}",
     "writeMeta/removeItem:metaKey(questId) @ localStorage",
     "writeMeta/setItem:metaKey(questId), JSON.stringify(meta) @ localStorage",
   ],
@@ -2029,6 +2030,7 @@ export const reviewed: Record<string, readonly string[]> = {
     "QuestVictoryView/Button.onClick:onClick={onRetryReport}",
     "QuestVictoryView/CiteGoneBanner.onClose:onClose={onClearGoneCite}",
     "QuestVictoryView/PartsMap.onMark,onSelect,onToggleDoneMap:onMark={markProof} onSelect={onSelectTask} onToggleDoneMap={() => {  }}",
+    "QuestVictoryView/QuestWatchButton.:",
     "QuestVictoryView/QuestionCard.onAnswer:onAnswer={onAnswer}",
     "QuestVictoryView/QuietDevLine.onOpen:onOpen={onOpenDetails}",
     "QuestVictoryView/ReportView.tell:tell={tell}",
@@ -2042,6 +2044,17 @@ export const reviewed: Record<string, readonly string[]> = {
     "QuestVictoryView/payload:\"project\".archived",
     "QuestVictoryView/payload:\"project\".id",
     "QuestVictoryView/summary.:",
+  ],
+  "web/game/quest/watch.tsx": [
+    "QuestDeadlineRow/a.href:href={`#${questPath(blocker)}`}",
+    'QuestWatchButton/Button.onClick:data-watch-state={watch.savingWatch ? "saving": watch.watching ? "on": "off"} onClick={watch.toggleWatch}',
+    'toggleWatch/call:change("quest.watch", { id: questId, watching: next })',
+    "toggleWatch/order:quest.watch",
+    'toggleWatch/payload:"quest.watch".id',
+    'toggleWatch/payload:"quest.watch".watching',
+    'useQuestWatch/call:change("quest.watch", { id: questId })',
+    "useQuestWatch/order:quest.watch",
+    'useQuestWatch/payload:"quest.watch".id',
   ],
   "web/game/question.tsx": [
     "AnswerCard/Button.onClick:disabled={disabled || !(picks[0]?.length)} onClick={submitPicks}",
@@ -3900,6 +3913,7 @@ export const fields: Record<string, readonly string[]> = {
 // Permission fields include routing keys, optimistic revisions and confirmation tokens.
 // They belong to their parent order. Independently selectable operations are in fields.
 export const permissionFields: Record<string, string> = {
+  "quest.watch": "id watching",
   "quest.retryPreview": "id what ticket",
   quest: "id what text confirmation",
   project: "id name rule servers models voiceDelivery allowed fallback",

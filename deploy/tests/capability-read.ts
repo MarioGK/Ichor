@@ -94,6 +94,11 @@ for (const c of [mate, shared, captain, root, own]) {
 assert.equal(JSON.stringify([store.all("project"), store.all("quest"), store.all("server"), store.all("user")]), before)
 console.log("Authorized fallback, offline worker evidence, private controls, scoped links and unchanged documents.")
 
+const watch = "order.quest.watch"
+assert.equal(inspect(captain, watch, quest.id)?.effective, "review in Ichor")
+assert.equal(inspect(mate, watch, quest.id)?.canChange, false)
+assert.equal(inspect(dock, watch, quest.id), undefined)
+
 // A stopped quest can be retried by its requester. Project ownership alone is insufficient.
 const retry = "order.quest.retryPreview"
 const stopped = store.save("quest", { ...quest, state: "stopped" })
@@ -116,6 +121,7 @@ store.savePeople(project.id, [manager.id], [], [])
 assert.equal(explain(captain, invite), undefined)
 assert.ok(explain(captain, fallback))
 assert.deepEqual(search(mate, question), [])
+assert.equal(inspect(mate, watch, quest.id), undefined)
 assert.equal(inspect(own, fallback), undefined)
 assert.deepEqual(search(own, retry), [])
 assert.equal(f.authorized(mate, entry, undefined, "preview"), false)

@@ -133,6 +133,7 @@ The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewe
 | `quest.deadline` | owner |  |  |
 | `quest.model` | owner |  |  |
 | `quest.retryPreview` | member | quest | `id`, `what`, `ticket` |
+| `quest.watch` | member | quest | `id`, `watching` |
 | `rent` | owner |  |  |
 | `rent.console` | owner |  |  |
 | `rent.end` | owner |  |  |

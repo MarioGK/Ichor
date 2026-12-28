@@ -66,6 +66,22 @@ Each copy opens a [fresh private draft](planning.md#plan-the-next-sdk-release) w
 
 The [SDK release check](../../deploy/tests/quest-template-page.ts) compares the editable text with a delivered example and checks exclusions, access and the original history.
 
+## Watch a quest
+
+Open a quest you can see in an active workspace and choose **Watch**, even if someone else requested it. Choose **Unwatch** on the same quest to stop milestone alerts. Your [private watch](access.md#private-quest-watches) gives you no extra controls.
+
+Only new [milestones](../../src/quest-watch-push.ts) count. These include a plan becoming ready, work starting, the Angel starting review, requesting a fix or passing the work, and delivery starting or finishing. You can also hear when work gets stuck, pauses, resumes or stops. Routine progress and earlier history stay on the quest. See [missing or repeated alerts](recovery.md#quest-watch-alerts).
+
+### Set a deadline and read a change
+
+On a quest with estimates, the global owner can set a private deadline. Enter a [local date and time](../../src/quest-deadline.ts), such as this Friday at 4 pm. Edit the time to move the deadline or clear it to stop deadline warnings. Neither action changes whether you watch the quest. Unwatching leaves the deadline in place.
+
+A [forecast](../../src/quest-deadline-forecast.ts) that crosses from on time to late warns you once. For a 4 pm deadline, a move from 3:55 to 4:07 is one slip. A further move to 4:10 is still the same slip. If the forecast returns to 3:58 and later crosses 4 pm again, that is a new slip. An unknown finish does not reset the warning. Look for the prerequisite holding up delivery when the forecast identifies one.
+
+Compare the previous estimate with the revised estimate. For example, a move from 3:55 to 4:07 means 12 minutes later. If the history ties that delay to a retry because a server stopped answering, Ichor gives that reason. When history cannot explain the change, Ichor shows the times without guessing why. Neither a revision nor your chosen deadline replaces the [private first estimate](#first-and-current-estimates).
+
+See [saved settings](../../src/quest-watch.ts), [watch and deadline permissions](../../deploy/tests/quest-watch.ts), [estimate revisions](../../src/status/eta.ts), [deadline and retry checks](../../deploy/tests/quest-deadline.ts) and [handbook checks](../../deploy/tests/quest-watch-handbook.ts).
+
 ## Set a quest deadline
 
 As the [global owner](access.md#quest-deadline-privacy), open **Deadline** beside the timing information on an active quest.
