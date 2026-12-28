@@ -169,7 +169,7 @@
 }
 
 .thread-activity summary {
-  display: list-item;
+  display: block;
   cursor: pointer;
   padding: var(--space-3);
   min-height: var(--tap);
