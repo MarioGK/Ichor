@@ -1,7 +1,11 @@
 import assert from "node:assert/strict"
-import { wishProofRows } from "../../src/wish-proof.ts"
 import { provenRows } from "../../src/proven.ts"
 import type { Proof, Quest } from "../../src/types.ts"
+
+// On the comparison checkout, exercise the original Proof view against the same assertions.
+const wishProofRows = await Bun.file(new URL("../../src/wish-proof.ts", import.meta.url)).exists()
+  ? (await import("../../src/wish-proof.ts")).wishProofRows
+  : (q: Quest) => provenRows(q, [])
 
 const first = "Show 🌍 on the map."
 const second = "Save  my draft."
