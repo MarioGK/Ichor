@@ -5,22 +5,30 @@ import { basename, isAbsolute, join } from "node:path"
 
 // Proofs can retain a Playwright cache outside the isolated HOME. The rental
 // image also has a fixed cache. Only the launcher probes the chosen binary.
-export function useImageChromium() {
+export function useImageChromium(allowShell = false) {
   if (process.env.ICHOR_CHROME?.trim()) return
   const roots = new Set([process.env.PLAYWRIGHT_BROWSERS_PATH?.trim(), "/opt/browsers", "/ms-playwright"])
+  let shell: string | undefined
   for (const root of roots) {
     if (!root || !isAbsolute(root)) continue
     const dirs = sample(() => readdirSync(root)) ?? []
-    for (const dir of dirs.filter(d => /^chromium-\d+$/.test(d)).sort((a, b) => b.localeCompare(a, "en", { numeric: true }))) {
-      for (const platform of ["chrome-linux64", "chrome-linux"]) {
-        const bin = join(root, dir, platform, "chrome")
-        if (sample(() => statSync(bin).isFile())) {
-          process.env.ICHOR_CHROME = bin
-          return
-        }
+    for (const dir of dirs.sort((a, b) => b.localeCompare(a, "en", { numeric: true }))) {
+      const full = /^chromium-\d+$/.test(dir)
+      if (!full && !(allowShell && /^chromium_headless_shell-\d+$/.test(dir))) continue
+      const paths = full ? ["chrome-linux64/chrome", "chrome-linux/chrome"]
+        : ["chrome-headless-shell-linux64/chrome-headless-shell", "chrome-linux/headless_shell"]
+      for (const path of paths) {
+        const bin = join(root, dir, path)
+        if (!sample(() => statSync(bin).isFile())) continue
+        if (!full) { shell ??= bin; continue }
+        process.env.ICHOR_CHROME = bin
+        return
       }
     }
   }
+  // Older rental images can have only Playwright's shell. The singleton
+  // regression never opts in, since that binary cannot prove socket behavior.
+  if (shell) process.env.ICHOR_CHROME = shell
 }
 
 const categories = {

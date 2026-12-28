@@ -1,6 +1,31 @@
 import assert from "node:assert/strict"
-import { browserEvidence } from "../browser-release-check.ts"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { useImageChromium } from "../browser-startup-probe.ts"
+import { browserEvidence, browserWorkerEnv } from "../browser-release-check.ts"
 import { optionalBrowserMissing } from "./_release-browser.ts"
+
+// Only the resolved executable survives the transition to a private worker.
+const cache = mkdtempSync(join(tmpdir(), "proof-cache-"))
+const previous = { ICHOR_CHROME: process.env.ICHOR_CHROME, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }
+try {
+  const dir = join(cache, "chromium-1234", "chrome-linux64")
+  mkdirSync(dir, { recursive: true })
+  const bin = join(dir, "chrome")
+  writeFileSync(bin, "#!/bin/sh\nexit 1\n", { mode: 0o700 })
+  delete process.env.ICHOR_CHROME
+  process.env.PLAYWRIGHT_BROWSERS_PATH = cache
+  useImageChromium(true)
+  const isolated = { PATH: "/usr/bin", ICHOR_TEST: "1" }
+  assert.deepEqual(browserWorkerEnv(isolated), { ...isolated, ICHOR_CHROME: bin })
+} finally {
+  for (const [key, value] of Object.entries(previous)) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+  rmSync(cache, { recursive: true, force: true })
+}
 
 const missing = { ok: false, noChrome: true, why: "No Bun or Chromium found." } as const
 for (const env of [{ ICHOR_TEST: "1" }, { ICHOR_PROOF: "release" }]) {

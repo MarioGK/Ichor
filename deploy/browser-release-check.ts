@@ -39,7 +39,6 @@ export function browserEvidence(name: string, code: number, stdout: string, stde
 
 // Keep the suite process group, cwd and isolated environment. Only fixed labels leave the worker.
 async function observe(mode: string, name: string, cmd: string[]) {
-  useImageChromium()
   const probe = mode.startsWith("diagnostic-") ? prepare(mode, name, cmd) : undefined
   const child = Bun.spawn(probe?.command ?? cmd, { stdin: "ignore", stdout: "pipe", stderr: "pipe" })
   const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
@@ -51,9 +50,17 @@ async function observe(mode: string, name: string, cmd: string[]) {
   if (code || !(evidence.startsWith("browser-") || evidence === "peer")) process.exitCode = code || 1
 }
 
+// Resolve while the proof job's Playwright cache is visible. Only the browser
+// executable crosses into the suite's allowlisted environment.
+export function browserWorkerEnv(env: Record<string, string>) {
+  const chrome = process.env.ICHOR_CHROME?.trim()
+  return chrome ? { ...env, ICHOR_CHROME: chrome } : env
+}
+
 async function check(mode: string) {
   refuseInWriter(`${import.meta.dir}/..`)
   await ownTmp()
+  useImageChromium(true)
   const parts = testParts(), jobs = limit(2), track = tracker()
   const roots = new Set<string>()
   const diagnostic = mode === "diagnostic"
@@ -62,6 +69,7 @@ async function check(mode: string) {
     const part = matches[0], make = part?.mkTmp
     if (matches.length !== 1 || !part || !make) throw new Error(`Expected one isolated ${name}`)
     return { ...part, name: diagnostic ? name.slice("deploy/tests/".length, -3) : name,
+      env: browserWorkerEnv(part.env),
       cmd: [process.execPath, import.meta.path, "--observe", diagnostic ? `diagnostic-${phase}` : mode, name, ...part.cmd],
       mkTmp() {
         const root = make()
