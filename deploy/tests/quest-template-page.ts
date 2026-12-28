@@ -10,7 +10,8 @@ import { findChromium, startBrowser, startIchor, type BrowserPage } from "../pag
 const brief = "Release SDK 2.3 for TypeScript. Keep existing imports working."
 const checks = ["Install 2.3 in a clean project.", "Run the quickstart."]
 const original = brief + "\n\nProof required\n- " + checks.join("\n- ")
-const edited = original.replaceAll("2.3", "2.4").replace("Run the quickstart.", "Run the migration example.\n- Verify offline retries.")
+const copy = brief + "\n\nProof required\n1. " + checks[0] + "\n2. " + checks[1]
+const edited = copy.replaceAll("2.3", "2.4").replace("Run the quickstart.", "Run the migration example.\n3. Verify offline retries.")
 const excluded = {
   privateReply: "PRIVATE-REPLY-817", answer: "EARLIER-ANSWER-239", execution: "BUILD-OUTPUT-524",
   evidence: "EVIDENCE-PASSED-193", approval: "APPROVED-PUSH-647",
@@ -30,7 +31,7 @@ export function sdkFixture() {
     events: [{ what: "posted", at: NOW }, { what: "go", at: NOW + 1000 }, { what: "delivered", at: NOW + 5000 }],
     built: excluded.execution, evidence: [excluded.evidence],
     proofs: [{ id: "install", state: "ok", what: { run: "bun install", why: "Check install" },
-      now: { key: "install", tree: "fixture", code: 0, ms: 10, at: NOW + 3000, server: "fixture", last: excluded.evidence } }],
+      now: { key: "install", commit: "a".repeat(40), tree: "fixture", code: 0, ms: 10, at: NOW + 3000, server: "fixture", last: excluded.evidence } }],
     questions: [excluded.answer, excluded.approval].map((answer, i): Question => ({
       id: "decision-" + i, n: i + 1, who: "leader", thread: "fixture", server: "fixture", at: NOW + 1000,
       parts: [{ text: i ? "Release this version?" : "Which package?", choices: [] }],
@@ -184,7 +185,7 @@ async function run() {
             continue
           }
           await tap(p, ".gq-page button", action)
-          await check(original)
+          await check(copy)
           await shot("copy")
           await write(p, area, edited)
           await closePlan(p)
@@ -193,21 +194,22 @@ async function run() {
           await wait(p, "!window.beforeReload")
           await wait(p, '!!document.querySelector(".gq-page-live")')
           await tap(p, ".gq-page button", action)
-          await check(original)
+          await check(edited)
+          await shot("recovered")
+          const recoveryKey = quote(["plan", owner.id, "template", project.id, fixture.quest.id])
+          const draftId = () => p.eval<string>(`JSON.parse(localStorage.getItem(${quote(recoveryKey)})).id`)
+          const first = await draftId()
+          await tap(p, ".brain-template-fresh button", "Use fresh copy")
+          await wait(p, `${el(area)}?.value === ${quote(copy)}`)
+          await check(copy)
+          assert.notEqual(await draftId(), first)
+          const firstKey = "ichor.reply:" + quote([owner.id, "plan " + first])
+          assert.equal(await p.eval(`JSON.parse(localStorage.getItem(${quote(firstKey)})).text`), edited)
           await closePlan(p)
           await p.eval('location.hash="#w/lantern/chat"')
           await wait(p, `${el(chatArea)}?.value === ${quote(chat)}`)
           await tap(p, ".gchat [data-plan-open=lantern]")
           await check(planning)
-          // Unsent copies may be grouped separately from submitted plans.
-          const preview = '[...document.querySelectorAll(".brainstorm button")].find(b => b.textContent.includes("Release SDK 2.4"))'
-          await wait(p, "!!" + preview)
-          const group = await p.eval<string | undefined>(`(${preview}).closest("details:not([open])")?.querySelector("summary")?.textContent`)
-          if (group) await tap(p, ".brainstorm summary", group)
-          await tap(p, ".brainstorm button", "Release SDK 2.4")
-          await wait(p, `${el(area)}?.value === ${quote(edited)}`)
-          await check(edited)
-          await shot("recovered")
           const orders = await p.eval<Order[]>('JSON.parse(sessionStorage.orders || "[]")')
           const forbidden = orders.filter(o => ["say","quest","answer","agent.say"].includes(o.order) ||
             o.order === "brainstorm" && ["send","retry","start"].includes(o.action ?? ""))
