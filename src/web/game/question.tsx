@@ -22,6 +22,7 @@ import { feel } from "../effects/feel.ts"
 import { normalizeOptions, type QuestionOption } from "../../question-options.ts"
 import { Button, Glyph, Plate, Tag } from "./kit.tsx"
 import { QuestionContent } from "./question-content.tsx"
+import { useQuestionActionsMode } from "./question-actions.ts"
 import { QuestionOptions } from "./question-options.tsx"
 import { RejectQuest } from "./reject-quest.tsx"
 import { injectStyleOnce } from "../style-once.ts"
@@ -639,6 +640,17 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
 
   const singleOffer = multiPart ? undefined : writtenOffer(suggestions[0])
   const initiallyExpanded = useRef(Boolean(draft))
+  const [customOpen, setCustomOpen] = useState(() => Boolean(draft))
+  const actionsRef = useRef<HTMLDivElement>(null)
+  const hasOrdinaryActions = isOpen && owner && isOrdinary && !isFallbackKind && !isSecret
+    && (multiPart || (singlePart.choices.length > 0 && Boolean(singlePart.multi)))
+  const actionsWriting = customOpen || Boolean(draft.trim()) || Object.values(partTexts).some(v => v.trim().length > 0)
+  const actionsMode = useQuestionActionsMode(actionsRef, {
+    eligible: hasOrdinaryActions,
+    writing: actionsWriting,
+    cardSelector: ".gask",
+    typingSelector: ".gask",
+  })
   const replyForm = isOpen && owner && !isFallbackKind && !isSecret && (
     <form className="gask-form" aria-label="Answer" onSubmit={submitFree}>
       <label htmlFor={inputId} className={grouped ? "gk-sr" : "gask-field-label"}>
@@ -858,7 +870,11 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
               })}
             </ol>
             {isOpen && owner && (
-              <div className="gask-actions gask-progress">
+              <div
+                ref={actionsRef}
+                className="gask-actions gask-progress"
+                data-question-actions={isOrdinary ? actionsMode : undefined}
+              >
                 <span role="status">{ready} of {parts.length} ready</span>
                 <Button
                   kind="you" icon={<Icon name="send" size={15} />}
@@ -943,7 +959,11 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
                   </div>
                 )}
                 {singlePart.multi && (
-                  <div className="gask-actions gask-progress">
+                  <div
+                    ref={actionsRef}
+                    className="gask-actions gask-progress"
+                    data-question-actions={isOrdinary ? actionsMode : undefined}
+                  >
                     <span role="status">{picks[0]?.length ?? 0} selected</span>
                     <Button
                       kind="you" icon={<Icon name="send" size={15} />}
@@ -969,7 +989,12 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
         {/* Free-text reply for open non-secret, non-unread, non-approval questions (owner only). */}
         {singleOffer?.control}
         {replyForm && (
-          grouped ? <details className="gask-custom ib-context" key={question.id} open={initiallyExpanded.current || undefined}>
+          grouped ? <details
+            className="gask-custom ib-context"
+            key={question.id}
+            open={initiallyExpanded.current || undefined}
+            onToggle={e => setCustomOpen(e.currentTarget.open)}
+          >
             <summary><Icon name="down" size={14} />Or answer in your own words</summary>
             {replyForm}
           </details> : replyForm
