@@ -98,7 +98,9 @@ try {
       order.push("plan finished")
     }
     assert(!x.previous?.some(pr => pr.id === "ichor-tsc"))
-    return { proofs: x.wants.map(what => ({ id: "planned", what, state: "ok" as const, why: "planned only" })) }
+    return { proofs: x.wants.map(what => ({ id: "planned", what, state: "ok" as const, why: "planned only",
+      now: { key: "planned", requested: x.commit, commit: x.commit, tree: tree(x.commit), comparisonMain: x.main,
+        code: 0, last: "", server: server.id, ms: 1, at: Date.now() } })) }
   }
   const independentTypecheck: typeof proving.independentTypecheck = async (_, on, commit, actualTree, command) => {
     assert.equal(command, "bun x tsc --noEmit")
@@ -229,7 +231,9 @@ try {
   changeRider = false
   put({ ...now(10), commit: undefined })
   assert.deepEqual(await tick(8), [[8]])
-  assert.deepEqual(now(10).proofs, [passed(8)])
+  const compiler8 = passed(8)
+  assert.equal(now(8).proofs![0]!.what.run, "bun deploy/tests/admin-coverage.ts")
+  assert.deepEqual(now(10).proofs, [now(8).proofs![0]!, compiler8])
   quest(11, { files: ["tsconfig.json"] })
   quest(12)
   assert.deepEqual(await tick(11), [[11]])
@@ -282,7 +286,8 @@ try {
     state: "done", tries: 1, after: [], proofs: [{ id: "P1", state: "waits", what: original.what }] })
   assert.deepEqual(await tick(14), [[14]])
   passed(14)
-  assert.equal(now(14).proofs?.length, 2)
+  assert.equal(now(14).proofs?.length, 3)
+  assert.equal(now(14).proofs![1]!.what.run, "bun deploy/tests/admin-coverage.ts")
   assert.equal(get("task", "q14-1")?.proofs?.[0]?.why, "planned only")
   console.log("Fresh worker", order)
   assert.deepEqual(order, ["plan", "compiler", "plan finished"])

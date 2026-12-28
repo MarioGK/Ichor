@@ -32,7 +32,7 @@ try {
   const calls: string[] = []
   byAgent.run = async (server, _script, env) => {
     const head = env.COMMIT ?? env.CHECKOUT
-    const answer = env.COMMIT ? `@commit-sha ${head}\n@commit-tree ${sha(9)}\n@prep-ok\n`
+    const answer = env.COMMIT ? `@commit-sha ${head}\n@commit-tree ${sha(9)}\n@base-sha ${sha(0)} ${sha(0)}\n@base-tree ${sha(0)} ${sha(8)}\n@prep-ok\n`
       : `@prepared ${env.KEY}\n@executed ${env.KEY}\n@prov 3\n@commit ${head}\n@tree ${sha(9)}\n`
         + "@code 0\n@late 0\n@ms 10\n@size 0\n@all \n@proof-done\n"
     if (env.COVERAGE) calls.push(server.id + ":" + head![0])
