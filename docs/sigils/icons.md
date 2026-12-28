@@ -34,6 +34,8 @@ Complete craft rules and single catalogue for every UI icon, emblem, Angel of Ju
 
 ## 2. UI Icons Catalogue
 
+The shared [core](../../src/web/game/sigil/icons.ts) and [extended](../../src/web/game/sigil/icons-more.ts) tables include adaptations of [Carson Hung’s gamifiedUI icons](https://github.com/carsonhung/gamifiedUI/tree/44fe00b55c62177e4d19c0f306b19731f26da0c8/packages/gamifiedui-icons/svg) under [Apache 2.0](../../vendor/gamifiedui-icons/LICENSE). Keep the [notice](../../vendor/gamifiedui-icons/NOTICE) with the artwork. Use the static silhouettes. Widen thin details and turn shading into solid ink or clear gaps. The helmet represents Heroes, the flag represents Quests and the speech bubble represents God chat. Ichor supplies its own inbox tray, Send arrow and quest symbols.
+
 Draw each icon on a **36×36 pixel grid**. Store the bitmap as nine rows of eighteen Unicode braille cells. Each cell holds two columns of four independent dots. The [pixel renderer](../../src/web/game/sigil/pixel-icon.ts) traces the outline and cutouts into a single SVG path, so the viewer needs no special font. Keep main strokes about six pixels wide. Inspect 14 px first, then check 36 px or larger for fine detail. The navigation and quest badges share the same checkmark, chevrons and scales.
 
 Use [Icon](../../src/web/icons.tsx) with a stable name and a visible action label. Give icon-only buttons an accessible name. The same command keeps its sign across screens. Render a comparison sheet with `bun deploy/icons.ts`. Run [the icon checks](../../deploy/tests/icons.ts) with `bun deploy/tests/icons.ts`.
