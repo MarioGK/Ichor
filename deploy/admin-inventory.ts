@@ -102,6 +102,7 @@ order.home.history protected protected-ui none order.home.history order.home.his
 order.home.save protected protected-ui manual order.home.save order.home.save:ask order.home.save:id order.home.save:ops order.home.save:strict order.home.save:why
 order.home.takeBack protected protected-ui none order.home.takeBack order.home.takeBack:ask order.home.takeBack:version
 order.home.refresh protected protected-ui none order.home.refresh order.home.refresh:ask
+setting.ichor.skills.library read inspect none setting.ichor.skills.library
 order.skills.list protected protected-ui none order.skills.list
 order.skills.gateway read inspect none order.skills.gateway
 order.skills.look protected protected-ui none order.skills.look
@@ -117,6 +118,7 @@ control.policy.authorize protected protected-ui none control.policy.authorize
 control.policy.pause protected protected-ui none control.policy.pause
 control.policy.revoke protected protected-ui none control.policy.revoke
 control.policy.undo protected protected-ui none control.policy.undo
+setting.ichor.schedules.schedules read inspect none setting.ichor.schedules.schedules
 setting.god.routines.schedules read inspect none setting.god.routines.schedules
 setting.god.routines.night consequential work manual order.project:care setting.god.routines.night
 order.schedule consequential work manual control.schedule.model control.schedule.on control.schedule.tz control.schedule.when order.schedule order.schedule:id order.schedule:model order.schedule:on order.schedule:tz order.schedule:when
