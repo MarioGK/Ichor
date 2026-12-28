@@ -28,7 +28,7 @@ requireLinks("Getting around", navigation, [
 ])
 assert.match(navigation, /workspace opens in \*\*God chat\*\*/i)
 assert.match(navigation, /bookmark.*accessible quest.*workspace.*chat/i)
-assert.match(navigation, /private priorities.*late save.*draft/i)
+assert.match(navigation, /private priorities.*read-only.*God/i)
 assert.match(navigation, /estimated finish.*release|release policy.*estimated finish/i)
 assert.match(navigation, /Angel review.*check totals.*missing evidence.*Proof.*failed (push|deployment).*delivery/i)
 
@@ -48,6 +48,7 @@ const section = guideSection("## Continuity")
 const links = [
   "../../src/todos.ts",
   "../../src/god/prompt.ts",
+  "../../deploy/tests/todo-management.ts",
   "../../deploy/tests/todo-progress.ts",
   "../../deploy/tests/todo-conversation.ts",
   "../../deploy/tests/todo-wake-answer.ts",
@@ -69,7 +70,7 @@ for (const marker of [
   "export function todosDue",
   "export function settleClosedTodoWake",
   "export function applyGodTodos",
-  "export function setOwnerTodo",
+  "export function pendingWish",
   "recordTodoMissed",
 ]) need(todos.includes(marker), `src/todos.ts is missing the documented implementation: ${marker}`)
 
@@ -101,6 +102,7 @@ for (const [topic, re] of [
   ["evidence before completing", /\bevidence\b/i],
   ["explicit dates", /explicit date/i],
   ["owner corrections", /owner corrections/i],
+  ["God-only management", /read-only[\s\S]*every private owner turn/i],
   ["recovery when the list is full", /list is full/i],
   ["list maintenance versus idle work", /separate from starting work on an idle thread/i],
 ] as const) {

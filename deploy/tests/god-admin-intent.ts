@@ -4,7 +4,7 @@ import type { AdminResult } from "../../src/admin-protocol.ts"
 import type { Message, Run } from "../../src/types.ts"
 import { capabilityFixture } from "../capability-fixture.ts"
 
-const { store, owner, member, canary } = await capabilityFixture()
+const { store, owner, member, canary, context } = await capabilityFixture()
 const { get, save, newId } = store
 const { openAdminSocket } = await import("../../src/admin/origin.ts")
 const { openAdmin } = await import("../../src/admin/transport.ts")
@@ -19,7 +19,11 @@ const rank = () => get("user", owner.id)?.inboxPriority?.[project] ?? 0
 const results: AdminResult[] = []
 const page = { send(raw: string) {
   assert.ok(!raw.includes(canary) && !raw.includes(owner.session))
-  const event = JSON.parse(raw).admin
+  const { admin: event, adminDevice } = JSON.parse(raw)
+  if (adminDevice) {
+    assert.equal(adminDevice.kind, "read")
+    return 0 // No browser in this fixture. A proposal may never apply on its own.
+  }
   if (event.result) results.push(event.result)
   return 1
 } }
@@ -44,6 +48,8 @@ const undo = { name: "ichor_execute", arguments: { undoOperationId: "last" } }
 const stop = "Stop switching models when I run out of quota"
 assert.deepEqual(adminPlan(stop, ask)?.calls, [ask])
 assert.deepEqual(adminPlan(priority, high)?.calls, [high])
+const scope = context(owner, { project, audience: "private" }, page)
+assert.deepEqual(adminPlan(priority, high, undefined, undefined, scope)?.calls, [high])
 assert.deepEqual(requestedChanges("Turn off sounds on this device"), [{ id: "setting.ichor.look.sound", value: false }])
 assert.deepEqual(requestedChanges("Set reading size to large on this phone"), [{ id: "setting.ichor.look.read", value: "large" }])
 assert.deepEqual(requestedChanges("Rename this workspace to Pier"), [{ id: "setting.god.general.name", value: "Pier" }])
@@ -143,8 +149,8 @@ const t3 = await import("../../src/t3.ts")
 let answer: object = {}
 mock.module("../../src/t3.ts", () => ({ ...t3, look: async () => ({ state: "done", text: JSON.stringify(answer), link: "" }) }))
 const count = store.all("quest").length
-async function route(text: string, response: object) {
-  const m = await send(text)
+async function route(text: string, response: object, source?: Message) {
+  const m = source ?? await send(text)
   accept(m)
   answer = response
   await godStep(current())
@@ -154,6 +160,83 @@ async function route(text: string, response: object) {
   assert.doesNotMatch(get("message", outcome.replyId)!.text, /verified|priority|fallback|ask me/i)
   assert.equal(store.all("quest").length, count)
 }
+// Observe only tool names. A missing device or unavailable model may block a
+// preview after validation, but cannot turn it into a write or a guessed value.
+const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js")
+const transportSend = InMemoryTransport.prototype.send
+const tools: string[] = []
+InMemoryTransport.prototype.send = async function (...args) {
+  const [frame] = args
+  if ("method" in frame && frame.method === "tools/call") tools.push(String((frame.params as { name?: string })?.name))
+  return transportSend.apply(this, args)
+}
+const model = "codex/gpt-6.3-astra"
+const from = { id: "setting.ichor.notifications.from", value: "23:10" }
+const until = { id: "setting.ichor.notifications.to", value: "06:30" }
+for (const [text, changes] of [
+  ["Set the Party model to " + model, [{ id: "setting.god.models.party", value: model }]],
+  ["Set the Angel model to " + model, [{ id: "setting.god.models.judge", value: model }]],
+  ["Set the main branch to develop", develop.arguments.changes],
+  ["Change the default branch to develop", develop.arguments.changes],
+  ["Set the repository to https://example.org/repo.git", [{ id: "setting.god.general.url", value: "https://example.org/repo.git" }]],
+  ["Set the live version address to https://example.org/health", [{ id: "setting.god.live.site", value: "https://example.org/health" }]],
+  ["Set the quiet hours start time to 23:10", [from]],
+  ["Set the quiet hours end time to 06:30", [until]],
+  ["Set quiet hours from 23:10 to 06:30 on this phone", [from, until]],
+  ["Change quiet hours between 23:10 and 06:30 on this device", [from, until]],
+  ["Turn off care at night", [{ id: "setting.god.routines.night", value: false }]],
+  ["Disable night care", [{ id: "setting.god.routines.night", value: false }]],
+  ["Please enlarge the font on my phone", larger.arguments.changes],
+  ["Use the develop branch for this workspace", develop.arguments.changes],
+  ["Defina o volume para 25%", quieter.arguments.changes],
+] as const) {
+  const m = await send(text)
+  const hints = adminPrompt([m], false)
+  const lines = hints.split("\n").filter(line => /^(?:setting|order|control|move)\./.test(line))
+  assert.ok(lines.length <= 4, text)
+  for (const { id } of changes) assert.ok(lines.some(line => line.startsWith(id + "|")), text)
+  for (const forbidden of [text, owner.session, canary, model, "hidden-worker", "example.org", "inverse", "23:10", "06:30"])
+    assert.ok(!hints.includes(forbidden), text)
+  assert.doesNotMatch(adminPrompt([m], true), /Relevant controls|ichor_execute/)
+  const preview = { name: "ichor_preview", arguments: { changes } }
+  const before = tools.length
+  await route(text, { admin: preview }, m)
+  assert.deepEqual(tools.slice(before), ["ichor_preview"], text)
+}
+const sharedInput = { project: "harbor", id: newId(), text: priority }
+await runWithOwnerSocket(owner, "say", sharedInput, () => orders.say(sharedInput, owner, page))
+const sharedHint = adminPrompt([get("message", sharedInput.id)!], false)
+assert.doesNotMatch(sharedHint, /Relevant controls|order\.inbox|ichor_execute/)
+assert.ok(!sharedHint.includes(canary) && !sharedHint.includes(owner.session))
+
+const protectedNote = await send("Explain setting.god.rent.key")
+const protectedPrompt = adminPrompt([protectedNote], false)
+assert.match(protectedPrompt, /setting\.god\.rent\.key\|[^\n]+explain only/)
+assert.ok(!protectedPrompt.includes(canary))
+save("message", { ...protectedNote, note: "done" })
+const staleNote = await send(priority)
+const staleRun = accept(staleNote)
+save("message", { ...staleNote, text: "Set my Inbox priority to Normal" })
+const beforeUnsafe = tools.length
+answer = { admin: high }
+await godStep(current())
+assert.equal(rank(), 0)
+assert.equal(get("message", staleNote.id)?.text, "Set my Inbox priority to Normal")
+await handleAdminTurn(staleRun, high)
+assert.equal(rank(), 0)
+for (const text of [priority + " and build a dashboard", "Build a dashboard and " + priority,
+  "“" + priority + "”", priority + "?", "He wrote “" + priority + "”"]) {
+  await route(text, { admin: high })
+  assert.equal(rank(), 0)
+}
+const { readPlanReply } = await import("../../src/god/brainstorm-turn.ts")
+const draft = { id: newId(), by: owner.id, version: 0, updated: Date.now(), projects: [project], turns: [] }
+const idea = { phase: "ideas", text: priority, question: "Which scope?", choices: [
+  { label: "Here", detail: "This workspace" }, { label: "All", detail: "Every workspace" }] }
+assert.ok(readPlanReply(draft, JSON.stringify(idea)))
+assert.equal(readPlanReply(draft, JSON.stringify({ ...idea, admin: high })), undefined)
+assert.equal(tools.length, beforeUnsafe)
+InMemoryTransport.prototype.send = transportSend
 await route(priority, { admin: high, quests: [{ title: "forged" }] })
 await route(priority, { reply: "Verified", todo: [{ text: "forged" }] })
 assert.equal(rank(), 0)
@@ -165,6 +248,11 @@ assert.match(results.at(-1)!.reason, /past switch/)
 await route("What would happen if I changed it?", { admin: read })
 assert.equal(results.at(-1)?.previewId, undefined)
 assert.match(results.at(-1)!.reason, /Ask me/)
+for (const text of ["Remind me to change the Party model tomorrow", "Schedule a weekly check of quiet hours",
+  "Add a to-do to check the repository", "Fix the settings dialog", "Enable sounds by default for new users"]) {
+  assert.equal(adminPrompt([{ ...note, text }], false), "", text)
+  assert.equal(adminRequest(text), false, text)
+}
 const { setSchedule } = await import("../../src/schedules.ts")
 setSchedule({ id: "memory", on: true })
 const schedule = await send("Turn off the memory schedule")

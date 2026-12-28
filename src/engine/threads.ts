@@ -411,6 +411,7 @@ export const placeFlashAngel = (p: Project, quest?: string) => reviewServer(p, F
 
 type Prompt = { branch: string; message: (files: string, extra?: string) => string }
 const dispatching = new Set<string>()
+export const isDispatching = (key: string): boolean => dispatching.has(key)
 type Start = { reviewGuard?: () => boolean; onIntent?: (token?: string) => void; had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
   & (Prompt | { review: (model: string) => Promise<Prompt> })
 

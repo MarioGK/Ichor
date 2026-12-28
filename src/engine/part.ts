@@ -445,7 +445,7 @@ async function step(questId: string, id: string) {
     return
   }
   if (!completed && signal?.kind === "quota" && (l.state === "busy" || (signal.retryAt ?? 0) > Date.now()))
-    return quotaWait(p, latest, now, providerWait(signal).why, signal.retryAt, !!signal.repeats)
+    return quotaWait(p, latest, now, providerWait(signal).why, signal.retryAt, !!signal.repeats, signal)
   if (l.state === "busy") {
     if (old?.why) wait(latest, old.why, id)
     return

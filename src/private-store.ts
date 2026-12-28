@@ -36,6 +36,8 @@ const SAFE_KEY = /^[A-Za-z0-9._-]{1,64}$/
 const tables = new Map<string, Map<string, Record<string, unknown>>>()
 const keyOfDoc = new Map<string, KeyRef>()
 const pending = writeQueue((failed, reason, count) => storageFailure("private", failed, reason, count))
+let storage: ReturnType<typeof terraStorage> | undefined
+const getStorage = () => (storage ??= db ? terraStorage(db) : undefined)
 const revs = new Map<string, number>()
 
 let last = 0
@@ -70,7 +72,7 @@ function enqueue(ns: string, id: string, value: Record<string, unknown> | null) 
   if (db) pending.enqueue({
     key: docId, collection: PRIVATE_COLLECTION, id: docId, rev,
     json: value === null ? null : JSON.stringify({ ns, k: id, v: value, rev }),
-    newer: data => take(docId, data),
+    newer: (data, updatedAt) => take(docId, data, updatedAt),
   }, base)
 }
 
@@ -137,12 +139,14 @@ export async function createPrivateOnce<T extends Record<string, unknown>>(ns: s
     // Same explicit-ID Create and duplicate status as the SDK's jobs queue.
     const result = await db.transaction(tx => { tx.create(PRIVATE_COLLECTION, row, { id: docId }) }, { returnDocuments: false })
     let winner: Record<string, unknown> = row
+    let winnerAt: string | undefined
     if (!result.ok || !confirmed(result.data, [{ collection: PRIVATE_COLLECTION, id: docId }], "Create")) {
       if (!result.ok && result.error.status !== 409 && !result.error.outcomeUnknown) throw new Error(wrong(result.error))
       const stored = await db.collection(PRIVATE_COLLECTION).get(docId, freshRead)
       if (!stored.ok) throw new Error(wrong(stored.error))
       if (stored.data.id !== docId) throw new Error("Unexpected private document")
       winner = stored.data.data
+      winnerAt = stored.data.updatedAt
     }
     const v = winner.v
     if (winner.ns !== ns || winner.k !== id || !v || typeof v !== "object" || Array.isArray(v)
@@ -150,7 +154,7 @@ export async function createPrivateOnce<T extends Record<string, unknown>>(ns: s
     // A remote winner can predate a local tombstone. Respect mutations made during the request.
     if (revs.get(docId) === previous && !pending.has(docId)) {
       revs.delete(docId)
-      take(docId, winner)
+      take(docId, winner, winnerAt)
     }
     return structuredClone(v) as T
   } finally {
@@ -158,15 +162,21 @@ export async function createPrivateOnce<T extends Record<string, unknown>>(ns: s
   }
 }
 
-function take(docId: string, data: Record<string, unknown>) {
+function take(docId: string, data: Record<string, unknown>, updatedAt?: string) {
   const ns = data.ns, k = data.k, v = data.v
   if (typeof ns !== "string" || typeof k !== "string" || typeof v !== "object" || v === null || Array.isArray(v)) return
   const rev = Number(data.rev ?? 0)
-  if (!Number.isSafeInteger(rev) || rev <= (revs.get(docId) ?? 0)) return
+  if (!Number.isSafeInteger(rev)) return
+  const known = revs.get(docId) ?? 0
+  if (rev <= known) {
+    if (updatedAt && rev === known && rev > 0 && !pending.has(docId)) getStorage()?.seedVersion?.(docId, rev, updatedAt)
+    return
+  }
   if (pending.has(docId)) return pending.changed(docId)
   last = Math.max(last, rev)
   revs.set(docId, rev)
   keyOfDoc.set(docId, { ns, id: k })
+  if (updatedAt) getStorage()?.seedVersion?.(docId, rev, updatedAt)
   tableMap(ns).set(k, v as Record<string, unknown>)
 }
 
@@ -202,7 +212,7 @@ export async function loadPrivate(removed?: ReadonlySet<string>) {
     if (!r.ok) throw new Error(`TerraScale does not give ${PRIVATE_COLLECTION}: ${wrong(r.error)}`)
     if (removed?.has(PRIVATE_COLLECTION + "/" + r.data.id)) continue
     unseen.delete(r.data.id)
-    if (!writing.has(r.data.id) || pending.has(r.data.id)) take(r.data.id, r.data.data)
+    if (!writing.has(r.data.id) || pending.has(r.data.id)) take(r.data.id, r.data.data, r.data.updatedAt)
   }
   for (const [docId, ref] of unseen) {
     if (keyOfDoc.get(docId) === ref && !pending.has(docId)) forget(docId)
@@ -225,7 +235,8 @@ export async function openPrivateStore() {
 }
 
 export function startPrivateWrites() {
-  if (db) pending.start(terraStorage(db))
+  const s = getStorage()
+  if (s) pending.start(s)
 }
 
 export const privateWritesPending = () => pending.size > 0 || creating > 0

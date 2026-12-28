@@ -105,6 +105,7 @@ const turn = () => new Promise<void>(resolve => setImmediate(resolve))
 byAgent.run = async (s, script, env, _, ms, recheck) => {
   const server = s.id, slow = host(server) === husk.id, id = env.ID!
   if (server === "unrelated") unexpected.push(server)
+  if (env.FAST_INVENTORY) return { ok: false, out: "", err: "unavailable" }
   if (script.includes("thread list")) {
     if (id !== project.id || !script.includes('|| exit 1')) unexpected.push("non-strict list " + id)
     if (slow) {

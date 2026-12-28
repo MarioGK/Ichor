@@ -50,9 +50,11 @@ row("leader", "[Q1][LEADER] Work", q.leader!.branch!)
 row("personal", "[Q1][T1][BUILDER] Work", "my-work")
 const loaded = task(1)
 const calls: string[] = [], unexpected: string[] = []
-let duringGit = () => {}
-let dirty = false
+let duringShow = () => {}
 let detail: Partial<Row> = {}
+let listCalls = 0, showCalls = 0, settleCalls = 0, gitProbes = 0
+let showHook: ((id: string) => Promise<void> | void) | undefined
+let settleHook: ((id: string) => { ok: boolean; out: string; err: string } | undefined) | undefined
 const ok = (out = "") => ({ ok: true, out, err: "" })
 // The previous engine only recognized saved tasks while the quest was working.
 const { collectStoreThreads, liveSnapshot, takeBackThreads } = await import("../../src/threads.ts")
@@ -66,14 +68,27 @@ assert.equal(immediate.completions.get(loaded.item.threadId)?.task, loaded.t.id,
 const { settleFinishedQuestThreads } = await import("../../src/quest-thread.ts")
 const { tellRun } = await import("../../src/engine/threads.ts")
 byAgent.run = async (_, script, env) => {
-  if (script.includes("thread list")) return ok(JSON.stringify(rows))
-  if (script.includes("echo @saved")) {
-    duringGit()
-    return dirty ? { ok: false, out: "", err: "unsaved" } : ok("@saved")
+  if (env.FAST_INVENTORY) return { ok: false, out: "", err: "unavailable" }
+  if (script.includes("thread list")) { listCalls++; return ok(JSON.stringify(rows)) }
+  if (script.includes("echo @saved") || script.includes("ls-remote") || script.includes("worktree list")) {
+    gitProbes++
+    unexpected.push(script)
+    throw Error("Open-quest settlement must not run Git probes")
   }
   const t = rows.find(r => r.threadId === env.ID)!
-  if (script.includes("thread show")) return ok(JSON.stringify({ thread: { ...t, ...detail, runCount: 1 }, messages: [] }))
+  if (script.includes("thread show")) {
+    showCalls++
+    duringShow()
+    if (showHook) await showHook(t.threadId)
+    if (!t) return { ok: false, out: "", err: "Thread not found" }
+    return ok(JSON.stringify({ thread: { ...t, ...detail, runCount: 1 }, messages: [] }))
+  }
   for (const action of ["settle", "unsettle", "send"]) if (script.includes("thread " + action)) {
+    if (action === "settle") {
+      settleCalls++
+      const override = settleHook?.(t.threadId)
+      if (override) return override
+    }
     calls.push(action + " " + t.threadId)
     if (action === "send") assert.equal(t.settled, false)
     else t.settled = action === "settle"
@@ -88,6 +103,8 @@ const pass = () => settleFinishedQuestThreads(q.id)
 assert.equal(liveSnapshot().completions.has("t1"), false)
 await pass()
 assert.deepEqual(calls, ["settle t1"])
+assert.deepEqual([gitProbes, listCalls, showCalls, settleCalls], [0, 1, 1, 1],
+  "Happy path must use 0 Git probes, 1 shared list, 1 show, and 1 settle")
 assert.equal(get("task", "t1"), loaded.t)
 save("quest", { ...q, state: "working" })
 const second = task(2)
@@ -114,7 +131,7 @@ for (const fields of [
   await pass()
 }
 save("task", t)
-for (const state of ["paused", "stuck", "planning", "asking"] as const) {
+for (const state of ["paused", "stuck", "planning"] as const) {
   save("quest", { ...q, state })
   await pass()
 }
@@ -143,20 +160,17 @@ grandchild.status = "running"
 await pass()
 grandchild.status = "completed"
 grandchild.settled = true
-dirty = true
-await pass()
-dirty = false
-duringGit = () => { save("task", { ...t, commit: "b".repeat(40), proved: "b".repeat(40) } as KeptTask) }
+duringShow = () => { save("task", { ...t, commit: "b".repeat(40), proved: "b".repeat(40) } as KeptTask) }
 await pass()
 save("task", t)
-duringGit = () => { item.branch += "-changed" }
+duringShow = () => { item.branch += "-changed" }
 await pass()
 item.branch = t.run!.branch!
-duringGit = () => {}
+duringShow = () => {}
 assert.equal(calls.length, 4)
 await pass()
 assert.equal(calls.at(-1), "settle t5")
-console.log("Changed evidence, pending work, descendants, controls and unsaved work protected until clear.")
+console.log("Changed evidence, pending work, descendants and controls protected until clear.")
 
 save("quest", { ...q, state: "working" })
 const repair: KeptTask = { ...second.t, id: "repair", n: 6, role: "repair", state: "waiting", together: true, retryRun: true }
@@ -195,5 +209,40 @@ assert.equal(calls.at(-1), "settle prior")
 save("quest", { ...reviewed, state: "push?" })
 await pass()
 assert.equal(calls.at(-1), "settle passed")
+
+// Sibling threads on the same host share 1 inventory and settle concurrently.
+const sib1 = task(7), sib2 = task(8)
+listCalls = 0
+let inFlight = 0, peak = 0
+const bothIn = Promise.withResolvers<void>()
+showHook = async id => {
+  if (id !== sib1.item.threadId && id !== sib2.item.threadId) return
+  inFlight++
+  peak = Math.max(peak, inFlight)
+  if (peak === 2) bothIn.resolve()
+  await Promise.race([bothIn.promise, Bun.sleep(500)])
+  inFlight--
+}
+await pass()
+showHook = undefined
+assert.equal(listCalls, 1, "Siblings must share one preliminary inventory")
+assert.equal(peak, 2, "Sibling threads on the same host must settle concurrently")
+assert(sib1.item.settled && sib2.item.settled)
+
+// Missing thread (gone: true from t3.settle) still verifies via ask() and stores no fake receipt.
+const missing = task(9)
+showCalls = 0
+settleHook = id => {
+  if (id !== missing.item.threadId) return
+  const idx = rows.indexOf(missing.item)
+  if (idx >= 0) rows.splice(idx, 1)
+  return { ok: false, out: "", err: "Thread not found" }
+}
+await pass()
+settleHook = undefined
+assert.equal(showCalls, 2, "Missing thread must run post-settle ask() verification")
+assert(!all("routine").some(r => r.threads?.some(x => x.thread === missing.item.threadId)),
+  "Missing thread must not record a fake restorable receipt")
+assert.equal(gitProbes, 0)
 assert.deepEqual(unexpected, [])
-console.log("The same thread reopened before repair. Take back held across another pass. No folder or branch cleanup.")
+console.log("The same thread reopened before repair. Take back held across another pass. Siblings ran concurrently. Missing thread left no fake receipt. No Git probes, folder or branch cleanup.")
