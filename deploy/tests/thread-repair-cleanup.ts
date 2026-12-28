@@ -67,12 +67,14 @@ function seed(n: number, pairs: number[][], cleaned = true) {
 }
 const events: string[] = [], settlements: string[] = [], folders: string[] = [], unexpected: string[] = []
 const ok = (out = "") => ({ ok: true, out, err: "" })
+let unavailable = false, locked = ""
 let child = "", foreign = "", race = "", changed = "", dirty = ""
 byAgent.run = async (s, script, env, _, __, recheck) => {
   if (s.id !== husk.id) unexpected.push(s.id)
   const id = env.ID!
   if (script.includes("thread list")) {
     events.push("list")
+    if (unavailable) return { ok: false, lost: true, out: "", err: "worker unavailable" }
     const list: object[] = [...rows.values()]
     if (child) list.push({ threadId: "child", parentThreadId: child, projectId: "workspace", status: "running", title: "Child" })
     return ok(JSON.stringify(list))
@@ -100,7 +102,10 @@ byAgent.run = async (s, script, env, _, __, recheck) => {
     unexpected.push("unscoped cleanup")
     return { ok: false, out: "", err: "unexpected command" }
   }
-  const r = Bun.spawnSync(["bash", "-c", script], { cwd: home, env: { ...process.env, ...env } })
+  // Hold the actual project lock in a separate file description while
+  // running the unchanged verification script.
+  const prefix = locked && locked === env.BRANCH ? 'exec 8>>"$HOME/ichor/projects/$ID.lock"\nflock -x 8\n' : ""
+  const r = Bun.spawnSync(["bash", "-c", prefix + script], { cwd: home, env: { ...process.env, ...env } })
   return { ok: r.success, out: r.stdout.toString(), err: r.stderr.toString() }
 }
 async function until(done: () => boolean, message: string) {
@@ -167,6 +172,60 @@ assert(!personal.settled)
 assert.deepEqual(unexpected, [])
 console.log("Dirty, unpushed, descendant, foreign, Take back, changed proof, changed T3 and pending launch retained", record(140).left.length)
 
+function tries(n: number) {
+  const item = record(n).left.find(x => x.kind === "thread")
+  assert(item?.kind === "thread")
+  return item.repairTries ?? 0
+}
+
+// No charge for an unavailable list. An admitted but lock-blocked probe
+// must return its reservation before a restart, without spinning.
+const busy = seed(142, [[2, 13]])
+unavailable = true
+const beforeList = events.length
+stop = watchCleanup([busy], dispatchEnd)
+await until(() => events.length > beforeList, "Missing initial inventory")
+await Bun.sleep(50)
+stop()
+assert.equal(tries(142), 0)
+assert.deepEqual(events.slice(beforeList), ["list"])
+unavailable = false
+locked = member(142, 2).branch
+stop = watchCleanup([get("quest", busy.id)!], dispatchEnd)
+await until(() => events.includes(locked + " " + commits[0]) && tries(142) === 0, "Busy lock spent a recovery attempt")
+await Bun.sleep(50)
+stop()
+assert.equal(events.filter(e => e === locked + " " + commits[0]).length, 1)
+assert(!rows.get("thread-142-2")!.settled)
+locked = ""
+stop = watchCleanup([get("quest", busy.id)!], dispatchEnd)
+await until(() => record(142).left.length === 1, "Lock release did not restore cleanup")
+stop()
+assert.deepEqual(record(142).left, [unrelated])
+assert.equal(settlements.filter(id => id === "thread-142-2").length, 1)
+console.log("Inventory loss and a real busy Git lock preserved recovery", events.slice(beforeList))
+
+// Only an old exhausted record with a pending ordinary deadline can
+// advance. A held checkout must not repeat on subsequent startups.
+const legacy = seed(143, [[2, 13], [9, 15]], false)
+dirty = member(143, 9).branch
+const exhausted = save("quest", { ...legacy, cleanup: { ...legacy.cleanup!,
+  left: legacy.cleanup!.left.map(item => item.kind === "thread" ? { ...item, repairTries: 3 } : item) } })
+stop = watchCleanup([exhausted], dispatchEnd)
+await until(() => record(143).left.length === 3 && events.includes(dirty + " " + commits[0]), "Legacy ordinary pass did not run")
+stop()
+assert.equal(tries(143), 3)
+assert.equal(record(143).next, legacy.cleanup!.next)
+assert.equal(record(143).tries, legacy.cleanup!.tries)
+assert.deepEqual(record(143).left[0], unrelated)
+assert.equal(settlements.filter(id => id === "thread-143-2").length, 1)
+const afterLegacy = events.length
+stop = watchCleanup([get("quest", legacy.id)!], dispatchEnd)
+await Bun.sleep(50)
+stop()
+assert.equal(events.length, afterLegacy)
+console.log("Early ordinary cleanup left the original deadline and capped dirty member intact", record(143))
+
 // A restart or reconnect can accelerate a retry, never replenish the budget.
 const retry = seed(141, [[2, 13]])
 dirty = member(141, 2).branch
@@ -175,6 +234,7 @@ for (let i = 1; i <= 3; i++) {
   stop = watchCleanup([get("quest", retry.id)!], dispatchEnd)
   await until(() => probes() === i, "Missing bounded attempt " + i)
   await Bun.sleep(25)
+  assert.equal(tries(141), i)
   assert.equal(probes(), i, "cleanup's own write triggered another attempt")
   stop()
 }
@@ -185,5 +245,6 @@ await Bun.sleep(50)
 stop()
 assert.equal(probes(), 3)
 assert.equal(record(141).tries, 7)
+assert.equal(tries(141), 3)
 assert.deepEqual(unexpected, [])
 console.log("Dirty checkout remained protected across restarts and worker return", probes())
