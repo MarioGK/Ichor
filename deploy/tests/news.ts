@@ -21,7 +21,10 @@
  *      returns with only the newly live quest when another goes live
  *    - Layout & touch: 0 sideways scroll, >=44px tap targets, >=4.5:1 contrast at 360/390/1440 dark & light,
  *      5 rows at 390x844 still show what follows, long unbroken names/words don't overflow
- *    - Optional `--shots FOLDER`: saves 3 proof sheets (news-phone-sheet.png, news-desktop-1440.png, news-two-devices.png)
+ *    - Optional `--shots FOLDER`: saves proof sheets (news-order-sheet.png, news-phone-sheet.png, news-desktop-1440.png, news-two-devices.png)
+ *      plus per-viewport order captures (`{before|after}-{pending|cleared}-{360|390|1440}.png`)
+ *    - Optional `--capture=before|after`: defaults to `after` (asserts Needs you before news while pending).
+ *      `before` records the old pending layout without asserting the new pending order.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
@@ -46,11 +49,21 @@ function eq<T>(actual: T, expected: T, what: string) {
 const REPO = resolve(import.meta.dir, "../..")
 
 let shotsDir: string | undefined
+let captureMode: "before" | "after" = "after"
 for (let i = 2; i < process.argv.length; i++) {
-  if (process.argv[i] === "--shots" && process.argv[i + 1]) {
+  const arg = process.argv[i]
+  if (arg === "--shots" && process.argv[i + 1]) {
     shotsDir = process.argv[++i]
-  } else if (process.argv[i]?.startsWith("--shots=")) {
-    shotsDir = process.argv[i]!.slice("--shots=".length)
+  } else if (arg?.startsWith("--shots=")) {
+    shotsDir = arg.slice("--shots=".length)
+  } else if (arg === "--capture" && process.argv[i + 1]) {
+    const val = process.argv[++i]
+    if (val !== "before" && val !== "after") throw new Error(`Invalid --capture value: ${val} (expected before or after)`)
+    captureMode = val
+  } else if (arg?.startsWith("--capture=")) {
+    const val = arg.slice("--capture=".length)
+    if (val !== "before" && val !== "after") throw new Error(`Invalid --capture value: ${val} (expected before or after)`)
+    captureMode = val
   }
 }
 if (shotsDir) mkdirSync(shotsDir, { recursive: true })
@@ -609,6 +622,7 @@ async function auditNewsPage(page: BrowserPage, label: string, width: number, he
   ]
 
   const browser = await startBrowser({ chromeBin })
+  const orderSheetTiles: { label: string; buf: Buffer; width: number; height: number }[] = []
   const phoneSheetTiles: { label: string; buf: Buffer; width: number; height: number }[] = []
   let desktop1440Buf: Buffer | undefined
   const twoDeviceTiles: { label: string; buf: Buffer; width: number; height: number }[] = []
@@ -660,7 +674,7 @@ async function auditNewsPage(page: BrowserPage, label: string, width: number, he
       }
     }
 
-    // ---- 3B. ONE (1 new quest) ----
+    // ---- 3B. ONE (1 new quest + pending decision -> cleared decision in same session) ----
     {
       const ichorOne = await startIchor({
         ownerEmail: "owner@example.com",
@@ -686,48 +700,188 @@ async function auditNewsPage(page: BrowserPage, label: string, width: number, he
         ],
       })
       try {
+        const readOrderState = async (p: BrowserPage) =>
+          p.eval<{
+            hasNeeds: boolean
+            hasNews: boolean
+            hasDir: boolean
+            newsIsFirst: boolean
+            needsBeforeNews: boolean
+            newsBeforeDir: boolean
+            visualNeedsBeforeNews: boolean
+            visualNewsBeforeDir: boolean
+            needsTop: number | null
+            needsBottom: number | null
+            newsTop: number | null
+            newsBottom: number | null
+            dirTop: number | null
+            actionVisible: boolean
+            actionUnclipped: boolean
+            actionHeight: number
+            rows: number
+            ids: string[]
+            count: string
+            tryHref: string | null
+            tryTarget: string | null
+            tryRel: string | null
+            hasSigil: boolean
+            toasts: number
+          }>(`(() => {
+            const scroller = document.querySelector(".wd-page");
+            if (scroller) scroller.scrollTop = 0;
+            const body = document.querySelector(".wd-body");
+            const needs = document.querySelector('[aria-label="Needs you across all Gods"]');
+            const card = document.querySelector("[data-news]");
+            const dir = document.querySelector('[aria-label="Gods directory"]');
+            const nr = needs ? needs.getBoundingClientRect() : null;
+            const cr = card ? card.getBoundingClientRect() : null;
+            const dr = dir ? dir.getBoundingClientRect() : null;
+            const act = needs ? needs.querySelector(".wd-need-act .gk-btn") : null;
+            const ar = act ? act.getBoundingClientRect() : null;
+            const link = card ? card.querySelector(".nw-try") : null;
+            const rowEls = card ? [...card.querySelectorAll(".nw-row")] : [];
+            const pageW = window.innerWidth;
+            return {
+              hasNeeds: Boolean(needs),
+              hasNews: Boolean(card),
+              hasDir: Boolean(dir),
+              newsIsFirst: Boolean(card && body && body.firstElementChild === card),
+              needsBeforeNews: Boolean(needs && card && (needs.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING)),
+              newsBeforeDir: Boolean(card && dir && (card.compareDocumentPosition(dir) & Node.DOCUMENT_POSITION_FOLLOWING)),
+              visualNeedsBeforeNews: Boolean(nr && cr && nr.top < cr.top && nr.bottom <= cr.top + 1),
+              visualNewsBeforeDir: Boolean(cr && dr && cr.top < dr.top && cr.bottom <= dr.top + 1),
+              needsTop: nr ? Math.round(nr.top) : null,
+              needsBottom: nr ? Math.round(nr.bottom) : null,
+              newsTop: cr ? Math.round(cr.top) : null,
+              newsBottom: cr ? Math.round(cr.bottom) : null,
+              dirTop: dr ? Math.round(dr.top) : null,
+              actionVisible: Boolean(ar && ar.width > 0 && ar.height > 0),
+              actionUnclipped: Boolean(ar && ar.height >= 43.5 && ar.left >= -1 && ar.right <= pageW + 1),
+              actionHeight: ar ? Math.round(ar.height) : 0,
+              rows: rowEls.length,
+              ids: rowEls.map(r => r.getAttribute("data-news-quest") || ""),
+              count: card?.querySelector(".nw-count")?.textContent?.trim() || "",
+              tryHref: link?.getAttribute("href") ?? null,
+              tryTarget: link?.getAttribute("target") ?? null,
+              tryRel: link?.getAttribute("rel") ?? null,
+              hasSigil: Boolean(card && card.querySelectorAll(".nw-row .gk-sigil").length === 1),
+              toasts: document.querySelectorAll(".gk-toast").length,
+            };
+          })()`)
+
+        const assertUnreadIntact = (st: Awaited<ReturnType<typeof readOrderState>>, stage: string) => {
+          eq(st.hasNews, true, `${stage}: Since you left card is visible`)
+          eq(st.hasDir, true, `${stage}: Gods directory is visible`)
+          eq(st.rows, 1, `${stage}: exactly 1 unread row`)
+          eq(JSON.stringify(st.ids), JSON.stringify(["q-one-live"]), `${stage}: same unread quest IDs`)
+          eq(st.count, "1", `${stage}: unread count badge is 1`)
+          eq(st.tryHref, "https://lantern.example", `${stage}: Try it points to clean project.live`)
+          eq(st.tryTarget, "_blank", `${stage}: Try it opens in new tab`)
+          eq(st.tryRel, "noreferrer", `${stage}: Try it has rel=noreferrer`)
+          eq(st.hasSigil, true, `${stage}: row renders quest SigilFrame`)
+          eq(st.toasts, 0, `${stage}: no delivery toast`)
+        }
+
+        const assertPendingOrder = (st: Awaited<ReturnType<typeof readOrderState>>, stage: string) => {
+          eq(st.hasNeeds, true, `${stage}: Needs you section is visible while decision is pending`)
+          eq(st.actionVisible, true, `${stage}: pending decision action button is visible`)
+          eq(st.actionUnclipped, true, `${stage}: pending decision action button is >=44px and unclipped (got ${st.actionHeight}px)`)
+          if (captureMode === "before") {
+            console.log(`[capture=before] ${stage}: needsBeforeNews=${st.needsBeforeNews}, visualNeedsBeforeNews=${st.visualNeedsBeforeNews}, needsTop=${st.needsTop}, newsTop=${st.newsTop}, dirTop=${st.dirTop}`)
+            return
+          }
+          eq(st.needsBeforeNews, true, `${stage}: Needs you must precede Since you left in DOM`)
+          eq(st.newsBeforeDir, true, `${stage}: Since you left must precede Gods directory in DOM`)
+          eq(st.visualNeedsBeforeNews, true, `${stage}: Needs you (${st.needsTop}..${st.needsBottom}) must render above Since you left (${st.newsTop}..${st.newsBottom})`)
+          eq(st.visualNewsBeforeDir, true, `${stage}: Since you left (${st.newsTop}..${st.newsBottom}) must render above Gods directory (${st.dirTop})`)
+        }
+
+        const assertClearedOrder = (st: Awaited<ReturnType<typeof readOrderState>>, stage: string) => {
+          eq(st.hasNeeds, false, `${stage}: Needs you section is absent after clearing decision`)
+          eq(st.newsIsFirst, true, `${stage}: Since you left must be first section in .wd-body after clearing`)
+          eq(st.newsBeforeDir, true, `${stage}: Since you left must precede Gods directory in DOM after clearing`)
+          eq(st.visualNewsBeforeDir, true, `${stage}: Since you left (${st.newsTop}..${st.newsBottom}) must render above Gods directory (${st.dirTop}) after clearing`)
+        }
+
+        const orderViewports = [
+          [360, 800, true],
+          [390, 844, true],
+          [1440, 900, false],
+        ] as const
+
         const page = await browser.newPage({ width: 390, height: 844, mobile: true, theme: "dark", isolated: true })
         await page.goto(`${ichorOne.url}/open/${encodeURIComponent(ichorOne.key)}`)
         await page.waitFor(`document.querySelector("[data-news]")`, "All Gods shows Since you left (one)")
         await Bun.sleep(150)
 
-        const oneInfo = await page.eval<{
-          rows: number
-          count: string
-          tryHref: string | null
-          tryTarget: string | null
-          tryRel: string | null
-          aboveNeeds: boolean
-          hasSigil: boolean
-          toasts: number
-        }>(`(() => {
-          const card = document.querySelector("[data-news]");
-          const needs = document.querySelector('[aria-label="Needs you across all Gods"]');
-          const link = card.querySelector(".nw-try");
-          return {
-            rows: card.querySelectorAll(".nw-row").length,
-            count: card.querySelector(".nw-count")?.textContent?.trim() || "",
-            tryHref: link?.getAttribute("href") ?? null,
-            tryTarget: link?.getAttribute("target") ?? null,
-            tryRel: link?.getAttribute("rel") ?? null,
-            aboveNeeds: Boolean(needs && (card.compareDocumentPosition(needs) & Node.DOCUMENT_POSITION_FOLLOWING)),
-            hasSigil: card.querySelectorAll(".nw-row .gk-sigil").length === 1,
-            toasts: document.querySelectorAll(".gk-toast").length,
-          };
-        })()`)
-        eq(oneInfo.rows, 1, "one: exactly 1 row")
-        eq(oneInfo.count, "1", "one: count badge is 1")
-        eq(oneInfo.tryHref, "https://lantern.example", "one: Try it points to clean project.live")
-        eq(oneInfo.tryTarget, "_blank", "one: Try it opens in new tab")
-        eq(oneInfo.tryRel, "noreferrer", "one: Try it has rel=noreferrer")
-        eq(oneInfo.aboveNeeds, true, "one: card is above Needs you")
-        eq(oneInfo.hasSigil, true, "one: row renders quest SigilFrame")
-        eq(oneInfo.toasts, 0, "one: no delivery toast on coming back")
+        const markBefore = readUserDoc(ichorOne, "owner")?.looked?.[NEWS_KEY]
+        eq(markBefore, BASE_MARK, "one: initial stored looked.news matches BASE_MARK")
 
+        // Pending decision + unread release across 360, 390, 1440
+        for (const [w, h, mobile] of orderViewports) {
+          await page.setViewport({ width: w, height: h, mobile, theme: "dark" })
+          await Bun.sleep(100)
+          const st = await readOrderState(page)
+          assertUnreadIntact(st, `one-pending-${w}`)
+          assertPendingOrder(st, `one-pending-${w}`)
+          if (shotsDir) {
+            const buf = await captureBuf(page)
+            writeFileSync(join(shotsDir, `${captureMode}-pending-${w}.png`), buf)
+            orderSheetTiles.push({ label: `${captureMode} · pending · ${w}px`, buf, width: w, height: h })
+          }
+        }
+
+        await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
+        await Bun.sleep(80)
         for (const [w, h, theme] of [[360, 800, "dark"], [360, 800, "light"], [390, 844, "dark"], [390, 844, "light"]] as const) {
           await auditNewsPage(page, `one-${w}-${theme}`, w, h, true, theme)
           if (shotsDir) phoneSheetTiles.push({ label: `One · ${w}px ${theme}`, buf: await captureBuf(page), width: w, height: h })
         }
+
+        // Clear q-asking-need via isolated fixture update (stopped, no work started) in the SAME browser session
+        ichorOne.seed([
+          {
+            kind: "quest",
+            doc: {
+              ...askingQuest.doc,
+              state: "stopped",
+              ended: ago(10),
+            },
+          },
+        ])
+        await ichorOne.restart()
+        await page.waitFor(
+          `!document.body.innerText.includes("No connection") && !document.querySelector('[aria-label="Needs you across all Gods"]') && Boolean(document.querySelector("[data-news]"))`,
+          "one: Needs you cleared in same session while Since you left remains visible",
+        )
+        await page.eval(`document.querySelector('[aria-label="Dismiss error"]')?.click()`)
+        await Bun.sleep(150)
+
+        eq(readUserDoc(ichorOne, "owner")?.looked?.[NEWS_KEY], markBefore, "one: clearing decision must not change stored looked.news")
+        eq(readUserDoc(ichorOne, "ts-owner")?.looked?.[NEWS_KEY], undefined, "one: clearing decision must not write looked.news for ts-owner")
+
+        for (const [w, h, mobile] of orderViewports) {
+          await page.setViewport({ width: w, height: h, mobile, theme: "dark" })
+          await Bun.sleep(100)
+          const st = await readOrderState(page)
+          assertUnreadIntact(st, `one-cleared-${w}`)
+          assertClearedOrder(st, `one-cleared-${w}`)
+          if (shotsDir) {
+            const buf = await captureBuf(page)
+            writeFileSync(join(shotsDir, `${captureMode}-cleared-${w}.png`), buf)
+            orderSheetTiles.push({ label: `${captureMode} · cleared · ${w}px`, buf, width: w, height: h })
+          }
+        }
+
+        // Reload persists cleared order, same unread IDs/count, and unchanged stored looked.news
+        await page.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
+        await page.reload()
+        await page.waitFor(`document.querySelector("[data-news]")`, "one: reloaded All Gods shows Since you left")
+        await Bun.sleep(150)
+        const afterReload = await readOrderState(page)
+        assertUnreadIntact(afterReload, "one-reloaded-390")
+        assertClearedOrder(afterReload, "one-reloaded-390")
+        eq(readUserDoc(ichorOne, "owner")?.looked?.[NEWS_KEY], markBefore, "one: stored looked.news stays unchanged after reload")
 
         // Tapping row opens the quest page
         await page.eval(`document.querySelector(".nw-row-main").click()`)
@@ -1047,8 +1201,15 @@ async function auditNewsPage(page: BrowserPage, label: string, width: number, he
       }
     }
 
-    // Write the 3 proof sheets when --shots was passed
+    // Write the proof sheets when --shots was passed
     if (shotsDir) {
+      if (orderSheetTiles.length > 0) {
+        await composeSheet(browser, join(shotsDir, "news-order-sheet.png"), {
+          cols: 3,
+          title: `All Gods order (${captureMode}) — pending decision and cleared decision at 360px, 390px and 1440px`,
+          tiles: orderSheetTiles,
+        })
+      }
       await composeSheet(browser, join(shotsDir, "news-phone-sheet.png"), {
         cols: 4,
         title: "Since you left — None, One, Long sentences, Thirty at 360px and 390px",
@@ -1062,7 +1223,7 @@ async function auditNewsPage(page: BrowserPage, label: string, width: number, he
         title: "Since you left — Two devices (owner + ts-owner) before and after Got it",
         tiles: twoDeviceTiles,
       })
-      console.log(`Wrote 3 proof pictures to ${shotsDir}`)
+      console.log(`Wrote proof sheets and ${captureMode} order captures to ${shotsDir}`)
     }
   } finally {
     await browser.close()
