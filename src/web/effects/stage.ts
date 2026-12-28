@@ -31,7 +31,7 @@ subscribePrefs(() => {
 class Stage implements StageView {
   readonly name: MomentName
   readonly scene: Scene
-  readonly place: Place
+  place: Place
   readonly detail: MomentDetail
   readonly showWords: boolean
   readonly light: boolean
@@ -152,6 +152,12 @@ class Stage implements StageView {
     }
     if (this.look(el)) return true
     this.seenAt = undefined
+    // A delivered card can glide below the fold. Continue the same scene
+    // where a delivery with no visible card would have started.
+    if (this.name === "delivered" && !this.place.middle && !this.place.sample) {
+      this.place = middlePlace()
+      return this.look(this.place.find())
+    }
     return false
   }
 
@@ -904,6 +910,11 @@ export function triggerMoment(detail: MomentDetail) {
   if (detail.name === "delivered" && detail.questId && (detail.count ?? 1) === 1 && questElement(detail.questId)?.matches(".gq-page")) detail = { ...detail, name: "live" }
   enqueue(detail)
   pump()
+}
+
+/** A motion selected on the Effects page replaces its preview, never a real quest update. */
+export function stopSample(plate: HTMLElement | null) {
+  if (plate) for (const scene of scenes) if (scene.detail.sample === plate) scene.end(true)
 }
 
 /** Immediately plays a moment on the plate of the Effects page, cancelling any previous effect. Says how long it takes in milliseconds. */

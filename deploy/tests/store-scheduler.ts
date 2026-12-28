@@ -154,6 +154,53 @@ for (const committed of [true, false]) {
 }
 
 {
+  // Local edits arrive faster than recovery reads. Keep making progress
+  // without releasing the barrier for edits made during the guarded send.
+  const effects: [number, string | null | undefined][] = []
+  let remote: ReturnType<typeof stored> | null = null
+  const { queue, advance, health } = fixture({
+    async read(row) {
+      queue.enqueue(put("busy", row.rev + 1))
+      queue.enqueue(put("busy", row.rev + 2))
+      return { value: remote }
+    },
+    async send([row], guard) {
+      effects.push([row!.rev, guard])
+      if (row!.rev === 1) return reset
+      remote = stored(row!)
+      if (row!.rev === 3) queue.enqueue(put("busy", 4))
+      return undefined
+    },
+  })
+  queue.enqueue(put("busy"))
+  await advance(1000)
+  assert.deepEqual(effects, [[1, undefined], [3, null], [6, "version-3"]])
+  assert.equal(queue.size, 0)
+  assert.deepEqual(health, [true, false])
+}
+
+{
+  const adopted: number[] = []
+  let reads = 0, sends = 0
+  const { queue, advance } = fixture({
+    async read() {
+      if (++reads === 1) {
+        queue.enqueue({ ...put("edited", 2), newer: data => adopted.push(Number(data.rev)) })
+        queue.changed("edited")
+        return { value: null }
+      }
+      return { value: stored(put("edited", 9)) }
+    },
+    async send() { sends++; return reset },
+  })
+  queue.enqueue(put("edited"))
+  await advance(1000)
+  assert.equal(sends, 1, "a remote change invalidates the overlapping read despite local edits")
+  assert.deepEqual(adopted, [9])
+  assert.equal(queue.size, 0)
+}
+
+{
   const read = Promise.withResolvers<void>()
   const effects: [number, string | null | undefined][] = []
   const { queue, advance } = fixture({

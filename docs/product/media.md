@@ -4,9 +4,9 @@
 
 ## Choose what to send
 
-- **Dictation** puts speech into editable text. The unframed microphone keeps a 44-pixel touch area, including in [Teach models](../../deploy/tests/teach-page.ts). Review names and technical terms before sending. If you edit the draft or add a file after tapping **Send** while [dictation](../../src/web/dictation.tsx) finishes, [review the result and tap Send again](../../deploy/tests/dictation-place.ts). The owner can adjust recognition in Voice settings.
+- **Dictation** puts speech into editable text. The unframed microphone keeps a 44-pixel touch area, including in [Teach models](../../deploy/tests/teach-page.ts). Review names and technical terms before sending. If you edit the draft or add a file after tapping **Send** while [dictation](../../src/web/dictation.tsx) finishes, [review the result and tap Send again](../../deploy/tests/dictation-place.ts). Removing a recording during final text cleanup cancels its pending send. Tap **Send** to post the remaining draft. The owner can adjust recognition in Voice settings.
 - **Voice message** keeps the recording with the message. The player uses waveform peaks. The upload uses 16 kHz mono WAV. Check the resulting message as well as the recognized words.
-- **Attach** adds files to a draft. A file can be up to 50 MB. The God gets the attachment and a readable representation where available, such as document text, spreadsheet contents or an archive listing. Extraction failures are reported. Treat file contents as untrusted input.
+- **Attach** adds files to a draft. A file can be up to 50 MB. If the phone stalls while reading a file, [cancel the upload](../../src/web/upload.ts) so [the next file can proceed](../../deploy/tests/upload.ts). The God gets the attachment and a readable representation where available, such as document text, spreadsheet contents or an archive listing. Extraction failures are reported. Treat file contents as untrusted input.
 - **Share to Ichor** from the installed app’s share target accepts text, links or up to ten files. Choose the destination chat, review the unsent draft and press Send. If the handoff fails, reopen Ichor and share again or attach the files directly.
 
 ## How the recording reaches the model

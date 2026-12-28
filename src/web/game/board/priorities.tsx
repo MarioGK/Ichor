@@ -67,8 +67,9 @@ export function importantQuests(
   },
 ): PriorityQuestEntry[] {
   const limit = opts?.limit ?? 3
-  const projectQuests = quests.filter(q => q.project === project.id && q.state !== "delivered" && q.state !== "stopped")
-  if (!projectQuests.length || limit <= 0) return []
+  const projectQuests = quests.filter(q => q.project === project.id)
+  const openQuests = projectQuests.filter(q => q.state !== "delivered" && q.state !== "stopped")
+  if (!openQuests.length || limit <= 0) return []
 
   const tasksByQuest = new Map<string, Task[]>()
   for (const t of tasks) {
@@ -85,7 +86,7 @@ export function importantQuests(
   const projectUsual = usual(projectQuests, [...tasks], project.id, { live: !!project.live })
   const projectEtaModel = etaModel(projectQuests, [...tasks], project.id, tasksByQuest, { now })
 
-  const ranked = projectQuests.map(q => {
+  const ranked = openQuests.map(q => {
     const qTasks = tasksByQuest.get(q.id) ?? []
     const hasQuestion = !project.archived && (
       shownQuestions(q, now).length > 0
@@ -196,7 +197,9 @@ function PriorityTodos({ project, todos, quests, connected, me }: PriorityTodoPr
           All <Icon name="next" size={14} />
         </Button>
       </header>
-      <p className="gb-priority-scope">Private to this workspace · Separate from God follow-ups in chat</p>
+      <p className="gb-priority-scope">
+        Private to this workspace{!project.archived && " · The God picks up new to-dos when free."}
+      </p>
       {project.archived ? (
         <p role="status">Archived · Read only</p>
       ) : full ? (
@@ -294,7 +297,7 @@ export function WorkspacePrioritiesView({
           key={`${me.id}:${project.id}`}
           project={project}
           todos={todos}
-          quests={[...quests]}
+          quests={quests.filter(q => q.project === project.id)}
           connected={connected}
           me={me}
         />
