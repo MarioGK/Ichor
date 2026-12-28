@@ -108,7 +108,7 @@ export async function retiredSibling(f: Fixture) {
   await confirmWrite("task", t.id)
   assert.equal(get("server", s.id), undefined)
   await snapshot(f, "retired", history)
-  for (const stage of ["cancel", "dispatch", "gap", "crash", "pending", "uncertain", "reject"]) {
+  for (const stage of ["cancel", "dispatch", "gap", "capped", "crash", "pending", "uncertain", "reject"]) {
     execFileSync(process.execPath, [import.meta.path, "--retired", stage], {
       stdio: "inherit", env: { ...process.env, ICHOR_HOME: home, T3CODE_HOME: home, ICHOR_TEST: "1" },
     })
@@ -123,7 +123,8 @@ async function restart(stage: string) {
   delete process.env.TS_KEY_FILE
   type Data = Awaited<ReturnType<typeof snapshot>>
   const load = (name: string): Data => JSON.parse(readFileSync(join(home, name), "utf8"))
-  const data = load(stage === "cancel" ? "retired" : stage === "pending" ? "intent" : "cancelled")
+  const data = load(stage === "cancel" ? "retired" : stage === "pending" ? "intent"
+    : stage === "capped" ? "exhausted" : "cancelled")
   const { f, project, quest, tasks, servers } = data
   const { rental, destination, tip, head, savedRef, builderRef, questRef, rightRef } = f
   assert.equal(home, f.home)
@@ -260,6 +261,10 @@ async function restart(stage: string) {
   })
   spyOn(t3, "start").mockImplementation(async (server, _, x) => {
     if (server.id === rental.id) contacts++
+    // The third cancellation and the third charge are different events.
+    // Lose the next preflight lookup before beforeSubmit, then let the
+    // ordinary negative lookup recovery account for it on the next tick.
+    if (stage === "gap" && reasons.length === 1) throw new t3.WorkerStartUnknown()
     checks++
     try { await x.beforeSubmit!() }
     catch (e) {
@@ -288,13 +293,13 @@ async function restart(stage: string) {
     assert.equal(contacts, 0)
     assert.equal(wanted.has(rental.rented!.instance), false)
   }
-  const unsent = () => {
+  const unsent = (count = repairs.count) => {
     assert.equal(sends, 0)
     assert.equal(read().state, "waiting")
     assert.equal(read().tries, 0)
     assert.equal(read().run, undefined)
     assert.equal(begun(), 0)
-    assert.deepEqual(read().workerRepairs, repairs)
+    assert.deepEqual(read().workerRepairs, { ...repairs, count })
     assert.deepEqual(read().parked, detached.parked)
     preserved()
   }
@@ -317,6 +322,21 @@ async function restart(stage: string) {
     return
   }
   const advertised = remote("show-ref")
+  if (stage === "capped") {
+    unsent(3)
+    await race()
+    await tick()
+    const reason = taskWaits.get("repair")?.wait
+    assert.equal(reason, "Automatic recovery stopped after three attempts. Saved work could not be verified.")
+    assert.equal(current().state, "working")
+    assert.equal(read().workerStart, undefined)
+    assert.equal(checks + intents + probes + replays, 0)
+    assert.equal(remote("show-ref"), advertised)
+    unsent(3)
+    console.log("After restart:", reason, "count", read().workerRepairs!.count, "tries", read().tries,
+      "begun", begun(), "workerStart", !!read().workerStart, "sends", sends)
+    return
+  }
   unsent()
   if (stage === "gap") {
     await tick()
@@ -328,7 +348,21 @@ async function restart(stage: string) {
     assert.equal(read().workerStart, undefined)
     assert.deepEqual(reasons, ["Check retained database history for gaps, omitted documents or a restore."])
     unsent()
-    console.log("Revoked join and usage retained, no history:", reasons[0], "sends", sends)
+    const cancellations = new Set(history.filter(e => e.collection === "tasks" && e.documentId === "repair")
+      .map(e => e.document?.data.siblingCancelled).filter(Boolean))
+    assert.equal(cancellations.size, 3)
+    console.log("Third cancellation, revoked join and usage retained, no history:", reasons[0], "sends", sends)
+    await tick()
+    assert.equal(read().workerStart?.phase, "lookup")
+    assert.equal(read().workerStart?.key, repairs.key)
+    unsent(2)
+    await tick()
+    assert.equal(probes, 1)
+    assert.equal(read().workerStart, undefined)
+    assert.equal(intents, 1)
+    assert.equal(remote("show-ref"), advertised)
+    unsent(3)
+    await snapshot(f, "exhausted", history)
     return
   }
   if (stage === "uncertain") {
