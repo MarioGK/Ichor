@@ -32,15 +32,24 @@ async function eventually(label: string, observed: () => unknown) {
 
 async function tap(page: PageHandle, el: string) {
   await page.waitFor(`(()=>{const e=${el};return e && !e.disabled && e.getClientRects().length})()`, el, 12000)
-  await page.eval(`(${el}).scrollIntoView({block:'center',behavior:'instant'})`)
-  await Bun.sleep(150)
-  const [x, y, mobile] = await page.eval<[number, number, boolean]>(`(()=>{
-    const e=${el}, r=e.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2
-    if(!e.contains(document.elementFromPoint(x,y))) throw Error('Covered: '+e.outerHTML.slice(0,160))
-    return [Math.round(x), Math.round(y), innerWidth<600]
+  // Chat may restore its scroll anchor during reflow. Retry positioning only, never the tap.
+  const point = () => page.eval<[number, number, boolean, boolean]>(`(()=>{
+    const e=${el}, r=e.getBoundingClientRect()
+    const x=Math.round(r.x+r.width/2), y=Math.round(r.y+r.height/2)
+    return [x,y,innerWidth<600,!e.disabled && e.contains(document.elementFromPoint(x,y))]
   })()`)
-  if (mobile) await page.touchTap!(x, y)
-  else await page.eval(`(()=>{const e=${el};e.focus({preventScroll:true});e.click()})()`)
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await page.eval(`(${el}).scrollIntoView({block:'center',behavior:'instant'})`)
+    await Bun.sleep(75)
+    const start = await point()
+    await Bun.sleep(75)
+    const [x, y, mobile, clear] = await point()
+    if (!clear || !start[3] || x !== start[0] || y !== start[1]) continue
+    if (mobile) await page.touchTap!(x, y)
+    else await page.eval(`(()=>{const e=${el};e.focus({preventScroll:true});e.click()})()`)
+    return
+  }
+  throw Error("Covered or moving tap target: " + el)
 }
 
 async function fill(page: PageHandle, field: string, text: string) {
@@ -214,19 +223,28 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
         // hello reconciliation, outbox replay and server acknowledgement.
         await page.eval(`(()=>{
           const send=WebSocket.prototype.send
+          let dropped
           WebSocket.prototype.send=function(raw) {
-            const frame=JSON.parse(raw)
+            const frame=typeof raw==='string' && raw.startsWith('{') ? JSON.parse(raw) : {}
             if(frame.order==='say' && frame.re?.message===${json(target!.id)}) {
+              if(!dropped) {
+                dropped=this
+                window.interrupted=frame.id
+                this.close()
+                return
+              }
               WebSocket.prototype.send=send
-              window.interrupted=frame.id
-              this.close()
-              return
+              window.replayed=this!==dropped && frame.id===window.interrupted
             }
             return send.call(this,raw)
           }
         })()`)
       }
       await tap(page, last)
+      if (i === 0) {
+        await page.waitFor("window.interrupted", "first chat tap interrupted the outgoing reply")
+        await page.waitFor("window.replayed", "same reply replayed on a new socket")
+      }
     }
     if (plan) {
       await eventually("private continuation", () => planFor()?.turns[1]?.reply?.text === "Private continuation")
