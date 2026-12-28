@@ -74,6 +74,16 @@ If a wish went to the wrong God, choose [**Reject quest**](quests.md) on the pla
 
 In Notifications, enable Web Push per device, choose whether to hear about delivery and set quiet hours. The switch turns on when the browser and Ichor confirm. A [temporary subscription failure](../../deploy/tests/notify-subscription.ts) retries once. Choose **Try again** to reconnect. If an embedded browser cannot connect, open Ichor in a full browser. On iPhone, open it in Safari, use **Share** then **Add to Home Screen**, and open the new icon. Member alerts are scoped to their wishes, questions, mentions and replies. Unread chat and pending decisions have separate meanings.
 
+### Preview Try again
+
+On a stuck quest, the global owner and workspace members can choose **Try again**. On a stopped quest, only the global owner or the person who made the wish can retry. A quest taken back needs repair instructions. The [access rules](../../src/rights.ts) still apply.
+
+Open **Try again** to see what stays saved, what will run again and what must wait. Opening or cancelling starts nothing and uses no recovery attempt. For example, a finished task keeps its result and commit. A failed task can resume from saved edits. Its dependent tasks wait until it finishes. A worker already writing keeps its thread, open questions and unsent replies. Check the preview for questions that will close when their step restarts.
+
+An unknown extra cost means Ichor has no reliable amount. **$0** means no additional cost is expected for the indicated step. Confirm only after reviewing the current work. If it changes, reopen the quest for a fresh preview. A retry grants no spending approval and leaves the three-attempt limit on automatic repairs in place.
+
+The owner approved this preview and its [delivery guidance](delivery.md#release) on 27 December 2026. Compare the [preview](../../src/engine/retry-preview.ts) with [recovery](../../src/engine/again.ts) and the [isolated worker and decision checks](../../deploy/tests/retry-preview-recovery.ts).
+
 ### Read a past decision
 
 In [Search → Decisions](navigation.md#find-a-past-decision), a verified answer shows who answered and when the server accepted it. Each verified correction has its own acceptance time. Automatic answers belong to the God. If an older answer lacks verified attribution, the person is unknown. A reason is unavailable unless the record gives one. A suggested reply’s explanation cannot tell you why someone chose it.

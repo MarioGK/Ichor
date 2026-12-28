@@ -132,6 +132,10 @@ export function InboxDecision({ need, draftKey, quest, project, since, connected
 
   const runMove = (id: string, what: string, text?: string) => {
     if (!quest || !connected) return
+    if (what === "again") {
+      act(quest.id, what, text)
+      return
+    }
     setBusyId(id)
     if (!act(quest.id, what, text)) setBusyId(undefined)
   }
