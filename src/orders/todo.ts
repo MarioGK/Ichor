@@ -1,7 +1,7 @@
-/** Orders of the page: todo. */
+import { no } from "../asked.ts"
 import type { Orders } from "../orders.ts"
-import { setOwnerTodo } from "../todos.ts"
 
+// Older pages can still send this order. Reject it before reading any item.
 export const orders = {
-  todo(x) { setOwnerTodo(x) },
+  todo() { no("Only the God can change the to-do list. Ask in chat.") },
 } satisfies Orders

@@ -33,7 +33,7 @@ import { rentedName } from "./rent-models.ts"
 export { DROP_PARKED, park, parkedRef, PICKUP } from "./park.ts"
 
 const T3 = `T3=t3
-v=$(sed -n 's/.*"serverVersion":"\\([^"]*\\)".*/\\1/p' "\${T3CODE_HOME:-$HOME/.t3}/userdata/server-runtime.json" 2>/dev/null)
+v=$(sed -n 's/.*"serverVersion"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' "\${T3CODE_HOME:-$HOME/.t3}/userdata/server-runtime.json" 2>/dev/null)
 [ -n "$v" ] && [ -x "\${T3CODE_HOME:-$HOME/.t3}/runtime/versions/$v/t3" ] && T3="\${T3CODE_HOME:-$HOME/.t3}/runtime/versions/$v/t3"
 `
 export const cli = (s: Server, script: string, env: Record<string, string>, input = "", ms = 60_000) =>
@@ -48,9 +48,22 @@ const MOST = 120_000
 const fits = (text: string) => { if (text.length > MOST) throw new Error(`The message has ${text.length} characters, and an agent takes at most ${MOST}.`) }
 
 /** Errors that are likely gone a moment later. */
-const passing = /took too long|timed? ?out|ssh:|mux_client|kex_exchange|connection (refused|reset|closed)|broken pipe|econn|not running|could not (reach|resolve)|database is locked|temporar|early eof|unable to access|index\.lock/i
+export const passing = /took too long|timed? ?out|ssh:|mux_client|kex_exchange|connection (refused|reset|closed)|broken pipe|econn|not running|could not (reach|resolve)|sqlite_busy|database (?:table )?is locked|the ichor agent there is not connected|temporar|early eof|unable to access|index\.lock/i
 const said = (r: Ran) => `${r.err}\n${r.out}`.trim()
-const short = (r: Ran) => (r.err || r.out).trim().slice(0, 300) || "no word from it"
+const SHELL_NOISE = /(?:inappropriate ioctl for device|no job control in this shell|ttyname failed|setlocale|warning:.*locale|\.(?:bash_)?profile|\.bashrc|\/etc\/profile)/i
+const OUT_ERROR = /(?:^|\n)\s*(?:@err\b|error:|[^\n]*["']error["']\s*:)/i
+export const short = (r: Ran) => {
+  const err = r.err.trim(), out = r.out.trim()
+  if (!err) return out.slice(0, 300) || "no word from it"
+  if (!out) return err.slice(0, 300)
+  // Don't let harmless login-shell warnings on stderr hide a real error on stdout.
+  const errLines = err.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+  if (errLines.every(l => SHELL_NOISE.test(l))) {
+    const m = OUT_ERROR.exec(out)
+    if (m) return (out.length > 300 ? out.slice(m.index).trim() : out).slice(0, 300)
+  }
+  return err.slice(0, 300)
+}
 
 function serverModel(s: Server, model: string) {
   return (s.rented || s.proxied ? rentedName(model)?.model : undefined) ?? model
@@ -359,7 +372,7 @@ async function show(s: Server, thread: string, messages = 0, ms = 25_000, strict
   const command = `"$T3" thread show "$ID" --messages "$N" --json`
   const env: Record<string, string> = { ID: thread, N: `${messages}` }
   if (observe) env.PROVIDER_SIGNAL = await providerScript() + "\ndirect_signal(os.environ['ID'])"
-  const r = await cli(s, observe ? `${command} && { python3 -I -c "$PROVIDER_SIGNAL" 2>/dev/null || :; }` : command, env, "", ms)
+  const r = await cli(s, observe ? `${command} && { "\${ICHOR_PYTHON:-python3}" -I -c "$PROVIDER_SIGNAL" 2>/dev/null || :; }` : command, env, "", ms)
   const marker = "\nICHOR_PROVIDER="
   const split = observe ? r.out.lastIndexOf(marker) : -1
   const d = read(split < 0 ? r.out : r.out.slice(0, split)) as ThreadShown | undefined
@@ -502,14 +515,14 @@ export function endedWorker(t: ShownThread) {
 }
 
 async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: number, routine: boolean): Promise<Run | null | undefined> {
-  const left = () => Math.max(1, deadline - Date.now())
+  const left = () => Math.max(3_000, deadline - Date.now())
   if (routine) {
     if (s.rented || !(x.title.startsWith("[GOD] ") ? forGods(s) : allowed(p, s))) return
     if (!supportedRoutineModel(x.model) || serverModel(s, x.model) !== x.model) return
   } else if (!worker(s) || (s.rented?.project && s.rented.project !== p.id)) return
   // A lookup may outlive the rental. A command after sleep requests a paid wake.
   const awake = () => !s.rented || (get("server", s.id)?.rented ?? s.rented).state === "awake"
-  if (!awake()) return
+  if (!awake() || deadline - Date.now() < 500) return
   const list = await workerList(s, p, left(), x.repo)
   if (!list || Date.now() >= deadline) return
   const candidates: Listed[] = []
@@ -529,7 +542,7 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
   if (!candidates.length) return null
   let match: ShownThread | undefined
   for (const row of candidates) {
-    if (Date.now() >= deadline || !awake()) return
+    if (deadline - Date.now() < 500 || !awake()) return
     const d = await show(s, row.threadId, !routine && row.settled ? 1 : 0, left(), true)
     if (!("thread" in d) || Date.now() >= deadline) return
     const t = d.thread
@@ -547,7 +560,7 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
     match = { ...t, link: t.link || row.link || "" }
   }
   if (!match) return null
-  if (!match.threadId || typeof match.link !== "string" || !awake()) return
+  if (!match.threadId || typeof match.link !== "string" || !awake() || deadline - Date.now() < 500) return
   const id = match.threadId
   const cfg = await cli(s, `"$T3" thread configure "$ID" --json`, { ID: id }, "", left())
   const value = cfg.ok && !cfg.lost ? read(cfg.out) : undefined
@@ -588,15 +601,17 @@ async function readWorker(s: Server, p: Project, x: WorkerIdentity, deadline: nu
 /** A thread with this title on this branch: the start of an earlier try that did get through. */
 async function started(s: Server, p: Project, name: string, branch: string, skip?: string,
   expected?: { provider: string; name: string }, deadline?: number, repo?: string) {
-  const left = () => deadline ? Math.max(1, Math.min(5_000, deadline - Date.now())) : undefined
+  const left = () => deadline ? Math.max(3_000, Math.min(5_000, deadline - Date.now())) : undefined
+  if (deadline && deadline - Date.now() < 500) return
   const list = await titled(s, p, name, left(), repo)
   if (!list) return undefined
   for (const t of list.filter(t => t.threadId !== skip).slice(0, 5)) {
-    if (deadline && Date.now() >= deadline) return
+    if (deadline && deadline - Date.now() < 500) return
     const d = await show(s, t.threadId, 0, left())
     if (!("thread" in d)) return undefined
     if (d.thread.branch !== branch && (deadline || d.thread.branch || d.thread.status !== "preparing")) continue
     if (expected) {
+      if (deadline && deadline - Date.now() < 500) return
       const cfg = await cli(s, `"$T3" thread configure "$ID" --json`, { ID: t.threadId }, "", left())
       const value = cfg.ok ? read(cfg.out) : undefined
       if (!value) return undefined
@@ -1272,7 +1287,7 @@ function audioFailure(tag: string) {
   return new AudioUnavailable("The server could not upload the audio message.")
 }
 
-async function runMcpSound(s: Server, env: Record<string, string>, payload: Record<string, unknown>, ms = 180_000): Promise<McpSoundResult> {
+export async function runMcpSound(s: Server, env: Record<string, string>, payload: Record<string, unknown>, ms = 180_000): Promise<McpSoundResult> {
   const fullEnv = s.ssh ? env : { ICHOR_RT: process.execPath, ...env }
   const r = await cli(s, MCP_SOUND_SCRIPT, fullEnv, JSON.stringify(payload), ms)
   if (payload.mode === "launch" && !r.ok && !r.lost && r.notStarted)
@@ -1297,9 +1312,12 @@ async function runMcpSound(s: Server, env: Record<string, string>, payload: Reco
   if (refusal?.startsWith("limit ")) throw new AgentFailure(refusal.slice(6) + " usage limit reached")
   const errTag = /^@err ([a-z]+)(?: [0-9]{3})?$/.exec(r.out.trim())?.[1] ?? ""
   const preSend = ["rejected", "tmp", "nort", "auth", "url", "init", "noproject", "missing", "prepare", "upload"].includes(errTag)
+  const unknownErr = payload.mode === "interrupt" ? "Interruption outcome is unknown."
+    : payload.mode === "status" ? "Status check failed."
+    : "Sound delivery is unknown."
   return {
     ok: false,
-    err: preSend ? `sound ${errTag}` : "Sound delivery is unknown.",
+    err: preSend ? `sound ${errTag}` : unknownErr,
     preSend,
     noProject: errTag === "noproject",
   }
@@ -1781,7 +1799,9 @@ async function reconcileSend(s: Server, r: Run, prior: ThreadShown, text: string
   const previous = Array.isArray(prior.messages) ? prior.messages.filter(matches) : []
   const before = prior.thread.runCount
   await reconcileSound(clientRequestId, async deadline => {
-    const seen = await show(s, r.thread, 12, Math.max(1, Math.min(5_000, deadline - Date.now())))
+    const remaining = deadline - Date.now()
+    if (remaining < 500) return
+    const seen = await show(s, r.thread, 12, Math.max(3_000, Math.min(5_000, remaining)))
     if (!("thread" in seen) || (prior.thread.branch && prior.thread.branch !== seen.thread.branch)) return
     const { curPending, curQIds } = pendingInfo(prior.thread)
     if (didArrive(seen.thread, undefined, curPending, curQIds)) return true
@@ -2059,6 +2079,9 @@ function reviewEnded(t: ShownThread, id: string) {
     && !t.queuedMessageCount && !t.pendingMessageCount && !t.queuedMessages?.length && !t.pendingMessages?.length
 }
 
+const reviewInterruptDenied = new Set<string>()
+const REVIEW_DENIED_MAX = 512
+
 /** Retire a review without sending another turn to its provider. */
 export async function retireReview(r: Run): Promise<void> {
   try {
@@ -2069,8 +2092,17 @@ export async function retireReview(r: Run): Promise<void> {
     if (!reviewEnded(before.thread, r.thread)) {
       // An idle thread with queued work, or a turn of uncertain ownership, stays with quest cleanup.
       if (!before.thread.activeRunId) return
+      const deniedKey = `${r.server}:${r.thread}:${before.thread.activeRunId}`
+      if (reviewInterruptDenied.has(deniedKey)) return
       const interrupted = await interruptWriter(server, r.thread, before.thread.activeRunId)
       if (interrupted.state !== "requested") {
+        if (interrupted.state === "denied" && interrupted.reason?.startsWith("runtime_mode_escalation_denied")) {
+          if (reviewInterruptDenied.size >= REVIEW_DENIED_MAX) {
+            const oldest = reviewInterruptDenied.values().next().value
+            if (oldest !== undefined) reviewInterruptDenied.delete(oldest)
+          }
+          reviewInterruptDenied.add(deniedKey)
+        }
         console.warn("Review cleanup deferred:", interrupted.reason ?? "Interruption unconfirmed.")
         return
       }
@@ -2179,9 +2211,38 @@ export async function stop(r: Run, onSettled?: (res: Settled) => void): Promise<
   })()
 }
 
-/** The JSON that a command printed, also when the login shell said something before it. */
-function read(text: string, open = "{"): any {
+function jsonBlockEnd(text: string, start: number, open: string, close: string): number {
+  let depth = 0, inString = false, escaped = false
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === "\\") escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') inString = true
+    else if (ch === open) depth++
+    else if (ch === close && --depth === 0) return i + 1
+  }
+  return -1
+}
+
+/** The JSON that a command printed, also when the login shell said something before or after it. */
+export function read(text: string, open = "{"): any {
   try { return JSON.parse(text) } catch {}
+  const close = open === "[" ? "]" : "}"
+  const starts: number[] = []
+  for (let i = 0; i < text.length; i++) {
+    if ((i === 0 || text[i - 1] === "\n") && text[i] === open) starts.push(i)
+  }
+  for (const from of starts.slice(-20).reverse()) {
+    try { return JSON.parse(text.slice(from)) } catch {}
+    const end = jsonBlockEnd(text, from, open, close)
+    if (end > from) {
+      try { return JSON.parse(text.slice(from, end)) } catch {}
+    }
+  }
   const from = text.indexOf(`\n${open}`)
   try { return from < 0 ? undefined : JSON.parse(text.slice(from + 1)) } catch { return undefined }
 }
@@ -2226,9 +2287,10 @@ export async function terminalWriter(s: Server, threadId: string, count: number,
   const env: Record<string, string> = { ICHOR_STATUS_ONLY: "1" }
   if (!s.ssh) env.ICHOR_RT = process.execPath
   const r = await cli(s, MCP_SOUND_SCRIPT, env, JSON.stringify({ mode: "status", threadId }), 20_000)
-  if (!r.ok || r.lost || !r.out.startsWith("@ichor-mcp-ok ")) return
+  const okLine = r.out.split("\n").findLast(l => l.startsWith("@ichor-mcp-ok "))
+  if (!r.ok || r.lost || !okLine) return
   try {
-    const data = JSON.parse(r.out.slice("@ichor-mcp-ok ".length))
+    const data = JSON.parse(okLine.slice("@ichor-mcp-ok ".length))
     if (data?.ok === true && data.count === count && data.status === status && typeof data.runId === "string")
       return data.runId as string
   } catch {}
