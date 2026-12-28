@@ -35,6 +35,161 @@
   box-shadow: 4px 5px 0 var(--shadow);
 }
 
+/* Isolated opening scene: crisp pixel gateway against deep ground, no card. */
+.gt-screen[data-gate="opening"] {
+  padding: calc(var(--space-6) + env(safe-area-inset-top)) var(--space-5) calc(var(--space-6) + env(safe-area-inset-bottom));
+  background: var(--ground);
+  overflow: hidden auto;
+}
+
+.gt-opening {
+  width: min(320px, 100%);
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  text-align: center;
+  gap: var(--space-5);
+  margin: 0 auto;
+}
+
+.gt-opening-art {
+  position: relative;
+  width: clamp(192px, 62vw, 256px);
+  aspect-ratio: 32 / 36;
+  display: grid;
+  place-items: center;
+}
+
+.gt-opening-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  pointer-events: none;
+  user-select: none;
+}
+
+.gt-opening-gate {
+  opacity: 1;
+}
+
+.gt-opening-aura {
+  opacity: 0.88;
+}
+
+.gt-opening-drop {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.gt-opening-mark {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.gt-opening-title {
+  letter-spacing: 0.24em;
+  margin-right: -0.24em;
+  color: var(--silver-bright);
+}
+
+.gt-opening-title::after {
+  content: "";
+  display: block;
+  width: 48px;
+  height: 2px;
+  margin: var(--space-2) auto 0;
+  background: var(--live);
+}
+
+.gt-opening-status {
+  font: 500 var(--size-3)/1.4 var(--font-body);
+  color: var(--text-2);
+  letter-spacing: 0.02em;
+  max-width: 28ch;
+  overflow-wrap: anywhere;
+}
+
+/* Stepped pixel-art motion: GPU-only transform/opacity, complete static frame at 0%. */
+.gt-opening:not([data-still]) .gt-opening-aura {
+  animation: gtAuraPulse var(--hero-stance) steps(4, end) infinite;
+}
+
+.gt-opening:not([data-still]) .gt-opening-drop {
+  animation: gtDropHover var(--hero-stance) steps(4, end) infinite;
+}
+
+.gt-opening[data-strength="calm"]:not([data-still]) .gt-opening-aura {
+  animation: gtAuraCalm var(--hero-stance) steps(2, end) infinite;
+}
+
+.gt-opening[data-strength="calm"]:not([data-still]) .gt-opening-drop {
+  animation: none;
+}
+
+.gt-opening[data-strength="wild"]:not([data-still]) .gt-opening-drop {
+  animation: gtDropWild var(--pulse) steps(4, end) infinite;
+}
+
+.gt-opening[data-strength="wild"]:not([data-still]) .gt-opening-aura {
+  animation: gtAuraWild var(--pulse) steps(4, end) infinite;
+}
+
+@keyframes gtAuraCalm {
+  0%, 100% { opacity: 0.88; }
+  50% { opacity: 0.72; }
+}
+
+@keyframes gtAuraPulse {
+  0%, 100% { opacity: 0.88; }
+  50% { opacity: 0.56; }
+}
+
+@keyframes gtAuraWild {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.42; }
+}
+
+@keyframes gtDropHover {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3%); }
+}
+
+@keyframes gtDropWild {
+  0%, 100% { transform: translateY(0); opacity: 1; }
+  50% { transform: translateY(-5%); opacity: 0.92; }
+}
+
+@media (min-width: 760px) {
+  .gt-opening {
+    width: min(400px, 100%);
+    gap: var(--space-6);
+  }
+
+  .gt-opening-art {
+    width: clamp(256px, 24vw, 320px);
+  }
+}
+
+@media (max-height: 580px) {
+  .gt-screen[data-gate="opening"] {
+    padding: calc(var(--space-4) + env(safe-area-inset-top)) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
+  }
+
+  .gt-opening {
+    gap: var(--space-3);
+  }
+
+  .gt-opening-art {
+    width: min(176px, 44vw);
+  }
+}
+
 .gt-scene {
   width: min(196px, 56vw);
   aspect-ratio: 160 / 96;
@@ -517,6 +672,13 @@
       animation: none !important;
       width: 100%;
       opacity: 0.65;
+    }
+
+    .gt-opening-aura,
+    .gt-opening-drop {
+      animation: none !important;
+      opacity: 1;
+      transform: none;
     }
   }
 }

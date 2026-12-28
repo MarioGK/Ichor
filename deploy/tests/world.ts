@@ -465,7 +465,22 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const gateClosed = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "closed" } }))
   need(gateClosed.includes("No connection") && gateClosed.includes("Try now") && !gateClosed.includes("What still works offline"), "Without any data the gate must not promise what does not work yet")
   const gateOpening = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "opening" } }))
-  need(gateOpening.includes("Waking your Gods"), "Opening gate must feel like a title screen")
+  need(
+    gateOpening.includes('data-gate="opening"') &&
+      gateOpening.includes("gt-opening") &&
+      gateOpening.includes("gt-opening-art") &&
+      gateOpening.includes("ICHOR") &&
+      gateOpening.includes('role="status">Opening Ichor…'),
+    "Opening gate must render the isolated pixel-art opening scene and status",
+  )
+  need(
+    !gateOpening.includes("gt-stage") &&
+      !gateOpening.includes("gt-loader") &&
+      !gateOpening.includes('role="progressbar"') &&
+      !gateOpening.includes("Waking your Gods") &&
+      !gateOpening.includes("Say what you want."),
+    "Opening gate must omit the shared card, sweeping bar, progressbar and sign-in pitch",
+  )
   const welcomeEmpty = renderToStaticMarkup(createElement(Welcome, { archived: [] }))
   need(welcomeEmpty.includes("Wake your first God") && welcomeEmpty.includes("Add a workspace") && !welcomeEmpty.includes("<form"), "Empty welcome must guide first repository with Add a workspace button and no form")
   const welcomeArch = renderToStaticMarkup(createElement(Welcome, { archived: [live.project[3]!] }))
