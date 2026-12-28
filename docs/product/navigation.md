@@ -17,6 +17,14 @@ When you open **All Gods**, **Needs you** lists decisions waiting for you across
 
 Ichor [reserves the address](../../src/address.ts) `/eta` for reporting. A workspace named ETA uses [`/eta-2`](../../deploy/tests/address.ts). The [service worker](../../src/web/sw.js) also keeps reporting requests out of the [app shell](../../deploy/tests/address-page.ts).
 
+## Find a past decision
+
+Open **Search → Decisions** and type words from the topic, such as “release timing”. Search the current workspace or choose **All Gods** to include other workspaces you can access. If nothing matches, try fewer words or check the workspace.
+
+Check the workspace and [who answered and when](recovery.md#read-a-past-decision), then follow the result’s link to open the affected work. [Access rules](access.md#decision-visibility) apply even to an old link. For an unanswered question, use **Decisions** in God chat.
+
+See [Search](../../src/web/game/search.tsx), the [decision journal](../../src/decision-journal.ts), [journal checks](../../deploy/tests/decision-journal.ts) and [Search page checks](../../deploy/tests/decision-journal-page.ts).
+
 ## List warnings and server availability
 
 On **Quests**, the owner sees **Work is waiting for server capacity** only when the scheduler confirms that a visible quest in this workspace is waiting for capacity. High load or an offline server alone won’t trigger it. The warning clears when the wait ends. The separate issue alert still counts stuck quests, quests at a model limit and unanswered notes. Tap it to filter to **Needs you**.
@@ -64,6 +72,21 @@ Right-click a quest to open it, view proof or copy its link. [Actions](../../src
 A [new quest notice](../../src/web/effects/caption-queue.ts) leaves the [quest row visible](../../deploy/tests/quest-posted.ts) when there is room. If a delivered card slides offscreen, [its effect](../../src/web/effects/stage.ts) [finishes in view](../../deploy/tests/moments.ts). **Strength of effects** under Settings → **Look and sound** has **None**, **Calm**, **Strong** and **Wild**; **None** keeps everything still and hides nothing, while the others add motion and light. **Sounds** is off by default; when it is on, **Loudness** sets the level for this device and the first delivery offers sound once. If the device asks for less motion, Ichor explains why nothing moves and waits for you to choose **Show effects anyway** for Ichor on that device; **Follow my device again** returns to the device setting. These [per-device preferences](../../src/web/effects/prefs.ts) apply everywhere, and captions and ongoing labels still explain every moment with reduced motion.
 
 To preview the catalogue, open Settings → **Look and sound** → **All effects** → **See and play all effects** (`#settings/effects`). The [Effects page](../../src/web/game/effects-page.tsx) lists every moment in the [catalogue](../../src/web/effects/catalogue.ts), every answer to a tap and everything that moves, with what each tells, where it is met and today's real counts. Selecting a motion replaces the preview on the page. A real quest update keeps priority. **Play all** runs them in order without changing a quest or counting as met. See the [effects page check](../../deploy/tests/effects-page.ts) and the [caption browser check](../../deploy/tests/effect-caption-page.ts).
+
+## Search for quests
+
+Open **Search** from the menu or press Ctrl+K (⌘K on Mac). Try `my delivered quests last week with screenshots`. Search shows four filters. A quest must match all four.
+
+- **My** means you sent the original wish. Owning the workspace or helping refine the quest doesn’t make you its requester.
+- **Delivered** means the quest is in the Delivered state.
+- **Last week** runs from 00:00 on the previous Monday up to, but excluding, 00:00 this Monday in your device’s local time. With Delivered selected, Search checks when the quest was delivered. Without a delivery filter, it checks when the quest was posted.
+- **With screenshots** means you can see at least one screenshot in the quest’s **Proof**. Mentioning a screenshot in the wish doesn’t count.
+
+Select a filter to inspect or change its value. You can also remove individual filters without retyping your query. For example, remove **My** to include other requesters in the [same search scope](access.md#what-search-can-show). Switch to literal search to look for the original words instead. Quoted searches, conflicting filters and ordinary text fall back to regular search. Quest numbers and commands still work.
+
+While offline, results can be incomplete. Leave Search open and it checks again with your current filters when you reconnect.
+
+See the [Search panel](../../src/web/game/search.tsx), [filter checks](../../deploy/tests/search-filter-panel.ts) and [phone keyboard check](../../deploy/tests/webkit-search-keyboard.ts).
 
 ## Settings and links
 

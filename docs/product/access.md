@@ -83,6 +83,14 @@ The [Answered label](../../src/web/game/chat.tsx) beside the reply identifies th
 
 The [server](../../src/conversation-answer.ts) verifies the signed-in author and the link to the question the reply resolved. Ordinary messages, automated responses and older replies with ambiguous evidence stay unlabeled. See [answering in chat](conversation.md#who-answered-a-gods-question), [answer checks](../../deploy/tests/conversation-answer.ts) and [privacy checks](../../deploy/tests/conversation-answer-privacy.ts).
 
+### Decision visibility
+
+[Search → Decisions](navigation.md#find-a-past-decision) uses your current permissions in each workspace, even under **All Gods**. Hidden questions and answers cannot produce matches. Masked answer text cannot match a topic or appear in results or snippets. A visible decision gives you no additional access.
+
+After demotion or revocation, search shows only what you can still see. Opening a link checks access again at the destination, so an old result cannot open work you can no longer view.
+
+See the [decision journal](../../src/decision-journal.ts), [Search](../../src/web/game/search.tsx), [journal checks](../../deploy/tests/decision-journal.ts) and [Search page checks](../../deploy/tests/decision-journal-page.ts).
+
 ### How the server checks a role change
 
 The server checks each change against the current project. Invitations, cancellations and removals accept the current `peopleRev`. An Owner invitation requires it. With `people.add`, omitting `role` means Member. The server stores pending Owner addresses in `expectedOwners` until verified sign-in or cancellation. Older invitations without this field grant Member access.
@@ -114,6 +122,16 @@ Members see and can act on quests only in workspaces they belong to. Knowing ano
 With the owner’s bearer key, use `/api/quest/1?project=Harbor` to read or change Harbor’s Q1. Supply one workspace ID or exact name. IDs take precedence. If a name is shared, use the workspace ID. Without a project, the number must be unique across all workspaces, including archived ones. An ambiguous request returns 409 without making a change. An internal quest ID works on its own, but pairing it with the wrong workspace returns 404.
 
 See the [quest resolver](../../src/quest-ref.ts), [API routes](../../src/main.ts), [two-workspace API check](../../deploy/tests/quest-project-api.ts) and [member privacy check](../../deploy/tests/rights.ts).
+
+## What Search can show
+
+[Quest filters](navigation.md#search-for-quests) narrow results within the selected workspace. Choose **All Gods** when available to include other workspaces you can access. Removing a filter never grants access.
+
+**My** matches your signed-in account only when the original requester is known to be you. If the requester is unknown, the quest matches neither you nor other requesters. Remove the requester filter to include those quests. Hidden screenshots cannot make a quest match **With screenshots** or change the count you see.
+
+If you lose access to a workspace, its results disappear when Search receives the change. After reconnecting, Search uses your current permissions. An old result link cannot restore access.
+
+See [search visibility](../../src/search.ts), the [member view](../../src/member.ts), [search privacy checks](../../deploy/tests/search.ts) and [filter panel checks](../../deploy/tests/search-filter-panel.ts).
 
 ## Adding a capability
 

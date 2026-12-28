@@ -734,6 +734,21 @@ export function copyPlanInput(field: string, chat: string) {
   for (const f of listeners) f()
 }
 
+/** Read unsent plan input without mutating composer boxes or touching ordinary chat drafts. */
+export function peekPlanInput(field: string): { text: string; hasFiles: boolean } {
+  const live = useLiveStore.getState()
+  const key = readerKey(field, live.me?.id)
+  const existing = boxes.get(key)
+  if (existing) return { text: existing.text, hasFiles: existing.files.length > 0 }
+  const draft = readReplyDraft(field, live.me?.id, false)
+  let hasFiles = false
+  try {
+    const raw = localStorage.getItem(`files ${key}`)
+    if (raw) hasFiles = parseTrayFiles(JSON.parse(raw), makeId).length > 0
+  } catch {}
+  return { text: draft.text, hasFiles }
+}
+
 /** Never erase edits, a reply or an unrelated wish on a different device. */
 export function clearPlannedWish(chat: string, text: string, media: string[]) {
   const from = box(chat)
