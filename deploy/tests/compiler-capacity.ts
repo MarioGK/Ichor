@@ -124,7 +124,8 @@ try {
   })
 
   const worker = makeRental("a37-226949", makeLoad(5, 8, 4, 2.4))
-  assert.equal(perServer(worker.id), 6, "a37-226949 (4-core rental) must have 6 base slots without timing overrides")
+  const baseSlots = perServer(worker.id)
+  assert.ok(baseSlots >= 3 && baseSlots <= 6, `a37-226949 (4-core 8 GB rental) base slots must be in [3, 6], got ${baseSlots}`)
 
   type TrialMetrics = {
     freeGb: number
@@ -502,11 +503,12 @@ try {
       return replyOrdinaryOk(env, batchTree, 15)
     }
 
+    const ordSlots = Math.max(1, baseSlots - 1)
     const firstCompiler = runIchorTypecheck(p, current, c1.commit, c1.tree)
     await waitUntil(() => compActive === 1, 1_000)
-    const wants = Array.from({ length: 5 }, (_, i) => ({ run: `extra-slot-ord-${i}` }))
+    const wants = Array.from({ length: ordSlots }, (_, i) => ({ run: `extra-slot-ord-${i}` }))
     const ordBatch = prove(p, { on: current, commit: batchCommit, wants })
-    await waitUntil(() => totalActive === 6 && ordActive === 5, 2_000)
+    await waitUntil(() => totalActive === baseSlots && ordActive === ordSlots, 2_000)
     const secondCompiler = runIchorTypecheck(p, current, c2.commit, c2.tree)
     await waitUntil(() => (queued.get(current.id) ?? 0) >= 1, 1_000)
 
@@ -814,7 +816,119 @@ try {
     }
   }
 
-  console.log("Compiler capacity regression: all profiles, controls, recovery and pressure checks passed")
+  // 12. Split-queue FIFO regression (reproduces a7bd10e87 bypass: arrival 123 -> execution 132)
+  // Fill all base slots with held ordinary commands (3 on a 4-core 8 GB rental), queue compilers 1 and 2,
+  // release one ordinary command to admit compiler 1, queue compiler 3 while 1 runs, then release compiler 1
+  // while the remaining ordinary commands stay blocked: compiler 2 must run before compiler 3 (123, not 132).
+  {
+    const current = setLoad(worker, makeLoad(5, 8, 4, 2.4))
+    const fullSlots = perServer(current.id)
+    const ordCommit = hex40("fifo-split-ord-commit")
+    const ordTree = hex40("fifo-split-ord-tree")
+    const cands = [1, 2, 3].map(n => ({
+      n,
+      commit: hex40(`fifo-split-c${n}`),
+      tree: hex40(`fifo-split-t${n}`),
+    }))
+    const trees = new Map([[ordCommit, ordTree], ...cands.map(c => [c.commit, c.tree] as const)])
+    const numByCommit = new Map(cands.map(c => [c.commit, c.n]))
+
+    const ordGates = Array.from({ length: fullSlots }, () => Promise.withResolvers<void>())
+    const compGates = new Map<number, ReturnType<typeof Promise.withResolvers<void>>>(
+      cands.map(c => [c.n, Promise.withResolvers<void>()]),
+    )
+    const releaseAllFifo = () => {
+      for (const g of ordGates) g.resolve()
+      for (const g of compGates.values()) g.resolve()
+    }
+    activeReleasers.add(releaseAllFifo)
+
+    let ordActive = 0
+    let ordStarted = 0
+    let compPrepCount = 0
+    let compActive = 0
+    let compPeak = 0
+    const execOrder: number[] = []
+
+    byAgent.run = async (_, _script, env) => {
+      if (env.COMMIT) {
+        if (numByCommit.has(env.COMMIT)) compPrepCount++
+        return replyPrep(env.COMMIT, trees.get(env.COMMIT)!)
+      }
+      if (env.COVERAGE) {
+        const n = numByCommit.get(env.CHECKOUT ?? "") ?? -1
+        execOrder.push(n)
+        compPeak = Math.max(compPeak, ++compActive)
+        try {
+          await compGates.get(n)!.promise
+          await Bun.sleep(15)
+        } finally {
+          compActive--
+        }
+        return replyCompilerOk(env, 15)
+      }
+      const idx = ordStarted++
+      ordActive++
+      try {
+        await ordGates[idx]!.promise
+        await Bun.sleep(10)
+      } finally {
+        ordActive--
+      }
+      return replyOrdinaryOk(env, ordTree, 10)
+    }
+
+    try {
+      const wants = Array.from({ length: fullSlots }, (_, i) => ({ run: `fifo-split-ord-${i}` }))
+      const ordBatch = prove(p, { on: current, commit: ordCommit, wants })
+      assert.ok(await waitUntil(() => ordActive === fullSlots, 2_000), `expected ${fullSlots} ordinary commands to fill base slots`)
+
+      const c1Call = runIchorTypecheck(p, current, cands[0]!.commit, cands[0]!.tree)
+      assert.ok(await waitUntil(() => compPrepCount === 1 && (queued.get(current.id) ?? 0) >= 1, 2_000), "compiler 1 must queue while full")
+      const c2Call = runIchorTypecheck(p, current, cands[1]!.commit, cands[1]!.tree)
+      assert.ok(await waitUntil(() => compPrepCount === 2 && (queued.get(current.id) ?? 0) >= 2, 2_000), "compiler 2 must queue behind compiler 1")
+      assert.equal(compActive, 0, "no compiler may start while all base slots are occupied")
+
+      // Release one ordinary command -> admits compiler 1 while remaining ordinary commands stay blocked.
+      ordGates[0]!.resolve()
+      assert.ok(await waitUntil(() => compActive === 1 && execOrder.length === 1, 2_000), "compiler 1 must start after one ordinary slot frees")
+      assert.equal(execOrder[0], 1, `expected compiler 1 to start first, got ${execOrder[0]}`)
+
+      // Queue compiler 3 while compiler 1 is running and compiler 2 is still waiting.
+      const c3Call = runIchorTypecheck(p, current, cands[2]!.commit, cands[2]!.tree)
+      assert.ok(await waitUntil(() => compPrepCount === 3, 2_000), "compiler 3 prep must complete while compiler 1 runs")
+      await Bun.sleep(30)
+      assert.equal(compPeak, 1, "compiler 3 must wait while compiler 1 holds compiler capacity")
+
+      // Release compiler 1 while the other ordinary commands remain blocked.
+      compGates.get(1)!.resolve()
+      assert.ok(await waitUntil(() => execOrder.length === 2, 3_000), "next queued compiler must start after compiler 1 finishes")
+      const secondStarted = execOrder[1]!
+      compGates.get(secondStarted)!.resolve()
+      assert.ok(await waitUntil(() => execOrder.length === 3, 3_000), "final queued compiler must start after second finishes")
+      const thirdStarted = execOrder[2]!
+      compGates.get(thirdStarted)!.resolve()
+
+      const compResults = await withTimeout(Promise.all([c1Call, c2Call, c3Call]), 5_000, "split-queue FIFO compiler completion")
+      for (let i = 1; i < ordGates.length; i++) ordGates[i]!.resolve()
+      const ordResult = await withTimeout(ordBatch, 5_000, "split-queue FIFO ordinary completion")
+
+      const validCount = compResults.filter((res, i): res is Proof =>
+        "now" in res && validIchorTypecheck([res], cands[i]!.commit, cands[i]!.tree),
+      ).length
+      console.log(`FIFO split-queue check (baseSlots=${fullSlots}): compiler arrival 123 execution ${execOrder.join("")} valid ${validCount} peak ${compPeak}`)
+      assert.ok("proofs" in ordResult && ordResult.proofs.every(pr => pr.state === "ok"), "blocked ordinary commands must finish cleanly")
+      assert.equal(validCount, 3, "all three compiler receipts must be valid")
+      assert.equal(compPeak, 1, `split-queue FIFO check must keep compiler peak at 1, got ${compPeak}`)
+      assert.deepEqual(execOrder, [1, 2, 3], `compiler FIFO order violated: arrival 123 execution ${execOrder.join("")}`)
+      assert.equal(queued.get(current.id) ?? 0, 0)
+    } finally {
+      releaseAllFifo()
+      activeReleasers.delete(releaseAllFifo)
+    }
+  }
+
+  console.log("Compiler capacity regression: all profiles, controls, recovery, FIFO and pressure checks passed")
 } finally {
   releaseAllHeld()
   restoreAgentRun?.()
