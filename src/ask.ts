@@ -167,7 +167,7 @@ function finalizeParsedAsk(
       if (!Array.isArray(evidence)) return
       const part = parts[i]!
       const options = normalizeOptions(evidence, part.choices)
-      if (options.some(o => o.preview || o.detail || o.pros || o.cons)) part.options = options
+      if (options.some(o => o.preview || o.sample || o.detail || o.pros || o.cons)) part.options = options
     })
     const context = { kind: "asked", about: said, parts }
     parsed.forEach(({ candidate }, i) => {

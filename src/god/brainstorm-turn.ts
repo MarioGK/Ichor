@@ -23,9 +23,9 @@ const source = v.object({
 const supporting = v.optional(v.fallback(words(360), ""))
 const choice = v.pipe(v.object({
   label: words(100), detail: words(360), recommended: v.optional(v.boolean()),
-  preview: v.optional(v.unknown()), pros: supporting, cons: supporting,
-}), v.transform(({ preview, pros, cons, ...base }) => {
-  const [support] = normalizeOptions([{ label: base.label, preview, pros, cons }], [base.label])
+  preview: v.optional(v.unknown()), sample: supporting, pros: supporting, cons: supporting,
+}), v.transform(({ preview, sample, pros, cons, ...base }) => {
+  const [support] = normalizeOptions([{ label: base.label, preview, sample, pros, cons }], [base.label])
   return { ...support, ...base }
 }))
 const brief = v.object({

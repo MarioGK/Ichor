@@ -10,6 +10,7 @@ delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 try {
   const { parseAsk, parsePendingRequests, SECRET_CHOICES } = await import("../../src/ask.ts")
+  const { normalizeOptions, questionLayout } = await import("../../src/question-options.ts")
   const { quickAnswers } = await import("../../src/quick-answer.ts")
   const { readPlanReply, planningPrompt } = await import("../../src/god/brainstorm-turn.ts")
   const { ASK_RULE, ASK_TOOL, GOD_RULES } = await import("../../src/prompts.ts")
@@ -22,7 +23,7 @@ try {
   for (const text of [GOD_RULES, ASK_RULE, ASK_TOOL, planner]) {
     for (const [i, word] of ["three", "four", "five", "six", "seven", "eight", "nine"].entries())
       assert.ok(text.includes(`${i + 3} ${word}`))
-    for (const term of ["standalone plain labels", "Markdown", "safe HTML", "multi", "preview", "#RRGGBB", "pros", "cons"])
+    for (const term of ["standalone plain labels", "Markdown", "safe HTML", "multi", "preview", "#RRGGBB", "sample", "nine Inbox layouts", "pros", "cons"])
       assert.ok(text.includes(term), term)
     assert.doesNotMatch(text, /0-2 standalone|2–5 concise/)
   }
@@ -53,6 +54,39 @@ try {
     console.log(n, "God", quickAnswers(choices).length, "quest", parsed?.parts[0]?.choices.length, "planner", reply?.choices?.length ?? "outside range")
   }
 
+  // “Show me nine Inbox layouts with a small formatted example of each.”
+  const layouts = [
+    ["Focus", "**Next decision**<br>Choose a title"],
+    ["Compact", "**Lake** · Title · Today"],
+    ["Split", "**Lake** | Choose a title<br>Forest | Pick a font"],
+    ["By project", "**Lake**<br>Title · Font<br>**Forest**<br>Accent"],
+    ["Cards", "<strong>Choose a title</strong><br><em>Lake · Today</em>"],
+    ["Priority", "**High** · Title<br>Normal · Font"],
+    ["Timeline", "**Morning** · Font<br>**Evening** · Title"],
+    ["Columns", "**Today | Later**<br>Title | Font"],
+    ["Pinned", "**Pinned** · Title<br>Other · Font"],
+  ] as const
+  const samples = layouts.map(([label, sample]) => ({ label, sample }))
+  const labels = samples.map(o => o.label)
+  const inbox = { question: "Which Inbox layout?", choices: labels, options: samples }
+  const gallery = parseAsk({ about: "other", ask: [inbox] })?.parts[0]
+  assert.deepEqual(gallery?.choices, labels)
+  assert.deepEqual(gallery?.options, samples)
+  assert.equal(questionLayout(gallery!.options!), "gallery")
+  assert.deepEqual(parsePendingRequests([{ about: "other", questions: [inbox] }])?.parts[0], gallery)
+  assert.equal(parseAsk({ about: "live", ask: [inbox] })?.parts[0]?.options, undefined)
+  const proposed = samples.map(o => ({ ...o, detail: "Example with two topics" }))
+  const plan = read({ ...ideas, question: inbox.question, choices: proposed })
+  assert.deepEqual(plan?.choices, proposed)
+  assert.equal(questionLayout(plan!.choices!), "gallery")
+  const resumed = prompt({ ...draft, turns: [{ text: "Show nine layouts", reply: plan }, { text: "Focus" }] })
+  for (const { sample } of samples) assert.ok(resumed.includes(sample), sample)
+  console.log("Inbox gallery", labels.join(", "))
+  assert.equal(questionLayout(normalizeOptions(samples.slice(1), labels)), "list")
+  assert.equal(questionLayout(normalizeOptions(labels.map(label => ({
+    label, sample: '<img src="https://example.invalid/pixel"><button>Open</button>',
+  })), labels)), "list")
+
   const [a, b] = [options[0]!, options[1]!]
   const part = { question, choices: [a.label, b.label], options: [a, b] }
   const written = { question: "Which title?", choices: [], suggestion: { text: "Morning colors" } }
@@ -80,7 +114,7 @@ try {
   for (const bad of [null, false, {}, "true", "https://example.invalid"]) {
     const plain = parseAsk({ about: "other", ask: [{ ...part, options: bad, multi: bad }] })
     assert.deepEqual(plain?.parts, [{ text: question, choices: part.choices }])
-    const reply = read({ ...ideas, multi: bad, choices: [{ ...a, preview: bad, pros: null, cons: false }, b] })
+    const reply = read({ ...ideas, multi: bad, choices: [{ ...a, preview: bad, sample: false, pros: null, cons: false }, b] })
     assert.deepEqual(reply?.choices?.[0], { label: a.label, detail: a.detail })
     assert.equal(reply?.multi, undefined)
   }
