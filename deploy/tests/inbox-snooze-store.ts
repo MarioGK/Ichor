@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { snoozeFor, type InboxSnooze } from "../../src/inbox-snooze.ts"
+import type { InboxSnooze } from "../../src/inbox-snooze.ts"
 import { openNeeds } from "../../src/needs.ts"
 import { forOwnerApi } from "../../src/owner-view.ts"
 import type { Message, Quest, User } from "../../src/types.ts"
@@ -21,10 +21,6 @@ const q: InboxSnooze = { project: "bay", key: "launch:question:decision", at, tr
 const g: InboxSnooze = { ...q, key: "ask:prompt" }
 const needs = openNeeds({ projects: [bay], users, quests: [], messages: [god] })
 assert.equal(needs.length, 1)
-assert.equal(snoozeFor(needs[0]!, [g], trigger.until - 1), g)
-assert.equal(needs.filter(n => !snoozeFor(n, [g], trigger.until)).length, 1)
-for (const different of [{ at: at + 1 }, { project: "lake" }, { key: "ask:other" }])
-  assert.equal(snoozeFor(needs[0]!, [{ ...g, ...different }], at), undefined)
 
 const app = await startIchor({
   docs: [
@@ -96,6 +92,13 @@ try {
   assert.deepEqual(unchanged(), before)
   assert.ok(!("inboxSnoozes" in forOwnerApi("user", saved("sam"))))
   assert.equal(admin.records(), undefined)
+  // The previous server must first be able to reject the valid socket order.
+  const { snoozeFor } = await import("../../src/inbox-snooze.ts")
+  assert.equal(snoozeFor(needs[0]!, [g], trigger.until - 1), g)
+  assert.equal(needs.filter(n => !snoozeFor(n, [g], trigger.until)).length, 1)
+  for (const different of [{ at: at + 1 }, { project: "lake" }, { key: "ask:other" }])
+    assert.equal(snoozeFor(needs[0]!, [{ ...g, ...different }], at), undefined)
+
   await second.order({ ...q, trigger: null })
   await second.order({ ...q, trigger: null })
   await until(() => first.records()?.length === 0, "Early return did not clear the first device")
