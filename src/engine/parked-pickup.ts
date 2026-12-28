@@ -30,6 +30,11 @@ export function pickupHold(q: Kept, t: KeptTask): Wait | undefined {
   const repairs = t.workerRepairs
   const count = workerRepairs(q, t)
   const prior = t.providerRecovery?.attempts ?? 0
+  if (count === 3 && t.parked.siblingMerge && t.parked.unsentRepair && t.state === "waiting" &&
+      !t.run && !t.providerRecovery && t.tries === 0 && !q.events?.some(e => e.n === t.n && e.what === "begun"))
+    return { cause: "room", wait: `Q${q.n} task ${t.n} used all three attempts at automatic recovery (3/3). ` +
+      "The detached repair has zero tries, no recorded start and no pending launch. Keep the receipt and branches. " +
+      "Review the launch and cancellation records before any further work." }
   if (![count, prior].every(n => Number.isSafeInteger(n) && n >= 0) ||
       count + prior >= 3 && (count > 0 || prior > 3 || t.providerRecovery?.phase !== "waiting" || !t.providerRecovery.token))
     return { wait: stopped, cause: "room" }

@@ -1,6 +1,7 @@
 /** The chat of each God, shared by all who belong to it: what each of them sees, who is here, who writes, and the live connection. */
 // The page does not talk to TerraScale itself: TerraScale has no access rules for single documents, so a member's token could
 // read every workspace. The server holds the live store and sends each socket only what that user may see.
+import { captureAdminNote } from "./admin/intake.ts"
 import { affectedAnswers, answerRevision } from "./conversation-answer-feed.ts"
 import { localOutcomes } from "./conversation-target.ts"
 import { belongs, myGod } from "./access.ts"
@@ -687,7 +688,7 @@ export function checkQuestChat(me: Me, project: string, questChat?: string) {
 }
 
 /** A message in the chat of a God, by whoever belongs to it. The same id again, after a lost connection, changes nothing. */
-export async function say(me: Me, x: { id?: string; questChat?: string; project: string; text: string; media: string[]; re?: ReplyInput; cites?: CiteInput[] }) {
+export async function say(me: Me, x: { id?: string; questChat?: string; project: string; text: string; media: string[]; re?: ReplyInput; cites?: CiteInput[] }, socket?: unknown) {
   const p = myGod(me, x.project), old = x.id ? get("message", x.id) : undefined
   checkQuestChat(me, p.id, x.questChat)
   // Also an id of somebody else: nothing is written over, and nothing is said about it.
@@ -715,7 +716,8 @@ export async function say(me: Me, x: { id?: string; questChat?: string; project:
   }
   const target = original && acceptProjectReply(me, p.id, original.id, x.text, id)
   const answer = original && acceptConversationReply(me, original, target)
-  wish(current, { id, ...answer, questChat: x.questChat, text: x.text, by: me.id, media: x.media.length ? x.media : undefined, re, cites })
+  const note = wish(current, { id, ...answer, questChat: x.questChat, text: x.text, by: me.id, media: x.media.length ? x.media : undefined, re, cites })
+  captureAdminNote(socket, me, note, x.text)
   // What they were writing is here now.
   if (typed.delete(`${p.id} ${me.id}`)) here(p.id)
 }

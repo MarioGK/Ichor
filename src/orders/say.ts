@@ -8,7 +8,7 @@ import * as voice from "../voice.ts"
 import { no, again, text, id, msgId, list, num, opt, replyTarget, citeTargets } from "../asked.ts"
 
 export const orders = {
-  async say(x, me) {
+  async say(x, me, ws?: unknown) {
     const mid = opt(x.id, msgId)
     const questChat = opt(x.questChat, id)
     const words = x.text === undefined ? "" : text(x.text, 20_000).trim()
@@ -25,7 +25,7 @@ export const orders = {
     const project = id(x.project)
     shared.checkQuestChat(me, project, questChat)
     const spoken = voice.withText(words, media, me)
-    const send = () => shared.say(me, { id: mid, questChat, project, text: spoken, media, re, cites: rawCites })
+    const send = () => shared.say(me, { id: mid, questChat, project, text: spoken, media, re, cites: rawCites }, spoken === words ? ws : undefined)
     // The same words for a God that is not theirs and for one that is not there.
     await (spoken !== words ? withoutOwnerAction(send) : me.owner ? send() : withMemberNote(me, project, words, re?.message, send))
     return mid ? { got: mid } : undefined
