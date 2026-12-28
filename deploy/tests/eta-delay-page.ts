@@ -1308,6 +1308,28 @@ async function openReplayPage(
   await Bun.sleep(150)
 }
 
+// /eta/seen acknowledges the first text independently of the revision observer.
+// Let the browser deliver intersections for each visible display before advancing
+// or taking a picture. WebKit's inspector eval does not await a returned Promise.
+async function waitForVisibleReplay(page: PageHandle, tag: string, advance = false) {
+  await page.eval(`(() => {
+    window.__etaReplayPainted = false
+    requestAnimationFrame(() => {
+      if (${advance}) window.__etaReplay.setPhase("after")
+      const main = document.querySelector(".eta-line-main")
+      const observer = new IntersectionObserver(entries => {
+        if (!entries.some(entry => entry.isIntersecting)) return
+        observer.disconnect()
+        requestAnimationFrame(() => {
+          window.__etaReplayPainted = document.visibilityState === "visible" && main.isConnected
+        })
+      })
+      observer.observe(main)
+    })
+  })()`)
+  await page.waitFor("window.__etaReplayPainted", tag + " visible estimate")
+}
+
 async function settleReplay(page: PageHandle, wantRevision: boolean) {
   await Bun.sleep(120)
   if (!wantRevision) {
@@ -1353,6 +1375,7 @@ async function runReplayScenario(
   seenRequests.length = 0
 
   await openReplayPage(page, baseUrl, vp, sc, "owner", nextNonce())
+  await waitForVisibleReplay(page, tag + " before")
   {
     const end = Date.now() + 2_500
     while (seenRequests.length === 0 && Date.now() < end) await Bun.sleep(50)
@@ -1428,7 +1451,8 @@ async function runReplayScenario(
       validateReplaySeen(`${tag} hidden after /eta/seen`, seenRequests, plan.beforeOwner!.text, sc.before.quest.id)
     }
     await page.eval("window.__etaReplay.setHidden(false)")
-    await settleReplay(page, !captureMode && Boolean(plan.expected))
+    await waitForVisibleReplay(page, tag + " revealed")
+    await settleReplay(page, captureMode !== "before" && Boolean(plan.expected))
     const afterDom = await measureDom(page)
     const afterErrors = await page.takeErrors()
     const afterShot = saveShots
@@ -1454,8 +1478,8 @@ async function runReplayScenario(
     return
   }
 
-  await page.eval("window.__etaReplay.setPhase('after')")
-  await settleReplay(page, !captureMode && Boolean(plan.expected))
+  await waitForVisibleReplay(page, tag + " after", true)
+  await settleReplay(page, captureMode !== "before" && Boolean(plan.expected))
   const afterDom = await measureDom(page)
   const afterErrors = await page.takeErrors()
   const afterShot = saveShots
