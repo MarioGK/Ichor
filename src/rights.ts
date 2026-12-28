@@ -23,6 +23,7 @@ export const ORDERS = {
   "inbox.priority": owner,
   "note.retry": owner,
   // The daily work.
+  "quest.watch": member("quest", "id", "watching"),
   quest: member("quest", "id", "what", "text", "confirmation"),
   project: member("project", "id", ...SETTINGS),
   logo: member("project", "project", "pick", "file"),

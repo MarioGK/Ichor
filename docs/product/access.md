@@ -31,6 +31,12 @@ Keep secrets in the appropriate settings. Each person has their own drafts and r
 
 [Planning drafts](planning.md) belong to their author. Members and project Owners can plan within their workspace. Only the global owner can combine projects. Each resulting quest is visible in its own workspace under the usual rules.
 
+## Private quest watches
+
+Open a quest in an active workspace and choose **Watch** to follow milestones, even when someone else requested the work. **Unwatch** stops your subscription. Only the global owner can set or clear a private deadline. Setting a deadline requires a quest that supports estimates. Changing a deadline leaves the watch alone, and unwatching keeps the deadline.
+
+Your [settings](../../src/quest-watch.ts) stay out of shared history and other people’s views. The [server](../../src/orders/quest-watch.ts) checks your current access on every request. Removal, workspace archival or deletion ends the watch. After reinvitation or restoration, choose **Watch** again. See the [privacy and restart checks](../../deploy/tests/quest-watch.ts).
+
 ## Project ownership
 
 Several people can be Owners of the same project. Only the permanent global owner can grant or revoke that role. The global owner always has access and cannot be demoted or removed, so every project keeps at least one Owner. Project ownership gives no authority over other workspaces, credentials, infrastructure or global administration.

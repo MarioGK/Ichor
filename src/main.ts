@@ -1,4 +1,5 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
+import { reconcileWatches } from "./quest-watch.ts"
 import { allOrders } from "./orders.ts"
 import { readFileSync } from "node:fs"
 import type { Server as Listener, ServerWebSocket } from "bun"
@@ -572,6 +573,10 @@ const server = Bun.serve<Socket>({
         const answer = (me.owner || order === "answer") && !me.trying && ownerActions.has(order as OwnerActionKind)
           ? await runWithOwnerSocket(me, order as OwnerActionKind, ownerSocketTarget(order as OwnerActionKind, rest), runOrder)
           : await runOrder()
+        if (order === "quest.watch" && ack) {
+          ws.send(JSON.stringify({ ack, watch: answer }))
+          return
+        }
         if (answer) { const payload = JSON.stringify(answer); ws.send(payload, payload.length > 300) }
         if (ack) ws.send(JSON.stringify({ ack }))
       } catch (e) {
@@ -654,6 +659,7 @@ await openStore()
 if (!automationPaused) restoreLoads()
 agents.onStart()
 checkOwner()
+reconcileWatches()
 if (!automationPaused) {
   if (!process.env.ICHOR_EMPTY) defaultAngelModels()
   moveRooms()
