@@ -1,3 +1,4 @@
+import { isOwnerNote } from "../decide.ts"
 import { coverageReadiness } from "../engine/coverage-readiness.ts"
 import { onlyOf } from "../member.ts"
 import { clean } from "../quest-text.ts"
@@ -5,6 +6,7 @@ import { get, save } from "../store.ts"
 import type { Message, Project, Quest } from "../types.ts"
 import { preparedText } from "../view.ts"
 import type { OutcomeResult } from "./outcome-coverage.ts"
+import { refinement } from "./refinement.ts"
 import { close, ofMembers, otherGodNote, type Answer, type Note } from "./shared.ts"
 
 type Ledger = NonNullable<Message["coverage"]>
@@ -60,6 +62,12 @@ export function checkpoint(notes: Note[], a: Answer, resolve: (id: unknown) => N
     const proposed = new Set(proposals.filter(q => object(q) && (Array.isArray(q.notes)
       ? q.notes.some(id => resolve(id)?.id === m.id) : sources.length === 1)))
     const claims = Array.isArray(a.notes) && a.notes.some(x => resolve(x?.id)?.id === m.id && x?.became === "quest")
+    // An attachment on a legacy correction belongs to the existing quest.
+    // Keep its proposal available for applyRefinement to verify and settle.
+    if (m.media?.length && sections.length < 2 && m.text.length <= 8000 && isOwnerNote(m)
+      && !m.coverage && raw === undefined && !errors.length && proposals.length <= QUEST_BATCH
+      && ![...proposed].some(q => q.items !== undefined)
+      && refinement(m.text, []).kind === "target") continue
     const structured = sections.length > 1 || m.text.length > 8000 || !!m.media?.length
     const missing = !a.asks && !a.steer && !a.answer && !a.read && !a.save && !a.todo && !a.schedule && !a.routines
       && (sections.length > 1 || m.text.length > 8000 && !m.text.trimEnd().endsWith("?") || unavailable.length > 0)
