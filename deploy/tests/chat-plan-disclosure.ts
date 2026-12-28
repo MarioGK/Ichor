@@ -210,7 +210,8 @@ async function runBrowserJourney(page: PageHandle, engine: "chromium" | "webkit"
     const full = card?.querySelector(".gchat-plan-full");
     const shortCard = document.querySelector('[data-quest="q-short"]');
     const rect = summary ? summary.getBoundingClientRect() : null;
-    const vis = el => !!el && el.getClientRects().length > 0 && el.getBoundingClientRect().height > 0;
+    // Chromium can return layout rectangles for content hidden by closed <details>.
+    const vis = el => !!el?.checkVisibility() && el.getBoundingClientRect().height > 0;
     return {
       summaryText: summary ? summary.textContent.trim() : null,
       summaryHeight: rect ? rect.height : 0,
@@ -250,7 +251,8 @@ async function runBrowserJourney(page: PageHandle, engine: "chromium" | "webkit"
 
   // 3. Expand long plan #98 and verify full text, citation, paragraphs, wrapping, independence
   await page.eval(`document.querySelector('[data-quest="q-long-98"] summary').click()`)
-  await page.waitFor(`document.querySelector('[data-quest="q-long-98"] details')?.open === true`, `${label} long plan opened`)
+  await page.waitFor(`document.querySelector('[data-quest="q-long-98"] details')?.open === true &&
+    document.querySelector('[data-quest="q-long-98"] summary')?.textContent.trim() === "Show less"`, `${label} long plan opened`)
 
   const opened = await page.eval<{
     summaryText: string | null
@@ -268,7 +270,7 @@ async function runBrowserJourney(page: PageHandle, engine: "chromium" | "webkit"
     const summary = card?.querySelector("summary");
     const full = card?.querySelector(".gchat-plan-full");
     const rect = summary ? summary.getBoundingClientRect() : null;
-    const vis = el => !!el && el.getClientRects().length > 0 && el.getBoundingClientRect().height > 0;
+    const vis = el => !!el?.checkVisibility() && el.getBoundingClientRect().height > 0;
     return {
       summaryText: summary ? summary.textContent.trim() : null,
       summaryHeight: rect ? rect.height : 0,
@@ -308,19 +310,22 @@ async function runBrowserJourney(page: PageHandle, engine: "chromium" | "webkit"
     area.dispatchEvent(new Event("input", { bubbles: true }));
   })()`)
 
-  // Collapse and re-expand via summary
+  // Wait for React’s toggle handler too, since the native open flag changes first.
   await page.eval(`document.querySelector('[data-quest="q-long-98"] summary').click()`)
-  await page.waitFor(`document.querySelector('[data-quest="q-long-98"] details')?.open === false`, `${label} long plan collapsed`)
-  const afterCollapse = await page.eval<{ summaryText: string | null; draft: string; chevExists: boolean; actions: number }>(`(() => {
+  await page.waitFor(`document.querySelector('[data-quest="q-long-98"] details')?.open === false &&
+    document.querySelector('[data-quest="q-long-98"] summary')?.textContent.trim() === "Show full plan"`, `${label} long plan collapsed`)
+  const afterCollapse = await page.eval<{ summaryText: string | null; fullVisible: boolean; draft: string; chevExists: boolean; actions: number }>(`(() => {
     const card = document.querySelector('[data-quest="q-long-98"]');
     return {
       summaryText: card?.querySelector("summary")?.textContent?.trim() ?? null,
+      fullVisible: card.querySelector(".gchat-plan-full").checkVisibility(),
       draft: card?.querySelector("textarea")?.value ?? "",
       chevExists: !!card?.querySelector(".gchat-chev-btn"),
       actions: window.__actions.length,
     };
   })()`)
   assert.equal(afterCollapse.summaryText, "Show full plan", `${label} control resets to 'Show full plan'`)
+  assert.equal(afterCollapse.fullVisible, false, `${label} full text hidden again after collapse`)
   assert.equal(afterCollapse.draft, "Keep paragraph two intact", `${label} draft preserved on collapse`)
   assert.equal(afterCollapse.chevExists, true, `${label} chevron details button preserved`)
   assert.equal(afterCollapse.actions, 0, `${label} collapsing plan calls no actions`)
@@ -334,7 +339,7 @@ async function runBrowserJourney(page: PageHandle, engine: "chromium" | "webkit"
     await page.waitFor(`document.querySelector('[data-quest="${id}"] details')?.open === true`, `${label} ${id} opened`)
     const ok = await page.eval<boolean>(`(() => {
       const full = document.querySelector('[data-quest="${id}"] .gchat-plan-full');
-      return !!full && full.getClientRects().length > 0 && full.textContent.includes(${JSON.stringify(sentinel)});
+      return !!full?.checkVisibility() && full.getBoundingClientRect().height > 0 && full.textContent.includes(${JSON.stringify(sentinel)});
     })()`)
     assert.equal(ok, true, `${label} ${id} exposes final sentinel`)
     await page.eval(`document.querySelector('[data-quest="${id}"] summary').click()`)
