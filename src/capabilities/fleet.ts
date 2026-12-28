@@ -49,7 +49,7 @@ const denied = "This selection is unavailable in this conversation."
 const yesNo = [{ label: "On", value: true }, { label: "Off", value: false }]
 const choices = (values: readonly string[]) => values.map(value => ({ label: value, value }))
 const approved = "Estimates only. Spending, key changes and machine operations require the owner's controls."
-const placement = "Owned workers take new work first. Only listed workers can run under Only. Gods and Angels wait for beta-gods."
+const placement = "Owned workers take new work first. Only listed workers can run under Only. Gods wait for beta-gods; Angels run on eligible owned workers or beta-gods."
 
 function capacity(c: Context, s: Server, main?: Settings) {
   const p = c.project, r = s.rented, l = s.load

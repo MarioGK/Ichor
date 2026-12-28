@@ -641,7 +641,7 @@ Test a made-up wish to see which model would take each part.
 On all servers, or only on some.
 - **Where** `#w/{project}/setup/servers/rule` · workspace · member
 - **Choices** On any · Only on these · Not on these
-- **Effect** Fewer servers mean that quests wait longer. Choose some when only they have what this project needs. Owned workers take new work first. Only listed workers can run under Only. Gods and Angels wait for beta-gods.
+- **Effect** Fewer servers mean that quests wait longer. Choose some when only they have what this project needs. Owned workers take new work first. Only listed workers can run under Only. Gods wait for beta-gods; Angels run on eligible owned workers or beta-gods.
 - **Risk** consequential · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.god.servers.rule`, `order.project:rule`, `control.workspace.placement`
 
@@ -650,7 +650,7 @@ On all servers, or only on some.
 The ones that the choice above means.
 - **Where** `#w/{project}/setup/servers/servers` · workspace · member
 - **Choices** No fixed list
-- **Effect** Without any, no server is left for “Only on these”, and work waits. Owned workers take new work first. Only listed workers can run under Only. Gods and Angels wait for beta-gods.
+- **Effect** Without any, no server is left for “Only on these”, and work waits. Owned workers take new work first. Only listed workers can run under Only. Gods wait for beta-gods; Angels run on eligible owned workers or beta-gods.
 - **Risk** consequential · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.god.servers.servers`, `order.project:servers`, `control.workspace.workers`
 
@@ -659,7 +659,7 @@ The ones that the choice above means.
 Switch one off, and it gets no new work.
 - **Where** [Open Settings](https://ichor.mariogk.com/#settings/servers/use) · server · member
 - **Choices** On · Off
-- **Effect** What runs there is finished first. Use it before you restart a server. Owned workers take new work first. Only listed workers can run under Only. Gods and Angels wait for beta-gods. Pausing a machine affects every workspace using it.
+- **Effect** What runs there is finished first. Use it before you restart a server. Owned workers take new work first. Only listed workers can run under Only. Gods wait for beta-gods; Angels run on eligible owned workers or beta-gods. Pausing a machine affects every workspace using it.
 - **Risk** consequential · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.servers.use`, `order.server`, `order.server:on`, `control.servers.toggle`
 
@@ -668,7 +668,7 @@ Switch one off, and it gets no new work.
 Another machine makes more quests possible at once.
 - **Where** [Open Settings](https://ichor.mariogk.com/#settings/servers/add) · global · global owner
 - **Choices** No fixed list
-- **Effect** It needs T3 Code, and Ichor has to reach it by SSH. The SSH name is what you write after ssh, such as me@delta. Owned workers take new work first. Only listed workers can run under Only. Gods and Angels wait for beta-gods.
+- **Effect** It needs T3 Code, and Ichor has to reach it by SSH. The SSH name is what you write after ssh, such as me@delta. Owned workers take new work first. Only listed workers can run under Only. Gods wait for beta-gods; Angels run on eligible owned workers or beta-gods.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.servers.add`, `control.servers.add`
 
@@ -677,7 +677,7 @@ Another machine makes more quests possible at once.
 Ichor forgets it. The machine itself stays as it is.
 - **Where** [Open Settings](https://ichor.mariogk.com/#settings/servers/remove) · global · global owner
 - **Choices** No fixed list
-- **Effect** Work that runs there is not counted any more. You can add it again at any time. Owned workers take new work first. Only listed workers can run under Only. Gods and Angels wait for beta-gods.
+- **Effect** Work that runs there is not counted any more. You can add it again at any time. Owned workers take new work first. Only listed workers can run under Only. Gods wait for beta-gods; Angels run on eligible owned workers or beta-gods.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `setting.ichor.servers.remove`, `control.servers.remove`
 
@@ -965,7 +965,7 @@ Allow paid workers before owned capacity fills.
 Why is work waiting for a machine?
 - **Where** `#servers` · server · member
 - **Choices** No fixed list
-- **Effect** Owned workers take new work first. Only listed workers can run under Only. Gods and Angels wait for beta-gods.
+- **Effect** Owned workers take new work first. Only listed workers can run under Only. Gods wait for beta-gods; Angels run on eligible owned workers or beta-gods.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `control.fleet.capacity`, `control.servers.machines`
 

@@ -1,14 +1,16 @@
 import { PROMISE_SHAPE } from "./promise-verdict.ts"
-import { GOD_HOME } from "./server-role.ts"
-import type { Run } from "./types.ts"
+import { GOD_HOME, isAngelServer, workerName } from "./server-role.ts"
+import type { Run, Server } from "./types.ts"
 
 export const FLASH_BRANCH = "-judge-flash-"
 
 export const reviewBranch = (branch?: string) => /^ichor\/q\d+-judge-(?:flash-)?\d+$/.test(branch ?? "")
 
-/** Model changes apply to the next review. Only a valid Angel thread on beta may continue. */
-export function canResumeReview(r: Run): boolean {
-  return r.server === GOD_HOME && reviewBranch(r.branch)
+/** Model changes apply to the next review. Valid Angel threads on beta-gods or an owned worker may continue. */
+export function canResumeReview(r: Run, server?: Server): boolean {
+  if (!reviewBranch(r.branch)) return false
+  if (server) return r.server === server.id && isAngelServer(server)
+  return r.server === GOD_HOME || workerName(r.server)
 }
 
 /** Instructions for a bounded, independent check by the Flash Angel. */

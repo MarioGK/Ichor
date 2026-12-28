@@ -11,15 +11,15 @@ For [Party replacement](automation.md#standing-policies), Ichor [checks placemen
 | Work | Eligible destination |
 | --- | --- |
 | Owner and member God conversations | Dedicated `beta-gods` environment in the `ichor-gods` container on beta |
-| Angel review, including quick review | The same dedicated environment |
+| Angel review, including quick review | Eligible owned workers (such as Delta and Husk) first, or `beta-gods` as fallback (never rented machines) |
 | Leaders, builders, scouts, helpers, merges, test commands, care and model probes | Eligible workers such as Gamma, Delta and Husk, plus permitted rentals where supported |
 | Ichor application, deployment follower and resource reporting | Application container on beta |
 
-The role of the work decides placement. A worker uses the Leader’s model for merge repairs. The Angel only verifies the result. A review can use evidence produced by worker commands. If beta’s dedicated environment is full, offline, disabled, preparing the project or missing a permitted provider, the God or Angel waits. Adding a worker cannot clear that restriction.
+The role of the work decides placement. A worker uses the Leader’s model for merge repairs. The Angel only verifies the result on the quest’s own branch, using evidence produced by worker commands. Gods always run on `beta-gods` and wait if `beta-gods` is full, offline, disabled, preparing the project or missing a permitted provider. Angels prefer eligible owned workers with room so multiple reviews run in parallel without crowding Gods, and fall back to `beta-gods` when available (never rented machines). See [Angel placement](../../src/engine/angel-place.ts) and [branch isolation checks](../../deploy/tests/angel-branch-isolation.ts).
 
 In Ichor and Bryta, [task dispatch](../../src/task-routing.ts) checks queued work at its next start. OpenCode DeepSeek V4.1 Flash is preferred for [scoped research, focused edits and tests](../../src/flash-work.ts) in normal multi-task quests. Edits need concrete file paths. Sensitive work stays protected. CLI Proxy Flash supports text-only tool outputs, so screenshot or media inspection needs another capable worker.
 
-Check the exact account route on an approved, online worker. Flash needs a current positive provider listing. Explicit choices and specialist cards still apply. If the route is unavailable, workspace rules govern whether a suitable authorized alternative can run or the task waits. Running and completed tasks are unaffected. The independent DeepSeek Flash Angel still reviews on beta. See [routing checks](../../deploy/tests/quest-task-routing.ts) and the [dispatch trial](../../deploy/trials/deepseek-routing.ts).
+Check the exact account route on an approved, online worker. Flash needs a current positive provider listing. Explicit choices and specialist cards still apply. If the route is unavailable, workspace rules govern whether a suitable authorized alternative can run or the task waits. Running and completed tasks are unaffected. The independent DeepSeek Flash Angel reviews on an eligible owned worker or `beta-gods`. See [routing checks](../../deploy/tests/quest-task-routing.ts) and the [dispatch trial](../../deploy/trials/deepseek-routing.ts).
 
 If a worker confirms it could not start a thread, [dispatch](../../src/engine/threads.ts) immediately tries another eligible worker with the same model. Each machine gets at most one attempt in that round. If none can start it, the task waits without using a try or requesting a rental just because those machines refused. An uncertain reply goes to [recovery](recovery.md). Verify [concurrent starts and retries](../../deploy/tests/worker-dispatch.ts).
 

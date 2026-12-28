@@ -28,10 +28,21 @@ export function secret(name: string): string | undefined {
 }
 
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"])
-/** Disable Bun keep-alive socket reuse on mutations so pooled stale sockets do not trigger ECONNRESET. */
+function isEventStream(input: string, init?: RequestInit): boolean {
+  if (/\/events(?:[?#]|$)/.test(input)) return true
+  const h = init?.headers
+  if (!h) return false
+  if (h instanceof Headers) return (h.get("accept") ?? "").toLowerCase().includes("text/event-stream")
+  if (Array.isArray(h)) return h.some(([k, v]) => k.toLowerCase() === "accept" && v.toLowerCase().includes("text/event-stream"))
+  for (const [k, v] of Object.entries(h)) {
+    if (k.toLowerCase() === "accept" && String(v).toLowerCase().includes("text/event-stream")) return true
+  }
+  return false
+}
+/** Disable Bun keep-alive socket reuse on mutations and non-SSE reads so pooled stale sockets do not trigger ECONNRESET. */
 export function terraFetch(input: string, init?: RequestInit): Promise<Response> {
   const method = (init?.method ?? "GET").toUpperCase()
-  if (typeof Bun !== "undefined" && MUTATION_METHODS.has(method)) {
+  if (typeof Bun !== "undefined" && (MUTATION_METHODS.has(method) || (method === "GET" && !isEventStream(input, init)))) {
     return globalThis.fetch(input, { ...init, keepalive: false })
   }
   return globalThis.fetch(input, init)
@@ -377,7 +388,7 @@ export async function openStore() {
     verify(e.collection, id, () => !pending.has(key) && revs.get(key) === before,
       data => take(kind, id, data), () => forget(kind, id))
   })
-  // Private and public collections load concurrently. Finish any interrupted removal.
+  // Finish any interrupted removal once both private and public collections are loaded.
   for (const kind of ["task", "quest"] as const) {
     for (const doc of all(kind)) if (deleted(kind, doc)) remove(kind, doc.id)
   }
