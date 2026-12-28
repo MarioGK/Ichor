@@ -26,6 +26,7 @@ function rejects(label: string, run: () => unknown) {
 
 // Remove a single source, even when multiple settings share an adapter.
 for (const key of [
+  "setting.ichor.skills.library", "setting.ichor.schedules.schedules", "setting.god.routines.schedules",
   "order.project:partyOrder", "control.models.partyOrder", "order.quests.older", "order.watch.servers",
   "order.inbox.snooze", "control.quest.releaseGoal", "control.nav.agents", "setting.god.general.repos",
   "setting.god.models.fallback", "order.project", "order.skills.gateway", "move.pause", "control.voice.speed",
@@ -74,6 +75,16 @@ for (const hidden of [fixture.context(fixture.member, scope), fixture.context(fi
   assert.equal(partyOrder.adapter.inspect(hidden).freshness, "unknown")
 }
 
+for (const id of ["setting.ichor.skills.library", "setting.ichor.schedules.schedules"]) {
+  const launcher = registry.find(e => e.id === id)!
+  assert.equal(launcher.scope, "global")
+  assert.equal(launcher.audience, "owner")
+  assert.equal(launcher.adapter.intent.kind, "inspect")
+  assert.equal(launcher.adapter.inspect(context).freshness, "fresh")
+  assert.equal(launcher.adapter.inspect(fixture.context(fixture.member, scope)).freshness, "unknown")
+  assert.equal(launcher.adapter.validate(context, { id, value: true }).ok, false)
+}
+
 const extraSetting = "setting.god.models.unclassified"
 assert(!required.has(extraSetting))
 rejects("missing source " + extraSetting, () => audit(new Set([...required, extraSetting]), registry, exclusions))
@@ -119,6 +130,11 @@ function rejectSiteChange(file: string, from: string, to: string, anchor = from)
   rejects(diagnostic, () => checkSites(new Map(rows).set(file, actual), orders))
 }
 
+rejectSiteChange("web/settings/tabs/skills.tsx", 'href="#skills"', 'href="#menu"')
+rejectSiteChange("web/settings/tabs/schedules.tsx", "owner={owner}", "owner={true}")
+rejectSiteChange("web/settings/schedules-shared.tsx", 'href="#schedules"', 'href="#menu"')
+rejectSiteChange("web/habits.tsx", "wish: e.target.value", "wish: wish")
+rejectSiteChange("web/game/inbox-snooze-control.tsx", 'kind: "quest", questId: q.id', 'kind: "quest", questId: other.id')
 rejectSiteChange("web/party-order.tsx", "onChange={() => void apply(opt.value)}", "onChange={() => void apply(value)}")
 rejectSiteChange("web/game/inbox-snooze-control.tsx", "onClick={() => submit(null)}", "onClick={() => submit(0)}")
 const overview = "web/game/agents-overview.tsx"
