@@ -311,6 +311,27 @@ function captionSettled(mode: "folded" | "card") {
   })()`
 }
 
+// Screenshots can stall WebKit frames while the foreground clock keeps running.
+// Keep the successful sample itself so a subsequent fold cannot change the result.
+async function verifyCountdown(driver: Driver, tag: string) {
+  const visibleWidth = `(() => {
+    const line = document.querySelector('[data-quest="q63"][data-god-caption=card]:not([data-paused]):not([data-still]) [data-god-caption-countdown]')
+    if (!line || document.hidden || !document.hasFocus() || getComputedStyle(line).visibility !== "visible") return 0
+    const box = line.getBoundingClientRect()
+    return box.height > 0 && box.top >= 0 && box.bottom <= innerHeight ? box.width : 0
+  })()`
+  const initial = await driver.eval<number>(visibleWidth)
+  assert.ok(initial > 0, `${tag}: expected a visible, unpaused countdown with motion enabled`)
+  const deadline = performance.now() + 4000
+  let width = initial
+  while (width >= initial && performance.now() < deadline) {
+    await Bun.sleep(50)
+    width = await driver.eval<number>(visibleWidth)
+  }
+  console.log(tag, "Angel return countdown px", initial, "->", width)
+  assert.ok(width > 0 && width < initial, `${tag}: countdown did not shrink before folding (${initial} -> ${width})`)
+}
+
 async function verifyHitTests(driver: Driver, ctx: string, folded = false) {
   const hit = await driver.eval<{ toggleOk: boolean; dismissOk: boolean; placed: boolean; clear: boolean; inBounds: boolean; noSideScroll: boolean }>(`(() => {
     const el = document.querySelector("[data-effect-caption]")
@@ -370,6 +391,7 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
     // Collect every original frame before reporting the missing target.
     if (CAPTURE === "before") return { action, tag }
     assertActionable(action, tag)
+    await driver.waitFor(captionSettled("card"), `${tag} initial card settled`, 4000)
 
     if (extended) assert.equal(await driver.eval("getSelection().toString()"), "Lantern", `${tag}: message selection lost`)
     assert.deepEqual(during, before, `${tag}: layout shifted when caption appeared`)
@@ -383,15 +405,7 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
     await verifyHitTests(driver, `${tag} card`)
 
     const checkFold = extended || width === 390 || CAPTURE === "after"
-    if (checkFold) {
-      assert.ok(await driver.eval('!!document.querySelector("[data-god-caption=card]:not([data-paused]):not([data-still])")'),
-        `${tag}: expected an unpaused card with motion enabled`)
-      const p1 = await driver.eval<number>(COUNTDOWN_WIDTH)
-      await Bun.sleep(900)
-      const p2 = await driver.eval<number>(COUNTDOWN_WIDTH)
-      console.log(tag, "Angel return countdown px", p1, "->", p2)
-      assert.ok(p2 > 0 && p2 < p1, `${tag}: countdown did not advance (${p1} -> ${p2})`)
-    }
+    if (checkFold) await verifyCountdown(driver, tag)
 
     // Tap to expand full details.
     await driver.tap("[data-god-caption-toggle]")
@@ -444,16 +458,13 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
       if (extended) {
         const toggle = "[data-god-caption-toggle]"
         assert.equal(await driver.eval("getSelection().toString()"), "Lantern", `${tag}: selection lost before keyboard focus`)
+        // WebKit focus clears DOM ranges. Establish keyboard focus first,
+        // then leave both focus and selection untouched through Enter and Escape.
         await driver.eval('document.querySelector("[data-god-caption-toggle]").focus()')
-        // WebKit can clear a document range on programmatic focus. Set up its
-        // selection with the button focused, then leave both untouched through Escape.
-        if (driver.engine === "webkit" && await driver.eval("getSelection().isCollapsed")) {
-          console.log(tag, "programmatic focus collapsed the range, selecting Lantern before Enter")
-          await selectLantern()
-        }
         for (const selection of ["Lantern", ""]) {
           const context = `${tag} ${selection ? "with" : "without"} selection`
-          if (!selection) await driver.eval("getSelection().removeAllRanges()")
+          if (selection) await selectLantern()
+          else await driver.eval("getSelection().removeAllRanges()")
           assert.equal(await driver.eval("getSelection().toString()"), selection, `${context}: selection before Enter`)
           await driver.pressFocused(toggle, "Enter")
           await driver.waitFor('!!document.querySelector("[data-god-caption=details]")', `${context} keyboard expand`)
