@@ -6,6 +6,7 @@ import { candidate, currentReview, ichorReviewProof } from "../ichor-review-proo
 import { ICHOR_TSC_ID, needsIchorTypecheck } from "../ichor-typecheck.ts"
 import { pendingRefinement } from "../god/pending-refinement.ts"
 import { git } from "../git.ts"
+import { wakeEngine } from "../hear.ts"
 import { known, knows } from "../leaders.ts"
 import { isFlash } from "../model-sets.ts"
 import { formatProofsList } from "../proof-evidence.ts"
@@ -462,6 +463,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   const next = move(after, { built, customers, look, evidence, ...(asked && { asked }), ...shotsUpdate, ...(proofs && { proofs }), ...(applied.findings.length && { findings: applied.findings }), left: undefined, learned, ...(after.godNote?.step === "judge" && { godNote: undefined }), passed: after.commit, ...(passedRepos && { repos: passedRepos }), tries: 0, why: undefined,
     // Passed on its own version: now it waits for its turn, is joined once, and the Angel looks only at the join.
     ...(after.clash ? { state: "judging" as const, judge: undefined, commit: undefined, provedCommit: undefined, tested: undefined, trying: undefined } : { judge, state: p.push === "alone" ? "pushing" as const : "push?" as const }) }, ...ev)
+  if (next) wakeEngine()
   if (next?.state === "push?") {
     const pushLine = next.built ? fitSentences(next.built, LINE_MAX) : ""
     about(next, "push", `${short(next)}${pushLine ? `\n${pushLine}` : ""}`, next.commit ?? "", times(next, "passed"))
