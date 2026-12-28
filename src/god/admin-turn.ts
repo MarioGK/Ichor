@@ -9,6 +9,7 @@ import { listAdmin } from "../admin/journal.ts"
 import { copyAdminData, requireAdmin } from "../admin/input.ts"
 import { openIchorMcp } from "../admin/mcp.ts"
 import { deliverAdmin } from "../admin/transport.ts"
+import { policyCall, policyCandidate, policyHelp } from "./admin-policy-intent.ts"
 import { adminProgress } from "./admin-progress.ts"
 import { adminPlan, fallback, type Topic } from "./admin-intent.ts"
 import type { inspect } from "../capabilities/read.ts"
@@ -67,9 +68,14 @@ export async function handleAdminTurn(run: Run, call: unknown): Promise<{ handle
         rows[1]?.at !== latest.at && rows.filter(r => r.turn === prior.turn).length === 1 &&
         latest.items.every(i => i.phase === "verified" && i.inverse !== undefined)) undo = latest.operationId
     }
-    const plan = adminPlan(note.text, copyAdminData(call), prior, undo)
+    const decision = copyAdminData(call)
+    const policy = policyCandidate(note.text)
+    const exact = policy && policyCall(note.text)
+    const plan: ReturnType<typeof adminPlan> = policy
+      ? exact && isDeepStrictEqual(decision, exact) ? { calls: [exact] } : undefined
+      : adminPlan(note.text, decision, prior, undo)
     if (!plan) {
-      const reason = /^\s*(please )?undo that/i.test(note.text)
+      const reason = policy ? policyHelp : /^\s*(please )?undo that/i.test(note.text)
         ? "Open private history and choose Undo on the exact receipt." : clarify
       return { handled: true, text: deliverAdmin(binding, {
         ...message(reason), presentation: { kind: "clarification", message: reason },
@@ -91,6 +97,7 @@ export async function handleAdminTurn(run: Run, call: unknown): Promise<{ handle
         const result = response._meta?.result as AdminResult | undefined
         if (result) {
           requireAdmin(plan.calls.length === 1 && (tool.name === "ichor_execute" ||
+            policy && tool.name === "ichor_inspect" ||
             plan.review && tool.name === "ichor_preview" && ["blocked", "confirmation"].includes(result.status)))
           receipt = result
         } else {
