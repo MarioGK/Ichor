@@ -10,6 +10,16 @@
 
 The [planner](../../src/web/game/brainstorm.tsx) keeps your draft private to your Ichor account. Ordinary **Send** still asks the workspace God to handle the wish immediately. No planning reply, including “start”, opens a quest, posts to chat or adds a to-do.
 
+## Discuss a change without applying it
+
+**Plan first** is read-only for administration. Compare [controls](capabilities.md) or ask what **Ask me** would mean for [model limits](models.md). Even a direct command or a quoted example such as “Stop switching models when I run out of quota” changes no setting. **Start** creates the reviewed quests. It cannot confirm a setting change, run Undo or grant future authority.
+
+For a one-off change, return to [ordinary God chat](conversation.md#manage-a-setting-in-god-chat) in the intended workspace and send the request yourself. Your [access](access.md#who-can-change-a-control) still applies. Review any consequential preview there. If interrupted, [check the receipt](recovery.md#verify-an-administrative-change) before trying again.
+
+“Whenever quota runs low, switch to an available Party model” is a policy proposal. The owner’s [December 27, 2026 option C approval](recovery.md#option-c) covers interactive administration in [Q135](https://ichor.mariogk.com/ichor/135). No standing policy is enabled by default. Neither the [chat tools](../../src/admin/mcp-contract.ts), a plan nor a [routine](automation.md) can authorize one. Future automatic changes require separate owner authorization for the workspace, conditions, allowed actions and values, budget and duration. The campaign grants no approval for spending, key operations, sign-in changes, deletion of owner data or bypassing release gates.
+
+See [private planning turns](../../src/god/brainstorm-turn.ts), [signed-in request handling](../../src/admin/intake.ts), [planning checks](../../deploy/tests/brainstorm-god.ts) and [God administration handbook checks](../../deploy/tests/god-admin-handbook.ts).
+
 ## Plan the next SDK release
 
 Open the [last delivered SDK release](quests.md#reuse-a-delivered-quest) and choose **Use as template**. In the [private planner](../../src/web/game/brainstorm.tsx), change the version in the brief and edit **Proof required**. For example, replace “Install 2.3 in a clean project” with “Install 2.4 in a clean project and run the migration example.” Collect fresh evidence and obtain any approvals required for this release.

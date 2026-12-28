@@ -106,6 +106,14 @@ order.skills.look protected protected-ui none order.skills.look
 order.skills.text protected protected-ui none order.skills.text order.skills.text:name
 order.skills.accept protected protected-ui none order.skills.accept order.skills.accept:hash order.skills.accept:name
 order.skills.take protected protected-ui none order.skills.take order.skills.take:hash order.skills.take:name order.skills.take:server
+control.policy.inspect read inspect none control.policy.inspect setting.god.routines.policies
+control.policy.draft protected protected-ui none control.policy.draft
+control.policy.edit protected protected-ui none control.policy.edit
+control.policy.review protected protected-ui none control.policy.review
+control.policy.authorize protected protected-ui none control.policy.authorize
+control.policy.pause protected protected-ui none control.policy.pause
+control.policy.revoke protected protected-ui none control.policy.revoke
+control.policy.undo protected protected-ui none control.policy.undo
 setting.god.routines.schedules read inspect none setting.god.routines.schedules
 setting.god.routines.night consequential work manual order.project:care setting.god.routines.night
 order.schedule consequential work manual control.schedule.model control.schedule.on control.schedule.tz control.schedule.when order.schedule order.schedule:id order.schedule:model order.schedule:on order.schedule:tz order.schedule:when
@@ -155,6 +163,7 @@ move.later consequential move none move.later
 move.make protected protected-ui none move.make
 move.back protected protected-ui none move.back
 order.quest.retryPreview read inspect none control.quest.retry.expand control.quest.retry.reload order.quest.retryPreview
+order.quest.watch protected protected-ui manual order.quest.watch
 order.quest.deadline protected protected-ui none order.quest.deadline
 control.quest.reject protected protected-ui none control.quest.reject
 control.quest.help protected protected-ui none control.quest.help
