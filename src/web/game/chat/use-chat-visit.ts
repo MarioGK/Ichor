@@ -87,6 +87,7 @@ export function useChatVisit(opts: {
   const [visitLineKey, setVisitLineKey] = useState<string | undefined>()
   const [visitMark, setVisitMark] = useState<number | undefined>()
   const [reachedEndInVisit, setReachedEndInVisit] = useState(false)
+  const [readThrough, setReadThrough] = useState<number>()
   const [visitKeys, setVisitKeys] = useState<Set<string>>()
   const [, refresh] = useState(0)
   const reader = JSON.stringify([me?.id, me?.role, chatKey])
@@ -141,6 +142,7 @@ export function useChatVisit(opts: {
 
   useLayoutEffect(() => {
     lookStateRef.current = createLookState(currentMark(chatKey))
+    setReadThrough(undefined)
     currentlyIntersectingRef.current.clear()
     return () => clearTimeout(lookTimerRef.current)
   }, [reader, chatKey])
@@ -168,6 +170,7 @@ export function useChatVisit(opts: {
   const requestLook = useCallback((at: number | undefined, immediate = false) => {
     if (archivedRef.current || at === undefined) return
     applyLookAction(wantLook(lookStateRef.current, at, Date.now(), immediate))
+    setReadThrough(lookStateRef.current.wanted)
   }, [applyLookAction])
 
   const flushLookNow = useCallback(() => {
@@ -204,7 +207,7 @@ export function useChatVisit(opts: {
       if (newestAtRef.current > 0) requestLook(newestAtRef.current)
       return
     }
-    const floor = Math.max(baseline, serverMark ?? baseline)
+    const floor = Math.max(baseline, serverMark ?? baseline, lookStateRef.current.wanted ?? baseline)
     const unseen = firstNew(seenEntriesRef.current, floor, liveMeRef.current, liveUsersRef.current).entries
     const targetAt = unreadLook(status, unseen, av.seenKeys, intentionalEnd)
     if (targetAt !== undefined) requestLook(targetAt)
@@ -488,6 +491,10 @@ export function useChatVisit(opts: {
     retryUnread,
     visitLineKey,
     visitMark,
+    // Keep the visit divider fixed. After acknowledgement (or a clean open),
+    // later arrivals can still accumulate while the reader browses again.
+    countAfter: visitLineKey && !reachedEndInVisit ? visitMark
+      : readThrough === undefined ? visitMark : Math.max(visitMark ?? 0, readThrough),
     reachedEndInVisit,
     visible: chatVisible && pageVisible,
     visibilitySeq,

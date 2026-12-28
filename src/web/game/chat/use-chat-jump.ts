@@ -65,6 +65,8 @@ export function useChatJump(opts: {
   const jumpNoticeSeq = useRef(0)
   const jumpTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const fetchedSeq = useRef(0)
+  const retryReply = useRef(0)
+  const reachedReply = useRef(0)
   const inFlight = useRef<InFlightJump | undefined>(undefined)
   const offFlush = useRef<(() => void) | undefined>(undefined)
   const messagesRef = useRef(messages)
@@ -226,6 +228,13 @@ export function useChatJump(opts: {
     if (!req || reply.key !== req.scopeKey) return
     if (req.to !== undefined && reply.to !== req.to) return
     if (req.since !== undefined && reply.since !== req.since) return
+    // Keep the original timeout while offline. A quick reconnect can supply
+    // the quote in its snapshot or retry the interrupted request once.
+    if (reply.lost && activeJumpRef.current?.source === "reply" && retryReply.current !== req.seq) {
+      retryReply.current = req.seq
+      fetchedSeq.current = 0
+      return
+    }
     cancelInFlight()
     if (reply.lost) {
       const cur = activeJumpRef.current
@@ -256,11 +265,13 @@ export function useChatJump(opts: {
   // If the active jump target is not loaded yet, ask the server with `older` (or report gone/offline).
   useEffect(() => {
     if (!activeJump) { cancelInFlight(); return }
+    if (reachedReply.current === activeJump.seq) return
     if (streamHasTarget) {
       if (inFlight.current) cancelInFlight()
       return
     }
     if (fetchedSeq.current === activeJump.seq) return
+    if (retryReply.current === activeJump.seq && liveState !== "open") return
     if (activeJump.source === "url" && liveState === "opening") return
 
     if (activeJump.questId && !activeJump.messageId) {
@@ -340,7 +351,7 @@ export function useChatJump(opts: {
   }, [activeJump, streamHasTarget, liveState, projectFirst, scopeKey, projectId, quests, historyBefore, cancelInFlight, showJumpNotice, setActiveJump])
 
   useEffect(() => {
-    if (!activeJump || answeredSeq !== activeJump.seq || streamHasTarget) return
+    if (!activeJump || answeredSeq !== activeJump.seq || streamHasTarget || reachedReply.current === activeJump.seq) return
     const req = activeJump.citeReq
     setActiveJump(undefined)
     clearJumpNotice()
@@ -380,6 +391,7 @@ export function useChatJump(opts: {
     cancelInFlight()
     setJumpFeedback(prev => (prev?.kind === "loading" ? undefined : prev))
     const jump = activeJumpRef.current
+    if (jump?.source === "reply") reachedReply.current = jump.seq
     if (jump && jump.source === "cite" && jump.key === itemKey && jump.citeReq) {
       const req = jump.citeReq
       const tryHighlight = (attempt: number) => {

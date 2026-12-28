@@ -1,4 +1,4 @@
-/** Shared to-do limits and local schedule labels for the board and Atlas. */
+/** Shared to-do limits and local schedule labels for Priorities and To-do. */
 import { sayTodoDue } from "../todowords.ts"
 import type { Quest, TodoDue, TodoWhen } from "../types.ts"
 
@@ -49,7 +49,9 @@ export function formatTodoWhenUi(
 /** Plain sentence explaining why a due to-do woke up (e.g. "Quest 11 is live"). */
 export function formatTodoDueWhyUi(due: TodoDue | undefined, quests: readonly Quest[]): string {
   if (!due) return ""
-  const raw = sayTodoDue(due, { quest: id => quests.find(q => q.id === id) })
+  const quest = due.quest ? quests.find(q => q.id === due.quest) : undefined
+  if (!quest && (due.why === "live" || due.why === "stopped")) return "Quest unavailable"
+  const raw = sayTodoDue(due, { quest: () => quest })
   return raw ? raw[0]!.toUpperCase() + raw.slice(1) : ""
 }
 

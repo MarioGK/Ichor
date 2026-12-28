@@ -115,6 +115,7 @@ export type KeptQuestionRepeat = Question & {
   atRunCount?: number
   atTextHash?: string
   sentHeard?: number
+  repeatDispatchRevision?: number
 }
 
 const cleanTitle = (x: unknown, max = 120): string =>
@@ -262,6 +263,7 @@ export function reconcileRepeatWith(
       ended: _e,
       sent: _s,
       sentHeard: _h,
+      repeatDispatchRevision: _d,
       repeat: _r,
       ownerAction: _o,
       ...rest

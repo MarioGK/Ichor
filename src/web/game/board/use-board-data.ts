@@ -132,9 +132,9 @@ export function useBoardData(input: UseBoardDataInput) {
     const pids = new Set(quests.map(q => q.project))
     if (project) pids.add(project.id)
     const m = new Map<string, EtaModel>()
-    for (const pid of pids) m.set(pid, etaModel(source, tasks, pid))
+    for (const pid of pids) m.set(pid, etaModel(source, tasks, pid, tasksByQuest))
     return m
-  }, [guest, allQuests, quests, tasks, project])
+  }, [guest, allQuests, quests, tasks, tasksByQuest, project])
 
   const openSuggestions = useMemo(
     () => (guest || !isOwnerHere ? [] : suggestions.filter(m => m.suggest?.state === "open")),

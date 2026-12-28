@@ -206,12 +206,21 @@ async function journey(page: BrowserPage, feed: Feed, width: number, member: boo
     console.log(path)
   }
 
+  const connections = feed.connections()
+  const beforeReplay = await page.eval<number>(chat + ".scrollTop")
   feed.disconnect()
-  await page.waitFor(`${bottom} && ${count} && ${divider} === "${target}"`, "reconnect at end", 30_000)
-  assert(feed.connections() > 1)
+  const deadline = Date.now() + 30_000
+  while (feed.connections() === connections && Date.now() < deadline) await Bun.sleep(50)
+  assert(feed.connections() > connections)
+  await page.waitFor(`${count} && ${divider} === "${target}"`, "unread shortcut after reconnect", 30_000)
   await settle()
+  await destination(page, target)
+  const afterReplay = await page.eval<number>(chat + ".scrollTop")
+  assert(Math.abs(afterReplay - beforeReplay) <= 2, `reconnect moved reading position ${beforeReplay} to ${afterReplay}`)
   assert.equal(feed.looks.length, 0, "reconnect acknowledged skipped entries")
   assert(await page.eval(draft))
+  // Recreate bottom placement without a reader gesture before the keyboard jump.
+  await page.eval(`${chat}.scrollTop = ${chat}.scrollHeight`)
   await boundary(page, feed, main, member ? 20 : 10, first)
   await activate(page, count, width === 390 ? " " : "Enter")
   await destination(page, target)

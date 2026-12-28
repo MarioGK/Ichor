@@ -285,13 +285,13 @@ export function ChatView({
   }), [MessageComponent, actions, activeRovingKey, archived, visit.visitLineKey, data, jump, activeJump, guest, owners, slice.routine, slice.todo, slice.media, slice.wrong, allProjects, allQuests, allUsers, me?.id, named, chat, target, sentWishes, liveState, markOnDraft])
 
   const visitNew = useMemo(
-    () => (visit.unreadReady && !visit.unreadFailed && visit.visitMark !== undefined && visit.visitLineKey
-      ? firstNew(data.seenEntries, visit.visitMark, me, allUsers)
-      : undefined),
-    [data.seenEntries, visit.unreadReady, visit.unreadFailed, visit.visitMark, visit.visitLineKey, me, allUsers],
+    () => visit.unreadReady && !visit.unreadFailed
+      ? firstNew(data.seenEntries, visit.countAfter, me, allUsers)
+      : undefined,
+    [data.seenEntries, visit.unreadReady, visit.unreadFailed, visit.countAfter, me, allUsers],
   )
-  const unreadCount = visit.reachedEndInVisit || !visit.unreadReady || visit.unreadFailed ? 0 : (visitNew?.count ?? 0)
-  const firstUnread = unreadCount > 0 ? visitNew?.first : undefined
+  const unreadCount = visitNew?.count ?? 0
+  const firstUnread = visitNew?.first
   const onJumpUnread = useMemo(() => {
     if (!firstUnread) return undefined
     if (firstUnread.quest) {
@@ -320,7 +320,8 @@ export function ChatView({
         divider={latestFreshId} count={rows.length} first={rows[0]?.key} last={rows.at(-1)?.key}
         focus={activeJump && (activeJump.source !== "cite" || jump.citeVerified) ? activeJump.key : undefined}
         focusSeq={activeJump?.seq ?? 0} onReached={jump.onReached}
-        messages={data.messages} historyBefore={data.historyBefore} hellos={slice.hellos}
+        messages={data.messages} hellos={slice.hellos}
+        recoverMessage={to => order("older", { project: projectId, before: data.historyBefore, to })}
         visible={visit.visible} visibilitySeq={visit.visibilitySeq} placingUnread={placingUnread}
         onResume={() => {
           if (!activeJump) return

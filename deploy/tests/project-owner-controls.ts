@@ -17,6 +17,7 @@ import type { Project, Quest, Task, User } from "../../src/types.ts"
 import { QuestCardView } from "../../src/web/game/board.tsx"
 import { QuestLineView } from "../../src/web/game/chat.tsx"
 import { QuestPageView } from "../../src/web/game/quest.tsx"
+import { Icon } from "../../src/web/icons.tsx"
 import { find } from "../../src/web/settings/find.ts"
 import { may, type Seen } from "../../src/web/settings/tab.ts"
 import { tabs } from "../../src/web/settings/tabs.ts"
@@ -265,8 +266,10 @@ function roleButtonOf(group: string, role: "member" | "owner"): string {
     /sensitive/i.test(preTap) && /approve releases/i.test(preTap) && /manage members/i.test(preTap),
     "Before tapping, Owners answer all questions including sensitive ones, approve releases and manage Members",
   )
+  const roleSummary = /<details\b(?![^>]*\bopen\b)[^>]*>\s*<summary\b[^>]*>([\s\S]*?)<\/summary>/.exec(guide)?.[1]
+  const down = renderToStaticMarkup(createElement(Icon, { name: "down", size: 14 }))
+  need(roleSummary === down + "Role details", "Closed Role details must show one shared down icon and its label")
   need(
-    /<details\b(?![^>]*\bopen\b)[^>]*>\s*<summary\b[^>]*>\s*Role details\s*<\/summary>/.test(guide) &&
     /same chat from the first message/i.test(folded) && /quests/i.test(folded) &&
     /member.*shared quests/i.test(folded) && /no keys or access to other Gods/i.test(folded) &&
     /project owner.*member access/i.test(folded) && /invit.*remov.*members/i.test(folded) &&

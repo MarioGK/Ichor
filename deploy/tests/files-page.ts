@@ -235,11 +235,13 @@ async function setViewportAndWait(p: Page, vp: { width: number; height: number; 
 }
 
 async function openChipByName(p: Page, name: string, useTouch = false) {
-  const pt = await p.eval<{ x: number; y: number } | null>(`(() => {
+  const pt = await p.eval<{ x: number; y: number } | null>(`(async () => {
     const li = [...document.querySelectorAll('.tray li.chip')].find(el => el.querySelector('b')?.textContent === ${JSON.stringify(name)});
     const btn = li?.querySelector('.chip-open');
     if (!btn) return null;
     btn.scrollIntoView({ block: 'center', inline: 'nearest' });
+    // Let the tray settle after resizing from the short keyboard viewport before taking touch coordinates.
+    if (${useTouch}) await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const r = btn.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   })()`)
@@ -310,6 +312,21 @@ try {
           models: { god: "a/b", leader: "a/b", party: "a/b", judge: "a/b", helper: "a/b" },
         },
       },
+      // The old room carries members into its matching God. Keep the owner's draft in a private workspace.
+      {
+        kind: "project",
+        id: "hall",
+        doc: {
+          id: "hall",
+          name: "Hall",
+          url: "https://example.invalid/hall.git",
+          branch: "main",
+          rule: "any",
+          servers: [],
+          push: "alone",
+          models: { god: "a/b", leader: "a/b", party: "a/b", judge: "a/b", helper: "a/b" },
+        },
+      },
       {
         kind: "room",
         id: "r1",
@@ -318,7 +335,7 @@ try {
           name: "Hall",
           owner: "owner",
           members: ["owner", "guest-1"],
-          gods: ["p1"],
+          gods: ["hall"],
           at: now - 60_000,
         },
       },
@@ -508,8 +525,9 @@ try {
 
   await setTextarea(page, "Outbox round-trip with files")
   await page.eval(`document.querySelector('.say .send').click()`)
+  const refusedActions = '.gchat-mp-row[data-stage="failed"] .gchat-mp-actions button'
   await page.waitFor(
-    `document.querySelectorAll('.tray li').length === 0 && !!document.querySelector('.outbox li[data-wrong] .outbox-actions button')`,
+    `document.querySelectorAll('.tray li').length === 0 && !!document.querySelector('${refusedActions}')`,
     { timeout: 10_000, label: "message refused in outbox with Edit button" },
   )
 
@@ -526,13 +544,13 @@ try {
   )
 
   const outboxBtnOk = await page.eval<boolean>(`(() => {
-    const btns = [...document.querySelectorAll('.outbox-actions button')];
+    const btns = [...document.querySelectorAll('${refusedActions}')];
     return btns.length >= 2 && btns.every(b => { const r = b.getBoundingClientRect(); return r.width >= 43.5 && r.height >= 43.5; });
   })()`)
   check(outboxBtnOk, "Outbox Edit/Delete buttons must be at least 44px")
 
   // Click Edit to bring the 6 files and text back from outbox into composer tray
-  await page.eval(`document.querySelector('.outbox li[data-wrong] .outbox-actions button').click()`)
+  await page.eval(`document.querySelector('${refusedActions}').click()`)
   await page.waitFor(`document.querySelectorAll('.tray li.chip[data-state="ready"]').length === 6 && document.querySelector('.say textarea').value === 'Outbox round-trip with files'`, {
     timeout: 6_000,
     label: "editQueued restored 6 files and text",
