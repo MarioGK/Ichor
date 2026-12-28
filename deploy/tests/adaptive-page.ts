@@ -81,7 +81,7 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
   assert.ok(await page.eval(`(()=>{
     const card=${approval}
     return !![...card.querySelectorAll("button")].find(b=>b.textContent.includes("Try again")) &&
-      !card.querySelector('textarea,[aria-pressed],.gask-choice')
+      !card.querySelector('textarea,[aria-pressed],.gask-choice,[data-question-options]')
   })()`))
   await open(chat)
   await sendChat("Good morning from the reading room")
@@ -181,17 +181,20 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
     writeFileSync(shot, await (page.screenshot ?? page.picture)!())
     let expected = f.labels.at(-1)!
     if (f.multi) {
-      await tap(page, first)
-      await page.waitFor(`(${first}).getAttribute('aria-pressed')==='true'`, "first pick")
-      await restore()
-      assert.equal(await page.eval(`(${first}).getAttribute('aria-pressed')`), "true", "reload lost pick")
+      // Tap in reverse option order (last, then first) so delivery proves original option ordering.
       await tap(page, last)
       await page.waitFor(`(${last}).getAttribute('aria-pressed')==='true'`, "last pick")
+      await restore()
+      assert.equal(await page.eval(`(${last}).getAttribute('aria-pressed')`), "true", "reload lost pick")
+      await tap(page, first)
+      await page.waitFor(`(${first}).getAttribute('aria-pressed')==='true'`, "first pick")
       expected = f.labels[0] + ", " + expected
       if (plan) assert.equal(planFor()?.turns.length, 1)
       else if (quest) assert.equal(questions().find(q => q.id === question?.id)?.state, "open")
       else assert.equal(answers().length, 0)
-      await tap(page, plan ? button(root, "Send 2 selected") : `(${root}).querySelector('[aria-label="Send selected answers"]')`)
+      await tap(page, plan
+        ? button(root, "Send 2 selected")
+        : `(${root}).querySelector('[data-question-actions] [aria-label="Send selected answers"], [aria-label="Send selected answers"]')`)
     } else if (f.layout === "comparison") {
       expected = "Try a quieter reading room " + i
       const field = `(${root}).querySelector('textarea')`
