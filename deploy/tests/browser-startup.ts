@@ -28,6 +28,8 @@ function select(temp: string, executable?: string) {
       env.ICHOR_CHROME = executable
       return undefined
     }
+    // Export after the login shell has initialized, just like the fixtures.
+    if (process.env.ICHOR_CHROME) env.ICHOR_CHROME = process.env.ICHOR_CHROME
     // A source label such as "path" can cover several binaries. Record the
     // actual choice inside the private test root, even on an early exit.
     rmSync(selected, { force: true })
@@ -88,17 +90,21 @@ async function compare(storage: string) {
         look: { path: "/", words: "Browser startup reached the test page" },
       })
       const label = temp === short ? "short" : "long"
-      need(result.ok || !result.noChrome, "Required Chromium unavailable")
+      let row: Record<string, unknown> | undefined
+      if (probe && existsSync(receipt)) {
+        const lines = readFileSync(receipt, "utf8").trim().split("\n")
+        need(lines.length === 1, "Expected exactly one observed launch")
+        row = probe.safeRow(JSON.parse(lines[0]!))
+        console.log(JSON.stringify({ temp: label, observation: row }))
+      }
+      need(result.ok || !result.noChrome, row?.version ? "Chromium version check failed" : "Required full Chromium not found")
       need(existsSync(selected), "Missing Chromium selection")
       const bin = readFileSync(selected, "utf8")
       executable ??= bin
       need(bin && bin === executable, "Chromium executable changed between controls")
       if (probe) {
-        need(existsSync(receipt), "Missing first-attempt startup observation")
-        const lines = readFileSync(receipt, "utf8").trim().split("\n")
-        need(lines.length === 1, "Expected exactly one observed launch")
-        const row = probe.safeRow(JSON.parse(lines[0]!))
-        console.log(JSON.stringify({ temp: label, observation: row }))
+        need(row, "Missing first-attempt startup observation")
+        need(row.family !== "shell", "Required full Chromium not found (headless shell only)")
         need(row.version === "passed" && row.spawn === "started" && row.family === "full",
           "The singleton regression requires full Chromium")
         if (temp === short) selection = row.source
