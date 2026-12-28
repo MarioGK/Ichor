@@ -110,6 +110,8 @@ export function sites(file: string, source: string): string[] {
         wire.add(key.text)
       }
     }
+    if (file === "policies/manage.ts" && ts.isCaseClause(n) && ts.isStringLiteral(n.expression))
+      record("policy:" + n.expression.text)
     if (file === "orders/habit.ts" && ts.isPropertyAccessExpression(n) && compact(n) === "x.tidyOnly") record("field:tidyOnly")
     if (web && ts.isCallExpression(n)) {
       const name = ts.isPropertyAccessExpression(n.expression) ? n.expression.name.text :

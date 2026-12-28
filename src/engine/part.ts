@@ -37,9 +37,11 @@ import { leaveLane } from "./lane.ts"
 import { keepSendBack, handleSendBackAsking, attend } from "./turn.ts"
 import { campaignSiblings } from "./cut.ts"
 import { eligibleBuilder } from "./builder-dispatch.ts"
+import { currentRepair } from "./unsent-repair.ts"
 import { detachBorrowedRun } from "./borrowed-run.ts"
 import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
+import { captureFailedRepair } from "./failed-repair.ts"
 import { partRefs } from "./part-refs.ts"
 import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-start.ts"
 import { terminalRevision, previousWorkerWait, queuedWait } from "./worker-terminal.ts"
@@ -314,6 +316,9 @@ async function step(questId: string, id: string) {
       const intent = t.workerStart
       return adopt(t, await recoverWorker(p, q, intent, t), intent.had, intent.fields ?? { model: intent.model })
     }
+    // A changed handoff must never fall through to sendBack or provider recovery.
+    if (t.collisionRetry && (t.parked || !/^[a-f0-9]{64}$/.test(t.collisionRetry.fingerprint)) &&
+        !currentRepair(p, q, t)) return wait(q, previousWorkerWait, id)
     const held = pickupHold(q, t)
     if (held) return wait(q, held, id)
     if (t.providerRecovery?.retryAt && t.providerRecovery.retryAt > Date.now()) return wait(q, t.providerRecovery.why, id)
@@ -457,13 +462,18 @@ async function step(questId: string, id: string) {
       if (!cur) return
       parked = { thread: r.thread, branch: r.branch }
     }
+    let failedRepair: KeptTask["failedRepair"]
+    if (saidNo && cur.together && cur.tested && cur.role === "repair" && cur.tries === 1 && serverOf(r)?.rented) {
+      failedRepair = await captureFailedRepair(p, latest, cur, done, l.text, why).catch(() => undefined)
+      if (current() !== cur) return
+    }
     void settle(done)
     taskWaits.delete(id)
     const tried = [...(cur.tried ?? []), clean(why, 10_000)]
     // Whoever wrote it says that the plan's own command is wrong: only a new plan can change that, so no second try is lost.
     const state = cur.tries < TASK_TRIES && !(cur.together && cur.tested && saidNo) ? "waiting" : "stuck"
     const soundFailed = cur.soundFailed || !!done.went?.some(w => w.way === "sound")
-    save("task", { ...cur, run: done, why, tried, state, ...(soundFailed && { soundFailed: true }), parked, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
+    save("task", { ...cur, run: done, failedRepair, why, tried, state, ...(soundFailed && { soundFailed: true }), parked, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
     record(q, { what: "again", n: cur.n, server: done.server, model: done.model, cause, why })
     if (cause === "answer" || cause === "server") maybeOpenTwiceCase(q.id, { step: "task", n: cur.n, run: done })
     if (state === "waiting") wakeAfterRetry(id, () => {

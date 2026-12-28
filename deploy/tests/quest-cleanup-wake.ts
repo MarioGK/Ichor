@@ -164,8 +164,9 @@ reads.length = 0
 slow = gate()
 holdBeta = gate()
 stop = watchCleanup(backlog, dispatchEnd)
-await until(() => reads.length >= 5, "initial quests and both hosts must overlap without an engine tick")
-assert.deepEqual(reads.slice().sort(), [alpha.id, beta.id, beta.id, beta.id, beta.id])
+await until(() => scans >= 4 && reads.includes(alpha.id) && reads.includes(beta.id),
+  "initial quests and both hosts must overlap without an engine tick")
+assert.deepEqual(reads.slice().sort(), [alpha.id, beta.id], "one shared preliminary list per host while both gates are held")
 assert.equal(scans, 4, "a fifth quest entered before a slot was free")
 holdBeta.resolve()
 holdBeta = undefined
@@ -274,7 +275,7 @@ git("-C", p.url, "-c", "user.name=Trial", "-c", "user.email=trial@localhost", "c
 git("clone", "-q", p.url, repo)
 git("-C", repo, "worktree", "add", "-q", "-b", "ichor/q109-1-test", tree, "origin/main")
 const upload = home + "/upload"
-writeFileSync(upload, `#!/bin/bash
+writeFileSync(upload, `#!/bin/sh
 set -e
 if [ ! -e "$HOME/racing" ]; then
   git -C "$HOME/ichor/projects/test" worktree add -q --detach "$HOME/racing" HEAD

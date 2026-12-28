@@ -1,5 +1,12 @@
 /** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
 import { captionMoment } from "./caption-queue.ts"
+import { readGlide } from "../game/glide.ts"
+import { boardImpact } from "./impact-board.ts"
+import { detailImpact } from "./impact-detail.ts"
+import { departureHeight } from "./impact-departure.ts"
+import { chatImpact, rememberChatBar, getChatBarSnapshot } from "./impact-chat.ts"
+import { startImpact, IMPACT_COLORS, type ImpactScene } from "./impact.ts"
+import { contextual, destination, confirmed, type Destination } from "./impact-route.ts"
 import { captionParts } from "./captions.ts"
 import { projectHeard, questHeard } from "../live.ts"
 import { parseRoute } from "../routes.ts"
@@ -8,12 +15,12 @@ import { vibrateMoment } from "./feel.ts"
 import { showInboxMoment, clearInboxMoments, illustrateInbox } from "./inbox-moment.ts"
 import { inboxAccess, inboxCandidate, inboxCaption } from "./inbox-routing.ts"
 import { metMoment, type Missed } from "./met.ts"
-import { findPlace, middlePlace, questElement, readLandmarks, visibleBox } from "./places.ts"
+import { findPlace, readLandmarks, visibleBox } from "./places.ts"
 import { cardMasks, clearPosition, focalSpace } from "./stage-space.ts"
 import { POWER, prefs, reducedMotion, subscribePrefs } from "./prefs.ts"
 import { announceQuiet, offerSound } from "./say.ts"
 import { clamp, drawParticle, dropStamps, SCENES, span, type BurstOpts, type Scene, type StageView } from "./scenes.ts"
-import { audioState, playMomentSound, SOUND_LENGTH, stopAllSounds, suspendAudio, type ActiveSound } from "./sound.ts"
+import { audioState, playImpactCue, playMomentSound, SOUND_LENGTH, stopAllSounds, suspendAudio, type ActiveSound } from "./sound.ts"
 import { MOMENT_INFO, wordsFor, type Landmarks, type MomentDetail, type MomentName, type Particle, type ParticleKind, type Place } from "./types.ts"
 
 const TAU = Math.PI * 2
@@ -21,6 +28,7 @@ const R = (a = 1, b?: number) => (b === undefined ? Math.random() * a : a + Math
 
 const scenes = new Set<Stage>()
 subscribePrefs(() => {
+  impact?.end(true)
   if (POWER[prefs().strength] === 0) {
     clearInboxMoments()
     for (const scene of [...scenes]) scene.end(true)
@@ -153,28 +161,15 @@ class Stage implements StageView {
     }
     if (this.look(el)) return true
     this.seenAt = undefined
-    // A delivered card can glide below the fold. Continue the same scene
-    // where a delivery with no visible card would have started.
-    if (this.name === "delivered" && !this.place.middle && !this.place.sample) {
-      this.place = middlePlace()
-      return this.look(this.place.find())
-    }
     return false
   }
 
   private look(el: Element | null): boolean {
     const box = visibleBox(el)
     if (!box) return false
-    if (this.place.middle) {
-      const v = box.visible
-      const w = Math.min(420, v.width), h = Math.min(280, v.height)
-      this.rect = this.visible = new DOMRect(v.left + (v.width - w) / 2, v.top + (v.height - h) * 0.4, w, h)
-      this.clip = v
-    } else {
-      this.rect = box.rect
-      this.visible = box.visible
-      this.clip = box.clip
-    }
+    this.rect = box.rect
+    this.visible = box.visible
+    this.clip = box.clip
     const v = this.visible
     this.caption = undefined
     this.masks = cardMasks(this.clip)
@@ -193,9 +188,9 @@ class Stage implements StageView {
     const k = this.k = clamp(focus.width / 110, 0.26, 1.4)
     this.mid = [focus.left + focus.width / 2, focus.top + focus.height / 2]
     this.half = [v.width / 2 / k, v.height / 2 / k]
-    this.round = this.place.middle ? 0 : (parseFloat(getComputedStyle(el!).borderTopLeftRadius) || 0) / k
+    this.round = (parseFloat(getComputedStyle(el!).borderTopLeftRadius) || 0) / k
     this.up = 0
-    this.landmarks = readLandmarks(this.place.middle ? null : el, v, k, this.mid, this.up, this.detail.taskN)
+    this.landmarks = readLandmarks(el, v, k, this.mid, this.up, this.detail.taskN)
     this.syncSigil()
     return true
   }
@@ -667,7 +662,8 @@ function explain(detail: MomentDetail) {
 function dropped(list: MomentDetail[], why: Missed) {
   for (const d of list) {
     if (!d.sample) metMoment(d.name, why)
-    explain(d)
+    const covered = explain(d)
+    if (covered && why === "away" && d.delivery && d.questIds) d.onPresented?.(d.questIds)
   }
 }
 
@@ -682,7 +678,7 @@ function enqueue(detail: MomentDetail) {
     detail.name === "vein" ||
     detail.name === "streak"
   ) {
-    const existing = queue.find(q => q.name === detail.name)
+    const existing = !detail.impact && queue.find(q => q.name === detail.name && !q.impact)
     if (existing) {
       combineCaptions(existing, existing, detail)
       const ids = new Set([...(existing.questIds ?? (existing.questId ? [existing.questId] : []))])
@@ -739,7 +735,7 @@ function finishCurrent(detail: MomentDetail) {
   }
 }
 
-function launch(detail: MomentDetail, place: Place, replay = false): boolean {
+function launch(detail: MomentDetail, place: Place | null, replay = false): boolean {
   const p = prefs()
   const visual = POWER[p.strength] > 0
   const reduced = reducedMotion()
@@ -770,6 +766,8 @@ function launch(detail: MomentDetail, place: Place, replay = false): boolean {
     return true
   }
 
+  if (!place) return false
+  impact?.box.removeAttribute("id")
   const stage = new Stage(detail, place, reduced, () => {
     if (!replay) return finishCurrent(detail)
     if (detail.delivery && !document.hidden && !cancelling) offerSound()
@@ -789,6 +787,155 @@ function launch(detail: MomentDetail, place: Place, replay = false): boolean {
   return true
 }
 
+/** Keep both detector facts, but only one picture for each paired transition. */
+function noticeOnly(d: MomentDetail) {
+  return (d.name === "passed" && !d.stateLabel && !d.sample) ||
+    (d.name === "wound" && d.repairCount)
+}
+
+let impact: { name: MomentName; box: HTMLElement; end: (cut: boolean) => void } | undefined
+
+function sceneAt(d: MomentDetail, target: Destination): ImpactScene | null {
+  if (target.surface === "board") {
+    if (d.name === "delivered" && d.questId) {
+      const source = readGlide(target.root, d.questId)?.sigil
+      const pane = visibleBox(target.pane)?.visible
+      if (!source || !pane || source.cx < pane.left || source.cx > pane.right ||
+        source.cy < pane.top || source.cy > pane.bottom) return null
+    }
+    return boardImpact(d, target.root)
+  }
+  if (target.surface === "quest") return detailImpact(d, target.root)
+  const facts = d.impact
+  const chat = chatImpact({
+    ...d, ...facts,
+    prevProgress: facts?.fromPct === undefined ? undefined : facts.fromPct / 100,
+    nextProgress: facts?.toPct === undefined ? undefined : facts.toPct / 100,
+  }, target.root)
+  const height = departureHeight(d)
+  const from = facts?.fromPct
+  if (!chat || chat.index !== 8 || !height || from === undefined || !d.questId || getChatBarSnapshot(d.questId)) return chat
+  return {
+    ...chat,
+    draw(frame) {
+      if (frame.t < .34) {
+        const r = target.card.getBoundingClientRect()
+        const width = r.width * (1 - from / 100)
+        frame.ctx.fillStyle = IMPACT_COLORS.mint
+        frame.ctx.fillRect(r.right - width, r.bottom - height, width * frame.t / .34, height)
+      }
+      chat.draw(frame)
+    },
+  }
+}
+
+function present(d: MomentDetail, replay: boolean): boolean {
+  if (!POWER[prefs().strength]) return launch(d, null, replay)
+  const target = destination(d)
+  if (target === null) return false
+  if (!target || reducedMotion()) {
+    const place = findPlace(d)
+    return !!place && launch(d, place, replay)
+  }
+  const detail: MomentDetail = target.surface === "quest" && d.name === "delivered" && confirmed(d)
+    ? { ...d, name: "live" } : d
+  const scene = sceneAt(detail, target)
+  if (!scene) return false
+  runImpact(detail, target, scene, replay)
+  return true
+}
+
+function runImpact(detail: MomentDetail, target: Destination, scene: ImpactScene, replay: boolean) {
+  impact?.end(true)
+  const sounds: ActiveSound[] = []
+  const host = document.createElement("div")
+  host.className = "effect-scene"
+  host.dataset.name = detail.name
+  host.dataset.questId = detail.questId
+  host.dataset.impact = String(scene.index)
+  host.setAttribute("aria-hidden", "true")
+  for (const generic of scenes) generic.box.removeAttribute("id")
+  host.id = "effect"
+  document.documentElement.append(host)
+  let stop: (() => void) | undefined
+  let ended = false
+  const end = (cut: boolean) => {
+    if (ended) return
+    ended = true
+    impact = undefined
+    stop?.()
+    host.remove()
+    if (cut) for (const sound of sounds) sound.stop(true)
+    if (!replay) finishCurrent(detail)
+    else {
+      if (detail.delivery && !document.hidden && !cancelling) offerSound()
+      suspendAudio()
+    }
+  }
+  impact = { name: detail.name, box: host, end }
+  recordStart(detail, false, prefs().sound)
+  metMoment(detail.name, "seen")
+  if (!explain(detail)) announceQuiet(wordsFor(detail))
+  vibrateMoment(detail.name)
+  const current = () => {
+    if (document.hidden || reducedMotion() || !document.hasFocus()) return
+    const next = destination(detail)
+    if (!next || next.pane !== target.pane || next.surface !== target.surface) return
+    return next
+  }
+  stop = startImpact({
+    index: scene.index,
+    cleanup: () => scene.cleanup(),
+    draw(frame) {
+      try {
+        const next = current()
+        if (!next) return end(true)
+        if (next.card !== target.card || next.endpoint !== target.endpoint) {
+          const replacement = sceneAt(detail, next)
+          if (!replacement || replacement.index !== scene.index) return end(true)
+          scene.cleanup()
+          scene = replacement
+          target = next
+        }
+        const canvas = frame.ctx.canvas
+        if (canvas.parentNode !== host) host.append(canvas)
+        host.dataset.progress = frame.t.toFixed(4)
+        const clip = visibleBox(target.pane)?.visible
+        if (!clip) return end(true)
+        frame.ctx.beginPath()
+        frame.ctx.rect(clip.x, clip.y, clip.width, clip.height)
+        frame.ctx.clip()
+        // Measure after sibling movement. Use the same exclusions for
+        // placing labels and for clearing adjacent artwork.
+        let neighbours: DOMRect[] | undefined
+        const adjacent = () => {
+          if (neighbours) return neighbours
+          neighbours = []
+          for (const other of target.pane.querySelectorAll(".gb-row,.gb-win-item,.gchat-qrow,.gchat-qcard,.gchat-msg")) {
+            if (other === target.card || other.contains(target.card)) continue
+            const r = other.getBoundingClientRect()
+            if (r.bottom > clip.top && r.top < clip.bottom) neighbours.push(r)
+          }
+          return neighbours
+        }
+        const masks = () => [
+          ...(frame.masks?.() ?? []), ...adjacent(),
+          ...Array.from(document.querySelectorAll("[data-effect-caption]"), el => el.getBoundingClientRect()),
+        ]
+        scene.draw({ ...frame, clip, masks })
+        for (const r of adjacent()) frame.ctx.clearRect(r.left, r.top, r.width, r.height)
+      } catch (error) {
+        console.error("Quest impact failed", error)
+        end(true)
+      }
+    },
+  }, target.pane, (index, hit) => {
+    if (detail.silent || !current()) return
+    const handle = playImpactCue(index, hit)
+    if (handle) sounds.push(handle)
+  }, () => end(false))
+}
+
 function pump() {
   if (busy || document.hidden) return
   const next = queue.shift()
@@ -798,11 +945,9 @@ function pump() {
   }
   busy = true
 
-  const direct = findPlace(next)
-  if (direct) {
-    launch(next, direct)
-    return
-  }
+  // Live emits before React flushes the changed rows. Do not start on
+  // yesterday's meter or on a card about to move into another group.
+  if ((!contextual(next) || !POWER[prefs().strength]) && present(next, false)) return
 
   // Samples must have a visible plate right away.
   if (next.sample) {
@@ -822,24 +967,14 @@ function pump() {
       busy = false
       return
     }
-    const found = findPlace(next)
-    if (found) {
-      launch(next, found)
-      return
-    }
+    if (present(next, false)) return
     if (performance.now() < deadline) {
       looking = next
       pendingLookup = setTimeout(poll, 45)
       return
     }
-    // After 1 s: a delivery, live, or streak without a visible card blooms in the middle; every other moment is dropped (sound too).
-    if (next.name === "delivered" || next.name === "live" || next.name === "streak") {
-      launch(next, middlePlace())
-    } else {
-      dropped([next], "away")
-      busy = false
-      pump()
-    }
+    dropped([next], "away")
+    finishCurrent(next)
   }
   pendingLookup = setTimeout(poll, 35)
 }
@@ -865,7 +1000,7 @@ function presentInbox(detail: MomentDetail) {
   }
   if (detail.name === "wound" && detail.repairCount) return true
   const p = prefs()
-  if (!POWER[p.strength]) return launch(detail, middlePlace(), true)
+  if (!POWER[p.strength]) return launch(detail, null, true)
   // Keep a burst on its first presenter so visible and offscreen updates
   // share one reading clock, even when the next card is in a different place.
   if (document.querySelector(".inbox-moment") || (!document.querySelector("[data-inbox-moment]") && findPlace(detail))) {
@@ -903,18 +1038,21 @@ export function playReplay(detail: MomentDetail): boolean {
   const app = document.querySelector(".app")
   if (!app || app.hasAttribute("data-pending")) return false
   if (detail.captionOnly) return presentCaptionOnly(detail)
+  if (noticeOnly(detail)) {
+    captionMoment(detail)
+    return true
+  }
   const route = parseRoute(where())
   if (detail.project) {
     if (route.at === "w" && route.id !== detail.project) return true
     if (!projectHeard(detail.project)) return true
   }
-  if (detail.name === "delivered" && questElement(detail.questId)?.matches(".gq-page")) {
-    detail = { ...detail, name: "live" }
-  }
   if (inboxCandidate(detail)) return presentInbox(detail)
-  const place = findPlace(detail)
-  if (place && launch(detail, place, true)) return true
-  return launch(detail, middlePlace(), true)
+  if (!present(detail, true)) {
+    dropped([detail], "away")
+    recordStart(detail, reducedMotion(), false)
+  }
+  return true
 }
 
 /** Triggers a live quest/leader moment through the queue. */
@@ -923,13 +1061,19 @@ export function triggerMoment(detail: MomentDetail) {
     presentCaptionOnly(detail)
     return
   }
+  if (noticeOnly(detail)) {
+    captionMoment(detail)
+    return
+  }
   if (document.hidden) return dropped([detail], "hidden")
   if (inboxCandidate(detail)) {
     presentInbox(detail)
     return
   }
-  // On its own page a quest goes live in a way of its own.
-  if (detail.name === "delivered" && detail.questId && (detail.count ?? 1) === 1 && questElement(detail.questId)?.matches(".gq-page")) detail = { ...detail, name: "live" }
+  if (detail.name === "delivered" && detail.impact?.confirmedLive && detail.questId) {
+    rememberChatBar(detail.questId)
+  }
+  for (const scene of scenes) if (scene.detail.sample) scene.end(true)
   enqueue(detail)
   pump()
 }
@@ -941,7 +1085,7 @@ export function stopSample(plate: HTMLElement | null) {
 
 /** Immediately plays a moment on the plate of the Effects page, cancelling any previous effect. Says how long it takes in milliseconds. */
 export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
-  if (!el || document.hidden) return 0
+  if (!el || document.hidden || impact || looking || queue.length || [...scenes].some(s => !s.detail.sample)) return 0
   cancelActive()
   const sampleDetail: MomentDetail = {
     name,
@@ -967,6 +1111,7 @@ export function cancelActive(reason?: "foreground-pause") {
   clearPendingLookup()
   clearSoundOnly(true)
   cancelling = true
+  impact?.end(true)
   for (const scene of scenes) scene.end(true)
   cancelling = false
   busy = false
@@ -987,7 +1132,7 @@ if (typeof window !== "undefined") {
 /** Read-only status snapshot useful for verification without retaining extra resources. */
 export function engineStatus() {
   return {
-    playing: [...scenes].at(-1)?.name ?? "",
+    playing: impact?.name ?? [...scenes].at(-1)?.name ?? "",
     queued: queue.length + Number(!!looking),
     audio: audioState(),
     played: playedLog.slice(),

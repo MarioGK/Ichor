@@ -18,6 +18,13 @@ export function cardMasks(clip: DOMRect) {
       return
     }
 
+    // Measuring descendants of closed disclosures can force layout of invisible
+    // priority buttons at coordinates occupied by the board underneath.
+    if (el.matches("details:not([open])")) {
+      const summary = el.querySelector(":scope > summary")
+      if (summary) visit(summary)
+      return
+    }
     for (const child of el.childNodes) {
       if (child instanceof Element) visit(child)
       else if (child.nodeType === Node.TEXT_NODE && child.textContent?.trim() && overlaps(r)) {
@@ -42,27 +49,27 @@ export function focalSpace(visible: DOMRect, masks: DOMRect[], limit: number) {
 }
 
 /** Find the closest clear space inside the visible pane. */
-export function clearPosition(rect: DOMRect, clip: DOMRect, masks: DOMRect[], w: number, h: number, centered = false) {
+export function clearPosition(rect: DOMRect, clip: DOMRect, masks: DOMRect[], w: number, h: number, centered = false, gap = 4) {
   const left = clip.left + 4, right = clip.right - w - 4
   const top = clip.top + 4, bottom = clip.bottom - h - 4
   if (right < left || bottom < top) return
   const x = clamp(rect.left + (rect.width - w) / 2, left, right)
   const y = clamp(centered ? rect.top + (rect.height - h) / 2 : rect.bottom + 6, top, bottom)
   const rows = [y, rect.top - h - 6, top, bottom]
-  for (const m of masks) rows.push(m.bottom + 5, m.top - h - 5)
+  for (const m of masks) rows.push(m.bottom + gap + 1, m.top - h - gap - 1)
   let best: { x: number; y: number; distance: number } | undefined
   for (const row of rows) {
     if (row < top || row > bottom) continue
     const dy = Math.abs(row - y)
     if (best && dy >= best.distance) continue
-    const hits = masks.filter(m => row < m.bottom + 4 && row + h > m.top - 4)
+    const hits = masks.filter(m => row < m.bottom + gap && row + h > m.top - gap)
     const cols = [x]
-    for (const m of hits) cols.push(m.left - w - 5, m.right + 5)
+    for (const m of hits) cols.push(m.left - w - gap - 1, m.right + gap + 1)
     for (const col of cols) {
       if (col < left || col > right) continue
       const distance = Math.abs(col - x) + dy
       if (best && distance >= best.distance) continue
-      if (hits.some(m => col < m.right + 4 && col + w > m.left - 4)) continue
+      if (hits.some(m => col < m.right + gap && col + w > m.left - gap)) continue
       best = { x: col, y: row, distance }
       if (!distance) return best
     }

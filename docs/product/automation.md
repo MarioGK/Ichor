@@ -1,8 +1,30 @@
-# Routines, memory, files and skills
+# Standing policies, routines, memory, files and skills
 
 [Handbook](README.md) · [Access](access.md)
 
 Review [routine controls](capabilities.md#work) before scheduling work. A routine cannot authorize a standing administration policy.
+
+## Standing policies
+
+As the global owner, open the workspace’s **Settings → Routines and care → Standing policies**. Nothing is enabled by default. A routine sends a wish on a schedule. A [standing policy](capabilities.md#policies) gives limited permission for a specific change without another prompt. Authorizing one does not start a quota watcher. Background triggering is planned for [Q137](https://ichor.mariogk.com/ichor/137).
+
+1. Choose **New draft** or inspect a proposal from God. In a private owner session God can inspect and draft for this workspace. Only you can change the terms or authorize them in Settings. Shared messages, quoted instructions and routines cannot approve them.
+2. Select the current workspace and specify how long Party quota must stay exhausted. If no replacement appears, allow a Party alternative in **Models** first. The replacement must also be available. Allow only exact [Party model](capabilities.md#setting.god.models.party) routes, including the account and any effort. The Angel stays unchanged. Set the action cap, change budget, cooldown between attempts and duration. Spending must stay at zero.
+3. Choose **Save draft**, then **Review terms**. Check each value and consequence. Neither step grants authority. Acknowledge the terms and choose **Authorize policy** only if you accept that exact revision. Check for **Active**. Duration starts at authorization. If the review changed or you reconnected, review again in the current session.
+
+The [December 27 option C decision](recovery.md#option-c) preserves protected approvals. A policy cannot expand its own terms, grant permissions, change sign-in, operate on keys, delete owner data or bypass release gates.
+
+### Stop or change a policy
+
+Choose **Pause** on the policy card to stop further changes or **Revoke** to end authority permanently. Check the returned status. If disconnected, reconnect and refresh before assuming a stop succeeded. Choose **Edit policy** to revise the terms. Saving invalidates the old review and returns the policy to draft. After an edit, pause or expiry, review and authorize again before it can act. Revocation keeps history. Stopping does not reverse a change already made.
+
+### Check limits and undo
+
+Check the evidence, next eligible time and expiry on the card. **Reserved** means capacity set aside before an effect. **Remaining** already excludes reservations. Before applying a change, Ichor reserves one action and one change and starts the cooldown. For example, with three actions and two changes left, one reservation leaves two actions and one change. Either limit reaching zero blocks another attempt. Restarts and edits keep previous reservations.
+
+Open **History** to compare the evidence, attempted change and outcome. Pending or uncertain means the result is unconfirmed. The reservation still counts. Check the current model and [private change record](recovery.md#interrupted-administration) before trying again. For a verified change, choose **Undo** and confirm if asked. A newer manual choice blocks reversal. Keep the override and inspect the current setting if there is a conflict.
+
+See the [Settings item](../../src/web/settings/tabs/routines.tsx), [owner controls](../../src/web/game/policies.tsx), [private channel](../../src/web/policy-channel.ts), [terms](../../src/policy-protocol.ts), [registered operations](../../src/capabilities/policies.ts), [private decisions](../../src/policies/manage.ts) and [reservation history](../../src/policies/store.ts). Focused checks cover [signed-in owner controls and member isolation on phone and desktop](../../deploy/tests/policy-page.ts), [owner decisions](../../deploy/tests/policy-management.ts), [accounting and restart](../../deploy/tests/policy-store.ts) and [guide coverage](../../deploy/tests/policy-docs.ts).
 
 ## Schedule a wish
 
@@ -36,11 +58,19 @@ Only the linked quest in this workspace counts, even when another workspace also
 
 Finished, safely saved Ichor work does not wait for **Clear away threads**, its 30-minute quiet window or the next scheduled sweep. When a task finishes or saves accepted work, when a quest ends, or when a temporary blocker clears, Ichor promptly settles each eligible thread in T3 Code. This includes completed, saved task threads of an open quest while it is working or has just moved into Angel review, including after a restart with existing completed work. Exact completion evidence and the same protection checks still apply, so any thread needed by an active task, agent or repair stays visible. See [eligibility](../../src/thread-eligibility.ts), [prompt settlement](../../src/threads.ts), [quest delivery](../../src/engine/land.ts), [quest lifecycle](../../src/quests.ts) and [quest group membership](../../src/groups.ts).
 
+**When a repair reuses a thread.** Only a delivered quest can qualify for the [repair exception](../../src/thread-repair-reuse.ts). The quest, task and agent records must identify one original builder and its later repairs in the same workspace and quest, on the same server, thread, branch and checkout. Each run must finish before the next starts, every task must be done and each commit must match its verified result. The original agent’s task number can remain on the shared thread. A repeated claim alone never qualifies. Overlapping runs, missing evidence or another writer keep the thread protected.
+
+After a restart or deployment, [normal cleanup](../../src/engine/cleanup-wake.ts) revisits recorded leftovers for qualifying delivered quests, even when cleanup was marked complete. It targets the recorded worker, thread and branch when a retry is due or the worker returns. It leaves unrelated items alone and never repeats delivery. No manual cleanup or new periodic scan is needed.
+
+The [worker thread list](../../src/quest-thread-inventory.ts) has a 30-second limit per inspection. Matching initial requests can share a read while it runs. After Git confirms the checkout is clean and the original and repair commits are all on origin, Ichor starts a fresh list request and reads the thread details again. It rechecks ownership, completion, activity, descendants and protections immediately before settlement. A timeout, incomplete answer or change in the evidence leaves the work in place.
+
 Each finished thread settles independently. A T3 group needs no separate removal: active or protected members stay visible, and a quest's group disappears only with its last eligible member. A slow or temporarily unavailable worker delays only its own members; they stay pending until that worker answers and are then retried promptly, while other workers clear without waiting. Simultaneous completions, restarts and temporary failures such as a worktree changing during fetch do not settle a thread twice or wait for another full scan. Recovery is targeted, concurrency is bounded, and existing retry limits remain in force, including at most three automatic recovery attempts for repeated failures.
 
 Prompt settlement moves only the finished thread out of the way in T3 Code; its work folder, branch and saved history stay. Terminal quest cleanup removes a folder only after the quest ends and every Git safety check in [thread safety](../../src/thread-safety.ts) and [worktree cleanup](../../src/cleanup.ts) passes; **Take back** cannot restore a removed folder. **Take back** restores settled threads and immediately protects them from prompt or scheduled re-settlement, while a restored thread can still be reused for a repair. Active and ambiguous writers, pending launches, parked work, live descendants, uncertain or unsaved work, the God's present thread, personal threads and threads kept by **Take back** remain untouched. Pausing or disabling **Clear away threads** stops automatic prompt settlement as well; the global automation pause and **Run now** keep their existing behavior. Personal quiet threads still require **Settle them too** and its days threshold.
 
 **Clear away threads** keeps its own saved interval, enabled or paused state, **Run now** control, personal-thread permission, 30-minute scheduled rule and scheduled recovery after restarts or deployments unchanged; prompt settlement is separate from that schedule and its recovery records.
+
+See the checks for [repair eligibility](../../deploy/tests/thread-repair-reuse.ts), [delivered leftovers](../../deploy/tests/thread-repair-cleanup.ts) and [slow workers](../../deploy/tests/quest-thread-slow.ts), plus [read-only verification on the worker](fleet.md#verify-finished-threads-on-the-worker-read-only).
 
 Focused checks cover the prompt path alongside existing cleanup: [open-quest settlement](../../deploy/tests/quest-thread.ts), [event-driven wake and recovery](../../deploy/tests/quest-cleanup-wake.ts), [isolated latency benchmark](../../deploy/tests/quest-cleanup-latency.ts), [group membership](../../deploy/tests/groups.ts), [eligibility and choice](../../deploy/tests/threads.ts), [sweep and transient races](../../deploy/tests/thread-sweep.ts), [recovery](../../deploy/tests/thread-recovery.ts), [restart](../../deploy/tests/thread-restart.ts) and [folder safety](../../deploy/tests/thread-folder-safety.ts).
 

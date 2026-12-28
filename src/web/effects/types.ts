@@ -63,6 +63,8 @@ export type MomentDetail = {
   project?: string
   questN?: number
   questTitle?: string
+  /** Immutable event-time facts. Percentages use the same 0–100 scale as the visible meters. */
+  impact?: { done?: number; total?: number; fromPct?: number; toPct?: number; confirmedLive?: boolean }
   taskN?: number
   taskTitle?: string
   leaderId?: string
@@ -177,7 +179,6 @@ export type Landmarks = {
 
 export type Place = {
   find: () => Element | null
-  middle?: boolean
   sample?: boolean
 }
 

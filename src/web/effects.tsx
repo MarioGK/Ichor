@@ -7,6 +7,7 @@ import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { soundEligible, audioState, noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
 import { captionMoment, mountCaptions, queueGodCaption } from "./effects/caption-queue.ts"
+import { captureChatDeparture } from "./effects/impact-departure.ts"
 import { parseRoute } from "./routes.ts"
 import { where } from "./where.ts"
 import { questMoments } from "./effects/happened.ts"
@@ -158,6 +159,7 @@ export function triggerMoment(m: MomentDetail) {
   if (!m.captionQueued) m = queueGodCaption(m)
   if (!soundEligible()) m = { ...m, silent: true }
   if (stage) return stage.triggerMoment(m)
+  if (prefs().strength !== "none") captureChatDeparture(m)
   loading.push(m)
   void loadStage()
 }
@@ -165,6 +167,7 @@ export function triggerMoment(m: MomentDetail) {
 // --- Unseen deliveries & live moment wiring ---
 
 type PendingDelivery = {
+  impact?: MomentDetail["impact"]
   offRoute?: boolean
   staged?: boolean
   replaying?: boolean
@@ -188,7 +191,7 @@ function queueDelivery(d: PendingDelivery, missed = !foreground()) {
   d.staged = false
   d.replaying = d.silent = d.past = true
   remember({ name: "delivered", delivery: true, questId: d.id, questIds: [d.id],
-    project: d.project, questN: d.n, questTitle: d.title, ended: d.ended, report: d.report,
+    impact: d.impact, project: d.project, questN: d.n, questTitle: d.title, ended: d.ended, report: d.report,
     ...(d.stateLabel ? { stateLabel: d.stateLabel } : {}), count: 1 }, missed)
 }
 
@@ -286,6 +289,7 @@ function flushDeliveries() {
   const detail: MomentDetail = {
     name: "delivered",
     questId: primary.id,
+    impact: list.length === 1 ? primary.impact : undefined,
     project: primary.project,
     questIds: list.map(d => d.id),
     silent: list.some(d => d.silent),
@@ -370,7 +374,7 @@ onMoment((m: MomentDetail) => {
     if (bloomedIds.has(id)) return
     if (typeof m.ended === "number" && m.ended <= cutoff) return
     if (!foreground() && !away) pauseEffects()
-    const d = addPending({ id, project: m.project, n: m.questN, title: m.questTitle, ended: m.ended, report: !!m.report,
+    const d = addPending({ id, impact: m.impact, project: m.project, n: m.questN, title: m.questTitle, ended: m.ended, report: !!m.report,
       ...(m.stateLabel ? { stateLabel: m.stateLabel } : {}) })
     if (d && (!foreground() || replay.pending())) {
       queueDelivery(d)

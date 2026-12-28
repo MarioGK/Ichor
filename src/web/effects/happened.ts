@@ -4,6 +4,7 @@
  */
 import { needsYou } from "../../status.ts"
 import type { Finding, Leader, Quest, Task } from "../../types.ts"
+import { buildProgress } from "../game/glance/quest-you.ts"
 import { passedFirstTry } from "../game/glance.ts"
 import { questTransition, taskTransition, transitionLabel } from "./transition-label.ts"
 import type { MomentDetail } from "./types.ts"
@@ -23,7 +24,15 @@ export function streakOf(q: Quest, quests: Iterable<Quest>): number {
 /** Told at 3, and then at every fifth, so that it stays something special. */
 export const tellsStreak = (n: number) => n === 3 || (n > 3 && n % 5 === 0)
 
-export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<Quest>, leaderName?: string): MomentDetail[] {
+function progress(q: Quest, parts: readonly Task[]) {
+  return Math.round(buildProgress(q, parts) * 100)
+}
+
+function tally(parts: readonly Task[]) {
+  return parts.length ? { total: parts.length, done: parts.filter(t => t.state === "done").length } : {}
+}
+
+export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<Quest>, leaderName?: string, parts?: readonly Task[], live?: string): MomentDetail[] {
   const at = {
     questId: q.id,
     project: q.project,
@@ -61,6 +70,17 @@ export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<
     const n = q.report ? 0 : streakOf(q, quests)
     if (tellsStreak(n)) list.push({ ...at, name: "streak", count: n })
   }
+  for (const event of list) {
+    if (event.name === "judge" || event.name === "back" || event.decision === "release" || event.name === "delivered") {
+      event.impact = {
+        ...(parts && tally(parts)),
+        ...(parts && old && { fromPct: progress(old, parts) }),
+        ...(parts && { toPct: progress(q, parts) }),
+        // Same public distinction as the victory page. A push alone is not live.
+        ...(event.name === "delivered" && { confirmedLive: !!live && !q.report && !q.broke && !q.undo }),
+      }
+    }
+  }
   const change = old && questTransition(old, q)
   // In "passed, asks" only the decision carries the destination. Findings and
   // rewards beside a transition keep their own captions.
@@ -90,7 +110,17 @@ export function taskMoments(old: Task | undefined, t: Task, q: Quest | undefined
   }
   if (t.state === "done" && old?.state !== "done") {
     const last = parts.length > 1 && parts.every(p => p.id === t.id || p.state === "done")
-    return [{ ...at, name: last ? "task" : "vein", stateLabel: "Done" }]
+    // live.ts has already replaced this task in the map. Reconstruct only
+    // the known prior row, never assume an unseen task started at zero.
+    const current = parts.some(p => p.id === t.id) ? parts.map(p => p.id === t.id ? t : p) : []
+    const impact = {
+      ...tally(current),
+      ...(q && current.length && { toPct: progress(q, current) }),
+      ...(q && current.length && old && old.quest === t.quest && {
+        fromPct: progress(q, current.map(p => p.id === t.id ? old : p)),
+      }),
+    }
+    return [{ ...at, name: last ? "task" : "vein", stateLabel: "Done", impact }]
   }
   const change = old && taskTransition(old, t)
   return change ? [{ ...at, ...change, captionOnly: true }] : []

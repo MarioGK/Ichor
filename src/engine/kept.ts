@@ -126,6 +126,7 @@ export type Kept = Quest & {
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
 export type KeptTask = Task & Preference & {
+  failedRepair?: import("../failed-repair-backup.ts").FailedRepair
   /** Token of a detached offer cancelled by a guard before transport. Only
    * the adjacent historical submit and clear versions prove cancellation. */
   siblingCancelled?: string
