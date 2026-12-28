@@ -1,4 +1,5 @@
 /** Open quests only release a thread. The checkout remains available for repairs. */
+import { readQuestInventory } from "./quest-thread-inventory.ts"
 import { questSnapshot } from "./quest-thread-snapshot.ts"
 import { hide } from "./secret.ts"
 import { automationPaused, get, manualOnly } from "./store.ts"
@@ -16,7 +17,7 @@ function enabled() {
 }
 
 async function inspect(s: Server, p: Project, id: string, branch: string, listed?: t3.Listed[]) {
-  const rows = listed ?? await t3.listThreads(s, p, 8_000, true)
+  const rows = listed ?? await readQuestInventory(s, p, "fresh")
   if (!rows) return
   const byId = new Map<string, t3.Listed>()
   let workspace: string | undefined
@@ -106,7 +107,7 @@ export async function settleFinishedQuestThreads(questId: string, snapshotNow = 
     for (const { id, server } of members) {
       try {
         if (!enabled()) return
-        if (!inventories.has(server.id)) inventories.set(server.id, await t3.listThreads(server, p, 8_000, true))
+        if (!inventories.has(server.id)) inventories.set(server.id, await readQuestInventory(server, p, "initial"))
         const listed = inventories.get(server.id)
         if (!listed?.some(row => row?.threadId === id && !row.settled)) continue
         await release(questId, id, initial, snapshotNow, p, server, listed)
