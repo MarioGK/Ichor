@@ -1,9 +1,19 @@
 import assert from "node:assert/strict"
-import { bindVerifiedPreferences, deviceIntent, entries, exclusions, preferenceScope } from "../../src/capabilities/personal.ts"
-import { settings } from "../../src/capabilities/settings.generated.ts"
+import { existsSync } from "node:fs"
 import type { Context } from "../../src/capabilities/types.ts"
-import { normalizePrefs, parseSpeed, readDevice, readEffects, savedDevice, savedEffects, savedPush, savedSpeed } from "../../src/device-preferences.ts"
+import { readDevice } from "../../src/web/device.ts"
 import { parseRoute } from "../../src/web/routes.ts"
+
+// Before sparse inspection, the page decoder was the only way to read the stored choice.
+const preferences = existsSync(new URL("../../src/device-preferences.ts", import.meta.url))
+  ? await import("../../src/device-preferences.ts") : undefined
+const inspectSaved = preferences?.savedDevice ?? readDevice
+assert.notDeepEqual(inspectSaved(null), inspectSaved('{"enter":"send","read":"usual"}'),
+  "Inspection must distinguish missing preferences from explicitly saved defaults")
+assert.ok(preferences)
+const { normalizePrefs, parseSpeed, readEffects, savedDevice, savedEffects, savedPush, savedSpeed } = preferences
+const { bindVerifiedPreferences, deviceIntent, entries, exclusions, preferenceScope } = await import("../../src/capabilities/personal.ts")
+const { settings } = await import("../../src/capabilities/settings.generated.ts")
 
 for (const raw of [null, "", "{", "null", "[]", "false", '{"enter":"bad","read":7,"sound":"yes","strength":"bad","volume":"80"}']) {
   assert.deepEqual(savedDevice(raw), {})
