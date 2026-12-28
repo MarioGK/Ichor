@@ -1247,7 +1247,7 @@ export class WebKitBrowser {
     return result
   }
 
-  async newPage(opts: { ignoreHttpErrors?: boolean } = {}): Promise<PageHandle> {
+  async newPage(opts: { ignoreHttpErrors?: boolean; active?: boolean } = {}): Promise<PageHandle> {
     // Only retry an unused blank page. Never replay navigation or an audit action.
     try {
       return await this.openPage(opts)
@@ -1258,7 +1258,7 @@ export class WebKitBrowser {
     }
   }
 
-  private async openPage(opts: { ignoreHttpErrors?: boolean }): Promise<PageHandle> {
+  private async openPage(opts: { ignoreHttpErrors?: boolean; active?: boolean }): Promise<PageHandle> {
     const { browserContextId } = await this.send<{ browserContextId: string }>("Playwright.createContext", {})
     const discard = () => this.send("Playwright.deleteContext", { browserContextId }).catch(() => {})
     const { pageProxyId } = await this.send<{ pageProxyId: string }>("Playwright.createPage", { browserContextId })
@@ -1276,6 +1276,7 @@ export class WebKitBrowser {
       await discard()
     }
     try {
+      if (opts.active) await this.send("Emulation.setActiveAndFocused", { active: true }, { pageProxyId })
       await this.sendTarget(pageProxyId, "Runtime.evaluate", { expression: "1", returnByValue: true })
     } catch (error) {
       await close()
@@ -1960,7 +1961,8 @@ async function runNonRouteChecks(opts: {
     testVisualViewport: page.engine === "webkit",
   }))
   await page.eval(`[...document.querySelectorAll(".sr-back button")].find(b => b.textContent.trim() === "Close")?.click()`)
-  await Bun.sleep(30)
+  await page.waitFor('!document.querySelector(".sr-back")', "search closed before Share")
+  if (page.engine === "webkit") await page.waitFor("document.hasFocus()", "active Share document")
 
   // WebKit has one non-route pass. Keep the same signed-in owner for both Share widths.
   const sizes = [{ width, height }]
@@ -2235,8 +2237,9 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
           verifyMemberBlocks: true,
         }).finally(() => wMember.close())
 
-        const wNonRoute = await wk.newPage()
         const wNonRouteErr = await wk.newPage({ ignoreHttpErrors: true })
+        // Share checks the actual :focus outline. Keep its page active alongside the error tab.
+        const wNonRoute = await wk.newPage({ active: true })
         const c = await runNonRouteChecks({
           page: wNonRoute, httpErrorsPage: wNonRouteErr, much, empty, offlineUrl: offline.url,
           width: 390, height: 664, theme: "dark", safeArea: false,
