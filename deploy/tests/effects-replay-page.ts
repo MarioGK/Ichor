@@ -35,6 +35,7 @@ const instrument = (firstRow: string) => `
   initial.observe(document, {childList:true, subtree:true})
   window.starts = []
   window.controlGaps = []
+  window.mountTurnMs = []
   window.returns = []
   window.lights = 0
   window.mounted = []
@@ -91,8 +92,12 @@ const instrument = (firstRow: string) => `
         if (node.className === "back-lights") lights++
         if (node.id === "effect" || node.className === "effect-scene") {
           const canvas = node.querySelector("canvas")
-          mountedAt.set(canvas, performance.now())
+          const at = performance.now()
+          mountedAt.set(canvas, at)
           mounted.push(canvas)
+          // Measure a blocked event loop before the draw-based control starts.
+          const index = mounted.length - 1
+          setTimeout(() => { mountTurnMs[index] = performance.now() - at }, 0)
         }
         // God chat reuses its visible card. Only the shared log announces its full text.
         if (node instanceof HTMLElement && node.matches(".effect-captions > .effect-live-status")) {
@@ -350,6 +355,7 @@ async function run(page: Page, width: number, chat: boolean) {
     const drawGaps = intervals.map(i => starts[i]!.at - starts[i - 1]!.at)
     const mountGaps = intervals.map(i => starts[i]!.mountedAt! - starts[i - 1]!.mountedAt!)
     const controlGaps = await page.eval<number[]>("controlGaps")
+    const mountTurnMs = await page.eval<number[]>("mountTurnMs")
 
     const summary = {
       width, surface, mode: capture ?? "assert",
@@ -357,7 +363,7 @@ async function run(page: Page, width: number, chat: boolean) {
       labels: captions.map(c => ({ questId: c.questId, label: c.label })),
       announcements: announcements.map(a => a.text),
       counts: { starts: starts.length, captions: captions.length, announcements: announcements.length },
-      starts, mountGapsMs: mountGaps.map(Math.round), controlGapsMs: controlGaps.map(Math.round),
+      starts, mountTurnMs, mountGapsMs: mountGaps.map(Math.round), controlGapsMs: controlGaps.map(Math.round),
       distinctGapsMs: drawGaps.map(Math.round),
       editorBefore, editorAfter,
       historyBeforeQ1, historyAfterQ1,
@@ -404,8 +410,15 @@ async function run(page: Page, width: number, chat: boolean) {
       for (const gaps of [mountGaps, drawGaps]) for (const [i, ms] of gaps.entries()) {
         const slots = i + 1
         const control = controlGaps[i] ?? 0
-        const message = `${label} inter-quest cadence out of range: ${ms}ms, control ${control}ms`
-        if (ms > 820 * slots && control > 820 * slots && Math.abs(ms - control) <= 120) {
+        const turn = mountTurnMs[intervals[i]! - 1] ?? 0
+        const mount = mountGaps[i]!
+        const message = `${label} inter-quest cadence out of range: ${ms}ms, control ${control}ms, mount ${mount}ms, first turn ${turn}ms`
+        // Replay schedules from launch. A stalled first draw can compress the
+        // draw interval even when launches are a full 700 ms apart. Require
+        // the independent zero-delay timer to corroborate the entire deficit.
+        const stalledDraw = gaps === drawGaps && ms < 620 * slots &&
+          mount >= 700 * slots && mount <= 820 * slots && turn >= 700 * slots - ms
+        if (stalledDraw || (ms > 820 * slots && control > 820 * slots && Math.abs(ms - control) <= 120)) {
           lateTimer = new LateBrowserTimer(message)
         } else assert.ok(ms >= 620 * slots && ms <= 820 * slots, message)
       }
