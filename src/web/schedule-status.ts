@@ -112,14 +112,15 @@ export function projectThreadHistory(
   const ordered = [...runs].sort((a, b) =>
     b.at - a.at || resultAt(b) - resultAt(a) || b.id.localeCompare(a.id),
   )
-  const byRunId = new Map(runs.map(r => [r.id, r]))
+  // Keep quest receipts in Take back history as standalone entries. Only schedule
+  // attempts can share a slot, resume another attempt or consume a retry.
+  const attempts = runs.filter(r => !r.lifecyclePending)
+  const byRunId = new Map(attempts.map(r => [r.id, r]))
   // As in recoveries(), a newer timed slot or a later success retires a wait.
   // Neither establishes that the interrupted work itself was completed.
   let newestTimed = -1
   const lastSuccess = new Map<string, number>()
-  for (const r of runs) {
-    // Quest receipts stay visible in history for Take back but never retire a scheduled retry.
-    if (r.lifecyclePending) continue
+  for (const r of attempts) {
     if (r.manual === false) newestTimed = Math.max(newestTimed, r.slot ?? r.at)
     if (r.state === "done" || r.state === "undone") {
       lastSuccess.set(r.project, Math.max(lastSuccess.get(r.project) ?? -1, r.at))
@@ -147,7 +148,7 @@ export function projectThreadHistory(
   }
 
   // 1. Exact predecessor identity (`resumes`).
-  for (const r of runs) {
+  for (const r of attempts) {
     if (!r.resumes || r.resumes === r.id) continue
     const pred = byRunId.get(r.resumes)
     if (pred && pred.project === r.project) union(r.id, pred.id)
@@ -155,7 +156,7 @@ export function projectThreadHistory(
 
   // 2. Exact root identity (`threadProgress.root`).
   const firstByRoot = new Map<string, string>()
-  for (const r of runs) {
+  for (const r of attempts) {
     const root = r.threadProgress?.root
     if (!root) continue
     const rootRun = byRunId.get(root)
@@ -169,7 +170,7 @@ export function projectThreadHistory(
   // 3. Conservative legacy matching by kind, project, explicit slot and manual identity.
   // Runs without an explicit `slot` or with conflicting explicit roots stay separate.
   const legacyBySlot = new Map<string, ThreadRoutine>()
-  for (const r of runs) {
+  for (const r of attempts) {
     if (r.slot === undefined) continue
     const key = `${r.project}\0slot:${r.slot}\0manual:${r.manual ? 1 : 0}`
     const prev = legacyBySlot.get(key)
@@ -211,7 +212,7 @@ export function projectThreadHistory(
     const chain = orderChain(members)
     const rooted = chain.find(r => r.threadProgress?.root && chain.some(m => m.id === r.threadProgress?.root))
       ?? chain.find(r => r.threadProgress?.root)
-    const rootId = rooted?.threadProgress?.root ?? chain[0]!.id
+    const rootId = chain[0]!.lifecyclePending ? chain[0]!.id : rooted?.threadProgress?.root ?? chain[0]!.id
 
     for (let i = 0; i < chain.length; i++) {
       const r = chain[i]!
@@ -223,8 +224,8 @@ export function projectThreadHistory(
       const earlierInterrupted = earlier.filter(x => x.state === "interrupted")
       const hasEarlierInterruption = earlierInterrupted.length > 0
       const hasEarlierFailure = earlier.some(x => x.state === "failed")
-      const rawRetryAt = r.state === "interrupted" || r.state === "failed"
-        ? recoveryTime(r, routines, schedule, byProject.get(r.project))
+      const rawRetryAt = !r.lifecyclePending && (r.state === "interrupted" || r.state === "failed")
+        ? recoveryTime(r, attempts, schedule, byProject.get(r.project))
         : undefined
       const displaced = r.at < (lastSuccess.get(r.project) ?? -1)
         || (r.manual === false && (r.slot ?? r.at) < newestTimed)

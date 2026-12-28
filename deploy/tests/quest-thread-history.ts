@@ -48,6 +48,16 @@ if (child) {
   const status = scheduleStatus("threads", schedule(), [...all("routine"), receipt], [])
   assert.equal(status.retryAt, now, "Taking back a quest receipt must leave the scheduled retry visible")
   assert.equal(status.threadHistory?.byId.get(receipt.id)?.status, "undone")
+  // Even shared schedule metadata cannot turn a lifecycle receipt into a recovery.
+  for (const metadata of [{ slot: now - 1000, manual: false }, { resumes: "retry" },
+    { threadProgress: { root: "retry", completed: [] } }]) {
+    const completed = { ...receipt, ...metadata, state: "done" as const }
+    const mixed = scheduleStatus("threads", schedule(), [...all("routine"), completed], [])
+    assert.equal(mixed.retryAt, now)
+    assert.equal(mixed.threadHistory?.byId.get("retry")?.status, "waiting")
+    assert.equal(mixed.threadHistory?.byId.get(completed.id)?.rootId, completed.id)
+    assert.equal(mixed.threadHistory?.byId.get(completed.id)?.status, "done")
+  }
   await settled()
   byAgent.run = async (_, script) => {
     if (script.includes("thread settle")) process.exit(42)
