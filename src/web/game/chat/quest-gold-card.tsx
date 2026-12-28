@@ -14,7 +14,8 @@ import { LimitModels } from "../../model-places.tsx"
 import type { Target } from "../../outbox.ts"
 import { GoLiveCard } from "../golive.tsx"
 import { Button, FirstMark, Plate, SigilFrame, type Move, type Tone } from "../kit.tsx"
-import { asAngel, firstSentenceOf } from "./helpers.ts"
+import { asAngel } from "./helpers.ts"
+import { PlanDisclosure } from "./plan-disclosure.tsx"
 
 export type QuestGoldCardProps = {
   q: Quest
@@ -196,9 +197,7 @@ export function QuestGoldCard({
         </header>
 
         {q.state === "asking" && q.plan?.summary && (
-          <div className="gchat-qcard-context" {...planCite}>
-            <p>{firstSentenceOf(q.plan.summary, 180)}</p>
-          </div>
+          <PlanDisclosure summary={q.plan.summary} planCite={planCite} />
         )}
 
         <div className="gchat-qcard-actions">
