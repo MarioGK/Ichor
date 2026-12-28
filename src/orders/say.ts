@@ -36,7 +36,8 @@ export const orders = {
     const ask = Math.floor(num(x.ask, 0, Number.MAX_SAFE_INTEGER))
     const q = text(x.text, 200)
     const project = opt(x.project, id)
-    return { found: { ask, hits: search(me, { project, text: q }) } }
+    if (!q.trim() && x.filters === undefined) no("Enter search words or choose a filter.")
+    return { found: { ask, hits: search(me, { project, text: q, filters: x.filters }) } }
   },
   typing(x, me) { shared.typing(me, id(x.project)) },
 } satisfies Orders
