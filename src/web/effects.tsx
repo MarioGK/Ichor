@@ -10,13 +10,13 @@ import { captionMoment, mountCaptions, queueGodCaption } from "./effects/caption
 import { captureChatDeparture } from "./effects/impact-departure.ts"
 import { parseRoute } from "./routes.ts"
 import { where } from "./where.ts"
-import { questMoments } from "./effects/happened.ts"
+import { confirmedDelivery, questMoments } from "./effects/happened.ts"
 import { latestResult, replayResult } from "./effects/replay-result.ts"
 import { createReplay } from "./effects/replay.ts"
 import { claimNews, playWhenBack } from "./effects/back.ts"
 import { announceQuiet, dismissOffer, feastUiSnapshot, subscribeFeastUi } from "./effects/say.ts"
 import { MOMENTS, MOVE_FEELS, wordsFor, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
-import { currentFeast, liveSnapshot, onFeastUpdate, onHello, onMoment, order, projectHeard, questHeard, questsHeard } from "./live.ts"
+import { currentFeast, liveSnapshot, onFeastUpdate, onHello, onMoment, order, projectHeard, projectLiveHeard, questHeard, questsHeard } from "./live.ts"
 
 export {
   feel,
@@ -98,6 +98,13 @@ const replay = createReplay(m => {
     return
   }
   const result = replayResult(m, q, missed)
+  if (result?.delivery) {
+    // Replay snapshots are private copies. Read the pending receipt again on every launch attempt.
+    const d = replayDelivery(result)
+    if (!d || !currentDelivery(d)) return
+    result.report = !!q.report
+    result.impact = { ...d.impact, confirmedLive: !!d.impact?.confirmedLive && confirmedDelivery(q, projectLiveHeard(q.project)) }
+  }
   if (m.delivery && !result?.delivery) {
     const discarded = replayDelivery(m)
     pendingDeliveries = pendingDeliveries.filter(item => item !== discarded)
@@ -319,7 +326,7 @@ function flushDeliveries() {
 
 onHello(({ reconnect, feast, delivered, newlyDelivered, previous }) => {
   if (typeof feast === "number") updateFeast(feast)
-  const newestEnded = delivered.reduce((m, q) => Math.max(m, q.ended ?? 0), 0)
+  const newestEnded = delivered.reduce((m, q) => Number.isFinite(q.ended) ? Math.max(m, q.ended!) : m, 0)
 
   // First time for this user (feast is undefined): record newest ended (or 0) and play nothing.
   if (feast === undefined && localFeast < 0) {
@@ -330,7 +337,7 @@ onHello(({ reconnect, feast, delivered, newlyDelivered, previous }) => {
 
   const cutoff = Math.max(feast ?? -1, localFeast)
   const unseen = delivered.filter(
-    (q: Quest) => typeof q.ended === "number" && q.ended > cutoff && !bloomedIds.has(q.id),
+    (q: Quest) => typeof q.ended === "number" && Number.isFinite(q.ended) && q.ended > cutoff && !bloomedIds.has(q.id),
   )
   for (const q of unseen) addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended, report: !!q.report })
 
@@ -346,10 +353,13 @@ onHello(({ reconnect, feast, delivered, newlyDelivered, previous }) => {
       if (moments.length) remember(moments.reduce(latestResult), true)
     }
     for (const q of newlyDelivered) {
-      if (typeof q.ended === "number" && q.ended <= cutoff) continue
+      if (typeof q.ended !== "number" || !Number.isFinite(q.ended) || q.ended <= cutoff) continue
       const d = pendingDeliveries.find(item => item.id === q.id) ??
         addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended, report: !!q.report })
-      if (d && !d.replaying) queueDelivery(d, true)
+      if (!d || !currentDelivery(d) || d.ended !== q.ended || d.project !== q.project) continue
+      // Only known transitions qualify. A hello has no measured departure or task delta.
+      d.impact = { confirmedLive: confirmedDelivery(q, projectLiveHeard(q.project)) }
+      if (!d.replaying) queueDelivery(d, true)
     }
     if (foreground()) resumeEffects()
   }
@@ -381,6 +391,7 @@ onMoment((m: MomentDetail) => {
       if (foreground() && !stage) resumeEffects()
       return
     }
+    if (d) claimNews(id, true)
     flushDeliveries()
     return
   }
