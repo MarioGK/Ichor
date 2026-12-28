@@ -408,20 +408,19 @@ export function ReleaseGoalView({
         {hasChoices ? (
           <form className="rg-form" onSubmit={handleSubmit}>
             <p className="rg-copy">Pick one approved metric to compare the week before delivery with the week after.</p>
-            <Field label="Approved metric" error={submitError}>
-              <select
-                className="rg-select"
-                name="metric"
-                value={validSelection ? draftMetric : ""}
-                disabled={submitting}
-                onChange={e => onSelectMetric(e.currentTarget.value)}
-              >
-                <option value="">Choose a metric</option>
-                {options.map(option => (
-                  <option key={option.id} value={option.id}>{option.label}</option>
-                ))}
-              </select>
-            </Field>
+            {options.map(option => (
+              <Field key={option.id} className="rg-choice" label={option.label}
+                error={draftMetric === option.id ? submitError : undefined}>
+                <input
+                  type="checkbox"
+                  name="metric"
+                  value={option.id}
+                  checked={draftMetric === option.id}
+                  disabled={submitting}
+                  onChange={e => onSelectMetric(e.currentTarget.checked ? option.id : "")}
+                />
+              </Field>
+            ))}
             <div className="rg-actions">
               <Button
                 type="submit"

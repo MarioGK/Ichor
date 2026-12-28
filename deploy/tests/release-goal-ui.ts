@@ -38,7 +38,7 @@ const cases = [
 ] as const
 type Payload = { options: typeof options, goal: GoalView | null, canAttach: boolean }
 const card = 'document.querySelector("[data-release-goal]")'
-const select = card + '?.querySelector("select")'
+const choice = card + '?.querySelector("input[type=checkbox][name=metric]")'
 const submit = card + '?.querySelector("button[type=submit]")'
 
 async function run() {
@@ -197,7 +197,7 @@ async function run() {
           if (!r.width || !r.height) continue
           if (el.clientWidth && el.scrollWidth > el.clientWidth + 1 && !el.matches("select,option"))
             errors.push("overflow " + el.className)
-          if (el.matches("p,h3,button,select") && (r.left < -1 || r.right > innerWidth+1 || el.scrollHeight > el.clientHeight+1))
+          if (el.matches("p,h3,button,select,input,label") && (r.left < -1 || r.right > innerWidth+1 || el.scrollHeight > el.clientHeight+1))
             errors.push("clipped " + el.outerHTML.slice(0,80))
           if (!el.matches("button,select,input")) continue
           if (r.height < 44 || r.width < 44 || r.top < 0 || r.bottom > innerHeight ||
@@ -239,15 +239,15 @@ async function run() {
       const index = await count()
       await show(q)
       assert.equal(await response(index, q), null)
-      await waitFor(select, tag + " approved measure")
-      assert.equal(await read(select + '.querySelector("option[value=working-ms]").textContent'), label)
-      await read(`(() => {
-        const s = ${select}
-        s.focus()
-        s.value = "working-ms"
-        s.dispatchEvent(new Event("change", { bubbles: true }))
-      })()`)
-      assert.equal(await read(`document.activeElement === ${select} && ${select}.tabIndex >= 0`), true)
+      await waitFor(choice, tag + " approved measure")
+      assert.equal(await read(choice + ".labels[0].innerText"), label)
+      assert.equal(await read(choice + ".value"), metric)
+      assert.equal(await read(choice + ".checked"), false)
+      assert.equal(await read(submit + ".disabled"), true)
+      await read(choice + ".focus()")
+      assert.equal(await read(`document.activeElement === ${choice} && ${choice}.tabIndex >= 0`), true)
+      await pressSpace()
+      await waitFor(choice + ".checked", tag + " selected measure")
       await waitFor(`!${submit}.disabled`, tag + " enabled submit")
       if (active) {
         await read("window.failOnce = true")
@@ -255,7 +255,7 @@ async function run() {
         assert.equal(await read(`document.activeElement === ${submit} && ${submit}.tabIndex >= 0`), true)
         await pressSpace()
         await waitFor(card + '?.querySelector("[role=alert]")', tag + " transport error")
-        assert.equal(await read(select + ".value"), metric)
+        assert.equal(await read(`${choice}.checked && ${choice}.value`), metric)
         assert.equal(rows.all().length, 0)
         const disconnected = await count()
         await show(q, false)
@@ -264,7 +264,7 @@ async function run() {
         await show(q)
         assert.equal(await response(disconnected + 1, q), null)
         await waitFor(`!${submit}.disabled`, tag + " reconnect")
-        assert.equal(await read(select + ".value"), metric)
+        assert.equal(await read(`${choice}.checked && ${choice}.value`), metric)
       }
       await capture(active ? "active" : "attach-" + q.project.slice(tag.length + 1))
       const start = await count()

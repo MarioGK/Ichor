@@ -79,33 +79,31 @@
   min-width: 0;
 }
 
-/* Keep WebKit's native option width from sizing the field's implicit column. */
-.rg-form .gk-field {
-  grid-template-columns: minmax(0, 1fr);
+.rg-form .rg-choice {
+  grid-template-columns: var(--tap) minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-2);
 }
 
-.rg-select {
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
+.rg-choice > input[type="checkbox"] {
+  grid-area: 1 / 1;
+  min-width: var(--tap);
+  height: var(--tap);
+  padding: 0;
+  font-size: var(--size-4);
+  cursor: pointer;
+}
+
+.rg-choice > label {
+  display: flex;
+  align-items: center;
   min-height: var(--tap);
   font-size: var(--size-4);
-  line-height: 1.3;
-  color: var(--text);
-  background: var(--plate-2);
-  border: 1px solid var(--seam-2);
-  padding: var(--space-2) var(--space-3);
-  overflow-wrap: anywhere;
+  cursor: pointer;
 }
 
-.rg-select:focus-visible {
-  outline: 2px solid var(--silver-bright);
-  outline-offset: -2px;
-}
-
-.rg-select:disabled {
-  color: var(--dim);
-  cursor: not-allowed;
+.rg-choice > [role="alert"] {
+  grid-column: 1 / -1;
 }
 
 .rg-actions {
