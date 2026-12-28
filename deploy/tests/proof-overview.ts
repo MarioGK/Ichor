@@ -1,10 +1,15 @@
 /** The Proof tab keeps its verdict visible, links each original-wish promise to its exact evidence, and keeps technical content folded until requested. */
 import { strict as assert } from "node:assert"
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { join } from "node:path"
 import type { Quest } from "../../src/types.ts"
 import { byKey, project, tasks } from "../made-up.ts"
-import { findChromium, startIchor, withPage } from "../page-kit.ts"
+import { findChromium, startIchor, withPage, type Page } from "../page-kit.ts"
 
+const compare = process.argv.includes("--compare")
 if (!findChromium()) {
+  if (compare || process.env.ICHOR_PROOF) throw new Error("Proof overview requires Chromium for browser evidence.")
   console.log("Proof overview skipped (no Chromium found).")
   process.exit(0)
 }
@@ -100,7 +105,8 @@ const fixtures: Quest[] = [
   threePromiseQuest,
 ]
 const parts = tasks.filter(t => fixtures.some(q => t.quest === q.id))
-const app = await startIchor({
+const serve = (cwd?: string) => startIchor({
+  cwd,
   media: {
     [shotId]: shotFile,
     [promiseShotId]: shotFile,
@@ -125,12 +131,59 @@ const route = (id: string, part = "proof") => `w/${project.id}/quest/${id}/${par
 const selector = ".qp-proof-tab > details"
 const wishSelector = ".qp-wish-proof .proof-row"
 
+const widths = [360, 390, 1440]
+const viewport = (width: number) => ({ width, height: 844, scale: 1, mobile: width < 1000, touch: width < 1000 })
+const fixtureReady = `document.querySelector(".qp-proof-overview h1")?.textContent.includes(${JSON.stringify(threePromiseQuest.title)})`
+async function capture(page: Page, width: number, stage: "before" | "after") {
+  await page.eval(`(async () => {
+    await document.fonts.ready
+    const overview = document.querySelector(".qp-proof-overview")
+    overview.scrollIntoView({ block: "start", behavior: "instant" })
+    const thumb = overview.querySelector(".proof-thumb img")
+    if (thumb) { thumb.loading = "eager"; await thumb.decode() }
+  })()`)
+  const file = join(homedir(), "ichor/shots/wish-proof", `${stage}-${width}.png`)
+  await page.shot(file)
+  const png = new DataView(await Bun.file(file).arrayBuffer())
+  assert.equal(png.getUint32(16), width)
+  assert.equal(png.getUint32(20), 844)
+  console.log(`${stage} ${width}x844, ${png.byteLength} bytes: ${file}`)
+}
+
+// Run --compare in the Angel checkout to keep both sets outside the disposable proof job.
+if (compare) {
+  const base = "7b33105d8a3df0527f2c474f4ccf61719df50ea73ad4786be37f6e47397c6d58"
+  const root = join(import.meta.dir, "../..")
+  const dir = mkdtempSync(join(tmpdir(), "wish-proof-before-"))
+  try {
+    await Bun.$`git archive ${base} src package.json tsconfig.json | tar -x -C ${dir}`.cwd(root)
+    symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), "dir")
+    console.log("Before source", base)
+    const old = await serve(dir)
+    try {
+      await withPage({ viewport: "phone" }, async page => {
+        await old.signIn(page, route(threePromiseQuest.id))
+        await page.waitFor(fixtureReady, { label: "original proof overview" })
+        for (const width of widths) {
+          await page.setViewport(viewport(width))
+          await capture(page, width, "before")
+        }
+      })
+    } finally {
+      await old.close()
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+const app = await serve()
 try {
   await withPage({ viewport: "phone" }, async page => {
     await app.signIn(page, route(fixtures[0]!.id))
     await page.waitFor('!!document.querySelector(".qp-proof-overview")', { label: "Proof verdict" })
-    for (const width of [360, 390, 1440]) {
-      await page.setViewport({ width, height: 844, scale: 1, mobile: width < 1000, touch: width < 1000 })
+    for (const width of widths) {
+      await page.setViewport(viewport(width))
       const info = await page.eval<{ text: string; closed: boolean; fits: boolean; tap: number }>(`(() => {
         const tab = document.querySelector(".qp-proof-tab")
         const folds = [...tab.querySelectorAll(":scope > details")]
@@ -165,12 +218,12 @@ try {
     console.log("Opening proof details reveals commands. The rounds link opens Angel review and the pictures link opens the gallery. Failed checks are visible in the overview.")
 
     // Three-promise original-wish fixture: picture, command output, unrelated passing check, delivered verdict, unlinked third promise.
-    for (const width of [360, 390, 1440]) {
-      await page.setViewport({ width, height: 844, scale: 1, mobile: width < 1000, touch: width < 1000 })
+    for (const width of widths) {
+      await page.setViewport(viewport(width))
       await page.goto(start + "/#" + route(fixtures[1]!.id))
       await page.waitFor('document.querySelector(".qp-proof-overview")?.innerText.includes("A proof check failed")', { label: `reset before ${width}px` })
       await page.goto(start + "/#" + route(threePromiseQuest.id))
-      await page.waitFor(`document.querySelector(".qp-proof-overview h1")?.textContent.includes(${JSON.stringify(threePromiseQuest.title)})`, { label: `fixture overview at ${width}px` })
+      await page.waitFor(fixtureReady, { label: `fixture overview at ${width}px` })
 
       const initial = await page.eval<{
         overview: string
@@ -210,6 +263,8 @@ try {
       assert.ok(initial.rows[0]!.text.includes(promise1) && initial.rows[0]!.state === "picture" && initial.rows[0]!.hasThumb, `${width}px: first promise shows wording and thumbnail while folded`)
       assert.ok(initial.rows[1]!.text.includes(promise2) && initial.rows[1]!.state === "proven" && initial.rows[1]!.text.includes("bun deploy/tests/save-draft.ts"), `${width}px: second promise shows wording and verified command while folded`)
       assert.ok(initial.rows[2]!.text.includes(promise3) && initial.rows[2]!.state === "not" && /Not proven/.test(initial.rows[2]!.text), `${width}px: third promise stays visibly Not proven while folded`)
+
+      if (compare) await capture(page, width, "after")
 
       // Keyboard toggle on the third (unproven) promise and confirm Not proven persists after expansion.
       await page.eval(`document.querySelectorAll(${JSON.stringify(wishSelector + " > summary")})[2].focus()`)
