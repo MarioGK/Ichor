@@ -201,6 +201,8 @@ async function exercise(page: Page, scenario: Scenario, unchanged: (stage: strin
 // Use the fixture's environment override to enable mutation tracking, including writes later undone.
 const store = fakeTs({ trackMutations: true })
 try {
+  // A returning owner already has a delivery watermark, so first sign-in sends no feast order.
+  store.seed("user", { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at, feast: 0 })
   store.seed("project", project)
   store.seed("habit", habit)
   store.seed("schedule", memory)
