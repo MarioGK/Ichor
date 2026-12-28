@@ -8,7 +8,7 @@ const main = await Bun.file(new URL("../../src/main.ts", import.meta.url)).text(
 assert.match(main, /await startAdminRecovery\(\)[\s\S]*automaticJobs = manualOnly \? \[\] : \[habits, schedules, policyLoop\]/,
   "The automatic service clock must start policies after journal recovery")
 
-type Snapshot = { at: number; id: string; tables: [string, [string, Record<string, unknown>][]][] }
+type Snapshot = { project: import("../../src/types.ts").Project; revision: number; at: number; id: string; tables: [string, [string, Record<string, unknown>][]][] }
 const restart: Snapshot | undefined = process.argv.includes("--restore") ? await Bun.stdin.json() : undefined
 let now = restart?.at ?? Date.now()
 const clock = spyOn(Date, "now").mockImplementation(() => now)
@@ -35,7 +35,7 @@ const listing = spyOn(catalog, "modelList").mockImplementation(() => ({
     servers: [{ id: server.id, listed: true, can: true, levels: [] }],
   })),
 }))
-const before = store.save("project", { ...original, models: { ...original.models, party: source },
+const before = store.save("project", restart?.project ?? { ...original, models: { ...original.models, party: source },
   allowed: { party: [source, target] } })
 const quest = store.save("quest", { ...f.quest, state: "working", own: { party: source } })
 const assignment = store.save("task", { id: "busy", quest: quest.id, n: 1, title: "Pier", brief: "Keep working",
@@ -76,6 +76,11 @@ async function tick(ms = 15_000, exhausted = true) {
 }
 
 if (restart) {
+  // The memory fixture seeds the restored project with a new revision.
+  // Supply its persisted revision only while that exact snapshot is loaded.
+  const revision = store.documentRevision
+  const restored = spyOn(store, "documentRevision").mockImplementation((kind, key) =>
+    kind === "project" && key === project && saved() === before ? restart.revision : revision(kind, key))
   for (const [ns, entries] of restart.tables) for (const [key, value] of entries) privateTable(ns).set(key, value)
   await startAdminRecovery()
   const { id } = restart
@@ -97,6 +102,7 @@ if (restart) {
   assert.equal(saved().models.party, target)
   assert.equal(reservations(id), 2)
   assert.equal(view(id).remaining.changes, 0)
+  restored.mockRestore()
   console.log("Fresh process: Undo held until sustained recovery, then one new episode")
 } else {
   await startAdminRecovery()
@@ -150,7 +156,8 @@ if (restart) {
   const tables = ["policy_events", "policy_episodes", "admin_intent", "admin_claim", "admin_evidence",
     "admin_receipt", "admin_attempt", "admin_reversed", "admin_target"].map(ns => [ns, privateTable(ns).entries()])
   const child = spawnSync(process.execPath, [import.meta.path, "--restore"], {
-    input: JSON.stringify({ at: now, id, tables }), encoding: "utf8", timeout: 30_000,
+    input: JSON.stringify({ at: now, id, tables, project: saved(), revision: store.documentRevision("project", project) }),
+    encoding: "utf8", timeout: 30_000,
   })
   assert.equal(child.status, 0, child.stderr)
   console.log(child.stdout.trim())

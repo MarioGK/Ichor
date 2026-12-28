@@ -14,7 +14,7 @@ import { adminOrigin, resolveAdmin, type AdminBinding } from "./binding.ts"
 import { preferenceField } from "../capabilities/personal.ts"
 import { deviceValue } from "../admin-device-protocol.ts"
 import { beginAdmin, advanceAdmin, adminRevision, getAdmin, unchangedForUndo, permittedRecord, type AdminRecord, type AdminTarget } from "./journal.ts"
-import { workspaceReceipt } from "./workspace.ts"
+import { workspaceReceipt, workspaceWriters } from "./workspace.ts"
 import { writers } from "./writers.ts"
 import { parseRequest, requireAdmin, validId } from "./input.ts"
 
@@ -337,7 +337,7 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
   const who = plan.handedOff ?? live(binding).who
   const grant = policyGrant(binding)
   if (grant) requireAdmin(!approver && !undoOf && requestId === grant.requestId &&
-    steps.length === 1 && equal(changes, [grant.change]))
+    steps.length === 1 && workspaceWriters.includes(steps[0]!.writer) && equal(changes, [grant.change]))
   const refresh = () => current(binding, key, changes, who.quest)
   const check = () => {
     if (approver) human(approver, binding)
@@ -383,15 +383,17 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
     const { x, writer, before, resource, revision, entry } = step
     const recheck = () => {
       const c = check()
-      permitted(c, x)
-      requireAdmin(adminRevision(resource) === revision)
+      const currentWriter = permitted(c, x).writer
+      requireAdmin(currentWriter === writer && adminRevision(resource) === revision)
       if (!index) exact()
       else requireAdmin(projection(c, [x]).fingerprint === step.fingerprint)
       return c
     }
     let dispatched = false
     try {
-      record = await advanceAdmin(check(), operationId, index, {
+      // A stop after intent creation must reach the journal's ready guard so
+      // the refusal is durable and does not strand the resource lock.
+      record = await advanceAdmin(grant ? refresh() : check(), operationId, index, {
         resource,
         refused: grant ? () => !dispatched : undefined,
         ready() {
@@ -416,7 +418,8 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
           requireAdmin(authorized(c, entry, x.target, "inspect"))
           const after = observed(await writer.read(c, x))
           requireAdmin(authorized(refresh(), entry, x.target, "inspect"))
-          if (writer.verify(before, after, x) !== true) return false
+          if (grant && !dispatched || writer.verify(before, after, x) !== true) return false
+          grant?.write.verify()
           readings.set(index, after)
           return true
         },
