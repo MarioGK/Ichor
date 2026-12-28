@@ -76,7 +76,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   need(!/^Quest \d+\b/.test(n.title), `${label}: title must never start with "Quest N": ${n.title}`)
   if (wsPrefix) need(n.title.startsWith(`${wsPrefix}: `), `${label}: title must start with "${wsPrefix}: ": ${n.title}`)
   need(n.url.startsWith("/#"), `${label}: url must start with /#: ${n.url}`)
-  need(n.answers.length <= 2, `${label}: at most 2 answers, got ${n.answers.length}`)
+  need(n.kind === "question" || n.answers.length <= 2, `${label}: at most 2 answers, got ${n.answers.length}`)
   for (const a of n.answers) {
     need(a.label.length > 0 && a.label.length <= 30, `${label}: bad answer label: ${a.label}`)
   }
@@ -311,7 +311,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   const mOwnerAsk: Message = {
     id: "m-q-1", project: pLive.id, from: "god", asks: true,
     text: "I found two pictures in the repo: owl.svg and lantern.png.\nWhich picture should be the logo?",
-    answers: ["Use owl.svg", "Use lantern.png", "Third ignored"],
+    answers: ["Use owl.svg", "Use lantern.png", "Use star.svg"],
     at: NOW - 30_000,
   }
   const mOtherPrompt: Message = { id: "m-r-p", project: pOther.id, from: "you", by: ownerUser.id, text: "Check header", at: NOW - 28_000 }
@@ -420,7 +420,8 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   eq(JSON.stringify(nQ1.answers), JSON.stringify([
     { label: "Use owl.svg", do: "say", text: "Use owl.svg" },
     { label: "Use lantern.png", do: "say", text: "Use lantern.png" },
-  ]), "question answers capped at 2")
+    { label: "Use star.svg", do: "say", text: "Use star.svg" },
+  ]), "question keeps every ordinary option")
 
   const nQOther = qs.find(n => n.message === "m-r-ask")!
   checkNeedShape(nQOther, "question-other", "Beta")
@@ -742,7 +743,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   eq(storeNeeds.length, 1, "openNeeds should surface god waits-about as 1 unread need")
   eq(storeNeeds[0]!.kind, "unread", "god waits-about kind must be unread")
 
-  // god.apply() saves answers (<=2, <=30 chars) ONLY when asks === true
+  // god.apply() saves answers (<=30 chars) ONLY when asks === true
   const run = { server: "s1", thread: "t1", link: "", model: "a/b", started: Date.now() }
   const nAsk = wish(p, { text: "Change logo", by: ownerUser.id })
   apply(p, [nAsk], {
@@ -753,7 +754,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   }, run)
   const mAskSaved = all("message").find(m => m.id === `reply-${nAsk.id}-${run.started}`)
   need(mAskSaved && mAskSaved.asks === true, "apply asks:true not saved")
-  eq(mAskSaved!.answers?.length, 2, "apply answers capped at 2")
+  eq(mAskSaved!.answers?.length, 2, "apply keeps both short answers")
   eq(mAskSaved!.answers![0], "Lantern icon", "apply answer 1 trimmed")
   eq(mAskSaved!.answers![1], "Third option", "apply must skip an overlong choice without clipping it")
 

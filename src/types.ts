@@ -2,6 +2,7 @@
 import type { Kind as FileKind } from "./kinds.ts"
 import type { Family } from "./model-words.ts"
 import type { RentType, Size } from "./rent-sizes.ts"
+import type { QuestionOption } from "./question-options.ts"
 import type { RentLimit } from "./rent-words.ts"
 import type { QuestDecision } from "./quest-decision.ts"
 import type { ActionWhat } from "./status.ts"
@@ -427,8 +428,10 @@ export type Message = {
   other?: string
   /** First wishes to tap in a new workspace. */
   wishes?: string[]
-  /** Up to two short suggested answers for a God question (asks === true). */
+  /** Short suggested answers for a God question (asks === true). */
   answers?: string[]
+  options?: QuestionOption[]
+  multi?: boolean
   suggestion?: AnswerSuggestion
   /** On a God wait message: open note id it waits on. On a person's note: quest id this addition is about. */
   about?: string
@@ -586,7 +589,7 @@ export type QuestionAbout = "delete" | "money" | "keys" | "live" | "other" | "un
 export type QuestionWho = "leader" | "task" | "check" | "judge"
 export type QuestionKind = "asked" | "unread" | "approval"
 export type AnswerSuggestion = { text: string; why?: string }
-export type QuestionPart = { text: string; choices: string[]; multi?: boolean; recommended?: string; suggestion?: AnswerSuggestion }
+export type QuestionPart = { text: string; choices: string[]; options?: QuestionOption[]; multi?: boolean; recommended?: string; suggestion?: AnswerSuggestion }
 export type RepeatEvidence = {
   version: 1
   source: "quest" | "folder" | "memory"

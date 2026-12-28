@@ -10,7 +10,27 @@
 .brainstorm { color: var(--text); font-size: var(--size-3); gap: var(--space-2) }
 .brainstorm :is(p, h3) { margin: 0; white-space: pre-wrap }
 .brainstorm p { color: var(--text-2) }
-.brainstorm h3 { font-size: var(--size-5); line-height: 1.24; color: var(--gold) }
+.brainstorm h3, .brainstorm .brain-question { font-size: var(--size-5); line-height: 1.24; color: var(--gold); font-weight: 680 }
+.brainstorm .brain-question :is(p, ul, ol) { color: inherit; margin: 0 }
+.brainstorm .brain-text { color: var(--text-2) }
+.brainstorm .brain-tradeoff {
+  color: var(--text);
+  font-size: var(--size-3);
+  line-height: 1.38;
+  padding: var(--space-1) var(--space-2);
+  background: var(--plate-2);
+  border-left: 3px solid var(--gold-border);
+}
+.brain-multi-actions {
+  display: grid;
+  gap: var(--space-1);
+}
+.brain-multi-buttons {
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.brain-multi-buttons > .gk-btn:first-child { flex: 1 }
 .brainstorm small, .brain-start small {
   font-size: var(--size-2);
   color: var(--dim);
@@ -96,14 +116,6 @@
   font-weight: 630;
 }
 .brain-round, .brain-input { gap: var(--space-2) }
-.brainstorm .brain-tradeoff {
-  color: var(--text);
-  font-size: var(--size-3);
-  line-height: 1.38;
-  padding: var(--space-1) var(--space-2);
-  background: var(--plate-2);
-  border-left: 3px solid var(--gold-border);
-}
 .brainstorm .brain-row {
   text-align: left;
   justify-content: flex-start;

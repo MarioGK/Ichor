@@ -4,6 +4,21 @@ import type { Project } from "../../types.ts"
 import { useQuests } from "../live.ts"
 import { Icon, State, go, questPath, safeLink, WorkspaceLogo } from "../ui.tsx"
 import { Button, Field, Tag } from "./kit.tsx"
+import { QuestionContent } from "./question-content.tsx"
+import type { QuestionOption } from "../../question-options.ts"
+import { QuestionOptions } from "./question-options.tsx"
+
+export type PlanQuestionChoice = NonNullable<PlanReply["choices"]>[number]
+export type AdaptivePlanReply = PlanReply
+
+export function toPlanQuestionOptions(choices?: readonly PlanQuestionChoice[]): QuestionOption[] {
+  return (choices ?? []).map(({ recommended, ...option }) => option)
+}
+
+export function formatPlanChoices(choices: readonly PlanQuestionChoice[] | undefined, selected: readonly string[]): string {
+  const picked = new Set(selected)
+  return (choices ?? []).filter(choice => picked.has(choice.label)).map(choice => choice.label).join(", ")
+}
 
 export type PlanChange = {
   kind: "added" | "revised" | "dropped" | "check"
@@ -132,38 +147,76 @@ function Sources({ reply }: { reply: PlanReply }) {
   </details>
 }
 
-function Choices({ reply, choose, disabled }: { reply: PlanReply; choose: (label: string) => void; disabled: boolean }) {
-  return <>{reply.choices?.map((choice, i) => <Button full className="brain-row" key={i} disabled={disabled}
-    data-recommend={choice.recommended || undefined} onClick={() => choose(choice.label)}>
-    <strong>{choice.label}</strong>{choice.recommended && <em>Suggested</em>}
-    {choice.detail && <small>{choice.detail}</small>}
-  </Button>)}</>
-}
-
-export function PlanQuestion({ reply, choose, disabled }: { reply: PlanReply; choose: (label: string) => void; disabled: boolean }) {
+export function PlanQuestion({
+  reply,
+  selected = [],
+  disabled,
+  sending = false,
+  sendDisabled = disabled,
+  writing = false,
+  onPick,
+  onSendSelected,
+  onClearSelected,
+}: {
+  reply: PlanReply
+  selected?: string[]
+  disabled: boolean
+  sending?: boolean
+  sendDisabled?: boolean
+  writing?: boolean
+  onPick: (label: string) => void
+  onSendSelected?: () => void
+  onClearSelected?: () => void
+}) {
+  const rich = reply as AdaptivePlanReply
+  const choices = rich.choices ?? []
+  const multi = rich.multi === true
+  const options = toPlanQuestionOptions(choices)
+  const recommended = choices.find(choice => choice.recommended)?.label
+  const selectedLabels = selected.filter(label => choices.some(choice => choice.label === label))
+  const optionsBlock = options.length > 0 && <>
+    <QuestionOptions
+      options={options}
+      multi={multi}
+      selected={selectedLabels}
+      recommended={recommended}
+      disabled={disabled}
+      onPick={onPick}
+    />
+    {multi && selectedLabels.length > 0 && onSendSelected && <div className="brain-multi-actions">
+      {writing && <small>Send or clear your reply before sending selections.</small>}
+      <div className="brain-multi-buttons">
+        <Button kind="you" full icon={<Icon name="send" />} loading={sending} disabled={sendDisabled} onClick={onSendSelected}>
+          Send {selectedLabels.length} selected
+        </Button>
+        {onClearSelected && <Button kind="quiet" disabled={sending} onClick={onClearSelected}>Clear</Button>}
+      </div>
+    </div>}
+  </>
+  const tradeoff = rich.tradeoff?.trim()
   if (reply.phase !== "research") {
     return <>
-      <p>{reply.text}</p>
-      {reply.question && <h3>{reply.question}</h3>}
-      <Choices reply={reply} choose={choose} disabled={disabled} />
+      <div className="brain-text"><QuestionContent text={reply.text} /></div>
+      {reply.question && <div className="brain-question" role="heading" aria-level={3}><QuestionContent text={reply.question} /></div>}
+      {tradeoff && <div className="brain-tradeoff"><QuestionContent text={tradeoff} /></div>}
+      {optionsBlock}
       <Sources reply={reply} />
     </>
   }
-  const tradeoff = reply.tradeoff?.trim()
   const fullText = reply.text.trim()
   const longText = fullText.length > 240 || fullText.includes("\n")
   const hasSeparateText = !!fullText && fullText !== tradeoff
   return <>
-    {reply.question && <h3>{reply.question}</h3>}
-    {tradeoff && <p className="brain-tradeoff">{tradeoff}</p>}
-    {!tradeoff && hasSeparateText && !longText && <p>{reply.text}</p>}
-    <Choices reply={reply} choose={choose} disabled={disabled} />
+    {reply.question && <div className="brain-question" role="heading" aria-level={3}><QuestionContent text={reply.question} /></div>}
+    {tradeoff && <div className="brain-tradeoff"><QuestionContent text={tradeoff} /></div>}
+    {!tradeoff && hasSeparateText && !longText && <div className="brain-text"><QuestionContent text={reply.text} /></div>}
+    {optionsBlock}
     {hasSeparateText && (longText
       ? <details className="brain-reasoning">
-        <summary><Icon name="file" />Reasoning</summary>
-        <div className="brain-reading"><p>{reply.text}</p></div>
+        <summary className="fold-sum"><Icon name="down" size={14} />Reasoning</summary>
+        <div className="brain-reading"><QuestionContent text={reply.text} /></div>
       </details>
-      : tradeoff && <p>{reply.text}</p>)}
+      : tradeoff && <div className="brain-text"><QuestionContent text={reply.text} /></div>)}
     <Sources reply={reply} />
   </>
 }
@@ -285,8 +338,8 @@ export function AnswerHistory({ turns, projects, comparison, started, revise }: 
         {!!turn.media?.length && <small>{turn.media.length} attached</small>}
         {turn.reply && <>
           <b>God</b>
-          <p>{turn.reply.text}</p>
-          {turn.reply.question && <p>{turn.reply.question}</p>}
+          <div className="brain-text"><QuestionContent text={turn.reply.text} /></div>
+          {turn.reply.question && <div className="brain-text"><QuestionContent text={turn.reply.question} /></div>}
           {structured && <HistoricalReview reply={turn.reply} turnIndex={i} ordinal={ordinal} projects={projects} label={label} />}
           <Sources reply={turn.reply} />
           {revise && turn.reply.choices?.filter(c => c.label !== turns[i + 1]?.text).map(c =>

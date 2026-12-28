@@ -184,7 +184,9 @@ export const Message = memo(function Message({
   const linkedQuest = notice
     ? (notice.quest ? noticeQuest : (quest && quest.project === m.project ? quest : undefined))
     : quest
-  const scopedAsk = isAsk && !guest && needsAnswer && !m.question && projects.some(p => p.id === m.project && p.projectOwner && !p.archived)
+  const adaptiveAsk = !!(m.options?.length || m.multi || (m.answers?.length ?? 0) > 2)
+  const scopedAsk = isAsk && !guest && needsAnswer && !m.question && !notice && !m.suggest &&
+    projects.some(p => p.id === m.project && !p.archived && (p.projectOwner || adaptiveAsk))
   const ownerAsk = isAsk && !agentQuestion && !m.to && !needsAnswer && users.find(u => u.id === meId)?.role === "guest"
   const byId = ownerAsk && messages ? new Map(messages.map(msg => [msg.id, msg])) : undefined
   const waitsForOwner = ownerAsk && !(byId && messages?.some(o => o.from === "you"

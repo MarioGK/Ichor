@@ -15,7 +15,7 @@ import { InboxProjectPicker } from "./inbox-project-picker.tsx"
 import { entry, inboxProjects, selectInbox } from "./inbox-projects.ts"
 import { InboxDecision } from "./inbox-decision.tsx"
 import { Button, Empty, Plate, Tabs, useSlowClock } from "./kit.tsx"
-import { clearQuestionDraft, questionDraftKey, QuestionCard } from "./question.tsx"
+import { clearQuestionDraft, getStoredPicks, questionDraftKey, QuestionCard } from "./question.tsx"
 import { GodQuestionView, replyToGod } from "./god-question.tsx"
 import { hasHelpAnswer, HelpAnswer } from "./help-answer.tsx"
 import { useJumpSeq } from "./search.tsx"
@@ -253,6 +253,8 @@ function OwnerInbox(props: Props & {
       for (const n of gone) {
         const dk = questionDraftKey(draftKey(n), live.me?.id)
         if (protectedKey && (protectedKey === dk || protectedKey === entry(n))) continue
+        // A missing God question alone cannot confirm this reader’s selection.
+        if (n.message && !n.question && (getStoredPicks(dk)[0]?.length || live.message.find(m => m.id === n.message)?.multi)) continue
         clearQuestionDraft(dk)
       }
     }

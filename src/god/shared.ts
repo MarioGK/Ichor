@@ -63,6 +63,8 @@ export type Answer = {
   reply?: unknown
   asks?: unknown
   answers?: unknown
+  options?: unknown
+  multi?: unknown
   notes?: unknown
   quests?: unknown
   steer?: unknown
