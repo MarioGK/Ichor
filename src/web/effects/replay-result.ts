@@ -1,5 +1,5 @@
 import type { Quest } from "../../types.ts"
-import { destinationReaction } from "./quest-reaction.ts"
+import { destinationReaction } from "./classify-reaction.ts"
 import { currentDestination, transitionLabel } from "./transition-label.ts"
 import type { MomentDetail } from "./types.ts"
 

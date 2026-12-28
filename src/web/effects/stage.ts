@@ -1,4 +1,5 @@
 /** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
+import { authorizedReaction, cancelReactions, keepArrival, paintReaction, playingReaction, reactionCard, reactOnNotice, supersede } from "./reaction-route.ts"
 import { captionMoment } from "./caption-queue.ts"
 import { readGlide } from "../game/glide.ts"
 import { boardImpact } from "./impact-board.ts"
@@ -28,6 +29,7 @@ const R = (a = 1, b?: number) => (b === undefined ? Math.random() * a : a + Math
 
 const scenes = new Set<Stage>()
 subscribePrefs(() => {
+  cancelReactions()
   impact?.end(true)
   if (POWER[prefs().strength] === 0) {
     clearInboxMoments()
@@ -678,7 +680,7 @@ function enqueue(detail: MomentDetail) {
     detail.name === "vein" ||
     detail.name === "streak"
   ) {
-    const existing = !detail.impact && queue.find(q => q.name === detail.name && !q.impact)
+    const existing = !detail.reaction && !detail.impact && queue.find(q => q.name === detail.name && !q.impact && !q.reaction)
     if (existing) {
       combineCaptions(existing, existing, detail)
       const ids = new Set([...(existing.questIds ?? (existing.questId ? [existing.questId] : []))])
@@ -793,7 +795,7 @@ function noticeOnly(d: MomentDetail) {
     (d.name === "wound" && d.repairCount)
 }
 
-let impact: { name: MomentName; box: HTMLElement; end: (cut: boolean) => void } | undefined
+let impact: { detail: MomentDetail; name: MomentName; box: HTMLElement; end: (cut: boolean) => void } | undefined
 
 function sceneAt(d: MomentDetail, target: Destination): ImpactScene | null {
   if (target.surface === "board") {
@@ -829,20 +831,51 @@ function sceneAt(d: MomentDetail, target: Destination): ImpactScene | null {
   }
 }
 
-function present(d: MomentDetail, replay: boolean): boolean {
-  if (!POWER[prefs().strength]) return launch(d, null, replay)
-  const target = destination(d)
-  if (target === null) return false
-  if (!target || reducedMotion()) {
-    const place = findPlace(d)
-    return !!place && launch(d, place, replay)
+function compact(d: MomentDetail, replay: boolean, target?: HTMLElement) {
+  const covered = explain(d)
+  if (target) paintReaction(d, target)
+  else if (covered) reactOnNotice(d)
+  recordStart(d, reducedMotion(), !!target && !d.captionOnly && prefs().sound)
+  metMoment(d.name, target ? "seen" : "away")
+  if (target && !d.captionOnly) {
+    if (!d.silent) playMomentSound(d.name)
+    vibrateMoment(d.name)
   }
-  const detail: MomentDetail = target.surface === "quest" && d.name === "delivered" && confirmed(d)
-    ? { ...d, name: "live" } : d
-  const scene = sceneAt(detail, target)
-  if (!scene) return false
-  runImpact(detail, target, scene, replay)
+  if (!replay) finishCurrent(d)
+  else if (d.delivery) offerSound()
   return true
+}
+
+function present(d: MomentDetail, replay: boolean, last = replay): boolean {
+  const local = d.reaction && !d.sample
+  if (local && !authorizedReaction(d)) {
+    if (!replay) finishCurrent(d)
+    return true
+  }
+  if (!POWER[prefs().strength]) {
+    if (!d.captionOnly) return launch(d, null, replay)
+    if (!replay) finishCurrent(d)
+    return presentCaptionOnly(d)
+  }
+  const target = d.captionOnly ? undefined : destination(d)
+  if (target && !reducedMotion() && (!local || target.card.dataset.state === questHeard(d.questId!)?.state)) {
+    const detail: MomentDetail = target.surface === "quest" && d.name === "delivered" && confirmed(d)
+      ? { ...d, name: "live" } : d
+    const scene = sceneAt(detail, target)
+    if (scene) {
+      runImpact(detail, target, scene, replay)
+      return true
+    }
+    if (!local) return false
+  }
+  if (local) {
+    const card = reactionCard(d)
+    if (!card && !last) return false
+    return compact(d, replay, card)
+  }
+  if (target === null) return false
+  const place = target ? { find: () => destination(d)?.card ?? null } : findPlace(d)
+  return !!place && launch(d, place, replay)
 }
 
 function runImpact(detail: MomentDetail, target: Destination, scene: ImpactScene, replay: boolean) {
@@ -872,7 +905,7 @@ function runImpact(detail: MomentDetail, target: Destination, scene: ImpactScene
       suspendAudio()
     }
   }
-  impact = { name: detail.name, box: host, end }
+  impact = { detail, name: detail.name, box: host, end }
   recordStart(detail, false, prefs().sound)
   metMoment(detail.name, "seen")
   if (!explain(detail)) announceQuiet(wordsFor(detail))
@@ -880,6 +913,7 @@ function runImpact(detail: MomentDetail, target: Destination, scene: ImpactScene
   const current = () => {
     if (document.hidden || reducedMotion() || !document.hasFocus()) return
     const next = destination(detail)
+    if (detail.reaction && !authorizedReaction(detail)) return
     if (!next || next.pane !== target.pane || next.surface !== target.surface) return
     return next
   }
@@ -889,7 +923,11 @@ function runImpact(detail: MomentDetail, target: Destination, scene: ImpactScene
     draw(frame) {
       try {
         const next = current()
-        if (!next) return end(true)
+        if (!next) {
+          end(true)
+          if (detail.reaction && !document.hidden && document.hasFocus()) reactOnNotice(detail)
+          return
+        }
         if (next.card !== target.card || next.endpoint !== target.endpoint) {
           const replacement = sceneAt(detail, next)
           if (!replacement || replacement.index !== scene.index) return end(true)
@@ -947,7 +985,7 @@ function pump() {
 
   // Live emits before React flushes the changed rows. Do not start on
   // yesterday's meter or on a card about to move into another group.
-  if ((!contextual(next) || !POWER[prefs().strength]) && present(next, false)) return
+  if (((!next.reaction && !contextual(next)) || !POWER[prefs().strength]) && present(next, false)) return
 
   // Samples must have a visible plate right away.
   if (next.sample) {
@@ -957,7 +995,7 @@ function pump() {
   }
 
   // Wait up to 1 second for React to render the card after the live change arrived.
-  const deadline = performance.now() + 1000
+  const deadline = performance.now() + (next.reaction ? 220 : 1000)
   looking = next
   const poll = () => {
     pendingLookup = undefined
@@ -967,8 +1005,9 @@ function pump() {
       busy = false
       return
     }
-    if (present(next, false)) return
-    if (performance.now() < deadline) {
+    const last = performance.now() >= deadline
+    if (present(next, false, last)) return
+    if (!last) {
       looking = next
       pendingLookup = setTimeout(poll, 45)
       return
@@ -1037,7 +1076,7 @@ export function playReplay(detail: MomentDetail): boolean {
   if (document.hidden || !document.hasFocus()) return false
   const app = document.querySelector(".app")
   if (!app || app.hasAttribute("data-pending")) return false
-  if (detail.captionOnly) return presentCaptionOnly(detail)
+  if (detail.captionOnly && !detail.reaction) return presentCaptionOnly(detail)
   if (noticeOnly(detail)) {
     captionMoment(detail)
     return true
@@ -1047,7 +1086,11 @@ export function playReplay(detail: MomentDetail): boolean {
     if (route.at === "w" && route.id !== detail.project) return true
     if (!projectHeard(detail.project)) return true
   }
-  if (inboxCandidate(detail)) return presentInbox(detail)
+  if (inboxCandidate(detail)) return detail.captionOnly ? presentCaptionOnly(detail) : presentInbox(detail)
+  if (detail.reaction) {
+    if (supersede(detail)) { explain(detail); return true }
+    if (impact && impact.detail.questId === detail.questId) impact.end(true)
+  }
   if (!present(detail, true)) {
     dropped([detail], "away")
     recordStart(detail, reducedMotion(), false)
@@ -1057,7 +1100,7 @@ export function playReplay(detail: MomentDetail): boolean {
 
 /** Triggers a live quest/leader moment through the queue. */
 export function triggerMoment(detail: MomentDetail) {
-  if (detail.captionOnly) {
+  if (detail.captionOnly && !detail.reaction) {
     presentCaptionOnly(detail)
     return
   }
@@ -1067,13 +1110,38 @@ export function triggerMoment(detail: MomentDetail) {
   }
   if (document.hidden) return dropped([detail], "hidden")
   if (inboxCandidate(detail)) {
-    presentInbox(detail)
+    if (detail.captionOnly) presentCaptionOnly(detail)
+    else presentInbox(detail)
     return
   }
   if (detail.name === "delivered" && detail.impact?.confirmedLive && detail.questId) {
     rememberChatBar(detail.questId)
   }
   for (const scene of scenes) if (scene.detail.sample) scene.end(true)
+  if (detail.reaction) {
+    if (!authorizedReaction(detail)) return
+    const arrival = looking && keepArrival(looking, detail) ? looking : queue.find(d => keepArrival(d, detail))
+    if (supersede(detail) || arrival) {
+      if (arrival && !arrival.captionQueued) {
+        // A posted row may already be planning by its very first commit.
+        arrival.stateLabel = detail.stateLabel
+        arrival.stateExplanation = detail.stateExplanation
+        arrival.impact = detail.impact
+        return
+      }
+      explain(detail)
+      return
+    }
+    if (looking?.reaction && looking.questId === detail.questId && !looking.delivery) {
+      clearPendingLookup()
+      busy = false
+    }
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const prior = queue[i]!
+      if (prior.reaction && prior.questId === detail.questId && !prior.delivery) queue.splice(i, 1)
+    }
+    if (impact && impact.detail.questId === detail.questId) impact.end(true)
+  }
   enqueue(detail)
   pump()
 }
@@ -1085,7 +1153,7 @@ export function stopSample(plate: HTMLElement | null) {
 
 /** Immediately plays a moment on the plate of the Effects page, cancelling any previous effect. Says how long it takes in milliseconds. */
 export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
-  if (!el || document.hidden || impact || looking || queue.length || [...scenes].some(s => !s.detail.sample)) return 0
+  if (!el || document.hidden || playingReaction() || impact || looking || queue.length || [...scenes].some(s => !s.detail.sample)) return 0
   cancelActive()
   const sampleDetail: MomentDetail = {
     name,
@@ -1103,6 +1171,7 @@ export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
 }
 
 export function cancelActive(reason?: "foreground-pause") {
+  cancelReactions()
   // Inbox owns its reading clock and FIFO after dispatch. Replaying those
   // entries on focus would announce the current caption twice.
   if (reason !== "foreground-pause") clearInboxMoments()
@@ -1132,7 +1201,7 @@ if (typeof window !== "undefined") {
 /** Read-only status snapshot useful for verification without retaining extra resources. */
 export function engineStatus() {
   return {
-    playing: impact?.name ?? [...scenes].at(-1)?.name ?? "",
+    playing: impact?.name ?? playingReaction() ?? [...scenes].at(-1)?.name ?? "",
     queued: queue.length + Number(!!looking),
     audio: audioState(),
     played: playedLog.slice(),

@@ -23,7 +23,7 @@ function expect(list: MomentDetail[], label: string, scenes: MomentName[] = []) 
   return detail
 }
 
-expect(questMoments(undefined, quest("posted"), [], undefined, [], undefined, true), "Queued", ["posted"])
+expect(questMoments(undefined, quest("posted"), [], "Sable", undefined, undefined, true), "Queued", ["posted"])
 expect(changes(quest("posted"), quest("planning")), "Planning", ["taken"])
 expect(changes(quest("planning"), quest("asking")), "Plan approval requested", ["asks"])
 expect(changes(quest("asking"), work), "Working")

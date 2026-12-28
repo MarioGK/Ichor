@@ -6,7 +6,7 @@ import { needsYou } from "../../status.ts"
 import type { Finding, Leader, Quest, Task } from "../../types.ts"
 import { buildProgress } from "../game/glance/quest-you.ts"
 import { passedFirstTry } from "../game/glance.ts"
-import { assigned, destinationReaction } from "./quest-reaction.ts"
+import { assigned, destinationReaction } from "./classify-reaction.ts"
 import { currentDestination, questTransition, taskTransition, transitionLabel } from "./transition-label.ts"
 import type { MomentDetail } from "./types.ts"
 
@@ -51,7 +51,7 @@ export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<
     toPct: progress(q, parts),
   } : {}
   if (!old) {
-    if (!created) return []
+    if (created !== true) return []
     const destination = currentDestination(q)
     return [{ ...at, ...destination, name: "posted", reaction: "arrival", impact: facts() }]
   }
@@ -89,6 +89,7 @@ export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<
     scene.impact = facts()
     if (scene.delivery) scene.impact.confirmedLive = confirmedDelivery(q, live)
     if (change && scene.name !== "back" && (change.name !== scene.name ||
+        (scene.name === "taken" && (!q.hero || change.stateLabel !== "Planning")) ||
         (scene.name === "stuck" && change.stateLabel !== "Stuck"))) {
       scene.stateExplanation = change.stateExplanation
       delete scene.why

@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import type { Quest, Run, Task } from "../../src/types.ts"
 import { captionParts } from "../../src/web/effects/captions.ts"
 import { questMoments, taskMoments } from "../../src/web/effects/happened.ts"
+import { createReplay } from "../../src/web/effects/replay.ts"
 import { latestResult, replayResult } from "../../src/web/effects/replay-result.ts"
 import type { MomentDetail } from "../../src/web/effects/types.ts"
 
@@ -45,6 +46,7 @@ for (const [old, q, reaction, label] of [
   [{ ...work, hero: "ash" }, { ...work, hero: "oak" }, "assignment", "Working"],
   [plan, work, "status", "Working"],
   [work, review, "review", "Angel review"],
+  [review, { ...review, short: { judged: "PRIVATE" } }, "progress", "Angel review"],
   [review, work, "return", "Working"],
   [work, waiting, "waiting", "Waiting"],
   [waiting, work, "status", "Working"],
@@ -72,6 +74,7 @@ assert.deepEqual(taskMoments({ ...running, run }, { ...running, run: { ...run, s
 const task = (t: Task) => taskMoments(running, t, work, [t])
 for (const [t, reaction, label] of [
   [{ ...running, run }, "assignment", "Assigned"],
+  [{ ...running, model: "PRIVATE" }, "assignment", "Assigned"],
   [{ ...running, state: "waiting" }, "waiting", "Waiting"],
   [{ ...running, state: "stuck" }, "blocked", "Stuck"],
   [{ ...running, state: "done" }, "progress", "Done"],
@@ -85,6 +88,13 @@ assert.deepEqual(taskMoments(running, { ...running, state: "done" }, undefined, 
 const entrance = arrival(plan)[0]!
 assert.equal(latestResult(entrance, advance), advance)
 assert.equal(latestResult(advance, entrance), advance)
+const played: MomentDetail[] = []
+const queue = createReplay(m => { played.push(m); return true }, () => true)
+queue.push(entrance, true)
+queue.push(advance, false)
+queue.resume()
+assert.deepEqual(played, [advance])
+assert.equal(queue.pending(), 0)
 assert.equal(replayResult(entrance, work, true)?.reaction, "status")
 assert.equal(replayResult(entrance, undefined, true), undefined)
 for (const [q, live, confirmed] of [

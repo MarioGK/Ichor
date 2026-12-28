@@ -18,7 +18,7 @@ import { apart, joinInto } from "../same.ts"
 import { hide } from "../secret.ts"
 import { forgetWaiting, clearFirstClaim, takes } from "../servers.ts"
 import { usable } from "../startup-memory.ts"
-import { all, get, remove, save } from "../store.ts"
+import { all, createQuest, get, remove, save } from "../store.ts"
 import { clearedCaseHelp, clearQuestHelp, formatOwnerAnswer, isCaseStillActive, twiceResetMark, twiceStepKey } from "../stuck.ts"
 import type { Project, Quest, QuestHelp, QuestState, Run, Task, Tier } from "../types.ts"
 import { addMedia } from "../quest-media.ts"
@@ -68,7 +68,7 @@ export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> &
   const whole = typeof x.whole === "number" && Number.isInteger(x.whole) && x.whole > 0
     ? Math.min(x.whole, x.words?.length ?? 0)
     : undefined
-  const q = save("quest", {
+  const q = createQuest({
     id, n, project: p.id,
     ...(staged && { planHold: staged.release, reviewOnly: staged.reviewOnly || undefined }),
     ...requesterRoutes(p.id, x.notes),

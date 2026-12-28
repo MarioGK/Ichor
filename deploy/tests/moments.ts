@@ -10,11 +10,11 @@ import { findChromium, withPage, type Page } from "../page-kit.ts"
 
 let passed = 0
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what); passed++ }
-const names = (old: object | undefined, now: object, others: object[] = []) => questMoments(old as Quest | undefined, now as Quest, others as Quest[], undefined, undefined, undefined, !old).map(m => m.count && m.count > 1 ? `${m.name} ${m.count}` : m.name).join(", ")
+const names = (old: object | undefined, now: object, others: object[] = [], created = false) => questMoments(old as Quest | undefined, now as Quest, others as Quest[], undefined, undefined, undefined, created).map(m => m.count && m.count > 1 ? `${m.name} ${m.count}` : m.name).join(", ")
 const f = (n: number, open: boolean, weight = "must") => ({ n, text: "x", weight, rounds: [1], open })
 const same = (is: string, want: string, what: string) => need(is === want, `${what}: "${is}" instead of "${want}"`)
 
-same(names(undefined, quest(1, "A", "posted")), "posted", "A new quest")
+same(names(undefined, quest(1, "A", "posted"), [], true), "posted", "A new quest")
 same(names(quest(1, "A", "judging"), quest(1, "A", "working", { findings: [f(1, true), f(2, true), f(3, true, "later")] })), "back, wound 2", "Sent back with two faults")
 same(names(quest(1, "A", "judging", { findings: [f(1, true), f(2, true)] }), quest(1, "A", "judging", { findings: [f(1, false), f(2, true)] })), "healed", "One fault is repaired")
 same(names(quest(1, "A", "judging"), quest(1, "A", "push?")), "passed, asks", "Passed, and waits for the owner")

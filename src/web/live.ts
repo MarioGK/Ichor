@@ -101,7 +101,7 @@ export type SkillsReply = {
 export type AgentCode = { server: string; line: string; until: number }
 export type AgentReply = { agentCode?: AgentCode; agents?: AgentJoinEntry[] }
 /** Only the fields that changed. */
-type Part = { kind: Kind; id: string; set: Record<string, unknown>; drop?: string[] }
+type Part = { kind: Kind; created?: true; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
 type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
 type Incoming = { brainstorm: { ticket: string; output: string } } | { skillDraft: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | { retryPreview: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; watch?: WatchView; wrong?: string; again?: boolean; output?: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
@@ -490,7 +490,7 @@ function take(m: Incoming, ready?: () => void) {
       if (!old) { mark = ""; ws?.close(); return }
       const doc = { ...old, ...m.set } as Record<string, unknown>
       for (const k of m.drop ?? []) delete doc[k]
-      return take({ kind: m.kind, doc } as unknown as Change)
+      return take({ kind: m.kind, doc, created: m.created } as unknown as Change)
     }
     const map = maps[m.kind] as Map<string, { id: string }>
     if ("gone" in m) {
@@ -524,7 +524,7 @@ function take(m: Incoming, ready?: () => void) {
       if (greeted) {
         const moments = m.kind === "quest" ? questMoments(old as Quest | undefined, m.doc, maps.quest.values(), m.doc.hero ? maps.leader.get(m.doc.hero)?.name : undefined,
           (old as Quest | undefined)?.state !== m.doc.state || !!(old as Quest | undefined)?.short !== !!m.doc.short ? [...maps.task.values()].filter(t => t.quest === m.doc.id) : undefined,
-          maps.project.get(m.doc.project)?.live, "created" in m && m.created === true)
+          maps.project.get(m.doc.project)?.live, m.created === true)
           : m.kind === "task" ? taskMoments(old as Task | undefined, m.doc, maps.quest.get(m.doc.quest), [...maps.task.values()].filter(t => t.quest === m.doc.quest))
           : m.kind === "leader" ? leaderMoments(old as Leader | undefined, m.doc) : []
         for (const x of moments) emitMoment(x)

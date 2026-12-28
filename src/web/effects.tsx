@@ -154,7 +154,11 @@ export function triggerMoment(m: MomentDetail) {
     if (foreground() && !stage) resumeEffects()
     return
   }
-  if (m.captionOnly) { captionMoment(m); return }
+  if (m.captionOnly) {
+    const queued = captionMoment(m)
+    if (!m.reaction || !queued) return
+    m = { ...m, captionQueued: true, silent: true }
+  }
   // Muting a live scene must not mark its queued chat caption as a missed result.
   if (!m.captionQueued) m = queueGodCaption(m)
   if (!soundEligible()) m = { ...m, silent: true }
@@ -309,7 +313,7 @@ function flushDeliveries() {
     for (const _ of list) metMoment("delivered", "hidden")
     return
   }
-  if (reducedMotion()) {
+  if (reducedMotion() && !detail.reaction) {
     presented(detail.questIds!)
     for (const _ of list) metMoment("delivered", "off")
     if (!captionMoment(detail)) announceQuiet(wordsFor(detail))
@@ -394,6 +398,16 @@ if (typeof document !== "undefined") {
   addEventListener("focus", resumeEffects)
   addEventListener("pageshow", resumeEffects)
   addEventListener("hashchange", () => {
+    for (let i = loading.length - 1; i >= 0; i--) {
+      const d = loading[i]!
+      if (!d.reaction) continue
+      loading.splice(i, 1)
+      if (d.delivery) {
+        for (const pending of pendingDeliveries) {
+          if (d.questIds?.includes(pending.id)) queueDelivery(pending, true)
+        }
+      }
+    }
     const route = parseRoute(where())
     for (const d of pendingDeliveries) {
       if (!d.offRoute || (route.at === "w" && route.id !== d.project)) continue
@@ -440,7 +454,14 @@ if (typeof window !== "undefined") {
 /** Placed by app.tsx: renders the status fallback when strength is "none" and the one-time sound offer. */
 export function Feast() {
   const captions = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => mountCaptions(captions.current!), [])
+  useLayoutEffect(() => {
+    const unmount = mountCaptions(captions.current!)
+    return () => {
+      loading.length = 0
+      stage?.cancelActive()
+      unmount()
+    }
+  }, [])
   useEffect(restoreDeliveries, [])
   const ui = useSyncExternalStore(subscribeFeastUi, feastUiSnapshot)
   return (
