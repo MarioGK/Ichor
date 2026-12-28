@@ -1,6 +1,6 @@
 /** Honest saving. One keeper for each setting, which lives on when its tab is closed, so that a change made without a connection still arrives. */
 import { useEffect, useSyncExternalStore } from "react"
-import { change, holds, onHello, type Answer } from "../live.ts"
+import { change, holds, onHello, useLiveStore, useMe, type Answer } from "../live.ts"
 
 /** `here`: kept on this device only. `lost`: the device keeps nothing, so it holds until the page is closed. */
 export type Kept = Answer | { ok: true; here: true; lost?: boolean }
@@ -28,6 +28,7 @@ export class Keeper<T> {
   /** It also changes with another setting beside it, so a new value is no news from somebody else. */
   follows = false
   private seq = 0
+  private disposed = false
   private base: { value: T } | undefined
   private heardNew = false
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -50,12 +51,23 @@ export class Keeper<T> {
   private tell() { for (const f of this.listeners) f() }
 
   /** Somebody writes. Nothing is sent yet. */
-  type(value: T) { this.set({ ...this.now, shown: value, state: "typing", why: undefined }) }
+  type(value: T) { if (this.disposed) return; this.set({ ...this.now, shown: value, state: "typing", why: undefined }) }
   /** Back to what Ichor has. */
-  drop() { this.seq++; this.base = undefined; this.set({ shown: this.has, state: "still" }) }
+  drop() { if (this.disposed) return; this.seq++; this.base = undefined; this.set({ shown: this.has, state: "still" }) }
+
+  /** Stops timers and ignores any late replies after an account switch or revocation. */
+  dispose() {
+    this.disposed = true
+    this.seq++
+    this.base = undefined
+    clearTimeout(this.timer)
+    clearTimeout(this.forget)
+    this.listeners.clear()
+  }
 
   /** Sends a value. The newest wins, and an old answer never says "Saved" for a newer value. */
   async keep(value = this.now.shown) {
+    if (this.disposed) return
     const { state } = this.now
     if (same(value, this.has) && (state === "still" || state === "typing" || state === "saved" || state === "here" || state === "others")) {
       if (state === "typing" || !same(value, this.now.shown)) this.set({ ...this.now, shown: value, state: "still", why: undefined })
@@ -67,7 +79,7 @@ export class Keeper<T> {
     this.set({ shown: value, state: "saving" })
     let a: Kept
     try { a = await this.send(value) } catch { a = { ok: false, why: "That did not work." } }
-    if (n !== this.seq) return
+    if (this.disposed || n !== this.seq) return
     if (a.ok) {
       // Ichor may have written it in its own way, such as without spaces at the end. That came before this answer.
       if (!this.heardNew) this.has = value
@@ -87,7 +99,7 @@ export class Keeper<T> {
 
   /** What Ichor says it is now, from whoever changed it. */
   heard(value: T) {
-    if (same(value, this.has)) return
+    if (this.disposed || same(value, this.has)) return
     this.has = value
     const { state, shown } = this.now
     if (state === "saving") { this.heardNew = true; return }
@@ -101,29 +113,50 @@ export class Keeper<T> {
   }
   /** The tab opens: what happened while nobody looked is no news. */
   open(value: T) {
+    if (this.disposed) return
     const { state } = this.now
     if (state === "still" || state === "saved" || state === "here" || state === "others") { if (!same(value, this.has)) { this.has = value; this.set({ shown: value, state: "still" }) } }
     else this.heard(value)
   }
-  back() { if (this.now.state === "waiting") void this.keep(this.now.shown) }
+  back() { if (!this.disposed && this.now.state === "waiting") void this.keep(this.now.shown) }
 }
 
-const keepers = new Map<string, Keeper<any>>()
+type KeeperEntry = { account: string; keeper: Keeper<any> }
+const keepers = new Map<string, KeeperEntry>()
 // The list shows values too, also those that only this device keeps.
 let kept = 0
 const lists = new Set<() => void>()
 export const useKept = () => useSyncExternalStore(f => { lists.add(f); return () => { lists.delete(f) } }, () => kept, () => kept)
-onHello(() => { for (const k of keepers.values()) k.back() })
+function clearKeepersExcept(account?: string) {
+  for (const [id, entry] of keepers) {
+    if (account !== undefined && entry.account === account) continue
+    entry.keeper.dispose()
+    keepers.delete(id)
+  }
+}
+onHello(({ userId }) => {
+  const account = userId ?? ""
+  clearKeepersExcept(account)
+  for (const entry of keepers.values()) entry.keeper.back()
+})
+useLiveStore.subscribe((s, prev) => {
+  if ((s.state === "locked" || s.state === "nogod") || (prev.me?.id && prev.me.id !== s.me?.id)) {
+    clearKeepersExcept(s.me?.id)
+  }
+})
 /** Whether loading a new version would lose something. Words that were left behind in a closed tab do not count, or the page would never be renewed. */
 export const busy = (k: Keeper<any>) => k.now.state === "waiting" || k.now.state === "saving" || (k.now.state === "typing" && k.watched)
 // A new version does not load itself over a change that has not arrived.
-holds.add(() => [...keepers.values()].some(busy))
+holds.add(() => [...keepers.values()].some(e => busy(e.keeper)))
 /** What has not arrived yet. */
-export const waiting = () => [...keepers.values()].filter(k => k.now.state === "waiting").length
+export const waiting = () => [...keepers.values()].filter(e => e.keeper.now.state === "waiting").length
 
 export function useKeeper<T>(key: string, value: T, send: (v: T) => Kept | Promise<Kept>, follows = false): Keeper<T> {
-  let k = keepers.get(key) as Keeper<T> | undefined
-  if (!k) keepers.set(key, k = new Keeper(value, send))
+  const account = useMe()?.id ?? ""
+  const scopedKey = `${account}\0${key}`
+  let entry = keepers.get(scopedKey)
+  if (!entry) keepers.set(scopedKey, entry = { account, keeper: new Keeper(value, send) })
+  const k = entry.keeper as Keeper<T>
   k.send = send
   k.follows = follows
   useSyncExternalStore(k.watch, k.look, k.look)
