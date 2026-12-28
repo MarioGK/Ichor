@@ -57,6 +57,7 @@ class Stage implements StageView {
   ended = false
 
   private stopWatching?: () => void
+  private plateShake?: Animation
   private masks: DOMRect[] = []
   private focal?: DOMRect
   rect!: DOMRect
@@ -234,7 +235,8 @@ class Stage implements StageView {
     if (this.stands || !this.place.sample || document.activeElement?.closest("form, .write, [contenteditable]")) return
     const el = this.place.find()
     if (!el || typeof el.animate !== "function") return
-    el.animate(
+    this.plateShake?.cancel()
+    this.plateShake = el.animate(
       [0, 1, -0.8, 0.5, -0.3, 0].map((x, i) => ({
         translate: `${x * px * this.k * 0.5}px ${(i % 2 ? -1 : 1) * x * px * this.k * 0.4}px`,
       })),
@@ -384,7 +386,7 @@ class Stage implements StageView {
       removeEventListener("scroll", invalidate, true)
     }
     if (!this.detail.silent) this.sound = playMomentSound(this.name)
-    vibrateMoment(this.name)
+    if (!this.detail.sample) vibrateMoment(this.name)
     if (this.stands) {
       this.showStill()
     } else {
@@ -564,6 +566,7 @@ class Stage implements StageView {
     if (this.ended) return
     this.ended = true
     this.stopWatching?.()
+    this.plateShake?.cancel()
     if (this.next) {
       cancelAnimationFrame(this.next)
       this.next = 0
@@ -1034,6 +1037,7 @@ function presentCaptionOnly(detail: MomentDetail) {
 
 /** The caller owns replay order, timing and delivery receipts. Never enter the foreground pump. */
 export function playReplay(detail: MomentDetail): boolean {
+  interruptSamples()
   if (document.hidden || !document.hasFocus()) return false
   const app = document.querySelector(".app")
   if (!app || app.hasAttribute("data-pending")) return false
@@ -1057,6 +1061,7 @@ export function playReplay(detail: MomentDetail): boolean {
 
 /** Triggers a live quest/leader moment through the queue. */
 export function triggerMoment(detail: MomentDetail) {
+  interruptSamples()
   if (detail.captionOnly) {
     presentCaptionOnly(detail)
     return
@@ -1073,20 +1078,50 @@ export function triggerMoment(detail: MomentDetail) {
   if (detail.name === "delivered" && detail.impact?.confirmedLive && detail.questId) {
     rememberChatBar(detail.questId)
   }
-  for (const scene of scenes) if (scene.detail.sample) scene.end(true)
   enqueue(detail)
   pump()
 }
 
-/** A motion selected on the Effects page replaces its preview, never a real quest update. */
-export function stopSample(plate: HTMLElement | null) {
-  if (plate) for (const scene of scenes) if (scene.detail.sample === plate) scene.end(true)
+const interrupts = new Set<() => void>()
+let sample: { root: HTMLElement; stop: () => void } | undefined
+
+export function subscribeSampleInterrupt(fn: () => void): () => void {
+  interrupts.add(fn)
+  return () => { interrupts.delete(fn) }
 }
 
-/** Immediately plays a moment on the plate of the Effects page, cancelling any previous effect. Says how long it takes in milliseconds. */
+function interruptSamples() {
+  sample?.stop()
+  // Play all can also be between two previews.
+  for (const fn of interrupts) fn()
+}
+
+/** The release function belongs to this run only, even when the plate is reused. */
+export function claimSample(root: HTMLElement, stop: () => void) {
+  if (document.hidden || busy || impact || looking || queue.length || [...scenes].some(s => !s.detail.sample)) return null
+  sample?.stop()
+  const owner = { root, stop }
+  sample = owner
+  return () => { if (sample === owner) sample = undefined }
+}
+
+export function stopSample(plate: HTMLElement | null) {
+  if (plate && sample?.root === plate) sample.stop()
+}
+
+/** A catalogue sample never enters the live queue or owns its sound-only timer. */
 export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
-  if (!el || document.hidden || impact || looking || queue.length || [...scenes].some(s => !s.detail.sample)) return 0
-  cancelActive()
+  if (!el) return 0
+  let stage: Stage | undefined
+  let sound: ActiveSound | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const release = claimSample(el, () => {
+    clearTimeout(timer)
+    sound?.stop(true)
+    stage?.end(true)
+    release?.()
+  })
+  if (!release) return 0
   const sampleDetail: MomentDetail = {
     name,
     questN: 7,
@@ -1096,13 +1131,22 @@ export function sampleMoment(name: MomentName, el: HTMLElement | null): number {
     sample: el,
   }
   const place = findPlace(sampleDetail)
-  if (!place) { captionMoment(sampleDetail); return 0 }
-  busy = true
-  launch(sampleDetail, place)
-  return POWER[prefs().strength] === 0 ? SOUND_LENGTH[name] * 1000 + 200 : reducedMotion() ? 3100 : SCENES[name].length * 1000 + 200
+  if (!place) { release(); return 0 }
+  if (!POWER[prefs().strength]) {
+    const duration = SOUND_LENGTH[name] * 1000 + 200
+    sound = playMomentSound(name)
+    timer = setTimeout(release, duration)
+    return duration
+  }
+  const still = reducedMotion()
+  stage = new Stage(sampleDetail, place, still, release)
+  if (stage.ended) { release(); return 0 }
+  stage.start(false)
+  return still ? 3100 : SCENES[name].length * 1000 + 200
 }
 
 export function cancelActive(reason?: "foreground-pause") {
+  sample?.stop()
   // Inbox owns its reading clock and FIFO after dispatch. Replaying those
   // entries on focus would announce the current caption twice.
   if (reason !== "foreground-pause") clearInboxMoments()
