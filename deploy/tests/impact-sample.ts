@@ -65,8 +65,9 @@ mock.module("../../src/web/effects/sound.ts", () => ({
     return { stop() { activeSounds-- } }
   },
 }))
-const { sampleImpact } = await import("../../src/web/effects/impact-sample.ts")
 const stage = await import("../../src/web/effects/stage.ts")
+assert.equal(typeof stage.subscribeSampleInterrupt, "function", "Play all needs a stage signal when live work interrupts previews")
+const { sampleImpact } = await import("../../src/web/effects/impact-sample.ts")
 const { IMPACT_CUES, IMPACT_DURATIONS } = await import("../../src/web/effects/impact.ts")
 const { prefs } = await import("../../src/web/effects/prefs.ts")
 const { getChatBarSnapshot } = await import("../../src/web/effects/impact-chat.ts")
