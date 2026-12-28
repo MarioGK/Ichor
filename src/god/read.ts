@@ -236,7 +236,8 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
       return
     }
     const serverGone = !get("server", run.server) || (e instanceof t3.AgentFailure && e.gone === "server")
-    if (pin && serverGone) return recordGodWait(p.id, [pin], "routine:follow", "Waiting for beta to confirm the routine follow-up.", true)
+    const tracked = pin ?? allTurnNotes.find(m => m.routineRequestedModel)
+    if (tracked && serverGone) return recordGodWait(p.id, [tracked], "routine:follow", "Waiting for beta to confirm the routine follow-up.", true)
     if (serverGone) {
       if (notesForPrompt[0]) waits(cur, notesForPrompt, "follow:server-gone", plainErr)
       const carried: RunTurn = { ...turn, follow, pending: undefined }
@@ -285,8 +286,10 @@ async function reading(p: Kept) {
     return
   }
 
-  const pinned = notes.find(m => m.routineModel !== undefined)
-  if (pinned && (rawNotes.length !== 1 || run.model !== pinned.routineModel)) {
+  const tracked = notes.find(m => m.routineModel !== undefined || m.routineLaunch || m.routineRequestedModel)
+  const launch = tracked?.routineLaunch
+  if (tracked && (rawNotes.length !== 1 || run.model !== (tracked.routineModel ?? tracked.routineRequestedModel ?? launch?.model)
+    || (launch && (launch.server !== run.server || launch.branch !== run.branch || launch.model !== run.model)))) {
     return recordGodWait(p.id, notes, "routine:identity", "Check the routine thread and its selected model before resuming.", true)
   }
   const waitForResult = () => recordGodWait(p.id, notes, "routine:read", "Check the original routine thread on beta. I will wait for its result.", true)
@@ -312,7 +315,7 @@ async function reading(p: Kept) {
     const now = project(p.id)
     const same = now && runOf(now, theirs)
     if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
-    if (pinned && (look.lost || look.gone === "server" || look.state === "unknown")) return waitForResult()
+    if (tracked && (look.lost || look.gone === "server" || look.state === "unknown")) return waitForResult()
     if (look.state === "unknown") {
       if (Date.now() - pendingAt > retryTiming.timeoutMs) {
         failTurn(now, lane, { ...run.turn, follow: pending.follow }, notes, look.why ?? "the turn took too long", undefined)
@@ -359,10 +362,11 @@ async function reading(p: Kept) {
   const now = project(p.id)
   const same = now && runOf(now, theirs)
   if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
-  if (pinned) {
-    const current = get("message", pinned.id)
-    if (same.ended || now.reading?.length !== 1 || now.reading[0] !== pinned.id
-      || current?.note !== pinned.note || current?.routineLaunch !== pinned.routineLaunch) return
+  if (tracked) {
+    const current = get("message", tracked.id)
+    if (same.ended || now.reading?.length !== 1 || now.reading[0] !== tracked.id
+      || current?.note !== tracked.note || current?.routineLaunch !== launch || current?.retrySeq !== tracked.retrySeq
+      || current?.routineRequestedModel !== tracked.routineRequestedModel || same.model !== run.model || same.server !== run.server) return
     // A lost connection or an overdue turn cannot prove that the request failed.
     if (l.lost || l.gone === "server" || l.state === "unknown" || (l.state === "busy" && Date.now() - run.started > TURN_MS)) {
       return waitForResult()

@@ -5,6 +5,7 @@ import { looksSecret } from "../secret.ts"
 import type { Habit, Message, Project, Quest, When } from "../types.ts"
 import { ALL_DAYS, checkWhen, normalizeWhen, readWhen, sayWhen, validZone } from "../when.ts"
 import { Icon } from "./icons.tsx"
+import { RunPreview } from "./game/run-preview.tsx"
 import { change, useLiveSlice } from "./live.ts"
 import {
   HabitInvocationHistory,
@@ -143,11 +144,13 @@ export function WhenFields({
   onChange,
   zoneListId = "ichor-zones",
   disabled,
+  now,
 }: {
   draft: WhenDraft
   onChange: (next: WhenDraft) => void
   zoneListId?: string
   disabled?: boolean
+  now?: number
 }) {
   const toggleDay = (d: number) => {
     const days = draft.days.includes(d)
@@ -156,6 +159,7 @@ export function WhenFields({
     onChange({ ...draft, days })
   }
 
+  const trimmedTz = draft.tz.trim()
   const { when, error } = evaluateDraft(draft)
 
   return (
@@ -268,7 +272,14 @@ export function WhenFields({
           required
         />
       </label>
-      {error ? <p className="why" role="alert">{error}</p> : <small>{sayWhen(when)} · {draft.tz.trim()}</small>}
+      {error ? (
+        <p className="why" role="alert">{error}</p>
+      ) : (
+        <>
+          <small>{sayWhen(when)} · {trimmedTz}</small>
+          <RunPreview when={when} tz={trimmedTz} now={now} />
+        </>
+      )}
     </>
   )
 }

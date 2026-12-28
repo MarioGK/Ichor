@@ -144,7 +144,8 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
         guard: () => {
           const now = fresh(q), task = taskForQuest(q.id, t.id) as KeptTask | undefined
           return now?.state === "working" && !!task?.retryRun && unchanged(task.run, r) && task.run?.model === r.model
-            && !get("project", p.id)?.archived
+            && task.run.server === r.server && task.run.branch === r.branch && serverOf(r)?.on === true
+            && now.project === p.id && !!get("project", p.id) && !get("project", p.id)?.archived
         },
       })
       if (!taskForQuest(q.id, t.id)) return false
