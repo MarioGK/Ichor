@@ -820,7 +820,7 @@ export function startImpact(
     ctx.translate(-clip.left, -clip.top)
     // Read once after local movement, just before placing foreground labels.
     let protectedRects: DOMRect[] | undefined
-    const measure = () => protectedRects ??= cardMasks(clip)
+    const measure = () => protectedRects ??= cardMasks(clip, preview ? root : undefined)
     const prevTranslates = activeTranslates
     activeTranslates = savedTranslates
     try {
