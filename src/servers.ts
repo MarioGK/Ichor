@@ -1,4 +1,6 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
+import { AsyncLocalStorage } from "node:async_hooks"
+import { noteRepairRead } from "./repair-evidence.ts"
 import { allowed, forGods, LEAST_DISK_GB, worker } from "./server-role.ts"
 import { answers, readModelSupport, rentedCan, wished } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
@@ -31,6 +33,10 @@ export type Ran = { ok: boolean; out: string; err: string; lost?: boolean; notSt
 export type AgentRunner = (server: Server, script: string, env: Record<string, string>, input: string, ms: number, recheck?: () => void) => Promise<Ran | undefined>
 /** Runs a command through a connected machine agent. Set by `agents.ts`, which needs `t3.ts` -> `servers.ts`. */
 export const byAgent: { run?: AgentRunner } = {}
+
+// Nested thread and checkout reads must use the original connection. Never
+// request a wake or fall back to rental exec during a capture.
+export const captureWindow = new AsyncLocalStorage<{ server: string; guard: () => void; until: number }>()
 
 /** The command line that runs a script on an own server, and what has to come first on its stdin. */
 function command(server: Server, script: string, env: Record<string, string>, ms?: number, dedicated = false) {
@@ -96,6 +102,18 @@ export function link(server: Server, script: string, env: Record<string, string>
  * A value of `env` must stay under 128 KB, because programs that the script starts inherit it; more goes into `input`.
  */
 export async function run(server: Server, script: string, env: Record<string, string> = {}, input = "", ms = 60_000, recheck?: () => void): Promise<Ran> {
+  const window = captureWindow.getStore()
+  if (window?.server === server.id) {
+    const check = () => { window.guard(); recheck?.() }
+    check()
+    try {
+      const result = await byAgent.run?.(server, script, env, input, Math.min(ms, window.until - Date.now()), check)
+      return result ?? { ok: false, out: "", err: "Original agent unavailable.", notStarted: true }
+    } catch (error) {
+      noteRepairRead(error) // cli converts exceptions to plain command failures.
+      throw error
+    }
+  }
   if (server.rented) {
     const at = get("server", server.id)?.rented?.state ?? server.rented.state
     if (at === "asleep" || at === "leaving") {
