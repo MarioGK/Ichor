@@ -1,6 +1,6 @@
 import { hasInbox, inboxNeeds } from "./decisions.ts"
 /** The frame of the page: which workspace is open, and what shows when there is nothing to show yet. */
-import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from "react"
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { isOwner } from "../rights.ts"
 import type { Project, Quest, Task } from "../types.ts"
@@ -52,8 +52,12 @@ function AddWorkspaceHost() {
   return open || opened ? <AddWorkspace /> : null
 }
 
-const Chat = later(async () => (await import("./game/chat.tsx")).Chat)
-const Board = later(async () => (await import("./game/board.tsx")).Board, "div")
+const chatPage = later(async () => (await import("./game/chat.tsx")).Chat)
+const boardPage = later(async () => (await import("./game/board.tsx")).Board, "div")
+// Switching tabs changes the frame twice (immediate and deferred route).
+// Each pane still subscribes to its own live data, focus and visit changes.
+const Chat = memo(chatPage)
+const Board = memo(boardPage)
 const QuestPage = later(async () => (await import("./game/quest.tsx")).QuestPage)
 const AgentPage = later(async () => (await import("./agent.tsx")).AgentPage, "div")
 const HistoryPage = later(async () => (await import("./game/history.tsx")).HistoryPage, "div")
@@ -359,7 +363,7 @@ function App() {
     return () => removeEventListener("keydown", keys)
   }, [route, questOpen, agentOpen, godRouteOpen, place, backTo, agentBackTo, godBackTo])
 
-  useEffect(() => { if (seen) return loadRest([Chat, Board, QuestPage, InboxPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage]) }, [seen])
+  useEffect(() => { if (seen) return loadRest([chatPage, boardPage, QuestPage, InboxPage, Servers, HistoryPage, SettingsPage, FolderPage, SchedulesPage]) }, [seen])
   useEffect(() => { if (seen) scheduleMediaPrefetch() }, [seen])
 
   if (!seen) return <><GateHost /><NotifyHost route={route} page={page} view={view} /></>
@@ -376,7 +380,7 @@ function App() {
     {mainContent}
     {showBoard && !waitingNew && <aside aria-label="Quest board">
       <WorkspacePane key={project?.id} visible={view === "board"}>
-        <Board project={project} view={viewRoute.view} quest={viewRoute.quest} />
+        <Board project={project} view={viewRoute.view === "chat" ? "board" : viewRoute.view} quest={viewRoute.quest} />
       </WorkspacePane>
     </aside>}
     <PhoneBarHost route={route} view={view} project={project}
