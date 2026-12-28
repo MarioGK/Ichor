@@ -8,7 +8,7 @@ type Browser = {
 }
 type Row = {
   id: string; label: string; body: string; start: number; ms: number
-  contrast: number; lines: number; error?: string
+  contrast: number; lines: number; scrolled?: number; error?: string
 }
 type Scene = { name: string; id: string; still: boolean; at: number }
 type Batch = { rows: Row[]; scenes: Scene[]; duplicates: string[] }
@@ -121,10 +121,30 @@ const observe = String.raw`(() => {
       const content = chat ? el.querySelector(".god-cap-body") : el
       const range = document.createRange()
       range.selectNodeContents(content)
-      const lines = [...range.getClientRects()].filter(r => r.width && r.height)
+      const textRects = () => [...range.getClientRects()].filter(r => r.width && r.height)
+      const lines = textRects()
       row.lines = new Set(lines.map(r => Math.round(r.top))).size
-      if (!lines.length || lines.some(r => r.left < rect.left-1 || r.right > rect.right+1 ||
-          r.top < rect.top-1 || r.bottom > rect.bottom+1)) fail("text overflow")
+      // Expanded chat details scroll vertically when nearby controls limit the
+      // card height. Verify both ends in the actual scrollport before capture.
+      const toggle = chat ? el.querySelector("[data-god-caption-toggle]") : null
+      const bounds = toggle ? toggle.getBoundingClientRect() : rect
+      if (bounds.left < rect.left-1 || bounds.right > rect.right+1 ||
+          bounds.top < rect.top-1 || bounds.bottom > rect.bottom+1) fail("details outside caption")
+      if (!lines.length || lines.some(r => r.left < bounds.left-1 || r.right > bounds.right+1 ||
+          r.top < bounds.top-1)) fail("text overflow")
+      if (lines.some(r => r.bottom > bounds.bottom+1)) {
+        if (!toggle || !["auto", "scroll"].includes(getComputedStyle(toggle).overflowY)) {
+          fail("text overflow")
+        } else {
+          toggle.scrollTop = toggle.scrollHeight
+          const end = textRects()
+          row.scrolled = toggle.scrollTop
+          if (!row.scrolled || end.length !== lines.length || end.some(r => r.bottom > bounds.bottom+1) ||
+              !end.some(r => r.top >= bounds.top-1))
+            fail("unreachable caption text")
+          toggle.scrollTop = 0
+        }
+      }
       for (const node of [el.parentElement, el, ...el.querySelectorAll("*")]) {
         if (chat && node.closest(".god-cap-portrait, .god-cap-dismiss svg")) continue
         const css = getComputedStyle(node)
