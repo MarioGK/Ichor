@@ -3,19 +3,27 @@ import { noticeOf } from "../../../notice.ts"
 import { proofProgress, provenRows } from "../../../proven.ts"
 import { snippet } from "../../../reply.ts"
 import type { Project, Quest, Task } from "../../../types.ts"
+import { questCiteAttr } from "../../cite.tsx"
+import { ProofRowItem, wishPromiseRows } from "../../proof.tsx"
 import { buildWounds } from "../fight.tsx"
 import { Button, Plate } from "../kit.tsx"
 import { QuestFindings } from "../quest-summary.tsx"
 import css from "./proof-overview.css" with { type: "text" }
 
-export function ProofOverview({ quest, project, tasks, headingRef, onQuest }: {
+export function ProofOverview({ quest, project, tasks, headingRef, onQuest, citeDisabled, citeRevealSeq, openProofKeys, proofOutputs, onMark }: {
   quest: Quest
   project?: Project
   tasks: Task[]
   headingRef: RefObject<HTMLHeadingElement | null>
   onQuest: () => void
+  citeDisabled?: boolean
+  citeRevealSeq?: number
+  openProofKeys?: ReadonlySet<string>
+  proofOutputs?: Readonly<Record<string, string>>
+  onMark?: (file: File) => true | string | Promise<true | string>
 }) {
-  const rows = provenRows(quest, tasks)
+  const wishRows = wishPromiseRows(quest)
+  const rows = wishRows ?? provenRows(quest, tasks)
   const counts = proofProgress(rows)
   const findings = buildWounds(quest, tasks).filter(wound => wound.state !== "healed")
   const approval = quest.state === "push?"
@@ -29,6 +37,11 @@ export function ProofOverview({ quest, project, tasks, headingRef, onQuest }: {
     : counts.pictures ? "Picture evidence available"
     : "Proof incomplete"
   const change = (quest.notice || quest.customers || quest.built) && snippet(noticeOf(quest).customers, 240)
+  const rowCite = questCiteAttr(quest, {
+    part: "proof",
+    where: `Quest ${quest.n}: ${snippet(quest.title, 60)}, proof`,
+    disabled: citeDisabled,
+  })
 
   return <>
     <style>{css}</style>
@@ -62,6 +75,23 @@ export function ProofOverview({ quest, project, tasks, headingRef, onQuest }: {
           </div>
         ) : delivered ? <p>{project?.live ? "This quest is live." : "This quest has been delivered."}</p> : null}
       </Plate>
+      {wishRows && (
+        <section className="qp-wish-proof" aria-label="Original wish promises">
+          <ol className="proof-list">
+            {wishRows.map(row => (
+              <ProofRowItem
+                key={row.key}
+                row={row}
+                defaultOpen={openProofKeys?.has(row.key)}
+                forceOpenSeq={citeRevealSeq}
+                outputs={proofOutputs}
+                cite={rowCite}
+                onMark={onMark}
+              />
+            ))}
+          </ol>
+        </section>
+      )}
     </section>
   </>
 }
