@@ -14,6 +14,7 @@ import {
   type ReactNode,
 } from "react"
 import { createPortal } from "react-dom"
+import { clearToastResult, installControlState, reportToastResult } from "../effects/control-state.ts"
 import { feel } from "../effects/feel.ts"
 import { type BeingState } from "./sigil/being.ts"
 import { chooseFor } from "./sigil/catalogue.ts"
@@ -110,6 +111,8 @@ import {
 } from "./kit/sigil-art.tsx"
 
 export type LevelMarkNum = number
+
+if (typeof window !== "undefined") installControlState()
 export type {
   ActId,
   AngelState,
@@ -377,8 +380,14 @@ export function Button({
 // ==========================================================================
 
 export function Toast({ item, onDismiss }: { item: ToastItem; onDismiss?: (id: string) => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    reportToastResult(el, item.id, item.tone)
+    return () => clearToastResult(item.id, el)
+  }, [item.id, item.tone])
   return (
-    <div className="gk-toast" data-tone={item.tone ?? "calm"} role="status" aria-live="polite">
+    <div ref={ref} className="gk-toast" data-tone={item.tone ?? "calm"} role="status" aria-live="polite">
       <span className="gk-toast-body">{item.text}</span>
       {item.action && (
         <Button kind="quiet" size="sm" onClick={item.action.onClick}>
