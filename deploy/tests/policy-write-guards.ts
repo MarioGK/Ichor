@@ -132,6 +132,7 @@ for (const absent of [true, false]) {
 for (const fault of ["owner ABA", "workspace ABA", "revocation", "expiry", "hidden", "post-save", "verification"] as const) {
   const { input, c, view, ref, saved, before, project } = await setup()
   const apply = writer.apply
+  const entered = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>()
   const hook = spyOn(writer, "apply").mockImplementation(async (ctx, x, guard) => {
     if (fault === "owner ABA") {
       const account = store.get("user", owner.id)!
@@ -139,8 +140,8 @@ for (const fault of ["owner ABA", "workspace ABA", "revocation", "expiry", "hidd
       store.save("user", account)
     }
     if (fault === "workspace ABA") {
-      store.save("project", { ...before, fallback: "ask" })
-      store.save("project", before)
+      entered.resolve()
+      await resume.promise
     }
     if (fault === "revocation") await policies.revoke(c, { ...ref(), action: "revoke" })
     if (fault === "expiry") now = view().expiresAt!
@@ -152,7 +153,16 @@ for (const fault of ["owner ABA", "workspace ABA", "revocation", "expiry", "hidd
   })
   const verify = fault === "verification" ? spyOn(writer, "verify").mockReturnValueOnce(false) : undefined
   try {
-    const result = await executePolicy(input)
+    const pending = executePolicy(input)
+    if (fault === "workspace ABA") {
+      await Promise.race([entered.promise, pending.then(result => assert.fail("Writer not reached: " + result.status))])
+      // A competing editor runs outside the policy writer's revision capture.
+      try {
+        store.save("project", { ...before, fallback: "ask" })
+        store.save("project", before)
+      } finally { resume.resolve() }
+    }
+    const result = await pending
     const wrote = fault === "post-save" || fault === "verification"
     assert.equal(result.status, wrote ? "uncertain" : "blocked", fault)
     assert.equal(hook.mock.calls.length, 1, fault)
