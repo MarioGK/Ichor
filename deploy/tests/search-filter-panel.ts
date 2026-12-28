@@ -433,6 +433,7 @@ async function captureLegacySearch(page: Page, width: number) {
 }
 
 const app = await startIchor({
+  env: { ICHOR_OWNER: "owner@example.invalid" },
   docs: [
     ...users.map(u => doc("user", u)),
     ...projects.map(p => doc("project", p)),
