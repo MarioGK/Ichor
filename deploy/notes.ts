@@ -16,17 +16,23 @@ import { resolveLocal } from "../src/when.ts"
 export const DEFAULT_MODEL = "claudeAgent/claude-opus-5-6:medium"
 export const REPO_ROOT = resolve(import.meta.dir, "..")
 export const REPO_NODE_MODULES = join(REPO_ROOT, "node_modules")
-/** Both isolated engines import the tool versions from the rental recipe at startup. */
+/** Both isolated engines import the rental recipe and the quest prompt skills at startup. */
 export function copyWorkerSource(srcDir: string, root: string) {
   const treeDir = join(root, "tree")
   const treeSrc = join(treeDir, "src")
   mkdirSync(treeDir, { recursive: true })
   cpSync(srcDir, treeSrc, { recursive: true })
   symlinkSync(REPO_NODE_MODULES, join(treeDir, "node_modules"))
-  const recipe = join("deploy", "rent", "Dockerfile")
-  const source = join(dirname(srcDir), recipe)
-  mkdirSync(join(treeDir, "deploy", "rent"), { recursive: true })
-  cpSync(existsSync(source) ? source : join(REPO_ROOT, recipe), join(treeDir, recipe))
+  for (const file of [
+    "deploy/rent/Dockerfile",
+    ".claude/skills/ichor-parallel-plan/SKILL.md",
+    ".claude/skills/ichor-repair/SKILL.md",
+  ]) {
+    const source = join(dirname(srcDir), file)
+    const target = join(treeDir, file)
+    mkdirSync(dirname(target), { recursive: true })
+    cpSync(existsSync(source) ? source : join(REPO_ROOT, file), target)
+  }
   return treeSrc
 }
 

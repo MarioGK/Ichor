@@ -25,7 +25,7 @@ export const workerRules: TeachRule[] = [
     id: "interface", name: "Helium · interface work", model: workerModels.helium,
     for: "Implement responsive layouts, interactions, focus, keyboard access and visual refinements using existing components.",
     examples: [
-      "Keep the map controls within thumb reach on phones", "Open New routine in a dialog and return focus on close",
+      "Keep the chat controls within thumb reach on phones", "Open New routine in a dialog and return focus on close",
       "Add a keyboard shortcut to jump to Single quests", "Fix a clipped header at 360 pixels",
       "Remove the extra background around Send and Mic", "Add a Back control to Settings",
       "Keep the main proof verdict visible above collapsed details", "Make city level animations respect reduced motion",
@@ -37,7 +37,7 @@ export const workerRules: TeachRule[] = [
     examples: [
       "Benchmark six parallel edits against a serialized plan", "Measure time from chat submission to live confirmation",
       "Compare token counts for identical Angel reviews", "Measure the slowest proof command across three runs",
-      "Record frame times as the city map grows", "Benchmark cold and warm worker startup separately",
+      "Record frame times as the quest list grows", "Benchmark cold and warm worker startup separately",
       "Measure the cost of retrying one failed task", "Report median and tail latency for loading History",
     ],
   },

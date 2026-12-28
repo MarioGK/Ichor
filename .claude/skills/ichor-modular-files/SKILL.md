@@ -29,7 +29,7 @@ Keep `src/web/` browser-safe: **never** import `node:*`, `bun:*`, store, server,
 ## 3. CSS: Bun native CSS bundler (zero extra CSS compiler deps)
 
 - **Use Bun's built-in Zig CSS bundler** with Ichor's War Table CSS tokens (`src/web/design/tokens.css`). Do NOT add external CSS build plugins (`bun-plugin-tailwind`, Lightning CSS wrappers, PostCSS) that slow `Bun.build` down.
-- **Lazy-route CSS in Bun 1.5:** `Bun.build({ splitting: true })` hoists static `import "./foo.css"` from lazy chunks into the initial CSS bundle. For deferred/lazy pages (Board, Quest, History, Folder, Skills, Atlas, etc.), keep `import css from "./foo.css" with { type: "text" }` rendered inside `<style>{css}</style>` so deferred styles stay inside the lazy JS chunk and never inflate the first-page budget (`deploy/tests/route-styles.ts` and `deploy/tests/first-page-loading.ts` enforce this).
+- **Lazy-route CSS in Bun 1.5:** `Bun.build({ splitting: true })` hoists static `import "./foo.css"` from lazy chunks into the initial CSS bundle. For deferred/lazy pages (Board, Quest, History, Folder, Skills, etc.), keep `import css from "./foo.css" with { type: "text" }` rendered inside `<style>{css}</style>` so deferred styles stay inside the lazy JS chunk and never inflate the first-page budget (`deploy/tests/route-styles.ts` and `deploy/tests/first-page-loading.ts` enforce this).
 - **Do NOT add `<link rel="stylesheet">` tags to `src/web/index.html`** for secondary screens.
 - **Dark-only:** write zero light-mode rules (`prefers-color-scheme: light`, `data-theme="light"`, `color-scheme: light`). Checked by `deploy/tests/dark-only.ts`.
 

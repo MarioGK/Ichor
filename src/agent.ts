@@ -517,14 +517,16 @@ async function runWork(restarts = 0) {
   let ws: WebSocket | undefined
   let welcomed = false
   let updating = false
+  let offeredVersion = mySha
   let revoked = false
   let stopping = false
   let jumped = false
   let rental = false
+  const supervised = () => rental && welcomed && !updating && !revoked && process.argv[2] === "connect"
   function pulse(until = 0) {
     if (!process.send || process.argv[2] !== "connect") return
     for (const cmd of running.values()) until = Math.max(until, cmd.until)
-    process.send({ armed: rental && welcomed && !updating && !revoked, holdMs: Math.max(0, until - performance.now()) } satisfies Pulse)
+    process.send({ armed: supervised(), holdMs: Math.max(0, until - performance.now()) } satisfies Pulse)
   }
   let backoff = RETRY_MIN_MS
   let lastRecv = Date.now()
@@ -568,6 +570,10 @@ async function runWork(restarts = 0) {
 
   function startCommand(id: string, ms: number, payload: { script: string; env: Record<string, string>; input: string }) {
     if (knownState(id) !== "unknown") return
+    // The journal fsync and input writes can block local check-ins before
+    // the command exists. Renew the same bounded hold at the actual spawn.
+    const commandDeadline = () => performance.now() + ms + 15_000
+    pulse(commandDeadline())
     if (!markStarted(id)) return
 
     let exportsText = ""
@@ -588,7 +594,7 @@ async function runWork(restarts = 0) {
 
     const seconds = Math.max(1, Math.ceil(ms / 1000))
     // Give the independent command timeout and final output drain priority over a restart.
-    const until = performance.now() + ms + 15_000
+    const until = commandDeadline()
     pulse(until)
     const proc = Bun.spawn(["timeout", "-k", "5", String(seconds), "bash", "-l", scriptFile], {
       stdin: Bun.file(inputFile),
@@ -633,9 +639,11 @@ async function runWork(restarts = 0) {
     updating = true
     send({ t: "updating", to: targetSha })
 
-    // Wait for running commands to finish (at most 10 minutes), and briefly for outbound results to ack.
-    const drainUntil = Date.now() + UPDATE_DRAIN_MS
-    while (running.size > 0 && Date.now() < drainUntil && !revoked && !stopping) {
+    // A command can have a longer timeout than the normal update grace period.
+    // Give it the same bounded protection as the watchdog and never exit over it.
+    let drainUntil = performance.now() + UPDATE_DRAIN_MS
+    for (const cmd of running.values()) drainUntil = Math.max(drainUntil, cmd.until)
+    while (running.size > 0 && performance.now() < drainUntil && !revoked && !stopping) {
       await Bun.sleep(50)
     }
     const ackUntil = Date.now() + 5_000
@@ -643,6 +651,13 @@ async function runWork(restarts = 0) {
       await Bun.sleep(50)
     }
     if (revoked || stopping) return
+    // A newer release can be offered on a reconnect during the drain.
+    targetSha = offeredVersion
+    if (!welcomed || running.size || targetSha === mySha || readBad(p)?.sha === targetSha) {
+      updating = false
+      if (welcomed) send({ t: "update.failed", sha: targetSha, why: "Agent update deferred." })
+      return
+    }
 
     let res: Response
     try {
@@ -694,7 +709,7 @@ async function runWork(restarts = 0) {
       pulse()
       send({ t: "pong", at: msg.at, metrics: {
         uptimeMs: Math.floor(performance.now()), rssBytes: process.memoryUsage().rss,
-        freeBytes: freemem(), totalBytes: totalmem(), supervised: rental && process.argv[2] === "connect",
+        freeBytes: freemem(), totalBytes: totalmem(), supervised: supervised(),
         running: running.size, receiving: incoming.size, sending: outbound.size,
         completed, timeouts, reconnects: Math.max(0, connections - 1), restarts, loopLagMs,
       } })
@@ -718,9 +733,14 @@ async function runWork(restarts = 0) {
       for (const id of want) if (validId(id)) sendResult(id)
 
       const targetSha = msg.version
+      if (validSha(targetSha)) offeredVersion = targetSha
       if (validSha(targetSha) && targetSha !== mySha && !updating) {
         const bad = readBad(p)
-        if (!bad || bad.sha !== targetSha) void beginUpdate(targetSha)
+        if (!bad || bad.sha !== targetSha) void beginUpdate(targetSha).catch(() => {
+          // A dropped response body or failed file write must not leave dispatch closed.
+          updating = false
+          send({ t: "update.failed", sha: targetSha, why: "Could not finish the agent update." })
+        })
       }
       return
     }
@@ -855,6 +875,7 @@ async function runWork(restarts = 0) {
           t: "hello",
           install,
           version: mySha,
+          updating,
           host: hostname(),
           running: j.running,
           done: j.done,

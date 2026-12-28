@@ -85,7 +85,9 @@ for (const [label, text] of [["leader", leaderPrompt], ["replan", replanPrompt]]
   const proofLine = text.split("\n").find(l => l.startsWith('"proof":'))
   need(proofLine && /fresh checkout/i.test(proofLine) && /before:true/i.test(proofLine), `${label} prompt must explain proof rules`)
   need(/never forbid/i.test(text) && /follow the change/i.test(text) && /lock files/i.test(text), `${label} prompt must forbid blocking follow-up files in brief/done_means`)
-  need(/nobody compiles or tests a single task/.test(text) && /word for word in each brief/.test(text), `${label} prompt must ask for parts that are written side by side`)
+  need(/one builder per independent change with "after":\[\]/i.test(text) && /exact names, types and formats in briefs/i.test(text),
+    `${label} prompt must let independent builders start together with the same interfaces`)
+  need(/nobody compiles or tests a single task/.test(text), `${label} prompt must reserve checks for the joined work`)
   need(text.includes('{"waits":[N]}') && /origin\/ichor\/qN/.test(text), `${label} prompt must allow answering {"waits":[N]} for files only in another open quest`)
 }
 

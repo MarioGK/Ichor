@@ -1236,6 +1236,8 @@ function audioFailure(tag: string) {
 async function runMcpSound(s: Server, env: Record<string, string>, payload: Record<string, unknown>, ms = 180_000): Promise<McpSoundResult> {
   const fullEnv = s.ssh ? env : { ICHOR_RT: process.execPath, ...env }
   const r = await cli(s, MCP_SOUND_SCRIPT, fullEnv, JSON.stringify(payload), ms)
+  if (payload.mode === "launch" && !r.ok && !r.lost && r.notStarted)
+    throw new WorkerStartRefused(r.err)
   const okLine = r.out.split("\n").findLast(l => l.startsWith("@ichor-mcp-ok "))
   if (okLine && (!payload.runId || (r.ok && !r.lost))) {
     try {
@@ -1383,11 +1385,18 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
         return finish(made(id, "thread" in d ? d.thread.link : ""))
       }
       if (guarded) {
+        if (!r.ok && !r.lost && r.notStarted) throw new WorkerStartRefused(r.err)
         const raw = said(r), err = cliError(r, there, x.model)
-        if (!r.lost && !routine && modelFailure(raw, there) !== "other") throw new Error(err)
+        // A quota or provider diagnostic can accompany an explicit CLI refusal.
+        // Never infer this from a lost reply or mixed output streams.
+        const failure = !r.ok && !r.lost && !(r.err.trim() && r.out.trim())
+        const explicit = failure && /(?:^|\s)No thread was created\.$/.test(raw)
+        if (!r.lost && !routine && !explicit && modelFailure(raw, there) !== "other") throw new Error(err)
         if (routine && !r.lost && disabledForProject.test(raw)) throw new WorkerStartRefused(err)
         const noProject = !r.lost && /^(?:error: )?no t3 code project\b/i.test(raw)
-        const none = !r.lost && /\bNo thread was created\.(?:\s|$)/.test(raw)
+        const collision = failure && raw.includes(`Branch "${x.branch}" already exists in project `) &&
+          /\bNo thread was created\. Pass a branch name that does not exist yet, or omit branch to get a generated name\.$/.test(raw)
+        const none = explicit || collision
         const offline = /^(?:This rented machine sleeps|The Ichor agent there is not connected)\.$/.test(raw)
         return { err, retryable: false, noProject, refused: noProject || none || (!r.lost && offline),
           collision: none && raw.includes(`Branch "${x.branch}" already exists in project `) }
