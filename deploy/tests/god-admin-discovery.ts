@@ -1,11 +1,63 @@
 import assert from "node:assert/strict"
 import { adminFixture } from "../admin-fixture.ts"
 
+const mute = "Please mute the sounds on this phone"
+const question = "Can you make this workspace ask before it switches to a backup model?"
+
+// The store binds its home at import time. Give each fixture its own process.
+if (process.argv[2] === "default") {
+  const f = await adminFixture()
+  try {
+    const { catalogFor } = await import("../../src/admin/mcp-catalog.ts")
+    const { writerHints } = await import("../../src/god/admin-catalog.ts")
+    const { registry } = await import("../../src/capabilities/registry.ts")
+    const { writers } = await import("../../src/admin/writers.ts")
+    const owner = f.context()
+    const rows = catalogFor(owner)
+    const hints = writerHints(owner, mute)
+    console.log("catalogFor", rows.length, "writerHints", hints.length)
+    const visible = registry.filter(e => f.authorized(owner, e, undefined, "read"))
+    assert.deepEqual(rows.map(r => r.id), visible.map(e => e.id))
+    assert.equal(rows.find(r => r.id === "setting.god.general.repos")?.mode, "one-off")
+    assert.equal(rows.find(r => r.id === "setting.ichor.you.godCaptionStyle")?.mode, "human")
+    assert.equal(hints.length, 4)
+    assert.match(hints[0]!, /^setting\.ichor\.look\.sound\|.*Off=false/)
+    const eligible = new Set(rows.filter(r => r.mode === "one-off" && r.change).map(r => r.id))
+    for (const id of ["move.pause", "setting.ichor.notifications.called", "setting.ichor.you.godCaptionStyle"]) {
+      assert.ok(!eligible.has(id), id)
+      assert.ok(!writerHints(owner, "Inspect " + id).some(line => line.startsWith(id + "|")), id)
+    }
+    for (const line of hints) {
+      const id = line.split("|")[0]!
+      assert.ok(eligible.has(id) && writers.has(id), id)
+    }
+    // A missing enum must remove even a preferred hint for ordinary wording.
+    const fallback = registry.find(e => e.id === "setting.god.models.fallback")!
+    const choices = fallback.choices
+    const suggestsFallback = () => writerHints(owner, question).some(line => line.startsWith(fallback.id + "|"))
+    assert.ok(suggestsFallback())
+    try {
+      fallback.choices = []
+      assert.equal(suggestsFallback(), false, "Incomplete writer still offered in God chat")
+      assert.deepEqual(writerHints(owner, mute), hints)
+    } finally {
+      fallback.choices = choices
+    }
+    const output = JSON.stringify([rows, hints])
+    for (const value of [f.canary, f.owner.session, f.read("user", f.owner.id).email, f.project.url, f.note.text, mute])
+      assert.ok(!output.includes(value), "Private data in discovery")
+    f.sessions.del(f.owner.session)
+    assert.deepEqual(catalogFor(owner), [])
+    assert.deepEqual(writerHints(owner, mute), [])
+  } finally { f.close() }
+  process.exit(0)
+}
+const probe = Bun.spawnSync([process.execPath, import.meta.path, "default"], { stdout: "inherit", stderr: "inherit" })
+assert.equal(probe.exitCode, 0, "Default owner discovery")
+
 const f = await adminFixture("move.pause")
 try {
   const { adminPlan, adminRequest, fallback } = await import("../../src/god/admin-intent.ts")
-  const mute = "Please mute the sounds on this phone"
-  const question = "Can you make this workspace ask before it switches to a backup model?"
   const execute = (id: string, value: unknown) => ({ name: "ichor_execute", arguments: { changes: [{ id, value }] } })
   const off = execute("setting.ichor.look.sound", false)
   assert.deepEqual(adminPlan(mute, off)?.calls, [off], mute)

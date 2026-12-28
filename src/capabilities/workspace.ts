@@ -8,7 +8,9 @@ import { angelRoute, CATALOG_FRESH_MS, MODEL_KEY_RE, modelChoices, modelRouteAll
 import { changes, sets, TIERS } from "../model-sets.ts"
 import { allowedFor, limitUntil, selectModel } from "../models.ts"
 import { validateAngelModels } from "../angel-choice.ts"
-import { projectChange } from "../project-change.ts"
+import { isDeepStrictEqual } from "node:util"
+import { goodAddress } from "../going.ts"
+import { parseExtraRepos, projectChange } from "../project-change.ts"
 import { forMember } from "../quota.ts"
 import type { MemberQuota } from "../quota-member.ts"
 import type { OrderName } from "../rights.ts"
@@ -322,6 +324,23 @@ for (const field of ["name", "url", "branch", "push", "live", "routing", "archiv
     } : {}),
   })
 }
+// The administration journal must be able to replay both sides without
+// dropping a field, exposing credentials, or silently assigning a new ID.
+function checkRepoRows(value: unknown) {
+  if (!Array.isArray(value) || looksSecret(JSON.stringify(value))) return no("Check the repository list.")
+  for (const row of value) {
+    if (!row || typeof row !== "object" || Array.isArray(row) ||
+      Object.entries(row).some(([key, v]) => !["id", "name", "url", "branch", "live"].includes(key) || typeof v !== "string"))
+      no("Check the repository fields.")
+    if (typeof row.url !== "string" || /[?#\\\x00-\x1f\x7f]|:\/\/[^/]*@/.test(row.url) ||
+      row.live && /[?#\\]|:\/\/[^/]*@/.test(row.live)) no("Use a public address.")
+    // Apply the live-address host checks to Git's three supported spellings.
+    const address = row.url.replace(/^git@([^:/@]+):/, "https://$1/").replace(/^ssh:\/\//, "https://")
+    if (!/^https:\/\/[^/]+\/.+/.test(address)) no("Give the address of a Git repository.")
+    goodAddress(address)
+  }
+}
+
 define({
   setting: ["god", "general", "repos"],
   sources: order("project", "repos"),
@@ -337,16 +356,18 @@ define({
     return known(list, list.length ? `${list.length} additional ${list.length === 1 ? "repository" : "repositories"}` : "Primary repository only.", "Additional repositories in this workspace are available to the God and quests.")
   },
   edit(c, x) {
-    if (!Array.isArray(x.value)) no("Give a list of repositories.")
-    for (const item of x.value as unknown[]) {
-      if (!item || typeof item !== "object" || Array.isArray(item)) no("Give a list of repositories.")
-      const r = item as Record<string, unknown>
-      if (typeof r.url === "string" && /[?#]|:\/\/[^/]*@/.test(r.url)) no("Use a public address.")
-      if (typeof r.live === "string" && /[?#]|:\/\/[^/]*@/.test(r.live)) no("Use a public address.")
+    const p = c.project!
+    const stored = get("project", p.id) ?? no("Workspace unavailable.")
+    const url = p.url || stored.url
+    checkRepoRows(x.value)
+    const next = draft({ ...c, project: { ...p, url } }, { repos: x.value }).project!
+    const repos = next.repos ?? []
+    for (const rows of [p.repos ?? stored.repos ?? [], repos]) {
+      checkRepoRows(rows)
+      if (!isDeepStrictEqual(rows, parseExtraRepos(rows, url, p.name))) no("Check the repository list.")
     }
-    const next = draft(c, { repos: x.value })
-    // An empty validated draft clears the list, even if the store still has repositories.
-    return { ...next, project: { ...next.project!, repos: next.project!.repos ?? [] } }
+    // An absent field in a turn means redacted. A cleared draft means [].
+    return { ...c, project: { ...next, url: p.url, repos } }
   },
 })
 define({
