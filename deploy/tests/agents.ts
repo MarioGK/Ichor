@@ -9,12 +9,13 @@
  */
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { assignTurns, buildTranscript, splitParts, splitResult, type StoredTranscript } from "../../src/agents.ts"
 import { forOwner, scrubEngineText } from "../../src/owner-view.ts"
 import { hide, hideAsync, looksSecret } from "../../src/secret.ts"
 import type { Project, Quest, Routine, Server, Task } from "../../src/types.ts"
 import { fakeTs } from "../fake-ts.ts"
+import { python } from "../live-kit.ts"
 
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
 
@@ -178,6 +179,8 @@ for (const sec of boundarySecrets) {
 
 // --- 5. Live server test: browser border, /agents/* auth/guest/404/no-store/pagination/parts/gone, agent.say ---
 
+const interpreter = python()
+need(interpreter, "The full thread test needs Python 3.")
 const tmp = mkdtempSync("/tmp/ichor-agents-test-")
 const port = 25_000 + Math.floor(Math.random() * 15_000)
 const url = `http://127.0.0.1:${port}`
@@ -436,6 +439,10 @@ try {
     "An unavailable thread must be distinguished from a saved transcript")
   console.log("Full thread access, cross-quest isolation, cursor validation and offline response passed.")
 
+  // A login shell can restore a Python launcher that needs the real HOME.
+  mkdirSync(`${tmp}/worker-bin`)
+  symlinkSync(interpreter, `${tmp}/worker-bin/python3`)
+  writeFileSync(`${tmp}/.bash_profile`, 'export PATH="$HOME/worker-bin:$PATH"\n')
   // Exercise the entire authenticated route through the local worker, including its project binding.
   mkdirSync(`${tmp}/.t3/userdata`, { recursive: true })
   const worker = new Database(`${tmp}/.t3/userdata/statev2.sqlite`, { create: true })
