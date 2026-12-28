@@ -305,6 +305,8 @@ export const entries: Entry[] = [
   action("home.takeBack", "Take back a shared commit", "Review affected files in history. Reverting can revoke trusted instructions.", "#folder", shared),
   action("home.refresh", "Refresh shared library", "Sync with the configured remote and inspect queued writes in the library.", "#folder", shared),
   action("skills.list", "Review skills", "Inspect private library and server copies in Skills.", "#skills", shared),
+  action("skills.gateway", "Check the T3 MCP gateway", "Open Skills to check project and model access on online workers without waking others. Results stay in the Skills view.", "#skills",
+    { ...global, inspectOnly: true, aliases: ["Check MCP", "MCP ready", "MCP issue", "Check gateway"] }),
   action("skills.look", "Check servers for skills", "Refreshes the inventory from connected servers. Review differences before selecting a copy.", "#skills", shared),
   action("skills.text", "Compare skill instructions", "Review proposed and previously accepted files privately before trusting a change.", "#skills", shared),
   action("skills.accept", "Accept a reviewed skill", "Accept only the reviewed hash. Refresh and compare again if the skill changed.", "#skills", shared),
