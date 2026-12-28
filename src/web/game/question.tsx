@@ -18,7 +18,9 @@ import { useAnswerEditor, useAnswerState, type AnswerState } from "./answer-edit
 import { AnswerSuggestionControl, suggestedDraft, useSuggestionKey } from "./answer-suggestion.tsx"
 import { Icon } from "../icons.tsx"
 import { feel } from "../effects/feel.ts"
+import type { QuestionOption } from "../../question-options.ts"
 import { Button, Glyph, Plate, Tag } from "./kit.tsx"
+import { QuestionOptions } from "./question-options.tsx"
 import { RejectQuest } from "./reject-quest.tsx"
 import { injectStyleOnce } from "../style-once.ts"
 import { clock, day } from "../ui.tsx"
@@ -36,6 +38,44 @@ const RECOMMENDATION_SUFFIX = /\s*(?:\(recommended\)|\[recommended\])$/i
 function recommendedChoice(part: QuestionPart) {
   if (part.recommended && part.choices.includes(part.recommended)) return part.recommended
   return part.choices.find(choice => RECOMMENDATION_SUFFIX.test(choice))
+}
+
+type OptionModel = {
+  options: QuestionOption[]
+  original: (label: string) => string
+  display: (choice: string) => string
+}
+
+function buildOptionModel(part: QuestionPart): OptionModel {
+  const rich = (part as QuestionPart & { options?: readonly QuestionOption[] }).options
+  const byDisplay = new Map<string, string>()
+  const byOriginal = new Map<string, string>()
+  if (Array.isArray(rich) && rich.length > 0) {
+    const options = rich.map(option => {
+      const stripped = option.label.replace(RECOMMENDATION_SUFFIX, "").trim()
+      const displayLabel = stripped && !byDisplay.has(stripped) ? stripped : option.label
+      if (!byDisplay.has(displayLabel)) byDisplay.set(displayLabel, option.label)
+      byOriginal.set(option.label, displayLabel)
+      return displayLabel === option.label ? option : { ...option, label: displayLabel }
+    })
+    return {
+      options,
+      original: label => byDisplay.get(label) ?? label,
+      display: choice => byOriginal.get(choice) ?? choice,
+    }
+  }
+  const options = part.choices.map(choice => {
+    const stripped = choice.replace(RECOMMENDATION_SUFFIX, "").trim()
+    const displayLabel = stripped && !byDisplay.has(stripped) ? stripped : choice
+    if (!byDisplay.has(displayLabel)) byDisplay.set(displayLabel, choice)
+    byOriginal.set(choice, displayLabel)
+    return { label: displayLabel }
+  })
+  return {
+    options,
+    original: label => byDisplay.get(label) ?? label,
+    display: choice => byOriginal.get(choice) ?? choice,
+  }
 }
 
 function ChoiceLabel({ choice, recommended }: { choice: string; recommended: boolean }) {
@@ -456,6 +496,7 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
   const singlePart = parts[0]!
   const canRecommend = question.kind === "asked" && !isSecret
     && (question.about === "other" || question.about === "unknown")
+  const isOrdinary = canRecommend
   const recommended = canRecommend ? recommendedChoice(singlePart) : undefined
   const hasAnyChoices = parts.some(p => p.choices.length > 0)
   const headingWho = asker ?? (isFallbackKind
@@ -755,25 +796,41 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
                       isOpen && owner ? (
                         <>
                           {part.multi && <p className="gask-hint">Pick one or more</p>}
-                          <div className="gask-choices" role="group" aria-label={`Choices for part ${i + 1}`}>
-                            {part.choices.map(choice => {
-                              const selected = picked.includes(choice)
-                              return (
-                                <Button
-                                  key={choice}
-                                  kind={selected ? "you" : "quiet"}
-                                  className="gask-choice"
-                                  aria-pressed={selected}
-                                  icon={selected && <Icon name="check" size={14} />}
-                                  feelKind={false}
-                                  disabled={locked || stale}
-                                  onClick={() => togglePick(i, choice, part.multi)}
-                                >
-                                  <ChoiceLabel choice={choice} recommended={choice === recommended} />
-                                </Button>
-                              )
-                            })}
-                          </div>
+                          {isOrdinary ? (() => {
+                            const model = buildOptionModel(part)
+                            const selectedLabels = picked.map(model.display)
+                            const recommendedLabel = recommended ? model.display(recommended) : undefined
+                            return (
+                              <QuestionOptions
+                                options={model.options}
+                                multi={!!part.multi}
+                                selected={selectedLabels}
+                                recommended={recommendedLabel}
+                                disabled={locked || stale}
+                                onPick={label => togglePick(i, model.original(label), part.multi)}
+                              />
+                            )
+                          })() : (
+                            <div className="gask-choices" role="group" aria-label={`Choices for part ${i + 1}`}>
+                              {part.choices.map(choice => {
+                                const selected = picked.includes(choice)
+                                return (
+                                  <Button
+                                    key={choice}
+                                    kind={selected ? "you" : "quiet"}
+                                    className="gask-choice"
+                                    aria-pressed={selected}
+                                    icon={selected && <Icon name="check" size={14} />}
+                                    feelKind={false}
+                                    disabled={locked || stale}
+                                    onClick={() => togglePick(i, choice, part.multi)}
+                                  >
+                                    <ChoiceLabel choice={choice} recommended={choice === recommended} />
+                                  </Button>
+                                )
+                              })}
+                            </div>
+                          )}
                         </>
                       ) : isOpen ? (
                         <ul className="gask-guest-choices" aria-label={`Choices for part ${i + 1}`}>
@@ -825,40 +882,68 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
             {singlePart.choices.length > 0 && isOpen && owner && (
               <>
                 <p className="gask-hint">{singlePart.multi ? "Pick one or more" : "Choose an answer to send it now"}</p>
-                <div className="gask-choices" role="group" aria-label="Answer choices">
-                  {singlePart.choices.map((choice, idx) => {
-                    const suggested = choice === recommended
-                    if (singlePart.multi) {
-                      const selected = (picks[0] ?? []).includes(choice)
+                {isOrdinary ? (() => {
+                  const model = buildOptionModel(singlePart)
+                  const selectedLabels = singlePart.multi
+                    ? (picks[0] ?? []).map(model.display)
+                    : busyTag?.startsWith("c:")
+                      ? (() => {
+                        const idx = Number(busyTag.slice(2))
+                        const choice = singlePart.choices[idx]
+                        return choice !== undefined ? [model.display(choice)] : []
+                      })()
+                      : []
+                  const recommendedLabel = recommended ? model.display(recommended) : undefined
+                  return (
+                    <QuestionOptions
+                      options={model.options}
+                      multi={!!singlePart.multi}
+                      selected={selectedLabels}
+                      recommended={recommendedLabel}
+                      disabled={singlePart.multi ? (locked || stale) : disabled}
+                      onPick={label => {
+                        const original = model.original(label)
+                        if (singlePart.multi) togglePick(0, original, true)
+                        else sendReply(original, `c:${Math.max(0, singlePart.choices.indexOf(original))}`)
+                      }}
+                    />
+                  )
+                })() : (
+                  <div className="gask-choices" role="group" aria-label="Answer choices">
+                    {singlePart.choices.map((choice, idx) => {
+                      const suggested = choice === recommended
+                      if (singlePart.multi) {
+                        const selected = (picks[0] ?? []).includes(choice)
+                        return (
+                          <Button
+                            key={choice}
+                            kind={selected ? "you" : "quiet"}
+                            className="gask-choice"
+                            aria-pressed={selected}
+                            icon={selected && <Icon name="check" size={14} />}
+                            feelKind={false}
+                            disabled={locked || stale}
+                            onClick={() => togglePick(0, choice, true)}
+                          >
+                            <ChoiceLabel choice={choice} recommended={suggested} />
+                          </Button>
+                        )
+                      }
                       return (
                         <Button
                           key={choice}
-                          kind={selected ? "you" : "quiet"}
+                          kind={suggested || isFallbackKind && idx === 0 ? "you" : "quiet"}
                           className="gask-choice"
-                          aria-pressed={selected}
-                          icon={selected && <Icon name="check" size={14} />}
-                          feelKind={false}
-                          disabled={locked || stale}
-                          onClick={() => togglePick(0, choice, true)}
+                          disabled={disabled}
+                          loading={busyTag === `c:${idx}`}
+                          onClick={() => sendReply(choice, `c:${idx}`)}
                         >
                           <ChoiceLabel choice={choice} recommended={suggested} />
                         </Button>
                       )
-                    }
-                    return (
-                      <Button
-                        key={choice}
-                        kind={suggested || isFallbackKind && idx === 0 ? "you" : "quiet"}
-                        className="gask-choice"
-                        disabled={disabled}
-                        loading={busyTag === `c:${idx}`}
-                        onClick={() => sendReply(choice, `c:${idx}`)}
-                      >
-                        <ChoiceLabel choice={choice} recommended={suggested} />
-                      </Button>
-                    )
-                  })}
-                </div>
+                    })}
+                  </div>
+                )}
                 {singlePart.multi && (
                   <div className="gask-actions gask-progress">
                     <span role="status">{picks[0]?.length ?? 0} selected</span>
