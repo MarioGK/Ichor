@@ -1,6 +1,6 @@
 /** Agents of a quest: start one, look at it, write to it, stop it. */
 import { voiceDeliveryFor } from "../voice-delivery.ts"
-import { groupLine } from "../groups.ts"
+import { firstMessage } from "../agent-search.ts"
 import { tellShape } from "../shapes.ts"
 import { receipt, uncertainTurns } from "../voice-receipt.ts"
 import { holdVoice } from "./voice-hold.ts"
@@ -602,7 +602,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         const current = get("quest", quest)
         if (current?.project === p.id) {
           uncertainTurns.set(e, receipt({ server: s.id, model: runModel, branch, thread: "", link: "", started: Date.now(), went: brought?.went },
-            [groupLine(p, x.title) + tellShape(body, p)], x.title))
+            [firstMessage(p, x.title, body)], x.title))
           holdVoice(initial ?? current, e, wordsTotal(initial ?? current), x.task?.id)
         }
         return { wait: e.message }

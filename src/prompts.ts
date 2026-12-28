@@ -20,7 +20,7 @@ import { modelList } from "./catalog.ts"
 import { routineGuidance } from "./worker-rules.ts"
 import { rulesOf } from "./taught.ts"
 import { teachText } from "./teach.ts"
-import { FLASH_REVIEW, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
+import { flashReview, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
 import { isFlash } from "./model-sets.ts"
 
 export { FOLDER_LIMIT, type FolderInput, formatFolder } from "./prompt-folder.ts"
@@ -271,7 +271,7 @@ No task that only measures, tests, tries out or takes pictures: Ichor tests, the
 "gets" (what owner has live) & task "plain" (what it's for): 1 plain sentence <=90 chars, user's language, for non-coders (no code/file names).
 "done_means": proven from repository and commands alone — never from a picture, server or long trial.
 "proof": <=6, <=30m; 1 of run|picture|page. Ichor runs each command in a fresh checkout (install deps; no server). Fix/feature: use before:true to fail on old code. Ichor copies proof "files" onto the old checkout. List only test helpers needed there, never product files. For a self-contained command use "files":[]. Copy/UI/docs: why + picture|page. Refactor: run + why. Scout: none. Pictures are taken by the Angel.
-Never name commands that change HOME (then mise does not find bun); isolate inside the test or with ICHOR_HOME.
+Create any temporary directories in the check. Keep HOME unchanged so mise can find bun. Isolate inside the test or with ICHOR_HOME. Verify disabled settings and legitimate null values against the contract. Never guess values a scout must discover.
 Set plan "ask":true only for missing approval required before implementation (including unnamed deletions, costs or keys). State exactly what needs approval. Release approval is separate and stays in force after the Angel passes. For an authorized repair or merge conflict with only that later decision, use "ask":false. Never guess a key.
 "field": your lasting field of work (1-2 words; keep if right). "tavern": for Leaders ([]). "helped": helpful (tag)s.
 "sigil": quest picture from list below, inside the one plan JSON (no 2nd JSON):
@@ -413,7 +413,7 @@ export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: 
     ? ""
     : x.needsProof && !proveList
       ? `\nName at least one "proof" entry: a test command with before:true (fails on old code), or why + picture/page.`
-      : `\nYou may add "proof" entries. If a plan command is wrong, answer done:false and say why.`
+      : `\nYou may add "proof" entries. If only a planned check is wrong and the requested work is complete and pushed, keep the original check for Ichor to run, explain the mismatch in summary and supply a corrected command as additional proof. Never change real values to satisfy a faulty assertion. Answer done:false for unfinished work.`
   const shape = t.role === "scout"
     ? `{"done":true,"result":"short answer, <=160 chars","summary":"full report in Markdown, <=20000 chars","suggests":[{"title":"","goal":""}]}`
     : `{"done":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[],"shots":[]}`
@@ -556,7 +556,7 @@ export const judge = (p: Project, q: Quest, x: { model?: string; tasks: Task[]; 
 Quest: ${q.title}
 ${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part(q.part ? PART_HEAD : "Campaign:", campaign)}${scope(q.rest)}${part("The God says:", x.godNote)}${part("Ichor proof (do not rerun):", x.proofs)}${part("Previous blockers:", earlier)}${part("Review scope:", recheck)}${part("Files:", x.files)}${part("Tests changed in repair (check that they still prove the feature):", bullets(x.righted))}${part("Joined quests:", x.cars?.length ? carsSay(x.cars) : undefined)}
 ${x.passed ? "" : `Use git diff origin/${p.branch}...HEAD.`}${x.with?.length ? ` This copy also holds quests ${x.with.join(", ")}. To isolate the quest's own changes use git diff origin/${p.branch}...origin/ichor/q${q.n}.` : ""}${x.early ? ` This review is before joining newer ${p.branch}. Ignore missing upstream changes.` : ""}
-${FLASH_REVIEW}
+${flashReview(wishes, x.proofs)}
 ${ANGEL_RULE}
 
 ${json(FLASH_REVIEW_SHAPE)}`
@@ -626,7 +626,7 @@ export const look = (p: Project, q: Quest, x: { model?: string; files: string; p
 Quest: ${q.title}
 ${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part("Ichor proof (do not rerun):", x.proofs)}${part("Files:", x.files)}${part("Recheck the prior blockers:", flashBlockers(q))}
 Use git diff origin/${p.branch}...HEAD. Answer "small":false only if the diff falls outside the fast lane's clear riskless scope.
-${FLASH_REVIEW}
+${flashReview(wishes, x.proofs)}
 ${ANGEL_RULE}
 
 ${json(FLASH_REVIEW_SHAPE.replace('{"passed":true', '{"passed":true,"small":true'))}`
