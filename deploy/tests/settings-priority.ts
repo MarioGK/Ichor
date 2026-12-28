@@ -37,7 +37,7 @@ const captureSocket = `(() => {
   window.__emitHome = home => emit({ home })
   window.__emitSkillsWaiting = skillsWaiting => emit({ skillsWaiting })
   window.__emitDoc = (kind, doc) => emit({ kind, doc })
-  window.__emitGone = (kind, id) => emit({ kind, id, gone: true })
+  window.__emitGone = (kind, id) => emit({ kind, gone: id })
 })()`
 
 try {
