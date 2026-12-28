@@ -195,6 +195,8 @@ function Conversation({ me, project, template, templateKey, freshTemplate, onUse
       }
       return
     }
+    // Receiving a saved turn must not restore the new-wish ID cleared on acknowledgement.
+    if (plan) return
     remember(origin, newId)
     if (project) copyPlanInput("plan " + newId, project)
   }, [isTemplate, plan, recoveryKey, template, project, newId, origin, saved])
