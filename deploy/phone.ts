@@ -1428,19 +1428,19 @@ export class WebKitBrowser {
           finally { probe.remove(); }
         })()`
         if (await evalFn(ready(width, height))) return
-        // As for the folder keyboard, leave fixed layout to refresh WPE's
-        // viewport units. Restore the requested size before re-enabling it.
+        // A width-only reflow can leave the keyboard height cached in WPE.
+        // Change both axes in fluid layout and restore them before switching back.
         // Only the final mobile layout is evidence for the audit.
-        const resize = (w: number, fixedLayout: boolean) => self.send("Emulation.setDeviceMetricsOverride", {
-          width: w, height, fixedLayout, deviceScaleFactor: 1,
+        const resize = (w: number, h: number, fixedLayout: boolean) => self.send("Emulation.setDeviceMetricsOverride", {
+          width: w, height: h, fixedLayout, deviceScaleFactor: 1,
         }, { pageProxyId })
         try {
-          await resize(width + 1, false)
-          await waitFor(`innerWidth === ${width + 1} && innerHeight === ${height}`, "WebKit fluid reflow", 4000)
-          await resize(width, false)
-          await waitFor(`innerWidth === ${width} && innerHeight === ${height}`, "WebKit fluid width", 4000)
+          await resize(width + 1, height + 1, false)
+          await waitFor(`innerWidth === ${width + 1} && innerHeight === ${height + 1}`, "WebKit fluid reflow", 4000)
+          await resize(width, height, false)
+          await waitFor(`innerWidth === ${width} && innerHeight === ${height}`, "WebKit fluid size", 4000)
         } finally {
-          await resize(width, mobile)
+          await resize(width, height, mobile)
         }
         await waitFor(ready(width, height), `WebKit ${width}x${height} CSS viewport`, 4000)
       },
@@ -1741,11 +1741,12 @@ async function runRoutedMatrix(opts: {
   await page.clearErrors()
 
   const allowedRoutes = routes.filter(r => canSee(r.name, false, member) && (!only || r.name === only))
+  let afterWriting = false
   for (const def of allowedRoutes) {
     const hash = hashForRoute(def, server.seeded)
-    // The folder editor also exercises a visual-only keyboard. WPE can retain
-    // its scroll offsets after the simulated height property has been removed.
-    if (page.engine === "webkit" && ((def.name === "schedules" && checkKeyboard) ||
+    // WPE can retain keyboard geometry even after the visual height override
+    // is gone. Start the next route in a new document after writing or editing.
+    if (page.engine === "webkit" && (afterWriting || (def.name === "schedules" && checkKeyboard) ||
         await page.eval('Object.hasOwn(visualViewport, "height")'))) {
       const href = new URL("/", server.url)
       href.searchParams.set("phone-route", def.name)
@@ -1754,6 +1755,7 @@ async function runRoutedMatrix(opts: {
     } else {
       await page.eval(`location.hash = ${JSON.stringify(hash)}`)
     }
+    afterWriting = false
     const ctx = `${datasetLabel} ${role} ${width}x${height} ${theme}${openDetails ? " +details" : ""}`
     const waitExpr = waitExprForRoute(def, { folderEmpty: !server.seeded.hasFolder })
     try {
@@ -1821,6 +1823,7 @@ async function runRoutedMatrix(opts: {
       }, def.name, auditPage)
       faults.push(...extra.faults)
       checked += extra.checked
+      afterWriting = def.name === "workspace-chat"
     }
   }
 
