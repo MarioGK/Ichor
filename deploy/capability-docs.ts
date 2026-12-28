@@ -4,6 +4,7 @@ import type { Entry } from "../src/capabilities/types.ts"
 import * as workspace from "../src/capabilities/workspace.ts"
 import * as fleet from "../src/capabilities/fleet.ts"
 import * as work from "../src/capabilities/work.ts"
+import * as policies from "../src/capabilities/policies.ts"
 import * as personal from "../src/capabilities/personal.ts"
 import * as actions from "../src/capabilities/actions.ts"
 import { looksSecret } from "../src/secret.ts"
@@ -12,6 +13,7 @@ const domains = [
   ["workspace", "Choose models, set limits or configure workspace delivery", workspace],
   ["fleet", "Check worker capacity or manage rentals", fleet],
   ["work", "Manage people, files, memory, skills and routines", work],
+  ["policies", "Manage standing policies", policies],
   ["personal", "Adjust personal and device preferences", personal],
   ["actions", "Navigate, chat or move a quest forward", actions],
 ] as const
