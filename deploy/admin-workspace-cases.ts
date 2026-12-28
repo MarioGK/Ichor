@@ -88,6 +88,13 @@ function projectCase(id: string, value: unknown, read: (p: Project) => unknown, 
     if (id !== "setting.god.models.judge") assert.equal(p().models.judge, astra)
     assert.equal(p().voiceDelivery?.[opus], "audio")
     await undo()
+    if (id === repos) {
+      // The writer must verify the saved defaults even when only the URL was supplied.
+      const url = "https://example.org/docs.git"
+      const normalized = [{ id: "docs", name: "docs", url, branch: "main" }]
+      const restore = await change({ id, value: [{ url }] }, () => read(p()), normalized)
+      await restore()
+    }
     assert.equal(p().care, false)
   } }
 }
