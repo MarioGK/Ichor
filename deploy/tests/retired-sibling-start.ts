@@ -158,7 +158,7 @@ try {
   for (const failure of [outcome, new t3.BranchTaken("Existing checkout")]) {
     save("task", t)
     outcome = failure
-    const before = sends
+    const before: number = sends
     const reply = await launch()
     assert("wait" in reply)
     assert.equal(sends, before + 1, JSON.stringify(reply))
