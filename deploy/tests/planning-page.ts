@@ -200,7 +200,7 @@ try {
       const unsent = "Keep draft safe at " + width + "px"
       await click(page, ".brainstorm textarea")
       await page.type(unsent)
-      await page.eval('window.__planArea = document.querySelector(".brainstorm textarea")')
+      await page.eval('void (window.__planArea = document.querySelector(".brainstorm textarea"))')
       await click(page, ".brain-round summary", "Reasoning")
       await wait(page, 'document.querySelector(".brain-round .brain-reasoning")?.open')
       assert.ok(await page.eval<boolean>('document.querySelector(".brain-round .brain-reasoning").innerText.includes(' + JSON.stringify(longTail) + ')'), width + " Reasoning missing last paragraph")
