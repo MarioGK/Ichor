@@ -99,7 +99,7 @@ export const captionMotionObserver = String.raw`(() => {
     if (kind === 'card' || kind === 'details') {
       if (!near(s.arrival.ty,-24) || !near(s.arrival.scale,.94,.001) ||
           !near(s.overshoot.ty,2) || !near(s.overshoot.scale,1.01,.001))
-        throw Error('Incorrect landing transforms')
+        throw Error('Incorrect landing transforms '+JSON.stringify({arrival:s.arrival,overshoot:s.overshoot}))
       if (kind === 'card' && !(s.arrival.portraitY-s.hop.portraitY >= 4 &&
           s.between.text < s.between.opacity && s.rest.text === 1 && s.spark.sparks.some(x => x > 0)))
         throw Error('Missing hop, spark or text movement')
@@ -147,12 +147,12 @@ export const captionMotionObserver = String.raw`(() => {
     // transitions (especially exits) still need their sweep before first paint.
     const sweep = () => {
       const saved = animations.map(a => a.currentTime)
-      // A live flag may already have finished by the time the inspector
-      // seeks it. Pin its clock while resolving the percentage transforms.
-      const slide = animations.find(a => a.animationName === 'god-cap-flag-in')
-      const finished = slide?.playState === 'finished'
+      // WebKit can advance a live entrance between seeking and reading
+      // computed styles. Hold the landing and its child tracks together.
+      const entrance = kind === 'card' || kind === 'details' || kind === 'flag' ? animations : []
+      const finished = entrance.map(a => a.playState === 'finished')
       try {
-        slide?.pause()
+        entrance.forEach(a => a.pause())
         const points = {}
         for (const [phase,time] of Object.entries(run.times)) points[phase] = record(run,phase,time)
         verify(kind,points,node.offsetWidth)
@@ -160,10 +160,11 @@ export const captionMotionObserver = String.raw`(() => {
         entry.error = String(e)
       } finally {
         animations.forEach((a,i) => { if (a.playState !== 'idle') a.currentTime = saved[i] ?? 0 })
-        if (slide && slide.playState !== 'idle') {
-          if (finished) slide.finish()
-          else slide.play()
-        }
+        entrance.forEach((a,i) => {
+          if (a.playState === 'idle') return
+          if (finished[i]) a.finish()
+          else a.play()
+        })
       }
     }
     try {

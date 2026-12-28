@@ -35,25 +35,28 @@ assert.throws(() => motionPlan("card", card.map(t => ({ ...t, easing: "linear" }
 
 // Exercise the injected code with no frame callbacks. Even a short-lived node
 // must leave evidence, and an incorrect transform at the right offset must fail.
-function fixture(peak: number) {
+function fixture(kind: "flag" | "card", peak: number) {
   let observe = () => {}
   class Observer {
     constructor(callback: () => void) { observe = callback }
     observe() {}
     disconnect() {}
   }
-  let animation = {
-    animationName: flag.name, playState: "running", currentTime: 12,
-    effect: { getTiming: () => flag, getKeyframes: () => flag.frames, getComputedTiming: () => ({ endTime: 440 }) },
+  const makeAnimation = (t: typeof flag) => ({
+    animationName: t.name, playState: "running", currentTime: 12,
+    effect: { getTiming: () => t, getKeyframes: () => t.frames, getComputedTiming: () => ({ endTime: t.duration + t.delay }) },
     addEventListener() {},
     play() { this.playState = "running" },
     pause() { this.playState = "paused" },
     finish() { this.playState = "finished" },
-  }
+  })
+  const tracks = kind === "card" ? card : [flag]
+  let animations = tracks.map(makeAnimation)
+  const portrait = {}
   const node = {
-    dataset: { godCaption: "flag", quest: "one", moment: "posted" }, offsetWidth: 100, isConnected: true,
-    getAnimations: () => [animation], hasAttribute: () => false,
-    querySelector: (s: string) => s === ".god-cap-body" ? {} : null,
+    dataset: { godCaption: kind, quest: "one", moment: "posted" }, offsetWidth: 100, isConnected: true,
+    getAnimations: () => animations, hasAttribute: () => false,
+    querySelector: (s: string) => s === ".god-cap-body" ? {} : kind === "card" ? portrait : null,
   }
   let current: typeof node | null = null
   const page = {
@@ -63,39 +66,53 @@ function fixture(peak: number) {
     captionPlaying: (_id: string, _kind: string) => false,
     sample: () => {
       // Model time passing between a seek and reading the rendered matrix.
+      const animation = animations[0]!
       const time = animation.currentTime + (animation.playState === "running" ? 16 : 0)
+      if (kind === "card") return { tx: 0, opacity: 1,
+        ty: time === 0 ? -24 : time === times.overshoot ? peak : 0,
+        scale: time === 0 ? .94 : time === times.overshoot ? 1.01 : 1 }
       return { tx: time === 0 ? 105 : time === 286 ? peak : 0, ty: 0, scale: 1 }
     },
   }
   const inject = new Function("window", "document", "MutationObserver", "requestAnimationFrame",
     "getComputedStyle", "DOMMatrix", captionMotionObserver)
-  inject(page, { querySelector: () => current }, Observer, () => {}, () => ({ opacity: "1", transform: "none" }), class { f = 0 })
+  inject(page, { querySelector: () => current }, Observer, () => {}, (el: object) => ({
+    opacity: animations[0]!.currentTime === times.between ? "0" : "1",
+    transform: el === portrait && animations[1]?.currentTime === times.hop ? "-5" : "none",
+  }), class { f: number; constructor(value = "0") { this.f = Number(value) } })
   current = node
   observe()
-  assert.equal(animation.currentTime, 12)
+  assert.equal(animations[0]!.currentTime, 12)
   page.sampleCaptionMotion("rest")
-  assert.equal(animation.playState, "finished")
+  assert.equal(animations[0]!.playState, "finished")
   current = null
   observe()
-  assert.equal(page.captionMotion[0]?.samples.length, 5)
-  animation = { ...animation, playState: "running", currentTime: 0 }
+  assert.equal(page.captionMotion[0]?.samples.length, kind === "card" ? 7 : 5)
+  animations = tracks.map(t => ({ ...makeAnimation(t), currentTime: 0 }))
   current = { ...node }
-  page.liveEntrance = "flag"
+  page.liveEntrance = kind
   observe()
   // No rAF callbacks. Require natural progress on this occurrence, never
   // the synchronous keyframe sweep or playback from the previous node.
-  assert.equal(page.captionPlaying("one","flag"), false)
+  assert.equal(page.captionPlaying("one",kind), false)
   assert.equal(page.captionMotion[1]?.samples.length, 0)
-  animation.currentTime = 25
-  assert.equal(page.captionPlaying("one","flag-out"), false)
-  assert.equal(page.captionPlaying("one","flag"), true)
-  assert.equal(page.captionMotion[1]?.samples.length, 4)
-  assert.equal(animation.currentTime, 25)
-  assert.equal(animation.playState, "running")
+  animations.forEach(a => { a.currentTime = 25 })
+  // Under load the landing can finish while the portrait is still moving.
+  if (kind === "card") {
+    animations[0]!.currentTime = 420
+    animations[0]!.finish()
+  }
+  const saved = animations.map(a => [a.currentTime, a.playState])
+  assert.equal(page.captionPlaying("one",kind+"-out"), false)
+  assert.equal(page.captionPlaying("one",kind), true)
+  assert.equal(page.captionMotion[1]?.samples.length, kind === "card" ? 6 : 4)
+  assert.deepEqual(animations.map(a => [a.currentTime, a.playState]), saved)
   page.sampleCaptionMotion("settled")
   assert.deepEqual(page.captionMotion.map(e => e.occurrence), [1, 2])
   assert.doesNotThrow(() => JSON.stringify(page.captionMotion))
 }
-fixture(-5)
-assert.throws(() => fixture(0), /Incorrect flag slide/)
+fixture("card", 2)
+assert.throws(() => fixture("card", 0), /Incorrect landing transforms/)
+fixture("flag", -5)
+assert.throws(() => fixture("flag", 0), /Incorrect flag slide/)
 console.log("God chat motion phases, replacement, incorrect keyframes and disabled motion checked")
