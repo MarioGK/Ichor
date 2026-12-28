@@ -73,6 +73,16 @@ An old Owner entry for someone who has left gives them no access. The next membe
 
 See [PeopleView](../../src/web/settings/tabs/people.tsx), [server orders](../../src/orders/people.ts) and [access rules](../../src/access.ts). Focused checks cover the [browser role flow](../../deploy/tests/settings-page.ts), the [initial-viewport regression](../../deploy/tests/people-first-view.ts), [invitations and membership](../../deploy/tests/people.ts), [People and release controls](../../deploy/tests/project-owner-controls.ts), [conflicting requests](../../deploy/tests/rights.ts) and [live revocation and restart](../../deploy/tests/project-owner-live.ts).
 
+## Release goal access
+
+Only the global owner can attach or view the current [release goal](delivery.md#measure-whether-a-release-helped). The [working-time measure](../../src/release-metrics.ts) uses private delivery records. A project Owner or Member who can open the quest has no access to that measure. The page receives aggregate times and counts, keeping individual records private.
+
+- **Attach or view** — The [server](../../src/release-goal-route.ts) requires a live session for the same account, outside trial mode. It checks that the quest still belongs to the same workspace and has the same creation time. The saved account must match the session’s owner status, have Owner access in the unarchived workspace and qualify for the approved measure. Knowing the quest ID or owning another workspace with the same quest number grants no access.
+- **Automatic check** — Before and after each read, [Ichor](../../src/release-goals.ts) checks the original requester’s saved account, workspace rights and metric eligibility. Signing out alone leaves those rights intact. Revocation before a read prevents it. Revocation during a read discards the sample. Restoring access cannot refill a saved unavailable sample.
+- **Open page** — Each request checks the current viewer independently. Losing access hides saved results without erasing history. The [quest view](../../src/web/game/release-goal.tsx) clears private results on access loss or account change and ignores stale replies.
+
+See the [workspace and eligibility checks](../../deploy/tests/release-metrics.ts), [revocation checks](../../deploy/tests/release-goals.ts) and [display checks](../../deploy/tests/release-goal-ui.ts).
+
 ## When a control is missing
 
 Check the workspace, the user’s role, who requested the quest and its current state. For example a member may pause a shared quest, but **Go** and **Stop** require their own wish. Members and project Owners can [send wishes and create quests](conversation.md#what-happens-after-send) directly in each workspace they belong to. Project Owners can approve a push and [put a quest first](quests.md#quest-priority-and-queue-order) within their project. Joining, taking a quest back and choosing the first quest across all workspaces require the global owner. A visible settings tab does not grant every operation within it. Members see a reduced [quota view](../quota.md).

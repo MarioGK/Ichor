@@ -14,6 +14,14 @@ In the owner’s [to-do list](conversation.md#picking-up-to-dos), **After a ques
 
 Only the linked quest in this workspace counts, even when another workspace also has Q1. A link to another workspace or an outdated delivery or stop record cannot trigger a wake. If an item stays open with a broken link, edit it and select the intended quest in this workspace or set a time. See [wake handling](../../src/todos.ts) and [workspace and restart checks](../../deploy/tests/project-todo-wakes.ts).
 
+## When a release goal is checked
+
+A [release goal](delivery.md#measure-whether-a-release-helped) waits for delivery without delaying it. The [quest engine](../../src/quests.ts) records the delivery time and commit, saves the baseline and checks the outcome once, seven days after delivery. Attaching later keeps the same dates. No routine or God wake is created. **After a quest** still wakes the God at delivery.
+
+If the check is late, check the quest’s delivery and due times. [Manual-only mode and the automation pause](operations.md) suspend scans. When scans resume, even past a routine’s one-hour catch-up limit, the [comparison](../../src/release-goals.ts) picks up from the last saved step. An overdue check uses the original windows. Overlapping scans and restarts cannot replace the baseline or add a second result.
+
+A changed delivery time or commit makes the saved comparison unavailable. A failed metric read or [lost access](access.md#release-goal-access) can leave a sample permanently unavailable. Reopening the quest refreshes the display. Neither refreshing nor **Run now** repeats a saved check. See the [synthetic week and restart checks](../../deploy/tests/release-goals.ts).
+
 ## Built-in work
 
 | Schedule | Purpose |
