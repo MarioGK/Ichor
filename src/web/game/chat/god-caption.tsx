@@ -160,6 +160,9 @@ function keepComposerFocus(e: MouseEvent<HTMLButtonElement>) {
 
 export function GodCaptionView({ projectId, workspace }: { projectId: string; workspace: string }) {
   const slotRef = useRef<HTMLDivElement>(null)
+  // The header has a different layout. Retain the untransformed flag footprint
+  // while it is there so a scroll can restore it without a trial render.
+  const flagWidth = useRef(0)
   const [crowdedId, setCrowdedId] = useState<number>()
   const [exitingId, setExitingId] = useState<number>()
   const exitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -299,13 +302,21 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
         const r = el.getBoundingClientRect()
         if (r.width && r.height && r.right > left && r.left < right) bottomLimit = Math.min(bottomLimit, r.top)
       }
-      const cardLeft = Math.max(left, right - 28 * parseFloat(getComputedStyle(document.documentElement).fontSize))
+      if (mode !== "folded" && !crowded) {
+        slot.style.setProperty("--god-cap-width", `${Math.round(width)}px`)
+        if (mode === "flag") flagWidth.current = card.offsetWidth
+      }
+      // Include the 5% slide overshoot, independent of the current animation frame.
+      const footprint = isFlag
+        ? Math.ceil(flagWidth.current * 1.05)
+        : Math.min(width, 28 * parseFloat(getComputedStyle(document.documentElement).fontSize))
+      const cardLeft = right - footprint
       const boxes = Array.from(chat?.querySelectorAll(
         ".gchat-needs-bar, .scroller :is(textarea, input, button, a[href], select, summary, [contenteditable=true])",
       ) ?? [], el => el.getBoundingClientRect())
         .filter(r => r.width && r.height && r.right > cardLeft && r.left < right && r.bottom > top && r.top < bottomLimit)
         .sort((a, b) => a.top - b.top)
-      const minimum = active.expanded ? 46 : isFlag ? 46 : 72
+      const minimum = active.expanded || isFlag ? 46 : 72
       const gapBelow = GUTTER_PX
       for (const r of boxes) {
         if (r.top >= Math.ceil(top) + minimum + gapBelow) {
@@ -332,7 +343,7 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
       const stateEl = card.querySelector<HTMLElement>("[data-effect-state]")
       const meta = card.querySelector<HTMLElement>(".god-cap-meta")
       const checkFit = () => {
-        if (crowded && !active.folded && !active.expanded && measurePlacement().fits) {
+        if (crowded && (style === "flag" || !active.folded) && measurePlacement().fits) {
           setCrowdedId(undefined)
           return
         }
@@ -380,7 +391,6 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
       setCrowdedId(undefined)
       slot.style.setProperty("--god-cap-top", `${Math.ceil(m.top)}px`)
       slot.style.setProperty("--god-cap-left", `${Math.round(m.left)}px`)
-      slot.style.setProperty("--god-cap-width", `${Math.round(m.width)}px`)
       slot.style.setProperty("--god-cap-max-h", `${Math.round(m.maxH)}px`)
       previous.current = mode === "card" ? {
         id: active.id,
@@ -546,11 +556,13 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
         </span>
       )
     }
+    // Match the God in the workspace header without naming or leveling a Leader.
     return (
       <span className="god-cap-portrait" aria-hidden="true">
         <SigilFrame
-          kind="quest"
-          quest={{ id: active.questId || undefined, title: active.title, tone }}
+          kind="leader"
+          being={workspace}
+          beingState="resting"
           tone={tone}
           size={46}
         />

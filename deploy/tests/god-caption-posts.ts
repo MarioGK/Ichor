@@ -64,7 +64,7 @@ async function until<T>(read: () => T | undefined, label: string, timeout = 8000
   throw Error("Timed out waiting for " + label)
 }
 
-async function isolated(run: (s: Session) => Promise<void>, history = false) {
+async function isolated(run: (s: Session) => Promise<void>, history = false, running = 0) {
   const dir = mkdtempSync(join(tmpdir(), "ichor-caption-"))
   const db = fakeTs()
   const port = freePort()
@@ -89,9 +89,16 @@ async function isolated(run: (s: Session) => Promise<void>, history = false) {
         turns: [{ text: brief.title, reply: { phase: "review", text: brief.goal, proof: brief.proof, briefs: [brief] } }] }
       db.seedPrivate("planning", draft.id, { ...draft, ownerContext: true })
     }
+    // Put consecutive running rows halfway through scrollable history. The post
+    // arrives through the signed-in socket while the reader stays on those rows.
+    const now = Date.now()
+    for (let i = 0; i < running; i++) {
+      db.seed("quest", { ...byKey.planning!, id: draftId(700+i), n: i+1,
+        title: "Restore skill sync", at: now - 75500 + i })
+    }
     // Plain, short history for a real non-bottom reading position.
     for (let i = 0; i < (history ? 50 : 1); i++) db.seed("message", {
-      id: draftId(100 + i), project: project.id, from: "god", text: "Archive entry " + i, at: Date.now() - 100000 + i * 1000,
+      id: draftId(100 + i), project: project.id, from: "god", text: "Archive entry " + i, at: now - 100000 + i * 1000,
     })
     const app = Bun.spawn([process.execPath, import.meta.path, "--service"], {
       cwd: resolve(import.meta.dir, "../.."), stdin: "pipe", stdout: "ignore", stderr: "inherit",
@@ -225,6 +232,7 @@ const observer = String.raw`(() => {
       icon:visible(one('.god-cap-state-icon')), number:text(one('.god-cap-num')),
       sparks:a && getComputedStyle(a.querySelector('.god-cap-portrait') || a,'::before').animationName,
       body:a && getComputedStyle(a.querySelector('.god-cap-body')).opacity,
+      bodyTop:a && rect(a.querySelector('.god-cap-body')).y-rect(a).y,
       count:document.querySelectorAll('[data-god-caption]').length, mode:a?.dataset.godCaption, moment:a?.dataset.moment,
       id:a?.dataset.quest, words:a?.innerText, painted:visible(a), r:rect(a), opacity:s && +s.opacity,
       tx:m.e,ty:m.f,scale:m.a, compact:a?.hasAttribute('data-compact'), crowded:a?.hasAttribute('data-crowded'),
@@ -247,7 +255,7 @@ type Label = { value: string; visible: boolean; size: number; weight: number; fi
 type Frame = {
   ms: number; art?: string; phase: string; stray: unknown[]; count: number; mode?: string; moment?: string; id?: string
   words?: string; painted: boolean; r?: Box; opacity: number; tx: number; ty: number; scale: number
-  icon: boolean; number?: Label; sparks?: string; body?: string
+  icon: boolean; number?: Label; sparks?: string; body?: string; bodyTop?: number
   animation?: string; duration?: string; crowded?: boolean; compact?: boolean
   headline?: Label; title?: Label; portrait?: Box; line?: Box
   toggle?: Box & { clear: boolean }; close?: Box & { clear: boolean }
@@ -292,8 +300,8 @@ async function pixels(page: PageHandle, png: Buffer, frame: Frame) {
   return page.eval("window.pixelReport")
 }
 
-async function open(page: PageHandle, s: Session, width: number, flag: boolean) {
-  await page.setViewport(width, width === 1440 ? 940 : 800, "dark", false, width !== 1440)
+async function open(page: PageHandle, s: Session, width: number, flag: boolean, height = width === 1440 ? 940 : 800) {
+  await page.setViewport(width, height, "dark", false, width !== 1440)
   await page.clearCookies()
   await page.setCookie("ichor", flag ? s.tokens.reader : s.tokens.owner, s.url)
   await page.navigate(s.url + "/#w/lantern/chat")
@@ -370,6 +378,7 @@ function evidence(page: PageHandle, width: number, name: string) {
       check(report.width === width && report.close?.range > 35, "missing × pixels or wrong viewport")
       if (f.mode === "card") {
         check(report.portrait?.colors >= 4 && report.portrait?.range > 55 && report.portrait?.bright >= 15, "blank portrait")
+        if (f.moment === "posted") check(report.portrait?.chroma > 100, "missing colored workspace character")
         check(report.line?.bright > report.line?.pixels * .35, "countdown ink missing")
         check(report.headline?.range > 65 && report.title?.range > 35, "unreadable headline/title")
         check(report.edge?.bright > 30 && report.card?.bright < report.card?.pixels * .5, "missing tint or dark surface")
@@ -539,6 +548,7 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
       await p.waitFor('document.querySelector("[data-crowded][data-god-caption=folded]")',"crowded header",1500)
       const crowded = await shot("crowded")
       check(crowded.r && crowded.r.bottom <= crowded.head.bottom+2,"crowded control outside header")
+      if (flag && width === 1440) await Bun.sleep(4200)
       await p.setFakeVisualViewport!(420)
       await p.waitFor(`document.querySelector("[data-god-caption=${mode}]")`,"restored space",1700)
       await Bun.sleep(530)
@@ -679,6 +689,77 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
   })
 }
 
+async function busyChat(p: PageHandle, s: Session, width: number, flag: boolean, rows: number) {
+  const { check, shot, finish } = evidence(p,width,flag ? "busy-flag" : "busy-fold")
+  const desktop = width === 1440
+  const first = `.gchat-qrow[data-quest="${draftId(700)}"]`
+  try {
+    await open(p,s,width,flag,844)
+    await prepare(p)
+    // With the keyboard up, ten phone rows leave no clear vertical gap.
+    if (!desktop) {
+      await p.setFakeVisualViewport!(560)
+      await Bun.sleep(250)
+    }
+    await p.waitFor(`document.querySelector('${first}')`, "running history")
+    await p.eval(`(() => {
+      const chat=document.querySelector('.gchat .chat')
+      chat.scrollTop+=document.querySelector('${first}').getBoundingClientRect().top-chat.getBoundingClientRect().top-40
+    })()`)
+    await Bun.sleep(300)
+    await p.eval("window.resetFrames()")
+    const before = await current(p)
+    const q = await s.post(1)
+    await p.waitFor(`document.querySelector('[data-god-caption][data-quest="${q.id}"]')`, "busy post")
+    await shot("arrival")
+    await Bun.sleep(540)
+    const f = await shot("settled",true)
+    const rowRight = await p.eval<number>(`document.querySelector('${first}').getBoundingClientRect().right`)
+    check(await p.eval(`document.querySelectorAll('.gchat-qrow[data-tier=run]').length >= ${rows}`),"missing running rows")
+    check(f.painted && f.number?.visible && f.number.value === "#"+q.n && f.number.fits,"busy update unreadable")
+    targets(f,check)
+    const trace = (await frames(p)).filter(x => x.id === q.id)
+    if (desktop && flag) {
+      const gap = f.pane.right-rowRight
+      check(near(gap,157,8) && f.r && f.r.w <= gap && f.r.x >= rowRight &&
+        near(f.r.right,f.pane.right) && near(f.r.y,f.head.bottom+12,3) &&
+        f.mode === "flag" && !f.crowded, "flag missed free strip of "+gap+"px")
+      check(trace.some(x => x.tx > 5),"missing busy flag slide")
+    } else {
+      check(f.mode === "folded" && f.crowded && f.r && f.r.bottom <= f.head.bottom+1,"missing busy header")
+      const offsets = trace.filter(x => x.crowded).map(x => x.bodyTop!)
+      check(Math.max(...offsets)-Math.min(...offsets) > 5,"no visible header entrance")
+    }
+    await tap(p,toggle,width)
+    await p.waitFor('document.querySelector("[data-god-caption=details]")',"busy details")
+    await Bun.sleep(350)
+    const details = await shot("details")
+    check(details.words?.includes(q.title),"missing busy details")
+    targets(details,check)
+    await tap(p,toggle,width)
+    if (flag) {
+      await Bun.sleep(4200)
+      const late = await shot("late")
+      check(late.id === q.id && (desktop ? late.mode === "flag" : late.crowded),"lost flag after four seconds")
+    }
+    check((await frames(p)).every(x => x.focus && x.selection.join() === "5,9" &&
+      x.draft === before.draft && near(x.scroll,before.scroll)), "busy notice disrupted editing or reading")
+    await p.setFakeVisualViewport!(null)
+    await p.eval('document.querySelector(".gchat .chat").scrollTop=0')
+    await p.waitFor(`document.querySelector("[data-god-caption=${flag ? "flag" : "card"}]")`,"busy space restored",1700)
+    await Bun.sleep(540)
+    const restored = await shot("restored")
+    check(restored.id === q.id && restored.painted && !restored.crowded,"wrong restored update")
+    targets(restored,check)
+    await tap(p,dismiss,width)
+    await p.waitFor(absent,"busy dismissal")
+    await shot("dismissed")
+  } catch (error) {
+    check(false,String(error))
+    await shot("failure").catch(() => {})
+  } finally { await finish() }
+}
+
 async function matrix(browser: ChromiumBrowser | WebKitBrowser) {
   for (const width of [360,390,1440]) {
     await isolated(async s => {
@@ -703,6 +784,11 @@ async function matrix(browser: ChromiumBrowser | WebKitBrowser) {
   if (!full) return
   for (const width of [360,390,1440]) {
     for (const flag of [true,false]) {
+      const rows = width === 1440 ? 11 : 10
+      await isolated(async s => {
+        const p = browser instanceof WebKitBrowser ? await browser.newPage({active:true}) : await browser.newPage()
+        try { await busyChat(p,s,width,flag,rows) } finally { await p.close() }
+      }, true, rows)
       await isolated(async s => {
         const p = browser instanceof WebKitBrowser ? await browser.newPage({active:true}) : await browser.newPage()
         try {

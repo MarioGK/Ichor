@@ -69,7 +69,7 @@
 /* Expanded details card: dark neutral panel with readable scrollable text. */
 .god-cap-slot > [data-effect-caption][data-god-caption="details"] {
   width: min(100%, 28rem);
-  min-height: 72px;
+  min-height: 46px;
   background: var(--plate-2);
 }
 
@@ -118,9 +118,37 @@
   transition: none;
   touch-action: manipulation;
 }
+/* A fresh arrival with no safe gap occupies the existing header targets.
+ * Move the ink inside them so neither button slides over adjacent controls. */
+.god-cap-slot > [data-effect-caption][data-god-header][data-crowded] {
+  min-height: var(--tap);
+  max-height: var(--tap);
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent), inset 0 -2px var(--accent);
+}
+.god-cap-slot > [data-crowded][data-god-caption="folded"] .god-cap-toggle {
+  padding-inline-start: var(--space-2);
+}
+[data-crowded][data-god-caption="folded"] .god-cap-workspace {
+  color: var(--text-2);
+  font: 500 var(--size-1)/1.1 var(--font-body);
+}
+.god-cap-slot > [data-effect-caption][data-crowded][data-god-caption="folded"] :is(.god-cap-num, [data-effect-state]) {
+  font-size: var(--size-2);
+  color: var(--text);
+}
+.god-cap-slot > [data-crowded][data-god-caption="folded"]:not([data-still], [data-exiting]) .god-cap-body {
+  animation: god-cap-header-in var(--cap-enter) var(--cap-ease) both;
+}
+@keyframes god-cap-header-in {
+  from { transform: translateY(85%); opacity: .35 }
+  62% { transform: translateY(-2px); opacity: 1 }
+  to { transform: none }
+}
 [data-god-header][data-god-caption="details"] .god-cap-toggle {
   height: var(--tap);
-  padding: 0;
+  max-height: var(--tap);
+  padding: 0 0 0 var(--space-2);
 }
 [data-god-header][data-god-caption="details"] .god-cap-meta [data-effect-state] {
   white-space: normal;
@@ -168,7 +196,7 @@
   animation: god-cap-land var(--cap-enter) var(--cap-ease) both;
 }
 
-.god-cap-slot > [data-god-caption="details"]:not([data-still], [data-exiting]) {
+.god-cap-slot > [data-god-caption="details"]:not([data-still], [data-exiting], [data-crowded]) {
   animation: god-cap-land var(--cap-details-enter) var(--cap-ease) both;
 }
 
@@ -447,7 +475,7 @@
   text-overflow: ellipsis;
 }
 
-[data-god-caption="details"] [data-effect-state] {
+.god-cap-slot > [data-effect-caption][data-god-caption="details"] [data-effect-state] {
   white-space: normal;
   overflow-wrap: anywhere;
   color: var(--accent);
