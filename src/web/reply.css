@@ -686,6 +686,22 @@
   bottom: calc(var(--tap) + var(--space-4));
 }
 
+/* In a short visual viewport keep the full tap target, but give the strip's
+ * vertical padding back to the stream. Long drafts scroll inside the field. */
+@media (max-width: 759px) {
+  .gchat[data-chat-viewport] > .scroller:not(:has(> .hold-bar)) > .fresh-controls {
+    padding-block: clamp(0px, var(--gchat-viewport-height) - 400px, var(--space-2));
+  }
+
+  .gchat[data-chat-viewport] .say .write textarea {
+    max-height: calc(var(--gchat-viewport-height) * 0.47);
+  }
+}
+
+@media (max-width: 759px) and (max-height: 700px) {
+  .gchat .say .write textarea { line-height: 1.25 }
+}
+
 @media (max-width: 759px), (pointer: coarse) {
   .fresh,
   .fresh-count,

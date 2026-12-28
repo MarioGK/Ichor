@@ -225,6 +225,7 @@ async function restoreKeyboard(page: PageHandle): Promise<void> {
 function assertLayoutClean(s: Snapshot, stage: string, engine: string): void {
   const ctx = `${engine} ${s.width}px ${stage}`
   assert.deepEqual(s.scroll, { x: 0, y: 0 }, `${ctx}: page scrolled ${JSON.stringify(s.scroll)}`)
+  assert.ok(s.chat.clientHeight > 0, `${ctx}: collapsed message viewport`)
   assert.ok(s.overflow <= 1, `${ctx}: horizontal overflow ${s.overflow}px`)
   assert.deepEqual(s.rowOverlapsControls, [], `${ctx}: .fresh-controls overlaps message rows ${JSON.stringify({ rows: s.rowOverlapsControls, controls: s.controls, lastRow: s.lastRow })}`)
   if (s.controls && s.controls.height > 0) {
@@ -292,6 +293,10 @@ export async function checkUnreadVisible(
 
     runCheck("initial layout", () => assertLayoutClean(beforeKb, "initial-2-new", page.engine))
     runCheck("initial count", () => assert.equal(beforeKb.countText, "2 new", `${page.engine} ${width}px: expected 2 new`))
+    runCheck("initial target visible", () => {
+      assert.ok(beforeKb.targetRow && beforeKb.targetRow.top >= beforeKb.chat.top - 1 &&
+        beforeKb.targetRow.bottom <= beforeKb.chat.bottom + 2, "m318 must already be visible before activation")
+    })
     runCheck("initial last row readable", () => {
       assert.ok(beforeKb.lastRow, "missing last row")
       const limit = beforeKb.controls ? beforeKb.controls.top : Math.min(beforeKb.chat.bottom, beforeKb.say.top)
@@ -301,7 +306,7 @@ export async function checkUnreadVisible(
 
     // 2. Activate `.fresh-count` when the destination ("m318") is already visible.
     await activateButton(page, ".gchat .fresh-controls .fresh-count", gesture)
-    await settle(page)
+    await page.waitFor(`!${COUNT_BTN}`, "visible unread shortcut dismissed")
 
     const afterDismiss = await snapshot(page, "m318")
     logMeasure(page.engine, gesture, width < 600 ? "two-new-keyboard-after" : "two-new-after", afterDismiss)
@@ -345,45 +350,61 @@ export async function checkUnreadVisible(
     await page.waitFor(`${BOX}.querySelector('[data-msg="m322"]')`, "multiple incoming arrivals rendered")
     await page.waitFor(`Boolean(${COUNT_BTN})`, "unread badge returned for new arrivals")
 
-    const afterArrivals = await snapshot(page, "m321")
+    const afterArrivals = await snapshot(page, "m318")
     logMeasure(page.engine, gesture, "multiple-long-arrivals-before", afterArrivals)
     runCheck("arrivals layout", () => assertLayoutClean(afterArrivals, "multiple-long-arrivals", page.engine))
-    runCheck("arrivals count", () => {
-      const n = afterArrivals.countText ? Number.parseInt(afterArrivals.countText, 10) : 0
-      assert.ok(n >= 2 && afterArrivals.countText === `${n} new`, `expected >= 2 new after two incoming arrivals, got ${JSON.stringify(afterArrivals.countText)}`)
-    })
-    runCheck("arrivals last row readable", () => {
-      assert.ok(afterArrivals.lastRow && afterArrivals.controls)
-      assert.ok(afterArrivals.lastRow!.bottom <= afterArrivals.controls!.top + 2, "long arrival row covered by .fresh-controls")
-    })
+    // The first jump held the reading position. Neither dismissal nor an
+    // echo from our account acknowledges the original two entries.
+    runCheck("arrivals count", () => assert.equal(afterArrivals.countText, "4 new"))
 
-    // Dismiss with the alternate gesture when touchTap is available, else same gesture.
-    const altGesture: Gesture = gesture === "touch" ? "click" : page.touchTap ? "touch" : "click"
+    const altGesture: Gesture = gesture === "touch" ? "click" : "touch"
+    if (altGesture === "touch") await page.setViewport(width, afterArrivals.innerHeight, "dark", false, true)
     await activateButton(page, ".gchat .fresh-controls .fresh-count", altGesture)
-    await settle(page)
-    const afterAlt = await snapshot(page, "m321")
+    await page.waitFor(`!${COUNT_BTN}`, "updated unread shortcut dismissed")
+    if (altGesture === "touch") await page.setViewport(width, afterArrivals.innerHeight, "dark", false, false)
+    const afterAlt = await snapshot(page, "m318")
     logMeasure(page.engine, altGesture, "multiple-long-arrivals-after", afterAlt)
     runCheck("alt gesture layout", () => assertLayoutClean(afterAlt, "alt-gesture-after", page.engine))
     runCheck("alt gesture dismissed", () => assert.equal(afterAlt.countText, null, `.fresh-count persisted after ${altGesture}`))
     runCheck("alt gesture draft", () => assertDraft(afterAlt, "alt-gesture-after"))
 
-    // 5. Reading earlier messages: scroll up to m100, receive a new message, verify anchor stability & badge.
-    await page.eval(`(() => {
-      const b = ${BOX}
-      const row = b.querySelector('[data-msg="m100"]')
-      b.dispatchEvent(innerWidth < 600
-        ? Object.assign(new Event("touchmove", { bubbles: true }), { touches: [{ clientX: 100, clientY: 240 }] })
-        : new WheelEvent("wheel", { bubbles: true, deltaY: -500 }))
-      b.scrollTop = b.scrollTop + row.getBoundingClientRect().top - b.getBoundingClientRect().top + 8
-    })()`)
-    await page.waitFor('Boolean(document.querySelector(".gchat .fresh-controls .fresh"))', "To the end button while reading earlier")
+    runCheck("first unread reached", () => {
+      assert.ok(afterAlt.targetRow && afterAlt.targetRow.top >= afterAlt.chat.top - 1 &&
+        afterAlt.targetRow.bottom <= afterAlt.chat.bottom + 2, "first unread m318 was not reached")
+    })
+
+    const browseEarlier = async () => {
+      await page.eval(`(() => {
+        const b = ${BOX}
+        const row = b.querySelector('[data-msg="m100"]')
+        b.dispatchEvent(innerWidth < 600
+          ? Object.assign(new Event("touchmove", { bubbles: true }), { touches: [{ clientX: 100, clientY: 240 }] })
+          : new WheelEvent("wheel", { bubbles: true, deltaY: -500 }))
+        b.scrollTop = b.scrollTop + row.getBoundingClientRect().top - b.getBoundingClientRect().top + 8
+      })()`)
+      await page.waitFor('Boolean(document.querySelector(".gchat .fresh-controls .fresh"))', "To the end button while reading earlier")
+      await settle(page)
+    }
+
+    // Deliberately acknowledge through m322 before expecting m323 to be first.
+    await browseEarlier()
+    await activateButton(page, ".gchat .fresh-controls .fresh", gesture)
+    await page.waitFor(`!${COUNT_BTN} && !document.querySelector(".gchat .fresh-controls .fresh")`, "backlog acknowledged")
+    const atEnd = await snapshot(page, "m321")
+    logMeasure(page.engine, gesture, "long-arrivals-at-end", atEnd)
+    assertLayoutClean(atEnd, "long-arrivals-at-end", page.engine)
+    assert.ok(atEnd.lastRow?.id === "m322" && Math.abs(atEnd.chat.gap) <= 2 &&
+      atEnd.lastRow.bottom <= atEnd.chat.bottom + 2, "last arrival covered at the end")
+
+    // 5. Reading earlier messages: receive a new message, verify anchor stability & badge.
+    await browseEarlier()
     const browsingBefore = await snapshot(page, "m321", "m100")
     logMeasure(page.engine, gesture, "browsing-before-arrival", browsingBefore)
     runCheck("browsing layout", () => assertLayoutClean(browsingBefore, "browsing-before-arrival", page.engine))
     const anchorTopBefore = browsingBefore.anchorRow!.top
 
     const looksBefore = [...feed.looks]
-    feed.append(feed.row(323, "Arrival while reading earlier messages."))
+    feed.append(feed.row(323, "Vou abrir a leitura do texto e do plano completos antes da aprovação, sem deixar o aviso cobrir o fim da linha."))
     await page.waitFor(`${BOX}.querySelector('[data-msg="m323"]') && Boolean(${COUNT_BTN})`, "arrival while reading earlier")
     const browsingAfter = await snapshot(page, "m323", "m100")
     logMeasure(page.engine, gesture, "browsing-after-arrival", browsingAfter)
@@ -392,10 +413,7 @@ export async function checkUnreadVisible(
       assert.ok(browsingAfter.anchorRow, "missing anchor m100")
       assert.ok(Math.abs(browsingAfter.anchorRow!.top - anchorTopBefore) <= 2, `anchor shifted from ${anchorTopBefore} to ${browsingAfter.anchorRow!.top}`)
     })
-    runCheck("browsing count", () => {
-      const n = browsingAfter.countText ? Number.parseInt(browsingAfter.countText, 10) : 0
-      assert.ok(n >= 1 && browsingAfter.countText === `${n} new`, `expected >= 1 new while reading earlier, got ${JSON.stringify(browsingAfter.countText)}`)
-    })
+    runCheck("browsing count", () => assert.equal(browsingAfter.countText, "1 new"))
     runCheck("browsing unread mark preserved", () => {
       assert.ok(feed.looks.every(n => n < feed.at(323)), `arrival acknowledged while reading earlier: before=${looksBefore} after=${feed.looks}`)
     })
@@ -412,6 +430,10 @@ export async function checkUnreadVisible(
     const afterJump = await snapshot(page, "m323")
     logMeasure(page.engine, gesture, "browsing-after-jump", afterJump)
     runCheck("jump layout", () => assertLayoutClean(afterJump, "browsing-after-jump", page.engine))
+    runCheck("jump destination readable", () => {
+      assert.ok(afterJump.targetRow && afterJump.targetRow.top >= afterJump.chat.top - 1 &&
+        afterJump.targetRow.bottom <= afterJump.chat.bottom + 2, "m323 clipped after layout settled")
+    })
     runCheck("jump dismissed", () => assert.equal(afterJump.countText, null, ".fresh-count persisted after jumping to m323"))
     runCheck("jump draft", () => assertDraft(afterJump, "browsing-after-jump"))
 

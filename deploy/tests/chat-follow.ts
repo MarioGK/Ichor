@@ -34,7 +34,7 @@ function row(n: number, text = "Report entry " + n): Message {
   return { id: "m" + n, project: project.id, from: "god", at: at(n) - (n < 20 ? 86_400_000 : 0), text }
 }
 
-function fixture(opts?: { markAt?: number; longTail?: boolean }) {
+function fixture(opts?: { markAt?: number; plainTail?: boolean }) {
   const markAt = opts?.markAt ?? mark
   const viewer: User = markAt === mark ? owner : {
     ...owner,
@@ -44,13 +44,8 @@ function fixture(opts?: { markAt?: number; longTail?: boolean }) {
   history[100]!.re = { message: "m10", project: project.id, from: "god", text: row(10).text }
   const messages: Message[] = [
     ...history.slice(20),
-    {
-      ...row(
-        319,
-        opts?.longTail
-          ? "Vou abrir a leitura do texto e do plano completos antes da aprovação, sem deixar o aviso cobrir o fim da linha."
-          : "What title should I use?",
-      ),
+    opts?.plainTail ? row(319, "The report is ready.") : {
+      ...row(319, "What title should I use?"),
       asks: true,
       question: "title",
       quest: quest.id,
@@ -82,7 +77,7 @@ function fixture(opts?: { markAt?: number; longTail?: boolean }) {
         connections++
         send = data => { socket.send(JSON.stringify(data)) }
         disconnect = () => socket.close()
-        send({ hello: "fixture", me: viewer, docs: { project: [project], user: [viewer], quest: [quest], message: messages.slice(-300) } })
+        send({ hello: "fixture", me: viewer, docs: { project: [project], user: [viewer], quest: opts?.plainTail ? [] : [quest], message: messages.slice(-300) } })
       },
       message(socket, raw) {
         if (String(raw) === "?") return void socket.send("{}")
@@ -119,8 +114,8 @@ const unread = 'document.querySelector(".new-line")?.nextElementSibling?.dataset
 const readyFor = (firstUnread: string) =>
   `${box}?.querySelectorAll("[data-msg]").length >= 300 && ` +
   `document.querySelector(".new-line")?.nextElementSibling?.dataset.msg === "${firstUnread}" && ` +
-  `${box}.querySelector(".gask textarea:not(:disabled)") && document.querySelector(".gchat .say textarea:not(:disabled)")`
-const ready = readyFor("m151")
+  `document.querySelector(".gchat .say textarea:not(:disabled)")`
+const ready = readyFor("m151") + ` && ${box}.querySelector(".gask textarea:not(:disabled)")`
 
 // WebKit's PageHandle evaluates synchronously. Wait for observer delivery and its queued frame in both engines.
 async function settle(page: PageHandle) {
@@ -389,7 +384,7 @@ const widths = [360, 390, 1440] as const
 
 async function runUnreadWidth(browser: ChromiumBrowser | WebKitBrowser, width: number) {
   const page = await browser.newPage({ ignoreHttpErrors: true })
-  const feed = fixture({ markAt: at(317), longTail: true })
+  const feed = fixture({ markAt: at(317), plainTail: true })
   try {
     console.log(page.engine, width, "checkUnreadVisible")
     const height = width === 360 ? 640 : width === 390 ? 844 : 900
