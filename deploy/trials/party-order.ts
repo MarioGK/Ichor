@@ -5,7 +5,7 @@ import type { Project, Quest, Run } from "../../src/types.ts"
 import { need } from "../trial-root.ts"
 import { byRole, json, type Turn } from "../trial-t3.ts"
 import {
-  catalogMod, defaultModels, finishFakeThread, freshLoad, models, passCheck, readFakeThread, scenario, SERVERS, store, t3Home,
+  catalogMod, defaultModels, finishFakeThread, freshLoad, models, passCheck, readFakeThread, scenario, SERVERS, serversMod, store, t3Home,
   TRIAL_CAPABILITIES, world,
 } from "../trial-kit.ts"
 
@@ -28,8 +28,24 @@ async function catalog() {
         options: [{ id: "variant", values: ["low", "high"], default: "low" }] }],
     }) }
   }
-  world.serverCapabilities = { alpha: listing(OPEN_CODE_FLASH), delta: listing(FLASH_ANGEL), "beta-gods": listing(FLASH_ANGEL) }
-  await catalogMod.refreshModels()
+  // As in trial-flash-beta, supply capabilities at the transport boundary.
+  // Keep the real catalog parser, permissions, placement and T3 worker calls.
+  const previous = serversMod.byAgent.run
+  serversMod.byAgent.run = async (s, script, env, ...rest) => {
+    if (!env.SEARCHES) return previous?.(s, script, env, ...rest)
+    const result = listing(s.id === "alpha" ? OPEN_CODE_FLASH : FLASH_ANGEL)
+    return { ok: true, out: `@ichor-cap-begin\n${JSON.stringify({ result })}\n@ichor-cap-end`, err: "" }
+  }
+  try {
+    const list = await catalogMod.refreshModels()
+    for (const [id, model] of [["alpha", direct], ["delta", proxy], ["beta-gods", proxy], ["alpha", astra], ["delta", neon]] as const) {
+      const [key, level] = model.split(":")
+      const row = list.models.find(m => m.key === key)?.servers.find(s => s.id === id)
+      need(row?.listed && row.can && level && row.levels?.includes(level), `Missing trial listing for ${model} on ${id}: ${JSON.stringify(list.servers)}`)
+    }
+  } finally {
+    serversMod.byAgent.run = previous
+  }
 }
 
 await scenario("Party configured order respects exact routes, quota, overload and switching policy", async c => {
