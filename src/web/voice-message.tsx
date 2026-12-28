@@ -45,16 +45,9 @@ export {
 
 // --- Shared playback speed (1x, 1.5x, 2x), remembered per device ---
 
-export const SPEEDS = [1, 1.5, 2] as const
-export type PlaybackSpeed = (typeof SPEEDS)[number]
+import { SPEEDS, parseSpeed, type PlaybackSpeed } from "../device-preferences.ts"
+export { SPEEDS, parseSpeed, type PlaybackSpeed } from "../device-preferences.ts"
 export const SPEED_STORAGE_KEY = "ichor.voice.speed"
-
-export function parseSpeed(raw: unknown): PlaybackSpeed {
-  const n = typeof raw === "number" ? raw : Number(raw)
-  if (n === 1.5) return 1.5
-  if (n === 2) return 2
-  return 1
-}
 
 export function nextSpeed(cur: PlaybackSpeed): PlaybackSpeed {
   const idx = SPEEDS.indexOf(cur)

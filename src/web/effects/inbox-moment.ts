@@ -1517,6 +1517,12 @@ export function showInboxMoment(
   if (typeof document === "undefined") return
   if (detail.name !== "wound" && detail.name !== "back" && detail.name !== "stuck") return
   if (POWER[prefs().strength] <= 0) return
+  if (detail.silent && detail.questId) {
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const q = queue[i]!
+      if (q.detail.silent && q.detail.questId === detail.questId) queue.splice(i, 1)
+    }
+  }
   const safeDuration = Math.max(1000, Math.round(durationMs))
   queue.push({
     detail: { ...detail },

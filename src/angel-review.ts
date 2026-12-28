@@ -1,3 +1,4 @@
+import { PROMISE_SHAPE } from "./promise-verdict.ts"
 import { GOD_HOME } from "./server-role.ts"
 import type { Run } from "./types.ts"
 
@@ -35,9 +36,9 @@ export function flashReview(wishes: string, proofs = ""): string {
     : FLASH_REVIEW
 }
 
-export const FLASH_REVIEW_SHAPE = `{"passed":true,"built":"","look":"","evidence":[],"asked":[{"of":1,"there":true,"saw":"","proof":[]}],"findings":[],"gone":[],"shots":[]}`
+export const FLASH_REVIEW_SHAPE = `{"passed":true,"built":"","look":"","evidence":[],"asked":[{"of":1,"there":true,"saw":"","proof":[],${PROMISE_SHAPE}}],"findings":[],"gone":[],"shots":[]}`
 
-const FLASH_FINISH = `${FLASH_TEXT_ONLY} Skip all further tool calls. Keep independent observations, proof IDs per wish, concrete failures and absolute screenshot paths in "shots" and "pair" when available. Paths alone prove nothing. State gaps separately. Never pass without evidence.`
+const FLASH_FINISH = `${FLASH_TEXT_ONLY} Skip all further tool calls. Keep independent observations, proof IDs per wish, concrete failures and absolute screenshot paths in "shots" and "pair" when available. Keep exact promise quotes and their individual proof arrays. Paths alone prove nothing. State gaps separately. Never pass without evidence.`
 
 export const FLASH_REVIEW_NOW = `Finish the Angel review now. Return the requested JSON with actual evidence and any observed material failures. Keep the path and observed failure for each blocker. Separate unverified gaps from failures. ${INDEPENDENT} ${FLASH_FINISH}`
 
