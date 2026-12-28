@@ -22,6 +22,7 @@ setting.god.models.voiceDelivery consequential workspace undo control.voiceDeliv
 setting.god.general.name consequential workspace undo order.project:name setting.god.general.name
 setting.god.general.url consequential workspace undo order.project:url setting.god.general.url
 setting.god.general.branch consequential workspace undo order.project:branch setting.god.general.branch
+setting.god.general.repos consequential workspace undo order.project:repos setting.god.general.repos
 setting.god.live.push protected protected-ui manual order.project:push setting.god.live.push
 setting.god.live.site consequential workspace undo order.project:live setting.god.live.site
 setting.god.teach.words protected protected-ui manual order.project:routing setting.god.teach.words

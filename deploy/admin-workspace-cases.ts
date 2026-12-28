@@ -5,6 +5,7 @@ import type { Project } from "../src/types.ts"
 
 const astra = "codex/gpt-6.3-astra", opus = "claudeAgent/claude-opus-5-6"
 const roles = ["god", "leader", "party", "judge", "helper"] as const
+const repos = "setting.god.general.repos"
 const fallback = "setting.god.models.fallback"
 
 // Read through the same cache parser as a restart. Both
@@ -53,6 +54,7 @@ async function setup(f: AdminFixture) {
     const before = structuredClone(read())
     assert.notDeepEqual(before, expected)
     const preview = await f.preview([x])
+    if (x.id === repos) assert.equal(preview.status, "confirmation", preview.reason)
     assert.ok(preview.previewId, x.id + " " + preview.reason)
     assert.deepEqual(read(), before)
     const request = { requestId: preview.requestId, previewId: preview.previewId, changes: [x] }
@@ -79,7 +81,7 @@ function projectCase(id: string, value: unknown, read: (p: Project) => unknown, 
   return { id, async run(f) {
     const { change, p, edit, member, writer } = await setup(f)
     const x = { id, value }
-    if (id === "setting.god.live.site" || id === "setting.god.general.url" || id === "setting.god.general.branch")
+    if (id === repos || id === "setting.god.live.site" || id === "setting.god.general.url" || id === "setting.god.general.branch")
       await assert.rejects(writer.read(member, x))
     edit({ care: false })
     const undo = await change(x, () => read(p()), expected)
@@ -156,6 +158,7 @@ export const workspaceCases: AdminCase[] = [
   projectCase("setting.god.general.name", "Renamed", p => p.name),
   projectCase("setting.god.general.url", "https://example.org/repo.git", p => p.url),
   projectCase("setting.god.general.branch", "next", p => p.branch),
+  projectCase(repos, [{ id: "docs", name: "docs", url: "https://example.org/docs.git", branch: "main" }], p => p.repos ?? []),
   projectCase("setting.god.live.site", "https://example.org/health", p => p.live),
   projectCase("setting.god.models.voiceDelivery", { model: astra, mode: "transcript" }, p => p.voiceDelivery?.[astra], "transcript"),
   projectCase("setting.god.models.sets", "balanced", p => p.models, { god: opus, leader: opus, party: opus, judge: astra, helper: astra }),
