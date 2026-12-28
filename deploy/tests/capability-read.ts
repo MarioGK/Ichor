@@ -52,6 +52,16 @@ assert.ok(explain(context(guest, { audience: "private" }), personal))
 assert.equal(inspect(mate, personal, manager.id), undefined)
 assert.equal(inspect(shared, personal), undefined)
 assert.equal(explain(shared, "setting.ichor.rent.on"), undefined)
+const gateway = "order.skills.gateway"
+assert.equal(search(root, "Check MCP")[0]?.id, gateway)
+const report = inspect(root, gateway)
+assert.equal(report?.link, "#skills")
+assert.equal(report?.canChange, false)
+assert.ok(report?.unknown)
+for (const c of [shared, captain, mate]) {
+  assert.ok(!search(c, "Check MCP").some(hit => hit.id === gateway))
+  assert.equal(inspect(c, gateway), undefined)
+}
 assert.ok(search(shared, "notification").every(x => x.scope !== "device" && x.scope !== "personal"))
 for (const input of ["", " ", "\0", "a".repeat(257), {}, 42, null]) assert.deepEqual(search(root, input as string), [])
 for (const me of [undefined, { ...member, trying: true as const }, { ...member, owner: true },
