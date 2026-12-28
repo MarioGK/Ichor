@@ -842,7 +842,7 @@ function cleanOwnerTodoText(v: unknown): string {
   return safe
 }
 
-function parseOwnerWhen(v: unknown, projectId: string, now: number): TodoWhen {
+export function parseOwnerWhen(v: unknown, projectId: string, now: number): TodoWhen {
   if (!v || typeof v !== "object" || Array.isArray(v)) return no("Choose a time in the future or an open quest.")
   const x = v as Record<string, unknown>
   const hasAt = x.at !== undefined

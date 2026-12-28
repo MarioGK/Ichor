@@ -17,7 +17,7 @@ export const SCHEDULE_IDS: readonly ScheduleId[] = ["memory", "learn", "threads"
 export const RETRY_MS = 5 * 60_000
 export const FORCE_MS = 6 * 60 * 60_000
 
-const DEFAULT_WHEN: Record<ScheduleId, When> = {
+export const DEFAULT_WHEN: Record<ScheduleId, When> = {
   memory: { days: [...ALL_DAYS], at: "03:00" },
   learn: { days: [...ALL_DAYS], at: "03:30" },
   threads: { days: [...ALL_DAYS], every: 360 },
