@@ -681,3 +681,4 @@ export const subscribeAdmin: import("./game/admin-model.ts").AdminSubscribe = (l
 }
 export const sendAdmin: import("./game/admin-model.ts").AdminSend = async action =>
   (await import("./admin-channel.ts")).sendAdmin(action)
+export { subscribeAdminProgress, type AdminProgress } from "./admin-progress.ts"

@@ -36,7 +36,7 @@ function notify() {
   for (const f of listeners) f()
 }
 
-export function savePrefs(change: Partial<Prefs>) {
+export function savePrefs(change: Partial<Prefs>, requireStorage = false) {
   const next: Prefs = {
     strength: change.strength && (STRENGTHS as readonly string[]).includes(change.strength) ? change.strength : chosen.strength,
     sound: typeof change.sound === "boolean" ? change.sound : chosen.sound,
@@ -48,13 +48,17 @@ export function savePrefs(change: Partial<Prefs>) {
     anyway: typeof change.anyway === "boolean" ? change.anyway : chosen.anyway,
   }
   if (next.sound && !next.offered) next.offered = true
+  const previous = chosen
   chosen = next
   try {
     localStorage.setItem(KEY, JSON.stringify(chosen))
+    if (requireStorage && localStorage.getItem(KEY) !== JSON.stringify(chosen)) throw Error()
   } catch {
+    if (requireStorage) { chosen = previous; return false }
     // Private mode or full storage: keep working in memory.
   }
   notify()
+  return true
 }
 
 if (typeof window !== "undefined") {

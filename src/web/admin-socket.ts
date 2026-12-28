@@ -12,6 +12,7 @@ export type AdminCommand = { project: string; requestId: string } & (
 )
 export type AdminEvent = { actorId?: string } & (
   | { kind: "clear" }
+  | { kind: "progress"; project: string; requestId: string; stage: "processing" | "clarification" | "completed"; message?: string }
   | { kind: "policy"; project: string; requestId: string; reply: PolicyReply }
   | { kind: "result"; project: string; requestId: string; result: AdminResult }
   | { kind: "history"; project: string; requestId: string; history: readonly (AdminResult & { at: number })[]; pending: readonly AdminResult[] }
@@ -53,13 +54,14 @@ export function receiveAdmin(socket: WebSocket, data: unknown) {
   if (typeof data !== "string" || !data.startsWith('{"admin":') && !data.startsWith('{"adminDevice":')) return false
   if (socket !== current) return true
   try {
-    const { admin, adminDevice } = JSON.parse(data)
+    const { admin, adminDevice, actorId } = JSON.parse(data)
     if (adminDevice) {
+      if (typeof actorId !== "string" || !actorId) return true
       const epoch = generation
       const active = () => current === socket && epoch === generation && socket.readyState === 1
       void import("./admin-device.ts").then(async ({ handleAdminDevice }) => {
         if (!active()) return
-        const reply = await handleAdminDevice(adminDevice)
+        const reply = await handleAdminDevice(adminDevice, active, actorId)
         if (active() && reply) send({ kind: "device", reply })
       }).catch(() => {})
     } else publish(admin)
