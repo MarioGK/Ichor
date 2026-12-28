@@ -458,7 +458,9 @@ export function buildAuditScript(opts: {
           const cx0 = Math.min(vw - 1, Math.max(1, r0.left + r0.width / 2));
           const cy0 = Math.min(vh - 1, Math.max(1, r0.top + r0.height / 2));
           const hit0 = document.elementFromPoint(cx0, cy0);
-          if (!hit0 || hit0 === el || el.contains(hit0) || hit0.contains(el) || (el.closest("label") && el.closest("label").contains(hit0))) {
+          // A control clipped by a nested scroller can still have screen
+          // coordinates inside the viewport. An ancestor hit needs a scroll.
+          if (hit0 && (el.contains(hit0) || el.closest("label")?.contains(hit0))) {
             continue;
           }
         }
