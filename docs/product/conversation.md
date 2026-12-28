@@ -12,6 +12,9 @@ In ordinary God chat, ask in your own words. The God can find a [control](capabi
 
 | Ask or say | What to expect |
 | --- | --- |
+| “Please mute the sounds on this phone” | In private chat, the phone must report that sounds are off before you see a verified receipt. Other devices keep their settings. |
+| “Set voice message playback speed to 1.5x on this phone” | Change playback in this browser. If the target or value is unclear, the God asks you to specify it. |
+| “Can you make this workspace ask before it switches to a backup model?” | Inspect or explain model fallback without saving a change. |
 | “Why did it switch?” | The God checks available [model and quota evidence](models.md), including any quest override. If the reason is unknown, the reply says so. A fallback setting alone cannot prove why a particular switch happened. |
 | “What would happen if I changed it?” | Compare choices and consequences without saving. If two settings fit, the God asks which one you mean. |
 | “Stop switching models when I run out of quota” | Review the workspace name and **Go on with another → Ask me** if automatic fallback is on. Work waits for the selected model to return or for you to choose another. |
@@ -25,7 +28,7 @@ A clear, permitted one-off request runs directly without creating a coding quest
 
 The owner’s [December 27, 2026 option C approval](recovery.md#option-c) covers [Q135](https://ichor.mariogk.com/ichor/135) for interactive administration. The five [MCP tools](../../src/admin/mcp-contract.ts) are `ichor_search`, `ichor_explain`, `ichor_inspect`, `ichor_preview` and `ichor_execute`. None authorizes or enables a standing policy. Discuss [future rules in Plan first](planning.md#discuss-a-change-without-applying-it).
 
-See [signed-in requests](../../src/admin/intake.ts), [execution and expiry](../../src/admin/execute.ts), [private cards](../../src/web/game/admin.tsx), [device checks](../../deploy/tests/admin-device.ts), [receipt checks](../../deploy/tests/admin-recovery.ts), [phone and desktop receipt journey](../../deploy/god-admin-journey.ts) and [God administration handbook checks](../../deploy/tests/god-admin-handbook.ts).
+See [how the God finds eligible controls](../../src/god/admin-catalog.ts), [discovery checks](../../deploy/tests/god-admin-discovery.ts), [signed-in requests](../../src/admin/intake.ts), [execution and expiry](../../src/admin/execute.ts), [private cards](../../src/web/game/admin.tsx), [device checks](../../deploy/tests/admin-device.ts), [receipt checks](../../deploy/tests/admin-recovery.ts), [phone and desktop receipt journey](../../deploy/god-admin-journey.ts) and [God administration handbook checks](../../deploy/tests/god-admin-handbook.ts).
 
 ## What happens after Send
 
