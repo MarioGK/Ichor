@@ -4,7 +4,7 @@ import type { PlanRequest } from "../plan-draft.ts"
 import { planning } from "../planning.ts"
 
 function request(x: Record<string, unknown>): PlanRequest {
-  const action = parse(vOne(["resume", "list", "get", "send", "start", "retry"]), x.action)
+  const action = parse(vOne(["resume", "list", "get", "send", "reviewed", "start", "retry"]), x.action)
   if (action === "list" || action === "resume") return { action }
   const key = msgId(x.id)
   if (action === "get") return { action, id: key }
