@@ -129,23 +129,21 @@ async function prepare(home: string, db: Database, builderWords: boolean) {
     return { ok: result.exitCode === 0, out: result.stdout.toString(), err: result.stderr.toString() }
   }
 
-  const { launchedBuilder } = await import("../src/engine/repair-turns.ts")
-  const builder = { id: "builder", quest: q.id, n: 4, title: "Build", brief: "Build", after: [], tries: 0,
-    role: "builder", state: "waiting" } as KeptTask
-  const { start, titles } = await import("../src/t3.ts")
-  const { workerSlot } = await import("../src/engine/worker-start.ts")
-  const title = titles.party(q, builder), from = "origin/main"
-  const submission = workerSlot(p, q, save("task", builder)).submission({
-    server, branch, model, title, base: from, had: 0,
-  }, () => true)
-  const acknowledgements: import("../src/t3.ts").SentMessage[] = []
-  const original = await start(s, p, { questId: q.id, title, model, branch, base: from, message: "Build the schema",
-    guard: submission.guard, beforeSubmit: submission.beforeSubmit, onLaunch: msg => acknowledgements.push(msg) })
-  assert.ok(submission.submitted() && submission.valid())
-  assert.equal(acknowledgements.length, 1)
-  const launch = launchedBuilder(q, builder, { ...original, heard: 0 }, submission.token, acknowledgements[0]!)
-  save("quest", { ...q, threads: [thread], events: [{ what: "begun", n: 4, at: original.started, server, model }] })
-  const running = save("task", { ...builder, state: "running", tries: 1, run: launch })
+  // Both revisions must launch through the same engine entry point. Only the
+  // prospective engine attaches authenticated evidence to the returned run.
+  const { agent } = await import("../src/engine/threads.ts")
+  const { titles } = await import("../src/t3.ts")
+  const builder = save("task", { id: "builder", quest: q.id, n: 4, title: "Build", brief: "Build", after: [], tries: 0,
+    role: "builder", state: "waiting" })
+  const original = await agent(p, "party", q.id, { task: builder, n: builder.n, title: titles.party(q, builder),
+    model, branch, base: "origin/main", message: () => "Build the schema" })
+  if ("wait" in original) throw new Error(original.wait)
+  assert.equal(original.thread, thread)
+  assert.ok(request.text.endsWith("Build the schema"))
+  assert.equal((get("task", builder.id) as KeptTask).workerStart?.phase, "submit")
+  save("quest", { ...quest(), threads: [thread],
+    events: [...quest().events!, { what: "begun", n: 4, at: original.started, server, model }] } as Kept)
+  const running = save("task", { ...builder, state: "running", tries: 1, run: { ...original, heard: 0 } })
   if (builderWords) {
     complete(JSON.stringify({ done: true, summary: "Initial work" }))
     keepWords(q.id, "Check the initial migration.")
@@ -214,7 +212,7 @@ async function prepare(home: string, db: Database, builderWords: boolean) {
     save("server", { id: "delta", ssh: "worker.invalid", on: true, load })
   }
   function resume() {
-    const dep = save("quest", { ...quest(), id: "dep", n: 104, state: "delivered", ended: Date.now(), threads: [], agents: [], events: [] })
+    const dep = save("quest", { ...quest(), id: "dep", n: 104, state: "delivered", ended: Date.now(), threads: [], agents: [], events: [] } as Kept)
     const stuck = save("quest", { ...quest(), state: "stuck", help: { state: "waiting", afterId: dep.id, n: 1, total: 1, reasons: [] } }) as Kept
     const starts = (stuck.starts ?? 0) + 1
     const reset = resetTaskForRetry(read(), { parkWork: true, dependency: { quest: stuck, starts } })
