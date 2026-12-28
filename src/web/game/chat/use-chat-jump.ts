@@ -215,6 +215,7 @@ export function useChatJump(opts: {
         ? { key: `quest-${id}`, seq, source: "gold", viaKeyboard, questId: id }
         : { key: id, seq, source: "gold", viaKeyboard, messageId: id },
     )
+    return seq
   }, [cancelInFlight, clearHold, clearJumpNotice, nextJumpSeq, setActiveJump])
 
   const jumpGold = useCallback((item: GoldItem) => {

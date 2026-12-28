@@ -223,7 +223,7 @@ export function tick() {
   waitsTick()
   for (const q of all("quest")) reportQuest(q)
   for (const p of all("project")) if (!p.archived) {
-    once(`god ${p.id}`, () => godStep(p), why => godFailed(p, why))
+    once(`god ${p.id}`, () => godStep(p), (why, n) => godFailed(p, why, n))
   }
   const allQuests = (all("quest") as Kept[]).sort((a, b) => (a.small ? 0 : 1) - (b.small ? 0 : 1))
   if (!engineHalted) stopCleanup ??= watchCleanup(allQuests, dispatchEnd)

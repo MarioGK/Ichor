@@ -1,8 +1,10 @@
+import { godWaitingForBeta } from "../god.ts"
+import { wakeEngine } from "../hear.ts"
 import { isIll } from "../ill.ts"
 import type { Wait } from "../models.ts"
 import { projectProvider } from "../project-providers.ts"
 import { forGods, GOD_HOME } from "../server-role.ts"
-import { reserve, room } from "../servers.ts"
+import { crowd, reserve, room } from "../servers.ts"
 import { get } from "../store.ts"
 import { ready } from "../t3.ts"
 import { supportsTask } from "../task-dispatch.ts"
@@ -17,6 +19,12 @@ export function reviewServer(p: Project, model: string, quest?: string): Server 
   const s = get("server", GOD_HOME)
   if (!s?.on || !forGods(s) || isIll(s, p.id) || !room(s, quest)) return wait("Beta is unavailable or full.")
   if (!supportsTask(s, model)) return wait("Beta does not currently offer the selected model.")
+  const c = crowd(s.id, quest, s.load)
+  const afterAngel = { ...c, agents: c.agents + 1, fresh: c.fresh + 1, memoryPending: c.memoryPending + 1 }
+  if (!room(s, undefined, afterAngel) && godWaitingForBeta()) {
+    wakeEngine()
+    return wait("A God conversation is waiting for beta.")
+  }
   return s
 }
 
