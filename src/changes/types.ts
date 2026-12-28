@@ -102,6 +102,7 @@ export const ZERO_SHA_RE = /^0{40,64}$/
 export const ALLOWED_IMAGES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif"])
 
 export const NO_STORE = { "cache-control": "no-store" }
+export const IMMUTABLE_PRIVATE = { "cache-control": "private, max-age=31536000, immutable" }
 
 export type GitMark = { k: "g"; b: string; m?: string; h: string; r?: string }
 export type OpenMark = { k: "o"; s: string; br: string; h: string; st: string; r?: string }

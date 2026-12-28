@@ -34,6 +34,7 @@ export const exclusions: Exclusion[] = [
   protectedStep(order("rent.go"), "Restarting rentals can immediately resume spending."),
   protectedStep(order("rent.end"), "Ending all machines may destroy disks after backup."),
   protectedStep(order("server.gone"), "Removal revokes access and can retire a rented machine."),
+  { source: order("watch.servers"), kind: "internal", reason: "Subscription heartbeat that gates live server and container telemetry to the open Servers page." },
 ]
 
 type Snapshot = { server?: readonly Server[]; servers?: readonly Server[]; settings?: Settings | Settings[] }
