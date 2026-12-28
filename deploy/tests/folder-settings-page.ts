@@ -62,8 +62,10 @@ function fixture(shared = true) {
 const q = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`
 const tab = '.st-main[data-tab="folder"]'
 const primary = '.st-side a:is([href^="#settings/folder"],[href^="/settings/folder"])'
-const local = '.st-main a[href^="#folder/local"]'
-const library = '.st-main a[href="#folder"]'
+const local = '.st-main a:is([href^="#folder/local"],[href^="/folder/local"])'
+// where.ts turns hash links into public paths on pointerover, even under a stationary mouse.
+const link = (path: string) => `a:is([href="#${path}"],[href="/${path}"])`
+const library = `.st-main ${link("folder")}`
 const back = 'main .bar-top [aria-label^="Back"]'
 const editor = ".god-files textarea"
 const sharedEditor = "textarea.folder-textarea"
@@ -135,9 +137,9 @@ async function journey(page: Page, width: number, url: string, home: string) {
   await choose("cinder")
   await hit('[data-file="notes.md"]')
   await wait("same path has independent Cinder text", value(editor, localText("cinder")))
-  await hit('main .bar-top a[href="#folder"]')
+  await hit(`main .bar-top ${link("folder")}`)
   await wait("shared list after choosing Cinder", q(".folder-row"))
-  await hit('main .bar-top a[href="#folder/local"]')
+  await hit(`main .bar-top ${link("folder/local")}`)
   await wait("shared library returns to explicitly chosen Cinder", value(editor, localText("cinder")))
   await choose("harbor")
   await wait("Harbor draft survived switching", value(editor, draft))
@@ -149,9 +151,9 @@ async function journey(page: Page, width: number, url: string, home: string) {
   await settings()
   if (width < 1000) await hit(".st-back")
   await fill(".st-search input", "shared library")
-  await hit('.st-hits a[href="#settings/folder/home"]')
+  await hit(`.st-hits ${link("settings/folder/home")}`)
   await settings()
-  await wait("search opens shared repository setting for Harbor", `${q(local)}?.getAttribute("href") === "#folder/local/harbor"`)
+  await wait("search opens shared repository setting for Harbor", `${q(local)}?.matches('${link("folder/local/harbor")}')`)
   const searchAddress = await page.eval<string>("location.href")
   await hit(library)
   await fill(".folder-search input", "INSTRUCTIONS")

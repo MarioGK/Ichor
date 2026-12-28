@@ -786,7 +786,7 @@ export function FolderPage({ path }: { path: string }) {
 function FolderBack() {
   const back = settingsReturn("folder")
   const label = back ? "Back to Settings" : "Back to the menu"
-  return <button type="button" className="icon-button back" aria-label={label} title={label} onClick={() => go(back ?? "menu")}>
+  return <button type="button" className={back ? "icon-button back always" : "icon-button back"} aria-label={label} title={label} onClick={() => go(back ?? "menu")}>
     <Icon name="back" />
   </button>
 }
