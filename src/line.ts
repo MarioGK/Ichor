@@ -30,6 +30,9 @@ export type LineQuest = {
   begun: boolean
   /** True when the quest currently has at least one live agent (leader, judge, task run or check). */
   liveAgent?: boolean
+  waitingOnOwner?: boolean
+  /** An earlier builder launch still needs confirmation on its original worker. */
+  pendingBuilder?: boolean
   /** Already started, but must reclaim its files after Pause. */
   resuming?: boolean
   replanned?: boolean
@@ -144,7 +147,13 @@ export function decideLine(
   const decisions: LineDecision[] = []
   const starting = new Map<string, number>()
   const reserve = (project: string) => starting.set(project, (starting.get(project) ?? 0) + 1)
-  for (const o of allQuests) if (reallyWorking(o) && !o.liveAgent && (o.state === "working" || o.state === "judging")) reserve(o.project)
+  for (const o of allQuests) {
+    if (!reallyWorking(o) || o.liveAgent) continue
+    // Neither an owner decision nor checking an earlier launch needs a new
+    // builder slot. Ready siblings still compete in the normal builder round.
+    if (o.state === "working" && (o.waitingOnOwner || o.pendingBuilder)) continue
+    if (o.state === "working" || o.state === "judging") reserve(o.project)
+  }
 
   const fitCache = new Map<string, ReturnType<typeof opts.agentsFit>>()
   const fitOf = (project: string) => {

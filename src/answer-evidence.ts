@@ -32,7 +32,7 @@ const ALLOWED_QUESTION_KEYS = new Set([
   "id", "n", "who", "task", "thread", "server", "at", "parts", "about", "kind",
   "secret", "state", "answer", "by", "why", "sent", "ended",
   "repeat", "ownerAction", "answerActions", "answerRevision", "correction", "repeatEligible",
-  "atRunCount", "atTextHash", "sentHeard",
+  "atRunCount", "atTextHash", "sentHeard", "repeatDispatchRevision",
 ])
 const ALLOWED_PART_KEYS = new Set(["text", "choices", "multi"])
 

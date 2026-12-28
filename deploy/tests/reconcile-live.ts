@@ -184,9 +184,25 @@ try {
     opened.resolve()
     await Promise.all([healthy, reversing])
     assert.equal(get("quest", retry.id)?.state, "pushing", "A late success cannot deliver a rollback sibling")
+    assert.equal(get("quest", retry.id)?.proofs?.[0]?.state, "none", "The repair branch must not inherit a late page result from the reversed release")
     assert.deepEqual(get("project", race.id)?.backCheck?.quests, [40, 41])
     console.log("Shared rollback superseded a successful in-flight " + stage + " check.")
   }
+
+  // A page check for the old address cannot confirm rollback at the new one.
+  const old = get("project", p.id)!
+  probe.running = async () => ({ commit: back })
+  trying.page = async () => {
+    save("project", { ...old, live: "https://new.example.com/health" })
+    return { at: Date.now(), how: "browser", checks: [{ what: "page", ok: true, saw: "Opened" }] }
+  }
+  await live.backTick(old)
+  const changed = get("project", p.id)!
+  assert.equal(changed.backCheck?.commit, back, "Changing the target keeps rollback verification pending")
+  trying.page = async () => ({ at: Date.now(), how: "browser", checks: [{ what: "page", ok: true, saw: "Opened" }] })
+  await live.backTick(changed)
+  assert.equal(get("project", p.id)?.backCheck, undefined)
+  console.log("Only a page check at the current address confirmed rollback.")
 } finally {
   rmSync(home, { recursive: true, force: true })
 }

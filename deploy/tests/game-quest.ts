@@ -305,9 +305,10 @@ for (const q of quests) {
     { what: "delivered", at: NOW - 1_000 },
   ] }, { tasks: victoryTasks, project: { ...project, live: undefined } })
   const recent = limited.match(/<ol class="gq-recent"[^>]*>(.*?)<\/ol>/s)?.[1] ?? ""
-  need(recent.includes("Delivered") && recent.includes("Updating the repository") && recent.includes("round 2")
-    && recent.indexOf("Delivered") < recent.indexOf("Updating the repository")
-    && !recent.includes("Quest posted") && !recent.includes("hidden review detail"), "victory: only the last three milestones, newest first")
+  const milestones = Array.from(recent.matchAll(/<li>(.*?)<\/li>/gs), row => row[1]?.match(/<span>(.*?)<\/span>/s)?.[1])
+  need(milestones.length === 3 && milestones[0] === "Delivered" && milestones[1] === "Publishing update"
+    && milestones[2] === "The Angel passed it, round 2" && !recent.includes("Quest posted") && !recent.includes("hidden review detail"),
+    `victory: expected the last three milestones, newest first, got ${JSON.stringify(milestones)}`)
   need(limited.includes(">Ship</span>") && !limited.includes(">Live</span>"), "delivery without a live address must not claim to be live")
   need(html.includes("jf-victory-hero") && html.includes('data-live="true"'), "victory: must render lit VictoryHero")
   need(html.includes("The Angel passed it"), "victory: must show The Angel passed it (bows, not broken)")

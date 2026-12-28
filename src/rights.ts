@@ -46,7 +46,7 @@ export const ORDERS = {
   todo: owner,
   // Skills: the library and server sync stay owner-only.
   "skills.draft": owner,
-  "skills.list": owner, "skills.look": owner, "skills.text": owner, "skills.accept": owner, "skills.take": owner,
+  "skills.list": owner, "skills.gateway": owner, "skills.look": owner, "skills.text": owner, "skills.accept": owner, "skills.take": owner,
   // People and access.
   "people.add": projectOwner("project", "project", "email", "role", "peopleRev"),
   "people.unadd": projectOwner("project", "project", "email", "peopleRev"),
