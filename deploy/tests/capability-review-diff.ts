@@ -42,7 +42,7 @@ await capabilityFixture()
 await assert.rejects(api.discover(file => {
   const source = readFileSync("src/" + file, "utf8")
   switch (file) {
-    case "orders/brainstorm.ts": return source + '\nvOne(["unreviewed", "unreviewed", dynamicValue])'
+    case "orders/brainstorm.ts": return source + '\nvOne(["unreviewed", "unreviewed", dynamicValue])\nif (x.action === "direct") run()'
     case "orders/logo.ts": return source + '\none(x.extraField, variants)'
     case "web/agent.tsx": return source + '\nlocalStorage.setItem("unreviewedWrite", value)'
     default: return source
@@ -51,6 +51,7 @@ await assert.rejects(api.discover(file => {
   assert(error instanceof Error)
   for (const finding of [
     "+2 unclassified site src/orders/brainstorm.ts operation:unreviewed",
+    "+1 unclassified site src/orders/brainstorm.ts operation:direct",
     "duplicate orders/brainstorm.ts unreviewed", "unresolved operation orders/brainstorm.ts dynamicValue",
     "unresolved operations in orders/logo.ts", "extraField", "unreviewedWrite",
   ]) assert(error.message.includes(finding), "Missing " + finding + " in " + error.message)

@@ -199,6 +199,8 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Send a wish](#order.say) · workspace — say
 - [Load older messages](#order.older) · workspace — older
 - [Search Ichor](#order.search) · global — search
+- [Open a decision result](#control.search.decision) · global — search decision
+- [Open a decision’s source conversation](#control.search.source) · global — search source
 - [Retry failed note](#order.note.retry) · workspace — note retry
 - [Post a History note](#order.tavern) · workspace — tavern
 - [Rename Leader](#order.leader.name) · workspace — leader name
@@ -207,6 +209,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Archive Leader](#order.leader.archive) · workspace — leader archive
 - [Restore Leader](#order.leader.restore) · workspace — leader restore
 - [Continue your plan](#order.brainstorm.resume) · personal — brainstorm resume
+- [Use a quest as a template](#order.brainstorm.template) · personal — brainstorm template
 - [Saved plans](#order.brainstorm.list) · personal — brainstorm list
 - [Resume saved wish](#order.brainstorm.get) · personal — brainstorm get
 - [Plan first](#order.brainstorm.send) · personal — brainstorm send
@@ -1763,6 +1766,24 @@ Rank this project in your private Inbox across devices.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `order.search`
 
+<a id="control.search.decision"></a>
+### Open a decision result
+
+- **Where** `#` · global · all
+- **Choices** No fixed list
+- **Effect** Open the visible task, quest or conversation linked to a decision in search.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.search.decision`
+
+<a id="control.search.source"></a>
+### Open a decision’s source conversation
+
+- **Where** `#` · global · all
+- **Choices** No fixed list
+- **Effect** Follow a decision search result to its original conversation when that link is still available.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.search.source`
+
 <a id="order.note.retry"></a>
 ### Retry failed note
 
@@ -1834,6 +1855,15 @@ Rank this project in your private Inbox across devices.
 - **Effect** Open your latest unanswered plan in All Gods. If the shortcut is missing, check Saved plans. Opening a plan never starts quests.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `order.brainstorm:resume`, `control.plan.resume`
+
+<a id="order.brainstorm.template"></a>
+### Use a quest as a template
+
+- **Where** `#w/{project}/quest/{quest}` · personal · member
+- **Choices** No fixed list
+- **Effect** Copy an eligible delivered quest’s shared brief and checks into a private Plan first draft. Opening it never starts work.
+- **Risk** protected · **Reversibility** none · **Policy eligible** no
+- **Sources** `order.brainstorm:template`, `control.plan.template`
 
 <a id="order.brainstorm.list"></a>
 ### Saved plans
@@ -2521,6 +2551,9 @@ Internal steps serve Ichor itself. Protected steps stay in their original interf
 
 <a id="excluded-control.plan.choice"></a>
 **`control.plan.choice`** (protected-ui) — Picking an alternative edits the author’s private reply.
+
+<a id="excluded-control.plan.useFresh"></a>
+**`control.plan.useFresh`** (protected-ui) — Only the person reviewing the recovered template on this device can replace it with a fresh copy.
 
 <a id="excluded-control.plan.save"></a>
 **`control.plan.save`** (protected-ui) — Save for later closes the planner while retaining unsent device input.

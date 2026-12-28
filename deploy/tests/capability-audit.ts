@@ -30,6 +30,7 @@ for (const key of [
   "order.rent:cpu", "order.brainstorm:retry", "control.home.local.read", "order.brainstorm:reviewed", "order.quest.deadline",
   "control.quest.deadline.edit", "control.quest.deadline.cancel", "control.quest.deadline.latest",
   "order.brainstorm:resume", "control.plan.resume",
+  "order.brainstorm:template", "control.plan.template", "control.plan.useFresh", "control.search.decision", "control.search.source",
   "control.plan.history", "control.plan.save", "control.plan.attach", "control.quest.deliveryRecovery", "control.chat.fold",
   "control.chat.unread", "control.chat.retryUnread", "control.chat.latest",
   "control.inbox.impact", "control.schedule.runs.more", "control.schedule.runs.all", "control.schedule.runs.fewer",

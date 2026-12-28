@@ -120,6 +120,13 @@ function validatorSites(file: string, source: string, errors: string[]) {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
   const variants: string[] = []
   function visit(node: ts.Node) {
+    // A handler may dispatch directly before parsing the ordinary request (quest templates).
+    if (ts.isBinaryExpression(node) && ["===", "==", "!==", "!="].includes(node.operatorToken.getText(tree))) {
+      const action = (n: ts.Expression) => ts.isPropertyAccessExpression(n) && n.expression.getText(tree) === "x" && n.name.text === "action"
+      const value = action(node.left) ? node.right : action(node.right) ? node.left : undefined
+      if (value && ts.isStringLiteralLike(value)) variants.push(value.text)
+      else if (value) errors.push("unresolved operation " + file + " " + value.getText(tree))
+    }
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && ["one", "vOne"].includes(node.expression.text)) {
       const values = node.arguments[node.expression.text === "one" ? 1 : 0]
       if (!values || !ts.isArrayLiteralExpression(values) || !values.elements.length) errors.push("unresolved operations in " + file)
