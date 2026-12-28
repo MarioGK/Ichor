@@ -67,7 +67,8 @@ const split = (s: string) => {
 /** Old workspace entries become chat links. City bookmarks carried an internal quest id. */
 export function workspaceDestination(path: string, projects: readonly Space[], quests: readonly Numbered[]): string | undefined {
   if (!path.startsWith("w/")) return
-  const [, ref, view, key, rawTarget, extra] = path.split("?", 1)[0]!.replace(/\/+$/, "").split("/")
+  const [, ref, rawView = "", key, rawTarget, extra] = path.split("?", 1)[0]!.replace(/\/+$/, "").split("/")
+  const view = decode(rawView)
   if (!ref || (view && !["atlas", "map", "citadel", "city"].includes(view))) return
   const id = decode(ref)
   if (!projects.some(p => p.id === id)) return

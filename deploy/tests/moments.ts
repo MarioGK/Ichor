@@ -101,7 +101,7 @@ try {
     await Bun.sleep(1200)
     need(!(await said()).includes("live"), "What went live lights up a second time.")
 
-    // The next checks need the running quests and their destinations in view.
+    // Running quests start in view. A delivery can move below the phone bar.
     await page.setViewport({ width: 390, height: 844, scale: 1, mobile: true, touch: true })
     // Any tap ends it.
     live.quietly("user", "me", { feast: now - 2 * hours })
@@ -136,6 +136,7 @@ try {
     await page.waitFor(`window.__moves.some(m => String(m[0]).includes("gk-count"))`, { label: "a number that counts", timeout: 5000 })
     const went = await plays(page, "delivered", "q6")
     need(went.seen > 1500, `Going live is cut off after ${went.seen} ms.`)
+    console.log(`Going live followed the moving card for ${went.seen} ms.`)
     live.change("quest", "q7", { state: "delivered", ended: now + 1 })
     await plays(page, "delivered", "q7")
     live.change("quest", "q8", { state: "delivered", ended: now + 2 })

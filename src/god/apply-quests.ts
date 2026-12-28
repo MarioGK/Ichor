@@ -626,10 +626,11 @@ export function applyQuestsAndSteers(x: {
         }
         continue
       }
-      // An addition to a closed quest creates a new one. Require the note that
-      // actually requested this change, even when the model supplied its own text.
-      if (s.do === "add" && (!from.length || from.some(m => decisions.has(m.id))
-        || (s.hasNote && !from.some(m => noteOf(s.note) === m)))) continue
+      // A model action alone cannot turn an answer into a quest change.
+      // An explicit source must itself be a steer for this quest.
+      if ((s.do === "add" || s.do === "pause" || s.do === "resume" || s.do === "first")
+        && (!from.length || (s.hasNote && !from.some(m => noteOf(s.note) === m)))) continue
+      if (s.do === "add" && from.some(m => decisions.has(m.id))) continue
       if (s.do === "add" && underReview(now)) {
         const members = get("project", p.id)?.members
         if (from.some(m => !isOwnerNote(m) && !(guest(m) && members?.includes(m.by!)))) continue
@@ -692,7 +693,7 @@ export function applyQuestsAndSteers(x: {
       } else if (s.do === "pause" || s.do === "resume") {
         // Whoever may not do it with a button may not have the God do it either.
         const what = s.do
-        if ((from.length ? from : notePool).some(m => guest(m) && !moves(now, m.by!).includes(what))) {
+        if (from.some(m => guest(m) && !moves(now, m.by!).includes(what))) {
           tellChat(`may-not-${first.id}-${n}-${what}`, p.id, `Quest ${n} goes on: only the owner, or whoever wished for it, can ${what} it.`)
           continue
         }
@@ -708,7 +709,6 @@ export function applyQuestsAndSteers(x: {
         ranBasicSteer = true
         otherAccepted = true
       } else if (s.do === "first") {
-        if (!globalFirst && (!from.length || (s.hasNote && !from.includes(noteOf(s.note)!)))) continue
         if (putFirst(now, from)) {
           ranBasicSteer = true
           now = get("quest", now.id) ?? now

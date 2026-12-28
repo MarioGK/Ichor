@@ -321,7 +321,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const memberBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("w/lantern/chat"), view: "chat", project: memberLive.project[0], live: memberLive }))
   need(memberBar.includes('data-cols="3"') && memberBar.includes(">God<") && memberBar.includes(">Quests<") && !memberBar.includes(">Inbox<"), "Members keep three tabs without Inbox")
 
-  // 2d. World: map of citadels, compact needs on top, no model choice when none is free, beings strip, no Live today
+  // 2d. World: needs above the Gods directory, active agents below, no model choice when none is free
   await loadAllBeings()
   const worldHtml = renderToStaticMarkup(createElement(World, {
     live,
@@ -329,11 +329,11 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     now: NOW,
     autoRedirectSingle: false,
   }))
-  const idxYou = worldHtml.indexOf("Needs you")
-  const idxMap = worldHtml.indexOf("wd-citadels")
-  const idxAgents = worldHtml.indexOf("Agents at work")
-  need(idxYou > 0 && idxMap > idxYou, "World must show Needs You above the Citadels world map")
-  need(idxAgents > 0, "World must show Agents at work")
+  const idxYou = worldHtml.indexOf('aria-label="Needs you across all Gods"')
+  const idxDirectory = worldHtml.indexOf('aria-label="Gods directory"')
+  const idxAgents = worldHtml.indexOf('aria-label="Agents at work"')
+  need(idxYou > 0 && idxDirectory > idxYou, "World must show Needs you above the Gods directory")
+  need(idxAgents > idxDirectory, "World must show Agents at work below the Gods directory")
   need(!worldHtml.includes("Live today"), "World must not show Live today")
   need(!worldHtml.includes("Since you left"), "World must not show Since you left without a news mark")
   need(worldHtml.includes("data-being="), "World must render active agents as sculptural beings")
@@ -350,7 +350,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     autoRedirectSingle: false,
   }))
   const idxNews = worldWithNews.indexOf("Since you left")
-  const idxYouAfterNews = worldWithNews.indexOf("Needs you")
+  const idxYouAfterNews = worldWithNews.indexOf('aria-label="Needs you across all Gods"')
   need(idxNews > 0 && idxYouAfterNews > idxNews, "Since you left must appear above Needs you")
   // All allowed models at their limit: nothing to choose, so it does not ask the owner. One free model: it does.
   const noneFree = live.quest.find(q => q.id === "q-working-wants-none")!
@@ -460,7 +460,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
 
   // 2g. Gate, Welcome, NoGod, NotFound, NewVersion, Notices
   const gateLocked = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "locked" } }))
-  need(gateLocked.includes("Sign in with TerraScale") && gateLocked.includes("Say what you want. Your God gets it built, tested and live."), "Locked gate must show the night citadel title screen with one sentence and one button")
+  need(gateLocked.includes("Sign in with TerraScale") && gateLocked.includes("Say what you want. Your God gets it built, tested and live."), "Locked gate must show the sign-in button and what the God does")
   need(!gateLocked.includes("gt-pillars") && !gateLocked.includes("One-tap steer"), "Gate must not show advertising boxes")
   const gateClosed = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "closed" } }))
   need(gateClosed.includes("No connection") && gateClosed.includes("Try now") && !gateClosed.includes("What still works offline"), "Without any data the gate must not promise what does not work yet")

@@ -78,6 +78,19 @@ for (const proofs of [[command], [command, pass], [picture], [command, picture],
   }
 }
 assert.equal(provenRows(q, [{ ...task, prove: [picture.what], proofs: [picture] }])[0]?.state, "picture")
+// A stored "ok" must still demonstrate the planned failure on the old version.
+const comparison = { ...command.what, before: true }
+const oldFailure = { ...command.now!, code: 1, last: "FAIL draft lost" }
+for (const before of [undefined, command.now, { ...oldFailure, late: true }, { ...oldFailure, code: 127 }, oldFailure]) {
+  const proofs = [{ ...command, what: comparison, before }]
+  const planned = { ...task, prove: [comparison], proofs }
+  const linked = { ...q, proofs, asked: [{ of: 1, there: true, what: "Draft", saw: "", proofs: ["save"] }] }
+  for (const quest of [q, linked]) {
+    assert.equal(proofLine(quest, [planned], true), before === oldFailure ? "1 of 1 proven." : "0 of 1 proven.")
+    assert.equal(questSummary({ q: quest, tasks: [planned], connected: true }).proof.includes("verified"), before === oldFailure)
+  }
+}
+assert.equal(proofLine(q, [{ ...task, prove: [comparison], proofs: [command] }], true), "0 of 1 proven.")
 task.prove = [pass.what, command.what]
 task.proofs = [pass]
 assert.equal(current().proof, "Proof incomplete.")

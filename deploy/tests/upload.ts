@@ -514,6 +514,27 @@ console.log("OK server rules & process-restart persistence tests")
   console.log("OK lost response body retried and cancelled after headers")
 }
 
+// A cloud-backed file can stay pending while the user removes it from the draft.
+{
+  const pending = Promise.withResolvers<ArrayBuffer>()
+  const file = new Blob(["abc"])
+  file.slice = () => {
+    const slice = new Blob(["abc"])
+    slice.arrayBuffer = () => pending.promise
+    return slice
+  }
+  const states: string[] = []
+  const upload = send(file, {}, { onState: s => states.push(s.state) })
+  need(active(), "The file read must hold the upload open")
+  upload.stop()
+  const error = await Promise.race([upload.done.catch(e => e), Bun.sleep(100)])
+  need(error instanceof UploadError && error.cancelled && !active(), "Cancel must release an upload while the file read is pending")
+  pending.resolve(new ArrayBuffer(3))
+  await Bun.sleep(0)
+  need(!states.length, "The cancelled read must not publish late progress or errors")
+  console.log("OK cancel releases a pending file read and ignores its late result")
+}
+
 // --- 3. Headless Chromium browser tests + old vs new benchmarks ---
 
 if (!findChromium()) {

@@ -55,8 +55,25 @@ const dir = join(home, ".ichor/agent")
 mkdirSync(dir, { recursive: true })
 writeFileSync(join(dir, "config.json"), JSON.stringify({ server: id, origin: `http://127.0.0.1:${listener.port}` }))
 writeFileSync(join(dir, "key"), "fixture")
+// Block the replacement's first journal sync longer than the test watchdog.
+// Preload only in this installation so the production agent and its hash stay intact.
+writeFileSync(join(home, "bunfig.toml"), 'preload = ["./slow-journal.ts"]')
+writeFileSync(join(home, "slow-journal.ts"), `
+import { mock } from "bun:test"
+import * as fs from "node:fs"
+if (process.argv[2] === "connect" && process.argv[3] === "1") {
+  const sync = fs.fsyncSync
+  mock.module("node:fs", () => ({ ...fs, fsyncSync(fd) {
+    if (fs.readlinkSync("/proc/self/fd/" + fd).endsWith(".started")) {
+      fs.writeFileSync("sync-started", "")
+      Bun.sleepSync(3000)
+    }
+    sync(fd)
+  } }))
+}
+`)
 const keep = Bun.spawn([process.execPath, join(import.meta.dir, "../../src/agent.ts"), "keep"], {
-  stdout: "ignore", stderr: "inherit", detached: true,
+  cwd: home, stdout: "ignore", stderr: "inherit", detached: true,
 })
 try {
   await until("agent stuck waiting for the first WebSocket upgrade", () => !!conns.get(id)?.welcomed)
@@ -98,7 +115,11 @@ try {
   process.kill(pid, "SIGSTOP")
   await until("the supervised frozen agent did not restart", () => conns.get(id) !== first && metrics()?.restarts === 1, 10_000)
   assert.ok(!existsSync(`/proc/${pid}`))
-  assert.equal((await runOnAgent(server, "echo resumed", {}, "", 3000))?.out.trim(), "resumed")
+  const resumed = await runOnAgent(server, "echo resumed", {}, "", 3000)
+  assert.ok(existsSync(join(home, "sync-started")), "journal delay was not exercised")
+  assert.equal(resumed?.out.trim(), "resumed", resumed?.err)
+  await until("the same replacement did not report completion", () => metrics()?.restarts === 1 && metrics()?.completed === 1)
+  console.log("A slow journal sync outlasted the watchdog without a second restart.")
   assert.equal(readFileSync(count, "utf8"), "x\n")
   assert.equal(readFileSync(join(dir, "key"), "utf8"), "fixture")
   assert.equal(keep.exitCode, null)
