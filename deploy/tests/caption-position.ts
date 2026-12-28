@@ -265,7 +265,8 @@ async function seedChat(driver: Driver, width: number, height: number, extraDocs
   const mobile = width < 500
   await driver.setViewport(width, height, mobile)
   await driver.goto(live.url + "/#w/Lantern")
-  await driver.waitFor('document.hasFocus() && !!document.querySelector(".gchat")', `${driver.engine} ${width} chat ready`)
+  await driver.waitFor('!!document.querySelector(".gchat")', `${driver.engine} ${width} chat ready`)
+  await driver.waitFor('document.hasFocus() && !document.hidden && !!document.querySelector(".gchat")', `${driver.engine} ${width} chat in foreground`)
   await driver.setStrength("strong")
   await driver.setMotion("normal")
   await Bun.sleep(350)
@@ -619,7 +620,7 @@ async function main() {
     } else {
       const browser = await WebKitBrowser.launch(webkit.bin)
       try {
-        const handle = await browser.newPage()
+        const handle = await browser.newPage({ focused: true })
         try {
           const driver = wrapWebKit(handle)
           for (const width of WIDTHS) {

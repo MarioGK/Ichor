@@ -1249,7 +1249,7 @@ export class WebKitBrowser {
     return result
   }
 
-  async newPage(opts: { ignoreHttpErrors?: boolean } = {}): Promise<PageHandle> {
+  async newPage(opts: { ignoreHttpErrors?: boolean; focused?: boolean } = {}): Promise<PageHandle> {
     // Only retry an unused blank page. Never replay navigation or an audit action.
     try {
       return await this.openPage(opts)
@@ -1260,7 +1260,7 @@ export class WebKitBrowser {
     }
   }
 
-  private async openPage(opts: { ignoreHttpErrors?: boolean }): Promise<PageHandle> {
+  private async openPage(opts: { ignoreHttpErrors?: boolean; focused?: boolean }): Promise<PageHandle> {
     const { browserContextId } = await this.send<{ browserContextId: string }>("Playwright.createContext", {})
     const discard = () => this.send("Playwright.deleteContext", { browserContextId }).catch(() => {})
     const { pageProxyId } = await this.send<{ pageProxyId: string }>("Playwright.createPage", { browserContextId })
@@ -1279,6 +1279,8 @@ export class WebKitBrowser {
     }
     try {
       await this.sendTarget(pageProxyId, "Runtime.evaluate", { expression: "1", returnByValue: true })
+      // Foreground-only effects need an active page even in headless WebKit.
+      if (opts.focused) await this.send("Emulation.setActiveAndFocused", { active: true }, { pageProxyId })
     } catch (error) {
       await close()
       throw error
