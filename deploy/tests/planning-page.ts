@@ -74,12 +74,18 @@ const staleUpdateReview: PlanReply = {
   ],
   proof: "A phone shows current quests and keeps unsent drafts after a 15-second disconnect.",
 }
+const resumeId = "3".padStart(24, "0")
 const seed = (n: number, text: string, reply: PlanReply, extraTurns?: PlanDraft["turns"]) => {
   const id = String(n).padStart(24, "0")
   const d: PlanDraft = { id, by: owner.id, updated: Date.now(), version: 10,
     projects: ["ichor", "terra"], turns: extraTurns ?? (reply.phase === "review"
       ? [{ text, reply: question }, { text: "Keep the SDK feature", reply }]
       : [{ text, reply }]) }
+  if (d.id === resumeId) {
+    d.updated += 1000
+    d.turns = [{ text, reply: question }, { text: "Measure first", reply: { ...question,
+      phase: "proof", question: "Which outage should we measure?", text: "Try the train tunnel." } }]
+  }
   app.ts.seedPrivate("planning", d.id, { ...d, ownerContext: true })
   return d
 }
@@ -107,10 +113,101 @@ async function click(page: BrowserPage, selector: string, label = "") {
   })()`)
   await page.touchTap(point.x, point.y)
 }
+async function checkResume(page: BrowserPage, width: number) {
+  const before = app.ts.privateRows("planning")
+  const action = "Continue your plan"
+  const open = () => click(page, "[data-plan-resume=ichor]", action)
+  const reply = `document.querySelector('.brainstorm textarea[aria-label="Your reply"]')`
+  const restored = reply + `?.value === "Keep this unsent" && !!document.querySelector('[aria-label="Remove notes.txt"]')`
+  const observe = async () => {
+    await wait(page, '!!document.querySelector(".wd-god-row[data-god=ichor]")')
+    // The directory also loads on the baseline. Give its private read time to settle, then assert the visible result.
+    const preview = 'document.querySelector("[data-plan-resume=ichor]")?.innerText'
+    const deadline = Date.now() + 15_000
+    while (!await page.eval(preview) && Date.now() < deadline) await Bun.sleep(50)
+    assert.ok(await page.eval('!!document.querySelector(".wd-god-row[data-god=ichor]")'), "Ichor left the directory")
+    assert.match(await page.eval<string>(preview + ' ?? ""'), /Which outage should we measure\?/, "Ichor must show the latest unanswered question")
+    // Observe the real socket and, once, return a different valid draft for a stale selection.
+    await page.eval(`(() => {
+      window.requests = []
+      const send = WebSocket.prototype.send
+      WebSocket.prototype.send = function(data) {
+        if (typeof data === "string" && data.startsWith("{")) {
+          const req = JSON.parse(data)
+          if (req.order === "brainstorm") {
+            window.requests.push([req.action, req.id])
+            window.planSocket = this
+            if (req.action === "get" && window.stale) {
+              window.stale = false
+              data = JSON.stringify({...req, id: "1".padStart(24, "0")})
+            }
+          }
+        }
+        return send.call(this, data)
+      }
+    })()`)
+  }
+  const reads = async (count: number) => {
+    const requests = await page.eval('window.requests.filter(([action]) => action !== "resume" && action !== "list")')
+    assert.deepEqual(requests, Array.from({ length: count }, () => ["get", resumeId]))
+  }
+  await page.setCookie({ name: "ichor", value: "planning", url: app.url })
+  await page.goto(app.url + "/#w/ichor/chat")
+  await click(page, ".gchat .write textarea")
+  await page.type("Separate chat wish")
+  await page.eval(`localStorage.setItem("files plan ${resumeId}", JSON.stringify([
+    {key:"notes", id:"fixture", name:"notes.txt", type:"text/plain", size:12}
+  ]))`)
+  await page.eval(`(() => {
+    localStorage.removeItem("last")
+    for (const id of ["ichor", "terra"]) localStorage.setItem(JSON.stringify(["plan","owner","new " + id]), "9".repeat(24))
+  })()`)
+  await page.goto(app.url + "/")
+  await observe()
+  await open()
+  await wait(page, reply + '?.value === "" && document.querySelector(".brain-round")?.innerText.includes("Which outage")')
+  await click(page, ".brainstorm summary", "Conversation")
+  await wait(page, '["Check tunnel recovery", "Where should the fix live?", "Measure first"].every(t => document.querySelector(".brainstorm details[open]")?.innerText.includes(t))')
+  await click(page, ".brainstorm textarea")
+  await page.type("Keep this unsent")
+  await wait(page, restored)
+  if (dir) await page.screenshot(dir + "/" + width + "-resumed.png")
+  await click(page, ".brainstorm button", "Save for later")
+  await open()
+  await wait(page, restored)
+  await reads(2)
+  // Disconnect clears the private selection. Reopen only after the new hello refreshes the directory.
+  await page.eval("window.beforeDisconnect = window.requests.length; window.planSocket.close()")
+  await wait(page, 'window.requests.slice(window.beforeDisconnect).some(([a]) => a === "resume") && !document.querySelector(".brainstorm")')
+  await open()
+  await wait(page, restored)
+  await reads(3)
+  await page.reload()
+  await wait(page, 'typeof window.requests === "undefined" && !!document.querySelector("[data-plan-open=grand]")')
+  await observe()
+  await page.eval("window.stale = true")
+  await open()
+  await wait(page, 'document.querySelector(".gk-sheet-body [role=alert]")?.innerText.includes("Saved plans")')
+  assert.equal(await page.eval('!!document.querySelector(".brainstorm, .gk-sheet-body textarea")'), false)
+  await click(page, ".gk-sheet-body button", "Try again")
+  await wait(page, restored)
+  await reads(2)
+  await click(page, ".brainstorm button", "Save for later")
+  await page.eval('location.hash="#w/ichor/chat"')
+  await wait(page, 'document.querySelector(".gchat .write textarea")?.value === "Separate chat wish"')
+  assert.equal(await page.eval(`["ichor", "terra"].every(id =>
+    localStorage.getItem(JSON.stringify(["plan","owner","new " + id])) === "9".repeat(24)) &&
+    !localStorage.getItem("ichor.reply:" + JSON.stringify(["owner", "plan " + "9".repeat(24)]))`), true)
+  assert.deepEqual(app.ts.privateRows("planning"), before)
+  assert.equal(app.ts.docs("quest").length + app.ts.docs("message").length, 0)
+  console.log(width + "px · exact plan, decisions, reply and file survived close, reconnect and reload. Stale selection refused. Chat and plans unchanged.")
+}
+
 try {
   seed(1, "Make Ichor faster", question)
   seed(2, "Better reconnects", review)
-  seed(3, "Reconnects revision", revisedReview, [
+  seed(3, "Check tunnel recovery", question)
+  seed(4, "Reconnects revision", revisedReview, [
     { text: "Reconnects revision", reply: question },
     { text: "Keep the SDK feature", reply: baselineReview },
     { text: "Try dropping the last quest", reply: skippedReview },
@@ -168,6 +265,11 @@ try {
       console.error((await page.eval<string>("document.body.innerText")).slice(-900))
       throw error
     } finally { await page.close() }
+  }
+
+  for (const width of widths) {
+    const page = await browser.newPage({ width, height: width === 360 ? 740 : 844, mobile: true, isolated: true })
+    try { await checkResume(page, width) } finally { await page.close() }
   }
 
   // Phase 2: Verify acknowledgement, labelled changes, persistent comparison, history,
