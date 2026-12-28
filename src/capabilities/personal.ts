@@ -251,6 +251,7 @@ export const exclusions: Exclusion[] = [
   { source: control("effects.preview"), kind: "protected-ui", reason: "Preview audio requires a local gesture to unlock playback." },
   { source: control("notifications.permission"), kind: "protected-ui", reason: "Only the browser or operating system can grant or revoke notification permission." },
   { source: control("notifications.timezone"), kind: "internal", reason: "Quiet hours use the subscribing device’s time zone, detected automatically." },
+  { source: { kind: "order", name: "inbox.snooze" }, kind: "protected-ui", reason: "Set or clear a private reminder on the open Inbox question you can answer." },
   { source: control("inbox.project"), kind: "protected-ui", reason: "The Inbox project filter is a browser-local navigation choice tied to the signed-in reader and currently accessible projects." },
   { source: control("teach.try.god"), kind: "protected-ui", reason: "Choose an accessible God in the model trial. This browser remembers that selection for the next trial." },
   { source: control("plan.scope"), kind: "protected-ui", reason: "Plan first remembers the selected projects per person and draft. Changing the draft scope needs the private planning screen." },

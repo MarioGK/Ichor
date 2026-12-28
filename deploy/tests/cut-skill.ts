@@ -133,7 +133,7 @@ show("server", {
   need(prompts.GOD_LIMIT === 400, `Unexpected GOD_LIMIT: ${prompts.GOD_LIMIT}`)
   need(prompts.GOD.length <= prompts.GOD_LIMIT, `prompts.GOD exceeds ${prompts.GOD_LIMIT} (${prompts.GOD.length})`)
 
-  // Parsed skill body gives general procedure for wide changes, recount, 5-quest budget,
+  // Parsed skill body gives general procedure for wide changes, recount, campaign grouping,
   // strict "after" dependencies, coverage verification, and two-line reply.
   const body = parsed.body
   need(/all pages,\s*fields,\s*entities or style sheets/i.test(body) && /enumerate/i.test(body),
@@ -146,8 +146,8 @@ show("server", {
     "CUT_SKILL must forbid hiding a sweep in the base, a setting or a final catch-all.")
   need(/recount/i.test(body) && /split again/i.test(body) && /15 files/i.test(body) && /4 parts/i.test(body),
     "CUT_SKILL must require recounting every group and splitting again above 15 files or 4 parts.")
-  need(/5-quest limit/i.test(body) && /grouping related small items/i.test(body),
-    "CUT_SKILL must explain reserving room within the 5-quest limit by grouping related small items within budget.")
+  need(!/5-quest limit/i.test(body) && /group related outcomes by campaign/i.test(body),
+    "Group related outcomes without imposing the Leader split limit on God.")
   need(/for every "after"/i.test(body) && /absent without that earlier quest/i.test(body),
     "CUT_SKILL must require identifying the new thing that would be absent without an earlier quest for every after.")
   need(/naming habits or conventions/i.test(body) && /already existing helpers/i.test(body) && /incidental file overlap/i.test(body),
@@ -326,6 +326,7 @@ save("quest", {
   ended: now - 90 * M,
 })
 
+const outcomeRule = "- One requested outcome stays one quest."
 // The folder status line always lists installed skills, even when there is no cutting lesson.
 const withoutFolderStatus = (prompt: string) => prompt.replace(/^God's folder: .*$/m, "")
 const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
@@ -336,7 +337,7 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
   need(!promptOff.includes("## How wishes are cut") && !promptOff.includes('"kind":"cut"'), "Prompt must not mention cut when folder is off.")
   const rOff: Routine = save("routine", { id: "r-off", project: proj.id, kind: "improve", state: "running", at: now - 80 * M })
   const resOff = care.apply(proj, rOff, {
-    changes: [{ kind: "cut", source: ["Q1"], old: "One clear topic stays one quest.", new: "Keep one topic as one quest.", why: "Q1" }],
+    changes: [{ kind: "cut", source: ["Q1"], old: outcomeRule, new: "- Keep one outcome as one quest.", why: "Q1" }],
   })
   need(resOff.changes.length === 0, `Cut change must be dropped when folder is off: ${JSON.stringify(resOff.changes)}`)
   remove("routine", rOff.id)
@@ -354,7 +355,7 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
   need(withoutFolderStatus(promptNoDeliv) === withoutFolderStatus(promptOff), "Prompt with skill present and 0 delivered quests must match folder-off prompt.")
   const rNoDeliv: Routine = save("routine", { id: "r-nodeliv", project: proj.id, kind: "improve", state: "running", at: now - 79 * M })
   const resNoDeliv = care.apply(proj, rNoDeliv, {
-    changes: [{ kind: "cut", source: ["Q1"], old: "One clear topic stays one quest.", new: "Keep one topic as one quest.", why: "Q1" }],
+    changes: [{ kind: "cut", source: ["Q1"], old: outcomeRule, new: "- Keep one outcome as one quest.", why: "Q1" }],
   })
   need(resNoDeliv.changes.length === 0, `Cut change must be dropped with 0 delivered quests: ${JSON.stringify(resNoDeliv.changes)}`)
   remove("routine", rNoDeliv.id)
@@ -364,7 +365,7 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
   setHomeUrl(tbGateBare)
   await runHomeTickUntilIdle(() => home.readCached(cut.CUT_PATH) === cut.CUT_SKILL)
   const editTmp = await home.save(
-    [{ op: "replace", path: cut.CUT_PATH, old: "- One clear topic stays one quest.", text: "- One topic stays one quest." }],
+    [{ op: "replace", path: cut.CUT_PATH, old: outcomeRule, text: "- One outcome stays one quest." }],
     "Update cut-a-wish: temp edit before take-back",
     "Ichor",
     "temp-tb-edit",
@@ -598,11 +599,11 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
       // 2) Passage appears twice (or more)
       { kind: "cut", source: ["Q2"], old: "about", new: "roughly", why: "Q2" },
       // 3) Result too long (> 3,500 chars)
-      { kind: "cut", source: ["Q3"], old: "- One clear topic stays one quest.", new: `- One clear topic stays one quest. ${"detail ".repeat(400)}`, why: "Q3" },
+      { kind: "cut", source: ["Q3"], old: outcomeRule, new: `${outcomeRule} ${"detail ".repeat(400)}`, why: "Q3" },
       // 4) Secret key in new text
-      { kind: "cut", source: ["Q2"], old: "- One clear topic stays one quest.", new: "- Use sk_live_1234567890abcdef123456 here.", why: "Q2" },
+      { kind: "cut", source: ["Q2"], old: outcomeRule, new: "- Use sk_live_1234567890abcdef123456 here.", why: "Q2" },
       // 5) Secret key in why
-      { kind: "cut", source: ["Q2"], old: "- One clear topic stays one quest.", new: "- Keep one topic in one quest.", why: "Q2 password=SuperSecret99!" },
+      { kind: "cut", source: ["Q2"], old: outcomeRule, new: "- Keep one topic in one quest.", why: "Q2 password=SuperSecret99!" },
       // 6) Broken front matter (removes closing ---)
       { kind: "cut", source: ["Q2"], old: "---\nname: cut-a-wish", new: "name: cut-a-wish", why: "Q2" },
       // 7) Changed skill name in front matter
@@ -610,11 +611,11 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
       // 8) Broken front matter (empty description)
       { kind: "cut", source: ["Q2"], old: "description: Read before turning a wish with several parts into quests, to cut it into small quests that go live quickly.", new: "description: ", why: "Q2" },
       // 9) No quest number in why
-      { kind: "cut", source: ["Q2"], old: "- One clear topic stays one quest.", new: "- Single topic stays one quest.", why: "Small quests finish faster" },
+      { kind: "cut", source: ["Q2"], old: outcomeRule, new: "- Single topic stays one quest.", why: "Small quests finish faster" },
       // 10) Only plain numbers (not quest numbers) in why
-      { kind: "cut", source: ["Q2"], old: "- One clear topic stays one quest.", new: "- Single topic stays one quest.", why: "Took 2 rounds and 3 tasks" },
+      { kind: "cut", source: ["Q2"], old: outcomeRule, new: "- Single topic stays one quest.", why: "Took 2 rounds and 3 tasks" },
       // 11) Quest number NOT in the delivered table (Q1 is stopped, Q999 does not exist)
-      { kind: "cut", source: ["Q2"], old: "- One clear topic stays one quest.", new: "- Single topic stays one quest.", why: "Q1 and Q999 were slow" },
+      { kind: "cut", source: ["Q2"], old: outcomeRule, new: "- Single topic stays one quest.", why: "Q1 and Q999 were slow" },
       // 12) Valid memory at the end proves refused cuts did NOT consume the 3-change budget!
       { kind: "memory", source: ["Q3"], leader: tag(hero.id), text: "Invalid cuts did not consume budget", why: "Q3" },
     ],
@@ -633,9 +634,9 @@ const learnBare = makeBareRepo({ "god/INSTRUCTIONS.md": "Be visual.\n" })
   const gitSkill = () => gitCmd(["--git-dir", learnBare, "show", `main:${cut.CUT_PATH}`])
   const commitsBeforeDup = commitCount()
   const first = {
-    kind: "cut", source: ["Q2"], why: "Q2 confirms one topic stays one quest",
-    old: "- One clear topic stays one quest.",
-    new: "- One clear topic stays a single quest.",
+    kind: "cut", source: ["Q2"], why: "Q2 confirms one outcome stays one quest",
+    old: outcomeRule,
+    new: "- One requested outcome stays a single quest.",
   }
   const second = {
     kind: "cut", source: ["Q2"], why: "Q2 shows unrelated wishes can ship separately",

@@ -1,0 +1,571 @@
+/* Inert contextual Impact miniatures for Settings -> Effects. Uses shared dark tokens only. */
+.fx-ip-wrap {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.fx-ip-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--size-2);
+  color: var(--text-2);
+}
+
+.fx-ip-phase {
+  padding: var(--space-hair) var(--space-1);
+  border: 1px solid var(--seam-2);
+  background: var(--plate-2);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fx-ip-phase[data-phase="playing"] {
+  border-color: var(--blood);
+  color: var(--blood-bright);
+}
+
+.fx-ip-phase[data-phase="result"] {
+  border-color: var(--done-border);
+  color: var(--done-ink);
+}
+
+.fx-ip-root {
+  position: relative;
+  display: grid;
+  gap: var(--space-2);
+  min-height: 112px;
+  padding: var(--space-3);
+  background: var(--plate);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  overflow: hidden;
+}
+
+.fx-ip-inert {
+  pointer-events: none;
+  cursor: default;
+}
+
+/* Board miniatures (0–2) */
+.fx-ip-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.fx-ip-root .gb-ftab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-half) var(--space-2);
+  font-size: var(--size-2);
+  color: var(--text-2);
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+}
+
+.fx-ip-root .gb-ftab-n {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--space-half);
+  font-size: var(--size-1);
+  font-variant-numeric: tabular-nums;
+  background: var(--raise);
+  color: var(--text);
+}
+
+.fx-ip-root .gb-ftab-n[data-tone="you"] {
+  background: var(--gold-soft);
+  color: var(--gold);
+  border: 1px solid var(--gold-border);
+}
+
+.fx-ip-root .gb-ftab-n[data-tone="done"] {
+  background: var(--done-soft);
+  color: var(--done-ink);
+  border: 1px solid var(--done-border);
+}
+
+.fx-ip-root .gb-row {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--raise);
+  border: 1px solid var(--seam-2);
+}
+
+.fx-ip-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.fx-ip-row-head b {
+  font-size: var(--size-3);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-ip-root .gb-being-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  flex-shrink: 0;
+}
+
+.fx-ip-root .gb-row-party-who {
+  font-size: var(--size-2);
+  color: var(--text-2);
+}
+
+.fx-ip-root .gb-row-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.fx-ip-root .gk-meter-track {
+  flex: 1;
+  min-width: 0;
+}
+
+.fx-ip-root .gk-meter-segs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+
+.fx-ip-root .gk-meter-seg {
+  display: block;
+  height: 8px;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+}
+
+.fx-ip-root .gk-meter-seg[data-s="done"] {
+  background: var(--blood-bright);
+  border-color: var(--blood);
+}
+
+.fx-ip-root .gk-meter-seg[data-s="active"] {
+  background: var(--blood-soft);
+  border-color: var(--blood-bright);
+}
+
+.fx-ip-root .gb-row-percent {
+  font-size: var(--size-2);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  min-width: 34px;
+  text-align: right;
+}
+
+.fx-ip-root .gk-tag {
+  margin-left: auto;
+  padding: var(--space-hair) var(--space-1);
+  font-size: var(--size-1);
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.fx-ip-root .gk-tag[data-tone="you"] {
+  background: var(--gold-soft);
+  border-color: var(--gold-border);
+  color: var(--gold);
+}
+
+.fx-ip-golive {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--gold-soft);
+  border: 1px solid var(--gold-border);
+}
+
+.fx-ip-golive small {
+  font-size: var(--size-2);
+  color: var(--gold);
+}
+
+.fx-ip-btn-gold {
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  background: var(--gold);
+  color: var(--gold-ink);
+  border: 1px solid var(--gold-border);
+  font-family: var(--font-head);
+  font-size: var(--size-2);
+  font-weight: 700;
+}
+
+.fx-ip-btn-quiet {
+  min-height: 36px;
+  padding: 0 var(--space-2);
+  background: var(--plate-2);
+  color: var(--text);
+  border: 1px solid var(--seam-2);
+  font-family: var(--font-head);
+  font-size: var(--size-2);
+}
+
+.fx-ip-deck-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: stretch;
+}
+
+.fx-ip-lane {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+}
+
+.fx-ip-lane-label {
+  font-size: var(--size-1);
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.fx-ip-source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--raise);
+  border: 1px dashed var(--seam-2);
+}
+
+.fx-ip-source[data-departed="true"] {
+  opacity: 0.45;
+}
+
+.fx-ip-root .gb-win-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--done-soft);
+  border: 1px solid var(--done-border);
+}
+
+.fx-ip-root .gb-win-body {
+  display: grid;
+  gap: var(--space-hair);
+  min-width: 0;
+}
+
+.fx-ip-root .gb-win-body b {
+  font-size: var(--size-2);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-ip-root .gb-win-body small {
+  font-size: var(--size-1);
+  color: var(--done-ink);
+}
+
+/* Quest detail miniatures (3–5) */
+.fx-ip-root .gq-scroll {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.fx-ip-root .gq-hud {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.fx-ip-root .face {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.fx-ip-hud-text {
+  display: grid;
+  gap: var(--space-hair);
+  min-width: 0;
+}
+
+.fx-ip-hud-text b {
+  font-size: var(--size-3);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-ip-root .gq-head-status {
+  font-size: var(--size-2);
+  color: var(--calm);
+}
+
+.fx-ip-root .gq-head-status[data-tone="bad"] {
+  color: var(--bad-bright);
+}
+
+.fx-ip-root .gq-head-status[data-tone="done"] {
+  color: var(--done-ink);
+}
+
+.fx-ip-root .gq-journey {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.fx-ip-root .gq-stages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+
+.fx-ip-root .gq-stages li {
+  padding: var(--space-half) var(--space-1);
+  font-size: var(--size-1);
+  text-align: center;
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  color: var(--dim);
+}
+
+.fx-ip-root .gq-stages li[data-state="done"] {
+  background: var(--done-soft);
+  border-color: var(--done-border);
+  color: var(--done-ink);
+}
+
+.fx-ip-root .gq-stages li[aria-current="step"] {
+  background: var(--calm-soft);
+  border-color: var(--calm-border);
+  color: var(--text);
+}
+
+.fx-ip-root .gq-stages li[data-state="stuck"] {
+  background: var(--bad-soft);
+  border-color: var(--bad-border);
+  color: var(--bad-bright);
+}
+
+.fx-ip-root .gq-journey strong {
+  font-size: var(--size-2);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.fx-ip-root .gq-summary {
+  padding: var(--space-2);
+  background: var(--raise);
+  border: 1px solid var(--seam);
+  font-size: var(--size-2);
+  color: var(--text-2);
+}
+
+.fx-ip-root .gq-summary-item[data-field="blocker"] {
+  padding: var(--space-1) var(--space-2);
+  background: var(--bad-soft);
+  border: 1px solid var(--bad-border);
+  color: var(--bad-bright);
+}
+
+.fx-ip-root .jf-victory-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--done-soft);
+  border: 1px solid var(--done-border);
+}
+
+.fx-ip-victory-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.fx-ip-victory-copy {
+  display: grid;
+  gap: var(--space-hair);
+}
+
+.fx-ip-root .jf-v-title {
+  font-family: var(--pixel, var(--font-head));
+  font-size: var(--size-3);
+  color: var(--done-ink);
+}
+
+.fx-ip-root .jf-v-new,
+.fx-ip-root .jf-v-beaten-cap {
+  font-size: var(--size-1);
+  color: var(--text-2);
+}
+
+.fx-ip-root .jf-try-link {
+  padding: var(--space-half) var(--space-2);
+  background: var(--plate);
+  border: 1px solid var(--done-border);
+  color: var(--done-ink);
+  font-size: var(--size-2);
+  white-space: nowrap;
+}
+
+/* Chat miniatures (6–8) */
+.fx-ip-chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.fx-ip-root .mn-inbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-half) var(--space-2);
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  font-size: var(--size-1);
+  color: var(--text-2);
+}
+
+.fx-ip-root .mn-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--space-half);
+  background: var(--gold-soft);
+  border: 1px solid var(--gold-border);
+  color: var(--gold);
+  font-size: var(--size-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.fx-ip-root .gchat-qrow {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  background: var(--raise);
+  border: 1px solid var(--seam-2);
+}
+
+.fx-ip-root .gchat-qrow[data-tier="live"] {
+  background: var(--done-soft);
+  border-color: var(--done-border);
+}
+
+.fx-ip-root .gchat-qrow-hit,
+.fx-ip-root .gchat-qcard-hit {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.fx-ip-root .gchat-qrow-main {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1;
+}
+
+.fx-ip-root .gchat-qrow-num {
+  font-size: var(--size-1);
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.fx-ip-root .gchat-qrow-title {
+  font-size: var(--size-3);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-ip-root .gchat-qrow-end {
+  font-size: var(--size-2);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.fx-ip-root .gchat-live-mark {
+  color: var(--done-ink);
+  font-weight: 700;
+}
+
+.fx-ip-root .gchat-thin-bar {
+  position: relative;
+  height: 6px;
+  background: var(--plate);
+  border: 1px solid var(--seam);
+  overflow: hidden;
+}
+
+.fx-ip-root .gchat-thin-fill {
+  height: 100%;
+  background: var(--blood-bright);
+}
+
+.fx-ip-root .gchat-qrow[data-tier="live"] .gchat-thin-fill {
+  background: var(--done-ink);
+}
+
+.fx-ip-root .gchat-qcard {
+  padding: var(--space-2);
+  background: var(--gold-soft);
+  border: 1px solid var(--gold-border);
+}
+
+.fx-ip-root .gchat-qcard-inner {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.fx-ip-root .gl-rows {
+  font-size: var(--size-2);
+  color: var(--gold);
+}
+
+.fx-ip-root .gl-moves {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+@media (min-width: 1100px) {
+  .fx-ip-root {
+    min-height: 170px;
+    align-content: center;
+  }
+}

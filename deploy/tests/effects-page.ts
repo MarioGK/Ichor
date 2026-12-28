@@ -64,6 +64,9 @@ const size = (page: Page, [width, height]: readonly [number, number]) => page.se
 const motion = (page: Page, value: "reduce" | "no-preference") => page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }, { name: "prefers-reduced-motion", value }] })
 const ready = (page: Page) => page.waitFor(`!!document.querySelector(".fx-lists")`, { label: "the page Effects" })
 const press = (page: Page, words: string) => page.eval(`(() => { const b = [...document.querySelectorAll(".fx-page button, .st-main button, .st-main a")].find(b => b.textContent.trim() === ${JSON.stringify(words)}); if (!b) throw new Error("no button ${words}"); b.click() })()`)
+const sections = { moments: "Moments", taps: "Answers to a tap", motion: "What moves on the pages" }
+const section = (key: keyof typeof sections) =>
+  `[...document.querySelectorAll(".fx-lists h2")].find(h => h.textContent.trim() === ${JSON.stringify(sections[key])}).closest("section")`
 const playing = (page: Page) => page.eval<number>(`document.getAnimations().filter(a => a.playState === "running" && a.effect?.target?.closest?.(".fx-look")).length`)
 
 async function sized(page: Page, name: string, which: readonly (readonly [number, number])[] = sizes) {
@@ -123,14 +126,14 @@ try {
 
     // Every moment draws something, and none of this counts as met.
     for (const m of MOMENTS) {
-      await press1(page, 0, m.name, MOMENTS.findIndex(x => x.name === m.name))
+      await press1(page, "moments", m.name, MOMENTS.findIndex(x => x.name === m.name))
       const drawn = await page.waitFor<string>(`(() => { const e = document.querySelector("#effect"), c = e?.querySelector("canvas"); if (!c?.width) return; const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) return e.dataset.name })()`, { label: `${m.name} to be drawn` })
       need(drawn === m.name, `${m.name} plays ${drawn}.`)
       if (shots && ["delivered", "healed"].includes(m.name)) { await Bun.sleep(700); await page.shot(`${shots}/plays-${m.name}.png`) }
     }
     for (let i = 0; i < MOVE_FEELS.length; i++) {
       const res = await page.eval<{ seen: boolean; overlays: number; maxMs: number; maxDelay: number; gold: boolean; startedInMs: number }>(`(() => {
-        const b = document.querySelectorAll(".fx-lists section")[1].querySelectorAll(".fx-row")[${i}]
+        const b = ${section("taps")}.querySelectorAll(".fx-row")[${i}]
         b.scrollIntoView({ block: "center" })
         const t0 = performance.now()
         b.click()
@@ -158,7 +161,7 @@ try {
     // Rapid interaction taps never stack competing overlays or repeated shakes.
     const openIdx = MOVE_FEELS.indexOf("open"), closeIdx = MOVE_FEELS.indexOf("close"), armIdx = MOVE_FEELS.indexOf("arm")
     const rapid = await page.eval<{ overlays: number; armAnims: number }>(`(() => {
-      const rows = document.querySelectorAll(".fx-lists section")[1].querySelectorAll(".fx-row")
+      const rows = ${section("taps")}.querySelectorAll(".fx-row")
       rows[${openIdx}].click()
       rows[${closeIdx}].click()
       const overlays = document.querySelectorAll(".tap-answer").length
@@ -174,20 +177,20 @@ try {
     for (let i = 0; i < MOTION_FACTS.length; i++) {
       const f = MOTION_FACTS[i]!
       if (f.look === "count") {
-        const before = await page.eval<string>(`document.querySelectorAll(".fx-lists section")[2].querySelectorAll(".fx-look")[${i}].innerText`)
-        await press1(page, 2, f.look, i)
-        await page.waitFor(`document.querySelectorAll(".fx-lists section")[2].querySelectorAll(".fx-look")[${i}].innerText !== ${JSON.stringify(before)}`, { label: "the count" })
+        const before = await page.eval<string>(`${section("motion")}.querySelectorAll(".fx-look")[${i}].innerText`)
+        await press1(page, "motion", f.look, i)
+        await page.waitFor(`${section("motion")}.querySelectorAll(".fx-look")[${i}].innerText !== ${JSON.stringify(before)}`, { label: "the count" })
         continue
       }
       need(await playing(page) === 0 || i > 0, "Something moves before it is tapped.")
-      await press1(page, 2, f.look, i)
+      await press1(page, "motion", f.look, i)
       await page.waitFor(`document.getAnimations().some(a => a.playState === "running" && a.effect?.target?.closest?.(".fx-row[data-on]"))`, { label: `${f.look} to move` })
       passed++
     }
     need(await page.eval(`window.__ichorEffects.met().moments.delivered === undefined && Object.keys(window.__ichorEffects.met().moments).length === 0`), "Playing them on this page counts as met.")
 
     // Foreground competition: non-still #effect pauses competing live pulses and resumes cleanly afterwards.
-    await press1(page, 2, "pulse", 0)
+    await press1(page, "motion", "pulse", 0)
     await page.waitFor(`getComputedStyle(document.querySelector(".fx-look[data-on] .gk-live-pulse")).animationPlayState === "running"`, { label: "pulse running before foreground effect" })
     const fg = await page.eval<{ pausedDuring: string; resumedAfter: string }>(`(() => {
       const pulse = document.querySelector(".fx-look[data-on] .gk-live-pulse")
@@ -207,9 +210,9 @@ try {
     await press(page, "None")
     await Bun.sleep(100)
     const quietNone = await page.eval<{ overlays: number; running: number }>(`(() => {
-      const send = document.querySelectorAll(".fx-lists section")[1].querySelectorAll(".fx-row")[${MOVE_FEELS.indexOf("send")}]
+      const send = ${section("taps")}.querySelectorAll(".fx-row")[${MOVE_FEELS.indexOf("send")}]
       send.click()
-      const pulse = document.querySelectorAll(".fx-lists section")[2].querySelectorAll(".fx-row")[0]
+      const pulse = ${section("motion")}.querySelectorAll(".fx-row")[0]
       pulse.click()
       return { overlays: document.querySelectorAll(".tap-answer").length, running: document.getAnimations().filter(a => a.playState === "running" && a.effect?.target?.closest?.(".fx-look")).length }
     })()`)
@@ -228,17 +231,17 @@ try {
     const says = await page.eval<string>(`document.querySelector(".fx-notice")?.innerText ?? ""`)
     need(says.includes("asks for less motion, so nothing moves in Ichor") && says.includes("You miss") && says.includes("Only in Ichor"), `It does not say why nothing moves: ${says}`)
     await sized(page, "less-motion")
-    await press1(page, 2, "pulse", 0)
+    await press1(page, "motion", "pulse", 0)
     await Bun.sleep(200)
     need(await playing(page) === 0, "Something moves although less motion is asked for.")
     const tapOpen = () => page.eval<number>(`(() => {
-      const row = document.querySelectorAll(".fx-lists section")[1].querySelectorAll(".fx-row")[${openIdx}]
+      const row = ${section("taps")}.querySelectorAll(".fx-row")[${openIdx}]
       row.scrollIntoView({ block: "center" })
       row.click()
       return document.querySelectorAll(".tap-answer").length
     })()`)
     need(await tapOpen() === 0, "Tap answer moved although reduced motion is active.")
-    await press1(page, 0, "delivered", 7)
+    await press1(page, "moments", "delivered", 7)
     need(await page.waitFor(`document.querySelector("#effect")?.dataset.still === "true"`, { label: "a still picture" }), "Delivered moves.")
 
     await press(page, "Show effects anyway")
@@ -255,7 +258,7 @@ try {
       window.pulseStarted = true
       document.removeEventListener("animationstart", pulseStarted)
     })`)
-    await press1(page, 2, "pulse", 0)
+    await press1(page, "motion", "pulse", 0)
     need(!await page.eval(`!!document.querySelector("#effect")`), "The automatic Delivered preview still blocks the selected pulse.")
     await page.waitFor(`window.pulseStarted === true`, { label: "the pulse after the tap" })
     await sized(page, "anyway", [sizes[0]])
@@ -272,7 +275,7 @@ try {
 } finally { await ichor.close() }
 
 /** Taps row `i` of list `list`. */
-async function press1(page: Page, list: number, name: string, i: number) {
-  const ok = await page.eval<boolean>(`(() => { const b = document.querySelectorAll(".fx-lists section")[${list}]?.querySelectorAll(".fx-row")[${i}]; b?.click(); return !!b })()`)
+async function press1(page: Page, list: keyof typeof sections, name: string, i: number) {
+  const ok = await page.eval<boolean>(`(() => { const b = ${section(list)}?.querySelectorAll(".fx-row")[${i}]; b?.click(); return !!b })()`)
   if (!ok) throw new Error(`No row for ${name}.`)
 }

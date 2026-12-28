@@ -1,3 +1,4 @@
+import { actionOverflow, checkpoint, CLASSIFICATIONS, ordinary, QUEST_BATCH, reconcile, replyParts } from "./coverage-recovery.ts"
 import { localNumber } from "../conversation-target.ts"
 import { mentioned, validSource, validTurn } from "./targets.ts"
 import { applyGodTidy } from "./tidy.ts"
@@ -250,6 +251,24 @@ export function applyStep(
   if (notes.some(m => m.questChat !== undefined) || original.some(m => m.questChat !== undefined)) {
     return applyQuestChat(p, notes, a, run, turn)
   }
+  // Legacy proposals without an inventory need the same live membership check.
+  if (original.some(m => guest(m) && !project(p.id)?.members?.includes(m.by!))) return reject()
+  if (a.coverage !== undefined && original.every(m => m.note === "done") && !run.turn) return reject()
+  const recovering = original.some(m => m.coverage && ordinary(m))
+  if (recovering) {
+    // The retry is a continuation of an inventory, never fresh authority for
+    // decisions, edits to other quests, schedules or other side effects.
+    if (original.some(m => m.coverage && (m.coverage.started > run.started || m.state === "failed"))) return reject()
+    a = {
+      coverage: a.coverage,
+      notes: list(a.notes, CLASSIFICATIONS + 1).filter(s => s?.became === "quest"),
+      quests: Array.isArray(a.quests) ? a.quests.map(q => {
+        if (!q || !Array.isArray(q.items) || !q.items.length) return {}
+        const { first, priority, ...proposal } = q
+        return proposal
+      }) : [],
+    }
+  }
   const source = original[0]
   const prior = source && (source.todo || source.habit) ? get("message", noticeId(source.id)) : undefined
   const pickupWake = source?.todo?.why === "now" && get("todo", source.todo.id)?.pickup
@@ -284,12 +303,21 @@ export function applyStep(
   }
   // Resolve tags against the complete turn before removing any source. A retry
   // must not turn an ambiguous tag into authority over a different message.
+  const overflow = original.some(ordinary) ? actionOverflow(a) : []
+  if (overflow.length && !a.coverage && !a.quests && !recovering) {
+    tellChat(`overflow-${original[0]!.id}-${run.started}`, p.id,
+      `${overflow.join(". ")}. No actions were applied. The request stays open for retry.`,
+      privateTurn(original) ? { ownerOnly: true } : {})
+    return reject()
+  }
+  if (overflow.length) a = { coverage: a.coverage, quests: a.quests,
+    notes: list(a.notes, CLASSIFICATIONS + 1).filter(s => s?.became === "quest") }
   const steers = list(a.steer, 20)
   const deletes = steers.filter(s => s?.do === "delete").map(s => ({ note: noteOf(s.note), n: s.quest }))
   for (const m of original) {
     const proposed = deletes.filter(s => s.note?.id === m.id).map(s => s.n)
     if (deletes.some(s => !s.note) && (original.length === 1 || /\bdelete\b/i.test(m.text))) proposed.push(undefined)
-    if (!notice && consumeDeletion(p, m, proposed)) consumed.add(m.id)
+    if (!recovering && !overflow.length && !notice && consumeDeletion(p, m, proposed)) consumed.add(m.id)
   }
   const notePool = original.filter(m => !consumed.has(m.id))
   if (consumed.size || deletes.length) {
@@ -300,7 +328,7 @@ export function applyStep(
     a = { ...a, reply: undefined, asks: false,
       answer: parseAnswers(a.answer).filter(x => noteOf(x.note)),
       steer: steers.filter(s => s?.do !== "delete" && noteOf(s?.note)),
-      quests: list(a.quests, 25).filter(q => list(q?.notes, 100).some(noteOf)),
+      quests: Array.isArray(a.quests) ? a.quests.map(q => list(q?.notes, 100).some(noteOf) ? q : {}) : [],
     }
   }
   // A wake has its own lane. Re-check ownership and the current occasion
@@ -358,7 +386,18 @@ export function applyStep(
   const authorOf = (m: Note) => m.todo ? todoOrigin(p, m).orig?.by : m.by
 
   const fallbackQuests = new Set<number>()
-  const classifications = list(a.notes, 100).flatMap(x => {
+  if (Array.isArray(a.notes) && a.notes.length > CLASSIFICATIONS) overflow.push("Too many classifications")
+  if (a.quests !== undefined && !Array.isArray(a.quests)) overflow.push("Unreadable quest proposals")
+  const batch = checkpoint(notePool, a, noteOf, run.started, overflow)
+  const invalid = () => {
+    if (batch.size) {
+      const text = reconcile(p, batch, [], new Set(), "Invalid answer or target")
+      replyParts(text).forEach((part, i) => tellChat(`coverage-${notePool[0]!.id}-${run.started}-${i}`, p.id, part,
+        privateTurn(notePool) ? { ownerOnly: true } : {}))
+    }
+    return reject()
+  }
+  const classifications = list(a.notes, CLASSIFICATIONS).flatMap(x => {
     if (typeof x?.id !== "string") return []
     const kind = typeof x.became === "string" ? x.became.split(":")[0]!.trim()
       : !Object.hasOwn(x, "became") && x.as === "answer" ? "answer" : ""
@@ -406,19 +445,32 @@ export function applyStep(
     // With no source target, an unmatched model suggestion is still an
     // ordinary wish. Duplicate local numbers are never a usable suggestion.
     if (s.kind !== "steer" && !explicit && !all("quest").some(q => q.project === p.id && q.n === s.quest)) continue
-    if (!byNumber(s.quest) || !targetFits(s.m, s.quest)) return reject()
+    if (!byNumber(s.quest) || !targetFits(s.m, s.quest)) return invalid()
     if (s.kind === "steer" && actions.length && !actions.some(x =>
-      (x?.note === undefined || noteOf(x.note) === s.m) && (Number(x?.quest) === s.quest || !Number(x?.quest)))) return reject()
+      (x?.note === undefined || noteOf(x.note) === s.m) && (Number(x?.quest) === s.quest || !Number(x?.quest)))) return invalid()
   }
   for (const action of actions) {
     const source = action?.note === undefined ? undefined : noteOf(action.note)
-    if (action?.note !== undefined && !source) return reject()
+    if (action?.note !== undefined && !source) return invalid()
     const n = Number(action?.quest)
     const bound = source ? [source] : notePool
-    if (n > 0 && bound.length === 1 && !targetFits(bound[0]!, n)) return reject()
-    if (action?.quest !== undefined && n !== 0 && !byNumber(n) && said.some(s => s.kind === "steer" && bound.includes(s.m))) return reject()
+    if (n > 0 && bound.length === 1 && !targetFits(bound[0]!, n)) return invalid()
+    if (action?.quest !== undefined && n !== 0 && !byNumber(n) && said.some(s => s.kind === "steer" && bound.includes(s.m))) return invalid()
   }
-  const wanted = list(a.quests, 25)
+  const wanted = list(a.quests, QUEST_BATCH).map(q => {
+    if (!batch.size) return q
+    if (!recovering && Array.isArray(q?.notes) && q.notes.length &&
+      q.notes.every((id: unknown) => !batch.has(noteOf(id)?.id ?? ""))) return q
+    if (!Array.isArray(q?.items) || !q.items.length || !Array.isArray(a.coverage?.items)) return {}
+    // Preserve positions for dependencies. A saved prerequisite is resolved
+    // by source identity in applyQuestsAndSteers, never by the new title.
+    const matches = (key: unknown) => a.coverage?.items.some(x => {
+      if (!x || x.key !== key) return false
+      const m = noteOf(x.note)
+      return m && batch.get(m.id)?.items.some(i => i.key === key && i.quote === x.quote)
+    })
+    return q.items.every(matches) ? q : {}
+  })
   const answerEntries = parseAnswers(a.answer)
   const readTargets = parseReadTargets(a.read)
   const hasSave = hasSaveAttempt(a.save)
@@ -444,14 +496,14 @@ export function applyStep(
     return true
   }) : []
   const hasTodo = todoActions.length > 0
-  const reply = hide(clean(a.reply, 8_000))
+  const reply = hide(clean(a.reply, typeof a.reply === "string" ? a.reply.length : 0))
   const hasOpenNow = notes.some(m => (get("message", m.id) ?? m).note === "open")
   const namesNote = said.length > 0
     || wanted.some(q => list(q?.notes, 100).some(noteOf))
     || answerEntries.some(x => !!noteOf(x.note))
     || actions.some(s => !!noteOf(s?.note))
   // An answer with a save, read, or to-do (or a final reply for already-closed notes) is still applied.
-  if (!pickup && !namesNote && !hasSave && !readTargets.length && !hasTodo && (hasOpenNow || !reply)) {
+  if (!batch.size && !pickup && !namesNote && !hasSave && !readTargets.length && !hasTodo && (hasOpenNow || !reply)) {
     return { left: notes.filter(m => (get("message", m.id) ?? m).note === "open"), turn, nextNotes: notes, newlySaved: false, unhandled: true }
   }
 
@@ -466,6 +518,7 @@ export function applyStep(
   )
   const closed = new Set<string>(preClosed.keys())
   const doneNote = (m: Note, kind: NonNullable<Message["became"]>["kind"], q?: Quest, why?: string, linkQuest?: string) => {
+    if (batch.has(m.id)) return
     if (pickup) {
       // Only a quest link is durable work. Reuse the quest settlement path
       // even when the God selected or improved an existing quest.
@@ -486,6 +539,7 @@ export function applyStep(
 
   const qs = applyQuestsAndSteers({
     p, first, notes, notePool, run, turn, said, wanted,
+    rawCoverage: (a as Answer & { coverage?: unknown }).coverage,
     rawAnswer: a.answer, rawSteer: actions, fallbackQuests, readTargets, hasSave,
     trusted, pickup, followCapable, preClosed, closed,
     noteOf, byNumber, reQuestOf, questWords, joinQuestWords, authorOf, doneNote,
@@ -520,10 +574,10 @@ export function applyStep(
   const forbiddenWhy = saveForbiddenWhy(notePool)
 
   // 4. Apply good folder saves at once (one refused file never holds back the good files).
-  const startReply = instead ?? reply
+  const startReply = batch.size ? "" : instead ?? reply
   const savedRes = applyFolderSaves({
     p, first, turn, rawSave: a.save, hasSave, folderReady, forbiddenWhy,
-    replyText: unstarted.size ? `${startReply}\nNot started. Optional suggestions: ${[...unstarted].join(", ")}` : startReply,
+    replyText: !batch.size && unstarted.size ? `Not started: ${[...unstarted].join(", ")}` : startReply,
   })
   const { replyText, newlySaved, newlyRefused, savedTexts } = savedRes
 
@@ -585,8 +639,11 @@ export function applyStep(
     follow = { kind: "near", what: ofMembers(notes) ? onlyOf(p, ask) : ask }
   }
 
+  const receipt = reconcile(p, batch, qs.coverage ?? [], closed,
+    readFailedWhy ?? (follow ? "Waiting for follow-up" : undefined))
   if (follow) {
     const priv = privateTurn(notePool)
+    if (receipt) replyParts(receipt).forEach((text, i) => tellChat(`coverage-${first.id}-${run.started}-${i}`, p.id, text, priv ? { ownerOnly: true } : {}))
     for (const line of decideNotices) {
       tellChat(`decide-${first.id}-${turn.started}-${shortHash(line)}`, p.id, line, (todoTurn || priv) ? { ...(todoTurn && { todoOnly: true }), ...(priv && { ownerOnly: true }) } : undefined)
     }
@@ -601,7 +658,7 @@ export function applyStep(
   const incoming = turn.follow?.kind
   const afterRead = incoming === "read" || incoming === "read-refused"
   const afterRefusal = incoming === "save-refused" || incoming === "answer-only"
-  if (!pickup && followCapable && (afterRead || afterRefusal) && !reply && !notice && !readFailedWhy) {
+  if (!receipt && !pickup && followCapable && (afterRead || afterRefusal) && !reply && !notice && !readFailedWhy) {
     const openAfter = notes.filter(m => !closed.has(m.id))
     return {
       left: openAfter,
@@ -663,7 +720,7 @@ export function applyStep(
     ? reply
     : `I couldn't start “${item?.text}”. Reply here with the quest to use or clarify what to start.`
   const clarify = qs.clarify.length > 0
-  const asks = clarify || unresolved || fromPerson && !replacedByFirst && a.asks === true
+  const asks = clarify || unresolved || !receipt && fromPerson && !replacedByFirst && a.asks === true
   const withFirstReply = firstRefusal
     ? firstRefusal.text
     : firstOk
@@ -674,12 +731,13 @@ export function applyStep(
 
   // A reply must never claim a save that did not happen, nor stand as an in-between "opening file..." reply.
   const delivering = notice && !readFailedWhy && !newlyRefused.length ? notice : undefined
-  const finalReply = delivering ? delivering.text : clarify ? "Which quest should I update? Please give one quest number and the change." : unresolved ? question : readFailedWhy
+  const ordinaryReply = delivering ? delivering.text : clarify ? "Which quest should I update? Please give one quest number and the change." : unresolved ? question : readFailedWhy
     ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
     : decideStrippedReply || newlyRefused.length > 0
       ? (allSaved.length ? `Saved in ${allSaved.map(s => s.path).join(", ")}.` : "")
       : withFirstReply
 
+  const finalReply = receipt ? [receipt, clarify ? ordinaryReply : firstRefusal?.text].filter(Boolean).join("\n") : ordinaryReply
   const choices = asks && finalReply && (delivering || finalReply === reply)
     ? godChoices(finalReply, a, !delivering && !pickupWake && !clarify && a.asks === true) : {}
 
@@ -691,14 +749,15 @@ export function applyStep(
   const otherGod = notePool.find(m => m.other)?.other
   const isPrivate = privateTurn(notePool)
   const privOpt = (todoTurn || isPrivate) ? { ...(todoTurn && { todoOnly: true }), ...(isPrivate && { ownerOnly: true }) } : undefined
-  const replyId = delivering?.id ?? previousQuestion?.id ?? `reply-${first.id}-${turn.started}`
+  const replyId = delivering?.id ?? previousQuestion?.id ?? `reply-${first.id}-${receipt ? run.started : turn.started}`
+  const [head = "", ...continuation] = replyParts(finalReply)
   if ((finalReply || savedWithState.length) && !get("message", replyId)) {
     const savedReply = save("message", {
       id: replyId,
       ...(first.questChat && { questChat: first.questChat, ownerOnly: true }),
       project: p.id,
       from: "god",
-      text: finalReply,
+      text: head,
       turn: run.started,
       asks: decideStrippedReply ? false : asks,
       ...(!decideStrippedReply && asks && theirs && { to: first.by }),
@@ -721,6 +780,14 @@ export function applyStep(
       }
     }
   }
+  continuation.forEach((text, i) => {
+    const id = `${replyId}-part-${String(i + 2).padStart(6, "0")}`
+    if (!get("message", id)) save("message", {
+      id, project: p.id, from: "god", text, turn: run.started, at: Math.max(Date.now(), freshAt(p)),
+      ...privOpt, ...(otherGod && { other: otherGod }), ...(delivering && { ownerOnly: true }),
+      ...(!decideStrippedReply && asks && theirs && { to: first.by }),
+    })
+  })
   if (delivering && !closed.has(first.id)) doneNote(first, "answer")
   if (!asks && closed.size) releaseWishes(p.id, new Set([...closed].filter(id => !preClosed.has(id))))
   for (const m of qs.clarify) doneNote(m, "answer", undefined, finalReply)
@@ -783,6 +850,7 @@ export function applyStep(
 
   const left = notes.filter(m => !closed.has(m.id))
   return {
+    ...(receipt && left.length && { missWhy: "Some requested outcomes remain unresolved" }),
     left,
     turn,
     nextNotes: left,

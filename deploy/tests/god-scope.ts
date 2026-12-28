@@ -29,13 +29,15 @@ try {
   }, run)
   assert.deepEqual(all("quest").slice(1).map(q => q.title), ["Export button", "Import button"])
 
-  const campaign = send("Build Reports with independent parts.")
+  const campaign = send("Build Reports with independent parts.\n" +
+    Array.from({ length: 7 }, (_, i) => `Report stage ${i + 1}`).join("\n"))
   apply(project, [campaign], {
     reply: "Reports.", notes: [{ id: campaign.id, became: "quest" }],
     quests: Array.from({ length: 9 }, (_, i) => item(`Report stage ${i + 1}`, campaign.id, { campaign: "Reports" })),
   }, run)
   const parts = all("quest").slice(3)
-  assert.equal(parts.length, 5)
+  assert.deepEqual(parts.map(q => q.title), Array.from({ length: 7 }, (_, i) => `Report stage ${i + 1}`))
+  assert.ok(parts[0]?.campaign)
   assert.equal(new Set(parts.map(q => q.campaign?.id)).size, 1)
 
   for (const text of ["Add a save button.", "One quest: Add save and undo."]) {
@@ -81,7 +83,7 @@ try {
     schedule: [{ name: "learn", on: true }],
   }, run)
   assert.equal(get("schedule", "learn")?.on, true)
-  console.log("Repeated classifications did not start extra quests. Explicit separate wishes and bounded campaigns worked. Unrelated chat could not enable schedules or create routines. Direct Portuguese requests still worked.")
+  console.log("Repeated classifications did not start extra quests. Explicit separate wishes and source-backed campaigns worked. Unrelated chat could not enable schedules or create routines. Direct Portuguese requests still worked.")
 } finally {
   rmSync(temporary, { recursive: true, force: true })
 }

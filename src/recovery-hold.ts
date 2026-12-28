@@ -1,0 +1,32 @@
+/** Pure recovery-hold recognition and owner projection contract shared between server and browser. */
+
+export type TaskRecoveryHoldKind = "siblingMerge" | "parked" | "provider" | "launch"
+
+/** Owner-only projection describing a task held for owner recovery review. Never stored or sent to members. */
+export type TaskRecoveryHold = {
+  kind: TaskRecoveryHoldKind
+  attempts: number
+  maxAttempts: number
+  reason: string
+  /** Whether the detached repair had zero tries, no recorded start and no pending launch. */
+  zeroStart?: boolean
+  /** Original branch kept protected for audit. */
+  branch?: string
+  /** Whether a durable siblingMerge / failed-repair receipt is preserved. */
+  hasReceipt?: boolean
+}
+
+export const RECOVERY_REVIEW_WAIT = /used all three attempts at automatic recovery|Automatic recovery stopped after three attempts|Automatic recovery stopped after repeated launch checks|Missing the exact failed turn and final clean checkout receipt|Keep the branch protected for recovery review|Review the launch and cancellation records/i
+
+export function isRecoveryReviewWait(why?: string): boolean {
+  return !!why && RECOVERY_REVIEW_WAIT.test(why)
+}
+
+/** Extract the task number named in a recovery hold wait (e.g. "Q124 task 7 used all three..."). */
+export function recoveryTaskNumber(why?: string): number | undefined {
+  if (!why) return undefined
+  const m = /\bQ\d+\s+task\s+(\d+)\b/i.exec(why) ?? /\btask\s+(\d+)\b/i.exec(why)
+  if (!m) return undefined
+  const n = Number(m[1])
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined
+}

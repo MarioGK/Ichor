@@ -36,7 +36,12 @@ export const orders = {
       return v
     })
     const rows = shared.older(me, id(x.project), num(x.before, 0, Number.MAX_SAFE_INTEGER), opt(x.to, id), opt(x.since, v => num(v, 0, Number.MAX_SAFE_INTEGER)), opt(x.questChat, id))
-    return ask !== undefined ? { older: rows, ask } : { older: rows }
+    const media = shared.mediaForDocsSync(me, rows)
+    return {
+      older: rows,
+      ...(media.length && { media }),
+      ...(ask !== undefined && { ask }),
+    }
   },
   search(x, me) {
     if (tooMany(`search ${me.id}`, me.owner ? 300 : 120)) no("Searching too fast. Wait a moment.")

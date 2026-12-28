@@ -1,6 +1,7 @@
 /** Start fresh controls: head actions (with phone menu), confirmation dialog, divider line with Undo, and settings section. */
 import { Button } from "./game/kit.tsx"
-import { useEffect, useId, useRef, useState } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
+import { cancelControlMotion, controlMotion } from "./effects/control-motion.ts"
 import { dropFits, freshNoteIds } from "../fresh-notes.ts"
 import type { Fresh, Message, Project, Routine } from "../types.ts"
 import { holds, order, useOwner } from "./live.ts"
@@ -34,15 +35,26 @@ export function FreshDialog({
   const titleId = useId()
   const dialogRef = useRef<HTMLDialogElement>(null)
   const priorFocus = useRef<HTMLElement | null>(null)
+  const onCloseRef = useRef(onClose)
+  useLayoutEffect(() => { onCloseRef.current = onClose }, [onClose])
+  const exitedRef = useRef(false)
   const [selected, setSelected] = useState<Set<string>>()
   const [forget, setForget] = useState(false)
 
-  const close = () => {
+  const captureExit = useCallback(() => {
+    const d = dialogRef.current
+    if (!d || !d.isConnected || exitedRef.current) return
+    exitedRef.current = true
+    controlMotion(d, "exit", "dialog")
+  }, [])
+
+  const close = useCallback(() => {
+    captureExit()
     const d = dialogRef.current
     if (d?.open) d.close()
-    onClose()
-    priorFocus.current?.focus()
-  }
+    onCloseRef.current()
+    if (priorFocus.current?.isConnected) priorFocus.current.focus({ preventScroll: true })
+  }, [captureExit])
 
   useEffect(() => {
     if (!open) return
@@ -51,20 +63,20 @@ export function FreshDialog({
     return () => { holds.delete(hold) }
   }, [open])
 
-  useEffect(() => {
-    if (!open) {
-      const d = dialogRef.current
-      if (d?.open) d.close()
-      return
-    }
+  useLayoutEffect(() => {
+    if (!open) return
+    const d = dialogRef.current
+    if (!d) return
     priorFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    exitedRef.current = false
     setSelected(undefined)
     setForget(false)
-    const d = dialogRef.current
-    if (d && !d.open) d.showModal()
+    cancelControlMotion(d)
+    if (!d.open) d.showModal()
+    const stop = controlMotion(d, "enter", "dialog")
     const raf = requestAnimationFrame(() => {
-      const target = d?.querySelector<HTMLElement>("[data-fresh-focus]") ?? d?.querySelector<HTMLElement>("button:not(:disabled)")
-      ;(target ?? d)?.focus()
+      const target = d.querySelector<HTMLElement>("[data-fresh-focus]") ?? d.querySelector<HTMLElement>("button:not(:disabled)")
+      ;(target ?? d).focus({ preventScroll: true })
     })
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -77,8 +89,11 @@ export function FreshDialog({
     return () => {
       cancelAnimationFrame(raf)
       removeEventListener("keydown", onKey, true)
+      captureExit()
+      stop()
+      if (d.open) d.close()
     }
-  }, [open])
+  }, [open, captureExit, close])
 
   const ids = open && project ? freshNoteIds(project.id, openNotes) : []
   const openCount = ids.length
@@ -158,7 +173,23 @@ export function FreshHeadActions({
   const menuWrapRef = useRef<HTMLDivElement>(null)
   const menuBtnRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const menuExitedRef = useRef(false)
   const menuId = useId()
+
+  const captureMenuExit = useCallback(() => {
+    const el = menuRef.current
+    if (!el || !el.isConnected || menuExitedRef.current) return
+    menuExitedRef.current = true
+    controlMotion(el, "exit", "menu")
+  }, [])
+
+  const closeMenu = useCallback((restoreFocus = false) => {
+    captureMenuExit()
+    setMenuOpen(false)
+    if (restoreFocus && menuBtnRef.current?.isConnected) {
+      menuBtnRef.current.focus({ preventScroll: true })
+    }
+  }, [captureMenuExit])
 
   const owner = useOwner()
   const canFresh = owner && !guest && !archived && !!project
@@ -167,20 +198,32 @@ export function FreshHeadActions({
   const settingsTitle = "Workspace settings"
   const settingsMenuLabel = "Workspace settings"
 
+  useLayoutEffect(() => {
+    if (!menuOpen) return
+    const el = menuRef.current
+    if (!el) return
+    menuExitedRef.current = false
+    cancelControlMotion(el)
+    const stop = controlMotion(el, "enter", "menu")
+    return () => {
+      captureMenuExit()
+      stop()
+    }
+  }, [menuOpen, captureMenuExit])
+
   useEffect(() => {
     if (!menuOpen) return
     const raf = requestAnimationFrame(() => {
-      menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+      menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true })
     })
     const onPointerDown = (e: PointerEvent) => {
-      if (!menuWrapRef.current?.contains(e.target as Node)) setMenuOpen(false)
+      if (!menuWrapRef.current?.contains(e.target as Node)) closeMenu(false)
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault()
         e.stopPropagation()
-        setMenuOpen(false)
-        menuBtnRef.current?.focus()
+        closeMenu(true)
       }
     }
     document.addEventListener("pointerdown", onPointerDown, true)
@@ -190,7 +233,7 @@ export function FreshHeadActions({
       document.removeEventListener("pointerdown", onPointerDown, true)
       removeEventListener("keydown", onKeyDown, true)
     }
-  }, [menuOpen])
+  }, [menuOpen, closeMenu])
 
   const onMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const items = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
@@ -209,7 +252,7 @@ export function FreshHeadActions({
       e.preventDefault()
       items[items.length - 1]!.focus()
     } else if (e.key === "Tab") {
-      setMenuOpen(false)
+      closeMenu(false)
     }
   }
 
@@ -236,15 +279,15 @@ export function FreshHeadActions({
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         aria-controls={menuOpen ? menuId : undefined}
-        onClick={() => setMenuOpen(o => !o)}
+        onClick={() => (menuOpen ? closeMenu(false) : setMenuOpen(true))}
       >
         <Icon name="more" />
       </button>
       {menuOpen && <div ref={menuRef} id={menuId} className="fresh-menu" role="menu" onKeyDown={onMenuKeyDown}>
-        <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setDialogOpen(true) }}>
+        <button type="button" role="menuitem" onClick={() => { closeMenu(false); setDialogOpen(true) }}>
           <Icon name="fresh" size={16} />Start fresh
         </button>
-        <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); go(settingsTo) }}>
+        <button type="button" role="menuitem" onClick={() => { closeMenu(false); go(settingsTo) }}>
           <Icon name="tune" size={16} />{settingsMenuLabel}
         </button>
       </div>}

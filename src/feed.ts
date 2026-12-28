@@ -4,6 +4,7 @@
  */
 import { memoryHeadroom } from "./agent-memory.ts"
 import { flushFeedLog, GONE_CAP, loadFeedLog, markFeedLogDirty, setFeedLogSource, type FeedLogState, type GoneEntry } from "./feed-log.ts"
+import { isProofMedia } from "./proof-media.ts"
 import { LEAST_DISK_GB } from "./server-role.ts"
 import { all, get, listen } from "./store.ts"
 import { kinds } from "./schema.ts"
@@ -145,6 +146,7 @@ listen(c => {
     markFeedLogDirty()
     return
   }
+  if (c.kind === "media" && isProofMedia(c.doc)) return
   if (c.kind === "server") {
     const prev = lastServer.get(id)
     const next = c.doc as Server

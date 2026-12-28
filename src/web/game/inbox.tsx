@@ -333,8 +333,9 @@ function OwnerInbox(props: Props & {
       <HelpAnswer quest={quest} />
       <a className="gk-btn" data-kind="quiet" href={"#" + questPath(quest)}>Open quest</a>
     </Plate>
-    return <InboxDecision need={n} draftKey={questionDraftKey(draftKey(n), live.me?.id)} quest={quest} project={project} since={since}
-      connected={connected} error={live.wrong} act={runAct} />
+    return <InboxDecision need={n} draftKey={questionDraftKey(draftKey(n), live.me?.id)} quest={quest} project={project}
+      tasks={quest && props.tasks ? props.tasks.filter(t => t.quest === quest.id) : undefined}
+      since={since} connected={connected} error={live.wrong} act={runAct} />
   }
 
   return <section ref={page} className="ib-page" aria-label="Inbox"

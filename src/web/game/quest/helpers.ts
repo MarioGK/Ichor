@@ -229,4 +229,6 @@ export type QuestPageViewProps = {
   /** Optional overrides for ChangesView (tests). */
   changesLoad?: Partial<ChangesLoader>
   changesInitial?: ChangesInitial
+  /** True while an unloaded older quest is being fetched on demand. */
+  loadingQuest?: boolean
 }

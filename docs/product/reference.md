@@ -12,6 +12,7 @@ These are internal hash patterns from [routes](../../src/web/routes.ts). The app
 | --- | --- | --- |
 | `home` | `#` | Owner, member, guest |
 | `menu` | `#menu` | Owner, member, guest |
+| `agents-overview` | `#menu/agents` | Owner |
 | `workspace-home` | `#w/:workspace` | Owner, member |
 | `workspace-chat` | `#w/:workspace/chat` | Owner, member |
 | `workspace-board` | `#w/:workspace/board` | Owner, member |
@@ -48,11 +49,11 @@ In Routines and care, only the global owner can open [Standing policies](capabil
 | Ichor | Teach models `teach` | owner | Set which models handle different kinds of work. |
 | Ichor | Notifications `notifications` | all | What reaches you when Ichor is closed. |
 | Ichor | Servers `servers` | member | Your own machines, on which the agents work. |
+| Ichor | God’s folder `folder` | owner | Browse, edit and review each God’s files. |
 | Ichor | Look and sound `look` | all | How much moves, and what you hear. |
 | Ichor | Voice `voice` | owner | How dictation writes down what you say. |
 | Ichor | Rented machines `rent` | owner | Machines that Ichor rents when your own are full, and what they may cost. |
 | Ichor | GitHub `github` | member | How Ichor reaches your repositories. |
-| Ichor | God’s folder `folder` | owner | Browse, edit and review each God’s files. |
 | Ichor | About `about` | all | What is new, what Ichor can reach, and where your data is. |
 | Ichor | Archive `archive` | owner | Gods that rest. |
 | Workspace | Name and repository `general` | member | What this God is called, how it looks, and where its work goes. |
@@ -116,6 +117,7 @@ The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewe
 | `home.save` | owner |  |  |
 | `home.takeBack` | owner |  |  |
 | `inbox.priority` | owner |  |  |
+| `inbox.snooze` | projectOwner | project | `project`, `key`, `at`, `trigger` |
 | `leader` | member | leader | `id`, `name`, `field`, `avatar` |
 | `leader.forget` | owner |  |  |
 | `logo` | member | project | `project`, `pick`, `file` |
@@ -139,6 +141,7 @@ The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewe
 | `quest.model` | owner |  |  |
 | `quest.retryPreview` | member | quest | `id`, `what`, `ticket` |
 | `quest.watch` | member | quest | `id`, `watching` |
+| `quests.older` | all |  |  |
 | `rent` | owner |  |  |
 | `rent.console` | owner |  |  |
 | `rent.end` | owner |  |  |

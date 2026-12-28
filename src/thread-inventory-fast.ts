@@ -1,5 +1,6 @@
 /** Fast read-only SQLite thread inventory. Any failure returns `undefined` so callers fall back to `t3.listThreads`. */
 import { readFileSync } from "node:fs"
+import { repoTarget, type WorkspaceRepo } from "./repos.ts"
 import { run } from "./servers.ts"
 import type * as t3 from "./t3.ts"
 import type { Project, Server } from "./types.ts"
@@ -62,12 +63,14 @@ export async function fastProjectThreads(
   server: Server,
   project: Project,
   ms = 5_000,
+  repo?: string | WorkspaceRepo,
 ): Promise<FastListed[] | undefined> {
   if (!server.on) return undefined
   if (server.rented && server.rented.state !== "awake") return undefined
   if (!project.id || typeof project.id !== "string") return undefined
   try {
-    const input = JSON.stringify({ project: project.id })
+    const dirId = repo ? repoTarget(project, repo).id : project.id
+    const input = JSON.stringify({ project: dirId })
     const result = await run(server, 'python3 -I -c "$SCRIPT"', { SCRIPT: loadScript(), FAST_INVENTORY: "1" }, input, ms)
     if (!result.ok || result.lost || !result.out) return undefined
     const parsed = JSON.parse(result.out) as { ok?: unknown; threads?: unknown } | null

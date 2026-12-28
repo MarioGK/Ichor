@@ -20,7 +20,7 @@ function View() {
       <p><a className="button" href="#servers">See what they do now</a></p>
     </Section>
     {own.length > 0 && <Section title="Gods and Angels only" who="owner">
-      <p>Gods and Angels run only on beta-gods. If beta is unavailable, messages and reviews wait. Other servers handle planning, building, merging and tests.</p>
+      <p>Gods run only on beta-gods. Angels can run on eligible owned workers or beta-gods (never rented machines). Other servers handle planning, building, merging and tests.</p>
     </Section>}
     <Section title="Add or take out" who="owner">
       <Own s={S.add}>

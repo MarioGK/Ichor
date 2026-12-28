@@ -13,7 +13,10 @@ import { confirmGodPicks } from "./god-picks.ts"
 import { canAnswerQuest, openGodQuestion, questionVersion } from "./decisions.ts"
 import { isOwner } from "../rights.ts"
 import { hide } from "../secret.ts"
-import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
+import type { Change, Docs, Kind, Leader, Media, Message, Project, Quest, Task, Tavern, User } from "../types.ts"
+import { setServerEtaModel, setServerEtaModels } from "../eta/forecast.ts"
+import { deserializeEtaModel, type WireEtaModel } from "../eta/wire.ts"
+import { isFinishedQuest, questFinishedAt } from "../quest-window.ts"
 import { confirmedDelivery, leaderMoments, questMoments, taskMoments } from "./effects/happened.ts"
 import type { MomentDetail } from "./effects/types.ts"
 import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
@@ -47,6 +50,8 @@ export type State = All & {
   update: boolean
   /** Workspaces that have no older messages than the ones here. */
   first: Record<string, boolean>
+  /** Unloaded older finished quests remaining per workspace. */
+  moreQuests?: Record<string, number>
   /** Oldest timestamp reached without gaps, independent of pending messages. */
   historyStart?: Record<string, number>
   version: string
@@ -105,8 +110,9 @@ export type AgentReply = { agentCode?: AgentCode; agents?: AgentJoinEntry[] }
 /** Only the fields that changed. */
 type Part = { kind: Kind; created?: true; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
-type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
-type Incoming = { brainstorm: { ticket: string; output: string } } | { skillDraft: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | { retryPreview: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; watch?: WatchView; wrong?: string; again?: boolean; output?: string } | { wrong: string; id?: string; ask?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[]; ask?: string } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
+type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; moreQuests?: Record<string, number>; etaModels?: Record<string, WireEtaModel>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
+type OlderQuestsPayload = { project?: string; id?: string; quests: Quest[]; tasks: Task[]; tavern: Tavern[]; media: Media[]; remainingByProject: Record<string, number> }
+type Incoming = { brainstorm: { ticket: string; output: string } } | { skillDraft: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | { retryPreview: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; watch?: WatchView; wrong?: string; again?: boolean; output?: string } | { wrong: string; id?: string; ask?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[]; media?: Media[]; ask?: string } | { olderQuests: OlderQuestsPayload } | { etaModel: { project: string; model: WireEtaModel } } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, schedule: true, todo: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -115,11 +121,24 @@ const lists = () => Object.fromEntries(names.map(k => [k, [...maps[k].values()]]
 
 const EMPTY_TASKS: Task[] = []
 const dirtyTaskQuests = new Set<string>()
+const questFrontier = new Map<string, { at: number; id: string }>()
 let rebuildAllTaskQuests = false
 let leaderMapDirty = false
 let projectMapDirty = false
 
-const initialState: State = { ...lists(), state: "opening", seen: false, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "", hellos: 0 }
+function recordFrontier(quests: Iterable<Quest>, reset: boolean) {
+  if (reset) questFrontier.clear()
+  for (const q of quests) {
+    if (!isFinishedQuest(q)) continue
+    const at = questFinishedAt(q)
+    const cur = questFrontier.get(q.project)
+    if (!cur || at < cur.at || (at === cur.at && q.id.localeCompare(cur.id) < 0)) {
+      questFrontier.set(q.project, { at, id: q.id })
+    }
+  }
+}
+
+const initialState: State = { ...lists(), state: "opening", seen: false, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, moreQuests: {}, version: "", hellos: 0 }
 export const useLiveStore = answerView(createStore<LiveStore>((_set, get, api) => {
   // Ichor is client-rendered only; let static-markup tests read the live store state.
   api.getInitialState = get
@@ -170,6 +189,13 @@ export const onMark = (chatKey: string, f: (mark: number | undefined) => void) =
   })
 export const useMark = (chatKey: string): number | undefined => useLiveStore(s => s.marks.get(chatKey))
 export const useOwn = () => useLiveStore(s => s.ownUse)
+export const useMoreQuests = (projectId?: string) => useLiveStore(s => {
+  const mq = s.moreQuests ?? {}
+  if (projectId) return mq[projectId] ?? 0
+  let total = 0
+  for (const n of Object.values(mq)) total += n
+  return total
+})
 
 // Many changes in one moment render once.
 const dirty = new Set<Kind>()
@@ -421,9 +447,19 @@ function take(m: Incoming, ready?: () => void) {
       ? m.skillsWaiting
       : m.more ? (pending.skillsWaiting ?? cur.skillsWaiting) : undefined
     ready?.()
+    if (!m.more) {
+      recordFrontier(maps.quest.values(), true)
+      if (m.etaModels) {
+        const models: Record<string, ReturnType<typeof deserializeEtaModel>> = {}
+        for (const [pid, wire] of Object.entries(m.etaModels)) models[pid] = deserializeEtaModel(wire)
+        setServerEtaModels(models)
+      } else {
+        setServerEtaModels(undefined)
+      }
+    }
     set({
       state: "open", outage: undefined, seen: true, me: liveMe, store: m.store, home: m.home, skillsWaiting, speech: !!m.speech,
-      ...(!m.more && { first: {}, historyStart: historyStart(maps.message.values()) }),
+      ...(!m.more && { first: {}, moreQuests: m.moreQuests ?? {}, historyStart: historyStart(maps.message.values()) }),
       here: {}, hellos: (pending.hellos ?? cur.hellos) + 1,
     })
     onOutboxHello(liveMe?.id)
@@ -477,9 +513,42 @@ function take(m: Incoming, ready?: () => void) {
     else if (reply.skills) set({ skillsWaiting: reply.skills.state === "off" ? 0 : reply.skills.skills.filter(s => !!s.waiting).length })
     emitSkills(reply)
   } else if ("agentCode" in m || "agents" in m) emitAgent(m as AgentReply)
-  else if ("older" in m) {
+  else if ("etaModel" in m) {
+    setServerEtaModel(m.etaModel.project, deserializeEtaModel(m.etaModel.model))
+    dirty.add("quest")
+    set({})
+  } else if ("olderQuests" in m) {
+    const { project, id: singleId, quests, tasks, tavern, media, remainingByProject } = m.olderQuests
+    for (const q of quests) maps.quest.set(q.id, q)
+    for (const t of tasks) { maps.task.set(t.id, t); dirtyTaskQuests.add(t.quest) }
+    for (const n of tavern) maps.tavern.set(n.id, n)
+    for (const f of media) maps.media.set(f.id, f)
+    if (quests.length) dirty.add("quest")
+    if (tasks.length) dirty.add("task")
+    if (tavern.length) dirty.add("tavern")
+    if (media.length) dirty.add("media")
+    if (!singleId) {
+      recordFrontier(quests, false)
+      const prev = pending.moreQuests ?? cur.moreQuests ?? {}
+      const next = project ? { ...prev } : {}
+      if (project) {
+        const rem = remainingByProject[project] ?? 0
+        if (rem > 0) next[project] = rem
+        else delete next[project]
+      } else {
+        for (const [pid, rem] of Object.entries(remainingByProject)) if (rem > 0) next[pid] = rem
+      }
+      set({ moreQuests: next })
+    } else if (quests.length || tasks.length || tavern.length || media.length) {
+      set({})
+    }
+  } else if ("older" in m) {
     for (const x of m.older) maps.message.set(x.id, x)
     dirty.add("message")
+    if (m.media?.length) {
+      for (const f of m.media) maps.media.set(f.id, f)
+      dirty.add("media")
+    }
     const req = takeAsked(m.ask)
     if (req && req.to === undefined && req.since === undefined && !m.older.length) {
       set({ first: { ...(pending.first ?? cur.first), [req.key]: true } })
@@ -579,8 +648,10 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
         liveMe = undefined
         forgetSaying()
         for (const k of names) { maps[k].clear(); dirty.add(k) }
+        questFrontier.clear()
+        setServerEtaModels(undefined)
         rebuildAllTaskQuests = leaderMapDirty = projectMapDirty = true
-        set({ seen: false, me: undefined, here: {}, home: undefined, first: {}, historyStart: {}, wrong: "", note: "", skillsWaiting: undefined, store: undefined })
+        set({ seen: false, me: undefined, here: {}, home: undefined, first: {}, moreQuests: {}, historyStart: {}, wrong: "", note: "", skillsWaiting: undefined, store: undefined })
         useLiveStore.setState({ marks: new Map(), ownUse: undefined })
       }
       set({ state, outage })
@@ -588,8 +659,31 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
   })
 }
 
+/** Loads the next batch (or all remaining) older finished quests on demand. */
+export async function loadOlderQuests(opts: { project?: string; limit?: number; all?: boolean } = {}): Promise<Answer> {
+  if (opts.project) {
+    const frontier = questFrontier.get(opts.project)
+    return change("quests.older", {
+      project: opts.project,
+      ...(frontier && { before: frontier.at, beforeId: frontier.id }),
+      ...(opts.limit !== undefined && { limit: opts.limit }),
+      ...(opts.all && { all: true }),
+    }, 15_000)
+  }
+  const more = useLiveStore.getState().moreQuests ?? {}
+  const projects = Object.entries(more).filter(([, n]) => n > 0).map(([pid]) => pid)
+  if (!projects.length) return { ok: true }
+  const results = await Promise.all(projects.map(project => loadOlderQuests({ project, limit: opts.limit, all: opts.all })))
+  return results.find(r => !r.ok) ?? { ok: true }
+}
+
+/** Loads a single older finished quest (and its tasks/tavern/media) on demand when opened by link. */
+export function loadQuestById(id: string, project?: string): Promise<Answer> {
+  return change("quests.older", { id, ...(project && { project }) }, 10_000)
+}
+
 const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add", "brainstorm"])
-const QUIET_ORDERS = new Set(["typing", "look", "push.look", "search", "home.list", "home.read", "home.history", "home.refresh", "skills.list", "skills.text", "skills.gateway", "agent.list", "watch.servers"])
+const QUIET_ORDERS = new Set(["typing", "look", "push.look", "search", "quests.older", "home.list", "home.read", "home.history", "home.refresh", "skills.list", "skills.text", "skills.gateway", "agent.list", "watch.servers"])
 
 /** Takes keys out of what goes to a God or a leader, and says so. */
 function clean(name: string, x: object) {

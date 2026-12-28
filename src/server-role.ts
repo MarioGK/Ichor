@@ -1,6 +1,6 @@
 import type { Project, Server } from "./types.ts"
 
-/** Beta runs Ichor. Only its dedicated T3 container accepts God conversations and Angel reviews. */
+/** Beta runs Ichor. Its dedicated T3 container accepts God conversations and Angel reviews. */
 export const GOD_HOME = "beta-gods"
 const betaAddress = /^(?:ssh:\/\/)?(?:[^@/]+@)?(?:beta(?:-gods)?(?:\.[a-z0-9-]+\.ts\.net)?|10\.10\.10\.106)(?::\d+)?$/i
 export const forGods = (s: Server) => s.id === GOD_HOME && s.only === "gods" && !s.rented
@@ -18,3 +18,7 @@ export function worker(s: Server) {
 
 export const LEAST_DISK_GB = 8
 export const allowed = (p: Pick<Project, "id" | "rule" | "servers">, s: Server) => worker(s) && (!s.rented || s.rented.project === p.id) && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))
+/** Non-rented servers that may host Angel reviews: beta-gods or an owned worker. */
+export const isAngelServer = (s: Server) => forGods(s) || (!s.rented && worker(s))
+/** Servers that may host Angel reviews for this workspace: eligible owned workers and beta-gods. */
+export const angelHost = (p: Pick<Project, "id" | "rule" | "servers">, s: Server) => forGods(s) || (!s.rented && allowed(p, s))

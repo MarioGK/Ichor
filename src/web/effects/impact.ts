@@ -689,17 +689,19 @@ export function startImpact(
   root: HTMLElement,
   onCue: (index: number, hit: number) => void,
   onEnd: () => void,
+  preview?: { current: () => boolean; abort: () => void },
 ): () => void {
   let disposed = false
   let ended = false
   let raf = 0
   let last = 0
 
-  const finish = () => {
+  const finish = (complete = false) => {
     if (ended) return
     ended = true
     dispose()
-    onEnd()
+    if (!complete && preview) preview.abort()
+    else onEnd()
   }
 
   const savedTranslates = new Map<HTMLElement, string>()
@@ -733,8 +735,28 @@ export function startImpact(
   }
 
   const mode = impactMode(prefs().strength, reducedMotion(), scene.index)
-  if (!mode.visual || typeof document === "undefined" || document.hidden) {
+  if ((!mode.visual && !preview) || typeof document === "undefined" || document.hidden) {
     finish()
+    return dispose
+  }
+
+  const clock = createImpactClock(scene.index, { wild: mode.wild, hitStopMs: mode.hitStopMs })
+  const advance = (now: number) => {
+    const step = clock.step(last ? now - last : 0)
+    last = now
+    for (const hit of step.cues) if (!disposed) onCue(clock.index, hit)
+    return step
+  }
+  // Still previews retain the cue clock without allocating a drawing surface.
+  if (!mode.visual && preview) {
+    const tick = (now: number) => {
+      if (disposed) return
+      if (document.hidden || !preview.current()) return finish()
+      if (advance(now).done) return finish(true)
+      raf = requestAnimationFrame(tick)
+    }
+    document.addEventListener("visibilitychange", onVisibility)
+    raf = requestAnimationFrame(tick)
     return dispose
   }
 
@@ -760,8 +782,6 @@ export function startImpact(
   document.documentElement.append(canvas)
   document.addEventListener("visibilitychange", onVisibility)
 
-  const clock = createImpactClock(scene.index, { wild: mode.wild, hitStopMs: mode.hitStopMs })
-
   const syncCanvas = (clip: RectLike) => {
     const dpr = Math.min(2, typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? devicePixelRatio : 1)
     const w = max(1, Math.ceil(clip.width))
@@ -781,7 +801,7 @@ export function startImpact(
 
   const loop = (now: number) => {
     if (disposed) return
-    if (document.hidden) {
+    if (document.hidden || (preview && !preview.current())) {
       finish()
       return
     }
@@ -790,13 +810,8 @@ export function startImpact(
       finish()
       return
     }
-    const delta = last ? now - last : 0
-    last = now
-    const step = clock.step(delta)
-    for (const hit of step.cues) {
-      onCue(clock.index, hit)
-      if (disposed) return
-    }
+    const step = advance(now)
+    if (disposed) return
     const dpr = syncCanvas(clipRect)
     const clip = new DOMRect(clipRect.left, clipRect.top, clipRect.width, clipRect.height)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -805,11 +820,14 @@ export function startImpact(
     ctx.translate(-clip.left, -clip.top)
     // Read once after local movement, just before placing foreground labels.
     let protectedRects: DOMRect[] | undefined
-    const measure = () => protectedRects ??= cardMasks(clip)
+    const measure = () => protectedRects ??= cardMasks(clip, preview ? root : undefined)
     const prevTranslates = activeTranslates
     activeTranslates = savedTranslates
     try {
       scene.draw({ ctx, t: step.t, big: mode.big, wild: mode.wild, clip, masks: measure })
+    } catch (error) {
+      finish()
+      throw error
     } finally {
       activeTranslates = prevTranslates
     }
@@ -822,8 +840,9 @@ export function startImpact(
         ctx.clearRect(m.left - clip.left - 2, m.top - clip.top - 2, m.width + 4, m.height + 4)
       }
     }
+    if (disposed) return
     if (step.done) {
-      finish()
+      finish(true)
       return
     }
     raf = requestAnimationFrame(loop)

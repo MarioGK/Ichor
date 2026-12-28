@@ -21,6 +21,14 @@ On multi-repository workspaces, the owner sees every connected repository in **S
 
 Ichor [reserves the address](../../src/address.ts) `/eta` for reporting. A workspace named ETA uses [`/eta-2`](../../deploy/tests/address.ts). The [service worker](../../src/web/sw.js) also keeps reporting requests out of the [app shell](../../deploy/tests/address-page.ts).
 
+## Agents across workspaces
+
+As the global owner, choose **Agents** after **Gods**, **God**, **Quests** and **Inbox** on the phone bar, or choose **Agents** in the desktop navigation. Open or reload `/menu/agents` to go straight to the [read-only overview](fleet.md#reading-the-agents-dashboard). **Back** returns to the previous page in your history.
+
+In **Activity**, follow **Quest**, **Agents** or **Proof** when the run has a matching quest in that workspace. **Agents** here opens just that quest’s participants. For live thread activity, choose [Mission control](fleet.md#following-several-agents) there. Use **Back** to return to the dashboard.
+
+See the [navigation controls](../../src/web/game/menu.tsx), [route](../../src/web/routes.ts), [page loading](../../src/web/app.tsx) and [navigation checks](../../deploy/tests/world.ts).
+
 ## Find a past decision
 
 Open **Search → Decisions** and type words from the topic, such as “release timing”. Search the current workspace or choose **All Gods** to include other workspaces you can access. If nothing matches, try fewer words or check the workspace.
@@ -34,6 +42,8 @@ See [Search](../../src/web/game/search.tsx), the [decision journal](../../src/de
 The filter buttons show the workspace totals once. Choose **All**, **Needs you** (**For owner** for guests), **Running**, **Waiting** or **Done**. Search narrows the results without changing the totals. As work changes state, the totals and matching rows update while your filter stays selected. **All** and **Needs you** include other requests for your attention, such as an open God question. Suggestions appear separately under **All** and don’t count toward the totals.
 
 Only the owner sees the [next expected delivery](../../src/web/game/board/model.ts) above the filters when running work has a current forecast. **Live** estimates when a change will go live and **Done** estimates when work will finish. Without a valid forecast the line disappears. An issue alert can still appear there. See the [board filter checks](../../deploy/tests/game-board.ts) and [forecast checks](../../deploy/tests/eta-compact-seen.ts).
+
+To keep opening fast, Ichor [loads open quests and recent finished quests first](../../src/quest-window.ts) and omits auto-generated proof text rows from the initial feed. Older finished quests (with their tasks, notes and attachments) load on demand through [the older-quests order](../../src/orders/quests-older.ts) when you tap **Load older quests** / **Load older relics** in Quests, Trophies or History, or when you open a direct link to an older quest. See [the lazy-loading checks](../../deploy/tests/store-lazy-window.ts).
 
 ## List warnings and server availability
 
@@ -98,7 +108,7 @@ In the Inbox, a finding, return for repair or stalled quest shows one [illustrat
 
 ## Quick actions
 
-Right-click a quest to open it, view proof or copy its link. [Actions](../../src/web/game/context-menu.tsx) depend on the item and your access. Hold a quest or navigation item on a phone, or press Shift+F10 on a focused item. Enter activates the focused menu item. Shift+right-click keeps the browser menu. [Text selections and input fields](../../deploy/tests/context-menu.ts) keep their usual menus. The [icon guide](../sigils/icons.md) lists the [tested command icons](../../deploy/tests/icons.ts).
+Right-click a quest to open it, view proof or copy its link. [Actions](../../src/web/game/context-menu.tsx) depend on the item and your access. Hold a quest or navigation item on a phone, or press Shift+F10 on a focused item. Enter activates the focused menu item. Shift+right-click keeps the browser menu. [Text selections and input fields](../../deploy/tests/context-menu.ts) keep their usual menus. Overlay owners animate their own menu open and close transitions without duplicating disclosure feedback. The [icon guide](../sigils/icons.md) lists the [tested command icons](../../deploy/tests/icons.ts).
 
 ## Effects
 
@@ -118,7 +128,11 @@ Under Settings → **Look and sound**, choose **Strength of effects** on this de
 
 [Sounds](../../src/web/effects/sound.ts) are independent of visual strength and off by default. The first delivery offers sound once. Enable **Sounds** and adjust **Loudness** on this device for short cues timed to the action. With reduced motion, ongoing labels and enabled captions stay readable without movement. Choose **Show effects anyway** to override that [device preference](../../src/web/effects/prefs.ts) in Ichor or **Follow my device again** to restore it.
 
-To preview the catalogue, open Settings → **Look and sound** → **All effects** → **See and play all effects** (`#settings/effects`). The [Effects page](../../src/web/game/effects-page.tsx) lists every moment in the [catalogue](../../src/web/effects/catalogue.ts), every answer to a tap and everything that moves, with what each tells, where it is met and today's real counts. Selecting a motion replaces the preview on the page. A real quest update keeps priority. **Play all** runs them in order without changing a quest or counting as met. See the [effects page check](../../deploy/tests/effects-page.ts) and the [caption browser check](../../deploy/tests/effect-caption-page.ts).
+Open Settings → **Look and sound** → **All effects** → **See and play all effects** (`#settings/effects`). On the [Effects page](../../src/web/game/effects-page.tsx), tap any of the nine **Contextual scenes** to see it on a sample quest row, quest detail or God chat card. The [catalogue](../../src/web/effects/catalogue.ts) also lets you try individual moments, answers to a tap and motion on the pages. **Play all** runs the nine scenes first, then every moment. Choose another sample to replace playback or **Stop** to end the sequence. Leaving the page, hiding the tab or receiving a real quest update interrupts playback.
+
+If **None** or reduced motion prevents movement, the page explains why. Previewing keeps your settings. Choose **Show effects anyway** to override reduced motion. Turn on **Sound** to hear cues after a tap. Samples leave your quests, Inbox, notifications, delivery receipts and today's counts unchanged. See the [scene playback check](../../deploy/tests/impact-preview-page.ts), [effects page check](../../deploy/tests/effects-page.ts) and [caption browser check](../../deploy/tests/effect-caption-page.ts).
+
+Shared disclosures, toggles and local save outcomes use [committed control-state feedback](../../src/web/effects/control-state.ts), installed once from [the shared kit](../../src/web/game/kit.tsx). It plays only after a real committed change, captures collapsing disclosures before removal, and keeps preview samples, routed selections and menu owners separate. Settings rows use the existing [Keeper state](../../src/web/settings/row.tsx) and kit toasts use their supplied tone and identity to distinguish pending, confirmed **Saved**, device-only saves, waiting, lost storage, rejections, retries and neutral notices without inferring success from a click, timeout or idle state. Labels, values, announcements, Undo, retry, drafts and storage behavior stay intact. See the [control feedback browser checks](../../deploy/tests/control-feedback-page.ts).
 
 ## Search for quests
 
@@ -136,6 +150,12 @@ While offline, results can be incomplete. Leave Search open and it checks again 
 See the [Search panel](../../src/web/game/search.tsx), [filter checks](../../deploy/tests/search-filter-panel.ts) and [phone keyboard check](../../deploy/tests/webkit-search-keyboard.ts).
 
 ## Settings and links
+
+As the global owner, open the workspace you want, then choose **Settings → God’s folder**. It’s on the main Settings screen and no longer has a separate menu shortcut. You can also search Settings for “local files” or “shared library”. Under **Local files**, choose **Open files** to see that God’s private files. For shared instructions, skills and plans, choose **Open shared library** when a repository is connected.
+
+**Back** from a shared file’s history returns to the file, then to the list. From the folder’s top level, **Back** returns to the Settings page you came from. Existing bookmarks such as `#folder`, `#folder/local` and `#folder/god%2FINSTRUCTIONS.md` still open directly. A bookmark grants no access and doesn’t add a Settings visit to your history.
+
+See [waiting changes and draft recovery](automation.md#which-instructions-apply), the [Settings tab](../../src/web/settings/tabs/folder.tsx), [folder navigation](../../src/web/folder.tsx) and [browser checks](../../deploy/tests/folder-settings-page.ts).
 
 Use workspace setup for the name, repository, people, models, servers and release policy of one God. Global Settings covers the account, notifications, appearance, sound, voice and fleet. Open **Teach models** directly in Settings. Look under **More settings** (or **Look and sound**) for [effect preferences](../../src/web/effects/prefs.ts) and [controls](../../src/web/game/effects-controls.tsx): choose effect strength (**None**, **Calm**, **Strong**, **Wild**), sound and loudness per device. When your phone or computer requests reduced motion, Ichor stops movement and shows still status pictures unless you choose **Show effects anyway** for Ichor on that device. Open [the Effects page](../../src/web/game/effects-page.tsx) to preview every moment, tap answer and motion cue on demand without changing live counts, verified by [the Effects page check](../../deploy/tests/effects-page.ts) and [effects performance check](../../deploy/tests/effects-fast.ts). With sound enabled, [action cues vary](../../deploy/tests/sound-variety.ts) slightly with each tap. [Switching Gods](../../deploy/tests/sound-gods.ts) by touch or Alt and a number plays a short bell. Use Back to return to the previous screen. Search settings by purpose. See [settings checks](../../deploy/tests/settings-priority.ts). Wait for the server to confirm **Saved** before relying on a change. The owner can put a God to rest and find it under Archive.
 

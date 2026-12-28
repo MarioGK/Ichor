@@ -48,7 +48,7 @@ export function pickupHold(q: Kept, t: KeptTask): Wait | undefined {
   if (![count, prior].every(n => Number.isSafeInteger(n) && n >= 0) ||
     count + prior >= 3 && (count > 0 || prior > 3 || t.providerRecovery?.phase !== "waiting" || !t.providerRecovery.token))
   return { wait: stopped, cause: "owner", owner: true }
-  if (count && repairs?.pickup && repairs.pickup.retryAt > Date.now())
+  if ((count > 0 || repairs?.key === attemptKey(q, t)) && repairs?.pickup && repairs.pickup.retryAt > Date.now())
     return { wait: repairs.pickup.why, cause: "room" }
 }
 
@@ -173,12 +173,16 @@ export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: st
   const from = lines.find(line => line.startsWith("@from "))?.slice(6)
   if (!from || !commit(from) || (required && !sameGitObjectFormat(required, from)) || lines.length !== (conflict ? 2 : 1))
     return failed("The saved work did not have a verified pickup commit.")
-  if (repair) {
-    if (conflict || from !== required || !await repairPickup(p, q, t, branch))
+  if (repair || old.siblingMerge) {
+    if (conflict || from !== required)
       return failed("The pickup does not match the verified quest and repair commits.")
-    if (!current()) return changed
-    const hold = await recheck()
-    if (hold || !current()) return hold ?? changed
+    if (repair) {
+      if (!await repairPickup(p, q, t, branch))
+        return failed("The pickup does not match the verified quest and repair commits.")
+      if (!current()) return changed
+      const hold = await recheck()
+      if (hold || !current()) return hold ?? changed
+    }
   }
   return { base: "origin/" + NEW, parked: true, conflict }
 }

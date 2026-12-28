@@ -592,7 +592,7 @@ export function detailSceneByIndex(
   }
 
   const angelArt = index === 3 ? getAngelImage() : null
-  const startPct = index === 5 ? (readProgressPercent(root) ?? 100) : 0
+  const startPct = index === 5 ? ((detail.sample && detail.impact?.fromPct) ?? readProgressPercent(root) ?? 100) : 0
   const timing = DETAIL_IMPACT_TIMING[index]
 
   const offscreenNotice =
@@ -611,7 +611,7 @@ export function detailSceneByIndex(
       resetFrame()
       if (t <= 0 || t >= 1 || clip.width <= 0 || clip.height <= 0) return
 
-      const currentRoot = liveRoot(root, detail.questId)
+      const currentRoot = liveRoot(root, detail.sample ? undefined : detail.questId)
       if (!currentRoot) return
 
       const at = (a: number, b: number) => phase(t, a, b)
