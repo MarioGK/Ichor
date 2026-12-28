@@ -15,7 +15,7 @@ import { Gate, NoGod, NotFound, Notices, Share, Welcome } from "./game/gate.tsx"
 import { Button, TipAnnouncer, ToastStack } from "./game/kit.tsx"
 import { later, loadRest, quiet } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
-import { usePageGlide } from "./game/pages.ts"
+import { useRouteMotion } from "./game/route-motion.ts"
 import { RejectQuestHost } from "./game/reject-quest.tsx"
 import { RetryPreviewLazyHost } from "./game/retry-preview-host.tsx"
 import { SearchHost } from "./game/search-host.tsx"
@@ -314,7 +314,21 @@ function App() {
   )
   const redirectingNoteToQuest = !!historyNoteDest && !!project && !historyNoteDest.startsWith(`w/${project.id}/history`)
 
-  usePageGlide({ page: seen ? page : "", view, id, tab: route.at === "settings" ? route.id : route.view, quest: route.quest })
+  const appRef = useRef<HTMLDivElement>(null)
+  useRouteMotion({
+    rootRef: appRef,
+    seen,
+    pending: switching || route !== viewRoute,
+    redirecting: redirectingNoteToQuest,
+    waitingNew,
+    missing,
+    route: viewRoute,
+    activeRoute,
+    page,
+    view,
+    project,
+    wide,
+  })
   // Native shares arrive at the root. Restore only a workspace this account can still open.
   useEffect(() => {
     if (!seen || route.at !== "home" || !project || where()) return
@@ -380,7 +394,7 @@ function App() {
 
   return <>
   <NoticesHost />
-  <div key={me?.id} className="app" data-page={page} data-view={view} data-pending={switching || route !== viewRoute || undefined}>
+  <div ref={appRef} key={me?.id} className="app" data-page={page} data-view={view} data-pending={switching || route !== viewRoute || undefined}>
     <Menu route={route} current={page === "chat" || page === "setup" || page === "history" ? id : undefined} />
     {mainContent}
     {showBoard && !waitingNew && <aside aria-label="Quest board">

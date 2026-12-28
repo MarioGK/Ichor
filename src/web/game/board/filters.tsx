@@ -4,6 +4,7 @@
  */
 import type { ReactNode, RefObject } from "react"
 import { feel } from "../../effects/feel.ts"
+import { switchFeedback } from "../local-view-motion.ts"
 import { Icon } from "../../ui.tsx"
 import { Button, CountUp, Glyph, Tip, type Tone } from "../kit.tsx"
 import type { BoardTelemetry, StateFilter } from "./model.ts"
@@ -188,8 +189,9 @@ export function BoardCommandHead({
               data-group={t.id}
               aria-pressed={stateFilter === t.id}
               onClick={() => {
-                feel("switch")
-                onStateFilter(stateFilter === t.id && t.id !== "all" ? "all" : t.id)
+                const next = stateFilter === t.id && t.id !== "all" ? "all" : t.id
+                if (next !== stateFilter) switchFeedback()
+                onStateFilter(next)
               }}
             >
               <span>{t.label}</span>

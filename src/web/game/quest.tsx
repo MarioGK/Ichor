@@ -60,6 +60,7 @@ import { modelFromMove, questGlance } from "./glance.ts"
 export { GoLiveCard } from "./golive.tsx"
 import { Button, Empty, formatMs, Glyph, pushToast, useClock, useSlowClock } from "./kit.tsx"
 import { later } from "./later.tsx"
+import { resolveTabPanel, switchFeedback, useLocalViewMotion } from "./local-view-motion.ts"
 import { questNotes } from "./notes.tsx"
 import { QuestChat, questChatHref } from "./quest-chat.tsx"
 import { useJumpSeq } from "./search-state.ts"
@@ -110,6 +111,7 @@ export function QuestPageView({
   const tabRefs = useRef<Partial<Record<QuestTab, HTMLButtonElement | null>>>({})
   const reportFolds = useRef<ReportFolds>(new Map())
   const tabBaseId = useId()
+  const panelId = `${tabBaseId}-panel`
   const [isPending, startTransition] = useTransition()
   const scopeName = project?.name ?? ""
   const goBack = onBack ?? (() => go(backTo))
@@ -171,6 +173,20 @@ export function QuestPageView({
     if (target === "chat") setChatOpen(true)
     else if (target) setChatOpen(false)
   }, [canQuestChat, target, jumpSeq, q?.id])
+
+  useLocalViewMotion({
+    scope: `quest-tabs:${effectiveQuestId}`,
+    key: activeTab,
+    order: tabs.map(t => t.id),
+    selected: () => tabRefs.current[activeTab] ?? null,
+    content: () => {
+      const selectedBtn = tabRefs.current[activeTab] ?? null
+      const doc = selectedBtn?.ownerDocument ?? mainRef.current?.ownerDocument
+      const explicit = doc ? doc.getElementById(panelId) : null
+      return resolveTabPanel(selectedBtn?.closest<HTMLElement>('[role="tablist"]') ?? null, selectedBtn, explicit)
+    },
+    enabled: !!q && !guest && !(canQuestChat && chatOpen),
+  })
 
   useEffect(() => { setPendingAdditions([]) }, [q?.id])
   useEffect(() => { if (!planTouched && q?.state === "asking") setPlanOpen(true) }, [q?.state, planTouched])
@@ -367,6 +383,8 @@ export function QuestPageView({
   )
 
   const switchTab = (next: QuestTab) => {
+    if (next === activeTab) return
+    switchFeedback()
     startTransition(() => {
       setLocalTab(next)
       if (next === "quest") navigate(questHref(here, q.id))
@@ -388,7 +406,6 @@ export function QuestPageView({
     tabRefs.current[nextTab]?.focus()
   }
 
-  const panelId = `${tabBaseId}-panel`
   const activeTabId = `${tabBaseId}-tab-${activeTab}`
   const tabsBar = !guest && (
     <QuestTabsBar tabs={tabs} activeTab={activeTab} tabBaseId={tabBaseId} panelId={panelId} tabRefs={tabRefs}

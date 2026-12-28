@@ -19,7 +19,7 @@ export type ResultMapping = {
 
 const SAMPLE_SKIP = ".fx-lists, .fx-go, .fx-preview, .fx-row, [data-fx-sample], [data-sample]"
 const MENU_SKIP = '[role="menu"], [role="menuitem"], [role="menubar"], [role="menuitemcheckbox"], [role="menuitemradio"], .context-menu, [aria-haspopup="menu"], [aria-haspopup="dialog"], [aria-haspopup="listbox"]'
-const ROUTE_SKIP = 'a[href], [role="link"], [role="tab"], [aria-current], [data-nav], [data-god]'
+const ROUTE_SKIP = 'a[href], [role="link"], [role="tab"], [aria-current], [data-nav], [data-god], .gb-state-tabs, .chg-seg'
 const CONTROL_MATCH = 'summary, [aria-expanded], input[type="checkbox"], input[type="radio"], [role="switch"], [role="checkbox"], [role="radio"], [aria-pressed]'
 const DISCLOSURE_ATTRS = ["aria-expanded", "open"]
 const TOGGLE_ATTRS = ["aria-checked", "aria-pressed", "checked"]

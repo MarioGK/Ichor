@@ -5,13 +5,35 @@ import { Router, type BaseLocationHook, type RouterProps } from "wouter"
 import { isPage, within, words, workspaceDestination } from "../address.ts"
 import { settingsEntry } from "./settings/origin.ts"
 import { routeSound } from "./effects/feel.ts"
+import { recordTraversal } from "./effects/route-direction.ts"
 import { liveSnapshot, onLive } from "./live.ts"
+export { routeDirection } from "./effects/route-direction.ts"
 
 const browser = typeof document !== "undefined" && typeof location !== "undefined" && typeof history !== "undefined"
 /** The present inner address, the browser's address that it was read from, and whether all of it is known. */
 let at = "", from: string | undefined, sure = false
 /** The browser's address that the page was told of last. What comes from the server in between may have read a newer one already. */
 let told = browser ? location.href : ""
+
+// Navigation entries distinguish even A → B → A. Older WebKit needs a position
+// on our own entries. Leave foreign state and same-address overlay pushes alone.
+const entryIndex = () => typeof window === "undefined" ? undefined : (window as Window & { navigation?: { currentEntry?: { index: number } } }).navigation?.currentEntry?.index
+const position = () => entryIndex() ?? (Number.isSafeInteger(history.state?.ichorPosition) ? history.state.ichorPosition as number : undefined)
+let cursor = browser ? position() ?? 0 : 0
+
+function writeAddress(url: string, instead: boolean, entry: Record<string, unknown>) {
+  const native = entryIndex() !== undefined
+  const state = history.state
+  const plain = state == null || Object.getPrototypeOf(state) === Object.prototype
+  if (!native && !instead && plain && position() === undefined) {
+    try { history.replaceState({ ...state, ichorPosition: cursor }, "") } catch {}
+  }
+  if (!native) entry.ichorPosition = instead ? cursor : cursor + 1
+  if (instead) history.replaceState(plain ? entry : state, "", url)
+  else history.pushState(Object.keys(entry).length ? entry : null, "", url)
+  cursor = position() ?? cursor
+  recordTraversal("", "", 0)
+}
 
 /** The inner address of any link to Ichor. */
 export function innerOf(address: string): string {
@@ -53,9 +75,8 @@ export function go(to: string, instead = false) {
   if (to === previous && sure) return tidy()
   // A place without words, such as a workspace that was made a moment ago, gets them as soon as they are known.
   const url = to ? inWords(to) ?? `/#${to}` : "/"
-  const state = settingsEntry(previous, to, instead)
-  if (instead) history.replaceState(state, "", url)
-  else { history.pushState(state, "", url); routeSound(previous, to) }
+  writeAddress(url, instead, settingsEntry(previous, to, instead))
+  if (!instead) routeSound(previous, to)
   at = to; from = location.href; sure = true
   tell()
 }
@@ -142,6 +163,12 @@ if (browser) {
   addEventListener("hashchange", () => { tidy(); told = location.href }, true)
   // Back and forward between two addresses in words. With a "#" the browser says so itself.
   addEventListener("popstate", () => {
+    const next = position()
+    if (location.href !== told) {
+      const previous = at
+      recordTraversal(previous, where(), next === undefined ? 0 : next - cursor)
+    }
+    if (next !== undefined) cursor = next
     if (location.href.includes("#") || location.href === told) return
     tell()
   }, true)

@@ -5,6 +5,7 @@ import { useCallback, type RefObject } from "react"
 import type { Quest } from "../../../types.ts"
 import { feel } from "../../effects/feel.ts"
 import { reducedMotion } from "../../effects/prefs.ts"
+import { switchFeedback } from "../local-view-motion.ts"
 import { useKeys } from "../kit.tsx"
 import type { StateFilter } from "./model.ts"
 
@@ -59,10 +60,10 @@ export function useBoardKeys({
       },
     },
     { key: "f", label: "Filter quests", group: "Board", run: () => { searchInputRef.current?.focus() } },
-    { key: "1", label: "Show all quests", group: "Filters", run: () => { feel("switch"); switchStateFilter("all") } },
-    { key: "2", label: "Filter: Needs you", group: "Filters", run: () => { feel("switch"); switchStateFilter("you") } },
-    { key: "3", label: "Filter: Running", group: "Filters", run: () => { feel("switch"); switchStateFilter("run") } },
-    { key: "4", label: "Filter: Waiting", group: "Filters", run: () => { feel("switch"); switchStateFilter("wait") } },
-    { key: "5", label: "Filter: Done", group: "Filters", run: () => { feel("switch"); switchStateFilter("done") } },
+    { key: "1", label: "Show all quests", group: "Filters", run: () => { switchFeedback(); switchStateFilter("all") } },
+    { key: "2", label: "Filter: Needs you", group: "Filters", run: () => { switchFeedback(); switchStateFilter("you") } },
+    { key: "3", label: "Filter: Running", group: "Filters", run: () => { switchFeedback(); switchStateFilter("run") } },
+    { key: "4", label: "Filter: Waiting", group: "Filters", run: () => { switchFeedback(); switchStateFilter("wait") } },
+    { key: "5", label: "Filter: Done", group: "Filters", run: () => { switchFeedback(); switchStateFilter("done") } },
   ], enabled)
 }

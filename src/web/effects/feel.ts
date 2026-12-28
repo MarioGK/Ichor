@@ -195,7 +195,7 @@ export function feel(
   if (click && !opts?.sample) {
     if (!click.handled || kind === "arm" || (kind === "send" && click.visual === "press")) {
       click.visual = kind
-      click.target = opts?.el ?? click.target
+      click.target = opts?.el !== undefined ? opts.el : click.target
     }
   } else if (opts?.sample || !opts?.el?.closest(selection)) {
     answer(kind, opts?.el)
