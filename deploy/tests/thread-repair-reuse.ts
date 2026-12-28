@@ -105,3 +105,203 @@ await pass("saved")
 assert.deepEqual(checked.sort(), tasks.map(t => t.commit!).sort())
 assert.deepEqual(calls, rows.map(r => r.threadId))
 console.log("Husk 2/13 and 9/15 settled once each after all commits were saved and receipts stayed unchanged")
+
+// --- Option A1: finished [LEADER], repair-on-repair, model fallback, open-quest reuse, terminal lost, superseded ---
+const { eligibility } = await import("../../src/thread-eligibility.ts")
+const { completedRepairReuse } = await import("../../src/thread-repair-reuse.ts")
+
+const c1 = "1".repeat(40), c2 = "2".repeat(40)
+const mkBaseOpenQuest = (state: Kept["state"] = "working"): Kept => ({
+  id: "q-open", n: 200, project: p.id, title: "Open", goal: "Ship", state, round: 1, at: 1,
+  threads: [], agents: [],
+})
+
+// 1. Finished [LEADER] eligible in working and asking; protected in planning or pending state
+for (const state of ["working", "asking", "judging", "push?"] as const) {
+  const lq = mkBaseOpenQuest(state)
+  const lRun = { thread: "leader-200", branch: "ichor/q200-plan-1", server: "husk", model: "test", link: "", started: 10, ended: 20 }
+  lq.leader = lRun
+  lq.threads = [lRun.thread]
+  lq.agents = [{ ...lRun, role: "leader", state: "done" }]
+  const res = eligibility({ projects: [p], quests: [lq], tasks: [], routines: [] }, { questId: lq.id })
+  const entry = res.completions.get(lRun.thread)
+  assert.equal(entry?.finishedLeader, true, `finished leader must be eligible in ${state}`)
+  assert.equal(entry?.tag, "[Q200][LEADER]")
+  assert(!res.blocked.has(lRun.thread), `finished leader must not be blocked in ${state}`)
+}
+for (const [label, mutate] of [
+  ["planning", (lq: Kept) => { lq.state = "planning" }],
+  ["toolAsking", (lq: Kept) => { lq.leader!.toolAsking = true }],
+  ["active turn", (lq: Kept) => { lq.leader!.turn = { id: "turn-1", at: 21 } as unknown as Kept["leader"] extends infer R ? R extends { turn?: infer T } ? T : never : never }],
+  ["sending prompt", (lq: Kept) => { lq.leader!.asked = { state: "sending" } as Kept["leader"] extends infer R ? R extends { asked?: infer A } ? A : never : never }],
+  ["unset leader.ended", (lq: Kept) => { delete lq.leader!.ended }],
+  ["mismatched leader.ended", (lq: Kept) => { lq.leader!.ended = 21 }],
+  ["mismatched leader.server", (lq: Kept) => { lq.leader!.server = "other" }],
+  ["mismatched leader.branch", (lq: Kept) => { lq.leader!.branch = "ichor/q200-plan-2" }],
+] as const) {
+  const lq = mkBaseOpenQuest("asking")
+  const lRun = { thread: "leader-200", branch: "ichor/q200-plan-1", server: "husk", model: "test", link: "", started: 10, ended: 20 }
+  lq.leader = { ...lRun }
+  lq.threads = [lRun.thread]
+  lq.agents = [{ ...lRun, role: "leader", state: "done" }]
+  mutate(lq)
+  const res = eligibility({ projects: [p], quests: [lq], tasks: [], routines: [] }, { questId: lq.id })
+  assert(!res.completions.has(lRun.thread), `leader must stay protected: ${label}`)
+}
+
+// 2. Repair-on-repair thread reuse (both terminal and open) and model fallback
+const mkRepairOnRepair = (state: Kept["state"], ended?: number) => {
+  const rq: Kept = {
+    id: "q-ror", n: 201, project: p.id, title: "RoR", goal: "Fix", state, round: 1, at: 1,
+    ...(ended !== undefined && { ended }),
+    threads: ["rep-5"],
+    agents: [{ thread: "rep-5", branch: "ichor/q201-5-abcde", server: "husk", model: "orig", started: 10, ended: 40, role: "repair", n: 5, state: "done" }],
+  }
+  const rt: KeptTask[] = [
+    { id: "q-ror-5", n: 5, quest: rq.id, title: "R1", brief: "R1", state: "done", tries: 1, after: [],
+      role: "repair", together: true, commit: c1, proved: c1,
+      run: { thread: "rep-5", branch: "ichor/q201-5-abcde", server: "husk", model: "orig", link: "", started: 10, ended: 20, seen: "a", seenCount: 1 } },
+    { id: "q-ror-8", n: 8, quest: rq.id, title: "R2", brief: "R2", state: "done", tries: 1, after: [],
+      role: "repair", together: true, commit: c2, proved: c2,
+      run: { thread: "rep-5", branch: "ichor/q201-5-abcde", server: "husk", model: "fallback", link: "", started: 30, ended: 40, seen: "b", seenCount: 2 } },
+  ]
+  return { rq, rt }
+}
+{
+  const { rq, rt } = mkRepairOnRepair("delivered", 100)
+  const reuse = completedRepairReuse(rq, rt, "rep-5")
+  assert(reuse, "repair-on-repair with model fallback must qualify")
+  assert.deepEqual(reuse.commits, [c1, c2])
+  const emptyModel = structuredClone(rt)
+  emptyModel[1]!.run!.model = ""
+  assert.equal(completedRepairReuse(rq, emptyModel, "rep-5"), undefined, "empty model must be rejected")
+  const badRole = structuredClone(rq)
+  badRole.agents![0]!.role = "builder"
+  assert.equal(completedRepairReuse(badRole, rt, "rep-5"), undefined, "mismatched agent.role must be rejected")
+  const badBuilderTogether = structuredClone({ rq, rt })
+  badBuilderTogether.rq.agents![0]!.role = "builder"
+  badBuilderTogether.rt[0]!.role = "builder"
+  assert.equal(completedRepairReuse(badBuilderTogether.rq, badBuilderTogether.rt, "rep-5"), undefined, "first builder with together must be rejected")
+  // stopped terminal quest qualifies
+  const stopped = mkRepairOnRepair("stopped", 100)
+  assert(completedRepairReuse(stopped.rq, stopped.rt, "rep-5"), "stopped quest repair reuse must qualify")
+  const stopSnap = collectStoreThreads({ projects: [p], quests: [stopped.rq], tasks: stopped.rt, routines: [] })
+  assert(stopSnap.repairReuses.has("rep-5"))
+  assert(!stopSnap.blocked.has("rep-5"))
+}
+
+// 3. Open-quest completed repair reuse settles promptly without polluting terminal repairReuses
+for (const state of ["working", "judging"] as const) {
+  const { rq, rt } = mkRepairOnRepair(state)
+  for (const order of [rt, [...rt].reverse()]) {
+    const snap = collectStoreThreads({ projects: [p], quests: [rq], tasks: order, routines: [] }, { questId: rq.id })
+    assert(!snap.blocked.has("rep-5"), `open-quest repair reuse must not be blocked in ${state}`)
+    assert.equal(snap.repairReuses.size, 0, "open-quest repair reuse must NOT pollute terminal repairReuses")
+    const entry = snap.completions.get("rep-5")
+    assert.equal(entry?.reusedRepair, true)
+    assert.equal(entry?.tag, "[Q201][T5][REPAIR]")
+    assert.equal(entry?.task, "q-ror-8")
+    assert.equal(entry?.commit, c2)
+    assert.equal(entry?.ended, 40)
+  }
+  // without lifecycle, open-quest reuse stays blocked
+  const nonLife = collectStoreThreads({ projects: [p], quests: [rq], tasks: rt, routines: [] })
+  assert(nonLife.blocked.has("rep-5"))
+  assert(!nonLife.completions.has("rep-5"))
+}
+{
+  // builder + repair reuse on open quest uses original [BUILDER] tag
+  const { rq, rt } = mkRepairOnRepair("working")
+  rq.agents![0]!.role = "builder"
+  rt[0]!.role = "builder"
+  delete rt[0]!.together
+  const snap = collectStoreThreads({ projects: [p], quests: [rq], tasks: rt, routines: [] }, { questId: rq.id })
+  assert.equal(snap.completions.get("rep-5")?.tag, "[Q201][T5][BUILDER]")
+  assert.equal(snap.completions.get("rep-5")?.reusedRepair, true)
+  // blocked in asking
+  const asking = { ...rq, state: "asking" as const }
+  const askSnap = collectStoreThreads({ projects: [p], quests: [asking], tasks: rt, routines: [] }, { questId: rq.id })
+  assert(!askSnap.completions.has("rep-5"))
+  // blocked when latest peer is retrying / parked / active
+  for (const mutate of [
+    (x: KeptTask[]) => { x[1]!.retryRun = true },
+    (x: KeptTask[]) => { x[1]!.parked = { thread: "rep-5" } },
+    (x: KeptTask[]) => { x[1]!.run!.toolAsking = true },
+    (x: KeptTask[]) => { delete x[1]!.run!.ended },
+  ]) {
+    const copy = structuredClone(rt)
+    mutate(copy)
+    const bad = collectStoreThreads({ projects: [p], quests: [rq], tasks: copy, routines: [] }, { questId: rq.id })
+    assert(!bad.completions.has("rep-5"))
+    assert(bad.blocked.has("rep-5"))
+  }
+}
+
+// 4. Terminal quest with ended lost agent / lostTasks is not permanently blocked
+for (const state of ["delivered", "stopped"] as const) {
+  const tq: Kept = {
+    id: "q-lost-" + state, n: 202, project: p.id, title: "Lost", goal: "End", state, round: 1, at: 1, ended: 100,
+    threads: ["lost-a", "lost-t"],
+    agents: [{ thread: "lost-a", branch: "ichor/q202-1-abcde", server: "husk", model: "test", started: 10, ended: 20, role: "builder", n: 1, state: "lost" }],
+    lostTasks: [{ n: 2, title: "Gone", run: { thread: "lost-t", branch: "ichor/q202-2-abcde", server: "husk", model: "test", link: "", started: 10, ended: 25 } } as unknown as NonNullable<Kept["lostTasks"]>[number]],
+  }
+  const snap = eligibility({ projects: [p], quests: [tq], tasks: [], routines: [] })
+  assert(!snap.blocked.has("lost-a"), `ended lost agent on ${state} must not block`)
+  assert(!snap.blocked.has("lost-t"), `ended lostTask on ${state} must not block`)
+  // non-ended still blocked
+  tq.agents![0]!.ended = undefined
+  tq.lostTasks![0]!.run!.ended = undefined
+  const blockedSnap = eligibility({ projects: [p], quests: [tq], tasks: [], routines: [] })
+  assert(blockedSnap.blocked.has("lost-a"), `non-ended lost agent on ${state} must block`)
+  assert(blockedSnap.blocked.has("lost-t"), `non-ended lostTask on ${state} must block`)
+}
+{
+  const oq = mkBaseOpenQuest("working")
+  oq.threads = ["lost-a", "lost-t"]
+  oq.agents = [{ thread: "lost-a", branch: "ichor/q200-1-abcde", server: "husk", model: "test", started: 10, ended: 20, role: "builder", n: 1, state: "lost" }]
+  oq.lostTasks = [{ n: 2, title: "Gone", run: { thread: "lost-t", branch: "ichor/q200-2-abcde", server: "husk", model: "test", link: "", started: 10, ended: 25 } } as unknown as NonNullable<Kept["lostTasks"]>[number]]
+  const snap = eligibility({ projects: [p], quests: [oq], tasks: [], routines: [] })
+  assert(snap.blocked.has("lost-a"), "open quest lost agent must still block")
+  assert(snap.blocked.has("lost-t"), "open quest lostTask must still block")
+}
+
+// 5. Superseded/replaced failed task thread on open quest
+{
+  const sq = mkBaseOpenQuest("working")
+  const oldRun = { thread: "old-7", branch: "ichor/q200-7-oldbr", server: "husk", model: "test", link: "", started: 10, ended: 20 }
+  const curRun = { thread: "cur-7", branch: "ichor/q200-7-newbr", server: "husk", model: "test", link: "", started: 30 }
+  sq.threads = [oldRun.thread, curRun.thread]
+  sq.agents = [
+    { ...oldRun, role: "builder", n: 7, state: "failed" },
+    { ...curRun, role: "builder", n: 7, state: "running" },
+  ]
+  const curTask: KeptTask = { id: "q-open-7", n: 7, quest: sq.id, title: "T7", brief: "T7", state: "running", tries: 2, after: [], role: "builder", run: curRun }
+  const snap = eligibility({ projects: [p], quests: [sq], tasks: [curTask], routines: [] }, { questId: sq.id })
+  assert(!snap.blocked.has("old-7"), "superseded failed thread must not be blocked")
+  assert.equal(snap.completions.get("old-7")?.tag, "[Q200][T7][BUILDER]")
+  assert(snap.blocked.has("cur-7"), "active replacement must stay blocked")
+
+  // Blocked if task has retry/parked/failedRepair/workerStart
+  for (const mutate of [
+    (t: KeptTask) => { t.retryRun = true },
+    (t: KeptTask) => { t.parked = { thread: "other-p" } },
+    (t: KeptTask) => { t.workerStart = { branch: "ichor/q200-7-next" } as KeptTask["workerStart"] },
+    (t: KeptTask) => { t.failedRepair = {} as KeptTask["failedRepair"] },
+  ]) {
+    const tCopy = structuredClone(curTask)
+    mutate(tCopy)
+    const bad = eligibility({ projects: [p], quests: [sq], tasks: [tCopy], routines: [] }, { questId: sq.id })
+    assert(bad.blocked.has("old-7") && !bad.completions.has("old-7"))
+  }
+
+  // Blocked if open question references old-7
+  const qWithQ: Kept = { ...sq, questions: [{ id: "ask", n: 1, who: "task", task: 7, thread: "old-7", server: "husk", at: 1, parts: [], about: "other", kind: "asked", secret: false, state: "open" }] }
+  const qSnap = eligibility({ projects: [p], quests: [qWithQ], tasks: [curTask], routines: [] }, { questId: sq.id })
+  assert(qSnap.blocked.has("old-7") && !qSnap.completions.has("old-7"))
+
+  // Blocked in asking state
+  const askSnap = eligibility({ projects: [p], quests: [{ ...sq, state: "asking" }], tasks: [curTask], routines: [] }, { questId: sq.id })
+  assert(askSnap.blocked.has("old-7") && !askSnap.completions.has("old-7"))
+}
+
+console.log("Option A1 eligibility and repair reuse tests passed")
