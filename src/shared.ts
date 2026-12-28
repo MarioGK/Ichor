@@ -26,6 +26,7 @@ import { matchesProof } from "./proof-passages.ts"
 import { matchesTimeline } from "./quest-timeline.ts"
 import { noteTarget } from "./question-target.ts"
 import { snippet } from "./reply.ts"
+import { questionVersion } from "./question-version.ts"
 import { hide } from "./secret.ts"
 import { all, get, listen, newId } from "./store.ts"
 import { kinds } from "./schema.ts"
@@ -295,7 +296,7 @@ const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 /** Whether a text calls somebody by @name. */
 export const names = (text: string, name: string) => new RegExp(`(^|[\\s(,:;])@${literal(name)}(?![\\p{L}\\p{N}_-])`, "iu").test(text)
 
-export type ReplyInput = { message: string; quest?: undefined } | { quest: string; message?: undefined }
+export type ReplyInput = { message: string; version?: string; quest?: undefined } | { quest: string; message?: undefined }
 export type CiteInput = {
   message?: string
   quest?: string
@@ -339,6 +340,8 @@ export function resolveReply(me: Me, input: ReplyInput | undefined, project: str
   if (!input) return undefined
   const t = resolveTarget(me, input, project, BAD_REPLY, questChat)
   if (t.kind === "message") {
+    if (input.message && input.version !== undefined && (!t.visible.asks || t.visible.from !== "god"
+      || input.version !== questionVersion(me.owner ? forOwner("message", t.message, me.id) : t.visible))) throw new Error(BAD_REPLY)
     return {
       message: t.message.id,
       ...(t.questId && { quest: t.questId }),

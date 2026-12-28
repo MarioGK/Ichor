@@ -61,9 +61,9 @@ export const vEmail = v.pipe(v.string("That is no email address."), v.transform(
 
 const vReplyId = vMatch(REPLY_ID, shared.BAD_REPLY)
 export const vReplyTarget: v.BaseSchema<unknown, shared.ReplyInput, v.BaseIssue<unknown>> = v.pipe(
-  v.object({ message: v.optional(vReplyId), quest: v.optional(vReplyId) }, shared.BAD_REPLY),
+  v.object({ message: v.optional(vReplyId), quest: v.optional(vReplyId), version: v.optional(v.pipe(v.string(), v.maxLength(64))) }, shared.BAD_REPLY),
   v.check(r => (r.message !== undefined) !== (r.quest !== undefined), shared.BAD_REPLY),
-  v.transform((r): shared.ReplyInput => r.message !== undefined ? { message: r.message } : { quest: r.quest! }),
+  v.transform((r): shared.ReplyInput => r.message !== undefined ? { message: r.message, ...(r.version !== undefined && { version: r.version }) } : { quest: r.quest! }),
 )
 
 export const vCiteChange: v.BaseSchema<unknown, NonNullable<shared.CiteInput["change"]>, v.BaseIssue<unknown>> = v.pipe(
