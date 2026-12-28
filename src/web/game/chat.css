@@ -1302,6 +1302,56 @@ a .gchat-qtitle-text {
   gap: var(--space-1);
 }
 
+.gchat-qcard-context .gchat-plan-preview,
+.gchat-qcard-context .gchat-plan-full {
+  margin: 0;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.gchat-qcard-context .gchat-plan-details {
+  min-width: 0;
+}
+
+.gchat-qcard-context .gchat-plan-summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  max-width: 100%;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--gold-border);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  color: var(--gold);
+  font-size: var(--size-2);
+  font-weight: 660;
+  line-height: 1.2;
+  cursor: pointer;
+  list-style: none;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.gchat-qcard-context .gchat-plan-summary::-webkit-details-marker {
+  display: none;
+}
+
+.gchat-qcard-context .gchat-plan-summary:hover {
+  border-color: var(--gold);
+  color: var(--text);
+}
+
+.gchat-qcard-context .gchat-plan-summary:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.gchat-qcard-context .gchat-plan-details[open] > .gchat-plan-full {
+  margin-top: var(--space-2);
+}
+
 .gchat-qcard-actions {
   display: flex;
   flex-wrap: wrap;
