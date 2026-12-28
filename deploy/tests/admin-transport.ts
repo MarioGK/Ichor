@@ -117,6 +117,24 @@ try {
   assert.equal(snapshot!.history[0]?.status, "verified")
   assert.equal(snapshot!.history[0]?.id, first.last().result.operationId)
   assert.deepEqual(snapshot!.confirmations, [])
+  // A competing workspace save consumes the stale review without a journal row.
+  await first.request(preview)
+  const staleId = first.last().result.previewId
+  assert.ok(staleId)
+  assert.ok(receiveAdmin(phone, first.frames.at(-1)!))
+  const current = store.get("project", project)!
+  store.save("project", { ...current, name: "Renamed" })
+  const stale = sendAdmin({ kind: "confirm", id: staleId, previewId: staleId, revision: staleId })
+  const staleCommand = JSON.parse(outgoing.at(-1)!).admin
+  assert.equal(staleCommand.previewId, staleId)
+  await first.request(staleCommand)
+  assert.equal(first.last().result.status, "blocked")
+  assert.ok(receiveAdmin(phone, first.frames.at(-1)!))
+  assert.equal((await stale).ok, false)
+  assert.deepEqual(snapshot!.confirmations, [])
+  assert.equal(snapshot!.history[0]?.status, "failed")
+  assert.equal(snapshot!.history[0]?.id, staleCommand.requestId)
+  assert.deepEqual(JSON.parse(outgoing.at(-1)!).admin, staleCommand)
   stop()
   adminDisconnected(phone)
   assert.equal(store.get("project", project)?.fallback, "auto")

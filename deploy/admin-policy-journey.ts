@@ -98,8 +98,10 @@ function instrument(src: string, effect: Effect) {
           void godStep(get("project", "lagoon"))
         }, 250)
       }
-      spyOn(catalog, "modelList").mockImplementation(() => ({
-        at: Date.now(), servers: [{ id: "gamma", at: Date.now(), goodAt: Date.now(), ok: true, more: 0 }],
+      // Both sides of a preview share a clock. A later wall-clock reading
+      // can look like future evidence halfway through the same projection.
+      spyOn(catalog, "modelList").mockImplementation((at = Date.now()) => ({
+        at, servers: [{ id: "gamma", at, goodAt: at, ok: true, more: 0 }],
         models: ${JSON.stringify([source, target, god])}.map(key => ({
           key, name: key, maker: "Fixture", levels: [], star: false,
           servers: [{ id: "gamma", listed: true, can: true, levels: [] }],
@@ -452,6 +454,7 @@ async function observations(f: Fixture, exhausted: boolean) {
 async function autonomous(f: Fixture, effect: Effect) {
   const before = f.saved()
   const original = f.ts.privateRows("admin_intent").length
+  const priorReceipts = f.ts.privateRows("admin_receipt").length
   const untouched = () => {
     assert.deepEqual(f.saved(), before)
     assert.equal(f.events("reserve").length, 0)
@@ -550,11 +553,14 @@ async function autonomous(f: Fixture, effect: Effect) {
   once()
   assert.deepEqual(f.saved(), before)
   assert.equal(f.ts.privateRows("admin_intent").length, original + 2)
+  const receipts = f.ts.privateRows<{ phase: string }>("admin_receipt")
+  assert.equal(receipts.length, priorReceipts + 2)
+  assert.ok(receipts.every(r => r.phase === "verified"))
   const messages = JSON.stringify(f.ts.docs("message"))
   for (const secret of [f.owner, f.other, f.ts.apiKey, operationId, reservation.nonce, reservation.id])
     assert.ok(!messages.includes(secret), "Private data leaked into conversation")
   console.log(effect, "reservations", f.events("reserve").length, "settlements", f.events("settle").length,
-    "verified receipts", f.ts.privateRows("admin_receipt").length, "quests", f.ts.docs("quest").length)
+    "verified receipts", receipts.length - priorReceipts, "quests", f.ts.docs("quest").length)
 }
 
 export async function runAdminPolicyJourney(effect: Effect) {

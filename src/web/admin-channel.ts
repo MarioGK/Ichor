@@ -187,10 +187,11 @@ export const subscribeAdmin: AdminSubscribe = (listener, scope) => {
     } else if (event.kind === "result") {
       const r = event.result
       const next = confirmation(r, actor, project)
-      const item = receipt(r, actor, project)
-      // A verified receipt carries only the operation ID.
-      // Retire that exact confirmation with its receipt, before history refreshes.
-      const confirmed = finish && r.status === "verified" ? pending?.confirmId : undefined
+      // The server consumes the preview even when a stale Confirm is blocked.
+      // That refusal has no journal entry for a history refresh to recover.
+      const confirmed = finish && !next.length ? pending?.confirmId : undefined
+      const refused = !!confirmed && r.status === "blocked"
+      const item = receipt(refused ? { ...r, requestId: event.requestId } : r, actor, project)
       state = { ...state, authorized: true, connected: true, actorId: actor, workspaceId: project,
         confirmations: [...next, ...state.confirmations.filter(c => c.id !== r.previewId && c.id !== confirmed)],
         history: next.length ? state.history : [item, ...state.history.filter(h => h.id !== item.id)] }
@@ -199,7 +200,7 @@ export const subscribeAdmin: AdminSubscribe = (listener, scope) => {
       finish?.(next.length ? { ok: true, status: "pending_confirmation", message: "Review the change before confirming." }
         : r.status === "verified" || r.status === "cancelled" ? { ok: true }
         : { ok: false, why: r.reason || lost.why })
-      if (finish && !next.length) refresh()
+      if (finish && !next.length && !refused) refresh()
     } else finish?.(lost)
     listener(state)
   })
