@@ -1,10 +1,10 @@
-/** Exercise the same history payload as go(), including independent entries for identical URLs. */
+/** Exercise the history written by go(), including independent entries for identical URLs. */
 import { strict as assert } from "node:assert"
 import { project } from "../made-up.ts"
 import { within, words } from "../../src/address.ts"
 import type { User } from "../../src/types.ts"
 import { useLiveStore } from "../../src/web/live.ts"
-import { folderWorkspace, settingsEntry, settingsReturn, settingsWorkspace } from "../../src/web/settings/origin.ts"
+import { go } from "../../src/web/where.ts"
 
 const owner: User = { id: "one", name: "Owner", role: "owner", email: "", at: 1 }
 const harbor = { ...project, id: "harbor", name: "Harbor" }
@@ -15,23 +15,29 @@ function signIn(me = owner, accessible = projects) {
   useLiveStore.setState({ ...snap, snap })
 }
 
-const browser = { state: null as Record<string, unknown> | null }
-const descriptor = Object.getOwnPropertyDescriptor(globalThis, "history")
-Object.defineProperty(globalThis, "history", { value: browser, configurable: true })
-let at = ""
-function arrive(address: string, state: typeof browser.state = null) {
-  at = address
-  browser.state = state
+type Entry = Record<string, unknown> | null
+const browser = {
+  state: null as Entry,
+  pushState(state: Entry) { this.state = state },
+  replaceState(state: Entry) { this.state = state },
 }
-function go(to: string, replace = false) {
-  arrive(to, settingsEntry(at, to, replace))
+const globals = { history: browser, location: new URL("https://example.test/"), HashChangeEvent: Event, dispatchEvent: () => true }
+const descriptors = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
+function arrive(address: string, state: Entry = null) {
+  go(address, true)
+  browser.state = state
 }
 
 try {
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, configurable: true })
   signIn()
   arrive("w/lantern/chat")
   go("menu")
   go("settings")
+  // Check the router before loading the readers, which didn't exist on the original revision.
+  const origin = browser.state?.ichorSettings as { workspace?: string } | undefined
+  assert.equal(origin?.workspace, "lantern", "Settings must retain the launching workspace through the menu")
+  const { folderWorkspace, settingsReturn, settingsWorkspace } = await import("../../src/web/settings/origin.ts")
   assert.equal(settingsWorkspace(), "lantern")
   const hit = "settings/folder/home"
   go(hit)
@@ -114,6 +120,9 @@ try {
   console.log("Settings origins passed for phone, desktop, history, bookmarks and access changes.")
 } finally {
   useLiveStore.setState(initial, true)
-  if (descriptor) Object.defineProperty(globalThis, "history", descriptor)
-  else Reflect.deleteProperty(globalThis, "history")
+  for (const key of Object.keys(globals)) {
+    const descriptor = descriptors.get(key)
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+    else Reflect.deleteProperty(globalThis, key)
+  }
 }
