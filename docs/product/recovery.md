@@ -38,6 +38,10 @@ See [request validation](../../src/admin/intake.ts), [execution](../../src/admin
 
 If a change is uncertain, check the setting before making another edit. Recovery can restore a missing receipt from a confirmed write and independent read-back for that operation. It never repeats the change. After three automatic checks without proof, the result stays uncertain. Undo requires the exact verified revision, even if a later edit restored the same value.
 
+**Quiet hours.** After a stale preview, lost acknowledgement, reload or disconnect, open **Settings → Notifications** in the original browser before retrying. Check that notifications and quiet hours are enabled and inspect both local times. If both are already right, leave them alone. If either differs, check for a newer edit before making a fresh request. A lost reply can follow a successful save. Another connection cannot verify the old request or use its private Undo.
+
+On the original connection, **Undo** on a verified pair restores both previous times together only if access and both revisions still match. If either changed, inspect both and restore only what you still want manually. See [device execution](../../src/admin/execute.ts), [subscription checks](../../src/push.ts), [socket checks](../../deploy/tests/god-admin-device.ts) and [paired save and recovery checks](../../deploy/tests/admin-quiet-device.ts).
+
 For a [standing policy](automation.md#standing-policies), open **History** and compare the attempt with **Models**. On restart, [reconciliation](../../src/policies/execute.ts) checks the journal without dispatching the change again. An unresolved reservation still consumes budget and blocks another attempt in the workspace. Restart discards continuity of observations but keeps the episode. Pause before Undo if you also want to stop future changes. Undo neither refunds the reservation nor resets the episode. See [interruption checks](../../deploy/tests/policy-write-guards.ts).
 
 See the [private journal](../../src/admin/journal.ts) and [restart checks](../../deploy/tests/admin-recovery.ts).

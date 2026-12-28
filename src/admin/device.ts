@@ -1,3 +1,5 @@
+import { quietReply } from "./quiet.ts"
+import type { QuietReply } from "../admin-device-protocol.ts"
 import { deviceRevision, deviceValue, pushField, type DeviceField, type DeviceReply, type DeviceRequest, type DeviceValue } from "../admin-device-protocol.ts"
 import { authorized, preferenceOrigin } from "../capabilities/access.ts"
 import { bindVerifiedPreferences, deviceIntent, entries, preferenceField } from "../capabilities/personal.ts"
@@ -13,6 +15,7 @@ const unavailable = () => new Error("Check this setting on the originating devic
 /** The socket is supplied by the authenticated transport, never by the payload. */
 export function handleDeviceReply(socket: object, input: unknown): boolean {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false
+  if ((input as QuietReply).field === "quietHours") return quietReply(socket, input as QuietReply)
   const reply = input as DeviceReply
   return typeof reply.challenge === "string" && (waiting.get(reply.challenge)?.(socket, reply) ?? false)
 }

@@ -78,6 +78,7 @@ export type Kept = Quest & {
   resetBranch?: boolean
   /** Joined commit for which quest.proofs already passed, avoiding repeated joins and proof runs. */
   provedCommit?: string
+  reviewCheckpoint?: import("./review-checkpoint.ts").ReviewCheckpoint
   /** One fresh comparison per candidate after a missing remote main ref. */
   mainProofRetry?: { commit: string; run: string }
   /** Newer main was merged into this branch before the last join. */

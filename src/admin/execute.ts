@@ -16,7 +16,8 @@ import { deviceValue } from "../admin-device-protocol.ts"
 import { beginAdmin, advanceAdmin, adminRevision, getAdmin, unchangedForUndo, permittedRecord, type AdminRecord, type AdminTarget } from "./journal.ts"
 import { workspaceReceipt, workspaceWriters } from "./workspace.ts"
 import { writers } from "./writers.ts"
-import { parseRequest, requireAdmin, validId } from "./input.ts"
+import { quietChannel } from "./quiet.ts"
+import { parseRequest, quietEndpoints, requireAdmin, validId } from "./input.ts"
 
 const unavailable = "Review the current control and your access, then request a fresh preview."
 const failure = (requestId = "", reason = unavailable): AdminResult =>
@@ -70,6 +71,8 @@ function projection(c: Context, changes: readonly Change[]) {
     // A verified saved preference can change even when its effective
     // playback or motion depends on the page. Preserve that uncertainty.
     const field = preferenceField(i.id)
+    if (quietEndpoints(changes)) return field && deviceValue(field, i.before.current) &&
+      deviceValue(field, i.after.current) && i.after.current === changes.find(x => x.id === i.id)?.value
     return changes.length === 1 && field && deviceValue(field, i.before.current) &&
       deviceValue(field, i.after.current) && i.after.current === changes[0]!.value &&
       i.before.current !== i.after.current
@@ -103,6 +106,7 @@ type Plan = {
   binding: AdminBinding
   handedOff?: ReturnType<typeof live>["who"]
   device?: Context
+  quietRevision?: string
   request: AdminRequest
   key: string
   steps: Step[]
@@ -132,7 +136,11 @@ async function prepare(binding: AdminBinding, request: AdminRequest, undoOf?: st
   // from the authenticated reader before asking Q131 for a projection.
   const deviceChange = changes.find(x => controls.get(x.id)?.scope === "device")
   const device = deviceChange ? c : undefined
-  if (deviceChange) {
+  const pair = quietEndpoints(changes) ? quietChannel(c, changes, () => current(binding, key, changes)) : undefined
+  const baseline = pair ? await pair.read() : undefined
+  if (baseline) {
+    requireAdmin(device && baseline.some((o, i) => o.value !== changes[i]!.value))
+  } else if (deviceChange) {
     const entry = controls.get(deviceChange.id)!, field = preferenceField(entry.id)
     requireAdmin(changes.length === 1 && field && deviceValue(field, deviceChange.value) &&
       authorized(c, entry, deviceChange.target, "change"))
@@ -147,7 +155,7 @@ async function prepare(binding: AdminBinding, request: AdminRequest, undoOf?: st
     const fresh = device ?? current(binding, key, changes)
     permitted(fresh, x)
     const resource = resourceFor(fresh, entry, x), revision = adminRevision(resource)
-    const before = observed(await writer.read(fresh, x))
+    const before = observed(baseline?.[index] ?? await writer.read(fresh, x))
     const next = current(binding, key, changes)
     policyGrant(binding)?.check(next, x)
     const info = explain(next, x.id, x.target)
@@ -156,9 +164,9 @@ async function prepare(binding: AdminBinding, request: AdminRequest, undoOf?: st
     // The journal claims a document revision. Two writes to that same
     // revision cannot both succeed, so refuse the conflict before either.
     requireAdmin(!steps.some(s => equal(s.resource, resource)))
-    steps.push({ ...check, before, resource, revision, fingerprint: projection(fresh, [x]).fingerprint })
+    steps.push({ ...check, before, resource, revision, fingerprint: pair ? fingerprint : projection(fresh, [x]).fingerprint })
     const item = p.items[index]!
-    requireAdmin(!item.noOp || entry.adapter.intent.kind === "move")
+    requireAdmin(pair || !item.noOp || entry.adapter.intent.kind === "move")
     items.push({ id: x.id, target: info.appliesTo, scope: entry.scope, title: info.title,
       status: "preview", before: before.value, proposed: x.value, evidence: before.evidence,
       consequences: [...item.consequences, ...p.effects.map(e => e.id + " effective value changes to " + JSON.stringify(e.after.effective))],
@@ -172,7 +180,7 @@ async function prepare(binding: AdminBinding, request: AdminRequest, undoOf?: st
   const result = safe<AdminResult>({ requestId, previewId: crypto.randomUUID(), expiresAt,
     status: confirm ? "confirmation" : "preview", items, undo: false,
     reason: confirm ? "Confirm these exact changes. Earlier changes may remain if a later one fails." : "Ready to apply." })
-  return { binding, device, request, key, steps, fingerprint, result, undoOf }
+  return { binding, device, quietRevision: pair?.revision, request, key, steps, fingerprint, result, undoOf }
 }
 
 function remember(plan: Plan) {
@@ -347,7 +355,10 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
     return plan.device ?? fresh
   }
   requireAdmin(approver || plan.result.status !== "confirmation" || grant)
-  if (plan.device && plan.handedOff) {
+  const paired = quietEndpoints(changes)
+  if (paired) requireAdmin(plan.device && plan.quietRevision && (!plan.handedOff || approver) &&
+    steps.every(s => s.entry.scope === "device"))
+  if (!paired && plan.device && plan.handedOff) {
     const step = steps[0]!
     requireAdmin(approver && steps.length === 1 && step.entry.scope === "device")
     const observation = observed(await step.writer.read(check(), step.x))
@@ -362,7 +373,14 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
     return c
   }
   // Re-read the full batch before dispatching even the first item.
-  for (const s of steps) {
+  const checkPair = async (guard: () => Context) => {
+    const channel = quietChannel(guard(), changes, guard)
+    const latest = await channel.read(plan.quietRevision)
+    requireAdmin(steps.every((s, i) => sameReading(s.before, latest[i]!)))
+    return channel
+  }
+  if (paired) await checkPair(check)
+  else for (const s of steps) {
     const latest = observed(await s.writer.read(exact(), s.x))
     requireAdmin(sameReading(s.before, latest))
   }
@@ -379,7 +397,42 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
   }, binding)
   const { operationId } = record
   const readings = new Map<number, Observed>()
-  for (const [index, step] of steps.entries()) {
+  if (paired) {
+    const recheck = () => {
+      const c = exact()
+      requireAdmin(steps.every(s => permitted(c, s.x).writer === s.writer))
+      return c
+    }
+    let saved: string | undefined
+    try {
+      record = await advanceAdmin(check(), operationId, 0, {
+        resource: steps[0]!.resource,
+        quiet: { second: steps[1]!.resource, saved() { requireAdmin(saved); return saved } },
+        ready() {
+          try { recheck(); return true } catch { return false }
+        },
+        async apply() {
+          const channel = await checkPair(recheck)
+          const after = await channel.save()
+          requireAdmin(channel.revision)
+          saved = digest(channel.revision)
+          after.forEach((o, i) => readings.set(i, observed(o)))
+        },
+        verify() {
+          const c = check()
+          return steps.every((s, i) => authorized(c, s.entry, undefined, "inspect") &&
+            s.writer.verify(s.before, readings.get(i)!, s.x))
+        },
+      })
+    } catch {
+      record = getAdmin(refresh(), operationId)!
+      requireAdmin(record)
+      for (const item of record.items) {
+        item.phase = "uncertain"
+        delete item.result
+      }
+    }
+  } else for (const [index, step] of steps.entries()) {
     const { x, writer, before, resource, revision, entry } = step
     const recheck = () => {
       const c = check()
@@ -487,6 +540,12 @@ export async function undoAdmin(binding: AdminBinding, operationId: string): Pro
     const changes = record.items.map(i => ({ id: i.id, ...(i.target && { target: i.target }), value: i.inverse }))
     const request = parseRequest({ requestId: sha("undo:" + operationId), changes })
     const plan = await prepare(binding, request, operationId)
+    if (quietEndpoints(changes)) {
+      const result = record.items[0]!.result
+      requireAdmin(result?.phase === "verified" && plan.quietRevision &&
+        result.pair?.saved === digest(plan.quietRevision) &&
+        plan.steps.every((s, i) => s.before.value === record.items[i]!.after))
+    }
     requireAdmin(plan.key === key && plan.steps.every((s, i) => unchangedForUndo(s.resource, record.items[i]!.result?.revision, s.revision)))
     if (plan.result.status === "confirmation") return remember(plan)
     return await run(plan)
