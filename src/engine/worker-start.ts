@@ -1,3 +1,4 @@
+import { currentRepair } from "./unsent-repair.ts"
 import { queueCollision, verifyCollision } from "./collision-retry.ts"
 import { interruptScoutCheck, missingScout } from "./scout-recovery.ts"
 import { recoverObstruction } from "./legacy-obstruction.ts"
@@ -99,6 +100,10 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
         const now = quest()
         if (!now || wordsTotal(now) !== wordsTotal(q) || !pickupAllowed(now, t)) return false
       }
+      if (t?.collisionRetry && t.parked) {
+        const now = quest(), part = task()
+        if (!now || !part || !currentRepair(p, now, part)) return false
+      }
       if (t?.run && !recovery) return false
       if (recovery && (!recovery.token || recovery.token !== t?.providerRecovery?.token ||
           recovery.phase !== "waiting" || recovery.why || (recovery.retryAt ?? 0) > Date.now())) return false
@@ -198,6 +203,8 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
     }
     return wait
   }
+  // A replacement intent is adoption-only, even if its lookup is empty.
+  if (t?.collisionRetry && (saved.phase !== "submit" || !run)) return wait
   if (run === undefined && t && saved.phase === "lookup" && await queueCollision(p, q, t, saved, same))
     return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
   if (!run && t && !saved.phase && await recoverObstruction(p, q, t, server, same))

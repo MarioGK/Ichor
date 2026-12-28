@@ -37,6 +37,7 @@ import { leaveLane } from "./lane.ts"
 import { keepSendBack, handleSendBackAsking, attend } from "./turn.ts"
 import { campaignSiblings } from "./cut.ts"
 import { eligibleBuilder } from "./builder-dispatch.ts"
+import { currentRepair } from "./unsent-repair.ts"
 import { detachBorrowedRun } from "./borrowed-run.ts"
 import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
@@ -314,6 +315,9 @@ async function step(questId: string, id: string) {
       const intent = t.workerStart
       return adopt(t, await recoverWorker(p, q, intent, t), intent.had, intent.fields ?? { model: intent.model })
     }
+    // A changed handoff must never fall through to sendBack or provider recovery.
+    if (t.collisionRetry && (t.parked || !/^[a-f0-9]{64}$/.test(t.collisionRetry.fingerprint)) &&
+        !currentRepair(p, q, t)) return wait(q, previousWorkerWait, id)
     const held = pickupHold(q, t)
     if (held) return wait(q, held, id)
     if (t.providerRecovery?.retryAt && t.providerRecovery.retryAt > Date.now()) return wait(q, t.providerRecovery.why, id)

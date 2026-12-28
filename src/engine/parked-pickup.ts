@@ -10,9 +10,10 @@ import type { Project } from "../types.ts"
 import { sleepingCopy } from "../worker-backup.ts"
 import { failBackoffMs } from "../waits.ts"
 import { eligibleBuilder } from "./builder-dispatch.ts"
-import { branchOf, fresh, tasksOf, type Kept, type KeptTask } from "./kept.ts"
+import { branchOf, fresh, taskBranch, tasksOf, type Kept, type KeptTask } from "./kept.ts"
 import { originOf } from "./legacy-start.ts"
 import { stepEvent } from "./record.ts"
+import { currentRepair, detachedRepair } from "./unsent-repair.ts"
 import { attemptKey, workerSlot } from "./worker-start.ts"
 import { previousWorkerWait, readableWorker, terminalRevision } from "./worker-terminal.ts"
 import { gitWait } from "./waits.ts"
@@ -30,6 +31,10 @@ export function pickupHold(q: Kept, t: KeptTask): Wait | undefined {
   const repairs = t.workerRepairs
   const count = workerRepairs(q, t)
   const prior = t.providerRecovery?.attempts ?? 0
+  // The queue already charged this dispatch. It cannot authorize a fourth
+  // attempt or spend the third slot again on a pickup.
+  if (t.collisionRetry && detachedRepair(t) && count === 3 && t.collisionRetry.count === count &&
+      t.branchRetry === 1 && !repairs?.pickup && !repairs?.scoutQueuedAt) return
   if (![count, prior].every(n => Number.isSafeInteger(n) && n >= 0) ||
       count + prior >= 3 && (count > 0 || prior > 3 || t.providerRecovery?.phase !== "waiting" || !t.providerRecovery.token))
     return { wait: stopped, cause: "room" }
@@ -64,6 +69,14 @@ export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: st
   if (!current()) return changed
   const hold = pickupHold(q, t)
   if (hold) return hold
+  // The original pickup returned @none. Never run PICKUP (which can
+  // publish a merge) for a collision retry. Both submission probes verify
+  // the remote tips and absence of saves again before transport.
+  if (t.collisionRetry) {
+    const now = fresh(q)
+    return now && branch === taskBranch(B, now, t) && currentRepair(p, now, t)
+      ? { base: "origin/" + B, parked: false } : previousWorkerWait
+  }
   const failed = async (why: string): Promise<Wait> => {
     if (!current()) return changed
     // Share the attempt's durable repair count with preflight recovery.
