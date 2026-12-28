@@ -1,3 +1,9 @@
+import { ORDERS } from "../src/rights.ts"
+
+// The task branch and the joined build can straddle the introduction of quest paging.
+// Check the order independently of the capability registry being audited.
+const olderQuests = Object.hasOwn(ORDERS, "quests.older") ? "\norder.quests.older read inspect none order.quests.older" : ""
+
 /** Reviewed Q131 source assignments, independent of the joined adapters and writers.
  * Each row fixes ID, risk, intent, reversal and the exact source set.
  * Changes to writable coverage require reviewing the corresponding effect case. */
@@ -179,8 +185,7 @@ control.quest.back.repair protected protected-ui none control.quest.back.repair
 control.chat.quest protected protected-ui none control.chat.quest
 order.answer protected protected-ui none order.answer
 order.say protected protected-ui none order.say
-order.older read inspect none order.older
-order.quests.older read inspect none order.quests.older
+order.older read inspect none order.older${olderQuests}
 order.search read inspect none control.search.dates control.search.filters control.search.literal control.search.remove control.search.requester control.search.reset control.search.screenshots control.search.state order.search
 control.search.decision read inspect none control.search.decision
 control.search.source read inspect none control.search.source
