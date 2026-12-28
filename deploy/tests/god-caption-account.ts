@@ -11,7 +11,12 @@ const member: User = { id: "member", name: "Member", email: "m@example.com", rol
 const guest: User = { id: "guest", name: "Guest", email: "g@example.com", role: "guest", at: 41 }
 const users = [owner, other, member, guest]
 const app = await startIchor({
-  docs: [...users.map(doc => ({ kind: "user", doc })), { kind: "project", doc: { ...project, id: "one", members: [member.id] } }],
+  docs: [
+    ...users.map(doc => ({ kind: "user", doc })),
+    { kind: "project", doc: { ...project, id: "one", members: [member.id] } },
+    // /live requires membership, but only active workspaces confer the page's member role.
+    { kind: "project", doc: { ...project, id: "past", archived: 42, members: [guest.id] } },
+  ],
   sessions: [
     ...users.map(({ id, email }) => ({ token: id, user: id, email })),
     { token: "phone", user: member.id, email: member.email },
@@ -63,6 +68,7 @@ try {
   const desktop = await page(member.id), phone = await page("phone"), g = await page(guest.id)
   assert.equal(desktop.hello.me.role, "member")
   assert.equal(g.hello.me.role, "guest")
+  assert.deepEqual(g.hello.docs.project, [])
   for (const p of [a, b, desktop, phone, g]) assert.ok(!("godCaptionStyle" in p.user))
 
   for (const style of [undefined, null, "", "Flag", "side", 0, true, {}, ["flag"]])
