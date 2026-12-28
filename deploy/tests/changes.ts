@@ -139,7 +139,12 @@ async function ask(
 ) {
   const url = new URL(`http://127.0.0.1:4100${path}`)
   const res = await changesRoute(new Request(url, { method }), url, me)
-  need(res.headers.get("cache-control") === "no-store", `Missing cache-control: no-store on ${method} ${path} (status ${res.status})`)
+  const cc = res.headers.get("cache-control")
+  const mayImmutable = res.status === 200 && (method === "GET" || method === "HEAD") && !path.includes("/views") && !path.includes("/open-")
+  need(
+    cc === "no-store" || (mayImmutable && cc === "private, max-age=31536000, immutable"),
+    `Unexpected cache-control (${cc}) on ${method} ${path} (status ${res.status})`,
+  )
   const ct = res.headers.get("content-type") ?? ""
   if (ct.includes("application/json")) {
     const text = await res.text()
