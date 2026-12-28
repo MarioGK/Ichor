@@ -1,7 +1,58 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs"
+import { homedir } from "node:os"
+import { join, resolve } from "node:path"
 import type { Me } from "../../src/auth.ts"
 import type { Question } from "../../src/types.ts"
+
+if (process.argv.includes("--shots")) {
+  const root = resolve(import.meta.dir, "../..")
+  const page = "deploy/tests/decision-journal-page.ts"
+  // Main parent of the reviewed Q115 merge, before the journal was added.
+  const before = "31f0be2f51dbc56eb090979cb70bae2e7c37435f044931963177d525a39d8946"
+  const after = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim()
+  // Proof homes are deleted on exit. Keep each run's images separate from earlier captures.
+  const parent = process.env.ICHOR_PROOF ? "/tmp" : join(homedir(), "ichor", "shots")
+  mkdirSync(parent, { recursive: true })
+  const shots = mkdtempSync(join(parent, "q115-"))
+  const env = { ...process.env, ICHOR_REQUIRE_CHROME: "1", ICHOR_DECISION_SHOT_DIR: shots }
+  // As in chat-width-runner, the isolated worker lacks the NixOS login environment.
+  const lib = "/run/current-system/sw/share/nix-ld/lib"
+  if (existsSync(join(lib, "ld.so"))) {
+    const paths = new Set([lib, ...(process.env.NIX_LD_LIBRARY_PATH || "").split(":").filter(Boolean)])
+    for (const [pkg, soname] of [["glib", "libglib-2.0.so.0"], ["cups", "libcups.so.2"]] as const) {
+      if ([...paths].some(path => existsSync(join(path, soname)))) continue
+      const name = readdirSync("/nix/store").find(n => n.includes("-" + pkg + "-") && existsSync(join("/nix/store", n, "lib", soname)))
+      if (name) paths.add(join("/nix/store", name, "lib"))
+    }
+    Object.assign(env, { NIX_LD: process.env.NIX_LD || join(lib, "ld.so"), NIX_LD_LIBRARY_PATH: [...paths].join(":") })
+  }
+  const old = mkdtempSync("/tmp/ichor-journal-before-")
+  try {
+    const archive = join(old, "source.tar")
+    execFileSync("git", ["archive", "-o", archive, before], { cwd: root })
+    execFileSync("tar", ["-xf", archive, "-C", old])
+    symlinkSync(join(root, "node_modules"), join(old, "node_modules"), "dir")
+    copyFileSync(join(root, page), join(old, page))
+    for (const [mode, cwd, sha] of [["before", old, before], ["after", root, after]] as const) {
+      console.log(mode, sha, shots)
+      execFileSync(process.execPath, [page], { cwd, env: { ...env, ICHOR_DECISION_MODE: mode }, stdio: "inherit" })
+      for (const [width, height, scale] of [[360, 800, 2], [390, 844, 2], [1440, 900, 1]] as const) {
+        const file = join(shots, mode + "-" + width + ".png")
+        const png = readFileSync(file)
+        assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", file)
+        assert.equal(png.readUInt32BE(16), width * scale, file)
+        assert.equal(png.readUInt32BE(20), height * scale, file)
+        if (mode === "after") assert.ok(!png.equals(readFileSync(join(shots, "before-" + width + ".png"))), file)
+        console.log(file, png.length, "bytes")
+      }
+    }
+  } finally {
+    rmSync(old, { recursive: true, force: true })
+  }
+  process.exit(0)
+}
 
 const home = mkdtempSync("/tmp/ichor-journal-")
 process.env.ICHOR_HOME = home
