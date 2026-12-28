@@ -12,6 +12,14 @@ The [quest prompts](../../src/prompts.ts) carry the repository rule and prior an
 
 Open [Saved plans](planning.md) in the planner. **Try again** retries a saved reply. **Retry Start** finishes the original set with the same quest IDs. If a prerequisite stops after launch, resume that quest to let its dependents proceed.
 
+## Recover a deadline edit
+
+If you lose the connection or a save fails, the [deadline editor](../../src/web/game/quest/deadline.tsx) keeps your draft. Reconnect and check the saved deadline before trying again. A late confirmation may mean the change already went through. If the draft still needs saving, [check the preview](quests.md#set-a-quest-deadline) again and save it deliberately.
+
+If another tab changed or cleared the deadline after you opened the editor, Ichor rejects the outdated save or clear. Review the latest value alongside your draft before deciding whether to retry. A confirmed change survives reconnects and server restarts, including a clear. Older quest updates cannot bring back a cleared deadline or erase a newer one. Quest history and unrelated drafts stay intact.
+
+See the [editor checks](../../deploy/tests/quest-deadline-ui.ts) and [conflict and restart checks](../../deploy/tests/quest-deadline-store.ts).
+
 ## Work needs a person
 
 The [Leader and party](../../src/prompts.ts) check prior decisions, inspect failures and use available repairs before asking. For example, a failed check calls for finding the cause and trying a targeted fix. For a distinct bug, the God checks for an existing repair quest before opening another. Agents should count earlier attempts toward the [three-attempt limit](../../src/engine/kept.ts) for the same repair and respect any tighter [recovery limits](../../src/stuck/shared.ts).

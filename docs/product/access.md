@@ -93,6 +93,12 @@ See [PeopleView](../../src/web/settings/tabs/people.tsx), [server orders](../../
 
 Check the workspace, the user’s role, who requested the quest and its current state. For example a member may pause a shared quest, but **Go** and **Stop** require their own wish. Members and project Owners can [send wishes and create quests](conversation.md#what-happens-after-send) directly in each workspace they belong to. Project Owners can approve a push and [put a quest first](quests.md#quest-priority-and-queue-order) within their project. Joining, taking a quest back and choosing the first quest across all workspaces require the global owner. A visible settings tab does not grant every operation within it. Members see a reduced [quota view](../quota.md).
 
+## Quest deadline privacy
+
+Only the global owner can see, set, edit or clear a [quest deadline](quests.md#set-a-quest-deadline). Project Owners, Members and guests have no deadline controls. The [member view](../../src/member.ts) omits both the deadline and its revision from initial data and live updates.
+
+The [`quest.deadline` order](../../src/orders/quest-deadline.ts) checks current global ownership and rejects impersonated requests, missing quests and archived workspaces. Each accepted change advances the deadline revision, including a clear. An unauthorized or [outdated request](recovery.md#recover-a-deadline-edit) leaves the saved value untouched. See the [permission and persistence checks](../../deploy/tests/quest-deadline-store.ts).
+
 ## When two workspaces have Q1
 
 Members see and can act on quests only in workspaces they belong to. Knowing another quest’s internal ID gives no access to its details or updates.

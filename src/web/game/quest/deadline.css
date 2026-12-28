@@ -1,0 +1,193 @@
+/* Lazy styles for the owner-only quest deadline row and Sheet editor.
+   Uses only design tokens from src/web/design/tokens.css (dark only). */
+
+.gq-deadline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--seam);
+  border-radius: var(--round);
+  background: var(--plate-2);
+}
+
+.gq-deadline-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.gq-deadline-icon {
+  flex: none;
+  color: var(--dim);
+}
+
+.gq-deadline-label {
+  font-size: var(--size-2);
+  font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.gq-deadline-value {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.gq-deadline-empty {
+  font-size: var(--size-2);
+  color: var(--dim);
+}
+
+.gq-deadline-trigger {
+  flex: none;
+  min-height: var(--tap);
+  white-space: nowrap;
+}
+
+.gq-deadline-form {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.gq-deadline-current,
+.gq-deadline-preview {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--seam);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  min-width: 0;
+}
+
+.gq-deadline-preview {
+  border-color: var(--done-border);
+  background: var(--done-soft);
+}
+
+.gq-deadline-meta-label {
+  font-size: var(--size-1);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.gq-deadline-meta-val,
+.gq-deadline-preview-val {
+  font-size: var(--size-3);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gq-deadline-preview-val {
+  color: var(--done-ink);
+}
+
+.gq-deadline-preview-zone {
+  font-family: var(--mono);
+  font-size: var(--size-1);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.gq-deadline-field {
+  min-width: 0;
+}
+
+.gq-deadline-input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--tap);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--ground);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: var(--size-4);
+  line-height: 1.4;
+  transition: border-color var(--move-fast);
+}
+
+.gq-deadline-input:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: 1px;
+  border-color: var(--blood-bright);
+}
+
+.gq-deadline-input[aria-invalid="true"] {
+  border-color: var(--bad-border);
+}
+
+.gq-deadline-alert {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--bad-border);
+  border-radius: var(--round);
+  background: var(--bad-soft);
+  color: var(--bad-bright);
+  font-size: var(--size-3);
+  min-width: 0;
+}
+
+.gq-deadline-alert[data-deadline-conflict] {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+
+.gq-deadline-alert-text,
+.gq-deadline-alert-meta {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.gq-deadline-alert-meta {
+  font-size: var(--size-2);
+  color: var(--text-2);
+}
+
+.gq-deadline-offline {
+  margin: 0;
+  font-size: var(--size-2);
+  color: var(--wait);
+}
+
+.gq-deadline-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.gq-deadline-foot > .gk-btn {
+  min-height: var(--tap);
+}
+
+@media (max-width: 520px) {
+  .gq-deadline {
+    align-items: stretch;
+  }
+
+  .gq-deadline-trigger {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .gq-deadline-foot > .gk-btn {
+    flex: 1 1 auto;
+  }
+}
