@@ -18,6 +18,7 @@ import { get, save } from "../store.ts"
 import { applyWakeAnswer } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { FollowUp, PendingFollow, Project, Run, RunTurn } from "../types.ts"
+import { checkpoint, numbered, ordinary, reconcile, replyParts } from "./coverage-recovery.ts"
 import { applyStep } from "./apply.ts"
 import { addLeaving, drainLeaving, markSoundFailed, miss, settleNotes } from "./notes.ts"
 import { formatNotes } from "./prompt.ts"
@@ -423,6 +424,16 @@ async function reading(p: Kept) {
     const why = scrubEngineText(l.why ?? "my answer could not be read")
     noteGodEnd(now.id, run.started, "failed", scrubEngineText(l.why ?? "The answer could not be read."))
     if (run.went?.some(w => w.way === "sound")) markSoundFailed(notes)
+    // Even malformed JSON can be the only answer for a long source. Record
+    // its numbered gaps before miss() hands it back to the normal retry lane.
+    if (l.state === "done" && !requested) {
+      const affected = notes.filter(m => ordinary(m) && (m.coverage || m.text.length > 8000 || m.media?.length
+        || numbered(m.text).length || /"coverage"\s*:/.test(l.text)))
+      const batch = checkpoint(affected, {}, () => undefined, run.started, ["Unreadable answer"])
+      const text = reconcile(now, batch, [], new Set())
+      replyParts(text).forEach((part, i) => tellChat(`coverage-${affected[0]!.id}-${run.started}-${i}`, now.id,
+        part, privateTurn(notes) ? { ownerOnly: true } : {}))
+    }
     const gone = l.state === "failed" && l.gone === "agent"
     const nextRun = gone ? undefined : { ...done, told: resetTold, turn: undefined }
     if (run.turn) {
@@ -451,6 +462,12 @@ async function reading(p: Kept) {
   // Never apply model prose, classifications or side effects alongside an
   // administrative decision. An omitted decision cannot become a coding quest.
   const explicit = Object.hasOwn(a, "admin")
+  if ((explicit || requested) && notes.some(m => m.coverage)) {
+    // A retry may never confirm a control or settle a partial source as an administrative answer.
+    setTurn(now, theirs, { ...done, told: resetTold, turn: undefined }, undefined, { lane, turn: undefined })
+    miss(now, notes, "A recovery answer cannot authorize a setting change")
+    return
+  }
   if (explicit || requested) {
     if (same !== run || now.reading !== p.reading) return
     const only = explicit && Object.keys(a).length === 1 && notes.length === 1 && !turn

@@ -225,6 +225,7 @@ function clarifyLostReply(p: Project, m: Note) {
 
 // A crash can leave several campaign parts saved before the note closes.
 function closeLinked(m: Note) {
+  if (m.coverage) return false
   const [first, ...rest] = all("quest").filter(q => q.project === m.project && q.notes?.includes(m.id))
   // A saved item proves only its own write. A retry still has to reconcile
   // the rest of this open request before either closing it or falling back.

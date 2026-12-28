@@ -142,6 +142,11 @@ async function buildCarry(
   allClosed: boolean,
   noteGuard: TurnDone | undefined,
 ): Promise<TurnCarry | undefined> {
+  const recovery = allNotes.flatMap(m => {
+    if (!m.coverage || m.note !== "open") return []
+    const items = m.coverage.items.map(i => [i.key, i.state, i.quote])
+    return [`Resume only unresolved outcomes for ${m.id}. Preserve keys, skip created/reused items, check omitted source material. No other actions. Data: ${JSON.stringify({ items, remaining: m.coverage.remaining })}`]
+  })
   if (carriedTurn) {
     const doneText = formatTurnDone(carriedTurn.done)
     const refusedList = carriedTurn.refused.map(r => ({ path: r.path, error: r.error }))
@@ -159,13 +164,11 @@ async function buildCarry(
       ...(carriedTurn.saveStopped && { saveStopped: true }),
       ...(fixableSave && { fixableSave: true }),
       ...(allClosed && { allClosed: true }),
-      ...(carriedTurn.follow?.kind === "near" && { near: carriedTurn.follow.what }),
+      near: [...recovery, ...(carriedTurn.follow?.kind === "near" ? carriedTurn.follow.what : [])],
     }
   }
-  if (noteGuard) {
-    const doneText = formatTurnDone(noteGuard)
-    if (doneText) return { done: doneText }
-  }
+  const done = noteGuard && formatTurnDone(noteGuard)
+  if (done || recovery.length) return { done, near: recovery }
   return undefined
 }
 
@@ -203,12 +206,13 @@ export async function starting(p: Kept, snapshot: Project) {
     let size = 0
     if (first.soundUnknown) {
       notes = open.filter(m => m.soundUnknown === first.soundUnknown && noteLane(m) === lane)
-    } else if (first.wake || first.todo) {
+    } else if (first.wake || first.todo || first.coverage) {
       notes = [first]
     } else {
       notes = []
       const selectedMedia = new Set<string>()
       for (const m of [first, ...open.filter(m => m !== first && noteLane(m) === lane && !heldTranscript(m) && !m.soundUnknown)]) {
+        if (m.coverage) continue
         const len = formatNote(p, m).length + 1
         if (notes.length && size + len >= NOTES_CHARS) continue
         const added = noteMedia(p, [m]).filter(id => !selectedMedia.has(id))

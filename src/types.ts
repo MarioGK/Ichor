@@ -401,6 +401,13 @@ export type SavedFile = {
 export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
+  /** Source-local checkpoint. Never projected to members or used as authority. */
+  coverage?: {
+    items: Array<{ key: string; quote: string; state: "created" | "reused" | "pending" | "refused"; questId?: string; reason?: string }>
+    remaining: string[]
+    unlisted?: string[]
+    started: number
+  }
   routineModel?: string
   /** Actual request for this attempt, independent of a saved choice or confirmation. */
   routineRequestedModel?: string
