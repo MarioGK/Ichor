@@ -42,15 +42,14 @@ async function tap(page: PageHandle, el: string) {
     await page.eval(`(${el}).scrollIntoView({block:'center',behavior:'instant'})`)
     await Bun.sleep(75)
     const start = await point()
-    const webkitTouch = page.engine === "webkit" && start[2]
-    if (webkitTouch) {
-      // WPE evaluates without awaiting promises. Observe paint after the
-      // chat ResizeObserver's scheduled layout before rechecking the hit.
+    if (start[2]) {
+      // A delay alone doesn't guarantee a painted scroll on either touch engine.
+      // Poll a flag because WPE evaluates without awaiting promises.
       await page.eval(`window.tapReady=false; requestAnimationFrame(() =>
         requestAnimationFrame(() => { window.tapReady=true }))`)
     }
     await Bun.sleep(75)
-    if (webkitTouch) await page.waitFor("window.tapReady", "paint after mobile scroll")
+    if (start[2]) await page.waitFor("window.tapReady", "paint after mobile scroll")
     const [x, y, mobile, clear] = await point()
     if (!clear || !start[3] || x !== start[0] || y !== start[1]) continue
     if (mobile) await page.touchTap!(x, y)
@@ -205,8 +204,18 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
     let expected = f.labels.at(-1)!
     if (f.multi) {
       // Only Plan first sends selections in displayed order. Other surfaces preserve tap order across reload.
+      const pick = `${page.engine} ${width} ${surface} last pick ${expected}`
+      if (width < 600) {
+        await page.eval(`document.addEventListener("click", event => {
+          window.lastPickHit = event.isTrusted && (${last}).contains(event.target)
+        }, {capture:true,once:true})`)
+      }
       await tap(page, last)
-      await page.waitFor(`(${last}).getAttribute('aria-pressed')==='true'`, "last pick")
+      if (width < 600) {
+        await page.waitFor("window.lastPickHit !== undefined", pick + " click after one touch")
+        assert.equal(await page.eval("window.lastPickHit"), true, pick + " trusted click on target")
+      }
+      await page.waitFor(`(${last}).getAttribute('aria-pressed')==='true'`, pick)
       await restore()
       assert.equal(await page.eval(`(${last}).getAttribute('aria-pressed')`), "true", "reload lost pick")
       await tap(page, first)
