@@ -7,7 +7,8 @@ import { departureHeight } from "./impact-departure.ts"
 import { chatImpact, rememberChatBar, getChatBarSnapshot } from "./impact-chat.ts"
 import { startImpact, IMPACT_COLORS, type ImpactScene } from "./impact.ts"
 import { contextual, destination, confirmed, type Destination } from "./impact-route.ts"
-import { liveSnapshot } from "../live.ts"
+import { captionParts } from "./captions.ts"
+import { projectHeard, questHeard } from "../live.ts"
 import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
 import { vibrateMoment } from "./feel.ts"
@@ -602,6 +603,7 @@ let serial = 0
 const playedLog: { name: MomentName; questId?: string; still: boolean; sound: boolean }[] = []
 
 function recordStart(detail: MomentDetail, still: boolean, sound: boolean) {
+  if (detail.delivery && detail.questIds) detail.onPresented?.(detail.questIds)
   playedLog.push({ name: detail.name, questId: detail.questId, still, sound: sound && !detail.silent })
   if (playedLog.length > 30) playedLog.shift()
 }
@@ -652,7 +654,8 @@ function explain(detail: MomentDetail) {
 function dropped(list: MomentDetail[], why: Missed) {
   for (const d of list) {
     if (!d.sample) metMoment(d.name, why)
-    explain(d)
+    const covered = explain(d)
+    if (covered && why === "away" && d.delivery && d.questIds) d.onPresented?.(d.questIds)
   }
 }
 
@@ -778,7 +781,7 @@ function launch(detail: MomentDetail, place: Place | null, replay = false): bool
 
 /** Keep both detector facts, but only one picture for each paired transition. */
 function noticeOnly(d: MomentDetail) {
-  return d.captionOnly || (d.name === "passed" && !d.stateLabel && !d.sample) ||
+  return (d.name === "passed" && !d.stateLabel && !d.sample) ||
     (d.name === "wound" && d.repairCount)
 }
 
@@ -1006,11 +1009,27 @@ function presentInbox(detail: MomentDetail) {
   return true
 }
 
+function presentCaptionOnly(detail: MomentDetail) {
+  if (detail.project) {
+    const route = parseRoute(where())
+    if (route.at === "w" && route.id !== detail.project) return true
+    if (!projectHeard(detail.project)) return true
+  }
+  if (prefs().strength === "none") {
+    if (detail.questId && !questHeard(detail.questId)) return true
+    announceQuiet(detail.stateLabel ? captionParts(detail).text : wordsFor(detail))
+  } else {
+    captionMoment(detail)
+  }
+  return true
+}
+
 /** The caller owns replay order, timing and delivery receipts. Never enter the foreground pump. */
 export function playReplay(detail: MomentDetail): boolean {
   if (document.hidden || !document.hasFocus()) return false
   const app = document.querySelector(".app")
   if (!app || app.hasAttribute("data-pending")) return false
+  if (detail.captionOnly) return presentCaptionOnly(detail)
   if (noticeOnly(detail)) {
     captionMoment(detail)
     return true
@@ -1018,7 +1037,7 @@ export function playReplay(detail: MomentDetail): boolean {
   const route = parseRoute(where())
   if (detail.project) {
     if (route.at === "w" && route.id !== detail.project) return true
-    if (!liveSnapshot().project.some(p => p.id === detail.project)) return true
+    if (!projectHeard(detail.project)) return true
   }
   if (inboxCandidate(detail)) return presentInbox(detail)
   if (!present(detail, true)) {
@@ -1030,6 +1049,10 @@ export function playReplay(detail: MomentDetail): boolean {
 
 /** Triggers a live quest/leader moment through the queue. */
 export function triggerMoment(detail: MomentDetail) {
+  if (detail.captionOnly) {
+    presentCaptionOnly(detail)
+    return
+  }
   if (noticeOnly(detail)) {
     captionMoment(detail)
     return
