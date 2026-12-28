@@ -7,10 +7,17 @@ import { POWER, prefs, reducedMotion } from "./prefs.ts"
 import type { MoveFeel } from "./types.ts"
 
 let last: { el: Element; at: number } | undefined
+let switchTarget: Element | undefined
 let activeTapNode: HTMLDivElement | undefined
 const activeElAnim = new WeakMap<Element, Animation>()
 
+/** A committed selection owns the edge that first answered the tap. */
+export function takeSwitchEdge(el: Element) {
+  if (switchTarget === el) clearTapAnswers()
+}
+
 function clearTapAnswers() {
+  switchTarget = undefined
   activeTapNode?.remove()
   activeTapNode = undefined
 }
@@ -51,11 +58,12 @@ function slide(el: Element, r: DOMRect, duration: number, easing: string, strong
   if (below) node.dataset.side = "true"
   document.documentElement.append(node)
   activeTapNode = node
+  switchTarget = el
   const start = beside ? `translateX(${from.left - r.left}px) scaleX(${from.width / r.width})` : below ? `translateY(${from.top - r.top}px)` : "translateX(-100%)"
   const a = line.animate([{ opacity: 1, transform: start }, { opacity: 1, transform: "none", offset: .72 }, { opacity: 0, transform: "none" }], { duration, easing, fill: "both" })
   a.onfinish = a.oncancel = () => {
     node.remove()
-    if (activeTapNode === node) activeTapNode = undefined
+    if (activeTapNode === node) clearTapAnswers()
   }
   return true
 }
@@ -110,7 +118,7 @@ export function answer(kind: MoveFeel, el: Element | null | undefined): boolean 
   const a = line.animate(frames, { duration, easing, fill: "both" })
   const gone = () => {
     node.remove()
-    if (activeTapNode === node) activeTapNode = undefined
+    if (activeTapNode === node) clearTapAnswers()
   }
   a.onfinish = gone
   a.oncancel = gone
