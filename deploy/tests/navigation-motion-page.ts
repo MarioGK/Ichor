@@ -80,14 +80,17 @@ const box = e => {
 }
 const effectStatus = () => window.__ichorEffects?.status()
 const describe = e => e && [e.tagName,e.className,e.dataset.nav,e.dataset.tab,e.dataset.group,e.dataset.god].filter(Boolean).join(".")
-window.begin = (hold=false,stable="",body="") => {
+window.begin = (hold=false,stable="",body="",settings=false) => {
   window.bodySelector=body
   window.runs=[]
   window.interruption=null
   window.hold=hold
   window.audioStart=effectStatus()?.audio.played || 0
   window.eventsStart=effectStatus()?.played.length || 0
-  window.fixed=[...document.querySelectorAll((innerWidth<760?".mn-phonebar":".mn-rail")+(stable?","+stable:""))]
+  // Desktop Settings replaces the workspace rail with its own sidebar.
+  // Measure a new sidebar from the first animation sample, retained ones from before the click.
+  window.shellSelector=innerWidth<760?".mn-phonebar":settings?".st-side":".mn-rail"
+  window.fixed=[...document.querySelectorAll(shellSelector+(stable?","+stable:""))]
     .filter(e=>e.getClientRects().length).map(e=>[e,box(e)])
   window.shake=false
   window.overflow=false
@@ -95,6 +98,9 @@ window.begin = (hold=false,stable="",body="") => {
 begin()
 const check = () => {
   overflow ||= document.documentElement.scrollWidth > innerWidth+1
+  const shell=q(shellSelector)
+  if (!shell?.getClientRects().length) window.shake=true
+  else if (!fixed.some(([e])=>e===shell)) fixed.push([shell,box(shell)])
   shake ||= fixed.some(([e,b])=>!e.isConnected || box(e).some((v,i)=>Math.abs(v-b[i])>1))
 }
 const animate=Element.prototype.animate
@@ -196,7 +202,7 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
     direction: -1 | 0 | 1, opts: Options = {}) {
     return bounded(width + " " + action, 12000, (async () => {
       const picture = capture && !opts.interrupt && !opts.quiet
-      await evaluate(`begin(${!!picture},${js(opts.stable || "")},${js(opts.body || "")})`)
+      await evaluate(`begin(${!!picture},${js(opts.stable || "")},${js(opts.body || "")},${panel.startsWith(".st-main")})`)
       if (picture) await shot(action+"-start")
       if (typeof trigger === "string") await click(trigger)
       else await trigger()
@@ -441,7 +447,8 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
   await step("workspace-setup",workspace,phone?".st-side":".st-main[data-tab=general]",1,
     {ready:'location.pathname.startsWith("/lantern/settings")'})
   await step("workspace-models",'.st-tab[href$="/models"]',".st-main[data-tab=models]",1)
-  await menu("gods-from-setup")
+  if (phone) await menu("gods-from-setup")
+  else await step("setup-back",".st-back",messages,-1,{body:messages})
   await step("directory",".mn-world-btn",".wd-page",phone?1:-1,{body:".wd-gods"})
   await step("choose-god",".wd-god-row[data-god=harbor]",messages,1,{body:messages,ready:'visible("[data-msg=port]")'})
   await menu("gods-from-chat")
