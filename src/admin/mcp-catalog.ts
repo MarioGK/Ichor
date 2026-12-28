@@ -4,6 +4,7 @@ import { explain, inspect, search } from "../capabilities/read.ts"
 import { authorized, reader } from "../capabilities/access.ts"
 import { registry } from "../capabilities/registry.ts"
 import type { Context, Entry } from "../capabilities/types.ts"
+import { MAX_EXTRA_REPOS } from "../repos.ts"
 import { SCHEDULE_IDS } from "../schedules.ts"
 import { MAX_EVERY, MIN_EVERY } from "../when.ts"
 import { writers } from "./writers.ts"
@@ -18,29 +19,47 @@ const days = { type: "array", minItems: 1, maxItems: 7, items: { type: "integer"
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) =>
   ({ type: "object", properties, required, additionalProperties: false })
 
+const branch = { ...string, pattern: "^(?!-)(?!.*\\.\\.)[\\w./-]{1,200}$" }
+const repositories = {
+  type: "array", maxItems: MAX_EXTRA_REPOS,
+  description: "Replace all additional repositories. Give distinct public Git addresses without credentials, query or fragment. An empty list clears the extras.",
+  items: object({
+    url: { ...string, maxLength: 500, pattern: "^(?!.*://[^/]*@)(?:https://|git@|ssh://)[^\\s'\"?#]+$" },
+    id: { ...string, pattern: "^(?:[a-zA-Z0-9][a-zA-Z0-9._-]{0,63})?$",
+      description: "Defaults to a slug of the name. IDs are lowercased and collisions get a numeric suffix." },
+    name: { ...string, maxLength: 80, description: "Defaults to the repository name from the URL, or repo." },
+    branch: { ...string, anyOf: [branch, { const: "" }], default: "main" },
+    live: { ...string, maxLength: 500, pattern: "^(?:https://(?![^/]*@)[^\\s?#]+)?$",
+      description: "Optional public HTTPS address without credentials, query or fragment. Omit or leave empty for none." },
+  }, ["url"]),
+}
+
 // Describe only the forward change. Restore payloads belong to the verified inverse.
 // These schemas guide discovery. The bound preview still validates every change.
 function valueSchema(e: Entry) {
   const { id, choices, adapter: { intent } } = e
-  const options = { enum: choices.map(x => structuredClone(x.value)) }
+  function options() {
+    if (!choices.length || choices.some(x => x.value === undefined)) throw Error("Missing choices for " + id)
+    return { enum: choices.map(x => x.value) }
+  }
   switch (intent.kind) {
     case "move": return intent.what === "model" ? model : { const: true }
     case "device": {
       const field = preferenceField(id)
       if (field === "volume") return { type: "integer", minimum: 0, maximum: 100 }
       if (field === "from" || field === "to") return time
-      if (field && choices.length && choices.every(x => deviceValue(field, x.value))) return options
+      if (field && choices.length && choices.every(x => deviceValue(field, x.value))) return options()
       break
     }
-    case "personal": if (id === "order.inbox.priority") return options
+    case "personal": if (id === "order.inbox.priority") return options()
       break
     case "fleet":
       if (id === "setting.god.servers.servers") return { type: "array", maxItems: 100, items: { ...string, description: "Owned worker ID" } }
       if (id === "order.server.quiet") return object({ on: boolean, days: { type: "integer", minimum: 1, maximum: 365 } })
-      if (id === "setting.god.servers.rule" || id === "setting.ichor.servers.use") return options
+      if (id === "setting.god.servers.rule" || id === "setting.ichor.servers.use") return options()
       break
     case "work":
-      if (id === "setting.god.routines.night") return options
+      if (id === "setting.god.routines.night") return options()
       if (id === "order.todo") return object({
         id: { ...string, description: "Open item ID from current" },
         changed: { type: "integer", description: "Copy changed from that same item" },
@@ -61,14 +80,15 @@ function valueSchema(e: Entry) {
       break
     case "workspace":
       if (id === "order.model.star") return object({ model: string, on: boolean })
-      if (id === "setting.god.models.voiceDelivery") return object({ model, mode: options })
-      if (id === "setting.god.models.fallback" || id === "setting.god.models.sets") return options
+      if (id === "setting.god.models.voiceDelivery") return object({ model, mode: options() })
+      if (id === "setting.god.models.fallback" || id === "setting.god.models.sets") return options()
       if (id.startsWith("order.quest.model.")) return { oneOf: [model, clear] }
       if (id.startsWith("control.models.allowed.") || id === "order.project.allowed.party")
         return { type: "array", items: model, maxItems: 20 }
       if (id.startsWith("setting.god.models.")) return model
       if (id === "setting.god.general.name") return { ...string, maxLength: 80 }
-      if (id === "setting.god.general.branch") return { ...string, pattern: "^(?!-)(?!.*\\.\\.)[\\w./-]{1,200}$" }
+      if (id === "setting.god.general.branch") return branch
+      if (id === "setting.god.general.repos") return repositories
       if (id === "setting.god.general.url" || id === "setting.god.live.site")
         return { ...string, maxLength: 2000, description: "Public address without credentials, query or fragment." }
   }
@@ -77,15 +97,33 @@ function valueSchema(e: Entry) {
 
 function changeSchema(e: Entry, target?: string) {
   const scoped = e.scope === "quest" || e.scope === "server"
-  return object({ id: { const: e.id }, ...(scoped && { target: target ? { const: target } : string }),
-    value: structuredClone(valueSchema(e)) }, scoped ? ["id", "target", "value"] : ["id", "value"])
+  try {
+    const value = structuredClone(valueSchema(e))
+    if (!value || !Object.keys(value).length) return
+    return object({ id: { const: e.id }, ...(scoped && { target: target ? { const: target } : string }),
+      value }, scoped ? ["id", "target", "value"] : ["id", "value"])
+  } catch {
+    // Only construction of static schema data can degrade one writer.
+    return
+  }
 }
 
-function mode(c: Context, e: Entry, allowed: boolean, target?: string) {
-  if (e.risk === "protected") return "human"
+export function hasChangeSchema(id: string) {
+  const entry = entries.get(id)
+  return !!entry && !!changeSchema(entry)
+}
+
+function availability(c: Context, e: Entry, allowed: boolean, target?: string): {
+  mode: "human" | "read-only" | "one-off"
+  change?: ReturnType<typeof changeSchema>
+  unavailable?: boolean
+} {
+  if (e.risk === "protected") return { mode: "human" }
   if (!writers.has(e.id) || c.audience !== "private" || c.project?.archived ||
-      (preferenceField(e.id) === "called" && c.me.owner)) return "read-only"
-  return allowed || (e.scope === "server" && !target) ? "one-off" : "read-only"
+      (preferenceField(e.id) === "called" && c.me.owner) || (!allowed && !(e.scope === "server" && !target)))
+    return { mode: "read-only" }
+  const change = changeSchema(e, target ?? (e.scope === "quest" ? c.quest?.id : undefined))
+  return change ? { mode: "one-off", change } : { mode: "read-only", unavailable: true }
 }
 
 // Bounded by the reviewed registry. No observations, session data or adapter functions
@@ -94,10 +132,9 @@ export function catalogFor(c: Context) {
   try {
     const access = reader(c)
     return registry.filter(e => access.visible(e)).map(e => {
-      const kind = mode(c, e, authorized(c, e, undefined, "change"))
-      const target = e.scope === "quest" ? c.quest?.id : undefined
+      const accessMode = availability(c, e, authorized(c, e, undefined, "change"))
       return { id: e.id, title: e.title, scope: e.scope, risk: e.risk, intent: e.adapter.intent.kind,
-        mode: kind, standingPolicy: "unsupported", ...(kind === "one-off" && { change: changeSchema(e, target) }) }
+        ...accessMode, standingPolicy: "unsupported" }
     })
   } catch { return [] }
 }
@@ -113,8 +150,10 @@ const humanSteps = new Map([
 
 function detail(c: Context, info: NonNullable<ReturnType<typeof explain>>, target?: string) {
   const e = entries.get(info.id)!
-  const kind = mode(c, e, info.canChange, target)
+  const accessMode = availability(c, e, info.canChange, target)
+  const kind = accessMode.mode
   const restriction = kind === "human" ? `Open “${info.title}” in Ichor. ${humanSteps.get(e.id) ?? info.consequences[0] ?? info.description}`
+    : accessMode.unavailable ? "Changes are unavailable here. Review this control in Ichor."
     : e.risk === "read" ? "Inspection only."
     : c.audience !== "private" ? "Use a private conversation for changes."
     : e.scope === "server" && !target ? "Select a visible server ID as target."
@@ -123,8 +162,7 @@ function detail(c: Context, info: NonNullable<ReturnType<typeof explain>>, targe
     : e.scope === "device" ? "Change one preference at a time. The originating device must acknowledge and verify it."
     : e.risk === "consequential" ? "Preview and obtain confirmation for this exact change." : undefined
   const canChange = kind === "one-off" && info.canChange && c.audience === "private"
-  return { ...info, ...(kind === "human" && { choices: [] }), canChange, mode: kind, intent: e.adapter.intent.kind, standingPolicy: "unsupported", restriction,
-    ...(kind === "one-off" && { change: changeSchema(e, target ?? (e.scope === "quest" ? c.quest?.id : undefined)) }) }
+  return { ...info, ...(kind === "human" && { choices: [] }), canChange, ...accessMode, intent: e.adapter.intent.kind, standingPolicy: "unsupported", restriction }
 }
 
 export function describeControl(c: Context, id: string, target?: string) {
