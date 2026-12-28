@@ -164,8 +164,8 @@ export type Listed = {
 }
 
 /** Every thread of the project on this server, including settled ones. `undefined` means that the server did not say. */
-export async function listThreads(s: Server, p: Project, ms = 30_000, strict = false): Promise<Listed[] | undefined> {
-  const missing = strict ? "exit 1" : "{ echo '[]'; exit 0; }"
+export async function listThreads(s: Server, p: Project, ms = 30_000, strict: boolean | "cleanup" = false): Promise<Listed[] | undefined> {
+  const missing = strict === true ? "exit 1" : "{ echo '[]'; exit 0; }"
   const r = await cli(s, `${FOLDER}; [ -d "$d/.git" ] || ${missing}; "$T3" thread list --project "$d" --json`, { ID: p.id }, "", ms)
   const list = r.ok && (!strict || !r.lost) ? read(r.out, "[") : undefined
   if (!Array.isArray(list)) return
@@ -175,7 +175,7 @@ export async function listThreads(s: Server, p: Project, ms = 30_000, strict = f
 /** Every thread of a T3 Code project (by project id or folder) on this server. `undefined` means the server did not say. */
 export async function listProjectThreads(s: Server, project: string): Promise<Listed[] | undefined> {
   const r = await cli(s, `"$T3" thread list --project "$PROJ" --json`, { PROJ: project }, "", 30_000)
-  const list = r.ok ? read(r.out, "[") : undefined
+  const list = r.ok && !r.lost ? read(r.out, "[") : undefined
   if (!Array.isArray(list)) return
   return list as Listed[]
 }
@@ -355,9 +355,15 @@ export async function inspectWorkerTurn(s: Server, thread: string) {
 export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: boolean; why: string }
 
 /** Fresh details of one thread via `t3 thread show`. */
-export async function threadInfo(s: Server, thread: string, strict = false): Promise<ThreadInfo> {
+export async function threadInfo(s: Server, thread: string, strict = true): Promise<ThreadInfo> {
   const d = await show(s, thread, 0, 25_000, strict)
-  if ("thread" in d) return { ok: true, thread: d.thread }
+  if ("thread" in d) {
+    if (d.thread.threadId !== undefined && d.thread.threadId !== thread) {
+      return { ok: false, gone: false, why: "Thread identity changed" }
+    }
+    return { ok: true, thread: d.thread }
+  }
+  if (d.lost) return { ok: false, gone: false, why: "Thread details unavailable" }
   return { ok: false, gone: GONE.test(said(d)), why: short(d) }
 }
 
@@ -1974,6 +1980,7 @@ export type Settled = { ok: boolean; why?: string }
 export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>, s?: Server): Promise<Settled> {
   try {
     const x = await cli(s ?? at(r), `"$T3" thread settle "$ID"`, { ID: r.thread }, "", 30_000)
+    if (x.lost) return { ok: false, why: "Settlement outcome unavailable" }
     if (x.ok) return { ok: true }
     const why = short(x)
     if (GONE.test(said(x))) return { ok: true }
