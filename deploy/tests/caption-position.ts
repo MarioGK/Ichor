@@ -249,6 +249,7 @@ type ActionInfo = {
 async function seedChat(driver: Driver, width: number, height: number, extraDocs: Docs = {}) {
   const missing = new Set<string>()
   const live = await fakeLive({
+    ...extraDocs,
     project: [god("Lantern"), ...(extraDocs.project ?? [])],
     leader: [leader("Liv", "Lantern", { avatar: 3 }), ...(extraDocs.leader ?? [])],
     quest: [
@@ -588,7 +589,7 @@ async function runWidth(driver: Driver, width: number, extended: boolean, pass: 
       assert.ok(folded.toggleW >= 43.5 && folded.dismissW >= 43.5, `${tag}: folded targets too narrow`)
       assert.ok(folded.toggleH >= 43.5 && folded.dismissH >= 43.5, `${tag}: folded targets < 44px`)
       await verifyHitTests(driver, `${tag} folded`, true)
-      if (CAPTURE !== "before") await verifyFoldedLegibility(driver, `${tag} folded #63`, "#63", "Working")
+      await verifyFoldedLegibility(driver, `${tag} folded #63`, "#63", "Working")
 
       // Cite captures Escape at window level when a message is selected.
       if (extended) {
@@ -812,8 +813,8 @@ async function runFoldedVariants(driver: Driver, width: number) {
   try {
     // 3-digit quest #133 short state ("Working") via Angel return.
     live.change("quest", "q133", { state: "working", findings: [{ n: 1, open: true, weight: "must", text: "Repair" }] })
-    await driver.waitFor('document.querySelector("[data-quest=\\"q133\\"][data-god-caption=card]")', `${tag} #133 card`)
-    await driver.waitFor('document.querySelector("[data-quest=\\"q133\\"][data-god-caption=folded]")', `${tag} #133 folded`, 7500)
+    await driver.waitFor('!!document.querySelector("[data-quest=\\"q133\\"][data-god-caption=card]")', `${tag} #133 card`)
+    await driver.waitFor('!!document.querySelector("[data-quest=\\"q133\\"][data-god-caption=folded]")', `${tag} #133 folded`, 7500)
     await driver.waitFor(captionSettled("folded"), `${tag} #133 fold settled`)
     await verifyHitTests(driver, `${tag} #133`, true)
     await verifyFoldedLegibility(driver, `${tag} #133 Working`, "#133", "Working")
@@ -822,9 +823,9 @@ async function runFoldedVariants(driver: Driver, width: number) {
     await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} #133 dismissed`)
 
     // 3-digit quest #133 long state ("Plan approval requested").
-    live.change("quest", "q133", { state: "asking", plan: { summary: "Review style option", assumed: [], risks: [] } })
-    await driver.waitFor('document.querySelector("[data-quest=\\"q133\\"][data-god-caption=card]")', `${tag} #133 long card`)
-    await driver.waitFor('document.querySelector("[data-quest=\\"q133\\"][data-god-caption=folded]")', `${tag} #133 long folded`, 7500)
+    live.change("quest", "q133", { state: "asking", plan: { summary: "Review style option", tests: [], assumed: [], risks: [] } })
+    await driver.waitFor('!!document.querySelector("[data-quest=\\"q133\\"][data-god-caption=card]")', `${tag} #133 long card`)
+    await driver.waitFor('!!document.querySelector("[data-quest=\\"q133\\"][data-god-caption=folded]")', `${tag} #133 long folded`, 7500)
     await driver.waitFor(captionSettled("folded"), `${tag} #133 long fold settled`)
     await verifyHitTests(driver, `${tag} #133 long`, true)
     await verifyFoldedLegibility(driver, `${tag} #133 long`, "#133", "Plan approval requested")
@@ -849,7 +850,7 @@ async function runFlagWidth(driver: Driver, width: number, extended: boolean) {
   try {
     const before = await driver.eval(LAYOUT_EXPR)
     live.change("quest", "q63", { state: "working", findings: [{ n: 1, open: true, weight: "must", text: "Repair" }] })
-    await driver.waitFor('document.querySelector("[data-quest=\\"q63\\"][data-god-caption=flag]")', `${tag} #63 flag`)
+    await driver.waitFor('!!document.querySelector("[data-quest=\\"q63\\"][data-god-caption=flag]")', `${tag} #63 flag`)
     await driver.waitFor(captionSettled("flag"), `${tag} flag settled`, 4000)
 
     const during = await driver.eval(LAYOUT_EXPR)
@@ -892,10 +893,11 @@ async function runFlagWidth(driver: Driver, width: number, extended: boolean) {
 
       // Live style switch without restarting the event.
       live.change("user", "me", { godCaptionStyle: "fold" })
-      await driver.waitFor('document.querySelector("[data-quest=\\"q63\\"][data-god-caption=folded]")', `${tag} live switch to folded`)
+      await driver.waitFor('!!document.querySelector("[data-quest=\\"q63\\"][data-god-caption=folded]")', `${tag} live switch to folded`)
+      await driver.waitFor(captionSettled("folded"), `${tag} switched fold settled`)
       await verifyFoldedLegibility(driver, `${tag} live switched folded`, "#63", "Working")
       live.change("user", "me", { godCaptionStyle: "flag" })
-      await driver.waitFor('document.querySelector("[data-quest=\\"q63\\"][data-god-caption=flag]")', `${tag} live switch back to flag`)
+      await driver.waitFor('!!document.querySelector("[data-quest=\\"q63\\"][data-god-caption=flag]")', `${tag} live switch back to flag`)
 
       // Vertical scroll intent cancels swipe without dismissing.
       await dispatchSwipe(driver, "[data-god-caption=flag]", 6, 60, "up")
@@ -920,16 +922,16 @@ async function runFlagWidth(driver: Driver, width: number, extended: boolean) {
 
     // 3-digit quest #133 in flag mode + keyboard Enter/Escape + dismiss ×.
     live.change("quest", "q133", { state: "working", findings: [{ n: 1, open: true, weight: "must", text: "Repair" }] })
-    await driver.waitFor('document.querySelector("[data-quest=\\"q133\\"][data-god-caption=flag]")', `${tag} #133 flag`)
+    await driver.waitFor('!!document.querySelector("[data-quest=\\"q133\\"][data-god-caption=flag]")', `${tag} #133 flag`)
     await driver.waitFor(captionSettled("flag"), `${tag} #133 flag settled`, 4000)
     await verifyHitTests(driver, `${tag} #133`)
     if (SHOTS_DIR && CAPTURE === "after") await driver.shot(shotPath(width, driver.engine, "flag-133"))
     if (extended) {
       await driver.eval('document.querySelector("[data-god-caption-toggle]").focus()')
       await driver.pressFocused("[data-god-caption-toggle]", "Enter")
-      await driver.waitFor('document.querySelector("[data-quest=\\"q133\\"][data-god-caption=details]")', `${tag} #133 Enter expand`)
+      await driver.waitFor('!!document.querySelector("[data-quest=\\"q133\\"][data-god-caption=details]")', `${tag} #133 Enter expand`)
       await driver.pressFocused("[data-god-caption-toggle]", "Escape")
-      await driver.waitFor('document.querySelector("[data-quest=\\"q133\\"][data-god-caption=flag]")', `${tag} #133 Escape collapse`)
+      await driver.waitFor('!!document.querySelector("[data-quest=\\"q133\\"][data-god-caption=flag]")', `${tag} #133 Escape collapse`)
       assert.ok(await driver.eval('document.activeElement.matches("[data-god-caption-toggle]")'), `${tag}: focus lost after Escape`)
     }
     await driver.tap("[data-god-caption-dismiss]")
