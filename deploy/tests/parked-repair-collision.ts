@@ -5,7 +5,6 @@ import { execFileSync } from "node:child_process"
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import type { Kept, KeptTask } from "../../src/engine/kept.ts"
 import type { WorkerStart } from "../../src/engine/worker-start.ts"
-import { seedActivity } from "./historical-collision.ts"
 import { fakeTs } from "../fake-ts.ts"
 
 const phase = process.argv[2]
@@ -558,3 +557,55 @@ if (phase === "seed") {
   await flush()
 }
 process.exit(0)
+
+// Ichor copies this test alone onto the baseline. Keep its activity fixture
+// in sync with historical-collision.ts without importing the newer test.
+function seedItem(db: Database, threadId: string, runId: string, ordinal: number, completedAt: string) {
+  const id = "item-" + ordinal, type = ordinal === 1 ? "command_execution" : "assistant_message"
+  db.run(`INSERT INTO ${T}turn_items VALUES (?,?,?,?,'completed',?,'root','provider','turn',?)`,
+    [id, threadId, runId, ordinal, type, JSON.stringify({ id, threadId, runId, ordinal, status: "completed", type,
+      nodeId: "root", providerThreadId: "provider", providerTurnId: "turn", completedAt })])
+}
+
+function seedActivity(db: Database, threadId: string, runId: string, requestedAt: string, completedAt: string) {
+  const P = T
+  db.exec(`CREATE TABLE orchestration_events(sequence);
+    INSERT INTO orchestration_events VALUES (2);
+    CREATE TABLE ${P}metadata(projection_name,schema_version,last_sequence);
+    INSERT INTO ${P}metadata VALUES ('thread-projections',2,2),('event-log-pruned-through',2,1);
+    ALTER TABLE ${P}threads ADD COLUMN active_provider_thread_id;
+    ALTER TABLE ${P}threads ADD COLUMN provider_instance_id;
+    CREATE TABLE ${P}runs(thread_id,status,run_id,ordinal,requested_at,completed_at,provider_thread_id,provider_instance_id,payload_json);
+    CREATE TABLE ${P}run_attempts(thread_id,run_id,attempt_ordinal,status,attempt_id,root_node_id,provider_thread_id,provider_instance_id,payload_json);
+    CREATE TABLE ${P}turn_items(turn_item_id,thread_id,run_id,ordinal,status,type,node_id,provider_thread_id,provider_turn_id,payload_json);
+    CREATE TABLE ${P}provider_threads(provider_thread_id,thread_id,provider_instance_id,driver,provider_session_id,owner_node_id,status,updated_at,first_run_ordinal,last_run_ordinal,payload_json);
+    CREATE TABLE ${P}provider_sessions(provider_session_id,thread_id,driver,provider_instance_id,status,payload_json);
+    CREATE TABLE ${P}provider_session_bindings(provider_session_id,thread_id);
+    CREATE TABLE ${P}subagents(thread_id,provider_thread_id,child_thread_id,status);
+    CREATE TABLE ${P}nodes(thread_id,node_id,run_id,provider_thread_id,provider_turn_id,status,payload_json);
+    CREATE TABLE ${P}provider_turns(thread_id,provider_turn_id,provider_thread_id,node_id,run_attempt_id,status,payload_json);
+    CREATE TABLE provider_session_runtime(thread_id);
+    CREATE TABLE projection_thread_sessions(thread_id);`)
+  db.run(`UPDATE ${P}threads SET active_provider_thread_id='provider',provider_instance_id='codex',
+    payload_json=json_set(payload_json,'$.activeProviderThreadId','provider','$.providerInstanceId','codex',
+      '$.pullRequests',json('[]')) WHERE thread_id=?`, [threadId])
+  const provider = { id: "provider", appThreadId: threadId, providerInstanceId: "codex", driver: "codex",
+    providerSessionId: "session", ownerNodeId: null, status: "idle", updatedAt: completedAt, firstRunOrdinal: 1, lastRunOrdinal: 1 }
+  db.run(`INSERT INTO ${P}provider_threads VALUES ('provider',?,'codex','codex','session',NULL,'idle',?,1,1,?)`,
+    [threadId, completedAt, JSON.stringify(provider)])
+  // A shared ready session can remain attached to other workers on Husk.
+  db.run(`INSERT INTO ${P}provider_sessions VALUES ('session','foreign','codex','codex','ready',?)`,
+    [JSON.stringify({ id: "session", driver: "codex", providerInstanceId: "codex", status: "ready",
+      capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: true } } })])
+  db.exec(`INSERT INTO ${P}provider_session_bindings VALUES ('session','foreign')`)
+  const common = { rootNodeId: "root", providerInstanceId: "codex", providerThreadId: "provider", status: "completed" }
+  db.run(`INSERT INTO ${P}runs VALUES (?,'completed',?,1,?,?,'provider','codex',?)`, [threadId, runId, requestedAt, completedAt,
+    JSON.stringify({ ...common, id: runId, threadId, activeAttemptId: "attempt", ordinal: 1, requestedAt, completedAt })])
+  db.run(`INSERT INTO ${P}run_attempts VALUES (?,?,1,'completed','attempt','root','provider','codex',?)`,
+    [threadId, runId, JSON.stringify({ ...common, id: "attempt", runId, attemptOrdinal: 1 })])
+  db.run(`INSERT INTO ${P}nodes VALUES (?,'root',?,NULL,NULL,'completed',?)`,
+    [threadId, runId, JSON.stringify({ id: "root", threadId, runId, status: "completed", providerThreadId: "provider", providerTurnId: null })])
+  db.run(`INSERT INTO ${P}provider_turns VALUES (?,'turn','provider','root','attempt','completed',?)`, [threadId,
+    JSON.stringify({ id: "turn", providerThreadId: "provider", nodeId: "root", runAttemptId: "attempt", status: "completed" })])
+  for (let i = 1; i <= 16; i++) seedItem(db, threadId, runId, i, completedAt)
+}
