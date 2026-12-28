@@ -24,12 +24,21 @@ if (!findChromium()) {
 
 const instrument = (firstRow: string) => `
   localStorage.setItem("effects", JSON.stringify({strength:"strong", offered:true, sound:false}))
+  // The first live message arms the app's four-second stage warmup.
+  let helloAt
+  window.WebSocket = class extends WebSocket {
+    constructor(...args) {
+      super(...args)
+      this.addEventListener("message", () => { helloAt ??= performance.now() }, {once:true})
+    }
+  }
   // Snapshot at the first render, before the scheduled stage warmup can
   // race a slow driver round trip. Include the modules used by this route.
   const initial = new MutationObserver(() => {
     if (!document.querySelector(${JSON.stringify(firstRow)})) return
     window.firstScripts = performance.getEntriesByType("resource")
       .filter(r => r.initiatorType === "script" && r.name.endsWith(".js")).map(r => r.name)
+    window.firstRenderMs = performance.now() - helloAt
     initial.disconnect()
   })
   initial.observe(document, {childList:true, subtree:true})
@@ -51,6 +60,20 @@ const instrument = (firstRow: string) => `
   addEventListener("blur", gate)
   document.addEventListener("visibilitychange", gate)
   const mountedAt = new WeakMap()
+  // Timestamp the actual mount. Mutation observers run later, potentially
+  // after layout and caption work that compresses the observed interval.
+  const append = Element.prototype.append
+  Element.prototype.append = function(...nodes) {
+    append.apply(this, nodes)
+    if (this !== document.documentElement) return
+    for (const node of nodes) {
+      if (!(node instanceof Element) || !node.matches(".effect-scene, #effect")) continue
+      const at = performance.now()
+      mountedAt.set(node, at)
+      const index = mounted.length
+      setTimeout(() => { mountTurnMs[index] = performance.now() - at }, 0)
+    }
+  }
   const drawn = new WeakSet()
   const clear = CanvasRenderingContext2D.prototype.clearRect
   CanvasRenderingContext2D.prototype.clearRect = function(...args) {
@@ -58,7 +81,7 @@ const instrument = (firstRow: string) => `
     if (box?.matches(".effect-scene, #effect") && box.isConnected && !drawn.has(this.canvas)) {
       drawn.add(this.canvas)
       starts.push({ id: box.dataset.name + "/" + box.dataset.questId, name: box.dataset.name || "",
-        questId: box.dataset.questId || "", at: performance.now(), mountedAt: mountedAt.get(this.canvas),
+        questId: box.dataset.questId || "", at: performance.now(), mountedAt: mountedAt.get(box),
         eligible: eligible(), still: !!box.dataset.still, words: box.querySelector('[role=status]')?.textContent })
       // Mirror the two uninterrupted stretches with ordinary browser timers.
       // The second includes q5's caption-only slot, so chain two wake-ups.
@@ -90,15 +113,7 @@ const instrument = (firstRow: string) => `
       }
       for (const node of r.addedNodes) {
         if (node.className === "back-lights") lights++
-        if (node.id === "effect" || node.className === "effect-scene") {
-          const canvas = node.querySelector("canvas")
-          const at = performance.now()
-          mountedAt.set(canvas, at)
-          mounted.push(canvas)
-          // Measure a blocked event loop before the draw-based control starts.
-          const index = mounted.length - 1
-          setTimeout(() => { mountTurnMs[index] = performance.now() - at }, 0)
-        }
+        if (node.id === "effect" || node.className === "effect-scene") mounted.push(node.querySelector("canvas"))
         // God chat reuses its visible card. Only the shared log announces its full text.
         if (node instanceof HTMLElement && node.matches(".effect-captions > .effect-live-status")) {
           announcements.push({ text: node.textContent.trim(), at: performance.now(), source: "chat-log" })
@@ -259,7 +274,11 @@ async function run(page: Page, width: number, chat: boolean) {
     const scripts = await page.eval<string[]>("window.firstScripts")
     assert.ok(scripts.length, label + " missing first-page script measurements")
     const sources = await Promise.all(scripts.map(url => fetch(url).then(r => r.text())))
-    assert.ok(!sources.some(s => s.includes("Quest effect failed")), label + " stage loaded on first page")
+    const stageLoaded = sources.some(s => s.includes("Quest effect failed"))
+    if (stageLoaded && await page.eval("firstRenderMs >= 4000")) {
+      throw new LateBrowserTimer(label + " first render overlapped stage warmup")
+    }
+    assert.ok(!stageLoaded, label + " stage loaded on first page")
 
     const switchTab = await prepareSwitch(page, false)
     const blurWindow = await prepareSwitch(page, true)
@@ -316,8 +335,23 @@ async function run(page: Page, width: number, chat: boolean) {
     await count(2)
     const windowBack = await blurWindow()
     change(1, "judging")
-    if (!chat) await showBoardQuest(3)
     await quiet(2)
+    if (!chat) {
+      // A live patch is asynchronous. Scroll only after q1 has moved groups,
+      // and verify the actual visible tile before starting the return clock.
+      await page.waitFor('!!document.querySelector(".gb-deck [data-quest=q1][data-state=judging]")',
+        { label: label + " regrouped q1 while blurred" })
+      const tile = await page.eval<{ top: number; bottom: number; visible: boolean }>(`(() => {
+        const el = document.querySelector(".gb-deck .gb-win-item[data-quest=q3]")
+        el.scrollIntoView({block:"center",behavior:"instant"})
+        const r = el.getBoundingClientRect()
+        const pane = el.closest(".gb-panel").getBoundingClientRect()
+        const bottom = Math.min(pane.bottom, innerHeight, document.querySelector(".tabbar")?.getBoundingClientRect().top || Infinity)
+        return {top:r.top,bottom:r.bottom,visible:r.width>0 && r.height>0 && r.top>=Math.max(0,pane.top) && r.bottom<=bottom}
+      })()`)
+      console.log(label, "q3 before return", tile)
+      assert.ok(tile.visible, label + " q3 outside board before return")
+    }
     await resume(windowBack, 3)
     await snap("return-2")
 
@@ -430,8 +464,11 @@ async function run(page: Page, width: number, chat: boolean) {
     await motion(true)
     const reducedBack = await blurWindow()
     change(1, "working")
-    if (!chat) await showBoardQuest(1)
     await quiet(beforeStill)
+    if (!chat) {
+      await page.waitFor('!!document.querySelector(".gb-deck [data-quest=q1][data-state=working]")', { label: label + " reduced motion regroup" })
+      await showBoardQuest(1)
+    }
     await resume(reducedBack, beforeStill + 1)
     const still = await page.eval<Start>(`starts[${beforeStill}]`)
     check(still.still && still.eligible && still.id === "back/q1" && !!still.words, `${label} reduced motion still failed`)

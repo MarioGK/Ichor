@@ -408,8 +408,7 @@ async function runWidth(driver: Driver, width: number, extended: boolean, pass: 
     const checkFold = extended || width === 390 || CAPTURE === "after"
     if (checkFold) await verifyCountdown(driver, tag)
 
-    // A visible, unfocused window keeps rendering without spending reading
-    // time. Use the real queue's blur gate for slow capture and re-entry.
+    // Blur pauses the reading clock. WebKit can suspend painting too.
     const blurWindow = () => driver.eval(`(() => {
       Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false })
       window.dispatchEvent(new Event("blur"))
@@ -452,9 +451,18 @@ async function runWidth(driver: Driver, width: number, extended: boolean, pass: 
       await driver.tap("[data-god-caption-toggle]")
       await driver.waitFor('!!document.querySelector("[data-god-caption-countdown]")', `${tag} countdown restored`)
       if (extended) {
-        await driver.waitFor(`!document.hidden && !!document.querySelector("[data-god-caption=card][data-paused]") && ${captionSettled("card")}`, `${tag} card settled after details`)
+        // The entrance only translates vertically. Its width still proves
+        // that the clock stopped, even if the first paint waits for focus.
+        const blurred = '!document.hidden && !document.hasFocus() && !!document.querySelector("[data-god-caption=card][data-paused]")'
+        await driver.waitFor(blurred, `${tag} paused after details`)
+        const stopped = await driver.eval<number>(COUNTDOWN_WIDTH)
+        await Bun.sleep(700)
+        const held = await driver.eval<number>(COUNTDOWN_WIDTH)
+        console.log(tag, "blurred countdown px", stopped, "->", held)
+        assert.ok(await driver.eval(blurred) && stopped > 0 && Math.abs(held - stopped) <= 0.02, `${tag}: countdown did not pause on blur`)
         await focusWindow()
-        await driver.waitFor('!!document.querySelector("[data-god-caption=card]:not([data-paused])")', `${tag} focused after details`)
+        await driver.waitFor(`!document.hidden && document.hasFocus() &&
+          !!document.querySelector("[data-god-caption=card]:not([data-paused])") && ${captionSettled("card")}`, `${tag} focused and settled after details`)
         await verifyCountdown(driver, `${tag} after details`)
 
         // Exercise visibility independently, starting with a running line.

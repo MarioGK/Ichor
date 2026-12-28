@@ -89,11 +89,11 @@ const probe = String.raw`
     // Fewer than 30 launches per page, so the stage log cannot wrap.
     const played = window.__ichorEffects?.status().played ?? []
     for (const d of played.slice(playedCount))
-      report.dispatches.push({id:d.name+"/"+d.questId,at:Math.round(now-originTime)})
+      report.dispatches.push({id:d.name+"/"+d.questId,at:Math.round((d.at ?? now)-originTime)})
     playedCount = played.length
   }
-  // Replay runs on timers. Screenshot capture can delay the next frame
-  // enough to make two correct dispatches look late and then early.
+  // Use the stage timestamp even if a screenshot delays sampling. Only
+  // the archived stage lacks timestamps, and its cadence is not scored.
   let lastFrame = 0
   setInterval(() => {
     const now = performance.now()
@@ -406,12 +406,14 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
       })()`)
       if (mobile) await page.tap([x,y])
       else for (const type of ["mousePressed","mouseReleased"]) await page.cdp("Input.dispatchMouseEvent",{type,x,y,button:"left",clickCount:1})
-      await Bun.sleep(100)
+      if (old || capture) await Bun.sleep(100)
+      else await page.waitFor("choice.getAttribute('aria-pressed')==='true' && readyFrame('wound/q15')", {label:width+" Inbox choice during wound"})
       check(await page.eval("choice.getAttribute('aria-pressed')==='true' && editor.value==='keep my draft'"),"tap or draft lost")
       const before = await page.eval<number>("list.scrollTop")
       if (mobile) await page.drag([[180,650],[180,480]],{steps:10})
       else await page.cdp("Input.dispatchMouseEvent",{type:"mouseWheel",x:700,y:560,deltaY:180,deltaX:0})
-      await Bun.sleep(240)
+      if (old || capture) await Bun.sleep(240)
+      else await page.waitFor("list.scrollTop > "+before+" && readyFrame('wound/q15')", {label:width+" Inbox scroll during wound"})
       const after = await page.eval<number>("list.scrollTop")
       check(after>before,"scroll blocked")
       console.log(width,await page.eval("({draft:editor.value,pressed:choice.getAttribute('aria-pressed')})"),{before,after})
@@ -501,7 +503,7 @@ if (required && !capture) {
   } finally { rmSync(dir,{recursive:true,force:true}) }
 }
 if (!process.argv.includes("--capture-before")) await suite(fakeLive,capture ?? "after",capture==="before")
-assert.deepEqual(failures,[])
+assert.deepEqual(failures,[],failures.join("\n"))
 
 // Visible card followed by offscreen updates in the same reading queue.
 if (!capture && !replayOnly) {

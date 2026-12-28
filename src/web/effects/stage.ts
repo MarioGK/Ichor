@@ -608,11 +608,11 @@ let looking: MomentDetail | undefined
 const queue: MomentDetail[] = []
 const arrival = new WeakMap<MomentDetail, number>()
 let serial = 0
-const playedLog: { name: MomentName; questId?: string; still: boolean; sound: boolean }[] = []
+const playedLog: { at: number; name: MomentName; questId?: string; still: boolean; sound: boolean }[] = []
 
 function recordStart(detail: MomentDetail, still: boolean, sound: boolean) {
   if (detail.delivery && detail.questIds) detail.onPresented?.(detail.questIds)
-  playedLog.push({ name: detail.name, questId: detail.questId, still, sound: sound && !detail.silent })
+  playedLog.push({ at: performance.now(), name: detail.name, questId: detail.questId, still, sound: sound && !detail.silent })
   if (playedLog.length > 30) playedLog.shift()
 }
 
