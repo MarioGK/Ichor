@@ -248,6 +248,20 @@ const quests: Quest[] = [q11, q12, q13]
   need(hasText(html, "Dropped by the owner"), "dropped reason shown")
   need(hasText(html, "Put back"), "Put back button present in Done")
 
+  // Stale references from another workspace cannot direct the owner to its matching quest number.
+  const foreign = { ...q11, id: "elsewhere-11", project: "elsewhere", title: "Other workspace report" }
+  const crossed = renderToStaticMarkup(createElement(TodoListView, {
+    project, quests: [...quests, foreign], now: NOW,
+    todos: [
+      { ...todos[0]!, when: { with: foreign.id } },
+      { ...todos[1]!, when: { after: foreign.id }, due: undefined },
+      { ...todos[2]!, when: undefined, due: { at: NOW, why: "live", quest: foreign.id } },
+    ],
+  }))
+  need(!crossed.includes(foreign.title) && !crossed.includes(foreign.id), "stale schedule and due links must not open a quest from another workspace")
+  need(crossed.includes("Quest unavailable") && !/quest 11|is live/i.test(crossed), "a foreign quest cannot supply a number or delivery reason")
+  need(crossed.includes('data-todo="td-1"') && crossed.includes("More actions"), "the owner can still edit the broken schedule")
+
   // Empty list
   const emptyHtml = renderToStaticMarkup(createElement(TodoListView, { project, todos: [], quests, now: NOW }))
   need(hasText(emptyHtml, "Nothing on the God’s list yet."), "empty state shows plain sentence")
@@ -341,6 +355,8 @@ const quests: Quest[] = [q11, q12, q13]
   // TodoWakeLine rendering
   const wakeTodo: Todo = { id: "td-w1", project: project.id, text: "Send the schedules", by: "god", state: "open", order: 1, at: NOW - HOUR, changed: NOW - HOUR, due: { at: NOW - 20_000, why: "live", quest: q11.id, note: mWake.id } }
   const wakeHtml = renderToStaticMarkup(createElement(TodoWakeLine, { m: mWake, todos: [wakeTodo], projects: [project], quests, guest: false }))
+  const crossedWake = { ...wakeTodo, project: "elsewhere", text: "Private in another workspace" }
+  need(wakeTodoTitle(mWake, [crossedWake]) === "Send the schedules", "a stale wake must not display another workspace's private to-do")
   need(hasText(wakeHtml, "Due: Send the schedules"), "TodoWakeLine shows 'Due: Send the schedules'")
   need(hasText(wakeHtml, "Sent"), "TodoWakeLine shows its note state")
   need(!wakeHtml.includes("gchat-msg"), "TodoWakeLine is not an owner bubble")

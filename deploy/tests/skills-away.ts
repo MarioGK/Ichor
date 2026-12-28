@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { SkillRow, SkillsView } from "../../src/skills.ts"
-import { SkillsContent } from "../../src/web/skills.tsx"
+import { groupSkills, SkillComparison, SkillsContent } from "../../src/web/skills.tsx"
 
 const idle = ["Asleep.", "Starting...", "Off.", "Offline.", undefined].map((why, i) =>
   ({ id: `a37-${i}`, online: false, rented: true, why }))
@@ -19,6 +19,7 @@ const skill: SkillRow = {
 for (const layout of ["cards", "table"] as const) {
   const render = (servers: SkillsView["servers"], skills: SkillRow[]) =>
     renderToStaticMarkup(createElement(SkillsContent, { layout, view: { state: "ok", servers, skills } }))
+    + renderToStaticMarkup(createElement(SkillComparison, { layout, view: { state: "ok", servers, skills }, grouped: groupSkills(skills, "", servers) }))
   const quiet = render([active, ...idle], [skill])
   assert(!quiet.includes("sk-away-item"), `${layout}: routine server states must not show error banners`)
   assert(!quiet.includes("Differs or needs attention"), `${layout}: no problems on known servers`)
@@ -37,7 +38,7 @@ for (const layout of ["cards", "table"] as const) {
     assert(render([active, ...idle], [issue]).includes("Differs or needs attention"), `Keep ${state} on an online server`)
   }
   const proposal = { ...skill, waiting: { hash: "pending", at: 1, who: "God", why: "New version", changed: true } }
-  assert(render([active, ...idle], [proposal]).includes("Waiting for you"))
+  assert(render([active, ...idle], [proposal]).includes("Update pending"))
   assert(render([active, ...idle], [{ ...skill, bad: "Unsafe link" }]).includes("Differs or needs attention"))
   assert(render(idle, [{ ...skill, on: skill.on.slice(1) }]).includes("No known differences"))
   assert(render([active], [{ ...skill, on: skill.on.slice(0, 1) }]).includes("Same everywhere"))

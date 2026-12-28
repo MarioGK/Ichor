@@ -148,7 +148,7 @@ export function ChatRequests({
       names={names}
       speech={speech}
       open={open}
-      placeholder={`Write to ${project.name}`}
+      placeholder="Message"
       onTyping={onTyping}
       renderOutbox={onEdit => (
         <ChatRequestsProgress

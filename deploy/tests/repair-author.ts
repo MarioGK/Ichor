@@ -25,6 +25,16 @@ try {
       started: at - 500, ended: at - 100, branch: "ichor/q84-9-abcde", model } } as KeptTask)
   const [fix] = shareOut(q, [{ n: owner.n, text: "Failed check" }], new Map([[owner.n, ["src/a.ts"]]]))
   assert.equal(fix?.owner, owner)
+  const wide = save("quest", { ...q, id: "wide", n: 85 })
+  const issues = Array.from({ length: 15 }, (_, i) => {
+    const n = i + 1
+    save("task", { ...owner, quest: wide.id, id: "wide-" + n, n, run: { ...owner.run!, thread: "worker-" + n } })
+    return { n, text: "Failure " + n }
+  })
+  const repairs = shareOut(wide, issues, new Map(issues.map(({ n }) => [n, [n + ".ts"]])))
+  console.log("Assigned repair groups", repairs.length, "of", issues.length)
+  assert.deepEqual(repairs.map(r => r.problems), issues.map(i => [i.text]))
+  assert.deepEqual(repairs.map(r => r.owner?.n), issues.map(i => i.n))
   const offer = () => addRepairTask(q, fix!.problems, { owner: fix!.owner, tested: true, files: fix!.files })
   let calls = 0
   byAgent.run = async () => { calls++; throw Error("Unexpected worker contact") }

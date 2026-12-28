@@ -1,3 +1,4 @@
+import { needsIchorTypecheck } from "./ichor-repo.ts"
 import { parallelPlan, repairFailure } from "./quest-skills.ts"
 import { HUMAN_INPUT_RULE } from "./human-input.ts"
 import { makesNone } from "./leftovers.ts"
@@ -19,7 +20,7 @@ import { modelList } from "./catalog.ts"
 import { routineGuidance } from "./worker-rules.ts"
 import { rulesOf } from "./taught.ts"
 import { teachText } from "./teach.ts"
-import { FLASH_REVIEW, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
+import { flashReview, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
 import { isFlash } from "./model-sets.ts"
 
 export { FOLDER_LIMIT, type FolderInput, formatFolder } from "./prompt-folder.ts"
@@ -255,6 +256,10 @@ const ownWordsOf = (q: Pick<Quest, "words" | "part" | "whole">): string[] | unde
   return rest.length ? rest : undefined
 }
 
+const compilerGuidance = (p: Project) => p.url && needsIchorTypecheck(p)
+  ? "\nIchor automatically runs bun x tsc --noEmit on the combined commit. Avoid scheduling a duplicate unless explicitly required. Keep all requested checks and focused regression tests."
+  : ""
+
 const PLAN_RULES = `A review or question: only scouts, side by side ("after" []) if several are wanted; no own opinion in briefs; Ichor adds the summary task. For a requested model use its permitted card if available. Report any mismatch in "assumed".
 ${parallelPlan}
 Scope each scout to a specific question and sources. For every edit, including test code, list concrete repository paths in "files". State any required tool outputs in "brief" and the observable result in "done_means". Keep visual inspection separate from routine code work.
@@ -266,7 +271,7 @@ No task that only measures, tests, tries out or takes pictures: Ichor tests, the
 "gets" (what owner has live) & task "plain" (what it's for): 1 plain sentence <=90 chars, user's language, for non-coders (no code/file names).
 "done_means": proven from repository and commands alone — never from a picture, server or long trial.
 "proof": <=6, <=30m; 1 of run|picture|page. Ichor runs each command in a fresh checkout (install deps; no server). Fix/feature: use before:true to fail on old code. Ichor copies proof "files" onto the old checkout. List only test helpers needed there, never product files. For a self-contained command use "files":[]. Copy/UI/docs: why + picture|page. Refactor: run + why. Scout: none. Pictures are taken by the Angel.
-Never name commands that change HOME (then mise does not find bun); isolate inside the test or with ICHOR_HOME.
+Create any temporary directories in the check. Keep HOME unchanged so mise can find bun. Isolate inside the test or with ICHOR_HOME. Verify disabled settings and legitimate null values against the contract. Never guess values a scout must discover.
 Set plan "ask":true only for missing approval required before implementation (including unnamed deletions, costs or keys). State exactly what needs approval. Release approval is separate and stays in force after the Angel passes. For an authorized repair or merge conflict with only that later decision, use "ask":false. Never guess a key.
 "field": your lasting field of work (1-2 words; keep if right). "tavern": for Leaders ([]). "helped": helpful (tag)s.
 "sigil": quest picture from list below, inside the one plan JSON (no 2nd JSON):
@@ -317,7 +322,7 @@ ${part("An earlier Leader took too long. Use what it found (hints, not orders) a
 ${x.on?.length ? `It builds on work that is not live yet. Plan it now, on top of that work; it is written the minute the other one is live. So take what these make for granted, and name in each brief what the builder has to look at first:
 ${x.on.map(o => `- Quest ${o.n}, ${o.title}: ${oneLine(o.plan?.summary ?? o.goal, 1_500)} Its work so far: origin/ichor/q${o.n}. Files: ${(o.files ?? []).slice(0, 40).join(", ")}`).join("\n")}
 ` : ""}Aim to go live in under 10 minutes from the wish. Budget 4 minutes for parallel edits, leaving time for combined proof, Angel, fixes and release. Keep the full scope and every required check.
-${PLAN_RULES}${allowCut ? `\n${splitRule(x.maxParts)}` : ""}
+${PLAN_RULES}${compilerGuidance(p)}${allowCut ? `\n${splitRule(x.maxParts)}` : ""}
 ${ASK_RULE}
 
 ${json(planJson(p, PLAN_JSON))}`
@@ -384,7 +389,7 @@ Account for every deferred obligation in "rest": a standalone goal followed by "
 ` : q.clock?.again && allowAutoRest ? `This quest had its hour and was not done. Plan only the smallest part that is useful by itself now, written in 4 minutes by parallel builders. Put everything else of the wish into "rest" (one text, a goal of its own, with "True when done"): Ichor makes the next quest of it, so nothing gets lost.
 ` : q.clock?.again ? `This quest had its hour and was not done. Do not drop any part of the wish or put remaining work into "rest" (automatic follow-up quests are off). Plan the remaining work in smaller parallel tasks so it can finish quickly, or fail honestly if it cannot fit.
 ` : ""}Avoid what failed; keep done numbers (${x.done.map(t => t.n).join(", ") || "none"}) for "after"; number new tasks from ${x.startAt}.
-${PLAN_RULES}
+${PLAN_RULES}${compilerGuidance(p)}
 ${ASK_RULE}
 
 ${json(planJson(p, smaller ? PLAN_JSON.replace('"ask":false', '"rest":"","movedFindings":[],"restWait":"","keep":[],"ask":false') : q.clock?.again && allowAutoRest ? PLAN_JSON.replace('"ask":false', '"rest":"","ask":false') : PLAN_JSON))}`
@@ -408,7 +413,7 @@ export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: 
     ? ""
     : x.needsProof && !proveList
       ? `\nName at least one "proof" entry: a test command with before:true (fails on old code), or why + picture/page.`
-      : `\nYou may add "proof" entries. If a plan command is wrong, answer done:false and say why.`
+      : `\nYou may add "proof" entries. If only a planned check is wrong and the requested work is complete and pushed, keep the original check for Ichor to run, explain the mismatch in summary and supply a corrected command as additional proof. Never change real values to satisfy a faulty assertion. Answer done:false for unfinished work.`
   const shape = t.role === "scout"
     ? `{"done":true,"result":"short answer, <=160 chars","summary":"full report in Markdown, <=20000 chars","suggests":[{"title":"","goal":""}]}`
     : `{"done":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[],"shots":[]}`
@@ -551,7 +556,7 @@ export const judge = (p: Project, q: Quest, x: { model?: string; tasks: Task[]; 
 Quest: ${q.title}
 ${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part(q.part ? PART_HEAD : "Campaign:", campaign)}${scope(q.rest)}${part("The God says:", x.godNote)}${part("Ichor proof (do not rerun):", x.proofs)}${part("Previous blockers:", earlier)}${part("Review scope:", recheck)}${part("Files:", x.files)}${part("Tests changed in repair (check that they still prove the feature):", bullets(x.righted))}${part("Joined quests:", x.cars?.length ? carsSay(x.cars) : undefined)}
 ${x.passed ? "" : `Use git diff origin/${p.branch}...HEAD.`}${x.with?.length ? ` This copy also holds quests ${x.with.join(", ")}. To isolate the quest's own changes use git diff origin/${p.branch}...origin/ichor/q${q.n}.` : ""}${x.early ? ` This review is before joining newer ${p.branch}. Ignore missing upstream changes.` : ""}
-${FLASH_REVIEW}
+${flashReview(wishes, x.proofs)}
 ${ANGEL_RULE}
 
 ${json(FLASH_REVIEW_SHAPE)}`
@@ -621,7 +626,7 @@ export const look = (p: Project, q: Quest, x: { model?: string; files: string; p
 Quest: ${q.title}
 ${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part("Ichor proof (do not rerun):", x.proofs)}${part("Files:", x.files)}${part("Recheck the prior blockers:", flashBlockers(q))}
 Use git diff origin/${p.branch}...HEAD. Answer "small":false only if the diff falls outside the fast lane's clear riskless scope.
-${FLASH_REVIEW}
+${flashReview(wishes, x.proofs)}
 ${ANGEL_RULE}
 
 ${json(FLASH_REVIEW_SHAPE.replace('{"passed":true', '{"passed":true,"small":true'))}`

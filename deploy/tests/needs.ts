@@ -7,7 +7,7 @@
  * - settling for questions (person vs habit vs God, owner vs member), unread notes, waits-about, and quests
  * - exact words, lengths, URLs, answers and ordering for all 8 NeedKinds + archived exclusion
  * - gitWait (quests.ts), place (servers.ts), GOD prompt limit & god.apply answers + waits(about)
- * - all 58 quests of deploy/made-up.ts
+ * - all quests of deploy/made-up.ts
  */
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -147,9 +147,13 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     eq(openNeeds({ quests: [qWants, qOwner], messages: [], projects, users }).length, 0, `openNeeds ${st} must be empty`)
   }
 
-  // 2c. Happened["what"] (all 26)
-  const evKinds = Object.keys(RULE.event) as Happened["what"][]
-  eq(evKinds.length, 26, "RULE.event must list all 26 Happened['what'] values")
+  // 2c. Compare event names so a missing rule cannot hide behind another event.
+  const evKinds: Happened["what"][] = [
+    "posted", "taken", "planned", "go", "added", "leader", "begun", "check", "done",
+    "again", "lost", "judge", "back", "passed", "pushing", "delivered", "stuck", "paused",
+    "resumed", "stopped", "waits", "on", "step", "asks", "answered", "large", "decision",
+  ]
+  eq(Object.keys(RULE.event).sort().join(), evKinds.sort().join(), "RULE.event must cover every quest event")
   for (const what of evKinds) {
     const entry = RULE.event[what]
     need(entry.why.trim().length > 0, `RULE.event.${what} missing why`)
@@ -162,6 +166,18 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     eq(got.length > 0, entry.yes, `openNeeds event ${what}`)
     eq(say(q).needs, entry.yes, `say().needs event ${what}`)
   }
+
+  // Recording a priority choice neither requests another answer nor approves a plan.
+  const decision: Happened = {
+    at: NOW - 1000, what: "decision",
+    decision: { action: "priority", actor: { id: ownerUser.id, name: ownerUser.name, role: "global" } },
+  }
+  const working = mkQuest({ events: [decision] })
+  const asking = mkQuest({ id: "waiting-plan", state: "asking", events: [decision] })
+  const pending = openNeeds({ quests: [working, asking], messages: [], projects, users })
+  eq(pending.length, 1, "A recorded decision alone must not need the owner")
+  eq(pending[0]!.quest, asking.id, "A priority decision leaves plan approval pending")
+  eq(pending[0]!.kind, "plan", "The pending need is still the plan")
 
   // 2d. Kind (all 15)
   const docKinds = Object.keys(RULE.doc) as Kind[]
@@ -764,7 +780,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   need(mNoAskSaved && mNoAskSaved.asks === false && mNoAskSaved.answers === undefined, "apply asks:false must not save answers")
 }
 
-// 8. All 58 quests of deploy/made-up.ts
+// 8. All quests of deploy/made-up.ts
 {
   const got = openNeeds({
     quests: madeUpQuests,
@@ -796,4 +812,4 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   eq(needByQuest.get(byKey.working_wants_none_free!.id), undefined, "made-up working_wants_none_free must not be a need")
 }
 
-console.log(`All needs checks passed (RULE exhaustive tables, source scan, all 8 NeedKinds, keys, settling, gitWait, place, GOD, ${madeUpQuests.length} made-up quests).`)
+console.log(`All needs checks passed (RULE exhaustive tables, ${Object.keys(RULE.event).length} quest events including recorded decisions, source scan, all 8 NeedKinds, keys, settling, gitWait, place, GOD, ${madeUpQuests.length} made-up quests).`)
