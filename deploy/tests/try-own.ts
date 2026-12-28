@@ -55,8 +55,9 @@ try {
       endTry(cookie)
       await settledPrivate(2_000)
       need((await as("/live")).status === 401, "The session goes on after its end.")
-      const out = await runBrowserLocally({ url, cookie, totalMs: 60_000, retryMs: 30_000 })
-      need(out.ok && out.tried.how === "browser" && out.tried.checks.some(c => c.what === "signin" && !c.ok) && judge(out.tried, good.tried).hard.length, `A page that lets nobody in must be a hard fault: ${JSON.stringify(out)}`)
+      // The 401 is final. Keep the full render window, but never reload a revoked session.
+      const out = await runBrowserLocally({ url, cookie, totalMs: 60_000, retryMs: 30_000, retries: 0 })
+      need(out.ok && out.tried.how === "browser" && out.tried.checks.some(c => c.what === "signin" && !c.ok && /asked to sign in/i.test(c.saw)) && judge(out.tried, good.tried).hard.length, `A page that lets nobody in must be a hard fault: ${JSON.stringify(out)}`)
       need(!judge(out.tried, out.tried).hard.length, "What was so before is no fault of the new version.")
       checkBrowserCleanup(profiles)
       completed = true

@@ -3,8 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { useImageChromium } from "../browser-startup-probe.ts"
-import { browserEvidence, browserWorkerEnv } from "../browser-release-check.ts"
+import * as runner from "../browser-release-check.ts"
 import { optionalBrowserMissing } from "./_release-browser.ts"
+
+const { browserEvidence, browserWorkerEnv, loadedGroups } = runner
 
 // Only the resolved executable survives the transition to a private worker.
 const cache = mkdtempSync(join(tmpdir(), "proof-cache-"))
@@ -34,6 +36,14 @@ for (const env of [{ ICHOR_TEST: "1" }, { ICHOR_PROOF: "release" }]) {
 assert.equal(optionalBrowserMissing({ ok: false, why: "startup failure" }), false)
 
 const own = "deploy/tests/try-own.ts", trial = "deploy/tests/tryout.ts"
+assert.equal(browserEvidence(trial, 1, "", "fine page failed to run: The browser took too long to answer."), "cdp-timeout")
+assert.equal(browserEvidence(own, 1, "", "Browser process left behind."), "cleanup-failed")
+const browser = "deploy/tests/proof-overview.ts", compiler = "deploy/tests/ichor-typecheck.ts"
+for (const round of [1, 2, 3]) {
+  const groups = loadedGroups(2, round)
+  assert.deepEqual(groups, round === 2 ? [[own, compiler], [trial, browser]] : [[own, browser], [trial, compiler]])
+  assert.deepEqual(loadedGroups(4, round), [[own, trial, browser, compiler]])
+}
 const before = "Ichor sees its own page as well when it is, and its session can only look."
 const after = "Chromium try-own passed: HTTP and WebSocket read-only, signed in, revoked 401, signed-out hard fault, cleanup."
 assert.equal(browserEvidence(own, 0, before, "", true), "browser-read-only-and-revocation")

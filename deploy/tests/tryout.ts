@@ -278,7 +278,7 @@ const server = Bun.serve({
       )
     }
 
-    if (mode === "flaky") {
+    if (mode === "flaky" && u.pathname === "/") {
       flakyHits++
       if (flakyHits === 1) return new Response("starting up", { status: 503, headers: { "content-type": "text/plain" } })
       return new Response(
@@ -398,7 +398,8 @@ const server = Bun.serve({
 })
 
 const baseUrl = `http://127.0.0.1:${port}`
-const fast = { publicOnly: false, totalMs: 15_000, retryMs: 800, retries: 2, lookWaitMs: 600 }
+// Static faults must be visible on the first navigation. Only the 503 fixture recovers.
+const fast = { publicOnly: false, totalMs: 15_000, retryMs: 800, retries: 0, lookWaitMs: 600 }
 
 // Other live-page tests run Chromium at the same time. Give this test a
 // private profile parent even when launched directly from a shared /tmp.
@@ -507,7 +508,8 @@ try {
     // 5i. Retry recovery: first load returns 503, second load succeeds
     mode = "flaky"
     flakyHits = 0
-    const retryRes = await runBrowserLocally({ ...fast, url: baseUrl })
+    // The retry budget includes the initial navigation under concurrent load.
+    const retryRes = await runBrowserLocally({ ...fast, url: baseUrl, retryMs: 3_000, retries: 2 })
     need(retryRes.ok, `flaky run failed: ${!retryRes.ok ? retryRes.why : ""}`)
     const retryPage = retryRes.tried.checks.find(c => c.what === "page")
     need(retryPage?.ok === true && flakyHits >= 2, `retry should recover after 503 (hits=${flakyHits}): ${JSON.stringify(retryPage)}`)

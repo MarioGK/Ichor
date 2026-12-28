@@ -12,6 +12,13 @@ const peers = ["proof-overview", "ichor-typecheck", "game-chat", "first-page", "
   "folder-page", "game-quest", "gods-list", "files-page", "model-picker", "angel-picker",
   "question-drafts", "changes-page", "game-notes"].map(file => `deploy/tests/${file}.ts`)
 
+// With two slots, run each peer once and alternate which target shares its slot pair.
+export function loadedGroups(jobs: number, round: number) {
+  const load = peers.slice(0, Math.max(2, jobs - required.length))
+  if (jobs === 2) return required.map((name, i) => [name, load[(i + round - 1) % 2]!])
+  return [[...required, ...load]]
+}
+
 export function browserEvidence(name: string, code: number, stdout: string, stderr: string, baseline = false) {
   const output = stdout + "\n" + stderr
   // Bun can quote nearby source (including the skip branch) in an exception.
@@ -21,7 +28,16 @@ export function browserEvidence(name: string, code: number, stdout: string, stde
   if (startup) return `startup-${startup[1]}`
   if (/^No browser here|^Chromium not installed|No Bun or Chromium found|required Chromium unavailable|no Chromium found/im.test(output)) return "unavailable"
   if (/\bskip(?:ped|ping)?\b/i.test(output)) return "skipped"
-  if (code !== 0) return "failed"
+  if (code !== 0) {
+    if (output.includes("The browser took too long to answer.")) return "cdp-timeout"
+    if (output.includes("The browser check gave no answer.")) return "worker-no-answer"
+    if (output.includes("The browser connection closed.")) return "cdp-closed"
+    if (/Browser (temp profile|process) left behind|Could not verify browser process cleanup/.test(output)) return "cleanup-failed"
+    if (output.includes("A page that lets nobody in must be a hard fault")) return "revocation-failed"
+    if (output.includes("Today's page looks broken to it")) return "signed-in-failed"
+    if (output.includes("retry should recover after 503")) return "recovery-failed"
+    return "failed"
+  }
   const lines = stdout.trim().split(/\r?\n/)
   if (name === own) {
     const marker = baseline ? "Ichor sees its own page as well when it is, and its session can only look."
@@ -92,11 +108,9 @@ async function check(mode: string) {
     }
     if (mode !== "isolated") {
       console.log(`loaded round=${round}`)
-      const targets = required.map(name => select(name, "loaded"))
-      const load = peers.slice(0, Math.max(2, jobs - 2)).map(name => select(name, "loaded"))
-      if (jobs === 2) {
-        for (const target of targets) await batch([target, ...load], jobs)
-      } else await batch([...targets, ...load], jobs)
+      for (const group of loadedGroups(jobs, round)) {
+        await batch(group.map(name => select(name, "loaded")), jobs)
+      }
     }
   }
   if (failed) process.exitCode = 1
