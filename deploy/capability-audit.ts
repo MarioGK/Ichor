@@ -94,7 +94,7 @@ export function sites(file: string, source: string) {
 }
 export function inventory() {
   const rows = new Map<string, string[]>()
-  for (const file of readdirSync("src", { recursive: true }).sort()) {
+  for (const file of readdirSync("src", { recursive: true, encoding: "utf8" }).sort()) {
     if (!/\.[jt]sx?$/.test(file) || file.startsWith("capabilities/")) continue
     const entries = sites(file, readFileSync("src/" + file, "utf8"))
     if (entries.length) rows.set(file, entries)
