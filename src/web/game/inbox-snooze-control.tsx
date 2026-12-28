@@ -98,7 +98,7 @@ export function InboxSnoozeControl({ need, person, records, connected, now, targ
       pending={pending}
       error={error}
       targets={targets}
-      onSave={save}
+      onSave={(need, trigger) => save(need, trigger?.kind === "time" ? trigger.until : trigger)}
       getNow={() => Math.max(now, Date.now())}
     />
   )
