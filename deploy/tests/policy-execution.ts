@@ -51,6 +51,9 @@ const terms: PolicyTerms = {
 }
 const ref = ({ id, revision }: PolicyView) => ({ project, id, revision, requestId: crypto.randomUUID() })
 async function active() {
+  // Independent guard scenarios must relinquish the previous workspace grant.
+  for (const old of policies.inspect(c)) if (old.status === "active")
+    await policies.pause(c, { ...ref(old), action: "pause" })
   const draft = await policies.draft(c, { project, requestId: crypto.randomUUID(), action: "draft", terms })
   const review = await policies.review(c, { ...ref(draft), action: "review" })
   return policies.authorize(c, { ...ref(review), action: "authorize", reviewId: review.review!.id })
@@ -61,7 +64,7 @@ function sample(view: PolicyView): PolicyExecution {
   recordPartyQuota(project, source, true, now)
   const evidence = observePolicy(project, target)
   assert.ok(evidence)
-  return { policyId: view.id, revision: view.revision, occurrenceId: "quota-1", change, evidence }
+  return { policyId: view.id, revision: view.revision, occurrenceId: "quota-" + view.id, change, evidence }
 }
 const history = (v: PolicyView) => policies.inspect(c, v.id)[0]!.history
 
@@ -142,6 +145,7 @@ for (const stop of ["pause", "revoke", "edit", "expiry", "owner", "manual", "quo
   assert.equal(saved().models.party, stop === "manual" ? original.models.god : source, stop)
   store.save("user", account)
   store.save("server", server)
+  if (stop === "owner") await startAdminRecovery()
 }
 
 reset()

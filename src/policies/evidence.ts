@@ -48,14 +48,16 @@ export function observePolicy(project: string, replacement?: string): Readonly<P
 
 export function checkEvidence(e: PolicyEvidence, project: string, target: unknown, terms: PolicyTerms) {
   const proof = issued.get(e), p = get("project", project)
-  requireAdmin(proof && proof.project === project && p && proof.reading === partyQuota(project))
+  requireAdmin(proof && proof.project === project && p && e.model === p.models.party &&
+    proof.reading === partyQuota(project))
   const condition = terms.conditions.find(c => c.kind === "partyQuotaExhausted")
   requireAdmin(terms.project === project && condition && e.observedAt - e.exhaustedSince >= condition.sustainedMs)
   if (e.replacement === undefined) {
     requireAdmin(target === "ask" && p.fallback !== "ask" && terms.conditions.length === 1 &&
       terms.actions.some(x => x.id === "setting.god.models.fallback" && x.value === target))
   } else {
-    requireAdmin(e.replacement === target && terms.conditions.some(c => c.kind === "replacementAvailable") &&
+    requireAdmin(typeof e.replacement === "string" && e.replacement === target &&
+      terms.conditions.some(c => c.kind === "replacementAvailable") &&
       terms.actions.some(x => x.id === "setting.god.models.party" && x.value === target) &&
       replacementReady(p, e.replacement))
   }
