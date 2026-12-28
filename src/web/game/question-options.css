@@ -29,6 +29,10 @@
   box-sizing: border-box;
 }
 
+.gqopt[data-density="compact"] .gqopt-gallery .gqopt-btn {
+  padding-block: calc(var(--space-1) + var(--space-half));
+}
+
 .gqopt-sample {
   display: block;
   min-width: 0;

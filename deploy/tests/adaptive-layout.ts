@@ -397,6 +397,7 @@ function runSelfTest() {
   const refScript = script(pageWish(1), "/adaptive-tracker")
   assert.deepEqual(inbox9.labels, refScript.labels, "inbox-samples-9 must reuse exact script(pageWish(1)) labels")
   assert.deepEqual(inbox9.options, refScript.options, "inbox-samples-9 must reuse exact script(pageWish(1)) options")
+  assert.equal(inbox9.recommended, "Focus", "match the gallery recommendation in both captures")
   assert.equal(inbox9.labels.length, 9, "inbox-samples-9 must have 9 choices")
 
   // Verify short-comparisons-8 matches script index 5 baseline (8 choices, multi=true, no recommendation)
@@ -592,20 +593,33 @@ async function eventually(label: string, observed: () => unknown, timeoutMs = 12
 
 async function tapElement(page: PageHandle, expr: string, opts: { scrollCenter?: boolean } = {}) {
   await page.waitFor(`(()=>{const e=${expr};return e && !e.disabled && e.getClientRects().length})()`, expr, 12_000)
-  if (opts.scrollCenter !== false) {
-    await page.eval(`(${expr}).scrollIntoView({block:'center',behavior:'instant'})`)
-    await waitSettled(page)
-  }
-  const [x, y, mobile] = await page.eval<[number, number, boolean]>(`(()=>{
-    const e=${expr}, r=e.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2
+  // Chat can restore its scroll anchor after a pick changes the action bar.
+  // Recenter only on an explicit scroll, never for the obstruction probes.
+  const point = () => page.eval<{ x: number; y: number; mobile: boolean; coveredBy: string | null }>(`(() => {
+    const e=${expr}, r=e.getBoundingClientRect()
+    const x=Math.round(r.x+r.width/2), y=Math.round(r.y+r.height/2)
     const hit=document.elementFromPoint(x,y)
-    if(!hit || (hit!==e && !e.contains(hit))) {
-      throw Error('Covered: '+e.outerHTML.slice(0,120)+' by '+(hit?hit.outerHTML.slice(0,120):'null'))
-    }
-    return [Math.round(x), Math.round(y), innerWidth<600]
+    return {x, y, mobile:innerWidth<600, coveredBy:e.contains(hit) ? null : hit?.outerHTML.slice(0,120) ?? 'outside viewport'}
   })()`)
-  if (mobile && page.touchTap) await page.touchTap(x, y)
-  else await page.eval(`(()=>{const e=${expr};e.focus({preventScroll:true});e.click()})()`)
+  const target = async () => {
+    if (opts.scrollCenter === false) return point()
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await page.eval(`(${expr}).scrollIntoView({block:'center',behavior:'instant'})`)
+      await waitSettled(page)
+      const start = await point()
+      await waitSettled(page)
+      const end = await point()
+      if (end.x === start.x && end.y === start.y && !end.coveredBy) return end
+      if (attempt === 3 && end.coveredBy) return end
+    }
+    throw Error("Moving after scrolling: " + expr)
+  }
+  const { x, y, mobile, coveredBy } = await target()
+  if (coveredBy) throw Error(`Covered: ${expr} at (${x}, ${y}) by ${coveredBy}`)
+  if (mobile) {
+    assert.ok(page.touchTap, "Phone checks require real touch input")
+    await page.touchTap(x, y)
+  } else await page.eval(`(()=>{const e=${expr};e.focus({preventScroll:true});e.click()})()`)
   await waitSettled(page)
 }
 
@@ -1497,7 +1511,7 @@ async function runEngine(
           clearBenchMessages()
         }
 
-        // 4. 360px phone — God chat (sticky action clearance above composer + exact multi-select reply in original order)
+        // 4. 360px phone — God chat (sticky action clearance above composer + exact multi-select reply in tap order)
         {
           clearBenchMessages()
           const spec = byId.get("inbox-samples-9")!
@@ -1516,13 +1530,13 @@ async function runEngine(
             testStickyAndKeyboard: true,
             composerExpr: `document.querySelector('.gchat .write')`,
           })
-          // Verify exact multi-select delivery in original order when tapped last-then-first
+          // Verify exact multi-select delivery in tap order when tapped last-then-first
           const lastLabel = spec.labels.at(-1)!
           const firstLabel = spec.labels[0]!
           await tapElement(page, optionBtnExpr(rootExpr, lastLabel))
           await tapElement(page, optionBtnExpr(rootExpr, firstLabel))
           await tapElement(page, `(${rootExpr}).querySelector('[aria-label="Send selected answers"]')`, { scrollCenter: captureMode === "before" })
-          const expected = `${firstLabel}, ${lastLabel}`
+          const expected = `${lastLabel}, ${firstLabel}`
           await eventually("chat multi reply", () =>
             app.ts.docs<Message>("message").some(msg => msg.from === "you" && msg.re?.message === msgId))
           const delivered = app.ts.docs<Message>("message").filter(msg => msg.from === "you" && msg.re?.message === msgId)
@@ -1641,14 +1655,14 @@ async function runEngine(
           clearBenchQuests()
 
           // Plan first surface
-          const planId = "bench-plan-1"
+          const planId = "000000000000000000000171"
           const planReq = `Bench plan nine Inbox layouts (${planId})`
           app.ts.seedPrivate("planning", planId, makePlanDraft(planId, planReq, spec, Date.now()))
           await open("#w/lantern/chat")
           await tapElement(page, `document.querySelector('.gchat [data-plan-open=lantern]')`)
           await tapElement(page, `document.querySelector('.brainstorm details summary')`)
           await tapElement(page, `[...document.querySelectorAll('.brainstorm button')].find(b=>b.textContent.includes(${json(planReq)}) && b.getClientRects().length)`)
-          const planRoot = `[...document.querySelectorAll('.brain-reading > p')].find(p => p.textContent === ${json(planReq)})?.closest('.brainstorm')`
+          const planRoot = `document.querySelector('.brainstorm .brain-round')`
           await page.waitFor(`!!(${planRoot}) && !!(${planRoot}).querySelector('[data-question-options]')`, "plan-1440", 15_000)
           const mPlan = await measureCase(page, planRoot, spec, {
             width: 1440,

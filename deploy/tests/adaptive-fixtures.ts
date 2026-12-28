@@ -219,7 +219,7 @@ export function benchmarkCases(tracker = "/adaptive-tracker"): BenchmarkCase[] {
         {
           label: "Structured digest",
           detail: "Groups findings into **priority**, *risks*, and follow-up actions for careful review.",
-          sample: "<p><strong>Morning digest</strong></p><p>Summarises open questions, pending reviews, and completed proofs across every active workspace with clear spacing.</p>",
+          sample: "<p><strong>Morning digest</strong></p><p>Summarises recent chapters, favourite passages and upcoming discussion topics for the weekly reading group.</p>",
         },
         {
           label: "Timeline report",

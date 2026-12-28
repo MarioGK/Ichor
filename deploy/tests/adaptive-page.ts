@@ -181,14 +181,14 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
     writeFileSync(shot, await (page.screenshot ?? page.picture)!())
     let expected = f.labels.at(-1)!
     if (f.multi) {
-      // Tap in reverse option order (last, then first) so delivery proves original option ordering.
+      // Only Plan first sends selections in displayed order. Other surfaces preserve tap order across reload.
       await tap(page, last)
       await page.waitFor(`(${last}).getAttribute('aria-pressed')==='true'`, "last pick")
       await restore()
       assert.equal(await page.eval(`(${last}).getAttribute('aria-pressed')`), "true", "reload lost pick")
       await tap(page, first)
       await page.waitFor(`(${first}).getAttribute('aria-pressed')==='true'`, "first pick")
-      expected = f.labels[0] + ", " + expected
+      expected = plan ? f.labels[0] + ", " + expected : expected + ", " + f.labels[0]
       if (plan) assert.equal(planFor()?.turns.length, 1)
       else if (quest) assert.equal(questions().find(q => q.id === question?.id)?.state, "open")
       else assert.equal(answers().length, 0)

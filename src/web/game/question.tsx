@@ -557,11 +557,6 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
       const nextList = multi
         ? (cur.includes(choice) ? cur.filter(x => x !== choice) : [...cur, choice])
         : (cur.length === 1 && cur[0] === choice ? [] : [choice])
-      // Persist the same answer order used for delivery and outbox acknowledgement.
-      if (multi && isOrdinary && nextList.length > 1) {
-        const choices = parts[partIdx]!.choices
-        nextList.sort((a, b) => choices.indexOf(a) - choices.indexOf(b))
-      }
       const next = { ...prev, [partIdx]: nextList }
       setStoredPicks(draftId, next)
       return next
