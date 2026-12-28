@@ -86,7 +86,7 @@ const source = String.raw`
   const paintText=CanvasRenderingContext2D.prototype.fillText
   CanvasRenderingContext2D.prototype.fillText=function(text,...args){
     if(this.canvas.matches(".impact-overlay")){
-      this.canvas.label={text,m:this.getTransform(),at:progress(),width:args[2]||this.measureText(text).width}
+      this.canvas.label={text,font:this.font,m:this.getTransform(),at:progress(),width:args[2]||this.measureText(text).width}
     }
     return paintText.call(this,text,...args)
   }
@@ -109,8 +109,60 @@ const source = String.raw`
       ?count(sign<0?-88:54,sign<0?-54:88,-32,6)
       :count(sign<0?-edge-18:edge,sign<0?-edge:edge+18,-9,9)
     const bounds=rect(c)
-    return {text,letters:count(-width/2,width/2,-6,6),left:side(-1),right:side(1),
+    let crest
+    if(text==="LIVE"){
+      // Rasterize the expected glyphs at the same subpixel origin. Check each
+      // quarter separately so a surviving border or a missing letter fails.
+      const ref=document.createElement("canvas")
+      ref.width=Math.ceil(50*m.a); ref.height=Math.ceil(24*m.d)
+      const ctx=ref.getContext("2d")
+      const x0=Math.floor(m.e-24*m.a),y0=Math.floor(m.f-11*m.d)
+      ctx.setTransform(m.a,0,0,m.d,m.e-x0,m.f-y0)
+      ctx.font=label.font; ctx.textAlign="center"; ctx.textBaseline="middle"
+      paintText.call(ctx,"LIVE",0,-1,width)
+      const glyphs=ctx.getImageData(0,0,ref.width,ref.height).data
+      const coverage=Array.from({length:4},()=>({expected:0,visible:0}))
+      for(let i=3;i<glyphs.length;i+=4){
+        if(glyphs[i]<185)continue
+        const j=i>>2,x=x0+j%ref.width,y=y0+Math.floor(j/ref.width)
+        const part=coverage[Math.max(0,Math.min(3,Math.floor(2+(x+.5-m.e)/(m.a*width/4))))]
+        part.expected++
+        const k=4*(y*c.width+x)
+        if(data[k+3]>65&&data[k+1]>145)part.visible++
+      }
+      const wing=(l,r)=>[count(l,r,-30,-12),count(l,r,-12,4)]
+      crest={coverage,left:wing(-88,-54),right:wing(54,88)}
+    }
+    return {text,crest,letters:count(-width/2,width/2,-6,6),left:side(-1),right:side(1),
       x:bounds.left+m.e*bounds.width/c.width,y:bounds.top+m.f*bounds.height/c.height}
+  }
+  window.historyLayout=(compare=false)=>{
+    const tile=document.querySelector(".gb-win-item[data-quest=q42]")
+    const col=tile?.closest(".gb-col-side"), toggle=col?.querySelector(".gb-done-toggle")
+    if(!toggle)return
+    // Layout offsets ignore the independent just-live CSS scale animation.
+    const offset=(e,key)=>e ? e[key]+offset(e.offsetParent,key) : 0
+    const read=root=>[...root.querySelectorAll(".gb-win-item,.gb-done-toggle")].map(e=>{
+      const relative=["offsetLeft","offsetTop"].map(key=>offset(e,key)-offset(root,key))
+      return {id:e.dataset.quest||"older",box:rect(e),relative:[...relative,e.offsetWidth,e.offsetHeight]}
+    })
+    const items=read(col),button=rect(toggle),pane=rect(tile.closest(".gb-panel"))
+    const visible=toggle.textContent.includes("Older done") && toggle.querySelector(".done-count")?.textContent==="1"
+      && button.height>=44 && button.bottom<=Math.min(innerHeight,pane.bottom)+1
+      && button.top>=Math.max(pane.top,...items.slice(0,-1).map(i=>i.box.bottom))-1
+      && toggle.contains(document.elementFromPoint(button.left+button.width/2,button.top+button.height/2))
+    // Compare against the same final grid without any temporary inline styles.
+    let restored
+    if(compare){
+      const clean=col.cloneNode(true)
+      for(const e of [clean,...clean.querySelectorAll(".gb-section,.gb-wins-row,.gb-win-item,.gb-done-toggle")])e.removeAttribute("style")
+      clean.style.cssText="position:absolute;visibility:hidden;pointer-events:none;width:"+rect(col).width+"px"
+      col.after(clean)
+      try {
+        restored=read(clean).every((item,i)=>item.relative.every((v,j)=>Math.abs(v-items[i].relative[j])<=1))
+      } finally { clean.remove() }
+    }
+    return {items,visible,restored}
   }
   window.frame=()=>{
     const c=document.querySelector(".impact-overlay,#effect canvas"), r=rect(c)
@@ -128,7 +180,7 @@ const source = String.raw`
         if(x<0||x>innerWidth||y<0||y>innerHeight||blocked.some(b=>x>b.left&&x<b.right&&y>b.top&&y<b.bottom))unsafe++
       }
     }
-    return {targets:targets(),clip:r,ink,unsafe,art,traceOverCopy,progress:progress(),pointer:c&&getComputedStyle(c).pointerEvents,
+    return {history:historyLayout(),targets:targets(),clip:r,ink,unsafe,art,traceOverCopy,progress:progress(),pointer:c&&getComputedStyle(c).pointerEvents,
       settings:JSON.parse(localStorage.effects),sound:statusNow().audio,notices:[...notices],
       draft:!window.editor||(editor===document.activeElement&&editor.value==="keep my draft"&&editor.selectionStart===5&&editor.selectionEnd===7)}
   }
@@ -146,8 +198,11 @@ const settings = { live:"https://example.invalid/version" }
 const finding = { n:1, weight:"must", rounds:[1], open:true, text:"Keep the offline draft" }
 const livePatch = () => ({ state:"delivered", ended:Date.now(), built:"Drafts survive reload.", look:"https://example.invalid/drafts" })
 type Feed = Awaited<ReturnType<typeof fakeLive>>
+type HistoryLayout = {items:{id:string;box:{left:number;right:number;bottom:number;top:number}}[];visible:boolean;restored?:boolean}
 type Frame = {
-  art?: {text:string;letters:number;left:number;right:number;x:number;y:number}
+  history?:HistoryLayout
+  art?: {text:string;letters:number;left:number;right:number;x:number;y:number
+    crest?:{coverage:{visible:number;expected:number}[];left:number[];right:number[]}}
   traceOverCopy:number
   ink:number; unsafe:number; draft:boolean; pointer:string; progress:number; sound:{played:number} }
 type Start = { quest:string; name:string; index?:string; at:number }
@@ -156,17 +211,22 @@ const motion = (p:Page, reduce:boolean) => p.cdp("Emulation.setEmulatedMedia", {
 })
 const viewport = (page:Page,width:number) => page.setViewport({width,height:width<500?844:900,scale:1,mobile:width<500,touch:width<500})
 let serial=0
-async function open(page:Page, width:number, index:number, state?:string, repo=false, many=false) {
+async function open(page:Page, width:number, index:number, state?:string, repo=false, many=false, wins=2) {
   const chat=index>=6, detail=index>=3&&!chat
   const route=chat?"chat":detail?"quest/q42":"board"
   const initial=state ?? (index%3===2?"going":[1,4,7].includes(index)?"judging":"working")
   const now=Date.now()
+  const yesterday=new Date(now)
+  yesterday.setDate(yesterday.getDate()-1)
+  yesterday.setHours(12,0,0,0)
+  const earlier=Math.max(now-60000,new Date(now).setHours(0,0,0,0))
   const live=await fakeLive({
     // Keep the earlier tile for layout without queuing a missed delivery ahead of q42.
-    user:[{id:"me",name:"Olive",email:"o@example.invalid",role:"owner",at:1,feast:now-30000}],
+    user:[{id:"me",name:"Olive",email:"o@example.invalid",role:"owner",at:1,feast:index===2 ? Math.floor((earlier+now)/2) : now-30000}],
     project:[god(project,repo?{}:settings)],leader:[leader("Sable",project,{quest:"q42"})],
     quest:[quest(42,project,initial,{hero:"Sable",round:2,title,customers:"Keep drafts after reload.",at:Date.now()-2000}),
-      ...(index===2 ? [quest(38,project,"delivered",{title:"Earlier delivery",ended:now-60000})] : []),
+      ...(index===2 ? [quest(37,project,"delivered",{title:"Earlier work",at:+yesterday-3600000,ended:+yesterday})] : []),
+      ...(index===2 && wins===2 ? [quest(38,project,"delivered",{title:"Earlier delivery",ended:earlier})] : []),
       ...Array.from({length:many?28:1},(_,i)=>quest(i+1,project,"working",{round:2, title:"Other work "+i,at:Date.now()-50000-i}))],
     message:chat ? [{id:"preceding",project,from:"god",text:"I’ll keep the draft on this device until you send it.",at:Date.now()-3000}] : [],
     task:[part(42,1,"done"),part(42,2,"running"),part(42,3,"waiting"),part(1,1,"running")],
@@ -194,9 +254,12 @@ function change(live:Feed,index:number) {
     index===1||index===7?{state:"push?"}:livePatch())
 }
 
-async function captureScene(page:Page,width:number,index:number) {
-  const live=await open(page,width,index)
-  const key=width+"-"+index
+async function captureScene(page:Page,width:number,index:number,wins=2) {
+  const live=await open(page,width,index,undefined,false,false,wins)
+  const variant=index===2 ? "history-"+wins : undefined
+  const key=width+"-"+index+(variant?"-"+variant:"")
+  const expectedTiles=wins===2?"q42,q38,older":"q42,older"
+  const arranged=(layout?:HistoryLayout)=>layout?.visible && layout.items.map(item=>item.id).join()===expectedTiles
   try {
     const initial=await page.eval<unknown[]>("targets()")
     if(width===1440 && index===6) check(initial.length>=2,"desktop split panes missing")
@@ -227,7 +290,14 @@ async function captureScene(page:Page,width:number,index:number) {
         const expected=["2/3 tasks done","","LIVE","","","","2/3 DONE","Release decision"][index]
         check(art?.text===expected && art && art.letters>10,key+" missing visible lettering "+JSON.stringify(art))
         if(index!==6) check(art && art.left>5 && art.right>5,key+" missing wing pixels "+JSON.stringify(art))
-        if(index===2) check(art && art.y>await page.eval<number>('rect(document.querySelector(".gb-win-item[data-quest=q42]")).bottom'),key+" crest outside landing")
+        if(index===2){
+          const tile=frame.history?.items[0]?.box, crest=art?.crest
+          check(arranged(frame.history),key+" missing Older done below Live today")
+          check(art && tile && art.y>tile.bottom && art.x>tile.left && art.x<tile.right,key+" crest outside landing")
+          check(crest && crest.coverage.every(p=>p.expected>0 && p.visible>=.95*p.expected),
+            key+" incomplete LIVE "+JSON.stringify(crest))
+          check(crest && [...crest.left,...crest.right].every(n=>n>10),key+" incomplete wings "+JSON.stringify(crest))
+        }
         if(index===7) check(!frame.traceOverCopy,key+" gold trace in answer column")
       }
     }
@@ -235,7 +305,12 @@ async function captureScene(page:Page,width:number,index:number) {
     const starts=await page.eval<Start[]>("starts")
     if(index===2) check(await page.eval('!document.querySelector(".gb-win-item[data-quest=q42]")?.style.marginBottom'),key+" landing gap retained")
     const cleanup=await page.eval("({idle:idle(),peak,notices,status:statusNow(),targets:targets()})")
-    manifest.push({width,index,quest:"q42",initial,starts,phases,cleanup})
+    const settled=index===2 ? await page.eval<HistoryLayout>("historyLayout(true)") : undefined
+    if(index===2){
+      check(arranged(settled) && settled?.restored,key+" delivery grid or Older done did not settle")
+      await page.shot(resolve(dir,key+"-idle.png"))
+    }
+    manifest.push({width,index,variant,quest:"q42",initial,starts,phases,cleanup,settled})
     check(ink>8 && starts.length===1 && starts[0]?.index===String(index)&&starts[0].quest==="q42",key+" incorrect dispatch "+JSON.stringify(starts))
     check(await page.eval('peak===1 && frame().draft && notices.some(s=>s.includes("Keep reply drafts"))'),key+" missing identity, focus or notice")
     console.log(key,JSON.stringify(starts),ink,"painted pixels")
@@ -377,6 +452,7 @@ try {
     await page.cdp("Page.addScriptToEvaluateOnNewDocument",{source})
     for(const width of widths) {
       for(let i=0;i<9;i++) await captureScene(page,width,i)
+      await captureScene(page,width,2,1)
     }
     if(!before && widths.includes(390)) await interruptions(page)
   })))
