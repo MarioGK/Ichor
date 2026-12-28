@@ -2,7 +2,7 @@
  * Honest plain-English time estimates (ETA) for open quests.
  */
 import { estimateWithBehind, ETA_STEP_MS } from "../eta.ts"
-import { detectLonger } from "./eta-delay.ts"
+import { delayEvidence } from "./eta-delay.ts"
 import type { Quest, Task } from "../types.ts"
 import { clip, MAX_SENTENCE, openWait, type EtaOpts, type QuestEta, type StepEta, type Usual } from "./shared.ts"
 import { STEP_LABELS } from "./steps.ts"
@@ -184,7 +184,7 @@ export function eta(
     target,
     version,
   })
-  const longer = detectLonger(q, qTasks, forecast, est, now, issued)
+  const evidence = delayEvidence(q, qTasks, forecast, est, now, issued)
 
   return {
     known: true,
@@ -199,6 +199,7 @@ export function eta(
     short,
     presentation,
     shortPresentation,
-    ...(longer && { longer }),
+    issuedAt: now,
+    ...evidence,
   }
 }
