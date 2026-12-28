@@ -479,7 +479,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const status = match(opening, '[role="status"]')
   need(status.count === 1 && status.text === "Opening Ichor…", "Announce Opening Ichor… exactly once")
   const copy = opening.replace(/<[^>]+>/g, "")
-  need(!copy.includes(pitch) && !opening.includes(firstScene) && !/gt-scene|gt-loader|Waking your Gods/.test(opening), "Opening must leave the pitch, welcome scene and sweeping loader behind")
+  need(!opening.includes("Say what you want.") && !copy.includes(pitch) && !opening.includes(firstScene) && !/gt-stage|gt-scene|gt-loader|Waking your Gods/.test(opening), "Opening must leave the pitch, welcome scene and sweeping loader behind")
   need(!/\d\s*%/.test(copy) && !/<progress\b|role="progressbar"|aria-valuenow=|aria-(?:label|valuetext)="[^"]*\d\s*%/.test(opening), "Opening must not invent progress")
   need(!/<(?:a|button|form|input|select|textarea)\b|role="(?:button|link)"/.test(opening), "Opening must require no action")
 
