@@ -64,6 +64,7 @@ const AgentPage = later(async () => (await import("./agent.tsx")).AgentPage, "di
 const HistoryPage = later(async () => (await import("./game/history.tsx")).HistoryPage, "div")
 const Servers = later(async () => (await import("./game/servers.tsx")).Servers, "div")
 const InboxPage = later(async () => (await import("./game/inbox.tsx")).Inbox, "div")
+const AgentsOverview = later(() => import("./game/agents-overview.tsx").then(m => m.AgentsOverview), "div")
 const QuotaPage = later(async () => (await import("./game/quota.tsx")).Quota, "div")
 const SkillsPage = later(async () => (await import("./skills.tsx")).SkillsPage, "div")
 const FolderPage = later(async () => (await import("./folder.tsx")).FolderPage, "div")
@@ -106,6 +107,7 @@ type PageContext = {
   projects: readonly Project[]
   route: Route
   guest: boolean
+  owner: boolean
   project?: Project
   id?: string
   view: string
@@ -159,6 +161,7 @@ const renderAgent = ({ route, place, agentBackTo, agentBackLabel }: PageContext)
 const pageRenderers: Record<RouteName, (ctx: PageContext) => ReactNode> = {
   home: ctx => ctx.page === "world" ? <main><World /></main> : renderChatOrEmpty(ctx),
   menu: ctx => ctx.project ? <MenuOverview /> : renderChatOrEmpty(ctx),
+  "agents-overview": ctx => ctx.owner ? <main><AgentsOverview /></main> : renderChatOrEmpty(ctx),
   "workspace-home": renderChatOrEmpty,
   "workspace-chat": renderChatOrEmpty,
   "workspace-board": renderChatOrEmpty,
@@ -239,11 +242,11 @@ function NotifyHost({ route, page, view, project, chatShown = false }: { chatSho
   return null
 }
 
-function PhoneBarHost({ route, view, project, inboxActive, onOpenInbox }: {
-  route: Route; view: string; project?: Project; inboxActive: boolean; onOpenInbox?: () => void
+function PhoneBarHost({ route, view, project, inboxActive, onOpenInbox, agentsActive, onOpenAgents }: {
+  route: Route; view: string; project?: Project; inboxActive: boolean; onOpenInbox?: () => void; agentsActive?: boolean; onOpenAgents?: () => void
 }) {
   const asks = useAskCount()
-  return <PhoneBar route={route} view={view} project={project} onOpenInbox={onOpenInbox} inboxCount={asks} inboxActive={inboxActive} />
+  return <PhoneBar route={route} view={view} project={project} onOpenInbox={onOpenInbox} inboxCount={asks} inboxActive={inboxActive} onOpenAgents={onOpenAgents} agentsActive={agentsActive} />
 }
 
 function App() {
@@ -372,7 +375,7 @@ function App() {
   const mainContent = waitingNew ? <main className="center"><div className="hello"><img src={mark} alt="" width={88} height={88} /><p role="status">Opening your new workspace…</p></div></main>
     : missing ? <main className="center"><NotFound kind="workspace" onSearch={openSearch} /></main>
     : redirectingNoteToQuest ? null
-    : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, project, id, page, view, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
+    : pageRenderers[activeRoute]({ projects, route: viewRoute, guest, owner, project, id, page, view, backTo, backLabel, backShort, place, agentBackTo, agentBackLabel, godBackTo, godBackLabel })
 
   return <>
   <NoticesHost />
@@ -385,7 +388,8 @@ function App() {
       </WorkspacePane>
     </aside>}
     <PhoneBarHost route={route} view={view} project={project}
-      onOpenInbox={hasInbox(me, projects) ? () => startSwitch(() => go("inbox")) : undefined} inboxActive={page === "inbox"} />
+      onOpenInbox={hasInbox(me, projects) ? () => startSwitch(() => go("inbox")) : undefined} inboxActive={page === "inbox"}
+      onOpenAgents={owner ? () => startSwitch(() => go("menu/agents")) : undefined} agentsActive={page === "agents-overview"} />
     <ChatSeenTracker projectId={project?.id} active={chatShown} />
     <BackgroundLive value={true}>
       <NotifyHost route={viewRoute} page={page} view={view} project={project} chatShown={chatShown} />
