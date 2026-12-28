@@ -16,7 +16,11 @@ export type TaskRecoveryHold = {
   hasReceipt?: boolean
 }
 
-export const RECOVERY_REVIEW_WAIT = /used all three attempts at automatic recovery|Automatic recovery stopped after three attempts|Automatic recovery stopped after repeated launch checks|Missing the exact failed turn and final clean checkout receipt|Keep the branch protected for recovery review|Review the launch and cancellation records/i
+export const REPAIR_RETIREMENT = "Waiting for confirmed sleep and removal of the original repair server."
+export const REPAIR_READ = "Waiting to verify the saved repair revision."
+export const protectedRepair = (why?: string) => /^Q\d+ task \d+ repair protected\./i.test(why ?? "")
+
+export const RECOVERY_REVIEW_WAIT = /^Q\d+ task \d+ repair protected\.|used all three attempts at automatic recovery|Automatic recovery stopped after three attempts|Automatic recovery stopped after repeated launch checks|Missing the exact failed turn and final clean checkout receipt|Keep the branch protected for recovery review|Review the launch and cancellation records/i
 
 export function isRecoveryReviewWait(why?: string): boolean {
   return !!why && RECOVERY_REVIEW_WAIT.test(why)
