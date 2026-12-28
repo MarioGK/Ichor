@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
-import { formatDeadline, resolveDeadline, validateDeadline } from "../../src/quest-deadline.ts"
+
+assert.ok(await Bun.file(new URL("../../src/quest-deadline.ts", import.meta.url)).exists(),
+  "Quests need a shared resolver for local deadlines such as Friday by 4 pm")
+const { formatDeadline, resolveDeadline, validateDeadline } = await import("../../src/quest-deadline.ts")
 
 const ny = "America/New_York"
 const now = Date.parse("2026-12-31T23:00:00Z")
