@@ -20,6 +20,12 @@ Run `bun install` and `bun run dev` for local development. Open `http://127.0.0.
 
 Run `bun deploy/trial.ts "wish to live benchmark with production scheduler"` or `bun deploy/trial.ts "large quest benchmark with practical plan and mixed models"`. Compare the median `creationToLiveMs` across repeated runs on each revision. The [two-builder](../../deploy/trials/wish-to-live.ts) and [mixed-model](../../deploy/trials/large-wish-to-live.ts) trials start that clock at quest creation, include queue time, proof, Angel review and push, and stop after the release and page checks. They use local Git and simulated agents and deployment. For production, compare matching workloads with a verified live receipt for the released commit. Keep approval waits in elapsed time.
 
+## Private planning search on beta
+
+Run [the Firecrawl installer](../../deploy/firecrawl/up.sh) on beta with [its search worker](../../deploy/firecrawl/search.cjs) beside it. It installs pinned Firecrawl and SearXNG containers on the Apple VM bridge with the host’s autostart label. Only the search worker runs inside Firecrawl. The local SearXNG service queries external search engines. Ichor reads the resulting public pages with its usual network restrictions. No hosted Firecrawl account is needed.
+
+Check `curl -fsS http://192.168.64.1:18382/health` and `curl -fsS http://192.168.64.1:18381/healthz` on beta. Keep these unauthenticated endpoints on the VM bridge. The installer enables the fallback by creating `/data/ichor/firecrawl` in `ichor-app`. Removing that marker disables the fallback immediately. For local development, set `ICHOR_FIRECRAWL_PORT` to the loopback port of a self-hosted Firecrawl v2 instance. [Fallback tests](../../deploy/tests/firecrawl.ts) run against an isolated service.
+
 ## Audit first estimates against delivery logs
 
 `bun run eta --audit` compares each quest’s first evidenced estimate with finish from the pinned, sanitized historical snapshot. `bun run eta --audit --json` returns the same report as JSON, and `--file PATH` reads the pinned manifest or a byte-identical copy of the pinned snapshot. The command is offline and never uses network credentials. [The audit command](../../deploy/eta-audit.ts) accepts records only through [the evidence reader](../../deploy/eta-evidence.ts), which verifies the manifest’s `sha256`, projected cutoff and source; a made-up source label or edited record is rejected. See [the offline audit test](../../deploy/tests/eta-audit.ts) and [the evidence tests](../../deploy/tests/eta-evidence.ts).
