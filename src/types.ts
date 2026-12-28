@@ -1275,4 +1275,4 @@ export type Settings = {
 
 export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; schedule: Schedule; todo: Todo; settings: Settings }
 export type Kind = keyof Docs
-export type Change = { [K in Kind]: { kind: K; doc: Docs[K] } }[Kind] | { kind: Kind; gone: string }
+export type Change = { [K in Kind]: { kind: K; doc: Docs[K]; created?: K extends "quest" ? true : never } }[Kind] | { kind: Kind; gone: string }
