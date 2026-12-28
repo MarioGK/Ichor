@@ -37,7 +37,7 @@ function authorize(d: PlanDraft, me: Me) {
 
 const goalOf = (b: PlanBrief) => b.goal + "\n\nProof required\n" + b.proof
 
-function reviewed(d: PlanDraft) {
+export function reviewed(d: PlanDraft) {
   const reply = d.turns.at(-1)?.reply
   if (d.busy || reply?.phase !== "review" || reply.question || reply.choices?.length || !reply.proof?.trim() ||
       !reply.briefs?.length || reply.briefs.length > 12) throw new Error("Finish reviewing the plan first.")
