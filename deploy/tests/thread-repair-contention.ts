@@ -97,6 +97,10 @@ const count = (prefix: string) => events.filter(e => e.startsWith(prefix)).lengt
 const ok = (out = "") => ({ ok: true, out, err: "" })
 let gate: Promise<void> | undefined, busy = 0, peak = 0, locked = false
 let child = "", active = "", foreign = ""
+// The simulated worker runs real Git synchronously on the scheduler's thread.
+// Only discount that blocked time from polling, never from production deadlines.
+let blockedMs = 0
+const pollingTime = () => performance.now() - blockedMs
 const turn = () => new Promise<void>(resolve => setImmediate(resolve))
 byAgent.run = async (s, script, env, _, ms, recheck) => {
   const server = s.id, slow = host(server) === husk.id, id = env.ID!
@@ -136,7 +140,9 @@ byAgent.run = async (s, script, env, _, ms, recheck) => {
     return { ok: false, out: "", err: "unexpected command" }
   }
   recheck?.()
+  const started = performance.now()
   const r = Bun.spawnSync(["bash", "-c", script], { cwd: base(server), env: { ...workerEnv(server), ...env } })
+  blockedMs += performance.now() - started
   const result = { ok: r.success, out: r.stdout.toString(), err: r.stderr.toString() }
   if (!probe) events.push("folder " + target.threadId)
   else if (locked && slow && result.out.trim() !== "@saved") events.push("locked " + target.threadId)
@@ -145,8 +151,8 @@ byAgent.run = async (s, script, env, _, ms, recheck) => {
 }
 
 async function until(done: () => boolean, ms = 30_000) {
-  const end = Date.now() + ms
-  while (!done() && Date.now() < end) await Bun.sleep(15)
+  const end = pollingTime() + ms
+  while (!done() && pollingTime() < end) await Bun.sleep(15)
   return done()
 }
 function reconnect() {
@@ -158,7 +164,7 @@ function reconnect() {
 function report(label: string, ns: number[]) {
   console.log(label, JSON.stringify(ns.map(n => ({ n, visible: visible(n), members: (get("quest", "q" + n) as Kept).threads!.map(id => ({
     id, attempts: attempts.get(id), folder: existsSync(rows.get(id)!.worktreePath), settled: rows.get(id)!.settled,
-  })) }))), "cumulative", Object.fromEntries(["list", "show", "locked", "saved", "held", "settle", "folder"].map(k => [k, count(k + " ")])))
+  })) }))), "Git blocked ms", Math.round(blockedMs), "cumulative", Object.fromEntries(["list", "show", "locked", "saved", "held", "settle", "folder"].map(k => [k, count(k + " ")])))
 }
 function verified(n: number, i = 2) {
   const r = row(n, i), id = r.threadId
