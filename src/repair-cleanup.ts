@@ -14,7 +14,8 @@ async function inspect(s: Server, rows: t3.Listed[], proof: Repair, n: number) {
   const { thread, branch } = proof
   const row = rows.find(t => t?.threadId === thread)
   const original = branch.split("-")[1]
-  if (!row?.projectId?.trim() || row.parentThreadId || !row.title.startsWith(`[Q${n}][T${original}][BUILDER]`) ||
+  if (!row?.projectId?.trim() || row.parentThreadId ||
+      (!row.title.startsWith(`[Q${n}][T${original}][BUILDER]`) && !row.title.startsWith(`[Q${n}][T${original}][REPAIR]`)) ||
       new Set(rows.map(t => t?.threadId)).size !== rows.length ||
       rows.some(t => !t?.threadId?.trim() || t.projectId !== row.projectId || typeof t.title !== "string" ||
         (t !== row && "branch" in t && t.branch === branch))) return
