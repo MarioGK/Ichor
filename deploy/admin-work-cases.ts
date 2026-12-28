@@ -47,9 +47,10 @@ export const actionCases: AdminCase[] = [
     assert.equal(q.state, "paused")
     assert.equal(q.before, "asking")
   }),
-  move("resume", { state: "paused", before: "asking" }, q => {
+  move("resume", { state: "paused", before: "asking", clock: undefined }, q => {
     assert.equal(q.state, "asking")
     assert.equal(q.before, undefined)
+    assert.ok(q.clock && q.clock.from >= q.at)
   }),
   move("again", { state: "stopped" }, q => {
     assert.ok(["posted", "planning"].includes(q.state))
