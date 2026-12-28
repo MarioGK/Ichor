@@ -83,6 +83,7 @@ async function bounded<T>(p: Promise<T>, ms: number) {
 }
 
 const observe = String.raw`
+  window.visitURL=location.href
   window.feed=[]; window.hellos=0; window.starts=[]; window.notices=[]
   window.WebSocket=class extends WebSocket {
     send(data){
@@ -221,9 +222,20 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   const wait = (expression: string, timeout = 6500) => page.waitFor(expression, { timeout, interval: 35, label: log.step + " " + expression })
   const quiet = () => wait("!overlays().length && !scenes().length && !stats().playing && !stats().queued && !stats().audio.active")
   let visit = 0
+  let destination = ""
+  async function foreground() {
+    await page.cdp("Page.bringToFront")
+    await wait(`${destination} && document.hasFocus() && !document.hidden`, 15000)
+  }
   async function open(path: string, selector: string, user = "boss") {
-    await page.goto(url + path + "?visit=" + ++visit)
-    await wait(`document.hasFocus() && !document.hidden && window.viewer==="${user}" && window.__ichorEffects && findVisible('${selector}')!==undefined`, 15000)
+    const requested = url + path + "?visit=" + ++visit
+    // replaceState drops the visit query. Check the original document and the committed pane.
+    destination = `window.visitURL===${JSON.stringify(requested)} && location.pathname===${JSON.stringify(path)} &&
+      window.viewer==="${user}" && window.socket?.readyState===1 && window.__ichorEffects &&
+      document.querySelector(".app:not([data-pending])") && findVisible(${JSON.stringify(selector)}) &&
+      !document.getAnimations().some(a=>a.id==="ichor-view-content" && a.playState==="running")`
+    await page.goto(requested)
+    await foreground()
     await Bun.sleep(410)
     check(await page.eval("!starts.length && !notices.length && !stats().played.length"), "history played on load")
   }
@@ -234,8 +246,18 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     writeFileSync(join(dir, log.step + "-" + phase + ".png"), Buffer.from(data, "base64"))
     return data as string
   }
-  async function send(x: Write) {
-    const offset = await page.eval<number>("feed.length")
+  async function send(x: Write, hidden = false) {
+    if (hidden) await wait(`${destination} && document.hidden`)
+    else await foreground()
+    const { offset, ready } = await page.eval<{ offset: number; ready: boolean }>(`(() => {
+      if (!(${destination}) || document.hidden!==${hidden} || !document.hasFocus()) throw Error("Lost destination before write")
+      window.beforeWrite={path:location.pathname,quest:findVisible(".gq-page")?.dataset.quest,
+        state:findVisible(".gq-page")?.dataset.state,focused:document.hasFocus(),hidden:document.hidden,
+        ready:__ichorEffects.stageReady,at:performance.now()}
+      return {offset:feed.length,ready:beforeWrite.ready}
+    })()`)
+    if (log.step === "390-delivery" && x.quest?.state === "delivered")
+      check(!ready, "expected a cold stage before delivery")
     const id = await write(x)
     const key = x.task?.id ?? id
     await wait(`feed.slice(${offset}).some(m=>m.id==="${key}")`)
@@ -288,7 +310,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     const changed = await changes(before, during), transient = await changes(during, after)
     const counterPixels = counter ? (await changes(counter, after)).count : undefined
     const end = await frame(id, boardReview)
-    const trace = await page.eval(`({feed,starts,notices,played:stats().played})`)
+    const trace = await page.eval(`({beforeWrite,feed,starts,notices,played:stats().played})`)
 
     check(hit.readable && (!label || hit.label === label), "missing readable " + label + " state, saw " + hit.label)
     const target = offscreen ? "notice" : "card"
@@ -339,7 +361,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   await board()
   const id = await capture("direct-planning", { id: "", create: "planning" }, "Planning")
   const change = (quest: Partial<Quest>) => ({ id, quest })
-  const detail = () => open("/harbor/42", ".gq-page")
+  const detail = () => open("/harbor/42", `.gq-page[data-quest="${id}"]`)
   const chat = () => open("/harbor/chat", ".gchat .write textarea")
   await detail()
   await capture("working", change({ state: "working" }), "Working")
@@ -373,9 +395,9 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   await Bun.sleep(350)
   check(await page.eval("!starts.length && !notices.length"), "duplicate document played")
   await page.eval("hide(true)")
-  await send(change({ state: "working" }))
-  await send(change({ state: "judging" }))
-  await send(change({ state: "working" }))
+  await send(change({ state: "working" }), true)
+  await send(change({ state: "judging" }), true)
+  await send(change({ state: "working" }), true)
   check(await page.eval("!starts.length && !notices.length"), "animation while hidden")
   await page.eval("hide(false)")
   await wait(`!!notice("${id}")`)
@@ -413,7 +435,6 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   log.step = width + "-delivery"
   await send({ id: fast, quest: { state: "going" } })
   await open("/harbor/43", `.gq-page[data-quest="${fast}"][data-state="going"]`)
-  await wait("document.hasFocus() && !document.hidden", 15000)
   if (width !== 390) await wait("__ichorEffects.stageReady", 15000) // Also exercise delivery on a cold stage at 390.
   await capture("delivery", { id: fast, quest: { state: "delivered", ended: Date.now(), built: "Tide checked", look: "https://example.invalid/tide" } }, "Delivered")
 
@@ -447,6 +468,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   await shot("before")
   await page.cdp("Network.enable")
   await page.cdp("Network.setBlockedURLs", { urls: ["*/live?*"] })
+  await foreground()
   await page.eval("socket.close()")
   await wait("socket.readyState===3")
   const ended = Date.now()
@@ -476,19 +498,22 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   check(acknowledged, "missing reconnect delivery receipt")
   if (acknowledged) await write({ id, feast: ended })
 
+  let previous = "stopped"
   for (const [strength, reduce, anyway, sound] of [
     ["none", false, false, false], ["calm", false, false, false], ["wild", false, false, false],
     ["strong", true, false, false], ["strong", true, true, true],
   ] as const) {
     log.step = width + "-" + strength + (anyway ? "-override" : "")
     await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }] })
-    await open("/harbor/41", `.gq-page[data-quest="${posted}"]`)
+    await open("/harbor/41", `.gq-page[data-quest="${posted}"][data-state="${previous}"]`)
     check(await page.eval(`feed[0]?.feast===${ended}`), "delivery receipt missing from fresh hello")
     if (sound) await page.eval(`window.AudioContext=class extends AudioContext {
       constructor(...args){super(...args);window.deviceAudio=this}
     }`)
     await page.eval(`setting("${strength}",${sound},${anyway})`)
     if (sound) {
+      await wait('document.documentElement.dataset.motion==="anyway" && matchMedia("(prefers-reduced-motion: reduce)").matches')
+      await foreground()
       await page.press("ArrowLeft")
       await wait("stats().audio.created")
       await page.eval("void deviceAudio.resume()")
@@ -497,6 +522,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     }
     const state = strength === "none" || strength === "wild" || anyway ? "judging" : "working"
     await send({ id: posted, quest: { state } })
+    previous = state
     if (strength === "none") await Bun.sleep(400)
     else {
       await wait(`notice("${posted}") && (overlays().length || scenes().length)`, 3000).catch(() => check(false, "enabled effect did not start"))
@@ -510,7 +536,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     }
     await quiet()
     check(await page.eval(`(stats().audio.played>0)===${sound}`), "opt-in audio")
-    record({ hit, strength, reduce, anyway, sound, ...await page.eval<object>("({feed,starts,notices})") })
+    record({ hit, strength, reduce, anyway, sound, ...await page.eval<object>("({beforeWrite,feed,starts,notices})") })
   }
 }
 
@@ -556,7 +582,7 @@ async function run(width: number, chromeBin: string) {
     await withPage({ chromeBin }, async page => {
       try { await bounded(exercise(page, log, width, url, write), 175000) }
       catch (error) {
-        const diagnostic = await bounded(page.eval<object>("({hellos,feed,starts,notices})"), 1200).catch(() => ({}))
+        const diagnostic = await bounded(page.eval<object>("({path:location.pathname,focused:document.hasFocus(),hidden:document.hidden,beforeWrite:window.beforeWrite,hellos,feed,starts,notices})"), 1200).catch(() => ({}))
         append(log.step, { aborted: true, diagnostic })
         throw Error(log.step + " — " + String(error))
       }

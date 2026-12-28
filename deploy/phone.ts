@@ -1428,21 +1428,29 @@ export class WebKitBrowser {
           finally { probe.remove(); }
         })()`
         if (await evalFn(ready(width, height))) return
-        // A width-only reflow can leave the keyboard height cached in WPE.
-        // Change both axes in fluid layout and restore them before switching back.
-        // Only the final mobile layout is evidence for the audit.
+        // WPE can acknowledge the layout resize while keeping the previous
+        // dynamic viewport. Reset the override and force a distinct mobile
+        // size before restoring the requested one. Keep the focused document.
         const resize = (w: number, h: number, fixedLayout: boolean) => self.send("Emulation.setDeviceMetricsOverride", {
           width: w, height: h, fixedLayout, deviceScaleFactor: 1,
         }, { pageProxyId })
         try {
+          await self.send("Emulation.clearDeviceMetricsOverride", {}, { pageProxyId })
           await resize(width + 1, height + 1, false)
           await waitFor(`innerWidth === ${width + 1} && innerHeight === ${height + 1}`, "WebKit fluid reflow", 4000)
           await resize(width, height, false)
           await waitFor(`innerWidth === ${width} && innerHeight === ${height}`, "WebKit fluid size", 4000)
+          // Re-enter fixed layout with a real size change, not just a mode flip.
+          await resize(width + 1, height + 1, mobile)
+          await waitFor(`innerWidth === ${width + 1} && innerHeight === ${height + 1}`, "WebKit viewport reset", 4000)
         } finally {
           await resize(width, height, mobile)
         }
-        await waitFor(ready(width, height), `WebKit ${width}x${height} CSS viewport`, 4000)
+        await waitFor(ready(width, height), `WebKit ${width}x${height} CSS viewport`, 4000).catch(async error => {
+          const sizes = await evalFn(`[innerWidth, innerHeight, visualViewport.width, visualViewport.height,
+            document.querySelector(".app")?.getBoundingClientRect().height]`)
+          throw new Error(`${error} (layout, visual viewport, app height: ${sizes})`)
+        })
       },
       async picture() {
         const { width, height } = self.pagePrefs.get(pageProxyId)!
@@ -2032,13 +2040,23 @@ async function runNonRouteChecks(opts: {
   }))
   await page.eval(`[...document.querySelectorAll(".sr-back button")].find(b => b.textContent.trim() === "Close")?.click()`)
   await page.waitFor('!document.querySelector(".sr-back")', "search closed before Share")
-  if (page.engine === "webkit") await page.waitFor("document.hasFocus() && !document.hidden", "active Share document")
 
+  if (page.engine === "webkit") await page.waitFor("document.hasFocus() && !document.hidden", "active Share document")
   // WebKit has one non-route pass. Keep the same signed-in owner for both Share widths.
   const sizes = [{ width, height }]
   if (page.engine === "webkit") sizes.push({ width: 360, height: 640 })
   for (const size of sizes) {
     await page.setViewport(size.width, size.height, theme, safeArea)
+    if (page.engine === "webkit") {
+      // Search exercises both keyboard modes. Start Share at its own native
+      // size, without carrying a visual viewport override across widths.
+      for (const detail of await page.takeErrors()) {
+        faults.push({ engine: page.engine, page: "share", context: ctx, kind: "error", detail })
+      }
+      await page.navigate(`${much.url}/?share-width=${size.width}#menu`)
+      await page.waitFor('document.hasFocus() && !document.hidden && document.querySelector(".sr-trigger")', "active Share document")
+      await page.syncLayoutViewport?.()
+    }
     const share = await interactions({ ...opts, ...size }, "share", auditPage)
     faults.push(...share.faults)
     checked += share.checked
