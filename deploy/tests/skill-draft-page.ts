@@ -54,7 +54,7 @@ const PROJECT: Project = {
   rule: "any",
   servers: [],
   push: "ask",
-  live: true,
+  live: "https://example.invalid/version",
   models: { god: "c/o", leader: "c/o", party: "c/s", judge: "c/o", helper: "c/h" },
 }
 
@@ -77,7 +77,7 @@ const ACTIVE_QUEST: Quest = {
   id: "q-active-101",
   n: 101,
   title: "Active quest in progress",
-  state: "building",
+  state: "working",
   ended: undefined,
 }
 
