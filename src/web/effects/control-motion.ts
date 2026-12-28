@@ -122,7 +122,9 @@ function edge(el: Element, phase: Phase, shape: Shape, kind?: MoveFeel): Stop {
   const distance = calm ? 4 : wild ? 24 : 16
   const stroke = calm ? 1 : wild ? 4 : 3
   const style = getComputedStyle(el)
-  const base = parseFloat(style.getPropertyValue("--move"))
+  // Bundled CSS can express the same duration as 160ms or .16s.
+  const time = style.getPropertyValue("--move").trim().split(/\s+/, 1)[0] ?? ""
+  const base = parseFloat(time) * (time.endsWith("ms") ? 1 : 1000)
   const duration = Math.max(100, Math.min(240, (base || 160) + (calm ? -40 : wild ? 75 : 25)))
   const color = phase === "success" ? "var(--done)" : phase === "failure" ? "var(--bad)"
     : phase === "pending" || phase === "off" || leaving || kind === "close" ? "var(--silver)" : "var(--bright)"
