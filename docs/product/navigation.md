@@ -25,6 +25,12 @@ Check the workspace and [who answered and when](recovery.md#read-a-past-decision
 
 See [Search](../../src/web/game/search.tsx), the [decision journal](../../src/decision-journal.ts), [journal checks](../../deploy/tests/decision-journal.ts) and [Search page checks](../../deploy/tests/decision-journal-page.ts).
 
+## Quests
+
+The filter buttons show the workspace totals once. Choose **All**, **Needs you** (**For owner** for guests), **Running**, **Waiting** or **Done**. Search narrows the results without changing the totals. As work changes state, the totals and matching rows update while your filter stays selected. **All** and **Needs you** include other requests for your attention, such as an open God question. Suggestions appear separately under **All** and don’t count toward the totals.
+
+Only the owner sees the [next expected delivery](../../src/web/game/board/model.ts) above the filters when running work has a current forecast. **Live** estimates when a change will go live and **Done** estimates when work will finish. Without a valid forecast the line disappears. An issue alert can still appear there. See the [board filter checks](../../deploy/tests/game-board.ts) and [forecast checks](../../deploy/tests/eta-compact-seen.ts).
+
 ## List warnings and server availability
 
 On **Quests**, the owner sees **Work is waiting for server capacity** only when the scheduler confirms that a visible quest in this workspace is waiting for capacity. High load or an offline server alone won’t trigger it. The warning clears when the wait ends. The separate issue alert still counts stuck quests, quests at a model limit and unanswered notes. Tap it to filter to **Needs you**.

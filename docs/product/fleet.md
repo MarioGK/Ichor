@@ -2,6 +2,8 @@
 
 [Handbook](README.md) · [Model selection](models.md)
 
+Check [capacity and rental controls](capabilities.md#fleet) for placement limits. A preview neither reserves a worker nor authorizes spending.
+
 ## Where work runs
 
 | Work | Eligible destination |

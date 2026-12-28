@@ -2,7 +2,7 @@
 
 # Ichor
 
-[Product handbook](docs/product/README.md) — how features work, what to preserve and how to update the guides across threads.
+[Control index](docs/product/capabilities.md) · [Product handbook](docs/product/README.md) — how features work, what to preserve and how to update the guides across threads.
 
 One God for each of your projects. You write what you want; it makes quests of it. A Leader plans, a party builds side by side on all your servers, an Angel tests, and the result goes to the main branch.
 

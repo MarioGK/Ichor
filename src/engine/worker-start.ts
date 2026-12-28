@@ -4,6 +4,7 @@ import { interruptLegacyCheck, legacyUnclaimed, lookupReceipt, originOf } from "
 import { openQuestionForThread, unsentAnswerForThread, wordsTotal } from "../ask.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { sending } from "../thread-sending.ts"
+import { validateSiblingStart } from "./borrowed-run.ts"
 import { pickupAllowed } from "./parked-pickup.ts"
 import { sleepingCopy } from "../worker-backup.ts"
 import { reconcileWriter } from "./worker-ownership.ts"
@@ -145,6 +146,8 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       record.phase = "submit"
       write(record)
       try { await confirm() } catch { throw new t3.SendCancelled("Waiting for storage to confirm the worker start.") }
+      if (t?.parked?.siblingMerge && !await validateSiblingStart(p, quest()!, t, record).catch(() => false))
+        throw new t3.SendCancelled("The saved repair or its completed siblings changed.")
       if (t?.parked?.verifyTerminal) {
         const revision = await terminalRevision(p, t, true)
         if (!revision || !record.branch.endsWith(revision)) throw new t3.SendCancelled(previousWorkerWait.wait)

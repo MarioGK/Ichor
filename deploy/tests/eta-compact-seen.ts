@@ -47,6 +47,7 @@ type Meta = {
   questA: string
   questB: string
   now: number
+  baseTarget?: "live" | "done"
   baseShort?: string
   baseFull?: string
   otherShort?: string
@@ -167,6 +168,7 @@ class FakeObserver {
   questA: qA.id,
   questB: qB.id,
   now: NOW,
+  baseTarget: base?.shortPresentation?.target,
   baseShort: base?.short,
   baseFull: base?.text,
   otherShort: other?.short,
@@ -497,7 +499,9 @@ try {
         line: document.querySelector('.gchat-head-line').textContent,
         chip: document.querySelector('.gchat-hud-chip[data-key="eta"]').textContent,
       })`)
-      need(aggregate.summary?.includes(`next live in ${meta.baseShort}`), `board summary must show aggregate next live: ${JSON.stringify(aggregate)}`)
+      need(meta.baseTarget && meta.baseShort && aggregate.summary?.includes(meta.baseShort)
+        && aggregate.summary.toLowerCase().match(/\b(live|done)\b/)?.[1] === meta.baseTarget,
+        `board summary must use the shared short estimate and target: ${JSON.stringify(aggregate)}`)
       need(aggregate.line?.includes(`next live in ${meta.baseShort}`), `chat head must show aggregate next live: ${JSON.stringify(aggregate)}`)
       need(aggregate.chip?.includes(meta.baseShort ?? ""), `chat head chip must show aggregate next live: ${JSON.stringify(aggregate)}`)
       need(await page.eval<number>("window.__io.count()") === 0, "aggregate next-live summaries must not attach an observer")
