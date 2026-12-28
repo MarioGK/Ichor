@@ -688,6 +688,24 @@
   justify-items: start;
 }
 
+.gchat-fold-wrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gchat-fold-wrap[data-folded="true"] > .gchat-msg-text {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  max-height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .gchat-msg-text {
   min-width: 0;
   max-width: 100%;

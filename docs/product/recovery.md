@@ -12,6 +12,14 @@ The [quest prompts](../../src/prompts.ts) carry the repository rule and prior an
 
 Open [Saved plans](planning.md) in the planner. **Try again** retries a saved reply. **Retry Start** finishes the original set with the same quest IDs. If a prerequisite stops after launch, resume that quest to let its dependents proceed.
 
+## Recover a deadline edit
+
+If you lose the connection or a save fails, the [deadline editor](../../src/web/game/quest/deadline.tsx) keeps your draft. Reconnect and check the saved deadline before trying again. A late confirmation may mean the change already went through. If the draft still needs saving, [check the preview](quests.md#set-a-quest-deadline) again and save it deliberately.
+
+If another tab changed or cleared the deadline after you opened the editor, Ichor rejects the outdated save or clear. Review the latest value alongside your draft before deciding whether to retry. A confirmed change survives reconnects and server restarts, including a clear. Older quest updates cannot bring back a cleared deadline or erase a newer one. Quest history and unrelated drafts stay intact.
+
+See the [editor checks](../../deploy/tests/quest-deadline-ui.ts) and [conflict and restart checks](../../deploy/tests/quest-deadline-store.ts).
+
 ## Work needs a person
 
 The [Leader and party](../../src/prompts.ts) check prior decisions, inspect failures and use available repairs before asking. For example, a failed check calls for finding the cause and trying a targeted fix. For a distinct bug, the God checks for an existing repair quest before opening another. Agents should count earlier attempts toward the [three-attempt limit](../../src/engine/kept.ts) for the same repair and respect any tighter [recovery limits](../../src/stuck/shared.ts).
@@ -27,6 +35,10 @@ This browser remembers the project separately for each person. If you lose acces
 The global owner can use [**Project priorities**](../../src/web/game/inbox-priority.tsx) to rank projects in their own Inbox. **Highest** comes first, then **High**, then **Normal**. Choose **Normal** to reset a project. Questions come before decisions within each rank, then the oldest item comes first. The [account setting](../../src/orders/inbox-priority.ts) follows you between devices and stays private. Other people keep their existing project access.
 
 Filters narrow the list without changing priorities. The order updates after you finish an active answer. If saving fails, reconnect if needed and choose the level again. Priorities have no effect on scheduling, model choice, delivery or notifications. See [storage and privacy](../../deploy/tests/inbox-priority-store.ts), [touch controls](../../deploy/tests/inbox-priority-control.ts) and [live ordering and links](../../deploy/tests/inbox-priority-live.ts).
+
+Tap **This answer unblocks 3 quests** on an Inbox question to see which quests are waiting on that answer alone. The [count and list](../../src/web/game/inbox-impact.ts) include only quests you can access. If one also needs another quest to finish, the count drops to two and the open list updates as you type. When none qualify, the control disappears. You can still answer the open question.
+
+After reconnecting, check the updated list and resume your draft on the same question. Once someone answers, the list goes away. If the question closes while you’re typing and you see a warning, copy any text you want to keep before leaving. See the [live Inbox example](../../deploy/tests/inbox-impact-page.ts).
 
 Opening a notification brings the linked card to the top, temporarily showing **All projects** and **All** as needed. Open Inbox normally to return to your saved project, or choose another project to save it immediately. See the [Inbox browser checks](../../deploy/tests/inbox-projects-page.ts).
 
@@ -76,6 +88,12 @@ If a choice is stale, open the question again to see what still needs an answer.
 - **Cancellation and stale-alert recovery**: If an alert refers to a request that is already answered, closed, revoked or belongs to another workspace or user, Inbox shows **That question is already answered.** without redirecting the tap to a different question.
 
 See [open requests](../../src/needs.ts), [delivery and answers](../../src/push.ts), [notification taps](../../src/web/sw.js), [worker navigation](../../src/web/worker.ts), [Inbox](../../src/web/game/inbox.tsx), [God questions](../../src/web/game/god-question.tsx), [answer session guard](../../src/web/answer-session.ts), [two-workspace restart checks](../../deploy/tests/push-project.ts), [offline tap checks](../../deploy/tests/notify-page.ts), [Inbox page checks](../../deploy/tests/inbox-page.ts) and [Inbox touch checks](../../deploy/tests/inbox-touch.ts).
+
+## Recover a failed delivery
+
+If a push or deployment fails, the global owner can choose **Recover delivery** on the collapsed [quest card](../../src/web/game/board/quest-card.tsx) in **Quests**. **Lv → Delivery recovery → Recover delivery** still opens the same quest. Check the workspace and quest title, especially when another workspace has the same quest number.
+
+Open **Developer details** (Details) and check the failure and release history in **Timeline**. Confirm whether the commit reached the branch or went live before choosing **Try again**. Opening either link leaves attempts, history, drafts and pending approvals intact. A [release approval](delivery.md#release) still requires its own decision. See the [navigation and access checks](../../deploy/tests/board-delivery-recovery-page.ts).
 
 ## Routine repair decisions
 
