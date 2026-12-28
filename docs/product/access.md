@@ -33,6 +33,14 @@ Keep secrets in the appropriate settings. Each person has their own drafts and r
 
 [Planning drafts](planning.md) belong to their author. Members and project Owners can plan within their workspace. Only the global owner can combine projects. Each resulting quest is visible in its own workspace under the usual rules.
 
+### Whose access does the Angel compare?
+
+The Angel repeats the same journey with isolated, synthetic test accounts. A new Member, a returning project Owner and a second Member with the same permissions on a controlled poor connection can all read shared chat history from the first message. Drafts stay private to their authors. The comparison grants no access and changes neither sign-in nor live membership.
+
+In **Settings → People**, neither Member can invite anyone. The project Owner can invite Members and cancel pending Member invitations in this workspace. Only the global owner can invite Owners, change roles or see account emails. A missing invitation control for a Member is expected. Losing a saved draft after a reload is a regression, even on a poor connection.
+
+If a step cannot be observed, the Angel reports unavailable evidence for that step. A timeout alone cannot prove a permission denial. See [Delivery](delivery.md) for the comparison, [access rules](../../src/access.ts) and [member view](../../src/member.ts) for the boundaries, and the [isolated journey](../../deploy/angel-journey.ts) and [journey checks](../../deploy/tests/angel-journey.ts) for proof.
+
 ## Project ownership
 
 Several people can be Owners of the same project. Only the permanent global owner can grant or revoke that role. The global owner always has access and cannot be demoted or removed, so every project keeps at least one Owner. Project ownership gives no authority over other workspaces, credentials, infrastructure or global administration.
