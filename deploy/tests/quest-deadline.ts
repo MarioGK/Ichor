@@ -12,7 +12,6 @@ const m = 60_000
 const project = "deadline-fixture"
 try {
   const { all, save } = await import("../../src/store.ts")
-  const { deadlineForecast, deadlineStep } = await import("../../src/quest-deadline.ts")
   const { firstEta } = await import("../../src/first-eta.ts")
   save("project", { id: project, name: project, live: "https://example.invalid" } as Project)
   const q: Quest = {
@@ -32,6 +31,19 @@ try {
   save("quest", { ...q, id: "long", n: 12, pushed: now - 2 * m })
   const history = usual(all("quest"), [], project, { live: true })
   assert.ok(history.forecast)
+
+  // Exercise the existing ETA API before loading the deadline module absent on the old checkout.
+  const prior = eta(q, [], history, { now })
+  assert.ok(prior?.known)
+  const previous = { at: now, estimate: prior }
+  assert.equal(eta(q, [], history, { now: now + 3 * m, previous })?.revision, undefined)
+  const moved = { ...q, pushed: now + 3 * m }
+  assert.deepEqual(eta(moved, [], history, { now: now + 3 * m, previous })?.revision,
+    { fromAt: now + 10 * m, toAt: now + 13 * m })
+  assert.equal(eta(moved, [], history, { now: now + 3 * m, previous, live: false })?.revision, undefined)
+  assert.equal(eta({ ...moved, state: "push?" }, [], history, { now: now + 3 * m, previous })?.revision, undefined)
+
+  const { deadlineForecast, deadlineStep } = await import("../../src/quest-deadline.ts")
   assert.deepEqual(deadlineForecast(q, now), { finishAt: now + 10 * m })
   for (const behind of [[11, 12], [12, 11]]) {
     assert.deepEqual(deadlineForecast({ ...q, behind }, now), { finishAt: now + 18 * m, blockerN: 12 })
@@ -52,16 +64,6 @@ try {
     })
   }
   assert.deepEqual(deadlineForecast({ ...q, project: "wide", n: 11 }, now), { finishAt: now + 120 * m })
-
-  const prior = eta(q, [], history, { now })
-  assert.ok(prior?.known)
-  const previous = { at: now, estimate: prior }
-  assert.equal(eta(q, [], history, { now: now + 3 * m, previous })?.revision, undefined)
-  const moved = { ...q, pushed: now + 3 * m }
-  assert.deepEqual(eta(moved, [], history, { now: now + 3 * m, previous })?.revision,
-    { fromAt: now + 10 * m, toAt: now + 13 * m })
-  assert.equal(eta(moved, [], history, { now: now + 3 * m, previous, live: false })?.revision, undefined)
-  assert.equal(eta({ ...moved, state: "push?" }, [], history, { now: now + 3 * m, previous })?.revision, undefined)
 
   // At minute 12 the upper bound still uses the minute-11 look (next is 13).
   // A 16-minute review plus a 2-minute release cap therefore shows 7 minutes.
