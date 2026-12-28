@@ -35,12 +35,13 @@ for (const key of ["TS_KEY", "TS_KEY_FILE", "FILES", "BASES", "CHECK_FILES", "TR
 try {
   const { runIchorTypecheck: check, validIchorTypecheck: valid, needsIchorTypecheck: needs } = await import("../../src/ichor-typecheck.ts")
   const { prove } = await import("../../src/proving.ts")
-  const { save } = await import("../../src/store.ts")
+  const { save, show } = await import("../../src/store.ts")
   const { read } = await import("../../src/media.ts")
   const { byAgent } = await import("../../src/servers.ts")
   const p = save("project", { id: `compiler-${format}-${crypto.randomUUID()}`, name: "Ichor", url: origin, branch: "main", rule: "any", servers: [], push: "ask",
     models: { god: "", leader: "", party: "", judge: "", helper: "" } })
-  const on = save("server", { id: "local", ssh: null, on: true })
+  const on = save("server", { id: "local", ssh: null, on: true,
+    load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100 } })
   const run = "bun x tsc --noEmit"
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim()
   assert(needs(p) && !needs({ ...p, url: origin + "-other" }))
@@ -49,6 +50,7 @@ try {
     // A login shell can reset HOME. Export it inside the shell, then fall through
     // to the real local worker (including its bare clone and detached worktrees).
     byAgent.run = async (_, __, env) => {
+      if (env.COMMIT) show("server", { ...on, load: { ...on.load!, at: Date.now() } })
       env.HOME = home
       env.PATH = tools
       if (mode === "--candidate") {
