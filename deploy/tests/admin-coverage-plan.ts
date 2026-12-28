@@ -111,7 +111,8 @@ for (const [candidate, proofs] of [[j, branchProofs], [joined, joinedProofs]] as
     assert.equal(result.code, 0)
     assert.equal(result.last, candidate.head + " " + run)
   }
-  assert.deepEqual(schedule(candidate, true, proofs).wants.map(w => w.run), [starts])
+  // The exact candidate already has a successful startup receipt too.
+  assert.deepEqual(schedule(candidate, true, proofs).wants, [])
 }
 assert(!checks.validAdminCoverage(branchProofs, joined, declared))
 for (const change of [{ head: joined.head }, { tree: joined.tree }, { main: joined.main }]) {
@@ -131,7 +132,7 @@ for (const run of commands) {
   ]
   for (const proofs of incomplete) {
     assert(!checks.validAdminCoverage(proofs, joined, declared))
-    assert.deepEqual(schedule(joined, true, proofs).wants.map(w => w.run), [starts, run])
+    assert.deepEqual(schedule(joined, true, proofs).wants.map(w => w.run), [run])
   }
 }
 console.log("Declared administration proofs require separate successful results for each commit, tree and comparison main.")
