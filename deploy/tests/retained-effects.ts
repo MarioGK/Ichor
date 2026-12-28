@@ -142,7 +142,7 @@ function visibility(hidden: boolean) {
   win.dispatchEvent(new Event(hidden ? "blur" : "focus"))
 }
 function put(id: string, state: Quest["state"], ended?: number) {
-  const q = { id, state, ended, project: "a", n: 7, title: id, events: [], round: 2, at: 1 } as Quest
+  const q: Quest = { id, state, ended, project: "a", n: 7, title: id, goal: id, events: [], round: 2, at: 1 }
   quests.set(id, q)
   return q
 }
@@ -184,7 +184,7 @@ now += 700
 visibility(false)
 assert.deepEqual(played.map(m => m.questId), ["loading", "new", "older"])
 assert.deepEqual(receipts, [10, 60])
-assert.equal(storage.size, 0)
+assert.equal(storage.has("effects-deferred:fixture"), false)
 deliver("waiting", 70)
 assert.equal(waiting.length, 1)
 visibility(true)

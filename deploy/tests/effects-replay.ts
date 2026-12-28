@@ -31,7 +31,7 @@ try {
     clearTimeout(id: number) { timers.delete(id) },
   })
 
-  const work = { id: "a/7", n: 7, title: "Lamp", project: "a", state: "posted", events: [], at: 1, round: 2 } as Quest
+  const work: Quest = { id: "a/7", n: 7, title: "Lamp", goal: "Repair the lamp", project: "a", state: "posted", events: [], at: 1, round: 2 }
   const five: MomentDetail[] = []
   let previous = work
   for (const state of ["planning", "asking", "working", "judging", "working"] as const) {
