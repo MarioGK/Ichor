@@ -44,9 +44,13 @@ See [answer verification](../../src/conversation-answer.ts), the [chat label](..
 
 ## Reading a conversation
 
-Opening chat, returning to it or reconnecting takes you to the latest message. On phones, [recent rows appear first](../../src/web/game/chat/use-opening-rows.ts) in long chats. Earlier rows fill in automatically, and a link to an older message opens its target directly. The end stays visible as a reply streams, content expands or the keyboard changes the space available. The conversation fits above the phone keyboard, follows the visible viewport when Safari pans it, keeps the composer above the safe area and follows a growing multiline draft; dismissing the keyboard restores the full chat without losing the draft, focus or selection. While you edit an answer, chat keeps the line you’re editing visible above the keyboard and preserves your draft, focus and selection.
+When you open chat or return to it, you normally see the latest message. On phones, [recent rows appear first](../../src/web/game/chat/use-opening-rows.ts) in long chats. Earlier rows fill in automatically, and a link to an older message opens its target directly. While you’re at the bottom, chat follows the latest reply as it streams, content expands or the keyboard changes the space available.
 
-Scroll up to read earlier messages, or jump to a quote, search result, notification or question. Loading older history and updates to existing messages keep your place. Sending or receiving a new message resumes following the end. You can also scroll back down or tap **To the end**.
+The conversation fits above the phone keyboard, follows the visible viewport when Safari pans it, keeps the composer above the safe area and follows a growing multiline draft. Dismissing the keyboard restores the full chat without losing the draft, focus or selection. While you edit an answer, chat keeps the line you’re editing visible above the keyboard and preserves your draft, focus and selection.
+
+Scroll up to read earlier messages or jump to a quote, search result, notification or question. Chat keeps your place as older history loads, new messages arrive and replies stream or change. If the connection drops and returns, you stay where you were reading. These updates preserve your draft and keep focus and selection in the answer you’re editing.
+
+**To the end** shows how many new messages are waiting. Tap it or scroll back to the bottom to resume following live replies. Sending a message from this chat also takes you to the end and resumes following.
 
 **New since your last visit** marks the first unread entry for you across devices. Scroll up to find it even in a long conversation. Automatic scrolling and direct jumps leave skipped entries unread. Reading entries in order advances your mark. Deliberately returning to the end acknowledges the backlog. The line stays for the visit.
 

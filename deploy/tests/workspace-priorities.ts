@@ -156,7 +156,9 @@ assert.doesNotMatch(src, /from\s+["'][^"']*atlas\//)
 
 const css = readFileSync(new URL("../../src/web/game/board/priorities.css", import.meta.url), "utf8")
 assert.match(css, /min-height:\s*44px/)
-assert.match(css, /font-size:\s*16px/)
+const tokens = readFileSync(new URL("../../src/web/design/tokens.css", import.meta.url), "utf8")
+assert.match(css, /\.gb-priority-todos input\s*\{[^}]*font-size:\s*var\(--size-4\)/)
+assert.match(tokens, /--size-4:\s*16px;/)
 assert.doesNotMatch(css, /prefers-color-scheme:\s*light|color-scheme:\s*light|data-theme=["']?light/)
 
 console.log("Workspace priorities passed: decision-first ordering, owner-only private to-dos, draft retention, board entry point, and touch CSS.")
