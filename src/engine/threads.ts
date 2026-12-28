@@ -571,7 +571,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         guard: x.reviewGuard,
         ...(submission && { guard: submission.guard, beforeSubmit: async () => {
           await submission.beforeSubmit()
-          x.onIntent?.(slot?.pending()?.token)
+          x.onIntent?.(submission.token)
         } }) })
       hold(); hold = undefined
       const r = await starting
@@ -597,7 +597,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       if (submission) {
         if (e instanceof t3.WorkerStartUnknown) {
           const saving = submission.uncertain()
-          if (!submission.submitted()) x.onIntent?.(slot?.pending()?.token)
+          if (!submission.submitted() && slot?.pending()?.token === submission.token) x.onIntent?.(submission.token)
           if (!await saving) return { wait: "The worker assignment changed." }
           return checking(s.id)
         }
@@ -605,13 +605,19 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         // transport (even one reporting a model limit) gives no such guarantee.
         if (e instanceof t3.SendCancelled) {
           if (!submission.cancelledBeforeSend()) return checking(s.id)
-          submission.cancel()
+          submission.cancel(true)
           x.onIntent?.()
           return { wait: e.message, cause: "room" }
         }
         if (!submission.valid()) return checking(s.id)
         if (x.task?.collisionRetry && submission.submitted() && (refused || e instanceof t3.BranchTaken))
           return checking(s.id)
+        if ((refused || e instanceof t3.BranchTaken) && submission.refuseRetiredSibling()) {
+          x.onIntent?.()
+          if (e instanceof t3.BranchTaken)
+            return { wait: "Check the existing repair checkout before using the saved branch again.", cause: "room" }
+          return { wait: "The worker refused the saved repair. Check its availability before another placement.", cause: "room" }
+        }
         if (refused || e instanceof t3.BranchTaken || !submission.submitted()) submission.cancel()
         else if (!(e instanceof t3.SoundDeliveryUnknown)) return checking(s.id)
       }
