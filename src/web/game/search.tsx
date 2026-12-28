@@ -19,6 +19,14 @@ import { busy, go, over, short, Tile } from "../ui.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
 import { useArtTone } from "./gate.tsx"
 import { Button, pushToast, Tag } from "./kit.tsx"
+import {
+  canAccessDecisionProject,
+  isDecisionHit,
+  resolveDecisionLinks,
+  SearchDecisionRow,
+  type DecisionHit,
+  type DecisionLinks,
+} from "./search-decision.tsx"
 import { anyUiIcon, type AnyUiIconName } from "./sigil/icons-more.ts"
 import { uiIcon, type SigilTone } from "./sigil/icons.ts"
 import "./search.css"
@@ -70,10 +78,11 @@ const isApple = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test
 // 2. RESULT TYPES, ICONS & LOCAL MATCHING
 // ==========================================================================
 
-export type SearchGroupKind = "move" | "quest" | "hero" | "setting" | "message" | "task" | "result" | "tavern" | "memory"
+export type SearchGroupKind = "move" | "decision" | "quest" | "hero" | "setting" | "message" | "task" | "result" | "tavern" | "memory"
 
 export const GROUP_LABELS: Record<SearchGroupKind, string> = {
   move: "Moves",
+  decision: "Decisions",
   quest: "Quests",
   hero: "Heroes",
   setting: "Settings",
@@ -86,6 +95,7 @@ export const GROUP_LABELS: Record<SearchGroupKind, string> = {
 
 const KIND_ICONS: Record<SearchGroupKind, AnyUiIconName> = {
   move: "bolt",
+  decision: "judge",
   quest: "quests",
   hero: "heroes",
   setting: "gear",
@@ -141,6 +151,9 @@ type SearchEntry = {
   level?: number
   at?: number
   asksFirst?: boolean
+  decisionHit?: DecisionHit
+  decisionLinks?: DecisionLinks
+  onOpenSource?: () => void
   run: () => void
 }
 
@@ -208,7 +221,7 @@ function plainState(q: Quest): string {
   }
 }
 
-type SearchLiveState = Pick<State, "state" | "me" | "project" | "quest" | "leader" | "server" | "message" | "user" | "tavern">
+type SearchLiveState = Pick<State, "state" | "me" | "project" | "quest" | "task" | "leader" | "server" | "message" | "user" | "tavern" | "hellos" | "first">
 
 export function buildLocalEntries(opts: {
   query: string
@@ -564,11 +577,14 @@ function SearchPanelLive({ project, inputRef }: { project?: Project; inputRef: R
     me: s.me,
     project: s.project,
     quest: s.quest,
+    task: s.task,
     leader: s.leader,
     server: s.server,
     message: s.message,
     user: s.user,
     tavern: s.tavern,
+    hellos: s.hellos,
+    first: s.first,
   }))
   return <SearchPanelBody project={project} live={live} inputRef={inputRef} />
 }
@@ -612,13 +628,6 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
     return () => vv.removeEventListener("resize", sync)
   }, [])
 
-  // Subscribe to server deep search answers, dropping stale ones.
-  useEffect(() => onFound(res => {
-    if (res.ask !== askRef.current) return
-    setServerHits(res.hits)
-    setSearching(false)
-  }), [])
-
   const canWiden =
     !guest &&
     !!project &&
@@ -626,7 +635,59 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
 
   const scopeProject = !guest && !searchAll ? project?.id : undefined
 
-  // Debounced server deep search (120ms) for full history, task briefs, results, tavern, memory.
+  const accessKey = useMemo(() => {
+    const projects = live.project
+      .map(p => `${p.id}:${p.archived ? 1 : 0}:${p.projectOwner ? 1 : 0}`)
+      .sort()
+      .join(",")
+    return [
+      live.me?.id ?? "",
+      live.me?.role ?? "",
+      live.hellos,
+      live.state,
+      scopeProject ?? "",
+      projects,
+    ].join("|")
+  }, [live.me?.id, live.me?.role, live.hellos, live.state, scopeProject, live.project])
+
+  const askedMetaRef = useRef(new Map<number, { accessKey: string; scopeProject: string | undefined }>())
+  const latestAccessKeyRef = useRef(accessKey)
+  const latestStateRef = useRef(live)
+  const latestScopeProjectRef = useRef(scopeProject)
+  latestAccessKeyRef.current = accessKey
+  latestStateRef.current = live
+  latestScopeProjectRef.current = scopeProject
+
+  // Subscribe to server deep search answers, dropping stale or revoked ones synchronously.
+  useEffect(() => onFound(res => {
+    if (res.ask !== askRef.current) return
+    const meta = askedMetaRef.current.get(res.ask)
+    askedMetaRef.current.delete(res.ask)
+    if (!meta) return
+    if (meta.accessKey !== latestAccessKeyRef.current) return
+    if (meta.scopeProject !== latestScopeProjectRef.current) return
+    const cur = latestStateRef.current
+    if (cur.state !== "open") return
+    const curScope = latestScopeProjectRef.current
+    const safeHits = res.hits.filter(h => {
+      if (!isDecisionHit(h)) return true
+      if (!canAccessDecisionProject(cur, h.project)) return false
+      if (curScope && h.project !== curScope) return false
+      return true
+    })
+    setServerHits(safeHits)
+    setSearching(false)
+  }), [])
+
+  // Invalidate any in-flight or displayed server results on scope, account, permission, or connection change.
+  useEffect(() => {
+    askRef.current++
+    askedMetaRef.current.clear()
+    setServerHits([])
+    setSearching(false)
+  }, [accessKey])
+
+  // Debounced server deep search (120ms) for full history, decisions, task briefs, results, tavern, memory.
   useEffect(() => {
     clearTimeout(timerRef.current)
     const trimmed = query.trim()
@@ -634,6 +695,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
     setArmedId(undefined)
     if (!trimmed) {
       askRef.current++
+      askedMetaRef.current.clear()
       setServerHits([])
       setSearching(false)
       return
@@ -644,12 +706,16 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
     }
     timerRef.current = setTimeout(() => {
       const ask = ++askRef.current
+      askedMetaRef.current.clear()
+      askedMetaRef.current.set(ask, { accessKey, scopeProject })
       const payload: { ask: number; text: string; project?: string } = { ask, text: trimmed }
       if (scopeProject) payload.project = scopeProject
-      setSearching(order("search", payload))
+      const sent = order("search", payload)
+      if (!sent) askedMetaRef.current.delete(ask)
+      setSearching(sent)
     }, 120)
     return () => clearTimeout(timerRef.current)
-  }, [query, live.state, scopeProject])
+  }, [query, live.state, scopeProject, accessKey])
 
   const projectNames = useMemo(() => new Map(live.project.map(p => [p.id, p.name])), [live.project])
 
@@ -728,6 +794,35 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
     const merged: SearchEntry[] = [...local]
     for (let i = 0; i < serverHits.length; i++) {
       const h = serverHits[i]!
+      if (isDecisionHit(h)) {
+        if (!canAccessDecisionProject(live, h.project)) continue
+        if (scopeProject && h.project !== scopeProject) continue
+        const links = resolveDecisionLinks(h, live)
+        const place = projectNames.get(h.project) ?? ""
+        merged.push({
+          id: `srv:decision:${h.project}:${h.id}:${i}`,
+          kind: "decision",
+          title: h.title,
+          snippet: h.text,
+          marks: h.marks,
+          place,
+          projectId: h.project,
+          at: h.at > 0 ? h.at : undefined,
+          decisionHit: h,
+          decisionLinks: links,
+          onOpenSource: () => {
+            const fresh = resolveDecisionLinks(h, latestStateRef.current)
+            if (fresh.sourceChat) navigate(fresh.sourceChat)
+            else pushToast(fresh.missingReason ?? "Conversation is no longer available.", { tone: "wait" })
+          },
+          run: () => {
+            const fresh = resolveDecisionLinks(h, latestStateRef.current)
+            if (fresh.primary) navigate(fresh.primary)
+            else pushToast(fresh.missingReason ?? "Target is no longer available.", { tone: "wait" })
+          },
+        })
+        continue
+      }
       if (h.kind === "quest" && seenQuestIds.has(h.id)) continue
       if (h.kind === "message" && seenMsgIds.has(h.id)) continue
       const place = projectNames.get(h.project) ?? ""
@@ -750,7 +845,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
       })
     }
 
-    const orderKinds: SearchGroupKind[] = ["move", "quest", "hero", "setting", "message", "task", "result", "tavern", "memory"]
+    const orderKinds: SearchGroupKind[] = ["move", "decision", "quest", "hero", "setting", "message", "task", "result", "tavern", "memory"]
     const byKind = new Map<SearchGroupKind, SearchEntry[]>()
     for (const item of merged) {
       let arr = byKind.get(item.kind)
@@ -771,7 +866,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
       grouped.push({ kind: k, items })
     }
     return { groups: grouped, flat: ordered }
-  }, [query, live, project, searchAll, serverHits, projectNames])
+  }, [query, live, project, searchAll, scopeProject, serverHits, projectNames])
 
   const safeActive = flat.length ? Math.min(active, flat.length - 1) : -1
   const activeOptionId = safeActive >= 0 ? `${baseOptId}-${safeActive}` : undefined
@@ -917,7 +1012,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
           {!trimmed && (
             <div className="sr-quick">
               <p className="sr-status" style={{ padding: "var(--space-2) var(--space-2) var(--space-1)", textAlign: "left" }}>
-                Type a quest number, hero, message, setting, or a command move.
+                Type a quest number, decision topic, hero, message, setting, or a command move.
               </p>
               <div className="sr-quick-chips" aria-label="Try a move">
                 {quickExamples.map(ex => (
@@ -962,6 +1057,22 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
                       {g.items.map(({ entry, index }) => {
                         const selected = index === safeActive
                         const armed = armedId === entry.id
+                        if (entry.decisionHit && entry.decisionLinks) {
+                          return (
+                            <SearchDecisionRow
+                              key={entry.id}
+                              id={`${baseOptId}-${index}`}
+                              hit={entry.decisionHit}
+                              place={entry.place ?? ""}
+                              links={entry.decisionLinks}
+                              selected={selected}
+                              tone={tone}
+                              onHover={() => { if (active !== index) setActive(index) }}
+                              onOpenPrimary={() => executeEntry(entry)}
+                              onOpenSource={() => entry.onOpenSource?.()}
+                            />
+                          )
+                        }
                         return (
                           <div
                             key={entry.id}
