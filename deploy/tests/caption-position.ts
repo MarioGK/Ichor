@@ -385,7 +385,7 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
 
     const during = await driver.eval(LAYOUT_EXPR)
     const action = await driver.eval<ActionInfo>(ACTION_EXPR)
-    if (SHOTS_DIR) await driver.shot(shotPath(width, driver.engine))
+    if (SHOTS_DIR && CAPTURE === "before") await driver.shot(shotPath(width, driver.engine))
     console.log(tag, "before", JSON.stringify(before), "during", JSON.stringify(during), "mode", action.mode)
 
     // Collect every original frame before reporting the missing target.
@@ -407,6 +407,24 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
     const checkFold = extended || width === 390 || CAPTURE === "after"
     if (checkFold) await verifyCountdown(driver, tag)
 
+    // A visible, unfocused window keeps rendering without spending reading
+    // time. Use the real queue's blur gate for slow capture and re-entry.
+    const blurWindow = () => driver.eval(`(() => {
+      Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false })
+      window.dispatchEvent(new Event("blur"))
+    })()`)
+    const focusWindow = () => driver.eval(`(() => {
+      delete document.hasFocus
+      window.dispatchEvent(new Event("focus"))
+    })()`)
+    if (SHOTS_DIR) {
+      await blurWindow()
+      await driver.waitFor('!!document.querySelector("[data-god-caption=card][data-paused]")', `${tag} capture paused`)
+      await driver.shot(shotPath(width, driver.engine))
+      await focusWindow()
+      await driver.waitFor('!!document.querySelector("[data-god-caption=card]:not([data-paused])")', `${tag} capture resumed`)
+    }
+
     // Tap to expand full details.
     await driver.tap("[data-god-caption-toggle]")
     await driver.waitFor('document.querySelector("[data-effect-caption]")?.getAttribute("data-god-caption") === "details"', `${tag} details expanded`)
@@ -425,18 +443,21 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
     assert.deepEqual(await driver.eval(LAYOUT_EXPR), before, `${tag}: layout shifted in details`)
 
     if (checkFold) {
+      if (extended) await blurWindow()
       await driver.tap("[data-god-caption-toggle]")
-      await driver.waitFor('!!document.querySelector("[data-god-caption-countdown]")', `${tag} countdown resumed`)
+      await driver.waitFor('!!document.querySelector("[data-god-caption-countdown]")', `${tag} countdown restored`)
       if (extended) {
-        // A hidden page need not finish the entrance animation. Check the
-        // rendered endpoint while visible, then verify the pause separately.
-        await driver.waitFor(captionSettled("card"), `${tag} card settled after details`, 4000)
+        await driver.waitFor(`!document.hidden && !!document.querySelector("[data-god-caption=card][data-paused]") && ${captionSettled("card")}`, `${tag} card settled after details`)
+        await focusWindow()
+        await driver.waitFor('!!document.querySelector("[data-god-caption=card]:not([data-paused])")', `${tag} focused after details`)
+        await verifyCountdown(driver, `${tag} after details`)
+
+        // Exercise visibility independently, starting with a running line.
         await driver.eval(`(() => {
-          window.dispatchEvent(new Event("blur"))
           Object.defineProperty(document, "hidden", { configurable: true, value: true })
           document.dispatchEvent(new Event("visibilitychange"))
         })()`)
-        await driver.waitFor(`!!document.querySelector("[data-god-caption=card][data-paused]") && ${captionSettled("card")}`, `${tag} paused card settled`)
+        await driver.waitFor(`document.hasFocus() && !!document.querySelector("[data-god-caption=card][data-paused]") && ${captionSettled("card")}`, `${tag} paused card settled`)
         assert.ok(await driver.eval('document.querySelector("[data-god-caption-countdown]")?.getAnimations().every(a => a.playState === "paused")'), `${tag}: countdown animation still active while paused`)
         const pausedStart = await driver.eval<number>(COUNTDOWN_WIDTH)
         await Bun.sleep(700)
@@ -446,8 +467,8 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
         await driver.eval(`(() => {
           delete document.hidden
           document.dispatchEvent(new Event("visibilitychange"))
-          window.dispatchEvent(new Event("focus"))
         })()`)
+        await driver.waitFor('!!document.querySelector("[data-god-caption=card]:not([data-paused]) [data-god-caption-countdown]")', `${tag} countdown resumed`)
       }
 
       // Wait for automatic fold after ~4 foreground seconds.
