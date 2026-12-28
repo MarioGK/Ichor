@@ -79,7 +79,7 @@ await withRepairFixture(async ({ get, save, read, quest, owner, last, messages, 
   remove("task", "duplicate")
   save("task", reset)
   const racing = inspect()
-  save("task", { ...owner, proved: undefined })
+  save("task", { ...owner, proved: undefined } as KeptTask)
   assert.equal((await racing).state, "blocked", "Builder changed during the Git read")
   save("task", owner)
   assert.equal(refs(), before)
