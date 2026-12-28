@@ -64,6 +64,18 @@ Each copy opens a [fresh private draft](planning.md#plan-the-next-sdk-release) w
 
 The [SDK release check](../../deploy/tests/quest-template-page.ts) compares the editable text with a delivered example and checks exclusions, access and the original history.
 
+## Set a quest deadline
+
+As the [global owner](access.md#quest-deadline-privacy), open **Deadline** beside the timing information on an active quest.
+
+1. Enter a weekday and time, such as `Friday by 4 pm` or `monday by 9:30 am`. Ichor picks the next Friday at 4 pm, including today if it’s Friday before 4 pm. At 4 pm or later on Friday, it picks the following Friday. For a specific local date and time, use `YYYY-MM-DD HH:mm` or `YYYY-MM-DDTHH:mm`.
+2. A new deadline uses your browser’s time zone. Check the weekday, full date, time and zone in the preview, for example `Friday, 2027-01-01 16:00 America/Sao_Paulo`. Choose **Save** to keep that exact instant and zone.
+3. To move the deadline, edit it in the saved zone, check the new preview and save again. Even on a device in another zone, the quest shows the original zone. Choose **Clear** to remove the deadline.
+
+The [local time resolver](../../src/quest-deadline.ts) rejects invalid dates, past times and unsupported zones. If a clock change skips that minute or makes it occur twice, choose a different, unambiguous time. See the [time checks](../../deploy/tests/quest-deadline-time.ts) and [how to recover an interrupted edit](recovery.md#recover-a-deadline-edit).
+
+The deadline is your target. Ichor’s delivery estimate can change independently. Setting, editing or clearing the target leaves scheduling priorities, notification preferences and milestone watching unchanged.
+
 ## Read the delivery estimate
 
 Use the **first estimate** Ichor showed you as the baseline. Compare delivery with that original deadline. A **revised estimate** answers “How much longer from here?” after a change such as a retry or a new dependency. It never resets the comparison. Q53 saves the [first numeric display](#first-and-current-estimates) through revisions. The [reliability report](operations.md#track-first-estimate-reliability) uses that saved promise even if delivery crosses an estimator release.

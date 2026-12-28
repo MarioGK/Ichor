@@ -20,6 +20,7 @@ import type { QuestGlance } from "../types.ts"
 import type { QuestTab } from "./helpers.ts"
 import { QuestJourney } from "./journey.tsx"
 import { PartsMap } from "./parts-map.tsx"
+import { QuestDeadline } from "./deadline.tsx"
 import { QuestPriorityLine } from "./priority.tsx"
 import { QuietDevLine, type DevChip } from "./pulse.tsx"
 import { QuestAdditionsList, StepBreakdown } from "./shared.tsx"
@@ -33,11 +34,11 @@ export function QuestVictoryView({
   activeTab,
   tabsBar,
   q,
+  me,
   qBase,
   tasks,
   allQuests,
   project,
-  me,
   laterQuest,
   scopeName,
   backLabel,
@@ -94,11 +95,11 @@ export function QuestVictoryView({
   activeTab: QuestTab
   tabsBar: ReactNode
   q: Quest
+  me?: User
   qBase: string
   tasks: Task[]
   allQuests?: Quest[]
   project?: Project
-  me?: User
   laterQuest?: Quest
   scopeName: string
   backLabel: string
@@ -191,6 +192,7 @@ export function QuestVictoryView({
           </header>
 
           <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
+          <QuestDeadline key={q.id} q={q} me={me} guest={guest} locked={locked} readOnly connected={connected} now={clockNow} />
 
           {/* The best second of the day: quest sigil lit up, what is new, Try it, proof, small beaten Angel */}
           {goneCite && <CiteGoneBanner cite={goneCite} onClose={onClearGoneCite} />}
