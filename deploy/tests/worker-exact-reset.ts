@@ -90,24 +90,43 @@ const x: WorkerStart = { server: s.id, title: "[Q49][T1][BUILDER] Write", branch
 x.lookupReceipt = lookupReceipt(x)
 const updatedAt = "2026-12-26T06:03:00Z"
 const old = { threadId: "old", projectId: "checkout", title: x.title, branch, status: "completed", link: "old-link",
-  settled: true, createdAt: "2026-12-26T05:00:00Z", settledAt: updatedAt, updatedAt, activeRunId: null,
+  settled: true, archived: false, itemCount: 16, createdAt: "2026-12-26T05:00:00Z", settledAt: updatedAt, updatedAt, activeRunId: null,
   latestRunId: "run:thread:old:ordinal:1", runCount: 1, waitingForInput: false, blockedOnThreadWait: false,
-  parentThreadId: null, pinned: false, snoozed: false, worktreePath: home + "/.t3/worktrees/checkout/old", pendingBackgroundTasks: [],
+  parentThreadId: null, pinned: false, snoozed: false, pendingBackgroundTasks: [],
+  worktreePath: home + "/.t3/worktrees/demo/" + branch.replace("/", "-") + "-a2546c28f3da4373",
   pendingApprovalCount: 0, pendingApprovalRequestIds: null, pendingQuestionRequestIds: null, pendingRequests: [],
   pendingRequestCount: 0, pendingMessageCount: 0, queuedMessageCount: 0, pendingMessages: [], queuedMessages: [] }
+const messages = ["start", "working", "old proof"].map((text, i) =>
+  ({ runId: old.latestRunId, role: i ? "assistant" : "user", text }))
 if (phase === "recover") {
   mkdirSync(home + "/.t3/userdata", { recursive: true })
   const db = new Database(home + "/.t3/userdata/statev2.sqlite")
   db.exec(`CREATE TABLE projection_projects(project_id,workspace_root,deleted_at,archived_at);
-    CREATE TABLE orchestration_v2_projection_threads(project_id,thread_id,title,deleted_at,payload_json);
-    CREATE TABLE orchestration_v2_thread_launch_workflows(title,branch);
-    CREATE TABLE orchestration_v2_projection_runs(thread_id,status,run_id);
+    CREATE TABLE orchestration_v2_projection_threads(project_id,thread_id,title,deleted_at,archived_at,payload_json);
+    CREATE TABLE orchestration_v2_thread_launch_workflows(title,branch,thread_id,worktree_path);
+    CREATE TABLE orchestration_v2_projection_runs(thread_id,status,run_id,ordinal,requested_at,completed_at);
+    CREATE TABLE orchestration_v2_projection_run_attempts(thread_id,run_id,attempt_ordinal,status);
+    CREATE TABLE orchestration_v2_projection_turn_items(thread_id,run_id,ordinal,status);
+    CREATE TABLE orchestration_v2_projection_messages(thread_id,run_id,role,streaming,created_at,updated_at,payload_json);
+    CREATE TABLE projection_thread_messages(thread_id);
+    CREATE TABLE workflow_steps(thread_id);
+    CREATE TABLE pending_settle_scripts(thread_id);
+    CREATE TABLE orchestration_v2_effect_outbox(thread_id,status);
     CREATE TABLE orchestration_v2_projection_runtime_requests(thread_id,status);
-    CREATE TABLE orchestration_v2_projection_provider_threads(thread_id,payload_json);`)
+    CREATE TABLE orchestration_v2_projection_provider_threads(thread_id,status,payload_json);`)
   db.run("INSERT INTO projection_projects VALUES ('checkout',?,NULL,NULL)", [root])
-  db.run("INSERT INTO orchestration_v2_projection_threads VALUES ('checkout','old',?,NULL,?)",
-    [x.title, JSON.stringify({ ...old, id: "old" })])
-  db.run("INSERT INTO orchestration_v2_projection_runs VALUES ('old','completed',?)", [old.latestRunId])
+  db.run("INSERT INTO orchestration_v2_projection_threads VALUES ('checkout','old',?,NULL,NULL,?)",
+    [x.title, JSON.stringify({ ...old, id: "old", pendingApprovalRequestIds: [], pendingQuestionRequestIds: [],
+      pinnedAt: null, snoozedAt: null,
+      archivedAt: null, deletedAt: null, lineage: { parentThreadId: null } })])
+  db.run("INSERT INTO orchestration_v2_projection_runs VALUES ('old','completed',?,1,?,?)", [old.latestRunId, old.createdAt, updatedAt])
+  db.run("INSERT INTO orchestration_v2_projection_run_attempts VALUES ('old',?,1,'completed')", [old.latestRunId])
+  db.run("INSERT INTO orchestration_v2_projection_provider_threads VALUES ('old','idle',?)",
+    [JSON.stringify({ status: "idle", pendingBackgroundTasks: [] })])
+  for (let i = 1; i <= old.itemCount; i++) db.run("INSERT INTO orchestration_v2_projection_turn_items VALUES ('old',?,?,'completed')", [old.latestRunId, i])
+  for (const m of messages) db.run("INSERT INTO orchestration_v2_projection_messages VALUES ('old',?,?,0,?,?,?)",
+    [m.runId, m.role, old.createdAt, updatedAt,
+      JSON.stringify({ ...m, threadId: old.threadId, streaming: false, createdAt: old.createdAt, updatedAt })])
   db.close()
 }
 const fresh = { threadId: "fresh", projectId: old.projectId, title: x.title, branch: target, status: "running",
@@ -116,7 +135,7 @@ let change = {}, duplicate = false, lateClaim = false, answer = "old proof"
 const ok = (v: unknown) => ({ ok: true, out: JSON.stringify(v), err: "" })
 byAgent.run = async (_, script, env) => {
   if (script.includes("git clone")) return ok({})
-  if (script.includes("git ls-remote")) {
+  if (script.includes("@history")) {
     const result = Bun.spawnSync(["bash", "-c", script.replaceAll("$HOME/ichor/", "$ICHOR_HOME/ichor/")],
       { cwd: root, env: { ...process.env, ...env, T3CODE_HOME: home + "/.t3" } })
     if (lateClaim && read().workerStart?.phase === "submit") {
@@ -129,8 +148,8 @@ byAgent.run = async (_, script, env) => {
   if (script.includes("thread list")) return ok([row, ...(duplicate ? [{ ...row, threadId: "second" }] : []),
     ...(phase === "visible" ? [fresh] : [])])
   if (script.includes("thread show")) return env.ID === fresh.threadId ? ok({ thread: fresh }) :
-    ok({ thread: row, latestRun: { runId: old.latestRunId, status: "completed" },
-      messages: [{ runId: old.latestRunId, role: "assistant", text: answer }] })
+    ok({ error: null, thread: row, latestRun: { runId: old.latestRunId, status: "completed" },
+      messages: [...(env.N === "100" ? messages.slice(0, -1) : []), { ...messages.at(-1)!, text: answer }] })
   if (script.includes("thread configure") && env.ID === fresh.threadId)
     return ok({ instanceId: "codex", model: "gpt-6.3-astra", options: [{ id: "reasoningEffort", value: "medium" }] })
   if (script.includes("thread start")) {
