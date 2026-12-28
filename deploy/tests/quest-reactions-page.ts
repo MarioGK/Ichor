@@ -13,7 +13,7 @@ import { started as healthy } from "../pace.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
 const project = "harbor", owner = "owner@example.invalid"
-type Write = { id: string; feast?: number; create?: "posted" | "planning" | "rapid"; quest?: Partial<Quest>; task?: Task; members?: string[] }
+type Write = { id: string; create?: "posted" | "planning" | "rapid"; quest?: Partial<Quest>; task?: Task; members?: string[]; feast?: number }
 type Receipt = { id: string; error?: string }
 async function writer() {
   assert(process.send && process.env.TS_URL?.startsWith("http://127.0.0.1:") && process.env.ICHOR_EMPTY)
@@ -87,9 +87,9 @@ const observe = String.raw`
   window.WebSocket=class extends WebSocket {
     send(data){
       super.send(data)
-      if(this!==window.socket || typeof data!=="string" || !data.includes('"feast"'))return
+      if(this!==window.socket || typeof data!=="string" || !data.startsWith("{") || !data.includes('"feast"'))return
       const m=JSON.parse(data)
-      if(m.order==="feast")feed.push({order:"feast",at:performance.now(),feast:m.at})
+      if(m.order==="feast")feed.push({receipt:m.at,at:performance.now()})
     }
     constructor(...args){
       super(...args)
@@ -431,11 +431,10 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     "missing or repeated artwork, caption or unexpected sound across reconnects")
   record({ hit, first, ...await page.eval<object>("({starts,notices,feed,hellos,played:stats().played})") })
 
-  // The paused server drops page signals (src/main.ts). After proving the
-  // second reconnect stays quiet, persist the browser's acknowledgement so
-  // reduced motion won't queue a missed delivery ahead of the next caption.
-  const acknowledged = await page.eval<boolean>(`feed.some(m=>m.order==="feast" && m.feast===${ended})`)
-  check(acknowledged, "missing delivery acknowledgement")
+  // The paused server ignores feast orders. After testing both reconnects with
+  // the stale watermark, persist only the receipt the page actually sent.
+  const acknowledged = await page.eval<boolean>(`feed.some(m=>m.receipt===${ended})`)
+  check(acknowledged, "missing reconnect delivery receipt")
   if (acknowledged) await write({ id, feast: ended })
 
   for (const [strength, reduce, anyway, sound] of [
@@ -445,7 +444,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     log.step = width + "-" + strength + (anyway ? "-override" : "")
     await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }] })
     await open("/harbor/41", `.gq-page[data-quest="${posted}"]`)
-    check(await page.eval(`feed[0]?.feast===${ended}`), "delivery acknowledgement missing from hello")
+    check(await page.eval(`feed[0]?.feast===${ended}`), "delivery receipt missing from fresh hello")
     if (sound) await page.eval(`window.AudioContext=class extends AudioContext {
       constructor(...args){super(...args);window.deviceAudio=this}
     }`)
@@ -472,7 +471,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     }
     await quiet()
     check(await page.eval(`(stats().audio.played>0)===${sound}`), "opt-in audio")
-    record({ hit, strength, reduce, anyway, sound, trace: await page.eval("({feed,starts,notices})") })
+    record({ hit, strength, reduce, anyway, sound, ...await page.eval<object>("({feed,starts,notices})") })
   }
 }
 
