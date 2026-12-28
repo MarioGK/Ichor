@@ -368,8 +368,9 @@ async function verifyHitTests(driver: Driver, ctx: string, folded = false) {
   assert.ok(hit.noSideScroll, `${ctx}: page scrolls sideways`)
 }
 
-async function runWidth(driver: Driver, width: number, extended: boolean) {
+async function runWidth(driver: Driver, width: number, extended: boolean, pass: "interaction" | "cards" = "interaction") {
   const tag = `${driver.engine} ${width}px`
+  const captureCards = SHOTS_DIR && (driver.engine === "chromium" || pass === "cards")
   const live = await seedChat(driver, width, 844)
   try {
     const selectLantern = () => driver.eval(`(() => {
@@ -417,7 +418,7 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
       delete document.hasFocus
       window.dispatchEvent(new Event("focus"))
     })()`)
-    if (SHOTS_DIR) {
+    if (captureCards) {
       await blurWindow()
       await driver.waitFor('!!document.querySelector("[data-god-caption=card][data-paused]")', `${tag} capture paused`)
       await driver.shot(shotPath(width, driver.engine))
@@ -435,12 +436,16 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
     // Check the rendered details themselves. A snapshot need not be followed
     // by another animation frame while the reading clock is stopped.
     await driver.waitFor(captionSettled("details"), `${tag} details settled`)
-    if (SHOTS_DIR && CAPTURE === "after") {
+    if (captureCards && CAPTURE === "after") {
       await driver.shot(shotPath(width, driver.engine, "details"))
       assert.ok(await driver.eval(captionSettled("details")), `${tag}: details changed during capture`)
     }
     await verifyHitTests(driver, `${tag} details`)
     assert.deepEqual(await driver.eval(LAYOUT_EXPR), before, `${tag}: layout shifted in details`)
+    if (pass === "cards") {
+      assert.equal(await driver.eval("getSelection().toString()"), "Lantern", `${tag}: selection lost during capture`)
+      return
+    }
 
     if (checkFold) {
       if (extended) await blurWindow()
@@ -478,7 +483,6 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
       assert.deepEqual(await driver.eval(LAYOUT_EXPR), before, `${tag}: layout shifted on fold`)
       assert.ok(folded.toggleW >= 43.5 && folded.dismissW >= 43.5, `${tag}: folded targets too narrow`)
       assert.ok(folded.toggleH >= 43.5 && folded.dismissH >= 43.5, `${tag}: folded targets < 44px`)
-      if (SHOTS_DIR && CAPTURE === "after") await driver.shot(shotPath(width, driver.engine, "folded"))
       await verifyHitTests(driver, `${tag} folded`, true)
 
       // Cite captures Escape at window level when a message is selected.
@@ -504,6 +508,7 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
         }
       }
 
+      if (SHOTS_DIR && CAPTURE === "after") await driver.shot(shotPath(width, driver.engine, "folded"))
       // Dismiss while folded.
       await driver.tap("[data-god-caption-dismiss]")
       await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} dismissed from folded`)
@@ -727,6 +732,12 @@ async function main() {
             await runWidth(driver, width, true)
           }
           await runExtendedMatrix(driver)
+          // WebKit snapshots can stall the next CSS entrance even on a visible
+          // page. Replay the same live fixture for card and details pictures
+          // only after every width has exercised re-entry, fold and Escape.
+          if (SHOTS_DIR && CAPTURE !== "before") {
+            for (const width of WIDTHS) await runWidth(driver, width, true, "cards")
+          }
         } finally {
           await handle.close()
         }
