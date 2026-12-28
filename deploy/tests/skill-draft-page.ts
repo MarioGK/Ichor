@@ -10,7 +10,7 @@
  * - Optional `--require-browser` exits non-zero when Chromium is unavailable.
  */
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
@@ -181,7 +181,23 @@ if (!isBefore) {
 // ==========================================================================
 
 const chromeBin = findChromium()
-const webkitInfo = findWebKit()
+let webkitInfo = findWebKit()
+// Proofs run with an isolated HOME. The worker image also keeps browsers
+// in /opt/browsers even when the forwarded cache contains only Chromium.
+for (const cache of new Set([
+  process.env.PLAYWRIGHT_BROWSERS_PATH?.trim(),
+  process.env.XDG_CACHE_HOME && join(process.env.XDG_CACHE_HOME, "ms-playwright"),
+  "/opt/browsers",
+  "/ms-playwright",
+])) {
+  if (webkitInfo.bin) break
+  if (!cache) continue
+  let entries: string[]
+  try { entries = readdirSync(cache) } catch { continue }
+  const wrappers = entries.filter(name => name.startsWith("webkit-"))
+    .map(name => join(cache, name, "pw_run.sh")).filter(path => existsSync(path))
+  if (wrappers.length) webkitInfo = findWebKit(wrappers)
+}
 
 if (captureArg) {
   need(chromeBin, "Paired captures require Chromium")
