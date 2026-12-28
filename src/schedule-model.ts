@@ -1,10 +1,10 @@
 import { canRun, modelList, optionFor } from "./catalog.ts"
 import { atCapacity } from "./model-capacity.ts"
-import { isFlash, MODEL_SPEC_RE, modelRouteAllowed, splitModel } from "./model-list.ts"
-import { atLimit, deepSeek, type Wait } from "./models.ts"
+import { FLASH_ANGEL, isFlash, MODEL_SPEC_RE, modelRouteAllowed, splitModel } from "./model-list.ts"
+import { allowedFor, atLimit, deepSeek, type Wait } from "./models.ts"
 import { rentedName } from "./rent-models.ts"
 import { forGods } from "./server-role.ts"
-import { allowed } from "./servers.ts"
+import { allowed, room } from "./servers.ts"
 import { all } from "./store.ts"
 import { positiveCatalogServers } from "./task-routing-match.ts"
 import type { Project, Server } from "./types.ts"
@@ -51,4 +51,14 @@ export function pickScheduleModel(p: Project, tier: "god" | "helper", model: str
     return { owner: false, cause: "room", wait: "Waiting for capacity on the selected routine model." }
   if (!eligible(model)) return owner("The selected model cannot perform this routine. Check the work and provider permissions.")
   return { model }
+}
+
+/** Only the exact allowed account, on a server that can take this work now. */
+export function preferredRoutineFlash(p: Project, tier: "god" | "helper", eligible: (model: string) => boolean,
+  target?: Server): string | undefined {
+  if (!allowedFor(p, tier).includes(FLASH_ANGEL)) return
+  for (const server of target ? [target] : all("server")) {
+    if (server.load?.online && room(server) && "model" in pickScheduleModel(p, tier, FLASH_ANGEL, eligible, server))
+      return FLASH_ANGEL
+  }
 }
