@@ -11,7 +11,7 @@ import { ended, wakeEngine } from "./hear.ts"
 import { reviewRepairQuestions } from "./engine/repair-questions.ts"
 import { releaseLegacyQuestions } from "./legacy-questions.ts"
 import { homeTick } from "./home.ts"
-import { all, automationPaused, get, taskForQuest, listen, manualOnly, save } from "./store.ts"
+import { all, automationPaused, get, taskForQuest, initialSnapshotReady, listen, manualOnly, save } from "./store.ts"
 import { slowWatchTick, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { unsureNotice } from "./touched.ts"
@@ -61,6 +61,8 @@ export { tellChat } from "./waits.ts"
 export { buildsOnNumbers } from "./first.ts"
 
 if (!automationPaused) listen(change => {
+  // The first tick replays saved quests once private reports and chat history are loaded.
+  if (!initialSnapshotReady) return
   if (change.kind === "quest" && "doc" in change) reportQuest(change.doc)
 })
 
