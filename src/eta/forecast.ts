@@ -412,6 +412,15 @@ function queueWait(q: Quest, tasks: readonly Task[], f: Forecast, now: number): 
 
 const NON_ESTIMABLE_STATES: ReadonlySet<QuestState> = new Set(["delivered", "stopped", "stuck", "paused"])
 
+export function forecastBlockers(q: Quest, forecast: Forecast, now: number): number[] {
+  // Explicit plan prerequisites are known before dispatch writes "behind".
+  // Closed prerequisites no longer occur in the open workspace snapshot.
+  const prerequisites = forecast.estimationVersion !== "baseline" && (q.state === "posted" || q.state === "planning")
+    ? q.after?.filter(n => forecast.openQuests.some(o => o.project === q.project && o.n === n && o.at <= now && !o.small))
+    : undefined
+  return q.anyway ? [] : [...(q.behind ?? []), ...(prerequisites ?? [])]
+}
+
 /**
  * Estimates remaining time for a quest, adding the longest blocker in `q.behind`
  * (guarding against cycles; if any open blocker has no estimate, marks `blockedUnknown`).
@@ -426,13 +435,7 @@ export function estimateWithBehind(
 ): FullEstimate {
   const baseline = forecast.estimationVersion === "baseline"
   const unknown = () => ({ ...estimateHeld(q, qTasks, forecast, now, wayOverride), blockedUnknown: true })
-  // Explicit plan prerequisites are known before dispatch writes "behind".
-  // Closed prerequisites no longer occur in the open workspace snapshot.
-  const prerequisites = !baseline && (q.state === "posted" || q.state === "planning")
-    ? q.after?.filter(n => forecast.openQuests.some(o => o.project === q.project && o.n === n && o.at <= now && !o.small))
-    : undefined
-  const blockers = q.anyway ? [] : [...(q.behind ?? []), ...(prerequisites ?? [])]
-
+  const blockers = forecastBlockers(q, forecast, now)
   if (blockers.length) visited.add(q.n)
   let maxWaitMid = 0
   let maxWaitLow = 0

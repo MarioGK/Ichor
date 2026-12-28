@@ -53,6 +53,37 @@
   white-space: nowrap;
 }
 
+.gq-deadline-miss {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--bad-border);
+  border-radius: var(--round);
+  background: var(--bad-soft);
+  color: var(--bad-bright);
+  font-size: var(--size-2);
+  line-height: 1.4;
+}
+
+.gq-deadline-miss-icon {
+  flex: none;
+  margin-top: var(--space-half);
+  color: var(--bad-bright);
+}
+
+.gq-deadline-miss-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gq-deadline-miss-label {
+  font-weight: 700;
+}
+
 .gq-deadline-form {
   display: grid;
   gap: var(--space-3);
