@@ -55,6 +55,7 @@ import { drainSchedules, ensureDefaults, schedules } from "./schedules.ts"
 import * as shared from "./shared.ts"
 import { hearing } from "./hear.ts"
 import { hearGods, listenToGods } from "./saying.ts"
+import { watchDeadlineAlerts } from "./deadline-alerts.ts"
 import { agentsFit, restoreLoads, running, watchServers } from "./servers.ts"
 import { shopList } from "./shop.ts"
 import * as skills from "./skills.ts"
@@ -686,6 +687,7 @@ if (automationPaused) {
   console.log("Ichor automation paused. Background work is disabled.")
 } else {
   void noteVersion(version).catch(e => console.error("Version:", e))
+  watchDeadlineAlerts(() => stopping)
   listenToGods()
   hearMain()
   if (!process.env.ICHOR_EMPTY) void homeKeeper().catch((e: unknown) => { console.error(e); process.exit(1) })

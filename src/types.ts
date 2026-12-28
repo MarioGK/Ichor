@@ -822,6 +822,14 @@ export type Quest = {
   /** Owner's UTC instant in milliseconds and chosen IANA time zone. Null records a clear. */
   deadline?: { at: number; zone: string } | null
   deadlineRev?: number
+  deadlineAlert?: {
+    rev: number
+    episode: number
+    late: boolean
+    forecastAt?: number
+    dependencyN?: number
+    warnedAt?: number
+  }
   /** Its hour: at most 60 minutes from posting to live. */
   clock?: import("./clock.ts").Clock
   /** What did not fit into the hour, and the quest that does it next. */
