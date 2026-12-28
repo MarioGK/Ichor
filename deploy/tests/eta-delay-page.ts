@@ -597,6 +597,7 @@ function buildHarnessSource(): string {
   ].map(([name, p]) => `import ${name} from ${JSON.stringify(p)} with { type: "text" }`).join("\n")
 
   return `
+import "./fixture-connection.ts"
 ${styleImports}
 ${textCssImports}
 import { createElement } from "react"
@@ -604,20 +605,6 @@ import { flushSync } from "react-dom"
 import { createRoot } from "react-dom/client"
 import { QuestPageView } from ${JSON.stringify(join(WEB, "game/quest.tsx"))}
 import { useLiveStore } from ${JSON.stringify(join(WEB, "live.ts"))}
-
-class FakeWebSocket {
-  static OPEN = 1
-  static CLOSED = 3
-  readyState = 1
-  onopen = null
-  onclose = null
-  onmessage = null
-  onerror = null
-  constructor(url) { this.url = url }
-  send() {}
-  close() { this.readyState = 3 }
-}
-Object.defineProperty(window, "WebSocket", { configurable: true, writable: true, value: FakeWebSocket })
 
 function decodeFixtureJson(text) {
   return JSON.parse(text, (_key, v) => {
@@ -1806,9 +1793,15 @@ const encodedCases = new Map(cases.map(c => [c.slug, encodeFixtureJson(c)] as co
 const encodedReplays = packReplayFixtures(replayScenarios)
 const workDir = mkdtempSync(join(tmpdir(), "ichor-eta-delay-page-"))
 const harnessPath = join(workDir, "harness.tsx")
+// live.ts connects during module evaluation. Disable that connection before
+// importing the page so a failed upgrade cannot close the seeded owner session.
+writeFileSync(join(workDir, "fixture-connection.ts"), `
+Object.defineProperty(window, "WebSocket", { configurable: true, value: undefined })
+`)
 writeFileSync(harnessPath, buildHarnessSource())
 
 const seenRequests: SeenRecord[] = []
+let liveRequests = 0
 let server: Awaited<ReturnType<typeof serveModule>> | undefined
 
 try {
@@ -1817,6 +1810,10 @@ try {
     title: "ETA Delay Page Scenario",
     bodyHtml: '<div id="app"></div>',
     async fetch(req, url) {
+      if (url.pathname === "/live") {
+        liveRequests++
+        return new Response(null, { status: 404 })
+      }
       if (url.pathname === "/cases.json") {
         const payload = encodedCases.get(url.searchParams.get("case") ?? "")
         if (!payload) return new Response(null, { status: 404 })
@@ -1858,6 +1855,7 @@ try {
       const page = await browser.newPage({ ignoreHttpErrors: true })
       try {
         await runEngine(engine, page, server.url, cases, picked, seenRequests, replayScenarios, replayPlans)
+        assert.equal(liveRequests, 0, `${engine}: isolated ETA fixtures must never connect to /live`)
         console.log(`ok   ${engine} (${captureMode ? `capture=${captureMode}` : "assert"})`)
       } finally {
         await page.close().catch(() => {})
