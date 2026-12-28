@@ -28,7 +28,8 @@ function mapItemStatus(status: AdminResult["items"][number]["status"]): AdminIte
 }
 
 function present(r: AdminResult & { presentation?: unknown }, actorId: string, workspaceId: string) {
-  const presentation = readAdminPresentation(r.presentation)
+  const presentation = readAdminPresentation(r.presentation?.kind === "clarification"
+    ? { ...r.presentation, phase: "clarification", readOnly: true } : r.presentation)
   const items: AdminItem[] = r.items.map(i => {
     const labelMeta = presentation?.itemLabels?.[i.id]
     const beforeUnwrapped = unwrapSavedEffective(i.before)
@@ -175,7 +176,7 @@ export const subscribeAdmin: AdminSubscribe = (listener, scope) => {
       refresh()
       return
     }
-    if (event.project !== project || event.actorId !== actor) return
+    if (event.kind === "progress" || event.project !== project || event.actorId !== actor) return
     const pending = waiting.get(event.requestId)
     const finish = pending?.project === project ? pending.finish : undefined
     if (event.kind === "history") {

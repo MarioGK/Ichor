@@ -472,7 +472,9 @@ export function AdminReceiptCard({
   onRefresh,
 }: AdminReceiptCardProps) {
   const effectiveWorkspaceName = receipt.workspaceName ?? receipt.presentation?.workspaceName ?? workspaceName
-  const guide = explainAdminStatus(receipt.status, receipt)
+  const guide = receipt.phase === "clarification"
+    ? { ...explainAdminPhase("clarification"), explanation: receipt.reason || "Which setting do you mean?" }
+    : explainAdminStatus(receipt.status, receipt)
   const undoCheck = canUndoReceipt(receipt, { actorId, workspaceId, authorized, connected })
   const linkPlan = resolveSingleAdminLink(
     receipt.link ?? receipt.items.find(i => !!i.link)?.link,
@@ -793,6 +795,12 @@ export function AdminPanel({
   subscribe = defaultSubscribe,
   send = defaultSend,
 }: AdminPanelProps) {
+  const [progress, setProgress] = useState<live.AdminProgress>()
+  useEffect(() => {
+    setProgress(undefined)
+    if (!guest && actorId && workspaceId) return live.subscribeAdminProgress(setProgress, { actorId, workspaceId })
+  }, [actorId, workspaceId, guest])
+  const stage = progress && progress.actorId === actorId && progress.workspaceId === workspaceId ? progress.stage : undefined
   const [internalOpen, setInternalOpen] = useState(false)
   const isOpen = openProp ?? internalOpen
   const triggerWrapRef = useRef<HTMLDivElement | null>(null)
@@ -981,6 +989,9 @@ export function AdminPanel({
 
   return (
     <>
+      <span className="sr-only" role="status" data-admin-progress={stage}>
+        {stage && { submitted: "Submitted", processing: "Processing", clarification: "Needs an answer", completed: "Reply received" }[stage]}
+      </span>
       {openProp === undefined && hasTrigger && (
         <div ref={triggerWrapRef} className="gadm-trigger" data-pending={pendingCount > 0 || undefined}>
           <Button
@@ -995,7 +1006,7 @@ export function AdminPanel({
           >
             {pendingCount > 0
               ? `Private review (${pendingCount})`
-              : "Private history"}
+              : stage === "clarification" ? "Private question" : "Private history"}
           </Button>
         </div>
       )}

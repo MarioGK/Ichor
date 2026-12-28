@@ -9,6 +9,7 @@ import { listAdmin } from "../admin/journal.ts"
 import { copyAdminData, requireAdmin } from "../admin/input.ts"
 import { openIchorMcp } from "../admin/mcp.ts"
 import { deliverAdmin } from "../admin/transport.ts"
+import { adminProgress } from "./admin-progress.ts"
 import { adminPlan, fallback, type Topic } from "./admin-intent.ts"
 import type { inspect } from "../capabilities/read.ts"
 import type { compare } from "../capabilities/preview.ts"
@@ -46,9 +47,10 @@ function readResult(text: string, items: AdminItem[], lines: string[]) {
 
 export async function handleAdminTurn(run: Run, call: unknown): Promise<{ handled: boolean; text: string }> {
   if (call === undefined) return { handled: false, text: "" }
-  let binding: AdminBinding | undefined, pending = false
+  let binding: AdminBinding | undefined
   try {
     binding = bindAdminTurn(run)
+    adminProgress(binding, "processing")
     const c = resolveAdmin(binding)
     const p = c.project && get("project", c.project.id)
     requireAdmin(p && p.reading?.length === 1 && !run.turn)
@@ -66,8 +68,13 @@ export async function handleAdminTurn(run: Run, call: unknown): Promise<{ handle
         latest.items.every(i => i.phase === "verified" && i.inverse !== undefined)) undo = latest.operationId
     }
     const plan = adminPlan(note.text, copyAdminData(call), prior, undo)
-    if (!plan) return { handled: true, text: deliverAdmin(binding, message(
-      /^\s*(please )?undo that/i.test(note.text) ? "Open private history and choose Undo on the exact receipt." : clarify)) }
+    if (!plan) {
+      const reason = /^\s*(please )?undo that/i.test(note.text)
+        ? "Open private history and choose Undo on the exact receipt." : clarify
+      return { handled: true, text: deliverAdmin(binding, {
+        ...message(reason), presentation: { kind: "clarification", message: reason },
+      }) }
+    }
 
     let expected = 0
     const mcp = await openIchorMcp(binding, candidate => {
@@ -101,7 +108,6 @@ export async function handleAdminTurn(run: Run, call: unknown): Promise<{ handle
       const result = receipt ?? message(lines.join("\n").slice(0, 4000) || "No matching visible controls.", items)
       const origin = adminOrigin(binding)
       const text = deliverAdmin(binding, result)
-      pending = !!result.previewId && result.status === "confirmation"
       if (plan.id && result.status !== "blocked") {
         if (topics.size >= 512) topics.delete(topics.keys().next().value!)
         topics.set(key, { id: plan.id, expires: Date.now() + 900_000,
@@ -112,8 +118,7 @@ export async function handleAdminTurn(run: Run, call: unknown): Promise<{ handle
   } catch {
     return { handled: true, text: binding ? deliverAdmin(binding, message(unavailable)) : unavailable }
   } finally {
-    // A delivered confirmation retains its original binding for the page
-    // lifecycle. Closing MCP always removes the model's access.
-    if (binding && !pending) endAdminTurn(binding)
+    // The authenticated page now owns any successfully transferred review.
+    if (binding) endAdminTurn(binding)
   }
 }

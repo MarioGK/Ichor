@@ -83,3 +83,10 @@ export function resolveAdmin(binding: AdminBinding): Context {
 export function endAdminTurn(binding: AdminBinding) {
   turns.delete(binding)
 }
+
+/** Never use a tool argument or the operation id to identify an outbox row. */
+export function adminSubmission(binding: AdminBinding) {
+  const { socket, project } = active(binding)
+  const t = turns.get(binding)!
+  if (t.source === "god") return { socket, project, ids: [...t.reading] }
+}

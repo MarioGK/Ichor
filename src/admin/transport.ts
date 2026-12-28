@@ -1,5 +1,6 @@
 /** Only main's same-origin, authenticated page upgrade opens a channel. No order,
  * CLI, agent socket or model call can dispatch a human confirmation. */
+import { adminDelivered, watchAdminPage } from "../god/admin-progress.ts"
 import { projectRole } from "../access.ts"
 import { tooMany, type Me } from "../auth.ts"
 import { automationPaused, get, listen } from "../store.ts"
@@ -19,7 +20,9 @@ const origins = new Map<string, (binding: AdminBinding, result: AdminResult) => 
 function deliverPrivate(binding: AdminBinding, result: AdminResult): boolean {
   try {
     const { device } = resolveAdmin(binding)
-    return !!device && !!origins.get(device)?.(binding, structuredClone(result))
+    if (!device || !origins.get(device)?.(binding, structuredClone(result))) return false
+    adminDelivered(binding, result)
+    return true
   } catch { return false }
 }
 
@@ -115,6 +118,7 @@ export function openAdmin(page: Page, me: Me, running: () => boolean) {
   function close() {
     if (closed) return
     closed = true
+    stopProgress()
     off()
     if (origin) origins.delete(origin)
     reset()
@@ -131,6 +135,10 @@ export function openAdmin(page: Page, me: Me, running: () => boolean) {
     scopes.set(project, scope)
     return scope
   }
+  const stopProgress = watchAdminPage(page, (project, frame) => {
+    const scope = open(project)
+    return !!scope && send(scope, frame)
+  })
   if (origin) origins.set(origin, (binding, result) => {
     const c = resolveAdmin(binding)
     if (!c.project || c.device !== origin || c.me.session !== me.session || c.me.id !== me.id) return false

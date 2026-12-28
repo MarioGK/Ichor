@@ -10,6 +10,7 @@ export type AdminCommand = { project: string; requestId: string } & (
 )
 export type AdminEvent = { actorId?: string } & (
   | { kind: "clear" }
+  | { kind: "progress"; project: string; requestId: string; stage: "processing" | "clarification" | "completed"; message?: string }
   | { kind: "result"; project: string; requestId: string; result: AdminResult }
   | { kind: "history"; project: string; requestId: string; history: readonly (AdminResult & { at: number })[]; pending: readonly AdminResult[] }
   | { kind: "error"; project: string; requestId: string }
