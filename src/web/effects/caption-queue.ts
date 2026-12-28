@@ -2,6 +2,7 @@ import { leaderHeard, onLive, projectHeard, questHeard } from "../live.ts"
 import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
 import { captionMs, captionParts } from "./captions.ts"
+import { captionTicket, showTicket } from "./reaction-caption.ts"
 import { captionQueue } from "./caption-clock.ts"
 import { godPresenter, type GodCaption } from "./god-caption.ts"
 import type { News } from "./happened.ts"
@@ -12,7 +13,8 @@ import { MOMENT_INFO, type MomentDetail } from "./types.ts"
 type Identity = { project?: string; questId?: string; leaderId?: string; silent?: boolean }
 type Caption = Identity & {
   node: HTMLElement
-  god?: Pick<GodCaption, "project" | "questId" | "questN" | "title" | "leaderId" | "state" | "text" | "moment">
+  ticket?: ReturnType<typeof captionTicket>
+  god?: Pick<GodCaption, "project" | "questId" | "questN" | "title" | "leaderId" | "state" | "text" | "moment" | "occurrence">
 }
 let strip: HTMLElement | undefined
 let place: (() => void) | undefined
@@ -25,6 +27,7 @@ function inGodChat(project: string | undefined) {
 
 const queue = captionQueue<Caption>((rows, header) => {
   if (!strip) return
+  showTicket(header ? header.paused ? undefined : header.value.ticket : rows[0]?.ticket)
   if (header?.value.god) {
     const { value, ...phase } = header
     godPresenter.show({ ...header.value.god, ...phase })
@@ -109,6 +112,8 @@ export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElem
       questIds: undefined,
     })
     const node = document.createElement("p")
+    const ticket = primary && detail.reaction ? captionTicket(detail) : undefined
+    if (ticket) node.dataset.occurrence = String(ticket.id)
     node.dataset.effectCaption = ""
     node.dataset.moment = detail.name
     if (questId) node.dataset.quest = questId
@@ -129,14 +134,14 @@ export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElem
     illustrate?.(node, detail)
     const god = questId && project ? {
       project, questId, questN, title: questTitle ?? "", leaderId: leader?.id,
-      moment: detail.name, state: parts.heading ?? MOMENT_INFO[detail.name].label, text: parts.text,
+      occurrence: ticket?.id, moment: detail.name, state: parts.heading ?? MOMENT_INFO[detail.name].label, text: parts.text,
     } : undefined
     // Retire superseded return captions still waiting behind another notice;
     // keep mounted/paused active rows and foreground duplicates intact.
     if (detail.silent && questId) {
       queue.retain(row => !(row.silent && row.questId === questId && !announced.has(row.node)))
     }
-    queue.push({ node, project, questId, leaderId: leader?.id, god, silent: detail.silent }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : parts.text))
+    queue.push({ node, ticket, project, questId, leaderId: leader?.id, god, silent: detail.silent }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : parts.text))
     covered = true
   }
   return covered

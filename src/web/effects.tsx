@@ -154,7 +154,11 @@ export function triggerMoment(m: MomentDetail) {
     if (foreground() && !stage) resumeEffects()
     return
   }
-  if (m.captionOnly) { captionMoment(m); return }
+  if (m.captionOnly) {
+    const queued = captionMoment(m)
+    if (!m.reaction || !queued) return
+    m = { ...m, captionQueued: true, silent: true }
+  }
   // Muting a live scene must not mark its queued chat caption as a missed result.
   if (!m.captionQueued) m = queueGodCaption(m)
   if (!soundEligible()) m = { ...m, silent: true }
@@ -190,7 +194,7 @@ const bloomedIds = new Set<string>()
 function queueDelivery(d: PendingDelivery, missed = !foreground()) {
   d.staged = false
   d.replaying = d.silent = d.past = true
-  remember({ name: "delivered", delivery: true, questId: d.id, questIds: [d.id],
+  remember({ name: "delivered", reaction: "delivery", delivery: true, questId: d.id, questIds: [d.id],
     impact: d.impact, project: d.project, questN: d.n, questTitle: d.title, ended: d.ended, report: d.report,
     ...(d.stateLabel ? { stateLabel: d.stateLabel } : {}), count: 1 }, missed)
 }
@@ -288,6 +292,7 @@ function flushDeliveries() {
   for (const d of list) d.staged = true
   const detail: MomentDetail = {
     name: "delivered",
+    reaction: "delivery",
     questId: primary.id,
     impact: list.length === 1 ? primary.impact : undefined,
     project: primary.project,
@@ -308,7 +313,7 @@ function flushDeliveries() {
     for (const _ of list) metMoment("delivered", "hidden")
     return
   }
-  if (reducedMotion()) {
+  if (reducedMotion() && !detail.reaction) {
     presented(detail.questIds!)
     for (const _ of list) metMoment("delivered", "off")
     if (!captionMoment(detail)) announceQuiet(wordsFor(detail))
@@ -317,7 +322,7 @@ function flushDeliveries() {
   triggerMoment(detail)
 }
 
-onHello(({ reconnect, feast, delivered, newlyDelivered, previous }) => {
+onHello(({ reconnect, feast, delivered, newlyDelivered, newlyLive, previous }) => {
   if (typeof feast === "number") updateFeast(feast)
   const newestEnded = delivered.reduce((m, q) => Math.max(m, q.ended ?? 0), 0)
 
@@ -349,7 +354,10 @@ onHello(({ reconnect, feast, delivered, newlyDelivered, previous }) => {
       if (typeof q.ended === "number" && q.ended <= cutoff) continue
       const d = pendingDeliveries.find(item => item.id === q.id) ??
         addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended, report: !!q.report })
-      if (d && !d.replaying) queueDelivery(d, true)
+      if (d && !d.replaying) {
+        d.impact = { confirmedLive: newlyLive?.has(q.id) === true }
+        queueDelivery(d, true)
+      }
     }
     if (foreground()) resumeEffects()
   }
@@ -393,6 +401,16 @@ if (typeof document !== "undefined") {
   addEventListener("focus", resumeEffects)
   addEventListener("pageshow", resumeEffects)
   addEventListener("hashchange", () => {
+    for (let i = loading.length - 1; i >= 0; i--) {
+      const d = loading[i]!
+      if (!d.reaction) continue
+      loading.splice(i, 1)
+      if (d.delivery) {
+        for (const pending of pendingDeliveries) {
+          if (d.questIds?.includes(pending.id)) queueDelivery(pending, true)
+        }
+      }
+    }
     const route = parseRoute(where())
     for (const d of pendingDeliveries) {
       if (!d.offRoute || (route.at === "w" && route.id !== d.project)) continue
@@ -439,7 +457,14 @@ if (typeof window !== "undefined") {
 /** Placed by app.tsx: renders the status fallback when strength is "none" and the one-time sound offer. */
 export function Feast() {
   const captions = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => mountCaptions(captions.current!), [])
+  useLayoutEffect(() => {
+    const unmount = mountCaptions(captions.current!)
+    return () => {
+      loading.length = 0
+      stage?.cancelActive()
+      unmount()
+    }
+  }, [])
   useEffect(restoreDeliveries, [])
   const ui = useSyncExternalStore(subscribeFeastUi, feastUiSnapshot)
   return (

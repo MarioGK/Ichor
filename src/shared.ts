@@ -404,22 +404,22 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean, onDemo
     else cards.delete(m.id)
   }
   const known = new Map<string, { kind: Kind; id: string; text: string }>()
-  const tell = (kind: Kind, doc: { id: string }) => {
+  const tell = (kind: Kind, doc: { id: string }, created?: true) => {
     const shown = previewDoc(kind, doc as Docs[Kind])
     const text = JSON.stringify(shown), key = `${kind} ${shown.id}`, old = known.get(key)?.text
     if (old === text) return
     if (kind === "message") rememberCard(shown as Message)
     known.set(key, { kind, id: shown.id, text })
-    send(told(kind, shown, parts ? old : undefined, text))
+    send(told(kind, shown, parts ? old : undefined, text, created))
   }
   const gone = (kind: Kind, id: string) => {
     if (kind === "message") cards.delete(id)
     const wasAnswer = kind === "message" && olderAnswers.delete(id)
     if (known.delete(`${kind} ${id}`) || wasAnswer) send(JSON.stringify({ kind, gone: id }))
   }
-  const look = (s: Seen, kind: Kind, id: string, doc: Docs[Kind] | undefined) => {
+  const look = (s: Seen, kind: Kind, id: string, doc: Docs[Kind] | undefined, created?: true) => {
     const view = doc && partOf(s, kind, doc)
-    view ? tell(kind, view) : gone(kind, id)
+    view ? tell(kind, view, created) : gone(kind, id)
   }
   // Which Gods and people they have. When that changes, all that was told is looked at again.
   const reach = (s: Seen) => JSON.stringify([me.id, [...s.gods].map(id => [id, get("project", id)?.members]), [...(s.owned ?? [])], [...s.people], s.unnamed?.source])
@@ -472,7 +472,7 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean, onDemo
           if (role === "guest") onDemoted?.()
         }
       } else if ("gone" in c) { gone(c.kind, c.gone); if (c.kind === "message" || c.kind === "quest") for (const q of all("quest")) if (s.gods.has(q.project)) look(s, "quest", q.id, q) }
-      else look(s, c.kind, c.doc.id, c.doc)
+      else look(s, c.kind, c.doc.id, c.doc, c.created)
       const account = reminderAccount(me, c)
       if (account) look(s, "user", me.id, account)
       // A card's visibility and safe text depend on the current quest, even if its message did not change.
@@ -558,7 +558,7 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
       if (feed) return feed.see(c)
       if (me.trying) {
         if (c.kind === "message" && hiddenDeadlineMessage(me, "gone" in c ? c.gone : c.doc.id)) return
-        if (c.kind === "quest" && "doc" in c) return send(JSON.stringify({ kind: c.kind, doc: ownerDoc("quest", previewQuest(c.doc), me.id) }))
+        if (c.kind === "quest" && "doc" in c) return send(JSON.stringify({ ...c, doc: ownerDoc("quest", previewQuest(c.doc), me.id) }))
       }
       // The shared owner delta never contains personal fields. Send the account its own full document.
       if (c.kind === "user" && "doc" in c && c.doc.id === me.id && hasPersonalFields(c.doc)) {
@@ -566,7 +566,7 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
         reminders = JSON.stringify(doc.inboxSnoozes)
         return send(JSON.stringify({ kind: "user", doc }))
       }
-      send(parts ? text() : JSON.stringify("gone" in c ? c : { kind: c.kind, doc: ownerDoc(c.kind, c.doc, me.id) }))
+      send(parts ? text() : JSON.stringify("gone" in c ? c : { ...c, doc: ownerDoc(c.kind, c.doc, me.id) }))
       refreshReminders(c)
     },
   }
@@ -657,7 +657,7 @@ function broadcast(c: Change, derived = false) {
     }
   }
   let text: string | undefined
-  const owners = "gone" in c ? c : { kind: c.kind, doc: ownerDoc(c.kind, c.doc) } as Change
+  const owners = "gone" in c ? c : { ...c, doc: ownerDoc(c.kind, c.doc) } as Change
   const whole = () => (text ??= toldOwner(owners))
   // What was told before has to be right, also while no page of the owner is open.
   const unchanged = derived && "doc" in owners && unchangedOwnerQuest(owners.doc)

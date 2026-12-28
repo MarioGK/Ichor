@@ -211,7 +211,7 @@ export function buildProgress(q: Quest, qTasks: readonly Task[]): number {
     for (let i = 0; i < qTasks.length; i++) {
       const t = qTasks[i]!
       if (t.state === "done") s += 1
-      else if (t.state === "running") s += t.check && !t.check.ended ? 0.75 : 0.35
+      else if (t.state === "running") s += t.check && t.check.ended == null ? 0.75 : 0.35
     }
     return s / qTasks.length
   }

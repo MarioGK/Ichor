@@ -52,10 +52,11 @@ export type Prefs = {
 
 export type MomentDetail = {
   name: MomentName
+  reaction?: "arrival" | "planning" | "assignment" | "status" | "progress" | "review" | "return" | "waiting" | "blocked" | "decision" | "delivery"
   /** Public destination captured before later updates or replay. */
   stateLabel?: string
   stateExplanation?: string
-  /** No scene or sound belongs to this transition. */
+  /** Skip the legacy scene and sound, even when a local reaction is available. */
   captionOnly?: boolean
   /** God chat queued the words before the scene loaded or found its card. */
   captionQueued?: boolean

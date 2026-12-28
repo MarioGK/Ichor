@@ -17,7 +17,7 @@ import type { Change, Docs, Kind, Leader, Media, Message, Project, Quest, Task, 
 import { setServerEtaModel, setServerEtaModels } from "../eta/forecast.ts"
 import { deserializeEtaModel, type WireEtaModel } from "../eta/wire.ts"
 import { isFinishedQuest, questFinishedAt } from "../quest-window.ts"
-import { leaderMoments, questMoments, taskMoments } from "./effects/happened.ts"
+import { confirmedDelivery, leaderMoments, questMoments, taskMoments } from "./effects/happened.ts"
 import type { MomentDetail } from "./effects/types.ts"
 import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
 import type { MemberQuota, OwnerLine } from "../quota-member.ts"
@@ -76,6 +76,7 @@ export type LiveHello = {
   feast: number | undefined
   delivered: Quest[]
   newlyDelivered: Quest[]
+  newlyLive?: ReadonlySet<string>
   previous?: ReadonlyMap<string, Quest>
 }
 
@@ -107,7 +108,7 @@ export type SkillsReply = {
 export type AgentCode = { server: string; line: string; until: number }
 export type AgentReply = { agentCode?: AgentCode; agents?: AgentJoinEntry[] }
 /** Only the fields that changed. */
-type Part = { kind: Kind; id: string; set: Record<string, unknown>; drop?: string[] }
+type Part = { kind: Kind; created?: true; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
 type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; moreQuests?: Record<string, number>; etaModels?: Record<string, WireEtaModel>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
 type OlderQuestsPayload = { project?: string; id?: string; quests: Quest[]; tasks: Task[]; tavern: Tavern[]; media: Media[]; remainingByProject: Record<string, number> }
@@ -470,7 +471,9 @@ function take(m: Incoming, ready?: () => void) {
           return prev !== undefined && prev.state !== "delivered"
         })
       : []
-    emitHello({ reconnect, userId: liveMe?.id, feast: currentFeast(), delivered, newlyDelivered, previous: reconnect ? oldQuests : undefined })
+    // Read the incoming access-filtered projects. React still has the previous snapshot.
+    const newlyLive = new Set(newlyDelivered.filter(q => confirmedDelivery(q, maps.project.get(q.project)?.live)).map(q => q.id))
+    emitHello({ reconnect, userId: liveMe?.id, feast: currentFeast(), delivered, newlyDelivered, newlyLive, previous: reconnect ? oldQuests : undefined })
   } else if ("rentConsole" in m) {
     answers.get(m.rentConsole.ticket)?.({ ok: true, output: m.rentConsole.output })
   } else if ("brainstorm" in m) {
@@ -579,7 +582,7 @@ function take(m: Incoming, ready?: () => void) {
       if (!old) { mark = ""; ws?.close(); return }
       const doc = { ...old, ...m.set } as Record<string, unknown>
       for (const k of m.drop ?? []) delete doc[k]
-      return take({ kind: m.kind, doc } as unknown as Change)
+      return take({ kind: m.kind, doc, created: m.created } as unknown as Change)
     }
     const map = maps[m.kind] as Map<string, { id: string }>
     if ("gone" in m) {
@@ -612,8 +615,8 @@ function take(m: Incoming, ready?: () => void) {
       }
       if (greeted) {
         const moments = m.kind === "quest" ? questMoments(old as Quest | undefined, m.doc, maps.quest.values(), m.doc.hero ? maps.leader.get(m.doc.hero)?.name : undefined,
-          (old as Quest | undefined)?.state !== m.doc.state ? [...maps.task.values()].filter(t => t.quest === m.doc.id) : undefined,
-          maps.project.get(m.doc.project)?.live)
+          (old as Quest | undefined)?.state !== m.doc.state || !!(old as Quest | undefined)?.short !== !!m.doc.short ? [...maps.task.values()].filter(t => t.quest === m.doc.id) : undefined,
+          maps.project.get(m.doc.project)?.live, m.created === true)
           : m.kind === "task" ? taskMoments(old as Task | undefined, m.doc, maps.quest.get(m.doc.quest), [...maps.task.values()].filter(t => t.quest === m.doc.quest))
           : m.kind === "leader" ? leaderMoments(old as Leader | undefined, m.doc) : []
         for (const x of moments) emitMoment(x)

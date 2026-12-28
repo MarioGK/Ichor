@@ -47,11 +47,13 @@ export async function fakeLive(docs: Docs, observe?: (path: string, asset?: Blob
     },
   })
   /** Something is new or different: kept, and told to every open page. */
-  function say(kind: string, doc: Doc) {
+  function publish(kind: string, doc: Doc, created = false) {
     const list = all[kind] ??= [], i = list.findIndex(d => d.id === doc.id)
     if (i < 0) list.push(doc); else list[i] = doc
-    for (const ws of open) ws.send(JSON.stringify({ kind, doc }))
+    for (const ws of open) ws.send(JSON.stringify({ kind, doc, ...(created && i < 0 && { created: true }) }))
   }
+  const say = (kind: string, doc: Doc) => publish(kind, doc)
+  const create = (kind: "quest", doc: Doc) => publish(kind, doc, true)
   /** Something is gone: removed, and told to every open page. */
   function drop(kind: string, id: string) {
     const list = all[kind] ?? []
@@ -62,7 +64,7 @@ export async function fakeLive(docs: Docs, observe?: (path: string, asset?: Blob
   const get = (kind: string, id: string) => all[kind]!.find(d => d.id === id)!
   return {
     acknowledge(id: string) { for (const ws of open) ws.send(JSON.stringify({ got: id })) },
-    url: `http://127.0.0.1:${port}`, orders, say, drop, get,
+    url: `http://127.0.0.1:${port}`, orders, say, create, drop, get,
     change: (kind: string, id: string, more: object) => say(kind, { ...get(kind, id), ...more }),
     /** Kept, but no page hears of it: it happened while the page was away. */
     quietly: (kind: string, id: string, more: object) => { Object.assign(get(kind, id), more) },

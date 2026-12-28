@@ -414,6 +414,12 @@
   color: var(--text);
 }
 
+.gb-ftab-n[data-reaction-counter-lit="arrival"] {
+  background: var(--gold);
+  color: var(--gold-ink);
+  box-shadow: 0 0 0 2px var(--gold);
+}
+
 .gb-filter-inputs {
   display: flex;
   align-items: center;
