@@ -206,7 +206,9 @@ async function run(page: Page, width: number, chat: boolean) {
     check(!!start, `${label} missing replay draw ${n} within ${limit} ms of return`)
     if (start) {
       const latency = start.at - returned
-      console.log(label, "first draw after return (ms)", latency)
+      console.log(label, "first draw after return (ms)", latency, start.id,
+        "return to mount", start.mountedAt === undefined ? "synchronous draw" : start.mountedAt - returned,
+        "mount to draw", start.mountedAt === undefined ? "unobserved" : start.at - start.mountedAt)
       check(latency >= 0 && latency < limit, label + " first eligible draw " + latency)
     }
   }

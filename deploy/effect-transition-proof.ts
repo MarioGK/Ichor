@@ -8,7 +8,7 @@ type Browser = {
 }
 type Row = {
   id: string; label: string; body: string; start: number; ms: number
-  contrast: number; lines: number; scrolled?: number; error?: string
+  placement?: string; contrast: number; lines: number; scrolled?: number; error?: string
 }
 type Scene = { name: string; id: string; still: boolean; at: number }
 type Batch = { rows: Row[]; scenes: Scene[]; duplicates: string[] }
@@ -82,7 +82,21 @@ const observe = String.raw`(() => {
           if (el.dataset.quest !== row.id) throw Error("Chat changed without an announcement")
           continue
         }
-        if (el.dataset.godCaption === "card") {
+        const editor = document.querySelector(".gchat .write textarea")
+        if (document.activeElement !== editor) throw Error("Chat update moved composer focus")
+        if (el.dataset.godCaption === "card" || (el.dataset.godCaption === "folded" && el.hasAttribute("data-crowded"))) {
+          const rect = el.getBoundingClientRect()
+          const head = el.closest(".gchat-head").getBoundingClientRect()
+          row.placement = el.dataset.godCaption
+          if (rect.left < 0 || rect.right > innerWidth || rect.top < 0 || rect.bottom > innerHeight)
+            throw Error("Chat update outside viewport " + el.dataset.quest)
+          if (row.placement === "folded" && (rect.top < head.top || rect.bottom > head.bottom ||
+              rect.left < head.left || rect.right > head.right)) throw Error("Compact update outside header")
+          for (const button of el.querySelectorAll("button")) {
+            const r = button.getBoundingClientRect()
+            if (r.width < 44 || r.height < 44 || !button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)))
+              throw Error("Unreachable chat control " + button.className + " " + el.dataset.quest)
+          }
           row.opened = performance.now()
           el.querySelector("[data-god-caption-toggle]").click()
           continue
@@ -112,6 +126,11 @@ const observe = String.raw`(() => {
       const rect = el.getBoundingClientRect()
       if (rect.left < -1 || rect.top < -1 || rect.right > innerWidth+1 || rect.bottom > innerHeight+1 ||
           el.scrollWidth > el.clientWidth+1 || el.scrollHeight > el.clientHeight+1) fail("caption outside viewport")
+      if (chat && el.hasAttribute("data-god-header")) {
+        const h = el.closest(".gchat-head").getBoundingClientRect()
+        if (rect.top < h.top || rect.bottom > h.bottom || rect.left < h.left || rect.right > h.right)
+          fail("compact details outside header")
+      }
       const style = getComputedStyle(heading)
       if (parseFloat(style.fontSize) < 13 || Number(style.fontWeight) < 600)
         fail("heading lacks emphasis")
@@ -151,9 +170,11 @@ const observe = String.raw`(() => {
         if (!node.getClientRects().length || css.visibility !== "visible" || Number(css.opacity) < .99)
           fail("invisible text")
       }
-      for (const control of document.querySelectorAll(".gchat-head-actions button,.gb-actions button,.tabbar,textarea,input:not([type=hidden]),.app > header button")) {
+      for (const control of document.querySelectorAll(".gchat-head button,.gchat-needs-bar,.gchat .say,.gchat .chat button,.gb-actions button,.tabbar,textarea,input:not([type=hidden]),.app > header button")) {
         if (chat && el.contains(control)) continue
         const r = control.getBoundingClientRect()
+        const pane = control.closest(".gchat .chat")?.getBoundingClientRect()
+        if (pane && (r.bottom <= pane.top || r.top >= pane.bottom || rect.bottom <= pane.top || rect.top >= pane.bottom)) continue
         const x = Math.max(0, r.left) + Math.min(r.width / 2, 8)
         const y = Math.max(rect.top, r.top) + 1
         if (r.width && r.height && r.bottom > rect.top && r.top < rect.bottom &&
@@ -182,6 +203,10 @@ export async function transitionProof(driver: Browser, tag: string, width: numbe
     await driver.goto(live.url + (board ? "/?cards#w/Lantern/board" : "/#w/Lantern"))
     await driver.setMotion("normal")
     await driver.waitFor(`document.hasFocus() && innerWidth === ${width} && !!document.querySelector('${board ? '.gb-row[data-quest="q1"]' : ".gchat .write textarea"}')`, tag + " surface")
+    if (!board) {
+      await driver.eval('document.querySelector(".gchat .write textarea").focus()')
+      await driver.waitFor('document.activeElement.matches(".gchat .write textarea")', tag + " composer focus")
+    }
     await driver.eval(observe)
   }
   async function batch(scenario: string, expected: Expected[]) {
@@ -203,6 +228,7 @@ export async function transitionProof(driver: Browser, tag: string, width: numbe
           reason.test(explanation) && !row.body.startsWith(label + ":") && !/PRIVATE/.test(row.body), JSON.stringify(row))
         check(row.contrast >= 4.5 && row.lines >= (width < 500 && n === 1 ? 3 : 1), "contrast or wrapping " + JSON.stringify(row))
         if (!row.ms && !captured.has(label)) {
+          if (row.placement) console.log(tag, row.id, row.placement, "details reachable with composer focused")
           await snap(scenario + "-" + label)
           captured.add(label)
           if (scenario.startsWith("chat")) {

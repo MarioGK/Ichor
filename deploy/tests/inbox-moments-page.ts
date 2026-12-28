@@ -553,12 +553,13 @@ if (!capture && !replayOnly) {
           const details = await page.eval<{ text: string; label: string; size: number[]; count: number; blocked: boolean; dim: boolean; draft: boolean; fits: boolean; moving: boolean }>(`(() => {
             const c=document.querySelector("[data-effect-caption]"), a=c.querySelector("canvas"), r=c.getBoundingClientRect()
             const b=a.getBoundingClientRect()
-            const overlaps=[...document.querySelectorAll(".ib-page :is(button, input, textarea, select, summary, :focus), .mn-phonebar")].some(el=>{
+            const overlap=[...document.querySelectorAll(".ib-page :is(button, input, textarea, select, summary, :focus), .mn-phonebar")].find(el=>{
               const f=el.getBoundingClientRect()
               return f.width && f.height && r.top<f.bottom && r.bottom>f.top && r.left<f.right && r.right>f.left
             })
             return { text:c.innerText,label:c.querySelector("strong")?.innerText,size:[b.width,b.height],count:document.querySelectorAll("[data-effect-caption]").length,
-              blocked:getComputedStyle(a).pointerEvents!=="none" || overlaps,
+              blocked:getComputedStyle(a).pointerEvents!=="none" || !!overlap,
+              bounds:r.toJSON(), overlap:overlap && [overlap.tagName,overlap.className,overlap.getBoundingClientRect().toJSON()],
               dim:!!document.querySelector(".effect-scene") || getComputedStyle(document.querySelector(".ib-page")).opacity!=="1",
               draft:document.activeElement===editor && editor.value==="keep this draft" && editor.selectionStart===5 && editor.selectionEnd===9,
               fits:r.left>=0 && r.top>=0 && r.right<=innerWidth && r.bottom<=visualViewport.height && c.scrollWidth<=c.clientWidth,
@@ -569,7 +570,8 @@ if (!capture && !replayOnly) {
           assert.equal(details.label, name === "back" ? "Working" : MOMENT_INFO[name].label)
           assert.equal(await page.eval('document.querySelectorAll("[data-effect-caption] strong").length'), 1)
           assert.ok(details.size[0]! >= 120 && details.size[1]! >= 60)
-          assert.ok(details.draft && details.fits && !details.dim && !details.blocked)
+          assert.ok(details.draft && details.fits && !details.dim && !details.blocked,
+            width + " " + name + " q" + id + " " + JSON.stringify(details))
           assert.ok(details.text.includes(title) && details.text.includes("#"+id))
           assert.deepEqual(await page.eval(layout), initial)
           if (shots) await page.shot(shots + "/" + width + "-" + name + "-" + id + ".png")

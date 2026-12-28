@@ -74,7 +74,9 @@ function keepComposerFocus(e: MouseEvent<HTMLButtonElement>) {
 
 export function GodCaptionView({ projectId, workspace }: { projectId: string; workspace: string }) {
   const slotRef = useRef<HTMLDivElement>(null)
+  const [crowdedId, setCrowdedId] = useState<number>()
   const countdown = useRef<HTMLDivElement>(null)
+  const deadline = useRef<{ snap: GodCaption; end: number } | null>(null)
   const previous = useRef<{ id: number; rect: DOMRect } | null>(null)
   const detailsId = useId()
   const { strength, still } = useMotionSnapshot()
@@ -86,6 +88,7 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
   }, [projectId])
 
   const active = strength !== "none" && snap && snap.project === projectId ? snap : null
+  const crowded = !!active && crowdedId === active.id
   const leader = useLeader(active?.leaderId)
   const hero = leader && leader.project === projectId ? leader : undefined
 
@@ -93,20 +96,24 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
   // foreground time on each change, without a second timer driving the fold.
   useLayoutEffect(() => {
     const line = countdown.current
-    if (!line || !active) return
+    if (!active) return
     // WebKit can suspend animation frames while the foreground clock runs.
     // Sample the deadline on a timer so delayed ticks never accumulate drift.
     const remaining = FOLD_MS - active.elapsedMs
-    const end = performance.now() + remaining
+    // A resize can move the same update into and out of the header.
+    if (deadline.current?.snap !== active) deadline.current = { snap: active, end: performance.now() + remaining }
+    if (!line) return
+    const { end } = deadline.current
     let timer: ReturnType<typeof setTimeout> | undefined
     const draw = (left: number) => {
       line.style.transform = `scaleX(${left / FOLD_MS})`
       if (!active.paused && !still && left > 0) timer = setTimeout(tick, 1000 / 60)
     }
     const tick = () => draw(Math.max(0, end - performance.now()))
-    draw(remaining)
+    if (active.paused || still) draw(remaining)
+    else tick()
     return () => clearTimeout(timer)
-  }, [active, still])
+  }, [active, still, crowded])
 
   // Measure both ends of the fold in viewport coordinates.
   useLayoutEffect(() => {
@@ -129,6 +136,7 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
     }
     const chat = slot.closest(".gchat")
     const head = chat?.querySelector(".gchat-head") ?? null
+    const stream = chat?.querySelector(".chat")
     const vv = window.visualViewport
 
     const place = () => {
@@ -144,24 +152,37 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
       const right = Math.min(vvLeft + vvWidth - gutter, chatRect ? chatRect.right - gutter : vvLeft + vvWidth - gutter)
       const width = Math.max(0, right - left)
 
-      let bottomLimit = vvTop + vvHeight
-      const obstacles = document.querySelectorAll(
-        ".mn-phonebar, .tabbar, .gchat .say, .gchat-needs-bar, .gchat .chat :is(textarea, input, button, [contenteditable=true])",
-      )
-      const cardLeft = right - card.offsetWidth
-      const boxes = Array.from(obstacles, el => el.getBoundingClientRect())
-        .filter(r => r.width && r.height && r.right > cardLeft && r.left < right)
+      // The scrollport clips rows on both ends. Never walk past the
+      // composer or phone bar looking for another gap.
+      const pane = stream?.getBoundingClientRect()
+      top = Math.max(top, (pane?.top ?? vvTop) + 4)
+      let bottomLimit = Math.min(vvTop + vvHeight, pane?.bottom ?? Infinity)
+      for (const el of document.querySelectorAll(".mn-phonebar, .tabbar, .gchat .say")) {
+        const r = el.getBoundingClientRect()
+        if (r.width && r.height && r.right > left && r.left < right) bottomLimit = Math.min(bottomLimit, r.top)
+      }
+      const cardLeft = Math.max(left, right - 28 * parseFloat(getComputedStyle(document.documentElement).fontSize))
+      const boxes = Array.from(chat?.querySelectorAll(
+        ".gchat-needs-bar, .scroller :is(textarea, input, button, a[href], select, summary, [contenteditable=true])",
+      ) ?? [], el => el.getBoundingClientRect())
+        .filter(r => r.width && r.height && r.right > cardLeft && r.left < right && r.bottom > top && r.top < bottomLimit)
         .sort((a, b) => a.top - b.top)
+      const minimum = active.expanded ? 46 : 64
       for (const r of boxes) {
-        if (r.bottom <= top || r.top >= bottomLimit) continue
-        if (r.top >= top + 48 + gutter) {
+        if (r.top >= Math.ceil(top) + minimum + gutter) {
           bottomLimit = r.top
           break
         }
-        top = r.bottom + 4
+        top = Math.max(top, r.bottom + 4)
       }
-      const maxH = Math.max(48, bottomLimit - top - gutter)
-      slot.style.setProperty("--god-cap-top", `${Math.round(top)}px`)
+      const maxH = Math.floor(bottomLimit - Math.ceil(top) - gutter)
+      if (maxH < minimum || width < 92) {
+        previous.current = null
+        setCrowdedId(active.id)
+        return
+      }
+      setCrowdedId(undefined)
+      slot.style.setProperty("--god-cap-top", `${Math.ceil(top)}px`)
       slot.style.setProperty("--god-cap-left", `${Math.round(left)}px`)
       slot.style.setProperty("--god-cap-width", `${Math.round(width)}px`)
       slot.style.setProperty("--god-cap-max-h", `${Math.round(maxH)}px`)
@@ -190,10 +211,10 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
       vv?.removeEventListener("resize", place)
       vv?.removeEventListener("scroll", place)
     }
-  }, [active?.id, active?.folded, active?.expanded, still])
+  }, [active?.id, active?.folded, active?.expanded, still, crowded])
 
   const mode: "card" | "folded" | "details" = active
-    ? (active.expanded ? "details" : active.folded ? "folded" : "card")
+    ? (active.expanded ? "details" : (active.folded || crowded) ? "folded" : "card")
     : "card"
   const tone = active ? toneOfMoment(active.moment) : "run"
   const questLabel = active?.questN !== undefined ? `#${active.questN}` : ""
@@ -228,6 +249,8 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
             data-quest={active.questId || undefined}
             data-moment={active.moment}
             data-god-caption={mode}
+            data-god-header={mode === "folded" || crowded ? "" : undefined}
+            data-crowded={crowded ? "" : undefined}
             data-tone={tone}
             data-paused={active.paused ? "true" : undefined}
             data-still={still ? "true" : undefined}
@@ -247,7 +270,7 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
                 expandGodCaption(active.id, !active.expanded)
               }}
             >
-              {mode !== "folded" && hero && (
+              {mode !== "folded" && !crowded && hero && (
                 <span className="god-cap-portrait" aria-hidden="true">
                   <SigilFrame
                     kind="leader"

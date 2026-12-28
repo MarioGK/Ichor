@@ -361,14 +361,19 @@ class Stage implements StageView {
       : String(span(this.t, 0.12, 0.36) * (1 - span(this.t, this.scene.length - 0.35, this.scene.length)))
   }
 
-  start() {
+  start(replay: boolean) {
     if (this.ended) return
     // The target can stay put while a composer grows or a control opens over it.
     const invalidate = () => {
       this.seenAt = undefined
       if (this.stands) this.repaint?.()
     }
-    const observer = new MutationObserver(invalidate)
+    const observer = new MutationObserver(records => {
+      // The countdown scales inside a fixed track. Its ticks cannot move a
+      // control, and rebuilding every text mask on every tick stalls replay.
+      if (records.some(r => r.attributeName !== "style" || !(r.target instanceof Element) ||
+          !r.target.hasAttribute("data-god-caption-countdown"))) invalidate()
+    })
     observer.observe(document.body, {
       childList: true, subtree: true, characterData: true, attributeFilter: ["hidden", "open", "class", "style"],
     })
@@ -388,7 +393,7 @@ class Stage implements StageView {
     if (this.stands) {
       this.showStill()
     } else {
-      this.run()
+      this.run(replay)
     }
   }
 
@@ -506,7 +511,7 @@ class Stage implements StageView {
     }
   }
 
-  private run() {
+  private run(replay: boolean) {
     let last = performance.now()
     let progress = 0
     const loop = (at: number) => {
@@ -544,7 +549,10 @@ class Stage implements StageView {
         this.end(true)
       }
     }
-    this.next = requestAnimationFrame(loop)
+    // The foreground gate has already opened. Draw the first replay frame
+    // after mount, before waiting for a background tab's frame clock to resume.
+    if (replay) queueMicrotask(() => loop(performance.now()))
+    else this.next = requestAnimationFrame(loop)
   }
 
   private ease() {
@@ -777,7 +785,7 @@ function launch(detail: MomentDetail, place: Place, replay = false): boolean {
   if (!detail.sample) metMoment(detail.name, "seen")
   if (explain(detail)) stage.words?.setAttribute("aria-hidden", "true")
   recordStart(detail, reduced, p.sound)
-  stage.start()
+  stage.start(replay)
   return true
 }
 

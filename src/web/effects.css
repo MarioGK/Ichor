@@ -475,3 +475,15 @@
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="anyway"]) .inbox-moment canvas { animation: none }
 }
+/* Let a long explanation wrap under the picture in a crowded Inbox. */
+[data-effect-caption].inbox-moment[data-tight] {
+  display: flow-root;
+  padding: var(--space-1) var(--space-2);
+  font: 560 var(--size-3)/1.2 var(--font-body);
+}
+.inbox-moment[data-tight] canvas {
+  float: left;
+  width: min(100%, 152px);
+  margin-right: var(--space-2);
+}
+.inbox-moment[data-tight] strong { display: block; font-size: var(--size-4) }

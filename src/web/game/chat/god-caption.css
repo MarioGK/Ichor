@@ -51,19 +51,19 @@
 
 /* Share the existing identity space. The tile still opens workspace details.
  * Keep the model and the remaining header actions in their original order. */
-.gchat-head-actions:has([data-god-caption="folded"]) { display: contents }
-.gchat-head:has([data-god-caption="folded"]) .gchat-back { order: -3 }
-.gchat-head:has([data-god-caption="folded"]) .gchat-head-id {
+.gchat-head-actions:has([data-god-header]) { display: contents }
+.gchat-head:has([data-god-header]) .gchat-back { order: -3 }
+.gchat-head:has([data-god-header]) .gchat-head-id {
   order: -2;
   flex: 0 0 var(--tap);
   justify-content: center;
 }
-.gchat-head:has([data-god-caption="folded"]) .gchat-head-who { display: none }
-.gchat-head:has([data-god-caption="folded"]) .mp-head-models:not([data-multiple]) {
+.gchat-head:has([data-god-header]) .gchat-head-who { display: none }
+.gchat-head:has([data-god-header]) .mp-head-models:not([data-multiple]) {
   flex-shrink: 1;
   max-width: min(22%, 20rem);
 }
-.god-cap-slot:has([data-god-caption="folded"]) {
+.god-cap-slot:has([data-god-header]) {
   position: static;
   order: -1;
   flex: 1 0 calc(2 * var(--tap));
@@ -71,7 +71,7 @@
   width: auto;
   justify-content: flex-start;
 }
-.god-cap-slot > [data-effect-caption][data-god-caption="folded"] {
+.god-cap-slot > [data-effect-caption][data-god-header] {
   width: 100%;
   max-width: 24rem;
   height: var(--tap);
@@ -80,6 +80,15 @@
   box-shadow: none;
   transform-origin: top left;
   transition: none;
+}
+[data-god-header][data-god-caption="details"] .god-cap-toggle {
+  height: var(--tap);
+  padding: 0;
+}
+[data-god-header][data-god-caption="details"] .god-cap-meta [data-effect-state] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 0;
 }
 [data-god-caption="folded"] .god-cap-toggle { padding: 0 }
 .god-cap-workspace {
@@ -125,7 +134,7 @@
   animation: god-cap-settle var(--move) both;
 }
 
-.god-cap-slot > [data-effect-caption][data-god-caption="folded"]:not([data-still]) {
+.god-cap-slot > [data-effect-caption][data-god-caption="folded"]:not([data-still], [data-crowded]) {
   animation: god-cap-fold var(--move) both;
 }
 

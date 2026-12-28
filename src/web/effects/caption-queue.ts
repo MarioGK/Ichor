@@ -179,7 +179,23 @@ export function mountCaptions(host: HTMLElement) {
     let bottom = top + (viewport?.height ?? innerHeight)
     host.style.width = width + "px"
     host.style.left = left + "px"
-    const box = host.firstElementChild!.getBoundingClientRect()
+    const notice = host.firstElementChild!
+    const box = notice.getBoundingClientRect()
+    if (notice.matches(".inbox-moment")) {
+      // Search with the actual illustration bounds. The padded host can be
+      // taller than a safe gap, especially for a return with findings.
+      const inset = box.top - host.getBoundingClientRect().top
+      const fit = (rect: DOMRect) => inboxNoticeTop(rect, top + inset, bottom - inset - rect.height)
+      let y = fit(box)
+      if (y === undefined && !notice.hasAttribute("data-tight")) {
+        notice.setAttribute("data-tight", "")
+        y = fit(notice.getBoundingClientRect())
+      }
+      if (y !== undefined) {
+        host.style.top = y - inset + "px"
+        return
+      }
+    }
     // Move above stacked controls from the bottom up, independent of DOM order.
     const controls = [...document.querySelectorAll(obstacles + ", :focus")]
     // A new quest often sits directly above the composer. Leave its animation
@@ -199,12 +215,7 @@ export function mountCaptions(host: HTMLElement) {
       .filter(r => r.height && r.width && r.left < box.right && r.right > box.left && r.top >= top + host.offsetHeight)
       .sort((a, b) => b.top - a.top)
     for (const r of rects) if (r.top < bottom && r.bottom > bottom - host.offsetHeight) bottom = r.top
-    let y = Math.max(top, bottom - host.offsetHeight)
-    if (host.firstElementChild!.matches(".inbox-moment")) {
-      const inset = box.top - host.getBoundingClientRect().top
-      y = inboxNoticeTop(box, top + inset, y + inset) - inset
-    }
-    host.style.top = y + "px"
+    host.style.top = Math.max(top, bottom - host.offsetHeight) + "px"
   }
   place = position
   const refresh = () => {
@@ -219,7 +230,7 @@ export function mountCaptions(host: HTMLElement) {
   size.observe(host)
   document.addEventListener("focusin", position)
   const onScroll = (event: Event) => {
-    if (host.childElementCount && event.target instanceof Element && event.target.matches(".gb-panel, .gchat .chat")) position()
+    if (host.childElementCount && event.target instanceof Element && event.target.matches(".gb-panel, .gchat .chat, .ib-page")) position()
   }
   document.addEventListener("scroll", onScroll, true)
   const dialogs = new MutationObserver(records => {
