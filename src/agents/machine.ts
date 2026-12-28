@@ -151,7 +151,9 @@ function sendOnce(conn: Conn, script: string, env: Record<string, string>, input
   return new Promise<Outcome>(resolve => {
     const timer = setTimeout(() => {
       conn.outbound.delete(id)
-      resolvePending(id, { ok: false, out: "", err: "The agent timed out before answering.", lost: true })
+      // Removing the transfer above makes a late ACK unable to send its final frame.
+      resolvePending(id, { ok: false, out: "", err: "The agent timed out before answering.",
+        ...(out.sentAll ? { lost: true } : { notStarted: true as const }) })
     }, ms + 30_000)
 
     pending.set(id, { id, server: conn.server, install: conn.install, sentAll: false, timer, resolve })
@@ -187,7 +189,7 @@ export async function runOnAgent(server: Server, script: string, env: Record<str
   recheck?.()
   const second = await sendOnce(retryConn, script, env, input, ms)
   if (second === "never-started") {
-    return { ok: false, out: "", err: "Connection closed before the agent started the command.", lost: true }
+    return { ok: false, out: "", err: "Connection closed before the agent started the command.", notStarted: true }
   }
   return second
 }

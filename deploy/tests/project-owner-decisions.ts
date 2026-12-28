@@ -12,6 +12,7 @@ import { canSee, parseRoute, resolveRouteName } from "../../src/web/routes.ts"
 import { NOW, project, quests } from "../made-up.ts"
 
 const me: User = { id: "co", name: "Sam", email: "", at: NOW, role: "member" }
+const guest: User = { ...me, role: "guest" }
 const globalOwner: User = { ...me, id: "global", role: "owner" }
 const owned: Project = { ...project, id: "owned", projectOwner: true, fresh: [], live: "https://example.org" }
 const other: Project = { ...owned, id: "other", projectOwner: false }
@@ -27,11 +28,12 @@ const ready: Quest = { ...q, id: "release", state: "push?", questions: [] }
 const pending: Message = { id: "pending", at: NOW, from: "god", project: owned.id,
   text: "Approve spending?", asks: true, answers: ["Approve purchase", "Decline purchase"] }
 const incoming = { ...pending, id: "incoming", text: "Publish now?", at: NOW + 1 }
+const direct = { ...pending, id: "direct", project: other.id, to: me.id }
 const input = {
   member: me.id, projects: [owned, other], users: [me, globalOwner], tasks: [],
   quests: [q, ready, { ...q, project: other.id, id: "unrelated" }, { ...ready, project: other.id, id: "blocked" }],
   messages: [pending, { ...pending, id: "private", ownerOnly: true }, { ...pending, id: "not-mine", to: "someone" },
-    { ...pending, id: "unrelated", project: other.id }, { ...pending, id: "direct", project: other.id, to: me.id }],
+    { ...pending, id: "unrelated", project: other.id }, direct],
 }
 const needs = openNeeds(input)
 assert.ok(needs.some(n => n.question === question.id), "Scoped pending sensitive question is missing")
@@ -39,7 +41,13 @@ assert.equal(needsYou(q), true)
 assert.equal(needs.length, 4)
 assert.equal(openNeeds({ ...input, quests: [{ ...ready, may: [] }], messages: [] }).length, 0)
 assert.equal(openNeeds({ ...input, projects: [{ ...owned, archived: NOW }], messages: [pending] }).length, 0)
-assert.equal(needs.find(n => n.message === "direct")?.url, "/#w/other/chat/direct")
+const directUrl = needs.find(n => n.message === direct.id)?.url
+assert.equal(directUrl, "/#w/other/chat/direct")
+const directRoute = parseRoute(directUrl.slice(1))
+assert.equal(directRoute.quest, direct.id)
+assert.equal(resolveRouteName(directRoute, false, { project: true }, true), "workspace-chat")
+assert.equal(resolveRouteName(directRoute, false, { project: false }, true), "home")
+assert.equal(resolveRouteName(directRoute, true, { project: true }), "home")
 assert.equal(needs.find(n => n.message === "pending")?.url, "/#inbox/pending")
 const { canAnswerQuest, hasInbox, inboxNeeds, openGodQuestion, questionVersion } = await import("../../src/web/decisions.ts")
 const { getQuestionDraft, setQuestionDraft, questionDraftKey } = await import("../../src/web/game/question.tsx")
@@ -69,7 +77,12 @@ const chat = buildChatStream({ ...all, messages, meId: me.id, mine: undefined, f
 assert.ok(chat.stream.some(row => row.kind === "msg" && row.message.id === incoming.id && row.needsAnswer))
 assert.ok(!chat.stream.some(row => row.kind === "msg" && row.message.id === pending.id && row.needsAnswer))
 assert.equal(openGodQuestion(me, [owned], all.users, messages, pending), false)
+assert.equal(openGodQuestion(me, [owned], all.users, messages, incoming), true)
 assert.equal(openGodQuestion(me, [revoked], all.users, messages, incoming), false)
+assert.equal(openGodQuestion(me, [other], all.users, messages, direct), true)
+assert.equal(openGodQuestion(globalOwner, [other], all.users, messages, direct), false)
+assert.equal(openGodQuestion(guest, [other], all.users, messages, direct), false)
+assert.equal(canAnswerQuest(guest, owned, q, question.id), false)
 assert.notEqual(questionVersion(incoming), questionVersion({ ...incoming, answers: ["Different"] }))
 assert.equal(canAnswerQuest(me, owned, q, question.id), true)
 assert.equal(canAnswerQuest(me, revoked, q, question.id), false)
@@ -128,4 +141,4 @@ try {
 } finally {
   onClose()
 }
-console.log("Scoped Inbox, map and chat, targeted settlement, stale answers, revocation and account drafts passed.")
+console.log("Scoped Inbox, Project Owner, Member and guest chat access, targeted settlement, stale answers, revocation and account drafts passed.")

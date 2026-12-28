@@ -146,6 +146,20 @@ for (const [was, said] of [
 ] as const) same(spoken(was, gods, quests), said, was)
 need(oldLink("#r/room-1/board", gods) === `w/${L}/board` && within("/#r/room-1/board", gods, quests).to === "r/room-1/board", "A room from before")
 
+for (const view of ["%6dap", "%61tlas", "%63itadel", "%63ity/key/port"]) {
+  const address = `/#w/${L}/${view}/?old=1`
+  same(within(address, gods, quests), { to: `w/${L}/chat`, found: true }, address)
+  same(spoken(address, gods, quests), "/lantern/chat", address)
+}
+const city = `#w/${L}/c%69ty/key%2Fone/%70ier`
+same(within(city, gods, quests), { to: `w/${L}/quest/pier`, found: true }, city)
+same(spoken(city, gods, quests), "/lantern/1", city)
+same(spoken(city, guest, quests), city, "The workspace must be visible")
+for (const view of ["%2563ity/key/pier", "city%2Fkey/pier", "%ZZ/key/pier"]) {
+  const path = `w/${L}/${view}`
+  same(within("#" + path, gods, quests).to, path, "A view is one segment decoded once")
+}
+
 // --- What the server answers itself ---
 const main = readFileSync(`${import.meta.dir}/../../src/main.ts`, "utf8"), sw = readFileSync(`${import.meta.dir}/../../src/web/sw.js`, "utf8")
 const routesBlock = /routes:\s*\{([\s\S]*?)\n\s*\},\n\s*fetch:/.exec(main)?.[1] ?? ""

@@ -1,4 +1,4 @@
-/** Exact workspace lookups can use the same facts as the map without starting an agent. */
+/** Exact workspace lookups read current records without starting an agent. */
 import { say, stateWord } from "./status.ts"
 import { all, get, save } from "./store.ts"
 import type { Message, Project } from "./types.ts"

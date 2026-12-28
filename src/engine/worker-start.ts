@@ -1,3 +1,4 @@
+import { interruptScoutCheck, missingScout } from "./scout-recovery.ts"
 import { recoverObstruction } from "./legacy-obstruction.ts"
 import { interruptLegacyCheck, legacyUnclaimed, lookupReceipt, originOf } from "./legacy-start.ts"
 import { openQuestionForThread, unsentAnswerForThread, wordsTotal } from "../ask.ts"
@@ -169,6 +170,7 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   probes.set(saved, probe)
   if (!server || (server.rented && !readableWorker(server, p)) || !slot.current() || (saved.origin !== undefined && saved.origin !== originOf(server, p))) {
     interruptLegacyCheck(saved)
+    interruptScoutCheck(saved)
     return wait
   }
   const origin = originOf(server, p)
@@ -180,14 +182,19 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   }
   const run = await t3.findWorkerStart(server, p, saved).catch(() => undefined)
   if (!same()) {
-    if (probes.get(saved) === probe) interruptLegacyCheck(saved)
+    if (probes.get(saved) === probe) {
+      interruptLegacyCheck(saved)
+      interruptScoutCheck(saved)
+    }
     return wait
   }
   if (!run && t && !saved.phase && await recoverObstruction(p, q, t, server, same))
     return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
+  if (run !== null) interruptScoutCheck(saved)
+  const scout = run === null && t && saved.phase === "submit" && await missingScout(p, q, t, server, saved, same)
   const legacy = !saved.phase && await legacyUnclaimed(server, p, saved, run === null, same)
   if (!same()) return wait
-  if (run === null && (saved.phase === "lookup" || legacy)) {
+  if (run === null && (saved.phase === "lookup" || legacy || scout)) {
     if (slot.repairs() >= 3) return { ...wait, wait: `${wait.wait} Three automatic retries have been used.` }
     slot.retry()
     return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }

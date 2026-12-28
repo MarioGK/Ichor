@@ -21,16 +21,19 @@ try {
     cur = writeQuest(cur, change, ...events)
     assert.ok(await Promise.race([beat, Bun.sleep(500).then(() => false)]), "The next step waited for the polling timer")
   }
+  await wakes({}, { what: "leader" })
+  await wakes({}, { what: "begun", n: 1 })
   await wakes({}, { what: "done", n: 1 })
   await wakes({ state: "judging" })
   await wakes({ commit: "abc" })
   await wakes({ provedCommit: "abc" })
+  await wakes({}, { what: "judge", n: 1 })
   await wakes({ state: "pushing" })
   await wakes({ state: "going" })
   const quiet = ended(1_500).then(() => true)
   for (let i = 0; i < 100; i++) cur = writeQuest(cur, { why: "Still waiting" })
   assert.equal(await Promise.race([quiet, Bun.sleep(100).then(() => false)]), false, "A status update triggered more work")
-  console.log("Task completion, review, proof, push and live transitions woke the engine. Repeated status writes stayed quiet.")
+  console.log("Leader, builder and Angel starts, task completion, proof, push and live transitions woke the engine. Repeated status writes stayed quiet.")
 } finally {
   rmSync(home, { recursive: true, force: true })
 }

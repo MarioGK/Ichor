@@ -38,6 +38,9 @@ const p: Project = { id: "p", name: "Example", url: "", branch: "main", rule: "a
 const q: Quest = { id: "q", n: 1, project: p.id, title: "Update", goal: "Update all parts",
   by: "owner", state: "planning", at: 1, round: 1 }
 const context = { brief: "", tavern: "", files: "" }
+const ichor = { ...p, url: process.env.ICHOR_REPO ?? "https://github.com/MarioGK/Ichor" }
+assert.match(leader(ichor, q, context), /automatically runs bun x tsc --noEmit/)
+assert.doesNotMatch(leader(p, q, context), /automatically runs bun x tsc --noEmit/)
 const plan = leader(p, q, { ...context, canCut: true })
 const revised = replan(p, q, { ...context, questBranch: "q1", done: [], failed: [], left: [], startAt: 1 })
 const task: Task = { ...first, id: "t", quest: q.id, title: "Fix", brief: "Fix failure",

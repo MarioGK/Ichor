@@ -568,6 +568,10 @@ async function runWork(restarts = 0) {
 
   function startCommand(id: string, ms: number, payload: { script: string; env: Record<string, string>; input: string }) {
     if (knownState(id) !== "unknown") return
+    // The journal fsync and input writes can block local check-ins before
+    // the command exists. Renew the same bounded hold at the actual spawn.
+    const commandDeadline = () => performance.now() + ms + 15_000
+    pulse(commandDeadline())
     if (!markStarted(id)) return
 
     let exportsText = ""
@@ -588,7 +592,7 @@ async function runWork(restarts = 0) {
 
     const seconds = Math.max(1, Math.ceil(ms / 1000))
     // Give the independent command timeout and final output drain priority over a restart.
-    const until = performance.now() + ms + 15_000
+    const until = commandDeadline()
     pulse(until)
     const proc = Bun.spawn(["timeout", "-k", "5", String(seconds), "bash", "-l", scriptFile], {
       stdin: Bun.file(inputFile),

@@ -8,7 +8,7 @@ import { FreshLine } from "../../fresh.tsx"
 import type { Target } from "../../outbox.ts"
 import { agentHref as internalAgentHref } from "../../places.ts"
 import { ItemActions } from "../../reply.tsx"
-import { useSaying } from "../../saying.ts"
+import { streamForMessage, useSaying } from "../../saying.ts"
 import type { Usual } from "../../../status.ts"
 import { messageActions } from "./message-actions.ts"
 import { DayMark } from "./needs-bar.tsx"
@@ -35,7 +35,7 @@ export const Speaking = memo(function Speaking({
 }) {
   const said = useSaying().filter(s => s.project === project && !s.questChat)
   return said.map(s => (
-    <div key={s.key} className="gchat-item gchat-item-msg gchat-speaking" aria-live="off" aria-busy="true">
+    <div key={s.key} data-stream={s.key} className="gchat-item gchat-item-msg gchat-speaking" aria-live="off" aria-busy="true">
       <MessageComponent
         m={{ id: s.key, project: s.project, from: "god", text: s.text, at: s.at }}
         users={users}
@@ -118,6 +118,7 @@ export function renderChatEntry(opts: {
       })
     },
     "data-item": it.key,
+    "data-stream": it.kind === "quest" ? undefined : streamForMessage(it.message.id),
     "data-held": heldKey === it.key || undefined,
     tabIndex: activeRovingKey === it.key ? 0 : -1,
     "aria-label": info.itemLabel,

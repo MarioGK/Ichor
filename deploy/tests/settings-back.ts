@@ -37,7 +37,8 @@ try {
     await page.eval('location.hash = "w/harbor/setup/general"')
     await page.waitFor('!!document.querySelector(".st-main[data-tab=general]")', { label: "workspace settings" })
     if (width < 1000) await tapBack(page, width, "/harbor/settings", "Back to settings list")
-    await tapBack(page, width, "/harbor", "Back to Harbor")
+    await tapBack(page, width, "/harbor/chat", "Back to Harbor")
+    await page.waitFor('document.querySelector(".gchat-head-title")?.textContent === "Harbor"', { label: "Harbor chat visible" })
     if (width === 390) {
       await page.eval('location.hash = "w/harbor/setup/general"')
       await page.waitFor(`!!document.querySelector('[data-setting="name"] input')`, { label: "workspace name" })
