@@ -9,15 +9,35 @@ function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
 }
 
-const guide = read("docs/product/quests.md")
-function guideSection(heading: string) {
+function guideSection(file: string, heading: string) {
+  const guide = read(`docs/product/${file}`)
   const at = guide.indexOf(heading)
-  need(at >= 0, `quests.md must keep the "${heading}" section`)
+  need(at >= 0, `${file} must keep the "${heading}" section`)
   const rest = guide.slice(at + heading.length)
   const next = rest.search(/\n##\s/)
   return next >= 0 ? rest.slice(0, next) : rest
 }
-const estimates = guideSection("## What an estimate promises")
+const estimates = guideSection("quests.md", "## What an estimate promises")
+
+const quest = guideSection("quests.md", "## Read the delivery estimate")
+const delivery = guideSection("delivery.md", "## Compare estimates and completion time")
+for (const [file, body] of [["quests.md", quest], ["delivery.md", delivery]] as const) {
+  for (const path of ["src/status/eta-revision.ts", "src/web/eta-revision.ts", "deploy/tests/eta-revision.ts", "deploy/tests/eta-delay-page.ts"]) {
+    need(body.includes(`](../../${path})`), `${file} must link ${path}`)
+  }
+  for (const [topic, pattern] of [
+    ["owner's comparison", /active quest page.*previous visible estimate.*revised value beside the current estimate/i],
+    ["matching displayed bounds", /about.*with.*about.*at most.*with.*at most/i],
+    ["start and finish", /same start and delivery target.*Live or Done/i],
+    ["conditional clock", /Go or decision is pending.*elapsed time/i],
+    ["missing baseline", /comparable previous display.*no difference/i],
+    ["stable display", /countdown.*repeated render.*no revision/i],
+    ["private audit baseline", /private first estimate stays unchanged/i],
+    ["supported reason only", /missing, stale or ambiguous.*without a reason/i],
+  ] as const) need(pattern.test(body), `${file} must explain ${topic}`)
+}
+assert.match(quest, /15 min.*17 min.*after 10 minutes.*12 minutes later/i)
+assert.match(delivery, /add elapsed time.*revised minutes.*subtract the previous minutes.*positive.*later.*negative.*earlier/i)
 
 // Preserve the shared formatter explanation from the presentation task.
 for (const phrase of [
