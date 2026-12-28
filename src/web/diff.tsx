@@ -9,6 +9,7 @@ import {
   setCustomExtension,
   Virtualizer,
   getFiletypeFromFileName,
+  getSharedHighlighter,
   type FileDiffContentsLoader,
   type FileDiffLoadedFiles,
   type FileDiffMetadata,
@@ -209,6 +210,14 @@ function ensureInit() {
       acceptBoth: "Keep both",
     },
   })
+}
+
+/** Use the same local grammars and colours for code fences as for Changes. */
+export async function highlightFence(code: string, language: string) {
+  ensureInit()
+  const theme = ICHOR_THEMES.dark
+  const highlighter = await getSharedHighlighter({ themes: [theme], langs: [language as SupportedLanguages], preferredHighlighter: "shiki-js" })
+  return highlighter.codeToTokens(code, { lang: language, theme, tokenizeMaxLineLength: 2_000, tokenizeTimeLimit: 100 }).tokens
 }
 
 const SHADOW_CSS = [

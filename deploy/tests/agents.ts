@@ -408,7 +408,7 @@ try {
 
   // Auth, guest 404, non-GET, cross-quest isolation, cache-control: no-store
   const full = "/agents/quest/q-agents-1/thr-builder-1?full=1&tools=1"
-  for (const path of [full, `/agents/god/${proj.id}/1000?full=1`, `/agents/quest/q-agents-1`, `/agents/quest/q-agents-1/thr-builder-1`, `/agents/god/${proj.id}`, `/agents/god/${proj.id}/1000`]) {
+  for (const path of [full, full + "&child=delegate", full.split("?")[0] + "?tree=1&activity=1", `/agents/god/${proj.id}/1000?full=1`, `/agents/quest/q-agents-1`, `/agents/quest/q-agents-1/thr-builder-1`, `/agents/god/${proj.id}`, `/agents/god/${proj.id}/1000`]) {
     const noSess = await stay(path)
     need(noSess.status === 401, `Expected 401 without session on ${path}, got ${noSess.status}`)
     const asGuest = await stay(path, { headers: { cookie: guestCookie } })
@@ -427,7 +427,8 @@ try {
 
   const ownerGet = (path: string) => stay(path, { headers: { cookie: ownerCookie } })
   for (const path of [full.replace("thr-builder-1", "thr-other-quest"), full + "&before=9007199254740992",
-    full.replace("tools=1", "tools=yes"), full + "&part=0", `/agents/god/${proj.id}/999?full=1`]) {
+    full.replace("tools=1", "tools=yes"), full + "&part=0", full + "&tree=1", full + "&child=a&child=b",
+    full.split("?")[0] + "?tree=1&activity=2", full.split("?")[0] + "?tree=1&child=a", `/agents/god/${proj.id}/999?full=1`]) {
     need((await ownerGet(path)).status === 404, `Invalid full thread request accepted on ${path}`)
   }
   const unavailable = await ownerGet(full)
@@ -440,10 +441,16 @@ try {
   const worker = new Database(`${tmp}/.t3/userdata/statev2.sqlite`, { create: true })
   worker.exec(`
     CREATE TABLE projection_projects(project_id TEXT, workspace_root TEXT, deleted_at TEXT);
-    CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, project_id TEXT, deleted_at TEXT);
+    CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, project_id TEXT, deleted_at TEXT, title TEXT, payload_json TEXT);
+    CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT, status TEXT);
+    CREATE TABLE orchestration_v2_projection_subagents(subagent_id TEXT, thread_id TEXT, child_thread_id TEXT, status TEXT, updated_at TEXT, payload_json TEXT);
     CREATE TABLE orchestration_v2_projection_turn_items(thread_id TEXT, ordinal INTEGER, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT);
-    INSERT INTO orchestration_v2_projection_threads VALUES ('thr-god','w',NULL), ('thr-leader-1','w',NULL);
+    INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,deleted_at) VALUES ('thr-god','w',NULL), ('thr-leader-1','w',NULL);
+    INSERT INTO orchestration_v2_projection_threads VALUES ('delegate','w',NULL,'Review','{"lineage":{"parentThreadId":"thr-leader-1","relationshipToParent":"subagent"}}');
+    INSERT INTO orchestration_v2_projection_runs VALUES ('thr-leader-1','running');
+    INSERT INTO orchestration_v2_projection_subagents VALUES ('task','thr-leader-1','delegate','running','2026-01-01','{}');
     INSERT INTO orchestration_v2_projection_turn_items VALUES
+      ('delegate',1,'assistant_message','streaming',NULL,'{"text":"Review in progress"}'),
       ('thr-god',1,'user_message','completed',NULL,'{"text":"First turn"}'),
       ('thr-god',2,'assistant_message','completed',NULL,'{"text":"Second turn"}'),
       ('thr-leader-1',1,'command_execution','completed',NULL,'{"input":"pwd"}'),
@@ -455,6 +462,18 @@ try {
   const plain = await ownerGet(leader)
   need(plain.ok && plain.headers.get("cache-control") === "no-store", "Owner full thread missing or cached")
   need((await plain.json() as any).entries.map((e: any) => e.text).join() === "Ready", "Default mode exposed tool data")
+  const treeUrl = leader.replace("full=1", "tree=1&activity=1")
+  const tree = await (await ownerGet(treeUrl)).json() as any
+  need(tree.running && tree.root === "thr-leader-1" && tree.descendants.length === 1 &&
+    tree.descendants[0].thread === "delegate" && tree.activity.length === 3, "Verified activity tree missing")
+  need((await (await ownerGet(treeUrl + "&have=" + tree.mark)).json() as any).same, "Unchanged tree not recognized")
+  const childUrl = leader + "&child=delegate"
+  const child = await (await ownerGet(childUrl)).json() as any
+  need(child.running && child.entries[0]?.text === "Review in progress", "Verified child could not be read")
+  need((await (await ownerGet(childUrl + "&have=" + child.mark)).json() as any).same, "Unchanged child not recognized")
+  need((await ownerGet(leader + "&child=thr-god")).status === 404, "Unrelated root accepted as a child")
+  need((await ownerGet(`/agents/god/${proj.id}/1000?full=1&child=delegate`)).status === 404, "Child crossed root boundary")
+  console.log("Owner tree and child reads passed. Unchanged snapshots suppressed and unrelated roots denied.")
   const calls = await ownerGet(leader + "&tools=1&before=2")
   need((await calls.json() as any).entries.map((e: any) => e.text).join() === "pwd", "Wrong tool or cursor")
   const turns = await ownerGet(`/agents/god/${proj.id}/1000?full=1`)

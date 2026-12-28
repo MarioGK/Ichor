@@ -1,13 +1,12 @@
 /**
  * Honest plain-English time estimates (ETA) for open quests.
  */
-import { asOf, estimateOwn, estimateWithBehind, ETA_STEP_MS, lastHappened, workingMs, type Forecast } from "../eta.ts"
-import { inferCause } from "../history.ts"
-import type { Happened, Quest, Task } from "../types.ts"
+import { estimateWithBehind, ETA_STEP_MS } from "../eta.ts"
+import { detectLonger } from "./eta-delay.ts"
+import type { Quest, Task } from "../types.ts"
 import { clip, MAX_SENTENCE, openWait, type EtaOpts, type QuestEta, type StepEta, type Usual } from "./shared.ts"
 import { STEP_LABELS } from "./steps.ts"
 
-const TEN_MIN_MS = 10 * 60_000
 const TOO_EARLY = "Too early to say"
 
 /** Bump when the estimator or its displayed promise changes. */
@@ -68,95 +67,6 @@ function presentationFor(input: {
     target: input.target,
     version: input.version,
   }
-}
-
-function longerCauseFromEvent(e: Happened, firstPlannedAt?: number): string | undefined {
-  if (e.what === "back") {
-    return inferCause(e) === "merge"
-      ? "Takes longer: other work had to be joined"
-      : "Takes longer: the Angel found something"
-  }
-  if (e.what === "again") {
-    const c = inferCause(e)
-    if (c === "merge") return "Takes longer: other work had to be joined"
-    if (c === "server") return "Takes longer: a server stopped answering"
-    if (c === "limit") return "Takes longer: a model reached its limit"
-    if (e.who === "leader") return "Takes longer: a new plan was needed"
-    return "Takes longer: a check found a problem"
-  }
-  if (e.what === "lost") {
-    const c = inferCause(e)
-    if (c === "server") return "Takes longer: a server stopped answering"
-    if (c === "limit") return "Takes longer: a model reached its limit"
-    return undefined
-  }
-  if (e.what === "waits") {
-    if (e.cause === "limit") return "Takes longer: a model reached its limit"
-    if (e.cause === "quest") return "Takes longer: it waits for another quest"
-    return undefined
-  }
-  if (e.what === "planned" && firstPlannedAt !== undefined && e.at > firstPlannedAt) {
-    return "Takes longer: a new plan was needed"
-  }
-  return undefined
-}
-
-function detectLonger(
-  q: Quest,
-  qTasks: Task[],
-  forecast: Forecast,
-  est: ReturnType<typeof estimateWithBehind>,
-  now: number,
-): string | undefined {
-  const evs = (q.events ?? []).filter(e => e.at <= now).sort((a, b) => a.at - b.at)
-  const firstPlanned = evs.find(e => e.what === "planned")
-  const firstPlannedAt = firstPlanned?.at
-
-  // 1. Check whether any single delay event moved the middle end by at least 10 min and 20 percent.
-  for (let i = evs.length - 1; i >= 0; i--) {
-    const e = evs[i]!
-    const label = longerCauseFromEvent(e, firstPlannedAt)
-    if (!label || e.at <= q.at) continue
-    const beforeSnap = asOf(q, qTasks, e.at - 1)
-    const afterSnap = asOf(q, qTasks, e.at)
-    const beforeEst = estimateOwn(beforeSnap.quest, beforeSnap.tasks, forecast, e.at - 1, est.way, beforeSnap.lastBackCause)
-    const afterEst = e.what === "waits" && e.cause === "quest"
-      ? estimateWithBehind(afterSnap.quest, afterSnap.tasks, forecast, e.at, est.way)
-      : estimateOwn(afterSnap.quest, afterSnap.tasks, forecast, e.at, est.way, afterSnap.lastBackCause)
-    if (beforeEst.highMs <= 0 || afterEst.highMs <= 0) continue
-    const jump = afterEst.middleMs - beforeEst.middleMs
-    if (jump >= TEN_MIN_MS && jump >= 0.2 * Math.max(1, beforeEst.middleMs)) {
-      return label
-    }
-  }
-
-  // Also check if an active behind-quest wait itself moved the middle end by >= 10 min and >= 20 percent.
-  if (est.waitsForMs !== undefined && est.waitsForMs >= TEN_MIN_MS) {
-    const ownMid = Math.max(1, est.middleMs - est.waitsForMs)
-    if (est.waitsForMs >= 0.2 * ownMid) {
-      return "Takes longer: it waits for another quest"
-    }
-  }
-
-  // 2. Check whether present middle end is later than the upper end told when the plan was made.
-  if (firstPlannedAt !== undefined && firstPlannedAt <= now) {
-    const planSnap = asOf(q, qTasks, firstPlannedAt)
-    const base = estimateOwn(planSnap.quest, planSnap.tasks, forecast, firstPlannedAt, est.way, planSnap.lastBackCause)
-    const elapsedWork = workingMs(q, qTasks, firstPlannedAt, now)
-    if (base.highMs > 0 && elapsedWork + est.middleMs > base.highMs) {
-      for (let i = evs.length - 1; i >= 0; i--) {
-        const e = evs[i]!
-        if (e.at < firstPlannedAt) break
-        const label = longerCauseFromEvent(e, firstPlannedAt)
-        if (label) return label
-      }
-      if (!q.anyway && q.behind?.length && est.waitsForMs) return "Takes longer: it waits for another quest"
-      if (q.wants) return "Takes longer: a model reached its limit"
-      return "Takes longer: this step takes more time than usual"
-    }
-  }
-
-  return undefined
 }
 
 /**
@@ -274,8 +184,7 @@ export function eta(
     target,
     version,
   })
-  // Up to the last thing that happened, which may be a moment after the cut clock.
-  const longer = detectLonger(q, qTasks, forecast, est, Math.max(now, lastHappened(q, qTasks, now)))
+  const longer = detectLonger(q, qTasks, forecast, est, now, issued)
 
   return {
     known: true,
