@@ -10,17 +10,11 @@ export function carriesRepairBudget(t: KeptTask): boolean {
     parked?.thread === r.thread && !parked.verifyTerminal && !parked.unsentRepair
 }
 
-export function pickupBudgetSpent(t: KeptTask, key: string, count: number): boolean {
-  const claim = t.providerRecovery as (KeptTask["providerRecovery"] & { failedRepair?: string }) | undefined
+export function pickupBudgetSpent(t: KeptTask, _key: string, count: number): boolean {
+  const claim = t.providerRecovery
   const prior = claim?.attempts ?? 0
   if (![count, prior].every(n => Number.isSafeInteger(n) && n >= 0)) return true
-  if (count + prior < 3) return false
-  if (count + prior > 3 || claim?.phase !== "waiting" || !claim.token) return true
-  if (!count) return false
-  // An old-key charge predates the reservation. A failed pickup or negative
-  // lookup writes the current key, consuming the slot even across restart.
-  return !(prior > 0 && t.workerRepairs?.key !== key && carriesRepairBudget(t) &&
-    claim.failedRepair && claim.saved && claim.runId && claim.saved === t.failedRepair?.saved && claim.runId === t.failedRepair?.runId &&
-    claim.server === t.run?.server && claim.branch === t.run?.branch &&
-    claim.thread === t.run?.thread && claim.started === t.run?.started && !claim.stop)
+  // Carried pickup charges spend the same budget even when resume changes the key.
+  // Only a provider-only reservation can still use its pending third dispatch.
+  return count + prior >= 3 && (count > 0 || prior > 3 || claim?.phase !== "waiting" || !claim.token)
 }

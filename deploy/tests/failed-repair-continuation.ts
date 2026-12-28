@@ -216,13 +216,9 @@ const claim = t.providerRecovery
 const previous = readFileSync(home + "/prior", "utf8")
 assert.notEqual(previous, attemptKey(q, t))
 if (phase === "priorBudget") {
-  // Two prior charges still allow the already reserved third attempt.
+  // Resume changes the key, but the two earlier charges and this claim still total three.
   assert.equal(claim?.attempts, 1)
-  const reserved = { ...t, workerRepairs: { key: previous, count: 2 } }
-  assert.equal(workerRepairs(q, reserved), 2, "Multi-turn resume lost the two prior charges")
-  assert.equal(pickupHold(q, reserved), undefined, "The reserved third attempt is still available")
-  // With all three spent before resume, no new reservation may be made.
-  save("task", { ...t, providerRecovery: undefined, workerRepairs: { key: previous, count: 3 } } as KeptTask)
+  save("task", { ...t, workerRepairs: { key: previous, count: 2 } } as KeptTask)
 }
 if (phase === "staleClaim") save("task", { ...t, providerRecovery: { ...claim!, token: undefined } } as KeptTask)
 if (phase === "legacy") save("task", { ...t, failedRepair: undefined, repairEvidence: undefined,
@@ -288,8 +284,10 @@ await Promise.all(Array.from({ length: 4 }, () => taskStep(q.id, id)))
 if (["claim", "publish", "lost"].includes(phase))
   assert.fail(read().providerRecovery?.why || taskWaits.get(id)?.wait || "Did not reach " + phase)
 if (phase === "priorBudget") {
-  assert.ok(priorHold && priorHold.owner, "Three prior charges must block a fourth attempt")
-  assert.equal(read().providerRecovery, undefined)
+  assert.equal(workerRepairs(q, read()), 2, "Multi-turn resume lost the two prior charges")
+  assert.ok(priorHold && priorHold.owner, "Two pickup charges plus one provider attempt must block dispatch")
+  assert.deepEqual(read().providerRecovery, claim)
+  assert.equal(inventories, 0)
 }
 if (phase === "inventory") assert.ok(inventories >= 2)
 if (phase === "absent" || phase === "adopt") assert.ok(probes > 0)
