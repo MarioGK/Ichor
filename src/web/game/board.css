@@ -739,6 +739,28 @@
   color: var(--silver);
 }
 
+.gb-row-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) var(--space-2);
+  min-width: 0;
+}
+
+.gb-row-recovery-link {
+  min-height: var(--tap);
+  min-width: var(--tap);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.gb-row-recovery-link .gk-btn-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* Thin progress line pinned neatly across the bottom of the compact row */
 .gb-row-bar {
   align-self: end;
