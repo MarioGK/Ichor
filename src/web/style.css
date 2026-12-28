@@ -595,7 +595,7 @@ button.send:enabled { color: var(--bright) }
 
 @media (max-width: 759px) {
   .app, .app:not([data-page=chat]), .app[data-view=quest] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto }
-  .rail, .app > main { display: none }
+  .rail, .app > main { display: none; overflow: hidden }
   [data-view=menu] .rail { display: flex; border: 0 }
   [data-view=chat] > main, [data-view=page] > main, [data-view=quest] > main { display: flex }
   .app > .center { grid-column: auto }

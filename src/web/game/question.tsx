@@ -82,23 +82,81 @@ const partDraftStore = new Map<string, Record<number, string>>()
 
 const DRAFT_PREFIX = "ichor:qdraft:"
 const PARTS_PREFIX = "ichor:qparts:"
+// Strict per-(person, project, quest, question) localStorage keys survive mobile tab eviction
+// without leaking across accounts or quests.
+const scopedLocalKey = new Map<string, string>()
 
-function readStorage(key: string): string | undefined {
+function localKeyFor(prefix: string, questionId: string): string {
+  return prefix + (scopedLocalKey.get(questionId) ?? questionId)
+}
+
+function readOne(store: Storage | undefined, key: string): string | undefined {
   try {
-    if (typeof sessionStorage === "undefined") return undefined
-    const v = sessionStorage.getItem(key)
+    if (!store) return undefined
+    const v = store.getItem(key)
     return v === null ? undefined : v
   } catch {
     return undefined
   }
 }
 
-function writeStorage(key: string, val: string | undefined) {
+function writeOne(store: Storage | undefined, key: string, val: string | undefined) {
   try {
-    if (typeof sessionStorage === "undefined") return
-    if (val === undefined || val === "") sessionStorage.removeItem(key)
-    else sessionStorage.setItem(key, val)
+    if (!store) return
+    if (val === undefined || val === "") store.removeItem(key)
+    else store.setItem(key, val)
   } catch {}
+}
+
+function safeLocalStorage(): Storage | undefined {
+  try { return typeof localStorage === "undefined" ? undefined : localStorage } catch { return undefined }
+}
+
+function safeSessionStorage(): Storage | undefined {
+  try { return typeof sessionStorage === "undefined" ? undefined : sessionStorage } catch { return undefined }
+}
+
+function splitKey(key: string): { prefix: string; id: string } {
+  if (key.startsWith(DRAFT_PREFIX)) return { prefix: DRAFT_PREFIX, id: key.slice(DRAFT_PREFIX.length) }
+  if (key.startsWith(PARTS_PREFIX)) return { prefix: PARTS_PREFIX, id: key.slice(PARTS_PREFIX.length) }
+  if (key.startsWith(PICKS_PREFIX)) return { prefix: PICKS_PREFIX, id: key.slice(PICKS_PREFIX.length) }
+  return { prefix: "", id: key }
+}
+
+function readStorage(key: string): string | undefined {
+  const { prefix, id } = splitKey(key)
+  const local = safeLocalStorage()
+  const session = safeSessionStorage()
+  if (prefix) {
+    const lk = localKeyFor(prefix, id)
+    // Prefer scoped localStorage so drafts survive tab eviction, falling back to sessionStorage.
+    if (scopedLocalKey.has(id)) {
+      const scoped = readOne(local, lk)
+      if (scoped !== undefined) return scoped
+      return readOne(session, key)
+    }
+    const fromSession = readOne(session, key)
+    if (fromSession !== undefined) return fromSession
+    return readOne(local, lk)
+  }
+  return readOne(local, key) ?? readOne(session, key)
+}
+
+function writeStorage(key: string, val: string | undefined) {
+  const { prefix, id } = splitKey(key)
+  const local = safeLocalStorage()
+  const session = safeSessionStorage()
+  if (prefix) {
+    const lk = localKeyFor(prefix, id)
+    // Only write unscoped keys when deleting, or when the caller explicitly owns a scoped key.
+    if (scopedLocalKey.has(id) || val === undefined || val === "") {
+      writeOne(local, lk, val)
+    }
+    writeOne(session, key, val)
+    return
+  }
+  writeOne(local, key, val)
+  writeOne(session, key, val)
 }
 
 function clearDraftTexts(questionId: string) {
@@ -332,6 +390,10 @@ export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps)
   if (me?.role === "guest" && props.owner !== false) return null
   if (props.quest && me?.role === "member" && (!project?.projectOwner || !props.quest.may)) return null
   const draftId = questionDraftKey(props.question.id, me?.id)
+  if (me?.id) {
+    const scope = JSON.stringify([me.id, props.quest?.project ?? props.project ?? "", props.quest?.id ?? "", props.question.id])
+    scopedLocalKey.set(draftId, scope)
+  }
   return <AnswerCard key={draftId} {...props} draftId={draftId} person={me?.id} />
 })
 

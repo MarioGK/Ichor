@@ -13,6 +13,7 @@ import { savedFilm } from "./film-refresh.ts"
 import { getLoadedUpload, loadFilm, loadPhoto, loadUpload } from "./media-chunks.ts"
 import { parseKind, type Target } from "./outbox.ts"
 import { sniffPhoto } from "./photo-sniff.ts"
+import { isConstrainedNetwork } from "./rtt.ts"
 import { tooLargeMessage } from "./upload-limits.ts"
 import type { Uploaded, UploadState, UploadTarget } from "./upload.ts"
 import { clearLargeAudioHearing, needsBrowserWords, transcribeLargeAudio } from "./voice-message.tsx"
@@ -491,10 +492,11 @@ export function startAttach(args: RunAttachArgs): () => void {
       let timedOut = false
       const onParentAbort = () => filmDeadline.abort()
       ac.signal.addEventListener("abort", onParentAbort, { once: true })
+      const deadlineMs = isConstrainedNetwork() ? 120_000 : CLIENT_FILM_DEADLINE_MS
       const deadlineTimer = setTimeout(() => {
         timedOut = true
         filmDeadline.abort()
-      }, CLIENT_FILM_DEADLINE_MS)
+      }, deadlineMs)
 
       try {
         finalMedia = await filmMod.sendFilm(media.id, preparedFilm, filmDeadline.signal, step => {
