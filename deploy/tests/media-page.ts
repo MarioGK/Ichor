@@ -261,6 +261,25 @@ async function clearDraft(page: Page) {
   await setDraft(page, "")
 }
 
+async function waitForPictureTarget(page: Page, selector: string) {
+  // Draft and tray changes resize the chat after React commits. Scroll the lazy
+  // image into view and wait for a stable touch target before sending a real tap.
+  await page.waitFor(`(async () => {
+    const button = document.querySelector(${JSON.stringify(selector)})
+    if (!button || document.querySelector(".app > main")?.getAnimations().length) return false
+    button.scrollIntoView({ block: "center", behavior: "instant" })
+    const frame = () => new Promise(requestAnimationFrame)
+    await frame()
+    const before = button.getBoundingClientRect()
+    await frame()
+    const after = button.getBoundingClientRect()
+    const img = button.querySelector("img")
+    return button.isConnected && img?.complete && img.naturalWidth > 0 &&
+      before.x === after.x && before.y === after.y && before.width === after.width && before.height === after.height &&
+      button.contains(document.elementFromPoint(after.x + after.width / 2, after.y + after.height / 2))
+  })()`, { label: `${selector} visible and still` })
+}
+
 async function openQuestPicture(page: Page, quest: Quest, selector: string) {
   const path = selector === plateShot ? `quest/${quest.id}/proof` : "chat"
   const hash = `#w/${quest.project}/${path}`
@@ -275,22 +294,7 @@ async function openQuestPicture(page: Page, quest: Quest, selector: string) {
   const shot = quest.shots![0]!
   await page.waitFor(`document.querySelector(${JSON.stringify(selector + " img")})?.getAttribute("src") === "/media/${shot.id}"`,
     { label: `${hash} shows ${shot.id} in ${selector}` })
-  // Draft and tray changes resize the chat after React commits. Scroll the lazy
-  // image into view and wait for a stable touch target before sending a real tap.
-  await page.waitFor(`(async () => {
-    const button = document.querySelector(${JSON.stringify(selector)})
-    if (!button) return false
-    button.scrollIntoView({ block: "center", behavior: "instant" })
-    const frame = () => new Promise(requestAnimationFrame)
-    await frame()
-    const before = button.getBoundingClientRect()
-    await frame()
-    const after = button.getBoundingClientRect()
-    const img = button.querySelector("img")
-    return button.isConnected && img?.complete && img.naturalWidth > 0 &&
-      before.x === after.x && before.y === after.y && before.width === after.width && before.height === after.height &&
-      button.contains(document.elementFromPoint(after.x + after.width / 2, after.y + after.height / 2))
-  })()`, { label: `${hash} ${shot.id} visible and still` })
+  await waitForPictureTarget(page, selector)
   await clickCenter(page, selector, { touch: true })
   await page.waitFor(`document.querySelector(".pic-dialog[open] .pic-photo")?.getAttribute("src") === "/media/${shot.id}"`,
     { label: `${hash} picture ready` })
@@ -347,7 +351,13 @@ async function checkQuestMark(page: Page, server: IchorServer, quest: Quest, sel
     document.querySelectorAll(".tray li").length === 1 && !!document.querySelector('.tray li[data-state="ready"][data-media-id]')`,
     { timeout: 12_000, label: `${selector} uploaded one copy to ${chat}` })
   const id = await page.eval<string>(`document.querySelector(".tray li").dataset.mediaId`)
-  const copy = media().find(m => m.id === id)
+  // The upload response can reach the tray before the asynchronous document write.
+  const deadline = Date.now() + 5000
+  let copy = media().find(m => m.id === id)
+  while (!copy && Date.now() < deadline) {
+    await Bun.sleep(25)
+    copy = media().find(m => m.id === id)
+  }
   need(copy && !before.has(id) && copy.project === quest.project && copy.name.includes("-marked"),
     `${selector} wrong marked copy: ${JSON.stringify(copy)}`)
   const bytes = (key: string) => storedBytes(server, key)
@@ -1273,6 +1283,7 @@ async function main() {
       ta.dispatchEvent(new Event("input", { bubbles: true }));
     })()`)
 
+    await waitForPictureTarget(stallPage, 'button.shot[aria-label="Open dashboard.png"]')
     // Pause every /chunk-*.js request (never continue or fail); ?retry=N does not match *chunk-*.js so Try again bypasses the stall.
     await Promise.all([
       lazyPage.cdp("Fetch.enable", { patterns: [{ urlPattern: "*chunk-*.js" }] }),

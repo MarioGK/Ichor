@@ -25,7 +25,7 @@ export type Server = {
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
-  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; /** Retain an older disk after an owner-requested backup until normal expiry. */ recovered?: boolean; /** Owner wake for parked work only. */ recoveryUntil?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** The image it was made from. */ from?: string; /** When each model answered there, by its name without the level; 0 when it did not. */ answers?: Record<string, number>; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean; /** The tests that run there now. */ job?: string; /** One beside another: smaller, because that does more work for the money. */ more?: boolean; /** Hardly used, so it takes nothing new and sleeps when it is done. */ drain?: boolean; /** How full its cores were while it was awake, from 0 to 1, today and in the last minutes, the tests it ran today and what it cost today. */ used?: { today: number; now?: number; tests: number; usd: number }; /** Whether it is in the owner's own network since its last start: its address there, or why not. */ net?: { ip?: string; why?: string; at: number } }
+  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; /** Retain an older disk after an owner-requested backup until normal expiry. */ recovered?: boolean; /** Owner wake for parked work only. */ recoveryUntil?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** The image it was made from. */ from?: string; /** When each model answered there, by its name without the level; 0 when it did not. */ answers?: Record<string, number>; /** Earliest automatic retry for models that did not answer. */ modelRetryAt?: Record<string, number>; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean; /** The tests that run there now. */ job?: string; /** One beside another: smaller, because that does more work for the money. */ more?: boolean; /** Hardly used, so it takes nothing new and sleeps when it is done. */ drain?: boolean; /** How full its cores were while it was awake, from 0 to 1, today and in the last minutes, the tests it ran today and what it cost today. */ used?: { today: number; now?: number; tests: number; usd: number }; /** Whether it is in the owner's own network since its last start: its address there, or why not. */ net?: { ip?: string; why?: string; at: number } }
   /** Owner's own quiet threads on this server: off when missing. */
   quietThreads?: { on: boolean; days: number }
   /** The small Ichor agent running on this machine. */
@@ -648,6 +648,7 @@ export type Happened = {
   server?: string
   model?: string
   cause?: FailCause | WaitCause | StuckCause
+  repairSource?: "judge" | "check" | "merge" | "live"
   step?: StepKind
   from?: MergeFrom
   why?: string
@@ -817,7 +818,7 @@ export type Quest = {
   clock?: import("./clock.ts").Clock
   /** What did not fit into the hour, and the quest that does it next. */
   rest?: { quest?: number; what: string[] }
-  /** Optional campaign grouping this quest into a vein on the Blood Atlas. */
+  /** Optional campaign grouping related quests. */
   campaign?: { id: string; name: string; order: number }
   title: string
   goal: string

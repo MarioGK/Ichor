@@ -3,16 +3,13 @@ import { sameGitObjectFormat } from "./git-object-format.ts"
 import type { Wait } from "./models.ts"
 import { independentTypecheck } from "./proving.ts"
 import { takeAgain } from "./shop.ts"
-import { ichorRepo, repoKey } from "./suggest.ts"
+import { needsIchorTypecheck } from "./ichor-repo.ts"
+export { needsIchorTypecheck }
 import type { Project, Proof, ProofRun, Server } from "./types.ts"
 
 export const ICHOR_TSC_ID = "ichor-tsc"
 const command = "bun x tsc --noEmit"
 export { sameGitObjectFormat }
-
-export function needsIchorTypecheck(p: Project): boolean {
-  return !!repoKey(p.url) && repoKey(p.url) === repoKey(ichorRepo())
-}
 
 // Resolve extends, files, include and exclude with the installed compiler. A successful
 // invocation with a narrowed root program cannot establish full coverage.

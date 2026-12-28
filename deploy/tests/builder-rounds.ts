@@ -175,6 +175,49 @@ try {
   assert.deepEqual(starts, ["24-1"])
   console.log("Quest 24 started while Quest 23 recovered its original builder without a duplicate.")
 
+  // A fresh quest still needs admission after a restart. Recovery must not
+  // reserve the free slot before the builder round can give it to that quest.
+  spyOn(t3, "findWorkerStart").mockResolvedValue(undefined)
+  for (const count of [1, 2]) {
+    reset(1)
+    add(25, count)
+    add(26, 1, { began: undefined })
+    add(27, 1, { began: undefined })
+    const saved = get("quest", "25")!, pending = get("task", "25-1")!
+    change(pending.id, { workerStart: {
+      key: attemptKey(saved, pending), token: "awaiting", title: t3.titles.party(saved, pending),
+      server: "worker", model, branch: "ichor/q25-1", base: "origin/ichor/q25", had: 0,
+    } })
+    busy.add("god p")
+    for (let i = 0; i < 3; i++) {
+      tick()
+      await settle()
+    }
+    busy.delete("god p")
+    console.log("Free slot during recovery, tasks on Q25:", count, "starts:", starts)
+    assert.deepEqual(starts, ["26-1"])
+    assert.equal((get("task", pending.id) as KeptTask).workerStart?.token, "awaiting")
+    assert.equal((get("quest", "27") as Kept).began, undefined)
+  }
+
+  reset(1)
+  save("project", { ...p, id: "peer" })
+  add(28, 1)
+  change("28-1", { role: "repair", merge: {} })
+  add(29, 1, { began: undefined, project: "peer" })
+  busy.add("god p")
+  busy.add("god peer")
+  for (let i = 0; i < 3; i++) {
+    tick()
+    await settle()
+  }
+  busy.delete("god p")
+  busy.delete("god peer")
+  console.log("Single worker, first project blocked:", get("quest", "28")?.wait?.key, "starts:", starts)
+  assert.equal(get("quest", "28")?.wait?.owner, true)
+  assert.deepEqual(starts, ["29-1"])
+  assert.equal(get("task", "28-1")?.state, "waiting")
+
   const path = "../../src/engine/builder-rounds.ts"
   const { builderRounds } = await import(path)
   assert.deepEqual(builderRounds([

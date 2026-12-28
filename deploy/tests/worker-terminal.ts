@@ -85,7 +85,12 @@ try {
   })
   save("task", t)
   resetTaskForRetry(t, { parkWork: true })
-  const step = () => taskStep(q.id, t.id)
+  const step = () => {
+    // Simulate the active worker reporting its load even when Git and the T3 probes take over a minute.
+    const host = get("server", asleep ? "awake" : s.id)
+    if (host?.on && host.load) save("server", { ...host, load: { ...host.load, at: Date.now() } })
+    return taskStep(q.id, t.id)
+  }
   const restart = () => save("task", JSON.parse(JSON.stringify(part())))
   const waiting = async () => {
     await step()
@@ -215,7 +220,8 @@ try {
   assert.ok(correct.success, correct.stderr.toString())
   assert.equal(execFileSync("git", ["-C", home + "/remote", "show", "retry-parked:edit"], { encoding: "utf8" }), "keep me")
   const queued = part()
-  save("server", { ...s, id: "awake", ssh: "awake.invalid" })
+  // Reproduce the stale initial reading from a 97.5-second suite run without sleeping.
+  save("server", { ...s, load: { ...s.load!, at: Date.now() - 97_500 }, id: "awake", ssh: "awake.invalid" })
   const { reconcileWriter } = await import("../../src/engine/worker-ownership.ts")
   unexpected = true
   assert.equal((await reconcileWriter(p, q, queued, "inspect")).state, "blocked", "same thread on the wrong server")
