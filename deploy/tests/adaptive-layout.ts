@@ -958,6 +958,7 @@ async function measureCase(
       await tapElement(page, btnExpr(firstLabel), { scrollCenter: false })
 
       // Check reachability of Send from top WITHOUT calling scrollIntoView on Send!
+      await waitSettled(page)
       const topCheck = await page.eval<{
         present: boolean
         usesDataQuestionActions: boolean
@@ -1695,8 +1696,27 @@ async function runEngine(
             [1440, 900, false],
           ]
           for (const [w, h, mobile] of resizePlan) {
+            if (engine === "webkit" && mobile) {
+              // WPE can retain the previous visual viewport across mobile resizes.
+              await page.setViewport(w, h, "dark", false, false)
+              await waitSettled(page)
+            }
             await page.setViewport(w, h, "dark", false, mobile)
             await waitSettled(page)
+            if (engine === "webkit" && w === 360) {
+              const metrics = await page.eval<number[]>(`[
+                innerWidth, innerHeight, visualViewport.width, visualViewport.height,
+                document.documentElement.scrollWidth, document.documentElement.clientWidth
+              ]`)
+              console.log("WebKit live resize 390×844 → 360×740", JSON.stringify(metrics))
+              if (JSON.stringify(metrics) !== JSON.stringify([w, h, w, h, w, w])) {
+                failures.push({
+                  scope: `${engine}/live-resize/${w}px`,
+                  rule: "resize-viewport",
+                  detail: `expected [360,740,360,740,360,360], got ${JSON.stringify(metrics)}`,
+                })
+              }
+            }
             const s = await page.eval<RawSample>(buildSampleExpr(rootExpr, spec))
             if (s.selectedCount !== 1 || !await page.eval(`(${picked}).getAttribute('aria-pressed') === 'true'`)) {
               failures.push({
