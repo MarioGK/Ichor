@@ -31,10 +31,10 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
   // ── 16 Core Subjects ───────────────────────────────────────────────────────
   map: {
     name: "map",
-    meaning: "A folded war-atlas for the Blood Atlas, page navigation, layout, and routes.",
-    useWhen: "The quest shapes the Blood Atlas, start page, board layout, or overall navigation.",
+    meaning: "A page with a sidebar for navigation, layout, and routes.",
+    useWhen: "The quest shapes the start page, board layout, or overall navigation.",
     avoidWhen: "The quest is about one phone control (use slate) or a single text label (use scroll).",
-    near: ["atlas", "blood atlas", "board", "layout", "navigation", "start page", "quest ui", "mapa", "navegacao", "pagina inicial", "karte", "startseite", "ubersicht"],
+    near: ["board", "layout", "navigation", "start page", "quest ui", "mapa", "navegacao", "pagina inicial", "karte", "startseite", "ubersicht"],
   },
   voice: {
     name: "voice",
@@ -103,7 +103,7 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
     name: "slate",
     meaning: "A forged obsidian handheld scrying-slate for phones, mobile screens, touch, and buttons.",
     useWhen: "The quest targets mobile ergonomics, phone tests, viewport fit, Safari iOS, or touch buttons.",
-    avoidWhen: "The quest reshapes the whole desktop Blood Atlas (use map).",
+    avoidWhen: "The quest reshapes the whole desktop layout (use map).",
     near: ["phone", "mobile", "touch", "ios", "safari", "viewport", "button", "celular", "telefone", "movel", "tela", "botao", "handy", "mobil", "telefon", "bildschirm"],
   },
   eye: {
@@ -240,7 +240,7 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
     name: "grid",
     meaning: "Four chamfered steel tiles for dashboards, tables, galleries, and multi-column layouts.",
     useWhen: "The quest builds or fixes grids, tables, card galleries, or column alignment.",
-    avoidWhen: "The quest is the radial Blood Atlas graph (use map).",
+    avoidWhen: "The quest changes the overall page layout (use map).",
     near: ["grid", "table", "dashboard", "columns", "gallery", "grade", "tabela", "painel", "raster", "tabelle"],
   },
   window: {
@@ -585,7 +585,7 @@ export const SUBJECT_CATALOGUE: Record<SubjectId, PieceEntry<SubjectId>> = {
     name: "compass",
     meaning: "A beveled compass ring with tilted needle for orientation, discovery, and smart defaults.",
     useWhen: "The quest guides new users, adds smart discovery, or picks sensible defaults.",
-    avoidWhen: "The quest draws the Blood Atlas map itself (use map).",
+    avoidWhen: "The quest changes page navigation (use map).",
     near: ["compass", "discover", "orientation", "defaults", "bussola", "descobrir", "kompass", "orientierung"],
   },
   road: {
@@ -732,13 +732,13 @@ export const GROUND_CATALOGUE: Record<GroundId, PieceEntry<GroundId>> = {
   crest: {
     name: "crest",
     meaning: "A sovereign winged citadel honour-crest for flagship, milestone, or identity-defining quests.",
-    useWhen: "The quest transforms Ichor's visual identity, Blood Atlas start page, or core game experience.",
+    useWhen: "The quest transforms Ichor's visual identity, start page, or core game experience.",
     avoidWhen: "The quest is routine maintenance or a narrow single-part fix.",
-    near: ["blood atlas", "start page", "flagship", "milestone", "replace all", "quest ui", "identidade", "marco", "hauptseite", "meilenstein"],
+    near: ["start page", "flagship", "milestone", "replace all", "quest ui", "identidade", "marco", "hauptseite", "meilenstein"],
   },
   diamond: {
     name: "diamond",
-    meaning: "A Blood Atlas four-point lozenge for research spikes, audits, and investigative reviews.",
+    meaning: "A four-point lozenge for research spikes, audits, and investigative reviews.",
     useWhen: "The quest reviews history, investigates performance, audits behavior, or produces reports.",
     avoidWhen: "The quest ships permanent user-facing UI features (use shield or crest).",
     near: ["review", "audit", "investigate", "research", "spike", "report", "revisao", "auditoria", "pesquisa", "analyse", "untersuchung"],
@@ -1033,7 +1033,7 @@ export function chooseFor(title: string, goal = ""): AutoChoice | "none" {
     }
   }
 
-  // Ground: strong explicit cue wins (e.g., "one small quest" -> tile, "Blood Atlas" -> crest), else infer cleanly by domain
+  // Ground: strong explicit cue wins (e.g., "one small quest" -> tile, "flagship" -> crest), else infer cleanly by domain
   let ground: GroundId = "shield"
   let groundTerms: string[] = []
   const topGnd = gndScores[0]
@@ -1063,7 +1063,7 @@ export const LEADER_CATALOGUE = [
   "QUEST SIGIL = subject + act + ground (exact names). State is drawn by Ichor.",
   "",
   `SUBJECTS (${SUBJECT_IDS.length}):`,
-  "Pages: map(atlas) slate(phone) grid(table) window(modal) panel(sidebar) tab card cursor",
+  "Pages: map(layout) slate(phone) grid(table) window(modal) panel(sidebar) tab card cursor",
   "Words: scroll(prompt/copy) quill(questions) book(docs) tag tally(todo) chronicle(history) thread(chat) sign(hints)",
   "Sound: voice(stt) bell(notify) chime(sfx) ear horn(announce) drum(pulse) mute wave(audio)",
   "Visual: eye mirror(truth/diff) canvas(draw) mask(avatar) banner(logo) prism(theme) film(video) frame(screenshot)",

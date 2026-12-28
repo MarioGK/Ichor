@@ -18,6 +18,7 @@ type Slot = {
   busy: boolean
   failures: number
   due: number
+  verifyAt?: number
   split?: symbol
   after?: Slot[]
   changed?: boolean
@@ -138,7 +139,7 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
   // Only arm one alarm, and reconsider it on every arrival and completion.
   function due(slot: Slot) {
     if (slot.after?.some(s => slots.get(s.current.key) === s)) return Infinity
-    return slot.failures ? Math.max(slot.due, retryReadsAt) : slot.due
+    return slot.failures ? Math.max(slot.verifyAt ?? slot.due, retryReadsAt) : slot.due
   }
   function schedule() {
     if (!io) return
@@ -207,11 +208,14 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
 
   async function run(batch: Slot[]) {
     const rows = batch.map(slot => slot.current)
-    const slot = batch[0]!, row = rows[0]!
+    const slot = batch[0]!
     let guard: string | null | undefined
     if (slot.failures) {
       slot.changed = false
-      const result = await io!.read(row).catch(() => ({ error: unknown }))
+      const early = time.now() < slot.due
+      slot.verifyAt = undefined
+      const requested = rows[0]!
+      const result = await io!.read(requested).catch(() => ({ error: unknown }))
       if ("error" in result) {
         defer(slot, result.error)
         if ((result.error.status ?? 500) >= 500 || result.error.status === 429) {
@@ -221,9 +225,19 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
         }
         return
       }
-      if (slot.current !== row || slot.changed) { slot.due = time.now() + 15; return }
+      // A recovery read checks the remote document, so local edits can
+      // share it. Recheck deletes and any overlapping remote change.
+      const row = slot.current
+      if (slot.changed || (row !== requested && (row.json === null || requested.json === null))) {
+        slot.due = Math.max(slot.due, time.now() + 15)
+        return
+      }
+      rows[0] = row
       const remote = result.value
       if (matches(row, remote)) return acknowledged(slot, row)
+      // A read before the retry deadline can only confirm. If the original
+      // request may still be in flight, read again at the normal deadline.
+      if (early) return
       // A strictly newer durable revision wins, but cannot acknowledge a
       // local worker intent. Remove the old slot before notifying listeners
       // so that a synchronous save from a listener gets a new slot.
@@ -260,9 +274,13 @@ export function writeQueue(report: (failed: boolean, reason: string, pending: nu
       })
       return
     }
+    // Probe small, ambiguous resets once, using the two existing recovery
+    // lanes. Large batches and rate limits keep the ordinary backoff.
+    const probe = batch.length <= 2 && error.outcomeUnknown && !error.retryAfterSeconds && failureClass(error) === "network_reset"
     batch.forEach((s, i) => {
       if (error.outcomeUnknown || error.kind !== "http" || (error.status ?? 0) >= 500) s.uncertain = rows[i]
       defer(s, error)
+      if (probe && s.failures === 1 && s.current === rows[i]) s.verifyAt = time.now() + 30
     })
   }
 

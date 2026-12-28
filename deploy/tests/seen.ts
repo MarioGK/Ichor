@@ -43,27 +43,23 @@ function eq<T>(actual: T, expected: T, what: string) {
   }
 }
 
-// Arrival follows message identities, including messages folded inside a quest row.
+// Only an explicit submission in the mounted composer can resume following.
 async function checkArrivals() {
-  const arrivals = await import("../../src/web/game/chat/arrivals.ts").catch(() => null)
-  if (!arrivals) throw new Error("chat arrival rule module is missing")
-  const check = arrivals.chatArrivals()
-  const a = { id: "a", at: 100 }
-  const old = { id: "old", at: 20 }
-  const grouped = { id: "grouped", at: 100, quest: "q" }
-  const sent = { id: "sent", at: 200 }
-  const saved = { id: "saved", at: 300 }
-  const streamFor = (id: string) => id === saved.id ? "run" : undefined
-  eq(check([a], 100, [], streamFor), false, "opening snapshot is the baseline")
-  eq(check([old, a], 20, [], streamFor), false, "older history preserves reading")
-  eq(check([old, { ...a, at: 110 }], 20, [], streamFor), false, "existing message update preserves reading")
-  eq(check([old, a, grouped], 20, [], streamFor), true, "new grouped message with tied time follows")
-  eq(check([a, grouped, sent], 100, [], streamFor), true, "optimistic send follows")
-  eq(check([a, grouped], 100, [], streamFor), false, "outbox fallback preserves reading")
-  eq(check([a, grouped, sent, old], 20, [], streamFor), false, "confirmation and replay preserve reading")
-  eq(check([a], 100, ["run"], streamFor), true, "first streamed piece follows")
-  eq(check([a], 100, ["run"], streamFor), false, "more pieces preserve reading")
-  eq(check([a, saved], 100, [], streamFor), false, "stream completion preserves reading")
+  const { localChatSend, onLocalChatSend } = await import("../../src/web/game/chat/arrivals.ts")
+  let resumes = 0
+  const off = onLocalChatSend("p", () => resumes++)
+  localChatSend("other")
+  eq(resumes, 0, "another chat cannot move this reader")
+  localChatSend("p")
+  eq(resumes, 1, "a deliberate local send resumes following")
+  off()
+  localChatSend("p")
+  eq(resumes, 1, "a closed chat ignores sends")
+
+  const skipped = [{ key: "gap", at: 100 }, { key: "arrival", at: 200 }]
+  const visible = new Set(["arrival"])
+  eq(seenInOrder(skipped, visible, false), undefined, "arrival and replay cannot clear skipped entries")
+  eq(seenInOrder(skipped, visible, true), 200, "deliberate return acknowledges the gap")
 }
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -1093,11 +1089,18 @@ if (!chromeBin) {
       await phone.waitFor(atBottom, "visible return resumes following")
       await phone.eval(`document.querySelector(".chat").scrollTop -= 550`)
       await phone.waitFor(`document.querySelector(".fresh")`, "reading before reconnect")
+      const beforeReplay = await phone.eval<number>(`document.querySelector(".chat").scrollTop`)
       await ichor.stop()
       await phone.waitFor(`document.querySelector(".say .note")?.textContent?.includes("No connection")`, "disconnected while browsing")
       await ichor.restart()
       await phone.eval(`window.dispatchEvent(new Event("online"))`)
-      await phone.waitFor(atBottom, "reconnect hello returns to end without a new message")
+      await phone.waitFor(`document.querySelector(".say textarea:not(:disabled)") &&
+        !document.querySelector(".say .note")?.textContent?.includes("No connection")`, "reconnected while browsing")
+      await Bun.sleep(120)
+      const afterReplay = await phone.eval<number>(`document.querySelector(".chat").scrollTop`)
+      need(Math.abs(afterReplay - beforeReplay) <= 2, `reconnect moved reading position ${beforeReplay} to ${afterReplay}`)
+      eq(await phone.eval<string>(`document.querySelector(".fresh-count")?.textContent`), "24 new", "replay preserves count")
+      console.log("replayed many", { beforeReplay, afterReplay, manyMark, mark: readOwnerMark("w:many") })
       eq(readOwnerMark("w:many"), manyMark, "reconnect leaves skipped entries unread")
       await phone.eval(`document.querySelector(".new-line").scrollIntoView({ block: "center" })`)
       await phone.waitFor(`document.querySelector(".fresh")`, "reader reached divider")
