@@ -1,3 +1,4 @@
+import { policyStore } from "../policies/store.ts"
 import { adminDevice } from "../admin/origin.ts"
 import { projectRole } from "../access.ts"
 import { allow } from "../allow.ts"
@@ -110,7 +111,20 @@ function snapshot(a: Access): Context {
   const result: Context = { ...base, get snapshot() {
     if (!data) {
       const fresh = resolve({ me: actor, project: p?.id, quest: q?.id, audience, socket: a.socket, device: a.device, checkTurn: a.checkTurn })
-      data = freeze(structuredClone(evidence(fresh)))
+      const inputs = structuredClone(evidence(fresh))
+      // Keep the private ledger out of general evidence and serialized snapshots.
+      if (owner && p) Object.defineProperty(inputs, "policyState", { get() {
+        const access = current(result)
+        if (!access.owner || !access.p || access.p.archived) deny()
+        const views = policyStore.inspect(result)
+        return {
+          current: views.map(({ id, revision, status }) => ({ id, revision, status })),
+          effective: views.filter(v => v.status === "active").map(({ id, remaining, nextAllowedAt, expiresAt }) =>
+            ({ id, remaining, nextAllowedAt, expiresAt })),
+          freshness: "fresh", at: Date.now(), evidence: ["Private workspace policy ledger. Limits and evidence still apply."],
+        }
+      } })
+      data = freeze(inputs)
     }
     return data
   } }
@@ -225,7 +239,7 @@ export function reader(c: Context) {
     inspect(e: Entry, target?: string) {
       const fresh = narrow(current(c), e, target)
       if (!permits(fresh, e, target, false)) deny()
-      const result = e.adapter.inspect(snapshot(fresh), target)
+      const result = e.adapter.inspect(e.id.startsWith("control.policy.") ? c : snapshot(fresh), target)
       if (target && e.id === "control.fleet.capacity" && result.at === undefined) {
         return { ...result, at: get("server", target)?.load?.at }
       }

@@ -12,7 +12,7 @@ export function validId(id: unknown): id is string {
 
 // Copy before the first await. Never invoke an accessor, proxy trap or toJSON.
 // Canonical object keys make retries independent of property insertion order.
-export function parseRequest(input: unknown): AdminRequest {
+export function copyAdminInput(input: unknown): unknown {
   let nodes = 4096, remaining = 65536
   function copy(value: unknown, depth: number): unknown {
     requireAdmin(--nodes >= 0 && depth <= 12)
@@ -38,7 +38,11 @@ export function parseRequest(input: unknown): AdminRequest {
     }
     return Object.freeze(array ? Object.values(out) : Object.fromEntries(Object.keys(out).sort().map(k => [k, out[k]])))
   }
-  const request = copy(input, 0) as AdminRequest
+  return copy(input, 0)
+}
+
+export function parseRequest(input: unknown): AdminRequest {
+  const request = copyAdminInput(input) as AdminRequest
   requireAdmin(request && Object.keys(request).every(k => ["requestId", "changes", "previewId"].includes(k)) &&
     validId(request.requestId) && (request.previewId === undefined || validId(request.previewId)) &&
     Array.isArray(request.changes) && request.changes.length > 0 && request.changes.length <= 32)
