@@ -4,7 +4,8 @@
  * - the rendered page for each state; no button for a guest, a member, an archived workspace or a report
  * - a taken back quest reads "Taken back", never "Stopped" or "Live", also in the history
  * - with Chromium, at 360x640, 390x844 and 1440x900 at once: sizes, nothing covered, no button text cut,
- *   the orders, the kept words
+ *   the orders, the kept words, live preview fetch, cancellation, late responses, stale tokens and slow loads
+ * `--words-only` runs only the non-browser assertions.
  * `--shots DIR` saves pictures.
  */
 import { mkdirSync } from "node:fs"
@@ -15,7 +16,7 @@ import { past } from "../../src/history.ts"
 import { moves } from "../../src/rights.ts"
 import { badge } from "../../src/status.ts"
 import type { Project, Quest, Undo, UndoFound } from "../../src/types.ts"
-import { undoView } from "../../src/undo-words.ts"
+import { undoView, type UndoPreview } from "../../src/undo-words.ts"
 import { questGlance, QuestPageView } from "../../src/web/game/quest.tsx"
 import { TakeBack } from "../../src/web/game/takeback.tsx"
 import { NOW, project as sample } from "../made-up.ts"
@@ -31,7 +32,9 @@ function eq(actual: unknown, expected: unknown, what: string) {
 
 const project: Project = { ...sample, id: "p-tb", name: "Made Up", live: "https://example.invalid/health", archived: undefined }
 
-const found = (over: Partial<UndoFound> = {}): UndoFound => ({ main: "made-up", can: "yes", newer: [], data: "no", payments: "no", ...over })
+type FoundWithPreview = UndoFound & { preview?: UndoPreview }
+const found = (over: Partial<FoundWithPreview> = {}): UndoFound =>
+  ({ main: "made-up", can: "yes", newer: [], data: "no", payments: "no", ...over }) as UndoFound
 const fiveLong = [15, 16, 17, 18, 19].map(n => ({ n, title: `Averyveryverylongnamewithoutanyspaces and then even more words about quest ${n}` }))
 
 const outside = { title: "A change made outside of a quest" }
@@ -56,6 +59,84 @@ const UNDOS: Record<string, Undo | undefined> = {
   trainClash: { state: "asks", at: NOW, found: found({ can: "clash", with: fiveLong.slice(0, 4), newer: [{ n: 21, title: "New colours" }] }) },
   trainUnknown: { state: "asks", at: NOW, found: found({ can: "unknown", with: [{ n: 8, title: "New prices" }, { n: 9, title: "A shorter form" }] }) },
   trainMade: { state: "asks", at: NOW, made: 23, found: found({ can: "clash", with: [{ n: 8, title: "New prices" }] }) },
+  // Evidence-based preview states (appended so earlier quest numbers stay unchanged).
+  previewIsolated: {
+    state: "asks",
+    at: NOW,
+    found: found({
+      preview: {
+        removes: ["The quick filter above the quest board"],
+        stays: [],
+        risks: [],
+        incomplete: false,
+      },
+    }),
+  },
+  previewDependentData: {
+    state: "asks",
+    at: NOW,
+    found: found({
+      newer: [{ n: 25, title: "Annual billing totals" }, { n: 26, title: "Discount coupon field" }, outside],
+      more: 2,
+      data: "yes",
+      payments: "yes",
+      preview: {
+        removes: ["The new price banner on the checkout page", "The discount summary line in the receipt"],
+        stays: [{ n: 24, title: "Mobile receipt layout" }],
+        risks: [
+          { n: 25, title: "Annual billing totals", reason: "builds" },
+          { n: 26, title: "Discount coupon field", reason: "overlap" },
+          { title: "A change made outside of a quest", reason: "outside" },
+        ],
+        incomplete: false,
+      },
+    }),
+  },
+  previewInseparable: {
+    state: "asks",
+    at: NOW,
+    found: found({
+      can: "clash",
+      with: [{ n: 27, title: "Keyboard shortcuts" }, { n: 28, title: "Saved filters" }],
+      newer: [{ n: 29, title: "Header spacing polish" }],
+      preview: {
+        removes: ["The shared search header"],
+        stays: [{ n: 27, title: "Keyboard shortcuts" }, { n: 28, title: "Saved filters" }],
+        risks: [{ n: 29, title: "Header spacing polish", reason: "overlap" }],
+        incomplete: false,
+      },
+    }),
+  },
+  previewUnknown: {
+    state: "asks",
+    at: NOW,
+    found: found({
+      can: "unknown",
+      data: "unsure",
+      payments: "unsure",
+      preview: {
+        removes: [],
+        stays: [],
+        risks: [],
+        incomplete: true,
+      },
+    }),
+  },
+  previewIncomplete: {
+    state: "asks",
+    at: NOW,
+    found: found({
+      can: "yes",
+      data: "unsure",
+      payments: "no",
+      preview: {
+        removes: ["The new filter toggle"],
+        stays: [],
+        risks: [],
+        incomplete: true,
+      },
+    }),
+  },
 }
 const NAMES = Object.keys(UNDOS)
 
@@ -144,10 +225,65 @@ const questOf = (name: string): Quest => {
   }, "train, a quest was made")
   need(view("trainClash").lines[0]!.length < 300, "long names of the others are cut")
 
+  // Evidence-based preview words, uncertainty, inseparable quests and blocked actions.
+  const iso = view("previewIsolated")
+  eq(iso.sections?.map(s => s.heading), ["Behavior lost", "Work retained", "Possible breakage", "Irreversible stored changes"], "previewIsolated headings")
+  eq(iso.sections?.[0]?.items, ["The quick filter above the quest board"], "previewIsolated removes")
+  need(iso.sections?.[2]?.note?.includes("does not rule out other effects"), "previewIsolated never promises zero risk")
+  need(iso.sections?.[3]?.items.some(l => l.includes("would not be reversed")), "previewIsolated notes irreversible stored data")
+  eq(iso.warns, [], "previewIsolated warns")
+  eq(iso.yes, "Take it back", "previewIsolated yes label")
+  eq(iso.no, "Keep it live", "previewIsolated no label")
+
+  const dep = view("previewDependentData")
+  eq(dep.sections?.map(s => s.heading), ["Behavior lost", "Work retained", "Possible breakage", "Irreversible stored changes"], "previewDependentData headings")
+  eq(dep.sections?.[0]?.items.length, 2, "previewDependentData removes")
+  eq(dep.sections?.[1]?.items, ["Quest 24 (Mobile receipt layout) stays."], "previewDependentData retained")
+  need(dep.sections?.[2]?.items.some(l => l.includes("Quest 25") && l.includes("builds on this quest")), "previewDependentData builds risk")
+  need(dep.sections?.[2]?.items.some(l => l.includes("Quest 26") && l.includes("may not keep working")), "previewDependentData overlap risk")
+  need(dep.sections?.[2]?.items.some(l => l.includes("A change made outside of a quest") && l.includes("may stop working")), "previewDependentData outside risk")
+  need(dep.sections?.[2]?.items.some(l => l.includes("2 more later changes")), "previewDependentData more count")
+  need(dep.sections?.[2]?.note?.includes("may stop working"), "previewDependentData never promises overlap still works")
+  eq(dep.sections?.[3]?.tone, "bad", "previewDependentData data tone")
+  need(dep.sections?.[3]?.items.some(l => l.includes("does not reverse stored data")), "previewDependentData irreversible data")
+  need(dep.sections?.[3]?.items.some(l => l.includes("Payments already made stay")), "previewDependentData payments")
+  need(dep.warns.filter(w => w.includes("Quest 25") || w.includes("quest 25")).length === 1, "previewDependentData does not duplicate risk warning")
+  eq(dep.yes, "Take it back anyway", "previewDependentData yes label")
+  eq(dep.no, "Keep it live", "previewDependentData no label")
+
+  const insep = view("previewInseparable")
+  eq(insep.title, "It cannot be taken back by itself", "previewInseparable title")
+  need(insep.sections?.[1]?.items.some(l => l.includes("Quest 27") && l.includes("cannot be separated")), "previewInseparable names quest 27")
+  need(insep.sections?.[1]?.items.some(l => l.includes("Quest 28") && l.includes("cannot be separated")), "previewInseparable names quest 28")
+  eq(insep.sections?.[1]?.items.length, 2, "previewInseparable deduplicates mates in retained")
+  eq(insep.sections?.[2]?.tone, "bad", "previewInseparable overlap tone")
+  eq(insep.yes, undefined, "previewInseparable blocks direct yes")
+  eq(insep.make, "Make a quest for it", "previewInseparable keeps follow-up action")
+  eq(insep.no, "Close", "previewInseparable close label")
+
+  const unk = view("previewUnknown")
+  eq(unk.title, "It cannot be taken back by itself", "previewUnknown title")
+  need(unk.sections?.[0]?.note?.includes("could not list"), "previewUnknown missing lost evidence")
+  need(unk.sections?.[1]?.note?.includes("could not confirm"), "previewUnknown missing retained evidence")
+  need(unk.sections?.[2]?.note?.includes("not ruled out"), "previewUnknown refuses to rule out breakage")
+  eq(unk.sections?.[3]?.tone, "you", "previewUnknown data unsure tone")
+  need(unk.warns.some(w => w.includes("could not check everything")), "previewUnknown warns on incomplete")
+  need(unk.warns.some(w => w.includes("not sure whether it changed stored data")), "previewUnknown warns on unsure data")
+  need(unk.warns.some(w => w.includes("not sure whether it touches payments")), "previewUnknown warns on unsure payments")
+  eq(unk.yes, undefined, "previewUnknown blocks direct yes")
+  eq(unk.no, "Close", "previewUnknown close label")
+
+  const inc = view("previewIncomplete")
+  need(inc.sections?.[2]?.note?.includes("not ruled out"), "previewIncomplete never infers no risk")
+  need(inc.warns.some(w => w.includes("could not check everything")), "previewIncomplete warns")
+  eq(inc.yes, "Take it back anyway", "previewIncomplete escalates yes label")
+
   for (const name of NAMES.slice(1)) {
     const v = view(name)
-    const text = [v.title, ...v.lines, ...v.warns, v.yes, v.no, v.repair, v.make].join(" ")
+    const sectionText = (v.sections ?? []).flatMap(s => [s.heading, ...s.items, s.note])
+    const text = [v.title, ...v.lines, ...v.warns, ...sectionText, v.yes, v.no, v.repair, v.make].join(" ")
     need(!/\b(safe|commit|branch|merge|revert|push|main)\b|\.tsx?\b/i.test(text), `${name}: forbidden word in ${text}`)
+    need(!/\b(no risk|still works|still functions)\b/i.test(text), `${name}: misleading guarantee in ${text}`)
   }
 }
 
@@ -167,6 +303,8 @@ const acts = (html: string) => html.includes("tb-open") || answers(html).length 
     live: [], looking: ["no"], asks: ["yes", "no"], warns: ["yes", "no"], clash: ["no"], unknown: ["no"],
     failed: ["yes", "no"], taking: [], taken: ["repair"], bringing: [], bad: ["repair"], mixed: ["yes", "no"],
     trainAsks: ["yes", "no"], trainClash: ["quest", "no"], trainUnknown: ["quest", "no"], trainMade: ["no"],
+    previewIsolated: ["yes", "no"], previewDependentData: ["yes", "no"], previewInseparable: ["quest", "no"],
+    previewUnknown: ["no"], previewIncomplete: ["yes", "no"],
   }
   for (const name of NAMES) {
     const q = questOf(name), html = page(q)
@@ -174,6 +312,12 @@ const acts = (html: string) => html.includes("tb-open") || answers(html).length 
     eq(html.includes("tb-open"), name === "live", `${name}: the quiet button`)
     const v = undoView(q, { live: true })
     if (v) need(html.includes(v.title) && html.includes('role="status"'), `${name}: the card with its title`)
+    if (v?.sections) {
+      for (const sec of v.sections) {
+        need(html.includes(`data-section="${sec.id}"`) && html.includes(sec.heading), `${name}: section ${sec.id}`)
+      }
+      need(!html.includes('data-preview="local"'), `${name}: persisted state is not marked local`)
+    }
     need(!html.includes(">Try again<"), `${name}: no "Try again"`)
 
     for (const [who, out] of [
@@ -184,10 +328,15 @@ const acts = (html: string) => html.includes("tb-open") || answers(html).length 
     ] as const) {
       need(!acts(out), `${name}: no button for ${who}`)
       need(!out.includes("Take it back") && !out.includes("Keep it live"), `${name}: no question for ${who}`)
+      need(!out.includes("Behavior lost") && !out.includes("Irreversible stored changes"), `${name}: no preview for ${who}`)
       eq(out.includes('class="tb-title">Taken back<'), q.state === "stopped", `${name}: ${who} reads only "Taken back"`)
     }
   }
   need(page(questOf("live")).includes("Take it back"), "the button on a live quest")
+  need(page(questOf("previewDependentData")).includes('data-section="data" data-tone="bad"') || page(questOf("previewDependentData")).includes('data-tone="bad" data-section="data"'), "dependent data warning emphasis")
+  need(page(questOf("previewInseparable")).includes("Blocked") && page(questOf("previewInseparable")).includes("Went live together"), "inseparable tags")
+  need(page(questOf("previewUnknown")).includes("Blocked") && page(questOf("previewUnknown")).includes("Incomplete check"), "unknown tags")
+  need(page(questOf("previewIncomplete")).includes("Incomplete check"), "incomplete tag")
 
   for (const name of ["taken", "bringing", "bad"]) {
     const q = questOf(name)
@@ -203,6 +352,10 @@ const acts = (html: string) => html.includes("tb-open") || answers(html).length 
 }
 
 // --- 3. In a browser ---
+if (process.argv.includes("--words-only")) {
+  console.log("All take-back words, preview sections, access, history and static page checks passed (--words-only).")
+  process.exit(0)
+}
 const chromeBin = findChromium()
 if (!chromeBin) {
   console.log("Chromium not installed; the words and the rendered pages passed, the browser checks were left out.")
@@ -219,13 +372,41 @@ const docs: SeedDoc[] = [
   ...NAMES.map(name => ({ kind: "quest", doc: { ...questOf(name) } })),
 ]
 
-/** Orders about quests are only noted: the engine must not move the made-up quests. */
+/** Orders about quests are only noted; takeback-preview fetches can be stubbed per scenario. */
 const SPY = `(() => {
   window.__sent = [];
-  const real = WebSocket.prototype.send;
+  window.__previewQueue = [];
+  window.__previewCalls = [];
+  const realWs = WebSocket.prototype.send;
   WebSocket.prototype.send = function (data) {
     try { const o = JSON.parse(data); if (o.order === "quest") { window.__sent.push(o); return } } catch {}
-    return real.call(this, data);
+    return realWs.call(this, data);
+  };
+  const realFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (/\\/changes\\/[^/]+\\/takeback-preview(?:\\?|$)/.test(url)) {
+      const spec = window.__previewQueue.shift() || { mode: "auto", status: 500, json: { error: "No stub queued." } };
+      const call = { url, aborted: false, settled: false, resolve: null };
+      if (init && init.signal) {
+        if (init.signal.aborted) call.aborted = true;
+        else init.signal.addEventListener("abort", () => { call.aborted = true; }, { once: true });
+      }
+      const makeRes = (r) => new Response(JSON.stringify(r.json), { status: r.status || 200, headers: { "content-type": "application/json" } });
+      window.__previewCalls.push(call);
+      if (spec.mode === "defer") {
+        return new Promise((res) => {
+          call.resolve = (r) => {
+            if (call.settled) return;
+            call.settled = true;
+            res(makeRes(r));
+          };
+        });
+      }
+      call.settled = true;
+      return Promise.resolve(makeRes(spec));
+    }
+    return realFetch(input, init);
   };
 })()`
 
@@ -246,10 +427,16 @@ async function check(tab: BrowserPage, width: number, height: number, url: strin
       const card = document.querySelector(".tb-focus, .tb-open");
       card.scrollIntoView({ block: "nearest" });
       const scroll = document.querySelector(".gq-scroll"), sr = scroll.getBoundingClientRect(), r = card.getBoundingClientRect();
+      const tbScroll = card.querySelector(".tb-scroll");
       const bar = document.querySelector(".tabbar")?.getBoundingClientRect();
       return {
         top: r.top, bottom: r.bottom, from: sr.top, to: Math.min(sr.bottom, innerHeight, bar && bar.height ? bar.top : innerHeight),
-        wide: Math.max(document.documentElement.scrollWidth - innerWidth, scroll.scrollWidth - scroll.clientWidth, card.scrollWidth - card.clientWidth),
+        wide: Math.max(
+          document.documentElement.scrollWidth - innerWidth,
+          scroll.scrollWidth - scroll.clientWidth,
+          card.scrollWidth - card.clientWidth,
+          tbScroll ? tbScroll.scrollWidth - tbScroll.clientWidth : 0,
+        ),
         buttons: [...card.querySelectorAll("button.gk-btn")].map(b => {
           const x = b.getBoundingClientRect(), l = b.querySelector(".gk-btn-label");
           return { text: b.textContent.trim(), top: x.top, bottom: x.bottom, height: x.height, label: { wide: l.scrollWidth, room: l.clientWidth, tall: l.scrollHeight, high: l.clientHeight } };
@@ -300,18 +487,145 @@ async function check(tab: BrowserPage, width: number, height: number, url: strin
   for (const name of NAMES) {
     await open(name)
     await fits(name)
-    if (name.startsWith("train")) {
+    if (name.startsWith("train") || name.startsWith("preview")) {
       const cut = await tab.eval<string[]>(`[...document.querySelectorAll(".tb-focus .gk-btn-label")]
         .filter(l => l.scrollWidth > l.clientWidth + 1 || l.scrollHeight > l.clientHeight + 1).map(l => l.textContent)`)
       eq(cut, [], `${at} ${name}: cut button texts`)
     }
-    if (["live", "asks", "warns", "clash", "taken", "bad", "mixed", "trainAsks", "trainClash", "trainMade"].includes(name)) await picture(name)
+    if (["live", "asks", "warns", "clash", "taken", "bad", "mixed", "trainAsks", "trainClash", "trainMade", "previewIsolated", "previewDependentData", "previewInseparable", "previewUnknown"].includes(name)) await picture(name)
     if (name === "warns") await longText()
   }
 
-  await open("live")
-  await sends(".tb-open button", "", "live")
-  need(await tab.eval<boolean>(`document.querySelector(".tb-open button").disabled`), `${at}: it cannot be tapped twice`)
+  // Live preview flows: local state, GET /changes/<id>/takeback-preview, exact confirmation payloads, cancellation, late responses, stale tokens, and retained drafts.
+  const draftKey = "text quest q-tb-live repair"
+  const draftWords = "Keep my repair draft."
+  await tab.eval(`localStorage.setItem(${JSON.stringify(draftKey)}, ${JSON.stringify(draftWords)})`)
+  // The effects counter flushes 1.5s after a gesture. Seed its key before comparing storage across taps.
+  await tab.eval(`if (localStorage.getItem("effects-met") === null) {
+    localStorage.setItem("effects-met", JSON.stringify({ day: window.__ichorEffects.met().day, moments: {}, moves: {} }))
+  }`)
+  const storageKeysBefore = await tab.eval<string[]>(`Object.keys(localStorage).filter(k => k !== "last").sort()`)
+  const assertStorageUnchanged = async (why: string) => {
+    eq(await tab.eval<string | null>(`localStorage.getItem(${JSON.stringify(draftKey)})`), draftWords, `${at} ${why}: repair draft preserved`)
+    eq(await tab.eval<string[]>(`Object.keys(localStorage).filter(k => k !== "last").sort()`), storageKeysBefore, `${at} ${why}: no extra storage written`)
+  }
+  const resetLive = async () => {
+    await open("asks")
+    await open("live")
+    await tab.eval(`window.__sent = []; window.__previewQueue = []; window.__previewCalls = [];`)
+  }
+
+  // 1) Slow load + isolated preview + exact tokenized confirmation.
+  await resetLive()
+  await tab.eval(`window.__previewQueue.push({ mode: "defer" })`)
+  await tap(".tb-open button")
+  await tab.waitFor(`document.querySelector('.tb-focus [data-undo="looking"][data-preview="local"]')`, `${at}: slow loading preview`)
+  eq(await tab.eval<number>(`window.__sent.length`), 0, `${at}: opening preview sends no order`)
+  eq(await tab.eval<number>(`window.__previewCalls.length`), 1, `${at}: opening preview calls GET endpoint`)
+  need(await tab.eval<boolean>(`window.__previewCalls[0].url.includes("/changes/q-tb-live/takeback-preview")`), `${at}: preview URL`)
+  await fits("preview-slow")
+  await picture("preview-slow")
+  await tab.eval(`window.__previewCalls[0].resolve({ status: 200, json: ${JSON.stringify({ undo: UNDOS.previewIsolated, token: "tok-iso" })} })`)
+  await tab.waitFor(`document.querySelector('.tb-focus [data-undo="asks"][data-preview="local"] [data-section="lost"]')`, `${at}: isolated preview loaded`)
+  await fits("preview-isolated")
+  await assertStorageUnchanged("isolated")
+  await picture("preview-isolated")
+  await sends('[data-answer="yes"]', "yes\ntok-iso", "live")
+
+  // 2) Dependent + data preview + cancellation sends no order and restores focus.
+  await resetLive()
+  await tab.eval(`window.__previewQueue.push({ mode: "auto", status: 200, json: ${JSON.stringify({ undo: UNDOS.previewDependentData, token: "tok-dep" })} })`)
+  await tap(".tb-open button")
+  await tab.waitFor(`document.querySelector('.tb-focus [data-undo="asks"][data-preview="local"] [data-section="data"][data-tone="bad"]')`, `${at}: dependent+data preview loaded`)
+  need(await tab.eval<boolean>(`Boolean(document.querySelector('.tb-focus [data-answer="yes"]')?.textContent?.includes("Take it back anyway"))`), `${at}: escalated confirm label`)
+  await fits("preview-dependent-data")
+  await picture("preview-dependent-data")
+  await tap('[data-answer="no"]')
+  await tab.waitFor(`document.querySelector(".tb-open button")`, `${at}: canceled back to button`)
+  await tab.waitFor(`document.activeElement === document.querySelector(".tb-open button")`, `${at}: focus restored after Keep it live`)
+  await Bun.sleep(80)
+  eq(await tab.eval<number>(`window.__sent.length`), 0, `${at}: canceling dependent+data sends no order`)
+  await assertStorageUnchanged("canceled dependent+data")
+  await picture("preview-canceled")
+
+  // 3) Inseparable preview: Close cancels cleanly; Make a quest for it sends exact tokenized quest order.
+  await resetLive()
+  await tab.eval(`window.__previewQueue.push({ mode: "auto", status: 200, json: ${JSON.stringify({ undo: UNDOS.previewInseparable, token: "tok-insep" })} })`)
+  await tap(".tb-open button")
+  await tab.waitFor(`document.querySelector('.tb-focus [data-undo="asks"][data-preview="local"] [data-answer="quest"]')`, `${at}: inseparable preview loaded`)
+  need(await tab.eval<boolean>(`!document.querySelector('.tb-focus [data-answer="yes"]')`), `${at}: inseparable hides direct yes`)
+  need(await tab.eval<boolean>(`Boolean(document.querySelector('.tb-focus [data-section="retained"]')?.textContent?.includes("Quest 27") && document.querySelector('.tb-focus [data-section="retained"]')?.textContent?.includes("Quest 28"))`), `${at}: inseparable names quests`)
+  await fits("preview-inseparable")
+  await picture("preview-inseparable")
+  await tap('[data-answer="no"]')
+  await tab.waitFor(`document.activeElement === document.querySelector(".tb-open button")`, `${at}: focus restored after Close`)
+  await Bun.sleep(80)
+  eq(await tab.eval<number>(`window.__sent.length`), 0, `${at}: closing inseparable sends no order`)
+  await tab.eval(`window.__previewQueue.push({ mode: "auto", status: 200, json: ${JSON.stringify({ undo: UNDOS.previewInseparable, token: "tok-insep-2" })} })`)
+  await tap(".tb-open button")
+  await tab.waitFor(`document.querySelector('.tb-focus [data-answer="quest"]')`, `${at}: inseparable reopened`)
+  await sends('[data-answer="quest"]', "quest\ntok-insep-2", "live")
+  need(await tab.eval<boolean>(`document.querySelector('[data-answer="quest"]').disabled`), `${at}: no second preview quest order`)
+
+  // 4) Unknown preview: blocks confirmation and shows uncertainty.
+  await resetLive()
+  await tab.eval(`window.__previewQueue.push({ mode: "auto", status: 200, json: ${JSON.stringify({ undo: UNDOS.previewUnknown })} })`)
+  await tap(".tb-open button")
+  await tab.waitFor(`document.querySelector('.tb-focus [data-undo="asks"][data-preview="local"] [data-section="risks"]')`, `${at}: unknown preview loaded`)
+  need(await tab.eval<boolean>(`!document.querySelector('.tb-focus [data-answer="yes"]') && !document.querySelector('.tb-focus [data-answer="quest"]')`), `${at}: unknown blocks actions`)
+  await fits("preview-unknown")
+  await picture("preview-unknown")
+  await tap('[data-answer="no"]')
+  await tab.waitFor(`document.activeElement === document.querySelector(".tb-open button")`, `${at}: focus restored after unknown Close`)
+  eq(await tab.eval<number>(`window.__sent.length`), 0, `${at}: unknown Close sends no order`)
+
+  // 5) Stale / missing token & HTTP error: never sends untokened yes, Look again re-fetches.
+  await resetLive()
+  await tab.eval(`window.__previewQueue.push({ mode: "auto", status: 200, json: ${JSON.stringify({ undo: UNDOS.previewIsolated })} })`)
+  await tap(".tb-open button")
+  await tab.waitFor(`document.querySelector('.tb-focus [data-answer="yes"]')?.textContent?.includes("Look again")`, `${at}: missing token forces Look again`)
+  await tab.eval(`window.__previewQueue.push({ mode: "auto", status: 200, json: ${JSON.stringify({ undo: UNDOS.previewIsolated, token: "tok-fresh" })} })`)
+  await tap('[data-answer="yes"]')
+  await tab.waitFor(`document.querySelector('.tb-focus [data-answer="yes"]')?.textContent?.includes("Take it back")`, `${at}: Look again fetches fresh token`)
+  eq(await tab.eval<number>(`window.__sent.length`), 0, `${at}: missing token Look again sends no order`)
+  eq(await tab.eval<number>(`window.__previewCalls.length`), 2, `${at}: Look again re-fetched preview`)
+
+  await resetLive()
+  await tab.eval(`window.__previewQueue.push({ mode: "auto", status: 409, json: { error: "Something changed meanwhile. Look again." } })`)
+  await tap(".tb-open button")
+  await tab.waitFor(`document.querySelector('.tb-focus')?.textContent?.includes("Something changed meanwhile. Look again.")`, `${at}: stale HTTP error shown`)
+  await tap('[data-answer="no"]')
+  await tab.waitFor(`document.querySelector(".tb-open button")`, `${at}: dismissed HTTP error`)
+  eq(await tab.eval<number>(`window.__sent.length`), 0, `${at}: HTTP error Close sends no order`)
+
+  // 6) Canceled in-flight request aborts and ignores late response.
+  await resetLive()
+  await tab.eval(`window.__previewQueue.push({ mode: "defer" })`)
+  await tap(".tb-open button")
+  await tab.waitFor(`document.querySelector('.tb-focus [data-undo="looking"][data-preview="local"]')`, `${at}: pending request before cancel`)
+  await tap('[data-answer="no"]')
+  await tab.waitFor(`document.activeElement === document.querySelector(".tb-open button")`, `${at}: focus restored after abort`)
+  eq(await tab.eval<boolean>(`window.__previewCalls[0].aborted`), true, `${at}: canceling in-flight preview aborts fetch`)
+  await tab.eval(`window.__previewCalls[0].resolve({ status: 200, json: ${JSON.stringify({ undo: UNDOS.previewDependentData, token: "tok-late" })} })`)
+  await Bun.sleep(100)
+  need(await tab.eval<boolean>(`!document.querySelector(".tb-focus") && !!document.querySelector(".tb-open button")`), `${at}: late response ignored after cancel`)
+  eq(await tab.eval<number>(`window.__sent.length`), 0, `${at}: aborted late response sends no order`)
+  await assertStorageUnchanged("canceled in-flight")
+
+  // 7) Quest change while loading aborts and ignores late response for previous quest.
+  await resetLive()
+  await tab.eval(`window.__previewQueue.push({ mode: "defer" })`)
+  await tap(".tb-open button")
+  await tab.waitFor(`document.querySelector('.tb-focus [data-undo="looking"][data-preview="local"]')`, `${at}: pending request before quest switch`)
+  await open("asks")
+  eq(await tab.eval<boolean>(`window.__previewCalls[0].aborted`), true, `${at}: switching quest aborts in-flight preview`)
+  await tab.eval(`window.__previewCalls[0].resolve({ status: 200, json: ${JSON.stringify({ undo: UNDOS.previewDependentData, token: "tok-late-q" })} })`)
+  await Bun.sleep(100)
+  need(await tab.eval<boolean>(`!document.querySelector('[data-preview="local"]') && !document.querySelector('[data-section="lost"]')`), `${at}: late response ignored after quest switch`)
+  await assertStorageUnchanged("quest change in-flight")
+  await tab.eval(`localStorage.removeItem(${JSON.stringify(draftKey)})`)
+
+  // Legacy persisted recovery states keep their exact existing answer orders.
   await open("asks")
   await sends('[data-answer="yes"]', "yes", "asks")
   await open("warns")

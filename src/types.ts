@@ -771,6 +771,12 @@ export type LostTask = {
 }
 
 export type UndoFound = {
+  preview?: {
+    removes: string[]
+    stays: { n: number; title: string }[]
+    risks: { n?: number; title: string; reason: "builds" | "overlap" | "outside" }[]
+    incomplete: boolean
+  }
   /** The main branch when it was read. */
   main: string
   /** clash: newer work changed the same places. unknown: nobody knows exactly what the quest changed. */
