@@ -138,6 +138,21 @@ The owner’s **God’s folder** keeps shared instructions, skills and saved pla
 
 Open a file, inspect history and save against its current revision. If another editor saved first, reload and reconcile both edits before saving. Keep credentials out of these files. Review proposed skills in **Skills**. A proposed change under `skills/` waits for owner acceptance. Saving a matching `SKILL.md` yourself accepts that revision when all accompanying files still match the previous acceptance or there are none. A waiting edit leaves the last accepted version in use. See [owner saves](../../src/orders/home.ts) and [sync tests](../../deploy/tests/skills.ts).
 
+### Make a skill from a delivered quest
+
+1. As the [global owner](access.md#private-skill-drafts), open a delivered quest in an unarchived workspace and choose **Make skill**. This reopens your saved draft if you have one. Otherwise Ichor uses completed tasks, results and verified checks to suggest when to use the method, which steps to follow and how to verify the result. If there is too little safe evidence, check **Proof** and choose a better documented delivery.
+2. Edit the name and instructions. Ichor leaves out raw transcripts, proof logs, credentials, personal details and project identifiers. It checks edits again on save and acceptance. A filter can miss a private detail that only you recognize. Replace names, internal addresses and paths with general directions and check that the steps claim only what the evidence supports.
+3. Choose **Save draft** to keep your work private across sessions. **Cancel** closes the editor without sharing anything or deleting the last saved draft. Save first to keep your latest changes. This draft stays separate from proposals in **Skills** and from direct saves in **God’s folder**, which can accept a skill immediately.
+4. Review the exact library path and the entire saved `SKILL.md`, including the header. After any edit, save and review again. Only **Accept and share** publishes that reviewed revision to the [shared library for owned and rented workers](#skills-on-every-worker). The quest record and its proof stay out of the file.
+
+If a save fails, keep your edits and correct the reported problem. If another tab saved first, compare your changes with the latest saved draft before saving again. If the library name is taken, choose another name and review the new path and file. If the connection drops during acceptance, reopen **Make skill** and check its status before retrying. Let pending acceptance finish. Once accepted, check worker copies in **Skills**.
+
+See [method generation](../../src/skill-method.ts), [sanitization checks](../../deploy/tests/skill-method.ts), [private storage and acceptance](../../src/skill-drafts.ts) and [recovery and distribution checks](../../deploy/tests/skill-drafts.ts).
+
+### Make a skill from a Hero
+
+Open [Heroes → selected Hero → Make skill](navigation.md#make-a-skill-from-a-hero). The Hero’s private draft stays separate from each [delivered quest draft](quests.md#reuse-a-delivered-method). Keep transcripts, credentials, personal details and project identifiers out of edits. The same [save, preview and recovery steps](#make-a-skill-from-a-delivered-quest) apply. If the library is off, the draft stays private and acceptance leaves the library off. After an interrupted share, reopen the same Hero to check the saved revision’s status before retrying. See [acceptance recovery](../../src/skill-drafts.ts) and [worker checks](../../deploy/tests/skill-drafts.ts).
+
 ### Review skills and check MCP
 
 Open **Skills** from the owner menu. The [inbox](../../src/web/game/skill-inventory.tsx) opens the latest proposal first. Compare **What changed** with **Full text** before accepting. If the proposal changes, use **Read latest** and check it again. The arrow skips to another decision. **Keep local** and **Leave unchanged** dismiss that copy only until you leave the page or the copy changes. They leave the library and workers untouched.
