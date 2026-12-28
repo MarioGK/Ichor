@@ -8,6 +8,7 @@ import type { AgentJoinEntry } from "../agents.ts"
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult, SaveResult } from "../home.ts"
 import type { Hit } from "../search.ts"
 import type { SkillsView } from "../skills.ts"
+import { confirmGodPicks } from "./god-picks.ts"
 import { canAnswerQuest, openGodQuestion, questionVersion } from "./decisions.ts"
 import { isOwner } from "../rights.ts"
 import { hide } from "../secret.ts"
@@ -220,6 +221,7 @@ function flush() {
   if (projectMapDirty) { projectMapDirty = false; projectById = new Map(maps.project); projectChanged = true }
   dirty.clear(); pending = {}
   const next: State = { ...cur.snap, ...patch }
+  if (patch.message && next.state === "open") confirmGodPicks(next.me, maps.project, maps.message)
   useLiveStore.setState({
     ...patch,
     snap: next,

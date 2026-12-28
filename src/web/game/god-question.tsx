@@ -7,6 +7,7 @@ import { openGodQuestion, questionVersion } from "../decisions.ts"
 import { questionParts } from "../../needs-words.ts"
 import type { Message, Project, Quest } from "../../types.ts"
 import { MessageBlocks } from "../blocks.tsx"
+import { trackGodPicks } from "../god-picks.ts"
 import { useLiveSlice } from "../live.ts"
 import { enqueue, queuedReply, useOutbox, type OutboxItem } from "../outbox.ts"
 import { Icon } from "../ui.tsx"
@@ -101,10 +102,11 @@ export function GodQuestionView({ note, connected, person, projects, quests, pen
       </div>}
     </div>}
     connected={connected} error={pending?.wrong} queued={!!pending && !pending.wrong}
-    onAnswer={(_, text) => {
+    onAnswer={(_, text, picksDraft) => {
       if (queuedReply(person, note.project, note.id)) return "Your reply is already queued."
       const result = reply(person, note, who, multi ? text : answers.get(text) ?? text)
       if (result === true) sentId = queuedReply(person, note.project, note.id)?.id
+      if (result === true && multi && person && picksDraft && sentId) trackGodPicks(picksDraft, person, note, sentId)
       return result
     }} />
 }

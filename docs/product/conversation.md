@@ -38,6 +38,8 @@ Ask in your own words, for example “Give me seven names for the garden” or �
 
 Ordinary questions can use Markdown and safe HTML for emphasis and structure. Scripts, remote tracking resources and fake controls are blocked. The plain answer labels identify what you send, even with formatted descriptions or previews. A recommendation is optional. Tap one choice to answer immediately, select several when offered and send once, or write your own answer. For a private discussion, use [Plan first](planning.md).
 
+You can leave God chat after sending several choices. When your reply appears in the conversation, Ichor clears the matching selection and keeps any written alternative or newer selection. See [selection recovery](../../src/web/god-picks.ts), [account and revision checks](../../deploy/tests/god-picks.ts) and [browser delivery checks](../../deploy/tests/adaptive-page.ts).
+
 See [choice parsing](../../src/quick-answer.ts), [God questions](../../src/web/game/god-question.tsx), [reply checks](../../deploy/tests/god-question-view.ts), [guide checks](../../deploy/tests/adaptive-docs.ts) and the [private beta exercise](planning.md#private-beta-exercise).
 
 ### Who answered a God’s question

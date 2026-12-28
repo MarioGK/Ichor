@@ -13,6 +13,7 @@ import type { AnswerSuggestion, Quest, Question, QuestionPart } from "../../type
 import { activeAnswer } from "../answer-session.ts"
 import { liveSnapshot, useMe, useProject, type State } from "../live.ts"
 import { isOwner } from "../../rights.ts"
+import { forgetSubmission, picksStore, PICKS_PREFIX } from "../god-picks.ts"
 import { readerKey } from "../reply-draft.ts"
 import { useAnswerEditor, useAnswerState, type AnswerState } from "./answer-editor.ts"
 import { AnswerSuggestionControl, suggestedDraft, useSuggestionKey } from "./answer-suggestion.tsx"
@@ -76,11 +77,9 @@ function ChoiceLabel({ choice, recommended }: { choice: string; recommended: boo
 
 // Drafts and multi-part selections survive re-renders, reconnects, and view switches until answered or closed.
 const draftStore = new Map<string, string>()
-const picksStore = new Map<string, Record<number, string[]>>()
 const partDraftStore = new Map<string, Record<number, string>>()
 
 const DRAFT_PREFIX = "ichor:qdraft:"
-const PICKS_PREFIX = "ichor:qpicks:"
 const PARTS_PREFIX = "ichor:qparts:"
 
 function readStorage(key: string): string | undefined {
@@ -202,6 +201,7 @@ export function clearQuestionDraft(questionId: string) {
 function discardDraft(questionId: string) {
   recovering.delete(questionId)
   draftStore.delete(questionId)
+  forgetSubmission(questionId)
   picksStore.delete(questionId)
   partDraftStore.delete(questionId)
   writeStorage(DRAFT_PREFIX + questionId, undefined)
@@ -226,6 +226,7 @@ export function getStoredPicks(questionId: string): Record<number, string[]> {
 }
 
 export function setStoredPicks(questionId: string, next: Record<number, string[]>) {
+  forgetSubmission(questionId)
   const hasAny = Object.values(next).some(arr => arr.length > 0)
   if (hasAny) {
     picksStore.set(questionId, next)
@@ -319,7 +320,7 @@ export type QuestionCardProps = {
   /** Tighter spacing inside a quest card or conversation bubble. */
   compact?: boolean
   /** Sends an answer for this question. Returns true if sent, false if offline or a reason for refusal. */
-  onAnswer: (questionId: string, text: string) => boolean | string
+  onAnswer: (questionId: string, text: string, picksDraft?: string) => boolean | string
   /** Optional custom handler for Try again on unread/approval prompts; defaults to onAnswer(id, "Try again"). */
   onTryAgain?: () => boolean
 }
@@ -367,6 +368,7 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
     onTryAgain,
   } = editor.original
   const { queued, error } = props
+  const pendingTagRef = useRef<string | null>(null)
   const submitted = useRef<string | undefined>(undefined)
   const revised = useRef(false)
   function inspect(live: State): AnswerState {
@@ -394,7 +396,12 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
   useEffect(() => {
     if (stale) recovering.add(draftId)
     if (status === "sent") {
-      discardDraft(draftId)
+      // A multi-select reply and a written alternative are independent drafts.
+      if (godState && question.parts[0]?.multi) {
+        if (pendingTagRef.current === "__free__" && getQuestionDraft(draftId).trim() === submitted.current) {
+          setQuestionDraft(draftId, "")
+        }
+      } else discardDraft(draftId)
       editor.finish()
     }
   }, [status, draftId])
@@ -411,7 +418,6 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
     setStoredPicks(draftId, picks)
   }, [picks, savedPicks, draftId, isSecret, question.state])
   const [partTexts, setPartTexts] = useState<Record<number, string>>(() => (!isSecret && question.state === "open" ? getQuestionPartDrafts(draftId) : {}))
-  const pendingTagRef = useRef<string | null>(null)
   const draftRef = useRef(draft)
   draftRef.current = draft
   const partTextsRef = useRef(partTexts)
@@ -523,7 +529,9 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
       return
     }
     setLocalError("")
-    const ok = tag === "__again__" && onTryAgain ? onTryAgain() : onAnswer(question.id, clean)
+    const ok = tag === "__again__" && onTryAgain ? onTryAgain()
+      : godState && tag === "__picks__" ? onAnswer(question.id, clean, draftId)
+      : onAnswer(question.id, clean)
     if (typeof ok === "string") return setLocalError(ok)
     if (ok) {
       feel("send")
