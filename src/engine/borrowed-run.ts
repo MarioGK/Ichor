@@ -1,5 +1,6 @@
 /** addRepairTask borrows a completed thread to offer its author a follow-up.
  * When sendBack never sent that offer the old run is not a repair attempt. */
+import { createHash } from "node:crypto"
 import { openQuestionForThread, unsentAnswerForThread } from "../ask.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { gitRead } from "../git.ts"
@@ -15,11 +16,13 @@ import type { Project } from "../types.ts"
 import { eligibleBuilder } from "./builder-dispatch.ts"
 import { branchOf, fresh, hash, tasksOf, type Kept, type KeptTask } from "./kept.ts"
 import { originOf } from "./legacy-start.ts"
+import { exactSiblingMerge } from "./sibling-merge.ts"
+import type { WorkerStart } from "./worker-start.ts"
 import { removedRentalHistory } from "./removed-rental-repair.ts"
 import { taskWaits, updateQuestWait } from "./waits.ts"
 import { readableWorker, terminalRevision } from "./worker-terminal.ts"
 
-function borrowedFrom(q: Kept, t: KeptTask) {
+function borrowedFrom(q: Kept, t: KeptTask, dispatch = false) {
   const r = t.run, parked = t.parked, recovery = t.providerRecovery
   if (!r?.ended || !r.thread || !r.branch || !q.commit || t.role !== "repair" || !t.together || t.tries !== 0 ||
       t.retryRun || t.retryMerge || t.retryProof || t.workerStart || t.commit || t.proofTarget || (t.sleepCopy && !parked?.unsentRepair) ||
@@ -32,7 +35,7 @@ function borrowedFrom(q: Kept, t: KeptTask) {
   if (sending.has(r.thread) || openQuestionForThread(q, r.thread) || unsentAnswerForThread(q, r.thread) ||
       unsentCorrectionForThread(q, r.thread) || q.lostTasks?.some(x => x.n === t.n) ||
       q.agents?.some(a => a.n === t.n) || q.events?.some(e => e.n === t.n &&
-        (e.what === "begun" || e.what === "again" || e.what === "lost" || (e.what === "step" && e.step === "start")))) return
+        (e.what === "begun" || e.what === "again" || e.what === "lost" || (!dispatch && e.what === "step" && e.step === "start")))) return
   const peers = (tasksOf(q) as KeptTask[]).filter(x => x.id !== t.id && x.run?.thread === r.thread)
   if (peers.some(x => x.state !== "done" || !x.run?.ended || x.run.server !== r.server || x.run.branch !== r.branch ||
       x.run.started > r.started)) return
@@ -69,19 +72,81 @@ function borrowedFrom(q: Kept, t: KeptTask) {
 
 // mergeAndFinish can fast-forward the quest branch while a sibling waits.
 // q.commit remains the revision that failed the shared check.
-function completedSibling(q: Kept, t: KeptTask) {
-  const siblings = (tasksOf(q) as KeptTask[]).filter(other =>
+function completedSiblings(q: Kept, t: KeptTask) {
+  return (tasksOf(q) as KeptTask[]).filter(other =>
     other.id !== t.id && other.role === "repair" && other.state === "done" && other.base === q.commit &&
     other.run?.ended && other.run.thread !== t.run?.thread && other.run.branch !== t.run?.branch &&
     other.commit !== q.commit && other.proved === other.commit && sameGitObjectFormat(other.commit, q.commit))
-  return siblings.length === 1 ? siblings[0] : undefined
+}
+
+// Bind the small restart receipt to the actual turns, checkout and failed
+// comparison. Rebuild it from current records on both sides of the Git read.
+function mergeStamp(p: Project, q: Kept, t: KeptTask, owner: KeptTask, siblings: KeptTask[], tip: string) {
+  const r = t.run!, s = get("server", r.server), copy = t.sleepCopy
+  const agents = q.agents?.filter(a => a.thread === r.thread), agent = agents?.[0]
+  if (t.parked?.unsentRepair !== true || !copy || !s?.rented?.instance || !copy.made || !copy.asleep || s.on || s.agent?.connected ||
+      sleepingCopy(p, t) !== owner.commit || copy.made > r.started || copy.asleep < r.ended! ||
+      owner.proved !== owner.commit || (owner.role !== "builder" && owner.role !== "repair") ||
+      agents?.length !== 1 || agent?.role !== "builder" || !agent.ended || agent.started > r.started ||
+      r.toolAsked?.length || t.proved || t.branchRetry || t.check || (q.behind?.length && !q.anyway) ||
+      q.workerStart || (q.leader && !q.leader.ended) || (q.judge && !q.judge.ended)) return
+  const tasks = tasksOf(q) as KeptTask[]
+  if (tasks.some(x => x.id !== t.id && (x.workerStart || x.state === "running" || (x.run && !x.run.ended) ||
+      (x.check && !x.check.ended))) || q.agents?.some(a => a.state === "running")) return
+  const first = tasks.find(x => x.n === agent.n)
+  if (!first?.run || first.role !== "builder" || first.run.thread !== r.thread || first.run.started !== agent.started ||
+      first.run.server !== r.server || first.run.branch !== r.branch || first.run.model !== agent.model) return
+  const receipts = [owner, ...siblings]
+  const threads = new Set<string>(), branches = new Set<string>(), commits = new Set<string>()
+  for (const x of receipts) {
+    const run = x.run!
+    if (!run.thread || !run.server || !run.model || !run.branch || !run.started || !run.ended || run.started > run.ended ||
+        !new RegExp(`^ichor/q${q.n}-[0-9]+-[a-z0-9]+$`).test(run.branch) ||
+        run.asked || run.toolAsking || run.turn || run.toolAsked?.length || x.providerRecovery || x.retryRun || x.retryMerge ||
+        x.retryProof || x.proofTarget || x.parked || sending.has(run.thread) || openQuestionForThread(q, run.thread) ||
+        unsentAnswerForThread(q, run.thread) || unsentCorrectionForThread(q, run.thread) ||
+        threads.has(run.thread) || branches.has(run.branch) || commits.has(x.commit!)) return
+    threads.add(run.thread)
+    branches.add(run.branch)
+    commits.add(x.commit!)
+  }
+  if (tasks.some(x => x.id !== t.id && !receipts.includes(x) && x.run &&
+      ((x.run.branch && branches.has(x.run.branch) && !threads.has(x.run.thread)) ||
+        (threads.has(x.run.thread) && (x.state !== "done" || !x.run.ended))))) return
+  const turns = receipts.map(x => [x.id, x.n, x.role, x.commit, x.base, x.run!.thread, x.run!.server, x.run!.branch,
+    x.run!.started, x.run!.ended, x.run!.model, x.run!.seenCount, x.run!.seen])
+  return createHash("sha256").update(JSON.stringify([originOf(s, p), q.id, q.n, q.starts, q.commit, tip,
+    t.id, t.n, r.ended, copy.asleep, agent.n, agent.started, agent.ended, agent.model, turns])).digest("hex")
+}
+
+export async function validateSiblingStart(p: Project, q: Kept, t: KeptTask, intent: WorkerStart) {
+  const saved = t.parked?.siblingMerge
+  if (!saved?.stamp || !q || t.run || t.providerRecovery || t.sleepCopy || t.together || intent.phase !== "submit") return false
+  const branch = branchOf(q) + "-" + t.n + "-" + hash(`${q.starts ?? 0} `).slice(0, 5)
+  if (intent.branch !== branch || intent.base !== "origin/" + branch + "-parked") return false
+  const owner = taskForQuest(q.id, saved.owner) as KeptTask | undefined
+  if (!owner?.run) return false
+  // Reuse the offer checks with the original end time. The launch has
+  // already written its own start event and confirmed this one intent.
+  const offer = { ...t, together: true, sleepCopy: saved.copy, run: { ...owner.run, ended: saved.offered } }
+  const siblings = completedSiblings(q, offer)
+  const current = () => {
+    const now = fresh(q), task = taskForQuest(q.id, t.id) as KeptTask | undefined
+    if (!now || now.project !== p.id || task?.workerStart !== intent || task.parked?.siblingMerge !== saved ||
+        borrowedFrom(now, offer, true)?.owner !== owner) return false
+    const latest = completedSiblings(now, offer)
+    return latest.length === siblings.length && latest.every((x, i) => x === siblings[i]) &&
+      mergeStamp(p, now, offer, owner, latest, saved.tip) === saved.stamp
+  }
+  return current() && await exactSiblingMerge(p, q, offer, siblings, saved.tip, branch + "-parked") && current()
 }
 
 export async function detachBorrowedRun(p: Project, q: Kept, t: KeptTask) {
   const receipt = borrowedFrom(q, t)
-  if (!receipt) return false
+  if (!receipt || t.parked?.siblingMerge) return false
   const { owner, history } = receipt
   const r = t.run!, s = get("server", r.server)
+  const siblings = completedSiblings(q, t)
   const current = () => {
     const now = fresh(q), project = get("project", p.id)
     const found = now && borrowedFrom(now, t)
@@ -140,7 +205,8 @@ export async function detachBorrowedRun(p: Project, q: Kept, t: KeptTask) {
       recheck = async () => receipt === await cleared()
     }
   } else if (!later && (!/^a37-[a-f0-9]{6}$/.test(r.server) || (!t.parked?.unsentRepair && t.parked?.why !== `${r.server} did not answer.`))) return false
-  const B = branchOf(q), sibling = completedSibling(q, t)
+  const B = branchOf(q)
+  const sibling = siblings.length === 1 ? siblings[0] : undefined
   const before = t.parked?.unsentRepair && !t.branchRetry ? Math.floor(Math.min(q.at, q.wished ?? q.at) / 1000) : 0
   const next = hash(`${q.starts ?? 0} `).slice(0, 5)
   const chain = history?.peers.map(x => x.commit!) ?? []
@@ -184,14 +250,28 @@ done <<< "$refs"`,
   const advanced = !refs.includes(`${q.commit}\trefs/heads/${B}`)
   const source = (x: { commit?: string }) => refs.includes(`${x.commit}\trefs/heads/${r.branch}`)
   if (!checked.ready || !checked.ok || refs.length !== 2 || (!source(owner) && history?.later.filter(source).length !== 1) ||
-      (advanced && (!sibling || !refs.includes(`${sibling.commit}\trefs/heads/${B}`)))) return false
+      (advanced && sibling && !refs.includes(`${sibling.commit}\trefs/heads/${B}`))) return false
+  let parked = t.parked
+  if (advanced && !sibling) {
+    const tip = refs.find(ref => ref.endsWith("\trefs/heads/" + B))?.split("\t")[0]
+    if (!tip || !parked || !backup || !asleep || siblings.length < 2) return false
+    const stamp = mergeStamp(p, q, t, owner, siblings, tip)
+    if (!stamp || !await exactSiblingMerge(p, q, t, siblings, tip).catch(() => false)) return false
+    parked = { ...parked, siblingMerge: { tip, owner: owner.id, offered: r.ended!, copy: backup, stamp } }
+  }
   if (recheck && !await recheck()) return false
   const latest = get("server", r.server)
-  if (!current() || (later && !offeredDuringSleep()) || (asleep && (latest?.on || latest?.agent?.connected || sleepingCopy(p, t) !== asleep)) || (advanced && completedSibling(q, t) !== sibling) ||
+  const now = fresh(q)
+  const receipts = now && completedSiblings(now, t)
+  const merged = parked?.siblingMerge
+  if (!now || !current() || (later && !offeredDuringSleep()) ||
+      (asleep && (latest?.on || latest?.agent?.connected || sleepingCopy(p, t) !== asleep)) ||
+      (advanced && (!receipts || receipts.length !== siblings.length || receipts.some((x, i) => x !== siblings[i]))) ||
+      (merged && mergeStamp(p, now, t, owner, siblings, merged.tip) !== merged.stamp) ||
       (latest && originOf(latest, p)) !== (s && originOf(s, p))) return true
   // Preserve the parked reference for ordinary pickup if the remote advances.
   // Next tick recomputes the attempt key and starts on the repair's own branch.
-  save("task", { ...t, run: undefined, together: undefined, providerRecovery: undefined, sleepCopy: undefined } as KeptTask)
+  save("task", { ...t, parked, run: undefined, together: undefined, providerRecovery: undefined, sleepCopy: undefined } as KeptTask)
   await confirmWrite("task", t.id)
   taskWaits.delete(t.id)
   updateQuestWait(p, q)
