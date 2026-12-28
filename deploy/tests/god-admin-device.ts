@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { adminFixture } from "../admin-fixture.ts"
-import { browserStorage } from "../admin-device-cases.ts"
 import type { DeviceRequest } from "../../src/admin-device-protocol.ts"
 
 const f = await adminFixture()
@@ -32,6 +31,7 @@ const other = {}
 openAdminSocket(other, f.owner)
 const second = bindAdminPage(other, f.owner, f.project.id, () => true)
 const challenges: DeviceRequest[] = []
+const actors: unknown[] = []
 const events: string[] = []
 const rejected: boolean[] = []
 let stale = false
@@ -39,7 +39,7 @@ const page = Object.assign(f.socket, { send(raw: string) {
   const frame = JSON.parse(raw)
   if (frame.adminDevice) {
     const request: DeviceRequest = frame.adminDevice
-    assert.equal(frame.actorId, me.id)
+    actors.push(frame.actorId)
     challenges.push(request)
     if (stale && request.kind === "apply") storage.set("device", JSON.stringify({ read: "large" }))
     receiveAdmin(browser, raw)
@@ -64,7 +64,7 @@ try {
   const c = f.context()
   const initial = new Map(storage)
   await deviceWriters.find(w => w.ids.includes(id))!.read(c, request.changes[0]!)
-  assert.equal(f.inspect(c, id)?.current, "send")
+  assert.equal(f.inspect(c, id)?.current, "send", "God must see the originating page’s verified Enter preference")
   assert.equal(f.inspect(resolveAdmin(second), id)?.current, undefined)
   assert.equal(f.inspect(f.context(), id)?.current, undefined)
   assert.equal(writes, 0)
@@ -113,7 +113,10 @@ try {
   assert.equal(new Set(challenges.map(x => x.challenge)).size, challenges.length)
   assert.equal(rejected.length, challenges.length * 4)
   assert.ok(!rejected.some(Boolean))
+  assert.ok(actors.every(actor => actor === me.id))
   console.log("God socket verified persisted Settings, zero, false, private Undo, stale edits and storage denial.")
+  // The baseline predates this helper export. Exercise the socket contract first.
+  const { browserStorage } = await import("../admin-device-cases.ts")
   await browserStorage(f.store.home)
 } finally {
   adminDisconnected(browser)
