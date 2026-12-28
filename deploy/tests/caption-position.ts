@@ -479,7 +479,9 @@ async function runExtendedMatrix(driver: Driver) {
     assert.ok(expanded.text.includes("2 problems"), `${tag}: missing combined findings wording`)
     await driver.tap("[data-god-caption-dismiss]")
     await driver.waitFor('document.querySelector("[data-effect-caption]")?.dataset.quest === "q64"', `${tag} second burst caption`)
-    assert.equal((await driver.eval<ActionInfo>(ACTION_EXPR)).count, 1, `${tag}: stacked after first dismissal`)
+    const second = await driver.eval<ActionInfo>(ACTION_EXPR)
+    assert.equal(second.count, 1, `${tag}: stacked after first dismissal`)
+    assert.equal(second.state, "Working", `${tag}: missing follow-up transition`)
     await driver.tap("[data-god-caption-dismiss]")
     await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} burst dismissed`)
 
@@ -503,6 +505,7 @@ async function runExtendedMatrix(driver: Driver) {
     live.change("quest", "q63", { state: "judging" })
     await driver.waitFor('!!document.querySelector("[data-effect-caption]")', `${tag} keyboard-viewport caption`)
     await Bun.sleep(300)
+    assert.equal((await driver.eval<ActionInfo>(ACTION_EXPR)).moment, "judge", `${tag}: stale burst caption after dismissal`)
     if (SHOTS_DIR && CAPTURE === "after") await driver.shot(shotPath(390, driver.engine, "keyboard"))
     await verifyHitTests(driver, `${tag} keyboard-viewport`)
     const check = await driver.eval<{ draft: string; hasFocus: boolean; selText: string; scrollTop: number; composerRect: number[] | null }>(`(() => {
