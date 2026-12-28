@@ -418,7 +418,7 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
         })()`)
         // The visibility event updates the queue before React commits the paused
         // transform. Let the re-entering card settle before sampling its line.
-        await driver.waitFor('document.querySelector("[data-god-caption=card][data-paused]")?.getAnimations().every(a => a.playState === "finished")', `${tag} paused card settled`)
+        await driver.waitFor(`!!document.querySelector("[data-god-caption=card][data-paused]") && ${captionSettled("card")}`, `${tag} paused card settled`)
         assert.ok(await driver.eval('document.querySelector("[data-god-caption-countdown]")?.getAnimations().every(a => a.playState === "paused")'), `${tag}: countdown animation still active while paused`)
         const pausedStart = await driver.eval<number>(COUNTDOWN_WIDTH)
         await Bun.sleep(700)

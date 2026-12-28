@@ -93,17 +93,17 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
   // foreground time on each change, without a second timer driving the fold.
   useLayoutEffect(() => {
     const line = countdown.current
-    if (!line || !active || active.paused || still) return
-    // Write the sampled transform to the element so WebKit's layout geometry
-    // tracks the visible line even when transforms are composited.
-    const end = performance.now() + FOLD_MS - active.elapsedMs
-    let frame: number
-    const draw = () => {
-      const left = Math.max(0, end - performance.now())
+    if (!line || !active) return
+    // Paint the scale directly so WebKit exposes the same progress it draws.
+    const remaining = FOLD_MS - active.elapsedMs
+    const end = performance.now() + remaining
+    let frame = 0
+    const draw = (left: number) => {
       line.style.transform = `scaleX(${left / FOLD_MS})`
-      if (left > 0) frame = requestAnimationFrame(draw)
+      if (!active.paused && !still && left > 0) frame = requestAnimationFrame(tick)
     }
-    frame = requestAnimationFrame(draw)
+    const tick = () => draw(Math.max(0, end - performance.now()))
+    draw(remaining)
     return () => cancelAnimationFrame(frame)
   }, [active, still])
 
@@ -195,7 +195,6 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
     ? (active.expanded ? "details" : active.folded ? "folded" : "card")
     : "card"
   const tone = active ? toneOfMoment(active.moment) : "run"
-  const remaining = active ? Math.max(0, Math.min(1, 1 - active.elapsedMs / FOLD_MS)) : 0
   const questLabel = active?.questN !== undefined ? `#${active.questN}` : ""
   const toggleLabel = active
     ? `${active.state}${questLabel ? ` ${questLabel}` : ""} ${active.title}. ${active.expanded ? "Hide details" : "Show details"}`
@@ -293,7 +292,6 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
                   className="god-cap-countdown"
                   data-god-caption-countdown=""
                   ref={countdown}
-                  style={{ transform: `scaleX(${remaining})` }}
                 />
               </div>
             )}
