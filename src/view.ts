@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync } from "node:fs"
 import { open, readFile, rename, rm } from "node:fs/promises"
 import { kindOfFile, type ReadRange } from "./file-kind.ts"
 import type { Readable } from "./kinds.ts"
+import { processingLimit, tooLarge } from "./processing-limit.ts"
 import { read as readMedia } from "./media.ts"
 import { isTransient, readable, type ReadableOptions } from "./readable.ts"
 import { home } from "./store.ts"
@@ -83,6 +84,7 @@ async function computeView(m: Media, cacheFile: string, opts?: ReadableOptions):
   }
 
   const fileBytes = got.bytes
+  if (tooLarge(fileBytes.length)) return { kind: m.kind ?? "unknown", text: "", missing: [processingLimit] }
   const kind = m.kind ?? (await kindOfFile(
     fileBytes.subarray(0, 4096),
     m.name,
@@ -115,6 +117,7 @@ export function view(m: Media, opts?: ReadableOptions): Promise<Readable> {
     return Promise.resolve({ kind: m.kind ?? "unknown", text: "", missing: ["Invalid file id."] })
   }
 
+  if (tooLarge(m.size)) return Promise.resolve({ kind: m.kind ?? "unknown", text: "", missing: [processingLimit] })
   const running = inflight.get(m.id)
   if (running) return running
 

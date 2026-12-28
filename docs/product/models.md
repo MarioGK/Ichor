@@ -56,6 +56,12 @@ Saving skips unavailable choices and keeps a role’s settings if none fit. The 
 
 See the [preview and save controls](../../src/web/model-settings.tsx), [fallback checks](../../deploy/tests/saving-set.ts) and [touch and reload checks](../../deploy/tests/saving-page.ts).
 
+## What the model can read
+
+**Attach** accepts up to 500 MB (524288000 bytes, inclusive) per file for storage. The combined limit is 500 MB (524288000 bytes, inclusive) across up to 16 unfinished uploads per person. [Resume or cancel](media.md#resume-or-cancel-a-file) while you still have access. Unfinished uploads expire after 24 hours of inactivity. Only the owner can attach outside a workspace. The folder picker and installed share target still have a 50 MB limit per ZIP and per shared file respectively.
+
+A successful download says nothing about how much the model received. Large files above the 50 MB processing limit can remain available for download without a readable copy. Check the message for missing content and attach a smaller excerpt or split the source. Even within that limit, a document may supply only an excerpt and a ZIP only a listing. [Agent preparation](../../src/files.ts) limits ZIP unpacking to 200 files and 20 MiB total. See [extraction](../../src/readable/worker.ts), [reading checks](../../deploy/tests/readable.ts) and [file delivery checks](../../deploy/tests/files-chat.ts).
+
 ## Choose how a model receives voice
 
 Open the workspace’s **Settings → Models** and search for **Voice delivery** under **Voice messages**. Members with workspace access can change it, and each workspace keeps its own choices. Each route offers three choices: **Automatic**, **Transcript only** and **Audio without transcription**.
@@ -70,7 +76,7 @@ Choices belong to the model route including its provider, so two providers offer
 
 ### Direct audio limits
 
-An upload carries at most 10 files, each at most 50 MB. Direct audio also allows at most 8 sound attachments in one message, rejects empty files, and requires fresh successful hearing evidence for the actual model on the actual server. Evidence is stale when it is more than 30 days old, belongs to another model or server, comes from a different T3 version, or is still unknown. Maker documentation and another server’s result do not prove hearing. The route limits are:
+A message can carry up to 10 files. Direct audio allows at most 50 MB per file and at most 8 sound attachments in one message, rejects empty files, and requires fresh successful hearing evidence for the actual model on the actual server. Evidence is stale when it is more than 30 days old, belongs to another model or server, comes from a different T3 version, or is still unknown. Maker documentation and another server’s result do not prove hearing. The route limits are:
 
 - **antigravity** routes accept AAC, FLAC, MP3, MP4/M4A, OGG, WAV and WebM; at most 20 MB per file and 30 MB total audio per message.
 - **codex** routes accept `.aac`, `.flac`, `.mp3`, `.mp4`, `.m4a`, `.ogg`, `.wav` and `.webm` with an audio type; at most 50 MB total audio per message.

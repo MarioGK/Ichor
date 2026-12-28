@@ -1,8 +1,8 @@
 /** Files people send: kept at TerraScale Files, or in a folder without it. */
 import { mkdirSync } from "node:fs"
-import { open, rename, rm } from "node:fs/promises"
+import { copyFile, link, open, rename, rm, stat } from "node:fs/promises"
 import { kindOfFile } from "./file-kind.ts"
-import { MOST } from "./limits.ts"
+import { ATTACHMENT_MAX_BYTES, MOST } from "./limits.ts"
 import { ensureMedia, get, home, newId, remove, save, terrascale } from "./store.ts"
 import type { Media } from "./types.ts"
 import { deferVoiceSTT, type VoiceMedia } from "./voice-intent.ts"
@@ -45,7 +45,7 @@ export function sniff(b: Uint8Array, said = ""): string | undefined {
 }
 const shown = /^(image\/(png|jpeg|gif|webp|avif|heic)|audio\/(wav|mp4|webm|ogg|flac|mpeg|aac)|video\/(mp4|webm|ogg|quicktime)|text\/plain)$/
 
-export class TooBig extends Error { override message = "A file may be at most 50 MB." }
+export class TooBig extends Error { constructor(limit = MOST) { super(`A file may be at most ${limit / 1048576} MB.`) } }
 
 let made: Promise<void> | undefined
 function bucket() {
@@ -129,7 +129,7 @@ async function store(id: string, part: string, size: number, said: string, x: Me
   let wav: Uint8Array | undefined
   let seconds: number | undefined
   let peaks: number[] | undefined
-  if (type === "audio/wav") {
+  if (type === "audio/wav" && size <= MOST) {
     const bytes = await file.bytes()
     if (x.voiceDone && x.take) wav = bytes
     const metrics = wavMetrics(bytes)
@@ -160,6 +160,30 @@ async function store(id: string, part: string, size: number, said: string, x: Me
     ...(peaks !== undefined && { peaks }),
     ...(x.of && { of: x.of }),
   }) as Media
+}
+
+/** Only for a closed, locked upload. Keep the resumable path until its receipt is saved. */
+export async function finishAttachment(id: string, path: string, expected: number, said: string, x: Meta): Promise<VoiceMedia> {
+  const { size } = await stat(path)
+  if (size > ATTACHMENT_MAX_BYTES) throw new TooBig(ATTACHMENT_MAX_BYTES)
+  if (size !== expected || !/^\w+$/.test(id)) throw new Error("The upload is incomplete.")
+  const existing = get("media", id)
+  if (existing) {
+    if (existing.by !== x.by || existing.project !== x.project || existing.size !== size) throw new Error("Invalid upload.")
+    return existing
+  }
+  if (terrascale) return store(id, path, size, said, x)
+  // Stage a second name on the same filesystem for store's atomic rename.
+  const stage = `${dir}/${newId()}.part`
+  try {
+    try {
+      await link(path, stage)
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e
+      await copyFile(path, stage)
+    }
+    return await store(id, stage, size, said, x)
+  } finally { await rm(stage, { force: true }) }
 }
 
 /** Takes the body of a request. It goes to a file first, so the size holds and the type is known before anything keeps it. */
@@ -237,8 +261,9 @@ export async function serve(m: Media, asked: string | null, download = false): P
 /** A stored file with its bytes, for what Ichor passes on to agents. */
 export async function read(id: string): Promise<{ doc: Media; bytes: Uint8Array } | undefined> {
   const doc = await ensureMedia(id)
-  const body = doc && await bytes(doc)
-  return body === undefined ? undefined : { doc: doc!, bytes: new Uint8Array(await new Response(body).arrayBuffer()) }
+  if (!doc || doc.size > MOST) return
+  const body = await bytes(doc)
+  return body === undefined ? undefined : { doc, bytes: new Uint8Array(await new Response(body).arrayBuffer()) }
 }
 /** Removes a stored media document and its bytes. */
 export async function drop(id: string): Promise<void> {

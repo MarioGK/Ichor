@@ -3,7 +3,7 @@
  * Shared between `composer.tsx`, `attach-folder.tsx`, and `tray.tsx`.
  */
 import { type Kind } from "../kinds.ts"
-import { MOST } from "../limits.ts"
+import { ATTACHMENT_MAX_BYTES } from "../limits.ts"
 import type { AttachFile } from "./attach.ts"
 import { svgOrHtmlKind } from "./filecard.tsx"
 import { nameFor } from "./filename.tsx"
@@ -23,7 +23,7 @@ function audioFields(f?: { seconds?: number; peaks?: number[] }) {
 }
 
 export const MAX_FILES = 10
-export const MAX_BYTES = MOST
+export const MAX_BYTES = ATTACHMENT_MAX_BYTES
 
 export type TrayFile = AttachFile
 
@@ -44,16 +44,14 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`
 }
 
-const RESIZABLE_PHOTO_MIME = /^image\/(jpeg|png|webp|heic|heif|avif)$/i
-const RESIZABLE_PHOTO_EXT = /\.(jpe?g|png|webp|heic|heif|avif)$/i
-
-/** Validates incoming files against empty, >50 MB (non-photo) and 10-file limits, building a plain notice for anything skipped. */
+/** Validates incoming files against empty, >500 MB (all files including photos and videos) and 10-file limits, building a plain notice for anything skipped. */
 export function planIncoming(existingCount: number, incoming: Iterable<File>, fallbackStem = "file"): IntakePlan {
   const accepted: PlannedFile[] = []
   const emptyNames: string[] = []
   const tooBigNames: string[] = []
   let leftOut = 0
   let unnamed = 0
+  const maxMb = `${Math.round(MAX_BYTES / (1024 * 1024))} MB`
 
   for (const file of incoming) {
     const rawName = typeof file.name === "string" ? file.name.trim() : ""
@@ -68,8 +66,7 @@ export function planIncoming(existingCount: number, incoming: Iterable<File>, fa
       emptyNames.push(name)
       continue
     }
-    const maybePhoto = RESIZABLE_PHOTO_MIME.test(file.type || "") || (!file.type && RESIZABLE_PHOTO_EXT.test(name))
-    if (file.size > MAX_BYTES && !maybePhoto) {
+    if (file.size > MAX_BYTES) {
       tooBigNames.push(name)
       continue
     }
@@ -82,9 +79,9 @@ export function planIncoming(existingCount: number, incoming: Iterable<File>, fa
 
   const parts: string[] = []
   if (tooBigNames.length === 1) {
-    parts.push(`${tooBigNames[0]} is over 50 MB and was not attached.`)
+    parts.push(`${tooBigNames[0]} is over ${maxMb} and was not attached.`)
   } else if (tooBigNames.length > 1) {
-    parts.push(`${joinNames(tooBigNames)} are over 50 MB and were not attached.`)
+    parts.push(`${joinNames(tooBigNames)} are over ${maxMb} and were not attached.`)
   }
   if (emptyNames.length === 1) {
     parts.push(`${emptyNames[0]} is empty and was not attached.`)

@@ -1,5 +1,5 @@
 /** Resumable browser uploads with real byte progress, offline recovery, server-restart survival and cancel. */
-import { MOST, PART } from "../limits.ts"
+import { ATTACHMENT_MAX_BYTES, PART } from "../limits.ts"
 import type { VoiceMedia } from "../voice-intent.ts"
 import { uploadChunkBytes } from "./rtt.ts"
 import { tooLargeMessage } from "./upload-limits.ts"
@@ -110,7 +110,7 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
   const emit = (s: UploadState) => { try { opts.onState?.(s) } catch {} }
 
   // Refuse oversized and empty files before sending a single byte.
-  if (total > MOST) {
+  if (total > ATTACHMENT_MAX_BYTES) {
     const why = tooLargeMessage(total, file.type, name)
     emit({ state: "failed", why, retry: false, sent: 0, total })
     return { stop() {}, done: Promise.reject(new UploadError(why, { retry: false })) }
@@ -358,12 +358,21 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
   const isTransient = (res: NetResult) =>
     res.kind === "network" ||
     res.kind === "stall" ||
-    (res.kind === "http" && (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504))
+    (res.kind === "http" && (
+      (res.status === 429 && res.data?.code !== "open_limit") ||
+      res.status === 502 || res.status === 503 || res.status === 504
+    ))
 
   function permanentFailure(status: number, data?: Record<string, unknown>): never {
     const serverWrong = typeof data?.wrong === "string" ? data.wrong : undefined
     if (status === 401 || status === 403) {
       throw new UploadError(deniedMessage(status, serverWrong, target), { retry: false })
+    }
+    if (status === 429 && data?.code === "open_limit") {
+      throw new UploadError(
+        serverWrong || "Too many uploads are still open. Wait for them to finish or cancel one, then try again.",
+        { retry: true },
+      )
     }
     throw new UploadError(serverWrong || `Ichor did not take the file (${status}).`, { retry: status >= 500 })
   }
