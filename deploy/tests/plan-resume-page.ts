@@ -301,7 +301,12 @@ try {
         continue
       }
 
-      // 1. Wait for actual socket resume result and shortcut rendering on both matching workspaces
+      // The old directory loads both Gods but never requests their private plans.
+      const requested = "window.__resumeProbe.requests.length > 0"
+      const deadline = Date.now() + 15_000
+      while (!await page.eval<boolean>(requested) && Date.now() < deadline) await Bun.sleep(50)
+      assert.ok(await page.eval<boolean>(requested), "All Gods must request private plans for Continue your plan")
+
       await wait(page, '!!document.querySelector("[data-plan-resume=ichor]") && !!document.querySelector("[data-plan-resume=terra]")')
       const state = await page.eval<{
         reqCount: number
