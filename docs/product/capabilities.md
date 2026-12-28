@@ -1305,6 +1305,7 @@ Ichor tidies the memory and improves the skills by itself.
 ### Inspect standing policies
 See saved terms, evidence, limits and private history.
 - **Where** `#w/{project}/setup/routines/policies` · workspace · global owner
+- **Access** Only the global owner can manage [standing policies](automation.md#standing-policies) in private workspace Settings.
 - **Choices** Inspect standing policies
 - **Effect** Inspection grants no authority.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
