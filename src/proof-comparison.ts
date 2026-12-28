@@ -276,6 +276,9 @@ type ResolvedEntry = QuestProofPlan["entries"][number] & {
   firstRepairBase?: string
 }
 
+/** Reserved for the independent compiler receipt; it never identifies a planned proof. */
+const RESERVED_PROOF_IDS = new Set(["ichor-tsc"])
+
 /** Collects the required quest-level proof entries from done tasks with stable P1, P2 IDs across rounds. */
 export function collectQuestProofs(tasks: readonly Task[], existing?: readonly Proof[], scope?: ProofScope): QuestProofPlan {
   const idByKey = new Map<string, string>()
@@ -285,6 +288,10 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
   for (const p of [...(existing ?? []), ...(scope?.history ?? [])]) {
     const m = /^P(\d+)$/.exec(p.id)
     if (m) maxId = Math.max(maxId, Number(m[1]))
+    if (RESERVED_PROOF_IDS.has(p.id)) {
+      claimed.add(p.id)
+      continue
+    }
     const k = proveKey(p.what, p.n)
     if (idByKey.has(k) || claimed.has(p.id)) continue
     idByKey.set(k, p.id)
@@ -293,9 +300,13 @@ export function collectQuestProofs(tasks: readonly Task[], existing?: readonly P
   const idFor = (what: Prove, n?: number) => {
     const k = proveKey(what, n)
     const old = idByKey.get(k)
-    if (old) return old
-    const next = `P${++maxId}`
+    if (old && !RESERVED_PROOF_IDS.has(old)) return old
+    let next: string
+    do {
+      next = `P${++maxId}`
+    } while (claimed.has(next) || RESERVED_PROOF_IDS.has(next))
     idByKey.set(k, next)
+    claimed.add(next)
     return next
   }
 
