@@ -8,8 +8,9 @@
 // Without `ICHOR_PAGE=1` (as in `bun run check`), runs fast static/manifest checks, states plainly
 // that browser checks were not run, and exits with 0.
 // With `ICHOR_PAGE=1`, starts real Ichor via `startIchor` of `deploy/page-kit.ts`, runs all browser
-// checks through the real Service Worker in headless Chromium, and writes 390px screenshots
+// checks through the real Service Worker in headless Chromium, and writes 360px, 390px and 1440px screenshots
 // to `$HOME/ichor/shots/`.
+import { exerciseBoundaries, prepareDraft, shareShots } from "../share-boundaries.ts"
 import { exerciseReloads, shareDestination } from "../share-reload.ts"
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -73,7 +74,8 @@ function check(ok: unknown, what: string): asserts ok {
     .find(l => l.startsWith("- **Notifications and sharing**"))
   check(!!readmeLine, "README.md must keep the Notifications and sharing line")
   check(!readmeLine.includes("sharing text, links or pictures"), "README.md must no longer say sharing only pictures")
-  check(readmeLine.includes("50 MB"), "README.md Notifications and sharing line must mention 50 MB")
+  check(/up to 10 files.*500 MB \(524288000 bytes, inclusive\) each/.test(readmeLine),
+    "README.md Notifications and sharing must give the count and inclusive per-file limit")
   check(/never\s+run|ever\s+run/i.test(readmeLine), "README.md Notifications and sharing line must say nothing in an attached file is ever run")
 }
 
@@ -102,7 +104,7 @@ type SharePayload = {
   title?: string
   text?: string
   url?: string
-  files?: Array<{ name: string; type: string; b64?: string; text?: string; fillBytes?: number }>
+  files?: Array<{ name: string; type: string; b64?: string; text?: string }>
   rawBody?: { contentType: string; body: string }
 }
 
@@ -131,7 +133,6 @@ async function postShareAndLand(page: Page, payload: SharePayload): Promise<stri
       for (const f of p.files || []) {
         let bytes;
         if (f.b64) bytes = b64ToBytes(f.b64);
-        else if (typeof f.fillBytes === "number") bytes = new Uint8Array(f.fillBytes);
         else bytes = new TextEncoder().encode(f.text || "");
         const file = new File([bytes], f.name, { type: f.type });
         fd.append("files", file, f.name);
@@ -211,6 +212,7 @@ function bcheck(ok: unknown, what: string): asserts ok {
 }
 
 const server = await startIchor({
+  diskObjects: true,
   docs: [
     {
       kind: "project",
@@ -290,7 +292,7 @@ try {
     page = await launchPage({ chromeBin, viewport: "phone", theme: "dark" })
   } catch (err) {
     console.error(`Chromium failed to start (${chromeBin}): ${err instanceof Error ? err.message : String(err)}`)
-    process.exit(1)
+    throw err
   }
 
   await server.signIn(page, "w/p-lantern/chat")
@@ -507,7 +509,7 @@ try {
     await dismissShareSheet(page)
   }
 
-  // 2g. 11 files + 1 over 50 MB: text & 10 files kept, 11th and >50 MB named with reasons
+  // 2g. 11 files: text and 10 files kept, 11th named with reason
   {
     const eleven = Array.from({ length: 11 }, (_, i) => ({
       name: `note-${String(i + 1).padStart(2, "0")}.txt`,
@@ -517,12 +519,9 @@ try {
     await postShareAndLand(page, {
       text: "Keep this text with limits",
       url: "https://example.com/keep",
-      files: [
-        ...eleven,
-        { name: "huge.bin", type: "application/octet-stream", fillBytes: 50 * 1024 * 1024 + 1024 },
-      ],
+      files: eleven,
     })
-    await waitForShareSheet(page, "11 files + >50 MB share sheet")
+    await waitForShareSheet(page, "11 files share sheet")
     const lim = await page.eval<{ kept: number; skip: string; text: string }>(`(() => {
       const dlg = document.querySelector('[role="dialog"][aria-labelledby="share-title"]');
       return {
@@ -534,12 +533,12 @@ try {
     bcheck(lim.kept === 10, `Expected 10 kept files, got ${lim.kept}`)
     bcheck(lim.text.includes("Keep this text with limits") && lim.text.includes("https://example.com/keep"), "Text and link must not be lost when files exceed limits")
     bcheck(lim.skip.includes("note-11.txt") && lim.skip.includes("10-file"), `11th file must be named with 10-file reason, got: ${lim.skip}`)
-    bcheck(lim.skip.includes("huge.bin") && lim.skip.includes("50 MB"), `>50 MB file must be named with 50 MB reason, got: ${lim.skip}`)
     await dismissShareSheet(page)
   }
 
   // 2h. Store that throws (full store failure, partial file failure, and broken form)
   {
+    const unsent = await prepareDraft(page, server)
     // Full failure: caches.open throws QuotaExceededError inside the real SW
     await evalInServiceWorker(page, server.url, `(() => {
       self.__origCachesOpen = self.caches.open.bind(self.caches);
@@ -561,9 +560,12 @@ try {
         };
       })()`)
       bcheck(errState.search === "", `URL mark share_err must be removed afterwards, got location.search="${errState.search}"`)
-      bcheck(errState.err.includes("attach it with the clip instead"), `Store failure must show plain sentence with clip hint, got "${errState.err}"`)
+      bcheck(/attach.*clip/i.test(errState.err), `Store failure must show plain sentence with clip hint, got "${errState.err}"`)
       bcheck(errState.rows === 0, "Empty failed share should not offer workspace picker")
+      bcheck(/storage|space|room/i.test(errState.err), "Explain local storage failure")
+      await shareShots(page, shotsDir, "storage-full")
       await dismissShareSheet(page)
+      await unsent()
     } finally {
       await evalInServiceWorker(page, server.url, `(() => {
         if (self.__origCachesOpen) { self.caches.open = self.__origCachesOpen; delete self.__origCachesOpen; }
@@ -601,9 +603,12 @@ try {
       })()`)
       bcheck(partial.text.includes("Keep this note") && partial.text.includes("https://example.com/kept"), "Text and link must survive partial storage failure")
       bcheck(partial.kept.length === 1 && partial.kept[0] === "small.txt", `File that fit must be kept, got ${JSON.stringify(partial.kept)}`)
-      bcheck(partial.skip.includes("did-not-fit.zip") && /storage|room|kept/i.test(partial.skip), `File that failed to store must be named with reason, got: ${partial.skip}`)
-      bcheck(partial.err.includes("attach it with the clip instead"), `Partial store failure must show clip hint, got: ${partial.err}`)
+      bcheck(partial.skip.includes("did-not-fit.zip") && /storage|room|space|kept/i.test(partial.skip), `File that failed to store must be named with reason, got: ${partial.skip}`)
+      bcheck(/attach.*clip/i.test(partial.err), `Partial store failure must show clip hint, got: ${partial.err}`)
+      bcheck(/storage|space|room/i.test(partial.err), "Explain local storage failure")
+      await shareShots(page, shotsDir, "storage-partial")
       await dismissShareSheet(page)
+      await unsent()
     } finally {
       await evalInServiceWorker(page, server.url, `(() => {
         if (self.__origCachePut) { Cache.prototype.put = self.__origCachePut; delete self.__origCachePut; }
@@ -627,6 +632,7 @@ try {
     }
   }
 
+  await exerciseBoundaries(page, server, shotsDir)
   console.log(`All ${unitChecks} unit checks and ${browserChecks} browser checks passed in Chromium.`)
   console.log(`Screenshot: ${shotDark}`)
 } finally {

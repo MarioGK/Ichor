@@ -293,12 +293,13 @@ export async function startIchor(opts: {
   docs?: Array<{ kind: string; id: string; doc: Record<string, unknown> }>
   media?: Record<string, Uint8Array | string>
   env?: Record<string, string>
+  diskObjects?: boolean
   beforeStart?: (ichorHome: string, ts: FakeTs) => void | Promise<void>
 } = {}): Promise<IchorServer> {
   const tmp = mkdtempSync(join(tmpdir(), "ichor-server-"))
   const ichorHome = join(tmp, "ichor")
   mkdirSync(ichorHome, { recursive: true, mode: 0o700 })
-  const ts = fakeTs()
+  const ts = fakeTs(opts.diskObjects ? { objectDir: tmp } : {})
 
   let proc: ReturnType<typeof Bun.spawn> | undefined
   try {

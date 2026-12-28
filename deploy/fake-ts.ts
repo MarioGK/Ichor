@@ -3,6 +3,8 @@
  * used by `src/store.ts` and `src/private-store.ts` (collections, transactions, query pagination, get, delete, SSE).
  * Lets tests seed documents and private rows (including `sessions`) in <1ms without `bun:sqlite`.
  */
+import { createReadStream, createWriteStream, readFileSync } from "node:fs"
+import { pipeline } from "node:stream/promises"
 import { createHash } from "node:crypto"
 import { collections } from "../src/schema.ts"
 
@@ -23,6 +25,7 @@ export type FakeTsMutation = {
 }
 
 export type FakeTsOptions = {
+  objectDir?: string // Caller owns the temporary directory and its cleanup.
   apiKey?: string
   database?: string
   reconnectMs?: number
@@ -76,7 +79,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
   const base = `/databases/${encodeURIComponent(database)}`
   const created = new Set<string>()
   const store = new Map<string, Map<string, Record<string, unknown>>>()
-  const buckets = new Map<string, Map<string, { bytes: Uint8Array; type: string; sha256: string }>>()
+  const buckets = new Map<string, Map<string, { bytes: Uint8Array | string; size: number; type: string; sha256: string }>>()
   const subscribers = new Set<ReadableStreamDefaultController<Uint8Array>>()
   const enc = new TextEncoder()
   const versions = new WeakMap<object, string>()
@@ -191,6 +194,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
   }
 
   const server = Bun.serve({
+    ...(opts.objectDir && { maxRequestBodySize: 512 * 1024 * 1024 }),
     port: 0,
     hostname: "127.0.0.1",
     idleTimeout: 0,
@@ -334,16 +338,29 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
           return Response.json({ deleted: true })
         }
         if (rest.length === 2 && rest[1] === "objects" && req.method === "GET") {
-          return Response.json({ items: [...b.entries()].map(([key, o]) => ({ key, size: o.bytes.byteLength, contentType: o.type, sha256: o.sha256 })), nextCursor: null, hasMore: false })
+          return Response.json({ items: [...b.entries()].map(([key, o]) => ({ key, size: o.size, contentType: o.type, sha256: o.sha256 })), nextCursor: null, hasMore: false })
         }
         if (rest.length >= 3 && rest[1] === "objects") {
           const key = rest.slice(2).map(decodeURIComponent).join("/")
           if (req.method === "PUT") {
-            const bytes = new Uint8Array(await req.arrayBuffer())
             const type = req.headers.get("content-type") ?? "application/octet-stream"
-            const sha256 = createHash("sha256").update(bytes).digest("hex")
-            b.set(key, { bytes, type, sha256 })
-            return Response.json({ key, size: bytes.byteLength, contentType: type, etag: `"${sha256.slice(0, 16)}"`, sha256 }, { status: 200 })
+            let bytes: Uint8Array | string, size = 0
+            const hash = createHash("sha256")
+            if (opts.objectDir && req.body) {
+              bytes = opts.objectDir + "/" + crypto.randomUUID()
+              await pipeline(req.body as unknown as AsyncIterable<Uint8Array>, createWriteStream(bytes))
+              for await (const chunk of createReadStream(bytes)) {
+                size += chunk.length
+                hash.update(chunk)
+              }
+            } else {
+              bytes = new Uint8Array(await req.arrayBuffer())
+              size = bytes.byteLength
+              hash.update(bytes)
+            }
+            const sha256 = hash.digest("hex")
+            b.set(key, { bytes, size, type, sha256 })
+            return Response.json({ key, size, contentType: type, etag: `"${sha256.slice(0, 16)}"`, sha256 }, { status: 200 })
           }
           const obj = b.get(key)
           if (!obj) return Response.json({ error: { code: "not_found", message: "object missing" } }, { status: 404 })
@@ -357,22 +374,22 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
             etag: `"${obj.sha256.slice(0, 16)}"`,
           }
           if (req.method === "HEAD") {
-            return new Response(null, { status: 200, headers: { ...baseHeaders, "content-length": String(obj.bytes.byteLength) } })
+            return new Response(null, { status: 200, headers: { ...baseHeaders, "content-length": String(obj.size) } })
           }
           if (req.method === "GET") {
             const rm = req.headers.get("range")?.match(/^bytes=(\d*)-(\d*)$/)
             if (rm && (rm[1] || rm[2])) {
-              const size = obj.bytes.byteLength
+              const size = obj.size
               const start = rm[1] ? Number(rm[1]) : Math.max(0, size - Number(rm[2]))
               const end = rm[1] && rm[2] ? Math.min(Number(rm[2]), size - 1) : size - 1
               if (start > end || start >= size) return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } })
-              const slice = obj.bytes.subarray(start, end + 1)
+              const slice = typeof obj.bytes === "string" ? Bun.file(obj.bytes).slice(start, end + 1) : obj.bytes.subarray(start, end + 1)
               return new Response(slice as BodyInit, {
                 status: 206,
-                headers: { ...baseHeaders, "content-length": String(slice.byteLength), "content-range": `bytes ${start}-${end}/${size}` },
+                headers: { ...baseHeaders, "content-length": String(end - start + 1), "content-range": `bytes ${start}-${end}/${size}` },
               })
             }
-            return new Response(obj.bytes as BodyInit, { status: 200, headers: { ...baseHeaders, "content-length": String(obj.bytes.byteLength) } })
+            return new Response(typeof obj.bytes === "string" ? Bun.file(obj.bytes) : obj.bytes as BodyInit, { status: 200, headers: { ...baseHeaders, "content-length": String(obj.size) } })
           }
         }
       }
@@ -450,7 +467,10 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
       }
       return out
     },
-    objectBytes: (bucket, key) => buckets.get(bucket)?.get(key)?.bytes.slice(),
+    objectBytes: (bucket, key) => {
+      const bytes = buckets.get(bucket)?.get(key)?.bytes
+      return typeof bytes === "string" ? readFileSync(bytes) : bytes?.slice()
+    },
     rawCollection: name => col(name),
     txCount: () => txs,
     mutationCount(collection, id) {
