@@ -580,6 +580,15 @@ async function capturePng(page: PageHandle): Promise<Buffer> {
 }
 
 async function waitSettled(page: PageHandle) {
+  // WPE returns from Runtime.evaluate without awaiting a returned Promise.
+  // Wait for the painted scroll before dispatching touch input at DOM coordinates.
+  if (page.engine === "webkit") {
+    await page.eval(`window.adaptiveSettled = false;
+      requestAnimationFrame(() => requestAnimationFrame(() =>
+        setTimeout(() => { window.adaptiveSettled = true }, 40)))`)
+    await page.waitFor("window.adaptiveSettled", "adaptive layout paint")
+    return
+  }
   await page.eval(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 40))))`)
 }
 
@@ -878,7 +887,10 @@ async function measureCase(
       : null
 
     // Tap second option (non-recommended) to measure horizontal shift and recommendation vs selection distinction
+    const pressedCount = `(${rootExpr}).querySelectorAll('[data-option-btn][aria-pressed="true"]').length`
     await tapElement(page, btnExpr(secondLabel))
+    await page.waitFor(`(${btnExpr(secondLabel)}).getAttribute('aria-pressed') === 'true' && ${pressedCount} === 1`,
+      `${ctx.panel}/${spec.id} only ${secondLabel} selected`)
     const afterSecond = await page.eval<{ lx: number; dx: number | null; bg: string; border: string }>(coordExpr(secondLabel))
     selectionShiftPx = round1(Math.max(
       Math.abs(afterSecond.lx - beforeSecond.lx),
@@ -890,6 +902,8 @@ async function measureCase(
 
     // Untoggle second option before sticky test
     await tapElement(page, btnExpr(secondLabel))
+    await page.waitFor(`(${btnExpr(secondLabel)}).getAttribute('aria-pressed') === 'false' && ${pressedCount} === 0`,
+      `${ctx.panel}/${spec.id} no selections after clearing ${secondLabel}`)
 
     if (ctx.testStickyAndKeyboard) {
       const details: string[] = []
