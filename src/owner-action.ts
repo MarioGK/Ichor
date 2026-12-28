@@ -552,7 +552,7 @@ function historicalNote(r: ReceiptRow, sourceId: string, q: Quest, x: Question, 
 }
 
 /** Read only accepted links. A receipt issued for a failed command is never a history entry. */
-export function verifiedAnswerAttribution(q: Quest, x: Question): AnswerAttribution[] {
+export function verifiedAnswerAttribution(q: Quest, x: Question, acceptedIndices?: number[]): AnswerAttribution[] {
   if (x.state !== "answered" || x.by !== "owner" || !x.ownerAction || !isStr(x.answer) || !x.answer
     || !Number.isSafeInteger(x.answerRevision) || !uniqueQuestion(q, x.id) || !currentQuestion(q, x)) return []
   const liveQuest = get("quest", q.id)
@@ -586,6 +586,7 @@ export function verifiedAnswerAttribution(q: Quest, x: Question): AnswerAttribut
         || (x.correction && (!x.repeat || x.correction.revision !== revision || x.correction.text !== x.answer
           || x.correction.note !== (r.target_id || id))))) continue
       last = revision
+      acceptedIndices?.push(index)
       result.push({ name, role, action, at: r.at })
     } catch {
       // A damaged private row cannot identify a person.

@@ -35,7 +35,7 @@ export function revealChatAnswer(box: HTMLDivElement): void {
   const chat = box.getBoundingClientRect()
   const rect = field.getBoundingClientRect()
   const start = Math.max(chat.top + box.clientTop, viewport?.offsetTop ?? 0)
-  const button = box.parentElement?.querySelector(".fresh")?.getBoundingClientRect()
+  const button = box.parentElement?.querySelector(".fresh-controls, .fresh")?.getBoundingClientRect()
   const end = Math.min(chat.top + box.clientTop + box.clientHeight,
     viewport ? viewport.offsetTop + viewport.height : window.innerHeight,
     button && button.right > rect.left && button.left < rect.right ? button.top : Infinity)

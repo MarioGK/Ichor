@@ -102,6 +102,7 @@ export function useChatStreamData(opts: {
       quests: qs,
       full: fullIds,
       stream: built.stream,
+      cut: built.cut,
       gold: built.gold,
       chatScope,
       historyBefore,
