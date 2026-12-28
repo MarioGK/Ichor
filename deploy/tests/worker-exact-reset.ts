@@ -10,8 +10,12 @@ import { fakeTs } from "../fake-ts.ts"
 const phase = process.argv[2]
 const home = phase ? process.argv[3]! : mkdtempSync("/tmp/ichor-exact-reset-")
 const root = home + "/ichor/projects/demo", url = home + "/origin.git", sends = home + "/sends"
+// The worker probe rejects even a Git warning. Use the same isolated Git
+// configuration for the fixture repository and every read on the fake host.
+const gitEnv = { PATH: process.env.PATH!, HOME: home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
+  GIT_ALLOW_PROTOCOL: "file" }
 const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
-  "-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8" })
+  "-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8", env: gitEnv })
 const proof = [{ run: "echo proof", why: "Preserve the original check" }]
 if (!phase) {
   const db = fakeTs()
@@ -88,9 +92,9 @@ const x: WorkerStart = { server: s.id, title: "[Q49][T1][BUILDER] Write", branch
   key: attemptKey(q, task), token: (wished + 1000).toString(16).padStart(12, "0") + "abcdef123456",
   model, phase: "lookup", origin: originOf(s, p) }
 x.lookupReceipt = lookupReceipt(x)
-const updatedAt = "2026-12-26T06:03:00Z"
+const updatedAt = "2026-12-26T06:03:00.000Z"
 const old = { threadId: "old", projectId: "checkout", title: x.title, branch, status: "completed", link: "old-link",
-  settled: true, archived: false, itemCount: 16, createdAt: "2026-12-26T05:00:00Z", settledAt: updatedAt, updatedAt, activeRunId: null,
+  settled: true, archived: false, itemCount: 16, createdAt: "2026-12-26T05:00:00.000Z", settledAt: updatedAt, updatedAt, activeRunId: null,
   latestRunId: "run:thread:old:ordinal:1", runCount: 1, waitingForInput: false, blockedOnThreadWait: false,
   parentThreadId: null, pinned: false, snoozed: false, pendingBackgroundTasks: [],
   worktreePath: home + "/.t3/worktrees/demo/" + branch.replace("/", "-") + "-a2546c28f3da4373",
@@ -132,18 +136,29 @@ if (phase === "recover") {
 const fresh = { threadId: "fresh", projectId: old.projectId, title: x.title, branch: target, status: "running",
   link: "fresh-link", settled: false, activeRunId: "new-run", updatedAt: new Date().toISOString() }
 let change = {}, duplicate = false, lateClaim = false, answer = "old proof"
+let lastGate = "lookup"
 const ok = (v: unknown) => ({ ok: true, out: JSON.stringify(v), err: "" })
 byAgent.run = async (_, script, env) => {
   if (script.includes("git clone")) return ok({})
   if (script.includes("@history")) {
-    const result = Bun.spawnSync(["bash", "-c", script.replaceAll("$HOME/ichor/", "$ICHOR_HOME/ichor/")],
-      { cwd: root, env: { ...process.env, ...env, T3CODE_HOME: home + "/.t3" } })
+    // As on the worker, send the unmodified probe over stdin. Its process
+    // inventory must see the host's arguments, not the test driver script.
+    const exports = Object.entries(env).map(([key, value]) => {
+      assert.match(key, /^[A-Z_][A-Z_0-9]*$/)
+      return `export ${key}='${value.replaceAll("'", "'\\''")}'\n`
+    }).join("")
+    const result = Bun.spawnSync(["bash", "-s"], { cwd: root, stdin: Buffer.from(exports + script + "\n"),
+      env: { ...gitEnv, T3CODE_HOME: home + "/.t3" } })
+    const gates = result.stdout.toString().match(/^@gate [a-z]+$/gm)
+    lastGate = `repository exit ${result.exitCode}, ${gates?.at(-1) ?? "before origin"}`
     if (lateClaim && read().workerStart?.phase === "submit") {
       lateClaim = false
       save("quest", { ...q, threads: ["old"] } as Kept)
     }
     return { ok: result.exitCode === 0, out: result.stdout.toString(), err: result.stderr.toString() }
   }
+  if (script.includes("thread list")) lastGate = "list"
+  if (script.includes("thread show")) lastGate = "show " + env.N
   const row = { ...old, ...change }
   if (script.includes("thread list")) return ok([row, ...(duplicate ? [{ ...row, threadId: "second" }] : []),
     ...(phase === "visible" ? [fresh] : [])])
@@ -195,7 +210,9 @@ if (phase === "recover") {
   const replacement = pending({ workerRepairs: { key: x.key, count: 2 } })
   await stale
   assert.equal(read(), replacement)
+  lastGate = "lookup"
   await Promise.all([probe(replacement), probe(replacement)])
+  assert.ok(read().collisionRetry, "Exact collision did not queue, last worker observation " + lastGate)
   await Promise.all([confirmWrite("task", task.id), confirmWrite("quest", q.id)])
 } else if (phase === "launch") {
   save("quest", { ...q, threads: ["old"] } as Kept)
