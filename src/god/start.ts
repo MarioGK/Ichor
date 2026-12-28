@@ -10,12 +10,13 @@ import { clearGodWait, recordGodWait } from "../god-waits.ts"
 import { placeGod, staysAt } from "../gods-home.ts"
 import * as home from "../home.ts"
 import { localInstructions } from "../home/local.ts"
-import { godModelLine, LIMIT, pick, recordModelError } from "../models.ts"
+import { FLASH_ANGEL } from "../model-list.ts"
+import { allowedFor, godModelLine, LIMIT, pick, recordModelError, type Wait } from "../models.ts"
 import { scrubEngineText } from "../owner-view.ts"
 import * as prompts from "../prompts.ts"
 import { bringWithSound, tellChat, tellRun } from "../quests.ts"
-import { pickScheduleModel } from "../schedule-model.ts"
-import { reserve, room } from "../servers.ts"
+import { pickScheduleModel, preferredRoutineFlash } from "../schedule-model.ts"
+import { crowd, reserve, room } from "../servers.ts"
 import { forGods, GOD_HOME } from "../server-role.ts"
 import { all, confirmWrite, get, newId, remove, save } from "../store.ts"
 import { writeWakeFiles } from "../stuck.ts"
@@ -40,6 +41,7 @@ import {
   noteMedia,
   NOTES_CHARS,
   ofMembers,
+  otherGodNote,
   heldWake,
   openNotes,
   project,
@@ -121,7 +123,7 @@ function nextCarried(p: Kept): { lane: string; turn: RunTurn; notes: Note[]; all
     const allNotes = turn.notes.map(id => get("message", id)).filter((m): m is Note => !!m)
     if (!allNotes.length || !validTurn(p, turn) || allNotes.some(m => heldWake(m) || !validSource(p, m))) continue
     // Never replay a mixed carry with another occurrence's actions or audience.
-    if (allNotes.length > 1 && allNotes.some(m => m.routineModel !== undefined)) continue
+    if (allNotes.length > 1 && allNotes.some(m => m.routineModel !== undefined || m.routineLaunch || m.routineRequestedModel)) continue
     if (allNotes.some(m => m.questChat && (allNotes.length !== 1 || !chatQuest(p.id, m.questChat, m.by)))) continue
     const open = allNotes.filter(m => m.note === "open")
     if ((turn.missed ?? 0) >= MISSES && !open.some(m => m.retrySeq && !m.state && !m.missed)) continue
@@ -190,7 +192,7 @@ export async function starting(p: Kept, snapshot: Project) {
   } else {
     // A blocked routine must not prevent a new conversation from starting.
     const waiting = p.godWait?.notes
-    const candidate = nextFreshNote(p, open.filter(m => m.routineModel === undefined || !waiting?.includes(m.id)))
+    const candidate = nextFreshNote(p, open.filter(m => (!m.habit && m.routineModel === undefined) || !waiting?.includes(m.id)))
       ?? nextFreshNote(p, open)
     if (!candidate) { clearGodWait(p.id); return }
     first = candidate
@@ -295,7 +297,53 @@ export async function starting(p: Kept, snapshot: Project) {
   }
   const pin = first.routineModel
   const eligible = (model: string) => canRun(GOD_HOME, model)
-  const chosen = pin === undefined ? pick(p, "god", { eligible }) : pickScheduleModel(p, "god", pin, eligible)
+  const habit = !!first.habit && !theirs && !otherGodNote(first) && !first.questChat && !first.todo && !first.wake
+    && !media.length && allNotes.length === 1
+  const tracked = pin !== undefined || habit
+  const scope = first.questChat ? "none" : todoScope(p, allNotes)
+  let requested = first.routineRequestedModel
+  let launch = first.routineLaunch
+  function ownsLaunch() {
+    const cur = project(p.id), note = get("message", first.id)
+    return !!cur && !changed() && stillDue(cur) && cur.turns?.[lane] === carried?.turn
+      && note?.project === cur.id && note.note === first.note && note.retrySeq === first.retrySeq
+      && note.by === first.by && note.text === first.text && note.missed === first.missed
+      && note.habit === first.habit && note.routineRequestedModel === requested && note.routineModel === pin
+      && note.routineUsedModel === first.routineUsedModel && note.routineLaunch === launch && ofMembers([note]) === theirs
+      && todoScope(cur, [note]) === scope
+  }
+  function deliveryWait() {
+    recordGodWait(p.id, notes, "routine:delivery", "Check the original routine thread on beta. I will wait until its delivery is known.", true)
+  }
+  // A submitted attempt belongs to its original thread, even if the model is
+  // now limited or the workspace would send a new wish somewhere else.
+  let recovered: Run | null | undefined
+  const homeServer = get("server", GOD_HOME)
+  if (launch) {
+    if (!tracked || !ownsLaunch() || !homeServer?.on || !forGods(homeServer)
+      || launch.server !== homeServer.id || (pin !== undefined && launch.model !== pin)
+      || (launch.submitted !== false && requested !== undefined && launch.model !== requested)) return deliveryWait()
+    recovered = await t3.findRoutineLaunch(homeServer, p, launch).catch(() => undefined)
+    if (!ownsLaunch()) return
+    if (recovered === undefined || (!recovered && launch.submitted !== false)) return deliveryWait()
+  }
+  const prior = first.routineRequestedModel ?? first.routineUsedModel
+  const fresh = habit && !carriedTurn && !first.missed && !first.retrySeq && !first.done && !prior
+  // Only ordinary retries depend on the current God choices. Check the routine route separately below.
+  const routineRoute = (cur: Project, model: string) => model === FLASH_ANGEL || allowedFor(cur, "god").includes(model)
+  const select = (cur: Project): { model: string; ordinary?: boolean } | Wait => {
+    if (pin !== undefined) return pickScheduleModel(cur, "god", pin, eligible, get("server", GOD_HOME))
+    const target = get("server", GOD_HOME)
+    const preferred = fresh && target && preferredRoutineFlash(cur, "god", eligible, target)
+    if (preferred && !("full" in placeGod(cur, preferred, s => canRun(s, preferred)))) return { model: preferred }
+    const ordinary = pick(cur, "god", { eligible })
+    if (habit && prior && (!first.missed || first.routineUsedModel) && routineRoute(cur, prior)) {
+      const retry = pickScheduleModel(cur, "god", prior, eligible, target)
+      if ("model" in retry) return retry
+    }
+    return "wait" in ordinary ? ordinary : { ...ordinary, ordinary: true }
+  }
+  const chosen = recovered && launch ? { model: launch.model } : select(p)
   if ("wait" in chosen) {
     const owner = chosen.cause === "owner" && (!chosen.wants || chosen.wants.models.some(m => m.until === undefined))
     const key = chosen.wants ? (owner ? `model:choice:${chosen.wants.model}` : `model:limit:${chosen.wants.model}`) : owner ? "model:missing" : "model:limit"
@@ -310,10 +358,9 @@ export async function starting(p: Kept, snapshot: Project) {
   // It goes on in its old thread when that server still answers, else a new one gets the chat.
   // Omitting a section cannot remove private entries already in a model's history.
   // Quest chat turns have no to-do ability, even for the owner.
-  const scope = first.questChat ? "none" : todoScope(p, allNotes)
   const sameAudience = old?.told?.questChat === first.questChat
     && (theirs || (old?.told ? previousScope(old.told) === scope : scope === "private"))
-  if (pin === undefined && canStay && !old.branch?.startsWith("ichor/god-routine-") && sameAudience && old.model === chosen.model) {
+  if (!tracked && canStay && !old.branch?.startsWith("ichor/god-routine-") && sameAudience && old.model === chosen.model) {
     const retryKey = sendRetryKey(p.id, theirs, old)
     const priorRetry = godSendRetry.get(retryKey)
     if (priorRetry && Date.now() < priorRetry.retryAt && Date.now() - priorRetry.first <= retryTiming.timeoutMs) return
@@ -432,7 +479,7 @@ export async function starting(p: Kept, snapshot: Project) {
       }
     } finally { release() }
   }
-  const s = placeGod(p, chosen.model, can)
+  const s = recovered && homeServer ? homeServer : placeGod(p, chosen.model, can)
   if ("full" in s) {
     const owner = s.cause === "owner"
     if (pin !== undefined) return recordGodWait(p.id, notes, "routine:server", s.full, owner)
@@ -454,7 +501,7 @@ export async function starting(p: Kept, snapshot: Project) {
   if (!now || !stillDue(now)) return
   // Preparation yielded to other launches. Check the current reading again.
   const latest = get("server", s.id)
-  if (!latest?.on || !forGods(latest) || latest.ssh !== s.ssh || !room(latest)) return
+  if (!latest?.on || !forGods(latest) || latest.ssh !== s.ssh || (!recovered && !room(latest))) return
   let built = buildTurn(now, notes, brought?.text ?? "", folder, undefined, carry, wakeDir)
   const title = theirs
     ? `${t3.titles.god(now).slice(0, 100).trimEnd()} · members${lineAtStart && ` #${lineAtStart.slice(-6)}`}`
@@ -470,56 +517,52 @@ export async function starting(p: Kept, snapshot: Project) {
         },
       }
     : undefined
-  let launch = first.routineLaunch
-  function ownsLaunch() {
-    const cur = project(p.id), note = get("message", first.id)
-    return !!cur && !changed() && stillDue(cur) && cur.turns?.[lane] === carried?.turn
-      && note?.project === cur.id && note.note === first.note && note.retrySeq === first.retrySeq
-      && note.by === first.by && note.text === first.text && note.missed === first.missed
-      && note.routineModel === pin && note.routineLaunch === launch && ofMembers([note]) === theirs
-      && todoScope(cur, [note]) === scope
-  }
-  function deliveryWait() {
-    recordGodWait(p.id, notes, "routine:delivery", "Check the original routine thread on beta. I will wait until its delivery is known.", true)
-  }
   try {
     let run: Run
-    if (pin !== undefined) {
+    if (tracked) {
       if (!ownsLaunch()) return
-      let recovered: Run | null | undefined = null
-      if (launch) {
-        if (launch.server !== s.id || launch.model !== pin) return deliveryWait()
-        recovered = await t3.findRoutineLaunch(s, now, launch).catch(() => undefined)
-        if (!ownsLaunch()) return
-        // An empty list after a possible submission is not evidence of refusal.
-        if (recovered === undefined || (!recovered && launch.submitted !== false)) return deliveryWait()
-      }
-      if (!launch) {
-        // A new attempt is possible only after the previous turn definitively ended.
-        const key = first.id + "-" + newId().slice(-8)
-        launch = { submitted: false, server: s.id, model: pin, branch: "ichor/god-routine-" + key, title: title.slice(0, 74) + " · routine " + key }
-        save("message", { ...get("message", first.id)!, routineLaunch: launch })
-      }
-      const guard = () => {
-        const target = get("server", GOD_HOME)
-        return ownsLaunch() && !!target?.on && forGods(target)
-          && "model" in pickScheduleModel(project(p.id)!, "god", pin, eligible)
-      }
-      await confirmWrite("message", first.id)
-      if (!guard()) return
-      // start() reserves synchronously. No await between checking and reserving.
-      if (!recovered && !room(get("server", s.id)!)) return
-      run = recovered ?? await t3.start(s, now, {
-        ...launch, base: `origin/${now.branch}`, message: built.message, exactRoutine: true, guard,
-        beforeSubmit: async () => {
-          if (!guard() || !launch) throw new t3.SendCancelled()
-          launch = { ...launch, submitted: true }
+      if (!recovered) {
+        const choice = select(now)
+        if ("wait" in choice || choice.model !== chosen.model) return
+        if (!launch || launch.model !== chosen.model) {
+          // Only an unsubmitted attempt with a negative lookup can be replaced.
+          const key = first.id + "-" + newId().slice(-8)
+          launch = { submitted: false, server: s.id, model: chosen.model, branch: "ichor/god-routine-" + key, title: title.slice(0, 74) + " · routine " + key }
           save("message", { ...get("message", first.id)!, routineLaunch: launch })
-          await confirmWrite("message", first.id)
-        },
-      })
+        }
+        const ordinary = choice.ordinary === true
+        // T3 already holds our slot when it invokes this guard.
+        const guard = (reserved = true) => {
+          const target = get("server", GOD_HOME), cur = project(p.id)
+          if (!ownsLaunch() || !cur || !target?.on || !forGods(target) || !target.load?.online
+            || target.ssh !== s.ssh || target.proxied !== s.proxied || !launch) return false
+          if (reserved) {
+            const load = crowd(target.id)
+            if (!room(target, undefined, { ...load, agents: Math.max(0, load.agents - 1),
+              memoryPending: Math.max(0, load.memoryPending - 1) })) return false
+          }
+          if (ordinary) {
+            const result = pick(cur, "god", { eligible })
+            return "model" in result && result.model === launch.model && eligible(launch.model)
+          }
+          return (pin !== undefined || routineRoute(cur, launch.model))
+            && "model" in pickScheduleModel(cur, "god", launch.model, eligible, target)
+        }
+        await confirmWrite("message", first.id)
+        if (!guard(false) || "full" in placeGod(project(p.id)!, chosen.model, can)) return
+        run = await t3.start(s, now, {
+          ...launch, base: `origin/${now.branch}`, message: built.message, exactRoutine: true, ordinaryGodRoutine: ordinary, guard,
+          beforeSubmit: async () => {
+            if (!guard() || !launch) throw new t3.SendCancelled()
+            launch = { ...launch, submitted: true }
+            requested = launch.model
+            save("message", { ...get("message", first.id)!, routineLaunch: launch, routineRequestedModel: requested })
+            await confirmWrite("message", first.id)
+          },
+        })
+      } else run = recovered
       if (!ownsLaunch()) return
-      if (run.model !== pin || run.server !== launch.server || (run.branch && run.branch !== launch.branch)) return deliveryWait()
+      if (!launch || run.model !== launch.model || run.server !== launch.server || (run.branch && run.branch !== launch.branch)) return deliveryWait()
       run = { ...run, branch: launch.branch }
     } else {
       brought?.validate()
@@ -550,12 +593,17 @@ export async function starting(p: Kept, snapshot: Project) {
     }
     if (e instanceof TranscriptUnavailable) return holdDelivery(e)
     if (changed() || project(p.id)?.archived) return
-    if (pin !== undefined) {
+    if (tracked) {
       if (!ownsLaunch()) return
+      if (e instanceof t3.SendCancelled) {
+        // The guarded transport cancelled before sending. Recheck on the next tick.
+        save("message", { ...get("message", first.id)!, routineLaunch: undefined, routineRequestedModel: first.routineRequestedModel })
+        return
+      }
       if (!(e instanceof t3.WorkerStartRefused)) return deliveryWait()
       // A definitive refusal is safe to retry under the regular retry budget.
       save("message", { ...get("message", first.id)!, routineLaunch: undefined })
-      const failure = recordModelError(pin, e)
+      const failure = recordModelError(chosen.model, e)
       if (failure) return recordGodWait(p.id, notes, "routine:model", failure.why, false)
       return miss(p, notes, e.message)
     }

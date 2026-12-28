@@ -67,6 +67,7 @@ export type LiveHello = {
   feast: number | undefined
   delivered: Quest[]
   newlyDelivered: Quest[]
+  previous?: ReadonlyMap<string, Quest>
 }
 
 export type Found = { ask: number; hits: Hit[] }
@@ -413,7 +414,7 @@ function take(m: Incoming, ready?: () => void) {
           return prev !== undefined && prev.state !== "delivered"
         })
       : []
-    emitHello({ reconnect, feast: currentFeast(), delivered, newlyDelivered })
+    emitHello({ reconnect, feast: currentFeast(), delivered, newlyDelivered, previous: reconnect ? oldQuests : undefined })
   } else if ("rentConsole" in m) {
     answers.get(m.rentConsole.ticket)?.({ ok: true, output: m.rentConsole.output })
   } else if ("brainstorm" in m) {

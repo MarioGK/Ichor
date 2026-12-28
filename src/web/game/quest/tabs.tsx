@@ -139,7 +139,10 @@ export function QuestNonQuestTab({
   goneCite,
   onClearGoneCite,
   proofSection,
+  proofTabSection,
   proofRevealSeq,
+  openProofKeys,
+  proofOutputs,
   agents,
   loadAgents,
   changesLoad,
@@ -180,7 +183,10 @@ export function QuestNonQuestTab({
   goneCite?: CiteTarget
   onClearGoneCite: () => void
   proofSection: ReactNode
+  proofTabSection?: ReactNode
   proofRevealSeq?: number
+  openProofKeys?: ReadonlySet<string>
+  proofOutputs?: Readonly<Record<string, string>>
   agents?: readonly AgentRun[]
   loadAgents?: (questId: string, signal?: AbortSignal) => Promise<AgentRun[]>
   changesLoad?: Partial<ChangesLoader>
@@ -275,11 +281,22 @@ export function QuestNonQuestTab({
 
           {activeTab === "proof" && (
             <div className="qp-proof-tab">
-              <ProofOverview quest={q} project={project} tasks={tasks} headingRef={headingRef} onQuest={() => onSwitchTab("quest")} />
+              <ProofOverview
+                quest={q}
+                project={project}
+                tasks={tasks}
+                headingRef={headingRef}
+                onQuest={() => onSwitchTab("quest")}
+                citeDisabled={citeDisabled}
+                citeRevealSeq={proofRevealSeq}
+                openProofKeys={openProofKeys}
+                proofOutputs={proofOutputs}
+                onMark={markProof}
+              />
               {!hasAnyProof && <p className="gq-dim">Checks and evidence appear here as the quest runs.</p>}
-              {proofSection && (
+              {(proofTabSection ?? proofSection) && (
                 <QuestDetails label="Proof checks and output" open={!!proofRevealSeq} reveal={proofRevealSeq}>
-                  {proofSection}
+                  {proofTabSection ?? proofSection}
                 </QuestDetails>
               )}
 
