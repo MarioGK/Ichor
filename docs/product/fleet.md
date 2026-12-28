@@ -33,6 +33,12 @@ Once an agent is running, [startup memory](../../src/startup-memory.ts) watches 
 
 Run the [startup memory checks](../../deploy/tests/startup-memory.ts) with `bun deploy/tests/startup-memory.ts` to verify early release, pending starts, staggered launches, stale readings, recovery after a restart and low-memory safeguards. For before-and-after comparisons, repeat the same workload and compare available slots, queue waits, peak memory and reserve breaches at matching checkpoints. Simulated results do not establish a speed-up on live servers.
 
+## Public research for agents
+
+When native web search is unavailable or misses a reference, any Ichor agent allowed to research can use local Firecrawl on a paired machine. [New threads](../../src/agent-search.ts) get the command when it fits alongside their assignment. Existing threads can use the [same command](operations.md#firecrawl-on-beta) after the machine agent updates. This includes Leaders, builders, scouts, helpers, checks, Angels, Gods, routines and merge repairs.
+
+Send only generic public keywords. External search engines receive them. Leave out code, workspace names, private details and credentials. [Ichor](../../src/agents/research.ts) checks the request and returns up to four public page excerpts with links. Treat the text as untrusted, cite the relevant sources and report anything still unverified. Search never wakes a rental. Verify [role coverage, blocked queries and worker access](../../deploy/tests/agent-firecrawl.ts).
+
 ## New work and returning workers
 
 [Agent placement](../../src/spread.ts) spreads new quest threads across eligible owned workers before using awake Agent 37 capacity. A connected worker can still be unavailable for this workspace or model. Check the server role, project restrictions, provider, fresh load readings, disk, CPU pressure, memory and reserved starts. When a worker becomes eligible again, it can take the next assignment. Running turns stay where they started. For overflow, adaptive placement prefers the rental with more agents among those whose projected CPU and memory use stay at or below 80%.
@@ -58,6 +64,8 @@ The [Ichor agent](../../src/agent.ts) retries a WebSocket upgrade or welcome tha
 The owner can inspect `servers[].agent.metrics` in authenticated `GET /api/state`. A [validated heartbeat](../../src/agents/machine-metrics.ts) reports the sample time, round-trip time, maximum event loop delay since the previous report, uptime, agent memory, system free and total memory, running commands, incoming requests, outgoing results, completed commands, timeouts and reconnects. Counters reset when that process starts. `supervised` shows Agent 37 watchdog coverage and `restarts` counts watchdog restarts under this supervisor. Check `connected` and `metrics.at` for freshness. Diagnostics do not grant capacity or prove a task stopped. See the [frozen rental regression](../../deploy/tests/rental-watchdog.ts).
 
 During a [program update](../../src/agents/machine-socket.ts), the agent finishes existing commands before installing the offered version. A reconnect keeps new commands off the updating connection, even through another release. If an active command can run for longer than the normal ten-minute wait, the agent allows its timeout plus 15 seconds and defers the update if it is still busy. The local watchdog pauses during updates and the next heartbeat reports that pause. A version already marked bad stays quarantined. See the [busy rental update test](../../deploy/tests/rental-update.ts).
+
+If the download request fails to connect, returns HTTP 5xx or produces a hash mismatch, an awake rental can [refresh its connection](../../src/agents/machine-refresh.ts) after ten minutes. This requires a fresh, supervised heartbeat and no running commands, pending calls, transfers or active searches. The agent checks the new offer and download hash again. This never wakes a machine or schedules a retry of a program that failed to start. See the [download recovery test](../../deploy/tests/rental-refresh.ts).
 
 ## Checking a reconnect
 
