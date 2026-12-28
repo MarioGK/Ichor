@@ -307,10 +307,13 @@ async function exercise(page: Page, width: number) {
     await open("report","41",".gq-page[data-quest=q41]")
     await change({...deliver(),report:{short:"Review",text:"Research only",suggests:[]}},"q41")
     await page.waitFor('wire.some(m=>m.id==="q41"&&m.state==="delivered")')
-    await Bun.sleep(1300)
+    // Reports wait out the delivery target lookup before the caption is queued.
+    const report = await page.waitFor<boolean>(`/report/i.test(document.querySelector('[data-effect-caption][data-quest=q41]')?.textContent || "")`,
+      {timeout:5500,label:key+" report caption"}).catch(()=>false)
     await evidence("report")
-    check(await page.eval('!starts.some(s=>s.name==="live"||s.impact!=null)&&/report/i.test(notices.join()+" "+caption())'),"report never Live")
+    check(report,"report caption on q41")
     await finish()
+    check(await page.eval('!starts.some(s=>s.name==="live"||s.impact!=null)'),"report never Live")
 
     await change({...quest(43,"Release draft storage","going")}, "q43")
     await page.waitFor('wire.some(m=>m.id==="q43")')
