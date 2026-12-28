@@ -1144,7 +1144,7 @@ async function executeRun(
       ROLE: spec.role,
       COMPARISON_MAIN: spec.comparisonMain ?? "",
       MAIN_BRANCH: target.branch,
-      ...(spec.coverage && { COVERAGE: spec.coverage, EXPECTED_TREE: spec.tree, FILES: "" }),
+      ...(spec.coverage && { COVERAGE: spec.coverage, EXPECTED_TREE: spec.tree, FILES: "", NODE_OPTIONS: "--max-old-space-size=4096" }),
       CHECKOUT: spec.checkout,
       NEW_COMMIT: spec.newCommit,
       CMD: proofShell(spec.cmd),
