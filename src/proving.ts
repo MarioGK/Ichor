@@ -20,7 +20,9 @@ import { proofCachePrefix, proofShell } from "./proof-shell.ts"
 import { orderProofs } from "./proof-order.ts"
 import { worker } from "./server-role.ts"
 import { hide } from "./secret.ts"
-import { run, takes } from "./servers.ts"
+import { compilerFits } from "./compiler-capacity.ts"
+import { measured } from "./startup-memory.ts"
+import { compilerHeadroom, run, takes } from "./servers.ts"
 import { ProofQueue } from "./proof-queue.ts"
 import { elsewhere, queued, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
@@ -98,7 +100,8 @@ function repoId(projectId: string): string {
 const GIT_AUTH = /permission denied|authentication failed|could not read username|repository not found/i
 
 // The commands running side by side on a server, bounded by perServer(id).
-type ServerSlot = { active: number; compiling: number; queue: ProofQueue; waitingCompilers: (() => void)[] }
+type CompilerHold = { started: number; freeGb: number; totalGb: number }
+type ServerSlot = { active: number; compiling: Set<CompilerHold>; queue: ProofQueue<CompilerHold> }
 const serverSlots = new Map<string, ServerSlot>()
 
 /** Rented machines with <= 12 GB (or unmeasured memory) serialize independent TypeScript compiler runs to avoid OOM kills. */
@@ -117,87 +120,84 @@ export function roomForMore(s: Server | undefined, active: number): boolean {
 let looking: ReturnType<typeof setInterval> | undefined
 function lookForRoom() {
   looking ??= setInterval(() => {
-    let waits = false
     for (const [id, slot] of serverSlots) {
       const s = get("server", id)
       if (slot.active < perServer(id)) drainServerSlot(id, slot)
-      else if (slot.queue.length && !(slot.compiling > 0 && isSmallRented(s)) && roomForMore(s, slot.active)) startQueued(id, slot)
-      if (slot.queue.length) waits = true
+      else if (slot.queue.length && !(slot.compiling.size > 0 && isSmallRented(s)) && roomForMore(s, slot.active)) startQueued(id, slot)
     }
-    if (!waits) { clearInterval(looking); looking = undefined; queued.clear() }
   }, 2_000)
 }
 
-function updateQueued(serverId: string, slot: ServerSlot) {
-  const total = slot.queue.length + slot.waitingCompilers.length
-  if (total) queued.set(serverId, total)
-  else queued.delete(serverId)
+/** No await between reading the worker, charging it and waking the caller. */
+function reserveCompiler(id: string, slot: ServerSlot): CompilerHold | undefined {
+  const server = get("server", id)
+  if (!server?.load || (slot.compiling.size > 0 && isSmallRented(server))) return
+  const headroom = compilerHeadroom(server)
+  if (headroom === undefined) return
+  const started = Date.now(), { load } = server
+  const settled = Array.from(slot.compiling).filter(h => h.totalGb === load.totalGb && measured(id, load, h.started, started))
+  if (!compilerFits(headroom, load.freeGb, slot.compiling.size, settled.map(h => h.freeGb))) return
+  const hold = { started, freeGb: load.freeGb, totalGb: load.totalGb }
+  slot.compiling.add(hold)
+  return hold
 }
 
-function startQueued(serverId: string, slot: ServerSlot) {
-  const next = slot.queue.shift(slot.compiling > 0)
-  if (next.compiler && slot.compiling > 0 && isSmallRented(get("server", serverId))) {
-    slot.waitingCompilers.push(next.start)
-    updateQueued(serverId, slot)
-    return
+function syncQueue(id: string, slot: ServerSlot) {
+  if (slot.queue.length) queued.set(id, slot.queue.length)
+  else {
+    queued.delete(id)
+    if (!slot.active) serverSlots.delete(id)
+    if (!queued.size && looking) { clearInterval(looking); looking = undefined }
   }
-  updateQueued(serverId, slot)
+}
+
+function startQueued(id: string, slot: ServerSlot) {
+  const next = slot.queue.shift(slot.compiling.size > 0, () => reserveCompiler(id, slot))
+  if (!next) return false
   slot.active++
-  if (next.compiler) slot.compiling++
-  next.start()
+  syncQueue(id, slot)
+  next.start(next.hold)
+  return true
 }
 
-function drainServerSlot(serverId: string, slot: ServerSlot) {
-  const limit = perServer(serverId)
-  const smallRented = isSmallRented(get("server", serverId))
-  while (slot.active < limit) {
-    if (slot.waitingCompilers.length > 0 && (slot.compiling === 0 || !smallRented)) {
-      const start = slot.waitingCompilers.shift()!
-      updateQueued(serverId, slot)
-      slot.active++
-      slot.compiling++
-      start()
-      continue
-    }
-    if (slot.queue.length === 0) break
-    const before = slot.queue.length
-    startQueued(serverId, slot)
-    if (slot.queue.length === before) break
+function drainServerSlot(id: string, slot: ServerSlot) {
+  while (slot.queue.length && slot.active < perServer(id)) {
+    if (!startQueued(id, slot)) break
   }
-  if (slot.active === 0 && slot.queue.length === 0 && slot.waitingCompilers.length === 0) {
-    serverSlots.delete(serverId)
-  }
+  syncQueue(id, slot)
 }
 
-async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, free: boolean, compiler: boolean): Promise<T> {
-  if (free) return await fn()
-  let slot = serverSlots.get(serverId)
-  if (!slot) {
-    slot = { active: 0, compiling: 0, queue: new ProofQueue(), waitingCompilers: [] }
-    serverSlots.set(serverId, slot)
-  }
-  const smallRented = isSmallRented(get("server", serverId))
-  const compilerBlocked = compiler && smallRented && slot.compiling > 0
-  if (!compilerBlocked && slot.queue.length === 0 && slot.active < perServer(serverId)) {
+async function withServerSlot(id: string, fn: () => Promise<RunResult>, free: boolean, compiler: boolean): Promise<RunResult> {
+  if (free && !compiler) return await fn()
+  const slot: ServerSlot = serverSlots.get(id) ?? { active: 0, compiling: new Set(), queue: new ProofQueue<CompilerHold>() }
+  serverSlots.set(id, slot)
+  let hold: CompilerHold | undefined
+  if (!slot.queue.length && slot.active < perServer(id) && (!compiler || (hold = reserveCompiler(id, slot)))) {
     slot.active++
-    if (compiler) slot.compiling++
   } else {
-    await new Promise<void>(resolve => {
-      if (compilerBlocked) {
-        slot!.waitingCompilers.push(resolve)
-      } else {
-        slot!.queue.push(resolve, compiler)
-        lookForRoom()
-      }
-      updateQueued(serverId, slot!)
+    const admitted = await new Promise<boolean>(resolve => {
+      let timeout: ReturnType<typeof setTimeout> | undefined
+      const cancel = slot.queue.push(reservation => {
+        if (timeout) clearTimeout(timeout)
+        hold = reservation
+        resolve(true)
+      }, compiler)
+      if (compiler) timeout = setTimeout(() => {
+        if (!cancel()) return
+        drainServerSlot(id, slot)
+        resolve(false)
+      }, timing.shopWaitMs)
+      drainServerSlot(id, slot)
+      if (slot.queue.length) lookForRoom()
     })
+    if (!admitted) return { wait: WAIT_SHOP, cause: "room" }
   }
   try {
     return await fn()
   } finally {
     slot.active--
-    if (compiler) slot.compiling--
-    drainServerSlot(serverId, slot)
+    if (hold) slot.compiling.delete(hold)
+    drainServerSlot(id, slot)
   }
 }
 
@@ -1144,7 +1144,7 @@ async function executeRun(
   beside = false,
   repo?: string | WorkspaceRepo,
 ): Promise<RunResult> {
-  return withServerSlot<RunResult>(server.id, async () => {
+  return withServerSlot(server.id, async () => {
     const target = repoTarget(p, repo)
     const env: Record<string, string> = {
       ID: repoId(target.id),
