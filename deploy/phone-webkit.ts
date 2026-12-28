@@ -327,6 +327,23 @@ async function writeProbeResult(result: ProbeResult): Promise<void> {
 
 async function runProbeHelper(bin: string, observeMs: number): Promise<void> {
   const parentPid = process.ppid
+  // The detached wrapper can publish its PID before spawn returns. Catch group
+  // interrupts first so the helper stays alive to stop and reap the wrapper.
+  let interruptedSig: "SIGINT" | "SIGTERM" | null = null
+  let resolveDone!: () => void
+  const done = new Promise<void>(resolve => { resolveDone = resolve })
+  let finished = false
+  const finish = () => {
+    if (finished) return
+    finished = true
+    resolveDone()
+  }
+
+  const onSigInt = () => { if (!interruptedSig) interruptedSig = "SIGINT"; finish() }
+  const onSigTerm = () => { if (!interruptedSig) interruptedSig = "SIGTERM"; finish() }
+  process.on("SIGINT", onSigInt)
+  process.on("SIGTERM", onSigTerm)
+
   let child: ChildProcess
   try {
     child = spawn(bin, [...PROBE_ARGS], {
@@ -360,7 +377,6 @@ async function runProbeHelper(bin: string, observeMs: number): Promise<void> {
   let exitSignal: string | null = null
   let spawnError: string | undefined
   let timedOut = false
-  let interruptedSig: "SIGINT" | "SIGTERM" | null = null
   let parentDied = false
 
   const onExitFallback = () => {
@@ -369,15 +385,6 @@ async function runProbeHelper(bin: string, observeMs: number): Promise<void> {
     }
   }
   process.on("exit", onExitFallback)
-
-  let resolveDone!: () => void
-  const done = new Promise<void>(resolve => { resolveDone = resolve })
-  let finished = false
-  const finish = () => {
-    if (finished) return
-    finished = true
-    resolveDone()
-  }
 
   child.once("error", err => {
     spawnError = err.message
@@ -396,11 +403,6 @@ async function runProbeHelper(bin: string, observeMs: number): Promise<void> {
   child.once("close", () => { closed = true })
 
   const observeTimer = setTimeout(() => { timedOut = true; finish() }, observeMs)
-  const onSigInt = () => { if (!interruptedSig) interruptedSig = "SIGINT"; finish() }
-  const onSigTerm = () => { if (!interruptedSig) interruptedSig = "SIGTERM"; finish() }
-  process.on("SIGINT", onSigInt)
-  process.on("SIGTERM", onSigTerm)
-
   const parentWatch = setInterval(() => {
     if (parentPid > 1 && (process.ppid !== parentPid || !pidAlive(parentPid))) {
       parentDied = true

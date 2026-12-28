@@ -185,9 +185,8 @@ async function testInterruptCleanup(root: string): Promise<void> {
       `interrupt-cleanup: fixture did not start and record descendant PID before timeout (wrapper=${wrapperPid} descendant=${descendantPid})`,
     )
 
-    if (proc.pid) {
-      try { process.kill(-proc.pid, "SIGTERM") } catch {}
-    }
+    need(proc.pid, "interrupt-cleanup: missing runner PID")
+    process.kill(-proc.pid, "SIGTERM")
     const status = await exited
     const reapDeadline = Date.now() + 2_000
     while ((isPidAlive(wrapperPid) || isPidAlive(descendantPid)) && Date.now() < reapDeadline) {
