@@ -8,6 +8,8 @@ import { retryPreview } from "../engine/retry-preview.ts"
 import { decisionActor } from "../engine/decision-actor.ts"
 import { approveMissingVerdict } from "../engine/no-verdict.ts"
 import { putProjectFirst } from "../engine/project-first.ts"
+import { confirmBack } from "../engine/takeback-preview.ts"
+import { takeItBack } from "../engine/undo.ts"
 import type { Orders } from "../orders.ts"
 import { questConfirmation } from "../quest-confirmation.ts"
 import type { QuestDecision } from "../quest-decision.ts"
@@ -87,6 +89,15 @@ export const orders = {
     if (what === "first" && !me.owner) {
       if (!putProjectFirst(q, me.id, decision)) no("This quest can no longer be put first.")
       return
+    }
+    if (what === "back" && /^(yes|quest)\n/.test(words)) {
+      const [action, token, extra] = words.split("\n")
+      if (!me.owner || !action || !token || extra !== undefined) return no(stale)
+      return confirmBack(q, me.id, action, token).then(reviewed => {
+        const latest = current("quest", x, me)
+        if (latest.q !== q) no(stale)
+        takeItBack(q, action, me.id, { action: "back", actor: latest.actor }, reviewed)
+      })
     }
     act(q, what, words, me.id, decision)
   },
