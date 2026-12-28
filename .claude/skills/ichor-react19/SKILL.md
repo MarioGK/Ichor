@@ -55,7 +55,7 @@ Keep `<input>` font size at `16px` or larger so iOS Safari does not zoom.
 
 Never statically import secondary pages or large dependencies into the first-load path (`src/web/app.tsx`). Lazy-load:
 - Secondary pages (board, quest, agent, history, servers, inbox, quota, skills, folder, schedules, settings).
-- Heavy widgets and libs: `@pierre/diffs`, `pdfjs-dist`, `Atlas` (`src/web/atlas/index.tsx`), `libheif-js`, file viewer.
+- Heavy widgets and libs: `@pierre/diffs`, `pdfjs-dist`, `libheif-js`, file viewer.
 
 Use `React.lazy` inside `<Suspense>` wrapped by an error/retry boundary (or reuse `later()` in `src/web/game/later.tsx`, which already handles slow skeletons, retry on failed chunks after deploys, and offline recovery):
 
@@ -120,7 +120,7 @@ Keep links as real `<a href="#...">` / wouter `<Link>` elements so mobile browse
 ## Checklist before finishing
 
 - Heavy switches use `useTransition`; search/filter inputs use `useDeferredValue`.
-- Heavy libraries (`@pierre/diffs`, `pdfjs-dist`, `Atlas`) stay behind lazy imports with `<Suspense>` + retry/error boundary or `later()`.
+- Heavy libraries (`@pierre/diffs`, `pdfjs-dist`) stay behind lazy imports with `<Suspense>` + retry/error boundary or `later()`.
 - No new `memo()` workarounds added in front of `useLive()`.
 - No new manual `location.hash.split("/")` parsing in components.
 - Verified with `bun run phone` for UI changes.

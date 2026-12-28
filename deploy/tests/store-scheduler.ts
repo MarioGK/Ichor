@@ -35,6 +35,33 @@ function fixture(storage: Storage) {
   return { queue, advance, health }
 }
 
+// A timeout can precede execution on the server. Release the first request
+// only after the replacement is durable, including deletion and recreation.
+for (const action of ["edit", "delete", "recreate"]) {
+  let remote: ReturnType<typeof stored> | null = stored(put("late", 1))
+  let release: (() => void) | undefined
+  const { queue, advance } = fixture({
+    async read() { return { value: remote } },
+    async send([row], guard) {
+      const commit = () => {
+        if (guard !== undefined && (remote?.updatedAt ?? null) !== guard) return
+        remote = row!.json ? stored(row!) : null
+      }
+      if (!release) { release = commit; return reset }
+      commit()
+    },
+  })
+  queue.enqueue(action === "recreate" ? del("late", 2) : put("late", 2), 1)
+  await advance(100)
+  queue.enqueue(action === "delete" ? del("late", 3) : put("late", 3), 2)
+  await advance(900)
+  assert.equal(queue.size, 0)
+  const expected = action === "delete" ? null : stored(put("late", 3))
+  assert.deepEqual(remote, expected)
+  release!()
+  assert.deepEqual(remote, expected, "delayed request reversed " + action)
+}
+
 // A reset can lose the receipt after commit. Only a matching read may
 // finish early. An empty read must not move a repeat write forward.
 const socketReset = { ...reset, cause: { code: "ECONNRESET" } }
@@ -131,7 +158,7 @@ for (const committed of [true, false]) {
   const first = Promise.withResolvers<void>(), last = Promise.withResolvers<void>()
   const submitted: number[] = []
   const { queue, advance } = fixture({
-    async read() { throw new Error("unexpected read") },
+    async read() { return { value: stored(put("worker")) } },
     async send([row]) {
       submitted.push(row!.rev)
       await (row!.rev === 1 ? first : last).promise
@@ -154,6 +181,53 @@ for (const committed of [true, false]) {
 }
 
 {
+  // Local edits arrive faster than recovery reads. Keep making progress
+  // without releasing the barrier for edits made during the guarded send.
+  const effects: [number, string | null | undefined][] = []
+  let remote: ReturnType<typeof stored> | null = null
+  const { queue, advance, health } = fixture({
+    async read(row) {
+      queue.enqueue(put("busy", row.rev + 1))
+      queue.enqueue(put("busy", row.rev + 2))
+      return { value: remote }
+    },
+    async send([row], guard) {
+      effects.push([row!.rev, guard])
+      if (row!.rev === 1) return reset
+      remote = stored(row!)
+      if (row!.rev === 3) queue.enqueue(put("busy", 4))
+      return undefined
+    },
+  })
+  queue.enqueue(put("busy"))
+  await advance(1000)
+  assert.deepEqual(effects, [[1, null], [3, null], [6, "version-3"]])
+  assert.equal(queue.size, 0)
+  assert.deepEqual(health, [true, false])
+}
+
+{
+  const adopted: number[] = []
+  let reads = 0, sends = 0
+  const { queue, advance } = fixture({
+    async read() {
+      if (++reads === 1) {
+        queue.enqueue({ ...put("edited", 2), newer: data => adopted.push(Number(data.rev)) })
+        queue.changed("edited")
+        return { value: null }
+      }
+      return { value: stored(put("edited", 9)) }
+    },
+    async send() { sends++; return reset },
+  })
+  queue.enqueue(put("edited"))
+  await advance(1000)
+  assert.equal(sends, 1, "a remote change invalidates the overlapping read despite local edits")
+  assert.deepEqual(adopted, [9])
+  assert.equal(queue.size, 0)
+}
+
+{
   const read = Promise.withResolvers<void>()
   const effects: [number, string | null | undefined][] = []
   const { queue, advance } = fixture({
@@ -170,7 +244,7 @@ for (const committed of [true, false]) {
   await advance(0)
   assert.ok(queue.has("a"), "stale read cannot confirm the tombstone")
   await advance(15)
-  assert.deepEqual(effects, [[1, undefined], [2, "version-1"]])
+  assert.deepEqual(effects, [[1, null], [2, "version-1"]])
   assert.equal(queue.size, 0)
 }
 
@@ -236,7 +310,7 @@ for (const committed of [true, false]) {
   })
   queue.enqueue(del("remote", 2), 1)
   await advance(60_000)
-  assert.equal(attempts, 1)
+  assert.equal(attempts, 0, "do not attempt a delete against a different revision")
   assert.ok(queue.has("remote"), "remote recreation must survive a lost delete response")
 }
 
@@ -266,7 +340,7 @@ for (const committed of [true, false]) {
       if (row!.key === "unrelated") return reset
       return undefined
     },
-    async read() { return { error: reset } },
+    async read(row) { return row.key === "room" ? { value: stored(put("room")) } : { error: reset } },
   })
   queue.enqueue(put("unrelated", 1))
   await advance(80)

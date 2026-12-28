@@ -23,13 +23,21 @@ Open the workspace you want to share, then go to **Settings → People**. The gl
 
 The [workspace routes](../../src/web/routes.ts) apply the same access checks to [old bookmarks](../../deploy/tests/workspace-home.ts) and new links. Only the global owner sees [private priorities](../../deploy/tests/workspace-priorities.ts) and God follow-ups. Each sender sees only their own [pending messages](conversation.md#what-happens-after-send) in the current workspace.
 
-Only the global owner can open [Full thread](fleet.md#reading-a-full-thread), including tool inputs and results. The [agent route](../../src/agents/route.ts) resolves a recorded quest run or God turn on the server. Knowing a thread ID, sharing the chat or owning the project does not grant access. Check [transcript permissions](../../deploy/tests/agents.ts).
+Only the global owner can open [Full thread](fleet.md#reading-a-full-thread), including tool inputs and results, export its Markdown or use [Mission control and Agent tree](fleet.md#following-several-agents). Each child read rechecks the worker’s recorded delegation and the child’s parent chain in the same project. The [agent route](../../src/agents/route.ts) resolves a recorded quest run or God turn on the server. Knowing a thread ID, sharing the chat or owning the project does not grant access. Check [transcript permissions](../../deploy/tests/agents.ts).
 
 The global owner’s review and delivery recovery lists do not change who can open a quest, see its proof or approve release. [Historical records](../../deploy/tests/retired-city-storage.ts) keep their saved data. The [member view](../../src/member.ts) omits obsolete layout fields.
 
 Keep secrets in the appropriate settings. Each person has their own drafts and read positions. A member speaks through a separate God thread with restricted context. The shared conversation carries messages between the threads. Private instructions, machine addresses and keys stay out of member context.
 
 [Planning drafts](planning.md) belong to their author. Members and project Owners can plan within their workspace. Only the global owner can combine projects. Each resulting quest is visible in its own workspace under the usual rules.
+
+### Whose access does the Angel compare?
+
+The Angel repeats the same journey with isolated, synthetic test accounts. A new Member, a returning project Owner and a second Member with the same permissions on a controlled poor connection can all read shared chat history from the first message. Drafts stay private to their authors. The comparison grants no access and changes neither sign-in nor live membership.
+
+In **Settings → People**, neither Member can invite anyone. The project Owner can invite Members and cancel pending Member invitations in this workspace. Only the global owner can invite Owners, change roles or see account emails. A missing invitation control for a Member is expected. Losing a saved draft after a reload is a regression, even on a poor connection.
+
+If a step cannot be observed, the Angel reports unavailable evidence for that step. A timeout alone cannot prove a permission denial. See [Delivery](delivery.md) for the comparison, [access rules](../../src/access.ts) and [member view](../../src/member.ts) for the boundaries, and the [isolated journey](../../deploy/angel-journey.ts) and [journey checks](../../deploy/tests/angel-journey.ts) for proof.
 
 ## Project ownership
 

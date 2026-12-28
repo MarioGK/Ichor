@@ -11,13 +11,14 @@ mkdirSync(join(home, ".ichor"), { recursive: true }); mkdirSync(join(home, "bin"
 const ASTRA = "codex/gpt-6.3-astra:medium", OPUS = "claudeAgent/claude-opus-5-6:high", NEON = "antigravity/gemini-4-neon"
 /** What the made-up model proxy answers with. The machine really runs its questions. */
 let silent = new Set<string>(), statuses = new Map<string, number>()
+let retryAfter = ""
 const asked: string[] = []
 const away = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(r) {
   const u = new URL(r.url)
   if (u.pathname.startsWith("/v1/")) {
     const { model } = await r.json() as { model: string }; asked.push(`${u.pathname.slice(4)} ${model}`)
     if (u.pathname.endsWith("/messages") !== r.headers.has("anthropic-version")) return new Response("Wrong protocol", { status: 400 })
-    if (statuses.has(model)) return new Response("{}", { status: statuses.get(model)! })
+    if (statuses.has(model)) return new Response("{}", { status: statuses.get(model)!, headers: retryAfter ? { "retry-after": retryAfter } : {} })
     if (silent.has(model)) return new Response("{}", { status: 502 })
     if (model === "empty") return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: "ok" }] }] })
     const input = { a: 73, b: 29 }, fn = { name: "sum", arguments: JSON.stringify(input) }
@@ -137,6 +138,16 @@ try {
   statuses.delete("claude-fable-5-2")
   await ask("far", t0 + 16_000 + timing.limitMs + 1)
   need(canRun("far", "claudeAgent/claude-fable-5-2:low"), "Model must recover once 429 backoff expires.")
+  const route = "claudeAgent/claude-fable-5-2"
+  statuses.set("claude-fable-5-2", 429)
+  let probeAt = t0 + 16_000 + timing.limitMs + timing.freshMs + 1
+  for (retryAfter of ["66833", new Date(Date.now() + 66_833_000).toUTCString()]) {
+    await ask("far", probeAt)
+    const delay = (get("server", "far")!.rented!.modelRetryAt?.[route] ?? 0) - probeAt
+    need(delay > 66_800_000 && delay <= 66_834_000, `Retry-After ${retryAfter} gave ${delay} ms`)
+    probeAt += delay + 1
+  }
+  console.log("Numeric and HTTP-date Retry-After both preserved an 18-hour wait through the rental script.")
   console.log("Model and server of an agent: a machine without the model is no reason for another one, only a limit is.")
 } catch (e) { console.error(e); code = 1 } finally { away.stop(true); rmSync(dir, { recursive: true, force: true }) }
 process.exit(code)
