@@ -36,7 +36,7 @@ export function scheduleStatus(
   const byWorkspace = new Map<string, Routine>()
   const busyWorkspaces = new Set<string>()
   for (const r of routines) {
-    if (r.kind !== scheduleKinds[id] || !active(r.project)) continue
+    if (r.lifecyclePending || r.kind !== scheduleKinds[id] || !active(r.project)) continue
     if (r.state === "running") {
       running = true
       busyWorkspaces.add(r.project)
