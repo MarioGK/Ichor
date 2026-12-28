@@ -222,6 +222,7 @@ type BrowserSession = {
   cdp: <T = any>(m: string, p?: Record<string, unknown>) => Promise<T>
   evalPage: <T = any>(expr: string) => Promise<T>
   waitFor: (expr: string, label: string, ms?: number) => Promise<void>
+  waitValue: <T>(expr: string, label: string, ms?: number) => Promise<T>
   setViewport: (w: number, h: number, mobile: boolean, theme?: "dark" | "light") => Promise<void>
   setCookie: (name: string, value: string, url: string) => Promise<void>
   clearCookies: () => Promise<void>
@@ -289,18 +290,23 @@ async function launchBrowser(profileDir: string, procs: Bun.Subprocess[]): Promi
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)
     return r.result?.value as T
   }
-  const waitFor = async (expr: string, label: string, ms = 10_000) => {
+  const waitValue = async <T>(expr: string, label: string, ms = 10_000): Promise<T> => {
     const end = Date.now() + ms
     while (Date.now() < end) {
-      if (await evalPage<boolean>(`Boolean(${expr})`)) return
+      const value = await evalPage<T | null | undefined>(expr)
+      if (value) return value
       await Bun.sleep(35)
     }
     throw new Error(`Timed out waiting for: ${label}`)
+  }
+  const waitFor = async (expr: string, label: string, ms?: number) => {
+    await waitValue<boolean>(`Boolean(${expr})`, label, ms)
   }
   return {
     cdp,
     evalPage,
     waitFor,
+    waitValue,
     async setViewport(width, height, mobile, theme = "dark") {
       await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile })
       await cdp("Emulation.setTouchEmulationEnabled", mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false })
@@ -657,9 +663,9 @@ try {
   const browser = await launchBrowser(join(tmp, "chrome"), procs)
   try {
     const q = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`
-      const waitPath = (path: string, label: string) => browser.waitFor(`location.pathname === ${JSON.stringify(path)}`, label)
+    const waitPath = (path: string, label: string) => browser.waitFor(`location.pathname === ${JSON.stringify(path)}`, label)
     const hit = async (selector: string, width: number, label = selector) => {
-      const point = await browser.waitFor<{ x: number; y: number }>(`(() => {
+      const point = await browser.waitValue<{ x: number; y: number }>(`(() => {
         const el = ${q(selector)}
         if (!el || el.disabled || !el.getClientRects().length) return null
         for (const a of document.getAnimations()) try { a.finish() } catch {}
