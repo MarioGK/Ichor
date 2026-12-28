@@ -4,12 +4,17 @@ import { writingRects } from "./places.ts"
 /** Skip whole controls, but leave decorative sigils in news and chat available. */
 const controls = 'button:not(.nw-row-main), a[href]:not(.gb-win-item, .gchat-qrow-hit, .gchat-qcard-hit), .gchat-qrow-main, .gchat-qrow-end, summary, input, textarea, select, [contenteditable], [role="button"], [role="tab"], [role="menu"], [role="dialog"], nav, .tabbar, .mn-phonebar, .gb-row-main, .gb-win-body, .nw-row-body, .write'
 
-export function cardMasks(clip: DOMRect) {
+export function cardMasks(clip: DOMRect, preview?: HTMLElement) {
   const masks = writingRects()
+  const catalogue = preview?.closest(".fx-page")
   const range = document.createRange()
   const overlaps = (r: DOMRect) => r.width && r.height && r.right > clip.left && r.left < clip.right
     && r.bottom > clip.top && r.top < clip.bottom
-  function visit(el: Element) {
+  function visit(el: Element): void {
+    // The preview canvas is clipped to the opaque sticky stage. Catalogue
+    // buttons scrolling behind it must not erase the scene. Keep masks for
+    // the miniature itself and for navigation and overlays outside the page.
+    if (el === catalogue && preview && el !== preview) return visit(preview)
     if (el instanceof SVGElement || el.matches("script, style, [hidden]")) return
     const r = el.getBoundingClientRect()
     if (!overlaps(r) && el.matches("[data-quest], [data-news-quest], [data-leader]")) return

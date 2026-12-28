@@ -115,6 +115,18 @@ function readRealSigilSource(el: Element | null): string | null {
   return null
 }
 
+/** Read the departure without registering a pane or changing the live capture store. */
+export function measureDeparture(rowEl: HTMLElement) {
+  const rowBox = toBox(rowEl.getBoundingClientRect())
+  if (!rowBox) return null
+
+  const sigilEl = rowEl.querySelector<Element>(".gb-art-svg") ?? rowEl.querySelector<Element>(".face, svg, img")
+  const sigilBox = sigilEl ? toBox(sigilEl.getBoundingClientRect()) : null
+  const sigilSrc = readRealSigilSource(sigilEl)
+
+  return { row: rowBox, sigil: sigilBox, sigilSrc }
+}
+
 function queryQuestRows(root: HTMLElement): HTMLElement[] {
   const nodes = root.querySelectorAll<HTMLElement>("[data-quest]:not([data-motion-caption])")
   return Array.from(nodes)
@@ -138,12 +150,8 @@ export function captureGlide(
 
   const rowEl = root.querySelector<HTMLElement>(`[data-quest="${escapeAttr(questId)}"]:not([data-motion-caption])`)
   if (!rowEl) return null
-  const rowBox = toBox(rowEl.getBoundingClientRect())
-  if (!rowBox) return null
-
-  const sigilEl = rowEl.querySelector<Element>(".gb-art-svg") ?? rowEl.querySelector<Element>(".face, svg, img")
-  const sigilBox = sigilEl ? toBox(sigilEl.getBoundingClientRect()) : null
-  const sigilSrc = readRealSigilSource(sigilEl)
+  const source = measureDeparture(rowEl)
+  if (!source) return null
 
   const siblings: GlideSibling[] = []
   for (const el of queryQuestRows(root)) {
@@ -158,9 +166,7 @@ export function captureGlide(
     paneKey,
     fromGroup,
     toGroup,
-    row: rowBox,
-    sigil: sigilBox,
-    sigilSrc,
+    ...source,
     siblings,
     capturedAt: now,
     expiresAt: now + GLIDE_EXPIRY_MS,

@@ -694,17 +694,17 @@ function findBestQuestElement(
   return best
 }
 
-function findVisibleInboxBadge(extraClip?: DOMRect | ChatImpactClip | null): { target: Rect; pulse: Rect } | null {
+function findVisibleInboxBadge(scope: HTMLElement | Document, extraClip?: DOMRect | ChatImpactClip | null): { target: Rect; pulse: Rect } | null {
   const candidates: [string, string][] = [
     [CHAT_IMPACT_SELECTORS.phoneInbox, CHAT_IMPACT_SELECTORS.phoneInboxBadge],
     [CHAT_IMPACT_SELECTORS.railInbox, CHAT_IMPACT_SELECTORS.railInboxBadge],
     [CHAT_IMPACT_SELECTORS.headerDecisions, CHAT_IMPACT_SELECTORS.headerDecisionsBadge],
   ]
   for (const [btnSel, badgeSel] of candidates) {
-    for (const btn of document.querySelectorAll(btnSel)) {
+    for (const btn of scope.querySelectorAll(btnSel)) {
       const b = box(btn, extraClip)
       if (!b) continue
-      const badgeEl = document.querySelector(badgeSel)
+      const badgeEl = scope.querySelector(badgeSel)
       const badgeBox = badgeEl && btn.contains(badgeEl) ? box(badgeEl, extraClip) : null
       return { target: b.visible, pulse: badgeBox?.visible ?? b.visible }
     }
@@ -777,7 +777,7 @@ export function selectChatSceneIndex(detail: ChatMomentDetail): ChatImpactIndex 
 
 function buildScene6(detail: ChatMomentDetail, root: HTMLElement, initialEl: Element): ImpactScene {
   const seed = hashSeed(`chat6:${detail.questId ?? "sample"}:${detail.taskN ?? 0}`)
-  const prevSnap = detail.questId ? getChatBarSnapshot(detail.questId) : null
+  const prevSnap = !detail.sample && detail.questId ? getChatBarSnapshot(detail.questId) : null
   const initialBar = initialEl.querySelector(CHAT_IMPACT_SELECTORS.thinBar)
   const initialFill = initialBar ? parseFillFraction(initialBar) : null
   const nextFill =
@@ -790,7 +790,7 @@ function buildScene6(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
       : prevSnap?.fill ?? null
   const counts = resolveTaskCounts(detail, prevSnap)
 
-  if (detail.questId && initialBar && nextFill !== null) {
+  if (!detail.sample && detail.questId && initialBar && nextFill !== null) {
     const b = box(initialBar)
     if (b) {
       storeSnapshot({
@@ -814,9 +814,8 @@ function buildScene6(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
     contact: 0.65,
     draw({ ctx, t, big, wild, clip, masks }) {
       const el =
-        (detail.sample && detail.sample.isConnected ? detail.sample : null)
-        ?? findBestQuestElement(root, detail.questId, CHAT_IMPACT_SELECTORS.row, clip)
-        ?? (initialEl.isConnected ? initialEl : null)
+        findBestQuestElement(root, detail.questId, CHAT_IMPACT_SELECTORS.row, clip)
+        ?? (!detail.sample && initialEl.isConnected ? initialEl : null)
       const rowBox = box(el, clip)
       if (!el || !rowBox) return
 
@@ -928,10 +927,9 @@ function buildScene7(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
     contact: 0.63,
     draw({ ctx, t, big, wild, clip, masks }) {
       const el =
-        (detail.sample && detail.sample.isConnected ? detail.sample : null)
-        ?? findBestQuestElement(root, detail.questId, CHAT_IMPACT_SELECTORS.goldCard, clip)
+        findBestQuestElement(root, detail.questId, CHAT_IMPACT_SELECTORS.goldCard, clip)
         ?? findBestQuestElement(root, detail.questId, CHAT_IMPACT_SELECTORS.anyQuest, clip)
-        ?? (initialEl.isConnected ? initialEl : null)
+        ?? (!detail.sample && initialEl.isConnected ? initialEl : null)
       const cardBox = box(el, clip)
       if (!el || !cardBox) return
 
@@ -1037,7 +1035,7 @@ function buildScene7(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
       ctx.restore()
 
       // Outer viewport clip so the clear-edge route reaches rail / header / phonebar Inbox badges.
-      const badge = findVisibleInboxBadge(clip)
+      const badge = findVisibleInboxBadge(detail.sample ? root : document, clip)
       const leadK = phase(t, 0.62, 0.93)
       const pulseK = phase(t, 0.78, 1)
       if (badge && (leadK > 0 || pulseK > 0)) {
@@ -1084,7 +1082,7 @@ function buildScene7(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
 
 function buildScene8(detail: ChatMomentDetail, root: HTMLElement, initialEl: Element): ImpactScene {
   const seed = hashSeed(`chat8:${detail.questId ?? "sample"}`)
-  const prevSnap = detail.questId ? getChatBarSnapshot(detail.questId) : null
+  const prevSnap = !detail.sample && detail.questId ? getChatBarSnapshot(detail.questId) : null
   let kicked = false
   const anims: Animation[] = []
 
@@ -1095,9 +1093,8 @@ function buildScene8(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
     contact: 0.6,
     draw({ ctx, t, big, wild, clip }) {
       const el =
-        (detail.sample && detail.sample.isConnected ? detail.sample : null)
-        ?? findBestQuestElement(root, detail.questId, CHAT_IMPACT_SELECTORS.row, clip)
-        ?? (initialEl.isConnected ? initialEl : null)
+        findBestQuestElement(root, detail.questId, CHAT_IMPACT_SELECTORS.row, clip)
+        ?? (!detail.sample && initialEl.isConnected ? initialEl : null)
       const rowBox = box(el, clip)
       if (!el || !rowBox) return
 
@@ -1116,7 +1113,10 @@ function buildScene8(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
 
       // .00–.34 Fill the real remaining thin bar (uses retained pre-change geometry across tier switches)
       const fillK = phase(t, 0, 0.34)
-      const barRect = liveBarBox?.raw
+      const source = detail.sample && (root.querySelector(".gchat-thin-bar[data-preview-source]")
+        ?? root.querySelector("[data-preview-source] .gchat-thin-bar") ?? root.querySelector("[data-preview-source]"))
+      const barRect = box(source, clip)?.raw
+        ?? liveBarBox?.raw
         ?? (prevSnap
           ? makeRect(rowBox.raw.left, rowBox.raw.bottom - Math.max(3, prevSnap.rect.height), rowBox.raw.right, rowBox.raw.bottom)
           : null)
@@ -1240,12 +1240,11 @@ export function chatImpact(detail: ChatMomentDetail, root: HTMLElement): ImpactS
       : CHAT_IMPACT_SELECTORS.row
 
   const el =
-    (detail.sample && detail.sample.isConnected ? detail.sample : null)
-    ?? findBestQuestElement(root, detail.questId, selector)
+    findBestQuestElement(root, detail.questId, selector)
     ?? (index === 7 ? findBestQuestElement(root, detail.questId, CHAT_IMPACT_SELECTORS.anyQuest) : null)
 
   if (!el || !box(el)) {
-    showNamedNotice(detail, index, root)
+    if (!detail.sample) showNamedNotice(detail, index, root)
     return null
   }
 
