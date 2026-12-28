@@ -13,16 +13,16 @@
  *      - God's [pictures 12] and the Proof tab's standalone Pictures plate in another workspace
  *        (exact prefix, draft and original kept, unsent copy, discard keeps tray, long drafts keep drawing, archived viewers have no Mark)
  *   4. Cancel upload mid-flight, go offline mid-upload and resume when online, reload survival (ready vs in-flight),
- *      >50 MB pre-upload refusal (0 requests), SVG/HTML safety, voice recording transcription via /media/up,
+ *      >500 MB pre-upload refusal (0 requests), SVG/HTML safety, voice recording transcription via /media/up,
  *      and hanging speech service bounded wait (early Send waits then sends with stills + missing note).
  *   5. Optional `--shots` flag writes phone/desktop dark/light screenshots into `$HOME/ichor/shots/`.
  */
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { sniff } from "../../src/media.ts"
-import { MOST } from "../../src/limits.ts"
+import { ATTACHMENT_MAX_BYTES } from "../../src/limits.ts"
 import type { Media, Message, Project, Quest, User } from "../../src/types.ts"
 import { findChromium, launchPage, startIchor, type IchorServer, type Page } from "../page-kit.ts"
 
@@ -491,13 +491,18 @@ async function main() {
 
   const guestToken = "guest-session-token-media-page-test-0001"
 
-  // Create synthetic files for >50 MB, cancel/offline, SVG/HTML, and voice tests.
-  const big52Path = join(tmpFiles, "huge-video.mp4")
+  // Create synthetic files for >500 MB (sparse, no giant RAM buffer), cancel/offline, SVG/HTML, and voice tests.
+  const big500Path = join(tmpFiles, "huge-video.mp4")
   {
-    // Valid MP4 ftyp header + >50 MiB zeros
-    const buf = new Uint8Array(MOST + 2 * 1024 * 1024)
-    buf.set([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00, 0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32])
-    writeFileSync(big52Path, buf)
+    // Valid MP4 ftyp header + sparse length of ATTACHMENT_MAX_BYTES + 1 (524288001 bytes)
+    const head = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00, 0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32])
+    const fd = openSync(big500Path, "w")
+    try {
+      writeSync(fd, head, 0, head.length, 0)
+      ftruncateSync(fd, ATTACHMENT_MAX_BYTES + 1)
+    } finally {
+      closeSync(fd)
+    }
   }
   const chunked5MbPath = join(tmpFiles, "notes-5mb.txt")
   const chunked5MbBytes = new Uint8Array(5 * 1024 * 1024)
@@ -822,7 +827,7 @@ async function main() {
     need(stBrokenMp4.doc.film && stBrokenMp4.doc.film.stills.length === 0 && (stBrokenMp4.doc.film.missing?.length ?? 0) >= 1,
       `broken.mp4 unexpected film: ${JSON.stringify(stBrokenMp4.doc.film)}`)
 
-    // --- 6. Broken photos (broken.jpg, broken.heic), SVG/HTML safety, and >50 MB refusal (0 requests) ---
+    // --- 6. Broken photos (broken.jpg, broken.heic), SVG/HTML safety, and >500 MB refusal (0 requests) ---
     await page.chooseFiles('.say input[type="file"]', [
       join(SAMPLES, "broken.jpg"),
       join(SAMPLES, "broken.heic"),
@@ -864,14 +869,14 @@ async function main() {
       await Bun.sleep(40)
     }
 
-    // >50 MB file must be refused BEFORE any upload request is made.
+    // >500 MB file (524288001 bytes) must be refused BEFORE any upload request is made.
     const upBeforeBig = await page.eval<number>(`performance.getEntriesByType("resource").filter(r => r.name.includes("/media")).length`)
-    await page.chooseFiles('.say input[type="file"]', [big52Path])
-    await page.waitFor(`(document.querySelector(".say .note")?.textContent ?? "").includes("huge-video.mp4")`, { timeout: 8_000, label: ">50 MB refused in composer note" })
+    await page.chooseFiles('.say input[type="file"]', [big500Path])
+    await page.waitFor(`(document.querySelector(".say .note")?.textContent ?? "").includes("huge-video.mp4")`, { timeout: 8_000, label: ">500 MB refused in composer note" })
     const bigText = await page.eval<string>(`document.querySelector(".say .note")?.textContent ?? ""`)
     const upAfterBig = await page.eval<number>(`performance.getEntriesByType("resource").filter(r => r.name.includes("/media")).length`)
     const bigTrayCount = await page.eval<number>(`document.querySelectorAll(".tray li").length`)
-    need(bigText.includes("50 MB") && bigTrayCount === 0 && upAfterBig === upBeforeBig, `>50 MB refusal sent requests or wrong text: "${bigText}" (tray=${bigTrayCount}, ${upBeforeBig}->${upAfterBig})`)
+    need(bigText.includes("500 MB") && bigTrayCount === 0 && upAfterBig === upBeforeBig, `>500 MB refusal sent requests or wrong text: "${bigText}" (tray=${bigTrayCount}, ${upBeforeBig}->${upAfterBig})`)
 
     // --- 7. Cancel an upload mid-flight ---
     await page.setNetwork({ offline: false, latency: 120, download: 256 * 1024, upload: 120 * 1024 })
@@ -1364,7 +1369,7 @@ async function main() {
       `PASS media-page: HEIC(${heicJpgInfo.width}x${heicJpgInfo.height}, ${heifRequests} heif req), ` +
       `turned(${turnedJpgInfo.width}x${turnedJpgInfo.height}), screen.png(exact), ` +
       `talk.mp4(${stTalk.doc.film!.stills.length} stills + words), silent.mp4(${stSilent.doc.film!.stills.length} stills), ` +
-      `broken(jpg/heic/mp4), 6x Mark(tray/msg/guest-room/proof/God pictures/Proof plate), discard, long draft preserved, archived read-only, cancel, offline-resume(5MB), reload, >50MB(0 req), ` +
+      `broken(jpg/heic/mp4), 6x Mark(tray/msg/guest-room/proof/God pictures/Proof plate), discard, long draft preserved, archived read-only, cancel, offline-resume(5MB), reload, >500MB(0 req), ` +
       `hanging-speech(${hangElapsed}ms), voice-via-up, SVG/HTML, guest-isolation, ` +
       `lazy-chunks(0->pic->mark->photo+up->film, fail+retry, stall-timeout(film ${filmStallMs}ms, pic ${picStallMs}ms)+retry, idle-prefetch=5/5)` +
       (WANT_SHOTS ? `, shots -> ${SHOTS_DIR}` : ""),

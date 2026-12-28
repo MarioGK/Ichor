@@ -5,6 +5,7 @@
  * only when needed (>25 MB or non-MP4/WebM formats like .mov).
  */
 import { probeVideo, type SliceReader } from "../film-probe.ts"
+import { MOST } from "../limits.ts"
 import type { Media } from "../types.ts"
 import { DIRECT_AUDIO_LIMIT, type FilmStep, type FilmStill, type PreparedFilm, type PrepareFilmOpts } from "./film-limits.ts"
 export { DIRECT_AUDIO_LIMIT, type FilmStep, type FilmStill, type PreparedFilm, type PrepareFilmOpts } from "./film-limits.ts"
@@ -323,6 +324,7 @@ function encodeMonoWav(channels: Float32Array[], start: number, count: number, s
 
 async function extractSoundParts(file: File, signal: AbortSignal | undefined, partSeconds: number): Promise<Blob[]> {
   checkAborted(signal)
+  if (file.size > MOST) throw new Error("This video is over 50 MB.")
   const Ctx = globalThis.OfflineAudioContext ?? (globalThis as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext
   if (!Ctx) throw new Error("This browser cannot read the sound from this video.")
   const buf = await file.arrayBuffer()
@@ -416,8 +418,12 @@ export async function prepareFilm(file: File, signal?: AbortSignal, opts: Prepar
     } else {
       const serverDirect = (kind === "video/mp4" || kind === "video/webm") && file.size <= directAudioLimit
       if (!serverDirect) {
-        const parts = await extractSoundParts(file, signal, wavPartSeconds)
-        if (parts.length) sound = parts
+        if (file.size > MOST) {
+          missing.push("The sound could not be read from the video because it is over 50 MB.")
+        } else {
+          const parts = await extractSoundParts(file, signal, wavPartSeconds)
+          if (parts.length) sound = parts
+        }
       }
     }
   } catch (e) {

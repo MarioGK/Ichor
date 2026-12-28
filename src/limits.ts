@@ -1,9 +1,9 @@
 /** Shared file upload limits for both server and browser. */
 
-/** Direct uploads and in-memory processing (50 MiB). */
+/** Direct uploads and browser/server media processing (50 MiB). */
 export const MOST = 50 * 1024 * 1024
 
-/** Maximum attachment size through the resumable protocol (500 MiB). */
+/** Maximum attachment size through the resumable protocol (500 MiB, inclusive). */
 export const ATTACHMENT_MAX_BYTES = 524288000
 
 /** Size of one uploaded part (2 MiB). Small files up to this size go in a single request. */
