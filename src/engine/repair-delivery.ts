@@ -140,7 +140,8 @@ export async function deliverRepair<Q extends AskEngineQuest, T extends AskEngin
         JSON.stringify({ cause: diagnosis.cause, evidence: diagnosis.evidence, action: diagnosis.action }),
         work.extra,
       ].filter(Boolean).join("\n\n")
-    }, next => complete({ started: next.started, ended: undefined, seen: next.seen, seenCount: next.seenCount }), {
+    }, next => complete({ started: next.started, ended: undefined, seen: next.seen, seenCount: next.seenCount, repairTurns: next.repairTurns }), {
+      source: target.who === "task" ? { ...target, kind: "system", question: x.id } : undefined,
       // Leave answers off. T3 refuses any tool request that appears after the probe.
       guard: async actual => {
         if (crossed || actual !== count || !eligible()) return false

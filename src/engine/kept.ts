@@ -124,8 +124,9 @@ export type Kept = Quest & {
   undo?: NonNullable<Quest["undo"]> & { revision?: string }
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
-export type KeptRun = Run & { seen?: string }
+export type KeptRun = Run & { repairTurns?: import("./repair-turns.ts").RepairTurn[] }
 export type KeptTask = Task & Preference & {
+  run?: KeptRun
   failedRepair?: import("../failed-repair-backup.ts").FailedRepair
   /** Token of a detached offer cancelled by a guard before transport. Only
    * the adjacent historical submit and clear versions prove cancellation. */
