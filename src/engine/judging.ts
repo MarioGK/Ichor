@@ -2,6 +2,7 @@
 import { closeQuestions, hear, unheard, wordsTotal } from "../ask.ts"
 import { HOUR, replacedWhy } from "../clock.ts"
 import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW, canResumeReview } from "../angel-review.ts"
+import { refreshGroup } from "./review-checkpoint.ts"
 import { candidate, currentReview, ichorReviewProof } from "../ichor-review-proof.ts"
 import { ICHOR_TSC_ID, needsIchorTypecheck } from "../ichor-typecheck.ts"
 import { pendingRefinement } from "../god/pending-refinement.ts"
@@ -37,7 +38,32 @@ import { changedFiles, partFiles, shareOut, testing } from "./together.ts"
 import { readRawFindings, readMissingAsked, readGone, askedUsable, applyFindings } from "./findings.ts"
 import { flashStop } from "./flash-recovery.ts"
 import { flashEvidence, flashFindings, flashObservation } from "./flash-verdict.ts"
+import { scrubEngineText } from "../engine-text.ts"
+import { hide } from "../secret.ts"
 import { repair } from "./repair.ts"
+
+export function providerFailureDetail(l: Pick<t3.Look, "state" | "diagnostic" | "why">): string | undefined {
+  if (l.state !== "failed" || !l.diagnostic) return undefined
+  let raw = l.diagnostic
+  if (/^\s*\{/.test(raw)) {
+    try {
+      let cur: unknown = JSON.parse(raw)
+      for (let i = 0; i < 6 && cur !== undefined; i++) {
+        if (typeof cur === "string") {
+          if (/^\s*\{/.test(cur)) { cur = JSON.parse(cur); continue }
+          if (cur.trim()) raw = cur
+          break
+        }
+        if (!cur || typeof cur !== "object" || Array.isArray(cur)) break
+        const rec = cur as Record<string, unknown>
+        if (typeof rec.message === "string" && rec.message.trim()) { raw = rec.message; break }
+        cur = rec.error ?? rec.data ?? rec.cause
+      }
+    } catch {}
+  }
+  const safe = clean(scrubEngineText(hide(raw)), 300)
+  return safe || undefined
+}
 
 export function readAsked(raw: unknown, knownIds: Set<string>, wishes: ReturnType<typeof prompts.wishesOf> = []): Quest["asked"] {
   if (!Array.isArray(raw)) return undefined
@@ -92,9 +118,12 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
   if (testing.has(q.id) || (early && q.passed)) return
   if (ichor && (q.short || (q.judge ? !currentReview(q) : q.provedCommit !== undefined && !candidate(q)))) {
     const why = "The Angel needs current TypeScript proof and a fresh review."
-    const reset = move(q, { judge: undefined, short: undefined, passed: undefined, why,
-      provedCommit: undefined, tested: undefined,
-    }, ...closeWait(q))
+    const keep = !q.short && refreshGroup(q)
+    if (keep && !q.judge) return // testTick refreshes only the compiler, retaining the Angel wait.
+    const reset = keep ? move(q, { judge: undefined, passed: undefined }) :
+      move(q, { judge: undefined, short: undefined, passed: undefined, why,
+        provedCommit: undefined, tested: undefined, reviewCheckpoint: undefined,
+      }, ...closeWait(q))
     if (reset) for (const old of new Set([q.judge, q.short?.by])) {
       if (!old || old.ended) continue
       closeQuestions(q, why, item => item.thread === old.thread)
@@ -348,7 +377,12 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   const evidence = flash ? flashEvidence(a?.evidence) : texts(a?.evidence, 20, 500)
   if (!a || typeof a.passed !== "boolean") {
     const missing = !a || (a.passed === undefined && !readRawFindings(a).length && !readMissingAsked(a.asked).length)
-    return unusable(now, "judge", r, l, "The Angel gave no verdict with proof", missing ? now.commit : undefined)
+    const detail = !l.gone && !l.lost && l.why === "The agent failed." ? providerFailureDetail(l) : undefined
+    const seen = detail ? { ...l, why: detail } : l
+    const what = flash && detail
+      ? `The Angel gave no verdict with proof: ${detail}`
+      : "The Angel gave no verdict with proof"
+    return unusable(now, "judge", r, seen, what, missing ? now.commit : undefined)
   }
   const gone = readGone(a.gone)
   let rawFindings = flash ? flashFindings(a) : [...readRawFindings(a), ...readMissingAsked(a.asked)]

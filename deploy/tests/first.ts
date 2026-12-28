@@ -19,7 +19,7 @@ import {
 import { decideLine, WAIT_PLACE, type LineQuest } from "../../src/line.ts"
 import { act, reopenQuest, tick, type Kept } from "../../src/quests.ts"
 import { member, seen } from "../../src/member.ts"
-import { claimTiming, clearFirstClaim, firstClaimActive, place, SHORT_MEMORY } from "../../src/servers.ts"
+import { claimTiming, clearFirstClaim, firstClaimActive, place, PRIORITY_WAIT, SHORT_MEMORY } from "../../src/servers.ts"
 import { canBeFirst, line as statusLine, say, type Status } from "../../src/status.ts"
 import * as store from "../../src/store.ts"
 import type { Project, Quest, Server, Task } from "../../src/types.ts"
@@ -427,7 +427,7 @@ function simulateStartOrder(initial: LineQuest[]): number[] {
   // srv-1 frees up (srv-2 still full): other quest asking for srv-1 gets normal short-memory wait!
   store.show("server", makeServer("srv-1", false))
   const blockedOther = place(pOther, qOther.id)
-  need("full" in blockedOther && blockedOther.full === SHORT_MEMORY,
+  need("full" in blockedOther && blockedOther.full === PRIORITY_WAIT,
     `other quest must wait while group holds claim on srv-1: ${JSON.stringify(blockedOther)}`)
 
   // Calls without a quest (God / routines) NEVER wait for the claim!

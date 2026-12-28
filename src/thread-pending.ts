@@ -169,6 +169,11 @@ export async function settleQuestThread(item: Item, valid: () => boolean): Promi
     }
     submitted = true
     const res = await t3.settle(item)
+    if (res.ok && !res.gone) {
+      finishQuest(r.id, item, true)
+      await confirmWrite("routine", r.id)
+      return { ok: true }
+    }
     // Even a missing thread counts as success to settle(), but cannot be restored.
     const state = await ask(item, true)
     if (state === "unknown") return { ok: false, unsure: true, why: res.why }
