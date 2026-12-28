@@ -94,13 +94,19 @@ try {
   const result = runOnAgent(server, 'echo x >> "$COUNT"; sleep 3; echo ready', { COUNT: count }, "", 10_000)
   await until("no live command count", () => existsSync(count) && metrics()?.running === 1 && metrics()!.completed >= 1)
   process.kill(pid, "SIGSTOP")
+  // Lose only the socket while the draining agent still owns the command.
+  const original = conns.get(id)!
+  original.ws.terminate()
   await Bun.sleep(2800)
   process.kill(pid, "SIGCONT")
   const response = await result
   assert.equal(response?.out.trim(), "ready")
   assert.equal(readFileSync(count, "utf8"), "x\n")
+  // Welcome clears the previous sample. A replayed result can beat the first pong.
+  await until("missing heartbeat after command replay", () => metrics()?.completed === 2)
+  assert.notEqual(conns.get(id), original)
   assert.equal(metrics()!.restarts, 0)
-  console.log("A command longer than the watchdog interval finished once on a draining worker.")
+  console.log("A command longer than the watchdog interval finished once across a draining worker reconnect.")
   assert.ok(!get("server", id)!.on && !get("server", id)!.load)
   const first = conns.get(id)!
   save("server", { ...get("server", id)!, rented: { ...server.rented!, drain: undefined } })
