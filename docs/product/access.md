@@ -107,6 +107,16 @@ Tap **This answer unblocks 3 quests** to see the three quests waiting only for t
 
 Demotion or removal immediately clears that project’s impact counts and lists, even for a previously open card. Archived projects stay out of Inbox. See the [member view](../../src/member.ts) and [impact privacy checks](../../deploy/tests/inbox-impact-access.ts).
 
+### Private Inbox reminders
+
+The global owner and project Owners can snooze an open [Inbox question](recovery.md#work-needs-a-person) from a quest or God chat only while they can answer it in that active project. The reminder is private to your account and syncs across your devices. Other people’s queues stay the same.
+
+At the chosen local time, the question returns once if it still needs your answer. **Return now** clears the reminder early. In either case the question stays unanswered, the same work stays blocked and no approval is granted. Snooze leaves answer permissions, personal settings and notification defaults unchanged.
+
+The [reminder order](../../src/orders/inbox-snooze.ts) checks current access and matches the project, question key and creation time when you set or clear a reminder. If someone answers elsewhere or you lose access, [private storage](../../src/inbox-snooze-store.ts) stops showing the reminder and rejects changes from a stale page. Reconnecting or restarting checks eligibility again.
+
+See the [authorization checks](../../deploy/tests/inbox-snooze-auth.ts), [privacy and reconnect checks](../../deploy/tests/inbox-snooze-store.ts) and [local time and expiry checks](../../deploy/tests/inbox-snooze-state.ts).
+
 ### Visibility of conversation answers
 
 For a shared question from the God, the server accepts the first valid direct reply from a project Owner or the global owner, whether sent in chat or through **Inbox**. If the God asks a Member directly, only that Member can answer. Stale replies and submissions made with revoked permissions receive no credit. If someone else answers first, your draft stays saved.

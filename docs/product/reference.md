@@ -116,6 +116,7 @@ The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewe
 | `home.save` | owner |  |  |
 | `home.takeBack` | owner |  |  |
 | `inbox.priority` | owner |  |  |
+| `inbox.snooze` | projectOwner | project | `project`, `key`, `at`, `trigger` |
 | `leader` | member | leader | `id`, `name`, `field`, `avatar` |
 | `leader.forget` | owner |  |  |
 | `logo` | member | project | `project`, `pick`, `file` |
