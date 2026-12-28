@@ -396,7 +396,7 @@ export async function finish(q: Kept) {
   }
   cur = fresh(cur)
   if (!cur || cur.state !== state || cur.ended !== ended) return
-  const dropBranches = p ? async () => {
+  const dropBranches = p ? async (retained: string[]) => {
     const now = fresh(cur)
     const proj = get("project", cur.project)
     if (!now || !proj || proj.archived || now.state !== state || now.ended !== ended) return
@@ -408,6 +408,7 @@ export async function finish(q: Kept) {
       ...(now.threads ?? []),
     ])]
     const held = retainedWork(now)
+    for (const branch of retained) held.branches.add(branch)
     const parked = threadIds.filter(thread => !held.threads.has(thread)).map(thread => t3.parkedRef({ thread })).join(" ")
     const drop = `if [ -n "$KEEP" ]; then
   refs=$(while read -r ref; do

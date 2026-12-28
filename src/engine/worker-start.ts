@@ -1,3 +1,4 @@
+import { currentRepair } from "./unsent-repair.ts"
 import { queueCollision, verifyCollision } from "./collision-retry.ts"
 import { interruptScoutCheck, missingScout } from "./scout-recovery.ts"
 import { recoverObstruction } from "./legacy-obstruction.ts"
@@ -6,9 +7,9 @@ import { openQuestionForThread, unsentAnswerForThread, wordsTotal } from "../ask
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { sending } from "../thread-sending.ts"
 import { validateSiblingStart } from "./borrowed-run.ts"
-import { pickupAllowed, pickupHold } from "./parked-pickup.ts"
+import { pickupAllowed, pickupHold, repairPickup, workerRepairs } from "./parked-pickup.ts"
 import { sleepingCopy } from "../worker-backup.ts"
-import { reconcileWriter } from "./worker-ownership.ts"
+import { reconcileWriter, repairReceipt } from "./worker-ownership.ts"
 import { isIll } from "../ill.ts"
 import type { Wait } from "../models.ts"
 import { rentOf } from "../rent-money.ts"
@@ -73,6 +74,8 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
   }
   type Repairs = { workerRepairs?: { key: string; count: number } }
   function repairs() {
+    const part = task()
+    if (part && repairReceipt(part)) return workerRepairs(q, part)
     const saved = ((t ? task() : quest()) as Repairs | undefined)?.workerRepairs
     return saved?.key === key ? saved.count : 0
   }
@@ -92,12 +95,18 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     const origin = server && originOf(server, p)
     const record: WorkerStart = { ...data, key, token: newId(), origin }
     let submitted = false, stoppedByGuard = false
+    let stillClear: (() => boolean) | undefined
     const owns = () => pending() === record
     const valid = () => {
       const recovery = task()?.providerRecovery
       if (t?.parked) {
         const now = quest()
-        if (!now || wordsTotal(now) !== wordsTotal(q) || !pickupAllowed(now, t)) return false
+        if (!now || wordsTotal(now) !== wordsTotal(q) || !pickupAllowed(now, t) ||
+            (repairReceipt(t) && pickupHold(now, t))) return false
+      }
+      if (t?.collisionRetry && t.parked) {
+        const now = quest(), part = task()
+        if (!now || !part || !currentRepair(p, now, part)) return false
       }
       if (t?.run && !recovery) return false
       if (recovery && (!recovery.token || recovery.token !== t?.providerRecovery?.token ||
@@ -115,7 +124,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     }
     let sibling: { current: () => boolean; retired: boolean } | undefined
     const guard = () => {
-      const ok = valid() && allowed() && (!sibling || sibling.current())
+      const ok = valid() && allowed() && (!stillClear || stillClear()) && (!sibling || sibling.current())
       if (!ok) stoppedByGuard = true
       return ok
     }
@@ -157,11 +166,25 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
         if (pending() || !guard() || !verified)
           throw new t3.SendCancelled("The worker assignment changed.")
       }
+      const repair = t && repairReceipt(t)
+      if (repair && (record.base !== "origin/" + record.branch + "-parked" ||
+          !await repairPickup(p, quest()!, t!, record.branch) || pending() || !guard()))
+        throw new t3.SendCancelled("Check the verified repair pickup before starting.")
       if (t?.collisionRetry && (!await verifyCollision(p, t, record, guard) || pending() || !guard()))
         throw new t3.SendCancelled("Waiting to verify the original worker.")
       record.phase = "submit"
       write(record)
       try { await confirm() } catch { throw new t3.SendCancelled("Waiting for storage to confirm the worker start.") }
+      if (repair) {
+        if (!owns() || !guard())
+          throw new t3.SendCancelled("The verified pickup or repair assignment changed.")
+        const report = await reconcileWriter(p, quest()!, task()!, "inspect", undefined, undefined, record)
+        if (report.state !== "clear" || report.failedRepair !== repair || !report.stillClear)
+          throw new t3.SendCancelled(report.why)
+        stillClear = report.stillClear
+        if (!guard() || !await repairPickup(p, quest()!, t!, record.branch))
+          throw new t3.SendCancelled("The saved repair or pickup branch changed before submission.")
+      }
       if (t?.collisionRetry && !await verifyCollision(p, t, record, guard))
         throw new t3.SendCancelled("Waiting to verify the original worker.")
       if (t?.parked?.siblingMerge) {
@@ -222,6 +245,8 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
     }
     return wait
   }
+  // A replacement intent is adoption-only, even if its lookup is empty.
+  if (t?.collisionRetry && (saved.phase !== "submit" || !run)) return wait
   if (run === undefined && t && saved.phase === "lookup" && await queueCollision(p, q, t, saved, same))
     return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
   if (!run && t && !saved.phase && await recoverObstruction(p, q, t, server, same))
@@ -231,7 +256,8 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   const legacy = !saved.phase && await legacyUnclaimed(server, p, saved, run === null, same)
   if (!same()) return wait
   if (run === null && (saved.phase === "lookup" || legacy || scout)) {
-    if (slot.repairs() >= 3) return { ...wait, wait: `${wait.wait} Three automatic retries have been used.` }
+    const prior = t && repairReceipt(t) ? t.providerRecovery!.attempts : 0
+    if (slot.repairs() + prior >= 3) return { ...wait, wait: `${wait.wait} Three automatic retries have been used.` }
     slot.retry()
     return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
   }

@@ -125,6 +125,8 @@ export type HomeGit = Ran & {
   server?: string
 }
 export type GitReadOpts = {
+  /** Inspection must leave even a missing local clone untouched. */
+  noFetch?: boolean
   /** Commits or refs that must exist in the clone before running `script`. If any is missing, fetches once via `git()`. */
   need?: string[]
   /** Timeout in milliseconds (capped at 20,000 ms). */
@@ -292,7 +294,7 @@ export async function gitRead(p: Project, script: string, env: Record<string, st
   })
 
   const first = await attempt()
-  if (!first.missing) return first.res
+  if (!first.missing || opts.noFetch) return first.res
 
   const fetched = await fetchOnce(p)
   if (!fetched.ready) return { ok: false, ready: false, out: "", err: fetched.err || "Could not fetch the repository." }

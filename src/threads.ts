@@ -971,6 +971,19 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
         if (before.thread.projectId !== t.projectId) { left("workspace changed"); continue }
         const { branch, worktreePath } = before.thread
         const proof = snap0.completions.get(id)
+        const reuse = snap0.repairReuses.get(id)
+        const matchesReuse = (row: t3.Listed, info: typeof before.thread, rows: t3.Listed[]) =>
+          !reuse || (reuse.server === s.id && reuse.project === p.id && reuse.branch === info.branch &&
+            reuse.quest === snap0.threadQuestMap.get(id)?.questId && !!row.projectId && !row.parentThreadId &&
+            info.threadId === id && info.title === row.title && info.projectId === row.projectId &&
+            info.updatedAt === row.updatedAt && info.status === row.status && !info.settled &&
+            ["completed", "idle"].includes(info.status) && info.activeRunId == null &&
+            !("activeRunId" in row && row.activeRunId != null) &&
+            t3.endedWorker(row) && t3.endedWorker(info) && !t3.pendingTurn(row) && !t3.pendingTurn(info) &&
+            (!("branch" in row) || row.branch === info.branch) &&
+            (!("worktreePath" in row) || row.worktreePath === info.worktreePath) &&
+            !rows.some(other => other.threadId !== id && "branch" in other && other.branch === info.branch))
+        if (!matchesReuse(t, before.thread, list)) { left("repair checkout could not be confirmed"); continue }
         checkActive()
         using pending = await prepareSettlement(r.id, { server: s.id, thread: id, title: sanitize(t.title, 120) })
         if (!direct || snap0.claims.has(id)) {
@@ -978,9 +991,13 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
             left("work branch could not be confirmed")
             continue
           }
-          const saved = await checkSavedThread(s, p.id, branch, worktreePath, proof?.commit)
-            .catch(() => ({ ok: false as const, why: "could not verify saved work" }))
-          if (!saved.ok) { left(saved.why); continue }
+          let failure: string | undefined
+          for (const commit of new Set(reuse?.commits ?? [proof?.commit])) {
+            const saved = await checkSavedThread(s, p.id, branch, worktreePath, commit)
+              .catch(() => ({ ok: false as const, why: "could not verify saved work" }))
+            if (!saved.ok) { failure = saved.why; break }
+          }
+          if (failure !== undefined) { left(failure); continue }
         }
 
         // A child, a new turn or a launch reservation can appear during the Git check.
@@ -999,7 +1016,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
         const freshKeep = new Set(get("schedule", "threads")?.keep ?? [])
         const curProj = get("project", p.id)
         const claim = freshSnap.claims.get(id)
-        if (hasLiveDescendant(id, freshList, freshSnap, now)) {
+        if (hasLiveDescendant(id, freshList, freshSnap, now, reuse && { questId: reuse.quest })) {
           left("a descendant thread may still be active")
           continue
         }
@@ -1009,6 +1026,9 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
             (claim?.server && (!hostServers.has(claim.server) || get("server", claim.server)?.ssh !== s.ssh)) ||
             JSON.stringify(claim) !== JSON.stringify(snap0.claims.get(id)) ||
             JSON.stringify(proof) !== JSON.stringify(freshSnap.completions.get(id)) ||
+            reuse?.receipt !== freshSnap.repairReuses.get(id)?.receipt || !matchesReuse(current, shown, freshList) ||
+            (reuse && (current.updatedAt !== t.updatedAt || current.createdAt !== t.createdAt ||
+              shown.latestRunId !== before.thread.latestRunId || shown.runCount !== before.thread.runCount)) ||
             current.projectId !== t.projectId || current.title !== t.title ||
             (shown.threadId !== undefined && shown.threadId !== id) || (shown.title !== undefined && shown.title !== current.title) ||
             shown.projectId !== current.projectId || shown.activeRunId ||
