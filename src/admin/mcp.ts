@@ -49,7 +49,7 @@ async function dispatch(binding: AdminBinding, call: IchorCall): Promise<IchorRe
     case "ichor_preview": {
       const { changes, compare: other } = call.arguments
       if (other) return { text: visible(compare(c, [{ name: "A", changes }, { name: "B", changes: other }])) }
-      const result = await previewAdmin(binding, changes)
+      const result = await previewAdmin(binding, changes, true)
       return { text: visible({ status: result.status, reason: result.reason,
         items: result.items.map(({ title, consequences }) => ({ title, consequences })) }), result }
     }

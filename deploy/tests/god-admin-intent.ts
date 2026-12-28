@@ -15,7 +15,6 @@ const { handleAdminTurn } = await import("../../src/god/admin-turn.ts")
 const { setTurn } = await import("../../src/god/shared.ts")
 const { orders } = await import("../../src/orders/say.ts")
 const { runWithOwnerSocket } = await import("../../src/owner-action.ts")
-const { writers } = await import("../../src/admin/writers.ts")
 const { godStep } = await import("../../src/god.ts")
 const project = "foreign"
 const current = () => get("project", project)!
@@ -42,6 +41,32 @@ assert.deepEqual(requestedChanges("Turn off sounds on this device"), [{ id: "set
 assert.deepEqual(requestedChanges("Set reading size to large on this phone"), [{ id: "setting.ichor.look.read", value: "large" }])
 assert.deepEqual(requestedChanges("Rename this workspace to Pier"), [{ id: "setting.god.general.name", value: "Pier" }])
 assert.deepEqual(requestedChanges('Set order.project.allowed.party to ["model-a"]'), [{ id: "order.project.allowed.party", value: ["model-a"] }])
+const larger = execute("setting.ichor.look.read", "large")
+const develop = execute("setting.god.general.branch", "develop")
+const quieter = execute("setting.ichor.look.volume", 25)
+for (const [text, interpretation] of [
+  ["Make the text larger on this phone", larger], ["Please enlarge the font on my phone", larger],
+  ["Use the develop branch for this workspace", develop], ["Switch this project to branch develop", develop],
+  ["Defina o volume para 25%", quieter], ["Por favor ajuste o volume para 25%.", quieter],
+] as const) {
+  const preview = { ...interpretation, name: "ichor_preview" }
+  assert.ok(adminRequest(text), text)
+  for (const decision of [interpretation, preview]) {
+    const plan = adminPlan(text, decision)
+    assert.ok(plan?.review, text)
+    assert.deepEqual(plan.calls, [preview])
+  }
+}
+for (const [text, interpretation] of [
+  ["Make the text larger on another phone", larger], ["Make the text smaller on this phone", larger],
+  ["Make the text larger on this phone?", larger], ["Make the text larger and change volume", larger],
+  ["Make the text larger on this phone", { ...larger, actor: owner.id }],
+  ["Use the develop branch for workspace Harbor", develop], ["Use the release branch for this workspace", develop],
+  ["Use the develop branch for this workspace", { ...develop, arguments: { changes: [{ ...develop.arguments.changes[0], target: project }] } }],
+  ["Defina o volume para 50%", quieter], ["Defina o volume para 25% ou 50%", quieter],
+  ["Se puder, defina o volume para 25%", quieter], ["“Defina o volume para 25%”", quieter],
+  ["Make the text larger on this phone", execute("order.people.role", "owner")],
+] as const) assert.equal(adminPlan(text, interpretation), undefined, text)
 for (const text of [
   "What if I set model fallback to Ask me?", "Explain how to change fallback", "Change fallback",
   "Change fallback to Ask me?", "Do not change fallback to Ask me", "He wrote “Change fallback to Ask me”",
@@ -59,7 +84,7 @@ assert.equal(adminPlan("What would happen if I changed it?", read, { id: fallbac
 assert.equal(adminPlan("Undo that", undo), undefined)
 assert.equal(adminPlan("Explain fallback", Array(5).fill(read)), undefined)
 for (const text of ["Turn off the memory schedule", "Remind me to change fallback", "Edit my to-do to check sounds",
-  "Build a fallback settings page", "Fix the model switching bug"]) assert.equal(adminRequest(text), false, text)
+  "Build a fallback settings page", "Make the text larger on the landing page", "Fix the model switching bug"]) assert.equal(adminRequest(text), false, text)
 
 async function send(text: string) {
   const input = { id: newId(), text, project }
@@ -75,7 +100,12 @@ function accept(...notes: Message[]) {
 }
 const note = await send(priority)
 const prompt = adminPrompt([note], false)
-for (const id of writers.keys()) assert.ok(prompt.includes(id + "|"), id)
+assert.ok(prompt.includes("order.inbox.priority") && prompt.length < 3000)
+assert.equal(adminPrompt([{ ...note, text: "Build a settings page" }], false), "")
+const narrow = adminPrompt([{ ...note, text: "Make the text larger on this phone" }], false)
+assert.match(narrow, /setting\.ichor\.look\.read\|/)
+assert.doesNotMatch(narrow, /setting\.god\.general\.branch\|/)
+assert.ok(narrow.split("\n").filter(line => line.startsWith("setting.")).length <= 4)
 assert.equal(adminPrompt([{ ...note, habit: "routine" }], false), "")
 const run = accept(note)
 await handleAdminTurn({ ...run }, high)

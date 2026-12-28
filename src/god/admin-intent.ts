@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util"
 import type { IchorCall } from "../admin/mcp-contract.ts"
 import { parseRequest } from "../admin/input.ts"
 import { registry } from "../capabilities/registry.ts"
+import { proposalSubject, proposedReview } from "./admin-proposal.ts"
 import { rank } from "../capabilities/rank.ts"
 import type { Change } from "../capabilities/types.ts"
 
@@ -19,7 +20,7 @@ const clean = (s: string) => s.trim().replace(/^please\s+/i, "").replace(/[.!]$/
 export function adminRequest(text: string) {
   const s = clean(text)
   if (/^(?:build|implement|fix|redesign|test|write|create (?:a )?quest|remind|schedule|reschedule|(?:add|edit|update|move|drop) (?:a |the |my )?to-?do)\b/i.test(s)) return false
-  return !!requestedChanges(s) || follow.test(s) || /^(?:stop switching models|rename (?:this |the )?(?:workspace|project)|set (?:the )?(?:model |workspace )?fallback|change (?:the )?settings?\b)/i.test(s)
+  return !!requestedChanges(s) || !!proposalSubject(s) || follow.test(s) || /^(?:stop switching models|rename (?:this |the )?(?:workspace|project)|set (?:the )?(?:model |workspace )?fallback|change (?:the )?settings?\b)/i.test(s)
     || topic.test(s) && /\b(?:set|execute|switch|change|turn|disable|enable|stop|use|why|what|show|inspect|compare|explain|preview|how|undo|mute|unmute)\b/i.test(s)
 }
 
@@ -78,7 +79,7 @@ const compareFallback: IchorCall = { name: "ichor_preview", arguments: {
   changes: [{ id: fallback, value: "ask" }], compare: [{ id: fallback, value: "auto" }],
 } }
 export type Topic = { id: string; turn?: string }
-export type Plan = { calls: IchorCall[]; id?: string; diagnosis?: boolean }
+export type Plan = { calls: IchorCall[]; id?: string; diagnosis?: boolean; review?: boolean }
 
 /** Compute the full allow-list before opening a transport. It contains either
  * one exact effect, or reads only. Model text never supplies authority. */
@@ -89,8 +90,16 @@ export function adminPlan(text: string, decision: unknown, previous?: Topic, und
   const first = calls[0]!
   const changes = requestedChanges(text)
   if (changes) {
+    if (!Array.isArray(decision) && changes.length === 1 &&
+      isDeepStrictEqual(first, { name: "ichor_preview", arguments: { changes } })) {
+      return { calls, review: true, id: changes[0]!.id }
+    }
     if (Array.isArray(decision) || !isDeepStrictEqual(first, { name: "ichor_execute", arguments: { changes } })) return
     return { calls, id: changes.length === 1 ? changes[0]!.id : undefined }
+  }
+  if (!Array.isArray(decision) && !discussion.test(s)) {
+    const proposal = proposedReview(s, first)
+    if (proposal) return { calls: [proposal], review: true, id: proposal.arguments.changes[0]!.id }
   }
   if (/^undo that$/i.test(s)) {
     if (!undo || Array.isArray(decision) || !isDeepStrictEqual(first, { name: "ichor_execute", arguments: { undoOperationId: "last" } })) return

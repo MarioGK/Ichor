@@ -193,11 +193,18 @@ function restricted(binding: AdminBinding, request: AdminRequest): AdminResult |
   }
 }
 
-export async function previewAdmin(binding: AdminBinding, changes: readonly Change[]): Promise<AdminResult> {
+export async function previewAdmin(binding: AdminBinding, changes: readonly Change[], requireReview = false): Promise<AdminResult> {
   const requestId = crypto.randomUUID()
   try {
     const request = parseRequest({ requestId, changes })
-    return restricted(binding, request) ?? remember(await prepare(binding, request))
+    const blocked = restricted(binding, request)
+    if (blocked) return blocked
+    const plan = await prepare(binding, request)
+    if (requireReview && plan.result.status === "preview") {
+      plan.result.status = "confirmation"
+      plan.result.reason = "Check this interpretation before applying the change."
+    }
+    return remember(plan)
   } catch { return failure(requestId) }
 }
 
@@ -206,13 +213,17 @@ export async function previewAdmin(binding: AdminBinding, changes: readonly Chan
 export function transferConfirmation(original: AdminBinding, page: AdminBinding, result: AdminResult) {
   const { presentation, ...review } = result
   const plan = review.previewId && pending.get(review.previewId)
-  requireAdmin(plan && plan.binding === original && !plan.device && !plan.handedOff &&
+  requireAdmin(plan && plan.binding === original && !plan.handedOff &&
     review.status === "confirmation" && equal(review, plan.result) && plan.result.expiresAt! > Date.now() &&
     (!presentation?.kind || presentation.kind === "change"))
   const { who, key } = live(original)
   requireAdmin(who.source === "god" && key === plan.key)
   human(page, original)
-  pending.set(plan.result.previewId!, { ...plan, binding: page, key: live(page).key, handedOff: who })
+  const next = live(page)
+  // Never transfer evidence bound to the expired model context. The new
+  // page must read the same value and revision again before any write.
+  pending.set(plan.result.previewId!, { ...plan, binding: page, key: next.key, handedOff: who,
+    device: plan.device ? next.c : undefined })
 }
 
 function take(binding: AdminBinding, id: string) {
@@ -321,6 +332,12 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
     return plan.device ?? fresh
   }
   requireAdmin(approver || plan.result.status !== "confirmation" || policyAuthorized(binding, plan))
+  if (plan.device && plan.handedOff) {
+    const step = steps[0]!
+    requireAdmin(approver && steps.length === 1 && step.entry.scope === "device")
+    const observation = observed(await step.writer.read(check(), step.x))
+    requireAdmin(sameReading(step.before, observation))
+  }
   const replay = prior(binding, request, undoOf, who)
   if (replay) return replay
   const exact = () => {

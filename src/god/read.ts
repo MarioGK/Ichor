@@ -1,5 +1,5 @@
 import { awaitingAdminTurn } from "../admin/intake.ts"
-import { adminRequest } from "./admin-intent.ts"
+import { adminCandidate } from "./admin-discovery.ts"
 import { releaseWishes } from "../todos.ts"
 import { validSource, validTurn } from "./targets.ts"
 import { canRun } from "../catalog.ts"
@@ -361,6 +361,10 @@ async function reading(p: Kept) {
     l = await patient(run)
   }
 
+  // Load the registry only after startup and before the post-await identity check.
+  const requested = l.state === "done" && notes.some(m => adminCandidate(m.text)) &&
+    await import("./admin-intent.ts").then(({ adminRequest }) =>
+      notes.some(m => !m.habit && !m.todo && !m.other && !m.questChat && !m.about && adminRequest(m.text)))
   if (changed()) { addLeaving(p.id, run); return }
   const now = project(p.id)
   const same = now && runOf(now, theirs)
@@ -447,7 +451,6 @@ async function reading(p: Kept) {
   // Never apply model prose, classifications or side effects alongside an
   // administrative decision. An omitted decision cannot become a coding quest.
   const explicit = Object.hasOwn(a, "admin")
-  const requested = notes.some(m => !m.habit && !m.todo && !m.other && !m.questChat && !m.about && adminRequest(m.text))
   if (explicit || requested) {
     if (same !== run || now.reading !== p.reading) return
     const only = explicit && Object.keys(a).length === 1 && notes.length === 1 && !turn

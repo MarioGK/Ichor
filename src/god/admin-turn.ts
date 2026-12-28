@@ -76,6 +76,7 @@ export async function handleAdminTurn(run: Run, call: unknown): Promise<{ handle
       }) }
     }
 
+    if (plan.review) requireAdmin(c.audience === "private" && !c.quest)
     let expected = 0
     const mcp = await openIchorMcp(binding, candidate => {
       if (!isDeepStrictEqual(candidate, plan.calls[expected])) return false
@@ -89,7 +90,8 @@ export async function handleAdminTurn(run: Run, call: unknown): Promise<{ handle
         const response = await mcp.client.callTool(tool)
         const result = response._meta?.result as AdminResult | undefined
         if (result) {
-          requireAdmin(tool.name === "ichor_execute" && plan.calls.length === 1)
+          requireAdmin(plan.calls.length === 1 && (tool.name === "ichor_execute" ||
+            plan.review && tool.name === "ichor_preview" && ["blocked", "confirmation"].includes(result.status)))
           receipt = result
         } else {
           const content = response.content
