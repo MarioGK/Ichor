@@ -1434,6 +1434,11 @@ try {
           await browser.clearCookies()
           await browser.setCookie("ichor", token, roleSrv.url)
           await browser.navigate(`${roleSrv.url}/?role=${width}-${suffix}#${hash}`)
+          // /live refuses accounts without a workspace before the app or Settings mounts.
+          if (token === roleSrv.guestToken) {
+            await browser.waitFor(`document.querySelector('[data-gate="nogod"] .gt-subtitle')?.textContent === "No God yet"`, `${width}px true guest gated at ${hash}`)
+            return
+          }
           // Restricted Settings tabs fall back to the permitted list, which loads after the app shell.
           const ready = hash.startsWith("settings/")
             ? `document.querySelector('.st-side a:is([href="#settings/you"],[href="/settings/you"])')`
@@ -1443,10 +1448,7 @@ try {
         // True guest: no workspace at all.
         for (const hash of ["schedules", "skills", "settings/schedules", "settings/skills", "settings/folder"]) {
           await openAs(roleSrv.guestToken, `guest-${hash.replaceAll("/", "-")}`, hash)
-          if (!hash.startsWith("settings/")) {
-            await browser.waitFor(`document.body.innerText.includes("No God yet")`, `${width}px true guest gated at ${hash}`)
-            need(!(await browser.evalPage<boolean>(`Boolean(document.querySelector(".st-side"))`)), `${width}px unexpected Settings at ${hash}`)
-          }
+          need(await browser.evalPage<boolean>(`!document.querySelector(".app, .st-side, .st-search")`), `${width}px true guest reached the app at ${hash}`)
           need(!(await browser.evalPage<boolean>(restrictedSelector)),
             `${width}px true guest reached ${hash}`)
           need(!/Open Schedules|Open Skills|Schedule failed|Schedule waiting|proposals waiting/i.test(await browser.evalPage<string>("document.body.innerText")),
