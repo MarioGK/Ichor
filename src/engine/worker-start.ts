@@ -1,3 +1,4 @@
+import { queueCollision, verifyCollision } from "./collision-retry.ts"
 import { interruptScoutCheck, missingScout } from "./scout-recovery.ts"
 import { recoverObstruction } from "./legacy-obstruction.ts"
 import { interruptLegacyCheck, legacyUnclaimed, lookupReceipt, originOf } from "./legacy-start.ts"
@@ -122,6 +123,7 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       return ok
     }
     const uncertain = async () => {
+      if (t?.collisionRetry && !submitted) return false
       if (!record.phase && !pending() && unchanged()) {
         record.phase = "lookup"
         record.lookupReceipt = lookupReceipt(record)
@@ -151,6 +153,8 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       if (repair && (record.base !== "origin/" + record.branch + "-parked" ||
           !await repairPickup(p, quest()!, t!, record.branch) || pending() || !guard()))
         throw new t3.SendCancelled("Check the verified repair pickup before starting.")
+      if (t?.collisionRetry && (!await verifyCollision(p, t, record, guard) || pending() || !guard()))
+        throw new t3.SendCancelled("Waiting to verify the original worker.")
       record.phase = "submit"
       write(record)
       try { await confirm() } catch { throw new t3.SendCancelled("Waiting for storage to confirm the worker start.") }
@@ -164,8 +168,10 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
         if (!guard() || !await repairPickup(p, quest()!, t!, record.branch))
           throw new t3.SendCancelled("The saved repair or pickup branch changed before submission.")
       }
+      if (t?.collisionRetry && !await verifyCollision(p, t, record, guard))
+        throw new t3.SendCancelled("Waiting to verify the original worker.")
       if (t?.parked?.siblingMerge && !await validateSiblingStart(p, quest()!, t, record).catch(() => false))
-        throw new t3.SendCancelled("The saved repair or its completed siblings changed.")
+      throw new t3.SendCancelled("The saved repair or its completed siblings changed.")
       if (t?.parked?.verifyTerminal) {
       const revision = await terminalRevision(p, t, true)
       if (!revision || !record.branch.endsWith(revision)) throw new t3.SendCancelled(previousWorkerWait.wait)
@@ -210,6 +216,8 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
     }
     return wait
   }
+  if (run === undefined && t && saved.phase === "lookup" && await queueCollision(p, q, t, saved, same))
+    return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
   if (!run && t && !saved.phase && await recoverObstruction(p, q, t, server, same))
     return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
   if (run !== null) interruptScoutCheck(saved)
