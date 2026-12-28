@@ -147,11 +147,11 @@ async function runSaveUnitChecks() {
     true,
     () => {},
     () => { confirmed++ },
-    async (name, payload) => {
+    (name, payload) => {
       assert.equal(name, "quest.deadline")
       assert.deepEqual(payload, { id: "q1", expectedRev: 0, deadline: { at: 2000, zone: "UTC" } })
       sentCount++
-      return await new Promise(res => { resolveSend = res })
+      return new Promise(res => { resolveSend = res })
     },
     fn => { expireWait = fn; return () => { expireWait = undefined } },
   )
@@ -161,6 +161,7 @@ async function runSaveUnitChecks() {
   assert.equal(ctrl.submit(0, { at: 2000, zone: "UTC" }), false, "blocks duplicate submit while pending")
   resolveSend({ ok: true })
   await Promise.resolve()
+  assert.equal(typeof expireWait, "function", "acknowledgement starts the live confirmation wait")
   assert.equal(confirmed, 0, "waits for live state confirmation before clearing draft")
   ctrl.sync("q1", { at: 2000, zone: "UTC" }, 1, true)
   assert.equal(confirmed, 1, "confirms when live quest revision arrives")
