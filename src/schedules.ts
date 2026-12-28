@@ -399,6 +399,7 @@ function beginThreads(now: number, launch: Launch, source?: Routine) {
     id, project: "", kind: "threads", state: "running", at: now, ...launch,
     ...(source && { resumes: source.id }), threadProgress: progressFor(id, source),
   })
+  care.pruneRoutines("", "threads")
   const active = Promise.withResolvers<void>()
   threadRun = { id, done: active.promise }
   void finishThreads(routine).then(active.resolve, active.reject)
@@ -419,6 +420,7 @@ async function finishThreads(r: Routine) {
   if (cur?.state !== "running") return
   const ended = Math.max(Date.now(), r.at)
   const final = save("routine", { ...cur, ...result, ended })
+  care.pruneRoutines("", "threads")
   patchSchedule("threads", s => ({
     ...s, last: Math.max(s.last ?? 0, r.manual ? ended : r.at), said: summarizeThreads(final),
   }))

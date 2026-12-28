@@ -1145,21 +1145,23 @@ try {
 
     // --- F. Mixed thread history (>10 records, recovery projection, progressive disclosure, older Take back, Chromium + WebKit) ---
     {
-      const mixed = mixedThreadHistoryFixture()
-      const srvMixed = await startTestServer(join(tmp, "mixed-threads"), tmp, procs, put => {
-        put("user", { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: min(1000) } satisfies User)
-        put("project", {
-          id: "ichor", name: "Ichor", url: "https://example.invalid/ichor.git",
-          branch: "main", rule: "any", servers: [], push: "alone", models,
-        } satisfies Project)
-        put("schedule", mixed.schedule)
-        for (const r of mixed.routines) put("routine", r)
-      })
+      const startMixed = (engine: string, width: number) =>
+        startTestServer(join(tmp, `mixed-${engine}-${width}`), tmp, procs, put => {
+          const mixed = mixedThreadHistoryFixture()
+          put("user", { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: min(1000) } satisfies User)
+          put("project", {
+            id: "ichor", name: "Ichor", url: "https://example.invalid/ichor.git",
+            branch: "main", rule: "any", servers: [], push: "alone", models,
+          } satisfies Project)
+          put("schedule", mixed.schedule)
+          for (const r of mixed.routines) put("routine", r)
+        })
       const verifyMixed = async (
         evalFn: <T = any>(expr: string) => Promise<T>,
         waitFn: (expr: string, label: string) => Promise<void>,
         width: number,
         engine: string,
+        ts: ReturnType<typeof fakeTs>,
       ) => {
         await waitFn(`document.querySelector('[data-schedule="threads"]')`, `${engine} ${width}px mixed card`)
         const step1 = await evalFn<string>(`(() => {
@@ -1179,6 +1181,12 @@ try {
         })()`)
         need(step1 === "ok", `${engine} ${width}px mixed thread history (initial): ${step1}`)
         await waitFn(`document.querySelectorAll('[data-schedule="threads"] [data-routine]').length === 15`, `${engine} ${width}px all 15 rows expanded`)
+        const row = `document.querySelector('[data-routine="old-interrupted"]')`
+        await evalFn(`${row}.scrollIntoView({ block: "center" })`)
+        const pending = `${row}.querySelector(".sched-pending-note")`
+        const visible = `${pending}?.getBoundingClientRect().height > 0 &&
+          ${pending}.innerText.replace(/\\s+/g, " ").trim() === "Outcome not yet confirmed for Old Pending Quest on gamma."`
+        await waitFn(visible, `${engine} ${width}px visible uncertainty on old-interrupted`)
         const step2 = await evalFn<string>(`(() => {
           const card = document.querySelector('[data-schedule="threads"]');
           const status = id => card.querySelector('[data-routine="' + id + '"]')?.dataset.threadStatus || "";
@@ -1189,20 +1197,32 @@ try {
           if (status("dec-fail-exhausted") !== "failed") return "Exhausted failure must stay failed";
           if (status("old-interrupted") !== "unresolved") return "Old exhausted interruption must be unresolved";
           const oldRow = card.querySelector('[data-routine="old-interrupted"]');
-          if (!oldRow.innerText.includes("Old Pending Quest")) return "Missing pendingThread uncertainty on old-interrupted";
+          if (!oldRow.innerText.replace(/\\s+/g, " ").includes("Old Pending Quest")) return "Missing pendingThread uncertainty on old-interrupted";
           if (document.documentElement.scrollWidth > window.innerWidth + 1) return "Horizontal overflow at " + innerWidth + "px";
           return "ok";
         })()`)
         need(step2 === "ok", `${engine} ${width}px mixed thread history (expanded): ${step2}`)
         await verifyTakeBack(evalFn, waitFn, "old-interrupted", `${engine} ${width}px`)
+        // Feed the result of restoring the confirmed thread. The unanswered one stays pending.
+        const old = ts.get<Routine>("routine", "old-interrupted")!
+        assert.equal(old.pendingThread?.thread, "pend-old")
+        assert.equal(old.threads?.[0]?.thread, "old-th-14")
+        ts.seed("routine", { ...old, threads: [], why: old.why + " Brought back 1 thread. Removed folders do not come back." })
+        await waitFn(`${row}?.innerText.includes("Brought back 1 thread.") && !${row}.querySelector("button") && ${visible}`,
+          `${engine} ${width}px restored confirmed thread with remaining uncertainty`)
         console.log(`PASS ${engine} ${width}px mixed cleanup history, pending settlement and confirmed Take back order`)
       }
       for (const [w, h, mobile] of [[360, 640, true], [390, 844, true], [1440, 900, false]] as const) {
-        await browser.clearCookies()
-        await browser.setViewport(w, h, mobile, "dark")
-        await browser.setCookie("ichor", srvMixed.ownerToken, srvMixed.url)
-        await browser.navigate(`${srvMixed.url}/#schedules`)
-        await verifyMixed(browser.evalPage, browser.waitFor, w, "chromium")
+        const srvMixed = await startMixed("chromium", w)
+        try {
+          await browser.clearCookies()
+          await browser.setViewport(w, h, mobile, "dark")
+          await browser.setCookie("ichor", srvMixed.ownerToken, srvMixed.url)
+          await browser.navigate(`${srvMixed.url}/#schedules`)
+          await verifyMixed(browser.evalPage, browser.waitFor, w, "chromium", srvMixed.ts)
+        } finally {
+          srvMixed.app.kill("SIGTERM")
+        }
       }
       const wk = findWebKit()
       if (!wk.bin) {
@@ -1211,13 +1231,15 @@ try {
         const wkBrowser = await WebKitBrowser.launch(wk.bin)
         try {
           for (const [w, h, mobile] of [[360, 640, true], [390, 844, true], [1440, 900, false]] as const) {
+            const srvMixed = await startMixed("webkit", w)
             const handle = await wkBrowser.newPage()
             try {
               await handle.setViewport(w, h, "dark", false, mobile)
               await handle.setCookie("ichor", srvMixed.ownerToken, srvMixed.url)
               await handle.navigate(`${srvMixed.url}/#schedules`)
-              await verifyMixed(handle.eval, handle.waitFor, w, "webkit")
+              await verifyMixed(handle.eval, handle.waitFor, w, "webkit", srvMixed.ts)
             } finally {
+              srvMixed.app.kill("SIGTERM")
               await handle.close()
             }
           }
@@ -1225,7 +1247,6 @@ try {
           await wkBrowser.close()
         }
       }
-      srvMixed.app.kill("SIGTERM")
     }
 
     console.log("All schedules-page checks passed (routes, guest isolation, server persistence, wrong-time refusal, live draft preservation, rule/skill cards, waits/skipped, Take back, own servers, 20 routines, no workspace, offline, 360/390px dark & light, 1440px).")

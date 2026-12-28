@@ -59,7 +59,7 @@ export function slotStatus(project: string, kind: Routine["kind"], slot: number)
 export type Recovery = { source: Routine; id: ScheduleId; launch: Launch; due: number }
 
 /** Each slot has one owner. A later success in the same workspace also settles older waits. */
-export function recoveries(): Recovery[] {
+export function* recoveryCandidates(): Generator<Recovery> {
   const latest = new Map<string, Routine>()
   const successes = new Map<string, number>()
   const history = all("routine")
@@ -78,7 +78,6 @@ export function recoveries(): Recovery[] {
     const prev = latest.get(key)
     if (!prev || r.at >= prev.at) latest.set(key, r)
   }
-  const waiting = new Map<string, Recovery>()
   for (const r of latest.values()) {
     if (r.kind === "fresh" || (r.state !== "interrupted" && r.state !== "failed")) continue
     const group = r.kind + "/" + r.project
@@ -90,10 +89,16 @@ export function recoveries(): Recovery[] {
     const project = id === "threads" ? undefined : get("project", r.project)
     const due = recoveryTime(r, history, get("schedule", id), project, launch)
     if (due === undefined) continue
+    yield { source: r, id, launch: { ...launch, restartAttempt: launch.restartAttempt + (r.pausedForDeploy ? 0 : 1) }, due }
+  }
+}
+
+export function recoveries(): Recovery[] {
+  const waiting = new Map<string, Recovery>()
+  for (const job of recoveryCandidates()) {
+    const group = job.source.kind + "/" + job.source.project
     const other = waiting.get(group)
-    if (!other || due < other.due) {
-      waiting.set(group, { source: r, id, launch: { ...launch, restartAttempt: launch.restartAttempt + (r.pausedForDeploy ? 0 : 1) }, due })
-    }
+    if (!other || job.due < other.due) waiting.set(group, job)
   }
   return [...waiting.values()]
 }
