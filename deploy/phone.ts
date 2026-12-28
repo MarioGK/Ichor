@@ -1487,7 +1487,7 @@ export function waitExprForRoute(
     case "quota":
       return `${base} && Boolean(document.querySelector(".qf-page iframe[data-here], .qf-page [role=alert] button, .qf-left section, .qf-left .qf-dim + .qf-dim:not([role])"))`
     case "skills":
-      return `${base} && !document.querySelector(".sk-loading") && Boolean(document.querySelector(".sk-body, .sk-empty"))`
+      return `${base} && !document.querySelector(".sk-loading") && Boolean(document.querySelector(".si-library, .sk-empty"))`
     case "folder":
       return opts?.folderEmpty
         ? `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-group, .folder-empty"))`
