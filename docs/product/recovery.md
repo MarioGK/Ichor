@@ -97,7 +97,17 @@ While you still have access and are actively answering a question in God chat, i
 
 If a wish went to the wrong God, choose [**Reject quest**](quests.md) on the plan or a regular question. This closes all open questions for that quest. If the [stage or question has changed](../../src/orders/quest.ts), open the quest again before deciding. [Access checks](../../deploy/tests/rights.ts) cover outdated confirmations and member restrictions.
 
-In Notifications, enable Web Push per device, choose whether to hear about delivery and set quiet hours. The switch turns on when the browser and Ichor confirm. A [temporary subscription failure](../../deploy/tests/notify-subscription.ts) retries once. Choose **Try again** to reconnect. If an embedded browser cannot connect, open Ichor in a full browser. On iPhone, open it in Safari, use **Share** then **Add to Home Screen**, and open the new icon. Member alerts are scoped to their wishes, questions, mentions and replies. Unread chat and pending decisions have separate meanings.
+In Notifications, enable Web Push per device, choose whether to hear about delivery and set quiet hours. The switch turns on when the browser and Ichor confirm. A [temporary subscription failure](../../deploy/tests/notify-subscription.ts) retries once. Choose **Try again** to reconnect. If an embedded browser cannot connect, open Ichor in a full browser. On iPhone, open it in Safari, use **Share** then **Add to Home Screen**, and open the new icon. Members can receive alerts for their wishes, questions, mentions, replies and quests they watch. Unread chat and pending decisions have separate meanings.
+
+### Quest watch alerts
+
+If an update is missing, open the [quest](quests.md#watch-a-quest) and check that you are still watching it. In **Notifications** on each device, check Web Push, delivery alerts and quiet hours. Quiet hours delay eligible alerts. If Ichor is already visible on that device, it suppresses the push. Check the timeline for anything you missed.
+
+Ichor retries temporary send failures. Each eligible device gets at most one alert per milestone. Duplicate updates and reconnects do not replay old milestones. If the usual delivery alert already covers the quest, watching it adds no second alert.
+
+**Unwatch** stops later milestone alerts, including queued ones. Losing [workspace access](access.md#private-quest-watches) independently ends the watch, even if you never chose **Unwatch**. Ichor checks access and the current watch before sending, including on retries. If you regain access, choose **Watch** again.
+
+See [milestone tracking](../../src/quest-watch-push.ts), [device delivery](../../src/push.ts), [watch dispatch checks](../../deploy/tests/quest-watch-push.ts), [current recipient checks](../../deploy/tests/push-current.ts) and [quiet hours checks](../../deploy/tests/push-when.ts).
 
 ### Preview Try again
 
@@ -133,7 +143,7 @@ If a choice is stale, open the question again to see what still needs an answer.
 
 ### Alert eligibility, privacy, suppression and stale taps
 
-- **Eligibility**: Only proactive actionable requests (open questions and owner decisions) route through the Inbox and Web Push system. Ordinary messages, progress updates and informational warnings stay inside Ichor.
+- **Eligibility**: Open questions and owner decisions go to the Inbox. Milestone alerts and deadline warnings do not add Inbox decisions. Routine progress stays on the quest.
 - **Owner privacy**: Alerts are scoped to the global owner or the intended recipient (or owning project Owner for project decisions). When access cannot be verified or has ended, notification taps and quick actions fall back safely to Home without naming private workspaces or questions.
 - **Suppression and duplicate prevention**: Per-device preferences, quiet hours, visible-device suppression and settlement tracking prevent duplicate or unwanted alerts. Settled notifications are closed when their request leaves the open queue or when their destination is open and visible.
 - **Exact answer path**: Tapping an actionable alert opens `/#inbox/${encodeURIComponent(id)}` (reusing an open tab when present or opening a new tab), reveals the requested open entry even when the Inbox is filtered or paginated, and submits a targeted reply bound to that exact message or question ID. While you are actively answering inside Inbox, passive arrivals, replay, reconnects and settlement of other items do not replace the editor, reset filters, steal focus, clear drafts or jump scroll.

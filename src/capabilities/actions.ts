@@ -249,7 +249,7 @@ function action({ key, title, description, scope, audience, sources = [control(k
     aliases: [key.replaceAll(".", " ")], choices: preview && move !== "model" ? [{ label: title, value: true }] : [],
     link: link ?? (scope === "quest" ? "#w/:workspace/quest/:quest" : scope === "workspace" ? "#w/:workspace/chat" : "#"),
     risk: read ? "read" : preview ? "consequential" : "protected",
-    reversibility: move === "pause" || move === "resume" ? "manual" : "none", policyEligible: false,
+    reversibility: move === "pause" || move === "resume" || key === "quest.watch" ? "manual" : "none", policyEligible: false,
     adapter: {
       intent: read ? { kind: "inspect" } : preview && move ? { kind: "move", what: move } : { kind: "protected-ui" },
       inspect, validate,
@@ -284,6 +284,9 @@ export const entries: Entry[] = [
     description: "Review what the quest will keep and recheck. Opening this preview does not restart work.",
     sources: [order(retryPreview), control("quest.retry.reload"), control("quest.retry.expand")],
   }),
+  action({ key: "quest.watch", title: "Watch or unwatch a quest", scope: "quest", audience: "member",
+    description: "Watch a quest to receive milestone alerts, even when someone else requested it. Alerts stop when you unwatch or lose access.",
+    sources: [order("quest.watch")] }),
   action({ key: "quest.deadline", title: "Set or clear a quest deadline", scope: "quest", audience: "owner",
     description: "Only the global owner can save a future minute and time zone or clear the deadline at its current revision. This does not reschedule work.",
     link: "#w/{project}/quest/{quest}", sources: [order("quest.deadline")] }),

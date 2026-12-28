@@ -85,6 +85,7 @@ export type Usual = {
 }
 
 export type EtaOpts = {
+  previous?: { at: number; estimate: QuestEta }
   now?: number
   live?: boolean
   guest?: boolean
@@ -105,6 +106,8 @@ export type QuestEta = {
   atMostOnly?: boolean
   step?: StepEta
   waitsFor?: number
+  blockerN?: number
+  revision?: { fromAt: number; toAt: number; reason?: string }
   text: string
   stepText?: string
   short?: string
