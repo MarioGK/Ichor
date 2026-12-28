@@ -340,10 +340,10 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     autoRedirectSingle: false,
   }))
   const needsOnly = worldSections(worldHtml)
-  const idxAgents = worldHtml.indexOf("Agents at work")
+  const idxAgents = worldHtml.indexOf('aria-label="Agents at work"')
   need(needsOnly.needs > 0 && needsOnly.dir > needsOnly.needs, "World (needs-only) must show Needs you above Gods directory")
   need(needsOnly.news === -1 && !worldHtml.includes("Since you left"), "World (needs-only) must not show Since you left without a news mark")
-  need(idxAgents > 0, "World must show Agents at work")
+  need(idxAgents > needsOnly.dir, "World must show Agents at work below the Gods directory")
   need(!worldHtml.includes("Live today"), "World must not show Live today")
   need(worldHtml.includes("data-being="), "World must render active agents as sculptural beings")
 
@@ -511,7 +511,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
 
   // 2g. Gate, Welcome, NoGod, NotFound, NewVersion, Notices
   const gateLocked = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "locked" } }))
-  need(gateLocked.includes("Sign in with TerraScale") && gateLocked.includes("Say what you want. Your God gets it built, tested and live."), "Locked gate must show the night citadel title screen with one sentence and one button")
+  need(gateLocked.includes("Sign in with TerraScale") && gateLocked.includes("Say what you want. Your God gets it built, tested and live."), "Locked gate must show the sign-in button and what the God does")
   need(!gateLocked.includes("gt-pillars") && !gateLocked.includes("One-tap steer"), "Gate must not show advertising boxes")
   const gateClosed = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "closed" } }))
   need(gateClosed.includes("No connection") && gateClosed.includes("Try now") && !gateClosed.includes("What still works offline"), "Without any data the gate must not promise what does not work yet")

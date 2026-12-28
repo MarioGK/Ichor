@@ -14,7 +14,7 @@ Status tags: **(R1)** = Round 1 (upgraded in R2), **(R2)** = Round 2 shipped, **
 ## 1. The 120 Subjects (15 Fields × 8 Pieces)
 
 ### 1. Pages & Layout (4 shipped, 4 Artist A)
-1. `map` **(R1)** — Folded three-panel war-atlas for navigation, layouts and routes.
+1. `map` **(R1)** — Page with a sidebar for navigation, layouts and routes. The stored ID stays compatible with existing quests.
 2. `slate` **(R1)** — Forged obsidian handheld scrying-slate for phone screens, touch ergonomics, and mobile controls.
 3. `grid` **(R2)** — Four sharp chamfered tiles for dashboards, tables, galleries, and column layouts.
 4. `window` **(R2)** — Divided forged browser pane for web pages, modals, overlays, and desktop views.

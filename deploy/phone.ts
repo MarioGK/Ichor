@@ -1020,7 +1020,7 @@ export class WebKitBrowser {
   private initializing = new Map<string, Promise<Error | undefined>>()
   private pageErrors = new Map<string, string[]>()
   private pageIgnoreHttp = new Map<string, boolean>()
-  private pagePrefs = new Map<string, { width: number; height: number; theme: "dark" | "light" }>()
+  private pagePrefs = new Map<string, { width: number; height: number; mobile: boolean; theme: "dark" | "light" }>()
 
   private constructor(proc: ChildProcess, private stop: () => Promise<void>) {
     this.writer = proc.stdio[3] as NodeJS.WritableStream
@@ -1090,7 +1090,7 @@ export class WebKitBrowser {
   }
 
   private async initTarget(pageProxyId: string, targetId: string, paused: boolean) {
-    const prefs = this.pagePrefs.get(pageProxyId) ?? { theme: "dark" }
+    const prefs = this.pagePrefs.get(pageProxyId) ?? { theme: "dark", mobile: true }
     try {
       await this.sendToTargetId(pageProxyId, targetId, "Page.enable")
       // Only Page.enable must precede Runtime. Queue the independent commands
@@ -1100,7 +1100,7 @@ export class WebKitBrowser {
         send("Runtime.enable"),
         send("Console.enable"),
         send("Page.setBootstrapScript", { source: BOOTSTRAP_SCRIPT }),
-        send("Page.setTouchEmulationEnabled", { enabled: true }),
+        send("Page.setTouchEmulationEnabled", { enabled: prefs.mobile }),
         send("Page.overrideUserPreference", {
           name: "PrefersColorScheme",
           value: prefs.theme === "light" ? "Light" : "Dark",
@@ -1267,7 +1267,7 @@ export class WebKitBrowser {
       .catch(async error => { await discard(); throw error })
     this.pageErrors.set(pageProxyId, [])
     this.pageIgnoreHttp.set(pageProxyId, !!opts.ignoreHttpErrors)
-    this.pagePrefs.set(pageProxyId, { width: 390, height: 664, theme: "dark" })
+    this.pagePrefs.set(pageProxyId, { width: 390, height: 664, mobile: true, theme: "dark" })
 
     const close = async () => {
       this.pageErrors.delete(pageProxyId)
@@ -1344,7 +1344,7 @@ export class WebKitBrowser {
       },
       async setViewport(width, height, theme, _safeArea, mobile = true) {
         const previous = self.pagePrefs.get(pageProxyId)
-        self.pagePrefs.set(pageProxyId, { width, height, theme })
+        self.pagePrefs.set(pageProxyId, { width, height, mobile, theme })
         const resize = (w: number, fixedLayout = mobile) => self.send("Emulation.setDeviceMetricsOverride", {
           width: w, height, fixedLayout, deviceScaleFactor: 1,
         }, { pageProxyId })
@@ -1390,7 +1390,7 @@ export class WebKitBrowser {
         await waitFor("window.__phoneBootstrapped && typeof window.__setFakeVV === 'function'", "phone bootstrap")
         const prefs = self.pagePrefs.get(pageProxyId)!
         await self.send("Emulation.setDeviceMetricsOverride", {
-          width: prefs.width, height: prefs.height, fixedLayout: true, deviceScaleFactor: 1,
+          width: prefs.width, height: prefs.height, fixedLayout: prefs.mobile, deviceScaleFactor: 1,
         }, { pageProxyId })
       },
       eval: evalFn,

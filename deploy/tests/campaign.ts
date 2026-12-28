@@ -65,10 +65,23 @@ need(bigBoth && bigBoth.tasks === 5 && bigBoth.files === 20 && bigBoth.reasons.l
 
 // 2. canCut
 need(!canCut({ words: ["One quest: save and undo"] }), "Leader must respect the owner's single quest request")
-for (const words of ["Don't split", "Don’t split"]) {
+for (const words of ["Don't split", "Don’t split", "Do not\nsplit", "One  quest:", "Single\tquest:"]) {
   need(!canCut({ words: [words + " the export and import changes"] }), `Leader must respect “${words}”`)
 }
 need(!canCut({ words: ["Não divida a tarefa"] }), "Do not split also applies to the Leader in Portuguese")
+need(!canCut({ words: ["Nao divida a tarefa"] }), "Unaccented Portuguese must keep the wish together too")
+for (const words of [
+  "Uma quest por favor",
+  "Uma única quest por enquanto: exportar e importar",
+  "Quero apenas uma quest por causa do prazo",
+  "Keep this in one quest per our agreement",
+]) {
+  need(!canCut({ words: [words] }), `“${words}” still asks for one quest`)
+}
+for (const words of ["One quest per topic: export and import", "One quest for each of export and import", "Uma quest por recurso: exportar e importar"]) {
+  need(canCut({ words: [words] }), `“${words}” requests separate quests`)
+}
+need(!canCut({ words: ["Build export and import", "Don’t split"] }), "A later constraint must keep both changes together")
 need(canCut({}), "Fresh quest must allow cutting")
 need(canCut({ part: undefined, replanned: undefined }, 0), "Fresh quest in a God campaign must allow cutting")
 need(!canCut({ part: { from: "q1", goal: "whole", words: 1 } }), "A part must never be cut again")

@@ -83,9 +83,15 @@ try {
   const { shopBusy, takeShop } = await import("../../src/shop.ts")
   const calls: string[] = []
   let offline = true, stale = false, changeRider = false
+  const order: string[] = []
   const prove = proving.prove
   const planned: typeof proving.prove = async (project, x) => {
     if (!x.wants.length) return prove(project, x)
+    if (x.commit === sha(14) || x.commit === sha(16)) {
+      order.push("plan")
+      await Bun.sleep(30)
+      order.push("plan finished")
+    }
     assert(!x.previous?.some(pr => pr.id === "ichor-tsc"))
     return { proofs: x.wants.map(what => ({ id: "planned", what, state: "ok" as const, why: "planned only" })) }
   }
@@ -93,6 +99,7 @@ try {
     assert.equal(command, "bun x tsc --noEmit")
     assert(shopBusy(on.id))
     assert.equal(actualTree, tree(commit))
+    if (commit === sha(14) || commit === sha(16)) order.push("compiler")
     calls.push(commit)
     if (offline) return { wait: "Compiler worker offline", cause: "room" }
     if (stale) put({ ...now(7), commit: sha(77) })
@@ -268,6 +275,28 @@ try {
   passed(14)
   assert.equal(now(14).proofs?.length, 2)
   assert.equal(get("task", "q14-1")?.proofs?.[0]?.why, "planned only")
+  console.log("Fresh worker", order)
+  assert.deepEqual(order, ["plan", "compiler", "plan finished"])
+  order.length = 0
+  save("server", { ...server, load: { ...server.load!, freeGb: 6 } })
+  quest(16)
+  save("task", { ...get("task", "q14-1")!, quest: "q16", id: "q16-1", proofs: [{ id: "P1", state: "waits", what: original.what }] })
+  assert.deepEqual(await tick(16), [[16]])
+  passed(16)
+  console.log("Limited worker", order)
+  assert.deepEqual(order, ["plan", "plan finished", "compiler"])
+  save("server", { ...server, load: { ...server.load!, at: Date.now() } })
+  quest(17)
+  save("task", { ...get("task", "q14-1")!, quest: "q17", id: "q17-1", proofs: [{ id: "P1", state: "waits", what: original.what }] })
+  offline = true
+  assert.deepEqual(await tick(17), [[17]])
+  assert.equal(now(17).provedCommit, undefined)
+  assert.equal(now(17).tested, undefined)
+  assert(now(17).wait && now(17).why?.includes("TypeScript"))
+  offline = false
+  assert.deepEqual(await tick(17), [[17]])
+  passed(17)
+  console.log("Planned proof alone could not release the quest while the compiler was offline.")
   console.log("Ichor batch ownership, splitting, retries, stale results and project isolation passed")
 } finally {
   rmSync(home, { recursive: true, force: true })

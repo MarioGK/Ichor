@@ -35,6 +35,62 @@ function fixture(storage: Storage) {
   return { queue, advance, health }
 }
 
+// A reset can lose the receipt after commit. Only a matching read may
+// finish early. An empty read must not move a repeat write forward.
+const socketReset = { ...reset, cause: { code: "ECONNRESET" } }
+for (const committed of [true, false]) {
+  let sends = 0, reads = 0
+  const { queue, advance } = fixture({
+    async send(_rows, guard) {
+      if (++sends === 1) return socketReset
+      assert.equal(guard, null)
+    },
+    async read(row) { reads++; return { value: committed ? stored(row) : null } },
+  })
+  queue.enqueue(put("receipt"))
+  await advance(80)
+  assert.equal(reads, 1, "verify a lost receipt without waiting for the retry deadline")
+  assert.equal(queue.has("receipt"), !committed)
+  await advance(174)
+  assert.equal(sends, 1)
+  await advance(1)
+  assert.equal(reads, committed ? 1 : 2)
+  assert.equal(sends, committed ? 1 : 2)
+  assert.equal(queue.size, 0)
+}
+
+{
+  const firstRead = Promise.withResolvers<void>()
+  let reads = 0, sends = 0
+  const { queue, advance } = fixture({
+    async send() { sends++; return socketReset },
+    async read(row) {
+      if (++reads === 1) { await firstRead.promise; return { value: null } }
+      return { value: stored(row) }
+    },
+  })
+  queue.enqueue(put("in flight"))
+  await advance(350)
+  firstRead.resolve()
+  await advance(0)
+  assert.equal(sends, 1, "a slow, stale early read cannot authorize a repeat write")
+  assert.equal(reads, 2)
+  assert.equal(queue.size, 0)
+}
+
+{
+  let reads = 0
+  const { queue, advance } = fixture({
+    async send() { return { ...socketReset, retryAfterSeconds: 2 } },
+    async read(row) { reads++; return { value: stored(row) } },
+  })
+  queue.enqueue(put("limited reset"))
+  await advance(2014)
+  assert.equal(reads, 0)
+  await advance(1)
+  assert.equal(reads, 1)
+}
+
 {
   const gate = Promise.withResolvers<void>()
   const batches: number[] = []
@@ -94,6 +150,53 @@ function fixture(storage: Storage) {
   assert.ok(queue.has("worker"), "old acknowledgement cannot release the barrier")
   last.resolve()
   await advance(0)
+  assert.equal(queue.size, 0)
+}
+
+{
+  // Local edits arrive faster than recovery reads. Keep making progress
+  // without releasing the barrier for edits made during the guarded send.
+  const effects: [number, string | null | undefined][] = []
+  let remote: ReturnType<typeof stored> | null = null
+  const { queue, advance, health } = fixture({
+    async read(row) {
+      queue.enqueue(put("busy", row.rev + 1))
+      queue.enqueue(put("busy", row.rev + 2))
+      return { value: remote }
+    },
+    async send([row], guard) {
+      effects.push([row!.rev, guard])
+      if (row!.rev === 1) return reset
+      remote = stored(row!)
+      if (row!.rev === 3) queue.enqueue(put("busy", 4))
+      return undefined
+    },
+  })
+  queue.enqueue(put("busy"))
+  await advance(1000)
+  assert.deepEqual(effects, [[1, undefined], [3, null], [6, "version-3"]])
+  assert.equal(queue.size, 0)
+  assert.deepEqual(health, [true, false])
+}
+
+{
+  const adopted: number[] = []
+  let reads = 0, sends = 0
+  const { queue, advance } = fixture({
+    async read() {
+      if (++reads === 1) {
+        queue.enqueue({ ...put("edited", 2), newer: data => adopted.push(Number(data.rev)) })
+        queue.changed("edited")
+        return { value: null }
+      }
+      return { value: stored(put("edited", 9)) }
+    },
+    async send() { sends++; return reset },
+  })
+  queue.enqueue(put("edited"))
+  await advance(1000)
+  assert.equal(sends, 1, "a remote change invalidates the overlapping read despite local edits")
+  assert.deepEqual(adopted, [9])
   assert.equal(queue.size, 0)
 }
 

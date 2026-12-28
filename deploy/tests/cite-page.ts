@@ -28,7 +28,7 @@ import type { Message, Project, Quest, User } from "../../src/types.ts"
 import { citeAllowedInChat, citeAttr, placeFloatButton, readCiteSource } from "../../src/web/cite.tsx"
 import { parseDraftCite, parseDraftCites, toWireCite } from "../../src/web/outbox.ts"
 import { coldCitations } from "../cite-cold.ts"
-import { contrastScript, eq, need, parseShotsDir, selectSubstring, seen } from "../cite-helpers.ts"
+import { contrastScript, eq, need, parseShotsDir, selectSubstring } from "../cite-helpers.ts"
 import { tapVisible, touchPoint } from "../cite-touch.ts"
 import { byKey, project as sampleProject } from "../made-up.ts"
 import { findChromium, startBrowser, startIchor, type SeedDoc } from "../page.ts"
@@ -611,16 +611,22 @@ try {
         eq(await page.eval<boolean>(`Boolean(document.querySelector('.gchat-item[data-msg="m-deep-005"]'))`), false, "m-deep-005 must not be loaded initially")
         const hashBefore = await page.eval<string>(`location.pathname + location.hash`)
         await page.eval(`document.querySelector('.gchat-item[data-msg="m-deep-cite-old"] .cite-card-main').click()`)
-        await page.waitFor(`Boolean(document.querySelector('.gchat-item[data-msg="m-deep-005"]')) && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "older >300 message loaded and lit up")
-        const oldLit = await seen(page, `[...(CSS.highlights.get("ichor-cite") ?? [])].map(r => r.toString()).join(" ")`, "the lit words")
-        need(oldLit.includes("cobalt-star-7731"), `old message highlight wrong: ${oldLit}`)
+        await page.waitFor(`(() => {
+          const target = document.querySelector('.gchat-item[data-msg="m-deep-005"]')
+          const ranges = [...(CSS.highlights?.get("ichor-cite") ?? [])]
+          return target && ranges.some(r => target.contains(r.startContainer)) &&
+            ranges.map(r => r.toString()).join(" ").includes("cobalt-star-7731")
+        })()`, "Highlight cobalt-star-7731 in the newly opened message")
         eq(await page.eval<string>(`location.pathname + location.hash`), hashBefore, "local cite jump must keep hash so Back works")
 
         // 2e. Jump to quest card `built` -> unfolds quest card and lights up exact words!
         await page.eval(`document.querySelector('.gchat-item[data-msg="m-deep-cite-built"] .cite-card-main').click()`)
-        await page.waitFor(`Boolean(document.querySelector('.gchat-qrow[data-quest="q-deep-done"] .gchat-qfold-built')) && Boolean(CSS.highlights?.get("ichor-cite")?.size)`, "quest card unfolded and built passage lit")
-        const builtLit = await seen(page, `[...(CSS.highlights.get("ichor-cite") ?? [])].map(r => r.toString()).join(" ")`, "the lit words")
-        need(builtLit.includes("Shipped the forged iron rail cleanly."), `quest built highlight wrong: ${builtLit}`)
+        await page.waitFor(`(() => {
+          const target = document.querySelector('.gchat-qrow[data-quest="q-deep-done"] .gchat-qfold-built')
+          const ranges = [...(CSS.highlights?.get("ichor-cite") ?? [])]
+          return target && ranges.some(r => target.contains(r.startContainer)) &&
+            ranges.map(r => r.toString()).join(" ").includes("Shipped the forged iron rail cleanly.")
+        })()`, "Highlight Shipped the forged iron rail cleanly. in the newly opened quest card")
 
         // 2f. Fallback when CSS Custom Highlight API is missing -> uses data-flash="true" on whole item!
         await page.eval(`(() => { window.__origHighlight = window.Highlight; window.Highlight = undefined; })()`)
@@ -927,12 +933,22 @@ try {
       await page.waitFor(`document.querySelector(".say .note")?.textContent?.includes("No connection")`, "s5 offline notice")
       await page.type("Sent while disconnected.")
       await page.key("Enter")
-      await page.waitFor(`Boolean(document.querySelector(".outbox .outbox-cite")) && document.querySelector(".outbox-cite-note")?.textContent?.includes("Must survive offline.")`, "s5 outbox shows cite offline")
+      await page.waitFor(`(() => {
+        const row = document.querySelector(".gchat-mp[data-offline] .gchat-mp-row:has(.outbox-cite)");
+        if (!row?.querySelector(".gchat-mp-status")?.textContent.includes("Waiting for connection")) return false;
+        const visible = (selector, text) => {
+          const el = row.querySelector(selector);
+          if (el?.textContent.trim() !== text || el.scrollWidth > el.clientWidth) return false;
+          const r = el.getBoundingClientRect();
+          return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === el;
+        };
+        return visible(".outbox-cite-text", "offline queuing") && visible(".outbox-cite-note", "Must survive offline.");
+      })()`, "s5 outbox shows cite offline")
       eq(await page.eval<number>(`document.querySelectorAll(".cite-chip").length`), 0, "composer cites cleared after queuing")
 
       // Restart server -> outbox drains and message arrives WITH cite + comment!
       await ichorMain.restart()
-      await page.waitFor(`!document.querySelector(".outbox") && [...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Sent while disconnected.") && m.querySelector(".cite-card-note")?.textContent?.includes("Must survive offline."))`, "s5 offline cite delivered after reconnect")
+      await page.waitFor(`!document.querySelector(".gchat-mp-row .outbox-cite") && [...document.querySelectorAll(".gchat-msg")].some(m => m.textContent.includes("Sent while disconnected.") && m.querySelector(".cite-card-note")?.textContent?.includes("Must survive offline."))`, "s5 offline cite delivered after reconnect")
 
       // Refusal + Edit brings cite chips and comments back!
       await ichorMain.stop()
@@ -949,10 +965,17 @@ try {
         }]));
         window.dispatchEvent(new StorageEvent("storage", { key: "ichor.outbox" }));
       })()`)
-      await page.waitFor(`Boolean(document.querySelector(".outbox .outbox-cite"))`, "s5 seeded bad cite in outbox")
+      const refusedRow = '.gchat-mp-row[data-message-id="888888888888888888888881"]'
+      await page.waitFor(`document.querySelector('${refusedRow} .outbox-cite-text')?.textContent === "Vanished line"`, "s5 seeded bad cite in outbox")
       await ichorMain.restart()
-      await page.waitFor(`document.querySelector(".outbox li[data-wrong] .outbox-state")?.textContent?.includes("not here")`, "s5 server refused missing cite")
-      await page.eval(`document.querySelector(".outbox li[data-wrong] .outbox-actions button").click()`)
+      // Chat keeps transport details private. Verify the exact refusal on the same saved item.
+      await page.waitFor(`(() => {
+        const row = document.querySelector('${refusedRow}[data-stage="failed"]');
+        if (!row?.querySelector(".gchat-mp-status")?.textContent.includes("Failed")) return false;
+        const saved = JSON.parse(localStorage.getItem("ichor.outbox") || "[]").find(m => m.id === row.dataset.messageId);
+        return row.querySelector(".gchat-mp-reason")?.textContent === "Could not send" && saved?.wrong === "What you cited is not here.";
+      })()`, "s5 server refused missing cite")
+      await page.eval(`[...document.querySelectorAll('${refusedRow} .gchat-mp-actions button')].find(b => b.textContent.trim() === "Edit").click()`)
       await page.waitFor(`document.querySelectorAll(".cite-chip").length === 1 && document.querySelector(".cite-chip-note")?.textContent?.trim() === "Keep this comment on edit" && document.querySelector(".say textarea").value === "Refused cite message"`, "s5 Edit restored cite chip, comment and text")
     } finally {
       await page.close()
