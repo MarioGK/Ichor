@@ -63,6 +63,11 @@ export type StickyActionMetrics = {
   present: boolean
   usesDataQuestionActions: boolean
   position: string
+  emptyBarObscuresChoices: boolean
+  emptyBarSliverBelowPx: number
+  activeBarGapToScrollEdgePx: number
+  activeBarSliverBelow: boolean
+  middleChoiceHitsSend: boolean
   reachableFromTop: boolean
   reachableFromBottom: boolean
   obscuresChoices: boolean
@@ -345,10 +350,16 @@ export function evaluateCaseAssertions(m: CaseMeasurement, spec: BenchmarkCase):
     fail("tab-order", "tab order did not match natural reading order of choices and actions")
   }
 
-  // 10. Sticky actions reachability, containment, composer clearance, and keyboard release
+  // 10. Sticky actions reachability, empty-bar non-obstruction, lower scroll edge, middle hit points, containment, composer clearance, and keyboard release
   if (m.stickyActions) {
     const s = m.stickyActions
     if (!s.present) fail("sticky-actions", "multi-select action bar not found")
+    if (s.emptyBarObscuresChoices) fail("sticky-empty-obscures", "disabled 0-selected action bar floats over choices/previews before any selection")
+    if (s.emptyBarSliverBelowPx > 4) fail("sticky-empty-sliver", `disabled 0-selected action bar leaves ${s.emptyBarSliverBelowPx}px of card/option content peeking below it`)
+    if (s.activeBarSliverBelow || s.activeBarGapToScrollEdgePx > 6) {
+      fail("sticky-sliver-below", `active sticky bar does not meet lower scroll edge (gap=${s.activeBarGapToScrollEdgePx}px, sliverBelow=${s.activeBarSliverBelow})`)
+    }
+    if (s.middleChoiceHitsSend) fail("sticky-middle-unintended-send", "middle choice hit point or keyboard-focused choice was intercepted by the action bar / Send button")
     if (!s.reachableFromTop) fail("sticky-reach-top", "Send action was not reachable from top tap without auto-centering")
     if (!s.reachableFromBottom) fail("sticky-reach-bottom", "Send action was not reachable from bottom tap without auto-centering")
     if (s.obscuresChoices) fail("sticky-obscures-choices", "action bar obscured a choice button")
@@ -380,6 +391,14 @@ function runSelfTest() {
   assert.deepEqual(inbox9.labels, refScript.labels, "inbox-samples-9 must reuse exact script(pageWish(1)) labels")
   assert.deepEqual(inbox9.options, refScript.options, "inbox-samples-9 must reuse exact script(pageWish(1)) options")
   assert.equal(inbox9.labels.length, 9, "inbox-samples-9 must have 9 choices")
+
+  // Verify short-comparisons-8 matches script index 5 baseline (8 choices, multi=true, no recommendation)
+  const comp8 = casesA.find(c => c.id === "short-comparisons-8")
+  assert.ok(comp8, "short-comparisons-8 case must exist")
+  const refComp5 = script(pageWish(5), "/adaptive-tracker")
+  assert.deepEqual(comp8.labels, refComp5.labels, "short-comparisons-8 must match script(pageWish(5)) labels")
+  assert.equal(comp8.multi, true, "short-comparisons-8 must be multi=true to match reviewed baseline")
+  assert.equal(comp8.recommended, undefined, "short-comparisons-8 must have no recommendation to match reviewed baseline")
 
   // Verify 3..9 choice count coverage
   const counts = new Set(casesA.map(c => c.labels.length))
@@ -495,6 +514,36 @@ function runSelfTest() {
     rows: groupRows(makeGrid(3, 9)),
   }
   assert.deepEqual(evaluateCaseAssertions(fixed1440, inbox9), [], "3x3 desktop layout must pass")
+
+  // Floating disabled 0-selected bar, 32px sliver below sticky bar, and middle choice hitting Send must fail
+  const obstructedSticky: CaseMeasurement = {
+    ...baseMeasurement,
+    stickyActions: {
+      present: true,
+      usesDataQuestionActions: true,
+      position: "sticky",
+      emptyBarObscuresChoices: true,
+      emptyBarSliverBelowPx: 32,
+      activeBarGapToScrollEdgePx: 32,
+      activeBarSliverBelow: true,
+      middleChoiceHitsSend: true,
+      reachableFromTop: true,
+      reachableFromBottom: true,
+      obscuresChoices: false,
+      obscuresNextCard: false,
+      obscuresComposer: false,
+      releasedOnTyping: true,
+      textareaVisibleWithKeyboard: true,
+      selectedCountAfterTop: 1,
+      selectedCountAfterBottom: 2,
+      details: [],
+    },
+  }
+  const stickyFails = evaluateCaseAssertions(obstructedSticky, inbox9).map(f => f.rule)
+  assert.ok(stickyFails.includes("sticky-empty-obscures"), "must catch floating disabled 0-selected bar")
+  assert.ok(stickyFails.includes("sticky-empty-sliver"), "must catch sliver below disabled bar")
+  assert.ok(stickyFails.includes("sticky-sliver-below"), "must catch 32px sliver below active sticky bar")
+  assert.ok(stickyFails.includes("sticky-middle-unintended-send"), "must catch middle choice intercepted by Send")
 
   console.log(`adaptive-layout self-test passed (fixtures=${casesA.length}, fingerprint=${fixtureFingerprint(casesA)})`)
 }
@@ -807,9 +856,50 @@ async function measureCase(
       const actionSel = `[data-question-actions], .gask-progress, .brain-multi-actions`
       const sendSel = `[data-question-actions] button[aria-label="Send selected answers"], .gask-progress button[aria-label="Send selected answers"], .brain-multi-actions button`
 
-      // Scroll to top of question and tap top choice
+      // 1. Before any selection (0 selected): verify disabled empty action bar is NOT floating over previews/choices
+      //    and leaves no sliver of option/card content peeking underneath it before the lower scroll edge.
       await page.eval(`(${rootExpr}).scrollIntoView({ block: 'start', behavior: 'instant' })`)
       await waitSettled(page)
+      const emptyCheck = await page.eval<{
+        emptyBarObscuresChoices: boolean
+        emptyBarSliverBelowPx: number
+        note: string
+      }>(`(() => {
+        const root = ${rootExpr};
+        const bar = root.querySelector(${json(actionSel)});
+        if (!bar || getComputedStyle(bar).display === 'none' || !bar.getClientRects().length) {
+          return { emptyBarObscuresChoices: false, emptyBarSliverBelowPx: 0, note: 'hidden-when-empty' };
+        }
+        const br = bar.getBoundingClientRect();
+        const pos = getComputedStyle(bar).position;
+        const scroller = root.closest('.ib-page, .chat, .gq-scroll, .gk-sheet-body, .page, .panel') || document.documentElement;
+        const sr = scroller === document.documentElement ? { bottom: innerHeight } : scroller.getBoundingClientRect();
+        const tabbar = document.querySelector('.tabbar');
+        const tr = tabbar && getComputedStyle(tabbar).display !== 'none' ? tabbar.getBoundingClientRect() : null;
+        const lowerEdge = Math.min(innerHeight, sr.bottom, tr ? tr.top : innerHeight);
+        const items = [...root.querySelectorAll('.gqopt-item, [data-option-btn]')];
+        const emptyBarObscuresChoices = items.some(el => {
+          const r = el.getBoundingClientRect();
+          return Math.min(br.bottom, r.bottom) - Math.max(br.top, r.top) > 2 &&
+            Math.min(br.right, r.right) - Math.max(br.left, r.left) > 2;
+        });
+        let sliverPx = 0;
+        if (pos === 'sticky' || pos === 'fixed') {
+          const hasContentBelow = items.some(el => {
+            const r = el.getBoundingClientRect();
+            return r.bottom > br.bottom + 2 && r.top < lowerEdge - 2;
+          });
+          if (hasContentBelow) sliverPx = Math.max(0, Math.round((lowerEdge - br.bottom) * 10) / 10);
+        }
+        return {
+          emptyBarObscuresChoices,
+          emptyBarSliverBelowPx: sliverPx,
+          note: 'empty-pos=' + pos + ' y=' + Math.round(br.top) + '..' + Math.round(br.bottom) + ' edge=' + Math.round(lowerEdge),
+        };
+      })()`)
+      details.push(emptyCheck.note)
+
+      // 2. Tap top choice and check active bar reachability, lower scroll edge meeting, and middle choice hit points
       await tapElement(page, btnExpr(firstLabel), { scrollCenter: false })
 
       // Check reachability of Send from top WITHOUT calling scrollIntoView on Send!
@@ -821,28 +911,83 @@ async function measureCase(
         obscuresChoices: boolean
         obscuresNextCard: boolean
         obscuresComposer: boolean
+        activeBarGapToScrollEdgePx: number
+        activeBarSliverBelow: boolean
+        middleChoiceHitsSend: boolean
         selectedCount: number
+        edgeNote: string
       }>(`(() => {
         const root = ${rootExpr};
         const bar = root.querySelector(${json(actionSel)});
         const send = root.querySelector(${json(sendSel)});
         const pressed = root.querySelectorAll('[data-option-btn][aria-pressed="true"]').length;
         if (!bar || !send) {
-          return { present: false, usesDataQuestionActions: false, position: '', reachable: false, obscuresChoices: false, obscuresNextCard: false, obscuresComposer: false, selectedCount: pressed };
+          return {
+            present: false, usesDataQuestionActions: false, position: '', reachable: false,
+            obscuresChoices: false, obscuresNextCard: false, obscuresComposer: false,
+            activeBarGapToScrollEdgePx: 0, activeBarSliverBelow: false, middleChoiceHitsSend: false,
+            selectedCount: pressed, edgeNote: 'missing-bar',
+          };
         }
         const br = bar.getBoundingClientRect();
         const sr = send.getBoundingClientRect();
-        const inView = sr.width > 0 && sr.height > 0 && sr.top >= 0 && sr.bottom <= innerHeight + 1 && sr.left >= 0 && sr.right <= innerWidth + 1;
+        const pos = getComputedStyle(bar).position;
+        const scroller = root.closest('.ib-page, .chat, .gq-scroll, .gk-sheet-body, .page, .panel') || document.documentElement;
+        const scRect = scroller === document.documentElement ? { bottom: innerHeight } : scroller.getBoundingClientRect();
+        const tabbar = document.querySelector('.tabbar');
+        const tr = tabbar && getComputedStyle(tabbar).display !== 'none' ? tabbar.getBoundingClientRect() : null;
+        const lowerEdge = Math.min(innerHeight, scRect.bottom, tr ? tr.top : innerHeight);
+
+        const inView = sr.width > 0 && sr.height > 0 && sr.top >= 0 && sr.bottom <= lowerEdge + 1.5 && sr.left >= 0 && sr.right <= innerWidth + 1;
         const hit = inView ? document.elementFromPoint(sr.left + sr.width / 2, sr.top + sr.height / 2) : null;
         const reachable = inView && !!hit && (hit === send || send.contains(hit) || hit.contains(send));
 
         const choices = [...root.querySelectorAll('[data-option-btn]')];
+        const items = [...root.querySelectorAll('.gqopt-item, [data-option-btn]')];
         const obscuresChoices = choices.some(c => {
           const cr = c.getBoundingClientRect();
           const overlapY = Math.min(br.bottom, cr.bottom) - Math.max(br.top, cr.top);
           const overlapX = Math.min(br.right, cr.right) - Math.max(br.left, cr.left);
-          return overlapY > 2 && overlapX > 2;
+          return overlapY > 2 && overlapX > 2 && cr.top < br.top - 2;
         });
+
+        // Check if active sticky bar meets the real lower scroll edge with no option sliver peeking underneath
+        const hasOptionBelowBar = items.some(el => {
+          const r = el.getBoundingClientRect();
+          return r.bottom > br.bottom + 2 && r.top < lowerEdge - 2;
+        });
+        const isPinned = (pos === 'sticky' || pos === 'fixed') && hasOptionBelowBar;
+        const activeBarGapToScrollEdgePx = isPinned ? Math.max(0, Math.round((lowerEdge - br.bottom) * 10) / 10) : 0;
+        const activeBarSliverBelow = isPinned && activeBarGapToScrollEdgePx > 4;
+
+        // Check actual middle hit points of visible choices (e.g. Cards, Priority, Reading 3) so none hit Send/bar
+        let middleChoiceHitsSend = false;
+        for (const c of choices) {
+          const cr = c.getBoundingClientRect();
+          const cy = cr.top + cr.height / 2;
+          const cx = cr.left + cr.width / 2;
+          if (cy > 1 && cy < lowerEdge - 1 && cx > 1 && cx < innerWidth - 1) {
+            const h = document.elementFromPoint(cx, cy);
+            if (h && (h === bar || bar.contains(h) || h === send || send.contains(h))) {
+              middleChoiceHitsSend = true;
+              break;
+            }
+          }
+        }
+        // Also verify keyboard focus on a middle choice does not leave its center under the action bar
+        if (!middleChoiceHitsSend && choices.length >= 3) {
+          const midChoice = choices[Math.floor(choices.length / 2)];
+          midChoice.focus();
+          const cr = midChoice.getBoundingClientRect();
+          const cy = cr.top + cr.height / 2;
+          const cx = cr.left + cr.width / 2;
+          if (cy > 1 && cy < lowerEdge - 1 && cx > 1 && cx < innerWidth - 1) {
+            const h = document.elementFromPoint(cx, cy);
+            if (h && (h === bar || bar.contains(h) || h === send || send.contains(h))) {
+              middleChoiceHitsSend = true;
+            }
+          }
+        }
 
         const rootRect = root.getBoundingClientRect();
         let obscuresNextCard = br.bottom > rootRect.bottom + 2 || br.top < rootRect.top - 2;
@@ -868,14 +1013,19 @@ async function measureCase(
         return {
           present: true,
           usesDataQuestionActions: bar.hasAttribute('data-question-actions'),
-          position: getComputedStyle(bar).position,
+          position: pos,
           reachable,
           obscuresChoices,
           obscuresNextCard,
           obscuresComposer,
+          activeBarGapToScrollEdgePx,
+          activeBarSliverBelow,
+          middleChoiceHitsSend,
           selectedCount: pressed,
+          edgeNote: 'active-pos=' + pos + ' y=' + Math.round(br.top) + '..' + Math.round(br.bottom) + ' edge=' + Math.round(lowerEdge) + ' gap=' + activeBarGapToScrollEdgePx,
         };
       })()`)
+      details.push(topCheck.edgeNote)
 
       // Scroll to bottom choice, tap it, and check Send reachability WITHOUT auto-centering Send!
       await page.eval(`(${btnExpr(lastLabel)}).scrollIntoView({ block: 'center', behavior: 'instant' })`)
@@ -945,6 +1095,11 @@ async function measureCase(
         present: topCheck.present,
         usesDataQuestionActions: topCheck.usesDataQuestionActions,
         position: topCheck.position,
+        emptyBarObscuresChoices: emptyCheck.emptyBarObscuresChoices,
+        emptyBarSliverBelowPx: emptyCheck.emptyBarSliverBelowPx,
+        activeBarGapToScrollEdgePx: topCheck.activeBarGapToScrollEdgePx,
+        activeBarSliverBelow: topCheck.activeBarSliverBelow,
+        middleChoiceHitsSend: topCheck.middleChoiceHitsSend,
         reachableFromTop: topCheck.reachable,
         reachableFromBottom: botCheck.reachable,
         obscuresChoices: topCheck.obscuresChoices || botCheck.obscuresChoices,
@@ -1179,8 +1334,8 @@ async function runEngine(
               shotPath: shotPath(width, panel, opts.simulatedZoom ? `${id}-zoom` : id),
               captureMode,
               simulatedZoom: opts.simulatedZoom,
-              testSelectionJump: spec.multi && !opts.simulatedZoom && (id === "inbox-samples-9" || id === "recommendations-multi"),
-              testStickyAndKeyboard: spec.multi && !opts.simulatedZoom && id === "inbox-samples-9" && width < 600,
+              testSelectionJump: spec.multi && !opts.simulatedZoom && (id === "inbox-samples-9" || id === "short-comparisons-8" || id === "recommendations-multi"),
+              testStickyAndKeyboard: spec.multi && !opts.simulatedZoom && (id === "inbox-samples-9" || id === "short-comparisons-8") && width < 600,
             })
             measurements.push(m)
             failures.push(...evaluateCaseAssertions(m, spec))
@@ -1188,8 +1343,8 @@ async function runEngine(
           clearBenchMessages()
         }
 
-        // 1. 360px phone touch — full case matrix on single-card Inbox
-        await measureInboxSingle(360, 740, "inbox-single", [
+        // 1. 360x780 phone touch — full case matrix on single-card Inbox (matches reviewed 360x780 Chrome check)
+        await measureInboxSingle(360, 780, "inbox-single", [
           "inbox-samples-9",
           "plain-choices-6",
           "plain-choices-9",
@@ -1489,7 +1644,7 @@ async function runEngine(
     const baseNote = m.baseline ? ` | ${m.baseline.note}` : ""
     const shiftNote = m.selectionShiftPx > 0 ? ` | shift=${m.selectionShiftPx}px` : ""
     const stickyNote = m.stickyActions
-      ? ` | sticky(top=${m.stickyActions.reachableFromTop},bot=${m.stickyActions.reachableFromBottom},kbRel=${m.stickyActions.releasedOnTyping})`
+      ? ` | sticky(top=${m.stickyActions.reachableFromTop},bot=${m.stickyActions.reachableFromBottom},emptyObs=${m.stickyActions.emptyBarObscuresChoices},edgeGap=${m.stickyActions.activeBarGapToScrollEdgePx}px,midSend=${m.stickyActions.middleChoiceHitsSend},kbRel=${m.stickyActions.releasedOnTyping})`
       : ""
     lines.push(
       `${m.width}px ${m.panel} ${m.caseId}: panel=${m.actualPanelWidth}px h=${m.choiceGroupHeight}px rows=${JSON.stringify(m.rows.rowDistribution)} ` +

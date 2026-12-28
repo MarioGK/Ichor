@@ -134,6 +134,8 @@ export function benchmarkCases(tracker = "/adaptive-tracker"): BenchmarkCase[] {
       baselineRef: { 360: 460, 390: 460 },
     },
     fromScript("short-comparisons-8", "Eight short pros/cons comparisons", 5, tracker, {
+      multi: true,
+      recommended: undefined,
       expectSideBySideProsCons: true,
       baselineRef: { 360: 1514, 390: 1514 },
     }),
