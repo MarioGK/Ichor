@@ -239,8 +239,8 @@ export async function sampleCaptionMotion(page: PageHandle, phase: Phase): Promi
 
 const phase = sampleCaptionMotion
 
-// Range includes leading and font descent even for a line of digits. Measure
-// the ink around the em centre, then intersect with real overflow clips.
+// A DOM Range spans the font box. Its centre can differ from the em centre
+// used by Canvas, especially with a different system font on a worker.
 export const captionTextFits = String.raw`(el => {
   const text = el.innerText.trim()
   if (!text) return false
@@ -253,8 +253,10 @@ export const captionTextFits = String.raw`(el => {
   ctx.textBaseline = 'middle'
   const m = ctx.measureText(text)
   const scale = el.offsetHeight ? el.getBoundingClientRect().height / el.offsetHeight : 1
-  const top = (r.top+r.bottom)/2 - m.actualBoundingBoxAscent*scale
-  const bottom = (r.top+r.bottom)/2 + m.actualBoundingBoxDescent*scale
+  const offset = (m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2
+  const baseline = (r.top+r.bottom)/2 + (Number.isFinite(offset) ? offset*scale : 0)
+  const top = baseline - m.actualBoundingBoxAscent*scale
+  const bottom = baseline + m.actualBoundingBoxDescent*scale
   const left = r.left - m.actualBoundingBoxLeft*scale
   const right = r.right + (m.actualBoundingBoxRight-m.width)*scale
   const v = visualViewport
@@ -324,7 +326,7 @@ export function sameCaption(a: Sample, b: Sample) {
   for (const key of ["id","moment","mode","words","count","painted","compact","crowded","phase"]) {
     if (f[key] !== g[key]) return false
   }
-  for (const key of ["r","portrait","line","close","toggle","headline","title","number"]) {
+  for (const key of ["r","portrait","line","close","toggle","headline","title","number","iconRect"]) {
     const p = f[key]?.rect ?? f[key], q = g[key]?.rect ?? g[key]
     if (!p || !q) {
       if (!!p !== !!q) return false
@@ -341,7 +343,7 @@ export function sameCaption(a: Sample, b: Sample) {
 
 async function decode(page: PageHandle, png: Buffer, { frame: f, viewport }: Sample) {
   const boxes = { portrait:f.portrait ?? null, line:f.line ?? null, headline:f.headline?.rect ?? null, title:f.title?.rect ?? null,
-    card:f.r, edge:f.r && {...f.r,w:4}, close:f.close }
+    number:f.number?.rect ?? null, icon:f.iconRect ?? null, card:f.r, edge:f.r && {...f.r,w:4}, close:f.close }
   // WebKit Runtime.evaluate does not await promises. Decode the captured
   // image at native resolution on a detached canvas and poll for completion.
   await page.eval(`(() => {
@@ -610,7 +612,7 @@ const observer = String.raw`(() => {
       weight:+getComputedStyle(el).fontWeight, fits:fits(el), rect:rect(el)}
     return {ms:Math.round(performance.now()-window.startTime), phase:window.phase, stray,
       art:one('.effect-scene[data-name=posted] canvas')?.parentElement.dataset.questId,
-      icon:visible(one('.god-cap-state-icon')), number:text(one('.god-cap-num')),
+      icon:visible(one('.god-cap-state-icon')), iconRect:box('.god-cap-state-icon svg'), number:text(one('.god-cap-num')),
       sparks:a && getComputedStyle(a.querySelector('.god-cap-portrait') || a,'::before').animationName,
       body:a && getComputedStyle(a.querySelector('.god-cap-body')).opacity,
       bodyTop:a && rect(a.querySelector('.god-cap-body')).y-rect(a).y,
@@ -636,7 +638,7 @@ type Label = { value: string; visible: boolean; size: number; weight: number; fi
 type Frame = {
   ms: number; art?: string; phase: string; stray: unknown[]; count: number; mode?: string; moment?: string; id?: string
   words?: string; painted: boolean; r?: Box; opacity: number; tx: number; ty: number; scale: number
-  sliding?: boolean; icon: boolean; number?: Label; sparks?: string; body?: string; bodyTop?: number
+  sliding?: boolean; icon: boolean; iconRect?: Box; number?: Label; sparks?: string; body?: string; bodyTop?: number
   animation?: string; duration?: string; crowded?: boolean; compact?: boolean
   headline?: Label; title?: Label; portrait?: Box; line?: Box
   toggle?: Box & { clear: boolean }; close?: Box & { clear: boolean }
@@ -740,6 +742,10 @@ function evidence(page: PageHandle, width: number, name: string) {
     if (analyze) {
       check(report.width === width, "wrong viewport width")
       check(report.close?.range > 35 && report.close?.bright >= 10, "missing × pixels")
+      if (f.mode === "folded") {
+        check(report.number?.range > 35, "missing folded number pixels")
+        check((f.compact ? report.icon : report.headline)?.range > 35, "missing folded status pixels")
+      }
       if (f.mode === "card") {
         check(report.portrait?.colors >= 4 && report.portrait?.range > 55 && report.portrait?.bright >= 15, "blank portrait")
         if (f.moment === "posted") check(report.portrait?.chroma > 100, "missing colored workspace character")
@@ -870,7 +876,7 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
         await phase(p,"fold")
         await shot("fold-between")
         await phase(p,"header")
-        const folded = await shot("header")
+        const folded = await shot("header",true)
         const fold = (await frames(p)).filter(x => x.mode === "folded")
         check(near((fold[0]?.ms ?? 0)-resumed,4000,260), "fold time")
         check(near(parseFloat(folded.duration || "")*1000,340,20) &&
