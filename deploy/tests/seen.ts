@@ -714,6 +714,7 @@ if (!chromeBin) {
 
   const smallMark = ago(20)
   const manyMark = ago(75)
+  const manyUpdateAt = (n: number) => ago(70 - (n - 1) * 2)
   const deepMark = ago(1955)
   const jumpsMark = ago(110)
   const sharedOwnerMark = ago(36)
@@ -822,8 +823,9 @@ if (!chromeBin) {
         id: `m-many-new-${i + 1}`,
         project: "many",
         from: "god",
-        text: `Many Creek unread update #${i + 1} with enough detail to fill the viewport cleanly.`,
-        at: ago(70 - i * 2),
+        // Leave a real gap between the replayed viewport and the centered divider.
+        text: `Many Creek unread update #${i + 1}. The bridge inspection is complete. The crew checked the west approach, cleared debris from the channel and recorded the water level for tomorrow's report.`,
+        at: manyUpdateAt(i + 1),
       },
     })),
 
@@ -1102,8 +1104,11 @@ if (!chromeBin) {
       eq(await phone.eval<string>(`document.querySelector(".fresh-count")?.textContent`), "24 new", "replay preserves count")
       console.log("replayed many", { beforeReplay, afterReplay, manyMark, mark: readOwnerMark("w:many") })
       eq(readOwnerMark("w:many"), manyMark, "reconnect leaves skipped entries unread")
+      const skipped = `document.querySelector('[data-msg="m-many-new-8"]').getBoundingClientRect()`
+      const viewport = `document.querySelector(".chat").getBoundingClientRect()`
+      need(await phone.eval<boolean>(`${skipped}.bottom < ${viewport}.top`), "update 8 is above the replayed viewport")
       await phone.eval(`document.querySelector(".new-line").scrollIntoView({ block: "center" })`)
-      await phone.waitFor(`document.querySelector(".fresh")`, "reader reached divider")
+      await phone.waitFor(`document.querySelector(".fresh") && ${skipped}.top > ${viewport}.bottom`, "divider reached with update 8 still below the viewport")
 
       const manyCheck = await phone.eval<{
         nextId: string | null
@@ -1163,14 +1168,14 @@ if (!chromeBin) {
       }
       await phone.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
 
-      // Before reaching the end, server mark has NOT jumped to the last message (m-many-new-24).
-      const partialMark = readOwnerMark("w:many") ?? 0
-      need(partialMark < ago(24), `before scrolling to end, mark should not reach last message (ago(24)): got ${partialMark}`)
+      const partialMark = readOwnerMark("w:many")
+      need(partialMark !== undefined && partialMark >= manyMark && partialMark < manyUpdateAt(8),
+        `before To the end, mark must stay below skipped update 8 (${manyUpdateAt(8)}): got ${partialMark}`)
 
       // Tapping "To the end" scrolls to end, hides button, and marks all 24 as seen!
       await phone.eval(`document.querySelector(".fresh").click()`)
       await phone.waitFor(`!document.querySelector(".fresh")`, "button gone after clicking To the end")
-      await waitServerMark(() => readOwnerMark("w:many"), v => (v ?? 0) >= ago(24), "phone clicked To the end on many")
+      await waitServerMark(() => readOwnerMark("w:many"), v => v === manyUpdateAt(24), "phone clicked To the end on many")
 
       // Line still stays while Phone stays on `many`!
       eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), true, "line stays on many until next visit")
