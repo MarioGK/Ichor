@@ -3,7 +3,7 @@ import { reviewed } from "../../quest-confirmation.ts"
  * World: the directory of all Gods.
  * Lists each God with its workspace identity, priority order, needs/running counts,
  * search and keyboard switching.
- * "Since you left" sits on top when quests went live; needs stand next as compact rows where ONLY the action button is gold;
+ * Waiting decisions ("Needs you") sit on top when anything waits for you; "Since you left" stands next (first when nothing waits), then the Gods directory;
  * active agents form a quiet strip of beings.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
@@ -376,15 +376,6 @@ export function World({
       </header>
 
       <div className="wd-body">
-        {/* 0. SINCE YOU LEFT — One card for quests that went live since the owner's last "Got it" */}
-        <SinceYouLeft
-          live={live}
-          tasks={tasks}
-          now={now}
-          fromPropLive={propLive !== undefined}
-          onOpenQuest={openQuest}
-        />
-
         {/* 1. NEEDS YOU — Compact rows on dark ground; gold ONLY on count & action button */}
         {allYou.length > 0 && (
           <section className="wd-sec" aria-label="Needs you across all Gods">
@@ -492,7 +483,16 @@ export function World({
           </section>
         )}
 
-        {/* 2. GODS DIRECTORY — Accessible list of Gods */}
+        {/* 2. SINCE YOU LEFT — Below Needs you (or first when nothing waits) until explicit "Got it" */}
+        <SinceYouLeft
+          live={live}
+          tasks={tasks}
+          now={now}
+          fromPropLive={propLive !== undefined}
+          onOpenQuest={openQuest}
+        />
+
+        {/* 3. GODS DIRECTORY — Accessible list of Gods */}
         <section className="wd-sec" aria-label="Gods directory">
           <div className="wd-sec-head">
             <span className="wd-sec-label">
@@ -583,7 +583,7 @@ export function World({
           )}
         </section>
 
-        {/* 3. QUIET STRIP OF BEINGS */}
+        {/* 4. QUIET STRIP OF BEINGS */}
         <div className="wd-lower">
           <section className="wd-sec" aria-label="Agents at work">
             <div className="wd-sec-head">
