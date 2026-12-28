@@ -6,6 +6,7 @@ import { reviewed } from "../../quest-confirmation.ts"
  */
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react"
 import type { Hit, HitKind } from "../../search.ts"
+import { parseQuestSearch, type QuestFilters, type QuestSearch } from "../../search-language.ts"
 import type { Project, Quest } from "../../types.ts"
 import { overAt } from "../../clock.ts"
 import { can, isOwner } from "../../rights.ts"
@@ -19,6 +20,7 @@ import { busy, go, over, short, Tile } from "../ui.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
 import { useArtTone } from "./gate.tsx"
 import { Button, pushToast, Tag } from "./kit.tsx"
+import { cleanQuestFilters, QuestFilterBar, type QuestFilterKey } from "./search-filters.tsx"
 import {
   canAccessDecisionProject,
   isDecisionHit,
@@ -137,8 +139,11 @@ export function SearchTrigger({ label = "Search or move…" }: { label?: string 
   )
 }
 
+let nextAsk = 0
+
 type SearchEntry = {
   id: string
+  hitId?: string
   kind: SearchGroupKind
   title: string
   snippet: string
@@ -223,6 +228,21 @@ function plainState(q: Quest): string {
 
 type SearchLiveState = Pick<State, "state" | "me" | "project" | "quest" | "task" | "leader" | "server" | "message" | "user" | "tavern" | "hellos" | "first">
 
+
+function canAccessProject(projectId: string | undefined, state: SearchLiveState, scopedId: string | undefined): boolean {
+  if (!state.me) return false
+  if (!projectId) return true
+  const p = state.project.find(x => x.id === projectId)
+  if (!p || p.archived) return false
+  if (scopedId && projectId !== scopedId) return false
+  return true
+}
+
+function canAccessHit(hit: Hit, state: SearchLiveState, scopedId: string | undefined): boolean {
+  if (isDecisionHit(hit)) return (!scopedId || hit.project === scopedId) && canAccessDecisionProject(state, hit.project)
+  return canAccessProject(hit.project, state, scopedId)
+}
+
 export function buildLocalEntries(opts: {
   query: string
   live: SearchLiveState
@@ -283,6 +303,8 @@ export function buildLocalEntries(opts: {
             run: () => {
               if (opens) {
                 onNavigate(dest)
+              } else if (vm.verb === "again") {
+                onOrder("quest", { id: q.id, what: vm.verb, ...reviewed(q, projectMap.get(q.project)) })
               } else if (onOrder("quest", { id: q.id, what: vm.verb, ...reviewed(q, projectMap.get(q.project)) })) {
                 feel("send")
                 pushToast(`${vm.label}: Quest #${q.n} ${q.title}`, { tone: vm.verb === "stop" ? "wait" : "run" })
@@ -410,6 +432,7 @@ export function buildLocalEntries(opts: {
     const snip = q.built || q.goal
     out.push({
       id: `local:quest:${q.id}`,
+      hitId: q.id,
       kind: "quest",
       title: `Quest #${q.n}: ${q.title}`,
       snippet: snip,
@@ -533,6 +556,7 @@ export type SearchPanelProps = {
 export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
   const open = useSyncExternalStore(subscribeOpen, () => isOpen, () => isOpen)
   const inputRef = useRef<HTMLInputElement>(null)
+  const escHandlerRef = useRef<(() => boolean) | undefined>(undefined)
 
   // Global Ctrl+K / Cmd+K (anywhere) and `/` (when not typing in a field), unless Add workspace is open.
   useEffect(() => {
@@ -556,6 +580,7 @@ export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
       } else if (e.key === "Escape" && isOpen) {
         e.preventDefault()
         e.stopPropagation()
+        if (escHandlerRef.current?.()) return
         closeSearch(true)
       }
     }
@@ -565,11 +590,19 @@ export function SearchPanel({ project, live: propLive }: SearchPanelProps) {
 
   if (!open) return null
   return propLive
-    ? <SearchPanelBody project={project} live={propLive} inputRef={inputRef} />
-    : <SearchPanelLive project={project} inputRef={inputRef} />
+    ? <SearchPanelBody project={project} live={propLive} inputRef={inputRef} escHandlerRef={escHandlerRef} />
+    : <SearchPanelLive project={project} inputRef={inputRef} escHandlerRef={escHandlerRef} />
 }
 
-function SearchPanelLive({ project, inputRef }: { project?: Project; inputRef: RefObject<HTMLInputElement | null> }) {
+function SearchPanelLive({
+  project,
+  inputRef,
+  escHandlerRef,
+}: {
+  project?: Project
+  inputRef: RefObject<HTMLInputElement | null>
+  escHandlerRef: RefObject<(() => boolean) | undefined>
+}) {
   const live = useLiveSlice(s => ({
     state: s.state,
     me: s.me,
@@ -584,14 +617,27 @@ function SearchPanelLive({ project, inputRef }: { project?: Project; inputRef: R
     hellos: s.hellos,
     first: s.first,
   }))
-  return <SearchPanelBody project={project} live={live} inputRef={inputRef} />
+  return <SearchPanelBody project={project} live={live} inputRef={inputRef} escHandlerRef={escHandlerRef} />
 }
 
-function SearchPanelBody({ project, live, inputRef }: { project?: Project; live: SearchLiveState; inputRef: RefObject<HTMLInputElement | null> }) {
+function SearchPanelBody({
+  project,
+  live,
+  inputRef,
+  escHandlerRef,
+}: {
+  project?: Project
+  live: SearchLiveState
+  inputRef: RefObject<HTMLInputElement | null>
+  escHandlerRef: RefObject<(() => boolean) | undefined>
+}) {
   const tone = useArtTone()
   const guest = live.me?.role === "guest"
 
   const [query, setQuery] = useState("")
+  const [questSearch, setQuestSearch] = useState<QuestSearch | undefined>()
+  const [literal, setLiteral] = useState(false)
+  const [editingFilter, setEditingFilter] = useState<QuestFilterKey | undefined>()
   const [searchAll, setSearchAll] = useState(false)
   const [serverHits, setServerHits] = useState<Hit[]>([])
   const [searching, setSearching] = useState(false)
@@ -599,21 +645,161 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
   const [armedId, setArmedId] = useState<string | undefined>()
   const [vvHeight, setVvHeight] = useState<number | undefined>()
 
-  const askRef = useRef(0)
+  const askRef = useRef(-1)
+  const askKeyRef = useRef("")
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const editRefs = useRef<Partial<Record<QuestFilterKey, HTMLButtonElement | null>>>({})
+  const liveRef = useRef(live)
+  liveRef.current = live
 
   const listboxId = useId()
   const baseOptId = useId()
 
-  // Focus input and reset scope when opened.
+  // Compute current visibility/identity/scope signature for immediate invalidation.
+  const activeProjectIds = useMemo(
+    () => live.project.filter(p => !p.archived).map(p => p.id).sort(),
+    [live.project],
+  )
+  const activeProjectSet = useMemo(() => new Set(activeProjectIds), [activeProjectIds])
+  const visibleProjectsKey = useMemo(() => live.project
+    .map(p => `${p.id}:${p.archived ? 1 : 0}:${p.projectOwner ? 1 : 0}`)
+    .sort()
+    .join("\0"), [live.project])
+  const identityKey = `${live.me?.id ?? ""}\0${live.me?.role ?? ""}`
+
+  const canWiden =
+    !guest &&
+    !!project &&
+    activeProjectIds.length > 1
+
+  const scopeRevoked = !guest && !searchAll && !!project && !activeProjectSet.has(project.id)
+  const scopeProject = !guest && !searchAll && project && activeProjectSet.has(project.id) ? project.id : undefined
+  const scopeRef = useRef(scopeProject)
+  scopeRef.current = scopeProject
+
+  const effectiveFilters = !literal ? cleanQuestFilters(questSearch?.filters) : undefined
+  const hasFilters = effectiveFilters !== undefined
+  const filteredMode = !literal && questSearch !== undefined
+  const residualText = questSearch ? questSearch.text.trim() : ""
+  const effectiveText = filteredMode ? residualText : query.trim()
+  const hasActiveRequest = !!live.me && !scopeRevoked && (hasFilters || !!effectiveText)
+  const filtersKey = effectiveFilters ? JSON.stringify(effectiveFilters) : ""
+  const searchMode = filteredMode ? "filtered" : literal && questSearch ? "literal" : "ordinary"
+  const showFilterControls = questSearch !== undefined
+  const requestKey = `${identityKey}|${visibleProjectsKey}|${scopeRevoked ? "revoked" : scopeProject ?? "all"}|${searchMode}|${effectiveText}|${filtersKey}|${live.hellos ?? 0}`
+  const requestKeyRef = useRef(requestKey)
+  requestKeyRef.current = requestKey
+
+  const invalidate = () => {
+    clearTimeout(timerRef.current)
+    askRef.current = -1
+    askKeyRef.current = ""
+    setServerHits([])
+    setSearching(false)
+    setActive(0)
+    setArmedId(undefined)
+  }
+
+  const updateQueryText = (next: string) => {
+    invalidate()
+    setQuery(next)
+    setLiteral(false)
+    setEditingFilter(undefined)
+    const parsed = parseQuestSearch(next, new Date())
+    setQuestSearch(parsed ? { text: parsed.text, filters: cleanQuestFilters(parsed.filters) ?? {} } : undefined)
+  }
+
+  const handleUpdateFilters = (next: QuestFilters) => {
+    const cleaned = cleanQuestFilters(next) ?? {}
+    if (JSON.stringify(cleaned) === filtersKey) return
+    invalidate()
+    setQuestSearch(prev => ({ text: prev?.text ?? "", filters: cleaned }))
+  }
+
+  const handleRemoveFilter = (key: QuestFilterKey) => {
+    invalidate()
+    setEditingFilter(prev => (prev === key ? undefined : prev))
+    setQuestSearch(prev => {
+      if (!prev) return prev
+      const next: QuestFilters = { ...prev.filters }
+      delete next[key]
+      return { text: prev.text, filters: cleanQuestFilters(next) ?? {} }
+    })
+    requestAnimationFrame(() => inputRef.current?.focus())
+  }
+
+  const handleCloseEdit = (focusChip?: QuestFilterKey) => {
+    setEditingFilter(undefined)
+    requestAnimationFrame(() => {
+      const btn = focusChip ? editRefs.current[focusChip] : undefined
+      if (btn && btn.isConnected) btn.focus()
+      else inputRef.current?.focus()
+    })
+  }
+
+  const handleUseLiteral = () => {
+    if (literal) return
+    invalidate()
+    setEditingFilter(undefined)
+    setLiteral(true)
+    inputRef.current?.focus()
+  }
+
+  const handleUseFilters = () => {
+    if (!literal) return
+    invalidate()
+    setLiteral(false)
+    inputRef.current?.focus()
+  }
+
+  const handleReset = () => {
+    invalidate()
+    setQuery("")
+    setQuestSearch(undefined)
+    setLiteral(false)
+    setEditingFilter(undefined)
+    inputRef.current?.focus()
+  }
+
+  const handleScopeChange = (nextAll: boolean) => {
+    if (nextAll === searchAll) {
+      inputRef.current?.focus()
+      return
+    }
+    invalidate()
+    setSearchAll(nextAll)
+    inputRef.current?.focus()
+  }
+
+  // Register Escape precedence: close open filter editor -> disarm move -> close panel.
+  escHandlerRef.current = () => {
+    if (editingFilter) {
+      handleCloseEdit(editingFilter)
+      return true
+    }
+    if (armedId) {
+      setArmedId(undefined)
+      return true
+    }
+    return false
+  }
+
+  // Focus input, reset scope, and drop any pre-mount request state when opened/closed.
   useEffect(() => {
     setSearchAll(false)
     setArmedId(undefined)
+    askRef.current = -1
+    askKeyRef.current = ""
     const raf = requestAnimationFrame(() => {
       inputRef.current?.focus()
       inputRef.current?.select()
     })
-    return () => cancelAnimationFrame(raf)
+    return () => {
+      cancelAnimationFrame(raf)
+      clearTimeout(timerRef.current)
+      askRef.current = -1
+      askKeyRef.current = ""
+    }
   }, [inputRef])
 
   // Track mobile virtual keyboard height via visualViewport while open.
@@ -626,110 +812,70 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
     return () => vv.removeEventListener("resize", sync)
   }, [])
 
-  const canWiden =
-    !guest &&
-    !!project &&
-    live.project.filter(p => !p.archived).length > 1
-
-  const scopeProject = !guest && !searchAll ? project?.id : undefined
-
-  const accessKey = useMemo(() => {
-    const projects = live.project
-      .map(p => `${p.id}:${p.archived ? 1 : 0}:${p.projectOwner ? 1 : 0}`)
-      .sort()
-      .join(",")
-    return [
-      live.me?.id ?? "",
-      live.me?.role ?? "",
-      live.hellos,
-      live.state,
-      scopeProject ?? "",
-      projects,
-    ].join("|")
-  }, [live.me?.id, live.me?.role, live.hellos, live.state, scopeProject, live.project])
-
-  const askedMetaRef = useRef(new Map<number, { accessKey: string; scopeProject: string | undefined }>())
-  const latestAccessKeyRef = useRef(accessKey)
-  const latestStateRef = useRef(live)
-  const latestScopeProjectRef = useRef(scopeProject)
-  latestAccessKeyRef.current = accessKey
-  latestStateRef.current = live
-  latestScopeProjectRef.current = scopeProject
-
-  // Subscribe to server deep search answers, dropping stale or revoked ones synchronously.
+  // Subscribe to server deep search answers, dropping stale or revoked ones immediately.
   useEffect(() => onFound(res => {
-    if (res.ask !== askRef.current) return
-    const meta = askedMetaRef.current.get(res.ask)
-    askedMetaRef.current.delete(res.ask)
-    if (!meta) return
-    if (meta.accessKey !== latestAccessKeyRef.current) return
-    if (meta.scopeProject !== latestScopeProjectRef.current) return
-    const cur = latestStateRef.current
+    const cur = liveRef.current
     if (cur.state !== "open") return
-    const curScope = latestScopeProjectRef.current
-    const safeHits = res.hits.filter(h => {
-      if (!isDecisionHit(h)) return true
-      if (!canAccessDecisionProject(cur, h.project)) return false
-      if (curScope && h.project !== curScope) return false
-      return true
-    })
-    setServerHits(safeHits)
+    if (res.ask <= 0 || res.ask !== askRef.current || askKeyRef.current !== requestKeyRef.current) return
+    askRef.current = -1
+    const scoped = scopeRef.current
+    setServerHits(res.hits.filter(h => canAccessHit(h, cur, scoped)))
     setSearching(false)
   }), [])
 
-  // Invalidate any in-flight or displayed server results on scope, account, permission, or connection change.
+  // Debounced server deep search (120ms); invalidates immediately on any query/filter/identity/visibility/scope/reconnect change.
   useEffect(() => {
-    askRef.current++
-    askedMetaRef.current.clear()
-    setServerHits([])
-    setSearching(false)
-  }, [accessKey])
-
-  // Debounced server deep search (120ms) for full history, decisions, task briefs, results, tavern, memory.
-  useEffect(() => {
-    clearTimeout(timerRef.current)
-    const trimmed = query.trim()
-    setActive(0)
-    setArmedId(undefined)
-    if (!trimmed) {
-      askRef.current++
-      askedMetaRef.current.clear()
-      setServerHits([])
-      setSearching(false)
-      return
-    }
-    if (live.state !== "open") {
-      setSearching(false)
-      return
-    }
+    invalidate()
+    if (!hasActiveRequest || live.state !== "open") return
+    const keyAtSchedule = requestKey
+    const payloadFilters = effectiveFilters ? cleanQuestFilters(effectiveFilters) : undefined
     timerRef.current = setTimeout(() => {
-      const ask = ++askRef.current
-      askedMetaRef.current.clear()
-      askedMetaRef.current.set(ask, { accessKey, scopeProject })
-      const payload: { ask: number; text: string; project?: string } = { ask, text: trimmed }
+      if (requestKeyRef.current !== keyAtSchedule || liveRef.current.state !== "open") return
+      const ask = ++nextAsk
+      askRef.current = ask
+      askKeyRef.current = keyAtSchedule
+      const payload: { ask: number; text: string; project?: string; filters?: QuestFilters } = {
+        ask,
+        text: effectiveText,
+      }
       if (scopeProject) payload.project = scopeProject
+      if (payloadFilters) payload.filters = payloadFilters
       const sent = order("search", payload)
-      if (!sent) askedMetaRef.current.delete(ask)
+      if (!sent) {
+        askRef.current = -1
+        askKeyRef.current = ""
+      }
       setSearching(sent)
     }, 120)
-    return () => clearTimeout(timerRef.current)
-  }, [query, live.state, scopeProject, accessKey])
+    return () => {
+      clearTimeout(timerRef.current)
+      askRef.current = -1
+      askKeyRef.current = ""
+    }
+  }, [requestKey, live.state, hasActiveRequest, effectiveText, scopeProject, filtersKey])
 
   const projectNames = useMemo(() => new Map(live.project.map(p => [p.id, p.name])), [live.project])
 
-  const navigate = (dest: string) => {
+  const navigate = (dest: string, projectId?: string) => {
+    if (!canAccessProject(projectId, liveRef.current, scopeRef.current)) {
+      invalidate()
+      pushToast("That workspace is no longer available.", { tone: "wait" })
+      return
+    }
     closeSearch(false)
     go(dest)
     emitJump()
   }
 
   const destForServerHit = (hit: Hit): string => {
+    const cur = liveRef.current
+    if (!canAccessHit(hit, cur, scopeRef.current)) return ""
     if (hit.kind === "message") {
       return `w/${hit.project}/chat/${hit.id}`
     }
     if (hit.kind === "quest" || hit.kind === "task" || hit.kind === "result") {
       const qid = hit.quest ?? hit.id
-      const q = live.quest.find(x => x.id === qid)
+      const q = cur.quest.find(x => x.id === qid)
       const base = q ? questPath(q) : `w/${hit.project}/quest/${qid}`
       if (hit.kind === "task") return `${base}/task/${encodeURIComponent(hit.id)}`
       if (hit.kind === "result") {
@@ -737,11 +883,12 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
           ? `${base}/task/${encodeURIComponent(hit.id.slice(5))}`
           : `${base}/result`
       }
+      const needle = effectiveText.toLowerCase()
       if (
         q?.plan?.summary &&
-        query.trim() &&
-        q.plan.summary.toLowerCase().includes(query.trim().toLowerCase()) &&
-        ![q.title, q.goal, ...(q.words ?? [])].some(s => s.toLowerCase().includes(query.trim().toLowerCase()))
+        needle &&
+        q.plan.summary.toLowerCase().includes(needle) &&
+        ![q.title, q.goal, ...(q.words ?? [])].some(s => s.toLowerCase().includes(needle))
       ) {
         return `${base}/plan`
       }
@@ -752,14 +899,14 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
         projectId: hit.project,
         noteId: hit.id,
         questId: hit.quest,
-        entries: live.tavern,
-        quests: live.quest,
+        entries: cur.tavern,
+        quests: cur.quest,
       })
     }
     if (hit.kind === "memory") {
       const leaderId =
         hit.leader ??
-        live.leader.find(
+        cur.leader.find(
           l => l.project === hit.project && (l.memory.some(m => m.id === hit.id) || l.skills.some(s => s.id === hit.id)),
         )?.id
       return leaderId ? `w/${hit.project}/leaders/${leaderId}` : `w/${hit.project}/setup`
@@ -768,18 +915,21 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
   }
 
   const { groups, flat } = useMemo(() => {
-    const local = buildLocalEntries({
-      query,
-      live,
-      project,
-      searchAll,
-      onNavigate: navigate,
-      onOrder: order,
-      onAdd: prefill => {
-        closeSearch(false)
-        openAdd(prefill)
-      },
-    })
+    // Filtered quest searches never merge unfiltered local entries.
+    const local = filteredMode || scopeRevoked || !live.me
+      ? []
+      : buildLocalEntries({
+          query,
+          live,
+          project,
+          searchAll,
+          onNavigate: dest => navigate(dest),
+          onOrder: order,
+          onAdd: prefill => {
+            closeSearch(false)
+            openAdd(prefill)
+          },
+        }).filter(e => canAccessProject(e.projectId, live, scopeProject))
 
     // Merge server hits while deduplicating local quests & messages by ID.
     const seenQuestIds = new Set<string>()
@@ -790,57 +940,66 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
     }
 
     const merged: SearchEntry[] = [...local]
-    for (let i = 0; i < serverHits.length; i++) {
-      const h = serverHits[i]!
-      if (isDecisionHit(h)) {
-        if (!canAccessDecisionProject(live, h.project)) continue
-        if (scopeProject && h.project !== scopeProject) continue
-        const links = resolveDecisionLinks(h, live)
+    if (!scopeRevoked && live.me) {
+      for (let i = 0; i < serverHits.length; i++) {
+        const h = serverHits[i]!
+        if (!canAccessHit(h, live, scopeProject)) continue
+        if (isDecisionHit(h)) {
+          const links = resolveDecisionLinks(h, live)
+          const place = projectNames.get(h.project) ?? ""
+          merged.push({
+            id: `srv:decision:${h.project}:${h.id}:${i}`,
+            kind: "decision",
+            title: h.title,
+            snippet: h.text,
+            marks: h.marks,
+            place,
+            projectId: h.project,
+            at: h.at > 0 ? h.at : undefined,
+            decisionHit: h,
+            decisionLinks: links,
+            onOpenSource: () => {
+              if (!canAccessHit(h, liveRef.current, scopeRef.current)) return
+              const fresh = resolveDecisionLinks(h, liveRef.current)
+              if (fresh.sourceChat) navigate(fresh.sourceChat)
+              else pushToast(fresh.missingReason ?? "Conversation is no longer available.", { tone: "wait" })
+            },
+            run: () => {
+              if (!canAccessHit(h, liveRef.current, scopeRef.current)) return
+              const fresh = resolveDecisionLinks(h, liveRef.current)
+              if (fresh.primary) navigate(fresh.primary)
+              else pushToast(fresh.missingReason ?? "Target is no longer available.", { tone: "wait" })
+            },
+          })
+          continue
+        }
+        if (h.kind === "quest" && seenQuestIds.has(h.id)) continue
+        if (h.kind === "message" && seenMsgIds.has(h.id)) continue
         const place = projectNames.get(h.project) ?? ""
+        const title = h.kind === "quest" && h.n !== undefined ? `Quest #${h.n}: ${h.title}` : h.title
+        const badge = (h.kind === "task" || h.kind === "result") && h.n !== undefined ? `Q${h.n}` : undefined
         merged.push({
-          id: `srv:decision:${h.project}:${h.id}:${i}`,
-          kind: "decision",
-          title: h.title,
+          id: `srv:${h.kind}:${h.project}:${h.id}:${i}`,
+          hitId: h.id,
+          kind: h.kind as HitKind,
+          title,
           snippet: h.text,
           marks: h.marks,
+          badge,
           place,
           projectId: h.project,
           at: h.at > 0 ? h.at : undefined,
-          decisionHit: h,
-          decisionLinks: links,
-          onOpenSource: () => {
-            const fresh = resolveDecisionLinks(h, latestStateRef.current)
-            if (fresh.sourceChat) navigate(fresh.sourceChat)
-            else pushToast(fresh.missingReason ?? "Conversation is no longer available.", { tone: "wait" })
-          },
           run: () => {
-            const fresh = resolveDecisionLinks(h, latestStateRef.current)
-            if (fresh.primary) navigate(fresh.primary)
-            else pushToast(fresh.missingReason ?? "Target is no longer available.", { tone: "wait" })
+            if (!canAccessHit(h, liveRef.current, scopeRef.current)) {
+              invalidate()
+              pushToast("That workspace is no longer available.", { tone: "wait" })
+              return
+            }
+            const dest = destForServerHit(h)
+            if (dest) navigate(dest, h.project)
           },
         })
-        continue
       }
-      if (h.kind === "quest" && seenQuestIds.has(h.id)) continue
-      if (h.kind === "message" && seenMsgIds.has(h.id)) continue
-      const place = projectNames.get(h.project) ?? ""
-      const title = h.kind === "quest" && h.n !== undefined ? `Quest #${h.n}: ${h.title}` : h.title
-      const badge = (h.kind === "task" || h.kind === "result") && h.n !== undefined ? `Q${h.n}` : undefined
-      merged.push({
-        id: `srv:${h.kind}:${h.project}:${h.id}:${i}`,
-        kind: h.kind as HitKind,
-        title,
-        snippet: h.text,
-        marks: h.marks,
-        badge,
-        place,
-        projectId: h.project,
-        at: h.at > 0 ? h.at : undefined,
-        run: () => {
-          const dest = destForServerHit(h)
-          if (dest) navigate(dest)
-        },
-      })
     }
 
     const orderKinds: SearchGroupKind[] = ["move", "decision", "quest", "hero", "setting", "message", "task", "result", "tavern", "memory"]
@@ -864,7 +1023,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
       grouped.push({ kind: k, items })
     }
     return { groups: grouped, flat: ordered }
-  }, [query, live, project, searchAll, scopeProject, serverHits, projectNames])
+  }, [query, live, project, searchAll, serverHits, projectNames, filteredMode, scopeRevoked, scopeProject, effectiveText])
 
   const safeActive = flat.length ? Math.min(active, flat.length - 1) : -1
   const activeOptionId = safeActive >= 0 ? `${baseOptId}-${safeActive}` : undefined
@@ -876,7 +1035,8 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
 
   const trimmed = query.trim()
   const disconnected = live.state !== "open"
-  const currentScopeName = project?.name ?? ""
+  const allFiltersRemoved = filteredMode && !hasFilters && !effectiveText
+  const currentScopeName = project && activeProjectSet.has(project.id) ? project.name : ""
   const placeholder = searchAll
       ? "Search all Gods, heroes, settings or run a move…"
       : currentScopeName
@@ -884,6 +1044,13 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
         : "Search quests, heroes, settings or type a move…"
 
   const executeEntry = (entry: SearchEntry) => {
+    if (entry.decisionHit
+      ? !canAccessHit(entry.decisionHit, liveRef.current, scopeRef.current)
+      : entry.projectId && !canAccessProject(entry.projectId, liveRef.current, scopeRef.current)) {
+      invalidate()
+      pushToast("That workspace is no longer available.", { tone: "wait" })
+      return
+    }
     if (entry.asksFirst && armedId !== entry.id) {
       setArmedId(entry.id)
       feel("arm")
@@ -891,7 +1058,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
     }
     setArmedId(undefined)
     entry.run()
-    if (entry.kind === "move") closeSearch(true)
+    if (entry.kind === "move") closeSearch(!entry.id.startsWith("move:q:again:"))
   }
 
   const onInputKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -905,9 +1072,9 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
       e.preventDefault()
       setArmedId(undefined)
       setActive(i => (i - 1 + flat.length) % flat.length)
-    } else if (e.key === "Tab" && canWiden) {
+    } else if (e.key === "Tab" && canWiden && !showFilterControls) {
       e.preventDefault()
-      setSearchAll(v => !v)
+      handleScopeChange(!searchAll)
     } else if (e.key === "Enter") {
       if (safeActive >= 0 && flat[safeActive]) {
         e.preventDefault()
@@ -916,7 +1083,8 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
     } else if (e.key === "Escape") {
       e.preventDefault()
       e.stopPropagation()
-      if (armedId) setArmedId(undefined)
+      if (editingFilter) handleCloseEdit(editingFilter)
+      else if (armedId) setArmedId(undefined)
       else closeSearch(true)
     }
   }
@@ -939,6 +1107,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
         role="dialog"
         aria-modal="true"
         aria-label="Search and moves"
+        data-search-mode={searchMode}
         style={vvHeight ? { ["--sr-vh" as string]: `${vvHeight}px` } : undefined}
       >
         <div className="sr-head">
@@ -960,7 +1129,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
             maxLength={200}
             placeholder={placeholder}
             value={query}
-            onChange={e => setQuery(e.target.value)}
+            onChange={e => updateQueryText(e.target.value)}
             onKeyDown={onInputKey}
           />
           {query && (
@@ -968,7 +1137,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
               type="button"
               className="icon-button sr-clear"
               aria-label="Clear search"
-              onClick={() => { setQuery(""); inputRef.current?.focus() }}
+              onClick={handleReset}
             >
               <span aria-hidden="true"><SvgArt svg={uiIcon("close", { tone, size: 15 })} /></span>
             </button>
@@ -979,10 +1148,10 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
         <div className="sr-bar">
           {canWiden ? (
             <div className="sr-scope" role="group" aria-label="Search scope">
-              <button type="button" className="sr-scope-btn" aria-pressed={!searchAll} onClick={() => { setSearchAll(false); inputRef.current?.focus() }}>
-                {currentScopeName}
+              <button type="button" className="sr-scope-btn" aria-pressed={!searchAll} onClick={() => handleScopeChange(false)}>
+                {currentScopeName || project?.name}
               </button>
-              <button type="button" className="sr-scope-btn" aria-pressed={searchAll} onClick={() => { setSearchAll(true); inputRef.current?.focus() }}>
+              <button type="button" className="sr-scope-btn" aria-pressed={searchAll} onClick={() => handleScopeChange(true)}>
                 All Gods
               </button>
             </div>
@@ -994,7 +1163,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
           <div className="sr-hints" aria-hidden="true">
             <span><kbd className="gk-kbd">↑↓</kbd> pick</span>
             <span><kbd className="gk-kbd">↵</kbd> run</span>
-            {canWiden && <span><kbd className="gk-kbd">Tab</kbd> scope</span>}
+            {canWiden && !showFilterControls && <span><kbd className="gk-kbd">Tab</kbd> scope</span>}
             <span><kbd className="gk-kbd">Esc</kbd> close</span>
           </div>
         </div>
@@ -1003,8 +1172,37 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
           {disconnected && (
             <div className="sr-offline-bar" role="status">
               <Tag tone="wait">Offline</Tag>
-              <span>Searching loaded quests, messages, heroes, settings and navigation locally.</span>
+              <span>
+                {filteredMode
+                  ? "Filtered quest search requires reconnecting. Your filters and wording are kept."
+                  : "Searching loaded quests, messages, heroes, settings and navigation locally."}
+              </span>
             </div>
+          )}
+
+          {scopeRevoked && (
+            <div className="sr-offline-bar" role="status">
+              <Tag tone="bad">Unavailable</Tag>
+              <span>This workspace is no longer available.</span>
+            </div>
+          )}
+
+          {showFilterControls && questSearch && (
+            <QuestFilterBar
+              filters={questSearch.filters}
+              residualText={residualText}
+              literal={literal}
+              editing={editingFilter}
+              tone={tone}
+              editRefs={editRefs}
+              onToggleEdit={key => setEditingFilter(prev => (prev === key ? undefined : key))}
+              onCloseEdit={handleCloseEdit}
+              onUpdate={handleUpdateFilters}
+              onRemove={handleRemoveFilter}
+              onUseLiteral={handleUseLiteral}
+              onUseFilters={handleUseFilters}
+              onReset={handleReset}
+            />
           )}
 
           {!trimmed && (
@@ -1020,7 +1218,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
                     className="sr-chip"
                     onClick={() => {
                       feel("tick")
-                      setQuery(ex)
+                      updateQueryText(ex)
                       inputRef.current?.focus()
                     }}
                   >
@@ -1031,12 +1229,26 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
             </div>
           )}
 
-          {trimmed && searching && !flat.length && !disconnected && (
+          {trimmed && allFiltersRemoved && (
+            <p className="sr-status" role="status">All filters removed. Choose Search words literally or Reset.</p>
+          )}
+
+          {trimmed && !allFiltersRemoved && !scopeRevoked && disconnected && filteredMode && !flat.length && (
+            <p className="sr-status" role="status">Reconnect to run filtered quest search.</p>
+          )}
+
+          {trimmed && !allFiltersRemoved && !scopeRevoked && searching && !flat.length && !disconnected && (
             <p className="sr-status" role="status">Searching…</p>
           )}
 
-          {trimmed && !searching && !flat.length && (
-            <p className="sr-status" role="status">Nothing found for “{trimmed}”.</p>
+          {trimmed && !allFiltersRemoved && !scopeRevoked && !searching && !flat.length && !(disconnected && filteredMode) && (
+            <p className="sr-status" role="status">
+              {filteredMode
+                ? effectiveText
+                  ? `No quests matching “${effectiveText}” with these filters.`
+                  : "No quests match these filters."
+                : `Nothing found for “${trimmed}”.`}
+            </p>
           )}
 
           {flat.length > 0 && (
@@ -1081,6 +1293,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
                             data-active={selected || undefined}
                             data-move={entry.kind === "move" || undefined}
                             data-armed={armed || undefined}
+                            data-hit-id={entry.hitId}
                             onMouseMove={() => { if (active !== index) setActive(index) }}
                             onClick={() => executeEntry(entry)}
                           >

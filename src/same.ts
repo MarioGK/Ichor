@@ -3,6 +3,7 @@
  * same wish once, and how a quest gets better by new words instead of getting a twin.
  */
 import type { QuestDecision } from "./quest-decision.ts"
+import { joinedAddition } from "./engine/retry-preview.ts"
 import { happened } from "./engine/record.ts"
 import { planNeeds } from "./engine/plan-release.ts"
 import type { Kept } from "./engine/kept.ts"
@@ -180,9 +181,9 @@ export function apart(from: Quest) {
   if (from.joined === undefined) return
   const into = all("quest").find(q => q.project === from.project && q.n === from.joined)
   if (into) {
-    const mine = into.better?.find(b => b.from === from.id)
+    const mine = joinedAddition(from, into)
     const joinedFrom = [...new Set([...(into.joinedFrom ?? []), from.id])]
-    if (mine && stage(into) !== "live") {
+    if (mine) {
       const better = into.better!.filter(b => b !== mine)
       save("quest", { ...into, better, goal: whole(into.wish ?? into.goal, better), words: into.words?.filter(w => w !== mine.words), joinedFrom })
     } else if (!into.joinedFrom?.includes(from.id)) {
