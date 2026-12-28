@@ -17,7 +17,8 @@ try {
   const { live, sha } = await import("../../src/auth.ts")
   const { get, save, savePeople } = await import("../../src/store.ts")
   const { privateTable } = await import("../../src/private-store.ts")
-  const { saveWatch, watchView } = await import("../../src/quest-watch.ts")
+  const { ORDERS } = await import("../../src/rights.ts")
+  const { allow } = await import("../../src/allow.ts")
   const push = await import("../../src/push.ts")
   const project = "garden"
   const id = "gate"
@@ -66,6 +67,9 @@ try {
     return save("quest", { ...q, ...patch, events: [...(q.events ?? []), { what, at: now, why: "PRIVATE" }] })
   }
   assert.notEqual(initial.by, ann.id)
+  assert.ok(Object.hasOwn(ORDERS, "quest.watch"), "Members need a watch action for another person's quest")
+  allow(ann, "quest.watch", { id, watching: true })
+  const { saveWatch, watchView } = await import("../../src/quest-watch.ts")
   saveWatch(ann, id, { watching: true })
   now++
   append("asks")
