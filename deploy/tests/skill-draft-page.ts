@@ -663,14 +663,27 @@ try {
     const { engine, evalPage, waitFor, navigate, shot, input } = driver
     const wk = engine === "webkit"
     let touch = false
+    const layoutWidth = (w: number) => `innerWidth === ${w} && Math.round(visualViewport.width) === ${w} &&
+      document.documentElement.clientWidth === ${w} && document.body.clientWidth === ${w} &&
+      document.querySelector(".app")?.clientWidth === ${w}`
     const setViewport = async (w: number, h: number, mobile: boolean) => {
       touch = mobile
-      await driver.setViewport(w, h, mobile)
+      // Linux WebKit can resize the visual viewport while keeping the previous
+      // fixed layout. Reflow the live document before restoring touch emulation.
+      if (wk && mobile && await evalPage(`document.querySelector(".app") && !(${layoutWidth(w)})`)) {
+        try {
+          await driver.setViewport(w, h, false)
+          await waitFor(layoutWidth(w), `WebKit fluid layout ${w}`, 4000)
+        } finally {
+          await driver.setViewport(w, h, mobile)
+        }
+      } else {
+        await driver.setViewport(w, h, mobile)
+      }
       await waitFor(`location.href === "about:blank" || innerWidth === ${w}`, `${engine} viewport ${w}`, 4000)
-      // WebKit can report the new innerWidth before painting the resized app.
       if (wk && await evalPage("!!document.querySelector('.app')")) {
-        await waitFor(`Math.round(visualViewport.width) === ${w}`, `WebKit visual viewport ${w}`, 4000)
         await settle()
+        await waitFor(layoutWidth(w), `WebKit document, body and app width ${w}`, 4000)
       }
     }
     const checkLayout = async (label: string, mobile: boolean) => {
@@ -757,7 +770,7 @@ try {
       try {
         await setViewport(w, h, mobile)
         await navigate(heroPath("owner"))
-        await waitFor(`innerWidth === ${w} && document.querySelector('.gh-dossier[data-leader="${proven}"]')`, "linked Hero at requested width", 6000)
+        await waitFor(`${layoutWidth(w)} && document.querySelector('.gh-dossier[data-leader="${proven}"]')`, "linked Hero at requested width", 6000)
         await selected(proven)
         await activate(roster(other))
         await settle()
@@ -932,7 +945,7 @@ try {
       // Save edited revision cleanly and capture edited preview.
       await footer("Save draft")
       await waitFor(`document.body.innerText.includes("Rev rev-2") && document.querySelector("[data-skill-draft]")?.getAttribute("data-dirty") !== "true"`, "Hero draft saved rev-2")
-      for (const [w, h, mobile] of [[390, 844, true], [1440, 900, false]] as const) {
+      for (const [w, h, mobile] of WIDTHS) {
         await setViewport(w, h, mobile)
         await checkLayout(`hero-edited-preview ${w}px`, mobile)
         await shot(`hero-edited-preview-${w}.png`)
@@ -980,10 +993,12 @@ try {
       const cancelsBeforeRefusal = await evalPage<number>(`window.__sentOrders.filter(o => o.order === "skills.draft" && o.action === "cancel").length`)
       await activate(make)
       await waitFor(`document.querySelector("[data-skill-draft][data-status=error]")`, "insufficient-evidence refusal rendered")
-      need(await evalPage<boolean>(`document.querySelector("[role=alert]")?.textContent?.includes(${JSON.stringify(INSUFFICIENT_MSG)})`), "Server insufficient-evidence message must be visible")
+      const refusal = 'document.querySelector("[data-skill-draft][data-status=error] .gk-plate.sd-notice[role=alert]")'
+      await waitFor(`(${refusal})?.getBoundingClientRect().height > 0 && getComputedStyle(${refusal}).visibility === "visible"`, "visible skill draft refusal")
+      assert.equal(await evalPage(`(${refusal}).textContent`), INSUFFICIENT_MSG, "Exact server insufficient-evidence message")
       need(!(await evalPage<boolean>(`Boolean(document.querySelector('textarea[name="skill-text"]'))`)), "Refused draft must not show editable textarea")
       need(!(await evalPage<boolean>(`Boolean([...document.querySelectorAll(".sd-footer button")].find(b => b.textContent?.includes("Accept and share")))`)), "Refused draft must not show Accept and share")
-      for (const [w, h, mobile] of [[390, 844, true], [1440, 900, false]] as const) {
+      for (const [w, h, mobile] of WIDTHS) {
         await setViewport(w, h, mobile)
         await checkLayout(`hero-insufficient ${w}px`, mobile)
         await shot(`hero-insufficient-${w}.png`)
