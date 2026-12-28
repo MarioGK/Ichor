@@ -34,6 +34,7 @@ const instrument = (firstRow: string) => `
   })
   initial.observe(document, {childList:true, subtree:true})
   window.starts = []
+  window.controlGaps = []
   window.returns = []
   window.lights = 0
   window.mounted = []
@@ -58,6 +59,14 @@ const instrument = (firstRow: string) => `
       starts.push({ id: box.dataset.name + "/" + box.dataset.questId, name: box.dataset.name || "",
         questId: box.dataset.questId || "", at: performance.now(), mountedAt: mountedAt.get(this.canvas),
         eligible: eligible(), still: !!box.dataset.still, words: box.querySelector('[role=status]')?.textContent })
+      // Mirror the two uninterrupted stretches with ordinary browser timers.
+      // The second includes q5's caption-only slot, so chain two wake-ups.
+      if (starts.length === 1 || starts.length === 4) {
+        const slots = starts.length === 1 ? 1 : 2
+        const from = performance.now()
+        const finish = () => { controlGaps[slots - 1] = performance.now() - from }
+        setTimeout(slots === 1 ? finish : () => setTimeout(finish, 700), 700)
+      }
       dispatchEvent(new Event("replay-draw"))
     }
     return clear.apply(this, args)
@@ -150,6 +159,8 @@ async function prepareSwitch(page: Page, focusOnly: boolean) {
     }
   }
 }
+
+class LateBrowserTimer extends Error {}
 
 async function run(page: Page, width: number, chat: boolean) {
   const baseAt = Date.now() - 60_000
@@ -338,6 +349,7 @@ async function run(page: Page, width: number, chat: boolean) {
     const intervals = [1, 4].filter(i => starts[i])
     const drawGaps = intervals.map(i => starts[i]!.at - starts[i - 1]!.at)
     const mountGaps = intervals.map(i => starts[i]!.mountedAt! - starts[i - 1]!.mountedAt!)
+    const controlGaps = await page.eval<number[]>("controlGaps")
 
     const summary = {
       width, surface, mode: capture ?? "assert",
@@ -345,7 +357,7 @@ async function run(page: Page, width: number, chat: boolean) {
       labels: captions.map(c => ({ questId: c.questId, label: c.label })),
       announcements: announcements.map(a => a.text),
       counts: { starts: starts.length, captions: captions.length, announcements: announcements.length },
-      starts, mountGapsMs: mountGaps.map(Math.round),
+      starts, mountGapsMs: mountGaps.map(Math.round), controlGapsMs: controlGaps.map(Math.round),
       distinctGapsMs: drawGaps.map(Math.round),
       editorBefore, editorAfter,
       historyBeforeQ1, historyAfterQ1,
@@ -388,10 +400,16 @@ async function run(page: Page, width: number, chat: boolean) {
         assert.ok(s.mountedAt !== undefined && s.at >= s.mountedAt && s.at - s.mountedAt < 350,
           label + " missing or late first frame " + JSON.stringify(s))
       }
+      let lateTimer: LateBrowserTimer | undefined
       for (const gaps of [mountGaps, drawGaps]) for (const [i, ms] of gaps.entries()) {
         const slots = i + 1
-        assert.ok(ms >= 620 * slots && ms <= 820 * slots, `${label} inter-quest cadence out of range: ${ms}ms`)
+        const control = controlGaps[i] ?? 0
+        const message = `${label} inter-quest cadence out of range: ${ms}ms, control ${control}ms`
+        if (ms > 820 * slots && control > 820 * slots && Math.abs(ms - control) <= 120) {
+          lateTimer = new LateBrowserTimer(message)
+        } else assert.ok(ms >= 620 * slots && ms <= 820 * slots, message)
       }
+      if (lateTimer) throw lateTimer
     }
 
     // Reduced-motion still mode check
@@ -464,5 +482,16 @@ async function run(page: Page, width: number, chat: boolean) {
 }
 
 for (const width of [1440, 360, 390]) {
-  for (const chat of [false, true]) await withPage(page => run(page, width, chat))
+  for (const chat of [false, true]) {
+    const measure = () => withPage(page => run(page, width, chat))
+    try {
+      await measure()
+    } catch (error) {
+      // A late control cannot establish cadence. Require a fresh run to
+      // pass the original wall-clock bounds, with no further retry.
+      if (!(error instanceof LateBrowserTimer)) throw error
+      console.warn(error.message, "Repeating this surface once in fresh Chromium")
+      await measure()
+    }
+  }
 }
