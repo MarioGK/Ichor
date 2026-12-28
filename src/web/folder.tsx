@@ -12,6 +12,7 @@ import folderCss from "./folder.css" with { type: "text" }
 import { holds, onFolder, order, useLiveSlice } from "./live.ts"
 import { GodFiles } from "./god-files.tsx"
 import { Markdown } from "./markdown.tsx"
+import { folderWorkspace, settingsReturn } from "./settings/origin.ts"
 import { where } from "./where.ts"
 import { clock, day, folderHref, go, Icon, parseRoute, short, Sure } from "./ui.tsx"
 
@@ -782,15 +783,22 @@ export function FolderPage({ path }: { path: string }) {
     : <SharedFolderPage path={path} />
 }
 
+function FolderBack() {
+  const back = settingsReturn("folder")
+  const label = back ? "Back to Settings" : "Back to the menu"
+  return <button type="button" className="icon-button back" aria-label={label} title={label} onClick={() => go(back ?? "menu")}>
+    <Icon name="back" />
+  </button>
+}
+
 function LocalGodFolder({ id }: { id: string }) {
   const { all, connected } = useLiveSlice(s => ({ all: s.project, connected: s.state === "open" }))
   const projects = all.filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))
-  const project = id ? projects.find(p => p.id === id) : projects[0]
+  const selected = id || folderWorkspace()
+  const project = selected === undefined ? projects[0] : projects.find(p => p.id === selected)
   return <>
     <header className="bar-top">
-      <button type="button" className="icon-button back" aria-label="Back to the menu" onClick={() => go("menu")}>
-        <Icon name="back" />
-      </button>
+      <FolderBack />
       <h1>God’s files</h1>
       <a className="button" href="#folder">Shared library</a>
     </header>
@@ -1399,9 +1407,7 @@ function SharedFolderPage({ path }: { path: string }) {
   if (isList) {
     return <>
       <header className="bar-top">
-        <button type="button" className="icon-button back" aria-label="Back to the menu" onClick={() => go("menu")}>
-          <Icon name="back" />
-        </button>
+        <FolderBack />
         <h1>Shared library</h1>
         <a className="button" href="#folder/local">God’s files</a>
       </header>
