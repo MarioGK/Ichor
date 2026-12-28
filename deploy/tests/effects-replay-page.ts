@@ -58,6 +58,7 @@ const instrument = (firstRow: string) => `
       starts.push({ id: box.dataset.name + "/" + box.dataset.questId, name: box.dataset.name || "",
         questId: box.dataset.questId || "", at: performance.now(), mountedAt: mountedAt.get(this.canvas),
         eligible: eligible(), still: !!box.dataset.still, words: box.querySelector('[role=status]')?.textContent })
+      dispatchEvent(new Event("replay-draw"))
     }
     return clear.apply(this, args)
   }
@@ -177,7 +178,22 @@ async function run(page: Page, width: number, chat: boolean) {
   const q2Events = [...initialEvents]
   const change = (n: number, state: Quest["state"], extra: Partial<Quest> = {}) =>
     live.change("quest", "q" + n, { state, ...extra })
-  const count = (n: number) => page.waitFor(`starts.length >= ${n}`, { interval: 15, label: label + " draw " + n })
+  // Keep CDP polling out of the measured 700 ms intervals.
+  const count = (n: number) => page.eval(`starts.length >= ${n} || new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Missing draw ${n}: " + JSON.stringify(starts))), 10000)
+    function drawn() {
+      if (starts.length < ${n}) return
+      removeEventListener("replay-draw", drawn)
+      clearTimeout(timer)
+      resolve(true)
+    }
+    addEventListener("replay-draw", drawn)
+  })`)
+  // A replay draws only on a visible target. The narrow board puts delivery
+  // tiles below running rows, and can regroup the rows while we are away.
+  const showBoardQuest = (n: number) => page.eval(`
+    document.querySelector('.gb-deck [data-quest="q${n}"]').scrollIntoView({block:"nearest",behavior:"instant"})
+  `)
   const quiet = async (n: number) => {
     await Bun.sleep(850)
     check(await page.eval<number>("starts.length") === n, label + " played while away")
@@ -270,6 +286,7 @@ async function run(page: Page, width: number, chat: boolean) {
     if (!chat) {
       await page.waitFor(`document.querySelector('[data-quest="q1"][data-state="working"]')?.textContent.includes("Already updated") &&
         !!document.querySelector('[data-quest="q2"][data-state="delivered"]')`, { timeout: 2500, label: "board updates before replay" })
+      await showBoardQuest(1)
     }
     await quiet(0)
     await snap("away")
@@ -279,16 +296,20 @@ async function run(page: Page, width: number, chat: boolean) {
     await snap("return-1")
 
     // Repeated blur/hide/show during drain
+    if (!chat) await showBoardQuest(2)
     await count(2)
     const windowBack = await blurWindow()
     change(1, "judging")
+    if (!chat) await showBoardQuest(3)
     await quiet(2)
     await resume(windowBack, 3)
     await snap("return-2")
 
     const tabAgain = await switchTab()
+    if (!chat) await showBoardQuest(4)
     await quiet(3)
     await resume(tabAgain, 4)
+    if (!chat) await showBoardQuest(1)
     await count(5)
     await page.waitFor(idle, { timeout: 12_000 })
 
@@ -378,6 +399,7 @@ async function run(page: Page, width: number, chat: boolean) {
     await motion(true)
     const reducedBack = await blurWindow()
     change(1, "working")
+    if (!chat) await showBoardQuest(1)
     await quiet(beforeStill)
     await resume(reducedBack, beforeStill + 1)
     const still = await page.eval<Start>(`starts[${beforeStill}]`)
@@ -404,17 +426,39 @@ async function run(page: Page, width: number, chat: boolean) {
       await page.eval(`
         dispatchEvent(new StorageEvent("storage",{key:"effects",newValue:JSON.stringify({strength:"strong",offered:true})}))
         const mask = document.createElement("style")
-        mask.textContent = '[data-quest="q4"], [data-news-quest="q4"] { display:none !important }'
+        mask.textContent = '[data-quest="q4"]:not([data-effect-caption]), [data-news-quest="q4"] { display:none !important }'
         document.head.append(mask)
       `)
       change(4, "working")
       await page.waitFor("__ichorEffects.status().queued === 1", { interval: 10, label: "foreground lookup" })
       await page.eval('Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false}); dispatchEvent(new Event("blur"))')
       await quiet(beforeStill + 1)
-      await resume(() => page.eval<void>('delete document.hasFocus; dispatchEvent(new Event("focus"))'), beforeStill + 2)
+      // A missing card gets a named notice, never a burst over unrelated work.
+      const index = await page.eval<number>("captions.length")
+      const returned = await page.eval<number>('delete document.hasFocus; dispatchEvent(new Event("focus")); returns.at(-1)')
+      const notice = await page.waitFor<CaptionLog>(`captions[${index}]`, { label: label + " missing-target notice" })
+      const latency = notice.at - returned
+      console.log(label, "missing-target notice (ms)", latency, notice)
+      assert.ok(latency >= 0 && latency < 350)
+      assert.deepEqual([notice.questId, notice.moment, notice.label], ["q4", "back", "Working"])
+      assert.ok(notice.text.includes("#4") && notice.text.includes("Quest 4"))
+      assert.ok(await page.eval('document.querySelector("[data-effect-caption][data-quest=q4]")?.checkVisibility()'))
+      await Bun.sleep(850)
+      assert.ok(await page.eval(`starts.length === ${beforeStill + 1} && mounted.length === ${beforeStill + 1} && ${idle}`), label + " offscreen burst")
+      assert.equal(await page.eval("captions.length"), index + 1)
+      assert.ok(await page.eval("!__ichorEffects.met().moments.back.hidden && __ichorEffects.met().moments.back.away === 1"))
+
+      // Restore the target and require a real first frame on the next return.
+      const back = await blurWindow()
+      await page.eval("mask.remove()")
+      change(4, "judging")
+      change(4, "working")
+      await centerReview()
+      await quiet(beforeStill + 1)
+      await resume(back, beforeStill + 2)
       await page.waitFor(idle)
       assert.deepEqual(await page.eval(`starts.slice(${beforeStill + 1}).map(s => s.id)`), ["back/q4"])
-      assert.ok(await page.eval("!__ichorEffects.met().moments.back.hidden && !__ichorEffects.met().moments.back.away"))
+      assert.ok(await page.eval("!__ichorEffects.met().moments.back.hidden && __ichorEffects.met().moments.back.away === 1"))
     }
   } finally { live.close() }
 }
