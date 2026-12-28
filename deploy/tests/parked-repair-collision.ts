@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process"
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import type { Kept, KeptTask } from "../../src/engine/kept.ts"
 import type { WorkerStart } from "../../src/engine/worker-start.ts"
+import { seedActivity } from "./historical-collision.ts"
 import { fakeTs } from "../fake-ts.ts"
 
 const phase = process.argv[2]
@@ -206,12 +207,8 @@ cat <<'JSON'
     CREATE TABLE projection_projects(project_id,workspace_root,deleted_at,archived_at);
     CREATE TABLE ${T}threads(project_id,thread_id,title,created_at,updated_at,deleted_at,archived_at,payload_json);
     CREATE TABLE orchestration_v2_thread_launch_workflows(thread_id,project_id,title,branch,worktree_path,status);
-    CREATE TABLE ${T}runs(thread_id,status,run_id,ordinal,requested_at,completed_at,payload_json);
-    CREATE TABLE ${T}run_attempts(thread_id,run_id,attempt_ordinal,status,payload_json);
     CREATE TABLE ${T}runtime_requests(thread_id,kind,status,payload_json);
-    CREATE TABLE ${T}provider_threads(thread_id,status,payload_json);
     CREATE TABLE ${T}messages(thread_id,message_id,run_id,role,streaming,created_at,updated_at,payload_json);
-    CREATE TABLE ${T}turn_items(thread_id,run_id,ordinal,status,payload_json);
     CREATE TABLE ${T}thread_item_counts(thread_id,item_count);
     CREATE TABLE orchestration_v2_effect_outbox(thread_id,status,effect_type,payload_json);
     CREATE TABLE pending_settle_scripts(thread_id,settled_at);
@@ -228,8 +225,7 @@ cat <<'JSON'
     db.run(`INSERT INTO ${T}threads VALUES (?,?,?,?,?,NULL,NULL,?)`,
       [projectId, threadId, title, createdAt, updatedAt, JSON.stringify(payload)])
     db.run(`INSERT INTO ${T}thread_item_counts VALUES (?,?)`, [threadId, itemCount])
-    for (let i = 1; i <= itemCount; i++)
-      db.run(`INSERT INTO ${T}turn_items VALUES (?,?,?,'completed','{}')`, [threadId, row.latestRunId, i])
+
     for (const msg of messages.slice(0, threadId === old ? 3 : 2)) {
       const copy = threadId === old ? msg : { ...msg, id: threadId + msg.id, threadId, runId: null, createdAt, updatedAt }
       db.run(`INSERT INTO ${T}messages VALUES (?,?,?,?,0,?,?,?)`,
@@ -237,10 +233,9 @@ cat <<'JSON'
     }
   }
   const requested = "2026-12-26T05:41:06.164Z", ended = "2026-12-26T05:42:03.342Z"
-  db.run(`INSERT INTO ${T}runs VALUES (?,'completed',?,1,?,?,?)`, [old, latestRunId, requested, ended,
-    JSON.stringify({ id: latestRunId, threadId: old, ordinal: 1, status: "completed", requestedAt: requested, completedAt: ended })])
-  db.run(`INSERT INTO ${T}run_attempts VALUES (?,?,1,'completed','{}')`, [old, latestRunId])
-  db.run(`INSERT INTO ${T}provider_threads VALUES (?,'idle',?)`, [old, JSON.stringify({ status: "idle", pendingBackgroundTasks: [] })])
+  seedActivity(db, old, latestRunId, requested, ended)
+  for (const h of hidden) for (let i = 1; i <= h.itemCount; i++)
+    db.run(`INSERT INTO ${T}turn_items(thread_id,ordinal,status) VALUES (?,?,'completed')`, [h.threadId, i])
   for (let i = 0; i < 2; i++) db.run("INSERT INTO orchestration_v2_effect_outbox VALUES (?,'succeeded','turn','{}')", [old])
   db.close()
 
