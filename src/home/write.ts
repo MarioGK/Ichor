@@ -141,7 +141,8 @@ export async function saveSkill(
   files: readonly SkillInputFile[],
   why: string,
   who = "the owner",
-): Promise<{ ok: true; commit: string } | { ok: false; error: string; secret?: boolean }> {
+  publication?: { token: string; checkOnly: boolean },
+): Promise<{ ok: true; commit: string } | { ok: false; error: string; secret?: boolean; unpublished?: boolean }> {
   const url = resetIfUrlChanged()
   if (!url) return { ok: false, error: "The God's folder is turned off." }
   if (typeof name !== "string" || !SLUG.test(name)) {
@@ -178,7 +179,7 @@ export async function saveSkill(
 
   prepared.sort((a, b) => (a.fullPath < b.fullPath ? -1 : a.fullPath > b.fullPath ? 1 : 0))
   const manifest = prepared.map(f => `${f.exec ? "755" : "644"}|${f.fullPath}|${Buffer.from(f.data).toString("base64")}`).join("\n") + "\n"
-  const saveId = `take-skill-${newId()}`
+  const saveId = `take-skill-${publication?.token ?? newId()}`
 
   return serialized(async () => {
     for (let attempt = 0; attempt < MAX_SAVE_RETRIES; attempt++) {
@@ -193,6 +194,8 @@ export async function saveSkill(
         {
           SAVE_ID: saveId,
           SKILL_NAME: name,
+          REVIEWED: publication ? "1" : "0",
+          CHECK_ONLY: publication?.checkOnly ? "1" : "0",
           EXPECT_HEAD: expectHead,
           WHY: sanitizeWhy(why),
           GIT_AUTHOR_NAME: sanitizeWho(who),
@@ -200,12 +203,14 @@ export async function saveSkill(
           GIT_COMMITTER_NAME: "Ichor",
           GIT_COMMITTER_EMAIL: "ichor@localhost",
         },
-        { fetch: false, input: manifest, ms: 120_000 },
+        { fetch: false, input: publication?.checkOnly ? "" : manifest, ms: 120_000 },
       )
       if (!res.ready || res.offline) {
         return { ok: false, error: `Cannot save while offline: ${res.offline ?? (res.err || "Could not reach the folder.")}` }
       }
-      if (/^@exists$/m.test(res.out)) return { ok: false, error: "A skill with this name is already in the library." }
+      if (/^@converted$/m.test(res.out)) return { ok: false, unpublished: true, error: "Git changed the reviewed file." }
+      if (/^@absent$/m.test(res.out)) return { ok: false, unpublished: true, error: "The skill was not published." }
+      if (/^@exists$/m.test(res.out)) return { ok: false, unpublished: true, error: "A skill with this name is already in the library." }
       const sym = /^@symlink (.+)$/m.exec(res.out)?.[1]
       if (sym) return { ok: false, error: `Refused: ${sym} is a symlink.` }
       const pushed = /^@(?:pushed|already|noop) ([0-9a-f]{40,64})?$/m.exec(res.out)

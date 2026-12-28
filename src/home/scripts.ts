@@ -360,6 +360,10 @@ if [ "$EMPTY" = "0" ]; then
     exit 0
   fi
 fi
+if [ "$CHECK_ONLY" = "1" ]; then
+  echo "@absent"
+  exit 0
+fi
 cur_head="\${REMOTE_HEAD:-EMPTY}"
 if [ "$cur_head" != "$EXPECT_HEAD" ]; then
   echo "@retry"
@@ -396,6 +400,11 @@ while IFS='|' read -r mode path b64; do
     chmod 0644 "$path"
     git add -- "$path"
     git update-index --chmod=-x -- "$path"
+  fi
+  # Refuse a Git clean filter or line-ending conversion that changes the review.
+  if [ "$REVIEWED" = "1" ] && [ "$(git rev-parse ":$path")" != "$(git hash-object --no-filters -- "$path")" ]; then
+    echo "@converted"
+    exit 0
   fi
 done
 if git diff --cached --quiet; then

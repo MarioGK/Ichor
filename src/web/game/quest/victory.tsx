@@ -1,5 +1,5 @@
 /** Live Victory Mode layout for a delivered quest. */
-import type { ReactNode, RefObject } from "react"
+import { useEffect, useState, type ReactNode, type RefObject } from "react"
 import type { QuestEta, QuestStep, Status } from "../../../status.ts"
 import type { Project, Quest, Task, User } from "../../../types.ts"
 import { CiteGoneBanner, questCiteAttr, type CiteOpenRequest, type CiteTarget } from "../../cite.tsx"
@@ -13,6 +13,7 @@ import type { TaskChangeCount } from "../../tasks.tsx"
 import { folderHref, questPath, WorkspaceLogo } from "../../ui.tsx"
 import { VictoryHero, type FightCiteOpen, type TryTarget } from "../fight.tsx"
 import { Button, Glyph, KeysHelp, Plate, Tag, TipAnnouncer, ToastStack } from "../kit.tsx"
+import { later } from "../later.tsx"
 import { QuestionCard } from "../question.tsx"
 import { QuestTemplateOpen } from "../quest-template.tsx"
 import { TakeBack } from "../takeback.tsx"
@@ -25,6 +26,8 @@ import { QuestPriorityLine } from "./priority.tsx"
 import { QuietDevLine, type DevChip } from "./pulse.tsx"
 import { QuestAdditionsList, StepBreakdown } from "./shared.tsx"
 import { QuestSummary } from "./summary.tsx"
+
+const SkillDraftEditor = later(async () => (await import("../skill-draft.tsx")).SkillDraftEditor, "div")
 import { QuestWatchButton, QuestWatchNotice, type QuestWatchController } from "./watch.tsx"
 
 export function QuestVictoryView({
@@ -50,6 +53,7 @@ export function QuestVictoryView({
   locked,
   guest,
   canAct,
+  canMakeSkill,
   citeDisabled,
   fightCiteOpen,
   flashed,
@@ -112,6 +116,7 @@ export function QuestVictoryView({
   locked?: boolean
   guest?: boolean
   canAct: boolean
+  canMakeSkill?: boolean
   citeDisabled: boolean
   fightCiteOpen?: FightCiteOpen
   flashed?: string
@@ -152,6 +157,9 @@ export function QuestVictoryView({
   onTry: (t: TryTarget) => void
   watch: QuestWatchController
 }) {
+  const [skillDraftOpen, setSkillDraftOpen] = useState(false)
+  useEffect(() => { setSkillDraftOpen(false) }, [q.id])
+
   return (
     <main
       ref={mainRef}
@@ -258,6 +266,14 @@ export function QuestVictoryView({
           <QuestTemplateOpen key={`tpl:${q.id}`} q={q} project={project} me={me} guest={guest} locked={locked} connected={connected} />
           <TakeBack key={q.id} q={q} live={!!project?.live} canAct={canAct} tell={tell} />
 
+          {canMakeSkill && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-2)" }}>
+              <Button kind="quiet" size="sm" data-make-skill="" icon={<Glyph name="file" size={14} />} aria-haspopup="dialog" aria-expanded={skillDraftOpen} onClick={() => setSkillDraftOpen(true)}>
+                Make skill
+              </Button>
+            </div>
+          )}
+
           {/* Victory mode returns early without QuestOrders, so additions render once here. */}
           {!guest && <QuestAdditionsList additions={additions} />}
 
@@ -343,6 +359,14 @@ export function QuestVictoryView({
       <TipAnnouncer />
       <ToastStack />
       <KeysHelp />
+      {canMakeSkill && skillDraftOpen && (
+        <SkillDraftEditor
+          key={q.id}
+          source={{ kind: "quest", id: q.id }}
+          open={skillDraftOpen}
+          onClose={() => setSkillDraftOpen(false)}
+        />
+      )}
     </main>
   )
 }

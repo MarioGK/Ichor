@@ -155,6 +155,7 @@ The [Plan first review acknowledgement](capabilities.md#order.brainstorm.reviewe
 | `server.gone` | owner |  |  |
 | `server.quiet` | owner |  |  |
 | `skills.accept` | owner |  |  |
+| `skills.draft` | owner |  |  |
 | `skills.gateway` | owner |  |  |
 | `skills.list` | owner |  |  |
 | `skills.look` | owner |  |  |

@@ -60,6 +60,14 @@ Edits, retries and restarts preserve the recorded times. Replaying a message add
 
 [Attribution](../../src/quest-attribution.ts) follows your existing permissions. [Details](../../src/web/game/quest/attribution.tsx) omits entries when evidence is missing or private to someone else. Ichor never guesses who acted on an older quest. See the [record checks](../../deploy/tests/quest-attribution.ts), [access checks](../../deploy/tests/quest-attribution-access.ts) and [page checks](../../deploy/tests/quest-attribution-page.ts).
 
+## Reuse a delivered method
+
+Once a quest reaches `delivered`, the global owner can choose **Make skill** on its delivery page in an unarchived workspace. Project Owners cannot use this action. Compare the suggested steps and checks with **Proof**. A delivered review establishes what was examined, without implying that a change shipped.
+
+**Save draft** keeps edits private. **Cancel** shares nothing. Reopen **Make skill** on the same quest to resume the saved version or check an interrupted acceptance. Only **Accept and share** adds the exact reviewed revision to the library for owned and rented workers. The quest’s delivery status, history and proof stay intact.
+
+See [review and conflict recovery](automation.md#make-a-skill-from-a-delivered-quest), the [draft editor](../../src/web/game/skill-draft.tsx) and [browser checks](../../deploy/tests/skill-draft-page.ts).
+
 ## Reuse a delivered quest
 
 Open a [delivered quest](../../src/web/game/quest/victory.tsx) in **History** and choose **Use as template**. You need access to the source and permission to plan in its active workspace. If the quest is still running, stopped or unavailable, start a new wish with **Plan first** instead.
