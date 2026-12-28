@@ -136,8 +136,11 @@ const observe = String.raw`
     const row=boardRow(id)
     const scene=scenes().find(e=>e.dataset.questId===id&&e.dataset.impact==="3")
     const canvas=scene?.querySelector("canvas.impact-overlay")
-    const b=box(row)
-    if(!b||row.dataset.state!=="judging"||!box(canvas))return 0
+    return row?.dataset.state==="judging"?inkOn(row,canvas):0
+  }
+  window.inkOn=(target,canvas)=>{
+    const b=box(target)
+    if(!b||!box(canvas))return 0
     const r=canvas.getBoundingClientRect(),sx=canvas.width/r.width,sy=canvas.height/r.height
     const x=Math.max(b.x,r.left),y=Math.max(b.y,r.top)
     const w=Math.floor((Math.min(b.x+b.w,r.right)-x)*sx),h=Math.floor((Math.min(b.y+b.h,r.bottom)-y)*sy)
@@ -296,8 +299,18 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
       .catch(() => check(false, "no visible named reaction for " + id))
     const early = x.create ? await frame(id) : undefined
     const counter = x.create ? await shot("counter") : undefined
-    if (baseline || !scene) await Bun.sleep(x.create ? 285 : 225)
-    const hit = await frame(id, boardReview)
+    // Waiting paints only four small bars. Sample the card while those pixels
+    // are present, without adding a host-side delay after observing the overlay.
+    const waiting = !baseline && name === "waiting"
+    if (!waiting && (baseline || !scene)) await Bun.sleep(x.create ? 285 : 225)
+    const hit = waiting ? await page.waitFor<Frame>(`(() => {
+      const target=findVisible('.gq-page[data-quest="${id}"][data-reaction="waiting"]')
+      const canvas=overlays().find(e=>e.dataset.reactionKind==="waiting"&&!e.dataset.reactionNotice)
+      const ink=inkOn(target,canvas)
+      return ink>20 && {...snapshot("${id}",false),waitingInk:ink}
+    })()`, { timeout: 6500, interval: 35, label: log.step + " painted Waiting bars on quest detail" })
+      .catch(error => { check(false, String(error)); return frame(id) })
+      : await frame(id, boardReview)
     const during = await shot("during")
     if (name === "chat-return") {
       check(await page.eval('document.activeElement===editor && editor.value==="Keep this draft" && editor.selectionStart===5 && editor.selectionEnd===9'), "lost chat draft, focus or selection")
