@@ -1163,18 +1163,11 @@ export class WebKitBrowser {
     })
     try {
       const b = new WebKitBrowser(proc, stop)
-      let timer: ReturnType<typeof setTimeout> | undefined
-      try {
-        await Promise.race([
-          b.send("Playwright.enable"),
-          exited.then(() => { throw new Error("WebKit exited during startup") }),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error("WebKit startup timeout")), 15_000)
-          }),
-        ])
-      } finally {
-        clearTimeout(timer)
-      }
+      // send already bounds the inspector handshake by WEBKIT_TIMEOUT, including cold starts.
+      await Promise.race([
+        b.send("Playwright.enable"),
+        exited.then(() => { throw new Error("WebKit exited during startup") }),
+      ])
       return b
     } catch (error) {
       await stop()

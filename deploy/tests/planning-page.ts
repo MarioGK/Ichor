@@ -252,7 +252,12 @@ try {
       await shot("projects")
       await click(page, ".brainstorm summary", "Saved plans")
       await click(page, ".brainstorm button", "Make Ichor faster")
-      await wait(page, '!!document.querySelector(".brain-round [data-recommend]")')
+      // Both the original planner and adaptive choices must visibly mark the right answer.
+      await wait(page, `(() => {
+        const marked = [...document.querySelectorAll(".brain-round button")]
+          .filter(button => button.getClientRects().length && /Recommended|Suggested/i.test(button.innerText))
+        return marked.length === 1 && /Measure first/i.test(marked[0].innerText)
+      })()`)
       await shot("challenge")
       await openSaved(page, "Better reconnects")
       await wait(page, '!!document.querySelector(".brain-start button")')
