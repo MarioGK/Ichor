@@ -70,7 +70,8 @@ export function threadFixture() {
             const x = r.x + r.width / 2, y = r.y + r.height / 2
             return { x, y, height: r.height, reachable: el.contains(document.elementFromPoint(x, y)) }
           })()`)
-          assert.ok(reachable && height >= 44, `${selector} at ${width}px is ${height}px high and reachable=${reachable} (${x}, ${y})`)
+          // DOMRect subtracts fractional transformed edges, even on a 44px button.
+          assert.ok(reachable && height + 0.001 >= 44, `${selector} at ${width}px is ${height}px high and reachable=${reachable} (${x}, ${y})`)
           if (mobile) {
             await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
             await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
