@@ -5,6 +5,7 @@ import { tellShape } from "../shapes.ts"
 import { validSource, validTurn } from "./targets.ts"
 import { previousScope, todoScope } from "./todo-review.ts"
 import { TranscriptUnavailable } from "../transcript-unavailable.ts"
+import { MAX_FILES } from "../files.ts"
 import { canRun } from "../catalog.ts"
 import { clearGodWait, recordGodWait } from "../god-waits.ts"
 import { placeGod, staysAt } from "../gods-home.ts"
@@ -144,6 +145,11 @@ async function buildCarry(
   allClosed: boolean,
   noteGuard: TurnDone | undefined,
 ): Promise<TurnCarry | undefined> {
+  const recovery = allNotes.flatMap(m => {
+    if (!m.coverage || m.note !== "open") return []
+    const items = m.coverage.items.map(i => [i.key, i.state, i.quote])
+    return [`Resume only unresolved outcomes for ${m.id}. Preserve keys, skip created/reused items, check omitted source material. No other actions. Data: ${JSON.stringify({ items, remaining: m.coverage.remaining })}`]
+  })
   if (carriedTurn) {
     const doneText = formatTurnDone(carriedTurn.done)
     const refusedList = carriedTurn.refused.map(r => ({ path: r.path, error: r.error }))
@@ -161,13 +167,11 @@ async function buildCarry(
       ...(carriedTurn.saveStopped && { saveStopped: true }),
       ...(fixableSave && { fixableSave: true }),
       ...(allClosed && { allClosed: true }),
-      ...(carriedTurn.follow?.kind === "near" && { near: carriedTurn.follow.what }),
+      near: [...recovery, ...(carriedTurn.follow?.kind === "near" ? carriedTurn.follow.what : [])],
     }
   }
-  if (noteGuard) {
-    const doneText = formatTurnDone(noteGuard)
-    if (doneText) return { done: doneText }
-  }
+  const done = noteGuard && formatTurnDone(noteGuard)
+  if (done || recovery.length) return { done, near: recovery }
   return undefined
 }
 
@@ -245,13 +249,18 @@ export async function starting(p: Kept, snapshot: Project) {
     let size = 0
     if (first.soundUnknown) {
       notes = open.filter(m => m.soundUnknown === first.soundUnknown && noteLane(m) === lane)
-    } else if (first.wake || first.todo) {
+    } else if (first.wake || first.todo || first.coverage) {
       notes = [first]
     } else {
       notes = []
+      const selectedMedia = new Set<string>()
       for (const m of [first, ...open.filter(m => m !== first && noteLane(m) === lane && !heldTranscript(m) && !m.soundUnknown)]) {
+        if (m.coverage) continue
         const len = formatNote(p, m).length + 1
         if (notes.length && size + len >= NOTES_CHARS) continue
+        const added = noteMedia(p, [m]).filter(id => !selectedMedia.has(id))
+        if (notes.length && selectedMedia.size + added.length > MAX_FILES) continue
+        for (const id of added) selectedMedia.add(id)
         size += len
         notes.push(m)
       }
@@ -263,7 +272,7 @@ export async function starting(p: Kept, snapshot: Project) {
 
   const theirs = ofMembers(allNotes)
   const ids = notes.map(m => m.id), media = noteMedia(p, notes)
-  const noteText = notes.map(m => m.text.slice(0, 8_000)).filter(Boolean).join("\n")
+  const noteText = notes.map(m => m.text).filter(Boolean).join("\n")
   const forceWords = notes.some(m => !!(get("message", m.id) as Note | undefined)?.soundFailed || !!m.soundFailed)
   const wakeNote = notes.length === 1 && notes[0]!.wake ? notes[0]! : undefined
   const lineAtStart = freshId(p)
@@ -420,7 +429,7 @@ export async function starting(p: Kept, snapshot: Project) {
         const cur = project(p.id)
         if (!cur || cur.archived) throw new Archived()
         const [brought, folder, wakeDir] = await Promise.all([
-          media.length ? bringWithSound(server, media, { project: cur.id, model: old.model, noteText, forceWords }) : Promise.resolve(undefined),
+          media.length ? bringWithSound(server, media, { project: cur.id, model: old.model, noteText, forceWords, completeSources: true }) : Promise.resolve(undefined),
           folderFor(cur, theirs, !!wakeNote),
           wakeNote ? writeWakeFiles(server, cur, wakeNote) : Promise.resolve(undefined),
         ])
@@ -536,7 +545,7 @@ export async function starting(p: Kept, snapshot: Project) {
   }
   try {
     const [brought, folder, wakeDir] = await Promise.all([
-      media.length ? bringWithSound(s, media, { project: p.id, model: chosen.model, noteText, forceWords }).catch(e => {
+      media.length ? bringWithSound(s, media, { project: p.id, model: chosen.model, noteText, forceWords, completeSources: true }).catch(e => {
         if (e instanceof TranscriptUnavailable) return e
         throw e
       }) : Promise.resolve(undefined),

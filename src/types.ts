@@ -218,7 +218,7 @@ export type FollowUp =
   | { kind: "near"; what: string[] }
 
 /** A quest that Ichor held back once, because it looks like one that is open. */
-export type Held = Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; small?: boolean; wished?: number; near: number; nearId?: string; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
+export type Held = Pick<Quest, "priority" | "priorityReason" | "sourceItems"> & { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; small?: boolean; wished?: number; near: number; nearId?: string; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
 
 export type PendingFollow = {
   follow: FollowUp
@@ -402,6 +402,13 @@ export type SavedFile = {
 export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
+  /** Source-local checkpoint. Never projected to members or used as authority. */
+  coverage?: {
+    items: Array<{ key: string; quote: string; state: "created" | "reused" | "pending" | "refused"; questId?: string; reason?: string }>
+    remaining: string[]
+    unlisted?: string[]
+    started: number
+  }
   routineModel?: string
   /** Actual request for this attempt, independent of a saved choice or confirmation. */
   routineRequestedModel?: string
@@ -1031,6 +1038,8 @@ export type Quest = {
   agents?: AgentRun[]
   /** Files that it changes, to notice when two quests touch the same. */
   files?: string[]
+  /** Stable outcome identities within each originating note. */
+  sourceItems?: Array<{ note: string; key: string }>
   /** The notes that it was made from. */
   notes?: string[]
   learned?: { memory: string[]; skills: { name: string; text: string }[] }

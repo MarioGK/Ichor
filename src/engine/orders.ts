@@ -57,7 +57,7 @@ function decisionEvent(decision?: QuestDecision): Event[] {
   return decision ? [{ what: "decision", decision }] : []
 }
 
-export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; repairFor?: Quest["repairFor"]; small?: boolean; wished?: number; [followUpDecision]?: QuestDecision },
+export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason" | "sourceItems"> & { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; repairFor?: Quest["repairFor"]; small?: boolean; wished?: number; [followUpDecision]?: QuestDecision },
   creatorOrStage?: string | { id: string; release: string; reviewOnly?: boolean }): Quest {
   const creator = typeof creatorOrStage === "string" ? creatorOrStage : undefined
   const staged = typeof creatorOrStage === "object" ? creatorOrStage : undefined
@@ -75,6 +75,7 @@ export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> &
     id, n, project: p.id,
     ...(staged && { planHold: staged.release, reviewOnly: staged.reviewOnly || undefined }),
     ...requesterRoutes(p.id, x.notes),
+    ...(x.sourceItems?.length && { sourceItems: x.sourceItems }),
     ...(!x.part && { posting: { notes: x.notes?.length ?? 0, ...(creator && get("user", creator) && { creator }) } }),
     ...(x.priority && { priority: x.priority, priorityReason: x.priorityReason }),
     ...(x.campaign && { campaign: x.campaign }),

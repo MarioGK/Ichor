@@ -186,7 +186,8 @@ export function wish(p: Project, m: { id?: string; inferredSender?: boolean; pro
     ? { ...c, note: "(hidden)" } : c)
   const text = hidden
     ? "(hidden)"
-    : hide(m.text).trim().slice(0, 20_000)
+    : hide(m.text).trim()
+  if (text.length > 20_000) throw new Error("A wish can contain up to 20,000 characters. Send the full request as a file or split it into messages.")
   const id = m.id ?? newId()
   const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message, m.re?.quest, m.about, m.questChat)
   const routine = m.habit && get("habit", m.habit)
@@ -226,7 +227,11 @@ function clarifyLostReply(p: Project, m: Note) {
 
 // A crash can leave several campaign parts saved before the note closes.
 function closeLinked(m: Note) {
+  if (m.coverage) return false
   const [first, ...rest] = all("quest").filter(q => q.project === m.project && q.notes?.includes(m.id))
+  // A saved item proves only its own write. A retry still has to reconcile
+  // the rest of this open request before either closing it or falling back.
+  if (first && [first, ...rest].some(q => q.sourceItems?.some(s => s.note === m.id))) return true
   const revised = m.about && get("quest", m.about)
   if (revised && revised.project === m.project && !rest.length && (!first || first.id === revised.id)
     && revised.better?.some(b => b.notes?.includes(m.id))) {

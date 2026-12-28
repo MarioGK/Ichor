@@ -92,7 +92,7 @@ await scenario("campaign: repeated answer and restart between read and answer ma
     `Repeating with alike title created duplicate quests: ${c.store.all("quest").filter(q => q.project === p.id).map(q => q.title).join(", ")}`)
 
   // Partial crash recovery: quest 1 already posted from note2; re-applying [part1, part2] posts ONLY part 2 with same campaign id & mapped after.
-  const note2 = god.wish(curP, { text: "Second split wish.", by: owner.id })
+  const note2 = god.wish(curP, { text: "Fetch reports and render reports.", by: owner.id })
   const tag2 = note2.id.slice(-6)
   const existingCampId = c.store.newId()
   const part1 = c.post(curP, {

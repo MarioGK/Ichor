@@ -23,10 +23,10 @@ import { kindOfFile, view } from "./view.ts"
 import { isLateVoice, waitForWords } from "./voice.ts"
 import { voiceDeliveryFor } from "./voice-delivery.ts"
 import { requireAudioFormat } from "./required-audio.ts"
-import { AudioUnavailable, TranscriptUnavailable } from "./transcript-unavailable.ts"
+import { AudioUnavailable, SourceUnavailable, TranscriptUnavailable } from "./transcript-unavailable.ts"
 import { containsWords } from "./transcript.ts"
 
-const MAX_FILES = 10
+export const MAX_FILES = 10
 const MAX_CONCURRENT_FILES = 3
 const MEDIA_MOST = 100 * 1024 * 1024
 const EXCERPT_FILE_MAX = 1_500
@@ -264,6 +264,8 @@ function buildStreamInput(files: BundleFile[]): string {
 }
 
 export type BringFilesOptions = {
+  /** God must see all supplied sources before acting on a request. */
+  completeSources?: boolean
   run?: typeof run
   view?: typeof view
   viewOpts?: ReadableOptions
@@ -512,12 +514,18 @@ async function prepareAndCopyOne(
       rawText = zipList.map(e => `${e.path} (${e.size} bytes)${e.bad ? ` [skipped: ${e.bad}]` : ""}`).join("\n")
     }
 
+    if (opts?.completeSources && (!rawText.trim() || prepMissing.length || viewRes?.missing.length
+      || unpackRes && (!unpackRes.ok || unpackRes.overLimit || unpackRes.listTruncated || unpackRes.bad.length))) {
+      return { kind: "line", line: "- Incomplete file." }
+    }
     const hiddenFullText = rawText ? hide(rawText) : ""
     const plainUtf8 = (kind === "text" || kind === "code") && isUtf8(m.bytes)
     const textRel = hiddenFullText.trim().length > 0 && !plainUtf8 ? `${name}.readable.txt` : undefined
 
     // Build one atomic bundle containing the file, optional readable text, and optional unpacked zip files.
-    const bundle: BundleFile[] = [{ rel: name, bytes: m.bytes }]
+    const redacted = opts?.completeSources && hiddenFullText !== rawText
+    if (redacted && !plainUtf8) return { kind: "line", line: "- Cannot safely supply the original file." }
+    const bundle: BundleFile[] = [{ rel: name, bytes: redacted ? enc.encode(hiddenFullText) : m.bytes }]
     const seenRels = new Set<string>([name.toLowerCase()])
 
     if (textRel) {
@@ -548,6 +556,7 @@ async function prepareAndCopyOne(
       }
     }
 
+    if (opts?.completeSources && extraBad.length) return { kind: "line", line: "- Incomplete archive." }
     const copied = await copyBundle(s, id, bundle, runFn)
     if (!copied.ok) {
       return { kind: "line", line: `- ${name} could not be copied to you: ${copied.err}` }
@@ -934,11 +943,18 @@ export async function bringFilesWithSound(
 
   const validIds = (ids ?? []).filter(id => typeof id === "string" && /^[\w-]+$/.test(id))
   const chosen = validIds.slice(0, MAX_FILES)
+  if (opts.completeSources && chosen.length !== (ids?.length ?? 0)) {
+    throw new SourceUnavailable("Too many or invalid attachments.")
+  }
   if (mode === "audio" && chosen.length !== (ids?.length ?? 0)) {
     throw new AudioUnavailable("There are too many attachments or an attachment is invalid.")
   }
   const originals = mode === "audio" ? await requiredRecordings(s, chosen, opts) : undefined
   const prepared = await mapLimit(chosen, MAX_CONCURRENT_FILES, id => prepareAndCopyOne(s, id, opts, false))
+  if (opts.completeSources) {
+    const failed = prepared.findIndex(slot => slot.kind === "line" && !slot.copied)
+    if (failed >= 0) throw new SourceUnavailable(`Attachment ${failed + 1} could not be read or copied in full.`)
+  }
   if (originals && prepared.some((slot, i) => slot.kind === "sound" ? !originals.has(slot.sound.id) : originals.has(chosen[i]!))) {
     throw new AudioUnavailable("A recording could not be verified.")
   }
@@ -1018,6 +1034,7 @@ export async function bringFilesWithSound(
 
     for (let i = 0; i < prepared.length; i++) {
       const slot = prepared[i]!
+      if (opts.completeSources) lines.push(`Media ID: ${chosen[i]}`)
       if (slot.kind === "line") {
         lines.push(slot.line)
         continue
@@ -1049,6 +1066,9 @@ export async function bringFilesWithSound(
         }
         const formatted = formatSoundLine(slot.sound, way, why, inlineWords, alreadyInNote, transcriptPath)
         if (transcriptOnly && !formatted.hasWords) throw new TranscriptUnavailable()
+        if (opts.completeSources && way === "words" && !formatted.hasWords) {
+          throw new SourceUnavailable(`The transcript for attachment ${i + 1} could not be delivered in full.`)
+        }
         lines.push(formatted.line)
         wentOut.push({
           media: slot.sound.id,

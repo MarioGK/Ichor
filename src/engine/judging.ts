@@ -66,6 +66,18 @@ export function providerFailureDetail(l: Pick<t3.Look, "state" | "diagnostic" | 
   return safe || undefined
 }
 
+// Wish 1 is the goal. A verdict about the goal cannot stand in for an
+// observation on each of the source excerpts that follow it.
+export function groupedEvidence(raw: unknown, count: number) {
+  if (!Array.isArray(raw)) return false
+  const rows = raw.slice(0, FINDINGS_MAX)
+  for (let of = 2; of <= count + 1; of++) {
+    const matches = rows.filter(row => row?.of === of)
+    if (matches.length !== 1 || matches[0]?.there !== true || !flashObservation(clean(matches[0].saw, 1_000))) return false
+  }
+  return true
+}
+
 export function readAsked(raw: unknown, knownIds: Set<string>, wishes: ReturnType<typeof prompts.wishesOf> = []): Quest["asked"] {
   if (!Array.isArray(raw)) return undefined
   const out: NonNullable<Quest["asked"]> = []
@@ -403,6 +415,9 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   if (!applied.musts.length) {
     const observed = flash ? flashObservation : Boolean
     if (!evidence.some(observed) && !asked?.some(x => observed(x.saw))) return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
+    if (now.sourceItems && now.sourceItems.length > 1 && !groupedEvidence(a.asked, now.sourceItems.length)) {
+      return unusable(now, "judge", r, l, "The Angel must give an observation for each grouped outcome")
+    }
     // Flash can provide useful proof in evidence without filling out every optional field.
     if (!flash && hasLater && !askedUsable(a.asked, wishes)) return unusable(now, "judge", r, l, "The Angel gave no usable check of what was asked")
   }
