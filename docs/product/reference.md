@@ -48,11 +48,11 @@ In Routines and care, only the global owner can open [Standing policies](capabil
 | Ichor | Teach models `teach` | owner | Set which models handle different kinds of work. |
 | Ichor | Notifications `notifications` | all | What reaches you when Ichor is closed. |
 | Ichor | Servers `servers` | member | Your own machines, on which the agents work. |
+| Ichor | God’s folder `folder` | owner | Browse, edit and review each God’s files. |
 | Ichor | Look and sound `look` | all | How much moves, and what you hear. |
 | Ichor | Voice `voice` | owner | How dictation writes down what you say. |
 | Ichor | Rented machines `rent` | owner | Machines that Ichor rents when your own are full, and what they may cost. |
 | Ichor | GitHub `github` | member | How Ichor reaches your repositories. |
-| Ichor | God’s folder `folder` | owner | Browse, edit and review each God’s files. |
 | Ichor | About `about` | all | What is new, what Ichor can reach, and where your data is. |
 | Ichor | Archive `archive` | owner | Gods that rest. |
 | Workspace | Name and repository `general` | member | What this God is called, how it looks, and where its work goes. |
