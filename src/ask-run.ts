@@ -18,6 +18,7 @@ import {
   validCorrectionAuthority,
 } from "./answer-delivery.ts"
 import { repeatEvidence, sameEvidence } from "./answer-evidence.ts"
+import type { Selection } from "./engine/worker-start.ts"
 import type { TellPayload, voiceTurn } from "./engine/threads.ts"
 import { addedMedia } from "./quest-media.ts"
 import { canResumeReview } from "./angel-review.ts"
@@ -240,7 +241,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     target: AttendTarget,
     thread: string,
     patch: RunStamp,
-    extra?: { clearRetry?: boolean; clearShorter?: boolean },
+    extra?: { clearRetry?: boolean; clearShorter?: boolean; selection?: Selection },
   ): boolean {
     const q = get("quest", target.questId) as Q | undefined
     if (!q) return false
@@ -274,6 +275,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       if (extra?.clearRetry) {
         save("task", dropLegacyHad({
           ...t,
+          ...extra.selection,
           state: "running",
           run: nextRun,
           retryRun: undefined,
@@ -303,8 +305,8 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     })
   }
 
-  /** Keeper callback for sendBack — re-reads task & run from store and updates only stamp/heard/retry fields. */
-  const keepSendBack = (questId: string, taskId: string, thread: string, getHeard: () => number, onSaved?: (run: KeptRun) => void) => (stamp: KeptRun) => {
+  /** Save the retry selection with its new turn, preserving all other changes since dispatch. */
+  const keepSendBack = (questId: string, taskId: string, thread: string, getHeard: () => number, onSaved?: (run: KeptRun) => void, selection?: Selection) => (stamp: KeptRun) => {
     const saved = stampSlot(
       { who: "task", questId, taskId },
       thread,
@@ -317,7 +319,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         heard: getHeard(),
         toolAsking: undefined,
       },
-      { clearRetry: true },
+      { clearRetry: true, selection },
     )
     const task = get("task", taskId) as T | undefined
     if (task && task.quest !== questId) return
