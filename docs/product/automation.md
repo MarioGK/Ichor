@@ -69,6 +69,14 @@ The owner’s **God’s folder** keeps shared instructions, skills and saved pla
 
 Open a file, inspect history and save against its current revision. If another editor saved first, reload and reconcile both edits before saving. Keep credentials out of these files. Review proposed skills in **Skills**. A proposed change under `skills/` waits for owner acceptance. Saving a matching `SKILL.md` yourself accepts that revision when all accompanying files still match the previous acceptance or there are none. A waiting edit leaves the last accepted version in use. See [owner saves](../../src/orders/home.ts) and [sync tests](../../deploy/tests/skills.ts).
 
+### Review skills and check MCP
+
+Open **Skills** from the owner menu. The [inbox](../../src/web/game/skill-inventory.tsx) opens the latest proposal first. Compare **What changed** with **Full text** before accepting. If the proposal changes, use **Read latest** and check it again. The arrow skips to another decision. **Keep local** and **Leave unchanged** dismiss that copy only until you leave the page or the copy changes. They leave the library and workers untouched.
+
+Search by task, skill, worker or tool name. The [task groups](../../src/web/game/skill-shelf.ts) use skill names and descriptions. Choose **Skills** or **MCP** to narrow the results. Tap a skill to see worker copies, or open **Compare worker copies** below the inventory for the full comparison. **Look again** refreshes the skill scan.
+
+Opening the page or reconnecting [checks the T3 gateway](../../src/skill-gateway.ts) on enabled workers that have reported online. Sleeping rentals stay asleep. Tap the status or an MCP tile to see **Find project** and **List models** results by worker. **MCP ready** means both reads passed on every checked worker. It says nothing about other tools or model availability. After a failure, check the worker connection and use **Check again**. See the [gateway tests](../../deploy/tests/catalog.ts) and [browser checks](../../deploy/tests/skills-page.ts).
+
 ### Skills on every worker
 
 Every accepted shared skill syncs to all owned servers and Agent 37 workers. Earlier **Own servers only** choices no longer limit distribution. No new acceptance is needed. **Take into the library** also accepts the selected copy for all workers. Review skills for private details before accepting or saving them. [Local files](../../src/home/local.ts), workspace instructions and detected secrets stay out of skill delivery. Workspace membership and [worker placement](fleet.md#rented-machines) are unchanged.
@@ -79,6 +87,6 @@ Removing a skill from the shared library withdraws intact managed copies. Local 
 
 Check the server dot in **Skills** for the verified disk copy. Codex and OpenCode can discover `~/.agents/skills` when they start. Claude and Gemini have links to that same copy. The [rental regression](../../deploy/tests/skill-rental-sync.ts) checks [delivery](../../src/skills.ts) and runs the [client probe](../../deploy/skill-discovery.ts) against the delivered files. Run `bun deploy/skill-discovery.ts` on an already awake worker for an isolated discovery check without a model call. An unavailable client remains unverified.
 
-In [Skills](../../src/web/skills.tsx), the dots follow the same server order for every skill. [Hover, focus or tap a dot](../../deploy/tests/skills-page.ts) for the server name, skill status and any reason or maintainer. A sleeping, starting, off or offline server stays quiet. [Scan errors](../../deploy/tests/skills-away.ts) still appear above the list. If an unavailable server leaves some copies unchecked, the group with no reported problems reads **No known differences**. Fully checked matches read **Same everywhere**.
+In [Compare worker copies](../../src/web/skills.tsx), the dots follow the same server order for every skill. [Hover, focus or tap a dot](../../deploy/tests/skills-page.ts) for the server name, skill status and any reason or maintainer. A sleeping, starting, off or offline server stays quiet. [Scan errors](../../deploy/tests/skills-away.ts) still appear above the list. If an unavailable server leaves some copies unchecked, the group with no reported problems reads **No known differences**. Fully checked matches read **Same everywhere**.
 
 See [routine dispatch](../../src/habits.ts), [schedules](../../src/schedules.ts), [learning inputs](../../src/lessons.ts), [local Git](../../src/home/local.ts), [skill distribution](../../src/skills.ts) and [routine tests](../../deploy/tests/habits.ts).

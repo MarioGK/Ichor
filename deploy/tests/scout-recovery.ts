@@ -60,6 +60,7 @@ try {
   assert.equal(read().workerStart, undefined)
   assert.equal(read().workerRepairs?.count, 1)
   assert.equal(read().tries, 0)
+  assert.equal(read().workerRepairs?.scoutQueuedAt, now)
   assert.equal(get("task", done.id), done)
   assert.equal(calls, 2)
   console.log("Two independent checks released one missing scout, retaining completed work and tries.")

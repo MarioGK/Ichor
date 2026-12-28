@@ -49,6 +49,29 @@ try {
   assert.equal(pending.size, 0)
   assert.equal(conns.size, 1)
   console.log("An unacknowledged complete send stayed protected without another command.")
+  const connection = conns.get(id)!
+  connection.updating = true
+  const deferred = await runOnAgent(server, "true", {}, "", 15)
+  assert.ok(deferred?.notStarted && !deferred.lost)
+  assert.equal(sent, 3)
+  assert.equal(pending.size, 0)
+  connection.updating = false
+  const interrupted = runOnAgent(server, "true", {}, "x".repeat(500_000), 1000)
+  assert.equal([...pending.values()][0]?.sentAll, false)
+  replace()
+  conns.get(id)!.updating = true
+  const declined = await interrupted
+  assert.ok(declined?.notStarted && !declined.lost)
+  assert.equal(sent, 4)
+  assert.equal(pending.size, 0)
+  console.log("A drain before the first send or before an incomplete retry returned an explicit non-start.")
+  conns.delete(id)
+  const { run } = await import("../../src/servers.ts")
+  assert.equal((await run(server, "true")).notStarted, true)
+  save("server", { ...server, rented: { ...server.rented!, state: "asleep" } })
+  assert.equal((await run(server, "true")).notStarted, true)
+  assert.equal(sent, 4)
+  console.log("An offline agent-only worker and sleeping rental sent no command.")
   stop()
 } finally {
   rmSync(home, { recursive: true, force: true })
