@@ -1,7 +1,10 @@
 /** Orders of the page: quest. */
 import { allow } from "../allow.ts"
-import { no, text, one, opt, model, quest, WHAT } from "../asked.ts"
+import { id, no, text, one, opt, model, quest, WHAT } from "../asked.ts"
 import type { Me } from "../auth.ts"
+import { tasksOf, type Kept, type KeptTask } from "../engine/kept.ts"
+import { planWait, staging, stagingMessage } from "../engine/plan-release.ts"
+import { retryPreview } from "../engine/retry-preview.ts"
 import { decisionActor } from "../engine/decision-actor.ts"
 import { approveMissingVerdict } from "../engine/no-verdict.ts"
 import { putProjectFirst } from "../engine/project-first.ts"
@@ -11,30 +14,49 @@ import type { QuestDecision } from "../quest-decision.ts"
 import { act, setQuestModel } from "../quests.ts"
 import { canRejectQuest } from "../reject-quest.ts"
 import { view } from "../shared.ts"
-import { get } from "../store.ts"
+import { all, get } from "../store.ts"
 import { isCaseStillActive } from "../stuck/reasons.ts"
 
 const stale = "This quest has changed. Open it again to review it."
 
-function current(name: "quest" | "quest.model", x: Record<string, unknown>, me: Me) {
+function current(name: "quest" | "quest.model" | "quest.retryPreview", x: Record<string, unknown>, me: Me) {
   const user = get("user", me.id)
   if (me.trying || !user || me.owner !== (user.role === "owner")) no("Sign in again.")
   if (!me.owner) allow(me, name, x)
-  const fields = name === "quest.model" ? ["id", "tier", "model"]
+  const fields = name === "quest.retryPreview" ? ["id", "what", "ticket"]
+    : name === "quest.model" ? ["id", "tier", "model"]
     : ["id", "what", "text", "rejectState", "rejectQuestion", "helpWake", "helpQuestion", "confirmation"]
   if (Object.keys(x).some(k => !fields.includes(k))) no("Unexpected quest field.")
-  const q = quest(x.id)
+  const q = quest(x.id) as Kept
   const p = get("project", q.project) ?? no("There is no such workspace.")
   if (p.archived) no("This workspace is archived. Bring it back first.")
+  const preview = () => {
+    if (x.what !== "again" || (q.state !== "stuck" && q.state !== "stopped")) return no(stale)
+    if (q.undo) return no("Say what has to be repaired.")
+    if (staging(q)) return no(stagingMessage)
+    const shown = view(me, "quest", q) ?? no(stale)
+    const tasks = tasksOf(q) as KeptTask[]
+    const titles = new Map(tasks.map(t => [t.id, view(me, "task", t)?.title ?? ""]))
+    const into = q.joined === undefined ? undefined : all("quest").find(o => o.project === q.project && o.n === q.joined)
+    return retryPreview(p, q, tasks, shown, titles, me.id, into, planWait(q))
+  }
   if (x.confirmation !== undefined) {
-    const shown = view(me, "quest", q)
-    if (!shown || x.confirmation !== questConfirmation(shown, p)) no(stale)
+    // Older help cards confirm the quest and identify the exact question below.
+    const helpCard = x.helpWake !== undefined && x.helpQuestion !== undefined
+    const reviewed = x.what !== "again" || helpCard
+    const shown = reviewed && view(me, "quest", q)
+    if (!(shown && x.confirmation === questConfirmation(shown, p))
+      && !(x.what === "again" && x.confirmation === preview().confirmation)) no(stale)
   }
   const actor = decisionActor(q.project, me.id) ?? no("There is no such quest.")
-  return { q, actor }
+  return { q, actor, preview }
 }
 
 export const orders = {
+  "quest.retryPreview"(x, me) {
+    const { preview } = current("quest.retryPreview", x, me)
+    return { retryPreview: { ticket: id(x.ticket), output: JSON.stringify(preview()) } }
+  },
   quest(x, me) {
     const { q, actor } = current("quest", x, me)
     const what = one(x.what, WHAT)
