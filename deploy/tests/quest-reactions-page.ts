@@ -204,7 +204,7 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
   let visit = 0
   async function open(path: string, selector: string, user = "boss") {
     await page.goto(url + path + "?visit=" + ++visit)
-    await wait(`window.viewer==="${user}" && window.__ichorEffects && findVisible('${selector}')!==undefined`, 15000)
+    await wait(`document.hasFocus() && !document.hidden && window.viewer==="${user}" && window.__ichorEffects && findVisible('${selector}')!==undefined`, 15000)
     await Bun.sleep(410)
     check(await page.eval("!starts.length && !notices.length && !stats().played.length"), "history played on load")
   }
@@ -222,20 +222,38 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
     await wait(`feed.slice(${offset}).some(m=>m.id==="${key}")`)
     return id
   }
-  // Scene 5 reaches contact at 52% of its own frame clock, which can lag wall time.
-  const contact = (id: string) => wait(`scenes().some(e=>e.dataset.questId==="${id}" &&
-    e.dataset.impact==="5" && Number(e.dataset.progress)>=.49 && box(e.querySelector("canvas")))`, 4500)
-    .catch(() => check(false, "no visible delivery contact for " + id))
+  // Impact owns a separate canvas instead of the compact card's data-reaction.
+  // Sample its frame clock at contact, even on a busy browser.
+  const impacts: Record<string, { index: string; moment: string; contact: number }> = {
+    "detail-progress": { index: "0", moment: "vein", contact: .52 },
+    "board-review": { index: "3", moment: "judge", contact: .41 },
+    "chat-return": { index: "4", moment: "back", contact: .14 },
+    delivery: { index: "5", moment: "live", contact: .49 },
+  }
+  const contact = (id: string, scene = impacts.delivery!) => wait(`scenes().some(e=>e.dataset.questId==="${id}" &&
+    e.dataset.name==="${scene.moment}" && e.dataset.impact==="${scene.index}" &&
+    Number(e.dataset.progress)>=${scene.contact} && box(e.querySelector("canvas.impact-overlay")))`)
+    .catch(() => check(false, "no visible Impact " + scene.index + " contact for " + id))
   async function capture(name: string, x: Write, label: string, offscreen = false) {
     log.step = width + "-" + name
+    const scene = impacts[name]
+    if (name === "working" || name === "decision") await wait("__ichorEffects.stageReady", 15000)
+    if (name === "detail-progress") {
+      const meter = `.gq-page[data-quest="${x.id}"] .gq-journey [role="progressbar"]`
+      await page.eval(`document.querySelector('${meter}')?.scrollIntoView({block:"nearest"})`)
+      await wait(`!!findVisible('${meter}')`)
+    }
     const pre = await frame(x.id)
     const before = await shot("before")
     const id = await send(x)
-    if (name !== "delivery") await wait(`!!notice("${id}") && (overlays().length || scenes().length)`, mode === "before" ? 700 : 2300).catch(() => {})
+    const baseline = mode === "before" && name !== "delivery"
+    if (baseline) await wait(`!!notice("${id}") && (overlays().length || scenes().length)`, 700).catch(() => {})
+    else if (scene) await contact(id, scene)
+    else await wait(`!!notice("${id}") && overlays().some(e=>box(e))`)
+      .catch(() => check(false, "no visible named reaction for " + id))
     const early = x.create ? await frame(id) : undefined
     const counter = x.create ? await shot("counter") : undefined
-    if (name === "delivery") await contact(id)
-    else await Bun.sleep(x.create ? 285 : 225)
+    if (baseline || !scene) await Bun.sleep(x.create ? 285 : 225)
     const hit = await frame(id)
     const during = await shot("during")
     if (name === "chat-return") {
@@ -260,13 +278,13 @@ async function exercise(page: Page, log: { step: string }, width: number, url: s
       check(hit.noticeReaction && !hit.targets.card && await page.eval(`notice("${id}")?.textContent.includes("Harbor work 1")`), "offscreen notice identity")
     } else {
       const expected: Record<string, string> = { planning: "planning", assignment: "assignment", working: "status",
-        "detail-progress": "progress", "board-review": "review", "chat-return": "return", waiting: "waiting",
-        blocking: "blocking", decision: "decision" }
+        waiting: "waiting", blocking: "blocking", decision: "decision" }
       const kind = expected[name]
       if (kind) check(hit.reaction === kind || (kind === "blocking" && hit.reaction === "blocked"), "expected " + kind + ", got " + hit.reaction)
       check(await page.eval('starts.filter(s=>s.kind || s.impact!==undefined).length===1'), "missing or duplicate contextual artwork")
     }
-    if (name === "delivery") check(hit.scenes.some(s=>s.impact==="5"), "confirmed delivery missing the detail scene")
+    if (scene) check(hit.scenes.some(s=>s.quest===id && s.name===scene.moment && s.impact===scene.index),
+      "expected Impact " + scene.index + " on " + id)
     if (x.create) {
       check(await page.eval(`feed.filter(m=>m.id==="${id}")[0]?.state==="${x.create}"`), "wrong first socket state")
       check(hit.reaction === "arrival", "arrival absent")
