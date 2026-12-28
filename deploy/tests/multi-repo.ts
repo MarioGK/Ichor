@@ -100,17 +100,18 @@ save("server", {
 save("user", { id: "u-owner", name: "Owner", email: "owner@example.com", role: "owner", at: Date.now() })
 save("user", { id: "u-member", name: "Member", email: "member@example.com", role: "guest", at: Date.now() })
 
+const emptyCatalog = () => ({ models: [], providers: [], servers: [], at: Date.now() })
 const baseProj = projectChange(undefined, {
   url: "https://github.com/TerraScale/terrascale",
   name: "TerraScale",
   branch: "main",
-}, { now: Date.now(), id: "p-ts", projects: [], servers: all("server"), catalog: () => ({ models: [], providers: [], at: Date.now() }) })
+}, { now: Date.now(), id: "p-ts", projects: [], servers: all("server"), catalog: emptyCatalog })
 need(!isMultiRepo(baseProj), "Single-repo project must not report isMultiRepo")
 
 const multiProj = projectChange(baseProj, {
   id: baseProj.id,
   repos: [{ url: "https://github.com/TerraScale/ts-orchestrator", branch: "main" }],
-}, { now: Date.now(), id: baseProj.id, projects: [baseProj], servers: all("server"), catalog: () => ({ models: [], providers: [], at: Date.now() }) })
+}, { now: Date.now(), id: baseProj.id, projects: [baseProj], servers: all("server"), catalog: emptyCatalog })
 need(isMultiRepo(multiProj), "Updated project must be multi-repo")
 need(multiProj.repos?.length === 1 && multiProj.repos[0]!.id === "ts-orchestrator", "Extra repo id derived cleanly")
 need(projectRepos(multiProj).length === 2, "projectRepos returns primary + extra")
@@ -121,7 +122,7 @@ need(repoGitId(multiProj.id, projectRepos(multiProj)[1]!) === `${multiProj.id}--
 let dupRejected = false
 try {
   projectChange(baseProj, { id: baseProj.id, repos: [{ url: "https://github.com/TerraScale/terrascale.git" }] },
-    { now: Date.now(), id: baseProj.id, projects: [baseProj], servers: all("server"), catalog: () => ({ models: [], providers: [], at: Date.now() }) })
+    { now: Date.now(), id: baseProj.id, projects: [baseProj], servers: all("server"), catalog: emptyCatalog })
 } catch { dupRejected = true }
 need(dupRejected, "Duplicate repository URL must be rejected")
 
@@ -130,7 +131,7 @@ save("project", { ...multiProj, members: ["u-member"] })
 // Member cannot change repos
 let memberBlocked = false
 try {
-  allow({ id: "u-member", owner: false }, "project", { id: multiProj.id, repos: [] })
+  allow({ id: "u-member" }, "project", { id: multiProj.id, repos: [] })
 } catch (e) {
   memberBlocked = String(e).includes("Only the owner can do that.")
 }
@@ -139,7 +140,7 @@ need(memberBlocked, "Members must not be allowed to modify project repos")
 // Member view hides extra repo names from other Gods
 const otherProj = save("project", {
   ...projectChange(undefined, { url: "https://github.com/OtherOrg/other", name: "Other", branch: "main" },
-    { now: Date.now(), id: "p-other", projects: all("project"), servers: all("server"), catalog: () => ({ models: [], providers: [], at: Date.now() }) }),
+    { now: Date.now(), id: "p-other", projects: all("project"), servers: all("server"), catalog: emptyCatalog }),
   members: ["u-member"],
 })
 const masked = onlyOf(otherProj, "Check ts-orchestrator status")
