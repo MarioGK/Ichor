@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import { fetchQuestSummary, getLatestQuestSummary } from "../changes/cache-store.ts"
 import type { FullThreadTree } from "../../full-thread.ts"
 import { Icon } from "../icons.tsx"
 import { makePlacer, type PlaceFn, type PlaceScope } from "../places.ts"
@@ -51,11 +52,12 @@ function Panel(props: Options & { tab: string; setTab: (tab: string) => void }) 
 
   useEffect(() => {
     if (!quest || !selected || files) return
+    const cached = getLatestQuestSummary(quest.id)
+    if (cached) { setFiles(cached.files); return }
     const ac = new AbortController()
-    fetch(`/changes/${encodeURIComponent(quest.id)}/quest`, { signal: ac.signal })
-      .then(r => r.ok ? r.json() : undefined)
-      .then(body => { if (!ac.signal.aborted) setFiles(body?.files?.map((f: { path: string }) => f.path) ?? []) })
-      .catch(() => { if (!ac.signal.aborted) setFiles([]) })
+    void fetchQuestSummary(quest.id, undefined, ac.signal).then(info => {
+      if (!ac.signal.aborted) setFiles(info?.files ?? [])
+    })
     return () => ac.abort()
   }, [selected, files, quest?.id])
 

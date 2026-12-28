@@ -9,7 +9,10 @@
  */
 import { useEffect, useMemo, useState, type CSSProperties } from "react"
 import { beingSvg, getBeingSpec, loadBeings, type BeingState } from "./sigil/being.ts"
-import { ensureSubjects, isSubjectLoaded } from "./sigil/quest.ts"
+
+let questMod: typeof import("./sigil/quest.ts") | undefined
+let questPending: Promise<typeof import("./sigil/quest.ts")> | undefined
+const loadQuestMod = () => questPending ??= import("./sigil/quest.ts").then(m => (questMod = m), e => { questPending = undefined; throw e })
 
 const urls = new Map<string, string>()
 
@@ -44,11 +47,13 @@ export function useBeing(being: string | number | undefined): boolean {
 /** True when the subject of a quest can be drawn. Loads it when it is missing. */
 export function useSubject(subject: string | undefined): boolean {
   const [, again] = useState(0)
-  const ready = subject === undefined || isSubjectLoaded(subject)
+  const ready = subject === undefined || (questMod ? questMod.isSubjectLoaded(subject) : false)
   useEffect(() => {
     if (ready || subject === undefined) return
     let here = true
-    ensureSubjects([subject]).then(() => { if (here) again(n => n + 1) }, () => {})
+    loadQuestMod()
+      .then(m => m.ensureSubjects([subject]))
+      .then(() => { if (here) again(n => n + 1) }, () => {})
     return () => { here = false }
   }, [subject, ready])
   return ready
