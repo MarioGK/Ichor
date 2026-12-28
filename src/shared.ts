@@ -49,7 +49,7 @@ export function partOf(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
   if (kind === "user" && doc.id === s.me.id) {
     const { id, name, email, role, at, seen, feast, looked, godCaptionStyle } = doc as Docs["user"]
     return { id, name, email, role, at, seen, ...(feast !== undefined && { feast }), ...(looked !== undefined && { looked }),
-      ...personalSnoozes({ id, owner: false }, doc as User),
+      ...personalSnoozes(s.me, doc as User),
       ...(godCaptionStyle !== undefined && { godCaptionStyle }) } as Docs["user"]
   }
   return member(s, kind, doc)
@@ -80,7 +80,7 @@ export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | u
   // What Ichor tells the God about a stuck quest never leaves the server, not even for the owner.
   if (kind === "message" && ((doc as Message).wake || hiddenDeadlineMessage(me, doc.id))) return
   if (!me.owner) return partOf(seen(me), kind, doc) as Docs[K] | undefined
-  if (kind === "user") return ownerDoc(kind, doc, me.id)
+  if (kind === "user") return ownerDoc(kind, doc, me)
   if (kind === "message") return forOwner(kind, doc, me.id)
   return kind === "quest" ? ownerQuest(me.trying ? previewQuest(doc as Quest) : doc as Quest) as Docs[K] : doc
 }
@@ -103,11 +103,11 @@ function ownerQuest(q: Quest): Quest {
   return attribution.length ? { ...shown, attribution } : shown
 }
 
-function ownerDoc<K extends Kind>(kind: K, doc: Docs[K], viewer?: string): Docs[K] {
-  if (kind === "user" && viewer === doc.id) {
-    return { ...forOwner(kind, doc, viewer), ...personalSnoozes({ id: viewer, owner: true }, doc as User) }
+function ownerDoc<K extends Kind>(kind: K, doc: Docs[K], viewer?: Me): Docs[K] {
+  if (kind === "user" && viewer?.id === doc.id) {
+    return { ...forOwner(kind, doc, viewer?.id), ...personalSnoozes(viewer, doc as User) }
   }
-  return previewDoc(kind, kind === "quest" ? ownerQuest(doc as Quest) as Docs[K] : forOwner(kind, doc, viewer))
+  return previewDoc(kind, kind === "quest" ? ownerQuest(doc as Quest) as Docs[K] : forOwner(kind, doc, viewer?.id))
 }
 
 /** Every document that somebody starts with (trimmed to recent messages, open + recent finished quests, and non-proof media). */
@@ -136,7 +136,7 @@ function visibleDocs(me: Me) {
     if (k === "media") docs = (docs as Media[]).filter(m => !isProofMedia(m))
     if (me.trying && k === "quest") docs = (docs as Quest[]).map(previewQuest)
     if (s) docs = docs.flatMap(d => { const v = partOf(s, k, d) as Docs[Kind] | undefined; return v ? [previewDoc(k, v)] : [] })
-    else docs = docs.map(d => ownerDoc(k, d, me.id))
+    else docs = docs.map(d => ownerDoc(k, d, me))
     return [k, docs]
   })) as unknown as { [K in Kind]: Docs[K][] }
 }
@@ -151,7 +151,7 @@ export function mediaForDocsSync(me: Me, rows: readonly { media?: string[] }[]):
   for (const id of ids) {
     const raw = get("media", id)
     if (!raw || isProofMedia(raw)) continue
-    const shown = s ? partOf(s, "media", raw) as Media | undefined : ownerDoc("media", raw, me.id)
+    const shown = s ? partOf(s, "media", raw) as Media | undefined : ownerDoc("media", raw, me)
     if (shown) out.push(previewDoc("media", shown))
   }
   return out
@@ -167,7 +167,7 @@ export async function mediaForDocs(me: Me, rows: readonly { media?: string[] }[]
   for (const id of ids) {
     const raw = await ensureMedia(id)
     if (!raw || isProofMedia(raw)) continue
-    const shown = s ? partOf(s, "media", raw) as Media | undefined : ownerDoc("media", raw, me.id)
+    const shown = s ? partOf(s, "media", raw) as Media | undefined : ownerDoc("media", raw, me)
     if (shown) out.push(previewDoc("media", shown))
   }
   return out
@@ -195,7 +195,7 @@ export async function olderQuests(
   for (const raw of all("quest")) {
     if (project && raw.project !== project) continue
     const base = me.trying ? previewQuest(raw) : raw
-    const shown = s ? partOf(s, "quest", base) as Quest | undefined : ownerDoc("quest", base, me.id)
+    const shown = s ? partOf(s, "quest", base) as Quest | undefined : ownerDoc("quest", base, me)
     if (shown) allVisibleQuests.push(s ? previewDoc("quest", shown) : shown)
   }
   const { picked, remainingByProject } = selectOlderQuests(allVisibleQuests, { ...opts, project })
@@ -205,12 +205,12 @@ export async function olderQuests(
   if (pickedIds.size) {
     for (const raw of all("task")) {
       if (!pickedIds.has(raw.quest)) continue
-      const shown = s ? partOf(s, "task", raw) as Task | undefined : ownerDoc("task", raw, me.id)
+      const shown = s ? partOf(s, "task", raw) as Task | undefined : ownerDoc("task", raw, me)
       if (shown) tasks.push(s ? previewDoc("task", shown) : shown)
     }
     for (const raw of all("tavern")) {
       if (!raw.quest || !pickedIds.has(raw.quest)) continue
-      const shown = s ? partOf(s, "tavern", raw) as Tavern | undefined : ownerDoc("tavern", raw, me.id)
+      const shown = s ? partOf(s, "tavern", raw) as Tavern | undefined : ownerDoc("tavern", raw, me)
       if (shown) tavern.push(s ? previewDoc("tavern", shown) : shown)
     }
   }
@@ -389,7 +389,7 @@ export function sendServerSnapshot(socket: unknown, me?: Me) {
   if (!send) return
   const s = who.owner ? undefined : seen(who)
   for (const srv of all("server")) {
-    const doc = s ? partOf(s, "server", srv) : ownerDoc("server", srv, who.id)
+    const doc = s ? partOf(s, "server", srv) : ownerDoc("server", srv, who)
     if (!doc) continue
     try { send(JSON.stringify({ kind: "server", doc })) } catch (e) { console.error("A socket missed server snapshot", e) }
   }
@@ -505,14 +505,14 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
   const refreshReminders = (c: Change) => {
     const account = reminderAccount(me, c)
     if (!account) return
-    const doc = ownerDoc("user", account, me.id)
+    const doc = ownerDoc("user", account, me)
     const next = JSON.stringify(doc.inboxSnoozes)
     if (next !== reminders) send(JSON.stringify({ kind: "user", doc }))
     reminders = next
   }
   const deferredQuests = new Set<string>()
   const sendFullForOwner = <K extends Kind>(kind: K, doc: Docs[K]) => {
-    const shown = me.trying && kind === "quest" ? ownerDoc("quest", previewQuest(doc as Quest), me.id) : ownerDoc(kind, doc, me.id)
+    const shown = me.trying && kind === "quest" ? ownerDoc("quest", previewQuest(doc as Quest), me) : ownerDoc(kind, doc, me)
     send(JSON.stringify({ kind, doc: shown }))
   }
   const peer: Peer = {
@@ -558,15 +558,15 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
       if (feed) return feed.see(c)
       if (me.trying) {
         if (c.kind === "message" && hiddenDeadlineMessage(me, "gone" in c ? c.gone : c.doc.id)) return
-        if (c.kind === "quest" && "doc" in c) return send(JSON.stringify({ ...c, doc: ownerDoc("quest", previewQuest(c.doc), me.id) }))
+        if (c.kind === "quest" && "doc" in c) return send(JSON.stringify({ ...c, doc: ownerDoc("quest", previewQuest(c.doc), me) }))
       }
       // The shared owner delta never contains personal fields. Send the account its own full document.
       if (c.kind === "user" && "doc" in c && c.doc.id === me.id && hasPersonalFields(c.doc)) {
-        const doc = ownerDoc("user", c.doc, me.id)
+        const doc = ownerDoc("user", c.doc, me)
         reminders = JSON.stringify(doc.inboxSnoozes)
         return send(JSON.stringify({ kind: "user", doc }))
       }
-      send(parts ? text() : JSON.stringify("gone" in c ? c : { ...c, doc: ownerDoc(c.kind, c.doc, me.id) }))
+      send(parts ? text() : JSON.stringify("gone" in c ? c : { ...c, doc: ownerDoc(c.kind, c.doc, me) }))
       refreshReminders(c)
     },
   }
