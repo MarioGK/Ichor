@@ -406,7 +406,7 @@ export function Chat({ project, focus }: { project?: Project; focus?: string }) 
   const showAdmin = !!project && !!me && me.role !== "guest"
   return (
     <>
-      {showAdmin && <LazyAdminPanel workspaceId={project.id} actorId={me.id} guest={false} />}
+      {showAdmin && <LazyAdminPanel workspaceId={project.id} workspaceName={project.name} actorId={me.id} guest={false} />}
       <ChatView project={project} focus={focus} MessageComponent={Message} />
     </>
   )

@@ -26,6 +26,46 @@ export type AdminStatus =
 
 export type AdminTone = "you" | "done" | "run" | "wait" | "bad" | "calm"
 
+export type AdminPhase =
+  | "submitted"
+  | "processing"
+  | "clarification"
+  | "comparison"
+  | "preview"
+  | "confirmation"
+  | "blocked"
+  | "pending"
+  | "uncertain"
+  | "verified"
+  | "recovery"
+
+export type AdminChoiceLabel = {
+  value: unknown
+  label: string
+}
+
+export type AdminItemPresentation = {
+  title?: string
+  before?: string
+  beforeEffective?: string
+  proposed?: string
+  after?: string
+  afterEffective?: string
+  targetLabel?: string
+  choices?: readonly AdminChoiceLabel[]
+}
+
+export type AdminPresentation = {
+  phase?: AdminPhase
+  workspaceName?: string
+  title?: string
+  summary?: string
+  consequence?: string
+  nextStep?: string
+  readOnly?: boolean
+  itemLabels?: Readonly<Record<string, AdminItemPresentation>>
+}
+
 export type AdminValueSummary = {
   label?: string
   current?: unknown
@@ -39,6 +79,7 @@ export type AdminItem = {
   id: string
   title?: string
   target?: string
+  targetLabel?: string
   scope: AdminScope
   link?: string
   before: AdminValueSummary
@@ -46,8 +87,16 @@ export type AdminItem = {
   after?: AdminValueSummary
   consequences: readonly string[]
   conflicts?: readonly string[]
+  evidence?: readonly string[]
+  reason?: string
   status?: AdminStatus
   reversibility?: AdminReversibility
+  choices?: readonly AdminChoiceLabel[]
+  beforeLabel?: string
+  beforeEffectiveLabel?: string
+  proposedLabel?: string
+  afterLabel?: string
+  afterEffectiveLabel?: string
 }
 
 export type AdminConfirmation = {
@@ -56,6 +105,7 @@ export type AdminConfirmation = {
   revision: string
   actorId: string
   workspaceId?: string
+  workspaceName?: string
   scope: AdminScope
   risk: AdminRisk
   title: string
@@ -65,6 +115,9 @@ export type AdminConfirmation = {
   expiresAt: number
   createdAt: number
   requiresConfirmation: boolean
+  readOnly?: boolean
+  phase?: AdminPhase
+  presentation?: AdminPresentation
   link?: string
 }
 
@@ -80,9 +133,12 @@ export type AdminReceipt = {
   changeId?: string
   actorId: string
   workspaceId?: string
+  workspaceName?: string
   scope: AdminScope
   title: string
   status: AdminStatus
+  phase?: AdminPhase
+  presentation?: AdminPresentation
   verified: boolean
   at: number
   items: readonly AdminItem[]
@@ -101,6 +157,7 @@ export type AdminReceipt = {
 export type AdminSnapshot = {
   actorId?: string
   workspaceId?: string
+  workspaceName?: string
   authorized: boolean
   accessLostReason?: string
   confirmations: readonly AdminConfirmation[]
@@ -164,8 +221,333 @@ const SCOPE_LABELS: Record<AdminScope, string> = {
   device: "This device",
 }
 
-export function adminScopeLabel(scope: AdminScope): string {
+export function adminScopeLabel(scope: AdminScope, workspaceName?: string): string {
+  if (scope === "workspace" && workspaceName && !looksSecret(workspaceName)) {
+    return workspaceName.trim() || SCOPE_LABELS.workspace
+  }
   return SCOPE_LABELS[scope] ?? "Scoped"
+}
+
+const TRUSTED_CHOICE_LABELS: Readonly<Record<string, readonly AdminChoiceLabel[]>> = {
+  "setting.god.models.fallback": [
+    { value: null, label: "Only with a rule" },
+    { value: undefined, label: "Only with a rule" },
+    { value: "rule", label: "Only with a rule" },
+    { value: "only-with-rule", label: "Only with a rule" },
+    { value: "ask", label: "Ask me" },
+    { value: "auto", label: "Go on with another" },
+  ],
+  "setting.god.models.push": [
+    { value: "ask", label: "Ask me first" },
+    { value: "alone", label: "Go live automatically" },
+  ],
+  "order.project.push": [
+    { value: "ask", label: "Ask me first" },
+    { value: "alone", label: "Go live automatically" },
+  ],
+  "setting.ichor.you.enter": [
+    { value: "send", label: "Enter sends" },
+    { value: "line", label: "Enter adds a new line" },
+  ],
+}
+
+const ADMIN_PHASES = new Set<AdminPhase>([
+  "submitted",
+  "processing",
+  "clarification",
+  "comparison",
+  "preview",
+  "confirmation",
+  "blocked",
+  "pending",
+  "uncertain",
+  "verified",
+  "recovery",
+])
+
+function safeText(value: unknown, maxLen = 280): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (!trimmed || looksSecret(trimmed)) return undefined
+  return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen)}…` : trimmed
+}
+
+/**
+ * Safely reads optional task-4 `AdminResult.presentation` metadata without coupling
+ * to a rigid server schema or leaking secrets.
+ */
+export function readAdminPresentation(raw: unknown): AdminPresentation | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
+  const obj = raw as Record<string, unknown>
+  const phase = typeof obj.phase === "string" && ADMIN_PHASES.has(obj.phase as AdminPhase)
+    ? (obj.phase as AdminPhase)
+    : undefined
+  const out: AdminPresentation = {
+    ...(phase ? { phase } : {}),
+    ...(safeText(obj.workspaceName, 120) ? { workspaceName: safeText(obj.workspaceName, 120) } : {}),
+    ...(safeText(obj.title, 160) ? { title: safeText(obj.title, 160) } : {}),
+    ...(safeText(obj.summary, 320) ? { summary: safeText(obj.summary, 320) } : {}),
+    ...(safeText(obj.consequence, 240) ? { consequence: safeText(obj.consequence, 240) } : {}),
+    ...(safeText(obj.nextStep, 240) ? { nextStep: safeText(obj.nextStep, 240) } : {}),
+    ...(typeof obj.readOnly === "boolean" ? { readOnly: obj.readOnly } : {}),
+  }
+  if (obj.itemLabels && typeof obj.itemLabels === "object" && !Array.isArray(obj.itemLabels)) {
+    const itemLabels: Record<string, AdminItemPresentation> = {}
+    for (const [id, entry] of Object.entries(obj.itemLabels as Record<string, unknown>)) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue
+      const e = entry as Record<string, unknown>
+      const choices = Array.isArray(e.choices)
+        ? e.choices
+          .filter((c): c is { value: unknown; label: string } =>
+            !!c && typeof c === "object" && !Array.isArray(c) && typeof (c as Record<string, unknown>).label === "string")
+          .map(c => ({ value: c.value, label: safeText(c.label, 80) ?? "" }))
+          .filter(c => !!c.label)
+        : undefined
+      itemLabels[id] = {
+        ...(safeText(e.title, 120) ? { title: safeText(e.title, 120) } : {}),
+        ...(safeText(e.before, 120) ? { before: safeText(e.before, 120) } : {}),
+        ...(safeText(e.beforeEffective, 120) ? { beforeEffective: safeText(e.beforeEffective, 120) } : {}),
+        ...(safeText(e.proposed, 120) ? { proposed: safeText(e.proposed, 120) } : {}),
+        ...(safeText(e.after, 120) ? { after: safeText(e.after, 120) } : {}),
+        ...(safeText(e.afterEffective, 120) ? { afterEffective: safeText(e.afterEffective, 120) } : {}),
+        ...(safeText(e.targetLabel, 120) ? { targetLabel: safeText(e.targetLabel, 120) } : {}),
+        ...(choices && choices.length > 0 ? { choices } : {}),
+      }
+    }
+    if (Object.keys(itemLabels).length > 0) out.itemLabels = itemLabels
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/** True when a value is a plain object holding saved/effective state like `{ saved: "auto", effective: "auto" }`. */
+export function unwrapSavedEffective(value: unknown): { saved?: unknown; effective?: unknown; wrapped: boolean } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { saved: value, wrapped: false }
+  }
+  const obj = value as Record<string, unknown>
+  const hasSaved = "saved" in obj || "current" in obj
+  const hasEffective = "effective" in obj
+  const keys = Object.keys(obj)
+  if ((hasSaved || hasEffective) && keys.every(k => k === "saved" || k === "current" || k === "effective" || k === "label")) {
+    return {
+      saved: "saved" in obj ? obj.saved : obj.current,
+      effective: hasEffective ? obj.effective : undefined,
+      wrapped: true,
+    }
+  }
+  return { saved: value, wrapped: false }
+}
+
+/** Resolves a value using trusted Settings choice labels, falling back to safe formatting. */
+export function formatAdminChoiceLabel(
+  itemId: string | undefined,
+  value: unknown,
+  choices?: readonly AdminChoiceLabel[],
+): string {
+  const unwrapped = unwrapSavedEffective(value)
+  const targetVal = unwrapped.wrapped ? unwrapped.saved : value
+  const lookup = (list: readonly AdminChoiceLabel[] | undefined) => {
+    if (!list) return undefined
+    for (const choice of list) {
+      if (Object.is(choice.value, targetVal)) return choice.label
+    }
+    return undefined
+  }
+  const custom = lookup(choices)
+  if (custom) return custom
+  if (itemId) {
+    const trusted = lookup(TRUSTED_CHOICE_LABELS[itemId])
+    if (trusted) return trusted
+  }
+  if (unwrapped.wrapped && targetVal !== undefined) {
+    return formatAdminValue(targetVal)
+  }
+  return formatAdminValue(value)
+}
+
+export function isInternalTargetId(target: string | undefined): boolean {
+  if (!target) return false
+  const t = target.trim()
+  if (!t) return false
+  if (/^(setting|order|control|move|ws|proj|project|quest|conf|prev|rcpt|op|chg|rev|dev)[.:_-]/i.test(t)) return true
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t)) return true
+  if (/^[0-9a-f]{16,}$/i.test(t)) return true
+  if (/^[^\s]+:[^\s]+$/.test(t) && !t.includes(" ")) return true
+  return false
+}
+
+/** Human-readable target label; suppresses internal IDs and secrets. */
+export function formatAdminTarget(item: Pick<AdminItem, "target" | "targetLabel" | "scope">, workspaceName?: string): string | undefined {
+  const explicit = safeText(item.targetLabel, 120)
+  if (explicit) return explicit
+  if (item.scope === "workspace" && workspaceName && !looksSecret(workspaceName)) {
+    return workspaceName.trim() || undefined
+  }
+  const raw = safeText(item.target, 120)
+  if (!raw || isInternalTargetId(raw)) return undefined
+  return raw
+}
+
+export type FormattedAdminItemValues = {
+  beforeSaved: string
+  beforeEffective?: string
+  beforeRaw?: string
+  beforeEffectiveRaw?: string
+  proposed: string
+  proposedRaw?: string
+  afterSaved?: string
+  afterEffective?: string
+  afterRaw?: string
+  transition: string
+  hasDistinctEffective: boolean
+}
+
+function maybeRaw(value: unknown, label: string): string | undefined {
+  if (value === undefined || value === null || typeof value === "boolean") return undefined
+  const unwrapped = unwrapSavedEffective(value)
+  const core = unwrapped.wrapped ? unwrapped.saved : value
+  const raw = formatAdminValue(core, 120)
+  if (raw === label || raw === "Hidden for safety" || raw === "Not set") return undefined
+  return raw
+}
+
+export function formatAdminItemValues(item: AdminItem, showAfter: boolean): FormattedAdminItemValues {
+  const beforeUnwrapped = unwrapSavedEffective(item.before.current)
+  const beforeSavedVal = beforeUnwrapped.wrapped ? beforeUnwrapped.saved : item.before.current
+  const beforeEffVal = item.before.effective !== undefined
+    ? item.before.effective
+    : beforeUnwrapped.effective
+
+  const beforeSaved = safeText(item.beforeLabel, 120)
+    ?? formatAdminChoiceLabel(item.id, beforeSavedVal, item.choices)
+  const beforeEffective = beforeEffVal !== undefined
+    ? (safeText(item.beforeEffectiveLabel, 120)
+      ?? formatAdminChoiceLabel(item.id, beforeEffVal, item.choices))
+    : undefined
+  const effectiveDiffersBefore = beforeEffective !== undefined && beforeEffective !== beforeSaved
+
+  const proposedRawVal = item.proposed.proposed ?? item.proposed.current
+  const proposedUnwrapped = unwrapSavedEffective(proposedRawVal)
+  const proposedVal = proposedUnwrapped.wrapped ? proposedUnwrapped.saved : proposedRawVal
+  const proposed = safeText(item.proposedLabel, 120)
+    ?? formatAdminChoiceLabel(item.id, proposedVal, item.choices)
+
+  let afterSaved: string | undefined
+  let afterEffective: string | undefined
+  let afterRaw: string | undefined
+  let effectiveDiffersAfter = false
+  if (showAfter && item.after) {
+    const afterUnwrapped = unwrapSavedEffective(item.after.current)
+    const afterSavedVal = afterUnwrapped.wrapped ? afterUnwrapped.saved : item.after.current
+    const afterEffVal = item.after.effective !== undefined
+      ? item.after.effective
+      : afterUnwrapped.effective
+    afterSaved = safeText(item.afterLabel, 120)
+      ?? formatAdminChoiceLabel(item.id, afterSavedVal, item.choices)
+    afterEffective = afterEffVal !== undefined
+      ? (safeText(item.afterEffectiveLabel, 120)
+        ?? formatAdminChoiceLabel(item.id, afterEffVal, item.choices))
+      : undefined
+    effectiveDiffersAfter = afterEffective !== undefined && afterEffective !== afterSaved
+    afterRaw = maybeRaw(afterSavedVal, afterSaved)
+  }
+
+  const endLabel = afterSaved ?? proposed
+  const transition = beforeSaved === "Not set"
+    ? endLabel
+    : `${beforeSaved} → ${endLabel}`
+
+  return {
+    beforeSaved,
+    ...(effectiveDiffersBefore ? { beforeEffective } : {}),
+    beforeRaw: maybeRaw(beforeSavedVal, beforeSaved),
+    beforeEffectiveRaw: effectiveDiffersBefore ? maybeRaw(beforeEffVal, beforeEffective!) : undefined,
+    proposed,
+    proposedRaw: maybeRaw(proposedVal, proposed),
+    ...(afterSaved !== undefined ? { afterSaved } : {}),
+    ...(effectiveDiffersAfter ? { afterEffective } : {}),
+    afterRaw,
+    transition,
+    hasDistinctEffective: effectiveDiffersBefore || effectiveDiffersAfter,
+  }
+}
+
+export function canConfirmAdmin(
+  conf: AdminConfirmation,
+  ctx: { authorized: boolean; connected?: boolean; now?: number },
+): { allowed: boolean; reason?: string } {
+  if (!ctx.authorized) return { allowed: false, reason: "You are not authorized to confirm this change." }
+  if (ctx.connected === false) return { allowed: false, reason: "Reconnect to confirm this change." }
+  if (conf.risk === "protected") return { allowed: false, reason: "Open the protected setting directly to make this change." }
+  if (conf.risk === "read" || conf.readOnly) return { allowed: false, reason: "Read-only preview — nothing can be confirmed here." }
+  if (!conf.requiresConfirmation) return { allowed: false, reason: "No confirmation is available for this item." }
+  if (conf.phase === "comparison" || conf.phase === "clarification" || conf.phase === "processing" || conf.phase === "submitted" || conf.phase === "blocked") {
+    return { allowed: false, reason: "Nothing is ready to confirm yet." }
+  }
+  if (isConfirmationExpired(conf, ctx.now)) return { allowed: false, reason: "This preview expired. Refresh to review current values." }
+  return { allowed: true }
+}
+
+export function explainAdminPhase(phase: AdminPhase): AdminStatusGuide {
+  switch (phase) {
+    case "submitted":
+      return {
+        label: "Sent",
+        tone: "calm",
+        explanation: "Your request was sent privately.",
+        nextAction: "Wait for Ichor to check the current state.",
+      }
+    case "processing":
+      return {
+        label: "Working on it",
+        tone: "run",
+        explanation: "Checking the current values and rules.",
+        nextAction: "Nothing to tap yet.",
+      }
+    case "clarification":
+      return {
+        label: "Needs a choice",
+        tone: "you",
+        explanation: "Tell God which setting or workspace you meant before anything changes.",
+        nextAction: "Reply with the option you want.",
+      }
+    case "comparison":
+      return {
+        label: "Read-only preview",
+        tone: "calm",
+        explanation: "Showing what would change without applying anything.",
+        nextAction: "Ask God to make the change when you are ready.",
+      }
+    case "preview":
+      return {
+        label: "Preview",
+        tone: "calm",
+        explanation: "Review the proposed values before anything changes.",
+        nextAction: "Confirm to apply or Cancel to leave it alone.",
+      }
+    case "confirmation":
+      return explainAdminStatus("pending_confirmation")
+    case "blocked":
+      return {
+        label: "Not allowed",
+        tone: "bad",
+        explanation: "This change is blocked by permissions or protection rules.",
+        nextAction: "Open the setting directly if you have access.",
+      }
+    case "pending":
+      return explainAdminStatus("device_pending")
+    case "uncertain":
+      return explainAdminStatus("uncertain")
+    case "verified":
+      return explainAdminStatus("verified")
+    case "recovery":
+      return {
+        label: "Needs review",
+        tone: "bad",
+        explanation: "Check the current value before trying again.",
+        nextAction: "Refresh or open the setting directly.",
+      }
+  }
 }
 
 export function formatAdminValue(value: unknown, maxLen = 280): string {
@@ -331,6 +713,29 @@ export function canUndoReceipt(receipt: AdminReceipt, ctx: AdminUndoContext): { 
     return { allowed: false, reason: "Restore this change manually in Settings." }
   }
   return { allowed: true, reason: "Revert to the verified before value." }
+}
+
+/** Checks whether `rawLink` points to the same target after resolution. */
+export function resolveSingleAdminLink(
+  primary: string | undefined,
+  items: readonly AdminItem[],
+  ctx: AdminLinkContext,
+): { cardLink?: string; itemLinks: Map<string, string> } {
+  const itemLinks = new Map<string, string>()
+  for (const item of items) {
+    const href = resolveAdminSettingLink(item.link, ctx)
+    if (href) itemLinks.set(`${item.id}:${item.target ?? ""}`, href)
+  }
+  const resolvedPrimary = resolveAdminSettingLink(primary, ctx)
+  const uniqueItemLinks = new Set(itemLinks.values())
+  if (items.length === 1) {
+    const onlyHref = uniqueItemLinks.size === 1 ? [...uniqueItemLinks][0] : resolvedPrimary
+    return { cardLink: onlyHref, itemLinks: new Map() }
+  }
+  if (resolvedPrimary && uniqueItemLinks.has(resolvedPrimary)) {
+    return { cardLink: undefined, itemLinks }
+  }
+  return { cardLink: resolvedPrimary, itemLinks }
 }
 
 const SAFE_GLOBAL_PREFIXES = [

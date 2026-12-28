@@ -1,8 +1,9 @@
 /**
  * Lazy private administration surface mounted from game/chat.tsx.
  * Consumes subscribeAdmin and sendAdmin from ../live.ts (when present) and renders
- * exact confirmations, verified receipts, guarded Undo, authorized setting links,
- * and recovery actions without touching shared chat data.
+ * readable confirmations, verified receipts, guarded Undo, single authorized setting
+ * links, expandable multi-change details, and compact private state cards without
+ * touching shared chat data.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { feel } from "../effects/feel.ts"
@@ -12,22 +13,27 @@ import { injectStyleOnce } from "../style-once.ts"
 import { clock } from "../ui.tsx"
 import {
   adminScopeLabel,
+  canConfirmAdmin,
   canUndoReceipt,
   clearAdminDraft,
   clearAllAdminDrafts,
   clearOtherActorAdminDrafts,
   EMPTY_ADMIN_SNAPSHOT,
+  explainAdminPhase,
   explainAdminStatus,
+  formatAdminItemValues,
+  formatAdminTarget,
   formatAdminValue,
   formatExpiry,
   getAdminDraft,
   isConfirmationExpired,
-  resolveAdminSettingLink,
+  resolveSingleAdminLink,
   sanitizeAdminSnapshot,
   setAdminDraft,
   type AdminAction,
   type AdminConfirmation,
   type AdminItem,
+  type AdminPhase,
   type AdminReceipt,
   type AdminSend,
   type AdminSendResult,
@@ -68,21 +74,31 @@ function defaultSend(action: AdminAction): Promise<AdminSendResult> {
   })
 }
 
+function AdminSettingLink({ href, label = "View setting" }: { href?: string; label?: string }) {
+  if (!href) return null
+  return (
+    <a className="gadm-link" href={href}>
+      <Icon name="link" size={14} />
+      <span>{label}</span>
+    </a>
+  )
+}
+
 function AdminValueCompare({ item, showAfter }: { item: AdminItem; showAfter: boolean }) {
-  const beforeText = formatAdminValue(item.before.current)
-  const effectiveDiffers =
-    item.before.effective !== undefined &&
-    formatAdminValue(item.before.effective) !== beforeText
-  const proposedText = formatAdminValue(item.proposed.proposed ?? item.proposed.current)
-  const afterText = showAfter && item.after ? formatAdminValue(item.after.current) : undefined
+  const vals = formatAdminItemValues(item, showAfter)
 
   return (
     <div className="gadm-diff">
       <div className="gadm-val-box">
         <span className="gadm-val-label">Before</span>
-        <p className="gadm-val-text">{beforeText}</p>
-        {effectiveDiffers && (
-          <p className="gadm-val-sub">Effective: {formatAdminValue(item.before.effective)}</p>
+        <p className="gadm-val-text">{vals.beforeSaved}</p>
+        {vals.beforeRaw && (
+          <p className="gadm-val-sub">Saved value: {vals.beforeRaw}</p>
+        )}
+        {vals.beforeEffective && (
+          <p className="gadm-val-sub">
+            Effective: {vals.beforeEffectiveRaw ?? vals.beforeEffective}
+          </p>
         )}
         {item.before.freshness && item.before.freshness !== "fresh" && (
           <p className="gadm-val-sub">Freshness: {item.before.freshness}</p>
@@ -94,11 +110,13 @@ function AdminValueCompare({ item, showAfter }: { item: AdminItem; showAfter: bo
 
       <div className="gadm-val-box">
         <span className="gadm-val-label">{showAfter ? "After" : "Proposed"}</span>
-        <p className="gadm-val-text">{afterText ?? proposedText}</p>
-        {showAfter && item.after?.effective !== undefined &&
-          formatAdminValue(item.after.effective) !== (afterText ?? proposedText) && (
-            <p className="gadm-val-sub">Effective: {formatAdminValue(item.after.effective)}</p>
-          )}
+        <p className="gadm-val-text">{vals.afterSaved ?? vals.proposed}</p>
+        {(vals.afterRaw ?? vals.proposedRaw) && (
+          <p className="gadm-val-sub">Value: {vals.afterRaw ?? vals.proposedRaw}</p>
+        )}
+        {vals.afterEffective && (
+          <p className="gadm-val-sub">Effective: {vals.afterEffective}</p>
+        )}
         {item.proposed.unknown && !showAfter && (
           <p className="gadm-val-sub">{item.proposed.unknown}</p>
         )}
@@ -109,29 +127,44 @@ function AdminValueCompare({ item, showAfter }: { item: AdminItem; showAfter: bo
 
 function AdminItemView({
   item,
-  workspaceId,
-  authorized,
-  guest,
+  workspaceName,
+  href,
   showAfter,
 }: {
   item: AdminItem
-  workspaceId?: string
-  authorized: boolean
-  guest?: boolean
+  workspaceName?: string
+  href?: string
   showAfter: boolean
 }) {
-  const href = resolveAdminSettingLink(item.link, { workspaceId, authorized, guest })
+  const targetText = formatAdminTarget(item, workspaceName)
+  const itemStatus = item.status ? explainAdminStatus(item.status) : undefined
+  const evidence = item.evidence?.filter(line => !!line && formatAdminValue(line) !== "Hidden for safety") ?? []
+  const reason = item.reason && formatAdminValue(item.reason) !== "Hidden for safety" ? item.reason : undefined
+
   return (
     <div className="gadm-item" data-admin-item={item.id}>
       <div className="gadm-item-head">
-        <span className="gadm-item-title">{item.title || item.id}</span>
-        <Tag tone="calm" size="sm" shape="none">{adminScopeLabel(item.scope)}</Tag>
+        <span className="gadm-item-title">{item.title || "Setting"}</span>
+        <div className="gadm-item-tags">
+          {itemStatus && (
+            <Tag tone={itemStatus.tone} size="sm" shape="none">{itemStatus.label}</Tag>
+          )}
+          <Tag tone="calm" size="sm" shape="none">{adminScopeLabel(item.scope, workspaceName)}</Tag>
+        </div>
       </div>
-      {item.target && <span className="gadm-val-sub">Target: {formatAdminValue(item.target, 120)}</span>}
+      {targetText && <span className="gadm-val-sub">Scope: {targetText}</span>}
       <AdminValueCompare item={item} showAfter={showAfter} />
+      {reason && <p className="gadm-item-reason">{reason}</p>}
       {item.consequences.length > 0 && (
         <ul className="gadm-consequences" aria-label="Consequences">
           {item.consequences.map((line, idx) => (
+            <li key={idx}>{line}</li>
+          ))}
+        </ul>
+      )}
+      {evidence.length > 0 && (
+        <ul className="gadm-evidence" aria-label="Evidence">
+          {evidence.map((line, idx) => (
             <li key={idx}>{line}</li>
           ))}
         </ul>
@@ -140,20 +173,74 @@ function AdminItemView({
         <p className="gadm-conflicts" role="alert">{item.conflicts.join(" ")}</p>
       )}
       {href && (
-        <div className="gadm-actions">
-          <a className="gadm-link" href={href}>
-            <Icon name="link" size={14} />
-            <span>View setting</span>
-          </a>
+        <div className="gadm-actions gadm-actions-single">
+          <AdminSettingLink href={href} />
         </div>
       )}
     </div>
   )
 }
 
+export type AdminStateNoticeProps = {
+  phase: AdminPhase
+  title?: string
+  summary?: string
+  nextStep?: string
+  workspaceName?: string
+  link?: string
+  workspaceId?: string
+  authorized?: boolean
+  guest?: boolean
+}
+
+/** Compact private notice card for submission, processing, clarification, comparison, blocked and recovery states. */
+export function AdminStateNotice({
+  phase,
+  title,
+  summary,
+  nextStep,
+  workspaceName,
+  link,
+  workspaceId,
+  authorized = true,
+  guest = false,
+}: AdminStateNoticeProps) {
+  const guide = explainAdminPhase(phase)
+  const { cardLink } = resolveSingleAdminLink(link, [], { workspaceId, authorized, guest })
+  const body = summary && formatAdminValue(summary) !== "Hidden for safety" ? summary : guide.explanation
+  const hint = nextStep && formatAdminValue(nextStep) !== "Hidden for safety" ? nextStep : guide.nextAction
+
+  return (
+    <Plate
+      as="article"
+      tone={guide.tone}
+      cut="sm"
+      pad="sm"
+      className="gadm-notice"
+      data-admin-phase={phase}
+    >
+      <div className="gadm-notice-head">
+        <span className="gadm-notice-title">{title || guide.label}</span>
+        <div className="gadm-item-tags">
+          <Tag tone={guide.tone} size="sm" shape={phase === "verified" ? "check" : "none"}>{guide.label}</Tag>
+          {workspaceName && <Tag tone="calm" size="sm" shape="none">{workspaceName}</Tag>}
+        </div>
+      </div>
+      <p className="gadm-notice-text">{body}</p>
+      {hint && hint !== body && <p className="gadm-notice-hint">{hint}</p>}
+      {cardLink && (
+        <div className="gadm-actions gadm-actions-single">
+          <AdminSettingLink href={cardLink} />
+        </div>
+      )}
+    </Plate>
+  )
+}
+
 export type AdminConfirmationCardProps = {
   confirmation: AdminConfirmation
   workspaceId?: string
+  workspaceName?: string
   authorized: boolean
   connected: boolean
   guest?: boolean
@@ -170,6 +257,7 @@ export type AdminConfirmationCardProps = {
 export function AdminConfirmationCard({
   confirmation,
   workspaceId,
+  workspaceName,
   authorized,
   connected,
   guest,
@@ -182,87 +270,85 @@ export function AdminConfirmationCard({
   onCancel,
   onRefresh,
 }: AdminConfirmationCardProps) {
+  const effectiveWorkspaceName = confirmation.workspaceName ?? confirmation.presentation?.workspaceName ?? workspaceName
   const expiry = formatExpiry(confirmation.expiresAt, now)
   const expired = isConfirmationExpired(confirmation, now)
   const isProtected = confirmation.risk === "protected"
-  const canConfirm = authorized && connected && !expired && !isProtected && !busy
-  const settingHref = resolveAdminSettingLink(confirmation.link, { workspaceId, authorized, guest })
-  const statusGuide = explainAdminStatus(
-    isProtected ? "protected" : expired ? "stale" : "pending_confirmation",
+  const isReadOnly = confirmation.risk === "read" || confirmation.readOnly === true || confirmation.phase === "comparison"
+  const confirmCheck = canConfirmAdmin(confirmation, { authorized, connected, now })
+  const canConfirm = confirmCheck.allowed && !busy
+
+  const statusGuide = isProtected
+    ? explainAdminStatus("protected")
+    : expired
+      ? explainAdminStatus("stale")
+      : confirmation.phase
+        ? explainAdminPhase(confirmation.phase)
+        : explainAdminStatus("pending_confirmation")
+
+  const linkPlan = resolveSingleAdminLink(
+    confirmation.link,
+    confirmation.items,
+    { workspaceId, authorized, guest },
   )
+  const primaryItem = confirmation.items.length === 1 ? confirmation.items[0] : undefined
+  const primaryVals = primaryItem ? formatAdminItemValues(primaryItem, false) : undefined
+  const isMulti = confirmation.items.length > 1
+
+  const primaryConsequence =
+    confirmation.presentation?.consequence
+    ?? confirmation.consequences[0]
+    ?? primaryItem?.consequences[0]
+    ?? (isReadOnly ? statusGuide.explanation : undefined)
+
+  const extraConsequences = confirmation.consequences.filter(line => line && line !== primaryConsequence)
+  const showSummaryInDetails = !!confirmation.summary && confirmation.summary !== primaryConsequence && confirmation.summary !== confirmation.title
+  const showConfirmButton = !isProtected && !isReadOnly
 
   return (
     <Plate
       as="article"
-      tone={isProtected ? "wait" : "you"}
+      tone={isProtected ? "wait" : isReadOnly ? "calm" : "you"}
       cut="md"
       className="gadm-card"
       data-admin-confirmation={confirmation.id}
+      data-admin-phase={confirmation.phase ?? (isReadOnly ? "comparison" : "confirmation")}
       data-expired={expired || undefined}
     >
       <div className="gadm-card-head">
-        <div>
+        <div className="gadm-card-heading">
           <h4 className="gadm-card-title">{confirmation.title}</h4>
           <div className="gadm-meta">
             <Tag tone={statusGuide.tone} size="sm" shape="none">{statusGuide.label}</Tag>
-            <Tag tone="calm" size="sm" shape="none">{adminScopeLabel(confirmation.scope)}</Tag>
-            <span data-admin-expiry={confirmation.id}>{expiry.text}</span>
+            <Tag tone="calm" size="sm" shape="none">{adminScopeLabel(confirmation.scope, effectiveWorkspaceName)}</Tag>
+            {!isReadOnly && <span data-admin-expiry={confirmation.id}>{expiry.text}</span>}
           </div>
         </div>
       </div>
 
-      {confirmation.summary && <p className="gadm-summary">{confirmation.summary}</p>}
-
-      <div className="gadm-explain" data-tone={statusGuide.tone}>
-        <p>{statusGuide.explanation}</p>
-        <p>{statusGuide.nextAction}</p>
-      </div>
-
-      {confirmation.items.length > 0 && (
-        <div className="gadm-items">
-          {confirmation.items.map(item => (
-            <AdminItemView
-              key={`${item.id}:${item.target ?? ""}`}
-              item={item}
-              workspaceId={workspaceId}
-              authorized={authorized}
-              guest={guest}
-              showAfter={false}
-            />
-          ))}
+      {primaryVals && (
+        <div className="gadm-hero-diff" aria-label="Change summary">
+          <p className="gadm-hero-transition">{primaryVals.transition}</p>
+          {primaryVals.beforeEffective && (
+            <p className="gadm-hero-sub">In effect now: {primaryVals.beforeEffective}</p>
+          )}
         </div>
       )}
 
-      {confirmation.consequences.length > 0 && (
-        <ul className="gadm-consequences" aria-label="Consequences">
-          {confirmation.consequences.map((c, i) => (
-            <li key={i}>{c}</li>
-          ))}
-        </ul>
+      {isMulti && (
+        <p className="gadm-summary">{confirmation.items.length} changes to review before applying.</p>
       )}
 
-      {onDraftChange && (
-        <Field
-          label="Private note (kept if sending fails)"
-          hint="Only you can see this note."
-        >
-          <textarea
-            className="gadm-note-input"
-            rows={2}
-            value={draftNote}
-            placeholder="Optional note for your receipt"
-            onChange={e => onDraftChange(e.target.value)}
-            disabled={busy}
-          />
-        </Field>
+      {primaryConsequence && (
+        <p className="gadm-summary">{primaryConsequence}</p>
       )}
 
       {error && (
         <p className="gadm-error" role="alert">{error}</p>
       )}
 
-      <div className="gadm-actions">
-        {!isProtected && (
+      <div className={`gadm-actions${showConfirmButton ? " gadm-actions-pair" : ""}`}>
+        {showConfirmButton && (
           <Button
             kind="you"
             loading={busy}
@@ -291,13 +377,67 @@ export function AdminConfirmationCard({
             Refresh
           </Button>
         )}
-        {settingHref && (
-          <a className="gadm-link" href={settingHref}>
-            <Icon name="link" size={14} />
-            <span>View setting</span>
-          </a>
+        {linkPlan.cardLink && (
+          <div className="gadm-actions-span">
+            <AdminSettingLink href={linkPlan.cardLink} />
+          </div>
         )}
       </div>
+
+      <details className="gadm-details" open={isMulti}>
+        <summary className="gadm-details-summary">
+          <Icon name="down" size={14} />
+          <span>{isMulti ? `Review all ${confirmation.items.length} changes` : "Details"}</span>
+        </summary>
+        <div className="gadm-details-body">
+          {showSummaryInDetails && (
+            <p className="gadm-summary">{confirmation.summary}</p>
+          )}
+
+          <div className="gadm-explain" data-tone={statusGuide.tone}>
+            <p>{statusGuide.explanation}</p>
+            <p>{statusGuide.nextAction}</p>
+          </div>
+
+          {confirmation.items.length > 0 && (
+            <div className="gadm-items">
+              {confirmation.items.map(item => (
+                <AdminItemView
+                  key={`${item.id}:${item.target ?? ""}`}
+                  item={item}
+                  workspaceName={effectiveWorkspaceName}
+                  href={linkPlan.itemLinks.get(`${item.id}:${item.target ?? ""}`)}
+                  showAfter={false}
+                />
+              ))}
+            </div>
+          )}
+
+          {extraConsequences.length > 0 && (
+            <ul className="gadm-consequences" aria-label="Additional consequences">
+              {extraConsequences.map((c, i) => (
+                <li key={i}>{c}</li>
+              ))}
+            </ul>
+          )}
+
+          {onDraftChange && !isReadOnly && (
+            <Field
+              label="Private note (kept if sending fails)"
+              hint="Only you can see this note."
+            >
+              <textarea
+                className="gadm-note-input"
+                rows={2}
+                value={draftNote}
+                placeholder="Optional note for your receipt"
+                onChange={e => onDraftChange(e.target.value)}
+                disabled={busy}
+              />
+            </Field>
+          )}
+        </div>
+      </details>
     </Plate>
   )
 }
@@ -306,6 +446,7 @@ export type AdminReceiptCardProps = {
   receipt: AdminReceipt
   actorId?: string
   workspaceId?: string
+  workspaceName?: string
   authorized: boolean
   connected: boolean
   guest?: boolean
@@ -320,6 +461,7 @@ export function AdminReceiptCard({
   receipt,
   actorId,
   workspaceId,
+  workspaceName,
   authorized,
   connected,
   guest,
@@ -329,12 +471,17 @@ export function AdminReceiptCard({
   onAckDevice,
   onRefresh,
 }: AdminReceiptCardProps) {
+  const effectiveWorkspaceName = receipt.workspaceName ?? receipt.presentation?.workspaceName ?? workspaceName
   const guide = explainAdminStatus(receipt.status, receipt)
   const undoCheck = canUndoReceipt(receipt, { actorId, workspaceId, authorized, connected })
-  const settingHref = resolveAdminSettingLink(
+  const linkPlan = resolveSingleAdminLink(
     receipt.link ?? receipt.items.find(i => !!i.link)?.link,
+    receipt.items,
     { workspaceId, authorized, guest },
   )
+  const primaryItem = receipt.items.length === 1 ? receipt.items[0] : undefined
+  const primaryVals = primaryItem ? formatAdminItemValues(primaryItem, true) : undefined
+  const isMulti = receipt.items.length > 1
   const needsRefresh =
     receipt.status === "uncertain" ||
     receipt.status === "stale" ||
@@ -349,46 +496,38 @@ export function AdminReceiptCard({
       className="gadm-card"
       data-admin-receipt={receipt.id}
       data-admin-status={receipt.status}
+      data-admin-phase={receipt.phase ?? undefined}
     >
       <div className="gadm-card-head">
-        <div>
+        <div className="gadm-card-heading">
           <h4 className="gadm-card-title">{receipt.title}</h4>
           <div className="gadm-meta">
             <Tag tone={guide.tone} size="sm" shape={receipt.status === "verified" || receipt.status === "undone" ? "check" : "none"}>
               {guide.label}
             </Tag>
-            <Tag tone="calm" size="sm" shape="none">{adminScopeLabel(receipt.scope)}</Tag>
+            <Tag tone="calm" size="sm" shape="none">{adminScopeLabel(receipt.scope, effectiveWorkspaceName)}</Tag>
             <time dateTime={new Date(receipt.at).toISOString()}>{clock(receipt.at)}</time>
             {receipt.policyId && <Tag tone="calm" size="sm" shape="none">Policy</Tag>}
           </div>
         </div>
       </div>
 
-      <div className="gadm-explain" data-tone={guide.tone}>
-        <p>{guide.explanation}</p>
-        <p>{guide.nextAction}</p>
-      </div>
+      {primaryVals && (
+        <div className="gadm-hero-diff" aria-label="Change summary">
+          <p className="gadm-hero-transition">{primaryVals.transition}</p>
+          {primaryVals.afterEffective && (
+            <p className="gadm-hero-sub">In effect: {primaryVals.afterEffective}</p>
+          )}
+        </div>
+      )}
+
+      <p className="gadm-summary">{guide.explanation}</p>
 
       {receipt.partialSummary && (
         <div className="gadm-partial" aria-label="Step summary">
           <span>Applied: {receipt.partialSummary.applied}</span>
           <span>Failed: {receipt.partialSummary.failed}</span>
           <span>Pending: {receipt.partialSummary.pending}</span>
-        </div>
-      )}
-
-      {receipt.items.length > 0 && (
-        <div className="gadm-items">
-          {receipt.items.map(item => (
-            <AdminItemView
-              key={`${item.id}:${item.target ?? ""}`}
-              item={item}
-              workspaceId={workspaceId}
-              authorized={authorized}
-              guest={guest}
-              showAfter
-            />
-          ))}
         </div>
       )}
 
@@ -429,17 +568,39 @@ export function AdminReceiptCard({
             Refresh
           </Button>
         )}
-        {settingHref && (
-          <a className="gadm-link" href={settingHref}>
-            <Icon name="link" size={14} />
-            <span>View setting</span>
-          </a>
-        )}
+        {linkPlan.cardLink && <AdminSettingLink href={linkPlan.cardLink} />}
       </div>
 
       {!undoCheck.allowed && (
         <p className="gadm-undo-reason">{undoCheck.reason}</p>
       )}
+
+      <details className="gadm-details" open={isMulti}>
+        <summary className="gadm-details-summary">
+          <Icon name="down" size={14} />
+          <span>{isMulti ? `Details (${receipt.items.length} items)` : "Details"}</span>
+        </summary>
+        <div className="gadm-details-body">
+          <div className="gadm-explain" data-tone={guide.tone}>
+            <p>{guide.explanation}</p>
+            <p>{guide.nextAction}</p>
+          </div>
+
+          {receipt.items.length > 0 && (
+            <div className="gadm-items">
+              {receipt.items.map(item => (
+                <AdminItemView
+                  key={`${item.id}:${item.target ?? ""}`}
+                  item={item}
+                  workspaceName={effectiveWorkspaceName}
+                  href={linkPlan.itemLinks.get(`${item.id}:${item.target ?? ""}`)}
+                  showAfter
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </details>
     </Plate>
   )
 }
@@ -448,6 +609,7 @@ export type AdminSurfaceViewProps = {
   snapshot: AdminSnapshot
   actorId?: string
   workspaceId?: string
+  workspaceName?: string
   guest?: boolean
   loading?: boolean
   now?: number
@@ -467,6 +629,7 @@ export function AdminSurfaceView({
   snapshot,
   actorId,
   workspaceId,
+  workspaceName,
   guest = false,
   loading = false,
   now = Date.now(),
@@ -486,6 +649,7 @@ export function AdminSurfaceView({
     workspaceId,
   )
   const connected = safe.connected !== false
+  const effectiveWorkspaceName = safe.workspaceName ?? workspaceName
 
   return (
     <div className="gadm-body" data-admin-authorized={safe.authorized ? "true" : "false"}>
@@ -545,6 +709,7 @@ export function AdminSurfaceView({
                     key={conf.id}
                     confirmation={conf}
                     workspaceId={workspaceId}
+                    workspaceName={effectiveWorkspaceName}
                     authorized={safe.authorized}
                     connected={connected}
                     guest={guest}
@@ -582,6 +747,7 @@ export function AdminSurfaceView({
                     receipt={receipt}
                     actorId={safe.actorId ?? actorId}
                     workspaceId={workspaceId}
+                    workspaceName={effectiveWorkspaceName}
                     authorized={safe.authorized}
                     connected={connected}
                     guest={guest}
@@ -603,6 +769,7 @@ export function AdminSurfaceView({
 
 export type AdminPanelProps = {
   workspaceId?: string
+  workspaceName?: string
   actorId?: string
   guest?: boolean
   open?: boolean
@@ -618,6 +785,7 @@ export type AdminPanelProps = {
  */
 export function AdminPanel({
   workspaceId,
+  workspaceName,
   actorId,
   guest = false,
   open: openProp,
@@ -627,9 +795,13 @@ export function AdminPanel({
 }: AdminPanelProps) {
   const [internalOpen, setInternalOpen] = useState(false)
   const isOpen = openProp ?? internalOpen
+  const triggerWrapRef = useRef<HTMLDivElement | null>(null)
   const setOpen = useCallback((next: boolean) => {
     setInternalOpen(next)
-    if (!next) onClose?.()
+    if (!next) {
+      onClose?.()
+      queueMicrotask(() => triggerWrapRef.current?.querySelector("button")?.focus())
+    }
   }, [onClose])
 
   const [snapshot, setSnapshot] = useState<AdminSnapshot>(EMPTY_ADMIN_SNAPSHOT)
@@ -732,8 +904,13 @@ export function AdminPanel({
   }, [send])
 
   const handleConfirm = useCallback((conf: AdminConfirmation, note: string) => {
-    if (isConfirmationExpired(conf, Date.now())) {
-      setErrors(prev => ({ ...prev, [conf.id]: "This preview expired. Refresh to review the latest values." }))
+    const check = canConfirmAdmin(conf, {
+      authorized: snapshot.authorized,
+      connected: snapshot.connected !== false,
+      now: Date.now(),
+    })
+    if (!check.allowed) {
+      setErrors(prev => ({ ...prev, [conf.id]: check.reason || "This preview cannot be confirmed." }))
       return
     }
     void runAction(
@@ -751,7 +928,7 @@ export function AdminPanel({
       },
       "Change confirmed.",
     )
-  }, [actorId, workspaceId, runAction])
+  }, [actorId, workspaceId, runAction, snapshot.authorized, snapshot.connected])
 
   const handleCancel = useCallback((conf: AdminConfirmation) => {
     void runAction(
@@ -805,7 +982,7 @@ export function AdminPanel({
   return (
     <>
       {openProp === undefined && hasTrigger && (
-        <div className="gadm-trigger" data-pending={pendingCount > 0 || undefined}>
+        <div ref={triggerWrapRef} className="gadm-trigger" data-pending={pendingCount > 0 || undefined}>
           <Button
             kind={pendingCount > 0 ? "you" : "quiet"}
             size="sm"
@@ -833,6 +1010,7 @@ export function AdminPanel({
           snapshot={snapshot}
           actorId={actorId}
           workspaceId={workspaceId}
+          workspaceName={workspaceName}
           guest={guest}
           loading={loading}
           now={now}
