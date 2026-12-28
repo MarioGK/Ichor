@@ -14,7 +14,14 @@ import { readFileSync } from "node:fs"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { AdminResult } from "../../src/admin-protocol.ts"
-import {
+import type { AdminPhase, AdminPresentation, AdminReceipt, AdminSnapshot } from "../../src/web/game/admin-model.ts"
+
+// Check the chat mount before loading helpers absent on the pre-Q135 checkout.
+const chatSrc = readFileSync("src/web/game/chat.tsx", "utf8")
+assert.ok(chatSrc.includes('import("./admin.tsx")'))
+assert.ok(chatSrc.includes("workspaceName={project.name}"), "God chat must pass the readable workspace name to the private panel")
+
+const {
   canConfirmAdmin,
   canUndoReceipt,
   clearAllAdminDrafts,
@@ -23,18 +30,16 @@ import {
   isInternalTargetId,
   readAdminPresentation,
   unwrapSavedEffective,
-  type AdminConfirmation,
-  type AdminPhase,
-  type AdminReceipt,
-  type AdminSnapshot,
-} from "../../src/web/game/admin-model.ts"
-import {
+} = await import("../../src/web/game/admin-model.ts")
+const {
   AdminConfirmationCard,
   AdminReceiptCard,
   AdminStateNotice,
   AdminSurfaceView,
-} from "../../src/web/game/admin.tsx"
-import { presentAdminConfirmation, presentAdminReceipt } from "../../src/web/admin-channel.ts"
+} = await import("../../src/web/game/admin.tsx")
+const { presentAdminConfirmation, presentAdminReceipt } = await import("../../src/web/admin-channel.ts")
+
+type CardResult = AdminResult & { presentation: AdminPresentation }
 
 const NOW = 1_800_000_000_000
 
@@ -44,7 +49,7 @@ assert.equal(unwrapped.wrapped, true)
 assert.equal(unwrapped.saved, "auto")
 assert.equal(unwrapped.effective, "auto")
 
-const fallbackResult: AdminResult & { presentation?: unknown } = {
+const fallbackResult: CardResult = {
   requestId: "req-fallback-1",
   previewId: "prev-fallback-1",
   expiresAt: NOW + 180_000,
@@ -141,7 +146,7 @@ assert.equal(formatAdminTarget({ scope: "server", target: "proj_secret_123" }, "
 assert.equal(formatAdminTarget({ scope: "server", target: "delta-1", targetLabel: "Delta" }, "Harbor"), "Delta")
 
 // 4. Multi-change confirmation retains every item's reason, status, evidence, and keeps details open.
-const multiResult: AdminResult & { presentation?: unknown } = {
+const multiResult: CardResult = {
   requestId: "req-multi-1",
   previewId: "prev-multi-1",
   expiresAt: NOW + 180_000,
@@ -203,7 +208,7 @@ assert.equal((multiHtml.match(/View setting/g) ?? []).length, 2, "one link per d
 assert.ok(multiHtml.includes('open=""') || multiHtml.includes("open"), "multi-change details open by default")
 
 // 5. Verified receipt retains after-state and enables Undo only when verified & authorized.
-const verifiedResult: AdminResult & { at: number; presentation?: unknown } = {
+const verifiedResult: CardResult & { at: number } = {
   requestId: "req-ver-1",
   operationId: "op-ver-1",
   at: NOW - 2_000,
@@ -259,7 +264,7 @@ assert.equal(unverifiedReceipt.canUndo, false)
 assert.equal(canUndoReceipt(unverifiedReceipt, { actorId: "owner-1", workspaceId: "harbor", authorized: true, connected: true }).allowed, false)
 
 // 6. Read-only / hypothetical comparison NEVER enables Confirm.
-const comparisonResult: AdminResult & { presentation?: unknown } = {
+const comparisonResult: CardResult = {
   ...fallbackResult,
   requestId: "req-cmp-1",
   previewId: "prev-cmp-1",
@@ -339,10 +344,5 @@ const wrongActorHtml = renderToStaticMarkup(createElement(AdminSurfaceView, {
 }))
 assert.ok(wrongActorHtml.includes("Private details unavailable"))
 assert.ok(!wrongActorHtml.includes("Go on with another → Ask me"))
-
-// 10. Chat mount passes readable workspaceName and stays lazy.
-const chatSrc = readFileSync("src/web/game/chat.tsx", "utf8")
-assert.ok(chatSrc.includes('import("./admin.tsx")'))
-assert.ok(chatSrc.includes("workspaceName={project.name}"))
 
 console.log("god-admin-cards: readable labels, distinct saved/effective, single links, authorized actions, multi-item details, phases and privacy reset passed.")
