@@ -62,9 +62,9 @@ async function readAnimSnap(page: Page): Promise<AnimSnap> {
 
 async function waitSettled(page: Page, timeout = 1500) {
   await page.waitFor(
-    `document.getAnimations({ subtree: true }).filter(a => a.playState === "running").length === 0 && document.querySelectorAll(".control-motion, .tap-answer").length === 0`,
+    `!document.querySelector(".control-motion, [data-control-motion], .tap-answer")`,
     { timeout, label: "control animations settled" },
-  ).catch(() => {})
+  )
 }
 
 async function captureFrame(page: Page, name: string): Promise<string> {
@@ -132,6 +132,8 @@ try {
           try {
             window.__cfEvents.push({
               tag: this.tagName,
+              shape: this.parentElement?.dataset.shape,
+              phase: this.parentElement?.dataset.controlMotion,
               cls: typeof this.className === "string" ? this.className : "",
               state: this.getAttribute("data-state") || this.getAttribute("aria-expanded") || this.getAttribute("aria-pressed") || "",
               at: Math.round(performance.now()),
@@ -177,8 +179,8 @@ try {
         )
         const collapseFrame = await captureFrame(page, `${vp.name}-details-${beforeOpen ? "expand" : "collapse"}`)
         frames.push(collapseFrame)
-        const afterSettle = await readAnimSnap(page)
         await waitSettled(page)
+        const afterSettle = await readAnimSnap(page)
 
         checks[`${vp.name}.details`] = { beforeOpen, midExpand, afterSettle }
         if (STRICT) {
@@ -188,26 +190,36 @@ try {
 
       // --- 2. Accessible [aria-pressed] toggle (board filter button) ---
       await page.eval(`window.__cfEvents = []`)
-      const filterSelector = `.gb-ftab[data-group="run"], .gb-ftab[data-group="running"], .gb-ftab:not([aria-pressed="true"])`
-      const hasFilter = await page.eval<boolean>(`Boolean(document.querySelector(${JSON.stringify(filterSelector)}))`)
-      if (hasFilter) {
-        await page.eval(`document.querySelector(${JSON.stringify(filterSelector)}).click()`)
-        await page.waitFor(
-          `document.querySelector(${JSON.stringify(filterSelector)})?.getAttribute("aria-pressed") === "true"`,
-          { timeout: 2000, label: "filter toggle committed pressed=true" },
-        )
-        frames.push(await captureFrame(page, `${vp.name}-toggle-on`))
-        const toggleSnap = await readAnimSnap(page)
-        await waitSettled(page)
-        checks[`${vp.name}.toggle`] = toggleSnap
-        if (STRICT) {
-          const eventCount = await page.eval<number>(`window.__cfEvents.length`)
-          assert.ok(eventCount <= 6, `${vp.name}: excessive duplicate animations on toggle (${eventCount})`)
-        }
-        // Reset filter back to All.
-        await page.eval(`document.querySelector('.gb-ftab[data-group="all"]')?.click()`)
-        await waitSettled(page)
+      // A selector for any unpressed filter would switch targets as soon as React commits.
+      const running = `document.querySelector('.gb-ftab[data-group="run"]')`
+      const all = `document.querySelector('.gb-ftab[data-group="all"]')`
+      await page.waitFor(`${all}?.ariaPressed === "true" && ${running}?.ariaPressed === "false"`, { label: "All selected before filtering" })
+      const point = await page.eval<{ x: number; y: number }>(`(() => {
+        const el = ${running}
+        el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" })
+        const r = el.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      })()`)
+      if (vp.mobile) await page.tap(point)
+      else {
+        await page.eval(`${running}.focus()`)
+        await page.press("Space")
       }
+      await page.waitFor(`${running}?.ariaPressed === "true" && ${all}?.ariaPressed === "false"`,
+        { timeout: 2000, label: "filter toggle committed pressed=true" })
+      frames.push(await captureFrame(page, `${vp.name}-toggle-on`))
+      const toggleSnap = await readAnimSnap(page)
+      await waitSettled(page)
+      const phases = await page.eval<string[]>(`window.__cfEvents.filter(e => e.shape === "toggle").map(e => e.phase)`)
+      checks[`${vp.name}.toggle`] = { ...toggleSnap, phases }
+      if (STRICT) {
+        const eventCount = await page.eval<number>(`window.__cfEvents.length`)
+        assert.ok(eventCount <= 6, `${vp.name}: excessive duplicate animations on toggle (${eventCount})`)
+        assert.deepEqual(phases, ["on"], `${vp.name}: one committed Running response`)
+      }
+      await page.eval(`${all}.click()`)
+      await page.waitFor(`${all}?.ariaPressed === "true" && ${running}?.ariaPressed === "false"`, { label: "All restored" })
+      await waitSettled(page)
 
       // --- 3. Context menu overlay contract (desktop right-click / Escape + focus return) ---
       if (!vp.mobile) {
@@ -232,38 +244,38 @@ try {
       }
 
       // --- 4. Quest page expander + preserved scroll/draft ---
-      await page.goto(live.url + "/#w/Lantern/q1")
-      await page.waitFor(`Boolean(document.querySelector("details.gq-fold summary, details summary"))`, { timeout: 3000, label: `quest page mounted at ${vp.name}` })
+      const questUrl = live.url + "/#w/Lantern/quest/q1"
+      // The quest renders separate desktop and phone copies of Plan.
+      const plan = `[...document.querySelectorAll('details.gq-fold[data-target="plan"]')].find(el => el.getClientRects().length)`
+      const togglePlan = () => page.eval(`(() => {
+        const summary = ${plan}.querySelector("summary")
+        summary.scrollIntoView({ block: "center", behavior: "instant" })
+        summary.click()
+      })()`)
+      await page.goto(questUrl)
+      await page.waitFor(`Boolean(${plan})`, { timeout: 3000, label: `quest page mounted at ${vp.name}` })
       await waitSettled(page)
-      await page.eval(`document.querySelector("details.gq-fold summary, details summary").click()`)
-      await page.waitFor(`document.querySelector("details.gq-fold, details").open === true`, { timeout: 2000, label: "plan details expanded" })
+      await togglePlan()
+      await page.waitFor(`${plan}?.open === true`, { timeout: 2000, label: "plan details expanded" })
       frames.push(await captureFrame(page, `${vp.name}-quest-expand`))
       await waitSettled(page)
-      await page.eval(`document.querySelector("details.gq-fold summary, details summary").click()`)
-      await page.waitFor(`document.querySelector("details.gq-fold, details").open === false`, { timeout: 2000, label: "plan details collapsed" })
+      await togglePlan()
+      await page.waitFor(`${plan}?.open === false`, { timeout: 2000, label: "plan details collapsed" })
       frames.push(await captureFrame(page, `${vp.name}-quest-collapse`))
       await waitSettled(page)
 
-      // --- 5. Settings row: switch toggle + truthful Keeper result states ---
+      // --- 5. Effects uses the device Sound switch outside a Keeper row. ---
       await page.goto(live.url + "/#settings/effects")
-      await page.waitFor(`Boolean(document.querySelector(".st-row, .fx-row"))`, { timeout: 3000, label: `effects settings mounted at ${vp.name}` })
+      const sound = `document.querySelector('.fx-sound input[role="switch"]')`
+      await page.waitFor(`Boolean(${sound})`, { timeout: 3000, label: `effects settings mounted at ${vp.name}` })
       await waitSettled(page)
-
-      // Switch inside settings row (Sound switch if present).
-      const hasSwitch = await page.eval<boolean>(`Boolean(document.querySelector('.st-row input[type="checkbox"][role="switch"]'))`)
-      if (hasSwitch) {
-        await page.eval(`window.__cfEvents = []`)
-        const prevChecked = await page.eval<boolean>(`document.querySelector('.st-row input[type="checkbox"][role="switch"]').checked`)
-        await page.eval(`document.querySelector('.st-row input[type="checkbox"][role="switch"]').click()`)
-        await page.waitFor(
-          `document.querySelector('.st-row input[type="checkbox"][role="switch"]').checked !== ${JSON.stringify(prevChecked)}`,
-          { timeout: 2000, label: "settings switch committed" },
-        )
-        frames.push(await captureFrame(page, `${vp.name}-switch-result`))
-        const switchState = await page.eval<string | null>(`document.querySelector('.st-row input[type="checkbox"][role="switch"]').closest('.st-row')?.getAttribute('data-state')`)
-        checks[`${vp.name}.switch`] = { prevChecked, switchState }
-        await waitSettled(page)
-      }
+      await page.eval(`${sound}.click()`)
+      await page.waitFor(`${sound}.checked === true`, { timeout: 2000, label: "settings switch committed" })
+      frames.push(await captureFrame(page, `${vp.name}-switch-result`))
+      checks[`${vp.name}.switch`] = await page.eval(`JSON.parse(localStorage.getItem("effects")).sound`)
+      await page.eval(`${sound}.click()`)
+      await page.waitFor(`${sound}.checked === false`, { label: "sound restored" })
+      await waitSettled(page)
 
       // Preview sample clicks inside .fx-lists must NOT fire control-state toggle/disclosure motion.
       const hasSample = await page.eval<boolean>(`Boolean(document.querySelector(".fx-row"))`)
@@ -277,12 +289,13 @@ try {
 
       // --- 6. Reduced motion verification ---
       await setReducedMotion(page, true)
-      await page.goto(live.url + "/#w/Lantern/q1")
-      await page.waitFor(`Boolean(document.querySelector("details.gq-fold summary, details summary"))`, { timeout: 3000, label: `reduced motion quest mounted at ${vp.name}` })
-      await page.eval(`document.querySelector("details.gq-fold summary, details summary").click()`)
-      await page.waitFor(`document.querySelector("details.gq-fold, details").open === true`, { timeout: 2000, label: "reduced motion details expanded" })
+      await page.goto(questUrl)
+      await page.waitFor(`Boolean(${plan})`, { timeout: 3000, label: `reduced motion quest mounted at ${vp.name}` })
+      await togglePlan()
+      await page.waitFor(`${plan}?.open === true`, { timeout: 2000, label: "reduced motion details expanded" })
       frames.push(await captureFrame(page, `${vp.name}-reduced-motion`))
       const reducedSnap = await readAnimSnap(page)
+      if (STRICT) assert.equal(reducedSnap.controlNodes, 0, `${vp.name}: no motion during reduced-motion expansion`)
       checks[`${vp.name}.reducedMotion`] = reducedSnap
       await setReducedMotion(page, false)
 

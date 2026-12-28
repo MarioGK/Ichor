@@ -137,14 +137,14 @@ function clearPending(entry: PendingCommit) {
 }
 
 function fireMotion(target: Element, phase: "expand" | "collapse" | "on" | "off", shape: "disclosure" | "toggle", fallback?: Element) {
-  const actual = target.isConnected ? target : fallback?.isConnected ? fallback : null
-  if (!actual || document.hidden) return
+  const actual = target instanceof HTMLElement && target.isConnected ? target : fallback
+  if (!(actual instanceof HTMLElement) || !actual.isConnected || document.hidden) return
   const now = performance.now()
   const prev = lastCommit.get(actual)
   if (prev && prev.phase === phase && now - prev.at < COALESCE_MS) return
   lastCommit.set(actual, { phase, at: now })
   cancelControlMotion(actual)
-  if (fallback && fallback !== actual && fallback.isConnected) {
+  if (fallback instanceof HTMLElement && fallback !== actual && fallback.isConnected) {
     cancelControlMotion(fallback)
   }
   controlMotion(actual, phase, shape)
@@ -361,7 +361,7 @@ export function mapKeeperResult(state: KeeperState | undefined, prevState?: Keep
 
 /** Plays truthful local result feedback for a committed Keeper state transition. */
 export function reportKeeperResult(
-  el: Element | null | undefined,
+  el: HTMLElement | null | undefined,
   state: KeeperState | undefined,
   prevState: KeeperState | undefined,
 ): ResultMapping | null {
@@ -397,7 +397,7 @@ export function mapToastResult(tone: Tone | undefined): ResultMapping {
 
 /** Plays truthful local result feedback once per Toast identity using its supplied tone. */
 export function reportToastResult(
-  el: Element | null | undefined,
+  el: HTMLElement | null | undefined,
   id: string,
   tone: Tone | undefined,
 ): ResultMapping | null {
@@ -415,7 +415,7 @@ export function reportToastResult(
 }
 
 /** Clears a Toast identity and cancels any active result motion on dismissal or unmount. */
-export function clearToastResult(id: string, el?: Element | null) {
+export function clearToastResult(id: string, el?: HTMLElement | null) {
   seenToasts.delete(id)
   if (el) cancelControlMotion(el)
 }
