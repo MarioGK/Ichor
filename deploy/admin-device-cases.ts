@@ -19,7 +19,8 @@ async function run(f: AdminFixture, field: DeviceField) {
   const [id, value] = changes[field]
   const { deviceWriters, handleDeviceReply } = await import("../src/admin/device.ts")
   const { openAdminSocket, closeAdminSocket } = await import("../src/admin/origin.ts")
-  const { context } = await import("../src/capabilities/access.ts")
+  const { bindAdminPage, resolveAdmin } = await import("../src/admin/binding.ts")
+  const { executeAdmin } = await import("../src/admin/execute.ts")
   const { privateTable } = await import("../src/private-store.ts")
   const { sha } = await import("../src/auth.ts")
   const { route } = await import("../src/push.ts")
@@ -31,8 +32,8 @@ async function run(f: AdminFixture, field: DeviceField) {
   const actor = field === "called" ? f.member : f.owner
   const socket = actor.owner ? f.socket : {}
   if (!actor.owner) openAdminSocket(socket, actor)
-  const current = () => actor.owner ? f.context() :
-    context(actor, { project: "harbor", audience: "private" }, socket)
+  const page = actor.owner ? f.human : bindAdminPage(socket, actor, f.sharedProject.id, () => true)
+  const current = () => resolveAdmin(page)
   const c = current(), x = { id, value }
   const snap = { ...useLiveStore.getState().snap, state: "open" as const, me: f.read("user", actor.id) }
   useLiveStore.setState({ ...snap, snap })
@@ -92,7 +93,15 @@ async function run(f: AdminFixture, field: DeviceField) {
   const before = await writer.read(c, x)
   assert.notEqual(before.value, value)
   assert.equal(writes, 0)
-  await writer.apply(c, x, { operation: crypto.randomUUID(), recheck: current })
+  const receipt = await executeAdmin(page, { requestId: crypto.randomUUID(), changes: [x] })
+  if (failure) throw failure
+  assert.equal(receipt.status, "verified", id + " " + receipt.reason)
+  assert.equal(receipt.items[0]?.status, "verified")
+  assert.ok(receipt.operationId)
+  const { getAdmin } = await import("../src/admin/journal.ts")
+  const recorded = getAdmin(current(), receipt.operationId)
+  assert.equal(recorded?.items[0]?.id, id)
+  assert.equal(recorded?.items[0]?.phase, "verified")
   const after = await writer.read(c, x)
   if (failure) throw failure
   assert.equal(writer.verify(before, after, x), true)
