@@ -17,8 +17,10 @@ const at = 1_798_425_222_627, made = at - 86_400_000, server = "a37-123456"
 const p = store.show("project", { id: "p", url: "repo", branch: "main" } as Project)
 const run = { server, thread: "builder", branch: "ichor/q12-3-old", started: at - 500_000,
   ended: at - 400_000, model: "model", link: "", seenCount: 1, seen: "old" }
-const q = store.show("quest", { id: "q", n: 12, project: p.id, starts: 2, state: "working", commit: "a".repeat(40),
-  agents: [{ ...run, n: 3, state: "done", role: "builder" }] } as Kept) as Kept
+const quest: Kept = { id: "q", n: 12, project: p.id, starts: 2, state: "working", commit: "a".repeat(40),
+  title: "Detached repair", goal: "Recover the saved checkout", round: 1, at: run.started - 1000,
+  agents: [{ ...run, n: 3, state: "done", role: "builder" }] }
+const q: Kept = store.show("quest", quest)
 const copy = { thread: run.thread, branch: run.branch, server, made, asleep: at, commit: "b".repeat(40) }
 const owner = store.show("task", { id: "owner", quest: q.id, n: 3, role: "builder", state: "done", run,
   commit: copy.commit, proved: copy.commit } as KeptTask)
