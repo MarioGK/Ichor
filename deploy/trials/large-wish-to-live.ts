@@ -1,9 +1,9 @@
 /** Compare the same six edits with a serial plan and a plan that expresses only real dependencies. */
 import { FLASH_ANGEL } from "../../src/model-sets.ts"
 import { workerModels, workerRules } from "../../src/worker-rules.ts"
-import { need } from "../trial-root.ts"
+import { need, root } from "../trial-root.ts"
 import { byRole, json } from "../trial-t3.ts"
-import { catalogMod, defaultModels, freshLoad, god, quests, scenario, TRIAL_CAPABILITIES, trying, world } from "../trial-kit.ts"
+import { catalogMod, defaultModels, freshLoad, god, quests, scenario, serversMod, TRIAL_CAPABILITIES, trying, world } from "../trial-kit.ts"
 
 type Context = Parameters<Parameters<typeof scenario>[1]>[0]
 const defaultWorkers = ["alpha", "delta", "gamma"]
@@ -24,7 +24,7 @@ const tasks = [...modules, {
 }]
 const buildGoal = "Update the six dashboard modules and make the summary use the quota module."
 
-async function benchmark(c: Context, plan: "serial" | "dependencies" | "large") {
+async function benchmark(c: Context, plan: "serial" | "dependencies" | "large", interrupted = false) {
   const workers = plan === "large" ? [...defaultWorkers, "epsilon"] : defaultWorkers
   const goal = plan === "large" ? buildGoal : "Keep this together as one quest. " + buildGoal
   const workerLoad = () => ({ ...freshLoad(), freeGb: 5 })
@@ -66,6 +66,26 @@ async function benchmark(c: Context, plan: "serial" | "dependencies" | "large") 
   }, files)
   const prior = c.mainCommit(p)
   const query = () => c.store.all("quest").find(q => q.project === p.id)
+  // Replay two lost worker connections. Each replacement has an empty
+  // local cache. The application store and exact candidate survive.
+  const transport = serversMod.byAgent.run
+  let lost = 0, commands = 0
+  const workshops = new Set<string>()
+  if (interrupted) serversMod.byAgent.run = async (server, script, env, ...rest) => {
+    if (env.PRUNE_MIN || env.CHECKOUT && env.KEY) {
+      const attempt = query()?.events?.filter(e => e.step === "test").length ?? 0
+      env.HOME = `${root}/replacement-${server.id}-${attempt}`
+      if (env.CHECKOUT) {
+        workshops.add(server.id)
+        if (env.ROLE === "now" && env.CMD?.includes("summary.ts") && lost < 2) {
+          lost++
+          return { ok: false, out: "", err: "Connection closed while command was running." }
+        }
+        commands++
+      }
+    }
+    return transport?.(server, script, env, ...rest)
+  }
   let probes = 0, checked = "", seen = prior
   c.probe.running = async () => {
     probes++
@@ -103,7 +123,7 @@ async function benchmark(c: Context, plan: "serial" | "dependencies" | "large") 
         n: i + 1, title: "Edit " + t.file, brief: "Implement " + t.file, files: [t.file], role: "builder",
         after: plan === "serial" && i > 0 ? [i] : t.name === "summary" ? [1] : [],
         ...(plan === "large" && { rule: rulesByTask[i] }),
-        proof: [{ run: `sleep 0.35 && bun -e '${t.check}'`, before: true }],
+        proof: [{ run: `sleep ${interrupted ? 3 : 0.35} && bun -e '${t.check}'`, before: true }],
       })), ask: false })
     },
     builder: async t => {
@@ -137,7 +157,7 @@ async function benchmark(c: Context, plan: "serial" | "dependencies" | "large") 
   void quests.engine()
   try {
     const wish = god.wish(p, { text: goal, by: owner.id })
-    for (const end = Date.now() + 100_000; Date.now() < end; ) {
+    for (const end = Date.now() + (interrupted ? 180_000 : 100_000); Date.now() < end; ) {
       const q = query()
       need(!q || !["stuck", "paused", "asking", "stopped"].includes(q.state), q?.why ?? "Work stopped")
       if (q?.state === "delivered" && q.ended && q.pushed) {
@@ -161,6 +181,11 @@ async function benchmark(c: Context, plan: "serial" | "dependencies" | "large") 
         need(firstJudge && planned && firstProof, "Missing recorded stage timing")
         const assignments = c.tasks(q.id).map(t => t.run?.server ?? "")
         need(assignments.length === tasks.length && assignments.every(s => workers.includes(s)), "Unexpected worker assignment")
+        if (interrupted) {
+          need(lost === 2 && q.events?.filter(e => e.step === "test").length === 3, "Expected two interruptions and a successful retry")
+          need(proof.every(pr => pr.now?.commit === q.commit && pr.before?.commit === prior), "Wrong proof version")
+          console.log("Interrupted proof", JSON.stringify({ lost, commands, workers: workshops.size, checks: proof.length }))
+        }
         console.log("LARGE QUEST", JSON.stringify({
           plan, creationToLiveMs: q.ended - q.at, totalMs: q.ended - wish.at, godMs: q.at - wish.at, planMs: planned - q.at,
           buildMs: firstProof - planned, proofMs: firstJudge - firstProof, angelAndPushMs: q.pushed - firstJudge,
@@ -172,6 +197,7 @@ async function benchmark(c: Context, plan: "serial" | "dependencies" | "large") 
     }
     throw new Error("Timed out in " + query()?.state)
   } finally {
+    serversMod.byAgent.run = transport
     quests.haltEngine()
     await quests.drainEngine()
   }
@@ -180,3 +206,4 @@ async function benchmark(c: Context, plan: "serial" | "dependencies" | "large") 
 await scenario("large quest benchmark with serial task plan", c => benchmark(c, "serial"))
 await scenario("large quest benchmark with dependency-only task plan", c => benchmark(c, "dependencies"))
 await scenario("large quest benchmark with practical plan and mixed models", c => benchmark(c, "large"))
+await scenario("large quest benchmark with two interrupted proof attempts", c => benchmark(c, "large", true))

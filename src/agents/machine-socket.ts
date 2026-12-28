@@ -1,6 +1,9 @@
 /** WebSocket handlers (onOpen, onMessage, onClose) for connected machine agents. */
 import type { ServerWebSocket } from "bun"
+import { downloadRetry, refreshIdleRental } from "./machine-refresh.ts"
 import { machineMetrics } from "./machine-metrics.ts"
+import { firecrawlEnabled } from "../god/firecrawl.ts"
+import { research } from "./research.ts"
 import type { Ran } from "../servers.ts"
 import {
   conns,
@@ -67,6 +70,7 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
     const seen = Date.now()
     const metrics = machineMetrics(msg.metrics, conn.lastPing, seen)
     showAgent(server, { seen, metrics })
+    refreshIdleRental(conn, metrics)
     return
   }
 
@@ -87,6 +91,7 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
     const badWhy = msg.bad && typeof msg.bad === "object" && typeof (msg.bad as { why?: unknown }).why === "string"
       ? (msg.bad as { why: string }).why.slice(0, 300)
       : undefined
+    downloadRetry(conn, target, quarantined ? badWhy : undefined)
     showAgent(server, { connected: true, seen: Date.now(), version, why: badWhy, metrics: undefined })
 
     const runSet = new Set(Array.isArray(msg.running) ? msg.running.filter((x): x is string => typeof x === "string") : [])
@@ -101,7 +106,7 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
       else forget.push(id)
     }
 
-    sendFrame(conn, { t: "welcome", server, version: target, want, forget, rental: watchRental(server) })
+    sendFrame(conn, { t: "welcome", server, version: target, want, forget, rental: watchRental(server), research: firecrawlEnabled() })
 
     for (const [id, p] of [...pending]) {
       if (p.server !== server) continue
@@ -126,6 +131,11 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
 
   if (!conn.welcomed) return
 
+  if (t === "research") {
+    void research(conn, msg)
+    return
+  }
+
   if (t === "updating") {
     conn.updating = true
     return
@@ -134,6 +144,7 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
   if (t === "update.failed") {
     conn.updating = false
     const why = typeof msg.why === "string" ? msg.why.slice(0, 300) : "Agent update failed."
+    downloadRetry(conn, msg.sha, why)
     showAgent(server, { why })
     notifyReady(server)
     return

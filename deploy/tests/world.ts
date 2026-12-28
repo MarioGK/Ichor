@@ -321,27 +321,38 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const memberBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("w/lantern/chat"), view: "chat", project: memberLive.project[0], live: memberLive }))
   need(memberBar.includes('data-cols="3"') && memberBar.includes(">God<") && memberBar.includes(">Quests<") && !memberBar.includes(">Inbox<"), "Members keep three tabs without Inbox")
 
-  // 2d. World: needs above the Gods directory, active agents below, no model choice when none is free
+  // 2d. World: Needs you first, Since you left next (or first when cleared), Gods directory, no model choice when none is free, beings strip, no Live today
   await loadAllBeings()
+  const NEEDS_MARK = 'aria-label="Needs you across all Gods"'
+  const NEWS_MARK = 'data-news="true"'
+  const DIR_MARK = 'aria-label="Gods directory"'
+  const worldSections = (html: string) => ({
+    needs: html.indexOf(NEEDS_MARK),
+    news: html.indexOf(NEWS_MARK),
+    dir: html.indexOf(DIR_MARK),
+  })
+
+  // Needs-only: Needs you sits above Gods directory, no Since you left without a news mark
   const worldHtml = renderToStaticMarkup(createElement(World, {
     live,
     tasks,
     now: NOW,
     autoRedirectSingle: false,
   }))
-  const idxYou = worldHtml.indexOf('aria-label="Needs you across all Gods"')
-  const idxDirectory = worldHtml.indexOf('aria-label="Gods directory"')
+  const needsOnly = worldSections(worldHtml)
   const idxAgents = worldHtml.indexOf('aria-label="Agents at work"')
-  need(idxYou > 0 && idxDirectory > idxYou, "World must show Needs you above the Gods directory")
-  need(idxAgents > idxDirectory, "World must show Agents at work below the Gods directory")
+  need(needsOnly.needs > 0 && needsOnly.dir > needsOnly.needs, "World (needs-only) must show Needs you above Gods directory")
+  need(needsOnly.news === -1 && !worldHtml.includes("Since you left"), "World (needs-only) must not show Since you left without a news mark")
+  need(idxAgents > needsOnly.dir, "World must show Agents at work below the Gods directory")
   need(!worldHtml.includes("Live today"), "World must not show Live today")
-  need(!worldHtml.includes("Since you left"), "World must not show Since you left without a news mark")
   need(worldHtml.includes("data-being="), "World must render active agents as sculptural beings")
-  // With a news mark, Since you left sits above Needs you
+
+  // Mixed: with a news mark and waiting decisions, order is Needs you -> Since you left -> Gods directory
+  const newsMark = NOW - 100 * 60_000
   const liveWithNews: State = {
     ...live,
-    me: { ...live.me!, looked: { news: NOW - 100 * 60_000 } },
-    user: live.user.map(u => (u.id === live.me!.id ? { ...u, looked: { news: NOW - 100 * 60_000 } } : u)),
+    me: { ...live.me!, looked: { news: newsMark } },
+    user: live.user.map(u => (u.id === live.me!.id ? { ...u, looked: { news: newsMark } } : u)),
   }
   const worldWithNews = renderToStaticMarkup(createElement(World, {
     live: liveWithNews,
@@ -349,9 +360,49 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     now: NOW,
     autoRedirectSingle: false,
   }))
-  const idxNews = worldWithNews.indexOf("Since you left")
-  const idxYouAfterNews = worldWithNews.indexOf('aria-label="Needs you across all Gods"')
-  need(idxNews > 0 && idxYouAfterNews > idxNews, "Since you left must appear above Needs you")
+  const mixed = worldSections(worldWithNews)
+  need(
+    mixed.needs > 0 && mixed.news > mixed.needs && mixed.dir > mixed.news,
+    `World (mixed) must order Needs you -> Since you left -> Gods directory (got needs=${mixed.needs}, news=${mixed.news}, dir=${mixed.dir})`,
+  )
+
+  // Cleared: no waiting decisions and unread news present -> Since you left sits first above Gods directory
+  const liveCleared: State = {
+    ...liveWithNews,
+    quest: liveWithNews.quest.filter(q => q.state === "delivered"),
+    task: [],
+    message: [],
+  }
+  const worldCleared = renderToStaticMarkup(createElement(World, {
+    live: liveCleared,
+    tasks: [],
+    now: NOW,
+    autoRedirectSingle: false,
+  }))
+  const cleared = worldSections(worldCleared)
+  need(
+    cleared.needs === -1 && cleared.news > 0 && cleared.dir > cleared.news,
+    `World (cleared) must omit Needs you and show Since you left above Gods directory (got needs=${cleared.needs}, news=${cleared.news}, dir=${cleared.dir})`,
+  )
+
+  // Empty: neither waiting decisions nor unread news -> only Gods directory (plus quiet agents strip)
+  const liveEmpty: State = {
+    ...live,
+    quest: [],
+    task: [],
+    message: [],
+  }
+  const worldEmpty = renderToStaticMarkup(createElement(World, {
+    live: liveEmpty,
+    tasks: [],
+    now: NOW,
+    autoRedirectSingle: false,
+  }))
+  const empty = worldSections(worldEmpty)
+  need(
+    empty.needs === -1 && empty.news === -1 && !worldEmpty.includes("Since you left") && empty.dir > 0,
+    `World (empty) must omit Needs you and Since you left and still show Gods directory (got needs=${empty.needs}, news=${empty.news}, dir=${empty.dir})`,
+  )
   // All allowed models at their limit: nothing to choose, so it does not ask the owner. One free model: it does.
   const noneFree = live.quest.find(q => q.id === "q-working-wants-none")!
   const oneFree = live.quest.find(q => q.id === "q-working-wants")!

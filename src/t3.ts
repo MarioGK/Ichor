@@ -10,7 +10,7 @@ import { onlyEarlierWorkers } from "./prior-worker.ts"
 import { mcpEndpointScript } from "./t3-mcp.ts"
 import { forGods, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
-import { groupLine } from "./groups.ts"
+import { firstMessage } from "./agent-search.ts"
 import { providerScript, providerSignal, type ProviderSignal } from "./provider-signal.ts"
 import * as hear from "./hear.ts"
 import { pollRental } from "./rent-status.ts"
@@ -164,8 +164,8 @@ export type Listed = {
 }
 
 /** Every thread of the project on this server, including settled ones. `undefined` means that the server did not say. */
-export async function listThreads(s: Server, p: Project, ms = 30_000, strict = false): Promise<Listed[] | undefined> {
-  const missing = strict ? "exit 1" : "{ echo '[]'; exit 0; }"
+export async function listThreads(s: Server, p: Project, ms = 30_000, strict: boolean | "cleanup" = false): Promise<Listed[] | undefined> {
+  const missing = strict === true ? "exit 1" : "{ echo '[]'; exit 0; }"
   const r = await cli(s, `${FOLDER}; [ -d "$d/.git" ] || ${missing}; "$T3" thread list --project "$d" --json`, { ID: p.id }, "", ms)
   const list = r.ok && (!strict || !r.lost) ? read(r.out, "[") : undefined
   if (!Array.isArray(list)) return
@@ -175,7 +175,7 @@ export async function listThreads(s: Server, p: Project, ms = 30_000, strict = f
 /** Every thread of a T3 Code project (by project id or folder) on this server. `undefined` means the server did not say. */
 export async function listProjectThreads(s: Server, project: string): Promise<Listed[] | undefined> {
   const r = await cli(s, `"$T3" thread list --project "$PROJ" --json`, { PROJ: project }, "", 30_000)
-  const list = r.ok ? read(r.out, "[") : undefined
+  const list = r.ok && !r.lost ? read(r.out, "[") : undefined
   if (!Array.isArray(list)) return
   return list as Listed[]
 }
@@ -356,8 +356,14 @@ export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: 
 
 /** Fresh details of one thread via `t3 thread show`. */
 export async function threadInfo(s: Server, thread: string): Promise<ThreadInfo> {
-  const d = await show(s, thread, 0)
-  if ("thread" in d) return { ok: true, thread: d.thread }
+  const d = await show(s, thread, 0, 25_000, true)
+  if ("thread" in d) {
+    if (d.thread.threadId !== undefined && d.thread.threadId !== thread) {
+      return { ok: false, gone: false, why: "Thread identity changed" }
+    }
+    return { ok: true, thread: d.thread }
+  }
+  if (d.lost) return { ok: false, gone: false, why: "Thread details unavailable" }
   return { ok: false, gone: GONE.test(said(d)), why: short(d) }
 }
 
@@ -1274,7 +1280,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
   if (routine && !supportedRoutineModel(x.model)) throw new WorkerStartRefused("Unsupported routine model.")
   if (routine && (review || x.questId !== undefined || x.sound || s.rented || (!forGods(s) && !allowed(p, s))))
     throw new WorkerStartRefused("This routine needs an approved own server and a separate text thread.")
-  const message = groupLine(p, x.title) + tellShape(x.message, p)
+  const message = firstMessage(p, x.title, x.message)
   fits(message)
   const claim = routine ? JSON.stringify([p.id, x.branch]) : undefined
   if (claim) {
@@ -1477,7 +1483,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
         if (after === undefined) throw new WorkerStartUnknown()
         check()
         const body = x.sound!.buildFallback ? await x.sound!.buildFallback() : (x.sound!.fallbackMessage ?? x.message)
-        fallback = groupLine(p, x.title) + tellShape(body, p)
+        fallback = firstMessage(p, x.title, body)
         check()
         x.sound!.onFallback?.("Could not send sound; sent words instead")
       }
@@ -1542,7 +1548,7 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
               x.sound!.onFallback?.("Could not send sound; sent words instead")
               // Only an explicit missing-project refusal permits another CLI start.
               // Keep the built words and delivery record across registration.
-              fallback = groupLine(p, x.title) + tellShape(fbBody, p)
+              fallback = firstMessage(p, x.title, fbBody)
               if (review && x.guard && !x.guard()) throw new SendCancelled()
               const cliRes = await cliStart(fallback)
               if ("thread" in cliRes) return cliRes
@@ -1973,6 +1979,7 @@ export type Settled = { ok: boolean; why?: string }
 export async function settle(r: Pick<Run, "server" | "thread"> & Partial<Run>, s?: Server): Promise<Settled> {
   try {
     const x = await cli(s ?? at(r), `"$T3" thread settle "$ID"`, { ID: r.thread }, "", 30_000)
+    if (x.lost) return { ok: false, why: "Settlement outcome unavailable" }
     if (x.ok) return { ok: true }
     const why = short(x)
     if (GONE.test(said(x))) return { ok: true }
