@@ -18,7 +18,10 @@ import {
   setStoredPicks,
 } from "../../src/web/game/question.tsx"
 import { useLiveStore } from "../../src/web/live.ts"
-import { NOW, project } from "../made-up.ts"
+import { project } from "../made-up.ts"
+
+// At 14:00 local, “In an hour” is deliberately merged with the 15:00 preset.
+const NOW = new Date(2026, 5, 15, 9).getTime()
 
 const LONG_TITLE =
   "Coordinate final print press calibration and cover proofing across editions before locking the binding run"
