@@ -9,14 +9,8 @@ import type { Route } from "./ui.tsx"
 import { innerOf } from "./where.ts"
 import { worker } from "./worker.ts"
 
-export type PushPrefs = {
-  needs: boolean
-  live: boolean
-  called: boolean
-  quiet: boolean
-  from: string
-  to: string
-}
+import { defaultPushPrefs, normalizePrefs, type PushPrefs } from "../device-preferences.ts"
+export { defaultPushPrefs, type PushPrefs } from "../device-preferences.ts"
 
 export type PushState = {
   checked: boolean
@@ -33,30 +27,7 @@ export type PushState = {
   testWrong: boolean
 }
 
-const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
 const SW_VERSION = 2
-
-export const defaultPushPrefs = (owner = true): PushPrefs => ({
-  needs: true,
-  live: !owner,
-  called: true,
-  quiet: true,
-  from: "22:00",
-  to: "07:00",
-})
-
-function normalizePrefs(raw: Partial<PushPrefs> | undefined, owner: boolean): PushPrefs {
-  const base = defaultPushPrefs(owner)
-  if (!raw || typeof raw !== "object") return base
-  return {
-    needs: typeof raw.needs === "boolean" ? raw.needs : base.needs,
-    live: typeof raw.live === "boolean" ? raw.live : base.live,
-    called: typeof raw.called === "boolean" ? raw.called : base.called,
-    quiet: typeof raw.quiet === "boolean" ? raw.quiet : base.quiet,
-    from: typeof raw.from === "string" && HHMM.test(raw.from) ? raw.from : base.from,
-    to: typeof raw.to === "string" && HHMM.test(raw.to) ? raw.to : base.to,
-  }
-}
 
 /** What waits for the one who looks: for the owner all of it, for a member their own wishes and what the God asks them. */
 export function liveNeeds(
@@ -390,13 +361,36 @@ export async function toggle(want: boolean, owner: boolean) {
   }
 }
 
-export async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean): Promise<Answer> {
+type ExpectedPush = { user: string; expires: number; revision: string }
+
+/** Read the existing subscription without repairing it, subscribing or asking for permission. */
+export async function existingPush(user: string, active: () => boolean) {
+  if (!state.on || state.busy || !state.endpoint || currentPerm() !== "granted") return
+  const endpoint = state.endpoint, seq = saveSeq
+  const reg = await bounded(navigator.serviceWorker.getRegistration())
+  if (!reg || (await bounded(reg.pushManager.getSubscription()))?.endpoint !== endpoint) return
+  const res = await postJson("/push/status", { endpoint, readOnly: true, user })
+  if (!res.ok) return
+  const data = await res.json() as { subscribed: boolean; prefs?: PushPrefs }
+  if (!active() || seq !== saveSeq || !data.subscribed || !data.prefs || state.endpoint !== endpoint || !state.on || state.busy ||
+    currentPerm() !== "granted" || JSON.stringify(state.prefs) !== JSON.stringify(state.savedPrefs)) return
+  // A verified read also reconciles a missing save response. Do not publish
+  // anything from an old account, a retired socket or over a manual edit.
+  if (JSON.stringify(state.savedPrefs) !== JSON.stringify(data.prefs))
+    set({ prefs: data.prefs, savedPrefs: data.prefs, error: "" })
+  return data.prefs
+}
+
+export async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean, expected?: ExpectedPush): Promise<Answer> {
   if (!state.on || !state.endpoint) return { ok: false, why: "Notifications are off on this device." }
   const endpoint = state.endpoint
   const seq = ++saveSeq
-  set({ prefs: { ...state.prefs, ...patch }, error: "" })
+  if (!expected) set({ prefs: { ...state.prefs, ...patch }, error: "" })
   try {
-    const res = await postJson("/push/prefs", { endpoint, prefs: patch, tz: timeZone() })
+    const res = await postJson("/push/prefs", { endpoint, prefs: patch, ...(expected ? { expected } : { tz: timeZone() }) })
+    // The device handler publishes only the independent /status readback.
+    if (expected) return res.ok && seq === saveSeq && state.endpoint === endpoint
+      ? { ok: true } : { ok: false, why: "Check Notifications again." }
     if (!res.ok) {
       const msg = await readError(res, "Could not save that change.")
       if (seq === saveSeq) await restoreSaved(endpoint, "", owner)
@@ -411,7 +405,7 @@ export async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean): Pr
     set({ prefs: nextPrefs, savedPrefs: nextPrefs, error: "" })
     return { ok: true }
   } catch {
-    if (seq === saveSeq) set({ prefs: state.savedPrefs })
+    if (!expected && seq === saveSeq) set({ prefs: state.savedPrefs })
     return { ok: false, why: "No connection.", offline: true }
   }
 }

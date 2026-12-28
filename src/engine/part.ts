@@ -27,7 +27,7 @@ import { flashImageFailure } from "../flash-image-failure.ts"
 import { label } from "../model-words.ts"
 import { chosenFields, supportsTask } from "../task-dispatch.ts"
 import { reviewProblem } from "../review-only.ts"
-import { type Kept, type KeptRun, type KeptTask, message, hash, clean, list, tasksOf, branchOf, fresh, unchanged } from "./kept.ts"
+import { type Kept, type KeptRun, type KeptTask, message, taskBranch, clean, list, tasksOf, branchOf, fresh, unchanged } from "./kept.ts"
 import { type Event, record, stepEvent, taskOpen, rememberThread } from "./record.ts"
 import { cutText, stuck, questLine } from "./say.ts"
 import { suggestions } from "./plan.ts"
@@ -37,20 +37,17 @@ import { leaveLane } from "./lane.ts"
 import { keepSendBack, handleSendBackAsking, attend } from "./turn.ts"
 import { campaignSiblings } from "./cut.ts"
 import { eligibleBuilder } from "./builder-dispatch.ts"
+import { currentRepair } from "./unsent-repair.ts"
 import { detachBorrowedRun } from "./borrowed-run.ts"
 import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
+import { captureFailedRepair } from "./failed-repair.ts"
 import { partRefs } from "./part-refs.ts"
 import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-start.ts"
 import { terminalRevision, previousWorkerWait, queuedWait } from "./worker-terminal.ts"
 import { providerWait } from "./provider-wait.ts"
 import { progress, quotaWait, recoverProvider } from "./provider-recovery.ts"
 import { wakeAfterRetry, wakeTask } from "../quests.ts"
-
-function taskBranch(base: string, q: Kept, t: KeptTask) {
-  const retry = t.branchRetry ? ` ${t.id} ${t.branchRetry}` : ""
-  return `${base}-${t.n}-${hash(`${q.starts ?? 0} ${t.run?.thread ?? ""}${retry}`).slice(0, 5)}`
-}
 
 export const TASK_TRIES = 2
 export const REPORT_MAX = 20_000
@@ -143,7 +140,8 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
         guard: () => {
           const now = fresh(q), task = taskForQuest(q.id, t.id) as KeptTask | undefined
           return now?.state === "working" && !!task?.retryRun && unchanged(task.run, r) && task.run?.model === r.model
-            && !get("project", p.id)?.archived
+            && task.run.server === r.server && task.run.branch === r.branch && serverOf(r)?.on === true
+            && now.project === p.id && !!get("project", p.id) && !get("project", p.id)?.archived
         },
       })
       if (!taskForQuest(q.id, t.id)) return false
@@ -295,7 +293,7 @@ async function step(questId: string, id: string) {
       const attempts = (now.providerRecovery?.attempts ?? 0) + (now.parked ? workerRepairs(nq, now) : 0)
       const providerRecovery = attempts ? { attempts, phase: "waiting" as const,
         why: "", thread: taskRun.thread, started: taskRun.started } : undefined
-      const adopted = save("task", { ...now, ...fields, workerStart: undefined, sleepCopy: undefined, providerRecovery, state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
+      const adopted = save("task", { ...now, ...fields, workerStart: undefined, collisionRetry: undefined, sleepCopy: undefined, providerRecovery, state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
       if (pending) {
         await confirmWrite("task", id)
         const latest = fresh(q)
@@ -318,6 +316,9 @@ async function step(questId: string, id: string) {
       const intent = t.workerStart
       return adopt(t, await recoverWorker(p, q, intent, t), intent.had, intent.fields ?? { model: intent.model })
     }
+    // A changed handoff must never fall through to sendBack or provider recovery.
+    if (t.collisionRetry && (t.parked || !/^[a-f0-9]{64}$/.test(t.collisionRetry.fingerprint)) &&
+        !currentRepair(p, q, t)) return wait(q, previousWorkerWait, id)
     const held = pickupHold(q, t)
     if (held) return wait(q, held, id)
     if (t.providerRecovery?.retryAt && t.providerRecovery.retryAt > Date.now()) return wait(q, t.providerRecovery.why, id)
@@ -461,13 +462,18 @@ async function step(questId: string, id: string) {
       if (!cur) return
       parked = { thread: r.thread, branch: r.branch }
     }
+    let failedRepair: KeptTask["failedRepair"]
+    if (saidNo && cur.together && cur.tested && cur.role === "repair" && cur.tries === 1 && serverOf(r)?.rented) {
+      failedRepair = await captureFailedRepair(p, latest, cur, done, l.text, why).catch(() => undefined)
+      if (current() !== cur) return
+    }
     void settle(done)
     taskWaits.delete(id)
     const tried = [...(cur.tried ?? []), clean(why, 10_000)]
     // Whoever wrote it says that the plan's own command is wrong: only a new plan can change that, so no second try is lost.
     const state = cur.tries < TASK_TRIES && !(cur.together && cur.tested && saidNo) ? "waiting" : "stuck"
     const soundFailed = cur.soundFailed || !!done.went?.some(w => w.way === "sound")
-    save("task", { ...cur, run: done, why, tried, state, ...(soundFailed && { soundFailed: true }), parked, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
+    save("task", { ...cur, run: done, failedRepair, why, tried, state, ...(soundFailed && { soundFailed: true }), parked, retryRun: undefined, retryProof: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined } as KeptTask)
     record(q, { what: "again", n: cur.n, server: done.server, model: done.model, cause, why })
     if (cause === "answer" || cause === "server") maybeOpenTwiceCase(q.id, { step: "task", n: cur.n, run: done })
     if (state === "waiting") wakeAfterRetry(id, () => {

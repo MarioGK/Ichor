@@ -1,3 +1,5 @@
+import { adminPrompt } from "./admin-prompt.ts"
+import { choiceInstructions } from "../question-prompt.ts"
 import { localReference } from "../conversation-target.ts"
 import { validSource } from "./targets.ts"
 import { todoReview, todoScope } from "./todo-review.ts"
@@ -170,7 +172,7 @@ function chatOf(p: Project, theirs: boolean, notes: Note[], after?: number) {
 function formatTurnCarry(carry: TurnCarry | undefined): string {
   if (!carry) return ""
   const parts: string[] = []
-  if (carry.toolAsks) parts.push('Your question tool cannot reach the owner. Recheck context and prior answers in scope. Only if human input is still required, use the God JSON reply with asks:true and answers for the Inbox. Do not use any question or approval tool.')
+  if (carry.toolAsks) parts.push('Your question tool cannot reach the owner. Recheck context and prior answers in scope. Only if human input is still required, use the God JSON reply with asks:true and answers for the Inbox. Do not use any question or approval tool. ' + choiceInstructions("answers"))
   if (carry.done) parts.push(`Already done (do not repeat these):\n${carry.done}`)
   if (carry.refused?.length) {
     parts.push(`Not saved:\n${carry.refused.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}`)
@@ -262,6 +264,8 @@ export function buildTurn(
     }
   }
   if (prevTold?.recoveryOnly) prevTold = undefined
+  const admin = carry ? "" : adminPrompt(notes, !!p.members?.length || ofMembers(notes))
+  const adminRule = admin ? shortHash(admin) : prevTold?.adminRule
   const notice = noticePrompt(notes)
   const theirs = ofMembers(notes)
   // A member may read out of the God whatever it knows.
@@ -345,7 +349,7 @@ export function buildTurn(
   if (!prevTold) {
     const chat = chatOf(p, theirs, notes)
     const told: RunTold = {
-      rules, lines, priorityRule,
+      rules, lines, priorityRule, adminRule,
       abilities: [...possible],
       quests: questMap,
       memory: memMap,
@@ -383,7 +387,7 @@ export function buildTurn(
       gods: Object.values(godMap),
       noSave,
       files: files || undefined,
-    }, chat.lines) + formatTurnCarry(carry)
+    }, chat.lines) + formatTurnCarry(carry) + admin
     return { full: true, message, told, ...(heardNews && { heardNews }), ...(heardMissed && { heardMissed }) }
   }
 
@@ -461,7 +465,7 @@ export function buildTurn(
   const since = isShared(p) ? chatOf(p, theirs, notes, prevTold.chat ?? 0) : undefined
 
   const told: RunTold = {
-    priorityRule,
+    priorityRule, adminRule,
     rules: newRules ? rules : prevTold.rules,
     lines: newLines ? lines : prevTold.lines,
     abilities: nextAbilities,
@@ -502,6 +506,6 @@ export function buildTurn(
     noDecide: dec.noDecide,
     notes: noteLines,
     files: files || undefined,
-  }) + formatTurnCarry(carry)
+  }) + formatTurnCarry(carry) + (prevTold.adminRule === adminRule ? "" : admin)
   return { full: false, message, told, ...(heardNews && { heardNews }), ...(heardMissed && { heardMissed }) }
 }

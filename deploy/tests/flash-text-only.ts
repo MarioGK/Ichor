@@ -58,7 +58,7 @@ for (const [name, message] of Object.entries({
   const shape = JSON.parse(message.trim().split("\n").at(-1)!)
   assert.equal(shape.small, name.startsWith("short") ? true : undefined)
   assert.equal(shape.passed, true)
-  assert.deepEqual(shape.asked, [{ of: 1, there: true, saw: "", proof: [] }])
+  assert.deepEqual(shape.asked, [{ of: 1, there: true, saw: "", proof: [], promises: [{ quote: "", proof: [] }] }])
   for (const key of ["evidence", "findings", "gone", "shots"]) assert.ok(Array.isArray(shape[key]))
   console.log(name, "requires text-only inspection, wish evidence and scoped journey comparison")
 }

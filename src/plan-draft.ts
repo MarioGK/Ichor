@@ -1,3 +1,5 @@
+import type { QuestionOption } from "./question-options.ts"
+
 /** Shared private planning protocol. Only a reviewed brief is ever copied to a quest. */
 export const phases = ["ideas", "research", "doubts", "proof", "review"] as const
 export type PlanBrief = {
@@ -12,8 +14,11 @@ export type PlanBrief = {
 export type PlanReply = {
   phase: typeof phases[number]
   text: string
+  /** Concise research summary naming the principal benefit and cost. */
+  tradeoff?: string
   question?: string
-  choices?: { label: string; detail: string; recommended?: boolean }[]
+  multi?: boolean
+  choices?: (QuestionOption & { detail: string; recommended?: boolean })[]
   sources?: { title: string; url?: string; finding: string }[]
   briefs?: PlanBrief[]
   /** Private end-to-end acceptance criteria. */
@@ -27,6 +32,10 @@ export type PlanDraft = {
   updated: number
   projects: string[]
   turns: PlanTurn[]
+  /** Zero-based last acknowledged review. Compare newer proposals against this turn. */
+  reviewedTurn?: number
+  /** Prior acknowledgement, retained when reopening the current reviewed turn. */
+  compareTurn?: number
   busy?: boolean
   error?: string
   /** IDs in brief order, only after Start. */
@@ -34,9 +43,15 @@ export type PlanDraft = {
   starting?: boolean
   scopeKey?: string
 }
+export type PlanResume = { id: string; projects: string[]; question: string; updated: number }
+export type PlanResult<T extends PlanRequest> =
+  T extends { action: "resume" } ? PlanResume[] : T extends { action: "list" } ? PlanDraft[] : PlanDraft
+
 export type PlanRequest =
+  | { action: "resume" }
   | { action: "list" }
   | { action: "get"; id: string }
   | { action: "send"; id: string; version: number; projects: string[]; text: string; media?: string[] }
+  | { action: "reviewed"; id: string; version: number }
   | { action: "retry"; id: string; version: number }
   | { action: "start"; id: string; version: number; scopeKey?: string }

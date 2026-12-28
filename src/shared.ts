@@ -1,6 +1,7 @@
 /** The chat of each God, shared by all who belong to it: what each of them sees, who is here, who writes, and the live connection. */
 // The page does not talk to TerraScale itself: TerraScale has no access rules for single documents, so a member's token could
 // read every workspace. The server holds the live store and sends each socket only what that user may see.
+import { captureAdminNote } from "./admin/intake.ts"
 import { affectedAnswers, answerRevision } from "./conversation-answer-feed.ts"
 import { localOutcomes } from "./conversation-target.ts"
 import { belongs, myGod } from "./access.ts"
@@ -26,6 +27,7 @@ import { matchesProof } from "./proof-passages.ts"
 import { matchesTimeline } from "./quest-timeline.ts"
 import { noteTarget } from "./question-target.ts"
 import { snippet } from "./reply.ts"
+import { questionVersion } from "./question-version.ts"
 import { hide } from "./secret.ts"
 import { all, get, listen, newId } from "./store.ts"
 import { kinds } from "./schema.ts"
@@ -53,13 +55,23 @@ export function maySeeLogo(me: Me, projectId: string, logoId: string): LogoFile 
   return [logo.show, logo.icon, logo.found, logo.own, ...(logo.list ?? [])].find(f => f?.id === logoId)
 }
 
+/** Read-only owner previews use the owner feed, but never inherit private deadline data. */
+export function hiddenDeadlineMessage(me: Me, id: string) {
+  return me.trying && id.startsWith("deadline-alert-")
+}
+
+function previewQuest(q: Quest) {
+  const { deadline, deadlineRev, deadlineAlert, ...visible } = q
+  return visible
+}
+
 /** One document as this user may see it, or undefined when they may not. */
 export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | undefined {
   // What Ichor tells the God about a stuck quest never leaves the server, not even for the owner.
-  if (kind === "message" && (doc as Message).wake) return
+  if (kind === "message" && ((doc as Message).wake || hiddenDeadlineMessage(me, doc.id))) return
   if (!me.owner) return partOf(seen(me), kind, doc) as Docs[K] | undefined
   if (kind === "message" || kind === "user") return forOwner(kind, doc, me.id)
-  return kind === "quest" ? ownerQuest(doc as Quest) as Docs[K] : doc
+  return kind === "quest" ? ownerQuest(me.trying ? previewQuest(doc as Quest) : doc as Quest) as Docs[K] : doc
 }
 
 function newest(messages: Message[], owner: boolean, owned?: ReadonlySet<string>) {
@@ -95,7 +107,8 @@ function visibleDocs(me: Me) {
   const s = me.owner ? undefined : seen(me)
   return Object.fromEntries(kinds.map(k => {
     let docs: Docs[Kind][] = all(k)
-    if (k === "message") docs = (docs as Message[]).filter(m => !m.wake)
+    if (k === "message") docs = (docs as Message[]).filter(m => !m.wake && !hiddenDeadlineMessage(me, m.id))
+    if (me.trying && k === "quest") docs = (docs as Quest[]).map(previewQuest)
     if (s) docs = docs.flatMap(d => { const v = partOf(s, k, d) as Docs[Kind] | undefined; return v ? [previewDoc(k, v)] : [] })
     else docs = docs.map(d => ownerDoc(k, d, me.id))
     return [k, docs]
@@ -108,7 +121,7 @@ function visibleDocs(me: Me) {
 export function older(me: Me, project: string, before: number, to?: string, since?: number, questChat?: string): Message[] {
   const p = myGod(me, project).id, s = me.owner ? undefined : seen(me)
   if (questChat !== undefined && (!me.owner || get("quest", questChat)?.project !== p)) return []
-  const chat = all("message").flatMap(m => m.wake || m.project !== p || m.questChat !== questChat ? [] : s ? (partOf(s, "message", m) as Message | undefined) ?? [] : forOwner("message", m))
+  const chat = all("message").flatMap(m => m.wake || hiddenDeadlineMessage(me, m.id) || m.project !== p || m.questChat !== questChat ? [] : s ? (partOf(s, "message", m) as Message | undefined) ?? [] : forOwner("message", m))
     .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
   if (!to && since === undefined) return chat.filter(m => m.at < before).slice(-PAGE)
   const hit = chat.findIndex(m => to ? m.id === to : m.at > since!)
@@ -217,15 +230,19 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
   const feed = me.owner ? undefined : memberFeed(me, send, parts)
   const peer: Peer = { me, send, close, see(c, text) {
     if (feed) return feed.see(c)
+    if (me.trying) {
+      if (c.kind === "message" && hiddenDeadlineMessage(me, "gone" in c ? c.gone : c.doc.id)) return
+      if (c.kind === "quest" && "doc" in c) return send(JSON.stringify({ kind: c.kind, doc: ownerDoc("quest", previewQuest(c.doc), me.id) }))
+    }
     // The shared owner delta never contains personal fields. Send the account its own full document.
     const personal = c.kind === "user" && "doc" in c && c.doc.id === me.id && c.doc.inboxPriority !== undefined
     if (parts && !personal) return send(text())
     send(JSON.stringify("gone" in c ? c : { kind: c.kind, doc: ownerDoc(c.kind, c.doc, me.id) }))
   } }
   // A pending message resolved while offline is no longer in newest(). Include its change in the delta.
-  const docs = visibleDocs(me), sees = () => feed?.sees() ?? JSON.stringify(["owner", me.id, answerRevision()])
+  const docs = visibleDocs(me), sees = () => feed?.sees() ?? JSON.stringify([me.trying ? "preview" : "owner", me.id, answerRevision()])
   feed?.scan(docs.message)
-  const less = missed(since, sees(), docs, me.owner)
+  const less = missed(since, sees(), docs, me.owner && !me.trying)
   if (feed || !less) docs.message = newest(docs.message, me.owner, me.owner ? undefined : seen(me).owned)
   feed?.remember(docs, less?.docs.message)
   peers.add(peer)
@@ -295,7 +312,7 @@ const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 /** Whether a text calls somebody by @name. */
 export const names = (text: string, name: string) => new RegExp(`(^|[\\s(,:;])@${literal(name)}(?![\\p{L}\\p{N}_-])`, "iu").test(text)
 
-export type ReplyInput = { message: string; quest?: undefined } | { quest: string; message?: undefined }
+export type ReplyInput = { message: string; version?: string; quest?: undefined } | { quest: string; message?: undefined }
 export type CiteInput = {
   message?: string
   quest?: string
@@ -339,6 +356,8 @@ export function resolveReply(me: Me, input: ReplyInput | undefined, project: str
   if (!input) return undefined
   const t = resolveTarget(me, input, project, BAD_REPLY, questChat)
   if (t.kind === "message") {
+    if (input.message && input.version !== undefined && (!t.visible.asks || t.visible.from !== "god"
+      || input.version !== questionVersion(me.owner ? forOwner("message", t.message, me.id) : t.visible))) throw new Error(BAD_REPLY)
     return {
       message: t.message.id,
       ...(t.questId && { quest: t.questId }),
@@ -672,7 +691,7 @@ export function checkQuestChat(me: Me, project: string, questChat?: string) {
 }
 
 /** A message in the chat of a God, by whoever belongs to it. The same id again, after a lost connection, changes nothing. */
-export async function say(me: Me, x: { id?: string; questChat?: string; project: string; text: string; media: string[]; re?: ReplyInput; cites?: CiteInput[] }) {
+export async function say(me: Me, x: { id?: string; questChat?: string; project: string; text: string; media: string[]; re?: ReplyInput; cites?: CiteInput[] }, socket?: unknown) {
   const p = myGod(me, x.project), old = x.id ? get("message", x.id) : undefined
   checkQuestChat(me, p.id, x.questChat)
   // Also an id of somebody else: nothing is written over, and nothing is said about it.
@@ -700,7 +719,8 @@ export async function say(me: Me, x: { id?: string; questChat?: string; project:
   }
   const target = original && acceptProjectReply(me, p.id, original.id, x.text, id)
   const answer = original && acceptConversationReply(me, original, target)
-  wish(current, { id, ...answer, questChat: x.questChat, text: x.text, by: me.id, media: x.media.length ? x.media : undefined, re, cites })
+  const note = wish(current, { id, ...answer, questChat: x.questChat, text: x.text, by: me.id, media: x.media.length ? x.media : undefined, re, cites })
+  captureAdminNote(socket, me, note, x.text)
   // What they were writing is here now.
   if (typed.delete(`${p.id} ${me.id}`)) here(p.id)
 }

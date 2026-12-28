@@ -5,7 +5,8 @@
 import { secretQuestion } from "./ask-risk.ts"
 import { parseBlocks, plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
-import { quickAnswers } from "./quick-answer.ts"
+import { questionVersion } from "./question-version.ts"
+import { godChoices } from "./quick-answer.ts"
 import { can } from "./rights.ts"
 import { moneyTitle, oneLine, questionParts, reasonWithoutNumbers, utcMonth } from "./needs-words.ts"
 import { openWait, rentWaitSentence, say, shownQuestions, whoLabel } from "./status.ts"
@@ -28,6 +29,9 @@ export type Need = {
   body: string
   url: string
   answers: NeedAnswer[]
+  version?: string
+  options?: Message["options"]
+  multi?: boolean
 }
 
 export const inInbox = (n: Need) => n.kind === "question" && n.url.startsWith("/#inbox/")
@@ -494,11 +498,13 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
       const body = clipWord(bodyText, BODY_MAX)
       const url = x.member && to ? `/#w/${m.project}/chat/${m.id}` : inboxUrl(m.id)
       const secret = secretQuestion({ about: "other", parts: [{ text: m.text, choices: m.answers ?? [] }] })
-      const answers = (secret ? [] : quickAnswers(m.answers)).map((label): NeedAnswer => ({ label, do: "say", text: label }))
+      const { answers: labels, options, multi } = secret ? {} : godChoices(m.text, m, !m.notice && !m.question)
+      const answers = (labels ?? []).map((label): NeedAnswer => ({ label, do: "say", text: label }))
 
       out.push({
         key: `ask:${m.id}`, kind: "question", at: m.at, project: m.project, message: m.id,
-        title, body, url, answers,
+        ...(answers.length > 2 || options || multi ? { version: questionVersion(m) } : {}),
+        title, body, url, answers, ...(options && { options }), ...(multi && { multi }),
       })
     }
 

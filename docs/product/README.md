@@ -16,8 +16,9 @@ A workspace brings together a project, the people who can use it and its God. Ch
 | Check proof, release a change or take it back | [Delivery](delivery.md) |
 | Find where a thread runs or manage rented capacity | [Servers and threads](fleet.md) |
 | Choose models or understand a limit | [Models and quota](models.md) |
-| Schedule work, maintain memory or edit instructions | [Routines, files and skills](automation.md) |
+| Authorize or stop a policy, schedule work, maintain memory or edit instructions | [Policies, routines, files and skills](automation.md) |
 | Run, inspect, pause or deploy Ichor | [Operations](operations.md) |
+| Find a control by intent, compare choices or check exclusions | [Control index](capabilities.md) |
 | Look up a route, setting, permission, order or stored type | [Generated reference](reference.md) |
 
 ## Decide when to ask

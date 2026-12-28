@@ -1,3 +1,6 @@
+import { awaitingAdminTurn } from "../admin/intake.ts"
+import { adminCandidate } from "./admin-discovery.ts"
+import { releaseWishes } from "../todos.ts"
 import { validSource, validTurn } from "./targets.ts"
 import { canRun } from "../catalog.ts"
 import { recordGodWait } from "../god-waits.ts"
@@ -236,7 +239,8 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
       return
     }
     const serverGone = !get("server", run.server) || (e instanceof t3.AgentFailure && e.gone === "server")
-    if (pin && serverGone) return recordGodWait(p.id, [pin], "routine:follow", "Waiting for beta to confirm the routine follow-up.", true)
+    const tracked = pin ?? allTurnNotes.find(m => m.routineRequestedModel)
+    if (tracked && serverGone) return recordGodWait(p.id, [tracked], "routine:follow", "Waiting for beta to confirm the routine follow-up.", true)
     if (serverGone) {
       if (notesForPrompt[0]) waits(cur, notesForPrompt, "follow:server-gone", plainErr)
       const carried: RunTurn = { ...turn, follow, pending: undefined }
@@ -285,8 +289,10 @@ async function reading(p: Kept) {
     return
   }
 
-  const pinned = notes.find(m => m.routineModel !== undefined)
-  if (pinned && (rawNotes.length !== 1 || run.model !== pinned.routineModel)) {
+  const tracked = notes.find(m => m.routineModel !== undefined || m.routineLaunch || m.routineRequestedModel)
+  const launch = tracked?.routineLaunch
+  if (tracked && (rawNotes.length !== 1 || run.model !== (tracked.routineModel ?? tracked.routineRequestedModel ?? launch?.model)
+    || (launch && (launch.server !== run.server || launch.branch !== run.branch || launch.model !== run.model)))) {
     return recordGodWait(p.id, notes, "routine:identity", "Check the routine thread and its selected model before resuming.", true)
   }
   const waitForResult = () => recordGodWait(p.id, notes, "routine:read", "Check the original routine thread on beta. I will wait for its result.", true)
@@ -312,7 +318,7 @@ async function reading(p: Kept) {
     const now = project(p.id)
     const same = now && runOf(now, theirs)
     if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
-    if (pinned && (look.lost || look.gone === "server" || look.state === "unknown")) return waitForResult()
+    if (tracked && (look.lost || look.gone === "server" || look.state === "unknown")) return waitForResult()
     if (look.state === "unknown") {
       if (Date.now() - pendingAt > retryTiming.timeoutMs) {
         failTurn(now, lane, { ...run.turn, follow: pending.follow }, notes, look.why ?? "the turn took too long", undefined)
@@ -355,14 +361,19 @@ async function reading(p: Kept) {
     l = await patient(run)
   }
 
+  // Load the registry only after startup and before the post-await identity check.
+  const requested = l.state === "done" && notes.some(m => adminCandidate(m.text)) &&
+    await import("./admin-intent.ts").then(({ adminRequest }) =>
+      notes.some(m => !m.habit && !m.todo && !m.other && !m.questChat && !m.about && adminRequest(m.text)))
   if (changed()) { addLeaving(p.id, run); return }
   const now = project(p.id)
   const same = now && runOf(now, theirs)
   if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
-  if (pinned) {
-    const current = get("message", pinned.id)
-    if (same.ended || now.reading?.length !== 1 || now.reading[0] !== pinned.id
-      || current?.note !== pinned.note || current?.routineLaunch !== pinned.routineLaunch) return
+  if (tracked) {
+    const current = get("message", tracked.id)
+    if (same.ended || now.reading?.length !== 1 || now.reading[0] !== tracked.id
+      || current?.note !== tracked.note || current?.routineLaunch !== launch || current?.retrySeq !== tracked.retrySeq
+      || current?.routineRequestedModel !== tracked.routineRequestedModel || same.model !== run.model || same.server !== run.server) return
     // A lost connection or an overdue turn cannot prove that the request failed.
     if (l.lost || l.gone === "server" || l.state === "unknown" || (l.state === "busy" && Date.now() - run.started > TURN_MS)) {
       return waitForResult()
@@ -386,7 +397,7 @@ async function reading(p: Kept) {
       setTurn(now, theirs, undefined, undefined)
       return miss(now, notes.filter(m => (get("message", m.id) ?? m).note === "open"), "the turn took too long")
     }
-    if (l.link && l.link !== run.link) setTurn(now, theirs, { ...run, link: l.link }, now.reading)
+    if (l.link && l.link !== run.link && !awaitingAdminTurn(same)) setTurn(now, theirs, { ...run, link: l.link }, now.reading)
     return
   }
   // A model with nothing left and a server that is gone are not the fault of the notes.
@@ -434,6 +445,32 @@ async function reading(p: Kept) {
       setTurn(now, theirs, { ...done, told: resetTold, turn: undefined }, undefined, { lane, turn: undefined })
       miss(now, [wakeNote], res.why)
     }
+    return
+  }
+
+  // Never apply model prose, classifications or side effects alongside an
+  // administrative decision. An omitted decision cannot become a coding quest.
+  const explicit = Object.hasOwn(a, "admin")
+  if (explicit || requested) {
+    if (same !== run || now.reading !== p.reading) return
+    const only = explicit && Object.keys(a).length === 1 && notes.length === 1 && !turn
+    const { handleAdminTurn } = await import("./admin-turn.ts")
+    const result = await handleAdminTurn(same, only ? a.admin ?? null : null)
+    const current = project(now.id)
+    if (changed() || !current || current.archived || runOf(current, theirs) !== same || current.reading !== now.reading) return
+    const open = notes.filter(m => get("message", m.id) === m && m.note === "open")
+    if (open.length) {
+      const replyId = `reply-${open[0]!.id}-${run.started}`
+      const text = notes.length > 1 ? "Send each request separately so I can verify who asked." : result.text
+      if (!get("message", replyId)) save("message", {
+        id: replyId, project: now.id, from: "god", text, turn: run.started, at: Date.now(), asks: false,
+        ...(privateTurn(notes) && { ownerOnly: true }), ...(scope && { questChat: scope, ownerOnly: true }),
+      })
+      for (const m of open) save("message", { ...m, note: "done", state: undefined, became: { kind: "answer", replyId } })
+      releaseWishes(now.id, new Set(open.map(m => m.id)))
+    }
+    noteGodEnd(now.id, run.started, "done")
+    setTurn(current, theirs, { ...done, turn: undefined }, undefined, { lane, turn: undefined })
     return
   }
 

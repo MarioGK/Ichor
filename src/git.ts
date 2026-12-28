@@ -13,13 +13,25 @@ import type { Project, Server } from "./types.ts"
 
 const MEASURING = "The servers are being measured."
 
-const GIT = `set -e
+const GIT_ENV = `set -e
 export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false GIT_CONFIG_KEY_2=commit.gpgsign GIT_CONFIG_VALUE_2=false
-root="$HOME/ichor/git"; mkdir -p "$root"; d="$root/\${ID:?}"
+`
+const GIT = GIT_ENV + `root="$HOME/ichor/git"; mkdir -p "$root"; d="$root/\${ID:?}"
 exec 9>"$d.lock"; flock -w 200 9
 [ -d "$d/.git" ] || { rm -rf "$d"; git clone -q "$URL" "$d"; }
 ${STRUCTURE}
 cd "$d"; [ "$(git config remote.origin.url)" = "$URL" ] || git remote set-url origin "$URL"; git merge --abort 2>/dev/null || true; git reset -q --hard 2>/dev/null || true; git fetch -q --prune origin
+`
+// A reverse apply writes an index and temporary objects. Keep them out of every persistent checkout.
+// The outer trap survives the analysis script's own EXIT trap and early exits.
+const PREVIEW = GIT_ENV + `scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+reference=()
+if [ -d "$HOME/ichor/git/$ID/.git" ]; then reference=(--reference-if-able "$HOME/ichor/git/$ID"); fi
+git clone -q --no-local --no-checkout "\${reference[@]}" -- "$URL" "$scratch/repo"
+cd "$scratch/repo"
+export HOME="$scratch"
+(
 `
 const READY = "echo @ready\n"
 
@@ -113,6 +125,8 @@ export type HomeGit = Ran & {
   server?: string
 }
 export type GitReadOpts = {
+  /** Inspection must leave even a missing local clone untouched. */
+  noFetch?: boolean
   /** Commits or refs that must exist in the clone before running `script`. If any is missing, fetches once via `git()`. */
   need?: string[]
   /** Timeout in milliseconds (capped at 20,000 ms). */
@@ -137,13 +151,15 @@ function pickOwnServer(key: string, filter?: (s: Server) => boolean): { server: 
  * Git on an own server that answers, one command at a time for each project. Ichor itself holds no code.
  * Only what is pushed counts, so each step may be repeated on another server. `ready` is false when it never got to the step.
  */
-export function git(p: Project, script: string, env: Record<string, string> = {}): Promise<Git> {
+export function git(p: Project, script: string, env: Record<string, string> = {}, disposable = false): Promise<Git> {
   const next = (queues.get(p.id) ?? Promise.resolve()).then(async (): Promise<Git> => {
     const picked = pickOwnServer(p.id, s => allowed(p, s))
     if ("err" in picked) return { ok: false, ready: false, out: "", err: picked.err }
     const s = picked.server
-    const r = await run(s, GIT + shapes(p) + READY + script, { ID: p.id, URL: p.url, MAIN: p.branch, GIT_AUTHOR_NAME: "Ichor", GIT_AUTHOR_EMAIL: "ichor@localhost", GIT_COMMITTER_NAME: "Ichor", GIT_COMMITTER_EMAIL: "ichor@localhost", ...env }, "", 300_000)
+    const body = shapes(p) + READY + script
+    const r = await run(s, disposable ? PREVIEW + body + "\n)" : GIT + body, { ID: p.id, URL: p.url, MAIN: p.branch, GIT_AUTHOR_NAME: "Ichor", GIT_AUTHOR_EMAIL: "ichor@localhost", GIT_COMMITTER_NAME: "Ichor", GIT_COMMITTER_EMAIL: "ichor@localhost", ...env }, "", 300_000)
     const ready = /^@ready$/m.test(r.out)
+    if (disposable) return { ...r, ready }
     if (ready) cloned.set(p.id, s.id)
     return { ...r, ready, out: heardShape(p, r.out).trim() }
   })
@@ -278,7 +294,7 @@ export async function gitRead(p: Project, script: string, env: Record<string, st
   })
 
   const first = await attempt()
-  if (!first.missing) return first.res
+  if (!first.missing || opts.noFetch) return first.res
 
   const fetched = await fetchOnce(p)
   if (!fetched.ready) return { ok: false, ready: false, out: "", err: fetched.err || "Could not fetch the repository." }

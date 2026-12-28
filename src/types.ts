@@ -2,6 +2,7 @@
 import type { Kind as FileKind } from "./kinds.ts"
 import type { Family } from "./model-words.ts"
 import type { RentType, Size } from "./rent-sizes.ts"
+import type { QuestionOption } from "./question-options.ts"
 import type { RentLimit } from "./rent-words.ts"
 import type { QuestDecision } from "./quest-decision.ts"
 import type { ActionWhat } from "./status.ts"
@@ -158,6 +159,7 @@ export type RunTold = {
   /** Marks of the fixed prompt and of the ability lines that stand in this thread. When they change, the new ones are sent once. */
   rules?: string
   priorityRule?: string
+  adminRule?: string
   lines?: string
   abilities: AbilityKey[]
   quests: Record<string, string>
@@ -376,6 +378,8 @@ export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
   routineModel?: string
+  /** Actual request for this attempt, independent of a saved choice or confirmation. */
+  routineRequestedModel?: string
   /** Exact provider route and effort of the accepted recurring wish turn. */
   routineUsedModel?: string
   routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
@@ -424,8 +428,10 @@ export type Message = {
   other?: string
   /** First wishes to tap in a new workspace. */
   wishes?: string[]
-  /** Up to two short suggested answers for a God question (asks === true). */
+  /** Short suggested answers for a God question (asks === true). */
   answers?: string[]
+  options?: QuestionOption[]
+  multi?: boolean
   suggestion?: AnswerSuggestion
   /** On a God wait message: open note id it waits on. On a person's note: quest id this addition is about. */
   about?: string
@@ -583,7 +589,7 @@ export type QuestionAbout = "delete" | "money" | "keys" | "live" | "other" | "un
 export type QuestionWho = "leader" | "task" | "check" | "judge"
 export type QuestionKind = "asked" | "unread" | "approval"
 export type AnswerSuggestion = { text: string; why?: string }
-export type QuestionPart = { text: string; choices: string[]; multi?: boolean; recommended?: string; suggestion?: AnswerSuggestion }
+export type QuestionPart = { text: string; choices: string[]; options?: QuestionOption[]; multi?: boolean; recommended?: string; suggestion?: AnswerSuggestion }
 export type RepeatEvidence = {
   version: 1
   source: "quest" | "folder" | "memory"
@@ -656,7 +662,7 @@ export type Happened = {
   direct?: boolean
 }
 export type LeftOver =
-  | { kind: "thread"; server: string; thread: string; title?: string; link?: string; why: string }
+  | { kind: "thread"; server: string; thread: string; title?: string; link?: string; why: string; repairTries?: number }
   | { kind: "worktree"; server: string; path: string; why: string; final?: boolean }
   | { kind: "server"; server: string; why: string }
 
@@ -769,6 +775,12 @@ export type LostTask = {
 }
 
 export type UndoFound = {
+  preview?: {
+    removes: string[]
+    stays: { n: number; title: string }[]
+    risks: { n?: number; title: string; reason: "builds" | "overlap" | "outside" }[]
+    incomplete: boolean
+  }
   /** The main branch when it was read. */
   main: string
   /** clash: newer work changed the same places. unknown: nobody knows exactly what the quest changed. */
@@ -811,6 +823,17 @@ export type Quest = {
   id: string
   n: number
   project: string
+  /** Owner's UTC instant in milliseconds and chosen IANA time zone. Null records a clear. */
+  deadline?: { at: number; zone: string } | null
+  deadlineRev?: number
+  deadlineAlert?: {
+    rev: number
+    episode: number
+    late: boolean
+    forecastAt?: number
+    dependencyN?: number
+    warnedAt?: number
+  }
   /** Its hour: at most 60 minutes from posting to live. */
   clock?: import("./clock.ts").Clock
   /** What did not fit into the hour, and the quest that does it next. */
@@ -942,7 +965,11 @@ export type Quest = {
   /** Proofs run at the quest's joined commit. */
   proofs?: Proof[]
   /** Judge's check of each numbered wish, and which proofs back it. */
-  asked?: { of: number; what: string; there: boolean; saw: string; proofs?: string[] }[]
+  asked?: {
+    of: number; what: string; there: boolean; saw: string; proofs?: string[]
+    /** Half-open UTF-16 offsets in the trimmed numbered wish. */
+    promises?: { start: number; end: number; proofs: string[] }[]
+  }[]
   commit?: string
   /** What broke on the live page since this is there. The owner decides whether it is taken back. */
   broke?: { saw: string[]; at: number }
@@ -1071,6 +1098,8 @@ export type Media = { id: string; name: string; type: string; size: number; by: 
 /** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
 export type Routine = {
   routineModel?: string
+  /** Actual request for this attempt, independent of a saved choice or confirmation. */
+  routineRequestedModel?: string
   routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
   id: string
   project: string
@@ -1081,6 +1110,10 @@ export type Routine = {
   restartAttempt?: number
   pausedForDeploy?: true
   retryAt?: number
+  /** Present only on quest lifecycle history, never a scheduled slot. */
+  lifecyclePending?: NonNullable<Routine["threads"]>
+  resumes?: string
+  threadProgress?: { root: string; completed: string[] }
   pendingThread?: { server: string; thread: string; title: string; own?: boolean }
   run?: Run
   at: number

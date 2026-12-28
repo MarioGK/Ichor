@@ -121,10 +121,15 @@ export type Kept = Quest & {
   leader?: Run & { absentRetry?: { since: number; at: number } }
   /** It went live in one train: the others of it, its own version before they were joined, and the quest made to take it out. */
   train?: Train
+  undo?: NonNullable<Quest["undo"]> & { revision?: string }
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
 export type KeptTask = Task & Preference & {
+  failedRepair?: import("../failed-repair-backup.ts").FailedRepair
+  /** Token of a detached offer cancelled by a guard before transport. Only
+   * the adjacent historical submit and clear versions prove cancellation. */
+  siblingCancelled?: string
   workerRepairs?: { key: string; count: number; scoutQueuedAt?: number; pickup?: { retryAt: number; why: string } }
   providerRecovery?: {
     attempts: number
@@ -146,6 +151,7 @@ export type KeptTask = Task & Preference & {
   /** Explicit opt-in for a measurement-only tester. Absence always means required. */
   optionalMeasurement?: true
   workerStart?: WorkerStart
+  collisionRetry?: { original: WorkerStart; fingerprint: string; count: number; wish: number; at: number }
   /** Bump only after a definitive branch collision, never for a lost launch response. */
   branchRetry?: number
   /** True after a non-limit failed sound turn so the next try uses words. */
@@ -192,7 +198,10 @@ export type KeptTask = Task & Preference & {
   /** Confirmed only after the matching rental went to sleep. */
   sleepCopy?: { thread: string; branch: string; server: string; made: number; asleep: number; commit: string }
   /** Previous run whose unfinished work may be parked, after a limit or lost server. */
-  parked?: { thread: string; branch?: string; snapshot?: string; /** sendBack never submitted the repair to this earlier worker. */ unsentRepair?: true; /** A timeout may leave turns queued on the original worker. */ verifyTerminal?: boolean; /** The server it left, why, and its last words, for the one who goes on. */ from?: string; why?: string; said?: string }
+  parked?: {
+    /** Revalidate the exact sibling join and sleeping author before sending the first repair. */
+    siblingMerge?: { tip: string; owner: string; offered: number; copy: NonNullable<KeptTask["sleepCopy"]>; stamp: string }
+    thread: string; branch?: string; snapshot?: string; /** sendBack never submitted the repair to this earlier worker. */ unsentRepair?: true; /** A timeout may leave turns queued on the original worker. */ verifyTerminal?: boolean; /** The server it left, why, and its last words, for the one who goes on. */ from?: string; why?: string; said?: string }
   /** How often it changed its server only to make things even. */
   moves?: number
   /** Legacy word counter read once by effectiveHeard for tasks stored before Run.heard existed. */
@@ -205,6 +214,11 @@ export const hash = (s: string) => Bun.hash(s).toString(36)
 export { clean }
 export const list = (x: unknown, most: number): any[] => Array.isArray(x) ? x.slice(0, most) : []
 export const texts = (x: unknown, most: number, max: number) => list(x, most).map(v => clean(v, max)).filter(Boolean)
+
+export function taskBranch(base: string, q: Kept, t: KeptTask) {
+  const retry = t.branchRetry ? ` ${t.id} ${t.branchRetry}` : ""
+  return `${base}-${t.n}-${hash(`${q.starts ?? 0} ${t.run?.thread ?? ""}${retry}`).slice(0, 5)}`
+}
 
 export const tasksOf = (q: Quest) => all("task").filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
 export const branchOf = (q: Quest) => `ichor/q${q.n}`

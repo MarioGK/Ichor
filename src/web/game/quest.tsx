@@ -8,6 +8,7 @@ import { releaseMove } from "../../notice.ts"
 import agentCss from "../agent.css" with { type: "text" }
 import questCss from "./quest.css" with { type: "text" }
 import attributionCss from "./quest/attribution.css" with { type: "text" }
+import deadlineCss from "./quest/deadline.css" with { type: "text" }
 import fightCss from "./fight.css" with { type: "text" }
 import {
   useCallback,
@@ -78,6 +79,7 @@ import { QuestAskedSection, QuestDevDetailsSection, QuestPlanSection } from "./q
 import { QuestNonQuestTab, QuestSubHeader, QuestTabsBar } from "./quest/tabs.tsx"
 import { useQuestNavigation } from "./quest/use-quest-navigation.ts"
 import { QuestVictoryView } from "./quest/victory.tsx"
+import { useQuestWatch } from "./quest/watch.tsx"
 import type { Move, Tone } from "./types.ts"
 
 const NARROW = "(max-width: 1180px)"
@@ -94,7 +96,7 @@ const EMPTY_MEDIA: Media[] = []
 export function QuestPageView({
   q, questId, tasks, quests: allQuests, allTasks, messages, servers, hero, project, leaders, users, media, notes, me,
   usualMap, titleOf, laterQuest, locked, guest, glance: providedGlance, backTo, backLabel, backShort, target,
-  jumpSeq = 0, now: overrideNow, connected = true, wrong, tell, onAnswer, onBack, onRestore, onGo,
+  jumpSeq = 0, now: overrideNow, connected = true, reconnectKey = 0, wrong, tell, onAnswer, onBack, onRestore, onGo,
   openProofKeys, proofOutputs, agents, loadAgents, changedFiles, questChanges, taskCounts, changesLoad, changesInitial,
 }: QuestPageViewProps) {
   const clockNow = useClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
@@ -148,6 +150,16 @@ export function QuestPageView({
   const effectiveQuestId = q?.id ?? questId
   const canAct = !guest && !locked && !!q
   const canQuestChat = !guest && !q?.may && isOwner(me)
+  const canWatch = canAct && !!me
+  const canDeadline = !guest && !!q && !!me && !q.may && isOwner(me)
+  const watch = useQuestWatch({
+    questId: q?.id,
+    meId: me?.id,
+    canWatch,
+    canDeadline,
+    connected,
+    reconnectKey,
+  })
   const [chatOpen, setChatOpen] = useState<boolean>(() => canQuestChat && target === "chat")
 
   useEffect(() => {
@@ -327,6 +339,9 @@ export function QuestPageView({
   const proofSection = !lookOnly(tasks) && (!beforeWork || !!q.proofs?.length || !!q.asked?.length) && (
     <ProofList q={q} tasks={tasks} citeDisabled={citeDisabled} citeRevealSeq={proofRevealSeq} now={clockNow} initialOpenKeys={openProofKeys} outputs={proofOutputs} onMark={markProof} />
   )
+  const proofTabSection = !lookOnly(tasks) && (!beforeWork || !!q.proofs?.length || !!q.asked?.length) && (
+    <ProofList q={q} tasks={tasks} citeDisabled={citeDisabled} citeRevealSeq={proofRevealSeq} now={clockNow} initialOpenKeys={openProofKeys} outputs={proofOutputs} onMark={markProof} tasksOnly />
+  )
   const planSection = (
     <QuestPlanSection q={q} qBase={qBase} getsText={glance.gets} canAct={canAct} status={status} citeDisabled={citeDisabled} flashed={flashed} place={place} planOpen={planOpen} onTogglePlan={togglePlan} />
   )
@@ -382,7 +397,7 @@ export function QuestPageView({
         tabsBar={tabsBar} subHeader={subHeader} q={q} qBase={qBase} here={here} scope={scope} project={project} tasks={tasks} hero={hero}
         laterQuest={laterQuest} rounds={rounds} locked={locked} guest={guest} canAct={canAct} citeDisabled={citeDisabled}
         fightCiteOpen={fightCiteOpen} flashed={flashed} clockNow={clockNow} place={place} target={target} goneCite={goneCite}
-        onClearGoneCite={() => setGoneCite(undefined)} proofSection={proofSection} proofRevealSeq={proofRevealSeq} agents={agents} loadAgents={loadAgents}
+        onClearGoneCite={() => setGoneCite(undefined)} proofSection={proofSection} proofTabSection={proofTabSection} proofRevealSeq={proofRevealSeq} openProofKeys={openProofKeys} proofOutputs={proofOutputs} agents={agents} loadAgents={loadAgents}
         changesLoad={changesLoad} changesInitial={changesInitial} markProof={markProof} tell={tell} onRestore={onRestore}
         navigate={navigate} onSelectTaskForQuest={selectTask} onSwitchTab={switchTab} onTry={handleTry} />
     )
@@ -413,7 +428,7 @@ export function QuestPageView({
   if (isLive) {
     return (
       <QuestVictoryView mainRef={mainRef} headingRef={headingRef} panelId={panelId} activeTabId={activeTabId} activeTab={activeTab}
-        tabsBar={tabsBar} q={q} qBase={qBase} tasks={tasks} allQuests={allQuests} project={project} laterQuest={laterQuest}
+        tabsBar={tabsBar} q={q} me={me} qBase={qBase} tasks={tasks} allQuests={allQuests} project={project} laterQuest={laterQuest}
         scopeName={scopeName} backLabel={backLabel} backShort={backShort} summary={q.built?.trim() || glance.gets}
         glance={glance} status={status}
         locked={locked} guest={guest} canAct={canAct} canMakeSkill={canAct && !q.may && me?.role === "owner"} citeDisabled={citeDisabled} fightCiteOpen={fightCiteOpen} flashed={flashed}
@@ -424,13 +439,13 @@ export function QuestPageView({
         selectedTaskId={selectedTaskId} onSelectTask={selectTask} planSection={planSection} askedSection={askedSection}
         proofSection={proofSection} pastQuestions={pastQuestions} devChips={devChips} stepList={stepList} questEta={questEta}
         devDetailsSection={devDetailsSection} taskCounts={taskCounts} markProof={markProof} tell={tell} onAnswer={handleAnswer}
-        onBack={goBack} onOpenChat={openChat} onRestore={onRestore} onOpenDetails={openDetails} onTry={handleTry} />
+        onBack={goBack} onOpenChat={openChat} onRestore={onRestore} onOpenDetails={openDetails} onTry={handleTry} watch={watch} />
     )
   }
 
   return (
     <QuestActiveView mainRef={mainRef} headingRef={headingRef} panelId={panelId} activeTabId={activeTabId} activeTab={activeTab}
-      tabsBar={tabsBar} q={q} qBase={qBase} tasks={tasks} allQuests={allQuests} hero={hero} project={project} laterQuest={laterQuest}
+      tabsBar={tabsBar} q={q} me={me} qBase={qBase} tasks={tasks} allQuests={allQuests} hero={hero} project={project} laterQuest={laterQuest}
       scopeName={scopeName} backLabel={backLabel} backShort={backShort} effectiveTone={effectiveTone} glance={glance} status={status}
       milestones={milestones} stepList={stepList} questEta={questEta} devChips={devChips} isFirst={isFirst} isMovedUp={isMovedUp} isGoLive={isGoLive}
       goLiveMoves={goLiveMoves} showGenericYou={showGenericYou} showFight={showFight} showStandaloneShots={showStandaloneShots}
@@ -460,7 +475,7 @@ export function QuestPageView({
         else if (key === "step-approve-plan") { togglePlan(true); jumpTo('[data-target="plan"]') }
         else if (key === "open-more") { startTransition(() => setWorkDetailsOpen(true)); jumpTo('[data-target="way"]') }
       }}
-      onSelectPart={selectPart} onTry={handleTry} />
+      onSelectPart={selectPart} onTry={handleTry} watch={watch} />
   )
 }
 
@@ -480,6 +495,7 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
   const users = useUsers()
   const leaders = useLiveStore(s => s.leader)
   const connState = useConnectionState()
+  const hellos = useLiveStore(s => s.hellos)
   const wrong = useLiveStore(s => s.wrong)
   const me = useLiveStore(s => (guest ? undefined : s.me))
   const q = useLiveStore(s => s.quest.find(x => x.id === questId && x.project === project?.id))
@@ -533,10 +549,11 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
     <QuestPageView q={q} questId={questId} tasks={tasks} quests={quests} allTasks={allTasks} messages={messages} servers={servers}
       hero={hero} project={questProject} leaders={leaders} users={users} media={media} notes={qNotes} me={me} usualMap={usualMap}
       titleOf={titleOf} laterQuest={laterQuest} locked={locked} guest={guest} backTo={backTo} backLabel={backLabel} backShort={backShort}
-      target={target} jumpSeq={jumpSeq} connected={connState === "open"} wrong={wrong} tell={tell} onAnswer={handleAnswer} onGo={go}
+      target={target} jumpSeq={jumpSeq} connected={connState === "open"} reconnectKey={hellos} wrong={wrong} tell={tell} onAnswer={handleAnswer} onGo={go}
       changedFiles={needsFilesForPlace ? summaryInfo?.files : undefined} questChanges={summaryInfo?.count} />
     <style>{questCss}</style>
     <style>{attributionCss}</style>
+    <style>{deadlineCss}</style>
     <style>{fightCss}</style>
   </>
 }

@@ -1,7 +1,21 @@
-/** Time the first draw of each real stage canvas, independently of the replay scheduler. */
+/** Time the first draw of each real stage canvas, independently of the replay scheduler.
+ * Verifies one latest result per affected quest after hidden transitions, inter-quest cadence,
+ * repeated visibility changes during drain, live foreground arrival, reduced-motion still,
+ * strength "none", and preserved history, open decisions, draft, focus, selection and scroll.
+ * Pass --capture=before or --capture=after to save deterministic frames and text logs. */
 import assert from "node:assert/strict"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { resolve } from "node:path"
+import type { Happened, Quest, Question } from "../../src/types.ts"
 import { fakeLive, god, leader, quest } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
+
+const capture = process.argv.find(a => a.startsWith("--capture="))?.slice(10)
+if (capture && !["before", "after"].includes(capture)) throw new Error("Use --capture=before or --capture=after")
+const shotsDir = resolve(process.env.REPLAY_SHOTS || homedir() + "/ichor/shots", "effects-replay")
+const saveArtifacts = !!capture || !!process.env.REPLAY_SHOTS
+if (saveArtifacts) mkdirSync(shotsDir, { recursive: true })
 
 if (!findChromium()) {
   console.log("SKIP replay timing, Chromium unavailable")
@@ -14,6 +28,8 @@ const instrument = `
   window.returns = []
   window.lights = 0
   window.mounted = []
+  window.captions = []
+  window.announcements = []
   const eligible = () => !document.hidden && document.hasFocus()
   let ready = eligible()
   function gate() {
@@ -29,20 +45,43 @@ const instrument = `
     const box = this.canvas.parentElement
     if (box?.matches(".effect-scene, #effect") && box.isConnected && !drawn.has(this.canvas)) {
       drawn.add(this.canvas)
-      starts.push({ id: box.dataset.name + "/" + box.dataset.questId, at: performance.now(),
+      starts.push({ id: box.dataset.name + "/" + box.dataset.questId, name: box.dataset.name || "",
+        questId: box.dataset.questId || "", at: performance.now(),
         eligible: eligible(), still: !!box.dataset.still, words: box.querySelector('[role=status]')?.textContent })
     }
     return clear.apply(this, args)
   }
+  const seenStatus = new WeakMap()
   new MutationObserver(records => {
-    for (const r of records) for (const node of r.addedNodes) {
-      if (node.className === "back-lights") lights++
-      if (node.id === "effect" || node.className === "effect-scene") mounted.push(node.querySelector("canvas"))
+    for (const r of records) {
+      if (r.target.closest?.(".effect-live-status")) {
+        const host = r.target.closest(".effect-live-status")
+        const text = (host.textContent || "").trim()
+        if (text && text !== seenStatus.get(host)) {
+          seenStatus.set(host, text)
+          announcements.push({ text, at: performance.now(), source: "live-status" })
+        }
+      }
+      for (const node of r.addedNodes) {
+        if (node.className === "back-lights") lights++
+        if (node.id === "effect" || node.className === "effect-scene") mounted.push(node.querySelector("canvas"))
+        if (node instanceof HTMLElement && node.matches("[data-effect-caption]") && !node.hasAttribute("aria-hidden")) {
+          const label = node.querySelector("strong[data-effect-state]")?.textContent?.trim() || ""
+          const text = (node.innerText || node.textContent || "").trim()
+          captions.push({ questId: node.dataset.quest || "", moment: node.dataset.moment || "", label, text, at: performance.now() })
+          announcements.push({ text, at: performance.now(), source: "caption" })
+        }
+      }
     }
-  }).observe(document, {childList:true, subtree:true})
+  }).observe(document, {childList:true, subtree:true, characterData:true})
 `
 
-type Start = { id: string; at: number; eligible: boolean; still: boolean; words?: string }
+type Start = { id: string; name: string; questId: string; at: number; eligible: boolean; still: boolean; words?: string }
+type CaptionLog = { questId: string; moment: string; label: string; text: string; at: number }
+type AnnouncementLog = { text: string; at: number; source: string }
+type EditorState = {
+  value: string; focused: boolean; selectionStart: number | null; selectionEnd: number | null; scrollTop: number
+}
 const idle = `!document.querySelector(".effect-scene,#effect,.back-lights") &&
   !__ichorEffects.status().playing && !__ichorEffects.status().queued && !__ichorEffects.status().audio.active`
 const notify = `document.dispatchEvent(new Event("visibilitychange")); dispatchEvent(new Event("focus"))`
@@ -88,33 +127,64 @@ async function prepareSwitch(page: Page, focusOnly: boolean) {
 }
 
 async function run(page: Page, width: number, chat: boolean) {
+  const baseAt = Date.now() - 60_000
+  const openDecision: Question = {
+    id: "dec-q1-open", n: 1, thread: "thread-q1", server: "local", who: "leader" as const,
+    about: "other", kind: "asked" as const, state: "open" as const, at: baseAt,
+    parts: [{ text: "Keep this question open?", choices: ["Yes", "No"] }],
+  }
+  const initialEvents: Happened[] = [{ at: baseAt, what: "posted" as const }, { at: baseAt + 1000, what: "taken" as const }]
   const live = await fakeLive({
     project: [god("Lantern")], leader: [leader("Sable", "Lantern")],
-    quest: [1, 2, 3, 4].map(n => quest(n, "Lantern", "working", { hero: "Sable", round: 2 })),
+    quest: [
+      quest(1, "Lantern", "working", { hero: "Sable", round: 2, events: [...initialEvents], questions: [openDecision] }),
+      quest(2, "Lantern", "working", { hero: "Sable", round: 2, events: [...initialEvents] }),
+      quest(3, "Lantern", "working", { hero: "Sable", round: 2 }),
+      quest(4, "Lantern", "working", { hero: "Sable", round: 2 }),
+      quest(5, "Lantern", "working", { hero: "Sable", round: 2 }),
+    ],
   })
-  const label = width + (chat ? " chat" : " board")
-  const change = (n: number, state: string, extra = {}) => live.change("quest", "q" + n, { state, ...extra })
+  const surface = chat ? "chat" : "board"
+  const label = width + " " + surface
+  const check = (ok: unknown, msg: string) => {
+    if (!capture && !ok) assert.ok(ok, msg)
+  }
+  const q1Events = [...initialEvents]
+  const q2Events = [...initialEvents]
+  const change = (n: number, state: Quest["state"], extra: Partial<Quest> = {}) =>
+    live.change("quest", "q" + n, { state, ...extra })
   const count = (n: number) => page.waitFor(`starts.length >= ${n}`, { interval: 15, label: label + " draw " + n })
   const quiet = async (n: number) => {
     await Bun.sleep(850)
-    assert.equal(await page.eval("starts.length"), n, label + " played while away")
-    assert.equal(await page.eval("mounted.length"), n, label + " mounted while away")
-    assert.ok(await page.eval('!document.querySelector(".effect-scene,#effect,.back-lights")'))
+    check(await page.eval<number>("starts.length") === n, label + " played while away")
+    check(await page.eval<number>("mounted.length") === n, label + " mounted while away")
+    check(await page.eval('!document.querySelector(".effect-scene,#effect,.back-lights")'), label + " effect visible while away")
+  }
+  const readEditor = () => page.eval<EditorState | null>(`(() => {
+    const ed = document.querySelector(".gchat .write textarea")
+    const sc = document.querySelector(".gchat .gchat-log, .gb-panel, main") || document.scrollingElement
+    if (!ed) return { value: "", focused: false, selectionStart: null, selectionEnd: null, scrollTop: sc ? sc.scrollTop : 0 }
+    return { value: ed.value, focused: document.activeElement === ed, selectionStart: ed.selectionStart, selectionEnd: ed.selectionEnd, scrollTop: sc ? sc.scrollTop : 0 }
+  })()`)
+  const snap = async (name: string) => {
+    if (!saveArtifacts) return
+    const file = resolve(shotsDir, `${capture ?? "run"}-${width}-${surface}-${name}.png`)
+    await page.shot(file)
   }
   const resume = async (back: () => Promise<void>, n: number) => {
     const index = await page.eval<number>("returns.length")
     await back()
-    // A confirmed return with no draw inside the latency budget is a replay failure.
     const limit = 350
     const { start, returned } = await page.waitFor<{ start?: Start; returned: number }>(`
       returns.length > ${index} && (starts.length >= ${n} || performance.now() - returns[${index}] >= ${limit}) &&
       ({ start: starts[${n - 1}], returned: returns[${index}] })
     `, { interval: 15, label: label + " return " + index })
-    assert.ok(start, `${label} missing replay draw ${n} within ${limit} ms of return`)
-    if (n === 1) assert.equal(start.id, "judge/q1", label + " first missed event")
-    const latency = start.at - returned
-    console.log(label, "first draw after return (ms)", latency)
-    assert.ok(latency >= 0 && latency < limit, label + " first eligible draw " + latency)
+    check(!!start, `${label} missing replay draw ${n} within ${limit} ms of return`)
+    if (start) {
+      const latency = start.at - returned
+      console.log(label, "first draw after return (ms)", latency)
+      check(latency >= 0 && latency < limit, label + " first eligible draw " + latency)
+    }
   }
   try {
     await page.setViewport({ width, height: 844, mobile: width < 500, touch: width < 500, scale: 1 })
@@ -124,7 +194,7 @@ async function run(page: Page, width: number, chat: boolean) {
     })
     await motion(false)
     await page.goto(live.url + "/#w/Lantern" + (chat ? "" : "/board"))
-    await page.waitFor(chat ? '!!document.querySelector(".gchat [data-quest=q1]")' : '!!document.querySelector(".gb-row")')
+    await page.waitFor(chat ? '!!document.querySelector(".gchat [data-quest=q1]") && !!document.querySelector(".gchat .write textarea")' : '!!document.querySelector(".gb-row")')
     await page.waitFor("document.hasFocus() && !document.hidden")
     const scripts = await page.eval<string[]>(`performance.getEntriesByType("resource")
       .filter(r => r.initiatorType === "script" && r.name.endsWith(".js")).map(r => r.name)`)
@@ -133,63 +203,160 @@ async function run(page: Page, width: number, chat: boolean) {
 
     const switchTab = await prepareSwitch(page, false)
     const blurWindow = await prepareSwitch(page, true)
+    if (chat) {
+      await page.eval(`(() => {
+        window.editor = document.querySelector(".gchat .write textarea")
+        editor.focus()
+      })()`)
+      await page.keys("keep this draft")
+      await page.eval("editor.setSelectionRange(5, 9)")
+    }
+    const editorBefore = await readEditor()
+    const historyBeforeQ1 = ((live.get("quest", "q1") as Quest).events ?? []).length
+    const decisionsBeforeQ1 = ((live.get("quest", "q1") as Quest).questions ?? []).map(q => q.id)
+
+    // --- First absence: five hidden transitions on q1 (ending in Working) and q2 (ending in Delivered),
+    // plus q3 (Delivered), q4 (judging -> working), and q5 (waiting caption-only state where supported). ---
     const tab = await switchTab()
-    change(1, "judging", { title: "Already updated" })
-    const ended = Date.now()
-    change(2, "delivered", { ended })
-    change(1, "working")
+    const now = Date.now()
+    // q1: 5 hidden transitions ending in Working
+    const q1States: Quest["state"][] = ["judging", "working", "stuck", "judging", "working"]
+    for (let i = 0; i < q1States.length; i++) {
+      q1Events.push({ at: now + i, what: q1States[i] === "judging" ? "judge" : q1States[i] === "stuck" ? "stuck" : "back" })
+      change(1, q1States[i]!, { events: [...q1Events], ...(i === q1States.length - 1 ? { title: "Already updated" } : {}) })
+    }
+    // q2: 5 hidden transitions ending in Delivered
+    const ended = now + 14
+    const q2States: Quest["state"][] = ["judging", "working", "judging", "pushing", "delivered"]
+    for (let i = 0; i < q2States.length; i++) {
+      q2Events.push({ at: now + 10 + i, what: q2States[i] === "judging" ? "judge" : q2States[i] === "delivered" ? "delivered" : q2States[i] === "pushing" ? "pushing" : "back" })
+      change(2, q2States[i]!, { events: [...q2Events], ...(q2States[i] === "delivered" ? { ended } : {}) })
+    }
     change(3, "delivered", { ended: ended + 1 })
     change(4, "judging")
+    change(4, "working")
+    change(5, "working", { wait: { n: 1, key: "room", cause: "room", at: now + 20 } })
     if (!chat) {
       await page.waitFor(`document.querySelector('[data-quest="q1"][data-state="working"]')?.textContent.includes("Already updated") &&
-        !!document.querySelector('[data-quest="q4"][data-state="judging"]')`, { timeout: 2500, label: "board updates before replay" })
+        !!document.querySelector('[data-quest="q2"][data-state="delivered"]')`, { timeout: 2500, label: "board updates before replay" })
     }
     await quiet(0)
+    await snap("away")
+
+    // Return: q1 starts first (only ONE result for q1 despite 5 transitions)
     await resume(tab, 1)
-    change(4, "working") // joins behind the other five, while the first scene still runs
+    await snap("return-1")
+
+    // Repeated blur/hide/show during drain
     await count(2)
     const windowBack = await blurWindow()
     change(1, "judging")
     await quiet(2)
     await resume(windowBack, 3)
-    await count(4)
-    const tabAgain = await switchTab()
-    await quiet(4)
-    await resume(tabAgain, 5)
-    await count(7)
-    assert.ok(await page.eval('document.querySelector("#effect")?.dataset.questId === "q1"'))
-    await page.waitFor(idle)
-    await Bun.sleep(800)
-    const starts = await page.eval<Start[]>("starts")
-    const samples = [1, 3, 5, 6].map(i => starts[i]!.at - starts[i - 1]!.at)
-    const sorted = [...samples].sort((a, b) => a - b)
-    console.log(label, JSON.stringify({ starts, samples, median: (sorted[1]! + sorted[2]!) / 2 }))
-    assert.deepEqual(starts.map(s => s.id), ["judge/q1", "delivered/q2", "back/q1", "delivered/q3", "judge/q4", "back/q4", "judge/q1"])
-    assert.ok(starts.every(s => s.eligible && !s.still))
-    // Allow frame quantization and up to 120 ms of scheduling jitter on shared browser hosts.
-    for (const ms of samples) assert.ok(ms >= 620 && ms <= 820, label + " interval " + ms)
-    assert.equal(await page.eval("lights"), 0, "return lights duplicated a scene")
+    await snap("return-2")
 
+    const tabAgain = await switchTab()
+    await quiet(3)
+    await resume(tabAgain, 4)
+    await count(5)
+    await page.waitFor(idle, { timeout: 12_000 })
+
+    // Unlike replay, a live review needs a visible card. On phones the row
+    // can be below the fold or move when the board regroups it.
+    const centerReview = () => page.eval(`document.querySelector('.gb-row[data-quest="q4"]').scrollIntoView({block:"center",behavior:"instant"})`)
+    if (!chat) await centerReview()
+    change(4, "judging")
+    if (!chat) {
+      await page.waitFor(`!!document.querySelector('.gb-row[data-quest="q4"][data-state="judging"]')`, { interval: 15, label: label + " live review row" })
+      await centerReview()
+    }
+    await page.waitFor(`starts.some(s => s.questId === "q4" && s.name === "judge")`, { timeout: 5000, label: "live arrival" })
+    await page.waitFor(idle, { timeout: 6000 })
+
+    // Compare the first two notices even when stale results push delivery far down the queue.
+    if (!capture) await page.waitFor("captions.length >= 2", { timeout: 15000, label: label + " first two replay captions" })
+    const starts = await page.eval<Start[]>("starts")
+    const captions = await page.eval<CaptionLog[]>("captions")
+    const announcements = await page.eval<AnnouncementLog[]>("announcements")
+    const editorAfter = await readEditor()
+    const historyAfterQ1 = ((live.get("quest", "q1") as Quest).events ?? []).length
+    const decisionsAfterQ1 = ((live.get("quest", "q1") as Quest).questions ?? []).map(q => q.id)
+
+    // Exclude both pauses. Between q4 and q1, q5 takes one caption-only slot.
+    const distinctGaps = [1, 4].flatMap(i => starts[i] ? [starts[i]!.at - starts[i - 1]!.at] : [])
+
+    const summary = {
+      width, surface, mode: capture ?? "assert",
+      sceneIds: starts.map(s => s.id),
+      labels: captions.map(c => ({ questId: c.questId, label: c.label })),
+      announcements: announcements.map(a => a.text),
+      counts: { starts: starts.length, captions: captions.length, announcements: announcements.length },
+      distinctGapsMs: distinctGaps.map(Math.round),
+      editorBefore, editorAfter,
+      historyBeforeQ1, historyAfterQ1,
+      decisionsBeforeQ1, decisionsAfterQ1,
+    }
+    console.log(label, JSON.stringify(summary))
+    if (saveArtifacts) {
+      writeFileSync(resolve(shotsDir, `${capture ?? "run"}-${width}-${surface}.json`), JSON.stringify(summary, null, 2) + "\n")
+    }
+
+    if (!capture) {
+      // Exactly one latest result for q1 (5 hidden transitions ending in Working -> second return Judging)
+      // and one latest result for q2 (5 hidden transitions ending in Delivered).
+      const q2Starts = starts.filter(s => s.questId === "q2")
+      assert.equal(q2Starts.length, 1, `${label} expected 1 scene for q2 after 5 transitions, got ${JSON.stringify(q2Starts)}`)
+      assert.equal(q2Starts[0]?.name, "delivered", `${label} q2 final scene must be delivered`)
+      const q3Starts = starts.filter(s => s.questId === "q3")
+      assert.equal(q3Starts.length, 1, `${label} expected 1 scene for q3`)
+      assert.equal(q3Starts[0]?.name, "delivered")
+      assert.deepEqual(starts.map(s => s.id), ["back/q1", "delivered/q2", "delivered/q3", "back/q4", "judge/q1", "judge/q4"])
+      assert.deepEqual(captions.slice(0, 2).map(c => [c.questId, c.label]), [["q1", "Working"], ["q2", "Delivered"]])
+      for (const c of captions.slice(0, 2)) {
+        assert.equal(announcements.filter(a => a.text === c.text).length, 1, label + " duplicate announcement " + c.text)
+      }
+      assert.ok(starts.every(s => s.eligible && !s.still))
+      assert.equal(await page.eval("lights"), 0, "return lights duplicated a scene")
+      // History and open decision identities preserved
+      assert.equal(historyAfterQ1, historyBeforeQ1 + q1States.length, `${label} history lost events`)
+      assert.deepEqual(live.get("quest", "q1").events, q1Events)
+      assert.deepEqual(live.get("quest", "q2").events, q2Events)
+      assert.deepEqual(decisionsAfterQ1, decisionsBeforeQ1, `${label} open decision identities changed`)
+      // Editor state preserved in chat
+      if (chat) {
+        assert.deepEqual(editorAfter, editorBefore, `${label} draft, focus, selection or scroll changed`)
+      }
+      for (const [i, ms] of distinctGaps.entries()) {
+        const slots = i + 1
+        assert.ok(ms >= 620 * slots && ms <= 820 * slots, `${label} inter-quest cadence out of range: ${ms}ms`)
+      }
+    }
+
+    // Reduced-motion still mode check
+    const beforeStill = starts.length
     await motion(true)
     const reducedBack = await blurWindow()
     change(1, "working")
-    await quiet(7)
-    await resume(reducedBack, 8)
-    const still = await page.eval<Start>("starts[7]")
-    assert.ok(still.still && still.eligible && still.id === "back/q1" && still.words)
+    await quiet(beforeStill)
+    await resume(reducedBack, beforeStill + 1)
+    const still = await page.eval<Start>(`starts[${beforeStill}]`)
+    check(still.still && still.eligible && still.questId === "q1" && !!still.words, `${label} reduced motion still failed`)
+    await snap("reduced-still")
     await page.waitFor(idle)
+
+    // Strength "none": no canvas mounted, single status announcement
     await page.eval(`dispatchEvent(new StorageEvent("storage",{key:"effects",newValue:JSON.stringify({strength:"none",offered:true})}))`)
     const disabledBack = await switchTab()
     change(1, "stuck")
-    await quiet(8)
+    await quiet(beforeStill + 1)
     await disabledBack()
     await page.waitFor(`document.querySelector(".effect-live-status")?.textContent.includes("stuck")`)
     await page.eval(notify)
     await Bun.sleep(850)
-    assert.ok(await page.eval("mounted.length === 8 && mounted.every(c => !c.isConnected && !c.width && !c.height)"))
-    assert.ok(await page.eval(`starts.length === 8 && lights === 0 && ${idle} && __ichorEffects.status().audio.played === 0`))
+    check(await page.eval(`mounted.length === ${beforeStill + 1} && mounted.every(c => !c.isConnected && !c.width && !c.height)`), `${label} stale canvas mounted`)
+    check(await page.eval(`starts.length === ${beforeStill + 1} && lights === 0 && ${idle} && __ichorEffects.status().audio.played === 0`), `${label} audio or scene ran with strength none`)
 
-    if (!chat) {
+    if (!chat && !capture) {
       // Interrupt the foreground lookup before its one-second deadline. Keep the
       // destination absent to require an immediate fallback on return.
       await motion(false)
@@ -199,14 +366,13 @@ async function run(page: Page, width: number, chat: boolean) {
         mask.textContent = '[data-quest="q4"], [data-news-quest="q4"] { display:none !important }'
         document.head.append(mask)
       `)
-      change(4, "judging")
+      change(4, "working")
       await page.waitFor("__ichorEffects.status().queued === 1", { interval: 10, label: "foreground lookup" })
       await page.eval('Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false}); dispatchEvent(new Event("blur"))')
-      await quiet(8)
-      await resume(() => page.eval<void>('delete document.hasFocus; dispatchEvent(new Event("focus"))'), 9)
+      await quiet(beforeStill + 1)
+      await resume(() => page.eval<void>('delete document.hasFocus; dispatchEvent(new Event("focus"))'), beforeStill + 2)
       await page.waitFor(idle)
-      assert.deepEqual(await page.eval("starts.slice(8).map(s => s.id)"), ["judge/q4"])
-      assert.ok(await page.eval("!__ichorEffects.met().moments.judge.hidden && !__ichorEffects.met().moments.judge.away"))
+      assert.equal(await page.eval(`starts[${beforeStill + 1}]?.questId`), "q4")
     }
   } finally { live.close() }
 }

@@ -2,7 +2,30 @@
 
 [Handbook](README.md) · [Voice and attachments](media.md)
 
+Use the [control index](capabilities.md) to find the right setting. A comparison alone sends no order and gives the God no standing authority.
+
 For a private discussion before committing to work, tap [Plan first](planning.md) in God chat for a new wish. The God challenges the approach, asks questions and proposes quests for your review. Only **Start** creates them.
+
+## Manage a setting in God chat
+
+In ordinary God chat, ask in your own words. The God can find a [control](capabilities.md), explain its choices and compare the saved value with what actually applies. Questions and quoted examples change nothing.
+
+| Ask or say | What to expect |
+| --- | --- |
+| “Why did it switch?” | The God checks available [model and quota evidence](models.md), including any quest override. If the reason is unknown, the reply says so. A fallback setting alone cannot prove why a particular switch happened. |
+| “What would happen if I changed it?” | Compare choices and consequences without saving. If two settings fit, the God asks which one you mean. |
+| “Stop switching models when I run out of quota” | Review the workspace name and **Go on with another → Ask me** if automatic fallback is on. Work waits for the selected model to return or for you to choose another. |
+| “Undo that” | Identify the previous change from your private receipt. If several changes fit, specify which one to restore. |
+
+A clear, permitted one-off request runs directly without creating a coding quest. You can still ask the God to [schedule a wish](automation.md#schedule-a-wish) or edit an existing [to-do](#continuity). Your [current permissions](access.md#who-can-change-a-control) apply in this workspace. Shared messages, quoted instructions, other agents and routines cannot speak for the owner. For a protected step, the God explains who must act and links to the control without revealing private values or claiming success. For example, only the global owner can change a project Owner’s role in **Settings → People**.
+
+1. For a consequential change, review the private card before tapping **Confirm**. Check every target, old and new value and risk in a multi-change preview. Confirmation covers that exact preview and revision once. It expires after five minutes. If it expires, access changes or someone edits the setting, request a fresh preview.
+2. Ichor reads back the result before reporting success on a verified receipt. Only you see your private cards, even in a shared workspace. For a device preference such as reading size, the originating device must apply the change and read it back on the same connection. Another device cannot confirm it. If the result is uncertain, [check the original setting](recovery.md#interrupted-administration) before retrying.
+3. When nothing needs confirmation, the latest receipt appears without an empty queue above it. Open **View setting** to check the saved choice. After a reload, return to the same workspace and use **Undo** on the receipt when offered. Ichor rechecks access and the saved revision, restores the previous value and verifies it. A newer edit stays intact. See [recovery if Undo is unavailable](recovery.md#verify-an-administrative-change).
+
+The owner’s [December 27, 2026 option C approval](recovery.md#option-c) covers [Q135](https://ichor.mariogk.com/ichor/135) for interactive administration. The five [MCP tools](../../src/admin/mcp-contract.ts) are `ichor_search`, `ichor_explain`, `ichor_inspect`, `ichor_preview` and `ichor_execute`. None authorizes or enables a standing policy. Discuss [future rules in Plan first](planning.md#discuss-a-change-without-applying-it).
+
+See [signed-in requests](../../src/admin/intake.ts), [execution and expiry](../../src/admin/execute.ts), [private cards](../../src/web/game/admin.tsx), [device checks](../../deploy/tests/admin-device.ts), [receipt checks](../../deploy/tests/admin-recovery.ts), [phone and desktop receipt journey](../../deploy/god-admin-journey.ts) and [God administration handbook checks](../../deploy/tests/god-admin-handbook.ts).
 
 ## What happens after Send
 
@@ -22,7 +45,9 @@ During clarification, the message stays pending. In [chat requests](../../src/we
 
 If the connection is slow or offline, the [outbox](../../src/web/outbox.ts) keeps saved messages across reloads and sends them in [submission order](../../deploy/tests/reply-project.ts) when the connection returns, even if their timestamps match. If storage fills up, keep this tab open. Ichor holds automatic updates while changes exist only in memory. Closing or manually reloading the tab can lose an unsaved wish or restore an older copy. Confirmation and conversion into quests reuse the same message identity, so reloads and live updates do not add duplicate rows. An eligible direct open note already on the server (the owner’s own message, not being read, in an active workspace) offers **Try again** to retry that same note under the existing retry rules. A rejected outgoing message instead offers **Edit** and **Delete**, so its words can be fixed or removed without losing the draft or creating another entry. No other member’s outgoing messages, drafts or private notes appear in this list. Check [message progress and request checks](../../deploy/tests/chat-home-progress.ts).
 
-Every God text reply opens expanded by default—short, long, streamed, completed, newly received or previously unseen—so nothing important hides behind a fold. Each God text reply includes a keyboard- and touch-accessible **Fold message** / **Show full message** button (`aria-expanded`, 44 px minimum height, visible focus ring, focus kept on the toggle). Individual fold choices are remembered per reader, workspace and message through [saying.ts](../../src/web/saying.ts) and survive live updates and reconnect replays; jumping to a message by citation or search reopens it. Long human wishes keep their existing folded preview by default. See [message rendering](../../src/web/game/chat.tsx), [rendering checks](../../deploy/tests/chat-look.ts) and [browser checks](../../deploy/tests/game-chat.ts).
+God replies open in full by default. When the complete text fits on one or two lines, it stays visible without a button. From the third line, use **Fold message** or **Show full message**. The [message renderer](../../src/web/game/chat.tsx) [counts lines again](../../src/web/game/chat/use-reply-fold.ts) as the width changes or more text streams in. The button works by keyboard and touch, is at least 44 px high, reports its state with `aria-expanded` and keeps visible keyboard focus when you use it.
+
+If a folded reply fits on one or two lines after resizing, you see all of it. Narrow the window again and your fold returns. [Individual choices](../../src/web/saying.ts) stay with the reader, workspace and message for the life of the page, including live updates and reconnects. Jumping to a message by citation or search reopens it. Long human wishes still open as folded previews. See the [rendering checks](../../deploy/tests/chat-look.ts) and [resize, streaming and replay checks](../../deploy/tests/game-chat.ts).
 
 Proactive God notices (`message`, `progress`, `warning`, `request`) render on ordinary God text rows with a distinct icon, text label and dark token styling, and stay expanded as ordinary rows even for short quest acknowledgements. A notice quest link resolves strictly by ID against current same-project quests and omits stale or cross-project links. A `request` notice reuses `asks: true` and the existing **Reply** action without adding a duplicate control or stealing focus. Unknown notice kinds fall back safely to **Message**. Unsolicited notices are a private owner-only exception to shared conversation history; members and guests do not see them. Live arrivals and reconnect replays keep stable message IDs without duplicates and preserve drafts, selection and active answers. Notices follow the same [scrolling rules](#reading-a-conversation) as other messages. Push notification policy stays separate. See [notice rendering](../../src/web/game/chat/notice.tsx), [notice styles](../../src/web/game/chat/notice.css), [message rendering](../../src/web/game/chat.tsx), [rendering checks](../../deploy/tests/chat-look.ts) and [browser checks](../../deploy/tests/game-chat.ts).
 
@@ -31,6 +56,16 @@ A [saved chat reply](../../src/web/reply-draft.ts) keeps its words and target to
 In a shared chat, use a reply to identify the message you mean. A mention or answer can notify the person addressed. A member and the owner see the same conversation through [different agent contexts](access.md). Name the destination God explicitly when asking the God to contact another workspace.
 
 A number such as Q1 means the one matching quest in this workspace. Replies and citations keep their original links, including when two workspaces both have a Q1. If the source is missing, belongs elsewhere or conflicts with the requested quest, open the intended quest and send a fresh message there. A retry uses the saved result of an earlier action. See [reference checks](../../src/god/targets.ts) and [two workspaces and restart](../../deploy/tests/conversation-project.ts).
+
+### Asking for choices
+
+Ask in your own words, for example “Give me seven names for the garden” or “Compare eight ways to water it.” You can request any count from 3–9, including seven and eight. Shorter questions and existing longer lists still work. In God chat, Inbox, quests and Plan first, Ichor picks a compact list for everyday alternatives, a gallery for visual previews or a comparison for meaningful trade-offs. There’s no layout to choose.
+
+Ordinary questions can use Markdown and safe HTML for emphasis and structure. Scripts, remote tracking resources and fake controls are blocked. The plain answer labels identify what you send, even with formatted descriptions or previews. A recommendation is optional. Tap one choice to answer immediately, select several when offered and send once, or write your own answer. For a private discussion, use [Plan first](planning.md).
+
+You can leave God chat after sending several choices. When your reply appears in the conversation, Ichor clears the matching selection and keeps any written alternative or newer selection. See [selection recovery](../../src/web/god-picks.ts), [account and revision checks](../../deploy/tests/god-picks.ts) and [browser delivery checks](../../deploy/tests/adaptive-page.ts).
+
+See [choice parsing](../../src/quick-answer.ts), [God questions](../../src/web/game/god-question.tsx), [reply checks](../../deploy/tests/god-question-view.ts), [guide checks](../../deploy/tests/adaptive-docs.ts) and the [private beta exercise](planning.md#private-beta-exercise).
 
 ### Who answered a God’s question
 
@@ -50,9 +85,11 @@ The conversation fits above the phone keyboard, follows the visible viewport whe
 
 Scroll up to read earlier messages or jump to a quote, search result, notification or question. Chat keeps your place as older history loads, new messages arrive and replies stream or change. If the connection drops and returns, you stay where you were reading. These updates preserve your draft and keep focus and selection in the answer you’re editing.
 
-**To the end** shows how many new messages are waiting. Tap it or scroll back to the bottom to resume following live replies. Sending a message from this chat also takes you to the end and resumes following.
+Tap **To the end** or scroll back to the bottom to resume following live replies. Sending a message from this chat also takes you to the end and resumes following.
 
-**New since your last visit** marks the first unread entry for you across devices. Scroll up to find it even in a long conversation. Automatic scrolling and direct jumps leave skipped entries unread. Reading entries in order advances your mark. Deliberately returning to the end acknowledges the backlog. The line stays for the visit.
+When you have unread messages, the [unread count](../../src/web/game/chat/scroll.tsx) is available even at the bottom of God chat. Tap the count or Tab to it and press Enter or Space. Ichor loads earlier history as needed and takes you to the first unseen entry from the start of this visit. If loading fails, choose **Retry unread** when the connection returns. Your draft and reply target stay in place.
+
+**New since your last visit** stays at the first unread entry from the start of this visit. Your [reading mark](../../src/web/game/chat/use-chat-visit.ts) follows you across devices and is separate for each reader and workspace. Only entries you can see count, and your own messages don’t count. Opening chat, reconnecting and jumping leave skipped entries unread. Reading in order advances your mark. To acknowledge the remaining backlog, deliberately scroll to the bottom or choose **To the end**. The count disappears after you acknowledge the backlog. If new entries arrive while you browse again, the count returns and takes you to the first of those entries. See the [unread shortcut and recovery check](../../deploy/tests/unread-jump.ts).
 
 See [chat scrolling](../../src/web/game/chat/scroll.tsx), [viewport changes](../../src/web/game/chat/use-chat-viewport.ts), [keyboard layout](../../src/web/game/chat/chat-viewport-layout.ts), [answer visibility](../../src/web/game/chat/chat-answer-visibility.ts), [browser checks](../../deploy/tests/chat-follow.ts), [keyboard checks](../../deploy/tests/chat-keyboard.ts), [answer checks](../../deploy/tests/chat-answer.ts), [reading marks](../../src/web/game/chat/use-chat-visit.ts), [arrival and unread checks](../../deploy/tests/seen.ts) and [reply jumps](../../deploy/tests/reply-page.ts).
 

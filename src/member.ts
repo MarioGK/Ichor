@@ -1,13 +1,15 @@
 /** What a member of a God gets of each document. Every field is named, so a new one stays unseen until somebody decides.
  *  What they may do is in `rights.ts`; who is a member is in `access.ts`. */
 import { createHash } from "node:crypto"
+import { answerEligible } from "./answer-blockers.ts"
 import { godsOf } from "./access.ts"
 import { secretQuestion } from "./ask-risk.ts"
 import { scrubEngineText } from "./owner-view.ts"
 import { formerly } from "./address.ts"
 import { canCopyQuest, clearPrivacyCache, copiedTitles, knownNote, memberBrief, memberCite, memberText, ownerOnlyMessage, safeQuestTitle } from "./member-privacy.ts"
 import { questAttribution } from "./quest-attribution.ts"
-import { quickAnswers } from "./quick-answer.ts"
+import { normalizeOptions } from "./question-options.ts"
+import { godChoices } from "./quick-answer.ts"
 import { moves } from "./rights.ts"
 import { hide } from "./secret.ts"
 import { running } from "./servers.ts"
@@ -177,10 +179,18 @@ function maskMessage(x: Message, m: TextMask): Message {
   })
   if (!x.answers) return out
   const answers = x.answers.filter(a => m(a) === a)
-  if (answers.length === x.answers.length) return out
+  if (answers.length === x.answers.length && !x.options) return out
   const copy = out === x ? { ...out } : out
   if (answers.length) copy.answers = answers
-  else delete copy.answers
+  else {
+    delete copy.answers
+    delete copy.multi
+  }
+  if (x.options) {
+    const options = visibleOptions(x.options, answers, m)
+    if (options) copy.options = options
+    else delete copy.options
+  }
   return copy
 }
 function maskDoc(kind: Kind, doc: { id: string }, mask: TextMask): { id: string } {
@@ -401,12 +411,27 @@ function visibleConversationEntry(s: Seen, m: Message) {
   return true
 }
 
+function visibleOptions(raw: Message["options"], labels: string[], safe: (value: string) => string) {
+  if (!raw) return
+  const options = normalizeOptions(raw, labels)
+  for (const option of options) {
+    for (const key of ["detail", "sample", "pros", "cons"] as const) {
+      const value = option[key]
+      if (value && (safe(value) !== value || /[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(value))) delete option[key]
+    }
+  }
+  return options.some(o => o.detail || o.preview || o.sample || o.pros || o.cons) ? options : undefined
+}
+
 /** The words of a message, for whoever may read it. What the owner is asked about settings stays a line without its buttons. */
 function messageOf(s: Seen, m: Message): Message {
   // A reply must survive both privacy filters unchanged, even when an earlier choice disappears.
-  const answers = quickAnswers(m.answers).filter(a => m.answers?.includes(a) && clean(a) === a && unname(s, a) === a)
+  const offered = godChoices(m.text, m, m.from === "god" && !!m.asks && !m.question && !m.notice)
+  const safe = (a: string) => unname(s, clean(a))
+  const answers = (offered.answers ?? []).filter(a => m.answers?.includes(a) && safe(a) === a)
+  const options = visibleOptions(offered.options, answers, a => safe(scrubEngineText(a)))
   return {
-    ...(answers.length && { answers }),
+    ...(answers.length && { answers, ...(offered.multi && { multi: true }), ...(options && { options }) }),
     ...deep(pick(m, "id", "project", "from", "by", "text", "media", "at", "note", "became", "missed", "state", "quest", "asks", "to", "about", "habit", "wishes")),
     ...(m.re && { re: deep({
       ...pick(m.re, "message", "quest", "project", "from", "by", "text", "files"),
@@ -424,8 +449,9 @@ function openPrompt(s: Seen, project: string, item: Question): Question {
   const secret = secretQuestion(item)
   const parts = item.parts.map(part => {
     const choices = secret ? [] : part.choices.filter(choice => safe(choice) === choice)
+    const options = !secret && item.kind === "asked" && item.about === "other" && visibleOptions(part.options, choices, safe)
     return {
-      text: safe(part.text), choices,
+      text: safe(part.text), choices, ...(options && { options }),
       ...(part.multi && { multi: true }),
       ...(part.recommended && choices.includes(part.recommended) && { recommended: part.recommended }),
     }
@@ -476,6 +502,8 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
         : undefined
       const projectOwner = !!s.owned?.has(q.project)
       const questions = projectOwner ? q.questions?.filter(x => x.state === "open").map(x => openPrompt(s, q.project, x)) : undefined
+      const impact = projectOwner && (questions?.length || q.behind?.length)
+        && answerEligible(q, all("task").filter(t => t.quest === q.id))
       // The shared text cache has no viewer identity. Resolve each row after access checks.
       const project = get("project", q.project)
       const canRead = (m: Message) => m.project === q.project && !m.questChat && !m.habit && !m.notice
@@ -485,7 +513,7 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
           && (get("user", id)?.role === "owner" || !!project.members?.includes(id)))
         : []
       const shown = { ...base, ...(attribution.length && { attribution }), ...(projectOwner && q.projectFirst && { projectFirst: true }), ...(better && { better }), ...(by && { by }),
-        ...(questions?.length && { questions }), may: moves(q, s.me.id, projectOwner) } as Quest
+        ...(impact && { answerEligible: true }), ...(questions?.length && { questions }), may: moves(q, s.me.id, projectOwner) } as Quest
       if (base.notes) shown.notes = base.notes.filter(id => {
         const m = get("message", id)
         return m && canRead(m)

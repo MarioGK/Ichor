@@ -8,7 +8,7 @@ import { inboxNoticeTop } from "./inbox-position.ts"
 import { prefs, subscribePrefs } from "./prefs.ts"
 import type { MomentDetail } from "./types.ts"
 
-type Caption = { node: HTMLElement; project?: string; questId?: string; leaderId?: string }
+type Caption = { node: HTMLElement; project?: string; questId?: string; leaderId?: string; silent?: boolean }
 let strip: HTMLElement | undefined
 let place: (() => void) | undefined
 const announced = new WeakSet<HTMLElement>()
@@ -93,7 +93,12 @@ export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElem
       node.textContent = parts.body
     }
     illustrate?.(node, detail)
-    queue.push({ node, project, questId, leaderId: leader?.id }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : parts.text))
+    // Retire superseded return captions still waiting behind another notice;
+    // keep mounted/paused active rows and foreground duplicates intact.
+    if (detail.silent && questId) {
+      queue.retain(row => !(row.silent && row.questId === questId && !announced.has(row.node)))
+    }
+    queue.push({ node, project, questId, leaderId: leader?.id, silent: detail.silent }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : parts.text))
     covered = true
   }
   return covered
@@ -127,7 +132,7 @@ export function mountCaptions(host: HTMLElement) {
   const modal = 'dialog[open], [aria-modal="true"]'
   const obstacles = ".mn-phonebar, .tabbar, .gb-actions, .write, .toast, textarea, input:not([type=hidden])"
   // Temporary update labels can move an existing answer field when they appear or expire.
-  const layoutChanges = obstacles + ", .gb-row-state-note, .gchat-item, .gb-row"
+  const layoutChanges = obstacles + ", .gb-row-state-note, .gchat-item, .gb-row, .gb-win-item"
   const position = () => {
     if (!host.childElementCount) return
     const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0
@@ -151,7 +156,13 @@ export function mountCaptions(host: HTMLElement) {
         } else controls.push(row)
       }
     }
-    const rects = controls.filter(el => !host.contains(el)).map(el => el.getBoundingClientRect())
+    const landing = quest && host.firstElementChild!.matches('[data-moment="live"], [data-moment="delivered"]')
+      && document.querySelector(`.gb-win-item[data-quest="${CSS.escape(quest)}"]`)
+    if (landing) controls.push(landing)
+    const rects = controls.filter(el => !host.contains(el)).map(el => {
+      const r = el.getBoundingClientRect()
+      return el === landing ? new DOMRect(r.left, r.top, r.width, r.height + 48) : r
+    })
       .filter(r => r.height && r.width && r.left < box.right && r.right > box.left && r.top >= top + host.offsetHeight)
       .sort((a, b) => b.top - a.top)
     for (const r of rects) if (r.top < bottom && r.bottom > bottom - host.offsetHeight) bottom = r.top

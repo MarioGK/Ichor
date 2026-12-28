@@ -220,10 +220,10 @@ export function useBoardData(input: UseBoardDataInput) {
 
   const telemetry = useMemo(() => {
     if (guest) return undefined
+    const scopedQuests = project ? quests.filter(q => q.project === project.id) : quests
     return computeBoardTelemetry({
-      quests,
+      quests: scopedQuests,
       tasksByQuest,
-      servers,
       project,
       notes,
       usualMap: project ? usualByProject.get(project.id) : undefined,
@@ -233,7 +233,7 @@ export function useBoardData(input: UseBoardDataInput) {
       routines,
       now: refNow,
     })
-  }, [guest, quests, tasksByQuest, servers, project, notes, usualByProject, etaModelByProject, scope.agents, scope.runningQuests, routines, refNow])
+  }, [guest, quests, tasksByQuest, project, notes, usualByProject, etaModelByProject, scope.agents, scope.runningQuests, routines, refNow])
 
   const leaderOptions = useMemo(() => {
     if (guest) return []
@@ -279,7 +279,6 @@ export function useBoardData(input: UseBoardDataInput) {
     [filtered.wait, questPool, owner, archivedProjects],
   )
   const { todayWins, olderDone } = useMemo(() => splitDoneQuests(filtered.done, refNow), [filtered.done, refNow])
-  const allTodayWins = useMemo(() => splitDoneQuests(allGrouped.buckets.done, refNow).todayWins, [allGrouped.buckets.done, refNow])
 
   const filteredOtherNeeds = useMemo(() => {
     if (guest || (stateFilter !== "all" && stateFilter !== "you") || leaderFilter !== "all") return []
@@ -287,13 +286,9 @@ export function useBoardData(input: UseBoardDataInput) {
   }, [guest, stateFilter, leaderFilter, qNorm, otherNeeds])
 
   const summaryLine = useMemo(() => buildSummarySentence({
-    youCount: guest ? scope.forOwner : scope.needsYou,
-    runCount: scope.running,
-    waitCount: scope.waiting,
-    todayCount: allTodayWins.length,
-    nextLive: telemetry?.nextLive,
+    nextLive: !guest && owner && isOwner(me) ? telemetry?.nextLive : undefined,
     guest,
-  }), [scope.forOwner, scope.needsYou, scope.running, scope.waiting, allTodayWins.length, telemetry?.nextLive, guest])
+  }), [guest, owner, me, telemetry?.nextLive])
 
   return {
     projectById,

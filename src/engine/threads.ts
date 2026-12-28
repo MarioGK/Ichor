@@ -5,6 +5,7 @@ import { tellShape } from "../shapes.ts"
 import { receipt, uncertainTurns } from "../voice-receipt.ts"
 import { holdVoice } from "./voice-hold.ts"
 import { hasUnreadAsk, wordsTotal } from "../ask.ts"
+import { withQuestThread } from "../thread-pending.ts"
 import { sending } from "../thread-sending.ts"
 import type { TellOpts } from "../ask-run.ts"
 import { blames } from "../ill.ts"
@@ -249,8 +250,9 @@ export const runSince = (r: KeptRun) => r.asked?.since ?? r.started
 
 /** Writes into a thread that runs or ran, one message after the other. `keep` stores the run before anybody looks again. */
 export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, keep: (r: KeptRun) => void, opts?: TellOpts): Promise<boolean> {
-  const next = (sending.get(r.thread) ?? Promise.resolve()).catch(() => {}).then(async () => {
-    const before = await t3.look(r)
+  const repair = !!r.ended && !!opts?.guard && /^ichor\/q\d+-\d+-/.test(r.branch ?? "")
+  const send = async () => {
+    const before = await t3.look(r, repair)
     if (opts?.guardAsk === "judge" && isFlash(r.model) && flashImageFailure(before)) return false
     if (opts?.guardAsk) {
       if (before.state === "asks" || before.state === "unknown" || before.state === "failed") {
@@ -282,6 +284,15 @@ export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, 
         validate()
         return true
       } }
+      if (repair && before.settled) {
+        const s = get("server", r.server)
+        const info = s?.on && await t3.threadInfo(s, r.thread, true).catch(() => undefined)
+        if (!info || !info.ok || !info.thread.settled || info.thread.threadId !== r.thread ||
+            info.thread.branch !== r.branch || info.thread.activeRunId != null ||
+            !t3.endedWorker(info.thread) || t3.pendingTurn(info.thread) ||
+            !await guarded?.guard?.(info.thread.runCount) || !(await t3.unsettle(r)).ok)
+          throw new t3.SendCancelled()
+      }
       await t3.send(r, body, guarded, sound)
     } catch (e) {
       if (e instanceof t3.SoundDeliveryUnknown) uncertainTurns.set(e, receipt(stamp, [tellShape(body)]))
@@ -290,13 +301,15 @@ export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, 
     looks.delete(r.thread)
     keep({ ...stamp, started: Date.now(), ...(went?.length && { went: [...went] }) })
     return true
-  })
+  }
+  const next = (sending.get(r.thread) ?? Promise.resolve()).catch(() => {}).then(() =>
+    repair ? withQuestThread(r.server, r.thread, send) : send())
   sending.set(r.thread, next)
   return next.finally(() => { if (sending.get(r.thread) === next) sending.delete(r.thread) })
 }
 
 // Both may throw at once, when the server is gone.
-/** A thread that is done stays open in the group of its quest. All of them are settled together when the quest is over (cleanup.ts). */
+/** A turn ending alone proves nothing. Quest cleanup reads the final saved receipt separately. */
 export const settle = async (_: Run) => {}
 export const halt = (r: Run) => Promise.resolve().then(() => t3.stop(r)).then(() => {}, e => console.error("A thread could not be stopped:", message(e)))
 export const over = (r: Run, link = r.link): Run => ({ ...r, link, ended: Date.now() })
@@ -558,10 +571,12 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         guard: x.reviewGuard,
         ...(submission && { guard: submission.guard, beforeSubmit: async () => {
           await submission.beforeSubmit()
-          x.onIntent?.(slot?.pending()?.token)
+          x.onIntent?.(submission.token)
         } }) })
       hold(); hold = undefined
       const r = await starting
+      // A pre-existing match on the replacement branch belongs to someone else.
+      if (x.task?.collisionRetry && !submission?.submitted()) return checking(s.id)
       if (submission && !submission.valid()) return checking(s.id)
       const run: Run = { ...r, ...metadata() }
       if (get("project", p.id)?.archived) {
@@ -582,7 +597,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       if (submission) {
         if (e instanceof t3.WorkerStartUnknown) {
           const saving = submission.uncertain()
-          if (!submission.submitted()) x.onIntent?.(slot?.pending()?.token)
+          if (!submission.submitted() && slot?.pending()?.token === submission.token) x.onIntent?.(submission.token)
           if (!await saving) return { wait: "The worker assignment changed." }
           return checking(s.id)
         }
@@ -590,11 +605,19 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         // transport (even one reporting a model limit) gives no such guarantee.
         if (e instanceof t3.SendCancelled) {
           if (!submission.cancelledBeforeSend()) return checking(s.id)
-          submission.cancel()
+          submission.cancel(true)
           x.onIntent?.()
           return { wait: e.message, cause: "room" }
         }
         if (!submission.valid()) return checking(s.id)
+        if (x.task?.collisionRetry && submission.submitted() && (refused || e instanceof t3.BranchTaken))
+          return checking(s.id)
+        if ((refused || e instanceof t3.BranchTaken) && submission.refuseRetiredSibling()) {
+          x.onIntent?.()
+          if (e instanceof t3.BranchTaken)
+            return { wait: "Check the existing repair checkout before using the saved branch again.", cause: "room" }
+          return { wait: "The worker refused the saved repair. Check its availability before another placement.", cause: "room" }
+        }
         if (refused || e instanceof t3.BranchTaken || !submission.submitted()) submission.cancel()
         else if (!(e instanceof t3.SoundDeliveryUnknown)) return checking(s.id)
       }

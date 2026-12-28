@@ -33,6 +33,7 @@ import { reopenReview, restoreReviewTask } from "./review-refinement.ts"
 import { planWait, staging, stagingMessage } from "./plan-release.ts"
 import { taskWaits } from "./waits.ts"
 import { tickQuest } from "./turn.ts"
+import { leftProblems, retryVoiceFirst } from "./retry-preview.ts"
 import { retryVoice } from "./voice-hold.ts"
 import { resetTaskForRetry, reopenQuest } from "./again.ts"
 import { closeRetryQuestions, resumePendingPlan } from "./retry-flight.ts"
@@ -161,11 +162,7 @@ export function addRepairTask(q: Kept, problems: string[], x: { title?: string; 
   return save("task", { ...t, run: effRun, retryRun: true, together: true, why: problems.join("\n\n") } as KeptTask) as KeptTask
 }
 
-export function leftProblems(q: Kept): string[] {
-  if (!q.left?.findings.length) return []
-  const byN = new Map((q.findings ?? []).map(f => [f.n, f.text]))
-  return q.left.findings.map(n => byN.get(n)).filter((s): s is string => !!s)
-}
+export { leftProblems }
 
 /** Older saved quests lack the origin flag. Match their open finding to a failed command exactly. */
 export function leftRepair(q: Kept) {
@@ -452,7 +449,10 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const tasks = tasksOf(q)
     const resuming = isActiveState({ state: target, replanned: !!q.replanned })
       && (q.began !== undefined || hasBegun(q, tasks)) && !hasLiveAgent(q, tasks)
-    const resumed = set({ state: target, resuming: resuming || undefined, before: undefined, stepFails: undefined, why: undefined }, ...closeWait(q), { what: "resumed", decision }, ...nextStep)
+    // A legacy quest can lack a clock. Initialize it in the resume write so
+    // keepHour's first wake cannot supersede the decision during readback.
+    const resumed = set({ state: target, clock: q.clock ?? { from: Date.now() },
+      resuming: resuming || undefined, before: undefined, stepFails: undefined, why: undefined }, ...closeWait(q), { what: "resumed", decision }, ...nextStep)
     tickQuest(resumed)
     wakeQuest(resumed.id)
     if (resumed.state === "working") {
@@ -462,11 +462,11 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
   // What was taken back comes back only with words about what to repair, never the usual way.
   else if (what === "again" && q.undo) throw new Error("Say what has to be repaired.")
   else if (what === "again" && (q.state === "stuck" || q.state === "stopped")) {
-    if (q.state === "stuck" && q.voiceHold) { void retryVoice(q, decision); return }
+    if (retryVoiceFirst(q)) { void retryVoice(q, decision); return }
     clearQuestHelp(q.id)
     if (q.joined !== undefined) apart(q)
     reopenQuest(p, fresh(q) as Kept, { clearHelp: true, decision })
-  } else if (what === "back" && q.state === "stuck" && q.broke) {
+  } else if (what === "back" && !text && q.state === "stuck" && q.broke) {
     // Everything that went live as this version goes back with it.
     for (const o of all("quest") as Kept[]) if (o.project === q.project && o.state === "stuck" && o.broke && o.commit === q.commit) writeQuest(o, { state: "going", backWanted: true, why: "It is being taken back.", ended: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed", decision: o.id === q.id ? decision : undefined })
   } else if (what === "back") takeItBack(q, text, by, decision)

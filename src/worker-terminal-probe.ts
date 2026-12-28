@@ -11,7 +11,7 @@ export const fileVersions = `  git rev-parse HEAD || exit 1
 
 // thread show can omit a queued turn behind a failed one. Read the same T3
 // projections as hear.py, in one snapshot, without exposing any transcript.
-const readTurns = `python3 -I -S - "\${T3CODE_HOME:-$HOME/.t3}/userdata/statev2.sqlite" "$HOME/ichor/projects/$ID" "$THREAD" "$BRANCH" "\${VERIFY_WORK:-}" 2>/dev/null <<'PY'
+const turnSnapshot = `python3 -I -S - "\${T3CODE_HOME:-$HOME/.t3}/userdata/statev2.sqlite" "$HOME/ichor/projects/$ID" "$THREAD" "$BRANCH" "\${VERIFY_WORK:-}" 2>/dev/null <<'PY'
 import hashlib, json, os, sqlite3, subprocess, sys
 from pathlib import Path
 file, checkout, thread, branch, expected = sys.argv[1:]
@@ -36,8 +36,8 @@ if db.execute("SELECT 1 FROM orchestration_v2_projection_runtime_requests WHERE 
 for provider, in db.execute("SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE thread_id=?", (thread,)):
     if json.loads(provider).get("pendingBackgroundTasks"):
         sys.exit(1)
-db.close()
 `
+const readTurns = turnSnapshot + "db.close()\n"
 
 export const terminal = readTurns + `# park() skips missing or mismatched worktrees. A skipped checkout is not a backup.
 tree = row["worktreePath"]
@@ -76,4 +76,37 @@ ref = "refs/heads/" + branch
 if git("rev-parse", "--verify", ref) != commit or "branch " + ref in git("worktree", "list", "--porcelain").splitlines():
     sys.exit(1)
 print("@cleared", hashlib.sha256(json.dumps([runs, row["settledAt"], tree, commit]).encode()).hexdigest()[:16])
+PY`
+
+// A negative answer can be consumed only for this exact second turn. Re-read
+// the same checkout and turn history at sleep. Never return file contents.
+export const failedRepairCheckout = turnSnapshot + `
+history = db.execute("""SELECT ordinal, run_id, status, requested_at, completed_at
+ FROM orchestration_v2_projection_runs WHERE thread_id=? ORDER BY ordinal""", (thread,)).fetchall()
+db.close()
+from datetime import datetime
+def ms(value):
+    dt = datetime.fromisoformat(value.replace("Z","+00:00"))
+    if dt.tzinfo is None: sys.exit(1)
+    return round(dt.timestamp()*1000)
+first, second = history
+if (first[:3] != (1, os.environ["RUN_ID"][:-1]+"1", "completed") or
+    second[:3] != (2, os.environ["RUN_ID"], "completed") or
+    ms(first[4]) < int(os.environ["AUTHOR"]) or
+    # Ichor stamps the builder when launch returns, but stamps the repair before sending.
+    not (ms(first[3]) <= ms(first[4]) <= int(os.environ["AUTHOR_END"])
+         <= int(os.environ["START"]) <= ms(second[3]) <= ms(second[4]) <= int(os.environ["END"]))):
+    sys.exit(1)
+tree = row["worktreePath"]
+def git(*args):
+    return subprocess.check_output(["git","-C",tree,*args], text=True, timeout=5).strip()
+if (not Path(tree).is_absolute() or Path(tree).resolve() == Path(checkout).resolve() or
+    git("symbolic-ref","HEAD") != "refs/heads/"+branch or
+    not Path(git("rev-parse","--path-format=absolute","--git-common-dir")).samefile(Path(checkout)/".git") or
+    git("config","--get-all","remote.origin.url") != os.environ["URL"] or
+    git("status","--porcelain","--untracked-files=all","--ignore-submodules=none") or
+    any(line[:1] == "S" or line[:1].islower() for line in git("ls-files","-v").splitlines())):
+    sys.exit(1)
+print("@clean",git("rev-parse","HEAD"),hashlib.sha256(tree.encode()).hexdigest(),
+      hashlib.sha256(json.dumps(history).encode()).hexdigest())
 PY`

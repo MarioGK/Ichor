@@ -1,12 +1,15 @@
+import { currentRepair } from "./unsent-repair.ts"
+import { queueCollision, verifyCollision } from "./collision-retry.ts"
 import { interruptScoutCheck, missingScout } from "./scout-recovery.ts"
 import { recoverObstruction } from "./legacy-obstruction.ts"
 import { interruptLegacyCheck, legacyUnclaimed, lookupReceipt, originOf } from "./legacy-start.ts"
 import { openQuestionForThread, unsentAnswerForThread, wordsTotal } from "../ask.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { sending } from "../thread-sending.ts"
-import { pickupAllowed } from "./parked-pickup.ts"
+import { validateSiblingStart } from "./borrowed-run.ts"
+import { pickupAllowed, pickupHold, repairPickup, workerRepairs } from "./parked-pickup.ts"
 import { sleepingCopy } from "../worker-backup.ts"
-import { reconcileWriter } from "./worker-ownership.ts"
+import { reconcileWriter, repairReceipt } from "./worker-ownership.ts"
 import { isIll } from "../ill.ts"
 import type { Wait } from "../models.ts"
 import { rentOf } from "../rent-money.ts"
@@ -71,16 +74,18 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
   }
   type Repairs = { workerRepairs?: { key: string; count: number } }
   function repairs() {
+    const part = task()
+    if (part && repairReceipt(part)) return workerRepairs(q, part)
     const saved = ((t ? task() : quest()) as Repairs | undefined)?.workerRepairs
     return saved?.key === key ? saved.count : 0
   }
-  function write(workerStart?: WorkerStart, retry = false) {
+  function write(workerStart?: WorkerStart, retry = false, siblingCancelled?: string) {
     const update = { workerStart, ...(retry && { workerRepairs: { key, count: repairs() + 1,
       ...(t?.role === "scout" && pending()?.phase === "submit" && { scoutQueuedAt: Date.now() }) } }) }
     const part = task(), now = quest()
     if (part) {
       // Only our own intent writes may advance the queued task snapshot.
-      const next = save("task", { ...part, ...update } as KeptTask)
+      const next = save("task", { ...part, ...update, ...(siblingCancelled && { siblingCancelled }) } as KeptTask)
       if (part === expected) expected = next
     } else if (!t && now) save("quest", { ...now, ...update } as Kept)
   }
@@ -90,12 +95,18 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
     const origin = server && originOf(server, p)
     const record: WorkerStart = { ...data, key, token: newId(), origin }
     let submitted = false, stoppedByGuard = false
+    let stillClear: (() => boolean) | undefined
     const owns = () => pending() === record
     const valid = () => {
       const recovery = task()?.providerRecovery
       if (t?.parked) {
         const now = quest()
-        if (!now || wordsTotal(now) !== wordsTotal(q) || !pickupAllowed(now, t)) return false
+        if (!now || wordsTotal(now) !== wordsTotal(q) || !pickupAllowed(now, t) ||
+            (repairReceipt(t) && pickupHold(now, t))) return false
+      }
+      if (t?.collisionRetry && t.parked) {
+        const now = quest(), part = task()
+        if (!now || !part || !currentRepair(p, now, part)) return false
       }
       if (t?.run && !recovery) return false
       if (recovery && (!recovery.token || recovery.token !== t?.providerRecovery?.token ||
@@ -111,12 +122,14 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       const latest = get("server", record.server)
       return !!latest && originOf(latest, p) === origin && unchanged() && (owns() || (!submitted && !pending()))
     }
+    let sibling: { current: () => boolean; retired: boolean } | undefined
     const guard = () => {
-      const ok = valid() && allowed()
+      const ok = valid() && allowed() && (!stillClear || stillClear()) && (!sibling || sibling.current())
       if (!ok) stoppedByGuard = true
       return ok
     }
     const uncertain = async () => {
+      if (t?.collisionRetry && !submitted) return false
       if (!record.phase && !pending() && unchanged()) {
         record.phase = "lookup"
         record.lookupReceipt = lookupReceipt(record)
@@ -125,9 +138,20 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       }
       return owns() && valid()
     }
-    const cancel = () => { if (owns()) write(undefined) }
+    const cancel = (beforeSend = false) => {
+      if (!owns()) return
+      // Publish the positive cancellation evidence atomically with the clear.
+      // A refusal, an interrupted transport or a replaced intent cannot mint it.
+      const proved = beforeSend && (!submitted || stoppedByGuard) && t?.parked?.siblingMerge &&
+        record.phase === "submit" && task() === expected
+      write(undefined, false, proved ? record.token : undefined)
+    }
     async function beforeSubmit() {
       if (record.phase || pending() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
+      if (t?.parked?.siblingMerge) {
+        const hold = pickupHold(q, t)
+        if (hold) throw new t3.SendCancelled(hold.wait)
+      }
       if (t?.providerRecovery) {
         // Pickup and prompt preparation can outlive a change of ownership.
         const report = await reconcileWriter(p, quest()!, t, "inspect")
@@ -142,9 +166,34 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
         if (pending() || !guard() || !verified)
           throw new t3.SendCancelled("The worker assignment changed.")
       }
+      const repair = t && repairReceipt(t)
+      if (repair && (record.base !== "origin/" + record.branch + "-parked" ||
+          !await repairPickup(p, quest()!, t!, record.branch) || pending() || !guard()))
+        throw new t3.SendCancelled("Check the verified repair pickup before starting.")
+      if (t?.collisionRetry && (!await verifyCollision(p, t, record, guard) || pending() || !guard()))
+        throw new t3.SendCancelled("Waiting to verify the original worker.")
       record.phase = "submit"
       write(record)
       try { await confirm() } catch { throw new t3.SendCancelled("Waiting for storage to confirm the worker start.") }
+      if (repair) {
+        if (!owns() || !guard())
+          throw new t3.SendCancelled("The verified pickup or repair assignment changed.")
+        const report = await reconcileWriter(p, quest()!, task()!, "inspect", undefined, undefined, record)
+        if (report.state !== "clear" || report.failedRepair !== repair || !report.stillClear)
+          throw new t3.SendCancelled(report.why)
+        stillClear = report.stillClear
+        if (!guard() || !await repairPickup(p, quest()!, t!, record.branch))
+          throw new t3.SendCancelled("The saved repair or pickup branch changed before submission.")
+      }
+      if (t?.collisionRetry && !await verifyCollision(p, t, record, guard))
+        throw new t3.SendCancelled("Waiting to verify the original worker.")
+      if (t?.parked?.siblingMerge) {
+        if (!owns() || !guard()) throw new t3.SendCancelled("The confirmed repair assignment changed.")
+        const result = await validateSiblingStart(p, quest()!, t, record)
+          .catch(() => ({ why: "Could not verify the saved repair history and remote branches." }))
+        if ("why" in result) throw new t3.SendCancelled(result.why)
+        sibling = result
+      }
       if (t?.parked?.verifyTerminal) {
         const revision = await terminalRevision(p, t, true)
         if (!revision || !record.branch.endsWith(revision)) throw new t3.SendCancelled(previousWorkerWait.wait)
@@ -152,7 +201,14 @@ export function workerSlot(p: Project, q: Kept, t?: KeptTask) {
       if (!owns() || !guard()) throw new t3.SendCancelled("The worker assignment changed.")
       submitted = true
     }
-    return { guard, valid, beforeSubmit, cancel, uncertain, submitted: () => submitted,
+    return { guard, valid, beforeSubmit, cancel, uncertain, submitted: () => submitted, token: record.token,
+      refuseRetiredSibling: () => {
+        if (!sibling?.retired || !submitted || !owns()) return false
+        // A definite no-thread refusal ends this placement round. Charge
+        // another placement to the same recovery budget, never a fresh key.
+        write(undefined, true)
+        return true
+      },
       cancelledBeforeSend: () => !submitted || stoppedByGuard }
   }
   return { current, unchanged, eligible, submission, pending, repairs, retry: () => write(undefined, true) }
@@ -189,6 +245,10 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
     }
     return wait
   }
+  // A replacement intent is adoption-only, even if its lookup is empty.
+  if (t?.collisionRetry && (saved.phase !== "submit" || !run)) return wait
+  if (run === undefined && t && saved.phase === "lookup" && await queueCollision(p, q, t, saved, same))
+    return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
   if (!run && t && !saved.phase && await recoverObstruction(p, q, t, server, same))
     return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
   if (run !== null) interruptScoutCheck(saved)
@@ -196,7 +256,8 @@ export async function recoverWorker(p: Project, q: Kept, record: WorkerStart, t?
   const legacy = !saved.phase && await legacyUnclaimed(server, p, saved, run === null, same)
   if (!same()) return wait
   if (run === null && (saved.phase === "lookup" || legacy || scout)) {
-    if (slot.repairs() >= 3) return { ...wait, wait: `${wait.wait} Three automatic retries have been used.` }
+    const prior = t && repairReceipt(t) ? t.providerRecovery!.attempts : 0
+    if (slot.repairs() + prior >= 3) return { ...wait, wait: `${wait.wait} Three automatic retries have been used.` }
     slot.retry()
     return { wait: "The original worker has no matching launch. Returning to the queue.", cause: "room" }
   }

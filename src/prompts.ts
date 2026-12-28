@@ -1,3 +1,4 @@
+import { choiceInstructions } from "./question-prompt.ts"
 import { needsIchorTypecheck } from "./ichor-repo.ts"
 import { parallelPlan, repairFailure } from "./quest-skills.ts"
 import { HUMAN_INPUT_RULE } from "./human-input.ts"
@@ -20,6 +21,7 @@ import { modelList } from "./catalog.ts"
 import { routineGuidance } from "./worker-rules.ts"
 import { rulesOf } from "./taught.ts"
 import { teachText } from "./teach.ts"
+import { PROMISE_RULE, PROMISE_SHAPE } from "./promise-verdict.ts"
 import { flashReview, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
 import { isFlash } from "./model-sets.ts"
 
@@ -34,13 +36,13 @@ const fullBullets = (list: string[] | undefined) => list?.length ? list.map(x =>
 
 /** Shared question protocol for quest agents, including repository approval requirements. */
 const WRITTEN_REPLY = "Give a concise concrete reversible reply grounded in the request, in the person's language (plain text up to 400 characters, why up to 160 only if useful). Never invent missing facts or recommend approvals, spending, deletion, release, credentials, security or access decisions."
-const WRITTEN_PART = 'For a written part use "choices":[] and "suggestion":{"text":"…","why":"…"}. ' + WRITTEN_REPLY
+const PART_RULES = `${choiceInstructions("choices")} For a written part use "choices":[] and "suggestion":{"text":"…","why":"…"}. ${WRITTEN_REPLY}`
 
-export const ASK_RULE = `Follow AGENTS.md where present, including handbook updates. Check what the owner already approved for this scope. If repository policy requires approval or a wrong guess would be costly or irreversible, wait for any missing owner decision. ${HUMAN_INPUT_RULE} To ask, end your message with a json block {"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"} (set "multi":true when several choices may be picked, and set "recommended" on a part to the exact label of a safe choice you recommend) instead of the usual one, and never use a question tool. ${WRITTEN_PART}`
+export const ASK_RULE = `Follow AGENTS.md where present, including handbook updates. Check what the owner already approved for this scope. If repository policy requires approval or a wrong guess would be costly or irreversible, wait for any missing owner decision. ${HUMAN_INPUT_RULE} To ask, end your message with a json block {"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"} (set "multi":true when several choices may be picked, and set "recommended" on a part to the exact label of a safe choice you recommend) instead of the usual one, and never use a question tool. ${PART_RULES}`
 
 /** Sent once when an agent uses a question tool to reassess the blocker before using the JSON form. */
 export const ASK_TOOL = `Ichor cannot read questions of this tool, so this is not an answer yet. Do not use the tool. ${HUMAN_INPUT_RULE}
-If resolved, continue with the original response format. ${WRITTEN_PART} Only if still blocked, end with this json block for that question (set "multi":true when more than one choice may be picked, and set "recommended" on a part to the exact label of a safe choice you recommend):\n\`\`\`json\n{"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"}\n\`\`\``
+If resolved, continue with the original response format. ${PART_RULES} Only if still blocked, end with this json block for that question (set "multi":true when more than one choice may be picked, and set "recommended" on a part to the exact label of a safe choice you recommend):\n\`\`\`json\n{"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"}\n\`\`\``
 
 export const GOD_LIMIT = 400
 export const TODO_ABILITY_LIMIT = 240
@@ -52,13 +54,14 @@ export const QUEST_PROOF_RULE_LIMIT = 140
 export const QUEST_PROOF_RULE = "Say something is done only with its proof from this list; without one say Not proven."
 
 /** The fixed part of the God's prompt. Kept within GOD_LIMIT characters. */
-export const GOD = `God,no code. Review=read only,keep models. Brief,user's lang. Don't repeat plans. asks=blocked only. answers:0-2 standalone choices,never yes/no. \`\`\`json
+export const GOD = `God,no code. Review=read only,keep models. Brief,user's lang. Don't repeat plans. asks=blocked only. answers:standalone choices,never yes/no. \`\`\`json
 {"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"same:N has it|steer:adds,changes|quest:new,late,broken;names near|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""],"first":false}]}`
 
 export const GOD_RULES = `${GOD}
 \`\`\`
 ${HUMAN_INPUT_RULE}
 Only requested work becomes quests. ${QUEST_SCOPE} Include limits and how to verify.
+${choiceInstructions("answers")} When asked to offer alternatives for selection, set "asks":true.
 For reversible choices, add "Recommended: <exact choice label>" on its own line. Never recommend an answer for approvals, spending, deletion or security. For a written question use "asks":true and "answers":[{"text":"…","why":"…"}] without string choices. ${WRITTEN_REPLY}`
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
@@ -540,6 +543,7 @@ export function wishesOf(q: Pick<Quest, "goal" | "words" | "part" | "whole">): {
 const flashBlockers = (q: Quest) => q.findings?.filter(f => f.open && f.weight === "must").map(f => `#${f.n}: ${f.text}`).join("\n")
 
 const ANGEL_RULE = `Independently verify completion against the diff and evidence. Reject unsupported completion claims. Neither an answer nor a builder report is proof. Report gaps separately from observed failures.
+${PROMISE_RULE}
 ${ASK_RULE}`
 
 export const judge = (p: Project, q: Quest, x: { model?: string; tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[]; with?: number[]; passed?: string; early?: boolean; cars?: Car[]; righted?: string[] }) => {
@@ -591,7 +595,7 @@ What can only exist once this is live (use by real people, numbers from real day
 Visible changes: shots in $HOME/ichor/shots/ (no commit) as [{"file":"/abs.png","what":""}], else []. "pair": {"before":"/abs.png","after":"/abs.png"} when a page changed (same page, size, data from main vs quest), else null. For visible changes only, when the repo has \`bun run phone\`, run it, look at \`$HOME/ichor/shots/phone-sheet.png\` and put it in "shots".
 ${ANGEL_RULE}
 
-${json(`{"passed":true,"built":"","customers":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[],"pair":null}`)}`
+${json(`{"passed":true,"built":"","customers":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"",${PROMISE_SHAPE},"proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[],"pair":null}`)}`
 }
 
 export const small = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; questBranch?: string; parked?: boolean; conflict?: string; before: string[]; files: string; known?: string }) => {
@@ -646,7 +650,7 @@ Give one "asked" item per wish. In each item's "proof" array, put the IDs from "
 "built": plain sentence of what is new (<=160 chars). "look": page/cmd/URL or "".
 ${ANGEL_RULE}
 
-${json(`{"passed":true,"small":true,"built":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":${x.proofs ? '["P1"]' : '[]'},"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[]}`)}`
+${json(`{"passed":true,"small":true,"built":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"",${PROMISE_SHAPE},"proof":${x.proofs ? '["P1"]' : '[]'},"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[]}`)}`
 }
 
 export const steer = (text: string, files = "") => `The person added this to the quest while you work:

@@ -235,9 +235,10 @@
   background: color-mix(in srgb, var(--blood) 14%, var(--raise));
 }
 
-/* Keep the "New messages" / "To the end" pill above the hold bar so the hold bar never lies under it. */
+/* Keep the unread / "To the end" controls above the hold bar so the hold bar never lies under them. */
+.scroller:has(.hold-bar) .fresh-controls,
 .scroller:has(.hold-bar) .fresh {
-  bottom: 106px;
+  bottom: calc(106px + var(--vv-bottom, 0px));
 }
 
 /* --- Reply line above the writing box --- */
@@ -487,8 +488,9 @@
   border-color: color-mix(in srgb, var(--blood) 65%, var(--seam-2));
 }
 
+.scroller:has(.fresh-controls) .jump-notice,
 .scroller:has(.fresh) .jump-notice {
-  bottom: 58px;
+  bottom: calc(58px + var(--vv-bottom, 0px));
 }
 
 .scroller:has(.hold-bar) .jump-notice {
@@ -574,13 +576,39 @@
   overflow-anchor: none;
 }
 
-/* Joined "To the end" / "New messages" pill: single button, blood accent when unread, >= 44 px on phone. */
-.fresh {
+/* Shared floating bar for separate unread jump, retry, and "To the end" buttons (>= 44 px hit areas). */
+.fresh-controls {
+  position: absolute;
+  bottom: calc(var(--space-2) + var(--vv-bottom, 0px));
+  left: 50%;
+  translate: -50% 0;
   z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  max-width: calc(100% - var(--space-5));
+  pointer-events: none;
+}
+
+.fresh-controls > button {
+  pointer-events: auto;
+}
+
+.fresh-controls .fresh {
+  position: static;
+  translate: none;
+}
+
+.fresh,
+.fresh-count,
+.fresh-retry {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--space-2);
-  min-height: 36px;
+  min-height: var(--tap);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--seam-2);
   border-radius: var(--round);
@@ -589,15 +617,27 @@
   font-size: var(--size-2);
   font-weight: 550;
   white-space: nowrap;
-  max-width: calc(100% - 24px);
+  max-width: 100%;
+  box-shadow: 0 6px 18px var(--shadow);
   cursor: pointer;
 }
 
-.fresh:hover:not(:disabled) {
+.fresh:hover:not(:disabled),
+.fresh-count:hover:not(:disabled),
+.fresh-retry:hover:not(:disabled) {
   border-color: var(--silver);
 }
 
-.fresh[data-unread] {
+.fresh:focus-visible,
+.fresh-count:focus-visible,
+.fresh-retry:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: 2px;
+}
+
+.fresh[data-unread],
+.fresh-count,
+.fresh-retry {
   border-color: color-mix(in srgb, var(--blood) 55%, var(--seam-2));
 }
 
@@ -607,14 +647,22 @@
   font-variant-numeric: tabular-nums;
 }
 
+.fresh-retry {
+  color: var(--text);
+  font-weight: 600;
+}
+
 @media (max-width: 759px), (pointer: coarse) {
-  .fresh {
-    min-height: 44px;
+  .fresh,
+  .fresh-count,
+  .fresh-retry {
+    min-height: var(--tap);
     padding: var(--space-2) var(--space-4);
     font-size: var(--size-3);
   }
 
+  .scroller:has(.fresh-controls) .jump-notice,
   .scroller:has(.fresh) .jump-notice {
-    bottom: 60px;
+    bottom: calc(60px + var(--vv-bottom, 0px));
   }
 }
