@@ -177,3 +177,36 @@ for (const [name, change] of cases) {
   assert(!r.ok && r.why.length > 10 && !r.why.includes(intent.token), name)
 }
 console.log("Blocked", cases.length, "missing, contradictory, replayed or changing histories.")
+
+// Q124:7 was working at generation 2. Its three charges followed lookup
+// recovery. Visible waits and cancellations are not a count of those charges.
+// Exercise the actual gate before submission, without inventing an intent.
+const { pickupHold, workerRepairs } = await import("../../src/engine/parked-pickup.ts")
+const { retryWork, retryTask } = await import("../../src/engine/retry-preview.ts")
+const cappedQuest = { ...q, n: 124, events: [] } as Kept
+const capped: KeptTask = { ...detached, workerRepairs: { key, count: 3 } }
+const snapshot = structuredClone(capped)
+const hold = pickupHold(cappedQuest, capped)
+assert(hold)
+assert.match(hold.wait, /three attempts|3\/3/)
+assert.equal(workerRepairs(cappedQuest, capped), 3)
+assert.equal(capped.tries, 0)
+assert.equal(capped.workerStart, undefined)
+assert.equal(capped.run, undefined)
+const begun = cappedQuest.events!.filter(e => e.n === capped.n && e.what === "begun").length
+assert.equal(begun, 0)
+assert.deepEqual(capped, snapshot)
+console.log("Q124:7 exhausted-state fixture", hold.wait, "count", capped.workerRepairs!.count,
+  "tries", capped.tries, "begun", begun, "workerStart", !!capped.workerStart)
+
+// Try again is unavailable while working (orders/quest.ts). Even a later
+// stopped-quest preview retaining the parked work would advance the generation
+// hashed into mergeStamp. Never apply that reset to bypass the pickup hold.
+const stopped = { ...cappedQuest, state: "stopped" as const }
+const step = retryTask(capped, false)
+assert.equal(step.kind, "reset")
+assert.equal(step.parked, capped.parked)
+const preview = retryWork(stopped, [owner as KeptTask, capped])
+assert.equal(preview.starts, 3)
+assert.deepEqual(capped, snapshot)
+console.log("Retry preview retains the receipt but changes its generation", cappedQuest.starts, "to", preview.starts)
