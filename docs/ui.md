@@ -22,6 +22,8 @@ No file names, branches, "merge", "helper check" above the details. Short senten
 
 The Ichor palette and pixel art carry through every page. Use `var(--…)` from `src/web/design/tokens.css` for every shared value. Keep sharp edges, straight seams and single-colour sigils. No emoji or decorative gradients.
 
+Use [Icon](../src/web/icons.tsx) for the [shared gamifiedUI and Ichor artwork](sigils/icons.md). Edit the scoped [Tailwind v4 rules](../deploy/icon-styles.css) for icons and disclosure controls, then run `bun deploy/icon-styles.ts` and commit the resulting [icons.css](../src/web/icons.css). The [stylesheet check](../deploy/tests/icon-styles.ts) catches stale output. Only the selected utilities ship. Preflight and the Tailwind compiler stay out of the page.
+
 - Put the page on `--ground`, panels on `--plate`, grouped controls on `--plate-2` and pressed controls on `--raise`. Use `--seam` between rows and `--seam-2` around controls. Use `--round` for corners.
 - Use `--text` for the main line, `--text-2` for supporting words and `--dim` for metadata. Use the locally bundled `--pixel` for short display titles, `--font-head` for buttons and longer headings, `--font-body` for reading and fields, and `--mono` for code and IDs. Keep numbers tabular. Use `--size-1` and `--size-2` for labels, `--size-3` for compact rows, `--size-4` for reading and as the minimum for fields, and `--size-5` and `--size-6` for titles.
 - **Gold means only what waits for the owner.** Use `--gold` or `--ask` on `--gold-soft`, with `--gold-border`. A solid gold button takes `--gold-ink`. Work waiting in a queue takes `--wait`.
