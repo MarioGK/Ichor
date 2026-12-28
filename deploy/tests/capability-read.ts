@@ -1,5 +1,18 @@
 import assert from "node:assert/strict"
 import { capabilityFixture } from "../capability-fixture.ts"
+import type { Seen } from "../../src/web/settings/tab.ts"
+
+const question = "Can you ask me before switching models?"
+// Before the server reader existed, Settings was the available search surface.
+// Check the same member intent there before loading the new server fixture.
+if (!await Bun.file(new URL("../../src/capabilities/read.ts", import.meta.url)).exists()) {
+  const { find } = await import("../../src/web/settings/find.ts")
+  const { tabs } = await import("../../src/web/settings/tabs.ts")
+  const models = tabs.filter(t => t.place === "god" && t.id === "models")
+  const first = (query: string) => find(models, query, { role: "member" } as Seen)[0]?.item?.id
+  assert.equal(first("fallback"), "fallback")
+  assert.equal(first(question), "fallback", "Member search must find model fallback from the request to ask before switching.")
+}
 
 const f = await capabilityFixture()
 const { context, search, explain, inspect, owner, manager, member, guest, store, project, quest } = f
@@ -8,7 +21,6 @@ const root = context(owner, here), captain = context(manager, here), mate = cont
 const shared = context(owner, { ...here, audience: "shared" })
 const dock = context(manager, { ...here, project: "dock" })
 const fallback = "setting.god.models.fallback", invite = "setting.god.people.add", personal = "setting.ichor.you.enter"
-const question = "Can you ask me before switching models?"
 const before = JSON.stringify([store.all("project"), store.all("quest"), store.all("server"), store.all("user")])
 assert.equal(search(mate, question)[0]?.id, fallback)
 assert.deepEqual(search(mate, question), search(mate, question))
