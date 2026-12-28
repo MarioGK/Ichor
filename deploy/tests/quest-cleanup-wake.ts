@@ -9,7 +9,7 @@ const home = mkdtempSync(join(tmpdir(), "ichor-cleanup-"))
 process.on("exit", () => rmSync(home, { recursive: true, force: true }))
 Object.assign(process.env, { ICHOR_HOME: home, HOME: home, T3CODE_HOME: home + "/.t3", TS_KEY: "", ICHOR_TEST: "1" })
 delete process.env.TS_KEY_FILE
-const { all, get, listen, remove, save, show } = await import("../../src/store.ts")
+const { all, get, listen, remove, save, saveQuiet, show } = await import("../../src/store.ts")
 const { byAgent } = await import("../../src/servers.ts")
 const engine = await import("../../src/quests.ts")
 const { cleanQuest, cleanupTiming } = await import("../../src/cleanup.ts")
@@ -47,6 +47,7 @@ function done(n: number, i = 1, server = alpha.id) {
 }
 const gate = () => Promise.withResolvers<void>()
 let slow: ReturnType<typeof gate> | undefined
+let holdBeta: ReturnType<typeof gate> | undefined
 let inspecting: ReturnType<typeof gate> | undefined
 let started = false, drops = 0
 const folders: string[] = [], reads: string[] = []
@@ -57,6 +58,7 @@ byAgent.run = async (s, script, env) => {
     reads.push(s.id)
     if (s.id === "alias") return offline
     if (s.id === alpha.id && slow) await slow.promise
+    if (s.id === beta.id && holdBeta) await holdBeta.promise
     return ok(JSON.stringify([...rows.values()].filter(t => t.server === s.id).map(t => ({ ...t, settled: hidden.has(t.threadId) }))))
   }
   if (script.includes("thread show")) return ok(JSON.stringify({ thread: { ...rows.get(id), settled: hidden.has(id), runCount: 1 }, messages: [] }))
@@ -149,6 +151,75 @@ rows.get(late.id)!.status = "completed"
 await until(() => hidden.has(late.id), "T3 completion without another store event")
 console.log("Concurrent review, repair reversal, wake during inspection, pause and worker return", requests)
 stop()
+
+// Four admitted quests, one with two hosts. Count actual whole-store passes
+// using an unrelated project's agent history, read once by eligibility().
+const backlog = [20, 21, 22, 23, 24].map(n => quest(n))
+const held = done(20)
+const healthy = backlog.flatMap(x => [done(x.n, 2, beta.id), done(x.n, 3, beta.id)])
+let scans = 0
+const marker = save("project", { ...p, id: "scan-marker", get godTurns() { scans++; return [] } })
+scans = 0
+reads.length = 0
+slow = gate()
+holdBeta = gate()
+stop = watchCleanup(backlog, dispatchEnd)
+await until(() => reads.length >= 5, "initial quests and both hosts must overlap without an engine tick")
+assert.deepEqual(reads.slice().sort(), [alpha.id, beta.id, beta.id, beta.id, beta.id])
+assert.equal(scans, 4, "a fifth quest entered before a slot was free")
+holdBeta.resolve()
+holdBeta = undefined
+await until(() => healthy.every(t => hidden.has(t.id)), "healthy backlog waited for a blocked sibling")
+assert(!hidden.has(held.id))
+slow.resolve()
+slow = undefined
+await until(() => all("routine").some(r => r.threads?.some(t => t.thread === held.id)), "blocked worker receipt")
+assert.equal(scans, backlog.length, "intent, confirmation and retry checks must reuse unchanged quest evidence")
+assert.equal(requests.length, new Set(requests).size)
+stop()
+console.log("Startup dispatch, four slots, independent hosts, members and store passes", healthy.length + 1, scans)
+remove("project", marker.id)
+
+// No listener or retry can hide a stale decision. Insert a competing branch
+// quietly during Git inspection, then a scheduled reservation at intent save.
+const { settleFinishedQuestThreads } = await import("../../src/quest-thread.ts")
+const target = quest(25), foreign = quest(26), member = done(25)
+inspecting = gate()
+started = false
+const pass = settleFinishedQuestThreads(target.id)
+await until(() => started, "Git inspection gate")
+const writer = saveQuiet("task", { ...member, id: "foreign", quest: foreign.id, state: "running",
+  run: { ...member.run!, thread: "other-writer", ended: undefined } })
+inspecting.resolve()
+inspecting = undefined
+await pass
+assert(!requests.includes(member.id), "quiet conflicting branch was ignored")
+remove("task", writer.id)
+let reserved = false
+const unlisten = listen(c => {
+  if (c.kind !== "routine" || !("doc" in c) || !c.doc.lifecyclePending?.some(x => x.thread === member.id)) return
+  reserved = true
+  saveQuiet("routine", { id: "reservation", project: "", kind: "threads", state: "running", at,
+    pendingThread: { server: alpha.id, thread: member.id, title: "reserved" } })
+})
+await settleFinishedQuestThreads(target.id)
+unlisten()
+assert(reserved)
+assert(!requests.includes(member.id), "final guarded validation ignored a new reservation")
+assert(!all("routine").some(r => r.lifecyclePending?.some(x => x.thread === member.id)))
+const { questSnapshot } = await import("../../src/quest-thread-snapshot.ts")
+const { sending } = await import("../../src/thread-sending.ts")
+const current = questSnapshot(target.id)
+assert(current().blocked.has(member.id))
+remove("routine", "reservation")
+assert(!current().blocked.has(member.id))
+sending.set(member.id, Promise.resolve())
+assert(current().activeRunIds.has(member.id))
+sending.delete(member.id)
+assert(!current().activeRunIds.has(member.id))
+await settleFinishedQuestThreads(target.id)
+assert.equal(requests.filter(id => id === member.id).length, 1)
+console.log("Quiet writer and final reservation blocked submission until removed", member.id)
 
 // Terminal settlement has an independent slot per host, including a failed alias.
 save("server", { ...alpha, id: "alias" })

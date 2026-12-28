@@ -1,6 +1,7 @@
 import { settleFinishedQuestThreads } from "../quest-thread.ts"
 import { all, automationPaused, get, listen, manualOnly, save } from "../store.ts"
-import { liveSnapshot } from "../threads.ts"
+import { questSnapshot } from "../quest-thread-snapshot.ts"
+import type { StoreThreads } from "../threads.ts"
 import type { Change, Quest, Server } from "../types.ts"
 import type { Kept, KeptTask } from "./kept.ts"
 
@@ -61,8 +62,7 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
   }
   // A successful receipt needs no more probes. A worker lock, a running
   // descendant or a delayed T3 completion may have no store event of its own.
-  function retryNeeded(questId: string) {
-    const snap = liveSnapshot(undefined, { questId })
+  function retryNeeded(questId: string, snap: StoreThreads) {
     const keep = new Set(get("schedule", "threads")?.keep)
     for (const r of all("routine")) if (r.kind === "threads" && r.state !== "undone")
       for (const item of r.threads ?? []) keep.add(item.thread)
@@ -98,10 +98,11 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
       if (active.size >= 4) continue
       waiting.delete(id)
       active.add(id)
-      void settleFinishedQuestThreads(id).catch(e => {
+      const snapshot = questSnapshot(id)
+      void settleFinishedQuestThreads(id, snapshot).catch(e => {
         console.error("Quest thread cleanup", id, e)
       }).then(() => {
-        if (stopped || waiting.has(id) || !enabled || !retryNeeded(id)) return
+        if (stopped || waiting.has(id) || !enabled || !retryNeeded(id, snapshot())) return
         const n = attempts.get(id) ?? 0, delay = delays[n]
         if (delay !== undefined) {
           attempts.set(id, n + 1)

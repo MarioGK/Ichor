@@ -1,11 +1,12 @@
 /** Open quests only release a thread. The checkout remains available for repairs. */
+import { questSnapshot } from "./quest-thread-snapshot.ts"
 import { hide } from "./secret.ts"
 import { automationPaused, get, manualOnly } from "./store.ts"
 import * as t3 from "./t3.ts"
 import { settleQuestThread, withQuestThread } from "./thread-pending.ts"
 import { checkSavedThread } from "./thread-safety.ts"
 import {
-  checkQuiet, chooseIchorThread, hasLiveDescendant, liveSnapshot, mergeListAndShow,
+  checkQuiet, chooseIchorThread, hasLiveDescendant, mergeListAndShow,
   poolLimit, protectedGodIds, type StoreThreads,
 } from "./threads.ts"
 import type { Project, Server } from "./types.ts"
@@ -46,7 +47,7 @@ async function inspect(s: Server, p: Project, id: string, branch: string, listed
   return { row, rows, byId, identity, path: shown.worktreePath }
 }
 
-async function release(questId: string, id: string, initial: StoreThreads, p: Project, s: Server, listed?: t3.Listed[]) {
+async function release(questId: string, id: string, initial: StoreThreads, snapshotNow: () => StoreThreads, p: Project, s: Server, listed?: t3.Listed[]) {
   const lifecycle = { questId }
   const proof = initial.completions.get(id)!
   const claim = initial.claims.get(id)!
@@ -59,11 +60,11 @@ async function release(questId: string, id: string, initial: StoreThreads, p: Pr
       JSON.stringify(snap.completions.get(id)) === JSON.stringify(proof)
   }
   await withQuestThread(s.id, id, async () => {
-    if (!current(liveSnapshot(undefined, lifecycle))) return
+    if (!current(snapshotNow())) return
     const before = await inspect(s, p, id, proof.branch, listed)
     if (!before) return
     const valid = (view: NonNullable<typeof before>) => {
-      const snapshot = liveSnapshot(undefined, lifecycle)
+      const snapshot = snapshotNow()
       const now = Date.now()
       if (!current(snapshot) || hasLiveDescendant(id, view.rows, snapshot, now, lifecycle)) return false
       const decision = chooseIchorThread(view.row, {
@@ -73,18 +74,18 @@ async function release(questId: string, id: string, initial: StoreThreads, p: Pr
       return decision.action === "settle" && decision.category === "open-quest"
     }
     if (!valid(before) || !(await checkSavedThread(s, p.id, proof.branch, before.path, proof.commit)).ok) return
-    if (!current(liveSnapshot(undefined, lifecycle))) return
+    if (!current(snapshotNow())) return
     const after = await inspect(s, p, id, proof.branch)
     if (!after || after.identity !== before.identity || !valid(after)) return
     await settleQuestThread({ server: s.id, thread: id, title: hide(after.row.title).slice(0, 120) }, () => valid(after))
   })
 }
 
-export async function settleFinishedQuestThreads(questId: string): Promise<void> {
+export async function settleFinishedQuestThreads(questId: string, snapshotNow = questSnapshot(questId)): Promise<void> {
   const q = get("quest", questId)
   const p = q && get("project", q.project)
   if (!enabled() || !p || p.archived) return
-  const initial = liveSnapshot(undefined, { questId })
+  const initial = snapshotNow()
   // Git probes take a nonblocking workspace lock. Do not race siblings for it.
   const hosts = new Map<string, { id: string; server: Server }[]>()
   for (const [id, proof] of initial.completions) {
@@ -108,7 +109,7 @@ export async function settleFinishedQuestThreads(questId: string): Promise<void>
         if (!inventories.has(server.id)) inventories.set(server.id, await t3.listThreads(server, p, 8_000, true))
         const listed = inventories.get(server.id)
         if (!listed?.some(row => row?.threadId === id && !row.settled)) continue
-        await release(questId, id, initial, p, server, listed)
+        await release(questId, id, initial, snapshotNow, p, server, listed)
       } catch { console.warn("Could not verify finished quest thread", questId, server.id, id) }
     }
   })
