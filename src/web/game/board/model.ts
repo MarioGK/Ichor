@@ -3,7 +3,6 @@
  */
 import { pickFirst } from "../../../first.ts"
 import type { ModelNames } from "../../../model-words.ts"
-import { workerRole } from "../../../server-role.ts"
 import {
   eta,
   say,
@@ -33,6 +32,7 @@ import {
   type Tone,
 } from "../kit.tsx"
 import { angelWords } from "./art.tsx"
+import { capacityDelayed } from "./capacity.ts"
 
 export type StateFilter = "all" | StatusGroup
 
@@ -53,14 +53,6 @@ function median(values: number[]): number | undefined {
   const s = [...values].sort((a, b) => a - b)
   const mid = Math.floor(s.length / 2)
   return s.length % 2 === 1 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2
-}
-
-function projectServersFor(project: Project | undefined, servers: readonly Server[]): Server[] {
-  const enabled = servers.filter(s => s.on && workerRole(s))
-  if (!project || project.rule === "any") return enabled
-  const set = new Set(project.servers ?? [])
-  if (project.rule === "only") return enabled.filter(s => set.has(s.id))
-  return enabled.filter(s => !set.has(s.id))
 }
 
 export function questProgress(q: Quest, qTasks: readonly Task[], qSteps: readonly QuestStep[]): { value: number; parts: ProgressParts } {
@@ -332,11 +324,10 @@ export type BoardTelemetry = {
   }
 }
 
-/** Computes plain-word developer telemetry ("5 agents on 3 servers", "usually 35 min") + calibrated next-live ETA. */
+/** Computes plain-word developer telemetry ("5 agents active", "usually 35 min"), conditional capacity delay warning, and calibrated next-live ETA. */
 export function computeBoardTelemetry({
   quests,
   tasksByQuest,
-  servers,
   project,
   notes,
   usualMap,
@@ -347,7 +338,7 @@ export function computeBoardTelemetry({
 }: {
   quests: readonly Quest[]
   tasksByQuest: ReadonlyMap<string, Task[]>
-  servers: readonly Server[]
+  servers?: readonly Server[]
   project?: Project
   notes: readonly Message[]
   usualMap?: Usual
@@ -357,11 +348,12 @@ export function computeBoardTelemetry({
   routines?: readonly Routine[]
   now: number
 }): BoardTelemetry {
+  const scopedQuests = project ? quests.filter(q => q.project === project.id) : quests
   const fallbackCounts = agents && runningQuests
     ? undefined
     : counts({
         projects: project ? [project] : [],
-        quests,
+        quests: scopedQuests,
         tasks: [...tasksByQuest.values()].flat(),
         routines,
         now,
@@ -369,56 +361,24 @@ export function computeBoardTelemetry({
   const fallbackScope = fallbackCounts ? (project ? fallbackCounts.forProject(project.id) : fallbackCounts.all) : undefined
   const activeAgentList = agents ?? fallbackScope!.agents
   const runningList = runningQuests ?? fallbackScope!.runningQuests
-  const byServer = new Map<string, { count: number; models: Map<string, number> }>()
+  const byModel = new Map<string, number>()
   for (const a of activeAgentList) {
-    const srv = a.server || "local"
-    let entry = byServer.get(srv)
-    if (!entry) byServer.set(srv, entry = { count: 0, models: new Map() })
-    entry.count++
     const m = a.model || "default"
-    entry.models.set(m, (entry.models.get(m) ?? 0) + 1)
+    byModel.set(m, (byModel.get(m) ?? 0) + 1)
   }
   const activeAgents = activeAgentList.length
 
-  const serverPairs = [...byServer.entries()].sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]))
+  const modelPairs = [...byModel.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
   const agentsText = activeAgents === 0
     ? "0 agents"
-    : serverPairs.length === 1
-      ? `${activeAgents} ${activeAgents === 1 ? "agent" : "agents"} on ${serverPairs[0]![0]}`
-      : `${activeAgents} agents on ${serverPairs.length} servers`
+    : `${activeAgents} ${activeAgents === 1 ? "agent" : "agents"} active`
   const agentsTip = activeAgents === 0
     ? "No agents working on this board right now."
-    : serverPairs
-        .map(([s, d]) => `${s} (${d.count}): ${[...d.models.entries()].map(([m, c]) => `${m} ×${c}`).join(", ")}`)
-        .join(" · ")
+    : modelPairs.map(([m, c]) => `${m} ×${c}`).join(" · ")
 
-  const relevantServers = projectServersFor(project, servers)
-  const onlineServers = relevantServers.filter(s => (s.load ? s.load.online : true))
-  const loadedServers = onlineServers.filter(s => s.load && s.load.cores > 0)
-  let loadPct: number | undefined
-  if (loadedServers.length) {
-    const sumLoad = loadedServers.reduce((acc, s) => acc + (s.load!.load1 ?? 0), 0)
-    const sumCores = loadedServers.reduce((acc, s) => acc + Math.max(1, s.load!.cores), 0)
-    loadPct = Math.round((sumLoad / sumCores) * 100)
-  }
-  const loadText = !onlineServers.length
-    ? "no servers"
-    : loadPct !== undefined
-      ? `load ${loadPct}%`
-      : `${onlineServers.length} servers up`
-  const loadTip = !onlineServers.length
-    ? "No servers reported."
-    : onlineServers
-        .map(s => {
-          if (!s.load) return `${s.id}: enabled`
-          const pct = Math.round((s.load.load1 / Math.max(1, s.load.cores)) * 100)
-          const srvAgents = byServer.get(s.id)?.count ?? 0
-          return `${s.id}: ${pct}% (${s.load.load1.toFixed(1)} of ${s.load.cores} cores, ${s.load.freeGb}/${s.load.totalGb} GB free${srvAgents > 0 ? `, ${srvAgents} ${srvAgents === 1 ? "agent" : "agents"}` : ""})`
-        })
-        .join(" · ")
-  const loadTone: Tone = loadPct !== undefined && loadPct >= 85 ? "bad" : "calm"
+  const capacityWaiting = scopedQuests.some(capacityDelayed)
 
-  const delivered = quests.filter(q => q.state === "delivered")
+  const delivered = scopedQuests.filter(q => q.state === "delivered")
   const todayDelivered = delivered.filter(q => isSameDay(q.ended ?? q.at, now))
   const todayText = `${todayDelivered.length} live today`
   const todayTip = todayDelivered.length
@@ -454,8 +414,8 @@ export function computeBoardTelemetry({
     }
   }
 
-  const stuck = quests.filter(q => q.state === "stuck").length
-  const modelLimits = quests.filter(q => !over(q) && !!q.wants).length
+  const stuck = scopedQuests.filter(q => q.state === "stuck").length
+  const modelLimits = scopedQuests.filter(q => !over(q) && !!q.wants).length
   const failedNotes = notes.filter(m => m.state === "failed").length
   const issueParts: string[] = []
   if (stuck > 0) issueParts.push(`${stuck} stuck`)
@@ -464,7 +424,13 @@ export function computeBoardTelemetry({
 
   const items: TelemetryItem[] = [
     { key: "agents", text: agentsText, title: "Agents at work", tip: agentsTip, tone: activeAgents > 0 ? "run" : "calm" },
-    { key: "load", text: loadText, title: "Server load", tip: loadTip, tone: loadTone },
+    ...(capacityWaiting ? [{
+      key: "capacity",
+      text: "Work is waiting for server capacity",
+      title: "Capacity delay",
+      tip: "Some work on this board is delayed because not enough server capacity is available right now.",
+      tone: "bad" as Tone,
+    }] : []),
     { key: "today", text: todayText, title: "Live today", tip: todayTip, tone: "calm" },
     { key: "first", text: firstTryText, title: "First-try passes", tip: firstTryTip, tone: "calm" },
     { key: "median", text: medianText, title: "Usual time", tip: medianTip, tone: "calm" },

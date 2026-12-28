@@ -121,4 +121,21 @@ git(repo, "update-ref", "refs/heads/" + branch, local)
 assert(!(await saved()).ok, "missing checkout still has unpublished work")
 assert(!(await checkSavedThread(server, "example", branch + "-missing", null)).ok)
 console.log("Interrupted inspection and late lock preserved work, retry removed once and preserved the branch")
+const paths = new Map<number, string>()
+for (const n of [1, 10, 11, 12]) {
+  const path = root + "/t3/worktrees/q" + n
+  paths.set(n, path)
+  git(repo, "worktree", "add", "-q", "-b", "ichor/q" + n + "-work", path)
+}
+writeFileSync(paths.get(11)! + "/draft", "unsaved")
+const batch = await runWorktreeCleanup(server, "example", {
+  mode: "batch", quests: [1, 11, 12], unsettled: ["refs/heads/ichor/q12-work"],
+})
+assert(batch.ok, JSON.stringify(batch))
+assert.deepEqual(batch.removed, [{ questN: 1, branch: "ichor/q1-work", path: paths.get(1)! }])
+assert.deepEqual(batch.kept.map(x => x.questN).sort(), [11, 12])
+assert(!existsSync(paths.get(1)!))
+for (const n of [10, 11, 12]) assert(existsSync(paths.get(n)!))
+assert(!(await checkSavedThread(server, "different", "ichor/q10-work", paths.get(10)!, head)).ok)
+console.log("Batch removed q1 only, preserving q10, dirty q11 and protected q12. A different project could not verify the checkout.")
 process.exit(0)
