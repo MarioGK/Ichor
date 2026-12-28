@@ -117,8 +117,8 @@ export async function inspectCollision(s: Server, p: Project, q: Kept, t: KeptTa
       return current() && (!t.parked || (!!stamp && repairStamp(p, q, t, x) === stamp)) &&
         x.phase === "lookup" && x.lookupReceipt === receipt && lookupReceipt(x) === receipt &&
         fresh(q) === q && taskForQuest(q.id, t.id) === t &&
-        !!host && !!project && !project.archived && takes(project, host) && host.on && host.load?.online &&
-        readableWorker(host, project) && !host.rented?.drain && (!host.agent || (host.agent.connected && !host.agent.revoked &&
+        !!host && !!project && !project.archived && takes(project, host) && host.on && host.load?.online === true &&
+        readableWorker(host, project) && !host.rented?.drain && (!host.agent || (host.agent.connected === true && !host.agent.revoked &&
           host.agent.joined <= at)) && originOf(host, project) === x.origin && !stepIsHeld(q, "task", t.n)
     }
     if (!s.on || !s.load?.online || !readableWorker(s, p) || s.rented?.drain ||
