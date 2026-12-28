@@ -179,9 +179,10 @@ export function collectStoreThreads(docs: {
       linkTaskThread(r.thread)
       if (q && !ended && r.thread && !evidence.completions.has(r.thread)) openQuestNamedIds.add(r.thread)
     }
-    if (q && t.workerStart) {
-      addMapSet(pendingTitles, q.project, t.workerStart.title)
-      addMapSet(activeBranchesByProject, q.project, t.workerStart.branch)
+    if (q) for (const intent of [t.workerStart, t.collisionRetry?.original]) {
+      if (!intent) continue
+      addMapSet(pendingTitles, q.project, intent.title)
+      addMapSet(activeBranchesByProject, q.project, intent.branch)
     }
     if (t.parked?.thread) {
       if (q && t.retainedRental) {
@@ -828,14 +829,27 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
 
     const inspect = (id: string) => t3.threadInfo(s, id).catch((): t3.ThreadInfo =>
       ({ ok: false, gone: false, why: "thread details unavailable" }))
+    const listLimit = 30_000
+    let listTimedOut = false
     const readList = async (p: Project) => {
+      const started = Date.now()
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
         const rows = await Promise.race([
-          t3.listThreads(s, p, 8_000, "cleanup").catch(() => undefined),
-          new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 10_000) }),
+          t3.listThreads(s, p, listLimit, "cleanup").catch(() => undefined),
+          new Promise<undefined>(resolve => {
+            timer = setTimeout(() => {
+              listTimedOut = true
+              resolve(undefined)
+            }, listLimit + 2_000)
+          }),
         ])
-        if (!rows) return
+        // The CLI reports timeouts and project errors alike as undefined.
+        // Only a full wait exhausts this host's budget, even after earlier success.
+        if (!rows) {
+          if (Date.now() - started >= listLimit) listTimedOut = true
+          return
+        }
         const ids = new Set<string>()
         let projectId: string | undefined
         for (const t of rows) {
@@ -894,7 +908,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
     // --- Part A: Ichor's own threads & worktrees across non-archived workspaces ---
     for (const p of activeProjects) {
       checkActive()
-      if (!available()) break
+      if (listTimedOut || !available()) break
       const list = await readList(p)
       checkActive()
       if (!list) {
@@ -929,6 +943,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
       }
 
       for (const t of list) {
+        if (listTimedOut) break
         if (t.settled) continue
         const cls = classes.get(t.threadId)
         if (!direct && !snap0.claims.has(t.threadId)) continue
@@ -1046,7 +1061,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
       // Never reuse classification reads for deletion. Even a personal thread with
       // an unrelated title can hold a branch matching the worktree script's prefix.
       const sweep = async () => {
-        if (r.state !== "running" || unsure || !available()) return
+        if (listTimedOut || r.state !== "running" || unsure || !available()) return
         const rows = await readList(p)
         if (!rows || rows.length < list.length || rows.some(t => t.projectId !== pidInList)) return
         const present = new Set(rows.map(t => t.threadId))
@@ -1168,13 +1183,16 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
 
     // --- Part B: The owner's threads (strictly read-only SQLite, never touching any worktree, never logging titles) ---
     checkActive()
+    if (listTimedOut) visitedHosts.add(hostKey)
     if (activeProjects.length && !serverAnswered) {
       const why = "Worker did not return a workspace thread list. Will retry on the next pass."
-      changes.push(`Could not reach ${s.id}: ${why}`)
+      changes.push(`Could not reach ${s.id}: ${why}`, ...failedLines)
       ownResults[s.id] = { at: now, quiet: 0, days, why }
       continue
     }
-    const dbRes = await readT3Projects(s)
+    const dbRes = listTimedOut
+      ? { ok: false as const, why: "Workspace thread list timed out. Will retry on the next pass." }
+      : await readT3Projects(s)
     if (!activeProjects.length && dbRes.ok) serverAnswered = true
 
     if (!dbRes.ok) {
