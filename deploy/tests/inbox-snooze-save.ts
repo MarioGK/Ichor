@@ -1,8 +1,12 @@
 import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
 import type { InboxSnooze } from "../../src/inbox-snooze.ts"
 import type { Need } from "../../src/needs.ts"
-import { inboxSnoozeSave, useInboxSnoozeSave } from "../../src/web/game/inbox-snooze-save.ts"
 import type { Answer } from "../../src/web/live.ts"
+
+assert.ok(existsSync(new URL("../../src/web/game/inbox-snooze-save.ts", import.meta.url)),
+  "Inbox needs a save controller to confirm reminders and retry failed saves")
+const { inboxSnoozeSave, useInboxSnoozeSave } = await import("../../src/web/game/inbox-snooze-save.ts")
 
 const NOW = 1_700_000_000_000
 const UNTIL = NOW + 3_600_000
