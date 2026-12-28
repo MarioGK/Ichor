@@ -3,6 +3,8 @@ import type { Me } from "../../src/auth.ts"
 import type { AdminResult } from "../../src/admin-protocol.ts"
 import { capabilityFixture } from "../capability-fixture.ts"
 
+assert.ok(await Bun.file(new URL("../../src/admin/transport.ts", import.meta.url)).exists(),
+  "Authenticated pages need a private administration transport for previews, confirmations and history.")
 const f = await capabilityFixture()
 const { openAdmin, deliverAdmin } = await import("../../src/admin/transport.ts")
 const { openAdminSocket, closeAdminSocket } = await import("../../src/admin/origin.ts")
