@@ -2549,6 +2549,9 @@ Internal steps serve Ichor itself. Protected steps stay in their original interf
 <a id="excluded-order.server.gone"></a>
 **`order.server.gone`** (protected-ui) — Removal revokes access and can retire a rented machine.
 
+<a id="excluded-order.watch.servers"></a>
+**`order.watch.servers`** (internal) — Subscription heartbeat that gates live server and container telemetry to the open Servers page.
+
 <a id="excluded-order.people.unadd--field--project"></a>
 **`order.people.unadd:project`** (internal) — The current workspace binds invitation cancellation. A caller cannot override that scope.
 

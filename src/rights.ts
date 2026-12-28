@@ -19,7 +19,7 @@ export const SETTINGS = ["name", "rule", "servers", "models", "voiceDelivery", "
 
 export const ORDERS = {
   // Talking and looking.
-  say: all, brainstorm: all, older: all, search: all, typing: all, feast: all, news: all, look: all, "push.look": all,
+  say: all, brainstorm: all, older: all, search: all, typing: all, feast: all, news: all, look: all, "push.look": all, "watch.servers": all,
   "god.captionStyle": all,
   "inbox.priority": owner,
   "inbox.snooze": projectOwner("project", "project", "key", "at", "trigger"),

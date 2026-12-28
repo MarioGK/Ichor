@@ -1,3 +1,5 @@
+import { repairHistoryProbe } from "./repair-history-probe.ts"
+
 // Use the same bytes for the immutable writer receipt and the last check before submission.
 // Keep the index separate from the working tree, including when both changed the same path.
 export const fileVersions = `  git rev-parse HEAD || exit 1
@@ -78,25 +80,29 @@ if git("rev-parse", "--verify", ref) != commit or "branch " + ref in git("worktr
 print("@cleared", hashlib.sha256(json.dumps([runs, row["settledAt"], tree, commit]).encode()).hexdigest()[:16])
 PY`
 
-// A negative answer can be consumed only for this exact second turn. Re-read
-// the same checkout and turn history at sleep. Never return file contents.
+// Preserve the original two-turn history bytes for pre-existing receipts.
 export const failedRepairCheckout = turnSnapshot + `
 history = db.execute("""SELECT ordinal, run_id, status, requested_at, completed_at
  FROM orchestration_v2_projection_runs WHERE thread_id=? ORDER BY ordinal""", (thread,)).fetchall()
-db.close()
 from datetime import datetime
 def ms(value):
     dt = datetime.fromisoformat(value.replace("Z","+00:00"))
     if dt.tzinfo is None: sys.exit(1)
     return round(dt.timestamp()*1000)
-first, second = history
-if (first[:3] != (1, os.environ["RUN_ID"][:-1]+"1", "completed") or
-    second[:3] != (2, os.environ["RUN_ID"], "completed") or
-    ms(first[4]) < int(os.environ["AUTHOR"]) or
-    # Ichor stamps the builder when launch returns, but stamps the repair before sending.
-    not (ms(first[3]) <= ms(first[4]) <= int(os.environ["AUTHOR_END"])
-         <= int(os.environ["START"]) <= ms(second[3]) <= ms(second[4]) <= int(os.environ["END"]))):
-    sys.exit(1)
+${repairHistoryProbe}
+multi = "REPAIR_TURNS" in os.environ
+if multi:
+    history = ordered_history(json.loads(os.environ["REPAIR_TURNS"]))
+else:
+    first, second = history
+    if (first[:3] != (1, os.environ["RUN_ID"][:-1]+"1", "completed") or
+        second[:3] != (2, os.environ["RUN_ID"], "completed") or
+        ms(first[4]) < int(os.environ["AUTHOR"]) or
+        # Ichor stamps the builder when launch returns, but stamps the repair before sending.
+        not (ms(first[3]) <= ms(first[4]) <= int(os.environ["AUTHOR_END"])
+             <= int(os.environ["START"]) <= ms(second[3]) <= ms(second[4]) <= int(os.environ["END"]))):
+        sys.exit(1)
+db.close()
 tree = row["worktreePath"]
 def git(*args):
     return subprocess.check_output(["git","-C",tree,*args], text=True, timeout=5).strip()
@@ -107,6 +113,13 @@ if (not Path(tree).is_absolute() or Path(tree).resolve() == Path(checkout).resol
     git("status","--porcelain","--untracked-files=all","--ignore-submodules=none") or
     any(line[:1] == "S" or line[:1].islower() for line in git("ls-files","-v").splitlines())):
     sys.exit(1)
-print("@clean",git("rev-parse","HEAD"),hashlib.sha256(tree.encode()).hexdigest(),
+head = git("rev-parse","HEAD")
+if multi:
+    ref = "refs/heads/" + branch
+    require(Path(tree).resolve() == Path(tree) and git("rev-parse","--show-toplevel") == tree)
+    require(git("remote","get-url","--all","origin") == os.environ["URL"])
+    require(git("ls-remote","--refs","--exit-code","origin",ref) == head + "\t" + ref)
+    require(git("rev-parse","--verify","HEAD^{commit}") == head)
+print("@clean",head,hashlib.sha256(tree.encode()).hexdigest(),
       hashlib.sha256(json.dumps(history).encode()).hexdigest())
 PY`

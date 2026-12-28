@@ -19,7 +19,9 @@ import { changedQuest, mark, missed, told, toldOwner, unchangedOwnerQuest } from
 import { personalSnoozes } from "./inbox-snooze-store.ts"
 import { read as readMedia } from "./media.ts"
 import { forOwner, hasPersonalFields } from "./owner-view.ts"
-import { inside, member, roleOf, seen, type Seen } from "./member.ts"
+import { inside, isMember, member, roleOf, seen, type Seen } from "./member.ts"
+import type { OwnUse } from "./own-use.ts"
+import { isPureServerTelemetry, telemetryMoved } from "./servers.ts"
 import { acceptConversationReply } from "./conversation-answer.ts"
 import { acceptProjectReply } from "./project-answer.ts"
 import { pendingPrompts } from "./project-prompts.ts"
@@ -32,7 +34,7 @@ import { questionVersion } from "./question-version.ts"
 import { hide } from "./secret.ts"
 import { all, get, listen, newId } from "./store.ts"
 import { kinds } from "./schema.ts"
-import type { AgentRun, Change, Cite, CiteChange, Docs, Kind, Leader, LogoFile, Message, Quest, ReplyRef, Task, User } from "./types.ts"
+import type { AgentRun, Change, Cite, CiteChange, Docs, Kind, Leader, LogoFile, Message, Quest, ReplyRef, Server, Task, User } from "./types.ts"
 
 const REACH_BEFORE = 20
 
@@ -141,8 +143,12 @@ export function older(me: Me, project: string, before: number, to?: string, sinc
 
 // --- Sockets, who is here and who writes: in memory only ---
 
-type Peer = { me: Me; send(text: string): void; close(): void; see(c: Change, text: () => string): void }
+type Peer = { me: Me; send(text: string): void; close(): void; see(c: Change, text: () => string): void; socket?: unknown; watchServers?: boolean }
 const peers = new Set<Peer>()
+const peerBySocket = new Map<unknown, Peer>()
+const serverWatchers = new Map<unknown, { me: Me; send(text: string): void }>()
+const watcherListeners = new Set<(count: number) => void>()
+const lastBroadcastServer = new Map<string, Server>()
 const typed = new Map<string, number>()
 const TYPING_MS = 4_000
 
@@ -152,8 +158,129 @@ function reminderAccount(me: Me, change: Change) {
   return user?.inboxSnoozes?.length ? user : undefined
 }
 
+const mayWatchServers = (me: Me) => me.owner || isMember(me)
+const isWatchingPeer = (p: Peer) => !!(p.watchServers || (p.socket !== undefined && serverWatchers.has(p.socket))) && mayWatchServers(p.me)
+
+export function serverWatcherCount(): number {
+  const seenSockets = new Set<unknown>()
+  let count = 0
+  for (const p of peers) {
+    if (!isWatchingPeer(p)) continue
+    if (p.socket !== undefined) seenSockets.add(p.socket)
+    count++
+  }
+  for (const [sock, entry] of serverWatchers) {
+    if (!mayWatchServers(entry.me) || seenSockets.has(sock)) continue
+    count++
+  }
+  return count
+}
+
+let lastWatcherCount = 0
+function notifyServerWatchers() {
+  const count = serverWatcherCount()
+  if (count === lastWatcherCount) return
+  lastWatcherCount = count
+  for (const fn of watcherListeners) {
+    try { fn(count) } catch (e) { console.error("A server watcher listener failed", e) }
+  }
+}
+
+export function onServerWatchersChange(fn: (count: number) => void) {
+  watcherListeners.add(fn)
+  return () => { watcherListeners.delete(fn) }
+}
+
+const socketSender = (socket: unknown, peer?: Peer, fallback?: (text: string) => void) =>
+  fallback ?? peer?.send ?? (socket && typeof (socket as { send?: unknown }).send === "function"
+    ? (t: string) => (socket as { send(t: string, compress?: boolean): void }).send(t, t.length > 128)
+    : undefined)
+
+/** Subscribes or unsubscribes a socket from live server & container telemetry. Never subscribes guests. */
+export function setWatchServers(socket: unknown, on: boolean, me?: Me, send?: (text: string) => void): boolean {
+  const peer = socket !== undefined ? peerBySocket.get(socket) : undefined
+  const who = peer?.me ?? me
+  if (on && (!who || !mayWatchServers(who))) {
+    if (peer) peer.watchServers = false
+    if (socket !== undefined) serverWatchers.delete(socket)
+    notifyServerWatchers()
+    return false
+  }
+  if (peer) peer.watchServers = on
+  if (socket !== undefined && socket !== null) {
+    if (on && who) {
+      const sockSend = socketSender(socket, peer, send)
+      if (sockSend) serverWatchers.set(socket, { me: who, send: sockSend })
+    } else {
+      serverWatchers.delete(socket)
+    }
+  }
+  notifyServerWatchers()
+  return on
+}
+
+export function unwatchServers(socket: unknown) {
+  if (socket === undefined) return
+  const peer = peerBySocket.get(socket)
+  if (peer) peer.watchServers = false
+  serverWatchers.delete(socket)
+  notifyServerWatchers()
+}
+
+export function watchingServers(socket: unknown): boolean {
+  if (socket === undefined) return false
+  const peer = peerBySocket.get(socket)
+  if (peer) return isWatchingPeer(peer)
+  const entry = serverWatchers.get(socket)
+  return !!entry && mayWatchServers(entry.me)
+}
+
+/** Sends `{ own }` ONLY to sockets currently watching the Servers page (never to guests). */
+export function broadcastOwn(own: OwnUse) {
+  const text = JSON.stringify({ own })
+  const sentSockets = new Set<unknown>()
+  for (const p of [...peers]) {
+    if (!isWatchingPeer(p)) continue
+    if (p.socket !== undefined) sentSockets.add(p.socket)
+    try { p.send(text) } catch (e) { console.error("A socket missed own use", e); p.close() }
+  }
+  for (const [sock, entry] of [...serverWatchers]) {
+    if (sentSockets.has(sock) || !mayWatchServers(entry.me)) continue
+    try { entry.send(text) } catch (e) { console.error("A socket missed own use", e) }
+  }
+}
+
+/** Immediately sends the latest `{ own }` snapshot to one subscribed socket. */
+export function sendOwnSnapshot(socket: unknown, own: OwnUse | undefined, me?: Me) {
+  if (!own || socket === undefined) return
+  const peer = peerBySocket.get(socket)
+  const entry = serverWatchers.get(socket)
+  const who = peer?.me ?? entry?.me ?? me
+  if (!who || !mayWatchServers(who)) return
+  const send = socketSender(socket, peer, entry?.send)
+  if (!send) return
+  try { send(JSON.stringify({ own })) } catch (e) { console.error("A socket missed own snapshot", e) }
+}
+
+/** Immediately sends current visible server documents (with fresh member `other` counts) to one socket. */
+export function sendServerSnapshot(socket: unknown, me?: Me) {
+  if (socket === undefined) return
+  const peer = peerBySocket.get(socket)
+  const entry = serverWatchers.get(socket)
+  const who = peer?.me ?? entry?.me ?? me
+  if (!who || !mayWatchServers(who)) return
+  const send = socketSender(socket, peer, entry?.send)
+  if (!send) return
+  const s = who.owner ? undefined : seen(who)
+  for (const srv of all("server")) {
+    const doc = s ? partOf(s, "server", srv) : ownerDoc("server", srv, who.id)
+    if (!doc) continue
+    try { send(JSON.stringify({ kind: "server", doc })) } catch (e) { console.error("A socket missed server snapshot", e) }
+  }
+}
+
 /** What one member was told, so that what is taken away is said to be gone. */
-function memberFeed(me: Me, send: (text: string) => void, parts: boolean) {
+function memberFeed(me: Me, send: (text: string) => void, parts: boolean, onDemoted?: () => void) {
   const cards = new Map<string, string>()
   const olderAnswers = new Set<string>()
   const rememberCard = (m: Message) => {
@@ -220,7 +347,11 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean) {
         }
         previous = s
         for (const k of kinds) for (const doc of docs[k]) if (!known.has(`${k} ${doc.id}`)) tell(k, doc)
-        if (role !== roleOf(me)) send(JSON.stringify({ role: role = roleOf(me) }))
+        if (role !== roleOf(me)) {
+          role = roleOf(me)
+          send(JSON.stringify({ role }))
+          if (role === "guest") onDemoted?.()
+        }
       } else if ("gone" in c) { gone(c.kind, c.gone); if (c.kind === "message" || c.kind === "quest") for (const q of all("quest")) if (s.gods.has(q.project)) look(s, "quest", q.id, q) }
       else look(s, c.kind, c.doc.id, c.doc)
       const account = reminderAccount(me, c)
@@ -239,14 +370,20 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean) {
 }
 
 /** A socket joins. It gets its documents now, or with the mark of before only what it missed, and every change that it may see afterwards. */
-export function connect(me: Me, send: (text: string) => void, close: () => void, since?: string | null) {
+export function connect(me: Me, send: (text: string) => void, close: () => void, since?: string | null, socket?: unknown) {
   // A page of an older version says no `since`, and gets whole documents.
   const parts = typeof since === "string"
-  const feed = me.owner ? undefined : memberFeed(me, send, parts)
+  let peerRef: Peer | undefined
+  const onDemoted = () => {
+    if (peerRef) peerRef.watchServers = false
+    if (socket !== undefined) serverWatchers.delete(socket)
+    notifyServerWatchers()
+  }
+  const feed = me.owner ? undefined : memberFeed(me, send, parts, onDemoted)
   const docs = visibleDocs(me)
   const user = docs.user.find(u => u.id === me.id)
   let reminders = JSON.stringify(user?.inboxSnoozes)
-  const peer: Peer = { me, send, close, see(c, text) {
+  const peer: Peer = { me, send, close, socket, see(c, text) {
     if (feed) return feed.see(c)
     if (me.trying) {
       if (c.kind === "message" && hiddenDeadlineMessage(me, "gone" in c ? c.gone : c.doc.id)) return
@@ -266,16 +403,18 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
     if (next !== reminders) send(JSON.stringify({ kind: "user", doc }))
     reminders = next
   } }
+  peerRef = peer
   // A pending message resolved while offline is no longer in newest(). Include its change in the delta.
   const sees = () => feed?.sees() ?? JSON.stringify([me.trying ? "preview" : "owner", me.id, answerRevision()])
   feed?.scan(docs.message)
-  const less = missed(since, sees(), docs, me.owner && !me.trying)
+  const less = missed(since, sees(), docs, me.owner && !me.trying, me.owner ? undefined : seen(me).gods)
   // Expiry or settlement while offline need not change the stored account.
   if (less && user?.inboxSnoozes !== undefined && !less.docs.user?.some(u => u.id === me.id))
     (less.docs.user ??= []).push(user)
   if (feed || !less) docs.message = newest(docs.message, me.owner, me.owner ? undefined : seen(me).owned)
   feed?.remember(docs, less?.docs.message)
   peers.add(peer)
+  if (socket !== undefined) peerBySocket.set(socket, peer)
   const tellAll = () => { for (const p of all("project")) if (belongs(me, p.id)) here(p.id) }
   return {
     user,
@@ -284,12 +423,40 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
     mark: () => mark(sees()),
     /** Says who is here, once the page has its documents. */
     greet: tellAll,
-    off: () => { peers.delete(peer); tellAll() },
+    off: () => {
+      peers.delete(peer)
+      if (socket !== undefined) {
+        peerBySocket.delete(socket)
+        serverWatchers.delete(socket)
+      }
+      peer.watchServers = false
+      notifyServerWatchers()
+      tellAll()
+    },
   }
 }
 
 function broadcast(c: Change, derived = false) {
   if (c.kind === "message" && (!peers.size || ("doc" in c && c.doc.wake) || ("gone" in c && c.gone.startsWith("wake-")))) return
+  if (c.kind === "server") {
+    if ("gone" in c) lastBroadcastServer.delete(c.gone)
+    else {
+      const prev = lastBroadcastServer.get(c.doc.id)
+      if (isPureServerTelemetry(prev, c.doc)) {
+        if (!telemetryMoved(prev?.load, c.doc.load) && (c.doc.load?.at ?? 0) - (prev?.load?.at ?? 0) < 30_000) return
+        lastBroadcastServer.set(c.doc.id, c.doc)
+        let text: string | undefined
+        const owners = { kind: "server", doc: ownerDoc("server", c.doc) } as Change
+        const whole = () => (text ??= toldOwner(owners))
+        for (const p of [...peers]) {
+          if (!isWatchingPeer(p)) continue
+          try { p.see(c, whole) } catch (e) { console.error("A socket missed a change", e); p.close() }
+        }
+        return
+      }
+      lastBroadcastServer.set(c.doc.id, c.doc)
+    }
+  }
   let text: string | undefined
   const owners = "gone" in c ? c : { kind: c.kind, doc: ownerDoc(c.kind, c.doc) } as Change
   const whole = () => (text ??= toldOwner(owners))

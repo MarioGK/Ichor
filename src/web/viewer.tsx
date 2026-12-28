@@ -6,6 +6,7 @@ import { Button, Tabs } from "./game/kit.tsx"
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { kindOf, label, type Kind, type Readable } from "../kinds.ts"
 import { parseDelimited } from "./csv.ts"
+import { isConstrainedNetwork } from "./net-budget.ts"
 import { FileName } from "./filename.tsx"
 import { holds } from "./live.ts"
 import { Markdown } from "./markdown.tsx"
@@ -170,7 +171,9 @@ export function inferKind(file: ViewerFile): Kind {
 // --- Network fetching & error classification ---
 
 const TEXT_RANGE_BYTES = 512 * 1024 // ~500 KB
-const TABLE_RANGE_BYTES = 4 * 1024 * 1024 // up to 4 MB so large CSVs (e.g. 5,000 × 60) load completely
+const TABLE_RANGE_BYTES_FAST = 4 * 1024 * 1024 // up to 4 MB so large CSVs (e.g. 5,000 × 60) load completely
+const TABLE_RANGE_BYTES_SLOW = 512 * 1024 // 512 KB cap on constrained / 3G networks
+const tableRangeBytes = () => (isConstrainedNetwork() ? TABLE_RANGE_BYTES_SLOW : TABLE_RANGE_BYTES_FAST)
 
 type LoadError = { message: string; retryable: boolean }
 
@@ -323,10 +326,11 @@ async function loadNonPdf(file: ViewerFile, kind: Kind, signal: AbortSignal): Pr
 
   if (kind === "table") {
     if (baseType === "text/plain") {
+      const rangeLimit = tableRangeBytes()
       let res: Response
       try {
         res = await fetch(`/media/${encodeURIComponent(file.id)}`, {
-          headers: { Range: `bytes=0-${TABLE_RANGE_BYTES - 1}` },
+          headers: { Range: `bytes=0-${rangeLimit - 1}` },
           signal,
         })
       } catch (e) {
@@ -350,9 +354,9 @@ async function loadNonPdf(file: ViewerFile, kind: Kind, signal: AbortSignal): Pr
         if (res.status === 206) {
           shownBytes = cr ? cr.end - cr.start + 1 : buf.byteLength
           hasMore = totalBytes > shownBytes
-        } else if (buf.byteLength > TABLE_RANGE_BYTES) {
-          buf = buf.slice(0, TABLE_RANGE_BYTES)
-          shownBytes = TABLE_RANGE_BYTES
+        } else if (buf.byteLength > rangeLimit) {
+          buf = buf.slice(0, rangeLimit)
+          shownBytes = rangeLimit
           hasMore = true
         }
         let text = decodeUtf8Slice(buf, hasMore)

@@ -4,64 +4,6 @@
    full-screen keyboard-safe phone sheet.
    ========================================================================== */
 
-.sr-trigger-wrap {
-  padding: var(--space-1) var(--space-2) var(--space-2);
-}
-
-.sr-trigger {
-  width: 100%;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--seam-2);
-  border-radius: var(--round);
-  background: var(--plate-2);
-  color: var(--dim);
-  font: 540 var(--size-3)/1.2 var(--font-body);
-  cursor: pointer;
-  text-align: left;
-  transition: border-color var(--move-fast), background-color var(--move-fast), color var(--move-fast);
-}
-
-.sr-trigger:hover {
-  color: var(--text);
-  border-color: var(--silver);
-  background: var(--raise);
-}
-
-.sr-trigger:focus-visible {
-  outline: 2px solid var(--blood-bright);
-  outline-offset: 2px;
-}
-
-.sr-trigger-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sr-trigger-kbd {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--space-half) var(--space-2);
-  border: 1px solid var(--seam-2);
-  border-radius: var(--round);
-  background: var(--ground);
-  color: var(--dim);
-  font: 650 var(--size-1)/1.2 var(--mono);
-  flex: none;
-}
-
-@media (pointer: coarse) {
-  .sr-trigger-kbd {
-    display: none;
-  }
-}
-
 /* Backdrop & modal panel */
 .sr-back {
   position: fixed;
