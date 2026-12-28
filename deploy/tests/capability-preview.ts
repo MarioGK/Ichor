@@ -13,6 +13,7 @@ const fixture = await capabilityFixture()
 const { store, owner, member, context: resolve, search, explain, inspect } = fixture
 const { kinds } = await import("../../src/schema.ts")
 const hearing = await import("../../src/hearing.ts")
+const gateway = await import("../../src/skill-gateway.ts")
 const t3 = await import("../../src/t3.ts")
 const engine = await import("../../src/quests.ts")
 const { limited } = await import("../../src/models.ts")
@@ -46,6 +47,7 @@ function unexpected(): never { throw new Error("Unexpected side effect in a prev
 const spies = [
   spyOn(globalThis, "fetch").mockImplementation(Object.assign(unexpected, { preconnect: unexpected })),
   spyOn(hearing, "probeModel").mockImplementation(unexpected),
+  spyOn(gateway, "checkGateway").mockImplementation(unexpected),
   spyOn(t3, "start").mockImplementation(unexpected),
   spyOn(t3, "send").mockImplementation(unexpected),
   spyOn(engine, "wakeQuest").mockImplementation(unexpected),
@@ -55,6 +57,11 @@ const { preview, compare } = await import("../../src/capabilities/preview.ts")
 const fallback = "setting.god.models.fallback", party = "setting.god.models.party"
 const ask = { id: fallback, value: "ask" }, auto = { id: fallback, value: "auto" }
 const route = { id: party, value: astra }
+const gatewayId = "order.skills.gateway"
+assert.equal(explain(context, gatewayId)?.risk, "read")
+const withProbe = preview(context, [ask, { id: gatewayId, value: null }])
+assert.deepEqual(withProbe.blocked.map(item => item.id), [gatewayId])
+assert.equal(withProbe.eligible, false)
 const wait = { name: "Wait for me", changes: [route, ask] }
 const switchModel = { name: "Use backup", changes: [auto, route] }
 const proposals = [wait, switchModel]
