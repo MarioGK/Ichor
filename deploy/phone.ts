@@ -1942,7 +1942,10 @@ async function runNonRouteChecks(opts: {
 
   // WebKit has one non-route pass. Keep the same signed-in owner for both Share widths.
   const sizes = [{ width, height }]
-  if (page.engine === "webkit") sizes.push({ width: 360, height: 640 })
+  if (page.engine === "webkit") {
+    await page.waitFor("document.hasFocus() && !document.hidden", "Share page in foreground")
+    sizes.push({ width: 360, height: 640 })
+  }
   for (const size of sizes) {
     await page.setViewport(size.width, size.height, theme, safeArea)
     const share = await interactions({ ...opts, ...size }, "share", auditPage)
@@ -2213,8 +2216,9 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
           verifyMemberBlocks: true,
         }).finally(() => wMember.close())
 
-        const wNonRoute = await wk.newPage()
         const wNonRouteErr = await wk.newPage({ ignoreHttpErrors: true })
+        // Open the owner page last and keep it active for Share’s CSS :focus checks.
+        const wNonRoute = await wk.newPage({ focused: true })
         const c = await runNonRouteChecks({
           page: wNonRoute, httpErrorsPage: wNonRouteErr, much, empty, offlineUrl: offline.url,
           width: 390, height: 664, theme: "dark", safeArea: false,
