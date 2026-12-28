@@ -64,8 +64,7 @@ export function FreshControls({
         </button>
       )}
       {showRetry && (
-        <button
-          type="button"
+        <Button
           className="fresh-retry"
           aria-label="Retry loading earlier unread messages"
           onClick={() => {
@@ -73,7 +72,7 @@ export function FreshControls({
           }}
         >
           Retry unread
-        </button>
+        </Button>
       )}
       {away && (
         <button
