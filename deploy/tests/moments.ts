@@ -203,8 +203,9 @@ try {
     await page.eval('location.hash = "w/Harbor/chat"')
     await page.waitFor(`!!document.querySelector('.gchat [data-quest="q20"]')`, { label: "Harbor quest in chat" })
     live.change("quest", "q20", { state: "delivered", ended: now + 4 })
-    await page.waitFor(`document.querySelector('#effect[data-name="delivered"][data-quest-id="q20"]')`)
-    same(await page.eval(`document.querySelector("#effect .effect-words").textContent`), "Quest 20 is delivered", "Delivery in chat")
+    await page.waitFor(`!!document.querySelector('#effect[data-name="delivered"][data-quest-id="q20"]')`)
+    await page.waitFor(`!!document.querySelector('[data-god-caption][data-quest="q20"][data-moment="delivered"]')`)
+    need(await page.eval(`!document.querySelector(".effect-words")`), "Only chat owns delivery text")
     if (process.env.SHOTS) { await Bun.sleep(500); await page.shot(`${process.env.SHOTS}/chat.png`) }
   })
   console.log(`Moments: ${passed} checks passed.`)

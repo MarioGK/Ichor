@@ -363,7 +363,7 @@ async function verifyFoldedLegibility(driver: Driver, ctx: string, questNum: str
   if (expectedState) {
     assert.equal(info.stateText, expectedState, `${ctx}: expected state "${expectedState}", got "${info.stateText}"`)
   }
-  assert.ok(info.ariaLabel.includes(questNum) && info.ariaLabel.includes(info.stateText), `${ctx}: toggle aria-label missing state or number`)
+  assert.ok(info.ariaLabel.includes(questNum) && info.ariaLabel.toLowerCase().includes(info.stateText.toLowerCase()), `${ctx}: toggle aria-label missing state or number`)
   assert.equal(info.padL, "0px", `${ctx}: folded state still has left badge padding (${info.padL})`)
   assert.equal(info.padR, "0px", `${ctx}: folded state still has right badge padding (${info.padR})`)
   if (info.compact) {
@@ -500,6 +500,43 @@ async function runWidth(driver: Driver, width: number, extended: boolean, pass: 
     assert.ok(action.hasCountdown, `${tag}: missing [data-god-caption-countdown] in card mode`)
     assert.ok(action.toggleH >= 43.5 && action.toggleW >= 43.5, `${tag}: toggle tap target < 44px (${action.toggleW}x${action.toggleH})`)
     assert.ok(action.dismissH >= 43.5 && action.dismissW >= 43.5, `${tag}: dismiss tap target < 44px (${action.dismissW}x${action.dismissH})`)
+    const cardGeom = await driver.eval<{ h: number; leftGap: number; rightGap: number; topGap: number; portraitW: number; portraitH: number; barH: number; headlineSize: number; titleSize: number }>(`(() => {
+      const el = document.querySelector("[data-god-caption=card]")
+      const head = document.querySelector(".gchat-head")
+      const chat = document.querySelector(".gchat")
+      const portrait = el?.querySelector(".god-cap-portrait")
+      const bar = el?.querySelector(".god-cap-countdown-track")
+      const headline = el?.querySelector("[data-effect-state]")
+      const title = el?.querySelector(".god-cap-title")
+      const er = el?.getBoundingClientRect()
+      const hr = head?.getBoundingClientRect()
+      const cr = chat?.getBoundingClientRect()
+      const pr = portrait?.getBoundingClientRect()
+      const br = bar?.getBoundingClientRect()
+      return {
+        h: er?.height ?? 0,
+        leftGap: er && cr ? er.left - cr.left : -1,
+        rightGap: er && cr ? cr.right - er.right : -1,
+        topGap: er && hr ? er.top - hr.bottom : -1,
+        portraitW: pr?.width ?? 0,
+        portraitH: pr?.height ?? 0,
+        barH: br?.height ?? 0,
+        headlineSize: headline ? parseFloat(getComputedStyle(headline).fontSize) : 0,
+        titleSize: title ? parseFloat(getComputedStyle(title).fontSize) : 0,
+      }
+    })()`)
+    assert.ok(cardGeom.h >= 71, `${tag}: card height < 72px (${cardGeom.h})`)
+    if (width < 500) {
+      assert.ok(cardGeom.leftGap >= 7 && cardGeom.leftGap <= 11, `${tag}: card left gutter expected ~9px, got ${cardGeom.leftGap}`)
+    } else {
+      assert.ok(cardGeom.leftGap >= 7, `${tag}: card left gutter expected >=7px, got ${cardGeom.leftGap}`)
+    }
+    assert.ok(cardGeom.rightGap >= 7 && cardGeom.rightGap <= 11, `${tag}: card right gutter expected ~9px, got ${cardGeom.rightGap}`)
+    assert.ok(cardGeom.topGap >= 7 && cardGeom.topGap <= 11, `${tag}: card top gap below header expected ~9px, got ${cardGeom.topGap}`)
+    assert.ok(cardGeom.portraitW >= 45 && cardGeom.portraitH >= 45, `${tag}: card portrait expected ~46px, got ${cardGeom.portraitW}x${cardGeom.portraitH}`)
+    assert.ok(cardGeom.barH >= 1.5 && cardGeom.barH <= 2.5, `${tag}: countdown track expected 2px, got ${cardGeom.barH}`)
+    assert.ok(cardGeom.headlineSize >= 15.5 && cardGeom.headlineSize <= 16.5, `${tag}: card headline expected 16px, got ${cardGeom.headlineSize}`)
+    assert.ok(cardGeom.titleSize >= 12.5 && cardGeom.titleSize <= 13.5, `${tag}: card title expected 13px, got ${cardGeom.titleSize}`)
     await verifyHitTests(driver, `${tag} card`)
 
     const checkFold = extended || width === 390 || CAPTURE === "after"
@@ -589,7 +626,7 @@ async function runWidth(driver: Driver, width: number, extended: boolean, pass: 
       assert.ok(folded.toggleW >= 43.5 && folded.dismissW >= 43.5, `${tag}: folded targets too narrow`)
       assert.ok(folded.toggleH >= 43.5 && folded.dismissH >= 43.5, `${tag}: folded targets < 44px`)
       await verifyHitTests(driver, `${tag} folded`, true)
-      await verifyFoldedLegibility(driver, `${tag} folded #63`, "#63", "Working")
+      await verifyFoldedLegibility(driver, `${tag} folded #63`, "#63", "Repairs")
 
       // Cite captures Escape at window level when a message is selected.
       if (extended) {
@@ -674,7 +711,7 @@ async function runExtendedMatrix(driver: Driver) {
     await driver.waitFor('document.querySelector("[data-effect-caption]")?.dataset.quest === "q64"', `${tag} second burst caption`)
     const second = await driver.eval<ActionInfo>(ACTION_EXPR)
     assert.equal(second.count, 1, `${tag}: stacked after first dismissal`)
-    assert.equal(second.state, "Working", `${tag}: missing follow-up transition`)
+    assert.equal(second.state, "Liv is building #64", `${tag}: missing follow-up transition`)
     await driver.tap("[data-god-caption-dismiss]")
     await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} burst dismissed`)
 
@@ -817,7 +854,7 @@ async function runFoldedVariants(driver: Driver, width: number) {
     await driver.waitFor('!!document.querySelector("[data-quest=\\"q133\\"][data-god-caption=folded]")', `${tag} #133 folded`, 7500)
     await driver.waitFor(captionSettled("folded"), `${tag} #133 fold settled`)
     await verifyHitTests(driver, `${tag} #133`, true)
-    await verifyFoldedLegibility(driver, `${tag} #133 Working`, "#133", "Working")
+    await verifyFoldedLegibility(driver, `${tag} #133 Repairs`, "#133", "Repairs")
     if (SHOTS_DIR && CAPTURE === "after") await driver.shot(shotPath(width, driver.engine, "folded-133"))
     await driver.tap("[data-god-caption-dismiss]")
     await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} #133 dismissed`)
@@ -828,7 +865,7 @@ async function runFoldedVariants(driver: Driver, width: number) {
     await driver.waitFor('!!document.querySelector("[data-quest=\\"q133\\"][data-god-caption=folded]")', `${tag} #133 long folded`, 7500)
     await driver.waitFor(captionSettled("folded"), `${tag} #133 long fold settled`)
     await verifyHitTests(driver, `${tag} #133 long`, true)
-    await verifyFoldedLegibility(driver, `${tag} #133 long`, "#133", "Plan approval requested")
+    await verifyFoldedLegibility(driver, `${tag} #133 long`, "#133", "Plan")
     if (width === 360) {
       assert.ok(await driver.eval<boolean>(`(() => {
         const model = document.querySelector(".gchat-head .mp-head-btn")
@@ -874,11 +911,24 @@ async function runFlagWidth(driver: Driver, width: number, extended: boolean) {
     assert.ok(action.state.length > 0, `${tag}: flag missing accessible [data-effect-state]`)
     assert.ok(action.toggleH >= 43.5 && action.toggleW >= 43.5, `${tag}: flag toggle < 44px (${action.toggleW}x${action.toggleH})`)
     assert.ok(action.dismissH >= 43.5 && action.dismissW >= 43.5, `${tag}: flag dismiss < 44px (${action.dismissW}x${action.dismissH})`)
-    const flagIcon = await driver.eval<{ w: number; h: number }>(`(() => {
-      const r = document.querySelector("[data-god-caption=flag] .god-cap-state-icon svg")?.getBoundingClientRect()
-      return { w: r?.width ?? 0, h: r?.height ?? 0 }
+    const flagInfo = await driver.eval<{ w: number; h: number; rightGap: number; topGap: number }>(`(() => {
+      const flag = document.querySelector("[data-god-caption=flag]")
+      const chat = document.querySelector(".gchat")
+      const head = document.querySelector(".gchat-head")
+      const r = flag?.querySelector(".god-cap-state-icon svg")?.getBoundingClientRect()
+      const fr = flag?.getBoundingClientRect()
+      const cr = chat?.getBoundingClientRect()
+      const hr = head?.getBoundingClientRect()
+      return {
+        w: r?.width ?? 0,
+        h: r?.height ?? 0,
+        rightGap: fr && cr ? Math.abs(cr.right - fr.right) : 99,
+        topGap: fr && hr ? fr.top - hr.bottom : -1,
+      }
     })()`)
-    assert.ok(flagIcon.w >= 14 && flagIcon.h >= 14, `${tag}: flag missing state icon (${flagIcon.w}x${flagIcon.h})`)
+    assert.ok(flagInfo.w >= 14 && flagInfo.h >= 14, `${tag}: flag missing state icon (${flagInfo.w}x${flagInfo.h})`)
+    assert.ok(flagInfo.rightGap <= 2, `${tag}: flag expected flush right, gap was ${flagInfo.rightGap}`)
+    assert.ok(flagInfo.topGap >= 8, `${tag}: flag expected below header, gap was ${flagInfo.topGap}`)
     await verifyHitTests(driver, `${tag} initial`)
     if (SHOTS_DIR && CAPTURE === "after") await driver.shot(shotPath(width, driver.engine, "flag"))
 
@@ -904,7 +954,7 @@ async function runFlagWidth(driver: Driver, width: number, extended: boolean) {
       live.change("user", "me", { godCaptionStyle: "fold" })
       await driver.waitFor('!!document.querySelector("[data-quest=\\"q63\\"][data-god-caption=folded]")', `${tag} live switch to folded`)
       await driver.waitFor(captionSettled("folded"), `${tag} switched fold settled`)
-      await verifyFoldedLegibility(driver, `${tag} live switched folded`, "#63", "Working")
+      await verifyFoldedLegibility(driver, `${tag} live switched folded`, "#63", "Repairs")
       live.change("user", "me", { godCaptionStyle: "flag" })
       await driver.waitFor('!!document.querySelector("[data-quest=\\"q63\\"][data-god-caption=flag]")', `${tag} live switch back to flag`)
 
