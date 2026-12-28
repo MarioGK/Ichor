@@ -94,6 +94,7 @@ function keep(id: string, x: { name: string; email: string }, owner: boolean) {
   const user: User = {
     id, name: x.name, email: x.email, role: owner ? "owner" : "guest", at: old?.at ?? Date.now(), seen: Date.now(),
     ...(old?.inboxPriority !== undefined && { inboxPriority: old.inboxPriority }),
+    ...(old?.inboxSnoozes !== undefined && { inboxSnoozes: old.inboxSnoozes }),
     ...(old?.feast !== undefined && { feast: old.feast }),
     ...(old?.looked !== undefined && { looked: old.looked }),
   }
