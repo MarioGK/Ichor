@@ -8,7 +8,7 @@ import { noteRevision } from "./write-revision.ts"
 import { mkdirSync, existsSync, readFileSync } from "node:fs"
 import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sdk"
 import { startSync } from "./store-sync.ts"
-import { freshRead, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
+import { freshRead, missing, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
 import { isProofMedia } from "./proof-media.ts"
 import { loadPrivate, privateCollection, startPrivateWrites, PRIVATE_COLLECTION, privateWritesPending, takePrivateEvent } from "./private-store.ts"
 import { deletedQuests } from "./deleted-quests.ts"
@@ -236,6 +236,7 @@ export function remove(kind: Kind, id: string) {
 
 function erase(kind: Kind, id: string, after?: number) {
   if (kind === "quest") rememberQuestNumber(maps.quest.get(id))
+  if (kind === "media") cancelMediaRead(id)
   if (!maps[kind].delete(id)) return
   write(kind, id, null, after)
   tell({ kind, gone: id })
@@ -341,27 +342,65 @@ export async function confirmRepairWrites(ms: number): Promise<boolean> {
 const kindOf = new Map(kinds.map(k => [collections[k].name as string, k]))
 function forget(kind: Kind, id: string) {
   if (kind === "quest") rememberQuestNumber(maps.quest.get(id))
+  if (kind === "media") cancelMediaRead(id)
   if (!maps[kind].delete(id)) return
   revs.delete(`${kind} ${id}`)
   tell({ kind, gone: id })
 }
 
-const mediaInFlight = new Map<string, Promise<Media | undefined>>()
-/** Loads a single media document from TerraScale on demand when it was not preloaded at startup (e.g. proof-*.txt). */
-export async function ensureMedia(id: string): Promise<Media | undefined> {
-  const existing = maps.media.get(id)
-  if (existing) return existing
-  if (!db || !id || tombstones.has(`media ${id}`)) return undefined
+type MediaLookup = { status: "found"; doc: Media } | { status: "missing" } | { status: "invalid" } | { status: "unavailable" }
+const mediaInFlight = new Map<string, { result: Promise<MediaLookup>; removed: boolean }>()
+
+// A verified remote deletion or local removal can precede the first cache fill.
+function cancelMediaRead(id: string) {
+  const read = mediaInFlight.get(id)
+  if (read) read.removed = true
+}
+
+function localMedia(id: string): MediaLookup | undefined {
+  const key = `media ${id}`
+  if (tombstones.has(key)) return { status: "missing" }
+  const doc = maps.media.get(id)
+  if (doc) return { status: "found", doc }
+  if (mediaInFlight.get(id)?.removed) return { status: "missing" }
+  if (pending.has(key)) return { status: "unavailable" }
+}
+
+/** Only a document-specific 404 proves absence. A failed read can be retried next tick. */
+export async function lookupMedia(id: string): Promise<MediaLookup> {
+  if (!id) return { status: "invalid" }
+  const local = localMedia(id)
+  if (local) return local
+  if (!db) return { status: "missing" }
   const active = mediaInFlight.get(id)
-  if (active) return active
-  const p = (async () => {
-    const r = await db.collection(collections.media.name).get(id, freshRead)
-    if (!r.ok || r.data.id !== id || !r.data.data) return maps.media.get(id)
-    if (!tombstones.has(`media ${id}`)) take("media", r.data.id, r.data.data, r.data.updatedAt)
-    return maps.media.get(id)
+  if (active) return active.result
+  const result = (async (): Promise<MediaLookup> => {
+    let r
+    try {
+      r = await db.collection(collections.media.name).get(id, freshRead)
+    } catch {
+      return localMedia(id) ?? { status: "unavailable" }
+    }
+    const current = localMedia(id)
+    if (current) return current
+    if (!r.ok) return { status: missing(r.error) ? "missing" : "unavailable" }
+    const data = r.data?.data
+    if (r.data?.id !== id || !data || typeof data !== "object" || Array.isArray(data)
+      || (data.id !== undefined && data.id !== id)
+      || !Number.isSafeInteger(data.rev) || Number(data.rev) <= 0
+      || typeof data.name !== "string" || typeof data.type !== "string" || typeof data.by !== "string"
+      || !Number.isSafeInteger(data.size) || Number(data.size) < 0 || !Number.isFinite(data.at)
+      || (data.project != null && typeof data.project !== "string")) return { status: "invalid" }
+    take("media", id, data, r.data.updatedAt)
+    return localMedia(id) ?? { status: "invalid" }
   })().finally(() => { mediaInFlight.delete(id) })
-  mediaInFlight.set(id, p)
-  return p
+  mediaInFlight.set(id, { result, removed: false })
+  return result
+}
+
+export async function ensureMedia(id: string): Promise<Media | undefined> {
+  const result = await lookupMedia(id)
+  return result.status === "found" ? result.doc : undefined
 }
 
 async function load(kind: Kind, removed: ReadonlySet<string>) {

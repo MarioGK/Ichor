@@ -2,7 +2,7 @@
 import { closeQuestions, hear, unheard, wordsTotal } from "../ask.ts"
 import { HOUR, replacedWhy } from "../clock.ts"
 import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW, canResumeReview } from "../angel-review.ts"
-import { refreshGroup } from "./review-checkpoint.ts"
+import { currentGroup, discoverGroup, prepareEvidence, refreshGroup, type Refresh } from "./review-checkpoint.ts"
 import { candidate, currentReview, ichorReviewProof } from "../ichor-review-proof.ts"
 import { ICHOR_TSC_ID, needsIchorTypecheck } from "../ichor-typecheck.ts"
 import { pendingRefinement } from "../god/pending-refinement.ts"
@@ -107,8 +107,19 @@ export function readAsked(raw: unknown, knownIds: Set<string>, wishes: ReturnTyp
   return out.length ? out : undefined
 }
 
+const reviewing = new Set<string>()
+
 export async function judging(p: Project, q: Kept) {
-  if (get("project", p.id)?.archived) return
+  if (reviewing.has(q.id)) return
+  reviewing.add(q.id)
+  try { return await judgeStep(p, q) }
+  finally { reviewing.delete(q.id) }
+}
+
+async function judgeStep(p: Project, q: Kept) {
+  const project = get("project", p.id)
+  if (!project || project.archived) return
+  p = project
   const ichor = needsIchorTypecheck(p)
   const current = () => {
     const now = fresh(q)
@@ -129,9 +140,31 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
   }
   const early = !!q.clash
   if (testing.has(q.id) || (early && q.passed)) return
-  if (ichor && (q.short || (q.judge ? !currentReview(q) : q.provedCommit !== undefined && !candidate(q)))) {
+  let prepared: Refresh | undefined
+  let intact = () => true
+  const protectedReview = () => !prepared || (intact() && !!currentGroup(prepared, true) &&
+    ![...prepared.inside, ...prepared.riders].some(o => testing.has(o.id)))
+  let invalid = false
+  if (ichor && q.reviewCheckpoint && !q.short && (q.judge || q.provedCommit !== undefined)) {
+    const batch = discoverGroup(q, true)
+    if (batch) {
+      if ([...batch.inside, ...batch.riders].some(o => testing.has(o.id))) return
+      const result = await prepareEvidence(batch)
+      const latest = current()
+      if (!latest || latest.resuming || !currentGroup(batch, true, true) ||
+          [...batch.inside, ...batch.riders].some(o => testing.has(o.id))) return
+      if (result.status === "ready") {
+        prepared = batch
+        intact = result.intact
+        if (!protectedReview()) return
+      } else if (result.status === "invalid" && result.intact()) invalid = true
+      else return
+      q = latest
+    } else invalid = true
+  }
+  if (ichor && (invalid || q.short || (q.judge ? !currentReview(q) : q.provedCommit !== undefined && !candidate(q)))) {
     const why = "The Angel needs current TypeScript proof and a fresh review."
-    const keep = !q.short && refreshGroup(q)
+    const keep = !invalid && !q.short && refreshGroup(q)
     if (keep && !q.judge) return // testTick refreshes only the compiler, retaining the Angel wait.
     const reset = keep ? move(q, { judge: undefined, passed: undefined }) :
       move(q, { judge: undefined, short: undefined, passed: undefined, why,
@@ -294,12 +327,12 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     const stop = flashStop(beforeJudge)
     if (stop) return stuck(beforeJudge, stop, "answer")
     const checked = ichor ? candidate(beforeJudge) : undefined
-    if (ichor && !checked) return
+    if (ichor && (!checked || !protectedReview())) return
     const starts = (beforeJudge.starts ?? 0) + 1
     let reserved = false
     const canStart = () => {
       const cur = current()
-      return reserved && cur?.state === "judging" && cur.project === p.id && !cur.judge && cur.starts === starts && candidate(cur) === checked
+      return reserved && protectedReview() && cur?.state === "judging" && cur.project === p.id && !cur.judge && cur.starts === starts && candidate(cur) === checked
     }
     const godNote = beforeJudge.godNote?.step === "judge" ? beforeJudge.godNote.text : undefined
     const r = await agent(p, "judge", q.id, {
@@ -323,7 +356,15 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
         // rediscover an earlier thread by title and branch alone.
         const cur = current()
         if (ichor && flash && cur?.state === "judging" && !cur.judge && cur.starts === beforeJudge.starts &&
-            candidate(cur) === checked) reserved = !!move(cur, { starts })
+            candidate(cur) === checked && protectedReview()) {
+          const next = move(cur, { starts })
+          reserved = !!next
+          if (prepared && next) {
+            const updated = discoverGroup(next, true)
+            if (!updated) reserved = false
+            else prepared = updated
+          }
+        }
         return {
           branch: `${B}${flash ? FLASH_BRANCH : "-judge-"}${starts}`,
           message: files => beforeJudge.small
@@ -338,7 +379,8 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
       },
     })
     const now = current()
-    if ("wait" in r) return now && !now.judge ? wait(now, r) : undefined
+    if ("wait" in r) return now && !now.judge && protectedReview() &&
+      (!ichor || (now.starts === (reserved ? starts : beforeJudge.starts) && candidate(now) === checked)) ? wait(now, r) : undefined
     if (!now || now.judge || now.commit !== beforeJudge.commit) return t3.retireReview(r)
     const startedServer = get("server", r.server)
     if (ichor && (!canStart() || !isFlash(r.model) || !startedServer || !canResumeReview(r, startedServer) || !angelHost(p, startedServer))) return t3.retireReview(r)
@@ -354,7 +396,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   const { q: now, run: r, look: l } = att
   const stillCurrent = () => {
     const cur = current()
-    return !!cur && unchanged(cur.judge, r) && (!ichor || currentReview(cur, r))
+    return !!cur && protectedReview() && unchanged(cur.judge, r) && (!ichor || currentReview(cur, r))
   }
   if (!stillCurrent()) return
   const flash = isFlash(r.model)
@@ -435,7 +477,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     }
     const [files, parts] = await Promise.all([changedFiles(p, now, B), partFiles(p, now)])
     const after = current()
-    if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r) || (ichor && !currentReview(after, r))) return
+    if (!protectedReview() || get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r) || (ichor && !currentReview(after, r))) return
     return repair(after, applied.musts.map(m => m.text), judge, false, {
       files,
       findings: applied.findings,
@@ -480,8 +522,8 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   const after = current()
   // A report can arrive while pictures are fetched. Keep this Angel available to read it.
   if (after?.state === "judging" && unchanged(after.judge, r) && (unheard(after, after.judge).length || pendingRefinement(p, after))) return
+  if (!protectedReview() || get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r) || (ichor && !currentReview(after, r))) return
   void settle(judge)
-  if (get("project", q.project)?.archived || after?.state !== "judging" || !after.judge || !unchanged(after.judge, r) || (ichor && !currentReview(after, r))) return
   const oldPair = (after.shots ?? []).filter(s => !!s.pair)
   const existingShots = (after.shots ?? []).filter(s => !s.pair)
   const left = angelRoom(existingShots)

@@ -7,8 +7,8 @@ import { canReuseCachedRun, verdict } from "../proof-evidence.ts"
 import { required } from "../proof-scope.ts"
 import { proofCachePrefix, proofShell } from "../proof-shell.ts"
 import { isMultiRepoQuest } from "../repos.ts"
-import { all, get } from "../store.ts"
-import type { Project, Proof, ProofRun } from "../types.ts"
+import { all, get, lookupMedia } from "../store.ts"
+import type { Media, Project, Proof, ProofRun } from "../types.ts"
 import { fresh, tasksOf, type Kept } from "./kept.ts"
 
 // Object field order can change in storage. Array order (especially the join order) matters.
@@ -54,7 +54,7 @@ function reusable(pr: Proof, t: Tested) {
     before.files!.every(f => sameGitObjectFormat(t.commit, f.blob))
 }
 
-function identity(p: Project, q: Kept, t: Tested) {
+function identity(p: Project, q: Kept, t: Tested, discover = false) {
   if (!Array.isArray(q.proofs) || q.proofs.some(pr => !pr?.what)) return
   const tasks = tasksOf(q), proofs = ordinary(q)
   if (q.project !== p.id || isMultiRepoQuest(p, tasks, q) || q.short || q.unjoin || q.trying ||
@@ -62,7 +62,12 @@ function identity(p: Project, q: Kept, t: Tested) {
       new Set(proofs.map(pr => pr.id)).size !== proofs.length || !proofs.every(pr => reusable(pr, t))) return
   for (const pr of proofs) {
     for (const id of [pr.now?.out, pr.before?.out, pr.shot]) {
-      if (id && get("media", id)?.project !== p.id) return
+      if (id === undefined) continue
+      if (typeof id !== "string" || !/^\w+$/.test(id)) return
+      if (!discover) {
+        const doc = get("media", id)
+        if (!doc || doc.id !== id || doc.project !== p.id) return
+      }
     }
   }
   const plan = collectQuestProofs(tasks, proofs, q.scope)
@@ -96,19 +101,20 @@ export function checkpoints(p: Project, inside: Kept[], riders: Kept[]): Map<str
   return result
 }
 
-function matchesCheckpoint(q: Kept) {
+function matchesCheckpoint(q: Kept, discover: boolean) {
   const c = q.reviewCheckpoint, p = get("project", q.project)
   return !!p && !p.archived && Array.isArray(q.proofs) && q.proofs.every(pr => !!pr?.what) && !!q.tested && !!q.commit && q.provedCommit === q.commit &&
-    c?.version === 1 && !!c.local && c.receipt === digest(compiler(q)) && c.local === identity(p, q, q.tested)
+    c?.version === 1 && !!c.local && c.receipt === digest(compiler(q)) && c.local === identity(p, q, q.tested, discover)
 }
 
 /** Resolve immutable membership independently of queue priority. Never reconstruct a
  * checkpoint from a stale receipt or borrow one from a sibling. */
-function checkedGroup(q: Kept, reviewing: boolean) {
+function checkedGroup(q: Kept, reviewing: boolean, discover = false) {
   const t = q.tested, c = q.reviewCheckpoint, p = get("project", q.project)
-  if (!p || !needsIchorTypecheck(p) || !matchesCheckpoint(q) || !c || !t || !Array.isArray(t.with) || !t.with.includes(q.n)) return
+  if (!p || !needsIchorTypecheck(p) || !matchesCheckpoint(q, discover) || !c || !t || !Array.isArray(t.with) || !t.with.includes(q.n)) return
   const quests = (all("quest") as Kept[]).filter(o => o.project === p.id)
   const inside: Kept[] = [], riders: Kept[] = []
+  if (q.turn?.with !== undefined && !Array.isArray(q.turn.with)) return
   const nums = [...t.with, ...(q.turn?.with ?? [])]
   if (new Set(nums).size !== nums.length || (t.with.length > 1 && nums.length !== t.with.length)) return
   for (const n of nums) {
@@ -119,44 +125,90 @@ function checkedGroup(q: Kept, reviewing: boolean) {
     // but must never be enlisted in a new worker job.
     if (o.state !== "judging" && !(reviewing && o.passed === o.commit && (o.state === "push?" || o.state === "pushing"))) return
     if (t.with.includes(n)) {
-      if (o.ride || !matchesCheckpoint(o) || o.reviewCheckpoint?.group !== c.group ||
+      if (o.ride || !matchesCheckpoint(o, discover) || o.reviewCheckpoint?.group !== c.group ||
           o.reviewCheckpoint.receipt !== c.receipt || digest(o.tested) !== digest(t)) return
       inside.push(o)
     } else {
-      if (!o.passed || o.ride !== q.n || o.judge || digest(compiler(o)) !== c.receipt) return
+      if (!Array.isArray(o.proofs) || !o.proofs.every(pr => !!pr?.what) || !o.passed || o.ride !== q.n || o.judge || digest(compiler(o)) !== c.receipt) return
       riders.push(o)
     }
   }
-  const ids = [...inside.map(o => o.reviewCheckpoint!.local), ...riders.map(o => identity(p, o, t))]
+  const ids = [...inside.map(o => o.reviewCheckpoint!.local), ...riders.map(o => identity(p, o, t, discover))]
   if (!inside.some(o => o.id === q.id) || ids.some(id => !id) || digest(ids) !== c.group) return
-  return { inside, riders, tested: t, checkpoint: c }
+  // Unlike the persisted group, this identity also binds the live decisions
+  // that may change while the store or compiler is answering.
+  const work = digest([p.id, p.rule, p.servers, p.models, p.allowed, p.routing, p.teach, p.fallback, p.push,
+    c.group, c.receipt, [...inside, ...riders].map(o =>
+    [o.id, o.state, o.starts, o.judge, o.passed, o.reviewCheckpoint, o.resuming, o.undo, o.clash, o.words, o.godNote])])
+  return { inside, riders, tested: t, checkpoint: c, work }
 }
 
+// Discovery is only permission to fetch evidence. It never admits a review.
+export const discoverGroup = (q: Kept, reviewing: boolean) => checkedGroup(q, reviewing, true)
 export const refreshGroup = (q: Kept) => checkedGroup(q, false)
 export const matchesReviewGroup = (q: Kept) => !!checkedGroup(q, true)
 
 export type Refresh = NonNullable<ReturnType<typeof refreshGroup>>
 
-export function stillWaiting(batch: Refresh) {
+export function currentGroup(batch: Refresh, reviewing: boolean, discover = false) {
   const lead = fresh(batch.inside[0]!)
-  const current = lead && refreshGroup(lead)
-  return current && current.checkpoint.group === batch.checkpoint.group &&
-    current.checkpoint.receipt === batch.checkpoint.receipt &&
-    current.inside.every((o, i) => !o.judge && o.starts === batch.inside[i]?.starts) ? current : undefined
+  const current = lead && checkedGroup(lead, reviewing, discover)
+  return current?.work === batch.work ? current : undefined
+}
+
+export function stillWaiting(batch: Refresh) {
+  const current = currentGroup(batch, false)
+  return current?.inside.every(o => !o.judge && !o.resuming &&
+    !validIchorTypecheck(o.proofs, current.tested.commit, current.tested.tree)) ? current : undefined
+}
+
+export type Prepared = { status: "ready"; work: string; intact: () => boolean }
+type Preparation = Prepared | { status: "invalid"; intact: () => boolean } | { status: "unavailable" | "stale" }
+const preparing = new Map<string, Promise<Preparation>>()
+
+async function loadEvidence(batch: Refresh): Promise<Preparation> {
+  const ids = new Set([...batch.inside, ...batch.riders].flatMap(q => ordinary(q).flatMap(pr =>
+    [pr.now?.out, pr.before?.out, pr.shot].filter((id): id is string => id !== undefined))))
+  const docs = new Map<string, Media>()
+  const intact = () => [...docs].every(([id, doc]) => get("media", id) === doc)
+  const current = () => intact() && currentGroup(batch, true, true)
+  const project = batch.inside[0]!.project
+  try {
+    for (const id of ids) {
+      if (!current()) return { status: "stale" }
+      const result = await lookupMedia(id)
+      if (!current()) return { status: "stale" }
+      if (result.status === "unavailable") return { status: "unavailable" }
+      if (result.status !== "found") return { status: "invalid", intact: () => intact() && !get("media", id) }
+      const doc = result.doc
+      docs.set(id, doc)
+      if (!intact()) return { status: "stale" }
+      if (doc.id !== id || doc.project !== project || !Number.isSafeInteger(doc.size) || doc.size <= 0 ||
+          typeof doc.type !== "string" || !doc.type || typeof doc.name !== "string" || !doc.name ||
+          typeof doc.by !== "string" || !Number.isFinite(doc.at)) return { status: "invalid", intact }
+      const media = await read(id)
+      if (!current()) return { status: "stale" }
+      if (!media || media.doc !== doc || media.bytes.length !== doc.size) return { status: "invalid", intact }
+    }
+  } catch {
+    return { status: current() ? "unavailable" : "stale" }
+  }
+  return currentGroup(batch, true) ? { status: "ready", work: batch.work, intact } : { status: "stale" }
+}
+
+export function prepareEvidence(batch: Refresh): Promise<Preparation> {
+  const active = preparing.get(batch.work)
+  if (active) return active
+  const job = loadEvidence(batch).finally(() => preparing.delete(batch.work))
+  preparing.set(batch.work, job)
+  return job
 }
 
 export async function available(batch: Refresh) {
-  const ids = new Set([...batch.inside, ...batch.riders].flatMap(q => ordinary(q).flatMap(pr =>
-    [pr.now?.out, pr.before?.out, pr.shot].filter((id): id is string => !!id))))
-  for (const id of ids) {
-    try {
-      const media = await read(id)
-      if (!media || media.doc.project !== batch.inside[0]!.project || !media.bytes.length || media.doc.size !== media.bytes.length) return false
-    } catch {
-      return undefined // A storage outage is not evidence of a missing file.
-    }
-  }
-  return true
+  const result = await prepareEvidence(batch)
+  if (result.status === "invalid" && result.intact() && currentGroup(batch, true, true)) return false
+  if (result.status === "ready" && result.intact() && currentGroup(batch, true)) return true
+  return undefined
 }
 
 export function replaceCompiler(q: Kept, check: Proof) {
