@@ -2,12 +2,14 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import type { Me } from "../../src/auth.ts"
+import { ORDERS } from "../../src/rights.ts"
 import { fakeTs } from "../fake-ts.ts"
 
 const phase = process.argv[2]
 const id = "pier", deadlineAt = 1_900_000_000_000
 const empty = { watching: false, deadlineAt: null }, watching = { ...empty, watching: true }
 if (!phase) {
+  assert.equal(ORDERS["quest.watch"]?.who, "member", "Workspace members must be able to watch a visible quest")
   const db = fakeTs()
   try {
     for (const user of ["alex", "sam"]) {
