@@ -109,7 +109,7 @@ export async function giveBack(p: Project, group: Kept[], saw: string[]): Promis
     if (now?.state !== "going") continue
     goingState.delete(q.id)
     const clean_: Partial<Kept> = { earlier: rememberRange(now), pushed: undefined, base: undefined, tip: undefined, broke: undefined, backWanted: undefined, tested: undefined, provedCommit: undefined, judge: undefined, short: undefined, moved: undefined, why: undefined, train: undefined }
-    const ev: Event = { what: "back", n: now.round, cause: "fault", why: saw.join(" ") }
+    const ev: Event = { what: "back", n: now.round, cause: "fault", repairSource: "live", why: saw.join(" ") }
     if ("why" in b) stuck(now, `It broke the live page and is taken back: ${saw.join(" ")} Its work could not be put on its own branch again${b.err ? ` (${b.err.slice(0, 300)})` : ""}.`, "live", clean_, ev)
     // One of several: which one it was shows when each goes live alone.
     else if (!one) writeQuest(now, { ...clean_, commit: b.head, alone: true, state: get("project", p.id)?.push === "ask" ? "push?" : "pushing" }, ev)

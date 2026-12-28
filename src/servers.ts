@@ -81,7 +81,7 @@ export async function run(server: Server, script: string, env: Record<string, st
     const at = get("server", server.id)?.rented?.state ?? server.rented.state
     if (at === "asleep" || at === "leaving") {
       if (at === "asleep") wanted.add(server.rented.instance)
-      return { ok: false, out: "", err: "This rented machine sleeps." }
+      return { ok: false, out: "", err: "This rented machine sleeps.", notStarted: true }
     }
   }
   // An explicit exit in a login shell runs ~/.bash_logout. With set -e, a
@@ -92,7 +92,7 @@ export async function run(server: Server, script: string, env: Record<string, st
   if (viaAgent !== undefined) return viaAgent
   recheck?.()
   if (server.agent?.only || get("server", server.id)?.agent?.only || server.ssh?.endsWith(".invalid")) {
-    return { ok: false, out: "", err: "The Ichor agent there is not connected." }
+    return { ok: false, out: "", err: "The Ichor agent there is not connected.", notStarted: true }
   }
   if (server.rented) return exec(server.rented.instance, script, env, input, ms, recheck)
   const { cmd, payload } = command(server, script, env, ms)

@@ -336,7 +336,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   const guilty = [...riderFaults(applied.musts.map(m => m.text), now.turn?.with ?? []).keys()]
   if (guilty.length) {
     void settle(judge)
-    record(now, { what: "back", n: now.round, server: judge.server, model: judge.model, cause: "merge", why: applied.musts.map(m => m.text).join(" ") })
+    record(now, { what: "back", n: now.round, server: judge.server, model: judge.model, cause: "merge", repairSource: "merge", why: applied.musts.map(m => m.text).join(" ") })
     return leaveTrain(now, guilty, `The Angel found that ${numbers(guilty)} did not come through the join, so it left the train.`)
   }
   if (applied.musts.length) {

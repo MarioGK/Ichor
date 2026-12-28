@@ -31,7 +31,12 @@ export function repair(
   }
   const merges = (now.merges ?? 0) + (merge ? 1 : 0)
   const found = merge ? now.found : [...(now.found ?? []), `Round ${now.round}: ${problems.join(" ")}`.slice(0, 1_500)]
-  const back: Event = { what: "back", n: now.round, server: judge?.server, model: judge?.model, cause: merge ? "merge" : "fault", ...(merge && { from: extra.from ?? mainFrom(now) }), why: problems.join(" ") }
+  const back: Event = {
+    what: "back", n: now.round, server: judge?.server, model: judge?.model,
+    cause: merge ? "merge" : "fault", ...(merge && { from: extra.from ?? mainFrom(now) }),
+    repairSource: merge ? "merge" : extra.tested ? "check" : judge ? "judge" : undefined,
+    why: problems.join(" "),
+  }
   const testRounds = (now.testRounds ?? 0) + (roundBump && extra.tested ? 1 : 0)
   const judged = now.round - testRounds + (roundBump && extra.tested ? 1 : 0)
   if (roundBump && (extra.tested ? testRounds > TEST_ROUNDS : judged >= ROUNDS_MOST || (judged >= ROUNDS && !extra.allNew))) {
