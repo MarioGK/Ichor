@@ -76,7 +76,8 @@ const box = e => {
 }
 const effectStatus = () => window.__ichorEffects?.status()
 const describe = e => e && [e.tagName,e.className,e.dataset.nav,e.dataset.tab,e.dataset.group,e.dataset.god].filter(Boolean).join(".")
-window.begin = (hold=false,stable="") => {
+window.begin = (hold=false,stable="",body="") => {
+  window.bodySelector=body
   window.runs=[]
   window.hold=hold
   window.audioStart=effectStatus()?.audio.played || 0
@@ -96,13 +97,16 @@ Element.prototype.animate=function(...args) {
   const a=animate.apply(this,args)
   if (!/^ichor-view-(content|selection)$/.test(a.id)) return a
   const e=this, frames=[]
-  const run={a,e,frames,target:describe(e),duration:a.effect.getTiming().duration,
+  // A moving header can share the right pane and animation ID while the
+  // messages below it stay still. Measure the real body inside each target.
+  const body=bodySelector && (e.matches(bodySelector)?e:e.querySelector(bodySelector))
+  const run={a,e,frames,body,target:describe(e),duration:a.effect.getTiming().duration,
     placeholder:!!e.closest(".gk-later") || !!e.querySelector(".gk-later")}
   runs.push(run)
   if(hold) { a.pause(); a.currentTime=0 }
   const sample=()=>{
     const s=getComputedStyle(e), [x,y,w,h]=box(e)
-    frames.push({x,dx:parseFloat(s.translate)||0,size:s.backgroundSize,image:s.backgroundImage,edge:s.backgroundPosition,
+    frames.push({x,bodyX:body?box(body)[0]:null,dx:parseFloat(s.translate)||0,size:s.backgroundSize,image:s.backgroundImage,edge:s.backgroundPosition,
       visible:w>0 && h>0 && x<innerWidth && x+w>0 && y<innerHeight && y+h>0 && s.visibility==="visible" && +s.opacity>0})
     check()
     if(frames.length<120 && (a.playState==="running" || a.pending)) requestAnimationFrame(sample)
@@ -114,14 +118,17 @@ Element.prototype.animate=function(...args) {
 window.report=(panel,chosen)=>{
   check()
   const content=runs.filter(r=>r.a.id.endsWith("content")), indicators=runs.filter(r=>r.a.id.endsWith("selection"))
-  const c=content.at(-1), i=indicators.at(-1), el=q(panel), pick=chosen?q(chosen):null
+  const c=content.at(-1), i=indicators.at(-1), el=c?.body || q(panel), pick=chosen?q(chosen):null
   const first=c?.frames.find(f=>f.visible && f.dx), stripe=i?.frames.find(f=>f.visible && f.image!=="none")
   const end=c && box(c.e)[0]
+  const body=c?.body
+  const bodyDx=first && body && body.isConnected && body.getClientRects().length ? first.bodyX-box(body)[0] : 0
   const audio=effectStatus()?.audio.played || 0
   const current=pick || i?.e || [...document.querySelectorAll('[aria-current=page]')].find(e=>e.getClientRects().length)
   return {url:location.pathname+location.hash,target:c?.target || describe(el),selection:describe(current) || null,
     selectionLabel:current?.textContent.trim().slice(0,64) || null,
     content:content.length,indicators:indicators.length,duration:c?.duration || 0,
+    expectedBody:bodySelector || null,body:describe(body) || null,bodyDx,
     displacement:first?first.x-end:0,translate:first?.dx || 0,edge:stripe?.edge,
     sizes:[...new Set(i?.frames.filter(f=>f.visible && f.image!=="none").map(f=>f.size))],
     frames:c?.frames.map(f=>[f.x,f.dx]) || [],
@@ -140,10 +147,10 @@ window.report=(panel,chosen)=>{
 type Evidence = {
   content: number; indicators: number; duration: number; displacement: number; translate: number
   cancelled: number; edge?: string; sizes: string[]; associated: boolean; selected: boolean; settled: boolean; audio: number; events: number
-  shake: boolean; overflow: boolean
+  shake: boolean; overflow: boolean; bodyDx: number
 }
 type Options = {
-  selected?: string; stable?: string; ready?: string; audio?: boolean; focus?: string
+  body?: string; selected?: string; stable?: string; ready?: string; audio?: boolean; focus?: string
   interrupt?: "disable" | "reverse"; quiet?: boolean
 }
 const js = JSON.stringify
@@ -179,7 +186,7 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
     direction: -1 | 0 | 1, opts: Options = {}) {
     return bounded(width + " " + action, 12000, (async () => {
       const picture = capture && !opts.interrupt && !opts.quiet
-      await evaluate(`begin(${!!picture},${js(opts.stable || "")})`)
+      await evaluate(`begin(${!!picture},${js(opts.stable || "")},${js(opts.body || "")})`)
       if (picture) await shot(action+"-start")
       if (typeof trigger === "string") await click(trigger)
       else await trigger()
@@ -213,6 +220,7 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
       }
       if (opts.interrupt==="reverse") assert.equal(row.cancelled,1,label+" stale first transition")
       assert.ok(row.translate*direction>=1 && row.displacement*direction>=1,label+" missing visible directional movement")
+      if (opts.body) assert.ok(row.bodyDx*direction>=1,label+" missing movement of "+opts.body)
       assert.ok(row.duration>0 && row.duration<=500,label+" duration")
       assert.ok(row.selected,label+" wrong indicator")
       if (opts.selected || row.indicators) {
@@ -232,12 +240,14 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
   await wait('visible(".gb-panel") || visible(".mn-ptab")')
   await frames()
   const board = ".gb-panel"
+  const messages = ".chatpane .gchat-stream"
+  const boardBody = phone ? ".gb-deck" : ".gb-deck, .chatpane .gchat-stream"
   const split = phone ? "" : ".chatpane,.chatpane .chat"
   const boardNav = '.mn-phonebar [data-nav="w/lantern/board"]'
   const chatNav = '.mn-phonebar [data-nav="w/lantern/chat"]'
   if (phone) {
     await step("open-board",boardNav,board,1,{selected:boardNav+"[aria-current=page]"})
-    await step("return-chat",chatNav,".chatpane",-1,{selected:chatNav+"[aria-current=page]"})
+    await step("return-chat",chatNav,messages,-1,{body:messages,selected:chatNav+"[aria-current=page]"})
     await step("reopen-board",boardNav,board,1,{selected:boardNav+"[aria-current=page]"})
   } else {
     await wait('visible(".gb-search") && q(".chatpane .chat").scrollHeight>q(".chatpane .chat").clientHeight')
@@ -319,6 +329,10 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
   await step("to-do",sections+":nth-child(2)",".todo-root",1,{selected:sections+":nth-child(2)"+active,stable:split})
   await step("board-home",key(sections+active,"Home"),deck,-1,{selected:sections+":first-child"+active,stable:split})
 
+  if (phone) {
+    await menu("gods-from-board")
+    await step("gods-back",()=>evaluate("history.back()"),board,-1,{body:".gb-deck"})
+  }
   const card = ".gb-row[data-quest=q1]"
   if (await evaluate(`!!q("${card} button[aria-expanded=false].gb-row-main")`)) await click(card+" .gb-row-main")
   const detail = ".gq-page[data-quest=q1]"
@@ -326,8 +340,8 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
   await step("enter-quest",open,detail,1)
   const address = await page.eval<string>("location.href")
   assert.equal(new URL(address).pathname,"/lantern/1")
-  const backPanel = phone ? board : ".chatpane"
-  await step("browser-back",()=>evaluate("history.back()"),backPanel,-1,{ready:'visible(".gb-deck")'})
+  const backPanel = phone ? board : ".gb-panel, .chatpane .gchat-stream"
+  await step("browser-back",()=>evaluate("history.back()"),backPanel,-1,{body:boardBody,ready:'visible(".gb-deck")'})
   await step("browser-forward",()=>evaluate("history.forward()"),detail,1)
   assert.equal(await evaluate("location.href"),address)
   await step("rapid-history",()=>evaluate(`new Promise((resolve,reject)=>{
@@ -364,9 +378,13 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
     await step("split",side,".chg-body",1,{selected:side+"[aria-pressed=true]"})
   }
   await step("quest-home",key(tab("changes"),"Home"),".gq-hud",-1,{selected:tab("quest")+active})
-  await step("leave-quest",".gq-head-bar button",backPanel,-1,{ready:'visible(".gb-deck")'})
+  await step("leave-quest",".gq-head-bar button",backPanel,-1,{body:boardBody,ready:'visible(".gb-deck")'})
   const inbox = (phone?".mn-phonebar":".mn-rail")+" [data-nav=inbox]"
   await step("inbox",inbox,".ib-body",-1,{selected:inbox+"[aria-current=page]",ready:'visible(".ib-filters")'})
+  await step("inbox-back",()=>evaluate("history.back()"),backPanel,-1,
+    {body:boardBody,ready:'visible(".gb-deck")'})
+  await step("inbox-forward",()=>evaluate("history.forward()"),".ib-body",1,
+    {body:".ib-list",selected:inbox+"[aria-current=page]",ready:'visible(".ib-filters")'})
   const ib = ".ib-filters [role=tab]"
   await step("decisions",key(ib+active,"End"),'.ib-list[aria-label="Decisions"]',1,
     {selected:ib+":last-child"+active,focus:ib+active})
@@ -382,32 +400,37 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
     {ready:'visible(".ib-item[data-focused]")'})
   await evaluate("document.activeElement.blur()")
 
-  async function menu() {
+  async function menu(action: string) {
     if (!phone) return
-    await click(".mn-phonebar [data-nav=menu]")
-    await wait('visible(".mn-row") && !q(".app[data-pending]")')
-    await frames()
-    await wait('runs.every(r=>["finished","idle"].includes(r.a.playState))')
+    await step(action,".mn-phonebar [data-nav=menu]",".mn-list",-1,
+      {body:".mn-list",selected:".mn-phonebar [data-nav=menu][aria-current=page]"})
   }
-  await menu()
-  await step("settings",".mn-rail [data-nav=settings]",phone?".st-side":".st-main",1)
+  await menu("gods-from-inbox")
+  await step("settings",".mn-rail [data-nav=settings]",phone?".st-side":".st-main",phone?1:-1)
   await step("notifications",'.st-tab[href$="/notifications"]',".st-main[data-tab=notifications]",1)
   if (phone) await step("settings-list",".st-back",".st-side",-1)
+  if (!(await evaluate(`visible('.st-tab[href$="/look"]')`))) await click(".st-more summary")
+  await step("look-and-sound",'.st-tab[href$="/look"]',".st-main[data-tab=look]",1)
+  await step("effects",'.st-main a[href$="/effects"]',".fx-page",1,{body:".fx-page"})
+  await step("effects-back",()=>evaluate("history.back()"),".st-main[data-tab=look]",-1)
+  if (phone) await step("look-list",".st-back",".st-side",-1)
   const workspace = '.st-whose[href*="lantern"]'
   await step("workspace-setup",workspace,phone?".st-side":".st-main[data-tab=general]",1,
     {ready:'location.pathname.startsWith("/lantern/settings")'})
   await step("workspace-models",'.st-tab[href$="/models"]',".st-main[data-tab=models]",1)
-  await menu()
-  await step("directory",".mn-world-btn",".wd-page",phone?1:-1)
-  await step("choose-god",".wd-god-row[data-god=harbor]",".chatpane",1,{ready:'visible("[data-msg=port]")'})
-  await menu()
+  await menu("gods-from-setup")
+  await step("directory",".mn-world-btn",".wd-page",phone?1:-1,{body:".wd-gods"})
+  await step("choose-god",".wd-god-row[data-god=harbor]",messages,1,{body:messages,ready:'visible("[data-msg=port]")'})
+  await menu("gods-from-chat")
   const godButton = ".mn-row[data-god=lantern]"
   await step("switch-god",phone?godButton:async ()=>{
     const digit = await page.eval<string>(`q("${godButton}").getAttribute("aria-keyshortcuts").split("+")[1]`)
     for (const type of ["rawKeyDown","keyUp"]) await page.cdp("Input.dispatchKeyEvent", {
       type, key:digit, code:"Digit"+digit, windowsVirtualKeyCode:digit.charCodeAt(0), modifiers:1,
     })
-  },".chatpane",1,{ready:'visible("[data-msg=update47]")',selected:phone?chatNav+"[aria-current=page]":godButton+"[aria-current=page]"})
+  },messages,1,{body:messages,ready:'visible("[data-msg=update47]")',selected:phone?chatNav+"[aria-current=page]":godButton+"[aria-current=page]"})
+  await step("chat-inbox",inbox,".ib-body",1,{body:".ib-list",selected:inbox+"[aria-current=page]"})
+  await step("inbox-back-chat",()=>evaluate("history.back()"),messages,-1,{body:messages})
   await page.goto(address)
   await wait(`visible("${detail} .gq-hud")`)
   await page.reload()
