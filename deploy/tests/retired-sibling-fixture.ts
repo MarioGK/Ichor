@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import type { WorkerStart } from "../../src/engine/worker-start.ts"
 import type { Server } from "../../src/types.ts"
 import type { Kept, KeptTask } from "../../src/engine/kept.ts"
 import type { JoinRow } from "../../src/agents/machine-state.ts"
@@ -19,10 +20,24 @@ async function tables() {
   return { joins: privateTable<JoinRow>("agent_joins"), usage: privateTable<Used>("rent_use") }
 }
 
-async function snapshot(f: Fixture, name: string) {
+// Serialize the storage wire format separately from the live documents.
+// Storage assigns revisions and keeps the id outside the document body.
+type Version = {
+  seq: number; collection: string; documentId: string; timestamp: string
+  eventType: "update" | "delete"; document?: { data: Record<string, unknown> & { rev: number } }
+}
+
+function append(history: Version[], collection: string, documentId: string, value?: object, at = Date.now()) {
+  const rev = Math.max(at * 1000, (history.at(-1)?.document?.data.rev ?? 0) + 1)
+  const data = value && JSON.parse(JSON.stringify({ ...value, id: undefined, rev }))
+  history.push({ seq: history.length + 1, collection, documentId, timestamp: new Date(at).toISOString(),
+    eventType: value ? "update" : "delete", document: value ? { data } : undefined })
+}
+
+async function snapshot(f: Fixture, name: string, history: Version[]) {
   const { all } = await import("../../src/store.ts")
   const { joins, usage } = await tables()
-  const data = { f, project: all("project")[0]!, quest: all("quest")[0]! as Kept,
+  const data = { f, history, project: all("project")[0]!, quest: all("quest")[0]! as Kept,
     tasks: all("task") as KeptTask[], servers: all("server"), joins: joins.entries(), usage: usage.entries() }
   writeFileSync(join(f.home, name), JSON.stringify(data))
   return data
@@ -30,7 +45,7 @@ async function snapshot(f: Fixture, name: string) {
 
 export async function retiredSibling(f: Fixture) {
   const { rental: s, home, tip } = f
-  const { get, save, remove, confirmWrite } = await import("../../src/store.ts")
+  const { get, save, remove, confirmWrite, newId, all } = await import("../../src/store.ts")
   const { backupCandidates, recordCopies } = await import("../../src/worker-backup.ts")
   const { taskStep } = await import("../../src/engine/part.ts")
   const { attemptKey } = await import("../../src/engine/worker-start.ts")
@@ -43,9 +58,22 @@ export async function retiredSibling(f: Fixture) {
     usage.set(s.id + "\0" + day, { server: s.id, day, project: project!, made, last, kind: "fixture",
       awake_ms: 100, work_ms: 50, tests: 0, test_ms: 0, usd: 0 })
   }
+  const history: Version[] = []
+  const asleep = idle_since!
+  const p = get("project", project!)!, q = get("quest", "q") as Kept
+  const version = (server: Server, at: number) => append(history, "servers", s.id, server, at)
+  append(history, "projects", p.id, p, asleep - 181_000)
+  version({ ...s, rented: { ...s.rented!, idle_since: asleep - 180_000 } }, asleep - 180_000)
+  version({ ...s, on: true, rented: { ...s.rented!, state: "awake", idle_since: undefined } }, asleep - 120_000)
+  append(history, "projects", p.id, p, asleep - 1)
+  append(history, "quests", q.id, q, asleep - 1)
+  for (const task of all("task")) append(history, "tasks", task.id, task, asleep - 1)
+  version({ ...s, agent: { ...s.agent!, connected: true } }, asleep)
   const copies = backupCandidates(s)
   assert.equal(copies.length, 1)
   recordCopies(s, [{ ...copies[0]!, commit: tip, clean: true }])
+  append(history, "tasks", "repair", get("task", "repair"), asleep + 1)
+  version(s, asleep + 2)
   await taskStep("q", "repair")
   const t = get("task", "repair") as KeptTask
   assert.equal(t.parked?.siblingMerge?.tip, f.joined)
@@ -54,15 +82,33 @@ export async function retiredSibling(f: Fixture) {
   assert.equal(t.sleepCopy, undefined)
   assert.equal(t.providerRecovery, undefined)
   assert.equal(t.together, undefined)
-  const key = attemptKey(get("quest", "q") as Kept, t)
-  save("task", { ...t, workerRepairs: { key, count: 2 } } as KeptTask)
-  await confirmWrite("task", t.id)
-  await snapshot(f, "detached")
-  joins.set("1", { ...entry, revoked: Date.now() })
+  const { originOf, lookupReceipt } = await import("../../src/engine/legacy-start.ts")
+  const key = attemptKey(q, t)
+  const at = Date.now() - 100
+  append(history, "tasks", t.id, t, at)
+  await snapshot(f, "detached", history)
+  const revoked = { ...entry, revoked: at + 1 }
+  joins.set("1", revoked)
+  append(history, "private_kv", "agent_joins__k_1", { ns: "agent_joins", k: "1", v: revoked }, at + 1)
+  const leaving: Server = { ...s, agent: undefined, rented: { ...s.rented!, state: "leaving" } }
+  save("server", leaving)
+  version(leaving, at + 2)
   remove("server", s.id)
+  append(history, "servers", s.id, undefined, at + 3)
+  // Keep both charges on this exact attempt. The third charge blocks pickup.
+  for (const count of [1, 2]) {
+    const workerStart: WorkerStart = { key, token: newId(), phase: "lookup", server: "delta",
+      model: get("task", "source")!.run!.model, title: t.title, had: 0, branch: f.destination,
+      base: "origin/" + f.destination + "-parked", origin: originOf(get("server", "delta")!, p) }
+    workerStart.lookupReceipt = lookupReceipt(workerStart)
+    append(history, "tasks", t.id, { ...get("task", t.id), workerStart })
+    const charged = save("task", { ...t, workerRepairs: { key, count } } as KeptTask)
+    append(history, "tasks", t.id, charged)
+  }
+  await confirmWrite("task", t.id)
   assert.equal(get("server", s.id), undefined)
-  await snapshot(f, "retired")
-  for (const stage of ["cancel", "dispatch", "crash", "pending", "uncertain", "reject"]) {
+  await snapshot(f, "retired", history)
+  for (const stage of ["cancel", "dispatch", "gap", "capped", "crash", "pending", "uncertain", "reject"]) {
     execFileSync(process.execPath, [import.meta.path, "--retired", stage], {
       stdio: "inherit", env: { ...process.env, ICHOR_HOME: home, T3CODE_HOME: home, ICHOR_TEST: "1" },
     })
@@ -77,18 +123,51 @@ async function restart(stage: string) {
   delete process.env.TS_KEY_FILE
   type Data = Awaited<ReturnType<typeof snapshot>>
   const load = (name: string): Data => JSON.parse(readFileSync(join(home, name), "utf8"))
-  const data = load(stage === "cancel" ? "retired" : stage === "pending" ? "intent" : "cancelled")
+  const data = load(stage === "cancel" ? "retired" : stage === "pending" ? "intent"
+    : stage === "capped" ? "exhausted" : "cancelled")
   const { f, project, quest, tasks, servers } = data
   const { rental, destination, tip, head, savedRef, builderRef, questRef, rightRef } = f
   assert.equal(home, f.home)
-  const { get, save, remove, listen } = await import("../../src/store.ts")
+  const store = await import("../../src/store.ts")
+  const { get, save, remove, listen } = store
+  const { mock, spyOn } = await import("bun:test")
+  const history = data.history.slice()
+  let replays = 0
+  // Only replace the external reads. The production verifier consumes the
+  // bounded sequence, fresh reads and provider responses on every launch.
+  const db = {
+    get: async () => ({ ok: true, data: { id: "fixture", lastSeq: history.length, restoreEpoch: 0 } }),
+    subscribe({ afterSeq }: { afterSeq: number }) {
+      replays++
+      return {
+        close() {},
+        async *[Symbol.asyncIterator]() {
+          if (stage === "gap") {
+            yield { eventType: "overflow", overflowReason: "catchup_unavailable" }
+            return
+          }
+          yield* history.slice(afterSeq)
+        },
+      }
+    },
+    collection: (name: string) => ({
+      async get(id: string) {
+        const version = history.findLast(e => e.collection === name && e.documentId === id)
+        return version?.document ? { ok: true, data: structuredClone(version.document) }
+          : { ok: false, error: { status: 404, code: "document_not_found" } }
+      },
+    }),
+  }
+  mock.module("../../src/store.ts", () => ({ ...store, db }))
+  const provider = await import("../../src/agent37.ts")
+  spyOn(provider, "usage").mockResolvedValue({ instances: [{ id: rental.rented!.instance, total_micros: 1 }] })
+  spyOn(provider, "list").mockResolvedValue([])
   const { joins, usage } = await tables()
   const { taskStep } = await import("../../src/engine/part.ts")
   const { byAgent } = await import("../../src/servers.ts")
   const { wanted } = await import("../../src/agent37.ts")
   const { sending } = await import("../../src/thread-sending.ts")
   const { taskWaits } = await import("../../src/engine/waits.ts")
-  const { spyOn } = await import("bun:test")
   const t3 = await import("../../src/t3.ts")
   const read = () => get("task", "repair") as KeptTask
   const current = () => get("quest", quest.id) as Kept
@@ -106,7 +185,9 @@ async function restart(stage: string) {
     for (const [key, row] of data.joins) joins.set(key, row)
     for (const [key, row] of data.usage) usage.set(key, row)
   }
+  let recording = false
   const restore = () => {
+    recording = false
     taskWaits.clear()
     sending.clear()
     remove("server", rental.id)
@@ -116,11 +197,14 @@ async function restart(stage: string) {
     save("quest", quest)
     for (const t of tasks) save("task", t)
     restoreEvidence()
+    history.splice(0, history.length, ...data.history)
+    recording = true
     assert.equal(get("server", rental.id), undefined)
   }
   restore()
   const original = load("detached")
   const detached = original.tasks.find(t => t.id === "repair")!
+  const repairs = load("retired").tasks.find(t => t.id === "repair")!.workerRepairs!
   const receipt = detached.parked!.siblingMerge!
   assert.deepEqual(read().parked, detached.parked)
   assert.equal(receipt.copy.commit, tip)
@@ -145,6 +229,8 @@ async function restart(stage: string) {
   const launches: { server: string; branch: string; base: string; key?: string; phase?: string }[] = []
   let duringRead: (() => void) | undefined
   listen(change => {
+    if (recording && (change.kind === "task" || change.kind === "quest") && "doc" in change)
+      append(history, change.kind + "s", change.doc.id, change.doc)
     if (change.kind === "task" && "doc" in change && change.doc.id === "repair" &&
         (change.doc as KeptTask).workerStart?.phase === "submit") intents++
   })
@@ -175,6 +261,10 @@ async function restart(stage: string) {
   })
   spyOn(t3, "start").mockImplementation(async (server, _, x) => {
     if (server.id === rental.id) contacts++
+    // The third cancellation and the third charge are different events.
+    // Lose the next preflight lookup before beforeSubmit, then let the
+    // ordinary negative lookup recovery account for it on the next tick.
+    if (stage === "gap" && reasons.length === 1) throw new t3.WorkerStartUnknown()
     checks++
     try { await x.beforeSubmit!() }
     catch (e) {
@@ -184,7 +274,7 @@ async function restart(stage: string) {
     if (!x.guard!()) throw new t3.SendCancelled("Assignment changed")
     const intent = read().workerStart
     if (stage === "crash") {
-      await snapshot(f, "intent")
+      await snapshot(f, "intent", history)
       process.exit(0)
     }
     // Count every crossing, even if the engine catches a transport error.
@@ -203,19 +293,19 @@ async function restart(stage: string) {
     assert.equal(contacts, 0)
     assert.equal(wanted.has(rental.rented!.instance), false)
   }
-  const unsent = () => {
+  const unsent = (count = repairs.count) => {
     assert.equal(sends, 0)
     assert.equal(read().state, "waiting")
     assert.equal(read().tries, 0)
     assert.equal(read().run, undefined)
     assert.equal(begun(), 0)
-    assert.deepEqual(read().workerRepairs, detached.workerRepairs)
+    assert.deepEqual(read().workerRepairs, { ...repairs, count })
     assert.deepEqual(read().parked, detached.parked)
     preserved()
   }
   if (stage === "cancel") {
     // Both calls really persist a submit intent and hit beforeSubmit. Leave
-    // the independently stored rental history unavailable until after both.
+    // private corroboration unavailable until both have been cancelled.
     joins.clear()
     usage.clear()
     for (let n = 1; n <= 2; n++) {
@@ -228,11 +318,55 @@ async function restart(stage: string) {
       console.log("Cancelled", n, reasons.at(-1), "tries", read().tries, "begun", begun(), "sends", sends)
     }
     restoreEvidence()
-    await snapshot(f, "cancelled")
+    await snapshot(f, "cancelled", history)
     return
   }
   const advertised = remote("show-ref")
+  if (stage === "capped") {
+    unsent(3)
+    await race()
+    await tick()
+    const reason = taskWaits.get("repair")?.wait
+    assert.equal(reason, "Q53 task 24 used all three attempts at automatic recovery (3/3). " +
+      "The detached repair has zero tries, no recorded start and no pending launch. Keep the receipt and branches. " +
+      "Review the launch and cancellation records before any further work.")
+    assert.equal(current().state, "working")
+    assert.equal(read().workerStart, undefined)
+    assert.equal(checks + intents + probes + replays, 0)
+    assert.equal(remote("show-ref"), advertised)
+    unsent(3)
+    console.log("After restart:", reason, "count", read().workerRepairs!.count, "tries", read().tries,
+      "begun", begun(), "workerStart", !!read().workerStart, "sends", sends)
+    return
+  }
   unsent()
+  if (stage === "gap") {
+    await tick()
+    assert.ok(replays > 0)
+    assert.equal(checks, 1)
+    assert.equal(intents, 1)
+    assert.deepEqual(joins.entries(), data.joins)
+    assert.deepEqual(usage.entries(), data.usage)
+    assert.equal(read().workerStart, undefined)
+    assert.deepEqual(reasons, ["Check retained database history for gaps, omitted documents or a restore."])
+    unsent()
+    const cancellations = new Set(history.filter(e => e.collection === "tasks" && e.documentId === "repair")
+      .map(e => e.document?.data.siblingCancelled).filter(Boolean))
+    assert.equal(cancellations.size, 3)
+    console.log("Third cancellation, revoked join and usage retained, no history:", reasons[0], "sends", sends)
+    await tick()
+    assert.equal(read().workerStart?.phase, "lookup")
+    assert.equal(read().workerStart?.key, repairs.key)
+    unsent(2)
+    await tick()
+    assert.equal(probes, 1)
+    assert.equal(read().workerStart, undefined)
+    assert.equal(intents, 1)
+    assert.equal(remote("show-ref"), advertised)
+    unsent(3)
+    await snapshot(f, "exhausted", history)
+    return
+  }
   if (stage === "uncertain") {
     await race()
     const intent = read().workerStart
@@ -254,13 +388,28 @@ async function restart(stage: string) {
     console.log("Durable reload, rental absent, prior recoveries", read().workerRepairs!.count)
     await race()
     assert.equal(sends, 1, "Missing-server dispatch from the verified detached receipt: " + reasons.join(", "))
+    assert.ok(replays >= 2, "The production history reader must run")
+    // Check new cancellation evidence only after the old-code dispatch
+    // assertion so the baseline fails at its missing-server guard.
+    const prior = data.history.filter(e => e.collection === "tasks" && e.documentId === "repair")
+      .map(e => e.document!.data as unknown as KeptTask & { siblingCancelled?: string })
+    const cancelled = prior.flatMap((row, i) => {
+      const start = row.workerStart
+      if (start?.phase !== "submit") return []
+      assert.equal(start.key, repairs.key)
+      assert.equal(prior[i + 1]?.workerStart, undefined)
+      assert.equal(prior[i + 1]?.siblingCancelled, start.token)
+      return [start.token]
+    })
+    assert.equal(new Set(cancelled).size, 2)
+    assert.equal(cancelled.length, 2)
     assert.equal(stage, "dispatch", "Expected process exit after confirmed intent")
     await race()
     assert.equal(checks, 1)
     assert.equal(intents, 1)
     assert.equal(sends, 1)
     assert.deepEqual(launches, [{ server: "delta", branch: destination, base: "origin/" + destination + "-parked",
-      key: detached.workerRepairs!.key, phase: "submit" }])
+      key: repairs.key, phase: "submit" }])
     assert.equal(begun(), 1)
     assert.equal(read().tries, 1)
     assert.equal(read().state, "running")
@@ -292,6 +441,13 @@ async function restart(stage: string) {
   const change = (patch: Partial<KeptTask>) => save("task", { ...read(), ...patch } as KeptTask)
   const whileChecking = (action: () => void) => () => { duringRead = action }
   const cases: [string, () => void][] = [
+    ["unmarked cleared submit", () => {
+      const i = history.findIndex(e => e.document?.data.siblingCancelled)
+      assert.ok(i >= 0)
+      const row = structuredClone(history[i]!)
+      delete row.document!.data.siblingCancelled
+      history[i] = row
+    }],
     ["unrevoked join", () => joins.set("1", { ...joins.get("1")!, revoked: undefined })],
     ["ambiguous join", () => joins.set("2", { ...joins.get("1")!, id: 2 })],
     ["lost revocation during validation", whileChecking(() => joins.clear())],
@@ -305,7 +461,7 @@ async function restart(stage: string) {
     ["queued turn", () => sending.set(receipt.copy.thread, Promise.resolve())],
     ["already begun", () => save("quest", { ...quest, events: [...quest.events ?? [], { at: Date.now(), what: "begun", n: 24 }] } as Kept)],
     ["uncertain offer", () => change({ parked: { ...read().parked!, unsentRepair: undefined, why: "Send timed out" } })],
-    ["exhausted retries", () => change({ workerRepairs: { key: detached.workerRepairs!.key, count: 3 } })],
+    ["exhausted retries", () => change({ workerRepairs: { key: repairs.key, count: 3 } })],
     ["changed stamp", () => change({ parked: { ...read().parked!, siblingMerge: { ...receipt, stamp: "0".repeat(64) } } })],
     ["injected tree", () => move(questRef, f.injected)],
     ["wrong ancestry", () => move(questRef, f.wrongBase)],
@@ -322,6 +478,7 @@ async function restart(stage: string) {
     await tick()
     assert.equal(duringRead, undefined, name)
     assert.equal(sends, 0, name)
+    if (name === "unmarked cleared submit") assert.match(reasons[before] ?? "", /possible submission/i)
     assert.equal(read().tries, 0, name)
     assert.equal(read().run, undefined, name)
     assert.equal(begun(), prior, name)
