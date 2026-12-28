@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { godOutcomes } from "../fixtures/god-outcomes.ts"
-import { askMod, god, passCheck, rig, scenario, type ScenarioContext } from "../trial-kit.ts"
+import { askMod, finishFakeThread, god, passCheck, rig, scenario, type ScenarioContext } from "../trial-kit.ts"
 import { need } from "../trial-root.ts"
 import { byRole, json, type Turn } from "../trial-t3.ts"
 import type { Kept } from "../../src/engine/kept.ts"
@@ -23,8 +23,8 @@ await scenario("ordinary outcome coverage", async c => {
   const records = () => c.store.all("quest").filter(q => q.project === p.id)
   const first = () => records().find(q => q.title === outcomes[0]!.title)!
   const third = () => records().find(q => q.title === outcomes[2]!.title)!
-  const seen = new Set<string>(), running = new Set<string>()
-  const release = Promise.withResolvers<void>()
+  const seen = new Set<string>()
+  const running = new Map<string, { thread: string; finish: () => string }>()
   const errors: string[] = []
   let prompt = "", sharedStarted = false
   const attempts: string[] = []
@@ -57,20 +57,23 @@ await scenario("ordinary outcome coverage", async c => {
           proof: [{ run: "grep -qx " + (step === "Prepare" ? "prepared" : "done") + " " + file, before: true }],
         })) })
     },
-    builder: async t => {
+    builder: t => {
       const o = scope(t, "party"), file = o.key + ".txt"
       const prepare = t.title.includes("Prepare")
+      const finish = () => {
+        t.write(file, prepare ? "prepared\n" : o.ticket === 1 ? "prepared\ndone\n" : "done\n")
+        t.ship(o.title)
+        return json({ done: true, summary: o.title, result: o.title })
+      }
       if (o.ticket === 1 && !prepare) {
         sharedStarted = true
         if (t.git("show", "HEAD:" + file) !== "prepared\n") errors.push("Shared edit lost predecessor")
       } else if (o.ticket <= 2) {
-        running.add(o.key)
-        await Promise.race([release.promise, Bun.sleep(60_000)])
-        running.delete(o.key)
+        // The fake CLI returns the thread ID only after this handler returns.
+        running.set(o.key, { thread: t.thread, finish })
+        return { status: "running" }
       }
-      t.write(file, prepare ? "prepared\n" : o.ticket === 1 ? "prepared\ndone\n" : "done\n")
-      t.ship(o.title)
-      return json({ done: true, summary: o.title, result: o.title })
+      return finish()
     },
     check: passCheck,
     judge: t => {
@@ -139,19 +142,21 @@ await scenario("ordinary outcome coverage", async c => {
   rig.syncServerLoads()
   assert.equal(qs.filter(q => coverageReadiness(q) === "ready").length, 18)
   assert.equal(coverageReadiness(third()), "waiting")
-  try {
-    await c.waitUntil("overlapping independent builders and held import", () =>
-      running.size === 2 && third().behind?.includes(first().n) && c.tasks(first().id)[0]?.state === "running")
-    const tasks = c.tasks(first().id)
-    assert.equal(sharedStarted, false)
-    assert.equal(tasks[1]?.state, "waiting")
-    need(tasks[1] && tasks[1].after.includes(1), "File contention did not order tasks")
-    assert.deepEqual(tasks[1].held, [{ n: 1, file: outcomes[0]!.key + ".txt" }])
-    assert.equal(coverageReadiness(first()), "ready")
-    assert.equal(coverageReadiness(third()), "waiting")
-    need(!third().leader && !c.tasks(third().id).length, "Dependent work started early")
-    console.log(JSON.stringify({ concurrent: [...running], fileWait: tasks[1].after, dependency: third().behind }))
-  } finally { release.resolve() }
+  await c.waitUntil("overlapping independent builders and held import", () =>
+    running.size === 2 && third().behind?.includes(first().n) && outcomes.slice(0, 2).every(o => {
+      const task = c.tasks(qs.find(q => q.title === o.title)!.id)[0]
+      return task?.state === "running" && !!task.run && task.run.thread === running.get(o.key)?.thread
+    }))
+  const tasks = c.tasks(first().id)
+  assert.equal(sharedStarted, false)
+  assert.equal(tasks[1]?.state, "waiting")
+  need(tasks[1] && tasks[1].after.includes(1), "File contention did not order tasks")
+  assert.deepEqual(tasks[1].held, [{ n: 1, file: outcomes[0]!.key + ".txt" }])
+  assert.equal(coverageReadiness(first()), "ready")
+  assert.equal(coverageReadiness(third()), "waiting")
+  need(!third().leader && !c.tasks(third().id).length, "Dependent work started early")
+  console.log(JSON.stringify({ concurrent: [...running.keys()], fileWait: tasks[1].after, dependency: third().behind }))
+  for (const { thread, finish } of running.values()) finishFakeThread(thread, finish())
   await c.waitUntil("all campaign deliveries", () => records().every(q => q.state === "delivered"), 300_000)
   assert.deepEqual(errors, [])
   need(sharedStarted, "Second file edit never ran")
