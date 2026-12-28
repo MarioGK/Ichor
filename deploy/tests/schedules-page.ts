@@ -1128,6 +1128,7 @@ async function modelWorkflow(browser: BrowserSession, width: number) {
   const high = FLASH_ANGEL + ":high"
   const direct = OPEN_CODE_FLASH + ":low"
   const api = API_FLASH + ":high"
+  const fallbackRoute = "atelier/quill:medium"
   const missing = "codex/retired:high"
   const days = [1, 2, 3, 4, 5]
   const when = { days, at: "08:00" }
@@ -1166,11 +1167,20 @@ async function modelWorkflow(browser: BrowserSession, width: number) {
     const note = { project: "ichor", habit: "previous", text: "Check yesterday's release", from: "you", by: "owner", note: "done" } as const
     put("message", { ...note, id: "legacy", at: now - 40000 } satisfies Message)
     put("message", { ...note, id: "accepted", at: now - 30000, routineUsedModel: direct } satisfies Message)
+    put("message", { ...note, id: "fallback-wish", at: now - 25000, routineRequestedModel: fallbackRoute, routineUsedModel: direct } as Message & { routineRequestedModel?: string })
+    put("message", { ...note, id: "launch-wish", at: now - 20000, routineLaunch: { server: "beta-gods", branch: "main", title: "Wish", model: high } } satisfies Message)
     put("message", { ...note, id: "blocked", at: now - 10000, routineModel: high,
       became: { kind: "dropped", why: reason } } satisfies Message)
     const at = now - 30000
     put("routine", { id: "confirmed", project: "ichor", kind: "tidy", at, ended: at + 1000, state: "done",
       run: { model: api, thread: "confirmed", server: "worker", link: "", started: at, ended: at + 1000 },
+    } satisfies Routine)
+    put("routine", { id: "fallback-care", project: "ichor", kind: "tidy", at: at + 1000, ended: at + 2000, state: "done",
+      routineRequestedModel: fallbackRoute,
+      run: { model: api, thread: "fallback-care", server: "worker", link: "", started: at + 1000, ended: at + 2000 },
+    } as Routine & { routineRequestedModel?: string })
+    put("routine", { id: "launch-care", project: "ichor", kind: "tidy", at: at + 2000, ended: at + 2500, state: "done",
+      routineLaunch: { server: "worker", branch: "main", title: "Tidy", model: high },
     } satisfies Routine)
     put("routine", { id: "blocked", project: "bryta", kind: "tidy", at, ended: at + 1000,
       state: "failed", routineModel: high, why: reason } satisfies Routine)
@@ -1237,8 +1247,8 @@ async function modelWorkflow(browser: BrowserSession, width: number) {
   }
   async function choose(root: string, value: string | null) {
     if (value === null) {
-      await evalPage(`${button(root, "Use ordinary default")}.click()`)
-      await waitFor(`${root}.innerText.toLowerCase().includes("will use default")`, "clear draft")
+      await evalPage(`${button(root, "Use Flash first")}.click()`)
+      await waitFor(`${root}.innerText.toLowerCase().includes("will use flash first")`, "clear draft")
     } else {
       const accounts = new Map([[high, "CLI Proxy"], [direct, "direct"], [api, "CLI Proxy API"]])
       await evalPage(`${root}.querySelector(".rm-picker-trigger").click()`)
@@ -1290,9 +1300,11 @@ async function modelWorkflow(browser: BrowserSession, width: number) {
   const stored = (id: string) => ts.get<Schedule>("schedule", id)!
   const expand = (root: string) => evalPage(`(${root}).querySelectorAll("details").forEach(d => d.open = true)`)
   async function evidence(row: string, requested: string, confirmed: string) {
-    const facts = await evalPage(`[...(${row}).querySelectorAll(".rm-fact")].map(f => [
-      f.querySelector("dt").textContent, f.querySelector("code")?.innerText ?? f.querySelector("dd").innerText.trim()
-    ])`)
+    const facts = await evalPage(`[...(${row}).querySelectorAll(".rm-fact")].map(f => {
+      const dd = f.querySelector("dd");
+      const pending = dd.querySelector(".rm-pending");
+      return [f.querySelector("dt").textContent, pending ? "Pending confirmation" : (dd.querySelector("code")?.innerText ?? dd.innerText.trim())];
+    })`)
     assert.deepEqual(facts, [["Requested", requested], ["Confirmed", confirmed]], row)
   }
   const invocation = (row: string, index = 0) => `(${row}).querySelectorAll(".rm-invocation")[${index}]`
@@ -1313,13 +1325,17 @@ async function modelWorkflow(browser: BrowserSession, width: number) {
   await browser.navigate(srv.url + "/#schedules")
   await ready()
   await edit("threads")
-  assert.doesNotMatch(await read(card("threads")), /model|effort|deepseek/i)
+  assert.doesNotMatch(await read(card("threads")), /model|effort|deepseek|flash first/i)
   need(await evalPage(`!${card("threads")}.querySelector(".rm-field, .rm-facts, .rm-saved-line")`), "Cleanup has model controls")
   assert.equal(await evalPage(`${editor("threads")}.querySelectorAll("select").length`), 1)
   await evalPage(`${button(card("threads"), "Close")}.click()`)
 
   await evalPage('document.querySelector(".sched-create").click()')
   await waitFor(form, "new routine")
+  const createDefaultText = await read(form)
+  need(createDefaultText.includes("Flash first"), "New routine picker must default to Flash first")
+  need(/DeepSeek V4\.1 Flash via CLI Proxy is preferred when eligible/i.test(createDefaultText)
+    && /ordinary workspace selection and fallback/i.test(createDefaultText), "New routine picker must explain Flash preference and fallback")
   await evalPage(`fillField(${form}.querySelector('select:has(option[value="ichor"])'), "ichor")`)
   await evalPage(`fillField(${form}.querySelector('input[placeholder="Tell me what is open"]'), "${text}")`)
   await evalPage(`fillField(${form}.querySelector("input[list]"), "UTC")`)
@@ -1377,8 +1393,10 @@ async function modelWorkflow(browser: BrowserSession, width: number) {
   }
   await expand(previous)
   await evidence(invocation(previous), high, "Not recorded")
-  await evidence(invocation(previous, 1), "Ordinary default", direct)
-  await evidence(invocation(previous, 2), "Not recorded", "Not recorded")
+  await evidence(invocation(previous, 1), high, "Pending confirmation")
+  await evidence(invocation(previous, 2), fallbackRoute, direct)
+  await evidence(invocation(previous, 3), "Ordinary default", direct)
+  await evidence(invocation(previous, 4), "Not recorded", "Not recorded")
   const history = await read(previous)
   need(history.includes(reason) && history.includes("Choose an effort listed"), "Blocked wish needs recovery guidance")
 
@@ -1398,6 +1416,8 @@ async function modelWorkflow(browser: BrowserSession, width: number) {
   assert.equal(ts.get<Habit>("habit", id)?.model, api)
   await expand(card("memory"))
   const record = (key: string) => `document.querySelector('[data-routine="${key}"]')`
+  await evidence(record("launch-care"), high, "Pending confirmation")
+  await evidence(record("fallback-care"), fallbackRoute, api)
   await evidence(record("confirmed"), "Ordinary default", api)
   await evidence(record("blocked"), high, "Not recorded")
   await evidence(record("legacy"), "Not recorded", "Not recorded")
@@ -1433,12 +1453,15 @@ async function modelWorkflow(browser: BrowserSession, width: number) {
   assert.equal(stored("threads").model, undefined)
   assert.equal(ts.get<Habit>("habit", id)?.model, undefined)
   for (const row of [created, card("memory")]) {
-    assert.equal(await evalPage(`(${row}).querySelector(".rm-saved-line span").innerText`), "Ordinary default")
+    assert.equal(await evalPage(`(${row}).querySelector(".rm-saved-line span").innerText`), "Flash first")
     await expand(row)
     await fit(row)
   }
   await evidence(record("confirmed"), "Ordinary default", api)
+  await evidence(record("fallback-care"), fallbackRoute, api)
   await evidence(invocation(created), high, "Pending confirmation")
+  await evidence(invocation(previous, 2), fallbackRoute, direct)
+  await evidence(invocation(previous, 3), "Ordinary default", direct)
   for (const project of workspaces) {
     const saved = ts.get<Project>("project", project)!
     assert.deepEqual(saved.models, models)
