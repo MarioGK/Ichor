@@ -5,11 +5,11 @@ import { chmod, open, readdir, readFile, rename, rm, stat, truncate, writeFile }
 import { join } from "node:path"
 import * as access from "./access.ts"
 import { tooMany, type Me } from "./auth.ts"
-import { MAX_OPEN, MAX_OPEN_BYTES, MOST, OPEN_TTL_MS, PART } from "./limits.ts"
-import { TooBig, upload } from "./media.ts"
+import { ATTACHMENT_MAX_BYTES, MAX_OPEN, MAX_OPEN_BYTES, MOST, OPEN_TTL_MS, PART } from "./limits.ts"
+import { finishAttachment, TooBig } from "./media.ts"
 import { recorded } from "./voice.ts"
 import { speech } from "./speech.ts"
-import { automationPaused, get, home } from "./store.ts"
+import { automationPaused, confirmWrite, get, home, newId } from "./store.ts"
 import { deferVoiceSTT, type VoiceMedia } from "./voice-intent.ts"
 
 export type Uploaded = VoiceMedia & { text?: string }
@@ -34,6 +34,7 @@ type Meta = {
   voiceMode?: "audio"
   created: number
   updated: number
+  mediaId?: string
   done?: Uploaded
 }
 
@@ -138,8 +139,12 @@ export async function sweep(dir = DEFAULT_DIR, now = Date.now(), ttl = OPEN_TTL_
       try { updated = (await stat(full)).mtimeMs } catch { continue }
     }
     if (now - updated > ttl) {
-      await removeUpload(dir, key)
-      removed++
+      await withLock(`${dir}\0${key}`, async () => {
+        const current = await loadMeta(dir, key)
+        if (current && now - current.updated <= ttl) return
+        await removeUpload(dir, key)
+        removed++
+      })
     }
   }
   for (const name of names) {
@@ -186,26 +191,31 @@ function checkTarget(me: Me, project: string | undefined): Response | undefined 
 }
 
 async function openUsage(dir: string, by: string, now: number): Promise<{ count: number; bytes: number }> {
-  let names: string[]
-  try {
-    names = await readdir(dir)
-  } catch {
-    return { count: 0, bytes: 0 }
-  }
+  const names = await readdir(dir)
   let count = 0
   let bytes = 0
   for (const name of names) {
-    if (!name.endsWith(".json") || name.startsWith("once_")) continue
+    if (!name.endsWith(".json")) continue
+    let m: Meta
     try {
-      const m = JSON.parse(await readFile(join(dir, name), "utf8")) as Meta
-      if (m.by !== by || m.done) continue
-      if (now - m.updated > OPEN_TTL_MS) {
-        await removeUpload(dir, m.key)
-        continue
-      }
-      count++
-      bytes += m.size
-    } catch {}
+      m = JSON.parse(await readFile(join(dir, name), "utf8")) as Meta
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") continue
+      throw e
+    }
+    if (m.by !== by || m.done) continue
+    if (now - m.updated > OPEN_TTL_MS) {
+      const key = name.slice(0, -5)
+      const active = await withLock(`${dir}\0${key}`, async () => {
+        const current = await loadMeta(dir, key)
+        if (current && now - current.updated <= OPEN_TTL_MS) return !current.done
+        await removeUpload(dir, key)
+        return false
+      })
+      if (!active) continue
+    }
+    count++
+    bytes += m.size
   }
   return { count, bytes }
 }
@@ -219,35 +229,25 @@ function replay(file: Uploaded): Uploaded {
   return { ...file, skipVoiceSTT: true, text: undefined, words: undefined, hearing: undefined, hearingParts: undefined }
 }
 
-/** Streams a finished part file into src/media.ts's upload() without loading it into memory, then transcribes audio. */
+/** The same id survives a restart between publishing the document and saving the receipt. */
 async function storeFromFile(
   filePath: string,
-  meta: Pick<Meta, "name" | "type" | "size" | "by" | "project" | "voiceMode">,
+  meta: Pick<Meta, "name" | "type" | "size" | "by" | "project" | "voiceMode" | "mediaId">,
   me: Me,
 ): Promise<Uploaded> {
-  const req = new Request("http://local/media", {
-    method: "POST",
-    headers: {
-      "content-type": meta.type || "application/octet-stream",
-      "content-length": String(meta.size),
-    },
-    body: Bun.file(filePath).stream(),
-  })
-  const file = await upload(req, { name: meta.name, by: meta.by, project: meta.project, voiceMode: meta.voiceMode })
-  if (!speech() || !file.type.startsWith("audio/")) return file
-  return recorded(file, me, meta.project, meta.voiceMode ?? null)
+  const { name, by, project, voiceMode } = meta
+  const file = await finishAttachment(meta.mediaId ?? newId(), filePath, meta.size, meta.type, { name, by, project, voiceMode })
+  const stored = file.size <= MOST && file.type.startsWith("audio/") && speech()
+    ? await recorded(file, me, project, voiceMode ?? null) : file
+  await confirmWrite("media", file.id)
+  if (!get("media", file.id)) throw new Error("The file could not be stored. Try again.")
+  return stored
 }
 
-function storeErrorResponse(e: unknown): { response: Response; permanent: boolean } {
-  if (e instanceof TooBig) return { response: wrong(413, e.message), permanent: true }
-  if (e instanceof Error && e.constructor === Error) {
-    if (e.message === "The file could not be stored. Try again.") {
-      return { response: wrong(503, e.message, undefined, 2), permanent: false }
-    }
-    return { response: wrong(400, e.message), permanent: true }
-  }
+function storeErrorResponse(e: unknown): Response {
+  if (e instanceof TooBig) return wrong(413, e.message)
   console.error(e)
-  return { response: wrong(500, "That did not work."), permanent: false }
+  return wrong(503, "The file could not be stored. Try again.", undefined, 2)
 }
 
 function parseContentLength(r: Request): number | undefined | null {
@@ -338,7 +338,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
     const size = Number(rawSize)
     if (!Number.isSafeInteger(size)) return wrong(400, "Give the size of the file.")
     if (size === 0) return wrong(400, "That file is empty.")
-    if (size > MOST) return wrong(413, "A file may be at most 50 MB.")
+    if (size > ATTACHMENT_MAX_BYTES) return wrong(413, new TooBig(ATTACHMENT_MAX_BYTES).message)
 
     const name = q.get("name") ?? "file"
     const type = (q.get("type") ?? r.headers.get("content-type") ?? "application/octet-stream").slice(0, 200)
@@ -393,7 +393,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
           }
           return Response.json(stored)
         } catch (e) {
-          return storeErrorResponse(e).response
+          return storeErrorResponse(e)
         } finally {
           await rm(pPath, { force: true }).catch(() => {})
         }
@@ -412,7 +412,7 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
       const ts = now()
       const usage = await openUsage(dir, me.id, ts)
       if (usage.count >= MAX_OPEN || usage.bytes + size > MAX_OPEN_BYTES) {
-        return wrong(429, "Too many uploads are still open. Wait for them to finish or cancel one.", undefined, 5)
+        return wrong(429, "Too many uploads are still open. Wait for them to finish or cancel one.", { code: "open_limit" }, 5)
       }
 
       const key = newKey()
@@ -584,6 +584,10 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
       if (diskSize > meta.size) await truncate(pPath, meta.size)
 
       try {
+        if (!meta.mediaId) {
+          meta.mediaId = newId()
+          await saveMeta(dir, meta)
+        }
         const stored = await storeFromFile(pPath, meta, me)
         meta.done = stored
         meta.updated = now()
@@ -591,9 +595,8 @@ export async function parts(r: Request, me: Me, opts: PartsOptions = {}): Promis
         await rm(pPath, { force: true }).catch(() => {})
         return Response.json(stored)
       } catch (e) {
-        const { response, permanent } = storeErrorResponse(e)
-        if (permanent) await removeUpload(dir, key)
-        return response
+        // Storage or receipt failures leave the full part and its reserved id available for retry.
+        return storeErrorResponse(e)
       }
     })
   }

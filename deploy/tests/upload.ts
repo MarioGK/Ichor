@@ -18,8 +18,8 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import * as access from "../../src/access.ts"
 import type { Me } from "../../src/auth.ts"
-import { MAX_OPEN, MAX_OPEN_BYTES, MOST as LIMIT_MOST, OPEN_TTL_MS, PART } from "../../src/limits.ts"
-import { MOST as MEDIA_MOST, read as readMedia, serve, TooBig, upload as oldUpload } from "../../src/media.ts"
+import { ATTACHMENT_MAX_BYTES, MAX_OPEN, MAX_OPEN_BYTES, MOST as LIMIT_MOST, OPEN_TTL_MS, PART } from "../../src/limits.ts"
+import { MOST as MEDIA_MOST, read as readMedia, serve, upload as oldUpload } from "../../src/media.ts"
 import { parts, sweep } from "../../src/parts.ts"
 import { all, home, newId, save, savePeople } from "../../src/store.ts"
 import { active, send, UploadError } from "../../src/web/upload.ts"
@@ -210,12 +210,12 @@ const upDir = join(home, "media", "up")
 // 2b. Too large and empty refused at begin with exact known sentences
 {
   const bigRes = await parts(
-    req(`/media/up?name=huge.mp4&size=${LIMIT_MOST + 1}&type=video/mp4&project=${project.id}`, "POST"),
+    req(`/media/up?name=huge.mp4&size=${ATTACHMENT_MAX_BYTES + 1}&type=video/mp4&project=${project.id}`, "POST"),
     owner,
   )
-  need(bigRes.status === 413, `expected 413 for >50MB, got ${bigRes.status}`)
+  need(bigRes.status === 413, `expected 413 for >500MB, got ${bigRes.status}`)
   const bigBody = (await bigRes.json()) as { wrong: string }
-  need(bigBody.wrong === new TooBig().message, `unexpected too-big sentence: ${bigBody.wrong}`)
+  need(bigBody.wrong === "A file may be at most 500 MB.", `unexpected too-big sentence: ${bigBody.wrong}`)
 
   const emptyRes = await parts(
     req(`/media/up?name=empty.txt&size=0&type=text/plain&project=${project.id}`, "POST"),
@@ -379,6 +379,7 @@ const upDir = join(home, "media", "up")
   }
   const eleventh = await parts(req(`/media/up?name=f11.png&size=100&type=image/png&project=${memberProj.id}`, "POST"), brakeGuest)
   need(eleventh.status === 429, `11th file for guest expected 429, got ${eleventh.status}`)
+  need((await eleventh.json() as { code?: string }).code !== "open_limit", "rate limit confused with quota")
   for (const k of tempKeys) await parts(req(`/media/up/${k}`, "DELETE"), brakeGuest)
 }
 
@@ -646,11 +647,9 @@ function oldXhrUpload(blob: Blob, name: string, project: string): Promise<{ id: 
     const blob = new Blob([bytes], { type })
     return await runUpload(blob, target, opts)
   },
-  async uploadHuge(mb: number, type: string, name: string, target: any) {
-    const oneMb = new Uint8Array(1024 * 1024)
-    const partsArr = Array.from({ length: mb }, () => oneMb)
-    const blob = new Blob(partsArr, { type })
-    return await runUpload(blob, { ...target, name })
+  async uploadHuge(size: number, type: string, name: string, target: any) {
+    // Size rejection must precede reading the file or making any request.
+    return await runUpload({ size, type, slice() { throw new Error("read oversized file") } } as unknown as Blob, { ...target, name })
   },
   async uploadUnreadable(target: any) {
     // Simulate a mobile File whose backing data was revoked by the OS.
@@ -815,23 +814,23 @@ try {
     await page.goto(modServer.url)
     await page.waitFor("Boolean(window.__up)")
 
-    // 3a. Too large (130 MB) refused BEFORE a single request is made
+    // 3a. Too large (500 MiB + 1 byte) refused BEFORE a single request is made
     {
       resetFaults()
       const res = await page.eval<any>(
-        `window.__up.uploadHuge(130, "video/mp4", "clip.mp4", { project: ${JSON.stringify(project.id)} })`,
+        `window.__up.uploadHuge(524288001, "video/mp4", "clip.mp4", { project: ${JSON.stringify(project.id)} })`,
       )
-      need(!res.ok, "130 MB upload must fail")
+      need(!res.ok, "500 MiB + 1 byte upload must fail")
       need(faults.requests === 0, `expected 0 requests for oversized file, got ${faults.requests}`)
       need(
-        res.error.message === "This file is 130 MB. Ichor takes at most 50 MB. Shorten the video or send a smaller one.",
+        res.error.message.includes("500 MB"),
         `unexpected too-large message: ${res.error.message}`,
       )
       need(res.error.retry === false, "too-large failure must have retry: false")
       need(res.states.length === 1 && res.states[0].state === "failed" && res.states[0].retry === false, "failed state mismatch")
       need(res.activeAfter === false, "active() must be false after failure")
     }
-    console.log("OK browser: too large (130 MB) refused before any request")
+    console.log("OK browser: too large (500 MiB + 1 byte) refused before any request")
 
     // 3b. Progress (monotonic real bytes) + hash equality
     {
