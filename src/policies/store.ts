@@ -2,6 +2,7 @@
  * compete for the same next slot. No queued replacement can erase either. */
 import { isDeepStrictEqual as equal } from "node:util"
 import { parseRequest, validId } from "../admin/input.ts"
+import { assertObservedEpisode } from "./episodes.ts"
 import type { Change, Context } from "../capabilities/types.ts"
 import { MODEL_SPEC_RE, modelRouteAllowed } from "../model-list.ts"
 import { createPrivateOnce, privateTable } from "../private-store.ts"
@@ -32,7 +33,8 @@ function route(value: unknown) {
 
 export function validateTerms(input: unknown, project: string): PolicyTerms {
   const t = copy(input) as PolicyTerms
-  fields(t, "actions budget conditions cooldownMs durationMs maxActions project")
+  fields(t, "actions budget conditions cooldownMs durationMs maxActions project" +
+    (t?.recoveryMs === undefined ? "" : " recoveryMs"))
   check(validId(project) && t.project === project)
   quantity(t.maxActions, 1000)
   fields(t.budget, "changes usdCents")
@@ -40,22 +42,30 @@ export function validateTerms(input: unknown, project: string): PolicyTerms {
   check(t.budget.usdCents === 0)
   quantity(t.durationMs, 365 * day)
   quantity(t.cooldownMs, 365 * day)
-  check(Array.isArray(t.conditions) && t.conditions.length === 2)
+  if (t.recoveryMs !== undefined) quantity(t.recoveryMs, 365 * day)
+  check(Array.isArray(t.actions) && t.actions.length > 0 && t.actions.length <= 20)
+  const fallback = t.actions[0]?.id === "setting.god.models.fallback"
+  check(Array.isArray(t.conditions) && t.conditions.length === (fallback ? 1 : 2))
   const quota = t.conditions.find(c => c?.kind === "partyQuotaExhausted")
   const available = t.conditions.find(c => c?.kind === "replacementAvailable")
-  check(quota && available)
+  check(quota)
   fields(quota, "kind sustainedMs")
-  fields(available, "kind")
   quantity(quota.sustainedMs, 30 * day)
-  check(Array.isArray(t.actions) && t.actions.length > 0 && t.actions.length <= 20)
   const seen = new Set<unknown>()
   for (const x of t.actions) {
     fields(x, x?.target === undefined ? "id value" : "id target value")
-    check(x.id === "setting.god.models.party" && (x.target === undefined || x.target === project))
+    check(x.target === undefined || x.target === project)
+    if (fallback) {
+      check(t.actions.length === 1 && x.value === "ask")
+      return { ...t, conditions: [quota] }
+    }
+    check(x.id === "setting.god.models.party")
     route(x.value)
     check(!seen.has(x.value))
     seen.add(x.value)
   }
+  check(available)
+  fields(available, "kind")
   return { ...t, conditions: [quota, available] }
 }
 
@@ -67,6 +77,7 @@ export type PolicyReservationInput = {
 export type Reservation = Readonly<{ policyId: string; token: string }>
 type Settlement = { result: PolicyResult; operationId?: string }
 type Row = {
+  workspaceSlot?: number
   actor: string; project: string; id: string; slot: number; nonce: string; at: number; revision: number
 } & (
   | { kind: "decision"; command: Decision; state: State }
@@ -80,7 +91,7 @@ const rows = privateTable<Row>(namespace)
 const slotKey = (id: string, slot: number) => id + "." + slot
 const hash = (x: unknown) => new Bun.CryptoHasher("sha256").update(JSON.stringify(x)).digest("hex")
 function scope(c: Context) {
-  check(c.audience === "private" && c.me.owner && !c.me.trying && validId(c.me.id) && c.project &&
+  check(c.audience === "private" && c.me.owner === true && !c.me.trying && !c.project?.archived && validId(c.me.id) && c.project &&
     validId(c.project.id) && (!c.quest || c.quest.project === c.project.id))
   return { actor: c.me.id, project: c.project.id }
 }
@@ -138,7 +149,7 @@ function decide(command: Decision, previous: PolicyView | undefined, at: number)
     case "revoke":
       return { ...inactive, revision: revision + 1, terms, status: command.action === "pause" ? "paused" : "revoked" }
     case "review":
-      check(status !== "active")
+      check(status !== "active" && equal(validateTerms(terms, command.project), terms))
       return { ...inactive, revision, terms, status: "reviewed", review: { id: crypto.randomUUID(), revision, terms, at } }
     case "authorize":
       check(status === "reviewed" && review && review.id === command.reviewId && review.revision === revision &&
@@ -148,28 +159,60 @@ function decide(command: Decision, previous: PolicyView | undefined, at: number)
 }
 
 function active(ledger: Ledger | undefined, revision: number, now: number) {
-  check(ledger && ledger.view.status === "active" && ledger.view.revision === revision &&
-    ledger.view.authorizedAt !== null && now >= ledger.view.authorizedAt && ledger.view.review)
-  return ledger.view.review.id
+  check(ledger && ledger.view.status === "active" && ledger.view.revision === revision)
+  const { review, terms, authorizedAt, expiresAt } = ledger.view
+  check(review && authorizedAt !== null && now >= authorizedAt && review.revision === revision && equal(review.terms, terms) &&
+    equal(validateTerms(terms, ledger.rows[0]!.project), terms) && expiresAt === authorizedAt + terms.durationMs)
+  exclusive(terms.project, ledger.view.id, now)
+  return review.id
 }
 
 function eligible(input: PolicyReservationInput, ledger: Ledger, now: number) {
-  const { view, entries } = ledger
+  const { view } = ledger
   const { occurrenceId, change, cost, evidence: e } = input
   fields(input, "change cost evidence occurrenceId policyId revision")
-  check(typeof occurrenceId === "string" && /^[\w.:/-]{1,200}$/.test(occurrenceId) &&
-    !entries.some(r => r.input.occurrenceId === occurrenceId))
+  check(typeof occurrenceId === "string" && /^[\w.:/-]{1,200}$/.test(occurrenceId))
   fields(cost, "changes usdCents")
   check(cost.changes === 1 && cost.usdCents === 0 && view.remaining.actions && view.remaining.changes &&
     now >= (view.nextAllowedAt ?? 0) && view.terms.actions.some(x => equal(x, change)))
-  fields(e, "exhaustedSince model observedAt replacement")
+  const party = change.id === "setting.god.models.party"
+  fields(e, "exhaustedSince model observedAt" + (party ? " replacement" : ""))
   route(e.model)
-  route(e.replacement)
+  if (party) {
+    route(e.replacement)
+    check(e.model !== e.replacement && e.replacement === change.value)
+  }
   quantity(e.observedAt, now, 0)
   quantity(e.exhaustedSince, e.observedAt, 0)
+  assertObservedEpisode(view.terms, occurrenceId, e.model)
   const quota = view.terms.conditions[0]
   check(quota?.kind === "partyQuotaExhausted" && e.observedAt - e.exhaustedSince >= quota.sustainedMs &&
-    now - e.observedAt <= 60_000 && e.model !== e.replacement && e.replacement === change.value)
+    now - e.observedAt <= 60_000 && e.observedAt >= view.authorizedAt!)
+}
+
+// Every non-draft event competes for the same next workspace slot, including
+// stops and settlements. Legacy events retain their policy-local keys.
+function workspace(project: string) {
+  const events = rows.all().filter(r => r.project === project)
+  const slots = events.filter(r => r.workspaceSlot !== undefined).sort((a, b) => a.workspaceSlot! - b.workspaceSlot!)
+  check(slots.every((r, i) => r.workspaceSlot === i))
+  return { events, next: slots.length }
+}
+
+function exclusive(project: string, id: string, now: number) {
+  const latest = new Map<string, Extract<Row, { kind: "decision" }>>()
+  for (const r of workspace(project).events) {
+    if (r.kind === "decision" && r.id !== id && (latest.get(r.id)?.slot ?? -1) < r.slot) latest.set(r.id, r)
+  }
+  for (const { state } of latest.values())
+    check(state.status !== "active" || state.expiresAt !== null && state.expiresAt <= now)
+}
+
+function availableEpisode(project: string, occurrenceId: string) {
+  const { events } = workspace(project)
+  const resolved = new Set(events.flatMap(r => r.kind === "settle" && r.outcome.result !== "uncertain" ? [r.token] : []))
+  for (const r of events) if (r.kind === "reserve")
+    check(resolved.has(r.nonce) && r.input.occurrenceId !== occurrenceId)
 }
 
 export function createPolicyStore(clock: () => number = Date.now) {
@@ -193,7 +236,12 @@ export function createPolicyStore(clock: () => number = Date.now) {
       if (!row) return
       let winner: Row
       try {
-        winner = await createPrivateOnce(namespace, slotKey(id, row.slot), row)
+        let key = slotKey(id, row.slot)
+        if (row.slot > 0) {
+          row.workspaceSlot = workspace(row.project).next
+          key = "workspace." + hash(row.project) + "." + row.workspaceSlot
+        }
+        winner = await createPrivateOnce(namespace, key, row)
       } catch { throw Error("Policy storage unavailable. Inspect history before continuing.") }
       if (winner.nonce === row.nonce) return row
       // Re-evaluate against the winning event, including a concurrent stop.
@@ -206,7 +254,10 @@ export function createPolicyStore(clock: () => number = Date.now) {
       const owner = scope(c)
       check(command.action === action && command.project === owner.project && validId(command.requestId))
       const keys = ["action", "project", "requestId"]
-      if (command.action !== "draft") keys.push("id", "revision")
+      if (command.action !== "draft") {
+        check(validId(command.id) && Number.isSafeInteger(command.revision) && command.revision > 0)
+        keys.push("id", "revision")
+      }
       if (command.action === "authorize") keys.push("reviewId")
       if (command.action === "draft" || command.action === "edit") {
         keys.push("terms")
@@ -221,6 +272,7 @@ export function createPolicyStore(clock: () => number = Date.now) {
           return null
         }
         const state = decide(command, ledger?.view, at)
+        if (command.action === "authorize") exclusive(owner.project, id, at)
         return { ...owner, id, at, slot: ledger?.rows.length ?? 0, nonce: crypto.randomUUID(),
           revision: state.revision, kind: "decision", command, state }
       })
@@ -235,6 +287,7 @@ export function createPolicyStore(clock: () => number = Date.now) {
     check(ledger && entry && !ledger.outcomes.has(entry.nonce) &&
       active(ledger, entry.revision, now) === entry.reviewId && now >= entry.at &&
       now - entry.input.evidence.observedAt <= 60_000)
+    assertObservedEpisode(ledger.view.terms, entry.input.occurrenceId, entry.input.evidence.model)
     return true
   }
   async function reserve(c: Context, raw: PolicyReservationInput): Promise<Reservation> {
@@ -244,6 +297,7 @@ export function createPolicyStore(clock: () => number = Date.now) {
     const reviewId = active(read(c, id, now), revision, now)
     const row = await append(c, id, (ledger, at) => {
       check(ledger && active(ledger, revision, at) === reviewId)
+      availableEpisode(ledger.view.terms.project, input.occurrenceId)
       eligible(input, ledger, at)
       return { ...scope(c), id, at, slot: ledger.rows.length, nonce: crypto.randomUUID(),
         revision, kind: "reserve", input, reviewId }

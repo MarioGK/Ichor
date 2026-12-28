@@ -59,7 +59,7 @@ export function checkEvidence(e: PolicyEvidence, project: string, target: unknow
   const now = Date.now(), proof = issued.get(e), p = get("project", project)
   requireAdmin(proof && proof.project === project && samples.get(project) === proof.sample &&
     p && !p.archived && documentRevision("project", project) === proof.sample.revision &&
-    e.model === p.models.party && e.replacement === target && e.observedAt <= now &&
+    e.model === p.models.party && typeof e.replacement === "string" && e.replacement === target && e.observedAt <= now &&
     now - e.observedAt <= freshnessMs && limitUntil(e.model, now) === proof.sample.until &&
     available(p, e.replacement, now))
   const condition = terms.conditions.find(c => c.kind === "partyQuotaExhausted")
