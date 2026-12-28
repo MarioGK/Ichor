@@ -3,14 +3,72 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { formatDeadline, resolveDeadline } from "../../../quest-deadline.ts"
 import { isOwner } from "../../../rights.ts"
 import type { Quest, User } from "../../../types.ts"
+import { validZone } from "../../../when.ts"
+import { Icon } from "../../icons.tsx"
 import { useKeptText } from "../../kept-text.ts"
 import { over } from "../../ui.tsx"
 import { Button, Field, Glyph, Sheet, Tag } from "../kit.tsx"
 import { useQuestDeadlineSave, type QuestDeadlineValue } from "./deadline-save.ts"
 
+export type QuestDeadlineAlert = {
+  rev: number
+  episode: number
+  late: boolean
+  forecastAt?: number
+  dependencyN?: number
+  warnedAt?: number
+}
+
 type QuestWithDeadline = Quest & {
   deadline?: QuestDeadlineValue | null
   deadlineRev?: number
+  deadlineAlert?: QuestDeadlineAlert
+}
+
+const MIN_CLOCK = Date.parse("0001-01-01T00:00Z")
+const MAX_CLOCK = Date.UTC(10000, 0)
+
+function isValidForecastAt(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= MIN_CLOCK && value < MAX_CLOCK
+}
+
+export function visibleDeadlineMiss(
+  q: QuestWithDeadline,
+  { canSee, locked, readOnly }: { canSee: boolean; locked?: boolean; readOnly?: boolean },
+): {
+  rev: number
+  episode?: number
+  forecastAt: number
+  formattedForecast: string
+  dependencyN?: number
+} | undefined {
+  if (!canSee || locked || readOnly || over(q)) return undefined
+  const saved = q.deadline ?? undefined
+  const savedRev = q.deadlineRev ?? 0
+  if (!saved || typeof saved.zone !== "string" || !validZone(saved.zone)) return undefined
+  const alert = q.deadlineAlert
+  if (!alert || typeof alert !== "object") return undefined
+  if (typeof alert.rev !== "number" || !Number.isFinite(alert.rev) || alert.rev !== savedRev) return undefined
+  if (alert.late !== true) return undefined
+  if (!isValidForecastAt(alert.forecastAt)) return undefined
+  let formattedForecast: string
+  try {
+    formattedForecast = formatDeadline({ at: alert.forecastAt, zone: saved.zone })
+  } catch {
+    return undefined
+  }
+  const dependencyN =
+    typeof alert.dependencyN === "number" && Number.isInteger(alert.dependencyN) && alert.dependencyN > 0
+      ? alert.dependencyN
+      : undefined
+  const episode = typeof alert.episode === "number" && Number.isFinite(alert.episode) ? alert.episode : undefined
+  return {
+    rev: alert.rev,
+    episode,
+    forecastAt: alert.forecastAt,
+    formattedForecast,
+    dependencyN,
+  }
 }
 
 type DraftMeta = {
@@ -101,6 +159,7 @@ export function QuestDeadline({
   if (!canEdit && !saved) return null
 
   const formattedSaved = saved ? formatDeadline(saved) : undefined
+  const missWarning = visibleDeadlineMiss(q, { canSee, locked, readOnly })
   const activeZone = meta?.zone ?? saved?.zone ?? browserZone()
   const activeRefNow = meta?.refNow ?? now ?? Date.now()
   const openedRev = meta?.rev ?? savedRev
@@ -199,6 +258,23 @@ export function QuestDeadline({
         >
           {formattedSaved ? "Edit deadline" : "Set deadline"}
         </Button>
+      )}
+
+      {missWarning && (
+        <div
+          className="gq-deadline-miss"
+          data-deadline-miss=""
+          data-deadline-alert-rev={missWarning.rev}
+          data-deadline-alert-episode={missWarning.episode}
+          data-deadline-alert-dep={missWarning.dependencyN}
+        >
+          <Icon name="alert" size={14} className="gq-deadline-miss-icon" />
+          <span className="gq-deadline-miss-text">
+            <strong className="gq-deadline-miss-label">Past deadline:</strong>{" "}
+            forecast {missWarning.formattedForecast}
+            {missWarning.dependencyN !== undefined ? ` (delayed by quest #${missWarning.dependencyN})` : null}
+          </span>
+        </div>
       )}
 
       {canEdit && (
