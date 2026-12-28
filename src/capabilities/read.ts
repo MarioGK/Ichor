@@ -10,9 +10,11 @@ export { authorized, context } from "./access.ts"
 function describe(c: Context, e: Entry, target?: string) {
   const { id, title, description, scope, risk, reversibility, choices, consequences, policyEligible } = e
   const setting = e.sources.find(s => s.kind === "setting")
+  const project = encodeURIComponent(c.project?.id ?? "")
+  const quest = encodeURIComponent(c.quest?.id ?? (scope === "quest" ? target : undefined) ?? "")
   const link = setting ? "#" + addressOf(setting.place, c.project?.id, setting.tab, setting.item)
-    : e.link.replaceAll("{project}", encodeURIComponent(c.project?.id ?? ""))
-      .replaceAll("{quest}", encodeURIComponent(c.quest?.id ?? (scope === "quest" ? target : undefined) ?? ""))
+    : e.link.replaceAll("{project}", project).replaceAll(":workspace", project)
+      .replaceAll("{quest}", quest).replaceAll(":quest", quest)
   const appliesTo = scope === "workspace" ? c.project?.id : scope === "quest" ? c.quest?.id ?? target
     : scope === "server" ? target ?? "visible servers" : scope
   return { id, title, description, scope, appliesTo, risk, reversibility, choices: structuredClone(choices),

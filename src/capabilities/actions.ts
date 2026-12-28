@@ -1,7 +1,7 @@
 import { projectRole } from "../access.ts"
 import { allow } from "../allow.ts"
 import { checkAngelModels } from "../angel-model.ts"
-import { live } from "../auth.ts"
+import { live, sha } from "../auth.ts"
 import { isOwnerNote } from "../decide.ts"
 import { restOf } from "../engine/cut.ts"
 import { decisionActor } from "../engine/decision-actor.ts"
@@ -24,7 +24,7 @@ import { checkQuestChat, view } from "../shared.ts"
 import type { ActionWhat } from "../status.ts"
 import { all, get } from "../store.ts"
 import { isCaseStillActive } from "../stuck/reasons.ts"
-import type { Project } from "../types.ts"
+import type { Project, Quest } from "../types.ts"
 import { madeOf } from "../undo-train.ts"
 import type { Audience, Change, Context, Entry, Exclusion, Observation, Scope, Source, Validation } from "./types.ts"
 
@@ -53,6 +53,14 @@ const stale = "The reviewed quest changed. Open it again."
 const unavailable = "This step is unavailable at the current stage."
 const protectedStep = "Use the current control in Ichor to review and confirm this step."
 
+// The public projection omits titles, goals and other fields used by questConfirmation.
+// Keep a fingerprint of the viewer's original revision outside the serialized context.
+const revisions = new WeakMap<Context, string>()
+export function captureQuestRevision(c: Context, q: Quest, p: Project) {
+  const shown = view(c.me, "quest", q)
+  if (shown) revisions.set(c, sha(questConfirmation(shown, p)))
+}
+
 // Evaluate the same documents the order would see, without dispatching an order.
 // The captured view is a concurrency check only. Never return it as evidence.
 function questGate(id: string, q: Kept, p: Project, c: Context, move?: ActionWhat): string | undefined {
@@ -62,7 +70,9 @@ function questGate(id: string, q: Kept, p: Project, c: Context, move?: ActionWha
     if (move) allow(c.me, "quest", { id: q.id, what: move })
     if (id === "answer") allow(c.me, "answer", { quest: q.id })
   }
-  if (!c.quest || !c.project || questConfirmation(c.quest, c.project) !== questConfirmation(shown, p)) return stale
+  if (!c.quest || !c.project) return stale
+  const revision = revisions.get(c) ?? sha(questConfirmation(c.quest, c.project))
+  if (revision !== sha(questConfirmation(shown, p))) return stale
   if (staging(q)) return "Wait for the complete plan to be saved."
   const s = q.state, u = q.undo
   const delivered = s === "delivered" && !q.report && !!q.commit

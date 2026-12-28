@@ -8,6 +8,7 @@ import { speech } from "../speech.ts"
 import { worker } from "../server-role.ts"
 import { all, get, state } from "../store.ts"
 import type { Project, Quest } from "../types.ts"
+import { captureQuestRevision } from "./actions.ts"
 import { registry } from "./registry.ts"
 import { settingSource } from "./settings.generated.ts"
 import type { Context, Entry } from "./types.ts"
@@ -103,13 +104,15 @@ function snapshot(a: Access): Context {
   // evidence only on first use by an authorized adapter.
   const base = structuredClone({ me: { ...actor, owner }, project, quest, audience, now: Date.now() })
   let data: Context["snapshot"] | undefined
-  return { ...base, get snapshot() {
+  const result: Context = { ...base, get snapshot() {
     if (!data) {
       const fresh = resolve({ me: actor, project: p?.id, quest: q?.id, audience })
       data = freeze(structuredClone(evidence(fresh)))
     }
     return data
   } }
+  if (q && p) captureQuestRevision(result, q, p)
+  return result
 }
 
 function freeze<T>(value: T): T {
