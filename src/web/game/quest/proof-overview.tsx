@@ -34,7 +34,7 @@ export function ProofOverview({ quest, project, tasks, headingRef, onQuest, cite
     : verified ? "All checks proven"
     : review ? "The Angel is reviewing"
     : counts.pending ? "Checks pending"
-    : counts.pictures ? "Picture evidence available"
+    : counts.pictures && !counts.unproven ? "Picture evidence available"
     : "Proof incomplete"
   const change = (quest.notice || quest.customers || quest.built) && snippet(noticeOf(quest).customers, 240)
   const rowCite = questCiteAttr(quest, {
