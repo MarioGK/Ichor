@@ -3,7 +3,8 @@
  * Runs with: bun deploy/tests/quest-template-input.ts
  */
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { spyOn } from "bun:test"
 import { createElement } from "react"
@@ -343,3 +344,58 @@ const cssSrc = readFileSync(join(root, "src/web/game/brainstorm.css"), "utf8") +
 assert.ok(!/prefers-color-scheme\s*:\s*light/i.test(cssSrc), "dark-only CSS")
 
 console.log("ok: quest template input checks passed")
+
+// Run on the joined checkout and again on the Angel's host, since proof workers
+// discard their private HOME. Both revisions use the same delivered SDK fixture.
+if (process.argv.includes("--shots")) {
+  const fixture = "deploy/tests/quest-template-page.ts"
+  const base = (await Bun.$`git merge-base origin/main HEAD`.cwd(root).text()).trim()
+  const parent = join(homedir(), "ichor/shots")
+  mkdirSync(parent, { recursive: true })
+  const dir = mkdtempSync(join(parent, "quest-template-"))
+  const old = mkdtempSync(join(tmpdir(), "quest-template-base-"))
+  try {
+    console.log("Before", base)
+    await Bun.$`git archive ${base} | tar -x -C ${old}`.cwd(root)
+    copyFileSync(join(root, fixture), join(old, fixture))
+    symlinkSync(join(root, "node_modules"), join(old, "node_modules"), "dir")
+    await Bun.$`ICHOR_TEMPLATE_SHOTS=${dir} bun ${fixture} --baseline`.cwd(old)
+  } finally {
+    rmSync(old, { recursive: true, force: true })
+  }
+  console.log("After", (await Bun.$`git rev-parse HEAD`.cwd(root).text()).trim())
+  await Bun.$`ICHOR_TEMPLATE_SHOTS=${dir} bun ${fixture}`.cwd(root)
+
+  const { startBrowser } = await import("../page.ts")
+  const browser = await startBrowser()
+  try {
+    const page = await browser.newPage()
+    for (const width of [360, 390, 1440]) {
+      const height = width === 360 ? 740 : 844
+      const files = ["before", "delivered", "copy", "recovered"].map(step => join(dir, width + "-" + step + ".png"))
+      const urls = files.map(file => "data:image/png;base64," + readFileSync(file).toString("base64"))
+      const counts = await page.eval<number[]>(`(async () => {
+        const canvas = document.createElement("canvas")
+        canvas.width = ${width}
+        canvas.height = ${height}
+        const ctx = canvas.getContext("2d", { willReadFrequently: true })
+        let before
+        const counts = []
+        for (const url of ${JSON.stringify(urls)}) {
+          const image = new Image()
+          image.src = url
+          await image.decode()
+          if (image.naturalWidth !== canvas.width || image.naturalHeight !== canvas.height) throw Error("Wrong capture size")
+          ctx.drawImage(image, 0, 0)
+          const pixels = new Uint32Array(ctx.getImageData(0, 0, canvas.width, canvas.height).data.buffer)
+          if (!pixels.some(pixel => pixel !== pixels[0])) throw Error("Blank capture")
+          if (before) counts.push(pixels.reduce((n, pixel, i) => n + Number(pixel !== before[i]), 0))
+          else before = pixels
+        }
+        return counts
+      })()`)
+      console.log(width + "px changed pixels vs before (delivered, copy, recovered)", counts, files)
+      assert.ok(counts.every(count => count > 0), "Unchanged SDK capture at " + width + "px")
+    }
+  } finally { await browser.close() }
+}
