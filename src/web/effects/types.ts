@@ -57,6 +57,8 @@ export type MomentDetail = {
   stateExplanation?: string
   /** No scene or sound belongs to this transition. */
   captionOnly?: boolean
+  /** God chat queued the words before the scene loaded or found its card. */
+  captionQueued?: boolean
   questId?: string
   project?: string
   questN?: number

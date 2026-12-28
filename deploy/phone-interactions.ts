@@ -153,9 +153,33 @@ export async function interactions(opts: Options, route: string, audit: Audit) {
           ["write-return", "Back"],
         ] as const) {
           state = name
+          // The preceding audit scrolls every control into view. Start the resize
+          // in follow mode through the same hit-tested button a reader uses.
+          const checkFollow = name === "write-multiline" && page.engine === "chromium"
+          if (checkFollow) {
+            await page.eval(`document.querySelector(".gchat .chat").scrollTop = 0`)
+            await click(page, ".gchat button.fresh", "To the end")
+            await page.waitFor(`(() => {
+              const chat = document.querySelector(".gchat .chat")
+              return chat.scrollHeight - chat.clientHeight - chat.scrollTop <= 2 && !document.querySelector(".gchat button.fresh")
+            })()`, "returned to chat end", 4000)
+            await retained(page, write, "One line")
+          }
           await input(page, write, text)
-          const size = await page.eval<number>("document.activeElement.getBoundingClientRect().height")
           const expected = name === "write-multiline" ? Math.max(96, reduced * .34) : 44
+          if (checkFollow) {
+            await page.eval("window.__phoneLayout = null")
+            await page.waitFor(`(() => {
+              const chat = document.querySelector(".gchat .chat")
+              const field = document.querySelector(".write textarea").getBoundingClientRect()
+              const previous = window.__phoneLayout
+              window.__phoneLayout = JSON.stringify([chat.scrollTop, chat.scrollHeight, chat.clientHeight, field])
+              return previous === window.__phoneLayout && Math.abs(field.height - ${expected}) <= 1 &&
+                chat.scrollHeight - chat.clientHeight - chat.scrollTop <= 2 && !document.querySelector(".gchat button.fresh")
+            })()`, "stable multiline composer following chat end", 4000)
+            await retained(page, write, text)
+          }
+          const size = await page.eval<number>("document.activeElement.getBoundingClientRect().height")
           if (Math.abs(size - expected) > 1) throw Error(`${name} height ${size}px, expected ${expected}px`)
           await inspect(name)
         }

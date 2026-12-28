@@ -6,7 +6,7 @@ import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effec
 import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { soundEligible, audioState, noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
-import { captionMoment, mountCaptions } from "./effects/caption-queue.ts"
+import { captionMoment, mountCaptions, queueGodCaption } from "./effects/caption-queue.ts"
 import { captureChatDeparture } from "./effects/impact-departure.ts"
 import { parseRoute } from "./routes.ts"
 import { where } from "./where.ts"
@@ -155,6 +155,8 @@ export function triggerMoment(m: MomentDetail) {
     return
   }
   if (m.captionOnly) { captionMoment(m); return }
+  // Muting a live scene must not mark its queued chat caption as a missed result.
+  if (!m.captionQueued) m = queueGodCaption(m)
   if (!soundEligible()) m = { ...m, silent: true }
   if (stage) return stage.triggerMoment(m)
   if (prefs().strength !== "none") captureChatDeparture(m)
@@ -409,6 +411,7 @@ if (typeof document !== "undefined") {
 declare global {
   interface Window {
     __ichorEffects?: {
+      readonly stageReady: boolean
       status: Stage["engineStatus"]
       renderOffline: typeof renderOfflineSound
       renderOfflineMove: typeof renderOfflineMoveSound
@@ -420,6 +423,7 @@ declare global {
 }
 if (typeof window !== "undefined") {
   window.__ichorEffects = {
+    get stageReady() { return !!stage },
     status: () => stage?.engineStatus() ?? { playing: "", queued: 0, audio: audioState(), played: [] },
     renderOffline: renderOfflineSound,
     renderOfflineMove: renderOfflineMoveSound,

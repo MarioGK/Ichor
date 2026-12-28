@@ -1954,7 +1954,7 @@ async function runNonRouteChecks(opts: {
   }))
   await page.eval(`[...document.querySelectorAll(".sr-back button")].find(b => b.textContent.trim() === "Close")?.click()`)
   await page.waitFor('!document.querySelector(".sr-back")', "search closed before Share")
-  if (page.engine === "webkit") await page.waitFor("document.hasFocus()", "active Share document")
+  if (page.engine === "webkit") await page.waitFor("document.hasFocus() && !document.hidden", "active Share document")
 
   // WebKit has one non-route pass. Keep the same signed-in owner for both Share widths.
   const sizes = [{ width, height }]
