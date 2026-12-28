@@ -164,8 +164,9 @@ reads.length = 0
 slow = gate()
 holdBeta = gate()
 stop = watchCleanup(backlog, dispatchEnd)
-await until(() => reads.length >= 5, "initial quests and both hosts must overlap without an engine tick")
-assert.deepEqual(reads.slice().sort(), [alpha.id, beta.id, beta.id, beta.id, beta.id])
+await until(() => scans >= 4 && reads.includes(alpha.id) && reads.includes(beta.id),
+  "initial quests and both hosts must overlap without an engine tick")
+assert.deepEqual(reads.slice().sort(), [alpha.id, beta.id], "one shared preliminary list per host while both gates are held")
 assert.equal(scans, 4, "a fifth quest entered before a slot was free")
 holdBeta.resolve()
 holdBeta = undefined
