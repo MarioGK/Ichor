@@ -6,7 +6,8 @@ import type { AdminRequest } from "../src/admin-protocol.ts"
 import { capabilityFixture } from "./capability-fixture.ts"
 
 export type AdminFixture = Awaited<ReturnType<typeof adminFixture>>
-export type AdminCase = { id: string, run: (fixture: AdminFixture) => Promise<void> }
+export type DeviceObserver = (read: () => unknown, records: import("../src/admin/journal.ts").AdminRecord[]) => void
+export type AdminCase = { id: string, run: (fixture: AdminFixture, observe?: DeviceObserver) => Promise<void> }
 
 /** One fresh process per case. No engine clock, provider, server, or real login. */
 export async function adminFixture(id = "") {

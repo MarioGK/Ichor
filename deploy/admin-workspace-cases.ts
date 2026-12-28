@@ -183,6 +183,11 @@ export const workspaceCases: AdminCase[] = [
       await assert.rejects(writer.read(member, x))
       await (await change(x, read, opus))()
       assert.equal(read(), undefined)
+      // Clearing an override is also a forward request, with its own typed
+      // schema and receipt, even when the same null is valid in an inverse.
+      f.save("quest", { ...get("quest", quest.id)!, own: { [t]: opus } })
+      await (await change({ ...x, value: null }, read, undefined))()
+      assert.equal(read(), opus)
       f.save("quest", { ...get("quest", quest.id)!, state: "stopped" })
       await assert.rejects(writer.read(current(), x))
     } }
