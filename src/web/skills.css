@@ -36,7 +36,7 @@
 }
 
 .sk-back-phone {
-  display: none;
+  display: inline-flex;
 }
 
 .sk-page {
@@ -514,10 +514,6 @@
   .sk-head {
     max-height: none;
     padding-inline: var(--space-2);
-  }
-
-  .sk-back-phone {
-    display: inline-flex;
   }
 
   .sk-page {

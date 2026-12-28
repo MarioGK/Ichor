@@ -5,9 +5,10 @@ import { holds } from "./live.ts"
 import { Icon } from "./ui.tsx"
 import css from "./routine-create.css" with { type: "text" }
 
-export function RoutineCreateDialog({ open, close, projects, counts, connected }: {
+export function RoutineCreateDialog({ open, close, project, projects, counts, connected }: {
   open: boolean
   close: () => void
+  project?: string
   projects: readonly Project[]
   counts: ReadonlyMap<string, number>
   connected: boolean
@@ -53,7 +54,7 @@ export function RoutineCreateDialog({ open, close, projects, counts, connected }
       </button>
     </header>
     <div className="gk-sheet-body">
-      <HabitForm projects={projects} countsByProject={counts} connected={connected}
+      <HabitForm project={project} projects={projects} countsByProject={counts} connected={connected}
         onDone={close} />
     </div>
   </dialog>

@@ -3,6 +3,7 @@ import type { GatewayReport } from "../../skill-gateway.ts"
 import type { SkillRow, SkillsView } from "../../skills.ts"
 import type { SkillGroups } from "../skills.tsx"
 import { Icon } from "../icons.tsx"
+import { useUnfinished } from "../settings/unfinished.tsx"
 import { short } from "../ui.tsx"
 import { Button, Plate, Tabs } from "./kit.tsx"
 import { matchesTask, shelf, status, tools, type Tool } from "./skill-shelf.ts"
@@ -46,6 +47,7 @@ type Props = GatewayProps & {
   filter: string
   query: string
   onFilter?: (value: string) => void
+  backLabel: string
   onBack: () => void
   onLeave: () => void
   alerts: ReactNode
@@ -63,11 +65,11 @@ function revision(row: SkillRow) {
 
 export function SkillInventory(props: Props) {
   const { view, grouped, filter, query, onFilter, onLeave, onBack, alerts, detail, comparison, refresh } = props
-  const [tab, setTab] = useState("all")
-  const [picked, setPicked] = useState<Picked>()
-  const [folded, setFolded] = useState(false)
+  const [tab, setTab] = useUnfinished("tab", "all")
+  const [picked, setPicked] = useUnfinished<Picked | undefined>("picked", undefined)
+  const [folded, setFolded] = useUnfinished("folded", false)
   const [kept, setKept] = useState(new Set<string>())
-  const [comparing, setComparing] = useState(false)
+  const [comparing, setComparing] = useUnfinished("comparing", false)
   const [busy, transition] = useTransition()
   const page = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -125,7 +127,7 @@ export function SkillInventory(props: Props) {
     <style>{css}</style>
     <header className="sk-head">
       <div className="sk-head-left">
-        <Button size="sm" className="sk-back-phone" aria-label="Back to the menu"
+        <Button size="sm" className="sk-back-phone" aria-label={props.backLabel}
           icon={<Icon name="back" size={16} />} onClick={onBack}>{null}</Button>
         <h1 className="sk-head-title">Skills &amp; MCP</h1>
       </div>
@@ -220,7 +222,7 @@ export function SkillInventory(props: Props) {
         </div>
         {tab !== "mcp" && <>
           {refresh}
-          {rows.length > 0 && <details className="sk-fold si-compare" onToggle={e => setComparing(e.currentTarget.open)}>
+          {rows.length > 0 && <details className="sk-fold si-compare" open={comparing} onToggle={e => setComparing(e.currentTarget.open)}>
             <summary className="fold-sum"><Icon name="down" size={14} />Compare worker copies</summary>
             {comparing && comparison}
           </details>}
