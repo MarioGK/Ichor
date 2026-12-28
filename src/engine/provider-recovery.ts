@@ -12,9 +12,9 @@ import { record } from "./record.ts"
 import { over, sending } from "./threads.ts"
 import { taskWaits, updateQuestWait, wait } from "./waits.ts"
 import { blockedWait } from "./provider-wait.ts"
-import { reconcileWriter } from "./worker-ownership.ts"
+import { reconcileWriter, repairReceipt, type RecoveryClaim } from "./worker-ownership.ts"
 
-type Recovery = NonNullable<KeptTask["providerRecovery"]>
+type Recovery = RecoveryClaim
 const backoff = (attempts: number) => 15_000 * 2 ** Math.max(0, attempts - 1)
 const active = new Set<string>()
 
@@ -63,7 +63,15 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
   const queued = t.state === "waiting" && !!r.ended
   if (!queued && (t.state !== "running" || r.ended)) return
   if (old && (old.thread !== r.thread || old.started !== r.started ||
-      (old.server && old.server !== r.server) || (old.branch && old.branch !== r.branch))) return
+      (old.server && old.server !== r.server) || (old.branch && old.branch !== r.branch))) {
+    if (queued && t.failedRepair) wait(q, "A different recovery owns this repair. Check the saved worker assignment.", t.id)
+    return
+  }
+  if (queued && t.failedRepair && r.seenCount === 1 && !t.parked?.verifyTerminal && old && (!old.token || old.server !== r.server || old.branch !== r.branch ||
+      old.providerWhy || old.providerRetryAt || (old.saved && !repairReceipt(t)) || old.stop)) {
+    return void wait(q, old.stop ? "The previous worker stop was denied or unconfirmed. Keep its repair protected."
+      : "The saved worker claim does not match this failed repair.", t.id)
+  }
   const stalled = !queued && signal?.kind === "stalled" && signal.at >= r.started && signal.runCount > (r.seenCount ?? 0)
   const deadline = old?.retryAt ?? (!queued && old?.phase === "waiting" ? old.providerRetryAt : undefined)
   if (old && deadline && deadline > Date.now() && !(old.rolling && stalled)) return void wait(q, old.why, t.id)
@@ -78,6 +86,7 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
   active.add(t.id)
   try {
     const claim: Recovery = { attempts, phase: "checking", why: previousStop && old?.why || why, stop: previousStop,
+      ...(repairReceipt(t) && { failedRepair: repairReceipt(t), saved: old?.saved }),
       server: r.server, branch: r.branch, runId: old?.runId,
       providerWhy: previousStop ? old?.providerWhy : stalled ? why : old?.providerWhy,
       providerRetryAt: previousStop ? old?.providerRetryAt : stalled ? signal.retryAt : old?.providerRetryAt,
@@ -149,6 +158,19 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
     if (queued) {
       if (task.parked?.snapshot && task.parked.snapshot !== saved)
         return block("The saved worker edits changed. Checking the original checkout.")
+      if (report.failedRepair) {
+        // Reserve once per failed turn. Restarts after pickup reuse this same
+        // reservation. Pickup failures and proven-empty starts share the cap.
+        if (!claim.failedRepair) {
+          const used = task.workerRepairs?.count ?? 0
+          if (!Number.isSafeInteger(used) || used < 0 || used + attempts >= 3)
+            return block("Automatic recovery stopped after three attempts. Check the saved repair.")
+          claim.attempts++
+          claim.failedRepair = report.failedRepair
+        }
+        if (claim.failedRepair !== report.failedRepair || (claim.saved && claim.saved !== saved))
+          return block("The saved repair changed. Check its original turn.")
+      }
       task = store(task, { ...claim, saved, phase: "waiting", why: "" })
       if (await confirm() && owns()) return task
       return
