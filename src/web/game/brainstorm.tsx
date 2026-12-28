@@ -12,12 +12,31 @@ import { Icon, short } from "../ui.tsx"
 import { useVoice } from "../voice/take.ts"
 import { BeingArt } from "./art.tsx"
 import { AnswerHistory, PlanQuestion, PlanReview, ProjectPicker, type PlanComparison } from "./brainstorm-parts.tsx"
+import { ResumePlan } from "./brainstorm-resume.tsx"
 import { Button, Field, Sheet, Tag } from "./kit.tsx"
+import {
+  clearTemplateDraft,
+  MAX_PLAN_TEXT,
+  saveTemplateDraft,
+  seedTemplateDraft,
+  templateExceedsLimit,
+  templateIdRecoveryKey,
+  type PlanTemplate,
+} from "./quest-template.ts"
 import { planChanges } from "./plan-changes.ts"
 import css from "./brainstorm.css" with { type: "text" }
 
-type Props = { me: User; project?: string; close: () => void }
-type Request = Exclude<PlanRequest, { action: "list" | "reviewed" }>
+type Props = {
+  me: User
+  project?: string
+  resumeId?: string
+  template?: PlanTemplate
+  templateKey?: string
+  freshTemplate?: PlanTemplate
+  onUseFresh?: () => void
+  close: () => void
+}
+type Request = Exclude<PlanRequest, { action: "resume" | "list" | "reviewed" }>
 type AckFailure = { key: string; id: string; version: number; message: string; stale: boolean }
 const problem = (error: unknown) => error instanceof Error ? error.message : "Reopen the draft and try again."
 const isStaleError = (message: string) => /draft changed|reviewed plan changed|release rules changed|evidence changed/i.test(message)
@@ -32,19 +51,29 @@ function remember(key: string, value?: string) {
   try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key) } catch {}
 }
 
-export function Brainstorm({ me, project, close }: Props) {
+export function Brainstorm(props: Props) {
+  if (props.resumeId === undefined) return <Conversation {...props} />
+  return <ResumePlan {...props} resumeId={props.resumeId}>
+    {saved => <Conversation {...props} saved={saved} />}
+  </ResumePlan>
+}
+
+function Conversation({ me, project, template, templateKey, freshTemplate, onUseFresh, close, saved }: Props & { saved?: PlanDraft }) {
   const owner = me.role === "owner"
+  const isTemplate = !!template
   const { all, connected, hello } = useLiveSlice(s => ({ all: s.project, connected: s.state === "open", hello: s.hellos }))
   const projects = all.filter(p => !p.archived)
   const names = new Map(projects.map(p => [p.id, p.name]))
   const storage = (key: string) => JSON.stringify(["plan", me.id, key])
   const origin = storage("new " + (project ?? ""))
-  const [newId] = useState(() => remembered(origin) || makeId())
-  const [plan, setPlan] = useState<PlanDraft>()
+  const [newId] = useState(() => saved?.id ?? template?.id ?? (remembered(origin) || makeId()))
+  const recoveryKey = template ? (templateKey ?? templateIdRecoveryKey(me.id, project, template.id)) : undefined
+  const [plan, setPlan] = useState<PlanDraft | undefined>(saved)
   const [recent, setRecent] = useState<PlanDraft[]>([])
   const [selected, setSelected] = useState<string[]>(() => {
-    const saved = owner && remembered(storage("scope " + newId))
-    if (saved) return saved.split(",")
+    if (saved) return saved.projects
+    const scope = !isTemplate && owner && remembered(storage("scope " + newId))
+    if (scope) return scope.split(",")
     return project ? [project] : projects.length === 1 ? [projects[0]!.id] : []
   })
   const [beforeEdit, setBeforeEdit] = useState<string[]>()
@@ -56,7 +85,12 @@ export function Brainstorm({ me, project, close }: Props) {
   const [savedOpen, setSavedOpen] = useState(false)
   const [pageVisible, setPageVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden")
   const lock = useRef(false)
-  const mounted = useRef(true)
+  const seededIdRef = useRef<string | undefined>(undefined)
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const planRef = useRef<PlanDraft | undefined>(plan)
   planRef.current = plan
   const ackInFlight = useRef(false)
@@ -68,6 +102,7 @@ export function Brainstorm({ me, project, close }: Props) {
   const picker = useRef<HTMLInputElement>(null)
   const field = "plan " + (plan?.id ?? newId)
   const draft = usePlanInput(field)
+  const overLimit = templateExceedsLimit(draft.text)
   const take = useVoice(field, me.id)
   const recording = !!take && take.state !== "failed" && take.state !== "done"
   const latest = plan?.turns.at(-1)
@@ -103,23 +138,43 @@ export function Brainstorm({ me, project, close }: Props) {
   const resume = !plan && recent.find(d => d.id === newId)
 
   useEffect(() => {
-    mounted.current = true
     const onVisibility = () => setPageVisible(document.visibilityState !== "hidden")
     document.addEventListener("visibilitychange", onVisibility)
     return () => {
-      mounted.current = false
       document.removeEventListener("visibilitychange", onVisibility)
     }
   }, [])
 
+  const writeDraft = (text: string) => {
+    draft.write(text)
+    if (isTemplate && recoveryKey && !plan) {
+      saveTemplateDraft(recoveryKey, { id: newId, text, seeded: true, updated: Date.now() })
+    }
+  }
+
   useLayoutEffect(() => {
+    if (saved) return
+    if (isTemplate) {
+      if (!plan && recoveryKey && template && seededIdRef.current !== template.id) {
+        seededIdRef.current = template.id
+        seedTemplateDraft({
+          recoveryKey,
+          template,
+          currentText: draft.text,
+          hasFiles: draft.files.length > 0,
+          write: draft.write,
+        })
+      }
+      return
+    }
     remember(origin, newId)
     if (project) copyPlanInput("plan " + newId, project)
-  }, [project, newId, origin])
+  }, [isTemplate, plan, recoveryKey, template, project, newId, origin, saved])
 
   useEffect(() => {
+    if (isTemplate) return
     if (!plan && !editing && owner && remembered(origin) === newId) remember(storage("scope " + newId), selected.join(","))
-  }, [plan, editing, owner, origin, newId, selected])
+  }, [isTemplate, plan, editing, owner, origin, newId, selected])
 
   useLayoutEffect(() => {
     const body = top.current?.closest(".gk-sheet-body")
@@ -128,13 +183,13 @@ export function Brainstorm({ me, project, close }: Props) {
 
   useEffect(() => {
     let gone = false
-    if (connected) void planRequest({ action: "list" }).then(plans => {
+    if (connected && !saved && !isTemplate) void planRequest({ action: "list" }).then(plans => {
       if (!gone && mounted.current && useLiveStore.getState().me?.id === me.id) setRecent(plans)
     }, reason => {
       if (!gone && mounted.current && useLiveStore.getState().me?.id === me.id) setError(problem(reason))
     })
     return () => { gone = true }
-  }, [connected, hello, me.id])
+  }, [connected, hello, me.id, saved, isTemplate])
 
   function receive(next: PlanDraft, opts?: { preserveChoices?: boolean }) {
     const samePlan = planRef.current?.id === next.id
@@ -244,9 +299,13 @@ export function Brainstorm({ me, project, close }: Props) {
       const first = found.turns[0]
       const initial = !activePlan && found.id === newId
       if (initial) {
-        if (project && first) clearPlannedWish(project, first.text, first.media ?? [])
-        if (remembered(origin) === newId) remember(origin)
-        remember(storage("scope " + newId))
+        if (isTemplate) {
+          if (recoveryKey) clearTemplateDraft(recoveryKey, newId)
+        } else {
+          if (project && first) clearPlannedWish(project, first.text, first.media ?? [])
+          if (remembered(origin) === newId) remember(origin)
+          remember(storage("scope " + newId))
+        }
       }
       const sameWish = first && first.text === draft.text.trim() && (first.media?.length ?? 0) === draft.files.length &&
         draft.files.every((f, i) => f.ready && f.id === first.media?.[i])
@@ -272,7 +331,7 @@ export function Brainstorm({ me, project, close }: Props) {
   }
 
   function send(answer?: string) {
-    if (invalid || busy || resume || !active || !connected || recording || draft.files.some(f => !f.ready || !f.id)) return
+    if (invalid || busy || resume || !active || !connected || recording || overLimit || draft.files.some(f => !f.ready || !f.id)) return
     const text = answer ?? (draft.text.trim() || (changed ? "Update the plan for the selected projects. Keep my earlier decisions where they still apply." : ""))
     if (!text && !draft.files.length) return
     area.current?.blur()
@@ -284,10 +343,10 @@ export function Brainstorm({ me, project, close }: Props) {
   const activeAckError = canAckReview && ackError && ackError.key === reviewKey && !ackError.stale ? ackError : undefined
   const count = current?.briefs?.length ?? 0
   const phase = current?.phase
-  const inputLabel = plan ? "Your reply" : "Your wish"
+  const inputLabel = plan ? "Your reply" : isTemplate ? "Template draft" : "Your wish"
   const projectList = selected.map(id => names.get(id) ?? "Unavailable").join(", ")
   const controls = active && !plan?.busy
-  return <Sheet open title={title} subtitle={started ? "Quest progress" : plan?.starting ? "Starting your quests" : "Private draft · Only Start creates quests"}
+  return <Sheet open title={title} subtitle={started ? "Quest progress" : plan?.starting ? "Starting your quests" : isTemplate && !plan ? "Template draft · Nothing starts automatically" : "Private draft · Only Start creates quests"}
     onClose={close}
     footer={canStart && <div className="brain-start">
       {writing && <small>Send or clear your reply before starting.</small>}
@@ -298,7 +357,7 @@ export function Brainstorm({ me, project, close }: Props) {
       </Button>
     </div>}>
     <style>{css}</style>
-    <div className="brainstorm" ref={top} onMouseDown={e => e.stopPropagation()}>
+    <div className="brainstorm" data-template={isTemplate || undefined} ref={top} onMouseDown={e => e.stopPropagation()}>
       {!connected && <p role="status">Offline. Your words stay here until you reconnect.</p>}
       {error && <div className="brain-notice" role="alert">
         <span>{error}</span>
@@ -315,9 +374,15 @@ export function Brainstorm({ me, project, close }: Props) {
           Retry saving review
         </Button>
       </div>}
+      {!plan && freshTemplate && onUseFresh && <div className="brain-notice brain-template-fresh" role="status">
+        <span>Keeping your unsent template draft.</span>
+        <Button size="sm" disabled={pending || recording} onClick={onUseFresh}>Use fresh copy</Button>
+      </div>}
       {!plan && <div className="brain-intro">
         {!project && <BeingArt being="empress" level={20} theme="dark" size={48} />}
-        <p>{!project && "Pick projects for a Grand Quest. "}I’ll challenge the idea and suggest alternatives. You decide.</p>
+        <p>{isTemplate
+          ? "Edit this copy before you send it. Nothing is sent or started until you choose Brainstorm."
+          : <>{!project && "Pick projects for a Grand Quest. "}I’ll challenge the idea and suggest alternatives. You decide.</>}</p>
       </div>}
       {resume && <Button full kind="main" disabled={pending || !connected || recording}
         onClick={() => void request({ action: "get", id: newId })}>Resume saved wish</Button>}
@@ -374,14 +439,20 @@ export function Brainstorm({ me, project, close }: Props) {
           if (owner && !pending) draft.add(e.dataTransfer.files)
         }}>
         <Field label={inputLabel}>
-          <textarea ref={area} aria-label={inputLabel} rows={plan ? 2 : 3} maxLength={20000} disabled={pending} value={draft.text}
-            placeholder={plan ? "Answer, change direction or ask for research…" : "What would you like to achieve?"}
-            onChange={e => draft.write(e.currentTarget.value)} />
+          <textarea ref={area} aria-label={inputLabel} aria-invalid={overLimit || undefined}
+            rows={plan ? 2 : isTemplate ? 6 : 3}
+            {...(!isTemplate && !overLimit && { maxLength: MAX_PLAN_TEXT })}
+            disabled={pending} value={draft.text}
+            placeholder={plan ? "Answer, change direction or ask for research…" : isTemplate ? "Edit your draft before starting Plan first…" : "What would you like to achieve?"}
+            onChange={e => writeDraft(e.currentTarget.value)} />
         </Field>
+        {overLimit && <p className="brain-notice" role="alert">
+          This draft is {draft.text.length.toLocaleString()} characters. Shorten it to {MAX_PLAN_TEXT.toLocaleString()} or fewer before brainstorming. Nothing was cut.
+        </p>}
         <Tray files={draft.files} onDrop={draft.remove} onRetry={draft.retry} onAttachMarked={draft.mark} />
         {draft.notes.map(n => <p role="status" key={n}>{n}</p>)}
         {!!draft.files.length && <small>Quests receive the reviewed briefs. Files added in chat keep their workspace access.</small>}
-        <Dictation key={field} field={field} target={owner ? {} : { project: selected[0] }} value={draft.text} onChange={draft.write} textarea={area}
+        <Dictation key={field} field={field} target={owner ? {} : { project: selected[0] }} value={draft.text} onChange={writeDraft} textarea={area}
           around={button => <div className="brain-actions" onMouseDown={e => e.preventDefault()}>
           {owner && <>
             <input ref={picker} hidden type="file" multiple onChange={e => { if (e.target.files) draft.add(e.target.files); e.target.value = "" }} />
@@ -389,14 +460,14 @@ export function Brainstorm({ me, project, close }: Props) {
           </>}
           {button}
           <Button className="brain-send" kind={reviewing && !writing ? "quiet" : "main"} icon={<Icon name="send" />} loading={pending}
-            disabled={invalid || !!resume || !connected || recording || (!draft.text.trim() && !changed && !draft.files.length) || draft.files.some(f => !f.ready)} onClick={() => send()}>
+            disabled={invalid || !!resume || !connected || recording || overLimit || (!draft.text.trim() && !changed && !draft.files.length) || draft.files.some(f => !f.ready)} onClick={() => send()}>
             {!plan ? "Brainstorm" : changed ? "Update plan" : "Reply"}
           </Button>
         </div>} />
       </div>}
       {plan && <AnswerHistory turns={plan.turns} projects={projects} comparison={comparison} started={started}
         revise={reviewing && active && !editing && !changed && !busy && !writing
-          ? text => { draft.write(text); area.current?.focus() } : undefined} />}
+          ? text => { writeDraft(text); area.current?.focus() } : undefined} />}
       {plan && !started && <Button full onClick={close}>Save for later</Button>}
     </div>
   </Sheet>

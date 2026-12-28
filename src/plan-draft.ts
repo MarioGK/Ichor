@@ -40,7 +40,12 @@ export type PlanDraft = {
   starting?: boolean
   scopeKey?: string
 }
+export type PlanResume = { id: string; projects: string[]; question: string; updated: number }
+export type PlanResult<T extends PlanRequest> =
+  T extends { action: "resume" } ? PlanResume[] : T extends { action: "list" } ? PlanDraft[] : PlanDraft
+
 export type PlanRequest =
+  | { action: "resume" }
   | { action: "list" }
   | { action: "get"; id: string }
   | { action: "send"; id: string; version: number; projects: string[]; text: string; media?: string[] }

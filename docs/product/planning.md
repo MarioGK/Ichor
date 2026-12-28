@@ -10,6 +10,14 @@
 
 The [planner](../../src/web/game/brainstorm.tsx) keeps your draft private to your Ichor account. Ordinary **Send** still asks the workspace God to handle the wish immediately. No planning reply, including “start”, opens a quest, posts to chat or adds a to-do.
 
+## Plan the next SDK release
+
+Open the [last delivered SDK release](quests.md#reuse-a-delivered-quest) and choose **Use as template**. In the [private planner](../../src/web/game/brainstorm.tsx), change the version in the brief and edit **Proof required**. For example, replace “Install 2.3 in a clean project” with “Install 2.4 in a clean project and run the migration example.” Collect fresh evidence and obtain any approvals required for this release.
+
+Each copy has its own editable input. Your chat draft and other plans stay separate. If you close the planner before sending, reopen **Plan first** in the same workspace and look for your draft on the same device and account. Choosing **Use as template** again makes another copy. If the source is unavailable, check your connection and workspace access or open **Plan first** to write a new wish.
+
+Opening or editing the copy sends nothing. Tap **Brainstorm** when ready, then [review the proposed briefs and proof](#make-the-decisions). After sending, use **Saved plans** to resume. Only the author can [start the reviewed plan](#start-or-return-later) with **Start**. The usual plan and release approvals still apply.
+
 ## Make the decisions
 
 The [God](../../src/god/brainstorm-turn.ts) challenges the idea by default. Tap a suggestion, keep your original approach or write your own answer. You have the final say. Ask for more evidence or change direction at any point before Start. A decision can settle several doubts. At review, open **Revisit choices** and tap an alternative to draft a comparison request. Edit it or send it with **Reply**.
@@ -40,7 +48,9 @@ Look for added work, revised or dropped requirements and changes to each quest�
 
 ## Start or return later
 
-**Save for later** closes the planner. Reopen **Saved plans** from Grand God or a participating workspace to continue, even after a reload. Sent turns are saved on the server. Keep unsent input on the same device. If the God is unavailable, use **Try again** or send another reply. Losing membership hides the draft. Restore archived workspaces or update the selection before continuing.
+**Save for later** closes the planner. In **All Gods**, look beside a participating God for **Continue your plan**. It shows the latest unanswered question from your most recently updated draft awaiting a reply in that workspace. Tap the link to reopen that exact conversation with your earlier decisions. The server saves sent turns. An unsent reply stays with your account in the same browser on the same device.
+
+For another draft, a plan ready for review or recovery when the shortcut is missing, open **Plan first** in a participating workspace or **Grand God** as the global owner, then choose **Saved plans**. If the God is unavailable, use **Try again** or send another reply. Losing membership [hides the draft](access.md#private-plans). Restore archived workspaces or update the selection before continuing.
 
 Only the draft author can press **Start**. Send or clear outstanding edits first. Start approves only the revision you reviewed. If another tab updates the plan, the [server rejects the outdated Start](../../src/planning.ts) without launching quests. Tap **Refresh draft** or reopen the plan in the same browser on this device. Refreshing keeps your unsent reply and attachments. Read the latest changes and the full plan before starting again.
 
@@ -50,7 +60,9 @@ Open the saved plan again to see the delivery count, current status and short re
 
 ## Verify the flow
 
+- The [SDK template check](../../deploy/tests/quest-template-page.ts) covers editing and recovering a copy, keeping existing drafts and opening another copy without starting work.
 - [Directory checks](../../deploy/tests/gods-directory.ts) cover access to Grand God.
+- [Private return](../../deploy/tests/plan-resume-page.ts) checks the question, resumed conversation and unsent reply when switching accounts on one device.
 - [Phone and desktop](../../deploy/tests/planning-page.ts) exercise both entry points, a saved wish with no model available, reload and a three-quest launch across two workspaces.
 - In the [planning page fixture](../../deploy/tests/planning-page.ts), check that [PlanQuestion](../../src/web/game/brainstorm-parts.tsx) shows the question and supplied trade-off without scrolling at 360, 390 and 1440 px, even with a long explanation. Type a reply, expand and collapse **Reasoning** and **Sources**, and check that the text stays unsent and intact. Repeat with an older draft and check the consequences under each choice.
 - [Planning turns](../../deploy/tests/brainstorm-god.ts) check the [reply contract](../../src/plan-draft.ts) and [how Ichor reads the God’s replies](../../src/god/brainstorm-turn.ts), drive all five phases through a local provider fixture and change repository evidence before Start.
