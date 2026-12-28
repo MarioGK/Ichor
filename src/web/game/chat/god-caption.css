@@ -73,6 +73,11 @@
   background: var(--plate-2);
 }
 
+/* Keep floating details tall enough for 44px targets through the 0.94 entry scale. */
+.god-cap-slot > [data-effect-caption][data-god-caption="details"]:not([data-god-header]) {
+  min-height: calc(var(--tap) + var(--space-1) + 2px);
+}
+
 /* Option E side flag: flush right below header with icon, number and ×. */
 .god-cap-slot > [data-effect-caption][data-god-caption="flag"] {
   width: auto;
@@ -569,7 +574,15 @@
   cursor: pointer;
   flex: none;
   box-sizing: border-box;
+}
+
+.god-cap-dismiss > * {
   transition: transform var(--move-fast);
+}
+
+/* Keep native card and details dismiss buttons >= 44px through the 0.94 entry scale. */
+.god-cap-slot > [data-effect-caption]:is([data-god-caption="card"], [data-god-caption="details"]):not([data-god-header]) .god-cap-dismiss {
+  min-width: calc(var(--tap) + var(--space-1));
 }
 
 [data-god-caption="flag"] .god-cap-dismiss {
@@ -581,7 +594,7 @@
   color: var(--text);
 }
 
-.god-cap-dismiss:active {
+.god-cap-dismiss:active > * {
   transform: scale(0.95);
 }
 
