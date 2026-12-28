@@ -155,16 +155,6 @@ function hasPlaceholder(pane: Element | null): boolean {
   return false
 }
 
-function isSplitPaneSwitch(prevKey: string | undefined, nextKey: string, wide: boolean): "board" | "chat" | null {
-  if (!wide || !prevKey) return null
-  const from = parseWorkspaceKey(prevKey)
-  const to = parseWorkspaceKey(nextKey)
-  if (!from || !to || from.id !== to.id) return null
-  if (from.surface === "chat" && to.surface === "board") return "board"
-  if (from.surface === "board" && to.surface === "chat") return "chat"
-  return null
-}
-
 function isSettingsTabSwitch(prevKey: string | undefined, nextKey: string): boolean {
   if (!prevKey) return false
   if (prevKey.startsWith("settings") && nextKey.startsWith("settings") && prevKey !== nextKey && nextKey !== "settings:effects" && prevKey !== "settings:effects") {
@@ -192,13 +182,16 @@ export function resolveRouteContent(
   const main = root.querySelector<HTMLElement>(":scope > main") ?? root.querySelector<HTMLElement>("main")
   const aside = root.querySelector<HTMLElement>(":scope > aside") ?? root.querySelector<HTMLElement>("aside")
 
-  const splitSwitch = isSplitPaneSwitch(opts.prevKey, opts.key, opts.wide)
-  const boardTarget = splitSwitch === "board" || (!opts.wide && BOARD_ROUTES.has(opts.activeRoute) && !!aside && isVisibleElement(aside))
+  // The board also owns a return from quest detail or Inbox on wide screens.
+  if (BOARD_ROUTES.has(opts.activeRoute)) {
+    if (!aside || hasPlaceholder(aside)) return { content: null, pending: true }
+    const content = firstVisible(aside, [".gb-panel", ".gb-root"])
+    return { content, pending: !content }
+  }
 
-  if (boardTarget) {
-    if (!aside) return { content: null, pending: false }
-    if (hasPlaceholder(aside)) return { content: null, pending: true }
-    const content = firstVisible(aside, [".gb-panel", ".gb-root", ":scope > :not(.gk-later)"])
+  // The phone menu replaces main with the rail. Keep its header and footer still.
+  if (opts.activeRoute === "menu" && !main) {
+    const content = firstVisible(root, [".mn-rail .mn-scroll"])
     return { content, pending: !content }
   }
 
@@ -213,6 +206,9 @@ export function resolveRouteContent(
     case "workspace-agent":
     case "workspace-god":
       selectors = [":scope > :not(.gk-later)"]
+      break
+    case "settings-effects":
+      selectors = [".fx-page"]
       break
     case "settings":
     case "workspace-setup":
@@ -237,8 +233,10 @@ export function resolveRouteContent(
       break
     case "workspace-home":
     case "workspace-chat":
+      selectors = [".gchat-stream"]
+      break
     case "home":
-      selectors = [".gchat", ":scope > :not(.gk-later)"]
+      selectors = [".gchat-stream", ".wd-body", ":scope > :not(.gk-later)"]
       break
     default:
       selectors = [":scope > :not(.gk-later)"]

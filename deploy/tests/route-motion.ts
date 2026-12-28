@@ -218,7 +218,7 @@ try {
   assert.equal(keyOf(histA, "alpha"), keyOf(histNote, "alpha"), "history note focus stays local")
 
   // 2. Desktop split-pane: switching chat -> board moves only the board inner content.
-  const desktopChatContent = el("div", { id: "chat-inner", cls: "gchat" })
+  const desktopChatContent = el("div", { id: "chat-inner", cls: "gchat-stream" })
   const desktopBoardContent = el("div", { id: "board-inner", cls: "gb-panel" })
   const desktopRailGod = el("button", { id: "rail-alpha", cls: "mn-row", attrs: { "aria-current": "page" } })
   const hiddenPhoneTab = el("button", { id: "phone-board", cls: "mn-ptab", display: "none", attrs: { "aria-current": "page" } })
@@ -226,7 +226,10 @@ try {
     cls: "app",
     children: [
       el("nav", { cls: "rail mn-rail", children: [desktopRailGod] }),
-      el("main", { children: [desktopChatContent] }),
+      el("main", { cls: "chatpane gchat", children: [
+        el("header", { cls: "gchat-head" }),
+        el("div", { cls: "chat", children: [desktopChatContent] }),
+      ] }),
       el("aside", { children: [desktopBoardContent] }),
       el("footer", { cls: "tabbar mn-phonebar", display: "none", children: [hiddenPhoneTab] }),
     ],
@@ -245,6 +248,13 @@ try {
   assert.notEqual(boardTarget.content?.id, "chat-inner", "unchanged chat sibling is excluded")
   assert.equal(boardTarget.selected?.id, "rail-alpha", "desktop selects visible rail aria-current")
   assert.equal(boardTarget.pending, false)
+
+  for (const prevKey of ["w:alpha:quest:q1", "inbox"]) {
+    const target = resolveRouteContent(desktopApp as unknown as ParentNode, {
+      key: "w:alpha:board", activeRoute: boardA.activeRoute, view: boardA.view, wide: true, prevKey,
+    })
+    assert.equal(target.content?.id, "board-inner", prevKey + " returns to board results")
+  }
 
   const chatTarget = resolveRouteTarget(desktopApp as unknown as ParentNode, {
     route: chatA.route,
