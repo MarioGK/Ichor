@@ -37,6 +37,11 @@ if (findChromium()) {
         await page.waitFor(`!!${canvas}`)
         await Bun.sleep(480)
         if (shots) await page.shot(shots + "/" + width + ".png")
+        assert.ok(await page.eval(`(() => {
+          const caption = document.querySelector('[data-effect-caption][data-quest="q3"]').getBoundingClientRect()
+          const row = document.querySelector('${board ? ".gb-row" : ".gchat-qrow"}[data-quest="q3"]').getBoundingClientRect()
+          return caption.bottom <= row.top || caption.top >= row.bottom || caption.right <= row.left || caption.left >= row.right
+        })()`), `${width} px caption covers the new quest`)
         assert.equal(await page.eval(`${canvas}?.parentElement.querySelector('[role="status"]:not([data-sr-only])')?.textContent`), "Quest 3 posted")
         assert.equal(await page.eval(`getComputedStyle(${canvas}.parentElement).pointerEvents`), "none")
         const picture = `${canvas}.toDataURL()`

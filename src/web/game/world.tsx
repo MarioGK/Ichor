@@ -6,19 +6,20 @@ import { reviewed } from "../../quest-confirmation.ts"
  * "Since you left" sits on top when quests went live; needs stand next as compact rows where ONLY the action button is gold;
  * active agents form a quiet strip of beings.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import type { Need } from "../../needs.ts"
 import type { Project, Quest, Task } from "../../types.ts"
 import { isOwner } from "../../rights.ts"
 import { openAdd } from "../add-state.ts"
-import { agentsLabel, liveCounts, needsLabel, type Counts } from "../counts.ts"
+import { agentsLabel, liveCounts, needsLabel } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLiveSlice, useLiveStore, type State } from "../live.ts"
 import { planRequest } from "../planning.ts"
-import { go, questPath, WorkspaceLogo } from "../ui.tsx"
+import { orderProjects } from "../order.ts"
+import { go, Icon, questPath, WorkspaceLogo } from "../ui.tsx"
 import { Planner, PlanOpen } from "./brainstorm-open.tsx"
 import { BeingArt, SvgArt } from "./art.tsx"
-import { useArtTone, Welcome } from "./gate.tsx"
+import { NoGod, useArtTone, Welcome } from "./gate.tsx"
 import { godGlance as makeGodGlance } from "./glance.ts"
 import {
   CountUp,
@@ -33,7 +34,6 @@ import {
 import { angelWords, SinceYouLeft } from "./news.tsx"
 import { anyUiIcon, type AnyUiIconName } from "./sigil/icons-more.ts"
 import { type SigilTone } from "./sigil/icons.ts"
-import { citadel, type CitadelStage } from "./sigil/world.ts"
 import "./world.css"
 
 export { angelWords }
@@ -47,41 +47,6 @@ export function isSameDay(at: number, now: number): boolean {
   const b = new Date(now)
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 }
-
-export function hashStr(s: string): number {
-  let h = 0
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0
-  return Math.abs(h)
-}
-
-export function godSigilNumber(id: string): number {
-  return (hashStr(id) % 12) + 1
-}
-
-export function citadelStageFor(deliveredCount: number): CitadelStage {
-  if (deliveredCount >= 25) return 8
-  if (deliveredCount >= 16) return 7
-  if (deliveredCount >= 10) return 6
-  if (deliveredCount >= 6) return 5
-  if (deliveredCount >= 4) return 4
-  if (deliveredCount >= 2) return 3
-  if (deliveredCount >= 1) return 2
-  return 1
-}
-
-/** Compatibility wrapper for the legacy citadel symbol without landscape terrain. */
-export const GodFort = memo(function GodFort({ stage, working, damaged, size }: {
-  id: string
-  delivered?: number
-  stage: CitadelStage
-  working: boolean
-  damaged: boolean
-  needs: boolean
-  size?: number
-}) {
-  const state = damaged ? "cracked" : working ? "night" : "whole"
-  return <SvgArt svg={citadel(stage, state, { size })} size={size} />
-})
 
 export function ArtIcon({ name, size = 16, tone }: { name: AnyUiIconName; size?: number; tone?: SigilTone }) {
   const autoTone = useArtTone()
@@ -138,22 +103,6 @@ export function projectGodGlance(p: Project, live: State, tasks: readonly Task[]
     lately: g.lately.map(angelQuestGlance),
     stats: g.stats.map(s => ({ ...s, name: angelWords(s.name), value: angelWords(s.value), tip: angelWords(s.tip) })),
   }
-}
-
-export function sortGods(gods: readonly GodGlance[], allCounts?: Counts): GodGlance[] {
-  return [...gods].sort((a, b) => {
-    const ay = allCounts ? allCounts.forProject(a.id).needsYou : a.you.length
-    const by = allCounts ? allCounts.forProject(b.id).needsYou : b.you.length
-    if ((by > 0 ? 1 : 0) !== (ay > 0 ? 1 : 0)) return by - ay
-    if (by !== ay) return by - ay
-    const ar = allCounts ? allCounts.forProject(a.id).running : a.running.length
-    const br = allCounts ? allCounts.forProject(b.id).running : b.running.length
-    if (br !== ar) return br - ar
-    const aw = allCounts ? allCounts.forProject(a.id).waiting : a.waiting.length
-    const bw = allCounts ? allCounts.forProject(b.id).waiting : b.waiting.length
-    if (bw !== aw) return bw - aw
-    return a.name.localeCompare(b.name)
-  })
 }
 
 /**
@@ -312,8 +261,8 @@ export function World({
   const allCounts = liveCounts(live, tasks, now)
 
   const activeProjects = useMemo(
-    () => (guest ? [] : live.project.filter(p => !p.archived)),
-    [guest, live.project],
+    () => orderProjects(live),
+    [live.me, live.project, live.quest, live.message, live.user],
   )
   const archivedProjects = useMemo(
     () => (guest ? [] : live.project.filter(p => p.archived).sort((a, b) => a.name.localeCompare(b.name))),
@@ -475,8 +424,8 @@ export function World({
     }
   }, [resumeSelection, meRole, activeAccessKey])
   const gods = useMemo(
-    () => sortGods(activeProjects.map(p => projectGodGlance(p, live, tasks, now)), allCounts),
-    [activeProjects, live, tasks, now, allCounts],
+    () => activeProjects.map(p => projectGodGlance(p, live, tasks, now)),
+    [activeProjects, live, tasks, now],
   )
 
   // Single God: lead straight there without an extra tap.
@@ -490,16 +439,16 @@ export function World({
   }, [autoRedirectSingle, guest, gods, onOpenGod])
 
   const questById = useMemo(() => new Map(live.quest.map(q => [q.id, q])), [live.quest])
-  const settlements = useMemo(() => {
-    const towns = new Map<string, { live: number; stuck: boolean }>()
+  const outcomes = useMemo(() => {
+    const byProject = new Map<string, { live: number; stuck: boolean }>()
     for (const q of live.quest) {
       if (q.state !== "delivered" && q.state !== "stuck") continue
-      const town = towns.get(q.project) ?? { live: 0, stuck: false }
-      if (q.state === "delivered") town.live++
-      else town.stuck = true
-      towns.set(q.project, town)
+      const outcome = byProject.get(q.project) ?? { live: 0, stuck: false }
+      if (q.state === "delivered") outcome.live++
+      else outcome.stuck = true
+      byProject.set(q.project, outcome)
     }
-    return towns
+    return byProject
   }, [live.quest])
   const projectById = useMemo(() => new Map(activeProjects.map(p => [p.id, p])), [activeProjects])
 
@@ -543,7 +492,7 @@ export function World({
   )
 
   if (!activeProjects.length) {
-    return <Welcome archived={archivedProjects} />
+    return isOwner(live.me) ? <Welcome archived={archivedProjects} onAdd={onAddWorkspace} /> : <NoGod />
   }
 
   const totalNeeds = allCounts.all.needsYou
@@ -669,6 +618,7 @@ export function World({
                         openQuest(quest, god.id)
                       }}
                       onKeyDown={e => {
+                        if (e.target !== e.currentTarget) return
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault()
                           feel("open")
@@ -709,6 +659,7 @@ export function World({
                       openNeedUrl(item.need.url)
                     }}
                     onKeyDown={e => {
+                      if (e.target !== e.currentTarget) return
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault()
                         feel("open")
@@ -746,7 +697,7 @@ export function World({
         <section className="wd-sec" aria-label="Gods directory">
           <div className="wd-sec-head">
             <span className="wd-sec-label">
-              <ArtIcon name="citadel" size={14} tone={tone} />
+              <Icon name="workspace" size={14} />
               <span>Gods</span>
               <span className="gk-num">{gods.length}</span>
             </span>
@@ -771,9 +722,9 @@ export function World({
               {filteredGods.map((g, i) => {
                 const proj = projectById.get(g.id)
                 const pc = allCounts.forProject(g.id)
-                const town = settlements.get(g.id)
-                const deliveredCount = town?.live ?? 0
-                const hasStuck = !!town?.stuck
+                const outcome = outcomes.get(g.id)
+                const deliveredCount = outcome?.live ?? 0
+                const hasStuck = !!outcome?.stuck
                 const isWorking = pc.running > 0 || pc.agentsCount > 0
                 const needsCount = pc.needsYou
                 const resume = resumeByProject.get(g.id)

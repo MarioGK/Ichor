@@ -350,7 +350,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
   const destination = target(b.text)
   const project = useProject(destination.project)
   const model = project?.models?.god?.trim()
-  // Both chat and the map address the God. If the destination is still unknown,
+  // If the destination is still unknown,
   // keep the sound until the server can decide how to deliver it.
   const recordingOnly = !project || !model || voiceDeliveryFor(project, model) === "audio"
   const activeVoice = useVoice(chat, meId)
@@ -645,10 +645,7 @@ export function Composer({ chat, target, names, placeholder, speech, open, onTyp
       value={b.text}
       onChange={text => { change(chat, { text, notes: [], queued: false }); onTyping?.() }}
       textarea={field}
-      onSend={takeId => {
-        // A removed attachment cancels the request, even during final tidying.
-        if (box(chat).files.some(f => f.takeId === takeId && f.ready)) submit()
-      }}
+      sendForTake={takeId => box(chat).files.some(f => f.takeId === takeId && f.ready) ? submit : undefined}
       onRecording={(blob, name, voice, meta?: RecordingMeta) => new Promise(resolve => {
         const cur = box(chat)
         const hasSame = Boolean(meta?.takeId && cur.files.some(f => !f.id && f.takeId === meta.takeId))
@@ -722,11 +719,19 @@ export function usePlanInput(field: string) {
   }
 }
 
+// Until the first edit, chat already stores this wish. Keeping a second saved
+// copy would bring a sent wish back when Plan first opens for the next one.
+// Every edit replaces the box through change(), saving an independent draft.
+const planPreviews = new WeakSet<Box>()
 export function copyPlanInput(field: string, chat: string) {
   const dest = box(field), from = box(chat)
-  if (dest.text || dest.files.length || from.re || from.queued || getDraftCites(chat).length || from.files.some(f => !f.ready)) return
+  if (!planPreviews.has(dest) && (dest.text || dest.files.length)) return
+  if (from.re || from.queued || getDraftCites(chat).length || from.files.some(f => !f.ready)) return
   // The original chat owns its preview URLs and any edits to that draft.
-  change(field, { text: from.text, files: from.files.map(({ preview, ...file }) => file) })
+  const copy = { ...dest, text: from.text, files: from.files.map(({ preview, ...file }) => file) }
+  planPreviews.add(copy)
+  boxes.set(readerKey(field), copy)
+  for (const f of listeners) f()
 }
 
 /** Never erase edits, a reply or an unrelated wish on a different device. */

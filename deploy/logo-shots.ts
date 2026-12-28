@@ -573,9 +573,8 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
         const name = btn.querySelector(".mn-row-name")?.textContent?.trim() || "";
         const tile = btn.querySelector(".logo-tile");
         const sigil = btn.querySelector("svg.sigil, .gk-sigil");
-        const fort = btn.querySelector(':scope > img[src^="data:image/svg+xml"][width="36"][height="36"]');
         out[name] = {
-          kind: tile ? "logo" : sigil ? "sigil" : fort?.complete && fort.naturalWidth > 0 ? "fort" : "none",
+          kind: tile ? "logo" : sigil ? "sigil" : "none",
           plate: tile?.getAttribute("data-plate") ?? null,
           current: btn.getAttribute("aria-current") === "page",
         };
@@ -587,7 +586,7 @@ export async function verifyLogosInBrowser(opts: { writeShots?: boolean; shotsDi
     need(darkRail.Obsidian?.kind === "logo" && darkRail.Obsidian.plate === "light" && darkRail.Obsidian.current, `Obsidian dark rail mismatch: ${JSON.stringify(darkRail.Obsidian)}`)
     need(darkRail.Ivory?.kind === "logo" && darkRail.Ivory.plate === null, `Ivory dark rail mismatch: ${JSON.stringify(darkRail.Ivory)}`)
     need(darkRail.Meridian?.kind === "logo" && darkRail.Meridian.plate === "light", `Meridian dark rail mismatch: ${JSON.stringify(darkRail.Meridian)}`)
-    need(darkRail.Hearth?.kind === "fort", `Hearth must show its fort when no logo is configured: ${JSON.stringify(darkRail.Hearth)}`)
+    need(darkRail.Hearth?.kind === "sigil", `Hearth must show its workspace sigil when no logo is configured: ${JSON.stringify(darkRail.Hearth)}`)
     need(darkRail.Zephyr?.kind === "sigil", `Zephyr (404) must fall back to sigil: ${JSON.stringify(darkRail.Zephyr)}`)
 
     // Check chat head, board head, and no logo inside .face. The chat and the board are files of their own, so they come a moment later.

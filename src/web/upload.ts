@@ -166,26 +166,33 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
       throw new ReadError("This file changed while it was going up. Pick it again.")
     }
     const expected = end - start
-    const slice = file.slice(start, end)
+    // Blob reads cannot be aborted. Release the chat's upload queue even if a cloud file never responds.
+    const cancelled = new Promise<never>((_, reject) => {
+      cancelActive = () => reject(new UploadError("Upload cancelled.", { retry: false, cancelled: true }))
+    })
+    const read = (blob: Blob) => Promise.race([blob.arrayBuffer(), cancelled])
     try {
+      const slice = file.slice(start, end)
       // Probe start and end byte so revoked or truncated phone files fail cleanly without copying megabytes into JS RAM.
       if (typeof slice.slice === "function" && expected > 16) {
-        const head = await slice.slice(0, 1).arrayBuffer()
-        const tail = await slice.slice(expected - 1, expected).arrayBuffer()
+        const head = await read(slice.slice(0, 1))
+        const tail = await read(slice.slice(expected - 1, expected))
         if (head.byteLength !== 1 || tail.byteLength !== 1) {
           throw new ReadError("This file changed while it was going up. Pick it again.")
         }
       } else {
-        const buf = await slice.arrayBuffer()
+        const buf = await read(slice)
         if (buf.byteLength !== expected) {
           throw new ReadError("This file changed while it was going up. Pick it again.")
         }
       }
+      return slice
     } catch (e) {
-      if (e instanceof ReadError) throw e
+      if (e instanceof ReadError || e instanceof UploadError) throw e
       throw new ReadError("The browser can no longer read this file. Pick it again.")
+    } finally {
+      cancelActive = undefined
     }
-    return slice
   }
 
   async function requestJson(method: string, url: string, timeoutMs: number): Promise<NetResult> {

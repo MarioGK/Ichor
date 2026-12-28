@@ -7,7 +7,7 @@ import type { Project } from "../../src/types.ts"
 const home = mkdtempSync(join(tmpdir(), "ichor-limits-"))
 process.env.ICHOR_HOME = home
 process.env.ICHOR_TEST = "1"
-const { clearLimits, limited, LIMIT, limitHit, pick, resetAt, spent } = await import("../../src/models.ts")
+const { clearLimits, limited, LIMIT, limitHit, pick, recordModelFailure, resetAt, spent } = await import("../../src/models.ts")
 
 function need(ok: unknown, what: string): asserts ok { if (!ok) throw new Error(what) }
 const MIN = 60_000, now = Date.now()
@@ -67,7 +67,30 @@ clearLimits()
 need(model(pick(p, "party")) === neon, "When the limit is over the chosen model is back")
 
 // 4. What T3 Code really answered on 25 December counts as a limit.
-need(limitHit({ state: "failed", text: "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 14s.\n", why: "You have reached your Antigravity quota for this period.", link: "" }), "The words of Antigravity must count as a limit")
+const gravity = { state: "failed" as const, text: "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 14s.\n", why: "You have reached your Antigravity quota for this period.", link: "" }
+need(limitHit(gravity), "The words of Antigravity must count as a limit")
+
+// A failed turn retains the last assistant message, which may describe an unrelated deadline.
+const clock = Date.now
+try {
+  Date.now = () => now
+  function checkReset(model: string, look: Parameters<typeof recordModelFailure>[1], expected: number) {
+    clearLimits()
+    need(recordModelFailure(model, look)?.cause === "limit", "Expected a genuine provider limit")
+    need(left(model) === expected, `Expected a ${expected} ms quota wait, got ${left(model)} ms for ${look.text}`)
+  }
+  const codex = "codex/gpt-6.3-astra"
+  const failure = { state: "failed" as const, link: "", diagnostic: "OpenAI: HTTP 429", text: "The dry-run job will retry in 4 days." }
+  checkReset(codex, failure, 5 * MIN)
+  checkReset(codex, { ...failure, diagnostic: `OpenAI: HTTP 429. Resets at ${new Date(now + 10 * MIN).toISOString()}` }, 10 * MIN + 15_000)
+  checkReset(codex, { state: "done", link: "", text: "You hit your usage limit. Resets in 10m." }, 10 * MIN + 15_000)
+  checkReset(neon, gravity, 29_000)
+  checkReset(neon, { ...gravity, diagnostic: gravity.why + " Resets in 1m." }, MIN + 15_000)
+  checkReset(neon, { ...gravity, text: gravity.text + "The deployment retries tomorrow." }, 5 * MIN)
+} finally {
+  Date.now = clock
+  clearLimits()
+}
 
 const failed = { state: "failed" as const, text: "HTTP 429 regression test", link: "" }
 need(!limitHit(failed), "A missing error must not turn assistant text into a provider limit.")
