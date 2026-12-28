@@ -60,9 +60,16 @@ care()
 assert.equal(last("threads").retryAt, due)
 let cleanup: "hold" | "fail" | "done" = "done"
 const launches: Routine[] = []
+let held = Promise.withResolvers<Partial<Routine>>()
+async function cutProcess() {
+  care()
+  held.resolve({ changes: ["Late callback"] })
+  await Bun.sleep(0)
+  held = Promise.withResolvers<Partial<Routine>>()
+}
 scheduleHooks.clearThreads = async r => {
   launches.push(r)
-  if (cleanup === "hold") return new Promise<never>(() => {})
+  if (cleanup === "hold") return held.promise
   if (cleanup === "fail") throw new Error("The server is offline.")
   return { changes: ["Cleared one thread."] }
 }
@@ -72,6 +79,8 @@ now = due
 await Promise.all([look(), look()])
 assert.equal(launches.length, 1)
 assert.equal(last("threads").slot, six)
+assert.equal(last("threads").resumes, "legacy")
+assert.deepEqual(last("threads").threadProgress, { root: "legacy", completed: [] })
 assert.equal(last("threads").manual, false)
 assert.equal(last("threads").restartAttempt, 1)
 assert.equal(last("threads").state, "done")
@@ -95,7 +104,7 @@ for (const end of ["restart", "failure"] as const) {
     await look()
     assert.equal(last("threads").id, running.id)
     now += 1000
-    care()
+    await cutProcess()
     const cut = last("threads")
     if (attempt === 3) break
     assert.equal(cut.state, "interrupted")
@@ -126,7 +135,7 @@ cleanup = "hold"
 const manual = runNow("threads") as Routine
 assert.equal(manual.slot, now)
 assert.equal(manual.manual, true)
-care()
+await cutProcess()
 now = last("threads").retryAt!
 cleanup = "done"
 await look()
@@ -139,7 +148,7 @@ assert.equal(schedule("threads").said, "Cleared one thread.")
 now += minute
 cleanup = "hold"
 runNow("threads")
-care()
+await cutProcess()
 const pending = last("threads")
 now++
 cleanup = "fail"
@@ -157,7 +166,7 @@ assert.equal(last("threads").state, "done")
 now += minute
 cleanup = "hold"
 runNow("threads")
-care()
+await cutProcess()
 const stale = last("threads")
 now++
 cleanup = "done"
