@@ -232,7 +232,7 @@ async function model(r: Request, url: URL, t: Token): Promise<Response> {
   if (!base || !key) return no("model", 503, "The model proxy is not set up (MODEL_URL, MODEL_KEY).")
   if (Number(r.headers.get("content-length") ?? 0) > MODEL_MOST) return tooMuch("model")
   const c = begin(r, t, "model")
-  if (!c) return no("model", 429, `This machine has ${AT_ONCE} requests at work already.`, { "retry-after": "2" })
+  if (!c) return no("model", 429, `This machine has ${AT_ONCE} requests at work already.`, { "retry-after": "2", "x-ichor-limit": "machine" })
 
   const headers = chosen(r.headers, ASKS)
   if (r.headers.has("x-api-key")) headers.set("x-api-key", key)

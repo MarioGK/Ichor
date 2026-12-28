@@ -539,6 +539,39 @@ async function runWork(restarts = 0) {
     }
   }
 
+  // This program ships as a single file. Keep the local endpoint inside the private
+  // temp directory cleared at startup. A lookup never enters the command journal.
+  const searches = new Map<string, (data?: unknown) => void>()
+  let listening = false, searchable = false
+  function offerResearch() {
+    if (listening) return
+    try {
+      const socket = join(p.tmp, "firecrawl.sock")
+      const server = Bun.serve({
+        unix: socket, maxRequestBodySize: 512, idleTimeout: 20,
+        async fetch(req) {
+          if (req.method !== "POST" || new URL(req.url).pathname !== "/search") return new Response(null, { status: 404 })
+          const query = (await req.text()).trim()
+          if (query.length < 3 || query.length > 120) return new Response(null, { status: 400 })
+          if (!searchable || !welcomed || updating || stopping || revoked || searches.size >= 3)
+            return new Response(null, { status: 503 })
+          const id = randomUUID()
+          return new Promise<Response>(resolve => {
+            const timer = setTimeout(() => searches.get(id)?.(), 17_000)
+            searches.set(id, data => {
+              clearTimeout(timer)
+              searches.delete(id)
+              resolve(Array.isArray(data) ? Response.json({ untrustedSources: data }) : new Response(null, { status: 503 }))
+            })
+            send({ t: "research", id, query })
+          })
+        },
+      })
+      server.unref()
+      listening = true
+    } catch { /* An unavailable optional socket must not stop worker dispatch. */ }
+  }
+
   function revokeAndExit(): never {
     revoked = true
     for (const r of running.values()) r.kill()
@@ -720,6 +753,8 @@ async function runWork(restarts = 0) {
 
     if (t === "welcome") {
       welcomed = true
+      searchable = msg.research === true
+      if (searchable) offerResearch()
       rental = msg.rental === true
       pulse()
       connections++
@@ -742,6 +777,11 @@ async function runWork(restarts = 0) {
           send({ t: "update.failed", sha: targetSha, why: "Could not finish the agent update." })
         })
       }
+      return
+    }
+
+    if (t === "research.result") {
+      if (validId(msg.id)) searches.get(msg.id)?.(msg.readings)
       return
     }
 
@@ -889,6 +929,7 @@ async function runWork(restarts = 0) {
         closeCode = e.code
         ws = undefined
         welcomed = false
+        for (const finishSearch of searches.values()) finishSearch()
         incoming.clear()
         outbound.clear()
         finish()
