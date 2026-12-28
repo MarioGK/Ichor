@@ -28,6 +28,7 @@ import { interrupt, original, reportRestart, type Launch } from "./schedule-reco
 import { pickScheduleModel } from "./schedule-model.ts"
 import { positiveCatalogServers } from "./task-routing-match.ts"
 import { allowed, crowd, place, room } from "./servers.ts"
+import { recoverQuestThreads } from "./thread-pending.ts"
 import { all, confirmWrite, get, manualOnly, newId, remove, save } from "./store.ts"
 import {
   careLine,
@@ -76,7 +77,7 @@ function ofProject(p: string, kind: Care) {
 
 /** Keep the newest 40 per kind and workspace, plus outstanding work and its evidence. */
 export function pruneRoutines(project: string, kind: Care) {
-  const list = ofProject(project, kind)
+  const list = ofProject(project, kind).filter(r => !r.lifecyclePending)
   if (list.length <= MAX_ROUTINES) return
   const protectedIds = kind === "threads" ? threadEvidence(list, MAX_ROUTINES) : undefined
   for (const r of list.slice(MAX_ROUTINES)) {
@@ -815,6 +816,7 @@ export function careNow(p: Project, kind: Care): Routine {
 
 /** Picks up routines that were still running when Ichor stopped. Scheduling itself lives in src/schedules.ts. */
 export function care(): void {
+  if (!manualOnly) void recoverQuestThreads().catch(e => console.error("Quest thread recovery failed", e))
   for (const r of all("routine").filter(r => r.state === "running")) {
     if (manualOnly && !r.manual && r.kind !== "fresh") continue
     if (r.project && get("project", r.project)?.archived) {

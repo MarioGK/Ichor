@@ -355,8 +355,8 @@ export async function inspectWorkerTurn(s: Server, thread: string) {
 export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: boolean; why: string }
 
 /** Fresh details of one thread via `t3 thread show`. */
-export async function threadInfo(s: Server, thread: string): Promise<ThreadInfo> {
-  const d = await show(s, thread, 0, 25_000, true)
+export async function threadInfo(s: Server, thread: string, strict = true): Promise<ThreadInfo> {
+  const d = await show(s, thread, 0, 25_000, strict)
   if ("thread" in d) {
     if (d.thread.threadId !== undefined && d.thread.threadId !== thread) {
       return { ok: false, gone: false, why: "Thread identity changed" }
@@ -452,7 +452,7 @@ function workerList(s: Server, p: Project, ms: number) {
 // Ichor can have ended an attempt while T3 is still writing its old branch.
 // Both the listing and the fresh details must rule out work that can resume.
 const endedWorkerStates = new Set(["completed", "idle", "failed", "stopped", "interrupted", "cancelled"])
-function endedWorker(t: ShownThread) {
+export function endedWorker(t: ShownThread) {
   if (!endedWorkerStates.has(t.status) || t.waitingForInput || t.blockedOnThreadWait) return false
   for (const count of [t.pendingRequestCount, t.pendingApprovalCount]) {
     if (count != null && count !== 0) return false
@@ -1751,7 +1751,7 @@ export function rentalTask(r: Run, s = serverOf(r)) {
   return !!s?.rented && !!r.branch && /^ichor\/q\d+-\d+-[a-z0-9]+$/.test(r.branch)
 }
 
-function pendingTurn(t: ShownThread) {
+export function pendingTurn(t: ShownThread) {
   return t.queuedMessageCount || t.pendingMessageCount || t.pendingApprovalCount ||
     [t.queuedMessages, t.pendingMessages, t.pendingRequests, t.pendingQuestionRequestIds, t.pendingApprovalRequestIds]
       .some(items => items != null && (!Array.isArray(items) || items.length))
@@ -1807,6 +1807,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
 }
 
 export type Look = {
+  settled?: boolean
   provider?: ProviderSignal
   providerLimited?: boolean
   providerBusy?: boolean
@@ -1970,7 +1971,7 @@ async function reallyLook(r: Run): Promise<Look> {
   }
   // A message that was just sent has not begun its turn yet.
   if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link, runCount, updatedAt }
-  return { state: "done", text, link, runCount, updatedAt }
+  return { state: "done", text, link, runCount, updatedAt, ...(d.thread.settled && { settled: true }) }
 }
 
 export type Settled = { ok: boolean; why?: string }
