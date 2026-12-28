@@ -16,17 +16,19 @@
  *   - Reproducible fixture states at 360x640, 390x844, and 1440x900
  *     (no horizontal overflow, >=44px targets, >=16px select text, no "Judge")
  *
+ * Pass `--pairs` on the review host for main/quest pairs in ~/ichor/shots.
  * Pass `--shots DIR` to save screenshots of the fixture gallery.
  */
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { GoalView } from "../../src/release-metrics.ts"
 import { QuestPageView, synthQuestAgents } from "../../src/web/game/quest.tsx"
 import type { GoalVerdict, ReleaseGoalViewState } from "../../src/web/game/release-goal.tsx"
+import { fakeLive, god, part, quest } from "../fake-live.ts"
 import { findChromium, serveModule, withPage } from "../page-kit.ts"
 import { byKey, leaders, NOW, project, tasks as sampleTasks } from "../made-up.ts"
 
@@ -253,6 +255,92 @@ const CAUSAL_PHRASES = /\b(?:caused by|because of this release|proves? (?:that )
 }
 
 // 4. CHROMIUM INTERACTIVE & VISUAL FIXTURE TESTS
+const viewports = [
+  { name: "360", width: 360, height: 640, mobile: true },
+  { name: "390", width: 390, height: 844, mobile: true },
+  { name: "1440", width: 1440, height: 900, mobile: false },
+] as const
+
+// The proof worker discards its private HOME. Run the same command on the
+// review host to retain the pairs for image inspection.
+if (process.argv.includes("--pairs")) {
+  assert.ok(findChromium(), "Release goal pairs require Chromium")
+  const base = mkdtempSync(join(tmpdir(), "ichor-rg-before-"))
+  try {
+    const before = (await Bun.$`git rev-parse origin/main`.cwd(REPO).text()).trim()
+    const after = (await Bun.$`git rev-parse HEAD`.cwd(REPO).text()).trim()
+    await Bun.$`git archive ${before} src deploy/fake-live.ts deploy/side.ts package.json tsconfig.json | tar -x -C ${base}`.cwd(REPO)
+    symlinkSync(join(REPO, "node_modules"), join(base, "node_modules"), "dir")
+    assert.doesNotMatch(await Bun.file(join(base, "src/web/game/quest.tsx")).text(), /<ReleaseGoal\b/)
+    const old: typeof fakeLive = (await import(join(base, "deploy/fake-live.ts"))).fakeLive
+    const workspace = "lantern"
+    const docs = {
+      project: [god(workspace)],
+      quest: [
+        quest(1, workspace, "working", { title: "Show weekly totals", at: DUE_AT - 3600000, events: [] }),
+        quest(2, workspace, "delivered", { title: "Save report drafts", built: "Reports keep unsent changes.",
+          at: BASE_TO - 3600000, ended: BASE_TO, events: [{ at: BASE_TO, what: "delivered" }] }),
+      ],
+      task: [part(1, 1, "running"), part(2, 1, "done")],
+    }
+    const replies = {
+      "/release-goal/q1": { options: SAMPLE_OPTIONS, canAttach: true, goal: null },
+      "/release-goal/q2": { options: SAMPLE_OPTIONS, canAttach: false, goal: resultGoal("improved") },
+    }
+    for (const [stage, revision, serve] of [["before", before, old], ["after", after, fakeLive]] as const) {
+      const app = await serve(structuredClone(docs))
+      try {
+        await withPage(async page => {
+          await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+            const replies = ${JSON.stringify(replies)}, request = window.fetch.bind(window)
+            Date.now = () => ${DUE_AT}
+            window.fetch = (url, opts) => Object.hasOwn(replies, url) && opts?.method === "GET"
+              ? Promise.resolve(Response.json(replies[url])) : request(url, opts)
+          })()` })
+          for (const vp of viewports) {
+            await page.setViewport({ ...vp, scale: vp.mobile ? 2 : 1, touch: vp.mobile })
+            for (const [n, scene, expected] of [[1, "attach", "[data-status=attach] select"], [2, "result", "[data-verdict=improved]"]] as const) {
+              await page.goto(`${app.url}/${workspace}/${n}`)
+              const root = `main[data-quest=q${n}]`
+              const target = stage === "before" ? (n === 1 ? ".gq-col-pulse > .gq-fold" : ".gq-victory-shell > .gq-fold") : expected
+              const selector = JSON.stringify(`${root} ${target}`)
+              await page.waitFor(`document.querySelector(${selector})?.offsetHeight > 0`, { label: `${stage} ${scene} ${vp.width}` })
+              if (n === 1) {
+                await page.eval("document.fonts.ready.then(() => document.querySelector('.gq-scroll').scrollTop = 0)")
+                const entry = join(homedir(), "ichor", "shots", `release-goal-entry-${vp.width}-${stage}.png`)
+                await page.shot(entry)
+                console.log(revision, entry)
+              }
+              const layout = await page.eval<{ width: number; overflow: number; visible: boolean; goals: number; text: string }>(`(async () => {
+                const el = document.querySelector(${selector}), scroll = el.closest(".gq-scroll")
+                await document.fonts.ready
+                el.scrollIntoView({block:"center", behavior:"instant"})
+                await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+                const box = el.getBoundingClientRect(), goals = document.querySelectorAll("[data-release-goal]")
+                return { width: innerWidth, overflow: scroll.scrollWidth - scroll.clientWidth,
+                  visible: el.contains(document.elementFromPoint(box.left + box.width/2, box.top + box.height/2)),
+                  goals: goals.length, text: goals[0]?.innerText || "" }
+              })()`)
+              assert.equal(layout.width, vp.width)
+              assert.ok(layout.visible && layout.overflow <= 1, JSON.stringify(layout))
+              assert.equal(layout.goals, stage === "before" ? 0 : 1)
+              if (stage === "after") assert.match(layout.text, n === 1 ? /Attach goal/i : /180 ms[\s\S]*140 ms/)
+              const file = join(homedir(), "ichor", "shots", `release-goal-${scene}-${vp.width}-${stage}.png`)
+              await page.shot(file)
+              console.log(revision, file, JSON.stringify(layout))
+            }
+          }
+        })
+      } finally {
+        app.close()
+      }
+    }
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+  process.exit(0)
+}
+
 const shotsArgIdx = process.argv.indexOf("--shots")
 const shotsDir = shotsArgIdx >= 0 ? process.argv[shotsArgIdx + 1] : undefined
 if (shotsDir) mkdirSync(shotsDir, { recursive: true })
@@ -546,12 +634,6 @@ createRoot(document.getElementById("app")!).render(<App />)
       assert.equal(getCount, 2, "Due-time revalidation should fire once, not loop")
 
       // F. Fixture sweep at 360x640, 390x844, and 1440x900
-      const viewports = [
-        { name: "360", width: 360, height: 640, mobile: true },
-        { name: "390", width: 390, height: 844, mobile: true },
-        { name: "1440", width: 1440, height: 900, mobile: false },
-      ] as const
-
       for (const vp of viewports) {
         await page.setViewport({ width: vp.width, height: vp.height, scale: vp.mobile ? 2 : 1, mobile: vp.mobile, touch: vp.mobile })
         await page.goto(`${server.url}/?mode=fixtures`)
