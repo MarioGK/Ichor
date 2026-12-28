@@ -575,6 +575,8 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         } }) })
       hold(); hold = undefined
       const r = await starting
+      // A pre-existing match on the replacement branch belongs to someone else.
+      if (x.task?.collisionRetry && !submission?.submitted()) return checking(s.id)
       if (submission && !submission.valid()) return checking(s.id)
       const run: Run = { ...r, ...metadata() }
       if (get("project", p.id)?.archived) {
@@ -608,6 +610,8 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
           return { wait: e.message, cause: "room" }
         }
         if (!submission.valid()) return checking(s.id)
+        if (x.task?.collisionRetry && submission.submitted() && (refused || e instanceof t3.BranchTaken))
+          return checking(s.id)
         if (refused || e instanceof t3.BranchTaken || !submission.submitted()) submission.cancel()
         else if (!(e instanceof t3.SoundDeliveryUnknown)) return checking(s.id)
       }
