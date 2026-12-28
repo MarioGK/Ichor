@@ -18,7 +18,7 @@ import { Button, Empty, Plate, Tabs, useSlowClock } from "./kit.tsx"
 import { clearQuestionDraft, getStoredPicks, questionDraftKey, QuestionCard } from "./question.tsx"
 import { GodQuestionView, replyToGod } from "./god-question.tsx"
 import { hasHelpAnswer, HelpAnswer } from "./help-answer.tsx"
-import { useJumpSeq } from "./search.tsx"
+import { useJumpSeq } from "./search-state.ts"
 import css from "./inbox.css" with { type: "text" }
 
 const PAGE = 30

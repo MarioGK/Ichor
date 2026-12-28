@@ -7,7 +7,7 @@ import { reducedMotion } from "../../effects/prefs.ts"
 import type { EmptySceneName } from "../sigil/world.ts"
 import type { Tone } from "../types.ts"
 import { PlateView } from "./controls.tsx"
-import { SigilFrameView } from "./sigil-art.tsx"
+import { SigilFrameView } from "./sigil-frame.tsx"
 
 export function EmptyView({
   title,

@@ -228,7 +228,7 @@ export async function serve(m: Media, asked: string | null, download = false): P
       // A sandboxed PDF does not open in a browser, so it is saved instead.
       "content-disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
       "content-security-policy": "default-src 'none'; img-src 'self'; media-src 'self'; sandbox",
-      "x-content-type-options": "nosniff", "accept-ranges": "bytes", "cache-control": "private, max-age=3600",
+      "x-content-type-options": "nosniff", "accept-ranges": "bytes", "cache-control": "private, max-age=31536000, immutable",
       ...(range && { "content-range": `bytes ${range.start}-${range.end}/${m.size}` }),
     },
   })

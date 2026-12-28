@@ -328,21 +328,23 @@ export function usePatchCache({
       inPoll = true
       lastPollAt = Date.now()
       try {
-        const next = await loader.summary(questId, view)
-        if (!active) return
         const prev = summaryRef.current
+        const next = await loader.summary(questId, view, undefined, prev?.mark)
+        if (!active) return
         setOpenEndedNote(null)
-        if (prev && prev.mark === next.mark) return
+        if ("same" in next && next.same) return
+        const nextSummary = next as ChangesSummary
+        if (prev && prev.mark === nextSummary.mark) return
 
         const sc = scrollContainer
         const savedScrollTop = sc ? sc.scrollTop : (typeof window !== "undefined" ? window.scrollY : 0)
 
-        setSummary(next)
-        summaryRef.current = next
+        setSummary(nextSummary)
+        summaryRef.current = nextSummary
         setSummaryError(null)
         setLoadingSummary(false)
 
-        const nextSet = new Set(next.files.map(f => f.path))
+        const nextSet = new Set(nextSummary.files.map(f => f.path))
         setFileStates(oldMap => {
           const cleaned = new Map<string, FilePatchState>()
           for (const [p, st] of oldMap) {
@@ -351,13 +353,13 @@ export function usePatchCache({
           return cleaned
         })
 
-        for (const f of next.files) {
+        for (const f of nextSummary.files) {
           if (f.kind !== "text") continue
           const folded = foldedMapRef.current[f.path] ?? defaultFolded(f, matchedTargetFile?.path)
           if (folded) continue
           if (!nearPathsRef.current.has(f.path) && matchedTargetFile?.path !== f.path) continue
           if (f.large && !requestedLargeRef.current.has(f.path) && matchedTargetFile?.path !== f.path) continue
-          void fetchFilePart(f, undefined, true, next.mark, true)
+          void fetchFilePart(f, undefined, true, nextSummary.mark, true)
         }
 
         requestAnimationFrame(() => {

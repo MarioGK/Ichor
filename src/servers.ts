@@ -325,6 +325,22 @@ export const running = (server?: string): Run[] => work().map(x => x.run).filter
 const reserved = new Set<{ server: string; quest?: string }>()
 /** Memory or disk are so short that work there is in danger. */
 export const tight = ({ load: l }: Server) => !!l?.online && (memoryHeadroom(l) < 0 || (l.diskGb !== undefined && l.diskGb < LEAST_DISK_GB))
+/** True when only volatile load metrics (`at`, `load1`, `freeGb`, `diskGb`) changed without any status transition. */
+export function isPureServerTelemetry(prev: Server | undefined, next: Server): boolean {
+  if (!prev?.load || !next.load) return false
+  if (prev.on !== next.on || prev.ssh !== next.ssh || prev.only !== next.only || prev.proxied !== next.proxied || prev.quiet !== next.quiet) return false
+  if (prev.ill !== next.ill || prev.rented !== next.rented || prev.quietThreads !== next.quietThreads || prev.agent !== next.agent) return false
+  const a = prev.load, b = next.load
+  return a.online === b.online && a.cores === b.cores && a.totalGb === b.totalGb && a.error === b.error && tight(prev) === tight(next)
+}
+/** Deadband check so tiny load/memory jitter is not pushed over sockets. */
+export function telemetryMoved(prev: Load | undefined, next: Load | undefined): boolean {
+  if (!prev || !next) return prev !== next
+  if (prev.online !== next.online || prev.cores !== next.cores || prev.totalGb !== next.totalGb || prev.error !== next.error) return true
+  return Math.abs(next.load1 - prev.load1) >= 0.05
+    || Math.abs(next.freeGb - prev.freeGb) >= 0.1
+    || Math.abs((next.diskGb ?? 0) - (prev.diskGb ?? 0)) >= 0.5
+}
 /** Who works on a server: all agents, those that have just begun, and those of the same quest. */
 export function crowd(server: string, quest?: string, load = get("server", server)?.load) {
   return crowds(quest, server, load).get(server) ?? emptyCrowd
