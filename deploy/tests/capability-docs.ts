@@ -17,6 +17,25 @@ function detail(id: string) {
   return section
 }
 
+// Keep the device preference distinct from the internal invitation after regeneration.
+const sound = detail("setting.ichor.look.sound")
+assert(sound.includes("](https://ichor.mariogk.com/#settings/look/sound)"))
+assert(sound.includes("**Sources** `setting.ichor.look.sound`, `control.effects.sound`"))
+assert(detail("setting.ichor.look.volume").includes("**Sources** `setting.ichor.look.volume`"))
+assert(detail("excluded-control.effects.offered").includes("**`control.effects.offered`** (internal)"))
+
+// The general link checker detects missing files, but a link to the wrong existing file also matters.
+const navigation = readFileSync(guide("navigation"), "utf8")
+const { controls } = await import("../capability-controls.ts")
+for (const key of ["effects.sound", "effects.offered"]) {
+  const [path] = controls[key]!
+  assert(navigation.includes("](../../src/" + path + ")"), key + " missing reviewed source " + path)
+}
+assert(navigation.includes("](../../deploy/tests/sound-offer-gesture.ts)"))
+const coverage = body.split("## Verify coverage")[1] ?? ""
+for (const proof of ["capability-audit", "admin-writers"])
+  assert(coverage.includes("](../../deploy/tests/" + proof + ".ts)"), proof)
+
 const retry = detail("order.quest.retryPreview")
 assert(retry.includes("**Sources** `order.quest.retryPreview`"))
 assert(retry.includes("**Risk** read · **Reversibility** none · **Policy eligible** no"))
