@@ -74,6 +74,14 @@ If a wish went to the wrong God, choose [**Reject quest**](quests.md) on the pla
 
 In Notifications, enable Web Push per device, choose whether to hear about delivery and set quiet hours. The switch turns on when the browser and Ichor confirm. A [temporary subscription failure](../../deploy/tests/notify-subscription.ts) retries once. Choose **Try again** to reconnect. If an embedded browser cannot connect, open Ichor in a full browser. On iPhone, open it in Safari, use **Share** then **Add to Home Screen**, and open the new icon. Member alerts are scoped to their wishes, questions, mentions and replies. Unread chat and pending decisions have separate meanings.
 
+### Read a past decision
+
+In [Search → Decisions](navigation.md#find-a-past-decision), a verified answer shows who answered and when the server accepted it. Each verified correction has its own acceptance time. Automatic answers belong to the God. If an older answer lacks verified attribution, the person is unknown. A reason is unavailable unless the record gives one. A suggested reply’s explanation cannot tell you why someone chose it.
+
+The journal is read-only. To resume a draft or retry a failed reply, [return to the original question](#work-needs-a-person) in Inbox, God chat or the quest. Finding a past answer never reopens a question or authorizes a new action.
+
+See the [decision journal](../../src/decision-journal.ts) and [journal checks](../../deploy/tests/decision-journal.ts).
+
 ### Check a recovery decision
 
 If a reply disappears or two people act at once, reopen **Details** after reconnecting. The accepted decision survives a restart. Repeating the same confirmation or sending a conflicting one adds no second entry. [Quest controls](../../src/orders/quest.ts) refuse stale confirmations and actions you no longer have permission to take. Review the current plan, release or question before trying again. See the [competing requests](../../deploy/tests/quest-decision-orders.ts).

@@ -105,7 +105,7 @@ function firstAnswer(ask: Message) {
 
 /** Read only authoritative messages. Historical roles need evidence from the
  * accepted relationship, never a guess based on today's project grants. */
-export function conversationAnswerOf(input: Message): Message["conversationAnswer"] {
+function acceptedPair(input: Message) {
   if (!input.re?.message || input.from !== "you") return
   const m = get("message", input.id)
   if (!m?.re?.message || m.by !== input.by || m.at !== input.at || m.project !== input.project ||
@@ -119,6 +119,20 @@ export function conversationAnswerOf(input: Message): Message["conversationAnswe
       ask.at > m.at || m.re.by !== ask.by || (m.re.quest && m.re.quest !== ask.quest) ||
       (ask.to ? ask.to !== m.by || m.projectAnswerTo : m.projectAnswerTo && m.projectAnswerTo !== ask.id) ||
       firstAnswer(ask) !== m) return
+  return { m, ask }
+}
+
+/** An explicit historical settlement can survive a missing account or display snapshot. */
+export function historicalReply(input: Message): boolean {
+  const pair = acceptedPair(input)
+  return !!pair && !pair.m.conversationAnswer && (pair.m.projectAnswerTo === pair.ask.id || pair.m.became?.kind === "answer")
+}
+
+export function conversationAnswerOf(input: Message): Message["conversationAnswer"] {
+  const pair = acceptedPair(input)
+  if (!pair) return
+  const { m, ask } = pair
+  if (!m.by || !m.re) return
   const snapshot = m.conversationAnswer
   if (snapshot) {
     const { name, role } = snapshot

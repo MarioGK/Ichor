@@ -58,6 +58,14 @@ Edits, retries and restarts preserve the recorded times. Replaying a message add
 
 [Attribution](../../src/quest-attribution.ts) follows your existing permissions. [Details](../../src/web/game/quest/attribution.tsx) omits entries when evidence is missing or private to someone else. Ichor never guesses who acted on an older quest. See the [record checks](../../deploy/tests/quest-attribution.ts), [access checks](../../deploy/tests/quest-attribution-access.ts) and [page checks](../../deploy/tests/quest-attribution-page.ts).
 
+## Reuse a delivered quest
+
+Open a [delivered quest](../../src/web/game/quest/victory.tsx) in **History** and choose **Use as template**. You need access to the source and permission to plan in its active workspace. If the quest is still running, stopped or unavailable, start a new wish with **Plan first** instead.
+
+Each copy opens a [fresh private draft](planning.md#plan-the-next-sdk-release) with the original brief and its **Proof required** checklist in order. Private replies, previous answers, execution results, evidence outcomes and approvals stay out. Editing the copy leaves the original quest, its proof and its history unchanged. No work starts and no permissions transfer.
+
+The [SDK release check](../../deploy/tests/quest-template-page.ts) compares the editable text with a delivered example and checks exclusions, access and the original history.
+
 ## Set a quest deadline
 
 As the [global owner](access.md#quest-deadline-privacy), open **Deadline** beside the timing information on an active quest.
