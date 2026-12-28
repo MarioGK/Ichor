@@ -70,3 +70,20 @@ machine("awake")
 await Promise.all([old, current])
 assert.equal(answer(), newStart)
 console.log("Sleep cancels command retries, discards stale answers and allows a fresh check on wake.")
+
+// A restart drops process-local timers. Import a separate copy of the
+// probe module against the same store, as on a service upgrade.
+const limitedAt = newStart + timing.freshMs
+reply = `@silent ${model} 429:1200\n`
+await ask("far", limitedAt)
+assert.equal(answer(), 0)
+const previousCalls: number = calls
+const freshModule = "../../src/rent-answers.ts?after-restart"
+const restarted: typeof import("../../src/rent-answers.ts") = await import(freshModule)
+reply = `@answers ${model}\n`
+await restarted.ask("far", limitedAt + 1_199_999)
+assert.equal(calls, previousCalls, "restart must preserve the provider retry deadline")
+await restarted.ask("far", limitedAt + 1_200_001)
+assert.equal(calls, previousCalls + 1)
+assert.equal(answer(), limitedAt + 1_200_001)
+console.log("A restart kept the 429 deadline and retried once it expired.")

@@ -51,7 +51,7 @@ probe().then(console.log, () => console.log("failed"))' "$tool" "$m")
   [ "$c" = ok ] && echo "@answers $k" || echo "@silent $k $c"; }
 while read -r k p m; do [ -z "$k" ] || one "$k" "$p" "$m" & done; wait`
 
-const asking = new Map<string, { instance: string }>(), asked = new Map<string, number>(), waitUntil = new Map<string, number>(), lastWarn = new Map<string, string>()
+const asking = new Map<string, { instance: string }>(), asked = new Map<string, number>(), lastWarn = new Map<string, string>()
 // Sleep and wake retain the instance id. Retire the old check before a new wake can reuse it.
 listen(c => {
   if (c.kind !== "server") return
@@ -81,12 +81,12 @@ export async function ask(id: string, now = Date.now(), retry = false) {
   const s = get("server", id), instance = s?.rented?.instance
   if (retry && asking.has(id)) throw new Error("Model checks are already running.")
   if (!s?.rented || s.rented.recoveryUntil !== undefined || !instance || asking.has(id) || (s.rented.state !== "awake" && s.rented.state !== "making")) return
-  const old = s.rented.answers ?? {}
+  const old = s.rented.answers ?? {}, retryAt = s.rented.modelRetryAt
   const due = wants(s.rented.project).filter(k => {
     if (old[k] && now - old[k]! < timing.freshMs) return false
     if (old[k] === undefined) return true
     const key = `${instance} ${k}`
-    return retry ? now - (asked.get(key) ?? 0) > 15_000 : now > (waitUntil.get(key) ?? (asked.get(key) ?? 0) + timing.againMs)
+    return retry ? now - (asked.get(key) ?? 0) > 15_000 : now > (retryAt?.[k] ?? (asked.get(key) ?? 0) + timing.againMs)
   })
   // Leave half the relay slots for running agents. The next look picks up models still waiting.
   const open = due.sort((a, b) => (asked.get(`${instance} ${a}`) ?? 0) - (asked.get(`${instance} ${b}`) ?? 0)).slice(0, 8)
@@ -105,10 +105,11 @@ export async function ask(id: string, now = Date.now(), retry = false) {
     for (const m of r.out.matchAll(/^@silent (\S+) (\S+)$/gm)) silentCodes.set(m[1]!, m[2]!)
     const answered = new Set(r.out.split("\n").filter(l => l.startsWith("@answers ")).map(l => l.slice(9)))
     const said = Object.fromEntries(open.map(k => [k, answered.has(k) ? now : 0]))
+    // Save deadlines with the answers so a release cannot trigger early probes.
+    const deadlines = { ...(cur.rented.answers && cur.rented.modelRetryAt) }
     for (const k of open) {
-      const key = `${instance} ${k}`
-      if (said[k]) waitUntil.delete(key)
-      else waitUntil.set(key, now + backoffFor(silentCodes.get(k)))
+      if (said[k]) delete deadlines[k]
+      else deadlines[k] = now + backoffFor(silentCodes.get(k))
     }
     const silent = open.filter(k => !said[k])
     if (silent.length) {
@@ -120,7 +121,8 @@ export async function ask(id: string, now = Date.now(), retry = false) {
     } else if (open.length === wants(cur.rented.project).length) {
       lastWarn.delete(instance)
     }
-    save("server", { ...cur, rented: { ...cur.rented, answers: { ...cur.rented.answers, ...said } } })
+    save("server", { ...cur, rented: { ...cur.rented, answers: { ...cur.rented.answers, ...said },
+      modelRetryAt: Object.keys(deadlines).length ? deadlines : undefined } })
   } finally { if (asking.get(id) === check) asking.delete(id) }
 }
 export function look(now: number) {

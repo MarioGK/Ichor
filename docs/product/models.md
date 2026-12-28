@@ -84,7 +84,7 @@ Queued tasks use the choices in effect when each worker starts. Running and comp
 
 See the [dispatch regression](../../deploy/tests/quest-task-routing.ts), [Bryta saved Flash queued dispatch](../../deploy/trials/deepseek-routing.ts), [mixed routing trial](../../deploy/trials/routine-flash.ts) and [six-task trial](../../deploy/trials/large-wish-to-live.ts).
 
-On Agent 37, [coding model checks](../../src/rent-answers.ts) ask for a specific tool call through CLIProxy. Up to eight models are checked at once so active threads can still use the relay. A passing check confirms that route can return a tool call. Longer tasks can still run into quota or capacity limits. See [routing and tool checks](../../deploy/tests/agent-model.ts).
+On Agent 37, [coding model checks](../../src/rent-answers.ts) ask for a specific tool call through CLIProxy. Up to eight models are checked at once so active threads can still use the relay. A passing check confirms that route can return a tool call. Longer tasks can still run into quota or capacity limits. When a model fails to answer, [the automatic retry delay survives a restart](../../deploy/tests/rent-answers.ts). A rate limit delays the next automatic check by 10 minutes to 6 hours, based on the provider’s retry time. See [routing and tool checks](../../deploy/tests/agent-model.ts).
 
 ## Models for routines
 
