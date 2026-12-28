@@ -35,6 +35,62 @@ function fixture(storage: Storage) {
   return { queue, advance, health }
 }
 
+// A reset can lose the receipt after commit. Only a matching read may
+// finish early. An empty read must not move a repeat write forward.
+const socketReset = { ...reset, cause: { code: "ECONNRESET" } }
+for (const committed of [true, false]) {
+  let sends = 0, reads = 0
+  const { queue, advance } = fixture({
+    async send(_rows, guard) {
+      if (++sends === 1) return socketReset
+      assert.equal(guard, null)
+    },
+    async read(row) { reads++; return { value: committed ? stored(row) : null } },
+  })
+  queue.enqueue(put("receipt"))
+  await advance(80)
+  assert.equal(reads, 1, "verify a lost receipt without waiting for the retry deadline")
+  assert.equal(queue.has("receipt"), !committed)
+  await advance(174)
+  assert.equal(sends, 1)
+  await advance(1)
+  assert.equal(reads, committed ? 1 : 2)
+  assert.equal(sends, committed ? 1 : 2)
+  assert.equal(queue.size, 0)
+}
+
+{
+  const firstRead = Promise.withResolvers<void>()
+  let reads = 0, sends = 0
+  const { queue, advance } = fixture({
+    async send() { sends++; return socketReset },
+    async read(row) {
+      if (++reads === 1) { await firstRead.promise; return { value: null } }
+      return { value: stored(row) }
+    },
+  })
+  queue.enqueue(put("in flight"))
+  await advance(350)
+  firstRead.resolve()
+  await advance(0)
+  assert.equal(sends, 1, "a slow, stale early read cannot authorize a repeat write")
+  assert.equal(reads, 2)
+  assert.equal(queue.size, 0)
+}
+
+{
+  let reads = 0
+  const { queue, advance } = fixture({
+    async send() { return { ...socketReset, retryAfterSeconds: 2 } },
+    async read(row) { reads++; return { value: stored(row) } },
+  })
+  queue.enqueue(put("limited reset"))
+  await advance(2014)
+  assert.equal(reads, 0)
+  await advance(1)
+  assert.equal(reads, 1)
+}
+
 {
   const gate = Promise.withResolvers<void>()
   const batches: number[] = []
