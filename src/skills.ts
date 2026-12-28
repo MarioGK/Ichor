@@ -6,7 +6,7 @@
  */
 import { createHash } from "node:crypto"
 import * as homeFolder from "./home.ts"
-import { privateTable } from "./private-store.ts"
+import { confirmPrivate, privateTable } from "./private-store.ts"
 import { looksSecret } from "./secret.ts"
 import { skillBringScript } from "./skill-bring.ts"
 import { SkillCheckQueue, type Check } from "./skill-check-queue.ts"
@@ -1055,8 +1055,19 @@ export async function take(name: string, serverId: string, hash: string): Promis
   if (!files.length) return { ok: false, error: "That skill has no files." }
   if (files.length > MAX_SKILL_FILES) return { ok: false, error: `Refused: this skill has too many files (limit is ${MAX_SKILL_FILES}).` }
 
-  const computed = skillHash(files)
-  if (computed !== hash) {
+  return addSkill(name, files, hash)
+}
+
+export function publishMethod(name: string, text: string, token: string, checkOnly: boolean) {
+  const files = [{ path: "SKILL.md", data: Buffer.from(text), exec: false }]
+  return addSkill(name, files, skillHash(files), { token, checkOnly })
+}
+
+async function addSkill(
+  name: string, files: homeFolder.LibraryFile[], hash: string,
+  publication?: { token: string; checkOnly: boolean },
+): Promise<{ ok: true } | { ok: false; error: string; unpublished?: boolean }> {
+  if (skillHash(files) !== hash) {
     return { ok: false, error: "The skill contents did not match the hash that was shown." }
   }
 
@@ -1066,12 +1077,29 @@ export async function take(name: string, serverId: string, hash: string): Promis
   const parsed = homeFolder.parseSkill(`skills/${name}/SKILL.md`, Buffer.from(skillMd.data).toString("utf8"))
   if (!parsed.ok) return { ok: false, error: `Refused: ${parsed.error}` }
 
-  const saved = await homeFolder.saveSkill(name, files, `Take skill ${name} into the library`, "the owner")
-  if (!saved.ok) return { ok: false, error: saved.error }
+  const why = publication ? "Add reviewed skill" : `Take skill ${name} into the library`
+  const saved = await homeFolder.saveSkill(name, files, why, "the owner", publication)
+  if (!saved.ok) return saved
+
+  if (publication) {
+    // A matching Git trailer proves this push, but the skill may have changed since.
+    const library = homeFolder.library()
+    const current = library.skills.get(name)
+    if (library.offline || !current || current.bad || skillHash(current.files) !== hash) {
+      return { ok: false, error: "Could not verify the reviewed skill in the library." }
+    }
+    const previous = getAccepted(name)
+    if (previous) {
+      if (previous.hash !== hash) return { ok: false, error: "Another revision was accepted." }
+      await confirmPrivate("skills_accepted", name)
+      return { ok: true }
+    }
+  }
 
   saveAccepted(name, hash, saved.commit, files, parsed.description)
   markAllServersForBring(true)
   notifySkills()
+  if (publication) await confirmPrivate("skills_accepted", name)
   return { ok: true }
 }
 
