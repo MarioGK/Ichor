@@ -6,7 +6,7 @@ import { branch, runId, thread, withRepairFixture } from "../failed-repair-fixtu
 await withRepairFixture(async ({ step, retire, resume, get, save, read, quest, inspect, owner, saved, git, url, base }) => {
   const { recoverProvider } = await import("../../src/engine/provider-recovery.ts")
   const { reconcileWriter, repairReceipt } = await import("../../src/engine/worker-ownership.ts")
-  const { workerSlot } = await import("../../src/engine/worker-start.ts")
+  const { attemptKey, workerSlot } = await import("../../src/engine/worker-start.ts")
   const { branchOf, taskBranch } = await import("../../src/engine/kept.ts")
   const { wordsTotal } = await import("../../src/ask.ts")
   const t3 = await import("../../src/t3.ts")
@@ -43,10 +43,15 @@ await withRepairFixture(async ({ step, retire, resume, get, save, read, quest, i
       save("task", { ...reset, repairEvidence } as KeptTask)
       assert.equal((await report()).state, "blocked")
     }
-    const exhausted = save("task", { ...reset, providerRecovery: claim,
-      workerRepairs: { key: "before-dependency-resume", count: 2 } } as KeptTask)
-    assert.equal(await recover(), undefined)
-    assert.equal(read(), exhausted)
+    // Prior charges carry across resume. A current-key failure spends the reserved slot.
+    for (const change of [
+      { workerRepairs: { key: "before-dependency-resume", count: 3 } },
+      { providerRecovery: claim, workerRepairs: { key: attemptKey(quest(), reset), count: 2 } },
+    ]) {
+      const exhausted = save("task", { ...reset, ...change } as KeptTask)
+      assert.equal(await recover(), undefined)
+      assert.equal(read(), exhausted)
+    }
     save("task", reset)
     inventory.mockResolvedValueOnce([]).mockResolvedValueOnce(undefined)
     assert.equal((await report()).state, "blocked", "Incomplete second inventory")

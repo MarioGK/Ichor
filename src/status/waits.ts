@@ -1,7 +1,7 @@
 /**
  * Plain wait, paused, and queue-position sentences for quest status.
  */
-import { RECOVERY_REVIEW_WAIT } from "../recovery-hold.ts"
+import { protectedRepair, RECOVERY_REVIEW_WAIT } from "../recovery-hold.ts"
 import { can } from "../rights.ts"
 import type { Quest, QuestState, WaitCause } from "../types.ts"
 import {
@@ -296,6 +296,7 @@ export function nextAfterJudge(opts: SayOpts, guest?: boolean): string {
 
 export function ownerWaitYou(q: Quest): string {
   const w = oneLine(q.why ?? "").toLowerCase()
+  if (protectedRepair(q.why)) return "Preserve refs and proof. Review the read-only ownership report without --recover."
   if (RECOVERY_REVIEW_WAIT.test(q.why ?? "")) return "Review the recovery records before retrying this task."
   if (w.includes("no model is chosen")) return "Choose a model in workspace settings so work can continue."
   if (w.includes("allows no server")) return "Allow an active server in workspace settings so work can continue."

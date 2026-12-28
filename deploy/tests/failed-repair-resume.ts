@@ -219,12 +219,18 @@ if (phase === "resume") {
     assert.equal(read().providerRecovery?.stop, "denied")
     assert.match(taskWaits.get(task.id)?.wait ?? "", /denied/)
   }
-  if (["claim", "approval", "words", "inventory", "queued"].includes(phase)) {
+  if (["claim", "approval", "legacy"].includes(phase)) {
+    // Local holds precede a new provider check. Preserve any existing reservation.
+    assert.deepEqual(read().providerRecovery, phase === "legacy" ? undefined : claim)
+    assert.match(taskWaits.get(task.id)?.wait ?? "", phase === "legacy" ? /failed turn|receipt/i :
+      phase === "approval" ? /approval/ : /original builder|claims the repair/)
+    assert.equal(pickups, 0)
+  }
+  if (["words", "inventory", "queued"].includes(phase)) {
     assert.equal(read().providerRecovery?.phase, "blocked")
     assert.ok(read().providerRecovery?.why)
     assert.equal(pickups, 0)
   }
-  if (phase === "legacy") assert.match(read().providerRecovery?.why ?? "", /failed turn|receipt/i)
   if (/Owner|Ref/.test(phase)) assert.ok(raced, phase)
   if (["backoff", "budget"].includes(phase)) {
     assert.equal(pickups, 0)
