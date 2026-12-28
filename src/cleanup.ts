@@ -1,4 +1,7 @@
 /** Late thread settling and safe worktree removal after a quest ends (and once for older quests). */
+import { cleanRepair, type Repair } from "./repair-cleanup.ts"
+import { questSnapshot } from "./quest-thread-snapshot.ts"
+import { readQuestInventory } from "./quest-thread-inventory.ts"
 import { inspectHost, settleMember, sweepFolders } from "./cleanup-capacity.ts"
 import { withQuestThread } from "./thread-pending.ts"
 import { hasLiveDescendant, liveSnapshot, poolLimit } from "./threads.ts"
@@ -6,7 +9,7 @@ import { retainedWork } from "./worker-backup.ts"
 import { threadGitSafety } from "./thread-safety.ts"
 import { hide } from "./secret.ts"
 import { run, type Ran } from "./servers.ts"
-import { all, get, save } from "./store.ts"
+import { all, confirmWrite, get, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { Cleanup, LeftOver, Project, Quest, Server } from "./types.ts"
 
@@ -116,6 +119,12 @@ is_readonly_branch() {
 check_wt() {
   w="$1"; branch="$2"; locked="$3"
   [ -n "$w" ] || return 0
+  if [ -n "\${REPAIR_BRANCH:-}" ]; then
+    [ "$branch" = "refs/heads/$REPAIR_BRANCH" ] || return 0
+    repair_found=1
+    [ "$w" = "$REPAIR_PATH" ] || { echo "Repair checkout changed" >&2; exit 1; }
+  fi
+  if [ -n "\${SKIP_REPAIRS:-}" ] && grep -Fxq -- "\${branch#refs/heads/}" <<< "$SKIP_REPAIRS"; then return 0; fi
   # Rule 2: branch ichor/q<n>-... of exactly this quest (q1 never matches q10),
   # or one exact full branch ref when EXACT_BRANCH is set,
   # or in "other" mode, ichor/care-* and ichor/god-* not in KEEP and older than one hour.
@@ -387,6 +396,10 @@ else
   done <<< "$wt_list"
   dispatch_wt "$cur_w" "$cur_b" "$cur_l"
 fi
+if [ -n "\${REPAIR_BRANCH:-}" ] && [ -z "\${repair_found:-}" ]; then
+  [ ! -e "$REPAIR_PATH" ] && [ ! -L "$REPAIR_PATH" ] && [ -x "\${REPAIR_PATH%/*}" ] || exit 1
+  echo @absent
+fi
 flock -u 9
 if [ "$MODE" = all ]; then echo "@batch $batch_count"; fi
 echo @done
@@ -401,28 +414,44 @@ function parseLine(line: string, prefix: string): { head: string; path: string }
 }
 
 /** A deleted quest has no public record on which to save cleanup progress. */
-export async function sweepQuestServers(p: Project, n: number, valid: () => boolean) {
+export async function sweepQuestServers(p: Project, n: number, valid: () => boolean, recovery?: Map<string, Repair>) {
   const hosts = new Map<string, Server[]>()
-  for (const s of all("server").filter(s => s.on && !s.rented).sort((a, b) => a.id.localeCompare(b.id))) {
+  const servers = recovery
+    ? [...new Set([...recovery.values()].map(r => r.server))].flatMap(id => get("server", id) ?? [])
+    : all("server")
+  for (const s of servers.filter(s => s.on && !s.rented).sort((a, b) => a.id.localeCompare(b.id))) {
     const key = s.ssh ?? "@local"
     const aliases = hosts.get(key) ?? []
     aliases.push(s)
     hosts.set(key, aliases)
   }
-  const quest = all("quest").find(q => q.project === p.id && q.n === n)
+  const recorded = recovery?.values().next().value
+  const quest = recorded ? get("quest", recorded.quest) : all("quest").find(q => q.project === p.id && q.n === n)
+  if (recovery && (!quest || quest.project !== p.id || quest.n !== n)) return
+  const snapshot = questSnapshot(quest?.id ?? "")
+  const repairs = recovery ?? new Map<string, Repair>()
+  if (!recovery && quest?.state === "delivered") for (const [id, proof] of snapshot().repairReuses) {
+    if (proof.quest === quest.id && proof.project === p.id && proof.thread === id)
+      repairs.set(id, proof)
+  }
+  const cleared = new Map<string, string>()
   const held = () => quest && retainedWork(get("quest", quest.id) ?? quest)
   const prefix = `[Q${n}]`
   const results = await Promise.all([...hosts].map(async ([host, aliases]) => {
     const left: LeftOver[] = []
+    const members = [...repairs.values()].filter(r => aliases.some(a => a.id === r.server))
+    if (recovery && !members.length) return left
     const online = (s: Server) => {
       const cur = get("server", s.id)
       return cur?.on && !cur.rented && (cur.ssh ?? "@local") === host && cur.load?.online !== false
     }
+    const memberServers = new Set(members.map(r => r.server))
+    aliases.sort((a, b) => Number(memberServers.has(b.id)) - Number(memberServers.has(a.id)))
     const listed = await inspectHost(async () => {
       for (const s of aliases) {
         if (!valid()) return
         if (!online(s)) continue
-        const list = await t3.listThreads(s, p).catch(() => undefined)
+        const list = await (members.length ? readQuestInventory(s, p, "initial") : t3.listThreads(s, p)).catch(() => undefined)
         if (list && online(s)) return { s, list }
       }
     })
@@ -438,7 +467,29 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
       left.push({ kind: "server", server: s.id, why: "incomplete thread list" })
       return left
     }
-    const candidates = list.filter(t => t.title.startsWith(prefix) && !t.settled)
+    // Serialize sibling Git probes on this host. A failed identity check must
+    // never fall through to the title-based pass or to general folder removal.
+    if (quest) for (const proof of members) {
+      const id = proof.thread
+      const worker = aliases.find(a => a.id === proof.server)
+      const readyWorker = () => !!worker && valid() && !!online(worker)
+      const inventory = worker && readyWorker() && (worker === s ? list : await readQuestInventory(worker, p, "initial"))
+      const path = worker && inventory && await withQuestThread(worker.id, id, () =>
+        cleanRepair(worker, p, quest, proof, inventory, snapshot, readyWorker, (path, ready) => sweepFolders(async () => {
+          if (!ready()) return false
+          const result = await runWorktreeCleanup(worker, p.id, { mode: "quest", questN: n, repair: { branch: proof.branch, path } },
+            () => { if (!ready()) throw Error("Repair evidence changed") })
+          return result.ok && !result.kept.length && ready()
+        }))).catch(() => undefined)
+      if (path) cleared.set(id, path)
+      else {
+        const prior = quest.cleanup?.left.find(x => x.kind === "thread" && x.thread === id && x.server === proof.server)
+        left.push({ kind: "thread", server: proof.server, thread: id, why: "thread is active or protected",
+          ...(prior?.kind === "thread" && { repairTries: prior.repairTries }) })
+      }
+    }
+    if (recovery) return left
+    const candidates = list.filter(t => t.title.startsWith(prefix) && !t.settled && !repairs.has(t.threadId))
     const failures = await poolLimit(candidates, 3, t => settleMember(async () => {
       if (!current()) return
       const id = t.threadId
@@ -447,7 +498,9 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
       const res = await withQuestThread(s.id, id, async (): Promise<t3.Settled> => {
         if (!current()) return { ok: false }
         // A concurrent open-quest pass or Take back may have won the guard.
-        const before = liveSnapshot().claims.get(id)
+        const initial = liveSnapshot()
+        if (initial.repairReuses.has(id)) return { ok: false, why: "repair evidence changed" }
+        const before = initial.claims.get(id)
         const info = await t3.threadInfo(s, id, true)
         if (!info.ok) return { ok: info.gone }
         const shown = info.thread
@@ -461,7 +514,7 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
         const snap = liveSnapshot()
         const claim = snap.claims.get(id)
         const hold = held()
-        if (!current() || JSON.stringify(before) !== JSON.stringify(claim) || busyThread(t) ||
+        if (!current() || snap.repairReuses.has(id) || JSON.stringify(before) !== JSON.stringify(claim) || busyThread(t) ||
             hasLiveDescendant(id, list, snap, Date.now(), { questId: quest?.id ?? "" }) ||
             list.some(other => other !== t && other.threadId === id) ||
             hold?.threads.has(id) || hold?.titles.has(t.title) ||
@@ -494,6 +547,7 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
       const snap = liveSnapshot()
       if (snap.unknownActiveBranchProjects.has(p.id)) return
       return runWorktreeCleanup(s, p.id, { mode: "quest", questN: n,
+        skipRepairs: [...repairs.values(), ...snap.repairReuses.values()].filter(r => r.project === p.id && r.quest === quest?.id).map(r => r.branch),
         unsettled: [...held()?.branches ?? [], ...snap.activeBranchesByProject.get(p.id) ?? [], ...unsettled] })
     })
     if (!valid()) return left
@@ -509,7 +563,59 @@ export async function sweepQuestServers(p: Project, n: number, valid: () => bool
   }))
   if (!valid()) return
   const left = results.flat()
-  return { left, hasRetryable: left.some(x => x.kind !== "worktree" || !x.final) }
+  const retained: string[] = []
+  for (const proof of repairs.values()) if (!cleared.has(proof.thread)) {
+    retained.push(proof.branch)
+    if (left.some(x => x.kind === "thread" && x.thread === proof.thread)) continue
+    // A missing inventory must not erase the only index entry for a worker return.
+    const old = quest?.cleanup?.left.find(x => x.kind === "thread" && x.thread === proof.thread && x.server === proof.server)
+    left.push(old ?? { kind: "thread", thread: proof.thread, server: proof.server, why: "repair checkout unavailable" })
+  }
+  return { cleared, retained, left, hasRetryable: left.some(x => x.kind !== "worktree" || !x.final) }
+}
+
+/** Resume only the recorded members. Keep delivery, branch retirement and the
+ * ordinary finish deadline independent of this bounded repair pass. */
+export async function recoverRepairs(q: Quest, ids: Set<string>) {
+  const p = get("project", q.project), cleanup = q.cleanup
+  if (!p || !cleanup || q.state !== "delivered" || !stillOver(q) || !get("schedule", "threads")?.on) return
+  const snap = liveSnapshot(undefined, { questId: q.id })
+  const targets = new Map<string, Repair>()
+  const left = cleanup.left.map(item => {
+    if (item.kind !== "thread" || !ids.has(item.thread) || (item.repairTries ?? 0) >= 3) return item
+    const proof = snap.repairReuses.get(item.thread)
+    if (!proof || proof.server !== item.server || proof.quest !== q.id || proof.project !== p.id ||
+        snap.blocked.has(item.thread) || snap.activeRunIds.has(item.thread) ||
+        get("schedule", "threads")?.keep?.includes(item.thread)) return item
+    targets.set(item.thread, proof)
+    return { ...item, repairTries: (item.repairTries ?? 0) + 1 }
+  })
+  if (!targets.size) return
+  const reserved = { ...cleanup, left }
+  if (get("quest", q.id) !== q) return
+  save("quest", { ...q, cleanup: reserved })
+  await confirmWrite("quest", q.id)
+  const valid = () => {
+    const project = get("project", p.id), now = stillOver(q)
+    return now?.cleanup === reserved && now.cleaned === q.cleaned && project?.url === p.url &&
+      project.branch === p.branch && !!get("schedule", "threads")?.on
+  }
+  if (!valid()) return
+  const result = await sweepQuestServers(p, q.n, valid, targets)
+  const now = stillOver(q)
+  if (!result || !now || !valid()) return
+  if (result.cleared.size) {
+    const remaining = left.filter(item => {
+      if (item.kind === "thread") return !result.cleared.has(item.thread)
+      if (item.kind !== "worktree") return true
+      for (const [id, path] of result.cleared)
+        if (item.path === path && item.server === snap.repairReuses.get(id)?.server) return false
+      return true
+    })
+    save("quest", { ...now, cleanup: { ...reserved, left: remaining } })
+  }
+  return left.some(item => item.kind === "thread" && targets.has(item.thread) &&
+    !result.cleared.has(item.thread) && (item.repairTries ?? 0) < 3)
 }
 
 function busyThread(t: t3.Listed | Extract<t3.ThreadInfo, { ok: true }>["thread"]) {
@@ -521,7 +627,7 @@ function busyThread(t: t3.Listed | Extract<t3.ThreadInfo, { ok: true }>["thread"
  * Settles all unsettled [Q<n>] threads and removes safe worktrees across own servers that are on.
  * With `once: true`, runs the first pass for an older already-cleaned quest and hands retryable left-overs to finish().
  */
-export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: () => Promise<void> } = {}): Promise<void> {
+export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: (retained: string[]) => Promise<void> } = {}): Promise<void> {
   const start = stillOver(q)
   if (!start) return
   const p = get("project", start.project)
@@ -564,7 +670,7 @@ export async function cleanQuest(q: Quest, opts: { once?: boolean; after?: () =>
   const waitMs = normal !== undefined && tries <= 3 && transient ? Math.min(normal, 2_000 * tries) : normal
   if (waitMs === undefined && opts.after) {
     if (!stillOver(start)) return
-    await opts.after()
+    await opts.after(result.retained)
   }
   const done = stillOver(start)
   if (!done || done.cleaned || !valid()) return
@@ -601,7 +707,7 @@ export async function runWorktreeCleanup(
   s: Server,
   projectId: string,
   opts:
-    | { mode: "quest"; questN: number; unsettled?: string[]; exactBranch?: string }
+    | { mode: "quest"; questN: number; unsettled?: string[]; exactBranch?: string; repair?: { branch: string; path: string }; skipRepairs?: string[] }
     | { mode: "batch"; quests: number[]; unsettled: string[] }
     | { mode: "other"; keep: string[] },
   recheck?: () => void,
@@ -624,6 +730,14 @@ export async function runWorktreeCleanup(
     : opts.mode === "batch"
     ? { ID: projectId, MODE: "all", QNS: opts.quests.join(","), UNSETTLED: opts.unsettled.join("\n"), EXACT_BRANCH: "", KEEP: "" }
     : { ID: projectId, MODE: "other", KEEP: opts.keep.join("\n"), EXACT_BRANCH: "" }
+  if (opts.mode === "quest") {
+    env.SKIP_REPAIRS = (opts.skipRepairs ?? []).join("\n")
+    env.REPAIR_BRANCH = opts.repair?.branch ?? ""
+    env.REPAIR_PATH = opts.repair?.path ?? ""
+    if (opts.repair && (!/^ichor\/q[0-9]+-[0-9]+-[a-z0-9]+$/.test(opts.repair.branch) ||
+        !opts.repair.branch.startsWith(`ichor/q${opts.questN}-`) || !opts.repair.path.startsWith("/") ||
+        /[\0\r\n\t]/.test(opts.repair.path) || opts.exactBranch)) return invalid
+  }
   const r = await run(s, WORKTREE_SCRIPT, env, "", 180_000, recheck).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
   if (!r.ok || r.lost || !/(?:^|\n)@done$/.test(r.out.trimEnd())) {
     return { ok: false, err: sanitize(r.err || "could not clean worktrees"), removed: [], kept: [] }
@@ -663,5 +777,7 @@ export async function runWorktreeCleanup(
       return { ok: false, err: "Unexpected exact check cleanup result", removed: [], kept: [] }
     }
   }
+  if (opts.mode === "quest" && opts.repair && (lines.length !== 1 || (lines[0] !== "@absent" &&
+      (removed[0]?.branch !== opts.repair.branch || removed[0]?.path !== opts.repair.path)))) return invalid
   return { ok: true, removed, kept }
 }

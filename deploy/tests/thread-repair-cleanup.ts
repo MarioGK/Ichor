@@ -1,0 +1,187 @@
+/** Only public lifecycle entry points, including on the pre-repair engine. */
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { KeptTask } from "../../src/engine/kept.ts"
+import type { AgentRun, LeftOver } from "../../src/types.ts"
+
+const home = mkdtempSync(join(tmpdir(), "ichor-repairs-"))
+process.on("exit", () => rmSync(home, { recursive: true, force: true }))
+Object.assign(process.env, { HOME: home, ICHOR_HOME: home, T3CODE_HOME: home + "/.t3", ICHOR_TEST: "1", TS_KEY: "" })
+delete process.env.TS_KEY_FILE
+const { all, get, save, saveQuiet, show } = await import("../../src/store.ts")
+const { byAgent } = await import("../../src/servers.ts")
+const { dispatchEnd } = await import("../../src/quests.ts")
+const { watchCleanup } = await import("../../src/engine/cleanup-wake.ts")
+const at = Date.now() - 10_000, stamp = new Date(at).toISOString()
+const schedule = save("schedule", { id: "threads", on: true, tz: "UTC", when: { days: [1], every: 30 }, from: at })
+const load = { at, online: true, cores: 4, load1: 0, freeGb: 1, totalGb: 2 }
+const husk = save("server", { id: "husk", on: true, ssh: "husk.invalid", load })
+save("server", { ...husk, id: "other", ssh: "other.invalid" })
+const repo = home + "/ichor/projects/test", root = home + "/.t3/worktrees"
+const project = save("project", { id: "test", name: "Test", branch: "main", url: home + "/origin", push: "ask",
+  rule: "any", servers: [], models: { leader: "", party: "", judge: "", helper: "", god: "" } })
+function git(...args: string[]) {
+  const r = Bun.spawnSync(["git", "-c", "user.name=Test", "-c", "user.email=test@localhost", ...args], { cwd: home })
+  assert.equal(r.exitCode, 0, r.stderr.toString())
+  return r.stdout.toString().trim()
+}
+mkdirSync(root, { recursive: true })
+mkdirSync(home + "/ichor/projects", { recursive: true })
+git("init", "-q", "-b", "main", project.url)
+const commits = ["builder", "repair"].map(message => {
+  git("-C", project.url, "commit", "-q", "--allow-empty", "-m", message)
+  return git("-C", project.url, "rev-parse", "HEAD")
+})
+git("clone", "-q", project.url, repo)
+const rows = new Map<string, ReturnType<typeof member>>()
+function member(n: number, i: number) {
+  const threadId = "thread-" + n + "-" + i
+  return { threadId, title: `[Q${n}][T${i}][BUILDER] Work`, branch: `ichor/q${n}-${i}-abcde`, worktreePath: root + "/" + threadId,
+    status: "completed", projectId: "workspace", link: "", createdAt: stamp, updatedAt: stamp, settled: false,
+    activeRunId: null, pendingRequestCount: 0, runCount: 2 }
+}
+const unrelated: LeftOver = { kind: "worktree", path: root + "/personal", server: "other", final: true, why: "locked" }
+function seed(n: number, pairs: number[][], cleaned = true) {
+  const quest = "q" + n, agents: AgentRun[] = [], left: LeftOver[] = [unrelated]
+  for (const pair of pairs) {
+    const row = member(n, pair[0]!), thread = row.threadId
+    rows.set(thread, row)
+    git("-C", repo, "worktree", "add", "-q", "-b", row.branch, row.worktreePath, "origin/main")
+    left.push({ kind: "thread", server: husk.id, thread, title: row.title, why: "thread is active or protected" },
+      { kind: "worktree", server: husk.id, path: row.worktreePath, why: "its thread is not settled", final: false })
+    pair.forEach((number, i) => {
+      const run = { server: husk.id, thread, link: "", model: "test", branch: row.branch, started: at + 100 * i, ended: at + 100 * i + 50,
+        ...(i && { seen: "prior answer", seenCount: 1 }) }
+      if (!i) agents.push({ ...run, n: number, role: "builder", state: "done", ended: at + 150 })
+      const task: KeptTask = { id: quest + "-" + number, n: number, quest, title: "Work", brief: "Work", after: [], role: i ? "repair" : "builder",
+        state: "done", tries: 1, run, commit: commits[i], proved: commits[i], together: !!i }
+      save("task", task)
+    })
+  }
+  return save("quest", { id: quest, n, project: project.id, title: "Work", goal: "Work", state: "delivered", closed: true,
+    cleaned, at, ended: at + 500, round: 1, agents, threads: agents.map(a => a.thread), commit: commits[1],
+    cleanup: { tries: 7, at, left, ...(!cleaned && { next: Date.now() + 60_000 }) } })
+}
+const events: string[] = [], settlements: string[] = [], folders: string[] = [], unexpected: string[] = []
+const ok = (out = "") => ({ ok: true, out, err: "" })
+let child = "", foreign = "", race = "", changed = "", dirty = ""
+byAgent.run = async (s, script, env, _, __, recheck) => {
+  if (s.id !== husk.id) unexpected.push(s.id)
+  const id = env.ID!
+  if (script.includes("thread list")) {
+    events.push("list")
+    const list: object[] = [...rows.values()]
+    if (child) list.push({ threadId: "child", parentThreadId: child, projectId: "workspace", status: "running", title: "Child" })
+    return ok(JSON.stringify(list))
+  }
+  if (script.includes("thread show")) {
+    events.push("show " + id)
+    const row = rows.get(id)
+    return ok(JSON.stringify({ thread: { ...row, ...(id === foreign && { projectId: "another" }) }, messages: [] }))
+  }
+  if (script.includes("thread settle")) {
+    settlements.push(id)
+    events.push("settle " + id)
+    rows.get(id)!.settled = true
+    return ok()
+  }
+  if (script.includes("echo @saved")) {
+    events.push(env.BRANCH + " " + env.COMMIT)
+    if (env.BRANCH === race) saveQuiet("task", { ...get("task", "q140-16")!, proved: commits[0] } as KeptTask)
+    if (env.BRANCH === changed) rows.get("thread-140-7")!.runCount++
+    if (env.BRANCH === dirty) writeFileSync(env.WT! + "/unsaved", "keep")
+  } else if (env.REPAIR_BRANCH) {
+    recheck?.()
+    folders.push(env.REPAIR_BRANCH)
+  } else {
+    unexpected.push("unscoped cleanup")
+    return { ok: false, out: "", err: "unexpected command" }
+  }
+  const r = Bun.spawnSync(["bash", "-c", script], { cwd: home, env: { ...process.env, ...env } })
+  return { ok: r.success, out: r.stdout.toString(), err: r.stderr.toString() }
+}
+async function until(done: () => boolean, message: string) {
+  for (const end = Date.now() + 8000; !done(); ) {
+    assert(Date.now() < end, message + " " + JSON.stringify(events))
+    await Bun.sleep(10)
+  }
+}
+const record = (n: number) => get("quest", "q" + n)!.cleanup!
+const q = seed(138, [[2, 13], [9, 15]])
+const personal = member(138, 30)
+rows.set(personal.threadId, personal)
+save("quest", { ...q, id: "unrelated", n: 222, threads: [], agents: [], cleanup: { tries: 7, at, left: [unrelated] } })
+let stop = watchCleanup(all("quest"), dispatchEnd)
+await until(() => record(138).left.length === 1, "Delivered Husk pairs stayed protected after listener startup")
+stop()
+assert.deepEqual(record(138).left, [unrelated])
+assert.equal(record(138).tries, 7)
+assert.deepEqual(settlements, ["thread-138-2", "thread-138-9"])
+for (const id of settlements) {
+  const row = rows.get(id)!
+  const first = events.indexOf(row.branch + " " + commits[0]), last = events.indexOf(row.branch + " " + commits[1])
+  const fresh = events.indexOf("list", last + 1), detail = events.indexOf("show " + id, fresh + 1)
+  assert(first >= 0 && last > first && fresh > last && detail > fresh && events.indexOf("settle " + id) > detail)
+  assert(!existsSync(row.worktreePath))
+}
+console.log("Startup recovered both Husk pairs", events, folders)
+const delayed = seed(139, [[2, 13]], false)
+rows.get("thread-139-2")!.settled = true
+show("server", { ...husk, load: { ...load, online: false } })
+const reads = events.length
+stop = watchCleanup(all("quest"), dispatchEnd)
+await Bun.sleep(30)
+assert.equal(events.length, reads)
+show("server", husk)
+show("server", husk)
+await until(() => record(139).left.length === 1, "Returning worker did not clear an already settled checkout")
+assert.equal(record(139).next, delayed.cleanup!.next)
+assert.equal(settlements.length, 2)
+stop()
+console.log("Delayed checkout cleared without repeating settlement or delivery", record(139))
+
+const protectedQuest = seed(140, Array.from({ length: 9 }, (_, i) => [i + 1, i + 11]))
+const row = (i: number) => rows.get("thread-140-" + i)!
+dirty = row(1).branch
+git("-C", row(2).worktreePath, "commit", "-q", "--allow-empty", "-m", "local only")
+child = row(3).threadId
+foreign = row(4).threadId
+save("schedule", { ...schedule, keep: [row(5).threadId] })
+race = row(6).branch
+changed = row(7).branch
+save("task", { id: "pending", n: 20, quest: protectedQuest.id, state: "waiting", title: "Start", brief: "", tries: 0, after: [],
+  workerStart: { server: husk.id, model: "test", key: "pending", token: "pending", title: row(8).title,
+    branch: row(8).branch, base: "origin/main", had: 0 } } as KeptTask)
+stop = watchCleanup(all("quest"), dispatchEnd)
+await until(() => !existsSync(row(9).worktreePath), "Protected members blocked an eligible sibling")
+await until(() => !record(140).left.some(x => x.kind === "thread" && x.thread === row(9).threadId), "Missing durable progress")
+stop()
+assert.deepEqual(settlements.slice(2), [row(9).threadId])
+assert.equal(folders.length, 4)
+for (let i = 1; i <= 8; i++) assert(existsSync(row(i).worktreePath))
+assert(!personal.settled)
+assert.deepEqual(unexpected, [])
+console.log("Dirty, unpushed, descendant, foreign, Take back, changed proof, changed T3 and pending launch retained", record(140).left.length)
+
+// A restart or reconnect can accelerate a retry, never replenish the budget.
+const retry = seed(141, [[2, 13]])
+dirty = member(141, 2).branch
+const probes = () => events.filter(e => e === dirty + " " + commits[0]).length
+for (let i = 1; i <= 3; i++) {
+  stop = watchCleanup([get("quest", retry.id)!], dispatchEnd)
+  await until(() => probes() === i, "Missing bounded attempt " + i)
+  await Bun.sleep(25)
+  assert.equal(probes(), i, "cleanup's own write triggered another attempt")
+  stop()
+}
+stop = watchCleanup([get("quest", retry.id)!], dispatchEnd)
+show("server", { ...husk, load: { ...load, online: false } })
+show("server", husk)
+await Bun.sleep(50)
+stop()
+assert.equal(probes(), 3)
+assert.equal(record(141).tries, 7)
+assert.deepEqual(unexpected, [])
+console.log("Dirty checkout remained protected across restarts and worker return", probes())
