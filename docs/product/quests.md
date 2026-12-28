@@ -56,6 +56,22 @@ Edits, retries and restarts preserve the recorded times. Replaying a message add
 
 [Attribution](../../src/quest-attribution.ts) follows your existing permissions. [Details](../../src/web/game/quest/attribution.tsx) omits entries when evidence is missing or private to someone else. Ichor never guesses who acted on an older quest. See the [record checks](../../deploy/tests/quest-attribution.ts), [access checks](../../deploy/tests/quest-attribution-access.ts) and [page checks](../../deploy/tests/quest-attribution-page.ts).
 
+## Watch a quest
+
+Open a quest you can see in an active workspace and choose **Watch**, even if someone else requested it. Choose **Unwatch** on the same quest to stop milestone alerts. Your [private watch](access.md#private-quest-watches) gives you no extra controls.
+
+Only new [milestones](../../src/quest-watch-push.ts) count. These include a plan becoming ready, work starting, the Angel starting review, requesting a fix or passing the work, and delivery starting or finishing. You can also hear when work gets stuck, pauses, resumes or stops. Routine progress and earlier history stay on the quest. See [missing or repeated alerts](recovery.md#quest-watch-alerts).
+
+### Set a deadline and read a change
+
+On a quest with estimates, the global owner can set a private deadline. Enter a local date and time, such as this Friday at 4 pm. Edit the time to move the deadline or clear it to stop deadline warnings. Neither action changes whether you watch the quest. Unwatching leaves the deadline in place.
+
+A [forecast](../../src/quest-deadline.ts) that crosses from on time to late warns you once. For a 4 pm deadline, a move from 3:55 to 4:07 is one slip. A further move to 4:10 is still the same slip. If the forecast returns to 3:58 and later crosses 4 pm again, that is a new slip. An unknown finish does not reset the warning. Look for the prerequisite holding up delivery when the forecast identifies one.
+
+Compare the previous estimate with the revised estimate. For example, a move from 3:55 to 4:07 means 12 minutes later. If the history ties that delay to a retry because a server stopped answering, Ichor gives that reason. When history cannot explain the change, Ichor shows the times without guessing why. Neither a revision nor your chosen deadline replaces the [private first estimate](#first-and-current-estimates).
+
+See [saved settings](../../src/quest-watch.ts), [watch and deadline permissions](../../deploy/tests/quest-watch.ts), [estimate revisions](../../src/status/eta.ts), [deadline and retry checks](../../deploy/tests/quest-deadline.ts) and [handbook checks](../../deploy/tests/quest-watch-handbook.ts).
+
 ## Read the delivery estimate
 
 Use the **first estimate** Ichor showed you as the baseline. Compare delivery with that original deadline. A **revised estimate** answers “How much longer from here?” after a change such as a retry or a new dependency. It never resets the comparison. Q53 saves the [first numeric display](#first-and-current-estimates) through revisions. The [reliability report](operations.md#track-first-estimate-reliability) uses that saved promise even if delivery crosses an estimator release.
