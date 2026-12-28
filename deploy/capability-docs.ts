@@ -1,6 +1,4 @@
 /** Publish static metadata only. No context, adapter calls, observations or choice values. */
-// Load the project schema before the registry traverses its validator dependencies.
-import "../src/project-change.ts"
 import { registry, exclusions, sourceKey } from "../src/capabilities/registry.ts"
 import type { Entry } from "../src/capabilities/types.ts"
 import * as workspace from "../src/capabilities/workspace.ts"

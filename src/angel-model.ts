@@ -1,6 +1,6 @@
 /** Fill a missing Angel choice without changing a saved reviewer or its alternatives. */
 import { modelList } from "./catalog.ts"
-import { validateAngelModels } from "./project-change.ts"
+import { validateAngelModels } from "./angel-choice.ts"
 import { FLASH_ANGEL } from "./model-sets.ts"
 import { all, save } from "./store.ts"
 

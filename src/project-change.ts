@@ -8,11 +8,8 @@ import { hide } from "./secret.ts"
 import { worker, workerName } from "./server-role.ts"
 import type { Project, Server } from "./types.ts"
 import { no, text, match, line, one, list, flag, opt, SERVER, model, tiers, parse, vId, vModel, vOne } from "./asked.ts"
-import { angelAvailable, type ModelList } from "./model-list.ts"
-
-export function validateAngelModels(choices: string[], list: ModelList) {
-  if (choices.some(model => !angelAvailable(list, model))) throw new Error("Choose an Angel model available on beta.")
-}
+import type { ModelList } from "./model-list.ts"
+import { validateAngelModels } from "./angel-choice.ts"
 
 const voiceEdit = strictObject({
   id: vId,
