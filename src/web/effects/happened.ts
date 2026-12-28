@@ -32,6 +32,10 @@ function tally(parts: readonly Task[]) {
   return parts.length ? { total: parts.length, done: parts.filter(t => t.state === "done").length } : {}
 }
 
+export function confirmedDelivery(q: Quest, live?: string) {
+  return q.state === "delivered" && Number.isFinite(q.ended) && !!live && !q.report && !q.broke && !q.undo
+}
+
 export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<Quest>, leaderName?: string, parts?: readonly Task[], live?: string): MomentDetail[] {
   const at = {
     questId: q.id,
@@ -77,7 +81,7 @@ export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<
         ...(parts && old && { fromPct: progress(old, parts) }),
         ...(parts && { toPct: progress(q, parts) }),
         // Same public distinction as the victory page. A push alone is not live.
-        ...(event.name === "delivered" && { confirmedLive: !!live && !q.report && !q.broke && !q.undo }),
+        ...(event.name === "delivered" && { confirmedLive: confirmedDelivery(q, live) }),
       }
     }
   }

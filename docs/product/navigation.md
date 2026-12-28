@@ -77,6 +77,8 @@ If you leave again, pending results wait. If a waiting quest changes again, youâ
 
 Replay leaves every saved event intact. Open the quest and expand **Details** for the full **Timeline**, including intermediate changes. Open [**Decisions**](recovery.md#work-needs-a-person) for outstanding requests. Replay keeps your active answer in focus and preserves your draft and selections.
 
+If a quest you were following finished during a disconnect, [replay](../../src/web/effects.tsx) checks the current result again when you return. Only an [unseen, confirmed delivery](../../deploy/tests/impact-reconnect.ts) can show **Live**. Reports stay reports.
+
 After a disconnect, [board highlights](../../src/web/effects/back.ts) mark news you missed. Effects stop when [idle or hidden](../../deploy/tests/effects-fast.ts).
 
 With effects enabled, every animation on a quest card, including progress, Angel reviews, failures, deliveries and rewards, shows a plain-language [caption](../../src/web/effects/captions.ts) explaining what happened and who was involved. When a quest changes state, the [state name](../../src/web/effects/transition-label.ts) appears in bold alongside the quest number, title and explanation, even if its card is offscreen. With reduced motion, both live and replayed updates show a still picture with the same readable caption.
