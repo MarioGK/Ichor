@@ -1,9 +1,12 @@
 import assert from "node:assert/strict"
-import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { existsSync } from "node:fs"
 import { spyOn } from "bun:test"
 import type { Run } from "../../src/types.ts"
 import { capabilityFixture } from "../capability-fixture.ts"
 
+assert.ok(existsSync(new URL("../../src/admin/mcp.ts", import.meta.url)),
+  "God needs an isolated Ichor MCP server for an independent client to negotiate the five tools.")
+const { Client } = await import("@modelcontextprotocol/sdk/client/index.js")
 const { store, owner, canary } = await capabilityFixture()
 const { openAdminSocket } = await import("../../src/admin/origin.ts")
 const { captureAdminNote, acceptAdminTurn } = await import("../../src/admin/intake.ts")
