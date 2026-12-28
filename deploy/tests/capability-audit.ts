@@ -26,6 +26,8 @@ function rejects(label: string, run: () => unknown) {
 
 // Remove a single source, even when multiple settings share an adapter.
 for (const key of [
+  "order.project:partyOrder", "control.models.partyOrder", "order.quests.older", "order.watch.servers",
+  "order.inbox.snooze", "control.quest.releaseGoal", "control.nav.agents", "setting.god.general.repos",
   "setting.god.models.fallback", "order.project", "order.skills.gateway", "move.pause", "control.voice.speed",
   "order.rent:cpu", "order.brainstorm:retry", "control.home.local.read", "order.brainstorm:reviewed", "order.quest.deadline",
   "control.quest.deadline.edit", "control.quest.deadline.cancel", "control.quest.deadline.latest",
@@ -42,6 +44,36 @@ for (const key of [
   const entries = registry.map(e => ({ ...e, sources: e.sources.filter(s => identity(s) !== key) }))
   rejects("missing source " + key, () => audit(required, entries, exclusions.filter(e => identity(e.source) !== key)))
 }
+// The union stays identical, but the protected routing field must never be
+// claimed by the writable Party model adapter or vice versa.
+for (const [key, from, to] of [
+  ["order.project:partyOrder", "order.project.partyOrder", "setting.god.models.party"],
+  ["setting.god.models.party", "setting.god.models.party", "order.project.partyOrder"],
+  ["order.project:repos", "setting.god.general.repos", "setting.god.general.url"],
+] as const) {
+  const source = registry.find(e => e.id === from)?.sources.find(s => identity(s) === key)
+  assert(source, key)
+  const moved = registry.map(e => e.id === from ? { ...e, sources: e.sources.filter(s => s !== source) }
+    : e.id === to ? { ...e, sources: [...e.sources, source] } : e)
+  rejects("missing assignment " + key + " -> " + from, () => audit(required, moved, exclusions))
+}
+const partyOrder = registry.find(e => e.id === "order.project.partyOrder")!
+assert.equal(partyOrder.audience, "owner")
+assert.equal(partyOrder.adapter.intent.kind, "protected-ui")
+assert.equal(partyOrder.adapter.inspect(context).current, null)
+assert.equal(partyOrder.adapter.inspect(context).effective, "auto")
+assert.equal(partyOrder.adapter.validate(context, { id: partyOrder.id, value: "configured" }).ok, false)
+
+fixture.store.save("project", { ...fixture.project, partyOrder: "configured" })
+const scope = { project: fixture.project.id, audience: "private" } as const
+const configured = partyOrder.adapter.inspect(fixture.context(fixture.owner, scope))
+assert.equal(configured.current, "configured")
+assert.equal(configured.effective, "configured")
+for (const hidden of [fixture.context(fixture.member, scope), fixture.context(fixture.owner, { ...scope, audience: "shared" })]) {
+  assert.equal(hidden.project?.partyOrder, undefined)
+  assert.equal(partyOrder.adapter.inspect(hidden).freshness, "unknown")
+}
+
 const extraSetting = "setting.god.models.unclassified"
 assert(!required.has(extraSetting))
 rejects("missing source " + extraSetting, () => audit(new Set([...required, extraSetting]), registry, exclusions))
@@ -86,6 +118,21 @@ function rejectSiteChange(file: string, from: string, to: string, anchor = from)
   assert.deepEqual(actual, expected.sort(), from)
   rejects(diagnostic, () => checkSites(new Map(rows).set(file, actual), orders))
 }
+
+rejectSiteChange("web/party-order.tsx", "onChange={() => void apply(opt.value)}", "onChange={() => void apply(value)}")
+rejectSiteChange("web/game/inbox-snooze-control.tsx", "onClick={() => submit(null)}", "onClick={() => submit(0)}")
+const overview = "web/game/agents-overview.tsx"
+const overviewSource = readFileSync("src/" + overview, "utf8")
+const retry = overviewSource.match(/<Button[^>]*onClick=\{refresh\}[^>]*>[^<]*<\/Button>/)?.[0]
+assert(retry)
+const doubled = sites(overview, overviewSource.replace(retry, () => "<>" + retry + retry + "</>"))
+rejects("+1 unclassified site src/" + overview + " AgentsOverview/Button.onClick:onClick={refresh}",
+  () => checkSites(new Map(rows).set(overview, doubled), orders))
+
+const replay = "web/game/retry-preview-host.tsx"
+const diverted = sites(replay, readFileSync("src/" + replay, "utf8").replace("handler.order(call.raw)", "other.order(call.raw)"))
+rejects("unresolved dynamic dispatch src/" + replay + " takeQueuedRetryCalls/dynamic:call.raw",
+  () => checkSites(new Map(rows).set(replay, diverted), orders))
 
 const policies = "web/game/policies.tsx"
 rejectSiteChange(policies, 'onChange={() => setKind("ask")}', 'onChange={() => setKind("replace")}')

@@ -213,6 +213,14 @@ define({
   },
   edit: (c, x) => draft(c, { fallback: x.value }),
 })
+define({
+  id: "order.project.partyOrder", sources: [...order("project", "partyOrder"), control("models.partyOrder")],
+  title: "Party assignment order", audience: "owner", risk: "protected", link: "#w/{project}/setup/models/party",
+  description: "Choose Auto or Configured order in Party settings. Configured order bypasses Teach cards for future assignments and retries.",
+  choices: [{ label: "Auto", value: "auto" }, { label: "Configured order", value: "configured" }],
+  read: c => known(c.project!.partyOrder ?? null, c.project!.partyOrder ?? "auto",
+    "Auto applies without a saved mode. Explicit quest overrides take precedence."),
+})
 for (const tier of TIERS) {
   const link = "#w/{project}/setup/models/" + tier
   define({

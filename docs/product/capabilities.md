@@ -18,12 +18,13 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 ### Choose models, set limits or configure workspace delivery
 
 - [When a model has reached its limit or is busy](#setting.god.models.fallback) · workspace — quota, capacity, limit, replace, switch, fallback, ask me, only with a rule, wait, go on with another
+- [Party assignment order](#order.project.partyOrder) · workspace
 - [The God](#setting.god.models.god) · workspace — model, ai, claude, gpt, provider, account, thinking effort, primary, route
 - [god alternatives](#control.models.allowed.god) · workspace — allow, reorder, backup, remove
 - [The Leader](#setting.god.models.leader) · workspace — model, ai, plan, provider, account, thinking effort, primary, route
 - [leader alternatives](#control.models.allowed.leader) · workspace — allow, reorder, backup, remove
 - [Override the quest leader](#order.quest.model.leader) · quest
-- [The party](#setting.god.models.party) · workspace — model, ai, builder, worker, provider, account, thinking effort, primary, route
+- [The party](#setting.god.models.party) · workspace — model, ai, builder, worker, auto, configured, order, routing, teach, provider, account, thinking effort, primary, route
 - [party alternatives](#order.project.allowed.party) · workspace — allow, reorder, backup, remove
 - [Override the quest party](#order.quest.model.party) · quest
 - [The Angel](#setting.god.models.judge) · workspace — model, ai, check, test, provider, account, thinking effort, primary, route
@@ -116,7 +117,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Start fresh](#setting.god.memory.fresh) · workspace — Memory, reset, new, conversation, clear, restart
 - [Forget a saved fact](#order.memory.forget) · workspace
 - [Forget a Leader’s memory or skill](#order.leader.forget) · workspace
-- [Shared repository](#setting.ichor.folder.home) · global — God’s folder, git, home, skills, plans, instructions, address
+- [Shared repository](#setting.ichor.folder.home) · global — God’s folder, git, home, skills, plans, instructions, address, local, files, shared, library
 - [Open a God’s local files](#order.home.local) · workspace
 - [Browse shared library](#order.home.list) · global
 - [Compare shared file versions](#order.home.read) · global
@@ -245,6 +246,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Trophies](#control.nav.trophies) · workspace — nav trophies
 - [History](#control.nav.history) · workspace — nav history
 - [Open quest](#control.nav.quest) · quest — nav quest
+- [Agents overview](#control.nav.agents) · global — nav agents
 - [Agent thread](#control.nav.agent) · quest — nav agent
 - [God turn](#control.nav.god) · workspace — nav god
 - [Inbox](#control.nav.inbox) · global — nav inbox
@@ -291,6 +293,15 @@ Choose when another model can take over.
 - **Effect** Ask me waits for a choice or recovery. Clearing switches only for a matching rule without an explicit override. Automatic can borrow another role’s model except for Angel reviews.
 - **Risk** consequential · **Reversibility** undo · **Policy eligible** yes
 - **Sources** `order.project:fallback`, `setting.god.models.fallback`
+
+<a id="order.project.partyOrder"></a>
+### Party assignment order
+
+- **Where** `#w/{project}/setup/models/party` · workspace · global owner
+- **Choices** Auto · Configured order
+- **Effect** Choose Auto or Configured order in Party settings. Configured order bypasses Teach cards for future assignments and retries.
+- **Risk** protected · **Reversibility** manual · **Policy eligible** no
+- **Sources** `order.project:partyOrder`, `control.models.partyOrder`
 
 <a id="setting.god.models.god"></a>
 ### The God
@@ -2170,6 +2181,15 @@ Rank this project in your private Inbox across devices.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `control.nav.quest`
 
+<a id="control.nav.agents"></a>
+### Agents overview
+
+- **Where** `#menu/agents` · global · global owner
+- **Choices** No fixed list
+- **Effect** Filter agent activity by workspace, model, role, server and status.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.nav.agents`
+
 <a id="control.nav.agent"></a>
 ### Agent thread
 
@@ -2651,6 +2671,9 @@ Internal steps serve Ichor itself. Protected steps stay in their original interf
 
 <a id="excluded-order.feast"></a>
 **`order.feast`** (internal) — The effects renderer acknowledges deliveries already celebrated on screen.
+
+<a id="excluded-control.quest.releaseGoal"></a>
+**`control.quest.releaseGoal`** (protected-ui) — Choose the release metric on the open quest. An attached goal cannot be replaced there.
 
 <a id="excluded-control.quest.retry.confirm"></a>
 **`control.quest.retry.confirm`** (protected-ui) — Only the viewer can confirm Try again against the exact quest and task state shown in the open preview.
