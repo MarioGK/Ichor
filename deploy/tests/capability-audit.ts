@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import assert from "node:assert/strict"
 
 // The before checkout gets only the three audit files. Diagnose missing product coverage
@@ -25,11 +25,39 @@ function rejects(label: string, run: () => unknown) {
 }
 
 // Remove a single source, even when multiple settings share an adapter.
-for (const key of ["setting.god.models.fallback", "order.project", "order.skills.gateway", "move.pause", "control.voice.speed", "order.rent:cpu", "order.brainstorm:retry", "control.home.local.read"]) {
+for (const key of [
+  "setting.god.models.fallback", "order.project", "order.skills.gateway", "move.pause", "control.voice.speed",
+  "order.rent:cpu", "order.brainstorm:retry", "control.home.local.read", "order.brainstorm:reviewed", "order.quest.deadline",
+  "control.quest.deadline.edit", "control.quest.deadline.cancel", "control.quest.deadline.latest",
+  "control.plan.history", "control.plan.save", "control.plan.attach", "control.quest.deliveryRecovery", "control.chat.fold",
+  "control.inbox.impact", "control.schedule.runs.more", "control.schedule.runs.all", "control.schedule.runs.fewer",
+]) {
   assert(required.has(key), "missing fixture identity " + key)
   const entries = registry.map(e => ({ ...e, sources: e.sources.filter(s => identity(s) !== key) }))
   rejects("missing source " + key, () => audit(required, entries, exclusions.filter(e => identity(e.source) !== key)))
 }
+const extraSetting = "setting.god.models.unclassified"
+assert(!required.has(extraSetting))
+rejects("missing source " + extraSetting, () => audit(new Set([...required, extraSetting]), registry, exclusions))
+
+const operations = "orders/brainstorm.ts"
+const variants = rows.get(operations)!
+assert(variants.includes("operation:reviewed"))
+rejects("operation:reviewed", () => checkSites(new Map(rows).set(operations, variants.filter(v => v !== "operation:reviewed")), orders))
+rejects("operation:unclassified", () => checkSites(new Map(rows).set(operations, [...variants, "operation:unclassified"]), orders))
+
+// Exercise a real reviewed button through both the site comparison and the control links.
+// Locate the action by handler so tomorrow's copy change doesn't break this regression.
+const plan = "web/game/brainstorm.tsx"
+const source = readFileSync("src/" + plan, "utf8")
+const renamed = source.replace(/onClick=\{close\}[^>]*>/, "$&Draft · ")
+assert.notEqual(renamed, source)
+const same = sites(plan, renamed)
+assert.deepEqual(same, rows.get(plan))
+assert(checkSites(new Map(rows).set(plan, same), orders).has("control.plan.save"))
+const changed = sites(plan, renamed.replace("onClick={close}", "onClick={erase}"))
+rejects("onClick={erase}", () => checkSites(new Map(rows).set(plan, changed), orders))
+
 const first = exclusions[0]!
 rejects("invalid exclusion " + identity(first.source), () => audit(required, registry, [{ ...first, reason: "" }, ...exclusions.slice(1)]))
 rejects("wildcard exclusion control.*", () => audit(required, registry, [{ ...first, source: { kind: "control", id: "*" } }, ...exclusions.slice(1)]))
