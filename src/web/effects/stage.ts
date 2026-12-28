@@ -2,6 +2,7 @@
 import { captionMoment } from "./caption-queue.ts"
 import { readGlide } from "../game/glide.ts"
 import { boardImpact } from "./impact-board.ts"
+import { localImpact } from "./impact-local.ts"
 import { detailImpact } from "./impact-detail.ts"
 import { departureHeight } from "./impact-departure.ts"
 import { chatImpact, rememberChatBar, getChatBarSnapshot } from "./impact-chat.ts"
@@ -796,16 +797,22 @@ function noticeOnly(d: MomentDetail) {
 let impact: { name: MomentName; box: HTMLElement; end: (cut: boolean) => void } | undefined
 
 function sceneAt(d: MomentDetail, target: Destination): ImpactScene | null {
+  if (!d.questId) return null
+  if (target.surface === "quest") return detailImpact(d, target.root) ?? localImpact(d, target)
+  // Native board and chat scenes look the card up again inside their root.
+  // Pin ambiguous copies to the selected endpoint instead.
+  const copies = target.root.querySelectorAll(
+    `[data-quest="${CSS.escape(d.questId)}"]:is(.gb-row,.gb-win-item,.gchat-qrow,.gchat-qcard)`)
+  if (copies.length !== 1 || copies[0] !== target.card) return localImpact(d, target)
   if (target.surface === "board") {
-    if (d.name === "delivered" && d.questId) {
+    if (d.name === "delivered" || d.name === "live") {
       const source = readGlide(target.root, d.questId)?.sigil
       const pane = visibleBox(target.pane)?.visible
-      if (!source || !pane || source.cx < pane.left || source.cx > pane.right ||
-        source.cy < pane.top || source.cy > pane.bottom) return null
+      if (!source || !pane || !(source.cx >= pane.left && source.cx <= pane.right &&
+        source.cy >= pane.top && source.cy <= pane.bottom)) return localImpact(d, target)
     }
-    return boardImpact(d, target.root)
+    return boardImpact(d, target.root) ?? localImpact(d, target)
   }
-  if (target.surface === "quest") return detailImpact(d, target.root)
   const facts = d.impact
   const chat = chatImpact({
     ...d, ...facts,
@@ -814,7 +821,8 @@ function sceneAt(d: MomentDetail, target: Destination): ImpactScene | null {
   }, target.root)
   const height = departureHeight(d)
   const from = facts?.fromPct
-  if (!chat || chat.index !== 8 || !height || from === undefined || !d.questId || getChatBarSnapshot(d.questId)) return chat
+  if (!chat) return localImpact(d, target)
+  if (chat.index !== 8 || !height || from === undefined || !d.questId || getChatBarSnapshot(d.questId)) return chat
   return {
     ...chat,
     draw(frame) {
@@ -834,7 +842,7 @@ function present(d: MomentDetail, replay: boolean): boolean {
   const target = destination(d)
   if (target === null) return false
   if (!target || reducedMotion()) {
-    const place = findPlace(d)
+    const place = target ? { find: () => destination(d)?.card ?? null } : findPlace(d)
     return !!place && launch(d, place, replay)
   }
   const detail: MomentDetail = target.surface === "quest" && d.name === "delivered" && confirmed(d)
@@ -890,9 +898,12 @@ function runImpact(detail: MomentDetail, target: Destination, scene: ImpactScene
       try {
         const next = current()
         if (!next) return end(true)
-        if (next.card !== target.card || next.endpoint !== target.endpoint) {
+        if (next.root !== target.root || next.card !== target.card || next.endpoint !== target.endpoint) {
           const replacement = sceneAt(detail, next)
-          if (!replacement || replacement.index !== scene.index) return end(true)
+          if (!replacement || replacement.index !== scene.index) {
+            replacement?.cleanup()
+            return end(true)
+          }
           scene.cleanup()
           scene = replacement
           target = next
@@ -933,7 +944,7 @@ function runImpact(detail: MomentDetail, target: Destination, scene: ImpactScene
     if (detail.silent || !current()) return
     const handle = playImpactCue(index, hit)
     if (handle) sounds.push(handle)
-  }, () => end(false))
+  }, () => end(!current()))
 }
 
 function pump() {
