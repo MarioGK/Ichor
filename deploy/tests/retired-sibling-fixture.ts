@@ -133,7 +133,7 @@ async function restart(stage: string) {
   const { mock, spyOn } = await import("bun:test")
   const history = data.history.slice()
   let replays = 0
-  // Only replace the external reads. The production verifier consumes the
+  // Replace external storage. The production verifier consumes the
   // bounded sequence, fresh reads and provider responses on every launch.
   const db = {
     get: async () => ({ ok: true, data: { id: "fixture", lastSeq: history.length, restoreEpoch: 0 } }),
@@ -158,7 +158,20 @@ async function restart(stage: string) {
       },
     }),
   }
-  mock.module("../../src/store.ts", () => ({ ...store, db }))
+  // Installing db also enables the store's write queue, but this isolated
+  // process has no TerraScale writer. The listener below persists every task
+  // and quest transition synchronously. Confirm the exact serialized version.
+  const confirmWrite: typeof store.confirmWrite = async (kind, id) => {
+    assert.ok(kind === "task" || kind === "quest")
+    const doc = get(kind, id)
+    assert.ok(doc)
+    const row = await db.collection(kind + "s").get(id)
+    assert.ok(row.data)
+    const { rev, ...body } = row.data.data
+    assert.ok(Number.isSafeInteger(rev))
+    assert.deepEqual(body, JSON.parse(JSON.stringify({ ...doc, id: undefined })))
+  }
+  mock.module("../../src/store.ts", () => ({ ...store, db, confirmWrite }))
   const provider = await import("../../src/agent37.ts")
   spyOn(provider, "usage").mockResolvedValue({ instances: [{ id: rental.rented!.instance, total_micros: 1 }] })
   spyOn(provider, "list").mockResolvedValue([])
@@ -313,6 +326,7 @@ async function restart(stage: string) {
       assert.equal(checks, n)
       assert.equal(intents, n)
       assert.equal(reasons.length, n)
+      assert.notEqual(reasons.at(-1), "Waiting for storage to confirm the worker start.")
       assert.equal(read().workerStart, undefined)
       unsent()
       console.log("Cancelled", n, reasons.at(-1), "tries", read().tries, "begun", begun(), "sends", sends)
