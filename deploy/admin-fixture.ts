@@ -22,7 +22,7 @@ export async function adminFixture(id = "") {
   const { defaults } = await import("../src/rent-sizes.ts")
   const { openAdminSocket, closeAdminSocket } = await import("../src/admin/origin.ts")
   const { captureAdminNote, acceptAdminTurn } = await import("../src/admin/intake.ts")
-  const { bindAdminTurn, resolveAdmin, endAdminTurn } = await import("../src/admin/binding.ts")
+  const { bindAdminTurn, bindAdminPage, resolveAdmin, endAdminTurn } = await import("../src/admin/binding.ts")
   const { previewAdmin, confirmAdmin, executeAdmin, undoAdmin } = await import("../src/admin/execute.ts")
   const now = Date.now()
   save("settings", { id: "main", rent: { ...defaults, on: false } })
@@ -53,10 +53,11 @@ export async function adminFixture(id = "") {
   }
   const origin = bind(owner, project.id, /^(move\.|order\.quest\.model\.)/.test(id) ? quest.id : undefined)
   const { binding } = origin
+  const human = bindAdminPage(origin.socket, owner, project.id, () => true)
   const changes = (x: Change | Change[]) => Array.isArray(x) ? x : [x]
   const preview = (x: Change | Change[]) => previewAdmin(binding, changes(x))
-  const confirm = (previewId: string) => confirmAdmin(binding, previewId)
-  const undo = (operationId: string) => undoAdmin(binding, operationId)
+  const confirm = (previewId: string) => confirmAdmin(human, previewId)
+  const undo = (operationId: string) => undoAdmin(human, operationId)
   async function execute(x: Change | Change[] | AdminRequest) {
     if ("requestId" in x) return executeAdmin(binding, x)
     const plan = await preview(x)
@@ -66,7 +67,7 @@ export async function adminFixture(id = "") {
     assert.equal(result.status, "verified", id + " " + result.reason)
     return result
   }
-  return { ...base, sharedProject: base.project, project: get("project", project.id)!, quest, habit, todo, now, ...origin, bind,
+  return { ...base, sharedProject: base.project, project: get("project", project.id)!, quest, habit, todo, now, ...origin, bind, human,
     context: () => resolveAdmin(binding), preview, confirm, execute, undo, read, get, save,
-    close() { endAdminTurn(binding); closeAdminSocket(origin.socket); base.close() } }
+    close() { endAdminTurn(human); endAdminTurn(binding); closeAdminSocket(origin.socket); base.close() } }
 }

@@ -54,7 +54,7 @@ function persisted(f: AdminFixture, c: Context, x: Change) {
 
 export async function exercise(f: AdminFixture, entry: Entry, writer: Writer, test: AdminCase) {
   const changes: Array<{ before: unknown; after: unknown }> = []
-  let verified = 0
+  let readbacks = 0
   const original = writer.apply
   const device = entry.adapter.intent.kind === "device"
   // Observe the production method, including cases invoking the executor directly.
@@ -69,7 +69,7 @@ export async function exercise(f: AdminFixture, entry: Entry, writer: Writer, te
   writer.verify = function(before, after, x) {
     const ok = verify.call(this, before, after, x)
     if (x.id === entry.id && ok && before.revision !== after.revision) {
-      verified++
+      readbacks++
       // The device cases also assert the independent browser storage or
       // subscription value and the number of actual saves.
       if (device && !isDeepStrictEqual(before.value, after.value))
@@ -80,9 +80,21 @@ export async function exercise(f: AdminFixture, entry: Entry, writer: Writer, te
   try {
     await test.run(f)
     assert.ok(changes.length, "No observed mutation for " + entry.id)
-    assert.ok(verified, "No verified readback for " + entry.id)
+    assert.ok(readbacks, "No verified readback for " + entry.id)
+    if (!device) {
+      const { listAdmin } = await import("../src/admin/journal.ts")
+      const { resolveAdmin } = await import("../src/admin/binding.ts")
+      const records = listAdmin(resolveAdmin(f.human))
+      const verified = records.filter(r => r.items.some(item => item.id === entry.id &&
+        (item.phase === "verified" || item.phase === "reversed")))
+      assert.ok(verified.length, "Missing verified executor receipt for " + entry.id)
+      if (entry.reversibility === "undo") {
+        assert.ok(verified.some(r => r.undoOf && verified.some(original => original.operationId === r.undoOf)),
+          "Missing linked Undo for " + entry.id)
+      }
+    }
     if (entry.reversibility === "undo") {
-      assert.ok(verified >= 2, "Missing inverse verification for " + entry.id)
+      assert.ok(readbacks >= 2, "Missing inverse verification for " + entry.id)
       assert.ok(changes.some((change, i) => changes.slice(i + 1).some(next =>
         isDeepStrictEqual(change.after, next.before) && isDeepStrictEqual(change.before, next.after))),
       "No observed restoration for " + entry.id)

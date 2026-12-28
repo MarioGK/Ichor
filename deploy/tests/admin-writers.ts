@@ -116,6 +116,7 @@ async function inventory() {
 
 try {
   if (!only) await inventory()
+  const failures: string[] = []
   const groups = selected === "all" ? ["workspace", "work", "fleet", "device"] : [selected]
   for (const group of groups) {
     const tests = await cases(group)
@@ -127,16 +128,22 @@ try {
       const { exercise } = await import("../admin-effects.ts")
       await exercise(f, entry, writers.get(only)!, tests.find(t => t.id === only)!)
     } else {
+      let passed = 0
       for (const entry of entries) {
         // A separate store and module cache per control prevent setup, manual
         // edits and accepted turns from leaking between cases.
         const child = Bun.spawnSync([process.execPath, import.meta.path, group, entry.id],
           { stdout: "inherit", stderr: "inherit" })
-        assert.equal(child.exitCode, 0, "Failed mutation case " + entry.id)
+        if (child.exitCode === 0) passed++
+        else {
+          failures.push(entry.id)
+          console.error("Failed mutation case", entry.id, child.exitCode)
+        }
       }
-      console.log(group, entries.length, "observed mutations")
+      console.log(group, passed, "of", entries.length, "observed mutations")
     }
   }
+  assert.deepEqual(failures, [], "Unproven administration writers")
 } finally {
   f.close()
 }

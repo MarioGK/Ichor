@@ -33,7 +33,7 @@ async function change(f: AdminFixture, x: Change, read: () => unknown) {
   const preview = await previewAdmin(f.binding, [x])
   assert.ok(preview.previewId, preview.reason)
   assert.deepEqual(read(), before)
-  const result = await confirmAdmin(f.binding, preview.previewId)
+  const result = await confirmAdmin(f.human, preview.previewId)
   assert.equal(result.status, "verified", result.reason)
   assert.deepEqual(read(), x.value)
   return result
@@ -119,13 +119,13 @@ export const personalCases: AdminCase[] = [
     await denied(writer("order.server.quiet"), reader, { id: "order.server.quiet", target: "fleet-worker", value: { on: true, days: 3 } })
     assert.equal(get("user", f.member.id)?.inboxPriority?.[project], undefined)
     save("user", { ...owner(), inboxPriority: { ...owner().inboxPriority, "other-project": 2 } })
-    const undo = await undoAdmin(f.binding, result.operationId)
+    const undo = await undoAdmin(f.human, result.operationId)
     assert.equal(undo.status, "verified", undo.reason)
     assert.deepEqual(owner().inboxPriority, { "other-project": 2 })
     const again = await change(f, x, () => owner().inboxPriority?.[project])
     assert.ok(again.operationId)
     save("user", { ...owner(), inboxPriority: { ...owner().inboxPriority, [project]: 1 } })
-    assert.notEqual((await undoAdmin(f.binding, again.operationId)).status, "verified")
+    assert.notEqual((await undoAdmin(f.human, again.operationId)).status, "verified")
     assert.equal(owner().inboxPriority?.[project], 1)
   } },
 ]
