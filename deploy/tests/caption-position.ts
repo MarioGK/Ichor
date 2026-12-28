@@ -414,7 +414,13 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
     assert.ok(details.text.includes("#63") && details.text.includes("Restore skill synchronization on Agent 37 workers"), `${tag}: details missing full title`)
     assert.ok(details.text.includes("Angel found a problem"), `${tag}: missing finding on return`)
     assert.ok(details.text.includes("Liv"), `${tag}: details missing leader name`)
-    if (SHOTS_DIR && CAPTURE === "after") await driver.shot(shotPath(width, driver.engine, "details"))
+    if (SHOTS_DIR && CAPTURE === "after") {
+      await driver.shot(shotPath(width, driver.engine, "details"))
+      // WebKit can suspend frames after a screenshot. Keep details open
+      // (reading clock paused) until the browser is rendering again.
+      await driver.eval("window.detailsFrame = false; requestAnimationFrame(() => { window.detailsFrame = true })")
+      await driver.waitFor('window.detailsFrame && !!document.querySelector("[data-god-caption=details]")', `${tag} details frame after capture`)
+    }
     await verifyHitTests(driver, `${tag} details`)
     assert.deepEqual(await driver.eval(LAYOUT_EXPR), before, `${tag}: layout shifted in details`)
 
@@ -422,14 +428,14 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
       await driver.tap("[data-god-caption-toggle]")
       await driver.waitFor('!!document.querySelector("[data-god-caption-countdown]")', `${tag} countdown resumed`)
       if (extended) {
-        // Foreground pause freezes countdown.
+        // A hidden page need not finish the entrance animation. Check the
+        // rendered endpoint while visible, then verify the pause separately.
+        await driver.waitFor(captionSettled("card"), `${tag} card settled after details`, 4000)
         await driver.eval(`(() => {
           window.dispatchEvent(new Event("blur"))
           Object.defineProperty(document, "hidden", { configurable: true, value: true })
           document.dispatchEvent(new Event("visibilitychange"))
         })()`)
-        // The visibility event updates the queue before React commits the paused
-        // transform. Let the re-entering card settle before sampling its line.
         await driver.waitFor(`!!document.querySelector("[data-god-caption=card][data-paused]") && ${captionSettled("card")}`, `${tag} paused card settled`)
         assert.ok(await driver.eval('document.querySelector("[data-god-caption-countdown]")?.getAnimations().every(a => a.playState === "paused")'), `${tag}: countdown animation still active while paused`)
         const pausedStart = await driver.eval<number>(COUNTDOWN_WIDTH)
@@ -438,7 +444,7 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
         console.log(tag, "paused countdown px", pausedStart, "->", pausedEnd)
         assert.ok(pausedStart > 0 && Math.abs(pausedEnd - pausedStart) <= 0.02, `${tag}: countdown moved while paused (${pausedStart} -> ${pausedEnd})`)
         await driver.eval(`(() => {
-          Object.defineProperty(document, "hidden", { configurable: true, value: false })
+          delete document.hidden
           document.dispatchEvent(new Event("visibilitychange"))
           window.dispatchEvent(new Event("focus"))
         })()`)

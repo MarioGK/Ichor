@@ -85,13 +85,24 @@ const probe = String.raw`
     const s = seen.get(c)
     return s?.id === id && s.art && performance.now()-originTime-s.paintedAt >= 360
   })
-  function sample() {
-    const now = performance.now(), vv = visualViewport
+  function sampleDispatches(now) {
     // Fewer than 30 launches per page, so the stage log cannot wrap.
     const played = window.__ichorEffects?.status().played ?? []
     for (const d of played.slice(playedCount))
       report.dispatches.push({id:d.name+"/"+d.questId,at:Math.round(now-originTime)})
     playedCount = played.length
+  }
+  // Replay runs on timers. Screenshot capture can delay the next frame
+  // enough to make two correct dispatches look late and then early.
+  let lastFrame = 0
+  setInterval(() => {
+    const now = performance.now()
+    if (now-lastFrame >= 50 && document.querySelector("[data-inbox-moment]")) sample(now)
+    else sampleDispatches(now)
+  }, 20)
+  function sample(now) {
+    sampleDispatches(now)
+    const vv = visualViewport
     const foreground = document.hasFocus() && !document.hidden
     const bottom = Math.min(vv.offsetTop+vv.height,document.querySelector(".tabbar")?.getBoundingClientRect().top || Infinity)
     const outside = b => b.x < vv.offsetLeft-1 || b.y < vv.offsetTop-1 || b.x+b.width > vv.offsetLeft+vv.width+1 || b.y+b.height > bottom+1
@@ -166,9 +177,13 @@ const probe = String.raw`
       } else s.lastPaired=0
       s.lastVisible=visible ? now : 0
     }
-    requestAnimationFrame(sample)
   }
-  requestAnimationFrame(sample)
+  function frame() {
+    lastFrame = performance.now()
+    sample(lastFrame)
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
 `
 
 type Kind = "wound" | "back" | "stuck"
@@ -248,15 +263,15 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
       // A slow capture of the previous archived frame may span this scene.
       // Treat a sampled but already unmounted scene as missing, never matched.
       const absent = old && replay
-        ? ` || (report.events.some(e=>e.id==="${id}") && !document.querySelector('.effect-scene[data-name="${moment}"][data-quest-id="${questId}"] canvas'))`
-        : old ? ` || (${idle})` : ""
+        ? `(report.events.some(e=>e.id==="${id}") && !document.querySelector('.effect-scene[data-name="${moment}"][data-quest-id="${questId}"] canvas'))`
+        : old ? idle : "false"
       // The intermediate Inbox implementation put even offscreen events in
       // the visible-card row. Report that render instead of timing out.
       const row = `[data-effect-caption][data-moment="${moment}"][data-quest="${questId}"] canvas`
-      const rendered = await page.waitFor(`${ready}${absent} || (document.querySelector('${row}') && "caption row")`,
-        {timeout:budget,label:name+" painted "+id})
+      const rendered = await page.waitFor(`(${ready} && "ready") || (${absent}) || (document.querySelector('${row}') && "caption row")`,
+        {timeout:budget,interval:old && replay ? 15 : 60,label:name+" painted "+id})
       assert.notEqual(rendered,"caption row",`${width} ${name} offscreen ${id} used the visible-card row instead of its own scene`)
-      if (!await page.eval(ready)) continue
+      if (rendered !== "ready") continue
       const frame = i ? file.replace(".png","-"+(i+1)+".png") : file
       // The original wound lasts only 950 ms. Bracket the screenshot itself
       // with identity checks, before decoding or writing the PNG to disk.
@@ -437,20 +452,26 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
   } finally { live.close() }
 }
 
-async function eachWidth(check: (page: Page, width: number) => Promise<void>) {
+async function eachWidth(check: (page: Page, width: number) => Promise<void>, serial = false) {
   // Keep the real reading clocks. Each width has its own Chromium profile,
   // live connection and screenshot names, so their waits can overlap.
-  const results = await Promise.allSettled(widths.map(width => withPage(async page => {
+  const measure = (width: number) => withPage(async page => {
     await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true })
     await check(page, width)
-  })))
+  })
+  // Avoid competing full-page PNG captures during the archive's 950 ms wound.
+  if (serial) {
+    for (const width of widths) await measure(width)
+    return
+  }
+  const results = await Promise.allSettled(widths.map(measure))
   for (const result of results) if (result.status === "rejected") throw result.reason
 }
 
 async function suite(makeLive: typeof fakeLive, label: string, old: boolean) {
   // fakeLive caches the finished bundle. Prepare it once before the three pages race to build it.
   await (await makeLive({})).close()
-  return eachWidth((page, width) => run(page, width, makeLive, label, old))
+  return eachWidth((page, width) => run(page, width, makeLive, label, old), old && !capture)
 }
 
 if (required && !capture) {
@@ -462,7 +483,7 @@ if (required && !capture) {
     symlinkSync(root+"/node_modules",dir+"/node_modules","dir")
     const originalPage: typeof import("../fake-live.ts") = await import(dir+"/deploy/fake-live.ts")
     await suite(originalPage.fakeLive,"before",true)
-    // If concurrent captures outlived a short archived scene, recapture that
+    // If a capture outlived a short archived scene, recapture that
     // width alone. Require a complete triplet from the same fresh replay.
     for (const width of widths) {
       const keys = ["wound","back","stuck"].map(kind => width+"-"+kind)

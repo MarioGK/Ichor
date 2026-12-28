@@ -8,8 +8,17 @@ if (!findChromium()) {
   process.exit(process.argv.includes("--require-browser") ? 1 : 0)
 }
 
-const instrument = `
+const instrument = (firstRow: string) => `
   localStorage.setItem("effects", JSON.stringify({strength:"strong", offered:true, sound:false}))
+  // Snapshot at the first render, before the scheduled stage warmup can
+  // race a slow driver round trip. Include the modules used by this route.
+  const initial = new MutationObserver(() => {
+    if (!document.querySelector(${JSON.stringify(firstRow)})) return
+    window.firstScripts = performance.getEntriesByType("resource")
+      .filter(r => r.initiatorType === "script" && r.name.endsWith(".js")).map(r => r.name)
+    initial.disconnect()
+  })
+  initial.observe(document, {childList:true, subtree:true})
   window.starts = []
   window.returns = []
   window.lights = 0
@@ -123,18 +132,19 @@ async function run(page: Page, width: number, chat: boolean) {
   }
   try {
     await page.setViewport({ width, height: 844, mobile: width < 500, touch: width < 500, scale: 1 })
-    await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: instrument })
+    const firstRow = chat ? ".gchat [data-quest=q1]" : ".gb-row"
+    await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: instrument(firstRow) })
     const motion = (reduce: boolean) => page.cdp("Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }],
     })
     await motion(false)
     await page.goto(live.url + "/#w/Lantern" + (chat ? "" : "/board"))
-    await page.waitFor(chat ? '!!document.querySelector(".gchat [data-quest=q1]")' : '!!document.querySelector(".gb-row")')
+    await page.waitFor(`window.firstScripts && !!document.querySelector(${JSON.stringify(firstRow)})`)
     await page.waitFor("document.hasFocus() && !document.hidden")
-    const scripts = await page.eval<string[]>(`performance.getEntriesByType("resource")
-      .filter(r => r.initiatorType === "script" && r.name.endsWith(".js")).map(r => r.name)`)
+    const scripts = await page.eval<string[]>("window.firstScripts")
+    assert.ok(scripts.length, label + " missing first-page script measurements")
     const sources = await Promise.all(scripts.map(url => fetch(url).then(r => r.text())))
-    assert.ok(sources.length && !sources.some(s => s.includes("Quest effect failed")), "stage loaded on first page")
+    assert.ok(!sources.some(s => s.includes("Quest effect failed")), label + " stage loaded on first page")
 
     const switchTab = await prepareSwitch(page, false)
     const blurWindow = await prepareSwitch(page, true)
