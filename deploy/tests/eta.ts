@@ -516,7 +516,40 @@ function generateSeededHistory(count: number, seed: number, pid = "gen-proj"): {
   const afterBack = eta(qLost, qTasks, u, { now: baseAt + 24 * M + 1 * M, live: true })
   need(beforeBack && beforeBack.known && afterBack && afterBack.known, "both before and after back estimates should be known")
   need(afterBack.middle > beforeBack.middle, `lost round must increase remaining middle (${beforeBack.middle} -> ${afterBack.middle})`)
-  eq(afterBack.longer, "Takes longer: the Angel found something", "lost round must set longer naming the Angel")
+  const confirmed: Quest = {
+    ...qLost,
+    events: qLost.events!.map(e => e.what === "back" ? { ...e, repairSource: "judge" } : e),
+  }
+  const options = { now: baseAt + 25 * M, live: true }
+  const named = eta(confirmed, qTasks, u, options)
+  need(named?.known, "confirmed return has an estimate")
+  for (const key of ["low", "middle", "high", "text", "short", "stepText"] as const) {
+    eq(named[key], afterBack[key], `source must not change ${key}`)
+  }
+  // Force a qualifying jump even if the seeded history has short repairs.
+  const longRepair = { forecast: { ...u.forecast, model: { ...u.forecast.model, repairDurs: Float64Array.of(60) } } }
+  const retry = eta(confirmed, qTasks, longRepair, options)
+  need(retry?.known && retry.middle - beforeBack.middle >= Math.max(10 * M, beforeBack.middle * 0.2), "qualifying repair delay")
+  eq(retry.longer, "Takes longer: the Angel requested a fix", "confirmed return names the Angel")
+  eq(eta(qLost, qTasks, longRepair, options)?.longer, retry.longer, "matching legacy review and return")
+  const unknown = { ...qLost, events: qLost.events!.map(e => e.what === "back" ? { ...e, server: undefined, model: undefined } : e) }
+  const unexplained = eta(unknown, qTasks, longRepair, options)
+  need(unexplained?.known && !("longer" in unexplained), "generic return has no explanation")
+  eq(unexplained.middle, retry.middle, "same delay without proof of origin")
+
+  const built = qLost.events!.filter(e => e.what !== "judge" && e.what !== "back")
+  const back = baseAt + 24 * M
+  for (const [source, expected] of [
+    ["check", "Takes longer: a check failed"],
+    ["merge", "Takes longer: other work had to be joined"],
+    ["live", "Takes longer: live verification failed"],
+  ] as const) {
+    const events: Happened[] = [...built]
+    if (source === "live") events.push({ at: back - M, what: "pushing" })
+    events.push({ at: back, what: "back", n: 1, repairSource: source, cause: source === "merge" ? "merge" : "fault" })
+    const q = { ...qLost, events, round: source === "check" ? 2 : 1 }
+    eq(eta(q, qTasks, longRepair, options)?.longer, expected, `distinct ${source} return`)
+  }
 }
 
 // 6. `behind` adds the other quest's estimate, circles terminate cleanly, stuck/unknown blocker -> unknown.
