@@ -64,7 +64,7 @@ export function forOwnerApi<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
 
 function stripRun(r?: Run): Run | undefined {
   if (!r) return undefined
-  const { link: _, ...rest } = r
+  const { link: _, told: _t, ...rest } = r
   return rest as Run
 }
 

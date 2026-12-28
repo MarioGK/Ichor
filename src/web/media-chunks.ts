@@ -1,8 +1,10 @@
 /**
  * On-demand dynamic loaders for the heavy media chunks (picture viewer, drawing surface,
- * photo preparation, video stills/sound, resumable upload), with a 20 s time limit so a
- * stalled part never hangs, plus quiet idle prefetch when not saving data.
+ * photo preparation, video stills/sound, resumable upload), with a network-scaled time limit
+ * so a stalled part never hangs (and slow 3G doesn't abort prematurely), plus quiet idle prefetch
+ * only on fast, visible, non-constrained connections.
  */
+import { shouldPrefetch, slowNetworkScale } from "./net-budget.ts"
 
 export type PictureModule = typeof import("./picture.tsx")
 export type MarkModule = typeof import("./mark.tsx")
@@ -11,6 +13,9 @@ export type FilmModule = typeof import("./film.ts")
 export type UploadModule = typeof import("./upload.ts")
 
 const CHUNK_TIMEOUT_MS = 20_000
+const MAX_CHUNK_TIMEOUT_MS = 60_000
+
+const chunkTimeoutMs = () => Math.min(MAX_CHUNK_TIMEOUT_MS, Math.round(CHUNK_TIMEOUT_MS * slowNetworkScale()))
 
 function dynamicImport<T>(url: string): Promise<T> {
   return import(url) as Promise<T>
@@ -59,7 +64,7 @@ function makeLoader<T>(load: () => Promise<T>) {
           }
           const timer = setTimeout(() => {
             finish(false, new Error("Timed out loading part."))
-          }, CHUNK_TIMEOUT_MS)
+          }, chunkTimeoutMs())
           run.then(
             mod => finish(true, mod),
             err => finish(false, err),
@@ -88,15 +93,8 @@ export const loadPhoto = () => photoLoader.load()
 export const loadFilm = () => filmLoader.load()
 export const loadUpload = () => uploadLoader.load()
 
-type NetInfo = { saveData?: boolean; effectiveType?: string }
-
 function shouldSaveData(): boolean {
-  if (typeof navigator === "undefined") return true
-  if (navigator.onLine === false) return true
-  const conn = (navigator as Navigator & { connection?: NetInfo }).connection
-  if (conn?.saveData) return true
-  if (conn?.effectiveType === "slow-2g" || conn?.effectiveType === "2g") return true
-  return false
+  return !shouldPrefetch()
 }
 
 function waitIdle(delayMs: number): Promise<void> {

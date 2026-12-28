@@ -9,6 +9,7 @@ import { fold, offer, right, type Word } from "../words.ts"
 import { reducedMotion } from "./effects/prefs.ts"
 import { notice, order, useLiveSlice, useLiveStore, useOwner } from "./live.ts"
 import { HIDDEN_NOTICE, type Target } from "./outbox.ts"
+import { fetchTimeoutMs } from "./rtt.ts"
 import { Icon, type Route } from "./ui.tsx"
 import { drop, level, markTextHandled, start, stop, taken, undo, useVoice, useWaiting, type Voice } from "./voice/take.ts"
 
@@ -103,13 +104,18 @@ async function fetchWords(t: Target): Promise<Word[]> {
   const params = new URLSearchParams()
   if (t.project) params.set("project", t.project)
   const url = params.size ? `/voice/words?${params.toString()}` : "/voice/words"
-  const pending = fetch(url)
+  const timeoutMs = fetchTimeoutMs(10_000)
+  const ac = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? undefined : new AbortController()
+  const timer = ac ? setTimeout(() => ac.abort(), timeoutMs) : undefined
+  const signal = ac ? ac.signal : AbortSignal.timeout(timeoutMs)
+  const pending = fetch(url, { signal })
     .then(async res => {
       if (!res.ok) return cur?.words ?? []
       const data = await res.json().catch(() => null) as { words?: Word[] } | null
       return Array.isArray(data?.words) ? data.words : (cur?.words ?? [])
     })
     .catch(() => cur?.words ?? [])
+    .finally(() => { if (timer !== undefined) clearTimeout(timer) })
     .then(words => {
       const latest = wordsCache.get(key)
       if (!latest || latest.ver <= ver) {
