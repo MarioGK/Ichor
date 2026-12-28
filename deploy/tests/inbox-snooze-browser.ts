@@ -9,6 +9,8 @@ type Driver = {
   eval<T = unknown>(expression: string): Promise<T>
   wait(expression: string, label: string, ms: number): Promise<unknown>
   press(x: number, y: number): Promise<void>
+  key(code: "Enter" | "Space"): Promise<void>
+  dragOff(x: number, y: number): Promise<void>
   type(text: string): Promise<void>
   offline(value: boolean): Promise<void>
   reload(): Promise<void>
@@ -56,10 +58,10 @@ export class Profile {
 }
 
 export async function openProfiles(life: PhoneLifecycle, engine: Engine, bin: string, width: number, height: number,
-  url: string, script: string, profiles: Profile[]) {
+  url: string, script: string, profiles: Profile[], tokens = ["first", "second", "other"]) {
   const mobile = width < 500
   const wk = engine === "webkit" ? await WebKitBrowser.launch(bin, life) : undefined
-  for (const token of ["first", "second", "other"]) {
+  for (const token of tokens) {
     const name = `${engine} ${width}x${height} ${token}`
     console.log(name, "open")
     let driver: Driver
@@ -86,6 +88,19 @@ export async function openProfiles(life: PhoneLifecycle, engine: Engine, bin: st
             await wk["send"]("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "down" ? 1 : 0,
               modifiers: 0, clickCount: 1 }, { pageProxyId })
         },
+        async key(code) {
+          const enter = code === "Enter"
+          for (const type of ["keyDown", "keyUp"])
+            await wk["send"]("Input.dispatchKeyEvent", { type, code, key: enter ? "Enter" : " ",
+              windowsVirtualKeyCode: enter ? 13 : 32, modifiers: 0, isKeypad: false,
+              text: type === "keyDown" ? enter ? "\r" : " " : "" }, { pageProxyId })
+        },
+        async dragOff(x, y) {
+          for (const type of ["down", "move", "up"])
+            await wk["send"]("Input.dispatchMouseEvent", { type, x: type === "down" ? x : 2,
+              y: type === "down" ? y : 2, button: "left", buttons: type === "up" ? 0 : 1,
+              modifiers: 0, clickCount: 1 }, { pageProxyId })
+        },
         async type(text) { await wk["sendTarget"](pageProxyId, "Page.insertText", { text }) },
         async offline(offline) { await wk["sendTarget"](pageProxyId, "Network.setEmulateOfflineState", { offline }) },
         async shot(path) { writeFileSync(path, await p.picture!()) },
@@ -101,6 +116,12 @@ export async function openProfiles(life: PhoneLifecycle, engine: Engine, bin: st
         eval: <T>(expr: string) => p.eval<T>(expr), wait: (expr, label, timeout) => p.waitFor(expr, { label, timeout }),
         offline: value => p.setNetwork(value ? "offline" : "online"),
         reload: () => p.reload(), shot: async path => { await p.shot(path) },
+        key: code => p.press(code),
+        async dragOff(x, y) {
+          for (const type of ["mousePressed", "mouseMoved", "mouseReleased"])
+            await p.cdp("Input.dispatchMouseEvent", { type, x: type === "mousePressed" ? x : 2,
+              y: type === "mousePressed" ? y : 2, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 })
+        },
         async type(text) { await p.cdp("Input.insertText", { text }) },
         async press(x, y) {
           if (mobile) return p.tap([x, y])
@@ -112,3 +133,30 @@ export async function openProfiles(life: PhoneLifecycle, engine: Engine, bin: st
     profiles.push(new Profile(name, driver))
   }
 }
+
+// Observe the actual transport, including duplicate sends that would converge to the same user document.
+export const observeReturns = `(() => {
+  const send = WebSocket.prototype.send
+  const record = row => {
+    const rows = JSON.parse(sessionStorage.returnTrace || "[]")
+    rows.push({ ...row, time: performance.now(), focus: document.activeElement?.className })
+    sessionStorage.returnTrace = JSON.stringify(rows)
+  }
+  WebSocket.prototype.send = function(data) {
+    const result = send.call(this, data)
+    if (typeof data === "string" && data.startsWith("{")) {
+      const op = JSON.parse(data)
+      if (op.order === "inbox.snooze" && op.trigger === null) record({ type:"operation", key:op.key, project:op.project })
+    }
+    return result
+  }
+  for (const type of ["pointerdown","touchstart","pointerup","touchend","mousedown","mouseup","click"]) {
+    addEventListener(type, e => {
+      const b = e.target.closest?.(".ib-snooze-return,.effect-offer button")
+      if (!b) return
+      const point = e.changedTouches?.[0] ?? e
+      record({ type, trusted:e.isTrusted, label:b.textContent.trim(), x:point.clientX, y:point.clientY,
+        pointer:e.pointerType, effects:localStorage.getItem("effects") })
+    }, true)
+  }
+})()`
