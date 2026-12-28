@@ -1,4 +1,4 @@
-import { recoverRepairs } from "../cleanup.ts"
+import { recoverRepairs, recoverTerminalThreads } from "../cleanup.ts"
 import { settleFinishedQuestThreads } from "../quest-thread.ts"
 import { all, automationPaused, get, listen, manualOnly, save } from "../store.ts"
 import { questSnapshot } from "../quest-thread-snapshot.ts"
@@ -83,7 +83,8 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
   // rebuilds ownership and all repair evidence before touching the worker.
   function recorded(q: Kept, server?: string, legacy = false) {
     const ids = new Set<string>()
-    if (q.state !== "delivered" || !q.cleanup || (!q.cleaned && !q.closed)) return ids
+    if ((!legacy && q.state !== "delivered" && !(q.state === "stopped" && q.cleaned)) ||
+        (legacy && q.state !== "delivered") || !q.cleanup || (!q.cleaned && !q.closed)) return ids
     for (const item of q.cleanup.left) {
       if (item.kind !== "thread" || (server && item.server !== server)) continue
       if (legacy ? item.repairTries !== 3 || item.repairChecked || q.cleaned || !q.cleanup.next :
@@ -94,8 +95,20 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
     }
     return ids
   }
+  function leftoverThreads(q: Kept, server?: string) {
+    const ids = new Set<string>()
+    if (!terminal(q) || !q.cleaned || !q.cleanup) return ids
+    const repairs = recorded(q, server)
+    const keep = new Set(get("schedule", "threads")?.keep ?? [])
+    for (const item of q.cleanup.left) {
+      if (item.kind !== "thread" || (server && item.server !== server)) continue
+      if ((item.repairTries ?? 0) >= 3 || repairs.has(item.thread) || keep.has(item.thread)) continue
+      ids.add(item.thread)
+    }
+    return ids
+  }
   function pending(q: Kept, server?: string) {
-    return recorded(q, server).size || recorded(q, server, true).size
+    return recorded(q, server).size || recorded(q, server, true).size || leftoverThreads(q, server).size
   }
   function pump() {
     scheduled = false
@@ -126,12 +139,15 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
         const deadline = Math.min(cleanup?.next ?? 0, enabled ? cleanup?.repairDue?.at ?? Infinity : Infinity)
         const due = Math.max(q.closed ? deadline : 0, q.finishFails?.until ?? 0)
         const targets = enabled && (q.cleaned || due > Date.now()) ? recorded(q) : new Set<string>()
+        const leftovers = enabled && q.cleaned ? leftoverThreads(q) : new Set<string>()
         const hosts = returning.get(id)
         for (const item of q.cleanup?.left ?? []) if (item.kind === "thread" &&
-            ((hosts && !hosts.has(item.server)) || !available(get("server", item.server))))
+            ((hosts && !hosts.has(item.server)) || !available(get("server", item.server)))) {
           targets.delete(item.thread)
+          leftovers.delete(item.thread)
+        }
         const early = !q.cleaned && cleanup?.repairDue && due <= now && (cleanup.next ?? 0) > now
-        if ((targets.size || early) && active.size + advancing.size >= 8) continue
+        if ((targets.size || leftovers.size || early) && active.size + advancing.size >= 8) continue
         returning.delete(id)
         waiting.delete(id)
         if (!q.cleaned) {
@@ -141,10 +157,21 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
             end(q)
           }
         }
-        if (targets.size) {
+        if (targets.size || leftovers.size) {
           active.add(id)
-          const cleaned = q.cleaned
-          void recoverRepairs(q, targets).then(retry => {
+          const quest = q
+          const cleaned = quest.cleaned
+          const runRecovery = async () => {
+            let retry: "deferred" | "held" | undefined
+            if (targets.size) retry = await recoverRepairs(quest, targets)
+            const freshQ = get("quest", id) as Kept | undefined
+            if (leftovers.size && freshQ?.cleaned) {
+              const extra = await recoverTerminalThreads(freshQ, leftovers)
+              if (extra === "deferred" && !retry) retry = "deferred"
+            }
+            return retry
+          }
+          void runRecovery().then(retry => {
             if (!retry || stopped || waiting.has(id)) return
             const n = retry === "deferred" ? attempts.get(id) ?? 0 : 0
             attempts.set(id, Math.min(n + 1, 5))
@@ -201,14 +228,17 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
     if (branch) for (const id of branches.get(branch) ?? []) wake(id)
   }
   const endedByWorker = new Map<string, Set<string>>()
+  const cleanedByWorker = new Map<string, Set<string>>()
   function track(q: Kept, add: boolean) {
     if (open(q)) {
       for (const a of q.agents ?? []) if (a.ended) link(agents, a.server, q.id, add)
       if (q.leader?.ended) link(agents, q.leader.server, q.id, add)
     }
-    if (!terminal(q) || q.cleaned) return
-    for (const l of q.cleanup?.left ?? []) if (l.kind === "server")
-      link(endedByWorker, l.server, q.id, add)
+    if (!terminal(q)) return
+    for (const l of q.cleanup?.left ?? []) {
+      if (!q.cleaned && l.kind === "server") link(endedByWorker, l.server, q.id, add)
+      else if (q.cleaned && l.kind === "thread" && (l.repairTries ?? 0) < 3) link(cleanedByWorker, l.server, q.id, add)
+    }
   }
   function returned(server: string) {
     for (const id of agents.get(server) ?? []) changed(id)
@@ -216,6 +246,10 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
       const q = prior.get(tasks.get(id)!.quest)
       if (q && open(q)) changed(q.id)
       else if (q && pending(q, server)) changed(q.id, server)
+    }
+    for (const id of [...cleanedByWorker.get(server) ?? []]) {
+      const q = get("quest", id) as Kept | undefined
+      if (q && terminal(q) && q.cleaned && pending(q, server)) changed(id, server)
     }
     for (const id of [...endedByWorker.get(server) ?? []]) {
       const q = get("quest", id)
