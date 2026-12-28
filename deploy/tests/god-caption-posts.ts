@@ -746,13 +746,17 @@ function evidence(page: PageHandle, width: number, name: string) {
         check(report.number?.range > 35, "missing folded number pixels")
         check((f.compact ? report.icon : report.headline)?.range > 35, "missing folded status pixels")
       }
-      if (f.mode === "card") {
-        check(report.portrait?.colors >= 4 && report.portrait?.range > 55 && report.portrait?.bright >= 15, "blank portrait")
-        if (f.moment === "posted") check(report.portrait?.chroma > 100, "missing colored workspace character")
-        check(report.line?.bright > report.line?.pixels * .35, "countdown ink missing")
-        check(report.headline?.range > 65 && report.title?.range > 35, "unreadable headline/title")
-        check(report.edge?.bright > 30 && report.card?.bright < report.card?.pixels * .5, "missing tint or dark surface")
+      if (label === "header") {
+        check(report.number?.range > 35 && report.number?.bright > 0, "missing folded number pixels")
+        if (!f.compact) check(report.headline?.range > 35 && report.headline?.bright > 0, "missing folded status pixels")
       }
+      if (f.mode === "card") {
+      check(report.portrait?.colors >= 4 && report.portrait?.range > 55 && report.portrait?.bright >= 15, "blank portrait")
+      if (f.moment === "posted") check(report.portrait?.chroma > 100, "missing colored workspace character")
+      check(report.line?.bright > report.line?.pixels * .35, "countdown ink missing")
+      check(report.headline?.range > 65 && report.title?.range > 35, "unreadable headline/title")
+      check(report.edge?.bright > 30 && report.card?.bright < report.card?.pixels * .5, "missing tint or dark surface")
+    }
     }
     return f
   }
@@ -882,8 +886,9 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
         check(near(parseFloat(folded.duration || "")*1000,340,20) &&
           fold.some(x => Math.abs(x.ty)>1 || Math.abs(x.tx)>1 || Math.abs(x.scale-1)>.02), "missing fold motion")
         check(folded.r && folded.r.bottom <= folded.head.bottom+2 && folded.words?.includes("#"+q.n), "missing numbered header")
-        check(folded.number?.visible && folded.number.fits &&
-          (folded.compact ? folded.icon : folded.headline?.visible && folded.headline.fits), "unreadable header status")
+        check(folded.number?.visible && folded.number.fits && folded.number.value === "#"+q.n, "unreadable folded number")
+        check(folded.compact ? folded.icon : folded.headline?.visible && folded.headline.fits &&
+          folded.headline.value === "Posted", "unreadable header status")
         targets(folded,check)
       }
       await tap(p,toggle,width)
