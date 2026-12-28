@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { randomBytes } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createInterface } from "node:readline"
@@ -16,13 +16,15 @@ import { fakeTs } from "../fake-ts.ts"
 import { byKey, leaders, project } from "../made-up.ts"
 import { ChromiumBrowser, WebKitBrowser, findChromium, findWebKit, type PageHandle } from "../phone.ts"
 import { freePort } from "../side.ts"
+import { captionMotionObserver, sampleCaptionMotion as phase } from "./_god-caption-motion.ts"
+import { captionTextFits, captureCaptionPixels } from "./_god-caption-pixels.ts"
 
-const full = process.argv.includes("--full")
-const capture = process.argv.find(x => x.startsWith("--capture="))?.slice(10)
-if (capture !== undefined && capture !== "before" && capture !== "after") throw Error("Expected --capture=before or --capture=after")
-const shots = process.env.CAPTION_SHOTS || process.env.ICHOR_SHOTS ||
-  (full || capture ? join(homedir(), "ichor", "shots", "god-caption-posts") : "")
-const failures: string[] = []
+type Engine = "chromium" | "webkit"
+type Width = 360 | 390 | 1440
+type Run = { shots: string; label: string; completed: string[]; failures: string[] }
+const runs = new WeakMap<PageHandle, Run>()
+const widths = [360,390,1440] as const
+const engines = ["chromium","webkit"] as const
 const draftId = (i: number) => i.toString(16).padStart(24, "0")
 const title = (i: number) => "Restore login " + i
 const editor = ".gchat .write textarea"
@@ -64,7 +66,7 @@ async function until<T>(read: () => T | undefined, label: string, timeout = 8000
   throw Error("Timed out waiting for " + label)
 }
 
-async function isolated(run: (s: Session) => Promise<void>, history = false, running = 0) {
+async function isolated(run: (s: Session) => Promise<void>, history = false, running = 0, ownerFlag = false) {
   const dir = mkdtempSync(join(tmpdir(), "ichor-caption-"))
   const db = fakeTs()
   const port = freePort()
@@ -79,7 +81,7 @@ async function isolated(run: (s: Session) => Promise<void>, history = false, run
     for (const [id, token] of Object.entries(tokens)) {
       const email = id + "@example.com"
       db.seed("user", { id, email, name: id, at: Date.now(), role: id === "owner" ? "owner" : "guest",
-        ...(id === "reader" && { godCaptionStyle: "flag" }) })
+        ...((id === "reader" || ownerFlag) && { godCaptionStyle: "flag" }) })
       db.seedSession({ token, user: id, email })
     }
     for (const l of leaders) db.seed("leader", { ...l })
@@ -158,9 +160,9 @@ async function isolated(run: (s: Session) => Promise<void>, history = false, run
       child.kill("SIGTERM")
       await Promise.race([child.exited, Bun.sleep(1500)])
       if (child.exitCode === null && !child.signalCode) child.kill("SIGKILL")
-      await child.exited
+      await bounded(child.exited, "service shutdown")
     }
-    await db.close()
+    await bounded(db.close(), "storage shutdown")
     rmSync(dir, { recursive: true, force: true, maxRetries: 4 })
   }
 }
@@ -217,6 +219,7 @@ const observer = String.raw`(() => {
     return r && {...r, clear: visible(el) && [.15,.5,.85].every(f =>
       el.contains(document.elementFromPoint(r.x+r.w*f,r.y+r.h/2)))}
   }
+  const fits = (${captionTextFits})
   const sample = () => {
     const a = one('[data-god-caption]'), ta = one('.gchat .write textarea')
     const s = a && getComputedStyle(a), m = new DOMMatrix(s && s.transform !== 'none' ? s.transform : undefined)
@@ -226,7 +229,7 @@ const observer = String.raw`(() => {
     const headline = a?.querySelector('.god-cap-headline, [data-effect-state], strong')
     const title = a?.querySelector('.god-cap-title')
     const text = el => el && {value:el.innerText, visible:visible(el), size:parseFloat(getComputedStyle(el).fontSize),
-      weight:+getComputedStyle(el).fontWeight, fits:el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1, rect:rect(el)}
+      weight:+getComputedStyle(el).fontWeight, fits:fits(el), rect:rect(el)}
     return {ms:Math.round(performance.now()-window.startTime), phase:window.phase, stray,
       art:one('.effect-scene[data-name=posted] canvas')?.parentElement.dataset.questId,
       icon:visible(one('.god-cap-state-icon')), number:text(one('.god-cap-num')),
@@ -263,41 +266,18 @@ type Frame = {
   scroll: number; overflow: number
 }
 
-// Decode the actual screenshot, never a repaint of the component. The canvas
-// stays detached so the measurement cannot alter the page or its hit testing.
-async function pixels(page: PageHandle, png: Buffer, frame: Frame) {
-  await page.eval(`(() => {
-    window.pixelReport = null
-    const img = new Image()
-    img.onload = () => {
-      const canvas = document.createElement('canvas')
-      canvas.width=img.width; canvas.height=img.height
-      const ctx=canvas.getContext('2d')
-      ctx.drawImage(img,0,0)
-      const scan = b => {
-        if(!b || b.w<1 || b.h<1) return null
-        const {data}=ctx.getImageData(Math.round(b.x),Math.round(b.y),Math.round(b.w),Math.round(b.h))
-        let bright=0, low=255, high=0, chroma=0
-        const colors=new Set()
-        for(let i=0;i<data.length;i+=4) {
-          const r=data[i],g=data[i+1],b=data[i+2], v=Math.max(r,g,b)
-          colors.add((r>>4)*256+(g>>4)*16+(b>>4))
-          if(v>115) bright++
-          if(v-Math.min(r,g,b)>36) chroma++
-          low=Math.min(low,v); high=Math.max(high,v)
-        }
-        return {pixels:data.length/4,bright,chroma,range:high-low,colors:colors.size}
-      }
-      const f=${JSON.stringify(frame)}
-      window.pixelReport={width:img.width,height:img.height,portrait:scan(f.portrait),line:scan(f.line),
-        headline:scan(f.headline?.rect),title:scan(f.title?.rect),card:scan(f.r),
-        edge:scan(f.r && {...f.r,w:4}),close:scan(f.close)}
-    }
-    img.onerror=()=>window.pixelReport={error:true}
-    img.src='data:image/png;base64,${png.toString("base64")}'
-  })()`)
-  await page.waitFor("window.pixelReport", "decoded screenshot", 4000)
-  return page.eval("window.pixelReport")
+async function bounded<T>(promise: Promise<T>, label: string, ms = 5000) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([promise, new Promise<never>((_,reject) => {
+      timer = setTimeout(() => reject(Error("Timeout: "+label)), ms)
+    })])
+  } finally { clearTimeout(timer) }
+}
+
+async function painted(p: PageHandle) {
+  await p.eval("window.readyPaint=false; requestAnimationFrame(()=>requestAnimationFrame(()=>window.readyPaint=true))")
+  await p.waitFor("window.readyPaint","layout painted",3000)
 }
 
 async function open(page: PageHandle, s: Session, width: number, flag: boolean, height = width === 1440 ? 940 : 800) {
@@ -310,7 +290,8 @@ async function open(page: PageHandle, s: Session, width: number, flag: boolean, 
   await page.waitFor("document.hasFocus() && !document.hidden", "foreground chat")
   await preferences(page, "strong", true)
   await page.eval(observer)
-  await Bun.sleep(350)
+  await page.eval(captionMotionObserver)
+  await painted(page)
 }
 
 async function preferences(page: PageHandle, strength: "none" | "strong", anyway: boolean) {
@@ -329,13 +310,13 @@ async function prepare(page: PageHandle) {
     ta.dispatchEvent(new Event("input",{bubbles:true}))
     ta.setSelectionRange(5,9)
   })()`)
-  await Bun.sleep(150)
+  await painted(page)
   await page.eval(`(() => {
     const chat=document.querySelector(".gchat .chat")
     chat.dispatchEvent(Object.assign(new Event("touchmove",{bubbles:true}),{touches:[{clientX:100,clientY:240}]}))
     chat.scrollTop=Math.round((chat.scrollHeight-chat.clientHeight)/3)
   })()`)
-  await Bun.sleep(220)
+  await painted(page)
 }
 
 async function tap(page: PageHandle, selector: string, width: number) {
@@ -362,17 +343,16 @@ const near = (a: number, b: number, tolerance = 2) => Math.abs(a-b) <= tolerance
 const absent = `!document.querySelector("${cap}")`
 
 function evidence(page: PageHandle, width: number, name: string) {
-  const tag = [capture || "run", page.engine, width, name].join("-")
+  const { label, shots, failures, completed } = runs.get(page)!
+  const tag = [label, page.engine, width, name].join("-")
   const pictures: Record<string, unknown>[] = []
   const faults = new Set<string>()
   const check = (ok: unknown, message: string) => { if (!ok) faults.add(message) }
   async function shot(label: string, analyze = false) {
-    const f = await current(page)
-    if (!shots && !analyze) return f
-    const png = await (page.picture ?? page.screenshot)!()
+    const { png, frame, report } = await captureCaptionPixels(page,analyze)
+    const f: Frame = frame
     const file = tag + "-" + label + ".png"
-    if (shots) writeFileSync(join(shots, file), png)
-    const report = analyze ? await pixels(page, png, f) : undefined
+    writeFileSync(join(shots, file), png)
     pictures.push({ file, frame: f, pixels: report })
     if (analyze) {
       check(report.width === width && report.close?.range > 35, "missing × pixels or wrong viewport")
@@ -388,6 +368,11 @@ function evidence(page: PageHandle, width: number, name: string) {
   }
   async function finish(q?: Identity) {
     const trace = await frames(page)
+    const motion = await page.eval<{ error?: string }[]>("window.captionMotion")
+    check(trace.length && pictures.length && motion.length,"missing frame or motion evidence")
+    check(trace.every(frame => frame.mode !== "card" ||
+      [frame.close,frame.toggle].every(t => t && t.w >= 44 && t.h >= 44)),"card controls below 44px during entry")
+    for (const entry of motion) if (entry.error) check(false,entry.error)
     const stray = trace.filter(f => f.stray.length)
     check(!stray.length, "visible text outside presenter")
     check(trace.every(f => !f.painted || !f.r || f.r.bottom <= f.viewport+1), "outside visible height")
@@ -398,8 +383,9 @@ function evidence(page: PageHandle, width: number, name: string) {
       rendered: [...new Set(trace.filter(f => f.painted).map(f => [f.id,f.moment,f.mode].join("/")))],
       frames: trace.length, faults: [...faults] }
     console.log(JSON.stringify(result))
-    if (shots) writeFileSync(join(shots,tag+".json"),JSON.stringify({ ...result, pictures, trace },null,1))
+    writeFileSync(join(shots,tag+".json"),JSON.stringify({ ...result, pictures, trace, motion }))
     if (faults.size) failures.push(tag + " " + [...faults].join(", "))
+    else completed.push(name)
   }
   return { check, shot, finish }
 }
@@ -419,13 +405,19 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
     q = await s.post(i)
     await p.waitFor(`document.querySelector("${cap}")?.dataset.quest === ${JSON.stringify(q.id)}`, "post " + i, 4500)
     if (detailed) {
+      // Require actual playback as well as the helper's keyframe sweep.
+      await p.waitFor(`window.captionMotion.some(e => e.id === ${JSON.stringify(q.id)} &&
+        e.playback.some(t => t.time > 0 && (t.state === "running" || t.state === "finished")))`,"running entrance",1800)
+      await phase(p,"arrival")
       await shot("entrance")
-      await Bun.sleep(100)
+      // The quarter-slide is an additional in-page motionPlan point.
+      if (flag) await p.eval('window.sampleCaptionMotion("between")')
+      else await phase(p,"hop")
       await shot("between")
-      await Bun.sleep(120)
+      await phase(p,"overshoot")
       await shot("overshoot")
     }
-    await Bun.sleep(detailed ? 480 : 540)
+    await phase(p,"rest")
     const f = await shot("rest", detailed)
     check(f.id === q.id && f.moment === "posted" && f.painted && f.words?.includes("#"+q.n), "wrong rendered post")
     check(f.mode === (flag ? "flag" : "card"), "wrong saved style")
@@ -453,14 +445,15 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
         check(Math.max(...hop)-Math.min(...hop) >= 4, "portrait did not hop")
         check(entrance.some(x => x.sparks && x.sparks !== "none") &&
           entrance.some(x => Number(x.body) < x.opacity) && Number(f.body) === 1, "missing sparks or delayed text")
-        await Bun.sleep(930)
+        await p.waitFor(`window.sample().line?.w < ${(f.line?.w ?? 0)-20}`,"visible countdown drain",2000)
         const mid = await shot("drain",true)
         check(mid.line && f.line && mid.line.w < f.line.w-20, "line did not drain")
         await p.waitFor('document.querySelector("[data-god-caption=folded]")', "four-second fold", 5200)
+        await phase(p,"arrival")
         await shot("fold-start")
-        await Bun.sleep(115)
+        await phase(p,"fold")
         await shot("fold-between")
-        await Bun.sleep(310)
+        await phase(p,"header")
         const folded = await shot("header")
         const fold = (await frames(p)).filter(x => x.mode === "folded")
         check(near((fold[0]?.ms ?? 0)-(entrance[0]?.ms ?? 0),4000,260), "fold time")
@@ -473,25 +466,27 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
       }
       await tap(p,toggle,width)
       await p.waitFor('document.querySelector("[data-god-caption=details]")', "expanded details", 2000)
-      await Bun.sleep(380)
+      await phase(p,"settled")
       const details = await shot("details")
       check(details.words?.includes(q.title) && details.words.includes("#"+q.n), "incomplete details")
       targets(details,check)
       await tap(p,toggle,width)
-      await Bun.sleep(500)
+      await p.waitFor('document.querySelector("[data-god-caption]:not([data-god-caption=details])")',"collapsed details",2000)
+      await phase(p,"settled")
     }
     await p.eval('window.phase="closing"')
     if (flag && detailed) await swipe(p)
     else await tap(p,dismiss,width)
     if (detailed) {
-      await Bun.sleep(55)
+      await phase(p,"exit")
       await shot("exit")
     }
     await p.waitFor(absent, "dismissal", 1800)
     await p.eval('window.phase="exit"')
     await shot("dismissed")
     // A posted scene runs for 1.8 s. Keep observing after the presenter leaves.
-    await Bun.sleep(detailed ? 750 : 1550)
+    const observation = detailed ? 750 : 1550
+    await Bun.sleep(Math.max(observation,1850-(await current(p)).ms))
     const trace = await frames(p)
     check(trace.some(x => x.art === q!.id), "posted artwork never appeared")
     if (detailed) check(trace.some(x => x.phase === "closing" && x.r && x.opacity > 0 && x.opacity < .999), "no intermediate exit")
@@ -502,7 +497,7 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
     check(false, String(e))
     await shot("failure").catch(() => {})
     await p.eval('document.querySelector("[data-god-caption-dismiss]")?.click()').catch(() => {})
-    await Bun.sleep(350)
+    await p.waitFor(absent,"failed post cleanup",1500)
   } finally {
     await finish(q)
   }
@@ -527,14 +522,14 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
       e.check(false,String(error))
       await e.shot("failure").catch(() => {})
       await p.eval('document.querySelector("[data-god-caption-dismiss]")?.click()').catch(() => {})
-      await Bun.sleep(300)
+      await p.waitFor(absent,"failed scenario cleanup",1500)
     } finally { await e.finish() }
   }
   await scenario("reading",async ({check,shot}) => {
     const before = await current(p)
     const q = await s.post(base+9)
     await shown(q)
-    await Bun.sleep(560)
+    await phase(p,"settled")
     await shot("anchored")
     await clear()
     check(before.scroll > 0 && (await frames(p)).every(f => near(f.scroll,before.scroll) &&
@@ -546,27 +541,28 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
       const q = await s.post(base)
       await shown(q)
       await p.waitFor('document.querySelector("[data-crowded][data-god-caption=folded]")',"crowded header",1500)
+      await phase(p,"settled")
       const crowded = await shot("crowded")
       check(crowded.r && crowded.r.bottom <= crowded.head.bottom+2,"crowded control outside header")
       if (flag && width === 1440) await Bun.sleep(4200)
       await p.setFakeVisualViewport!(420)
       await p.waitFor(`document.querySelector("[data-god-caption=${mode}]")`,"restored space",1700)
-      await Bun.sleep(530)
+      await phase(p,"settled")
       const restored = await shot("restored")
       check(restored.id === q.id && restored.viewport === 420,"wrong restored notice")
       targets(restored,check)
       await clear()
     } finally { await p.setFakeVisualViewport!(null) }
   })
-  if (width !== 390) return
   await scenario("level",async ({check,shot}) => {
     await s.fixture("level")
     await p.waitFor('document.querySelector("[data-god-caption][data-moment=level]")',"Leader without quest",3500)
-    await Bun.sleep(550)
+    await phase(p,"settled")
     const f = await shot("standalone")
     check(!f.id && f.mode === mode && !f.words?.includes("#"),"Leader notice invented quest")
     await tap(p,toggle,width)
-    await Bun.sleep(390)
+    await p.waitFor('document.querySelector("[data-god-caption=details]")',"level details",2000)
+    await phase(p,"settled")
     const details = await shot("details")
     check(details.mode === "details" && /Kestrel.*level/i.test(details.words || ""),"missing Leader name or level")
     await clear()
@@ -576,23 +572,25 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
     await s.fixture("claim "+q.id)
     const next = await s.post(base+2)
     await shown(q)
-    await Bun.sleep(550)
+    await phase(p,"settled")
     await shot("posted")
     await tap(p,dismiss,width)
     await shown(q,"taken")
+    await phase(p,"arrival")
     await shot("planning-start")
-    await Bun.sleep(140)
+    await phase(p,"overshoot")
     await shot("planning-between")
-    await Bun.sleep(410)
+    await phase(p,"settled")
     const planning = await shot("planning")
     check(planning.mode === mode && planning.words?.includes("#"+q.n),"missing planning notice")
     if (!flag) check(/plan/i.test(planning.words || ""),"stale posted headline")
     await tap(p,dismiss,width)
     await shown(next)
+    await phase(p,"arrival")
     await shot("next-start")
-    await Bun.sleep(120)
+    await phase(p,"overshoot")
     await shot("next-between")
-    await Bun.sleep(470)
+    await phase(p,"settled")
     const rest = await shot("next")
     check(rest.mode === mode && rest.words?.includes("#"+next.n),"replacement identity")
     const trace = await frames(p)
@@ -609,12 +607,13 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
     try {
       q = await s.post(base+3)
       await s.fixture("claim "+q.id)
-      await Bun.sleep(450)
+      await p.waitFor(`document.querySelector('.gchat [data-quest="${q.id}"][data-state="planning"]') && !document.querySelector("${cap}")`,"hidden row",3500)
+      await painted(p)
     } finally {
       await p.eval('delete document.hidden;document.dispatchEvent(new Event("visibilitychange"))')
     }
     await shown(q,"taken")
-    await Bun.sleep(550)
+    await phase(p,"settled")
     await shot("returned")
     await clear()
     await Bun.sleep(1000)
@@ -623,7 +622,7 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
   })
   await scenario("backfill",async ({check,shot}) => {
     await p.eval('document.querySelector(".gchat .chat").scrollTop=1000000')
-    await Bun.sleep(150)
+    await painted(p)
     await p.eval('dispatchEvent(new Event("offline"))')
     let missed: Identity
     try { missed = await s.post(base+4) }
@@ -633,7 +632,7 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
     await shot("connected")
     const live = await s.post(base+5)
     await shown(live)
-    await Bun.sleep(550)
+    await phase(p,"settled")
     await shot("live")
     await clear()
     await Bun.sleep(900)
@@ -650,14 +649,20 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
       await preferences(p,"strong",false)
       const q = await s.post(base+7)
       await shown(q)
-      await Bun.sleep(560)
+      await phase(p,"settled")
       const still = await shot("reduced")
       check(still.mode === mode && still.painted && (await frames(p)).filter(f=>f.id === q.id)
         .every(f => f.animation === "none" && !f.tx && !f.ty && f.scale === 1),"reduced motion moved or changed style")
       await clear()
     } finally { await preferences(p,"strong",true) }
   })
-  if (flag) return
+  // Only an owner can see the open prompt. This fixture's owner also
+  // saved Side flag. Keep the member for every preceding E scenario.
+  if (flag) {
+    await p.navigate(s.url + "/health")
+    await p.waitFor('location.pathname === "/health" && !window.sample', "member unloaded")
+    await open(p,s,width,false)
+  }
   await scenario("answer",async ({check,shot}) => {
     await p.eval('document.querySelector(".gchat .chat").scrollTop=1000000')
     await s.fixture("pending")
@@ -671,17 +676,18 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
       answer.dispatchEvent(new Event("input",{bubbles:true}))
       answer.setSelectionRange(2,7)
     })()`)
-    await Bun.sleep(350)
+    await painted(p)
     const q = await s.post(base+8)
     await shown(q)
-    await Bun.sleep(610)
-    await shot("question")
+    await phase(p,"settled")
+    const question = await shot("question")
+    check(question.id === q.id && (question.mode === mode || question.crowded),"wrong answer notice")
     check(await p.eval(`(() => {
       const b=document.activeElement.getBoundingClientRect(), r=document.querySelector("[data-god-caption]").getBoundingClientRect()
       return b.bottom<=r.top || b.top>=r.bottom || b.right<=r.left || b.left>=r.right
     })()`),"covered answer")
     await clear()
-    await Bun.sleep(220)
+    await painted(p)
     await shot("dismissed")
     check(s.pending() === "open" && await p.eval(`document.activeElement.matches("textarea.gask-input") &&
       document.activeElement.value==="Keep this answer" && document.activeElement.selectionStart===2 &&
@@ -689,37 +695,60 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
   })
 }
 
-async function busyChat(p: PageHandle, s: Session, width: number, flag: boolean, rows: number) {
-  const { check, shot, finish } = evidence(p,width,flag ? "busy-flag" : "busy-fold")
+async function busyChat(p: PageHandle, s: Session, width: number, flag: boolean, rows: number, wideRows = false) {
+  const { check, shot, finish } = evidence(p,width,wideRows ? "busy-full" : flag ? "busy-flag" : "busy-fold")
   const desktop = width === 1440
   const first = `.gchat-qrow[data-quest="${draftId(700)}"]`
   try {
     await open(p,s,width,flag,844)
+    if (desktop) {
+      // The production reply toolbar reserves its gutter only for a fine
+      // pointer. Headless engines differ in their native hover capability.
+      // Exercise both existing media branches without setting row dimensions.
+      const pointer = await p.eval(`(() => {
+        const sheet=document.querySelector('style[data-ichor-css="reply"]').sheet
+        const rule=[...sheet.cssRules].find(r=>r.media && r.media.mediaText.includes("hover") &&
+          r.media.mediaText.includes("fine") && r.cssText.includes(".gchat-item"))
+        const native=matchMedia(rule.media.mediaText).matches
+        if(native===${wideRows}) rule.media.mediaText=native ? "not all" : "all"
+        return {nativeFine:native, fine:${!wideRows}}
+      })()`)
+      console.log("desktop reply toolbar",pointer)
+    }
     await prepare(p)
     // With the keyboard up, ten phone rows leave no clear vertical gap.
     if (!desktop) {
       await p.setFakeVisualViewport!(560)
-      await Bun.sleep(250)
+      await painted(p)
     }
     await p.waitFor(`document.querySelector('${first}')`, "running history")
     await p.eval(`(() => {
       const chat=document.querySelector('.gchat .chat')
       chat.scrollTop+=document.querySelector('${first}').getBoundingClientRect().top-chat.getBoundingClientRect().top-40
     })()`)
-    await Bun.sleep(300)
+    await painted(p)
     await p.eval("window.resetFrames()")
     const before = await current(p)
     const q = await s.post(1)
     await p.waitFor(`document.querySelector('[data-god-caption][data-quest="${q.id}"]')`, "busy post")
+    await phase(p,"arrival")
     await shot("arrival")
-    await Bun.sleep(540)
+    await phase(p,"settled")
     const f = await shot("settled",true)
     const rowRight = await p.eval<number>(`document.querySelector('${first}').getBoundingClientRect().right`)
-    check(await p.eval(`document.querySelectorAll('.gchat-qrow[data-tier=run]').length >= ${rows}`),"missing running rows")
+    const history = await p.eval<{id:string; guest:boolean; right:number}[]>(`[...document.querySelectorAll('.gchat-qrow[data-tier=run]')].map(el=>({
+      id:el.dataset.quest,guest:el.hasAttribute("data-guest"),right:el.getBoundingClientRect().right
+    }))`)
+    for (let i=0; i<rows; i++) {
+      const row = history.find(item => item.id === draftId(700+i))
+      check(row && row.guest === flag && near(row.right,rowRight),"missing or misaligned running row "+i)
+    }
+    console.log("busy layout",JSON.stringify({width,rows,flag,wideRows,gap:f.pane.right-rowRight,notice:f.r}))
     check(f.painted && f.number?.visible && f.number.value === "#"+q.n && f.number.fits,"busy update unreadable")
     targets(f,check)
     const trace = (await frames(p)).filter(x => x.id === q.id)
-    if (desktop && flag) {
+    if (wideRows) check(near(f.pane.right-rowRight,16,8),"expected full-width running rows")
+    if (desktop && flag && !wideRows) {
       const gap = f.pane.right-rowRight
       check(near(gap,157,8) && f.r && f.r.w <= gap && f.r.x >= rowRight &&
         near(f.r.right,f.pane.right) && near(f.r.y,f.head.bottom+12,3) &&
@@ -732,22 +761,24 @@ async function busyChat(p: PageHandle, s: Session, width: number, flag: boolean,
     }
     await tap(p,toggle,width)
     await p.waitFor('document.querySelector("[data-god-caption=details]")',"busy details")
-    await Bun.sleep(350)
+    await phase(p,"settled")
     const details = await shot("details")
     check(details.words?.includes(q.title),"missing busy details")
     targets(details,check)
     await tap(p,toggle,width)
+    await p.waitFor('document.querySelector("[data-god-caption]:not([data-god-caption=details])")',"busy collapse",2000)
+    await phase(p,"settled")
     if (flag) {
       await Bun.sleep(4200)
       const late = await shot("late")
-      check(late.id === q.id && (desktop ? late.mode === "flag" : late.crowded),"lost flag after four seconds")
+      check(late.id === q.id && (desktop && !wideRows ? late.mode === "flag" : late.crowded),"lost flag after four seconds")
     }
     check((await frames(p)).every(x => x.focus && x.selection.join() === "5,9" &&
       x.draft === before.draft && near(x.scroll,before.scroll)), "busy notice disrupted editing or reading")
     await p.setFakeVisualViewport!(null)
     await p.eval('document.querySelector(".gchat .chat").scrollTop=0')
     await p.waitFor(`document.querySelector("[data-god-caption=${flag ? "flag" : "card"}]")`,"busy space restored",1700)
-    await Bun.sleep(540)
+    await phase(p,"settled")
     const restored = await shot("restored")
     check(restored.id === q.id && restored.painted && !restored.crowded,"wrong restored update")
     targets(restored,check)
@@ -760,71 +791,138 @@ async function busyChat(p: PageHandle, s: Session, width: number, flag: boolean,
   } finally { await finish() }
 }
 
-async function matrix(browser: ChromiumBrowser | WebKitBrowser) {
-  for (const width of [360,390,1440]) {
+const posts = ["A1","A2","E3","E4"]
+const scenarios = ["reading","space","level","replacement","replay","backfill","motion","answer"]
+
+function expected(width: Width, full: boolean) {
+  if (!full) return posts
+  return [...posts,"busy-flag","busy-fold",...(width === 1440 ? ["busy-full"] : []),
+    ...["A","E"].flatMap(style => scenarios.map(name => style+"-"+name))]
+}
+
+type Browser = ChromiumBrowser | WebKitBrowser
+
+async function matrix(browser: Browser, width: Width, full: boolean, run: Run) {
+  async function fixture(test: (p: PageHandle, s: Session) => Promise<void>, history = false, rows = 0, ownerFlag = false) {
     await isolated(async s => {
       const p = browser instanceof WebKitBrowser ? await browser.newPage({active:true}) : await browser.newPage()
-      try {
-        for (const flag of [false,true]) {
-          // Keep device storage across sign-ins. Unload the first subscription
-          // before changing cookies and wait for a genuinely new document.
-          if (flag) {
-            await p.navigate(s.url + "/health")
-            await p.waitFor('location.pathname === "/health" && !window.sample', "previous account unloaded")
-          }
-          await open(p,s,width,flag)
-          await prepare(p)
-          for (let j=1; j <= 2; j++) {
-            await reproduce(p,s,width,flag,j+(flag ? 2 : 0),full && j === 1)
-          }
-        }
-      } finally { await p.close() }
-    })
+      runs.set(p,run)
+      try { await test(p,s) } finally { await bounded(p.close(),"page shutdown") }
+    },history,rows,ownerFlag)
   }
-  if (!full) return
-  for (const width of [360,390,1440]) {
-    for (const flag of [true,false]) {
-      const rows = width === 1440 ? 11 : 10
-      await isolated(async s => {
-        const p = browser instanceof WebKitBrowser ? await browser.newPage({active:true}) : await browser.newPage()
-        try { await busyChat(p,s,width,flag,rows) } finally { await p.close() }
-      }, true, rows)
-      await isolated(async s => {
-        const p = browser instanceof WebKitBrowser ? await browser.newPage({active:true}) : await browser.newPage()
-        try {
-          await open(p,s,width,flag)
-          await prepare(p)
-          await supplemental(p,s,width,flag)
-        } finally { await p.close() }
-      }, true)
+  await fixture(async (p,s) => {
+    for (const flag of [false,true]) {
+      // Reuse the origin and profile, unloading the first subscription before
+      // changing accounts. The member's saved choice must replace the default.
+      if (flag) {
+        await p.navigate(s.url + "/health")
+        await p.waitFor('location.pathname === "/health" && !window.sample',"previous account unloaded")
+      }
+      await open(p,s,width,flag)
+      await prepare(p)
+      for (let j=1; j<=2; j++) await reproduce(p,s,width,flag,j+(flag ? 2 : 0),full && j === 1)
     }
+  })
+  if (!full) return
+  const rows = width === 1440 ? 11 : 10
+  for (const flag of [true,false]) {
+    await fixture((p,s) => busyChat(p,s,width,flag,rows),true,rows)
+    await fixture(async (p,s) => {
+      await open(p,s,width,flag)
+      await prepare(p)
+      await supplemental(p,s,width,flag)
+    },true,0,flag)
   }
+  if (width === 1440) await fixture((p,s) => busyChat(p,s,width,true,rows,true),true,rows)
+}
+
+async function launch(engine: Engine): Promise<Browser> {
+  if (engine === "chromium") {
+    const chrome = findChromium()
+    assert(chrome,"Chromium required but unavailable")
+    return ChromiumBrowser.launch(chrome,tmpdir())
+  }
+  const webkit = findWebKitBin()
+  assert(webkit.bin,"WebKit required but unavailable: "+webkit.why)
+  process.env.WEBKIT_FORCE_VBLANK_TIMER = "1"
+  return WebKitBrowser.launch(webkit.bin)
+}
+
+async function shard(engine: Engine, width: Width, full: boolean, shared?: Browser) {
+  const start = performance.now()
+  const capture = process.argv.find(x => x.startsWith("--capture="))?.slice(10)
+  const label = capture ?? "run"
+  assert(capture === undefined || capture === "before" || capture === "after","Expected --capture=before or --capture=after")
+  const root = process.env.CAPTION_SHOTS || process.env.ICHOR_SHOTS || join(homedir(),"ichor","shots","god-caption-posts")
+  mkdirSync(root,{recursive:true})
+  const shots = mkdtempSync(join(root,`${engine}-${width}-${label}-`))
+  const run: Run = { shots, label, completed: [], failures: [] }
+  console.log("Emulated viewport only. Physical iPhone, keyboard and Safari unverified. Frames",shots)
+  const wanted = expected(width,full)
+  let passed = false
+  const watchdog = setTimeout(() => {
+    console.error("Caption shard timed out",engine,width,run.completed,shots)
+    process.exit(1)
+  },175_000)
+  try {
+    const browser = shared ?? await launch(engine)
+    try { await matrix(browser,width,full,run) }
+    finally { if (!shared) await bounded(browser.close(),"browser shutdown") }
+    assert.equal(run.failures.length,0,run.failures.join("\n"))
+    assert.deepEqual([...run.completed].sort(),[...wanted].sort(),"incomplete or duplicate caption scenarios")
+    assert(performance.now()-start < 175_000,"Caption shard exceeded deadline")
+    passed = true
+  } finally {
+    clearTimeout(watchdog)
+    const counts = {
+      posts: run.completed.filter(name => posts.includes(name)).length,
+      busy: run.completed.filter(name => name.startsWith("busy-")).length,
+      supplemental: run.completed.filter(name => /^[AE]-/.test(name)).length,
+    }
+    const summary = { engine,width,passed,elapsedMs:Math.round(performance.now()-start),...counts,
+      total:run.completed.length,expected:wanted.length,...run }
+    writeFileSync(join(shots,"manifest.json"),JSON.stringify(summary,null,2))
+    console.log(JSON.stringify(summary))
+  }
+}
+
+export async function runCaptionShard(engine: Engine, width: Width): Promise<void> {
+  await shard(engine,width,true)
+}
+
+function manifest() {
+  const files: string[] = []
+  for (const engine of engines) for (const width of widths) {
+    const name = `god-caption-posts-${engine}-${width}.ts`
+    files.push(name)
+    assert.equal(readFileSync(join(import.meta.dir,name),"utf8").trim(),
+      `import { runCaptionShard } from "./god-caption-posts.ts"\n\nawait runCaptionShard("${engine}", ${width})`,name)
+    const cases = expected(width,true)
+    assert.equal(new Set(cases).size,width === 1440 ? 23 : 22)
+  }
+  assert.equal(files.length,6)
+  assert.deepEqual(readdirSync(import.meta.dir).filter(f => /^god-caption-posts-.*\.ts$/.test(f)).sort(),files.sort())
+  console.log("Six caption checks, twelve authenticated posts per engine",files)
 }
 
 async function main() {
-  const chrome = findChromium()
+  if (process.argv.includes("--service")) return service()
+  if (!process.argv.slice(2).length) return manifest()
+  const full = process.argv.includes("--full")
   const requireWebKit = process.argv.includes("--require-webkit")
-  const webkit = full || requireWebKit ? findWebKitBin() : undefined
-  if (!chrome && process.argv.includes("--require-browser")) failures.push("Chromium required but unavailable")
-  if (!chrome) console.log("SKIP Chromium unavailable")
-  if (webkit && !webkit.bin) {
-    console.log("SKIP WebKit",webkit.why)
-    if (requireWebKit) failures.push("WebKit required but unavailable")
+  for (const engine of engines) {
+    if (engine === "webkit" && !full && !requireWebKit) continue
+    const available = engine === "chromium" ? findChromium() : findWebKitBin().bin
+    const required = engine === "chromium" ? process.argv.includes("--require-browser") : requireWebKit
+    if (!available && !required) {
+      console.log("SKIP unavailable optional engine",engine)
+      continue
+    }
+    const browser = await launch(engine)
+    try {
+      for (const width of widths) await shard(engine,width,full,browser)
+    } finally { await bounded(browser.close(),"browser shutdown") }
   }
-  if (shots) mkdirSync(shots,{recursive:true})
-  console.log("Emulated viewports only. Physical iPhone, keyboard and Safari unverified. Frames",shots || "disabled")
-  if (chrome) {
-    const browser = await ChromiumBrowser.launch(chrome,tmpdir())
-    try { await matrix(browser) } finally { await browser.close() }
-  }
-  if (webkit?.bin) {
-    process.env.WEBKIT_FORCE_VBLANK_TIMER = "1"
-    const browser = await WebKitBrowser.launch(webkit.bin)
-    try { await matrix(browser) } finally { await browser.close() }
-  }
-  assert.equal(failures.length,0,failures.join("\n"))
-  if (chrome || webkit?.bin) console.log("god-caption-posts passed")
 }
 
-if (process.argv.includes("--service")) await service()
-else await main()
+if (import.meta.main) await main()
