@@ -128,7 +128,7 @@ try {
     const vein = await plays(page, "vein", "q4")
     need(vein.waited < 3000, `A part that is done shows after ${vein.waited} ms.`)
 
-    // Scroll the same meter completely out of the pane for the final task.
+    // Scroll the entire row completely out of the pane for the final task.
     await page.setViewport({ width: 390, height: 390, scale: 1, mobile: true, touch: true })
     await page.eval(`{
       const row = document.querySelector('.gb-row[data-quest="q4"]'), pane = row.closest(".gb-panel")
@@ -137,14 +137,27 @@ try {
     }`)
     await page.waitFor(`(() => {
       const row = document.querySelector('.gb-row[data-quest="q4"]'), pane = row.closest(".gb-panel").getBoundingClientRect()
-      const r = row.querySelector(".gb-row-bar").getBoundingClientRect()
+      const r = row.getBoundingClientRect()
       return r.bottom <= pane.top || r.top >= pane.bottom
-    })()`, { label: "q4 meter outside the board" })
+    })()`, { label: "q4 row outside the board" })
+    // The played log includes compact notice feedback. Observe actual scene mounts throughout lookup.
+    await page.eval(`{
+      window.__offscreenScenes = []
+      window.__offscreenObserver = new MutationObserver(records => {
+        for (const record of records) for (const node of record.addedNodes)
+          if (node.matches?.(".effect-scene,.impact-overlay,.quest-reaction-overlay:not([data-reaction-notice])"))
+            __offscreenScenes.push(node.outerHTML.slice(0, 200))
+      })
+      __offscreenObserver.observe(document.documentElement, { childList: true, subtree: true })
+    }`)
     live.change("task", "t4-2", { state: "done" })
     await page.waitFor(`document.querySelector('[data-effect-caption][data-quest="q4"][data-moment="task"]')?.textContent.includes('quest #4 "Quest 4"')`,
       { label: "named notice for the offscreen completion" })
+    await page.waitFor(`document.querySelector('[data-effect-caption][data-quest="q4"][data-moment="task"][data-reaction="progress"]') &&
+      document.querySelector('canvas[data-reaction-notice][data-reaction-kind="progress"]')?.width`,
+      { label: "offscreen progress on the named notice" })
     await page.waitFor(`!__ichorEffects.status().queued && !__ichorEffects.status().playing`, { label: "offscreen lookup finished" })
-    need(!(await played(page)).some(p => p.questId === "q4" && p.name === "task"), "An offscreen task drew a scene.")
+    same(await page.eval(`(__offscreenObserver.disconnect(), __offscreenScenes.join())`), "", "Scenes outside the notice")
     await page.setViewport({ width: 390, height: 844, scale: 1, mobile: true, touch: true })
     await showRow("q5")
     live.change("quest", "q5", { state: "working", findings: [f(1, true)] })
@@ -154,14 +167,23 @@ try {
     live.change("quest", "q5", { state: "judging", findings: [f(1, false)] })
     await plays(page, "healed", "q5")
     // A tap is answered to the eye, on what was tapped.
-    await page.eval(`window.__answers = []; new MutationObserver(l => { for (const n of l.flatMap(m => [...m.addedNodes])) if (n.className === "tap-answer") window.__answers.push([n.dataset.kind, n.getBoundingClientRect().left, n.getBoundingClientRect().top]) }).observe(document.documentElement, { childList: true })`)
-    const at = await page.eval<[number, number, number, number]>(`(() => { const b = document.querySelector('.gb-ftab[data-group="run"]'); b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.x, r.y] })()`)
-    await page.tap([at[0], at[1]])
-    await page.waitFor(`window.__answers.length`, { label: "an answer to the tap", timeout: 3000 })
-    const [kind, x, y] = (await page.eval<[string, number, number][]>(`window.__answers`))[0]!
-    need(kind === "switch" && Math.abs(x - at[2]) < 2 && Math.abs(y - at[3]) < 2, `The answer is "${kind}" at ${x}, ${y} and not on the filter at ${at[2]}, ${at[3]}.`)
-    await page.waitFor(`!document.querySelector(".tap-answer")`, { label: "the end of the answer", timeout: 2000 })
-    await page.tap([at[0], at[1]])
+    const at = await page.eval<[number, number]>(`(() => {
+      const button = document.querySelector('.gb-ftab[data-group="run"]')
+      button.scrollIntoView({ block: "center", inline: "center", behavior: "instant" })
+      const animate = button.animate.bind(button)
+      button.animate = (frames, options) => {
+        const animation = animate(frames, options)
+        if (animation.id === "ichor-view-selection") window.__answer = animation
+        return animation
+      }
+      const r = button.getBoundingClientRect()
+      return [r.x + r.width / 2, r.y + r.height / 2]
+    })()`)
+    await page.tap(at)
+    await page.waitFor(`window.__answer?.effect.target.matches('.gb-ftab[data-group="run"][aria-pressed="true"]')`,
+      { label: "selection on the tapped filter", timeout: 3000 })
+    await page.waitFor(`__answer.playState === "finished"`, { label: "the end of the answer", timeout: 2000 })
+    await page.tap(at)
     await Bun.sleep(400)
 
     // The card moves to another group, and the effect goes with it to its end. The numbers count, and the card is seen moving.
@@ -203,8 +225,12 @@ try {
     await page.eval('location.hash = "w/Harbor/chat"')
     await page.waitFor(`!!document.querySelector('.gchat [data-quest="q20"]')`, { label: "Harbor quest in chat" })
     live.change("quest", "q20", { state: "delivered", ended: now + 4 })
-    await page.waitFor(`document.querySelector('#effect[data-name="delivered"][data-quest-id="q20"]')`)
-    same(await page.eval(`document.querySelector("#effect .effect-words").textContent`), "Quest 20 is delivered", "Delivery in chat")
+    const notice = `document.querySelector('[data-effect-caption][data-quest="q20"][data-moment="delivered"]')`
+    await page.waitFor(`${notice}?.querySelector("[data-effect-state]") && document.querySelector('canvas[data-reaction-kind="delivery"]')`,
+      { label: "repository delivery in chat" })
+    same(await page.eval(`${notice}.querySelector("[data-effect-state]").textContent`), "Delivered", "Delivery in chat")
+    need(await page.eval(`${notice}.querySelector("[data-god-caption-toggle]").ariaLabel.includes("Quest 20") && !document.querySelector("[data-impact]")`),
+      "Repository delivery must name Quest 20 without a Live scene.")
     if (process.env.SHOTS) { await Bun.sleep(500); await page.shot(`${process.env.SHOTS}/chat.png`) }
   })
   console.log(`Moments: ${passed} checks passed.`)

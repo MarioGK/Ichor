@@ -406,8 +406,17 @@ async function interruptions(page: Page) {
     await motion(page,true)
     await page.eval(`setting("strong",false,${anyway})`)
     change(live,3)
-    await page.waitFor('starts.length && document.querySelector("#effect canvas")?.width')
-    check(await page.eval(anyway?'starts[0].index==="3"':'!!document.querySelector("#effect[data-still]")&&!peak'),"motion override "+anyway)
+    if (anyway) {
+      await page.waitFor('starts.length && document.querySelector("#effect canvas")?.width')
+      check(await page.eval('starts[0].index==="3" && starts[0].quest==="q42"'),"motion override")
+    } else {
+      // Reduced motion paints one static review frame on the quest itself.
+      await page.waitFor(`document.querySelector('.gq-page[data-quest="q42"][data-state="judging"][data-reaction="review"][data-reaction-still="true"]') &&
+        document.querySelector('canvas[data-reaction-kind="review"]:not([data-reaction-notice])')?.width`,
+        {label:"still Angel review on quest 42"})
+      await page.waitFor('idle() && !document.querySelector(".quest-reaction-overlay")')
+      check(await page.eval('!starts.length && !peak && statusNow().played.some(p=>p.questId==="q42" && p.name==="judge" && p.still)'),"reduced review animated")
+    }
   })
   for (const strength of ["none","strong"]) await run("sound "+strength,6,async live=>{
     // Exercise playback with a ready device. A cold audio process can take
