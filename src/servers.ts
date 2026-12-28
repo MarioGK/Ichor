@@ -1,5 +1,5 @@
 /** The pool: runs commands on a server, measures its load, and chooses where the next work goes. */
-import { forGods, worker } from "./server-role.ts"
+import { allowed, forGods, LEAST_DISK_GB, worker } from "./server-role.ts"
 import { answers, readModelSupport, rentedCan, wished } from "./rent-models.ts"
 import { exec, wanted } from "./agent37.ts"
 import { firstGroup } from "./first.ts"
@@ -16,7 +16,7 @@ import { AGENT_GB, memoryHeadroom } from "./agent-memory.ts"
 import { illWait, isIll, shuns } from "./ill.ts"
 
 const MEASURE_MS = 5_000
-export const LEAST_DISK_GB = 8
+export { LEAST_DISK_GB }
 /** Work that has just begun is not in the numbers yet. */
 const WARMING_MS = 60_000
 /** So many threads are being started at the same moment on one server, so that git, ssh and T3 Code keep up. The others follow in seconds. */
@@ -248,7 +248,7 @@ export { rentedCan }
 export { forGods } from "./server-role.ts"
 
 /** Whether work of this workspace may be there, but for its God. A rented machine works only for the workspace it was made for, whose code and work lie on it. */
-export const allowed = (p: Project, s: Server) => worker(s) && (!s.rented || s.rented.project === p.id) && (p.rule === "any" || p.servers.includes(s.id) === (p.rule === "only"))
+export { allowed }
 
 /** Whether new work of this workspace may go there. A machine with a key that the workspace no longer uses only finishes what it has. */
 export const takes = (p: Project, s: Server) => allowed(p, s) && (!s.rented || s.rented.key === keyNow(p.id).id)

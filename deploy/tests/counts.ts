@@ -685,16 +685,17 @@ function readBoardNumbers(html: string): {
   running: number
   waiting: number
   agents: number
-  summary: { needs: number; running: number; waiting: number }
   needRows: number
   runRows: number
   suggestionsCount: number
 } {
   const tabCount = (group: string) => {
-    const m = html.match(new RegExp(`data-group="${group}"[^>]*>(?:(?!<\\/button>)[\\s\\S])*?<span class="gb-ftab-n"[^>]*>(?:<[^>]+>)*(\\d+)<`, "i"))
+    const m = html.match(new RegExp(`<button\\b[^>]*data-group="${group}"[^>]*>(?:(?!<\\/button>)[\\s\\S])*?<span class="gb-ftab-n"[^>]*>(?:<[^>]+>)*(\\d+)<`, "i"))
     return m ? Number(m[1]) : 0
   }
   const summaryText = stripTags(extractByClass(html, "gb-summary-line"))
+  need(!/\b\d+\s+(?:needs? you|for (?:the )?owner|running|waiting|done|live today)\b/i.test(summaryText),
+    `Board summary repeats filter totals: ${summaryText}`)
   const devText = stripTags(extractByClass(html, "gb-dev-line"))
   const needsSecMatch = html.match(/<section class="gb-section" aria-label="Needs you">([\s\S]*?)<\/section>/i)
   const needsSecHtml = needsSecMatch ? needsSecMatch[1]! : ""
@@ -709,7 +710,6 @@ function readBoardNumbers(html: string): {
     running: tabCount("run"),
     waiting: tabCount("wait"),
     agents: parseAgents(devText),
-    summary: parseWords(summaryText),
     needRows,
     runRows,
     suggestionsCount,
@@ -1103,7 +1103,6 @@ for (const [godName, exp, menuRow, directory, board, boardHtml, chatHead, hist] 
     ["Menu row", menuRow],
     ["Directory", directory],
     ["Board tabs", board],
-    ["Board summary", board.summary],
     ["Chat head status", chatHead.status],
   ] as const) {
     need(got.needs === exp.needs, `${godName} ${surface} needsYou=${got.needs}, expected ${exp.needs}`)
