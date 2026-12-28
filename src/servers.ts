@@ -23,6 +23,8 @@ const WARMING_MS = 60_000
 const WAVE = 6
 /** What the page says when memory holds new agents back. */
 export const SHORT_MEMORY = "The servers are short of memory. It starts as soon as some is free."
+/** What the page says when another quest holds a short priority claim on the free servers. */
+export const PRIORITY_WAIT = "Waiting for a quest that goes first."
 const WANTING_MS = 15_000
 
 export type Ran = { ok: boolean; out: string; err: string; lost?: boolean; notStarted?: true }
@@ -31,7 +33,7 @@ export type AgentRunner = (server: Server, script: string, env: Record<string, s
 export const byAgent: { run?: AgentRunner } = {}
 
 /** The command line that runs a script on an own server, and what has to come first on its stdin. */
-function command(server: Server, script: string, env: Record<string, string>, ms?: number) {
+function command(server: Server, script: string, env: Record<string, string>, ms?: number, dedicated = false) {
   const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
   const exports = Object.entries(env).map(([k, v]) => {
     if (!/^[A-Za-z_]\w*$/.test(k)) throw new Error(`"${k}" is no name for a variable.`)
@@ -42,17 +44,34 @@ function command(server: Server, script: string, env: Record<string, string>, ms
   const payload = Buffer.from(exports + script).toString("base64")
   const limit = ms === undefined ? [] : ["timeout", "-k", "5", `${Math.ceil(ms / 1000)}`]
   const line = `eval "$(head -c ${payload.length} | base64 -d)"`
+  const sshOpts = dedicated
+    ? ["-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "ControlMaster=no", "--"]
+    : ["-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-o", "ControlMaster=auto", "-o", `ControlPath=${home}/ssh-%C`, "-o", "ControlPersist=600", "--"]
   const cmd = server.ssh
-    ? ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "-o", "ServerAliveInterval=10", "-o", "ControlMaster=auto", "-o", `ControlPath=${home}/ssh-%C`, "-o", "ControlPersist=600", "--", server.ssh, `${limit.map(x => `${x} `).join("")}bash -lc '${line}'`]
+    ? ["ssh", ...sshOpts, server.ssh, `${limit.map(x => `${x} `).join("")}bash -lc '${line}'`]
     : [...limit, "bash", "-lc", line]
   return { cmd, payload }
 }
 
 /** A script that stays: what it prints comes as it is printed, and lines can be given to it until it ends. */
 export function link(server: Server, script: string, env: Record<string, string> = {}) {
-  const { cmd, payload } = command(server, script, env)
-  const p = Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "ignore", detached: true })
+  const { cmd, payload } = command(server, script, env, undefined, true)
+  const p = Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "pipe", detached: true })
   let over = false
+  let stderrTail = ""
+  const errDone = (async () => {
+    const reader = p.stderr.getReader(), decoder = new TextDecoder()
+    for (let x = await reader.read(); !x.done; x = await reader.read()) {
+      stderrTail = (stderrTail + decoder.decode(x.value, { stream: true })).slice(-2048)
+    }
+  })().catch(() => {})
+  void p.exited.then(async code => {
+    await Promise.race([errDone, Bun.sleep(500)])
+    const tail = stderrTail.trim()
+    if (!over && (code !== 0 || tail)) {
+      console.warn(`link(${server.id}) exited ${code}${tail ? `: ${tail.split("\n").slice(-4).join(" | ")}` : ""}`)
+    }
+  })
   const write = (text: string) => { p.stdin.write(text); void Promise.resolve(p.stdin.flush()).catch(() => {}) }
   write(payload)
   return {
@@ -99,11 +118,19 @@ export async function run(server: Server, script: string, env: Record<string, st
   const p = Bun.spawn(cmd, { stdin: new TextEncoder().encode(payload + input), stdout: "pipe", stderr: "pipe", detached: true })
   const out = drain(p.stdout), err = drain(p.stderr)
   // The far side ends itself; this is for a connection that hangs.
-  const late = setTimeout(() => { try { process.kill(-p.pid, "SIGKILL") } catch {} }, ms + 10_000)
+  let timedOut = false
+  const late = setTimeout(() => {
+    timedOut = true
+    try {
+      if (server.ssh) p.kill("SIGKILL")
+      else process.kill(-p.pid, "SIGKILL")
+    } catch {}
+  }, ms + 10_000)
   const code = await p.exited
   clearTimeout(late)
   const [o, e] = await Promise.all([out(), err()])
-  return { ok: code === 0, out: o, err: code === 124 || code === 137 ? "It took too long." : e.trim().split("\n").slice(-4).join("\n") }
+  const tail = e.trim().split("\n").slice(-4).join("\n")
+  return { ok: code === 0, out: o, err: code === 124 || timedOut ? "It took too long." : tail || (code === 137 ? "The command was killed (exit 137)." : "") }
 }
 
 /** Reads a pipe, but does not wait for a program that was left behind and still holds it. */
@@ -139,12 +166,12 @@ export function busyCores(cores: number, average: number, ticks: number[], befor
 
 // Active turns are left out: T3 Code's command line lists threads of one project at a time, over a second for each.
 async function measure(s: Server): Promise<Load | undefined> {
-  const at = Date.now()
   // A draining worker can report over its existing connection only. Falling
   // back to Agent 37 exec could wake a machine which has since gone to sleep.
   const probe = s.on ? run : byAgent.run
   const r = await probe?.(s, MEASURE, {}, "", 12_000).catch(e => ({ ok: false, out: "", err: String(e) }))
   if (!r) return
+  const at = Date.now()
   const line = (name: string) => r.out.match(new RegExp(`^@${name} (.*)$`, "m"))?.[1]?.split(" ") ?? []
   const [average, cores, ...ticks] = line("load"), [free, total] = line("mem"), [disk] = line("disk"), [t3] = line("t3")
   if (!r.ok || !Number(cores) || !free || !total || !disk || !average || !(Number(average) >= 0)) return { at, online: false, cores: 0, load1: 0, freeGb: 0, totalGb: 0, error: r.err || "The server does not answer." }
@@ -219,6 +246,7 @@ export async function watchServers(): Promise<never> {
       // A rented machine that sleeps must not be woken by looking at it.
       if (!canMeasure(s) || measuring.has(s.id) || (byItself.hears(s.id) && fresh(s))) continue
       measuring.add(s.id)
+      const startedAt = Date.now()
       void measure(s).then(load => {
         const now = get("server", s.id)
         if (!load || !now || !canMeasure(now) || now.on !== s.on || now.ssh !== s.ssh ||
@@ -227,8 +255,8 @@ export async function watchServers(): Promise<never> {
             now.rented?.made !== s.rented?.made || now.rented?.project !== s.rented?.project ||
             now.rented?.key !== s.rented?.key)) return
         // A live reading may have arrived while this fallback probe was in flight.
-        if (now.load && now.load !== s.load && now.load.at >= load.at) return
-        // measure() stamps the start of the probe, before any remote reads.
+        if (now.load && now.load !== s.load && (now.load.at >= load.at || (now.load.online && now.load.at >= startedAt))) return
+        // measure() stamps completion of the probe so slow valid replies stay online.
         if (!observe(s.id, now.load, load, true)) load.online = false
         const missed = load.online ? 0 : (misses.get(s.id) ?? 0) + 1
         misses.set(s.id, missed)
@@ -561,6 +589,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
     return { s, r: room(s, quest, occupancy), occupancy, waveFull: (starts.get(s.id)?.now ?? 0) >= WAVE }
   }
   // Conversations with a God, routines and calls without a quest never wait for or alter the priority claim.
+  const now = Date.now()
   if (!quest) {
     const best = bestOf(fit.map(candidate))
     if (best) return placed(best.s)
@@ -572,10 +601,10 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
     if (!may.length) return machine ? { full: machine, cause: "room" } : { full: "This project allows no server that is on.", cause: "owner" }
     if (!fit.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
     if (fit.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "owner" }
+    if (fit.some(s => s.load?.online && !usable(s.load, now))) return { full: "The servers are being measured." }
     return { full: (!ask && rentWait(p.id)) || SHORT_MEMORY, cause: "room" }
   }
 
-  const now = Date.now()
   const group = activeFirstGroup()
   if (firstClaim && (!group?.marked || group.marked.id !== firstClaim.markedId || now - firstClaim.at > claimTiming.ms)) {
     firstClaim = undefined
@@ -589,7 +618,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
       const bestFree = bestOf(unclaimed.map(candidate), quest)
       if (bestFree) return placed(bestFree.s)
       if (bestOf(fit.map(candidate), quest)) {
-        return { full: SHORT_MEMORY, cause: "room" }
+        return { full: PRIORITY_WAIT, cause: "room" }
       }
     }
   }
@@ -612,6 +641,7 @@ export function place(p: Project, quest?: string, model?: string, can?: (s: Serv
     : { full: "This project allows no server that is on.", cause: "owner" }
   if (!fit.some(s => s.load?.online)) return { full: "No server answers.", cause: "room" }
   if (fit.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) return { full: "The disk is full on every server. Free some space.", cause: "owner" }
+  if (fit.some(s => s.load?.online && !usable(s.load, now))) return { full: "The servers are being measured." }
   if (!ask && inGroup && group?.marked) {
     firstClaim = { markedId: group.marked.id, projectId: group.marked.project, at: now }
   }

@@ -591,6 +591,14 @@ async function make(l: Lane, p: Project, opts: Timing) {
     agents.revoke(id)
     if (instance) { relay.revoke(instance); await a37.remove(k, instance); remove("server", id) }
     else if (e instanceof a37.Refused) remove("server", id)
+    if (e instanceof a37.Refused && e.status === 409 && e.code === "instance_limit_reached") {
+      l.refused = { spent: { why: why(e), owner: false, limit: "memory", ...(k === undefined ? { shared: true } : {}) }, instance: "" }
+      l.problem = undefined
+      l.failed = Date.now()
+      console.warn("Agent 37:", why(e))
+      if (!account(k).looking) void look(k, Date.now())
+      return
+    }
     throw e
   }
 }
@@ -692,8 +700,11 @@ async function startSleeping(l: Lane, s: Machine, opts: Timing, recovery?: "back
   a37.wanted.delete(id)
   // What it had before the sleep is over. The setup gives it a new token.
   relay.revoke(id)
+  const wakeAt = Date.now()
+  const modelRetryAt = Object.fromEntries(Object.entries(s.rented.modelRetryAt ?? {}).filter(([, until]) => until > wakeAt))
   change(s.id, { on: false }, { state: "making", idle_since: undefined, shop: undefined, net: undefined, answers: undefined,
-    recoveryUntil: recovery === "parked" ? Date.now() + 10 * 60_000 : undefined })
+    modelRetryAt: Object.keys(modelRetryAt).length ? modelRetryAt : undefined,
+    recoveryUntil: recovery === "parked" ? wakeAt + 10 * 60_000 : undefined })
   try {
     const time = clock(`${s.id} woke`)
     await a37.start(k, id)
