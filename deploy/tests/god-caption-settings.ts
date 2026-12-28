@@ -179,11 +179,8 @@ try {
       await profile1.waitFor(`document.querySelector('.st-search input[type="search"]') !== null`, {
         label: "settings search input",
       })
-      await profile1.eval(`(() => {
-        const input = document.querySelector('.st-search input[type="search"]')
-        input.value = "God chat quest updates"
-        input.dispatchEvent(new Event("input", { bubbles: true }))
-      })()`)
+      await profile1.eval(`document.querySelector('.st-search input[type="search"]').focus()`)
+      await profile1.cdp("Input.insertText", { text: "God chat quest updates" })
       await profile1.waitFor(
         `!![...document.querySelectorAll('.st-hits a')].find(a => a.getAttribute("href") === "#settings/you/godCaptionStyle")`,
         { label: "search hit for godCaptionStyle" },
