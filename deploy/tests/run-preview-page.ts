@@ -42,8 +42,9 @@ const scenarios: Scenario[] = [
     note: /skipped 2011-12-30.*start of the next day/i },
   { name: "weekdays", editor: "wish", start: "2026-03-06T13:00Z", zone: ny, when: { days: [...WEEKDAYS], at: "09:00" },
     note: /Sat, Sun not selected/i },
-  { name: "window", editor: "memory", start: "2026-03-08T06:50Z", zone: ny,
-    when: { days: [...ALL_DAYS], every: 20, from: "01:50", to: "03:30" }, note: /02:10.*first available minute/i },
+  // 02:10 moves to 03:00, twenty elapsed minutes after 01:40, clearing the 15-minute minimum.
+  { name: "window", editor: "memory", start: "2026-03-08T06:40Z", zone: ny,
+    when: { days: [...ALL_DAYS], every: 30, from: "01:40", to: "03:40" }, note: /02:10.*first available minute/i },
 ]
 
 // Install before app scripts. Keep timers, the service and the test runner on real time.
