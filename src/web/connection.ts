@@ -1,5 +1,6 @@
 import { adminConnected, adminDisconnected, receiveAdmin } from "./admin-socket.ts"
 import { watchRepairAnswer } from "./repair-presence.ts"
+import { pingTimeoutMs, recordRtt, snapshotDeadlineMs } from "./rtt.ts"
 
 /** A WebSocket upgrade alone says nothing about whether the workspace is current. */
 export type Outage = { last?: number; status?: number; offline?: boolean }
@@ -18,6 +19,7 @@ export function connect(hooks: Hooks) {
   let retry: ReturnType<typeof setTimeout> | undefined
   let deadline: ReturnType<typeof setTimeout> | undefined
   let ping: ReturnType<typeof setTimeout> | undefined
+  let pingSentAt: number | undefined
   let outage: Outage | undefined
   let probe: AbortController | undefined
   const locked = () => outage?.status === 401 || outage?.status === 403
@@ -63,6 +65,7 @@ export function connect(hooks: Hooks) {
     deadline = undefined
     clearTimeout(ping)
     ping = undefined
+    pingSentAt = undefined
     try { old?.close() } catch {}
     if (old) hooks.lost()
   }
@@ -72,7 +75,8 @@ export function connect(hooks: Hooks) {
     outage = { ...outage, last, offline: offline() }
     // On first load wait for the session check, so the sign-in screen never flashes offline.
     if (last || outage.offline || outage.status) hooks.report(outage)
-    void diagnose()
+    // Defer the extra HTTP probe on the first transient hiccup so brief 3G drops stay light.
+    if (tries >= 2 || locked()) void diagnose()
   }
 
   function open() {
@@ -85,11 +89,21 @@ export function connect(hooks: Hooks) {
       disconnect()
       retry = setTimeout(open, Math.min(15_000, 400 * 2 ** tries++) * (0.8 + Math.random() * 0.4))
     }
-    // Keep the deadline through the upgrade until the snapshot has actually arrived.
-    deadline = setTimeout(lost, 15_000)
+    // Keep the deadline through the upgrade, then refresh it once open so slow 3G separates
+    // TCP/TLS/WS handshake from the hello snapshot download.
+    deadline = setTimeout(lost, snapshotDeadlineMs())
+    socket.onopen = () => {
+      if (current !== socket || !deadline) return
+      clearTimeout(deadline)
+      deadline = setTimeout(lost, snapshotDeadlineMs())
+    }
     socket.onclose = lost
     socket.onmessage = e => {
       if (current !== socket) return
+      if (pingSentAt !== undefined) {
+        recordRtt(Date.now() - pingSentAt)
+        pingSentAt = undefined
+      }
       clearTimeout(ping)
       ping = undefined
       try {
@@ -123,19 +137,20 @@ export function connect(hooks: Hooks) {
   function ask(ms: number) {
     if (ping || deadline || current?.readyState !== 1) return
     const socket = current
+    pingSentAt = Date.now()
     ping = setTimeout(() => {
       if (current !== socket) return
+      pingSentAt = undefined
       disconnect()
       open()
     }, ms)
-    try { socket.send("?") } catch { disconnect(); open() }
+    try { socket.send("?") } catch { pingSentAt = undefined; disconnect(); open() }
   }
   function wake() {
     if (document.hidden) return
     if (locked()) { void diagnose(); return }
     if (retry || (deadline && Date.now() - started > 1_000)) retryNow()
-    else if (!deadline && last && Date.now() - last > 15_000) { disconnect(); open() }
-    else ask(600)
+    else ask(pingTimeoutMs())
   }
   addEventListener("offline", () => {
     if (locked()) return
@@ -143,12 +158,12 @@ export function connect(hooks: Hooks) {
     probe = undefined
     disconnect()
     clearTimeout(retry)
-    retry = setTimeout(open, 15_000)
+    retry = setTimeout(open, 30_000)
   })
   addEventListener("online", wake)
   document.addEventListener("visibilitychange", wake)
   addEventListener("pageshow", wake)
-  const timer = setInterval(() => { if (typeof document !== "undefined" && !document.hidden) ask(5_000) }, 25_000)
+  const timer = setInterval(() => { if (typeof document !== "undefined" && !document.hidden) ask(Math.max(5_000, pingTimeoutMs())) }, 25_000)
   if (typeof timer === "object") timer.unref?.()
   open()
   return retryNow

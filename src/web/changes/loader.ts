@@ -74,9 +74,10 @@ export const httpChangesLoader: ChangesLoader = {
   views(questId, signal) {
     return fetchJson<ChangesViews>(`/changes/${encodeURIComponent(questId)}/views`, signal)
   },
-  summary(questId, view, signal) {
-    return fetchJson<ChangesSummary>(
-      `/changes/${encodeURIComponent(questId)}/${encodeURIComponent(view)}`,
+  summary(questId, view, signal, haveMark) {
+    const qs = haveMark ? `?have=${encodeURIComponent(haveMark)}` : ""
+    return fetchJson<ChangesSummary | { same: true }>(
+      `/changes/${encodeURIComponent(questId)}/${encodeURIComponent(view)}${qs}`,
       signal,
     )
   },

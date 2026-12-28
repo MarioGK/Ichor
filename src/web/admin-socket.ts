@@ -54,13 +54,15 @@ export function receiveAdmin(socket: WebSocket, data: unknown) {
   if (typeof data !== "string" || !data.startsWith('{"admin":') && !data.startsWith('{"adminDevice":')) return false
   if (socket !== current) return true
   try {
-    const { admin, adminDevice, actorId } = JSON.parse(data)
+    const frame = JSON.parse(data)
+    const { admin, adminDevice, actorId } = frame
     if (adminDevice) {
       if (typeof actorId !== "string" || !actorId) return true
       const epoch = generation
       const active = () => current === socket && epoch === generation && socket.readyState === 1
-      void import("./admin-device.ts").then(async ({ handleAdminDevice }) => {
-        if (!active()) return
+      void import("./admin-device.ts").then(async ({ handleAdminDevice, repeatedKeys }) => {
+        if (!active() || (adminDevice.field === "quietHours" &&
+          (Object.keys(frame).length !== 2 || repeatedKeys(data, frame)))) return
         const reply = await handleAdminDevice(adminDevice, active, actorId)
         if (active() && reply) send({ kind: "device", reply })
       }).catch(() => {})

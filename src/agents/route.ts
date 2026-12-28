@@ -1,5 +1,6 @@
 /** Live 2.5s coalesced transcript cache and HTTP route GET /agents/quest/<id>[/<thread>] and /agents/god/<id>[/<started>]. */
 import type { Me } from "../auth.ts"
+import { compressResponse } from "../http-compress.ts"
 import { automationPaused, get, newId } from "../store.ts"
 import * as t3 from "../t3.ts"
 import type { AgentRun, GodTurn, Project, Quest } from "../types.ts"
@@ -97,7 +98,9 @@ async function fetchLiveCoalesced(
 // --- HTTP route helpers ---
 
 const NO_STORE = { "cache-control": "no-store" }
-const jsonRes = (data: unknown, status = 200) => Response.json(data, { status, headers: NO_STORE })
+const IMMUTABLE_PRIVATE = { "cache-control": "private, max-age=31536000, immutable" }
+const jsonRes = (data: unknown, status = 200, headers: Record<string, string> = NO_STORE) =>
+  Response.json(data, { status, headers })
 const missingRes = () => jsonRes({ wrong: "Nothing here." }, 404)
 
 /** Only resolve a worker from an authorized record. Never wake a rental for a read. */
@@ -137,11 +140,12 @@ type PageMessage = {
 function buildPage(
   agent: AgentRun | (GodTurn & { role: "god" }),
   transcript: StoredTranscript | undefined,
-  opts: { live: boolean; gone?: string; have?: string; before?: number; message?: number; part?: number },
+  opts: { live: boolean; gone?: string; have?: string; before?: number; message?: number; part?: number; immutable?: boolean },
 ): Response {
   const list = transcript?.messages ?? []
   const total = list.length
   const question = transcript?.question
+  const headers = opts.immutable ? IMMUTABLE_PRIVATE : NO_STORE
 
   // Part fetch for a single long message: ?message=<i>&part=<n>
   if (opts.message !== undefined) {
@@ -159,7 +163,7 @@ function buildPage(
       more: partIdx + 1 < parts.length,
       ...(msg.cut && { cut: true }),
       mark,
-    })
+    }, 200, headers)
   }
 
   // Paginated message window: at most 60 messages and 300 KB.
@@ -211,7 +215,7 @@ function buildPage(
   }
   const mark = Bun.hash(JSON.stringify(payload)).toString(36)
   if (opts.have && opts.have === mark) return jsonRes({ same: true })
-  return jsonRes({ ...payload, mark })
+  return jsonRes({ ...payload, mark }, 200, headers)
 }
 
 async function loadPausedTranscript(
@@ -404,15 +408,16 @@ export async function agentsRoute(r: Request, url: URL, me: Me): Promise<Respons
     if (!q) return missingRes()
     const list = agentsOfQuest(q)
     if (sub === undefined) {
-      return jsonRes({ agents: list.map(publicAgent) })
+      return compressResponse(r, jsonRes({ agents: list.map(publicAgent) }))
     }
     // The thread must be in the records of exactly this quest.
     const found = list.find(a => a.thread === sub)
     if (!found) return missingRes()
-    if (sp.has("full") || sp.has("tree") || sp.has("child")) return fullPage(q.project, found, sp, before)
+    if (sp.has("full") || sp.has("tree") || sp.has("child")) return compressResponse(r, await fullPage(q.project, found, sp, before))
     const loaded = await loadQuestTranscript(q, found)
     const latest = agentsOfQuest(get("quest", q.id) ?? q).find(a => a.thread === sub) ?? found
-    return buildPage(publicAgent(latest), loaded.transcript, { live: loaded.live, gone: loaded.gone, have, before, message, part })
+    const immutable = !loaded.live && latest.state !== "running" && Boolean(latest.transcript) && !loaded.gone && loaded.transcript !== undefined
+    return compressResponse(r, buildPage(publicAgent(latest), loaded.transcript, { live: loaded.live, gone: loaded.gone, have, before, message, part, immutable }))
   }
 
   if (kind === "god") {
@@ -420,16 +425,17 @@ export async function agentsRoute(r: Request, url: URL, me: Me): Promise<Respons
     if (!p) return missingRes()
     const list = turnsOfProject(p)
     if (sub === undefined) {
-      return jsonRes({ agents: list.map(publicTurn) })
+      return compressResponse(r, jsonRes({ agents: list.map(publicTurn) }))
     }
     if (!/^\d+$/.test(sub)) return missingRes()
     const started = Number(sub)
     const found = list.find(t => t.started === started)
     if (!found) return missingRes()
-    if (sp.has("full") || sp.has("tree") || sp.has("child")) return fullPage(p.id, found, sp, before)
+    if (sp.has("full") || sp.has("tree") || sp.has("child")) return compressResponse(r, await fullPage(p.id, found, sp, before))
     const loaded = await loadGodTranscript(p, found)
     const latest = turnsOfProject(get("project", p.id) ?? p).find(t => t.started === started) ?? found
-    return buildPage(publicTurn(latest), loaded.transcript, { live: loaded.live, gone: loaded.gone, have, before, message, part })
+    const immutable = !loaded.live && latest.state !== "running" && Boolean(latest.transcript) && !loaded.gone && loaded.transcript !== undefined
+    return compressResponse(r, buildPage(publicTurn(latest), loaded.transcript, { live: loaded.live, gone: loaded.gone, have, before, message, part, immutable }))
   }
 
   return missingRes()
