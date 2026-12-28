@@ -1,11 +1,17 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { generatedSettings, metadata } from "../capability-settings.ts"
-import { settings, settingSource } from "../../src/capabilities/settings.generated.ts"
-import { addressOf, seesSetting } from "../../src/setting-metadata.ts"
 import { parseRoute } from "../../src/web/routes.ts"
-import { may, seesTab, type Seen } from "../../src/web/settings/tab.ts"
+import { addressOf as browserAddress, may, seesTab, type Seen } from "../../src/web/settings/tab.ts"
 import { tabs } from "../../src/web/settings/tabs.ts"
+
+// Exercise the existing browser entry point before loading modules introduced with the registry.
+const link = browserAddress("god", "a/b", "models", "fallback")
+assert.equal(parseRoute("#" + link).id, "a/b", "A Settings link must preserve the whole workspace ID")
+
+const { generatedSettings, metadata } = await import("../capability-settings.ts")
+const { settings, settingSource } = await import("../../src/capabilities/settings.generated.ts")
+const { addressOf, seesSetting } = await import("../../src/setting-metadata.ts")
+assert.equal(addressOf, browserAddress)
 
 const file = new URL("../../src/capabilities/settings.generated.ts", import.meta.url)
 assert.equal(readFileSync(file, "utf8"), generatedSettings(), "Run bun deploy/capability-settings.ts --write")
