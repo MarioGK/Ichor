@@ -98,6 +98,22 @@ If Git cannot identify the running version yet, Ichor retries the lookup even wh
 
 For older shared releases missing the push event, [recovery](../../src/engine/delivery-recovery.ts) requires a recorded send failure, a matching reviewed commit, membership in the tested release and completed tasks. The [shared release check](../../deploy/tests/reconcile-release.ts) covers a later main commit and a quest paused during verification.
 
+## Measure whether a release helped
+
+As the global owner, open an active or delivered quest in **Quests**. Under [Release goal](../../src/web/game/release-goal.tsx), choose **Shorter working time for comparable delivered quests** and select **Attach goal**. If saving fails, check the saved goal before retrying. Each quest accepts one goal. Joined, review-only, report, stopped and rollback quests are ineligible. The current catalog has no upload abandonment measure. Ichor adds no tracking and contacts no outside source.
+
+Return to the quest after [the one-week check](automation.md#when-a-release-goal-is-checked). Compare the dates, counts and median working times in milliseconds. The baseline covers the seven days immediately before delivery. The outcome starts at delivery and ends just before the seven-day mark. The [measure](../../src/release-metrics.ts) counts other verified deliveries in the same workspace, matching quest size (small or regular) and delivery kind (live or repository). Each eligible quest counts once.
+
+- **Missing** means a week lacks usable observations. A measured zero is valid. With observations in both weeks, fewer than seven in either gives **low sample**.
+- With at least seven per week, every outcome time must be shorter than every baseline time for **improved**, or longer for **worse**. Touching or overlapping ranges are **inconclusive**, even if the median fell. Improvement alone cannot establish cause.
+- **Unavailable** means the comparison cannot be used, for example because the windows or groups no longer match. Check [access](access.md#release-goal-access) as well.
+
+### Verify the comparison
+
+Use only synthetic data. In the [metric fixture](../../deploy/tests/release-metrics.ts), seven observations per week with medians of 100 ms and 10 ms and separate ranges give **improved**. In the [follow-up fixture](../../deploy/tests/release-goals.ts), check that the goal waits for delivery, then advance the clock to just before the due time and confirm there’s no result. At seven days verify both windows and the verdict. Repeat the scan after restart and count exactly one result. Repeat with missing data, too few observations, uncertain evidence and [revoked access](access.md#release-goal-access).
+
+The independent DeepSeek Flash Angel verifies the synthetic week, single result and access boundaries. A separate verifier who can inspect images compares before and after at 360, 390 and 1440 px, including the next quest action and the result on a narrow screen. See the [quest display checks](../../deploy/tests/release-goal-ui.ts).
+
 ## Take it back
 
 As the global owner, open a live quest and choose **Take it back**. Review later dependencies and data warnings before confirming. Ichor creates a reversing commit. Stored data changes remain. If the quest shipped in a group, Ichor tries to remove just its changes. When they cannot be separated safely, it names the related quests and offers follow-up work to preserve them.
