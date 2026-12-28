@@ -157,6 +157,15 @@ function makeRecordingCtx() {
 const listeners = new Map<string, Set<EventListener>>()
 const docRoot = new FakeElement("html", { left: 0, top: 0, width: 390, height: 844 })
 const rafQueue = new Map<number, FrameRequestCallback>()
+
+function stepFrame(now: number) {
+  assert.equal(rafQueue.size, 1, "one RAF scheduled")
+  const cb = rafQueue.values().next().value
+  assert.ok(cb, "expected a scheduled animation frame")
+  rafQueue.clear()
+  cb(now)
+}
+
 let nextRafId = 1
 let reducedMock = false
 
@@ -402,12 +411,7 @@ try {
   assert.equal(docRoot.children.length, 1, "overlay canvas mounted")
   assert.equal(rowInWait.getAttribute("data-reaction"), "arrival")
   assert.equal(waitCounterZero.getAttribute("data-reaction-counter-lit"), "arrival")
-  assert.ok(rafQueue.size === 1, "one RAF scheduled")
-
-  // Step a single frame and recycle the anchor questId -> must self-cancel and clean up.
-  const [[, cb]] = [...rafQueue.entries()]
-  rafQueue.clear()
-  cb!(16)
+  stepFrame(16)
   assert.equal(rowInWait.style.translate !== undefined, true)
   cancel()
   // Second call is idempotent.
@@ -422,9 +426,7 @@ try {
   const cancelRecycled = startQuestReaction({ name: "task", questId: "q42" }, rowInWait as unknown as HTMLElement, false)
   assert.equal(docRoot.children.length, 1)
   rowInWait.setAttribute("data-quest", "q999")
-  const [[, cb2]] = [...rafQueue.entries()]
-  rafQueue.clear()
-  cb2!(32)
+  stepFrame(32)
   assert.equal(docRoot.children.length, 0, "recycled anchor must auto-cancel and remove overlay")
   cancelRecycled()
   rowInWait.setAttribute("data-quest", "q42")
