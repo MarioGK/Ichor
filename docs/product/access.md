@@ -61,6 +61,12 @@ In **Settings → People**, neither Member can invite anyone. The project Owner 
 
 If a step cannot be observed, the Angel reports unavailable evidence for that step. A timeout alone cannot prove a permission denial. See [Delivery](delivery.md) for the comparison, [access rules](../../src/access.ts) and [member view](../../src/member.ts) for the boundaries, and the [isolated journey](../../deploy/angel-journey.ts) and [journey checks](../../deploy/tests/angel-journey.ts) for proof.
 
+## Private quest watches
+
+Open a quest in an active workspace and choose **Watch** to follow milestones, even when someone else requested the work. **Unwatch** stops your subscription. Only the global owner can set or clear a private deadline. Forecast warnings require a quest with estimates. Changing a deadline leaves the watch alone, and unwatching keeps the deadline.
+
+Your [settings](../../src/quest-watch.ts) stay out of shared history and other people’s views. The [server](../../src/orders/quest-watch.ts) checks your current access on every request. Removal, workspace archival or deletion ends the watch. After reinvitation or restoration, choose **Watch** again. See the [privacy and restart checks](../../deploy/tests/quest-watch.ts).
+
 ## Project ownership
 
 Several people can be Owners of the same project. Only the permanent global owner can grant or revoke that role. The global owner always has access and cannot be demoted or removed, so every project keeps at least one Owner. Project ownership gives no authority over other workspaces, credentials, infrastructure or global administration.

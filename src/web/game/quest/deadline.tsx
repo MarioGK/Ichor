@@ -1,6 +1,6 @@
 /** Owner-only local quest deadline display and responsive Sheet editor. */
 import { useCallback, useEffect, useRef, useState } from "react"
-import { formatDeadline, resolveDeadline } from "../../../quest-deadline.ts"
+import { deadlineInput, formatDeadline, resolveDeadline } from "../../../quest-deadline.ts"
 import { isOwner } from "../../../rights.ts"
 import type { Quest, User } from "../../../types.ts"
 import { validZone } from "../../../when.ts"
@@ -118,6 +118,7 @@ export function QuestDeadline({
   guest,
   locked,
   readOnly,
+  legacyAt,
   connected = true,
   now,
 }: {
@@ -126,16 +127,18 @@ export function QuestDeadline({
   guest?: boolean
   locked?: boolean
   readOnly?: boolean
+  legacyAt?: number | null
   connected?: boolean
   now?: number
 }) {
   const canSee = !guest && q.may === undefined && isOwner(me)
-  const saved = q.deadline ?? undefined
+  const saved = q.deadline ?? (q.deadlineRev === undefined && legacyAt ? { at: legacyAt, zone: browserZone() } : undefined)
   const savedRev = q.deadlineRev ?? 0
   const canEdit = canSee && !locked && !readOnly && !over(q)
 
   const draftField = `quest ${q.id} deadline`
   const [draft, setDraft] = useKeptText(draftField)
+  const [prefill, setPrefill] = useState("")
   const [open, setOpen] = useState(false)
   const [meta, setMeta] = useState<DraftMeta | undefined>(() => (draft.trim() ? readMeta(q.id) : undefined))
   const inputRef = useRef<HTMLInputElement | null>(null)
@@ -166,7 +169,7 @@ export function QuestDeadline({
   const revChanged = open && meta !== undefined && savedRev !== meta.rev
   const hasConflict = saver.conflict || revChanged
 
-  const trimmed = draft.trim()
+  const trimmed = open ? (draft || prefill).trim() : ""
   const resolution = trimmed ? resolveDeadline(trimmed, activeZone, activeRefNow) : undefined
   const invalidMessage = typeof resolution === "string" ? resolution : undefined
   const preview = resolution && typeof resolution !== "string" ? resolution : undefined
@@ -179,6 +182,8 @@ export function QuestDeadline({
       zone: saved ? saved.zone : browserZone(),
       refNow: now ?? Date.now(),
     }
+    // Offer the saved wall time without writing an untouched edit into the draft.
+    setPrefill(!draft && saved ? deadlineInput(saved) : "")
     writeMeta(q.id, nextMeta)
     setMeta(nextMeta)
     saver.clearError()
@@ -201,6 +206,7 @@ export function QuestDeadline({
   }
 
   const handleInputChange = (value: string) => {
+    setPrefill("")
     setDraft(value)
     if (!meta) {
       const nextMeta: DraftMeta = {
@@ -364,7 +370,7 @@ export function QuestDeadline({
                 type="text"
                 className="gq-deadline-input"
                 name="deadline"
-                value={draft}
+                value={draft || prefill}
                 onChange={e => handleInputChange(e.target.value)}
                 placeholder="Friday by 4 pm or 2026-12-30 16:00"
                 autoComplete="off"

@@ -186,6 +186,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Use report suggestion](#move.make) · quest — quest make
 - [Take it back](#move.back) · quest — quest back
 - [Preview Try again](#order.quest.retryPreview) · quest — quest retryPreview
+- [Watch or unwatch a quest](#order.quest.watch) · quest — quest watch
 - [Set or clear a quest deadline](#order.quest.deadline) · quest — quest deadline
 - [Reject quest](#control.quest.reject) · quest — quest reject
 - [Answer recovery question](#control.quest.help) · quest — quest help
@@ -1650,6 +1651,15 @@ Rank this project in your private Inbox across devices.
 - **Effect** Review what the quest will keep and recheck. Opening this preview does not restart work.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `order.quest.retryPreview`, `control.quest.retry.reload`, `control.quest.retry.expand`
+
+<a id="order.quest.watch"></a>
+### Watch or unwatch a quest
+
+- **Where** `#w/:workspace/quest/:quest` · quest · member
+- **Choices** No fixed list
+- **Effect** Watch a quest to receive milestone alerts, even when someone else requested it. Alerts stop when you unwatch or lose access.
+- **Risk** protected · **Reversibility** manual · **Policy eligible** no
+- **Sources** `order.quest.watch`
 
 <a id="order.quest.deadline"></a>
 ### Set or clear a quest deadline
