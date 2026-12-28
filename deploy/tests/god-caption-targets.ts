@@ -9,6 +9,7 @@
  *   bun deploy/tests/god-caption-targets.ts --require-browser
  */
 import assert from "node:assert/strict"
+import type { Quest, Question } from "../../src/types.ts"
 import { fakeLive, god, leader, quest, type Docs } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 
@@ -48,6 +49,7 @@ const SAMPLE_EXPR = (checkHit: boolean) => `(() => {
     if (!el) return { ok: false, tag: "missing" }
     const r = el.getBoundingClientRect()
     if (r.width <= 0 || r.height <= 0) return { ok: false, tag: "empty" }
+    if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) return { ok: false, tag: "outside viewport" }
     const points = [
       [r.left + r.width / 2, r.top + r.height / 2],
       [r.left + 2, r.top + 2],
@@ -56,7 +58,6 @@ const SAMPLE_EXPR = (checkHit: boolean) => `(() => {
       [r.right - 2, r.bottom - 2],
     ]
     for (const [x, y] of points) {
-      if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) continue
       const hit = document.elementFromPoint(x, y)
       if (!hit || (!el.contains(hit) && hit !== el)) {
         return { ok: false, tag: hit ? hit.tagName.toLowerCase() + "." + (hit.className || "").toString().trim().replace(/\\s+/g, ".") : "null" }
@@ -249,7 +250,11 @@ async function seedChat(page: Page, width: number, height: number, mobile: boole
       }),
       quest(65, "Lantern", "working", {
         title: "Approve release window",
-        questions: [{ id: "ask1", text: "Ship today?", choices: ["Yes", "Wait"], state: "open" }],
+        questions: [{
+          id: "ask1", n: 1, who: "leader", thread: "t65", server: "local", at: Date.now() - 5_000,
+          about: "live", kind: "asked", state: "open",
+          parts: [{ text: "Ship today?", choices: ["Yes", "Wait"] }],
+        } satisfies Question],
       }),
       ...(extraDocs.quest ?? []),
     ],
@@ -262,6 +267,7 @@ async function seedChat(page: Page, width: number, height: number, mobile: boole
   await page.setViewport({ width, height, mobile, touch: mobile, scale: 1 })
   await page.goto(`${live.url}/#w/Lantern`)
   await page.waitFor('!!document.querySelector(".gchat .write textarea")', { label: `${width}px chat mounted`, timeout: 25_000 })
+  await page.waitFor('!!document.querySelector(".gchat .gask[data-question=ask1][data-state=open]")', { label: `${width}px pending decision` })
   await page.waitFor('document.hasFocus() && !document.hidden && !!document.querySelector(".gchat")', { label: `${width}px chat foreground`, timeout: 10_000 })
   await setMotion(page)
   await Bun.sleep(300)
@@ -331,7 +337,7 @@ async function runViewport(page: Page, vp: { width: number; height: number; mobi
     // 4. Side flag state: settled and :active pressed.
     live.change("user", "me", { godCaptionStyle: "flag" })
     await Bun.sleep(150)
-    live.change("quest", "q64", { state: "building", round: 2 })
+    live.change("quest", "q64", { state: "working", round: 2 } satisfies Partial<Quest>)
     await page.waitFor('!!document.querySelector("[data-god-caption=flag]")', { label: `${tag} flag shown`, timeout: 6000 })
     await page.eval(`(() => {
       const el = document.querySelector("[data-god-caption=flag]")
