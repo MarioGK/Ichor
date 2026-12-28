@@ -34,7 +34,7 @@ await scenario("to-do: undated item older than three days is asked once and kept
           reply: "Finished welcome packet.",
           asks: false,
           notes: tags.map(id => ({ id, became: "answer" })),
-          todo: [{ id: todosMod.todoTag(endId), do: "done" }],
+          todo: [{ id: todosMod.todoTag(endId), do: "done", why: "Confirmed by owner" }],
         })
       }
       // Wake for 3-day undated item -> keep!
@@ -51,7 +51,7 @@ await scenario("to-do: undated item older than three days is asked once and kept
 
   const m1 = god.wish(p, { text: "Track legacy config and welcome packet.", by: owner.id, at: fakeNow })
   await c.waitUntil("turn 1 done", () => c.store.get("message", m1.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
-  const m2 = god.wish(p, { text: "Welcome packet is done.", by: owner.id, at: fakeNow + 1_000 })
+  const m2 = god.wish(p, { text: "Mark Send welcome packet done.", by: owner.id, at: fakeNow + 1_000 })
   await c.waitUntil("turn 2 done", () => c.store.get("message", m2.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
 
   const tOld = c.store.all("todo").find(x => x.project === p.id && x.text === "Review legacy config")!

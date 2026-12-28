@@ -1,6 +1,7 @@
 /** Sculptural being avatar, live Now/Left pulse rows, and quiet developer telemetry line. */
 import { memo, useMemo } from "react"
 import { clockSay } from "../../../clock.ts"
+import { isMultiRepoQuest } from "../../../repos.ts"
 import type { QuestStep } from "../../../status.ts"
 import type { Leader, Project, Quest, Task } from "../../../types.ts"
 import { agentsLabel, counts } from "../../counts.ts"
@@ -13,6 +14,7 @@ import { beingSvg, type BeingState } from "../sigil/being.ts"
 import type { SigilTone } from "../sigil/icons.ts"
 import { judge } from "../sigil/world.ts"
 import type { Doing, Line, QuestGlance } from "../types.ts"
+import { questRepoEntries } from "../repo-ui.ts"
 import { angelWords, humanDuration, humanModel } from "./helpers.ts"
 
 const BeingAvatar = memo(function BeingAvatar({
@@ -312,12 +314,30 @@ export function buildDevChips(
     })
   }
 
+  // Repositories (when a quest spans multiple repos or targets an extra repo)
+  const repoEntries = !q.may && project && isMultiRepoQuest(project, tasks, q) ? questRepoEntries(project, q, tasks) : []
+  if (repoEntries.length > 0) {
+    chips.push({
+      key: "repos",
+      label: repoEntries.length === 1 ? repoEntries[0]!.repo.name : `${repoEntries.length} repos`,
+      tip: repoEntries.map(e => `${e.repo.name} (${e.branch ?? e.repo.branch})`).join(" · "),
+    })
+  }
+
   // Commit (when present)
-  if (q.commit) {
+  const repoCommits = repoEntries.filter(e => e.commit)
+  if (repoCommits.length > 1) {
     chips.push({
       key: "commit",
-      label: `commit ${q.commit.slice(0, 7)}`,
-      tip: `Commit ${q.commit}`,
+      label: `${repoCommits.length} commits`,
+      tip: repoCommits.map(e => `${e.repo.name}: ${e.commit!.slice(0, 7)}`).join(" · "),
+    })
+  } else if (q.commit || repoCommits[0]?.commit) {
+    const sha = q.commit ?? repoCommits[0]!.commit!
+    chips.push({
+      key: "commit",
+      label: `commit ${sha.slice(0, 7)}`,
+      tip: `Commit ${sha}`,
     })
   }
 

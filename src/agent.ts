@@ -4,7 +4,8 @@
  * Modes: `join` (pair with one-time code), `keep` (small supervisor), `work` (live connection).
  */
 import { createHash, randomUUID } from "node:crypto"
-import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeSync } from "node:fs"
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs"
+import { readdir, stat, unlink } from "node:fs/promises"
 import { freemem, homedir, hostname, totalmem } from "node:os"
 import { join } from "node:path"
 
@@ -17,6 +18,7 @@ const WELCOME_MS = Math.max(1_000, Number(process.env.ICHOR_AGENT_WELCOME_MS || 
 const UPDATE_DRAIN_MS = 10 * 60_000
 const BAD_TTL_MS = 10 * 60_000
 const JOURNAL_TTL_MS = 24 * 60 * 60_000
+const ACKED_TTL_MS = 2 * 60 * 60_000
 const RETRY_MIN_MS = Math.max(100, Number(process.env.ICHOR_AGENT_RETRY_MS || 1_000))
 const RETRY_MAX_MS = Math.max(RETRY_MIN_MS, Number(process.env.ICHOR_AGENT_RETRY_MAX_MS || 30_000))
 const EXIT_REVOKED = 78
@@ -405,6 +407,10 @@ function drain(stream: ReadableStream<Uint8Array>) {
         text += text.length + chunk.length <= OUT_MAX ? chunk : chunk.slice(0, OUT_MAX - text.length)
       }
     }
+    if (text.length < OUT_MAX) {
+      const tail = decoder.decode()
+      if (tail) text += text.length + tail.length <= OUT_MAX ? tail : tail.slice(0, OUT_MAX - text.length)
+    }
   })().catch(() => {})
   return async () => {
     await Promise.race([done, Bun.sleep(2_000)])
@@ -437,21 +443,49 @@ async function runWork(restarts = 0) {
   const ackedPath = (id: string) => join(p.journal, `${id}.acked`)
   const resultPath = (id: string) => join(p.results, `${id}.json`)
 
-  function sweepJournal() {
-    const cutoff = Date.now() - JOURNAL_TTL_MS
-    for (const dir of [p.journal, p.results]) {
-      for (const f of readdirSync(dir)) {
-        const id = f.replace(/\.(started|acked|json)$/, "")
-        if (running.has(id)) continue
-        const full = join(dir, f)
-        try {
-          if (statSync(full).mtimeMs < cutoff) unlinkSync(full)
-        } catch {}
+  const clearOutbound = () => {
+    for (const o of outbound.values()) o.b64 = ""
+    outbound.clear()
+  }
+  const clearIncoming = () => {
+    for (const inc of incoming.values()) inc.chunks.length = 0
+    incoming.clear()
+  }
+
+  let sweeping = false
+  let revoked = false
+  let stopping = false
+  async function sweepJournal() {
+    if (sweeping) return
+    sweeping = true
+    try {
+      const now = Date.now()
+      const journalCutoff = now - JOURNAL_TTL_MS
+      const ackedCutoff = now - ACKED_TTL_MS
+      for (const dir of [p.journal, p.results]) {
+        let entries: string[]
+        try { entries = await readdir(dir) } catch { continue }
+        for (let i = 0; i < entries.length; i += 64) {
+          if (stopping || revoked) return
+          const batch = entries.slice(i, i + 64)
+          await Promise.all(batch.map(async f => {
+            const id = f.replace(/\.(started|acked|json)$/, "")
+            if (running.has(id)) return
+            const cutoff = f.endsWith(".acked") ? ackedCutoff : journalCutoff
+            const full = join(dir, f)
+            try {
+              if ((await stat(full)).mtimeMs < cutoff) await unlink(full)
+            } catch {}
+          }))
+          if (i + 64 < entries.length) await new Promise<void>(r => setImmediate(r))
+        }
       }
+    } finally {
+      sweeping = false
     }
   }
-  sweepJournal()
-  const sweepTimer = setInterval(sweepJournal, 30 * 60_000)
+  void sweepJournal()
+  const sweepTimer = setInterval(() => void sweepJournal(), 30 * 60_000)
   sweepTimer.unref()
 
   function knownState(id: string): "running" | "done" | "acked" | "lost" | "unknown" {
@@ -518,8 +552,6 @@ async function runWork(restarts = 0) {
   let welcomed = false
   let updating = false
   let offeredVersion = mySha
-  let revoked = false
-  let stopping = false
   let jumped = false
   let rental = false
   const supervised = () => rental && welcomed && !updating && !revoked && process.argv[2] === "connect"
@@ -532,6 +564,7 @@ async function runWork(restarts = 0) {
   let lastRecv = Date.now()
   let lastPingSent = Date.now()
   let lastTick = Date.now()
+  let lastMono = performance.now()
 
   const send = (msg: object) => {
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -607,7 +640,10 @@ async function runWork(restarts = 0) {
     // the command exists. Renew the same bounded hold at the actual spawn.
     const commandDeadline = () => performance.now() + ms + 15_000
     pulse(commandDeadline())
-    if (!markStarted(id)) return
+    if (!markStarted(id)) {
+      send({ t: "run.lost", id })
+      return
+    }
 
     let exportsText = ""
     for (const [k, v] of Object.entries(payload.env ?? {})) {
@@ -645,7 +681,8 @@ async function runWork(restarts = 0) {
 
     const out = drain(proc.stdout)
     const err = drain(proc.stderr)
-    const late = setTimeout(kill, ms + 10_000)
+    let timedOut = false
+    const late = setTimeout(() => { timedOut = true; kill() }, ms + 10_000)
 
     void proc.exited.then(async code => {
       clearTimeout(late)
@@ -654,12 +691,17 @@ async function runWork(restarts = 0) {
       try { unlinkSync(inputFile) } catch {}
       running.delete(id)
       completed++
-      if (code === 124 || code === 137) timeouts++
+      const isTimeout = timedOut || code === 124
+      if (isTimeout) timeouts++
       if (revoked) return
       const res: Result = {
         ok: code === 0,
         out: o,
-        err: code === 124 || code === 137 ? "It took too long." : e.trim().split("\n").slice(-4).join("\n"),
+        err: isTimeout
+          ? "It took too long."
+          : code === 137
+            ? "Process was killed (exit 137 / possible OOM)."
+            : e.trim().split("\n").slice(-4).join("\n"),
       }
       saveResult(id, res)
       pulse()
@@ -810,14 +852,21 @@ async function runWork(restarts = 0) {
         return
       }
       incoming.delete(id)
+      const rawPayload = inc.chunks.join("")
+      inc.chunks.length = 0
       try {
-        const parsed = JSON.parse(Buffer.from(inc.chunks.join(""), "base64").toString("utf8")) as { script?: unknown; env?: unknown; input?: unknown }
-        if (typeof parsed.script !== "string") return
+        const parsed = JSON.parse(Buffer.from(rawPayload, "base64").toString("utf8")) as { script?: unknown; env?: unknown; input?: unknown }
+        if (!parsed || typeof parsed.script !== "string") {
+          send({ t: "run.lost", id })
+          return
+        }
         const env = parsed.env && typeof parsed.env === "object" && !Array.isArray(parsed.env) ? parsed.env as Record<string, string> : {}
         const input = typeof parsed.input === "string" ? parsed.input : ""
         startCommand(id, inc.ms, { script: parsed.script, env, input })
         send({ t: "run.ack", id, seq })
-      } catch {}
+      } catch {
+        send({ t: "run.lost", id })
+      }
       return
     }
 
@@ -834,7 +883,8 @@ async function runWork(restarts = 0) {
     if (t === "res.done") {
       const { id } = msg
       if (!validId(id)) return
-      outbound.delete(id)
+      const o = outbound.get(id)
+      if (o) { o.b64 = ""; outbound.delete(id) }
       ackResult(id)
       return
     }
@@ -845,11 +895,14 @@ async function runWork(restarts = 0) {
   const tickMs = Math.min(2_000, Math.max(250, Math.floor(PING_MS / 2)))
   const tickTimer = setInterval(() => {
     const now = Date.now()
+    const mono = performance.now()
     pulse()
-    const gap = now - lastTick
+    const wallDelta = now - lastTick
+    const monoDelta = mono - lastMono
     lastTick = now
-    loopLagMs = Math.max(loopLagMs, gap - tickMs)
-    if (gap > 15_000 || gap < -5_000) {
+    lastMono = mono
+    loopLagMs = Math.max(loopLagMs, Math.floor(Math.max(0, monoDelta - tickMs)))
+    if (Math.abs(wallDelta - monoDelta) > 5_000) {
       if (ws && ws.readyState === WebSocket.OPEN) {
         jumped = true
         endNow(ws)
@@ -883,8 +936,8 @@ async function runWork(restarts = 0) {
     welcomed = false
     rental = false
     jumped = false
-    incoming.clear()
-    outbound.clear()
+    clearIncoming()
+    clearOutbound()
 
     await new Promise<void>(resolve => {
       let done = false
@@ -909,6 +962,7 @@ async function runWork(restarts = 0) {
         lastRecv = Date.now()
         lastPingSent = Date.now()
         lastTick = Date.now()
+        lastMono = performance.now()
         const j = scanJournal()
         const bad = readBad(p)
         send({
@@ -930,8 +984,8 @@ async function runWork(restarts = 0) {
         ws = undefined
         welcomed = false
         for (const finishSearch of searches.values()) finishSearch()
-        incoming.clear()
-        outbound.clear()
+        clearIncoming()
+        clearOutbound()
         finish()
       }
     })

@@ -15,6 +15,7 @@ import type { Wait } from "../models.ts"
 import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, proveKey } from "../proving.ts"
 import { required } from "../proof-scope.ts"
 import { type Shop, began, hot, shopOpen, shopServers, shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
+import { takes } from "../servers.ts"
 import { WAIT_SHOP } from "../status.ts"
 import { all, get, save } from "../store.ts"
 import { blame, bestOwner, halves, JOIN_ALL, OWN, readJoin, type Joined, type Owner } from "../together.ts"
@@ -443,6 +444,8 @@ export function testTick(p: Project) {
   // A batch waiting for its original worker must not stall other workshops.
   const holding = new Set<string>()
   const blocked = landWaits.size && !shopSpare(p)
+  const early = now - began.from < began.ms
+  let restartWait = false
   const multiReady = ready.filter(q => isMultiRepoQuest(p, tasksOf(q), q))
   const singleReady = ready.filter(q => !isMultiRepoQuest(p, tasksOf(q), q))
   const batches = [...multiReady.map(q => [q]), ...proofBatches(singleReady, TOGETHER_MOST)]
@@ -451,20 +454,27 @@ export function testTick(p: Project) {
     // Give an overdue Angel retry up to two minutes for an owned workshop.
     const preferOwned = previous && get("server", previous)?.rented && !lead.turn?.with?.length
       && overdueAngelProof(group, now) && now - (lead.wait?.at ?? now) < 120_000
-      && (now - began.from < began.ms || shopServers(p).some(s => !s.rented))
+      && (early || shopServers(p).some(s => !s.rented))
     const shop = blocked ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, preferOwned ? "own" : undefined, preferOwned ? undefined : previous)
     if (shop) return startBatch(p, group, shop)
     if (preferOwned) {
       holding.add(lead.id)
       wait(lead, { wait: WAIT_SHOP, cause: "room" })
-    } else if (!blocked && now - began.from >= began.ms) {
+    } else if (!blocked && !early) {
       // With no restart preference left, the same workshops serve every batch.
       break
+    } else if (!blocked && early && previous && all("server").some(s => s.id === previous && s.on && takes(p, s) && (!s.rented || s.rented.state === "awake"))) {
+      restartWait = true
     }
   }
+  const reason: Wait = blocked
+    ? { wait: "A release check goes live first.", cause: "room" }
+    : restartWait
+      ? { wait: WAIT_SHOP, cause: "room" }
+      : shopWait(p)
   for (const q of ready) if (!holding.has(q.id)) {
     shopWaits(p, `Test of quest ${q.n}`)
-    wait(q, shopWait(p))
+    wait(q, reason)
   }
 }
 

@@ -13,7 +13,7 @@ try {
   const { buildTurn } = await import("../../src/god/prompt.ts")
   const { shortHash } = await import("../../src/god/shared.ts")
   const { GOD_RULES, FIX, DECIDE } = await import("../../src/prompts.ts")
-  const { setOwnerTodo, todosDue } = await import("../../src/todos.ts")
+  const { setOwnerTodo, todosDue } = await import("../legacy-todos.ts")
   const folder = { on: false, skills: [] }
   const now = Date.now()
   save("user", { id: "owner", name: "Owner", role: "owner", email: "o@example.invalid", at: 1 })

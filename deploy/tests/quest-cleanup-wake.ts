@@ -53,7 +53,7 @@ let started = false, drops = 0
 const folders: string[] = [], reads: string[] = []
 byAgent.run = async (s, script, env) => {
   const id = env.ID!
-  if (s.load?.online === false) return offline
+  if (s.load?.online === false || env.FAST_INVENTORY) return offline
   if (script.includes("thread list")) {
     reads.push(s.id)
     if (s.id === "alias") return offline
@@ -61,15 +61,17 @@ byAgent.run = async (s, script, env) => {
     if (s.id === beta.id && holdBeta) await holdBeta.promise
     return ok(JSON.stringify([...rows.values()].filter(t => t.server === s.id).map(t => ({ ...t, settled: hidden.has(t.threadId) }))))
   }
-  if (script.includes("thread show")) return ok(JSON.stringify({ thread: { ...rows.get(id), settled: hidden.has(id), runCount: 1 }, messages: [] }))
+  if (script.includes("thread show")) {
+    if (inspecting) { started = true; await inspecting.promise }
+    return ok(JSON.stringify({ thread: { ...rows.get(id), settled: hidden.has(id), runCount: 1 }, messages: [] }))
+  }
   if (script.includes("thread settle")) {
     requests.push(id)
     hidden.add(id)
     return ok()
   }
   if (script.includes("echo @saved")) {
-    if (inspecting) { started = true; await inspecting.promise }
-    return ok("@saved")
+    throw Error("Open-quest settlement must not run Git probes")
   }
   if (env.QN === "11") return { ok: false, out: "", err: "Worktrees changed during fetch" }
   if (env.QN) { folders.push(s.id); return ok("@done") }
@@ -149,12 +151,21 @@ await Bun.sleep(30)
 assert(!hidden.has(late.id))
 rows.get(late.id)!.status = "completed"
 await until(() => hidden.has(late.id), "T3 completion without another store event")
-console.log("Concurrent review, repair reversal, wake during inspection, pause and worker return", requests)
+// Finished leader in "asking" wakes cleanup when leader.ended is saved.
+const askingRow = { ...row(31, 1, alpha.id), title: "[Q31][LEADER] Example", branch: "ichor/q31-plan-1" }
+rows.set(askingRow.threadId, askingRow)
+const askingQuest = save("quest", { ...quest(31, "asking"), threads: [askingRow.threadId],
+  leader: { server: alpha.id, thread: askingRow.threadId, branch: askingRow.branch, link: "", started: at - 100, model: "test" } } as Kept)
+await Bun.sleep(25)
+assert(!hidden.has(askingRow.threadId), "running leader in asking must not settle")
+save("quest", { ...askingQuest, leader: { ...askingQuest.leader!, ended: at } })
+await until(() => hidden.has(askingRow.threadId), "finished leader in asking did not wake cleanup")
+console.log("Concurrent review, repair reversal, wake during inspection, pause, worker return and finished asking leader", requests)
 stop()
 
-// Four admitted quests, one with two hosts. Count actual whole-store passes
+// Eight admitted quests, one with two hosts. Count actual whole-store passes
 // using an unrelated project's agent history, read once by eligibility().
-const backlog = [20, 21, 22, 23, 24].map(n => quest(n))
+const backlog = [20, 21, 22, 23, 24, 25, 26, 27, 28].map(n => quest(n))
 const held = done(20)
 const healthy = backlog.flatMap(x => [done(x.n, 2, beta.id), done(x.n, 3, beta.id)])
 let scans = 0
@@ -164,10 +175,10 @@ reads.length = 0
 slow = gate()
 holdBeta = gate()
 stop = watchCleanup(backlog, dispatchEnd)
-await until(() => scans >= 4 && reads.includes(alpha.id) && reads.includes(beta.id),
+await until(() => scans >= 8 && reads.includes(alpha.id) && reads.includes(beta.id),
   "initial quests and both hosts must overlap without an engine tick")
 assert.deepEqual(reads.slice().sort(), [alpha.id, beta.id], "one shared preliminary list per host while both gates are held")
-assert.equal(scans, 4, "a fifth quest entered before a slot was free")
+assert.equal(scans, 8, "a ninth quest entered before a slot was free")
 holdBeta.resolve()
 holdBeta = undefined
 await until(() => healthy.every(t => hidden.has(t.id)), "healthy backlog waited for a blocked sibling")
@@ -178,17 +189,17 @@ await until(() => all("routine").some(r => r.threads?.some(t => t.thread === hel
 assert.equal(scans, backlog.length, "intent, confirmation and retry checks must reuse unchanged quest evidence")
 assert.equal(requests.length, new Set(requests).size)
 stop()
-console.log("Startup dispatch, four slots, independent hosts, members and store passes", healthy.length + 1, scans)
+console.log("Startup dispatch, eight slots, independent hosts, members and store passes", healthy.length + 1, scans)
 remove("project", marker.id)
 
 // No listener or retry can hide a stale decision. Insert a competing branch
-// quietly during Git inspection, then a scheduled reservation at intent save.
+// quietly during inspection, then a scheduled reservation at intent save.
 const { settleFinishedQuestThreads } = await import("../../src/quest-thread.ts")
-const target = quest(25), foreign = quest(26), member = done(25)
+const target = quest(29), foreign = quest(30), member = done(29)
 inspecting = gate()
 started = false
 const pass = settleFinishedQuestThreads(target.id)
-await until(() => started, "Git inspection gate")
+await until(() => started, "inspection gate")
 const writer = saveQuiet("task", { ...member, id: "foreign", quest: foreign.id, state: "running",
   run: { ...member.run!, thread: "other-writer", ended: undefined } })
 inspecting.resolve()
@@ -259,6 +270,31 @@ assert.equal(drops, 1)
 stop()
 console.log("Worker returned before", retry.next, "cleaned at", get("quest", waiting.id)?.cleanup?.at)
 drops = 0
+
+// returned(server) ignores quests kept for worktree or protected thread guards,
+// and still wakes quests with a server failure for that server.
+const future = Date.now() + 600_000
+const wtOnly = save("quest", { ...quest(12), state: "stopped", ended: at, closed: true, cleaned: false,
+  cleanup: { tries: 1, at, next: future, left: [{ kind: "worktree", server: beta.id, path: home + "/wt-12", why: "worktree changed or is in use", final: false }] } })
+const thrOnly = save("quest", { ...quest(13), state: "stopped", ended: at, closed: true, cleaned: false,
+  cleanup: { tries: 1, at, next: future, left: [{ kind: "thread", server: beta.id, thread: "t-13", why: "thread is active or protected (blocked)" }] } })
+const srvFail = save("quest", { ...quest(14), state: "stopped", ended: at, closed: true, cleaned: false,
+  cleanup: { tries: 1, at, next: future, left: [{ kind: "server", server: beta.id, why: "server does not answer" }] } })
+show("server", { ...beta, load: { ...load, online: false } })
+stop = watchCleanup(all("quest"), dispatchEnd)
+show("server", beta)
+await until(() => !!get("quest", srvFail.id)?.cleaned, "server failure quest did not wake on worker recovery")
+await Bun.sleep(40)
+assert.equal(get("quest", wtOnly.id)?.cleanup?.next, future, "worktree-only quest must not reset next on reconnect")
+assert.equal(get("quest", wtOnly.id)?.cleanup?.tries, 1)
+assert.equal(get("quest", thrOnly.id)?.cleanup?.next, future, "protected-thread quest must not reset next on reconnect")
+assert.equal(get("quest", thrOnly.id)?.cleanup?.tries, 1)
+stop()
+remove("quest", wtOnly.id)
+remove("quest", thrOnly.id)
+remove("quest", srvFail.id)
+drops = 0
+console.log("returned(server) skipped worktree-only and protected-thread quests, woke server-failure quest")
 
 // A real upload-pack changes registration after the locked pre-fetch listing.
 // Only temporary clones and worktrees in this private HOME are touched.
