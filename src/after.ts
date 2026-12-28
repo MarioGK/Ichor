@@ -3,6 +3,7 @@
  * in declaration order and only while no quest waits for the workshop. Failures are reported privately. No engine here, only
  * what to run and to say.
  */
+import type { AfterAttempt } from "./after-attempt.ts"
 import { proveKey } from "./proof-scope.ts"
 import type { Project, Prove } from "./types.ts"
 
@@ -26,7 +27,11 @@ export type After = {
   interrupted?: { at: number; server: string; code: number | null; started?: number }
   /** Legacy link to an existing repair. New checks never create quests. */
   quest?: number
-  /** Where it runs now. */
+  /** Durable worker ownership. Only a matching result can settle this head. */
+  attempt?: AfterAttempt
+  /** A quest requested cancellation of this attempt. */
+  yielding?: boolean
+  /** Transient workshop display, independent of ownership. */
   on?: { server: string; since: number }
 }
 
@@ -80,6 +85,7 @@ export function afterLanding(
     at: head.at,
     state: "waits",
     ...(pending.length > 0 && { pending }),
+    ...(keptHead && prev?.attempt && { attempt: prev.attempt, yielding: prev.yielding }),
     ...(keptHead && prev?.failed && { failed: true }),
     ...(keptHead && prev?.interrupted && { interrupted: prev.interrupted }),
     ...(prev?.quest !== undefined && { quest: prev.quest }),
