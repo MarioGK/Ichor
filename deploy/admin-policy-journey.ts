@@ -4,6 +4,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSyn
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Project } from "../src/types.ts"
+import { lookKey, NEWS_KEY } from "../src/reply.ts"
 import type { PolicyTerms, PolicyView } from "../src/policy-protocol.ts"
 import type { AdminEvent } from "../src/web/admin-socket.ts"
 import { fakeTs } from "./fake-ts.ts"
@@ -201,7 +202,10 @@ export async function adminPolicyFixture(effect: Effect) {
   try {
     mkdirSync(home)
     instrument(copyWorkerSource(join(import.meta.dir, "../src"), root), effect)
-    ts.seed("user", { id: "root", name: "Owner", email, role: "owner", at: Date.now() })
+    // Keep normal read acknowledgements from changing the account snapshot
+    // while the fixture advances the service clock through quota episodes.
+    ts.seed("user", { id: "root", name: "Owner", email, role: "owner", at: Date.now(),
+      feast: until, looked: { [NEWS_KEY]: until, [lookKey(project)]: until } })
     for (const token of [owner, other]) ts.seedSession({ token, user: "root", email, via: "ts", until })
     ts.seed("todo", { id: "progress", project, text: "In progress", state: "open", by: "you",
       order: 1, at: Date.now(), changed: Date.now() })
@@ -217,13 +221,20 @@ export async function adminPolicyFixture(effect: Effect) {
 type Fixture = Awaited<ReturnType<typeof adminPolicyFixture>>
 
 async function tap(page: Page, selector: string, text?: string) {
-  const point = await page.waitFor<{x: number; y: number}>(`(() => {
+  const point = await page.waitFor<{x: number; y: number}>(`(async () => {
     const el = [...document.querySelectorAll('${selector}')].find(e => !e.disabled && e.offsetWidth &&
       (${JSON.stringify(text)} === undefined || e.innerText.trim() === ${JSON.stringify(text)}))
     if (!el) return false
     el.scrollIntoView({block:'center', behavior:'instant'})
     const r = el.getBoundingClientRect(), x = r.left+r.width/2, y = r.top+r.height/2
-    return r.height >= 44 && el.contains(document.elementFromPoint(x,y)) && {x,y}
+    for (let i = 0; i < 4; i++) {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      const next = el.getBoundingClientRect()
+      if (!el.isConnected || el.disabled || next.height < 44 ||
+          next.left !== r.left || next.top !== r.top || next.width !== r.width || next.height !== r.height ||
+          !el.contains(document.elementFromPoint(x,y))) return false
+    }
+    return {x,y}
   })()`, { label: text ?? selector })
   await page.tap(point)
 }
@@ -279,8 +290,11 @@ async function phone(page: Page, f: Fixture, token = f.owner) {
 async function say(page: Page, text: string) {
   await page.waitFor("!!document.querySelector('form.say textarea') && !!document.querySelector('span.sr-only[role=status]')")
   await tap(page, "form.say textarea")
-  await page.keys(text)
+  await page.waitFor("document.activeElement === document.querySelector('form.say textarea')")
+  await page.cdp("Input.insertText", { text })
+  assert.equal(await page.eval("document.querySelector('form.say textarea').value"), text)
   await tap(page, "form.say button.send")
+  await page.waitFor("document.querySelector('form.say textarea')?.value === ''")
 }
 
 async function interactive(page: Page, f: Fixture) {
@@ -299,7 +313,7 @@ async function interactive(page: Page, f: Fixture) {
   await open(page, review)
   assert.match(await page.eval<string>(`document.querySelector('${review}').innerText`), /Ask me/)
   await tap(page, review + " button", "Confirm")
-  const id = await page.waitFor<string>(`document.querySelector('${verified}')?.dataset.adminReceipt`)
+  const id = await page.waitFor<string>(`!document.querySelector('${review}') && document.querySelector('${verified}')?.dataset.adminReceipt`)
   await unobstructed(page)
   await tap(page, verified + " a", "View setting")
   await selected("ask")
