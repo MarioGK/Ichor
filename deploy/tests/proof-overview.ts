@@ -218,36 +218,32 @@ try {
       assert.match(unprovenOpen, /Not proven/, `${width}px: third promise remains Not proven after expansion`)
       assert.ok(unprovenOpen.includes(promise3), `${width}px: third promise wording persists after expansion`)
 
+      const activate = async (target: string, index = 0) => {
+        const point = await page.eval<{ x: number; y: number }>(`(() => {
+          const element = document.querySelectorAll(${JSON.stringify(target)})[${index}]
+          element.scrollIntoView({ block: "center", behavior: "instant" })
+          const r = element.getBoundingClientRect()
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+        })()`)
+        if (width < 1000) await page.tap(point)
+        else await page.mouseDrag([point])
+      }
+
       // Tap second promise -> reveals exact command and lazily loaded distinctive output.
-      const p2 = await page.eval<{ x: number; y: number }>(`(() => {
-        const r = document.querySelectorAll(${JSON.stringify(wishSelector + " > summary")})[1].getBoundingClientRect()
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-      })()`)
-      await page.tap(p2)
+      await activate(wishSelector + " > summary", 1)
       await page.waitFor(`document.querySelectorAll(${JSON.stringify(wishSelector)})[1].querySelector(".proof-out")?.textContent.includes("DRAFT_SAVED_OK_Q118_UNIQUE")`, { label: `command output loads at ${width}px` })
 
       // Tap first promise -> opens exact picture in the viewer.
-      const p1 = await page.eval<{ x: number; y: number }>(`(() => {
-        const r = document.querySelectorAll(${JSON.stringify(wishSelector + " > summary")})[0].getBoundingClientRect()
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-      })()`)
-      await page.tap(p1)
-      await page.waitFor(`!!document.querySelectorAll(${JSON.stringify(wishSelector)})[0].querySelector(".shot-open")`, { label: `picture button visible at ${width}px` })
-      const shotBtn = await page.eval<{ x: number; y: number }>(`(() => {
-        const r = document.querySelectorAll(${JSON.stringify(wishSelector)})[0].querySelector(".shot-open").getBoundingClientRect()
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-      })()`)
-      await page.tap(shotBtn)
-      await page.waitFor('!!document.querySelector(".pic-dialog[open] .pic-photo")', { label: `promise picture opens in viewer at ${width}px` })
+      await activate(wishSelector + " > summary")
+      const pictureButton = wishSelector + '[data-proof="picture"][open] .shot-open'
+      await page.waitFor(`document.querySelector(${JSON.stringify(pictureButton)})?.getClientRects().length`, { label: `picture button visible at ${width}px` })
+      await activate(pictureButton)
+      await page.waitFor(`!!document.querySelector('.pic-dialog[open] .pic-photo[src="/media/${promiseShotId}"]')`, { label: `promise picture opens in viewer at ${width}px` })
       await page.press("Escape")
       await page.waitFor('!document.querySelector(".pic-dialog[open]")', { label: `picture viewer closes at ${width}px` })
 
       // Confirm distinct path to existing task checks without duplicating the promise picture.
-      const foldPoint = await page.eval<{ x: number; y: number }>(`(() => {
-        const r = document.querySelector(${JSON.stringify(selector + " > summary")}).getBoundingClientRect()
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-      })()`)
-      await page.tap(foldPoint)
+      await activate(selector + " > summary")
       await page.waitFor('document.querySelector(".qp-proof-tab > details[open] .proof-cmd")?.textContent.includes("unrelated-check.ts")', { label: `unrelated task check visible in separate fold at ${width}px` })
       const checkFits = await page.eval<{ fits: boolean; wishCount: number; shotCount: number }>(`(() => {
         const tab = document.querySelector(".qp-proof-tab")
