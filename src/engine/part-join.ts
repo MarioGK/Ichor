@@ -56,6 +56,20 @@ export async function taskMergeConflict(p: Project, q: Kept, now: KeptTask, B: s
 /** A join of this quest that is not done yet, and that neither is this part nor waits for it. */
 export const openJoin = (q: Quest, part: Task) => (tasksOf(q) as KeptTask[]).find(t => t.merge && (t.state === "waiting" || t.state === "running") && t.id !== part.id && !t.after.includes(part.n))
 
+export const TAKE_MAIN_SCRIPT = `git checkout -q -B need "origin/$B"
+git merge-base --is-ancestor "origin/$MAIN" HEAD && { echo @noop; exit 0; }
+if ! git merge -q --no-edit -m "Merge $MAIN into $B" "origin/$MAIN" >/dev/null 2>&1; then
+  git diff --name-only --diff-filter=U | sed 's/^/@file /'
+  git merge --abort 2>/dev/null || true
+  printf '@subj %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"
+  echo @conflict
+  exit 0
+fi
+git push -q origin "HEAD:refs/heads/$B"`
+
+export const takeMainNoopWhy = (main: string, need: string) =>
+  `Needed newer work (${need}), but origin/${main} has no new commits beyond the quest branch yet.`
+
 /**
  * A part cannot go on without work that is on the main branch: it comes to the quest branch now, by a clean merge
  * or by one join that the part waits for. Then the part goes on in its thread, without a counted try.
@@ -65,26 +79,31 @@ export async function takeMain(p: Project, q: Kept, t: KeptTask, need: string) {
   const B = branchOf(q), r = t.run!
   stepEvent(q, "branch", t.n)
   const before = openJoin(q, t)
-  const m = await git(p, `git checkout -q -B need "origin/$B"
-git merge-base --is-ancestor "origin/$MAIN" HEAD && exit 0
-if ! git merge -q --no-edit -m "Merge $MAIN into $B" "origin/$MAIN" >/dev/null 2>&1; then
-  git diff --name-only --diff-filter=U | sed 's/^/@file /'
-  git merge --abort 2>/dev/null || true
-  printf '@subj %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"
-  echo @conflict
-  exit 0
-fi
-git push -q origin "HEAD:refs/heads/$B"`, { B })
+  const m = await git(p, TAKE_MAIN_SCRIPT, { B }, false, t.repo)
   if (!taskForQuest(q.id, t.id) || get("project", p.id)?.archived) return
   if (!m.ready || !m.ok) return wait(fresh(q), gitWait(m.err), t.id)
   const now = taskForQuest(q.id, t.id) as KeptTask | undefined, nq = fresh(q)
   if (!now || now.state !== "running" || !unchanged(now.run, r) || sending.has(r.thread) || (nq?.state !== "working" && nq?.state !== "paused")) return
+  if (/^@noop$/m.test(m.out)) {
+    const why = takeMainNoopWhy(p.branch, need)
+    void settle(r)
+    taskWaits.delete(t.id)
+    const tried = [...(now.tried ?? []), clean(why, 10_000)]
+    record(nq, { what: "again", n: now.n, server: r.server, model: r.model, cause: "merge", from: mainFrom(nq), why })
+    save("task", {
+      ...now, state: "stuck", run: r, why, tried,
+      commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, checked: undefined, notes: undefined, shots: undefined, result: undefined, check: undefined, checkTries: 0,
+      retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined,
+    } as KeptTask)
+    updateQuestWait(p, nq)
+    return
+  }
   const files = parseFiles(m.out), subj = /^@subj (.*)$/m.exec(m.out)?.[1]?.trim()
   // No await from this look to the save below, so two parts cannot both find no join.
   const clash = /^@conflict$/m.test(m.out)
   const found = clash ? openJoin(nq, now) ?? (before && taskForQuest(q.id, before.id)?.state === "done" ? before : undefined) : undefined
   const join = found ?? (clash
-    ? addRepairTask(nq, [clashWhy(p, B)], { merge: true, files, other: nq.moved?.by ?? (subj ? `main: ${clean(subj, 180)}` : undefined) })
+    ? addRepairTask(nq, [clashWhy(p, B, t.repo)], { merge: true, files, repo: t.repo, other: nq.moved?.by ?? (subj ? `main: ${clean(subj, 180)}` : undefined) })
     : undefined)
   taskWaits.delete(t.id)
   save("task", {
@@ -111,7 +130,7 @@ if ! git merge -q --no-edit -m "Quest $N: $TITLE" "$COMMIT" >/dev/null 2>&1; the
 fi
 git push -q origin "HEAD:refs/heads/$B"
 git merge-base --is-ancestor "origin/$MAIN" HEAD 2>/dev/null || printf '@ahead %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"`,
-    { COMMIT: t.commit, B, N: `${q.n}`, TITLE: t.title })
+    { COMMIT: t.commit, B, N: `${q.n}`, TITLE: t.title }, false, t.repo)
   if (!taskForQuest(q.id, t.id) || get("project", p.id)?.archived) return
   if (!m.ready) return wait(fresh(q), gitWait(m.err), t.id)
   const ahead = /^@ahead (.*)$/m.exec(m.out)
@@ -123,7 +142,7 @@ git merge-base --is-ancestor "origin/$MAIN" HEAD 2>/dev/null || printf '@ahead %
   await takeShots(q, p, now)
   const after = taskForQuest(q.id, t.id) as KeptTask | undefined
   if (get("project", p.id)?.archived || !after || after.state !== "running" || after.commit !== t.commit) return
-  // Its thread stays open until the quest is over: what the shared test finds in this part goes back there.
+  // Keep its run and checkout so a shared-test repair can reopen the same thread.
   taskWaits.delete(t.id)
   save("task", { ...after, state: "done", why: undefined, shots: undefined, agentProve: undefined, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined } as KeptTask)
   updateQuestWait(p, q, { what: "done", n: after.n, server: after.run?.server })

@@ -1,15 +1,13 @@
 /** The God's own to-do list page (owner only, never shown in rooms or to guests). */
-import { Button } from "./game/kit.tsx"
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react"
+import { useMemo } from "react"
 import { isOwner } from "../rights.ts"
 import { doneTodos, dueCount, isDue, openTodos, sayTodoClosed } from "../todowords.ts"
-import type { Message, Project, Quest, Todo, TodoLine, TodoWhen } from "../types.ts"
-import { feel } from "./effects/feel.ts"
-import { order, useLiveSlice } from "./live.ts"
-import { Icon, questPath, Sure, useNow } from "./ui.tsx"
+import type { Message, Project, Quest, Todo, TodoLine } from "../types.ts"
+import { useLiveSlice } from "./live.ts"
+import { Icon, questPath, useNow } from "./ui.tsx"
 import todoCss from "./todo.css" with { type: "text" }
 import { injectStyleOnce } from "./style-once.ts"
-import { MAX_OPEN_TODOS, MAX_TODO_TEXT, formatTodoWhenUi, formatTodoDueWhyUi, toDateTimeLocalValue, parseDateTimeLocalValue } from "./todo-display.ts"
+import { MAX_OPEN_TODOS, formatTodoWhenUi, formatTodoDueWhyUi } from "./todo-display.ts"
 
 export { MAX_OPEN_TODOS, MAX_TODO_TEXT, formatTodoTimeUi, formatTodoWhenUi, formatTodoDueWhyUi, toDateTimeLocalValue, parseDateTimeLocalValue } from "./todo-display.ts"
 
@@ -45,26 +43,16 @@ export function summarizeTodoLines(items: readonly TodoLine[]): string {
 
 /** Extracts the short to-do sentence for a wake message (field `todo`). */
 export function wakeTodoTitle(
-  m: Pick<Message, "text" | "todo">,
+  m: Pick<Message, "project" | "text" | "todo">,
   todos?: readonly Todo[],
 ): string {
   if (m.todo?.id && todos?.length) {
-    const found = todos.find(t => t.id === m.todo!.id)
+    const found = todos.find(t => t.project === m.project && t.id === m.todo!.id)
     if (found?.text.trim()) return found.text.trim()
   }
   const firstLine = (m.text || "").split(/\r?\n/).map(s => s.trim()).find(Boolean) ?? ""
   const cleaned = firstLine.replace(/^To-do\s+\[[^\]]+\]:\s*/i, "").trim()
   return cleaned || "To-do is due"
-}
-
-type AddScheduleMode = "none" | "at" | "after"
-type EditScheduleMode = "keep" | "none" | "at" | "after"
-
-function defaultNextHourValue(now: number): string {
-  const next = new Date(now + 3_600_000)
-  next.setMinutes(0, 0, 0)
-  if (next.getTime() <= now + 60_000) next.setHours(next.getHours() + 1)
-  return toDateTimeLocalValue(next.getTime())
 }
 
 export type TodoListViewProps = {
@@ -74,26 +62,19 @@ export type TodoListViewProps = {
   guest?: boolean
   connected?: boolean
   now?: number
-  sendOrder?: (payload: Record<string, unknown>) => boolean
 }
 
 export function TodoListView({
   project,
   todos,
-  quests,
+  quests: allQuests,
   guest = false,
   connected = true,
   now: overrideNow,
-  sendOrder,
 }: TodoListViewProps) {
   const liveNow = useNow()
   const now = overrideNow ?? liveNow
   const archived = !!project.archived
-
-  const dispatch = useCallback(
-    (payload: Record<string, unknown>) => (sendOrder ? sendOrder(payload) : order("todo", payload)),
-    [sendOrder],
-  )
 
   const projectTodos = useMemo(
     () => todos.filter(t => t.project === project.id),
@@ -105,146 +86,12 @@ export function TodoListView({
     [projectTodos, now],
   )
   const dueN = useMemo(() => dueCount(open), [open])
-  const openQuests = useMemo(
-    () =>
-      quests
-        .filter(q => q.project === project.id && q.state !== "delivered" && q.state !== "stopped")
-        .sort((a, b) => a.n - b.n),
-    [quests, project.id],
+  const quests = useMemo(
+    () => allQuests.filter(q => q.project === project.id),
+    [allQuests, project.id],
   )
   const full = open.length >= MAX_OPEN_TODOS
-
-  // Add form state
-  const [newText, setNewText] = useState("")
-  const [addMode, setAddMode] = useState<AddScheduleMode>("none")
-  const [addTime, setAddTime] = useState("")
-  const [addQuest, setAddQuest] = useState("")
-  const [addError, setAddError] = useState("")
-
-  // Row menu & inline edit state
-  const [menuId, setMenuId] = useState<string | undefined>()
-  const [editId, setEditId] = useState<string | undefined>()
-  const [editText, setEditText] = useState("")
-  const [editMode, setEditMode] = useState<EditScheduleMode>("keep")
-  const [editTime, setEditTime] = useState("")
-  const [editQuest, setEditQuest] = useState("")
-  const [editError, setEditError] = useState("")
-  const moreRefs = useRef(new Map<string, HTMLButtonElement>())
-
-  // Clear stale menu/edit when the target item leaves the open list.
-  useEffect(() => {
-    if (menuId && !open.some(t => t.id === menuId)) setMenuId(undefined)
-    if (editId && !open.some(t => t.id === editId)) setEditId(undefined)
-  }, [open, menuId, editId])
-
   if (guest) return null
-
-  const startEdit = (t: Todo) => {
-    setMenuId(undefined)
-    setEditId(t.id)
-    setEditText(t.text)
-    setEditError("")
-    if (!t.when) {
-      setEditMode("none")
-      setEditTime("")
-      setEditQuest(openQuests[0]?.id ?? "")
-    } else if ("at" in t.when) {
-      setEditMode("at")
-      setEditTime(toDateTimeLocalValue(t.when.at))
-      setEditQuest(openQuests[0]?.id ?? "")
-    } else if ("after" in t.when && openQuests.some(q => q.id === t.when!["after" as keyof TodoWhen])) {
-      setEditMode("after")
-      setEditTime("")
-      setEditQuest(t.when.after)
-    } else {
-      setEditMode("keep")
-      setEditTime("")
-      setEditQuest(openQuests[0]?.id ?? "")
-    }
-  }
-
-  const cancelEdit = (id: string) => {
-    setEditId(undefined)
-    setEditError("")
-    queueMicrotask(() => moreRefs.current.get(id)?.focus())
-  }
-
-  const submitAdd = (e: FormEvent) => {
-    e.preventDefault()
-    if (archived || full) return
-    const text = newText.replace(/\s+/g, " ").trim()
-    if (!text) {
-      setAddError("Write what the God should do.")
-      return
-    }
-    const payload: Record<string, unknown> = { project: project.id, text }
-    if (addMode === "at") {
-      const ms = parseDateTimeLocalValue(addTime)
-      if (!ms || ms <= Date.now()) {
-        setAddError("Choose a date and time in the future.")
-        return
-      }
-      payload.when = { at: ms }
-    } else if (addMode === "after") {
-      const qid = addQuest || openQuests[0]?.id
-      if (!qid || !openQuests.some(q => q.id === qid)) {
-        setAddError("Choose an open quest of this workspace.")
-        return
-      }
-      payload.when = { after: qid }
-    }
-    if (!dispatch(payload)) return
-    feel("send")
-    setNewText("")
-    setAddMode("none")
-    setAddTime("")
-    setAddQuest("")
-    setAddError("")
-  }
-
-  const submitEdit = (t: Todo, e: FormEvent) => {
-    e.preventDefault()
-    if (archived) return
-    const text = editText.replace(/\s+/g, " ").trim()
-    if (!text) {
-      setEditError("Write what the God should do.")
-      return
-    }
-    const payload: Record<string, unknown> = { id: t.id, text }
-    if (editMode === "none") {
-      payload.when = null
-    } else if (editMode === "at") {
-      const ms = parseDateTimeLocalValue(editTime)
-      const unchangedAt = t.when && "at" in t.when && Math.abs(t.when.at - (ms ?? 0)) < 60_000
-      if (!unchangedAt) {
-        if (!ms || ms <= Date.now()) {
-          setEditError("Choose a date and time in the future.")
-          return
-        }
-        payload.when = { at: ms }
-      }
-    } else if (editMode === "after") {
-      const qid = editQuest || openQuests[0]?.id
-      if (!qid || !openQuests.some(q => q.id === qid)) {
-        setEditError("Choose an open quest of this workspace.")
-        return
-      }
-      payload.when = { after: qid }
-    }
-    if (!dispatch(payload)) return
-    feel("tick")
-    setEditId(undefined)
-    setEditError("")
-  }
-
-  const onMenuKeyDown = (id: string, e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape") {
-      e.preventDefault()
-      e.stopPropagation()
-      setMenuId(undefined)
-      moreRefs.current.get(id)?.focus()
-    }
-  }
 
   return (
     <div className="todo-root" data-archived={archived || undefined}>
@@ -258,98 +105,13 @@ export function TodoListView({
         </div>
       </div>
 
-      {archived ? (
-        <p className="todo-quiet" role="status">
-          This workspace is archived. The to-do list is read only.
-        </p>
-      ) : full ? (
-        <div className="todo-full-wrap">
-          <p className="todo-full" role="status">
-            The list is full ({MAX_OPEN_TODOS} open). Finish or drop one before adding another.
-          </p>
-          <p className="todo-quiet">The God hears of your changes the next time it reads.</p>
-        </div>
-      ) : (
-        <div className="todo-form-wrap">
-          <form className="todo-form" onSubmit={submitAdd}>
-            <div className="todo-form-main">
-              <input
-                type="text"
-                className="todo-input"
-                value={newText}
-                maxLength={MAX_TODO_TEXT}
-                placeholder="Add a to-do for the God…"
-                aria-label="New to-do"
-                disabled={!connected}
-                onChange={e => {
-                  setNewText(e.target.value)
-                  if (addError) setAddError("")
-                }}
-              />
-              <Button kind="main" feelKind={false}
-                type="submit"
-                className="todo-add-btn"
-                disabled={!connected || !newText.trim()}
-              >
-                Add
-              </Button>
-            </div>
-            <div className="todo-form-when">
-              <select
-                className="todo-select"
-                aria-label="When it is due"
-                value={addMode}
-                disabled={!connected}
-                onChange={e => {
-                  const next = e.target.value as AddScheduleMode
-                  setAddMode(next)
-                  setAddError("")
-                  if (next === "at" && !addTime) setAddTime(defaultNextHourValue(now))
-                  if (next === "after" && !addQuest && openQuests[0]) setAddQuest(openQuests[0].id)
-                }}
-              >
-                <option value="none">No date</option>
-                <option value="at">At a time</option>
-                {openQuests.length > 0 && <option value="after">After a quest</option>}
-              </select>
-
-              {addMode === "at" && (
-                <input
-                  type="datetime-local"
-                  className="todo-datetime"
-                  aria-label="Due date and time"
-                  value={addTime}
-                  disabled={!connected}
-                  onChange={e => {
-                    setAddTime(e.target.value)
-                    if (addError) setAddError("")
-                  }}
-                />
-              )}
-
-              {addMode === "after" && openQuests.length > 0 && (
-                <select
-                  className="todo-select todo-quest-select"
-                  aria-label="After which quest"
-                  value={addQuest || openQuests[0]?.id || ""}
-                  disabled={!connected}
-                  onChange={e => {
-                    setAddQuest(e.target.value)
-                    if (addError) setAddError("")
-                  }}
-                >
-                  {openQuests.map(q => (
-                    <option key={q.id} value={q.id}>
-                      Quest {q.n}: {q.title}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-            {addError && <p className="todo-error" role="alert">{addError}</p>}
-          </form>
-          <p className="todo-quiet">The God hears of your changes the next time it reads.</p>
-        </div>
+      <p className="todo-quiet">
+        {archived ? "This workspace is archived. The to-do list is read only."
+          : "The God tracks your requests here. Ask in chat to make changes."}
+      </p>
+      {!connected && <p className="todo-quiet" role="status">Offline · Updates will appear when you reconnect.</p>}
+      {full && !archived && (
+        <p className="todo-full" role="status">The list is full ({MAX_OPEN_TODOS} open). Ask the God to review it.</p>
       )}
 
       {!open.length ? (
@@ -358,21 +120,13 @@ export function TodoListView({
         </p>
       ) : (
         <ul className="todo-list" aria-label="Open to-dos">
-          {open.map((t, idx) => {
+          {open.map(t => {
             const due = isDue(t)
             const dueWhy = due ? formatTodoDueWhyUi(t.due, quests) : ""
             const whenUi = formatTodoWhenUi(t.when, quests, now)
             const dueQuest = t.due?.quest && t.due.quest !== whenUi?.quest?.id
               ? quests.find(q => q.id === t.due!.quest)
               : undefined
-            const isEditing = !archived && editId === t.id
-            const isMenuOpen = !archived && !isEditing && menuId === t.id
-            const keepableWhen = !!t.when && (
-              "now" in t.when
-              || "with" in t.when
-              || ("after" in t.when && !openQuests.some(q => q.id === (t.when as { after: string }).after))
-            )
-
             return (
               <li
                 key={t.id}
@@ -380,213 +134,52 @@ export function TodoListView({
                 data-todo={t.id}
                 data-due={due || undefined}
               >
-                {isEditing ? (
-                  <form className="todo-edit-form" onSubmit={e => submitEdit(t, e)}>
-                    <input
-                      type="text"
-                      className="todo-input"
-                      value={editText}
-                      maxLength={MAX_TODO_TEXT}
-                      aria-label="Edit to-do text"
-                      autoFocus
-                      onChange={e => {
-                        setEditText(e.target.value)
-                        if (editError) setEditError("")
-                      }}
-                    />
-                    <div className="todo-form-when">
-                      <select
-                        className="todo-select"
-                        aria-label="Edit when it is due"
-                        value={editMode}
-                        onChange={e => {
-                          const next = e.target.value as EditScheduleMode
-                          setEditMode(next)
-                          setEditError("")
-                          if (next === "at" && !editTime) setEditTime(defaultNextHourValue(now))
-                          if (next === "after" && !editQuest && openQuests[0]) setEditQuest(openQuests[0].id)
-                        }}
-                      >
-                        {keepableWhen && whenUi && (
-                          <option value="keep">Keep ({whenUi.label})</option>
-                        )}
-                        <option value="none">No date</option>
-                        <option value="at">At a time</option>
-                        {openQuests.length > 0 && <option value="after">After a quest</option>}
-                      </select>
+                <div className="todo-body">
+                  <p className="todo-text">{t.text}</p>
 
-                      {editMode === "at" && (
-                        <input
-                          type="datetime-local"
-                          className="todo-datetime"
-                          aria-label="Edit due date and time"
-                          value={editTime}
-                          onChange={e => {
-                            setEditTime(e.target.value)
-                            if (editError) setEditError("")
-                          }}
-                        />
-                      )}
-
-                      {editMode === "after" && openQuests.length > 0 && (
-                        <select
-                          className="todo-select todo-quest-select"
-                          aria-label="Edit after which quest"
-                          value={editQuest || openQuests[0]?.id || ""}
-                          onChange={e => {
-                            setEditQuest(e.target.value)
-                            if (editError) setEditError("")
-                          }}
-                        >
-                          {openQuests.map(q => (
-                            <option key={q.id} value={q.id}>
-                              Quest {q.n}: {q.title}
-                            </option>
-                          ))}
-                        </select>
-                      )}
+                  {due && (
+                    <div className="todo-due-line">
+                      <span className="todo-due-tag">Due</span>
+                      <span className="todo-due-why">{dueWhy}</span>
                     </div>
-                    {editError && <p className="todo-error" role="alert">{editError}</p>}
-                    <div className="todo-edit-actions">
-                      <Button kind="main" feelKind={false} type="submit" className="todo-save-btn" disabled={!connected || !editText.trim()}>
-                        Save
-                      </Button>
-                      <Button feelKind={false} type="button" className="todo-cancel-btn" onClick={() => cancelEdit(t.id)}>
-                        Cancel
-                      </Button>
-                    </div>
-                  </form>
-                ) : (
-                  <>
-                    <div className="todo-row-main">
-                      {!archived && (
-                        <button
-                          type="button"
-                          className="todo-tick"
-                          aria-label={`Mark done: ${t.text}`}
-                          title="Mark done"
-                          disabled={!connected}
-                          onClick={() => {
-                            if (dispatch({ id: t.id, state: "done" })) feel("tick")
-                          }}
-                        >
-                          <span className="todo-box" aria-hidden="true" />
-                        </button>
-                      )}
+                  )}
 
-                      <div className="todo-body">
-                        <p className="todo-text">{t.text}</p>
-
-                        {due && (
-                          <div className="todo-due-line">
-                            <span className="todo-due-tag">Due</span>
-                            <span className="todo-due-why">{dueWhy}</span>
-                          </div>
-                        )}
-
-                        {(whenUi || dueQuest || t.from) && (
-                          <small className="todo-meta">
-                            {whenUi && (
-                              whenUi.quest ? (
-                                <a
-                                  className="todo-link"
-                                  href={`#${questPath(whenUi.quest)}`}
-                                  aria-label={`${whenUi.label}: ${whenUi.quest.title}`}
-                                >
-                                  {whenUi.label}
-                                </a>
-                              ) : (
-                                <span className="todo-when">{whenUi.label}</span>
-                              )
-                            )}
-                            {dueQuest && (
-                              <a
-                                className="todo-link"
-                                href={`#${questPath(dueQuest)}`}
-                                aria-label={`Open quest ${dueQuest.n}: ${dueQuest.title}`}
-                              >
-                                Quest {dueQuest.n}
-                              </a>
-                            )}
-                            {t.from && (
-                              <a
-                                className="todo-link"
-                                href={`#w/${project.id}/chat/${t.from}`}
-                                aria-label={`Open message for: ${t.text}`}
-                              >
-                                From message
-                              </a>
-                            )}
-                          </small>
-                        )}
-                      </div>
-
-                      {!archived && (
-                        <button
-                          ref={el => {
-                            if (el) moreRefs.current.set(t.id, el)
-                            else moreRefs.current.delete(t.id)
-                          }}
-                          type="button"
-                          className="todo-more"
-                          aria-label={`More actions for ${t.text}`}
-                          aria-expanded={isMenuOpen}
-                          aria-controls={`todo-menu-${t.id}`}
-                          disabled={!connected}
-                          onClick={() => setMenuId(prev => (prev === t.id ? undefined : t.id))}
-                        >
-                          <Icon name="more" size={18} />
-                        </button>
-                      )}
-                    </div>
-
-                    {isMenuOpen && (
-                      <div
-                        id={`todo-menu-${t.id}`}
-                        className="todo-actions"
-                        role="group"
-                        aria-label={`Actions for ${t.text}`}
-                        onKeyDown={e => onMenuKeyDown(t.id, e)}
-                      >
-                        {idx > 0 && (
-                          <Button feelKind={false}
-                            type="button"
-                            className="todo-act"
-                            disabled={!connected}
-                            onClick={() => {
-                              if (dispatch({ id: t.id, top: true })) {
-                                feel("switch")
-                                setMenuId(undefined)
-                              }
-                            }}
+                  {(whenUi || dueQuest || t.from) && (
+                    <small className="todo-meta">
+                      {whenUi && (
+                        whenUi.quest ? (
+                          <a
+                            className="todo-link"
+                            href={`#${questPath(whenUi.quest)}`}
+                            aria-label={`${whenUi.label}: ${whenUi.quest.title}`}
                           >
-                            Move to top
-                          </Button>
-                        )}
-                        <Button feelKind={false}
-                          type="button"
-                          className="todo-act"
-                          disabled={!connected}
-                          onClick={() => startEdit(t)}
+                            {whenUi.label}
+                          </a>
+                        ) : (
+                          <span className="todo-when">{whenUi.label}</span>
+                        )
+                      )}
+                      {dueQuest && (
+                        <a
+                          className="todo-link"
+                          href={`#${questPath(dueQuest)}`}
+                          aria-label={`Open quest ${dueQuest.n}: ${dueQuest.title}`}
                         >
-                          Edit
-                        </Button>
-                        <Sure
-                          className="todo-act todo-drop"
-                          ask="Drop it?"
-                          onYes={() => {
-                            if (dispatch({ id: t.id, state: "dropped" })) {
-                              feel("close")
-                              setMenuId(undefined)
-                            }
-                          }}
+                          Quest {dueQuest.n}
+                        </a>
+                      )}
+                      {t.from && (
+                        <a
+                          className="todo-link"
+                          href={`#w/${project.id}/chat/${t.from}`}
+                          aria-label={`Open message for: ${t.text}`}
                         >
-                          Drop
-                        </Sure>
-                      </div>
-                    )}
-                  </>
-                )}
+                          From message
+                        </a>
+                      )}
+                    </small>
+                  )}
+                </div>
               </li>
             )
           })}
@@ -614,19 +207,6 @@ export function TodoListView({
                       {showReason && <span className="todo-done-why">{reason}</span>}
                     </small>
                   </div>
-                  {!archived && (
-                    <Button feelKind={false}
-                      type="button"
-                      className="todo-putback"
-                      disabled={!connected || full}
-                      title={full ? `The list is full (${MAX_OPEN_TODOS} open)` : "Put back on the open list"}
-                      onClick={() => {
-                        if (dispatch({ id: t.id, state: "open" })) feel("switch")
-                      }}
-                    >
-                      Put back
-                    </Button>
-                  )}
                 </li>
               )
             })}

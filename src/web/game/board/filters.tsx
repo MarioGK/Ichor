@@ -38,6 +38,69 @@ export function TelemetryLine({
 
 export type FilterTab = { id: StateFilter; label: string; count?: number; tone?: Tone }
 export type LeaderOption = { id: string; name: string; count: number }
+export type RepoFilterOption = { id: string; name: string; branch: string; primary: boolean; count: number }
+
+export function BoardReposBar({
+  repoFilter = "all",
+  repoOptions,
+  manageReposHref,
+  onRepoFilter,
+}: {
+  repoFilter?: string
+  repoOptions: readonly RepoFilterOption[]
+  manageReposHref?: string
+  onRepoFilter?: (next: string) => void
+}) {
+  if (repoOptions.length < 2) return null
+  return (
+    <div className="gb-repos-bar" role="group" aria-label={onRepoFilter ? "Filter by repository" : "Workspace repositories"}>
+      <span className="gb-repos-label">
+        <Icon name="repo" size={13} />
+        <span>Repos</span>
+      </span>
+      <div className="gb-repos-pills">
+        {onRepoFilter && (
+          <button
+            type="button"
+            className="gb-repo-pill"
+            aria-pressed={repoFilter === "all"}
+            onClick={() => {
+              feel("switch")
+              onRepoFilter("all")
+            }}
+          >
+            <span>All</span>
+          </button>
+        )}
+        {repoOptions.map(r => onRepoFilter ? (
+          <button
+            key={r.id}
+            type="button"
+            className="gb-repo-pill"
+            data-repo-filter={r.id}
+            title={`${r.name} (${r.branch})`}
+            aria-pressed={repoFilter === r.id}
+            onClick={() => {
+              feel("switch")
+              onRepoFilter(repoFilter === r.id ? "all" : r.id)
+            }}
+          >
+            <span>{r.name}</span>
+            {r.count > 0 && <span className="gb-ftab-n">{r.count}</span>}
+          </button>
+        ) : (
+          <span key={r.id} className="gb-repo-pill" data-repo-filter={r.id} title={`${r.name} (${r.branch})`}>
+            <span>{r.name}</span>
+            <span className="gb-ftab-n">{r.branch}</span>
+          </span>
+        ))}
+      </div>
+      {manageReposHref && (
+        <a className="gb-repos-manage" href={manageReposHref}>Manage</a>
+      )}
+    </div>
+  )
+}
 
 export function BoardCommandHead({
   owner,
@@ -49,11 +112,15 @@ export function BoardCommandHead({
   query,
   leaderFilter,
   leaderOptions,
+  repoFilter = "all",
+  repoOptions,
+  manageReposHref,
   isFiltered,
   searchInputRef,
   onStateFilter,
   onQuery,
   onLeaderFilter,
+  onRepoFilter,
   onReset,
 }: {
   owner: boolean
@@ -65,33 +132,51 @@ export function BoardCommandHead({
   query: string
   leaderFilter: string
   leaderOptions: readonly LeaderOption[]
+  repoFilter?: string
+  repoOptions?: readonly RepoFilterOption[]
+  manageReposHref?: string
   isFiltered: boolean
   searchInputRef: RefObject<HTMLInputElement | null>
   onStateFilter: (next: StateFilter) => void
   onQuery: (next: string) => void
   onLeaderFilter: (next: string) => void
+  onRepoFilter?: (next: string) => void
   onReset: () => void
 }) {
+  const hasAlert = owner && telemetry && telemetry.issues.total > 0
+  const hasSummary = summaryLine.trim().length > 0
+
   return (
     <header className="gb-head" aria-label="Board summary">
-      <div className="gb-summary-row">
-        <p className="gb-summary-line">{summaryLine}</p>
-        {owner && telemetry && telemetry.issues.total > 0 && (
-          <button
-            type="button"
-            className="gb-alert-inline"
-            onClick={() => {
-              feel("switch")
-              onStateFilter("you")
-            }}
-          >
-            <Glyph name="repair" size={12} />
-            <span>{telemetry.issues.summary}</span>
-          </button>
-        )}
-      </div>
+      {(hasSummary || hasAlert) && (
+        <div className="gb-summary-row">
+          {hasSummary && <p className="gb-summary-line">{summaryLine}</p>}
+          {hasAlert && (
+            <button
+              type="button"
+              className="gb-alert-inline"
+              onClick={() => {
+                feel("switch")
+                onStateFilter("you")
+              }}
+            >
+              <Glyph name="repair" size={12} />
+              <span>{telemetry.issues.summary}</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {owner && telemetry && <TelemetryLine telemetry={telemetry} historyBtn={historyBtn} />}
+
+      {owner && repoOptions && repoOptions.length > 1 && onRepoFilter && (
+        <BoardReposBar
+          repoFilter={repoFilter}
+          repoOptions={repoOptions}
+          manageReposHref={manageReposHref}
+          onRepoFilter={onRepoFilter}
+        />
+      )}
 
       <div className="gb-filter-bar">
         <div className="gb-state-tabs" role="group" aria-label="Filter by state">

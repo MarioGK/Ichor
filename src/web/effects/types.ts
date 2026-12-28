@@ -57,10 +57,14 @@ export type MomentDetail = {
   stateExplanation?: string
   /** No scene or sound belongs to this transition. */
   captionOnly?: boolean
+  /** God chat queued the words before the scene loaded or found its card. */
+  captionQueued?: boolean
   questId?: string
   project?: string
   questN?: number
   questTitle?: string
+  /** Immutable event-time facts. Percentages use the same 0–100 scale as the visible meters. */
+  impact?: { done?: number; total?: number; fromPct?: number; toPct?: number; confirmedLive?: boolean }
   taskN?: number
   taskTitle?: string
   leaderId?: string
@@ -77,6 +81,8 @@ export type MomentDetail = {
   silent?: boolean
   /** True when this is a real delivery (eligible for the one-time sound offer and feast update). */
   delivery?: boolean
+  /** Foreground deliveries earn a receipt only once the stage starts. */
+  onPresented?: (ids: string[]) => void
   /** All quest IDs covered by a coalesced delivery batch. */
   questIds?: string[]
   /** The delivered quest was a report instead of a code delivery. */
@@ -173,7 +179,6 @@ export type Landmarks = {
 
 export type Place = {
   find: () => Element | null
-  middle?: boolean
   sample?: boolean
 }
 

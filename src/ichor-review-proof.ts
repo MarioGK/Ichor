@@ -1,10 +1,12 @@
 import { canResumeReview, FLASH_BRANCH } from "./angel-review.ts"
+import { matchesReviewGroup } from "./engine/review-checkpoint.ts"
 import type { Kept } from "./engine/kept.ts"
 import { ICHOR_TSC_ID, sameGitObjectFormat, validIchorTypecheck } from "./ichor-typecheck.ts"
 import { isFlash } from "./model-sets.ts"
 import { read } from "./media.ts"
 import { readRunBody } from "./proof-evidence.ts"
 import { clean } from "./quest-text.ts"
+import { get } from "./store.ts"
 import type { Finding, Proof, Run } from "./types.ts"
 
 // A batch can differ from the quest branch. A replacement receipt for the
@@ -14,14 +16,15 @@ export function candidate(q: Kept) {
   if (q.short || !t || !Array.isArray(t.with) || !t.with.includes(q.n) ||
       !q.commit || q.commit !== q.provedCommit ||
       !sameGitObjectFormat(q.commit, t.commit, t.tree) ||
-      !validIchorTypecheck(q.proofs, t.commit, t.tree)) return
+      !validIchorTypecheck(q.proofs, t.commit, t.tree) || (q.reviewCheckpoint && !matchesReviewGroup(q))) return
   const receipt = q.proofs!.find(p => p.id === ICHOR_TSC_ID)!.now!.key
-  return JSON.stringify([q.id, q.round, !!q.small, q.commit, t.commit, t.tree, t.ref, t.base, t.with, receipt])
+  return JSON.stringify([q.id, q.round, !!q.small, q.commit, t.commit, t.tree, t.ref, t.base, t.with, receipt, q.reviewTask, q.reviewCheckpoint?.local])
 }
 
 export function currentReview(q: Kept, expected: Run | undefined = q.judge) {
   const run = q.judge
-  return !!run && !run.ended && isFlash(run.model) && canResumeReview(run) &&
+  const server = run ? get("server", run.server) : undefined
+  return !!run && !run.ended && isFlash(run.model) && canResumeReview(run, server) &&
     run.branch === `ichor/q${q.n}${FLASH_BRANCH}${q.starts}` && "reviewedThread" in run && run.reviewedThread === run.thread &&
     "candidate" in run && typeof run.candidate === "string" && run.candidate === candidate(q) &&
     !!expected && "candidate" in expected && expected.candidate === run.candidate

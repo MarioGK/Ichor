@@ -9,14 +9,8 @@ import type { Route } from "./ui.tsx"
 import { innerOf } from "./where.ts"
 import { worker } from "./worker.ts"
 
-export type PushPrefs = {
-  needs: boolean
-  live: boolean
-  called: boolean
-  quiet: boolean
-  from: string
-  to: string
-}
+import { defaultPushPrefs, normalizePrefs, type PushPrefs } from "../device-preferences.ts"
+export { defaultPushPrefs, type PushPrefs } from "../device-preferences.ts"
 
 export type PushState = {
   checked: boolean
@@ -33,30 +27,7 @@ export type PushState = {
   testWrong: boolean
 }
 
-const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
 const SW_VERSION = 2
-
-export const defaultPushPrefs = (owner = true): PushPrefs => ({
-  needs: true,
-  live: !owner,
-  called: true,
-  quiet: true,
-  from: "22:00",
-  to: "07:00",
-})
-
-function normalizePrefs(raw: Partial<PushPrefs> | undefined, owner: boolean): PushPrefs {
-  const base = defaultPushPrefs(owner)
-  if (!raw || typeof raw !== "object") return base
-  return {
-    needs: typeof raw.needs === "boolean" ? raw.needs : base.needs,
-    live: typeof raw.live === "boolean" ? raw.live : base.live,
-    called: typeof raw.called === "boolean" ? raw.called : base.called,
-    quiet: typeof raw.quiet === "boolean" ? raw.quiet : base.quiet,
-    from: typeof raw.from === "string" && HHMM.test(raw.from) ? raw.from : base.from,
-    to: typeof raw.to === "string" && HHMM.test(raw.to) ? raw.to : base.to,
-  }
-}
 
 /** What waits for the one who looks: for the owner all of it, for a member their own wishes and what the God asks them. */
 export function liveNeeds(
@@ -180,6 +151,10 @@ function set(patch: Partial<PushState>) {
 
 let syncSeq = 0
 let saveSeq = 0
+const PUSH_SYNC_MIN_MS = 5 * 60_000
+let lastPushSyncAt = 0
+let lastPushSyncUser = ""
+let lastPushSyncOk = false
 
 async function postJson(path: string, body: object) {
   return fetch(path, {
@@ -191,17 +166,23 @@ async function postJson(path: string, body: object) {
 }
 
 /** Syncs browser subscription with server after each `hello`, never asking for permission. */
-export async function syncAfterHello(owner: boolean) {
+export async function syncAfterHello(owner: boolean, userId = "") {
   if (state.busy) return
   const seq = ++syncSeq
   const perm = currentPerm()
   if (perm === "unsupported") {
+    lastPushSyncAt = Date.now()
+    lastPushSyncUser = userId
+    lastPushSyncOk = true
     set({ checked: true, on: false, endpoint: "", permission: perm })
     return
   }
   const reg = await readyWorker()
   if (seq !== syncSeq) return
   if (!reg?.pushManager) {
+    lastPushSyncAt = Date.now()
+    lastPushSyncUser = userId
+    lastPushSyncOk = true
     set({ checked: true, on: false, endpoint: "", permission: currentPerm() })
     return
   }
@@ -213,28 +194,42 @@ export async function syncAfterHello(owner: boolean) {
     if (sub && livePerm !== "granted") await bounded(sub.unsubscribe()).catch(() => {})
     if (seq !== syncSeq) return
     const defs = defaultPushPrefs(owner)
+    lastPushSyncAt = Date.now()
+    lastPushSyncUser = userId
+    lastPushSyncOk = true
     set({ checked: true, on: false, endpoint: "", prefs: defs, savedPrefs: defs, permission: livePerm })
     return
   }
   let res: Response
   try { res = await postJson("/push/status", { endpoint: sub.endpoint, v: SW_VERSION }) } catch {
-    if (seq === syncSeq) set({ checked: true, permission: livePerm })
+    if (seq === syncSeq) {
+      lastPushSyncOk = false
+      set({ checked: true, permission: livePerm })
+    }
     return
   }
   if (seq !== syncSeq) return
   if (!res.ok) {
+    lastPushSyncOk = false
     set({ checked: true, permission: livePerm })
     return
   }
   const data = await res.json().catch(() => null) as { key: string; subscribed: boolean; prefs?: Partial<PushPrefs>; defaults?: Partial<PushPrefs> } | null
   if (seq !== syncSeq) return
-  if (!data || typeof data.subscribed !== "boolean") { set({ checked: true, permission: livePerm }); return }
+  if (!data || typeof data.subscribed !== "boolean") {
+    lastPushSyncOk = false
+    set({ checked: true, permission: livePerm })
+    return
+  }
   const defs = normalizePrefs(data.defaults, owner)
   const prefs = normalizePrefs(data.prefs, owner)
   if (!data.subscribed) {
     // Subscription belongs to another user or was removed on the server: unsubscribe and show off.
     await bounded(sub.unsubscribe()).catch(() => {})
     if (seq !== syncSeq) return
+    lastPushSyncAt = Date.now()
+    lastPushSyncUser = userId
+    lastPushSyncOk = true
     set({ checked: true, on: false, endpoint: "", key: data.key, prefs: defs, savedPrefs: defs, permission: livePerm })
     return
   }
@@ -260,13 +255,20 @@ export async function syncAfterHello(owner: boolean) {
       if (d2?.ok !== true) throw new Error("unconfirmed")
       if (seq !== syncSeq) return
       const nextPrefs = normalizePrefs(d2.prefs, owner)
+      lastPushSyncAt = Date.now()
+      lastPushSyncUser = userId
+      lastPushSyncOk = true
       set({ checked: true, on: true, endpoint: json.endpoint, key: data.key, prefs: nextPrefs, savedPrefs: nextPrefs, permission: livePerm, error: "" })
     } catch {
       if (seq !== syncSeq) return
+      lastPushSyncOk = false
       set({ checked: true, on: false, endpoint: "", key: data.key, prefs: defs, savedPrefs: defs, permission: livePerm })
     }
     return
   }
+  lastPushSyncAt = Date.now()
+  lastPushSyncUser = userId
+  lastPushSyncOk = true
   set({ checked: true, on: true, endpoint: sub.endpoint, key: data.key, prefs, savedPrefs: prefs, permission: livePerm, error: "" })
 }
 
@@ -390,13 +392,49 @@ export async function toggle(want: boolean, owner: boolean) {
   }
 }
 
-export async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean): Promise<Answer> {
-  if (!state.on || !state.endpoint) return { ok: false, why: "Notifications are off on this device." }
+type ExpectedPush = { field?: "quietHours"; user: string; expires: number; revision: string }
+
+/** Read the existing subscription without repairing it, subscribing or asking for permission. */
+export async function existingPush(user: string, active: () => boolean) {
+  return (await observePush(user, active, false))?.prefs
+}
+
+export async function observePush(user: string, active: () => boolean, recheck = true) {
+  if (!state.on || state.busy || !state.endpoint || currentPerm() !== "granted") return
+  const endpoint = state.endpoint, seq = saveSeq
+  const reg = await bounded(navigator.serviceWorker.getRegistration())
+  if (!reg || (await bounded(reg.pushManager.getSubscription()))?.endpoint !== endpoint) return
+  const res = await postJson("/push/status", { endpoint, readOnly: true, user })
+  if (!res.ok) return
+  const data = await res.json() as { subscribed: boolean; prefs?: PushPrefs; revision?: string }
+  if (recheck && (await bounded(reg.pushManager.getSubscription()))?.endpoint !== endpoint) return
+  if (!active() || seq !== saveSeq || !data.subscribed || !data.prefs || state.endpoint !== endpoint || !state.on || state.busy ||
+    currentPerm() !== "granted" || JSON.stringify(state.prefs) !== JSON.stringify(state.savedPrefs)) return
+  // A verified read also reconciles a missing save response. Do not publish
+  // anything from an old account, a retired socket or over a manual edit.
+  if (JSON.stringify(state.savedPrefs) !== JSON.stringify(data.prefs))
+    set({ prefs: data.prefs, savedPrefs: data.prefs, error: "" })
+  const current = () => seq === saveSeq && state.endpoint === endpoint && state.on && !state.busy &&
+    currentPerm() === "granted" && active()
+  return { prefs: data.prefs, revision: data.revision, endpoint, seq, current }
+}
+
+export async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean, expected?: ExpectedPush): Promise<Answer> {
+  if (!state.on || !state.endpoint || (expected?.field === "quietHours" && (state.busy || currentPerm() !== "granted")))
+    return { ok: false, why: "Notifications are off on this device." }
   const endpoint = state.endpoint
   const seq = ++saveSeq
-  set({ prefs: { ...state.prefs, ...patch }, error: "" })
+  if (!expected) set({ prefs: { ...state.prefs, ...patch }, error: "" })
   try {
-    const res = await postJson("/push/prefs", { endpoint, prefs: patch, tz: timeZone() })
+    const res = await postJson("/push/prefs", { endpoint, prefs: patch, ...(expected ? { expected } : { tz: timeZone() }) })
+    // The device handler publishes only the independent /status readback.
+    if (expected?.field === "quietHours") {
+      const saved = res.ok && await res.json() as { ok?: boolean; revision?: string }
+      return saved && saved.ok === true && typeof saved.revision === "string" && seq === saveSeq && state.endpoint === endpoint
+        ? { ok: true, output: saved.revision } : { ok: false, why: "Check Notifications again." }
+    }
+    if (expected) return res.ok && seq === saveSeq && state.endpoint === endpoint
+      ? { ok: true } : { ok: false, why: "Check Notifications again." }
     if (!res.ok) {
       const msg = await readError(res, "Could not save that change.")
       if (seq === saveSeq) await restoreSaved(endpoint, "", owner)
@@ -411,7 +449,7 @@ export async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean): Pr
     set({ prefs: nextPrefs, savedPrefs: nextPrefs, error: "" })
     return { ok: true }
   } catch {
-    if (seq === saveSeq) set({ prefs: state.savedPrefs })
+    if (!expected && seq === saveSeq) set({ prefs: state.savedPrefs })
     return { ok: false, why: "No connection.", offline: true }
   }
 }
@@ -563,15 +601,20 @@ export function useNotify({ live, route, page, view, project, asks, chatShown }:
   const signedIn = live.seen && !!live.me && live.state === "open"
   const owner = isOwner(live.me)
 
-  // 1. Refresh subscription after every socket `hello`, never asking for permission.
+  // 1. Refresh subscription after `hello` only when user changed, previous sync failed, or > 5 min elapsed.
   useEffect(() => {
     if (live.state === "locked" || live.state === "nogod") {
       syncSeq++
+      lastPushSyncAt = 0
+      lastPushSyncUser = ""
+      lastPushSyncOk = false
       set({ checked: false, busy: false, on: false, endpoint: "", error: "", testMsg: "", testWrong: false })
       return
     }
     if (!live.hellos || !live.me || live.state !== "open") return
-    void syncAfterHello(owner)
+    const userId = live.me.id
+    if (lastPushSyncOk && lastPushSyncUser === userId && Date.now() - lastPushSyncAt < PUSH_SYNC_MIN_MS) return
+    void syncAfterHello(owner, userId)
   }, [live.hellos, live.state, live.me?.id, owner])
 
   // 2. Visibility heartbeats: `push.look` at once and every 30 s while visible, false on hide/pagehide.

@@ -68,7 +68,12 @@ try {
   let mixedTree = false
   const git: typeof gitModule.git = async (_, script, env) => {
     const lines: string[] = []
-    if (env?.LEAD && env.LIST) {
+    if (env?.N && env.COMMIT) {
+      const q = now(Number(env.N))
+      const head = env.COMMIT
+      members.set(head, [q.n])
+      lines.push(`@main ${sha(0)}`, `@head ${head} ${mixedTree ? foreign : tree(head)}`, `@in ${q.n}`)
+    } else if (env?.LEAD && env.LIST) {
       const group = env.LIST.split("\n").map(line => now(Number(line.split(" ")[0])))
       const head = group.length === 1 && group[0]!.commit !== foreign ? group[0]!.commit! : sha(100 + members.size)
       members.set(head, group.map(q => q.n))
@@ -83,9 +88,15 @@ try {
   const { shopBusy, takeShop } = await import("../../src/shop.ts")
   const calls: string[] = []
   let offline = true, stale = false, changeRider = false
+  const order: string[] = []
   const prove = proving.prove
   const planned: typeof proving.prove = async (project, x) => {
     if (!x.wants.length) return prove(project, x)
+    if (x.commit === sha(14) || x.commit === sha(16)) {
+      order.push("plan")
+      await Bun.sleep(30)
+      order.push("plan finished")
+    }
     assert(!x.previous?.some(pr => pr.id === "ichor-tsc"))
     return { proofs: x.wants.map(what => ({ id: "planned", what, state: "ok" as const, why: "planned only" })) }
   }
@@ -93,6 +104,7 @@ try {
     assert.equal(command, "bun x tsc --noEmit")
     assert(shopBusy(on.id))
     assert.equal(actualTree, tree(commit))
+    if (commit === sha(14) || commit === sha(16)) order.push("compiler")
     calls.push(commit)
     if (offline) return { wait: "Compiler worker offline", cause: "room" }
     if (stale) put({ ...now(7), commit: sha(77) })
@@ -164,8 +176,7 @@ try {
     save("task", { id: "q2-" + (i + 1), quest: "q2", n: i + 1, title: thread, brief: thread, files,
       role: "builder", state: "done", tries: 1, after: [], run: { thread, server: server.id, model: "m", link: "", started: 1, ended: 2 } })
   }
-  assert.deepEqual(await tick(2, 3), [[2, 3], [3], [2]])
-  passed(3)
+  assert.deepEqual(await tick(2), [[2]])
   assert.equal(now(2).state, "working")
   assert.equal(now(2).provedCommit, undefined)
   assert.equal(now(2).tested, undefined)
@@ -174,19 +185,23 @@ try {
   assert(repair.brief.includes(diagnostic))
   assert(now(2).findings?.some(f => f.text.includes(diagnostic)))
   console.log("repair", repair.run?.thread, repair.brief)
+  assert.deepEqual(await tick(3), [[3]])
+  passed(3)
+  assert.equal(now(3).tested!.commit, now(3).commit)
   save("task", { ...repair, state: "done" })
   put({ ...now(2), state: "judging", commit: sha(22) })
   assert.deepEqual(await tick(2), [[2]])
   assert.equal(passed(2).now?.commit, sha(22))
   assert(now(2).findings?.some(f => f.text.includes(diagnostic)))
 
-  // The diagnostic names neither quest's files. Fall back to halves and retry both.
+  // Unrelated quests run independently on their own branches so one failure never drags down another.
   quest(4)
   quest(5)
   save("task", { id: "q5-1", quest: "q5", n: 1, title: "Unrelated", brief: "Other files", files: now(5).files,
     role: "builder", state: "done", tries: 1, after: [], run: { thread: "unrelated", server: server.id, model: "m", link: "", started: 1, ended: 2 } })
-  assert.deepEqual(await tick(4, 5), [[4, 5], [4], [5]])
+  assert.deepEqual(await tick(4), [[4]])
   passed(4)
+  assert.deepEqual(await tick(5), [[5]])
   assert.equal(now(5).state, "working")
   assert.equal(now(5).testRounds, 1)
   assert.equal(all("task").find(t => t.quest === "q5" && t.role === "repair")!.run, undefined)
@@ -194,16 +209,16 @@ try {
   const old: Proof = { ...original, now: { ...original.now!, tree: tree(sha(66)) } }
   quest(6, { provedCommit: sha(6), tested: { commit: sha(1), tree: tree(sha(1)), with: [6] }, proofs: [old] })
   quest(7)
+  assert.deepEqual(await tick(6), [[6]])
+  passed(6)
   stale = true
-  assert.deepEqual(await tick(6, 7), [[6, 7]])
-  for (const n of [6, 7]) {
-    assert.equal(now(n).tested, undefined)
-    assert.equal(now(n).provedCommit, undefined)
-  }
+  assert.deepEqual(await tick(7), [[7]])
+  assert.equal(now(7).tested, undefined)
+  assert.equal(now(7).provedCommit, undefined)
   stale = false
-  assert.deepEqual(await tick(6, 7), [[6, 7]])
-  assert.deepEqual(passed(6), passed(7))
-  assert.notEqual(now(7).tested!.commit, now(7).commit)
+  assert.deepEqual(await tick(7), [[7]])
+  passed(7)
+  assert.equal(now(7).tested!.commit, now(7).commit)
   quest(8, { turn: { at: Date.now(), files: [], with: [10] } })
   quest(10, { ride: 8, passed: sha(10), clash: { files: [] } })
   changeRider = true
@@ -217,14 +232,15 @@ try {
   assert.deepEqual(now(10).proofs, [passed(8)])
   quest(11, { files: ["tsconfig.json"] })
   quest(12)
-  assert.deepEqual(await tick(11, 12), [[11, 12], [12], [11]])
-  passed(12)
-  assert.equal(now(12).findings, undefined)
+  assert.deepEqual(await tick(11), [[11]])
   assert.equal(now(11).state, "working")
   assert.equal(now(11).testRounds, 1)
   assert(now(11).findings?.some(f => f.text.includes(config)))
   const fix = all("task").find(t => t.quest === "q11" && t.role === "repair")!
   assert(fix.brief.includes(config))
+  assert.deepEqual(await tick(12), [[12]])
+  passed(12)
+  assert.equal(now(12).findings, undefined)
   console.log("configuration repair", fix.brief)
 
   // A genuine receipt for a different Git format cannot satisfy this quest.
@@ -268,6 +284,28 @@ try {
   passed(14)
   assert.equal(now(14).proofs?.length, 2)
   assert.equal(get("task", "q14-1")?.proofs?.[0]?.why, "planned only")
+  console.log("Fresh worker", order)
+  assert.deepEqual(order, ["plan", "compiler", "plan finished"])
+  order.length = 0
+  save("server", { ...server, load: { ...server.load!, freeGb: 6 } })
+  quest(16)
+  save("task", { ...get("task", "q14-1")!, quest: "q16", id: "q16-1", proofs: [{ id: "P1", state: "waits", what: original.what }] })
+  assert.deepEqual(await tick(16), [[16]])
+  passed(16)
+  console.log("Limited worker", order)
+  assert.deepEqual(order, ["plan", "plan finished", "compiler"])
+  save("server", { ...server, load: { ...server.load!, at: Date.now() } })
+  quest(17)
+  save("task", { ...get("task", "q14-1")!, quest: "q17", id: "q17-1", proofs: [{ id: "P1", state: "waits", what: original.what }] })
+  offline = true
+  assert.deepEqual(await tick(17), [[17]])
+  assert.equal(now(17).provedCommit, undefined)
+  assert.equal(now(17).tested, undefined)
+  assert(now(17).wait && now(17).why?.includes("TypeScript"))
+  offline = false
+  assert.deepEqual(await tick(17), [[17]])
+  passed(17)
+  console.log("Planned proof alone could not release the quest while the compiler was offline.")
   console.log("Ichor batch ownership, splitting, retries, stale results and project isolation passed")
 } finally {
   rmSync(home, { recursive: true, force: true })

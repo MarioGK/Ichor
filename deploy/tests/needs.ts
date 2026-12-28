@@ -7,7 +7,7 @@
  * - settling for questions (person vs habit vs God, owner vs member), unread notes, waits-about, and quests
  * - exact words, lengths, URLs, answers and ordering for all 8 NeedKinds + archived exclusion
  * - gitWait (quests.ts), place (servers.ts), GOD prompt limit & god.apply answers + waits(about)
- * - all 58 quests of deploy/made-up.ts
+ * - all quests of deploy/made-up.ts
  */
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -76,7 +76,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   need(!/^Quest \d+\b/.test(n.title), `${label}: title must never start with "Quest N": ${n.title}`)
   if (wsPrefix) need(n.title.startsWith(`${wsPrefix}: `), `${label}: title must start with "${wsPrefix}: ": ${n.title}`)
   need(n.url.startsWith("/#"), `${label}: url must start with /#: ${n.url}`)
-  need(n.answers.length <= 2, `${label}: at most 2 answers, got ${n.answers.length}`)
+  need(n.kind === "question" || n.answers.length <= 2, `${label}: at most 2 answers, got ${n.answers.length}`)
   for (const a of n.answers) {
     need(a.label.length > 0 && a.label.length <= 30, `${label}: bad answer label: ${a.label}`)
   }
@@ -147,9 +147,13 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     eq(openNeeds({ quests: [qWants, qOwner], messages: [], projects, users }).length, 0, `openNeeds ${st} must be empty`)
   }
 
-  // 2c. Happened["what"] (all 26)
-  const evKinds = Object.keys(RULE.event) as Happened["what"][]
-  eq(evKinds.length, 26, "RULE.event must list all 26 Happened['what'] values")
+  // 2c. Compare event names so a missing rule cannot hide behind another event.
+  const evKinds: Happened["what"][] = [
+    "posted", "taken", "planned", "go", "added", "leader", "begun", "check", "done",
+    "again", "lost", "judge", "back", "passed", "pushing", "delivered", "stuck", "paused",
+    "resumed", "stopped", "waits", "on", "step", "asks", "answered", "large", "decision",
+  ]
+  eq(Object.keys(RULE.event).sort().join(), evKinds.sort().join(), "RULE.event must cover every quest event")
   for (const what of evKinds) {
     const entry = RULE.event[what]
     need(entry.why.trim().length > 0, `RULE.event.${what} missing why`)
@@ -162,6 +166,18 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
     eq(got.length > 0, entry.yes, `openNeeds event ${what}`)
     eq(say(q).needs, entry.yes, `say().needs event ${what}`)
   }
+
+  // Recording a priority choice neither requests another answer nor approves a plan.
+  const decision: Happened = {
+    at: NOW - 1000, what: "decision",
+    decision: { action: "priority", actor: { id: ownerUser.id, name: ownerUser.name, role: "global" } },
+  }
+  const working = mkQuest({ events: [decision] })
+  const asking = mkQuest({ id: "waiting-plan", state: "asking", events: [decision] })
+  const pending = openNeeds({ quests: [working, asking], messages: [], projects, users })
+  eq(pending.length, 1, "A recorded decision alone must not need the owner")
+  eq(pending[0]!.quest, asking.id, "A priority decision leaves plan approval pending")
+  eq(pending[0]!.kind, "plan", "The pending need is still the plan")
 
   // 2d. Kind (all 15)
   const docKinds = Object.keys(RULE.doc) as Kind[]
@@ -295,7 +311,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   const mOwnerAsk: Message = {
     id: "m-q-1", project: pLive.id, from: "god", asks: true,
     text: "I found two pictures in the repo: owl.svg and lantern.png.\nWhich picture should be the logo?",
-    answers: ["Use owl.svg", "Use lantern.png", "Third ignored"],
+    answers: ["Use owl.svg", "Use lantern.png", "Use star.svg"],
     at: NOW - 30_000,
   }
   const mOtherPrompt: Message = { id: "m-r-p", project: pOther.id, from: "you", by: ownerUser.id, text: "Check header", at: NOW - 28_000 }
@@ -404,7 +420,8 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   eq(JSON.stringify(nQ1.answers), JSON.stringify([
     { label: "Use owl.svg", do: "say", text: "Use owl.svg" },
     { label: "Use lantern.png", do: "say", text: "Use lantern.png" },
-  ]), "question answers capped at 2")
+    { label: "Use star.svg", do: "say", text: "Use star.svg" },
+  ]), "question keeps every ordinary option")
 
   const nQOther = qs.find(n => n.message === "m-r-ask")!
   checkNeedShape(nQOther, "question-other", "Beta")
@@ -726,7 +743,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   eq(storeNeeds.length, 1, "openNeeds should surface god waits-about as 1 unread need")
   eq(storeNeeds[0]!.kind, "unread", "god waits-about kind must be unread")
 
-  // god.apply() saves answers (<=2, <=30 chars) ONLY when asks === true
+  // god.apply() saves answers (<=30 chars) ONLY when asks === true
   const run = { server: "s1", thread: "t1", link: "", model: "a/b", started: Date.now() }
   const nAsk = wish(p, { text: "Change logo", by: ownerUser.id })
   apply(p, [nAsk], {
@@ -737,7 +754,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   }, run)
   const mAskSaved = all("message").find(m => m.id === `reply-${nAsk.id}-${run.started}`)
   need(mAskSaved && mAskSaved.asks === true, "apply asks:true not saved")
-  eq(mAskSaved!.answers?.length, 2, "apply answers capped at 2")
+  eq(mAskSaved!.answers?.length, 2, "apply keeps both short answers")
   eq(mAskSaved!.answers![0], "Lantern icon", "apply answer 1 trimmed")
   eq(mAskSaved!.answers![1], "Third option", "apply must skip an overlong choice without clipping it")
 
@@ -764,7 +781,7 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   need(mNoAskSaved && mNoAskSaved.asks === false && mNoAskSaved.answers === undefined, "apply asks:false must not save answers")
 }
 
-// 8. All 58 quests of deploy/made-up.ts
+// 8. All quests of deploy/made-up.ts
 {
   const got = openNeeds({
     quests: madeUpQuests,
@@ -796,4 +813,4 @@ function checkNeedShape(n: Need, label: string, wsPrefix?: string) {
   eq(needByQuest.get(byKey.working_wants_none_free!.id), undefined, "made-up working_wants_none_free must not be a need")
 }
 
-console.log(`All needs checks passed (RULE exhaustive tables, source scan, all 8 NeedKinds, keys, settling, gitWait, place, GOD, ${madeUpQuests.length} made-up quests).`)
+console.log(`All needs checks passed (RULE exhaustive tables, ${Object.keys(RULE.event).length} quest events including recorded decisions, source scan, all 8 NeedKinds, keys, settling, gitWait, place, GOD, ${madeUpQuests.length} made-up quests).`)

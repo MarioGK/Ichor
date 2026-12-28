@@ -14,6 +14,7 @@ import {
 import { noSmallProof, provenCount, provenRows, type Row } from "../proven.ts"
 import { snippet } from "../reply.ts"
 import type { ProofRun, Quest, Task } from "../types.ts"
+import { wishProofRows } from "../wish-proof.ts"
 import { questCiteAttr } from "./cite.tsx"
 import { Shots } from "./promises.tsx"
 import { Icon } from "./ui.tsx"
@@ -25,10 +26,22 @@ injectStyleOnce("proof", proofCss)
 const MAX_INITIAL_ROWS = 6
 const mediaUrl = (id: string) => `/media/${encodeURIComponent(id)}`
 
-/** Collects picture media IDs already shown inside ProofList rows so they are not duplicated elsewhere. */
+/** Original-wish promise rows when wish text is available or explicitly cut. */
+export function wishPromiseRows(q: Quest): Row[] | undefined {
+  const rows = wishProofRows(q)
+  if (rows.length === 1 && rows[0]!.key === "wish-unavailable" && !q.wordsCut) return undefined
+  return rows.length ? rows : undefined
+}
+
+/** Collects picture media IDs already shown inside ProofList or ProofOverview rows so they are not duplicated elsewhere. */
 export function proofShotIds(q: Quest, tasks: Task[]): Set<string> {
   const ids = new Set<string>()
   for (const row of provenRows(q, tasks)) {
+    for (const p of row.proofs) {
+      if (p.shot) ids.add(p.shot)
+    }
+  }
+  for (const row of wishProofRows(q)) {
     for (const p of row.proofs) {
       if (p.shot) ids.add(p.shot)
     }
@@ -174,12 +187,13 @@ function ProofRunBlock({
   </div>
 }
 
-function ProofRowItem({
+export function ProofRowItem({
   row,
   defaultOpen,
   forceOpenSeq,
   outputs,
   cite,
+  showRepo,
   onMark,
 }: {
   row: Row
@@ -187,6 +201,7 @@ function ProofRowItem({
   forceOpenSeq?: number
   outputs?: Readonly<Record<string, string>>
   cite?: { "data-cite"?: string }
+  showRepo?: boolean
   onMark?: (file: File) => true | string | Promise<true | string>
 }) {
   const [open, setOpen] = useState(!!defaultOpen)
@@ -239,7 +254,7 @@ function ProofRowItem({
         {row.proofs.map((p, idx) => <div key={`${p.id}-${idx}`} className="proof-entry">
           {p.what.run && <>
             <div className="proof-cmd-block">
-              <span className="qp-kicker">Command</span>
+              <span className="qp-kicker">Command{showRepo && p.repo ? ` · ${p.repo}` : ""}</span>
               <code className="proof-exact-cmd">{p.what.run}</code>
             </div>
             {p.why && <p className="proof-detail-why">{p.why}</p>}
@@ -303,9 +318,11 @@ export type ProofListProps = {
   initialOpenKeys?: ReadonlySet<string>
   outputs?: Readonly<Record<string, string>>
   onMark?: (file: File) => true | string | Promise<true | string>
+  /** Omit original-wish promise rows when ProofOverview already displays them above. */
+  tasksOnly?: boolean
 }
 
-/** Quest-page proof section: heading with count, rows from provenRows(), non-proven first when > 6. */
+/** Quest-page proof section: heading with count, wish promise rows when present, and rows from provenRows() (non-proven first when > 6). */
 export const ProofList = memo(function ProofList({
   q,
   tasks,
@@ -315,16 +332,21 @@ export const ProofList = memo(function ProofList({
   initialOpenKeys,
   outputs,
   onMark,
+  tasksOnly,
 }: ProofListProps) {
   const [showAll, setShowAll] = useState(false)
   useEffect(() => {
     if (citeRevealSeq) setShowAll(true)
   }, [citeRevealSeq])
+  const wishRows = tasksOnly ? undefined : wishPromiseRows(q)
   const rows = provenRows(q, tasks)
-  const { proven, all } = provenCount(rows)
+  const summaryRows = wishRows ?? rows
+  const { proven, all } = provenCount(summaryRows)
   const allProven = all > 0 && proven === all
-  const pending = q.state === "working" && proven === 0 && rows.length > 0 &&
-    rows.every(row => row.state === "waits" || row.state === "runs")
+  const pending = q.state === "working" && proven === 0 && summaryRows.length > 0 &&
+    summaryRows.every(row => row.state === "waits" || row.state === "runs")
+  const taskCounts = provenCount(rows)
+  const taskAllProven = taskCounts.all > 0 && taskCounts.proven === taskCounts.all
   const rowCite = questCiteAttr(q, {
     part: "proof",
     where: `Quest ${q.n}: ${snippet(q.title, 60)}, proof`,
@@ -338,6 +360,35 @@ export const ProofList = memo(function ProofList({
   const shown = !many || showAll ? ordered : ordered.slice(0, MAX_INITIAL_ROWS)
   const hiddenCount = ordered.length - shown.length
 
+  const taskList = rows.length > 0 && (
+    <>
+      <ol className="proof-list">
+        {shown.map(row => (
+          <ProofRowItem
+            key={row.key}
+            row={row}
+            defaultOpen={initialOpenKeys?.has(row.key)}
+            forceOpenSeq={citeRevealSeq}
+            outputs={outputs}
+            cite={rowCite}
+            showRepo={!q.may}
+            onMark={onMark}
+          />
+        ))}
+      </ol>
+      {many && (
+        <Button feelKind={false}
+          type="button"
+          className="quiet proof-more-btn"
+          aria-expanded={showAll}
+          onClick={() => setShowAll(v => !v)}
+        >
+          {showAll ? "Show fewer" : `Show ${hiddenCount} more`}
+        </Button>
+      )}
+    </>
+  )
+
   return <section className="qp-section proof-section" aria-label="Proof" data-target="proof">
     <div className="proof-head">
       <h2>Proof</h2>
@@ -347,19 +398,15 @@ export const ProofList = memo(function ProofList({
         </span>}
     </div>
 
-    {rows.length === 0 ? (
-      <p className="proof-empty">
-        <span className="proof-badge" data-proof="not">Not proven</span>{" "}
-        <span>{q.small ? noSmallProof : "No proof checks were planned."}</span>
-      </p>
-    ) : (
+    {wishRows ? (
       <>
-        <ol className="proof-list">
-          {shown.map(row => (
+        <ol className="proof-list" aria-label="Original wish promises">
+          {wishRows.map(row => (
             <ProofRowItem
               key={row.key}
               row={row}
               defaultOpen={initialOpenKeys?.has(row.key)}
+              showRepo={!q.may}
               forceOpenSeq={citeRevealSeq}
               outputs={outputs}
               cite={rowCite}
@@ -367,18 +414,24 @@ export const ProofList = memo(function ProofList({
             />
           ))}
         </ol>
-        {many && (
-          <Button feelKind={false}
-            type="button"
-            className="quiet proof-more-btn"
-            aria-expanded={showAll}
-            onClick={() => setShowAll(v => !v)}
-          >
-            {showAll ? "Show fewer" : `Show ${hiddenCount} more`}
-          </Button>
+        {rows.length > 0 && (
+          <details className="proof-task-checks" open={!!citeRevealSeq || undefined}>
+            <summary className="proof-task-checks-head">
+              <span>Task checks</span>
+              <span className="proof-count" data-proof={taskAllProven ? "proven" : "not"}>
+                {taskCounts.proven} of {taskCounts.all} proven
+              </span>
+            </summary>
+            <div className="proof-task-checks-body">{taskList}</div>
+          </details>
         )}
       </>
-    )}
+    ) : rows.length === 0 ? (
+      <p className="proof-empty">
+        <span className="proof-badge" data-proof="not">Not proven</span>{" "}
+        <span>{q.small ? noSmallProof : "No proof checks were planned."}</span>
+      </p>
+    ) : taskList}
   </section>
 })
 

@@ -10,7 +10,8 @@ import { badge, needsYou } from "../../status.ts"
 import type { Leader, Quest, Tavern, User } from "../../types.ts"
 import { Dictation, notifySent } from "../dictation.tsx"
 import { feel } from "../effects/feel.ts"
-import { order } from "../live.ts"
+import { makeActionId } from "../action-id.ts"
+import { change } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { useTheme } from "../plate.ts"
 import { historyNotes, questNotes, resolveNoteRoute, sortNotesNewestFirst } from "../routes.ts"
@@ -235,8 +236,11 @@ export type NoteComposerProps = {
 
 export function NoteComposer({ projectId, archived, onSend }: NoteComposerProps) {
   const [text, setText] = useState(() => readNoteDraft(projectId))
+  const [sending, setSending] = useState(false)
+  const [status, setStatus] = useState("")
   const textRef = useRef(text)
   textRef.current = text
+  const pendingRef = useRef<{ text: string; clientId: string } | undefined>(undefined)
   const areaRef = useRef<HTMLTextAreaElement>(null)
   const noteField = `tavern ${projectId}`
   const noteTarget = useMemo(() => ({ project: projectId }), [projectId])
@@ -246,20 +250,44 @@ export function NoteComposer({ projectId, archived, onSend }: NoteComposerProps)
   const update = (next: string) => {
     textRef.current = next
     setText(next)
+    if (status) setStatus("")
     writeNoteDraft(projectId, next)
+  }
+
+  const finishSent = (trimmed: string) => {
+    pendingRef.current = undefined
+    notifySent(noteField, trimmed)
+    feel("send")
+    textRef.current = ""
+    setText("")
+    setStatus("")
+    clearNoteDraft(projectId)
   }
 
   const send = () => {
     const trimmed = textRef.current.trim()
-    if (!trimmed) return
-    const ok = onSend ? onSend(trimmed) : order("tavern", { project: projectId, text: trimmed })
-    if (ok) {
-      notifySent(noteField, trimmed)
-      feel("send")
-      textRef.current = ""
-      setText("")
-      clearNoteDraft(projectId)
+    if (!trimmed || sending) return
+    if (onSend) {
+      if (onSend(trimmed)) finishSent(trimmed)
+      return
     }
+    const clientId = pendingRef.current?.text === trimmed ? pendingRef.current.clientId : makeActionId()
+    pendingRef.current = { text: trimmed, clientId }
+    setSending(true)
+    setStatus("")
+    void change("tavern", { project: projectId, text: trimmed, clientId })
+      .then(a => {
+        if (a.ok) {
+          finishSent(trimmed)
+        } else if (a.offline) {
+          // Keep draft and clientId so retrying after a half-open drop never duplicates or loses text.
+          setStatus("Connection lost. Your note is kept — tap Write to retry.")
+        } else {
+          pendingRef.current = undefined
+          setStatus(a.why || "Could not send your note. Your draft is kept.")
+        }
+      })
+      .finally(() => setSending(false))
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -281,10 +309,11 @@ export function NoteComposer({ projectId, archived, onSend }: NoteComposerProps)
           if (sends(e)) submit(e)
         }}
       />
-      <Button type="submit" kind="main" disabled={!text.trim()}>
+      <Button type="submit" kind="main" disabled={!text.trim() || sending} loading={sending}>
         Write
       </Button>
       <Dictation field={noteField} target={noteTarget} value={text} onChange={update} textarea={areaRef} />
+      {status && <p className="gn-status" role="status">{status}</p>}
     </form>
   )
 }

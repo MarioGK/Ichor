@@ -12,7 +12,7 @@ import { FirstWishes } from "../add.tsx"
 import { MessageBlocks } from "../blocks.tsx"
 import { citeAttr, MessageCites } from "../cite.tsx"
 import { feel } from "../effects/feel.ts"
-import { order } from "../live.ts"
+import { order, useMe } from "../live.ts"
 import type { Target } from "../outbox.ts"
 import { godTurnHref } from "../places.ts"
 import { isMine, ReplyQuote } from "../reply.tsx"
@@ -24,9 +24,11 @@ import { foldStats, hashSigil } from "./chat/helpers.ts"
 import { Attachment } from "./chat/needs-bar.tsx"
 import { NoticeBanner, NoticeQuestLink, resolveNoticeQuest } from "./chat/notice.tsx"
 import { MessageOutcome, SavedLine, useInside } from "./chat/status-lines.tsx"
+import { useReplyFold } from "./chat/use-reply-fold.ts"
 import { ChatView } from "./chat/view.tsx"
 import { Glyph, SigilFrame, Tag } from "./kit.tsx"
 import { GodQuestion } from "./god-question.tsx"
+import { quiet } from "./later.tsx"
 import { QuestionCard } from "./question.tsx"
 import chatCss from "./chat.css" with { type: "text" }
 import { injectStyleOnce } from "../style-once.ts"
@@ -182,7 +184,9 @@ export const Message = memo(function Message({
   const linkedQuest = notice
     ? (notice.quest ? noticeQuest : (quest && quest.project === m.project ? quest : undefined))
     : quest
-  const scopedAsk = isAsk && !guest && needsAnswer && !m.question && projects.some(p => p.id === m.project && p.projectOwner && !p.archived)
+  const adaptiveAsk = !!(m.options?.length || m.multi || (m.answers?.length ?? 0) > 2)
+  const scopedAsk = isAsk && !guest && needsAnswer && !m.question && !notice && !m.suggest &&
+    projects.some(p => p.id === m.project && !p.archived && (p.projectOwner || adaptiveAsk))
   const ownerAsk = isAsk && !agentQuestion && !m.to && !needsAnswer && users.find(u => u.id === meId)?.role === "guest"
   const byId = ownerAsk && messages ? new Map(messages.map(msg => [msg.id, msg])) : undefined
   const waitsForOwner = ownerAsk && !(byId && messages?.some(o => o.from === "you"
@@ -195,7 +199,6 @@ export const Message = memo(function Message({
   }, [m.suggest, m.text, isAsk])
 
   const godText = god && !agentQuestion && !m.suggest && !!m.text
-  const canToggle = godText || fold.shouldFold
   const choiceKey = `${meId ?? ""}\0${m.project}\0${m.id}`
   const savedExpanded = messageExpanded(meId, m.project, m.id)
   const initialExpanded = () =>
@@ -221,6 +224,12 @@ export const Message = memo(function Message({
     setExpandedState({ key: choiceKey, value: next })
   }
 
+  const { wrapRef: foldWrapRef, textRef: foldTextRef, eligible: godFoldable } = useReplyFold({
+    enabled: godText,
+    key: choiceKey,
+    text: m.text,
+  })
+  const canToggle = godText ? godFoldable : fold.shouldFold
   const isFolded = canToggle && !expanded
   const showAuthor = !mine && (!follows || isAsk || !!notice || !!answer)
   const answerDateTime = answer && Number.isFinite(m.at) ? new Date(m.at).toISOString() : undefined
@@ -296,22 +305,35 @@ export const Message = memo(function Message({
             <SuggestionCard m={m} />
           ) : m.text ? (
             <>
-              <div className="gchat-msg-text" {...msgCite}>
-                {isFolded ? (
+              <div
+                ref={godText ? foldWrapRef : undefined}
+                className="gchat-fold-wrap"
+                data-folded={godText && isFolded ? "true" : undefined}
+              >
+                {godText && isFolded && (
                   <p className="gchat-fold-preview">{fold.preview}</p>
-                ) : (
-                  <MessageBlocks
-                    text={m.text}
-                    names={names}
-                    allowBrackets={god}
-                    canMark={!!onMark}
-                    projectId={m.project}
-                    projects={projects as Project[]}
-                    quests={quests as Quest[]}
-                    guest={guest}
-                    compactQuests={compactQuests}
-                  />
                 )}
+                <div
+                  ref={godText ? foldTextRef : undefined}
+                  className="gchat-msg-text"
+                  {...(godText && isFolded ? { "aria-hidden": true, inert: true } : msgCite)}
+                >
+                  {!godText && isFolded ? (
+                    <p className="gchat-fold-preview">{fold.preview}</p>
+                  ) : (
+                    <MessageBlocks
+                      text={m.text}
+                      names={names}
+                      allowBrackets={god}
+                      canMark={!!onMark}
+                      projectId={m.project}
+                      projects={projects as Project[]}
+                      quests={quests as Quest[]}
+                      guest={guest}
+                      compactQuests={compactQuests}
+                    />
+                  )}
+                </div>
               </div>
               {canToggle && (
                 <button
@@ -379,6 +401,15 @@ export const Message = memo(function Message({
   )
 })
 
+const LazyAdminPanel = quiet(async () => (await import("./admin.tsx")).AdminPanel)
+
 export function Chat({ project, focus }: { project?: Project; focus?: string }) {
-  return <ChatView project={project} focus={focus} MessageComponent={Message} />
+  const me = useMe()
+  const showAdmin = !!project && !!me && me.role !== "guest"
+  return (
+    <>
+      {showAdmin && <LazyAdminPanel workspaceId={project.id} workspaceName={project.name} actorId={me.id} guest={false} />}
+      <ChatView project={project} focus={focus} MessageComponent={Message} />
+    </>
+  )
 }

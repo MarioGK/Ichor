@@ -1,10 +1,11 @@
 /**
  * Gate title screen, first start, offline, new version, not found, empty scenes, Notices & Share.
  */
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { Project } from "../../types.ts"
 import { openAdd } from "../add-state.ts"
 import { feel } from "../effects/feel.ts"
+import { deviceAsksLess, prefs, subscribePrefs, watchDevice } from "../effects/prefs.ts"
 import { FileName } from "../filename.tsx"
 import { clearNotice, clearWrong, holds, order, retryConnection, type State } from "../live.ts"
 import { shareReader, type Pending } from "../share-pending.ts"
@@ -13,7 +14,7 @@ import { signInHref } from "../where.ts"
 import { SvgArt } from "./art.tsx"
 import { Button, pushToast, Tag } from "./kit.tsx"
 import { uiIcon, type SigilTone } from "./sigil/icons.ts"
-import { emptyScene, type EmptySceneName } from "./sigil/world.ts"
+import type { EmptySceneName } from "./sigil/world.ts"
 import { ConnectionBar, connectionReason } from "./connection.tsx"
 import "./gate.css"
 
@@ -22,16 +23,91 @@ const TITLE_SENTENCE = "Say what you want. Your God gets it built, tested and li
 /** Ichor is always dark. */
 export const useArtTone = (): SigilTone => "dark"
 
+let worldMod: typeof import("./sigil/world.ts") | undefined
+let worldPending: Promise<typeof import("./sigil/world.ts")> | undefined
+const loadWorld = () => worldPending ??= import("./sigil/world.ts").then(m => (worldMod = m), e => { worldPending = undefined; throw e })
+
 function WelcomeScene() {
   return <SceneArt kind="first-start" tone={useArtTone()} />
 }
 
 function SceneArt({ kind, tone }: { kind: EmptySceneName; tone: SigilTone }) {
-  return <div className="gt-scene" aria-hidden="true"><SvgArt svg={emptyScene(kind, { tone })} /></div>
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (worldMod) return
+    let alive = true
+    loadWorld().then(() => { if (alive) setTick(n => n + 1) }, () => {})
+    return () => { alive = false }
+  }, [])
+  return <div className="gt-scene" aria-hidden="true">{worldMod ? <SvgArt svg={worldMod.emptyScene(kind, { tone })} /> : null}</div>
+}
+
+const pixelSvg = (body: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 36" shape-rendering="crispEdges" aria-hidden="true">${body}</svg>`
+
+// Crisp 32x36 pixel-art opening focal point: stepped forged-silver gateway
+// with recessed chamber, luminous crimson ichor drop, and threshold reflection.
+const OPENING_GATE_SVG = pixelSvg(
+  `<path fill="#19151e" d="M13 8h6v1h-6zM12 9h8v1h-8zM11 10h10v1h-10zM10 11h12v16h-12z"/>` +
+  `<path fill="#594453" d="M5 7h22v1h-22zM6 8h6v1h-6zM20 8h6v1h-6zM12 8h1v1h-1zM19 8h1v1h-1zM11 9h1v1h-1zM20 9h1v1h-1zM10 10h1v1h-1zM21 10h1v1h-1zM5 10h1v17h-1zM26 10h1v17h-1zM9 11h1v16h-1zM22 11h1v16h-1zM5 15h4v1h-4zM23 15h4v1h-4zM5 21h4v1h-4zM23 21h4v1h-4zM1 31h30v1h-30zM2 32h28v1h-28zM4 33h24v1h-24z"/>` +
+  `<path fill="#b9aaba" d="M12 3h8v1h-8zM9 4h14v1h-14zM6 5h20v1h-20zM4 6h24v1h-24zM3 7h2v1h-2zM27 7h2v1h-2zM6 9h4v18h-4zM22 9h4v18h-4zM10 9h1v1h-1zM21 9h1v1h-1zM4 22h1v6h-1zM27 22h1v6h-1zM3 26h1v3h-1zM28 26h1v3h-1zM3 27h26v1h-26zM2 28h28v1h-28zM1 29h30v2h-30z"/>` +
+  `<path fill="#dfced7" d="M14 2h4v1h-4zM12 3h5v1h-5zM9 4h9v1h-9zM6 5h14v1h-14zM4 6h18v1h-18zM6 10h2v5h-2zM6 16h2v5h-2zM6 22h2v5h-2zM23 10h1v5h-1zM23 16h1v5h-1zM23 22h1v5h-1zM5 14h5v1h-5zM22 14h5v1h-5zM5 20h5v1h-5zM22 20h5v1h-5zM3 27h26v1h-26zM2 28h10v1h-10zM20 28h10v1h-10zM10 26h12v1h-12z"/>` +
+  `<path fill="#fff4ee" d="M15 1h2v1h-2zM14 2h2v1h-2zM12 3h3v1h-3zM9 4h4v1h-4zM6 5h5v1h-5zM4 6h4v1h-4zM6 10h1v4h-1zM6 16h1v4h-1zM6 22h1v4h-1zM5 14h2v1h-2zM5 20h2v1h-2zM3 27h7v1h-7zM22 27h7v1h-7zM1 29h7v1h-7zM24 29h7v1h-7z"/>` +
+  `<path fill="#100d15" d="M7 11h1v2h-1zM24 11h1v2h-1zM7 17h1v2h-1zM24 17h1v2h-1zM12 27h8v2h-8z"/>`,
+)
+
+const OPENING_AURA_SVG = pixelSvg(
+  `<path fill="#540e23" d="M12 10h8v1h-8zM11 11h10v2h-10zM10 13h12v10h-12zM11 23h10v3h-10zM13 29h6v1h-6zM14 30h4v1h-4z"/>` +
+  `<path fill="#861730" d="M13 11h6v1h-6zM12 12h8v2h-8zM11 14h10v7h-10zM12 21h8v3h-8zM14 24h4v1h-4zM12 28h8v1h-8zM11 16h1v1h-1zM20 16h1v1h-1z"/>` +
+  `<path fill="#a71d3a" d="M13 27h6v1h-6zM15 25h2v1h-2z"/>` +
+  `<path fill="#e44360" d="M15 27h2v1h-2zM15 5h2v1h-2z"/>`,
+)
+
+const OPENING_DROP_SVG = pixelSvg(
+  `<path fill="#540e23" d="M14 22h4v1h-4z"/>` +
+  `<path fill="#861730" d="M18 17h1v3h-1zM13 20h6v1h-6zM13 21h6v1h-6zM14 22h2v1h-2z"/>` +
+  `<path fill="#a71d3a" d="M15 11h2v1h-2zM14 12h4v2h-4zM13 14h6v6h-6zM14 20h4v1h-4z"/>` +
+  `<path fill="#e44360" d="M15 11h2v2h-2zM14 13h4v1h-4zM13 15h1v5h-1zM18 15h1v2h-1zM12 16h1v3h-1zM19 16h1v3h-1zM14 21h4v1h-4zM15 23h2v1h-2z"/>` +
+  `<path fill="#ff8094" d="M15 13h2v2h-2zM14 15h2v3h-2zM14 18h1v1h-1zM15 16h1v1h-1z"/>` +
+  `<path fill="#fff4ee" d="M14 15h1v1h-1z"/>`,
+)
+
+const subscribeHidden = (cb: () => void) => {
+  if (typeof document === "undefined") return () => {}
+  document.addEventListener("visibilitychange", cb)
+  return () => document.removeEventListener("visibilitychange", cb)
+}
+const isDocumentHidden = () => typeof document !== "undefined" && document.hidden
+
+function OpeningGate() {
+  const fx = useSyncExternalStore(subscribePrefs, prefs, prefs)
+  const deviceLess = useSyncExternalStore(watchDevice, deviceAsksLess, () => false)
+  const hidden = useSyncExternalStore(subscribeHidden, isDocumentHidden, () => false)
+  const still = fx.strength === "none" || (!fx.anyway && deviceLess) || hidden
+
+  return (
+    <div className="gt-screen" data-gate="opening">
+      <div
+        className="gt-opening"
+        data-strength={fx.strength}
+        data-still={still ? "" : undefined}
+      >
+        <div className="gt-opening-art" aria-hidden="true">
+          <SvgArt svg={OPENING_GATE_SVG} className="gt-opening-layer gt-opening-gate" />
+          <SvgArt svg={OPENING_AURA_SVG} className="gt-opening-layer gt-opening-aura" />
+          <SvgArt svg={OPENING_DROP_SVG} className="gt-opening-layer gt-opening-drop" />
+        </div>
+        <div className="gt-opening-mark">
+          <h1 className="gt-title gt-opening-title">ICHOR</h1>
+          <p className="gt-opening-status" role="status">Opening Ichor…</p>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 // ==========================================================================
-// 1. GATE — Game title screen: night citadel, one sentence, one button
+// 1. GATE — Game title screen: one sentence, one button
 // ==========================================================================
 
 export function Gate({
@@ -42,6 +118,8 @@ export function Gate({
   onRetry?: () => void
 }) {
   const tone = useArtTone()
+  if (live.state === "opening") return <OpeningGate />
+
   const retry = () => {
     feel("press")
     if (onRetry) onRetry()
@@ -79,15 +157,7 @@ export function Gate({
               <Button kind="quiet" onClick={retry}>Try now</Button>
             </div>
           </>
-        ) : (
-          <>
-            <p className="gt-lead">{TITLE_SENTENCE}</p>
-            <div className="gt-loader" role="progressbar" aria-label="Opening Ichor">
-              <span className="gt-loader-bar" />
-            </div>
-            <p className="gt-dim" role="status">Waking your Gods…</p>
-          </>
-        )}
+        ) : null}
       </div>
     </div>
   )

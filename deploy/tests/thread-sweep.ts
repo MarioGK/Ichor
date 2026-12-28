@@ -34,6 +34,10 @@ save("quest", quest(1))
 save("quest", { ...quest(2), state: "paused" })
 save("quest", { ...quest(3), state: "delivered", ended: 2, cleaned: true,
   cleanup: { tries: 1, at: 2, left: [{ kind: "worktree", server: "beta", path: "/kept", why: "busy" }] } })
+for (const n of [5, 6, 7, 8]) {
+  save("quest", { ...quest(n), state: "delivered", ended: 2, cleaned: true,
+    cleanup: { tries: 1, at: 2, left: [{ kind: "worktree", server: "beta", path: "/kept", why: "busy" }] } })
+}
 type Row = Listed & { branch: string; server: string }
 const rows: Row[] = []
 function row(server: string, threadId: string, title: string, branch: string): Row {
@@ -93,6 +97,8 @@ mock.module("../../src/thread-safety.ts", () => ({
 }))
 const { clearThreads } = await import("../../src/threads.ts")
 const calls: string[] = [], probes: string[] = [], sweeps: Record<string, string>[] = []
+let personalReads = 0, inspecting = 0, peak = 0
+let changeDuringScan = false
 let away = true, uncertain = false, silent = false
 const ok = (out = "") => ({ ok: true, out, err: "" })
 const failed = { ok: false, out: "", err: "unavailable" }
@@ -105,10 +111,19 @@ byAgent.run = async (s, script, env) => {
   if (env.SQL) return ok('@projects [{"id":"t3-p","dir":""}]')
   if (env.MODE) {
     if (s.id === "beta") sweeps.push(env)
-    return ok("@done")
+    if (env.QNS?.split(",").includes("5")) return ok("@target 5\n@removed ichor/q5-old\t/kept\n@batch 1\n@done")
+    return ok(env.MODE === "all" ? "@batch 0\n@done" : "@done")
   }
   const t = rows.find(x => x.threadId === env.ID && x.server === s.id)!
   if (script.includes("thread show")) {
+    inspecting++
+    peak = Math.max(peak, inspecting)
+    await Promise.resolve()
+    inspecting--
+    if (t === personal) {
+      personalReads++
+      if (changeDuringScan) t.pinned = true
+    }
     if (silent && t.threadId === "cut") return failed
     if (t === personal) save("quest", { ...quest(4), workerStart: pending("ichor/q3-reserved") } as Kept)
     return ok(JSON.stringify({ thread: { ...t, worktreePath: "/" + t.threadId } }))
@@ -134,11 +149,21 @@ assert(probes.includes("away") && !probes.includes("mirror"))
 assert.match(first.changes!.join(" "), /Could not reach away/)
 assert.match(first.changes!.join(" "), /unsaved changes/)
 assert.doesNotMatch(JSON.stringify(first), /Private|123456789/)
-const ended = sweeps.find(x => x.MODE === "quest")!
-assert.equal(ended.QN, "3")
+assert.equal(sweeps.length, 1)
+assert.equal(personalReads, 1, "one protection inspection for all five ended quests and care folders")
+assert(peak > 1 && peak <= 4)
+const ended = sweeps[0]!
+assert.equal(ended.MODE, "all")
+assert.equal(ended.QNS, "3,5,6,7,8")
 assert(ended.UNSETTLED!.includes(personal.branch) && ended.UNSETTLED!.includes("ichor/q3-reserved"))
-assert(sweeps.find(x => x.MODE === "other")!.KEEP!.includes("ichor/care-private"))
-assert(!sweeps.some(x => x.QN === "1" || x.QN === "2"))
+assert(ended.UNSETTLED!.includes("ichor/care-private"))
+assert.equal(get("quest", "q5")!.cleanup!.left.length, 0)
+assert.equal(get("quest", "q3")!.cleanup!.left.length, 1, "identical path on a different quest is not proof")
+changeDuringScan = true
+await pass("changed-list")
+assert.equal(sweeps.length, 1, "a pin changed without an updatedAt change during the shared scan")
+changeDuringScan = false
+console.log("One bounded protection scan covered five quests, a changed list prevented deletion, and only the matching receipt was pruned.")
 away = false
 await pass("second")
 await pass("third")
@@ -183,3 +208,17 @@ stop()
 assert.deepEqual(calls, [], "Check protections and worker state after the intent write")
 assert.equal(get("routine", "delayed")?.pendingThread?.thread, "other")
 console.log("Late protection, resumed work and a replaced settlement intent all prevented submission.")
+
+// The worker can return a complete-looking suffix after losing part of its output.
+const { runWorktreeCleanup } = await import("../../src/cleanup.ts")
+for (const reply of [
+  ok("@target 3\n@removed ichor/q3-old\t/kept\n@batch 2\n@done"),
+  ok("@target 3\n@removed ichor/q30-old\t/kept\n@batch 1\n@done"),
+  ok("@target 3\n@batch 1\n@done"),
+  { ...ok("@batch 0\n@done"), lost: true },
+]) {
+  byAgent.run = async () => reply
+  const result = await runWorktreeCleanup(get("server", "beta")!, "p", { mode: "batch", quests: [3], unsettled: [] })
+  assert(!result.ok && !result.removed.length && !result.kept.length, JSON.stringify(reply))
+}
+console.log("Incomplete, lost and cross-quest batch results supplied no removal receipts.")

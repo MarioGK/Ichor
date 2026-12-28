@@ -5,12 +5,14 @@
  */
 import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react"
+import { MOST } from "../limits.ts"
 import { label as modelLabel, splitModel, type Pickable } from "../model-words.ts"
 import { containsWords } from "../transcript.ts"
 import type { Media, Run, Went } from "../types.ts"
 import type { VoiceMedia } from "../voice-intent.ts"
 import { FileName } from "./filename.tsx"
 import { useModels } from "./models-store.ts"
+import { fetchTimeoutMs } from "./rtt.ts"
 import { Icon, size } from "./ui.tsx"
 import {
   chooseRecording,
@@ -45,16 +47,9 @@ export {
 
 // --- Shared playback speed (1x, 1.5x, 2x), remembered per device ---
 
-export const SPEEDS = [1, 1.5, 2] as const
-export type PlaybackSpeed = (typeof SPEEDS)[number]
+import { SPEEDS, parseSpeed, type PlaybackSpeed } from "../device-preferences.ts"
+export { SPEEDS, parseSpeed, type PlaybackSpeed } from "../device-preferences.ts"
 export const SPEED_STORAGE_KEY = "ichor.voice.speed"
-
-export function parseSpeed(raw: unknown): PlaybackSpeed {
-  const n = typeof raw === "number" ? raw : Number(raw)
-  if (n === 1.5) return 1.5
-  if (n === 2) return 2
-  return 1
-}
 
 export function nextSpeed(cur: PlaybackSpeed): PlaybackSpeed {
   const idx = SPEEDS.indexOf(cur)
@@ -74,13 +69,16 @@ try {
 
 const speedListeners = new Set<() => void>()
 
-export function setPlaybackSpeed(next: PlaybackSpeed): void {
+export function setPlaybackSpeed(next: PlaybackSpeed, persist = false): void {
   const clean = parseSpeed(next)
-  if (speedValue === clean) return
-  speedValue = clean
+  if (!persist && speedValue === clean) return
   try {
     if (typeof localStorage !== "undefined") localStorage.setItem(SPEED_STORAGE_KEY, String(clean))
-  } catch {}
+    if (persist && localStorage.getItem(SPEED_STORAGE_KEY) !== String(clean)) throw Error()
+  } catch (error) {
+    if (persist) throw error
+  }
+  speedValue = clean
   for (const fn of speedListeners) fn()
 }
 
@@ -355,7 +353,7 @@ export function needsBrowserWords(file: { skipVoiceSTT?: boolean; size: number; 
   const mime = (serverType || file.type || "").split(";")[0]!.trim().toLowerCase()
   const isSound = file.kind === "sound" || mime.startsWith("audio/")
   if (!isSound) return false
-  if (file.size <= PROXY_MAX_BYTES) return false
+  if (file.size <= PROXY_MAX_BYTES || file.size > MOST) return false
   return mime !== "audio/wav" && mime !== "audio/wave" && mime !== "audio/x-wav"
 }
 
@@ -397,6 +395,9 @@ export async function transcribeLargeAudio(
     onProgress?: (p: LargeAudioProgress) => void
   } = {},
 ): Promise<{ ok: boolean; words?: string; error?: string }> {
+  if (blob.size > MOST) {
+    return { ok: false, error: "This sound file is over 50 MB, so its words are missing." }
+  }
   const OfflineCtx = typeof window !== "undefined"
     ? (window.OfflineAudioContext ?? (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext)
     : undefined
@@ -466,12 +467,16 @@ export async function transcribeLargeAudio(
       let body: Record<string, unknown> | undefined
       for (let attempt = 0; attempt < 3; attempt++) {
         if (opts.signal?.aborted) { wav = null; return { ok: false, error: "Cancelled." } }
+        const reqAc = new AbortController()
+        const onParentAbort = () => reqAc.abort(opts.signal?.reason)
+        opts.signal?.addEventListener("abort", onParentAbort, { once: true })
+        const reqTimer = setTimeout(() => reqAc.abort(new DOMException("Timed out", "TimeoutError")), fetchTimeoutMs(30_000))
         try {
           const res = await fetch(url, {
             method: "POST",
             headers: { "content-type": "audio/wav" },
             body: wav,
-            signal: opts.signal,
+            signal: reqAc.signal,
           })
           body = await res.json().catch(() => undefined) as Record<string, unknown> | undefined
           if (res.ok) {
@@ -495,6 +500,9 @@ export async function transcribeLargeAudio(
             await new Promise(resolve => setTimeout(resolve, 1_500 * (attempt + 1)))
             continue
           }
+        } finally {
+          clearTimeout(reqTimer)
+          opts.signal?.removeEventListener("abort", onParentAbort)
         }
       }
 

@@ -6,7 +6,7 @@ import { isFlash } from "../model-sets.ts"
 import { allow } from "../models.ts"
 import { finishRepair, pendingRepair } from "../repair-ledger.ts"
 import { diagnoseRepair } from "../repair-policy.ts"
-import { forGods } from "../server-role.ts"
+import { angelHost } from "../server-role.ts"
 import { allowed } from "../servers.ts"
 import { automationPaused, get, manualOnly, save } from "../store.ts"
 import * as t3 from "../t3.ts"
@@ -85,7 +85,7 @@ export async function deliverRepair<Q extends AskEngineQuest, T extends AskEngin
         (s.rented && s.rented.state !== "awake") || slot.run.toolAsking || slot.q.wants ||
         slot.q.help?.pending?.do === "owner" || x.kind !== "asked" || x.secret || x.about !== "other" ||
         !x.atTextHash) return
-    if (target.who === "judge" ? !isFlash(run.model) || !canResumeReview(run) || !forGods(s) : !allowed(p, s)) return
+    if (target.who === "judge" ? !isFlash(run.model) || !canResumeReview(run, s) || !angelHost(p, s) : !allowed(p, s)) return
     const tier = target.who === "task" ? "party" : target.who === "check" ? "helper" : target.who
     if (!allow(p, tier, run.picked ?? run.model)) return
     if (slot.q.questions?.some(i => i.thread === run.thread && i.id !== x.id &&
@@ -140,7 +140,8 @@ export async function deliverRepair<Q extends AskEngineQuest, T extends AskEngin
         JSON.stringify({ cause: diagnosis.cause, evidence: diagnosis.evidence, action: diagnosis.action }),
         work.extra,
       ].filter(Boolean).join("\n\n")
-    }, next => complete({ started: next.started, ended: undefined, seen: next.seen, seenCount: next.seenCount }), {
+    }, next => complete({ started: next.started, ended: undefined, seen: next.seen, seenCount: next.seenCount, repairTurns: next.repairTurns }), {
+      source: target.who === "task" ? { ...target, kind: "system", question: x.id } : undefined,
       // Leave answers off. T3 refuses any tool request that appears after the probe.
       guard: async actual => {
         if (crossed || actual !== count || !eligible()) return false

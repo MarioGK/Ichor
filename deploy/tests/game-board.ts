@@ -5,7 +5,7 @@
  *    model choice + Other models, Change something, Add something, Pause, Stop, Open the quest,
  *    Thread links, Details, History, Show older)
  * 3. Dependency chains ("8 wait for Quest 11"), Today's wins (lit red), folded Older done
- * 4. Plain-word unframed developer telemetry ("agents on ... servers", "usually ... min", "first try")
+ * 4. Plain-word unframed developer telemetry (capacity delays, "usually ... min", "first try")
  * 5. Suggestion rows (model, servers, wish, offline, done, declined) & Open notes
  * 6. Real Chromium browser tests across 360, 390, 1440 px, dark & light themes:
  *    - zero horizontal overflow, >= 16px inputs, >= 44px phone tap targets
@@ -31,6 +31,7 @@ import {
   angelWords,
   buildChainGroups,
   computeBoardTelemetry,
+  importantQuests,
   QuestCardView,
   QuestsView,
   SuggestionCardView,
@@ -77,7 +78,46 @@ const sampleServers: Server[] = [
 // PART 1: PURE SSR CHECKS (every state, actions, guest, chains, telemetry, suggestions)
 // ==========================================================================
 
-for (const q of quests) {
+// For comparison, copy this harness into each checkout and use a separate
+// ICHOR_BOARD_SHOTS directory with --capacity-shots. Normal runs always assert.
+const captureOnly = process.argv.includes("--capacity-shots")
+const warning = "Work is waiting for server capacity"
+const sizes = [[360, 800, true], [390, 844, true], [1440, 900, false]] as const
+const modes = ["idle", "busy", "capacity", "cleared", "quiet", "blocked"] as const
+
+function capacityFixture(mode: typeof modes[number]) {
+  const offline: Server = {
+    id: "moss-box", ssh: "moss-box.internal", on: true,
+    load: { at: NOW, online: false, cores: 8, load1: 7.1, freeGb: 0, totalGb: 32, diskGb: 160, turns: 0, error: "SSH connection timed out" },
+  }
+  const idle = mode === "idle"
+  const servers: Server[] = mode === "quiet" ? [offline] : [
+    ...sampleServers.map(s => ({ ...s, load: { ...s.load!, load1: idle ? 0 : 7.8, turns: idle ? 0 : 2, freeGb: mode === "capacity" ? 0.2 : 20 } })),
+    offline,
+  ]
+  // SHORT_MEMORY from src/servers.ts and the current wait recorded by src/waits.ts.
+  const why = "The servers are short of memory. It starts as soon as some is free."
+  const at = NOW - 7 * 60_000
+  const waiting: Quest = {
+    ...byKey.planning!, leader: undefined, at: at - 60_000, why, waitSeq: 1,
+    wait: { n: 1, key: "server:full", group: "server:full", cause: "room", owner: false, at },
+    events: [{ at: at - 60_000, what: "posted" }, { at, what: "waits", cause: "room", why }],
+  }
+  const cleared: Quest = {
+    ...waiting, why: undefined, wait: undefined, leader: { ...byKey.planning!.leader!, started: NOW - 60_000 },
+    events: [...waiting.events!, { at: NOW - 60_000, what: "on" }, { at: NOW - 60_000, what: "leader", server: "north" }],
+  }
+  const qs = mode === "blocked" ? [byKey.asking!, byKey.stuck_rounds!, byKey.working_wants!]
+    : idle ? [byKey.delivered!]
+    : [byKey.working_tasks!, mode === "capacity" ? waiting : mode === "cleared" ? cleared : byKey.planning!]
+  const notes: Message[] = mode === "blocked" ? [{
+    id: "m-failed-note", project: project.id, from: "you", by: "owner",
+    text: "Retry the print layout export.", at, note: "open", state: "failed",
+  }] : []
+  return { quests: qs, tasks: tasks.filter(t => qs.some(q => q.id === t.quest)), notes, suggestions: [], servers }
+}
+
+if (!captureOnly) for (const q of quests) {
   const qTasks = tasks.filter(t => t.quest === q.id)
   const hero = q.hero ? leaderById.get(q.hero) : undefined
   const ownerStatus = say(q, qTasks, { ask: true, live: true, title: titleOf, now: NOW })
@@ -176,7 +216,7 @@ for (const q of quests) {
 }
 
 // Verify state-specific actions + green proof attribute
-{
+if (!captureOnly) {
   const renderCard = (key: string, over: { project?: Project; usualMap?: typeof usualAll; hideBuilt?: boolean } = {}) => {
     const q = byKey[key]!
     return renderToStaticMarkup(createElement(QuestCardView, {
@@ -204,6 +244,19 @@ for (const q of quests) {
   const askNoUsualEta = askNoUsual.match(/<div class="eta-line"[\s\S]*?<\/div>/)?.[0] ?? ""
   need(askNoUsualEta.includes("Too early to say"), "asking: empty usualMap must show Too early to say")
   need(!askNoUsualEta.includes("%"), "asking: empty usualMap must not invent percentages")
+
+  // Delivered quests inform the estimate without taking a slot in Important quests.
+  const working = byKey.working_tasks!
+  const history = quests.filter(q => q.state === "delivered")
+  const board = [...history, working]
+  const expected = eta(working, tasks, usual(board, tasks, project.id), { now: NOW, live: !!project.live })
+  const entries = importantQuests(project, board, tasks, NOW)
+  need(entries.length === 1 && entries[0]?.id === working.id, "Only the open quest belongs in Priorities")
+  need(expected?.short && entries[0].statusText.endsWith(expected.short),
+    `Priorities should show the board estimate ${expected?.short}, got ${entries[0].statusText}`)
+  const foreignHistory = history.map(q => ({ ...q, project: "elsewhere" }))
+  need(!importantQuests(project, [...foreignHistory, working], tasks, NOW)[0]?.eta?.known, "Priorities used another workspace's history")
+  need(!importantQuests({ ...project, archived: NOW }, board, tasks, NOW)[0]?.eta, "Archived priorities must hide estimates")
 
   const pushLive = renderCard("push_ask")
   need(
@@ -238,7 +291,7 @@ for (const q of quests) {
 }
 
 // Verify chains, plain-word developer telemetry, Today's wins, Older done fold, Suggestions & Guest board
-{
+if (!captureOnly) {
   const chainedQuests: Quest[] = Array.from({ length: 8 }, (_, i) => ({
     id: `q-ch-${i}`,
     n: 100 + i,
@@ -282,7 +335,7 @@ for (const q of quests) {
     now: NOW,
   })
   const telemText = telem.items.map(i => i.text).join(" | ")
-  need(telemText.includes("agents on") && telemText.includes("first try") && telemText.includes("usually "),
+  need(!telemText.includes("agents on") && telemText.includes("first try") && telemText.includes("usually "),
     `Expected plain-word developer telemetry, got: ${telemText}`)
   need(!telemText.includes("srv") && !telemText.includes("MEDIAN") && !telemText.includes("1ST TRY"),
     `Telemetry must use plain words, not jargon: ${telemText}`)
@@ -398,155 +451,79 @@ for (const q of quests) {
   need(emptyHtml.includes("The board is empty") && emptyHtml.includes(">History<"), "empty board missing empty state or History")
 }
 
-  // Focused offline-warning regression: offline workers must stay out of issues and load telemetry.
-  {
-    const onlineServer = (id: string, load1: number, cores = 8): Server => ({
-      id,
-      ssh: null,
-      on: true,
-      load: { at: NOW, online: true, cores, load1, freeGb: 16, totalGb: 32, diskGb: 160, turns: 1 },
+if (!captureOnly) {
+  const telemetryWith = (boardQuests: readonly Quest[], boardServers: readonly Server[], notes: readonly Message[] = []) => {
+    const tasksByQ = new Map<string, Task[]>()
+    for (const t of tasks) {
+      if (!boardQuests.some(q => q.id === t.quest)) continue
+      const arr = tasksByQ.get(t.quest) ?? []
+      arr.push(t)
+      tasksByQ.set(t.quest, arr)
+    }
+    return computeBoardTelemetry({
+      quests: boardQuests,
+      tasksByQuest: tasksByQ,
+      servers: boardServers,
+      project,
+      notes,
+      now: NOW,
     })
-    const offlineServer = (id: string, error = "SSH connection timed out"): Server => ({
-      id,
-      ssh: `${id}.internal`,
-      on: true,
-      load: { at: NOW, online: false, cores: 8, load1: 7.1, freeGb: 0, totalGb: 32, diskGb: 160, turns: 0, error },
-    })
-    const quietQuests = [byKey.asking!, byKey.working_tasks!, byKey.delivered!]
-    const issueQuests = [byKey.asking!, byKey.stuck_rounds!, byKey.working_wants!]
-    const failedNote: Message = {
-      id: "m-failed-regression",
-      project: project.id,
-      from: "you",
-      by: "owner",
-      text: "Retry the print layout export.",
-      at: NOW - 5 * 60_000,
-      note: "open",
-      state: "failed",
-    }
-    const telemetryWith = (boardQuests: readonly Quest[], boardServers: readonly Server[], notes: readonly Message[] = []) => {
-      const tasksByQ = new Map<string, Task[]>()
-      for (const t of tasks) {
-        if (!boardQuests.some(q => q.id === t.quest)) continue
-        const arr = tasksByQ.get(t.quest) ?? []
-        arr.push(t)
-        tasksByQ.set(t.quest, arr)
-      }
-      return computeBoardTelemetry({
-        quests: boardQuests,
-        tasksByQuest: tasksByQ,
-        servers: boardServers,
-        project,
-        notes,
-        agents: [],
-        runningQuests: [],
-        now: NOW,
-      })
-    }
-    const renderBoard = (boardQuests: readonly Quest[], boardServers: readonly Server[], notes: readonly Message[] = []) =>
-      renderToStaticMarkup(createElement(QuestsView, {
-        quests: [...boardQuests],
-        tasks: tasks.filter(t => boardQuests.some(q => q.id === t.quest)),
-        leaders,
-        servers: [...boardServers],
-        project,
-        notes: [...notes],
-        suggestions: [],
-        chosen: "",
-        guest: false,
-        now: NOW,
-        onHistory: () => {},
-        tell: noopTell,
-      }))
-    const loadItem = (telem: ReturnType<typeof computeBoardTelemetry>) => {
-      const item = telem.items.find(i => i.key === "load")
-      need(item, "load telemetry item missing")
-      return item
-    }
-    const loadButton = (html: string) => html.match(/<button[^>]*data-telem="load"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? ""
-    const issueKeys = (telem: ReturnType<typeof computeBoardTelemetry>) => Object.keys(telem.issues).sort().join(",")
-
-    // 1. Offline-only: zero issues, empty summary, neutral load, no offline names/errors in the rendered board.
-    const offlineTelem = telemetryWith(quietQuests, [offlineServer("moss-box")])
-    need(offlineTelem.issues.total === 0 && offlineTelem.issues.stuck === 0 && offlineTelem.issues.modelLimits === 0 && offlineTelem.issues.failedNotes === 0,
-      `offline-only must produce zero issues: ${JSON.stringify(offlineTelem.issues)}`)
-    need(offlineTelem.issues.summary === "", `offline-only issue summary must be empty, got "${offlineTelem.issues.summary}"`)
-    need(!("offlineServers" in offlineTelem.issues) && issueKeys(offlineTelem) === "failedNotes,modelLimits,stuck,summary,total",
-      `offlineServers must be removed from issues: ${issueKeys(offlineTelem)}`)
-    const offlineLoad = loadItem(offlineTelem)
-    need(offlineLoad.text === "no servers" && offlineLoad.tip === "No servers reported." && offlineLoad.tone === "calm",
-      `offline-only load must be neutral, got ${JSON.stringify(offlineLoad)}`)
-    need(!offlineLoad.tip.includes("moss-box") && !/offline/i.test(offlineLoad.tip), `offline-only tooltip leaked offline details: ${offlineLoad.tip}`)
-    const offlineHtml = renderBoard(quietQuests, [offlineServer("moss-box")])
-    need(!offlineHtml.includes("gb-alert-inline"), "offline-only board must render no inline issue alert")
-    const offlineLoadButton = loadButton(offlineHtml)
-    need(offlineLoadButton.includes(">no servers<") && offlineLoadButton.includes('data-tone="calm"') && !/offline/i.test(offlineLoadButton),
-      `offline-only board load must show neutral no servers: ${offlineLoadButton}`)
-    need(!offlineHtml.includes("moss-box") && !offlineHtml.includes("SSH connection timed out") && !offlineHtml.includes("server offline"),
-      "offline-only rendered board must not include offline names, errors or counts")
-
-    // 2. Mixed online and offline: keep weighted online load and tooltip, exclude offline details and issue warnings.
-    const mixedTelem = telemetryWith(quietQuests, [
-      onlineServer("north", 1.6, 8),
-      onlineServer("south", 8.8, 16),
-      offlineServer("moss-box"),
-    ])
-    need(mixedTelem.issues.total === 0 && mixedTelem.issues.summary === "", `mixed healthy board must have no issues: ${JSON.stringify(mixedTelem.issues)}`)
-    const mixedLoad = loadItem(mixedTelem)
-    need(mixedLoad.text === "load 43%" && mixedLoad.tone === "calm", `mixed load must keep weighted online load: ${JSON.stringify(mixedLoad)}`)
-    need(mixedLoad.tip.includes("north: 20%") && mixedLoad.tip.includes("south: 55%") && !mixedLoad.tip.includes("moss-box") && !mixedLoad.tip.includes("SSH connection timed out") && !/offline/i.test(mixedLoad.tip),
-      `mixed tooltip must keep online servers and omit offline workers: ${mixedLoad.tip}`)
-    const mixedHtml = renderBoard(quietQuests, [
-      onlineServer("north", 1.6, 8),
-      onlineServer("south", 8.8, 16),
-      offlineServer("moss-box"),
-    ])
-    need(!mixedHtml.includes("gb-alert-inline"), "mixed healthy board must render no inline issue alert")
-    const mixedLoadButton = loadButton(mixedHtml)
-    need(mixedLoadButton.includes(">load 43%<") && mixedLoadButton.includes('data-tone="calm"'), `mixed board load missing weighted online text: ${mixedLoadButton}`)
-    need(!mixedHtml.includes("moss-box") && !mixedHtml.includes("SSH connection timed out") && !mixedHtml.includes("server offline"),
-      "mixed rendered board must exclude offline workers")
-
-    // Enabled workers without readings remain eligible, with calm load and the enabled tooltip.
-    const enabledTelem = telemetryWith(quietQuests, [{ id: "north", ssh: null, on: true }, offlineServer("moss-box")])
-    const enabledLoad = loadItem(enabledTelem)
-    need(enabledLoad.text === "1 servers up" && enabledLoad.tip === "north: enabled" && enabledLoad.tone === "calm",
-      `enabled worker without readings must remain: ${JSON.stringify(enabledLoad)}`)
-
-    // 3. High online load: warning stays from online load at 85% even with offline workers, without offline details.
-    const highTelem = telemetryWith(quietQuests, [onlineServer("north", 6.8, 8), offlineServer("moss-box")])
-    need(highTelem.issues.total === 0 && highTelem.issues.summary === "", `high load alone must not create quest issues: ${JSON.stringify(highTelem.issues)}`)
-    const highLoad = loadItem(highTelem)
-    need(highLoad.text === "load 85%" && highLoad.tone === "bad", `85% online load must warn: ${JSON.stringify(highLoad)}`)
-    need(highLoad.tip.includes("north: 85%") && !highLoad.tip.includes("moss-box") && !highLoad.tip.includes("SSH connection timed out") && !/offline/i.test(highLoad.tip),
-      `high-load tooltip must keep online load and omit offline workers: ${highLoad.tip}`)
-    const highHtml = renderBoard(quietQuests, [onlineServer("north", 6.8, 8), offlineServer("moss-box")])
-    need(!highHtml.includes("gb-alert-inline"), "high load alone must render no inline issue alert")
-    const highLoadButton = loadButton(highHtml)
-    need(highLoadButton.includes(">load 85%<") && highLoadButton.includes('data-tone="bad"'), `high board load missing warning tone: ${highLoadButton}`)
-    need(!highHtml.includes("moss-box") && !highHtml.includes("SSH connection timed out"), "high-load rendered board must not include offline workers")
-
-    // 4. Genuine quest issues beside offline workers retain exact counts, summary and issue action.
-    const issueTelem = telemetryWith(issueQuests, [onlineServer("north", 2.4, 8), offlineServer("moss-box")], [failedNote])
-    need(issueTelem.issues.stuck === 1 && issueTelem.issues.modelLimits === 1 && issueTelem.issues.failedNotes === 1 && issueTelem.issues.total === 3,
-      `genuine issue counts must stay exact: ${JSON.stringify(issueTelem.issues)}`)
-    need(issueTelem.issues.summary === "1 stuck, 1 at model limit, 1 note unanswered",
-      `genuine issue summary must exclude servers: "${issueTelem.issues.summary}"`)
-    need(!("offlineServers" in issueTelem.issues) && issueKeys(issueTelem) === "failedNotes,modelLimits,stuck,summary,total",
-      `genuine issues must not regain offlineServers: ${issueKeys(issueTelem)}`)
-    const issueLoad = loadItem(issueTelem)
-    need(issueLoad.text === "load 30%" && issueLoad.tone === "calm", `issue board load must still ignore offline workers: ${JSON.stringify(issueLoad)}`)
-    const issueHtml = renderBoard(issueQuests, [onlineServer("north", 2.4, 8), offlineServer("moss-box")], [failedNote])
-    const issueAlert = issueHtml.match(/<button[^>]*class="gb-alert-inline"[^>]*>[\s\S]*?<span>([\s\S]*?)<\/span>/)?.[1] ?? ""
-    need(issueAlert === "1 stuck, 1 at model limit, 1 note unanswered", `rendered issue action missing exact summary: "${issueAlert}"`)
-    need(!issueHtml.includes("server offline") && !issueHtml.includes("moss-box") && !issueHtml.includes("SSH connection timed out"),
-      "genuine issue board must not show offline server details")
-    need(hasText(issueHtml, "Retry the print layout export."), "failed note must remain visible on the board")
-    const issueLoadButton = loadButton(issueHtml)
-    need(issueLoadButton.includes(">load 30%<") && issueLoadButton.includes('data-tone="calm"'), `issue board load must only show online load: ${issueLoadButton}`)
   }
+  const renderBoard = (boardQuests: readonly Quest[], boardServers: readonly Server[], notes: readonly Message[] = []) =>
+    renderToStaticMarkup(createElement(QuestsView, {
+      quests: [...boardQuests],
+      tasks: tasks.filter(t => boardQuests.some(q => q.id === t.quest)),
+      leaders,
+      servers: [...boardServers],
+      project,
+      notes: [...notes],
+      suggestions: [],
+      chosen: "",
+      guest: false,
+      now: NOW,
+      onHistory: () => {},
+      tell: noopTell,
+    }))
+  const issueKeys = (telem: ReturnType<typeof computeBoardTelemetry>) => Object.keys(telem.issues).sort().join(",")
 
-console.log("SSR checks passed (all states, guest redaction, chains, today wins, plain telemetry, art, suggestions).")
+  for (const mode of modes) {
+    const { quests, servers, notes } = capacityFixture(mode)
+    const telemetry = telemetryWith(quests, servers, notes)
+    const html = renderBoard(quests, servers, notes)
+    const expected = mode === "capacity" ? 1 : 0
+    const alerts = telemetry.items.filter(i => i.key === "capacity")
+    need(alerts.length === expected && countMatches(html, /data-telem="capacity"/g) === expected,
+      mode + ": unexpected capacity warning count")
+    if (expected) need(alerts[0]?.text === warning && alerts[0].tone === "bad", "missing capacity warning text or tone")
+    need(!telemetry.items.some(i => i.key === "load" || /agents? on (north|south|[0-9])|no servers|servers up|GB free|north:|south:|moss-box|SSH connection timed out/i.test(i.text + " " + i.tip)),
+      mode + ": routine machine details in telemetry")
+    need(!/data-telem="load"|moss-box|SSH connection timed out|server offline/i.test(html), mode + ": server details on board")
+    if (mode !== "blocked") {
+      const issues = telemetry.issues
+      need(!issues.total && !issues.stuck && !issues.modelLimits && !issues.failedNotes && issues.summary === "" &&
+        issueKeys(telemetry) === "failedNotes,modelLimits,stuck,summary,total" && !html.includes("gb-alert-inline"),
+        mode + ": unexpected quest issues " + JSON.stringify(issues))
+    }
+  }
+  const unread = telemetryWith([byKey.posted!], [{ id: "north", ssh: null, on: true }])
+  need(!unread.items.some(i => i.key === "load" || i.key === "capacity"), "missing readings must stay quiet")
+
+  const { quests: issueQuests, servers, notes } = capacityFixture("blocked")
+  const issueTelem = telemetryWith(issueQuests, servers, notes)
+  need(issueTelem.issues.stuck === 1 && issueTelem.issues.modelLimits === 1 && issueTelem.issues.failedNotes === 1 && issueTelem.issues.total === 3,
+    `genuine issue counts must stay exact: ${JSON.stringify(issueTelem.issues)}`)
+  need(issueTelem.issues.summary === "1 stuck, 1 at model limit, 1 note unanswered",
+    `genuine issue summary must exclude servers: "${issueTelem.issues.summary}"`)
+  need(!("offlineServers" in issueTelem.issues) && issueKeys(issueTelem) === "failedNotes,modelLimits,stuck,summary,total",
+    `genuine issues must not regain offlineServers: ${issueKeys(issueTelem)}`)
+  const issueHtml = renderBoard(issueQuests, servers, notes)
+  const issueAlert = issueHtml.match(/<button[^>]*class="gb-alert-inline"[^>]*>[\s\S]*?<span>([\s\S]*?)<\/span>/)?.[1] ?? ""
+  need(issueAlert === "1 stuck, 1 at model limit, 1 note unanswered", `rendered issue action missing exact summary: "${issueAlert}"`)
+  need(!issueHtml.includes("server offline") && !issueHtml.includes("moss-box") && !issueHtml.includes("SSH connection timed out"),
+    "genuine issue board must not show offline server details")
+  need(hasText(issueHtml, "Retry the print layout export."), "failed note must remain visible on the board")
+  console.log("SSR checks passed (all states, guest redaction, chains, today wins, capacity, art, suggestions).")
+}
 
 // ==========================================================================
 // PART 2: REAL HEADLESS CHROMIUM TESTS
@@ -554,12 +531,14 @@ console.log("SSR checks passed (all states, guest redaction, chains, today wins,
 
 const chromeBin = findChromium()
 if (!chromeBin) {
+  need(!captureOnly, "Chromium required for capacity screenshots")
   console.log("Chromium not installed; skipping browser checks in game-board.ts.")
   process.exit(0)
 }
 
 const REPO = resolve(import.meta.dir, "../..")
 const SHOTS_DIR = process.env.ICHOR_BOARD_SHOTS?.trim()
+if (captureOnly) need(SHOTS_DIR, "--capacity-shots requires ICHOR_BOARD_SHOTS")
 if (SHOTS_DIR) mkdirSync(SHOTS_DIR, { recursive: true })
 
 const tmp = mkdtempSync("/tmp/ichor-game-board-")
@@ -683,45 +662,16 @@ function makeRealTodayDataset() {
   }
 }
 
-function makeDataset(mode: "small" | "busy60" | "today" | "empty" | "quiet" | "blocked") {
+const capacityFixtures = ${JSON.stringify(Object.fromEntries(modes.map(mode => [mode, capacityFixture(mode)])))}
+type Mode = "small" | "busy60" | "today" | "empty" | "filters" | keyof typeof capacityFixtures
+function makeDataset(mode: Mode) {
   const defaultServers = [
     { id: "north", ssh: null, on: true, load: { at: NOW, online: true, cores: 8, load1: 2.2, freeGb: 19, totalGb: 32, diskGb: 160, turns: 3 } },
     { id: "south", ssh: "south.internal", on: true, load: { at: NOW, online: true, cores: 8, load1: 1.5, freeGb: 24, totalGb: 32, diskGb: 210, turns: 2 } },
   ]
   if (mode === "today") return makeRealTodayDataset()
   if (mode === "empty") return { quests: [], tasks: [], notes: [], suggestions: [], servers: defaultServers }
-  if (mode === "quiet") {
-    const qs = [
-      byKey.asking!,
-      byKey.working_tasks!,
-      { ...byKey.delivered!, id: "q-quiet-done", n: 91, title: "Quiet reading list", at: NOW - 50 * M, ended: NOW - 18 * M, events: undefined },
-    ]
-    const ids = new Set(qs.map(q => q.id))
-    return {
-      quests: qs,
-      tasks: baseTasks.filter(t => ids.has(t.quest)),
-      notes: [],
-      suggestions: [],
-      servers: [
-        { id: "moss-box", ssh: "moss-box.internal", on: true, load: { at: NOW, online: false, cores: 8, load1: 6.9, freeGb: 2, totalGb: 32, diskGb: 160, turns: 0, error: "SSH connection timed out" } },
-      ],
-    }
-  }
-  if (mode === "blocked") {
-    const qs = [byKey.asking!, byKey.stuck_rounds!, byKey.working_wants!]
-    const ids = new Set(qs.map(q => q.id))
-    const failed = { id: "m-failed-note", project: project.id, from: "you" as const, by: "owner", text: "Retry the print layout export.", at: NOW - 7 * M, note: "open" as const, state: "failed" as const }
-    return {
-      quests: qs,
-      tasks: baseTasks.filter(t => ids.has(t.quest)),
-      notes: [failed],
-      suggestions: [],
-      servers: [
-        { id: "north", ssh: null, on: true, load: { at: NOW, online: true, cores: 8, load1: 2.4, freeGb: 20, totalGb: 32, diskGb: 180, turns: 4 } },
-        { id: "moss-box", ssh: "moss-box.internal", on: true, load: { at: NOW, online: false, cores: 8, load1: 7.1, freeGb: 0, totalGb: 32, diskGb: 160, turns: 0, error: "SSH connection timed out" } },
-      ],
-    }
-  }
+  if (mode in capacityFixtures) return capacityFixtures[mode]
   if (mode === "small") {
     const qs = [
       byKey.asking!,
@@ -731,7 +681,7 @@ function makeDataset(mode: "small" | "busy60" | "today" | "empty" | "quiet" | "b
     const ids = new Set(qs.map(q => q.id))
     return { quests: qs, tasks: baseTasks.filter(t => ids.has(t.quest)), notes: [], suggestions: [], servers: defaultServers }
   }
-  // busy60: 2 needs-you quests + 1 suggestion (= 3 needing owner) + 5 running + 10 chained + 3 other waits + 3 today wins + 37 older done
+  // busy60: 2 needs-you quests + 1 separate suggestion + 5 running + 10 chained + 3 other waits + 3 today wins + 37 older done
   const openPick = [
     byKey.asking!,
     byKey.push_ask!,
@@ -814,11 +764,15 @@ function makeDataset(mode: "small" | "busy60" | "today" | "empty" | "quiet" | "b
       },
     },
   ]
+  if (mode === "filters") {
+    const qs = [byKey.asking!, byKey.working_tasks!, { ...byKey.posted!, title: "Marigold bookmarks" }, todayWins[0]!]
+    return { quests: qs, tasks: baseTasks.filter(t => qs.some(q => q.id === t.quest)), notes: [], suggestions, servers: defaultServers }
+  }
   return { quests: allQ, tasks: baseTasks, notes, suggestions, servers: defaultServers }
 }
 
 function Harness() {
-  const [mode, setMode] = useState<"small" | "busy60" | "today" | "empty" | "quiet" | "blocked">("busy60")
+  const [mode, setMode] = useState<Mode>("busy60")
   const [guest, setGuest] = useState(false)
   const [data, setData] = useState(() => makeDataset("busy60"))
   const [opened, setOpened] = useState<string[]>([])
@@ -826,7 +780,7 @@ function Harness() {
 
   useEffect(() => {
     ;(window as any).__boardTest = {
-      setMode: (m: "small" | "busy60" | "today" | "empty" | "quiet" | "blocked", asGuest = false) => {
+      setMode: (m: Mode, asGuest = false) => {
         setMode(m)
         setGuest(asGuest)
         setData(makeDataset(m))
@@ -858,7 +812,7 @@ function Harness() {
   }, [opened, orders])
 
   return (
-    <div className="gb-shell" style={{ height: "100dvh" }}>
+    <div className="gb-shell" data-fixture={mode} style={{ height: "100dvh" }}>
       <header className="gb-topbar bar-top">
         <h2 className="gb-topbar-title">{mode === "today" ? "Ichor — Quests (live today)" : "Lantern — Quests"}{guest ? " (guest)" : ""}</h2>
       </header>
@@ -869,6 +823,9 @@ function Harness() {
           leaders={leaders}
           servers={data.servers}
           project={project}
+          messages={mode === "filters" ? [
+            { id: "m-cover", project: project.id, from: "god", text: "Keep the indigo cover?", asks: true, at: NOW - M },
+          ] : undefined}
           notes={data.notes}
           suggestions={data.suggestions}
           chosen=""
@@ -926,7 +883,7 @@ async function cleanup() {
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 }
 
-try {
+async function runBrowser(chromeBin: string) {
   const profileDir = join(tmp, "chrome")
   mkdirSync(profileDir, { recursive: true })
   const isHeadlessShell = basename(chromeBin).includes("headless")
@@ -1020,6 +977,28 @@ try {
   await cdp("Page.navigate", { url: `http://127.0.0.1:${port}/` })
   await waitFor(`document.querySelector(".gb-root")`, "board root")
   await Bun.sleep(120)
+
+  const showFixture = async (mode: typeof modes[number], w: number, h: number, mobile: boolean) => {
+    await setViewport(w, h, mobile, "dark")
+    await evalPage(`window.__boardTest.setMode(${JSON.stringify(mode)}, false)`)
+    await waitFor(`document.querySelector('[data-fixture="${mode}"]')`, mode + " board")
+    await evalPage(`(() => {
+      const panel = document.querySelector(".gb-panel");
+      if (panel) panel.scrollTop = 0;
+      document.querySelector('[data-group="all"]')?.click();
+    })()`)
+    // useGlide translates the resumed quest between columns, temporarily extending scrollWidth.
+    await waitFor(`document.querySelector('[data-group="all"][aria-pressed="true"]') &&
+      [...document.querySelectorAll(".gb-deck [data-quest]")].every(row =>
+        !row.getAnimations().some(a => a.effect?.getKeyframes().some(frame => frame.translate)))`,
+      mode + " board rows settled")
+    await maybeShot(`board-${mode}-${w}.png`)
+  }
+  if (captureOnly) {
+    for (const [w, h, mobile] of sizes) for (const mode of modes) await showFixture(mode, w, h, mobile)
+    need(!pageErrors.length, pageErrors.join(" | "))
+    return
+  }
 
   // A. Check 360, 390, 1440 in dark & light:
   //    - zero horizontal overflow, >= 16px inputs, >= 44px phone targets
@@ -1141,24 +1120,9 @@ try {
     }
   }
 
-  // C2. Quiet (offline-only servers) and blocked (genuine issues beside offline workers) boards at 360, 390 and 1440 px
-  for (const [mode, w, h, mobile] of [
-    ["quiet", 360, 800, true],
-    ["quiet", 390, 844, true],
-    ["quiet", 1440, 900, false],
-    ["blocked", 360, 800, true],
-    ["blocked", 390, 844, true],
-    ["blocked", 1440, 900, false],
-  ] as const) {
-    await evalPage(`window.__boardTest.setMode(${JSON.stringify(mode)}, false)`)
-    await Bun.sleep(100)
-    await setViewport(w, h, mobile, "dark")
-    await evalPage(`(() => {
-      const panel = document.querySelector(".gb-panel");
-      if (panel) panel.scrollTop = 0;
-      document.querySelector('[data-group="all"]')?.click();
-    })()`)
-    await Bun.sleep(80)
+  // C2. Clear the wait on the same mounted board at each width.
+  for (const [w, h, mobile] of sizes) for (const mode of modes) {
+    await showFixture(mode, w, h, mobile)
     const audit = await evalPage<{
       overflow: string[]
       clipped: string[]
@@ -1166,9 +1130,9 @@ try {
       hasAlert: boolean
       alertText: string
       alertVisible: boolean
-      loadText: string
-      loadTone: string
-      loadVisible: boolean
+      capacityCount: number
+      capacityVisible: boolean
+      hasMachineStats: boolean
       hasOfflineDetails: boolean
     }>(`(() => {
       const overflow = [];
@@ -1190,8 +1154,9 @@ try {
       }
       const alert = document.querySelector(".gb-alert-inline");
       const alertRect = alert?.getBoundingClientRect();
-      const load = document.querySelector('[data-telem="load"]');
-      const loadRect = load?.getBoundingClientRect();
+      const alerts = document.querySelectorAll('[data-telem="capacity"]');
+      const capacity = alerts[0];
+      const rect = capacity?.getBoundingClientRect();
       const text = document.body.textContent || "";
       return {
         overflow,
@@ -1200,43 +1165,28 @@ try {
         hasAlert: Boolean(alert),
         alertText: alert?.textContent?.trim() ?? "",
         alertVisible: !!alertRect && alertRect.top >= 0 && alertRect.bottom <= ${h} + 2 && alertRect.left >= -1 && alertRect.right <= innerWidth + 1,
-        loadText: load?.textContent?.trim() ?? "",
-        loadTone: load?.getAttribute("data-tone") ?? "",
-        loadVisible: !!loadRect && loadRect.top >= 0 && loadRect.bottom <= ${h} + 2 && loadRect.left >= -1 && loadRect.right <= innerWidth + 1,
+        capacityCount: alerts.length,
+        capacityVisible: !!rect && rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.bottom <= ${h} + 2 &&
+          rect.left >= -1 && rect.right <= innerWidth + 1 && capacity.textContent.trim() === ${JSON.stringify(warning)},
+        hasMachineStats: !!document.querySelector('[data-telem="load"]') ||
+          /agents? on (north|south|[0-9])|no servers|servers up|load [0-9]+%/i.test(document.querySelector(".gb-dev-line")?.textContent || ""),
         hasOfflineDetails: /moss-box|SSH connection timed out|server offline|[0-9]+ offline/i.test(text),
       };
     })()`)
     const tag = `${mode} board at ${w}x${h}`
+    need(await evalPage(`!document.querySelector(".gb-summary-line, .gb-summary-row:not(:has(.gb-alert-inline))")`),
+      `${tag}: no forecast should leave only the issue action, if present`)
     need(!audit.overflow.length, `${tag}: horizontal overflow: ${audit.overflow.join(", ")}`)
     need(!audit.clipped.length, `${tag}: clipped header content: ${audit.clipped.join(", ")}`)
     need(!audit.smallTargets.length, `${tag}: phone targets < 44px: ${audit.smallTargets.join(", ")}`)
-    need(audit.loadVisible && audit.loadText, `${tag}: load telemetry must be visible`)
-    need(!audit.hasOfflineDetails, `${tag}: offline server details leaked into board text`)
-    if (mode === "quiet") {
-      need(!audit.hasAlert, `${tag}: offline-only quiet board must have no issue alert`)
-      need(audit.loadText === "no servers" && audit.loadTone === "calm", `${tag}: quiet load must be neutral, got ${audit.loadText} (${audit.loadTone})`)
-      await evalPage(`document.querySelector('[data-telem="load"]')?.focus()`)
-      let tip = ""
-      for (let i = 0; i < 20 && !tip; i++) {
-        await Bun.sleep(25)
-        tip = await evalPage<string>(`document.querySelector(".gk-tip-pop")?.textContent ?? ""`)
-      }
-      await evalPage(`document.querySelector('[data-telem="load"]')?.blur()`)
-      need(tip.includes("No servers reported.") && !tip.includes("moss-box") && !tip.includes("SSH connection timed out") && !/offline/i.test(tip),
-        `${tag}: quiet load tooltip must be neutral: ${tip}`)
+    need(!audit.hasMachineStats && !audit.hasOfflineDetails, `${tag}: machine details leaked into board`)
+    need(audit.capacityCount === (mode === "capacity" ? 1 : 0) && (mode !== "capacity" || audit.capacityVisible),
+      `${tag}: unexpected capacity warning: ${JSON.stringify(audit)}`)
+    if (mode !== "blocked") {
+      need(!audit.hasAlert, `${tag}: unexpected issue alert`)
     } else {
       need(audit.hasAlert && audit.alertVisible, `${tag}: blocked board must show visible issue alert`)
       need(audit.alertText === "1 stuck, 1 at model limit, 1 note unanswered", `${tag}: wrong issue summary: ${audit.alertText}`)
-      need(audit.loadText === "load 30%" && audit.loadTone === "calm", `${tag}: blocked board must show online load only, got ${audit.loadText} (${audit.loadTone})`)
-      await evalPage(`document.querySelector('[data-telem="load"]')?.focus()`)
-      let tip = ""
-      for (let i = 0; i < 20 && !tip; i++) {
-        await Bun.sleep(25)
-        tip = await evalPage<string>(`document.querySelector(".gk-tip-pop")?.textContent ?? ""`)
-      }
-      await evalPage(`document.querySelector('[data-telem="load"]')?.blur()`)
-      need(tip.includes("north: 30%") && !tip.includes("moss-box") && !tip.includes("SSH connection timed out") && !/offline/i.test(tip),
-        `${tag}: blocked load tooltip must keep online load only: ${tip}`)
       await evalPage(`document.querySelector(".gb-alert-inline")?.click()`)
       let pressed = false
       for (let i = 0; i < 30 && !pressed; i++) {
@@ -1268,6 +1218,75 @@ try {
     `Guest browser audit failed: ${JSON.stringify(guestAudit)}`)
   await maybeShot("after-guest-390-dark.png")
 
+  // Each filter keeps workspace totals while search and live changes narrow its rows.
+  for (const guest of [true, false]) {
+    await evalPage(`window.__boardTest.setMode("filters", ${guest})`)
+    const groups = ["all", "you", "run", "wait", "done"]
+    const labels = ["All", guest ? "For owner" : "Needs you", "Running", "Waiting", "Done"]
+    const needs = guest ? ["q-asking"] : ["q-asking", "ask:m-cover"]
+    const all = [...needs, "q-working", "q-posted", "q-today-1"]
+    const initial = [all.length, needs.length, 1, 1, 1]
+    const snapshot = `(() => {
+      const buttons = [...document.querySelectorAll(".gb-state-tabs button")];
+      return {
+        groups: buttons.map(b => b.dataset.group),
+        labels: buttons.map(b => b.firstElementChild.textContent),
+        totals: buttons.map(b => Number(b.querySelector(".gb-ftab-n")?.textContent ?? 0)),
+        active: buttons.filter(b => b.getAttribute("aria-pressed") === "true").map(b => b.dataset.group),
+        rows: [...document.querySelectorAll(".gb-deck .gb-row[data-quest], .gb-deck .gb-need-item, .gb-deck .gb-win-item")].map(r => r.dataset.quest ?? r.dataset.need).sort(),
+        suggestions: document.querySelectorAll(".gb-deck .suggest-card").length,
+        query: document.querySelector(".gb-search").value,
+        summary: !!document.querySelector(".gb-summary-line, .gb-summary-row"),
+      };
+    })()`
+    const expectBoard = async (group: string, rows: string[], totals = initial, query = "") => {
+      const expected = { groups, labels, totals, active: [group], rows: [...rows].sort(),
+        suggestions: !guest && group === "all" && !query ? 1 : 0, query, summary: false }
+      // Wait for React transitions and animated CountUp badges to settle.
+      const json = JSON.stringify(expected)
+      await waitFor(`JSON.stringify(${snapshot}) === ${JSON.stringify(json)}`, json).catch(async error => {
+        throw new Error(`${error}; actual board: ${JSON.stringify(await evalPage(snapshot))}`)
+      })
+    }
+    const select = (group: string) => evalPage(`document.querySelector('.gb-ftab[data-group="${group}"]').click()`)
+    await expectBoard("all", all)
+    await select("you")
+    await expectBoard("you", needs)
+    await select("done")
+    await expectBoard("done", ["q-today-1"])
+    await select("run")
+    await expectBoard("run", ["q-working"])
+    await select("wait")
+    await expectBoard("wait", ["q-posted"])
+    await evalPage(`(() => {
+      const input = document.querySelector(".gb-search");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "marigold");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`)
+    await expectBoard("wait", ["q-posted"], initial, "marigold")
+    const mutate = (state: string) => evalPage(`window.__boardTest.mutateQuest("q-posted", "${state}")`)
+    const running = [all.length, needs.length, 2, 0, 1]
+    await mutate("planning")
+    await expectBoard("wait", [], running, "marigold")
+    await select("run")
+    await expectBoard("run", ["q-posted"], running, "marigold")
+    await evalPage(`document.querySelector(".gb-search-clear").click()`)
+    await expectBoard("run", ["q-working", "q-posted"], running)
+    await mutate("posted")
+    await expectBoard("run", ["q-working"])
+    await select("wait")
+    await expectBoard("wait", ["q-posted"])
+    await mutate("planning")
+    await expectBoard("wait", [], running)
+    await select("done")
+    await expectBoard("done", ["q-today-1"], running)
+    await mutate("delivered")
+    const delivered = [all.length, needs.length, 1, 0, 2]
+    await expectBoard("done", ["q-today-1", "q-posted"], delivered)
+    await select("all")
+    await expectBoard("all", all, delivered)
+  }
+
   // Restore busy60 owner mode at 1440 dark
   await evalPage(`window.__boardTest.setMode("busy60", false)`)
   await setViewport(1440, 900, false, "dark")
@@ -1275,12 +1294,28 @@ try {
 
   // E. Filter by typing, state tabs, Leader select
   {
-    await evalPage(`(() => {
+    const search = (query: string) => evalPage(`(() => {
       const inp = document.querySelector(".gb-search");
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-      setter.call(inp, "chime");
+      setter.call(inp, ${JSON.stringify(query)});
       inp.dispatchEvent(new Event("input", { bubbles: true }));
     })()`)
+    await search("no-such-quest")
+    const canRecover = await evalPage<boolean>(`(() => {
+      const reset = [...document.querySelectorAll(".gb-root button")].find(b => b.textContent.includes("Show all quests"));
+      if (!reset || !document.body.innerText.includes("No quests match this filter")) return false;
+      reset.click();
+      return true;
+    })()`)
+    need(canRecover, "A hidden suggestion must not suppress the empty search message and Show all quests")
+    let restored = false
+    for (let i = 0; i < 30 && !restored; i++) {
+      await Bun.sleep(30)
+      restored = await evalPage<boolean>(`!document.querySelector(".gb-search").value && !!document.querySelector(".gb-deck .suggest-card")`)
+    }
+    need(restored, "Show all quests must clear the search and restore suggestions")
+
+    await search("chime")
     await Bun.sleep(80)
     const searchCount = await evalPage<number>(`document.querySelectorAll(".gb-deck [data-quest]:not([data-motion-caption])").length`)
     need(searchCount === 1, `Search for 'chime' expected 1 quest, got ${searchCount}`)
@@ -1392,6 +1427,10 @@ try {
   }
 
   console.log("Browser checks passed (360/390/1440 dark & light, above-the-fold, unfold-in-place, real today board, live moment, 60q @ 4x CPU).")
+}
+
+try {
+  await runBrowser(chromeBin)
 } finally {
   await cleanup()
 }

@@ -30,6 +30,7 @@ const { openNeeds, inInbox } = await import("../../src/needs.ts")
 const { parseRoute, canSee } = await import("../../src/web/routes.ts")
 const { resolveView, escapeTarget } = await import("../../src/web/workspace-view.ts")
 const { liveSnapshot } = await import("../../src/web/live.ts")
+const { hasInbox } = await import("../../src/web/decisions.ts")
 const { Menu, PhoneBar } = await import("../../src/web/game/menu.tsx")
 const { isOwner } = await import("../../src/rights.ts")
 
@@ -144,17 +145,24 @@ function navigation(live: State) {
   const route = parseRoute(owner ? "#inbox/ask-2" : "#menu")
   const menu = renderToStaticMarkup(createElement(Menu, { live, route, tasks: live.task }))
   const bar = renderToStaticMarkup(createElement(PhoneBar, {
-    live, route, tasks: live.task, project: live.project[0], view: owner ? "page" : "menu",
-    ...(owner && { onOpenInbox: () => {}, inboxActive: true, inboxCount: inbox(live).length }),
+    live, route, tasks: live.task, project: live.project.find(p => p.id === "lantern"), view: owner ? "page" : "menu",
+    onOpenInbox: hasInbox(live.me, live.project) ? () => {} : undefined, inboxActive: owner, inboxCount: inbox(live).length,
   }))
+  const buttons = bar.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? []
+  const links = buttons.map(button => button.match(/data-nav="([^"]+)"/)?.[1])
+  const expected = ["menu", "w/lantern/chat", "w/lantern/board"]
+  if (owner) expected.push("inbox")
+  check(links.join() === expected.join() && bar.includes(`data-cols="${expected.length}"`),
+    `${owner ? "Owner" : "Member"} phone tabs link to ${expected.join(", ")}`)
   if (!owner) {
-    check(!menu.includes(">Inbox<") && !bar.includes(">Inbox<") && bar.match(/<button/g)?.length === 4, "Member has four tabs and no Inbox row")
+    check(!menu.includes(">Inbox<") && !bar.includes(">Inbox<") && buttons[0]?.includes('aria-current="page"'), "Member has Gods selected and no Inbox row")
     return
   }
   const label = 'aria-label="4 need you">4<'
   const inboxButton = menu.match(/<button\b[^>]*\bdata-nav="inbox"[^>]*>[\s\S]*?<\/button>/)?.[0]
   check(inboxButton?.includes("mn-inbox") && inboxButton.includes('aria-current="page"') && inboxButton.includes(label), "Desktop highlights Inbox with four waiting items")
-  check(bar.match(/<button/g)?.length === 5 && bar.includes(">Inbox<") && bar.includes(label), "Phone has five tabs and counts four waiting items")
+  const phoneInbox = buttons[3]
+  check(phoneInbox?.includes(">Inbox<") && phoneInbox.includes('aria-current="page"') && phoneInbox.includes(label), "Owner phone highlights Inbox with four waiting items")
   check(bar.match(/aria-current="page"/g)?.length === 1 && bar.match(/mn-ptab-badge/g)?.length === 1, "Only Inbox is current and no waiting item counts twice")
   const plans = live.quest.map(q => ({ ...q, id: "plan-" + q.id, questions: undefined, state: "asking" as const }))
   const mixed = renderToStaticMarkup(createElement(PhoneBar, {
@@ -215,4 +223,4 @@ try {
 } finally {
   await ts.close()
 }
-if (checks < 23) throw new Error("Incomplete Inbox trial: " + checks)
+if (checks < 25) throw new Error("Incomplete Inbox trial: " + checks)

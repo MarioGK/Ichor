@@ -32,7 +32,7 @@ import { PhoneLifecycle, terminate, withPhoneLifecycle } from "./phone-lifecycle
 import { auditMachineGroups, auditServers, betaCgroup, missingServerChecks, type ServerCheck } from "./phone-servers.ts"
 import { measureSheet, type SheetLayout } from "./phone-sheet-layout.ts"
 import { keyboardChecks } from "./phone-transitions.ts"
-import { findWebKit } from "./phone-webkit.ts"
+import { findWebKit, webKitEnv } from "./phone-webkit.ts"
 import { freePort } from "./side.ts"
 
 export const REPO = resolve(import.meta.dir, "..")
@@ -415,7 +415,7 @@ export function buildAuditScript(opts: {
     const tabbar = document.querySelector(".tabbar");
     const tabbarRect = tabbar && getComputedStyle(tabbar).display !== "none" ? tabbar.getBoundingClientRect() : null;
 
-    const checkHit = (el, label) => {
+    const checkHit = (el, label, retryChat = true) => {
       if (modalOpen && modalRoot && !modalRoot.contains(el)) return;
       const r = el.getBoundingClientRect();
       if (r.width < 1 || r.height < 1) return;
@@ -438,6 +438,12 @@ export function buildAuditScript(opts: {
         // Allow label <-> input pairing.
         const lbl = el.closest("label");
         if (lbl && lbl.contains(hit)) return;
+        // Both center and end alignment can put a chat action under the
+        // floating jump button. Recheck once at the top of the scrollport.
+        if (retryChat && el.closest(".chat") && hit.closest(".fresh-controls")) {
+          el.scrollIntoView({ block: "start", inline: "nearest" });
+          return checkHit(el, label, false);
+        }
         add("covered", label + " covered at center by " + describeEl(hit));
       }
     };
@@ -452,7 +458,9 @@ export function buildAuditScript(opts: {
           const cx0 = Math.min(vw - 1, Math.max(1, r0.left + r0.width / 2));
           const cy0 = Math.min(vh - 1, Math.max(1, r0.top + r0.height / 2));
           const hit0 = document.elementFromPoint(cx0, cy0);
-          if (!hit0 || hit0 === el || el.contains(hit0) || hit0.contains(el) || (el.closest("label") && el.closest("label").contains(hit0))) {
+          // A control clipped by a nested scroller can still have screen
+          // coordinates inside the viewport. An ancestor hit needs a scroll.
+          if (hit0 && (el.contains(hit0) || el.closest("label")?.contains(hit0))) {
             continue;
           }
         }
@@ -796,6 +804,7 @@ function buildKeyboardCheckScript(idx: number, remH: number, width: number): str
 
 export type PageHandle = {
   engine: "chromium" | "webkit"
+  touchTap?(x: number, y: number): Promise<void>
   desktopPage?: () => Promise<PageHandle>
   setCookie(name: string, value: string, url: string): Promise<void>
   clearCookies(): Promise<void>
@@ -942,6 +951,10 @@ export class ChromiumBrowser {
 
     return {
       engine: "chromium",
+      async touchTap(x, y) {
+        await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+        await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      },
       async setCookie(name, value, url) {
         await cdp("Network.setCookie", { name, value, url, path: "/", httpOnly: true, sameSite: "Lax" })
       },
@@ -1020,7 +1033,7 @@ export class WebKitBrowser {
   private initializing = new Map<string, Promise<Error | undefined>>()
   private pageErrors = new Map<string, string[]>()
   private pageIgnoreHttp = new Map<string, boolean>()
-  private pagePrefs = new Map<string, { width: number; height: number; theme: "dark" | "light" }>()
+  private pagePrefs = new Map<string, { width: number; height: number; mobile: boolean; theme: "dark" | "light" }>()
 
   private constructor(proc: ChildProcess, private stop: () => Promise<void>) {
     this.writer = proc.stdio[3] as NodeJS.WritableStream
@@ -1090,7 +1103,7 @@ export class WebKitBrowser {
   }
 
   private async initTarget(pageProxyId: string, targetId: string, paused: boolean) {
-    const prefs = this.pagePrefs.get(pageProxyId) ?? { theme: "dark" }
+    const prefs = this.pagePrefs.get(pageProxyId) ?? { theme: "dark", mobile: true }
     try {
       await this.sendToTargetId(pageProxyId, targetId, "Page.enable")
       // Only Page.enable must precede Runtime. Queue the independent commands
@@ -1100,7 +1113,7 @@ export class WebKitBrowser {
         send("Runtime.enable"),
         send("Console.enable"),
         send("Page.setBootstrapScript", { source: BOOTSTRAP_SCRIPT }),
-        send("Page.setTouchEmulationEnabled", { enabled: true }),
+        send("Page.setTouchEmulationEnabled", { enabled: prefs.mobile }),
         send("Page.overrideUserPreference", {
           name: "PrefersColorScheme",
           value: prefs.theme === "light" ? "Light" : "Dark",
@@ -1114,23 +1127,7 @@ export class WebKitBrowser {
 
   static async launch(webkitBin: string, life = new PhoneLifecycle()): Promise<WebKitBrowser> {
     life.check()
-    const env: NodeJS.ProcessEnv = { ...process.env }
-    // Under stripped test environments (e.g. deploy/tests.ts on NixOS), WPE WebKit needs Mesa's EGL vendor JSON.
-    if (!env.__EGL_VENDOR_LIBRARY_FILENAMES) {
-      const eglCandidates = ["/run/opengl-driver/share/glvnd/egl_vendor.d/50_mesa.json"]
-      if (existsSync("/nix/store")) {
-        try {
-          for (const e of readdirSync("/nix/store")) {
-            if (e.includes("-mesa-")) {
-              const p = join("/nix/store", e, "share/glvnd/egl_vendor.d/50_mesa.json")
-              if (existsSync(p)) { eglCandidates.push(p); break }
-            }
-          }
-        } catch {}
-      }
-      const found = eglCandidates.find(p => existsSync(p))
-      if (found) env.__EGL_VENDOR_LIBRARY_FILENAMES = found
-    }
+    const env = webKitEnv(webkitBin)
     // Nix puts playbin and wavparse outside GStreamer's core plugin directory.
     if (webkitBin.startsWith("/nix/store/") && !env.GST_PLUGIN_PATH_1_0 && !env.GST_PLUGIN_PATH) {
       const plugins = readdirSync("/nix/store")
@@ -1158,18 +1155,11 @@ export class WebKitBrowser {
     })
     try {
       const b = new WebKitBrowser(proc, stop)
-      let timer: ReturnType<typeof setTimeout> | undefined
-      try {
-        await Promise.race([
-          b.send("Playwright.enable"),
-          exited.then(() => { throw new Error("WebKit exited during startup") }),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error("WebKit startup timeout")), 15_000)
-          }),
-        ])
-      } finally {
-        clearTimeout(timer)
-      }
+      // send already bounds the inspector handshake by WEBKIT_TIMEOUT, including cold starts.
+      await Promise.race([
+        b.send("Playwright.enable"),
+        exited.then(() => { throw new Error("WebKit exited during startup") }),
+      ])
       return b
     } catch (error) {
       await stop()
@@ -1249,7 +1239,7 @@ export class WebKitBrowser {
     return result
   }
 
-  async newPage(opts: { ignoreHttpErrors?: boolean } = {}): Promise<PageHandle> {
+  async newPage(opts: { ignoreHttpErrors?: boolean; active?: boolean } = {}): Promise<PageHandle> {
     // Only retry an unused blank page. Never replay navigation or an audit action.
     try {
       return await this.openPage(opts)
@@ -1260,14 +1250,14 @@ export class WebKitBrowser {
     }
   }
 
-  private async openPage(opts: { ignoreHttpErrors?: boolean }): Promise<PageHandle> {
+  private async openPage(opts: { ignoreHttpErrors?: boolean; active?: boolean }): Promise<PageHandle> {
     const { browserContextId } = await this.send<{ browserContextId: string }>("Playwright.createContext", {})
     const discard = () => this.send("Playwright.deleteContext", { browserContextId }).catch(() => {})
     const { pageProxyId } = await this.send<{ pageProxyId: string }>("Playwright.createPage", { browserContextId })
       .catch(async error => { await discard(); throw error })
     this.pageErrors.set(pageProxyId, [])
     this.pageIgnoreHttp.set(pageProxyId, !!opts.ignoreHttpErrors)
-    this.pagePrefs.set(pageProxyId, { width: 390, height: 664, theme: "dark" })
+    this.pagePrefs.set(pageProxyId, { width: 390, height: 664, mobile: true, theme: "dark" })
 
     const close = async () => {
       this.pageErrors.delete(pageProxyId)
@@ -1278,6 +1268,7 @@ export class WebKitBrowser {
       await discard()
     }
     try {
+      if (opts.active) await this.send("Emulation.setActiveAndFocused", { active: true }, { pageProxyId })
       await this.sendTarget(pageProxyId, "Runtime.evaluate", { expression: "1", returnByValue: true })
     } catch (error) {
       await close()
@@ -1318,6 +1309,9 @@ export class WebKitBrowser {
     return {
       engine: "webkit",
       desktopPage: () => self.newPage(),
+      async touchTap(x, y) {
+        await self.send("Input.dispatchTapEvent", { x, y, modifiers: 0 }, { pageProxyId })
+      },
       async setCookie(name, value, url) {
         const u = new URL(url)
         await self.send("Playwright.setCookies", {
@@ -1344,7 +1338,7 @@ export class WebKitBrowser {
       },
       async setViewport(width, height, theme, _safeArea, mobile = true) {
         const previous = self.pagePrefs.get(pageProxyId)
-        self.pagePrefs.set(pageProxyId, { width, height, theme })
+        self.pagePrefs.set(pageProxyId, { width, height, mobile, theme })
         const resize = (w: number, fixedLayout = mobile) => self.send("Emulation.setDeviceMetricsOverride", {
           width: w, height, fixedLayout, deviceScaleFactor: 1,
         }, { pageProxyId })
@@ -1390,7 +1384,7 @@ export class WebKitBrowser {
         await waitFor("window.__phoneBootstrapped && typeof window.__setFakeVV === 'function'", "phone bootstrap")
         const prefs = self.pagePrefs.get(pageProxyId)!
         await self.send("Emulation.setDeviceMetricsOverride", {
-          width: prefs.width, height: prefs.height, fixedLayout: true, deviceScaleFactor: 1,
+          width: prefs.width, height: prefs.height, fixedLayout: prefs.mobile, deviceScaleFactor: 1,
         }, { pageProxyId })
       },
       eval: evalFn,
@@ -1487,7 +1481,7 @@ export function waitExprForRoute(
     case "quota":
       return `${base} && Boolean(document.querySelector(".qf-page iframe[data-here], .qf-page [role=alert] button, .qf-left section, .qf-left .qf-dim + .qf-dim:not([role])"))`
     case "skills":
-      return `${base} && !document.querySelector(".sk-loading") && Boolean(document.querySelector(".sk-body, .sk-empty"))`
+      return `${base} && !document.querySelector(".sk-loading") && Boolean(document.querySelector(".si-library, .sk-empty"))`
     case "folder":
       return opts?.folderEmpty
         ? `${base} && !document.querySelector(".folder-loading") && Boolean(document.querySelector(".folder-group, .folder-empty"))`
@@ -1959,7 +1953,8 @@ async function runNonRouteChecks(opts: {
     testVisualViewport: page.engine === "webkit",
   }))
   await page.eval(`[...document.querySelectorAll(".sr-back button")].find(b => b.textContent.trim() === "Close")?.click()`)
-  await Bun.sleep(30)
+  await page.waitFor('!document.querySelector(".sr-back")', "search closed before Share")
+  if (page.engine === "webkit") await page.waitFor("document.hasFocus() && !document.hidden", "active Share document")
 
   // WebKit has one non-route pass. Keep the same signed-in owner for both Share widths.
   const sizes = [{ width, height }]
@@ -2234,8 +2229,9 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
           verifyMemberBlocks: true,
         }).finally(() => wMember.close())
 
-        const wNonRoute = await wk.newPage()
         const wNonRouteErr = await wk.newPage({ ignoreHttpErrors: true })
+        // Share checks the actual :focus outline. Keep its page active alongside the error tab.
+        const wNonRoute = await wk.newPage({ active: true })
         const c = await runNonRouteChecks({
           page: wNonRoute, httpErrorsPage: wNonRouteErr, much, empty, offlineUrl: offline.url,
           width: 390, height: 664, theme: "dark", safeArea: false,

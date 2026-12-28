@@ -5,40 +5,103 @@
 ## Start with a wish
 
 - In the [Gods directory](../../src/web/game/world.tsx), the global owner can open **Grand God**, select the projects that might help and describe the outcome. For example, “What could we add to TerraScale or its SDK to make Ichor faster or easier to use?”
-- In a workspace, Members, project Owners and the global owner can tap **Plan first** in the God chat header. A new wish you already typed comes with you. Once **Brainstorm** saves that wish, the matching text and files clear from chat. Separate edits stay in place. Replies and citations stay in ordinary chat.
+- In a workspace, Members, project Owners and the global owner can tap **Plan first** in the God chat header. A new wish you already typed comes with you. Close without editing and send it in chat, and [Plan first](../../deploy/tests/planning-page.ts) picks up your next wish. A [separately edited draft](../../src/web/composer.tsx) survives a reload. Once **Brainstorm** saves that wish, the matching text and files clear from chat. Separate edits stay in place. Replies and citations stay in ordinary chat.
 - The global owner can **Add projects** to a local plan or change **Projects** later. Choose up to 12 active projects. **Update plan** keeps the conversation and checks the new scope.
 
-The [planner](../../src/web/game/brainstorm.tsx) keeps your draft private to your Ichor account. Ordinary **Send** still asks the workspace God to handle the wish immediately. No planning reply, including “start”, opens a quest, posts to chat or adds a to-do.
+The [planner](../../src/web/game/brainstorm.tsx) keeps your draft private to your Ichor account. In every workspace, ordinary **Send** can immediately create [quests for distinct requested outcomes](conversation.md#track-several-outcomes-from-one-message) and group them into campaigns. Related outcomes sharing a release or check normally use one quest with parallel builders. Separate ticket IDs, unrelated work and different approvals stay separate. A ticket may contain several independent deliveries. You can request one quest or separate quests within your permissions. Choose **Plan first** to review the set privately before committing to work. No planning reply, including “start”, opens a quest, posts to chat or adds a to-do.
+
+## Discuss a change without applying it
+
+**Plan first** is read-only for administration. Compare [controls](capabilities.md) or ask what **Ask me** would mean for [model limits](models.md). Even a direct command or a quoted example such as “Stop switching models when I run out of quota” changes no setting. **Start** creates the reviewed quests. It cannot confirm a setting change, run Undo or grant future authority.
+
+For a one-off change, return to [ordinary God chat](conversation.md#manage-a-setting-in-god-chat) in the intended workspace and send the request yourself. Your [access](access.md#who-can-change-a-control) still applies. Review any consequential preview there. If interrupted, [check the receipt](recovery.md#verify-an-administrative-change) before trying again.
+
+“Whenever quota runs low, switch to an available Party model” is a policy proposal. The owner’s [December 27, 2026 option C approval](recovery.md#option-c) covers interactive administration in [Q135](https://ichor.mariogk.com/ichor/135). No standing policy is enabled by default. Neither the [chat tools](../../src/admin/mcp-contract.ts), a plan nor a [routine](automation.md) can authorize one. Both [Party replacement and Ask me fallback](automation.md#standing-policies) require separate owner authorization for the workspace, conditions, allowed actions and values, budget and duration. The campaign grants no approval for spending, key operations, sign-in changes, deletion of owner data or bypassing release gates.
+
+See [private planning turns](../../src/god/brainstorm-turn.ts), [signed-in request handling](../../src/admin/intake.ts), [planning checks](../../deploy/tests/brainstorm-god.ts) and [God administration handbook checks](../../deploy/tests/god-admin-handbook.ts).
+
+## Plan the next SDK release
+
+Open the [last delivered SDK release](quests.md#reuse-a-delivered-quest) and choose **Use as template**. In the [private planner](../../src/web/game/brainstorm.tsx), change the version in the brief and edit **Proof required**. For example, replace “Install 2.3 in a clean project” with “Install 2.4 in a clean project and run the migration example.” Collect fresh evidence and obtain any approvals required for this release.
+
+Each copy has its own editable input. Your chat draft and other plans stay separate. If you close the planner before sending, reopen **Plan first** in the same workspace and look for your draft on the same device and account. Choosing **Use as template** again makes another copy. If the source is unavailable, check your connection and workspace access or open **Plan first** to write a new wish.
+
+Opening or editing the copy sends nothing. Tap **Brainstorm** when ready, then [review the proposed briefs and proof](#make-the-decisions). After sending, use **Saved plans** to resume. Only the author can [start the reviewed plan](#start-or-return-later) with **Start**. The usual plan and release approvals still apply.
 
 ## Make the decisions
 
 The [God](../../src/god/brainstorm-turn.ts) challenges the idea by default. Tap a suggestion, keep your original approach or write your own answer. You have the final say. Ask for more evidence or change direction at any point before Start. A decision can settle several doubts. At review, open **Revisit choices** and tap an alternative to draft a comparison request. Edit it or send it with **Reply**.
 
+Read the question and its trade-off first. Ask for 3–9 alternatives in your own words, including seven or eight. The [planner question](../../src/web/game/brainstorm-parts.tsx) uses a compact list, a gallery for previews or a comparison for trade-offs. Markdown and safe HTML can explain each option. A recommendation is optional. Tap one plain answer label for a single choice, select several when offered and tap **Reply** once, or write your own answer. If disconnected, keep the draft open and check the saved turns after reconnecting before replying again.
+
 | Phase | What to look for |
 | --- | --- |
 | Ideas | Which outcome matters, a different approach and what it would cost. |
-| Research | What the evidence says, what remains unknown and which projects need work. Open **Sources** for references when supplied. |
+| Research | Read the question first, then the main trade-off if the God supplied one. On older drafts without a separate trade-off, compare the consequences shown under each choice. |
 | Doubts | A concrete failure case and how you want it handled. |
 | Proof | An observable test for success. |
 | Review | The proposed quests, where each goes, prerequisites, release rules and the combined test. Expand a quest to inspect its goal and proof. |
 
-The [planning session](../../src/god/brainstorm.ts) uses the first selected workspace’s God model and recent quest titles. Global owner sessions can also use excerpts from the selected projects’ available repository snapshots. Public web research depends on the provider. The God is instructed to use generic queries and identify missing evidence. For uncertain work, ask for research-only quests that end with findings.
+Open **Reasoning** to read the full explanation, including what remains unknown and which projects need work. When references are available, open **Sources** to see what each one contributed. You can open and close either section without sending or losing the reply you’re writing.
+
+The [planning session](../../src/god/brainstorm.ts) uses the first selected workspace’s God model and recent quest titles. Global owner sessions can also use excerpts from the selected projects’ available repository snapshots. For uncertain work, ask for research-only quests that end with findings.
+
+Ask for public research at any phase, or tell the God to skip it. When the model lacks a search tool, it can ask [Ichor to look up a topic](../../src/god/plan-search.ts) once per reply. Ichor checks the proposed keywords for private details, sends generic search terms to Bing and reads up to four public HTTPS pages, including relevant documentation.
+
+If those pages yield no matching passages, Ichor can ask [local Firecrawl](../../src/god/firecrawl.ts) for more links. Its search providers receive the same screened keywords. Ichor checks up to four new pages before showing citations in **Sources**. A blocked query stops before either search. If neither search finds usable evidence, the God should explain what remains unverified.
 
 Type or dictate a reply where speech is enabled. The global owner can add [private files](../../src/parts.ts) directly in the planner. These stay outside workspace chat, including when an upload resumes. Your own files already attached in chat retain their workspace access. Files inform the current turn. Only the reviewed briefs and their proof requirements go to quests.
 
+## Compare reviews before Start
+
+The first time you open a review, read the full plan. There’s no earlier review to compare. On later revisions, the [review comparison](../../src/web/game/brainstorm.tsx) shows what changed since the last review you opened. If you opened the first review and skipped the second, the third compares directly with the first. All three remain in the plan history.
+
+Look for added work, revised or dropped requirements and changes to each quest’s proof or the combined check. If nothing changed, the review says so. You can still read the [full current plan](../../src/web/game/brainstorm-parts.tsx), expand each quest and open **How we’ll prove it**. Use the conversation history to read earlier reviews, including any you skipped.
+
 ## Start or return later
 
-**Save for later** closes the planner. Reopen **Saved plans** from Grand God or a participating workspace to continue, even after a reload. Sent turns are saved on the server. Keep unsent input on the same device. If the God is unavailable, use **Try again** or send another reply. Losing membership hides the draft. Restore archived workspaces or update the selection before continuing.
+**Save for later** closes the planner. In **All Gods**, look beside a participating God for **Continue your plan**. It shows the latest unanswered question from your most recently updated draft awaiting a reply in that workspace. Tap the link to reopen that exact conversation with your earlier decisions. The server saves sent turns. An unsent reply stays with your account in the same browser on the same device.
 
-Only the draft author can press **Start**. Send or clear outstanding edits first. Review any changes to the workspace audience or release policy. If the local excerpts used at review changed, ask for an updated review. Start records up to 12 quests. Each workspace sees its own briefs and applies its normal [release rules](delivery.md). Include the end-to-end check in the relevant brief so the team can run it. The overall planning conversation stays private.
+For another draft, a plan ready for review or recovery when the shortcut is missing, open **Plan first** in a participating workspace or **Grand God** as the global owner, then choose **Saved plans**. If the God is unavailable, use **Try again** or send another reply. Losing membership [hides the draft](access.md#private-plans). Restore archived workspaces or update the selection before continuing.
+
+Only the draft author can press **Start**. Send or clear outstanding edits first. Start approves only the revision you reviewed. Check each outcome’s scope and proof in its brief. Ordinary chat grouping never rearranges a reviewed plan or changes existing quests. If another tab updates the plan, the [server rejects the outdated Start](../../src/planning.ts) without launching quests. Tap **Refresh draft** or reopen the plan in the same browser on this device. Refreshing keeps your unsent reply and attachments. Read the latest changes and the full plan before starting again.
+
+Review any changes to the workspace audience or release policy. If the local excerpts used at review changed, ask for an updated review. Start records up to 12 quests. This limit applies to the reviewed plan only. Ordinary Send can cover more than 12 outcomes. Neither path grants permission to spend money, delete data, change access, handle keys or bypass release approvals. Each workspace sees its own briefs and applies its normal [release rules](delivery.md). Include the end-to-end check in the relevant brief so the team can run it. The overall planning conversation stays private.
 
 Open the saved plan again to see the delivery count, current status and short research findings. The original review stays in Conversation. Independent quests can begin together. A dependent quest waits for its prerequisites to deliver, including split parts. Reports stay in their own workspace. Include any agreed shared contract in the reviewed briefs. To compare findings later, open each quest from the saved plan. A stopped or stuck prerequisite needs recovery in its own workspace. **Start anyway** cannot skip it. If saving the set was interrupted, reopen it and use **Retry Start**. The [launch record](../../src/engine/plan-launch.ts) reuses the same quest IDs and [holds the work](../../src/engine/plan-release.ts) until the full set is stored.
 
 ## Verify the flow
 
+- The [SDK template check](../../deploy/tests/quest-template-page.ts) covers editing and recovering a copy, keeping existing drafts and opening another copy without starting work.
 - [Directory checks](../../deploy/tests/gods-directory.ts) cover access to Grand God.
+- [Private return](../../deploy/tests/plan-resume-page.ts) checks the question, resumed conversation and unsent reply when switching accounts on one device.
 - [Phone and desktop](../../deploy/tests/planning-page.ts) exercise both entry points, a saved wish with no model available, reload and a three-quest launch across two workspaces.
-- [Planning turns](../../deploy/tests/brainstorm-god.ts) drive all five phases through a local provider fixture and change repository evidence before Start.
+- In the [planning page fixture](../../deploy/tests/planning-page.ts), check that [PlanQuestion](../../src/web/game/brainstorm-parts.tsx) shows the question and supplied trade-off without scrolling at 360, 390 and 1440 px, even with a long explanation. Type a reply, expand and collapse **Reasoning** and **Sources**, and check that the text stays unsent and intact. Repeat with an older draft and check the consequences under each choice.
+- [Planning turns](../../deploy/tests/brainstorm-god.ts) check the [reply contract](../../src/plan-draft.ts) and [how Ichor reads the God’s replies](../../src/god/brainstorm-turn.ts), drive all five phases through a local provider fixture and change repository evidence before Start.
+- [Web research](../../deploy/tests/plan-search.ts) checks query filtering, public page excerpts and unavailable sources.
+- [Firecrawl fallback](../../deploy/tests/firecrawl.ts) checks when a second search runs, which data it receives and what happens if it fails.
 - [Private uploads](../../deploy/tests/plan-files.ts) check owner uploads, retry, resume and member isolation.
 - [Private drafts](../../deploy/tests/planning.ts) check the [access and version rules](../../src/planning.ts), interrupted turns and duplicate Start.
 - [Launch and recovery](../../deploy/tests/plan-launch.ts) interrupt storage, restart and verify that dependencies survive matching quest numbers, stops, splits and deletion attempts.
+- In the [planning page fixture](../../deploy/tests/planning-page.ts), open a first review, skip a revision, then revise one requirement, remove another, add work and change a check. Compare against the first review at 360, 390 and 1440 px. Check the full plan, skipped review and unchanged case. Try Start from an older tab and verify [stale rejection](../../deploy/tests/planning.ts), then refresh with an unsent reply and attachment and check that both survive.
+
+## Private beta exercise
+
+1. On beta, open **God chat** in a workspace you can already use. Stop if the composer has text, attachments or a reply target. Tap **Plan first**. Continue only with a fresh private draft, one workspace, an empty field and **Brainstorm**. Stop if you see a restored wish, an active conversation or **Resume saved wish**. Never open an existing draft, question or approval, change permissions or delete data.
+2. Replace `RUN` with a new random UUID. Enter this only in the planner and tap **Brainstorm** once.
+
+   > Q140-RUN — Private practice for an imaginary paper garden. Ask me one multiple-choice question titled Q140-RUN. Let me select several of these nine colours. Use each name as its plain answer label and show its #RRGGBB preview. Rose #E11D48, Amber #F59E0B, Lemon #FDE047, Mint #34D399, Teal #0D9488, Sky #38BDF8, Indigo #4F46E5, Plum #9333EA, Slate #64748B. Keep this hypothetical. No research or actions.
+
+3. Verify the new draft’s opening wish and question both show your unique marker. Require all nine named previews and explicit multiple selection. If anything differs, stop without answering. Select **Mint** and **Plum**. Confirm both remain selected in this same question, then tap **Reply** once.
+4. Check the private conversation for one new answer containing only Mint and Plum and wait for the next planner turn. Use **Save for later**. Reopen only the new draft with that exact marker in **Saved plans** and verify the answer appears once. Confirm the marker is absent from workspace chat and Inbox and no quest was created. Leave the draft saved. **Stop before Start**.
+
+## Quest 140 evidence
+
+On December 27, 2026 the owner approved “Adaptive (recommended) — Ichor picks a list, gallery or comparison. Choose one, several or write an answer.” This covers only ordinary questions in God chat, Inbox, quests and Plan first. It excludes ranking, exact selection counts, a separate builder and changes to sensitive decisions, permissions or approvals.
+
+### Independent Flash Angel checklist
+
+- On the combined revision, independently compare 3, 4, 5, 6, 7, 8 and 9 distinct choices with `d517ffebb`. At nine the reported baseline was two from `quickAnswers`, rejection by `readPlanReply` and nine from `parseAsk`. Record actual counts and command output with commit and exit status. Check [guide coverage](../../deploy/tests/adaptive-docs.ts).
+- Use isolated fixtures for God chat, Inbox, quests and Plan first. Capture text-only DOM evidence for each layout with plain labels, selected states, recommendations and usable controls. Verify hostile markup creates no executable content, fake controls or external requests. Interrupt the connection while editing and verify draft, focus and selection survive.
+- Verify delivery at the receiving end for one tap, several choices sent together and a written alternative on each surface. Record redacted turn or request IDs and accepted answer counts. Check stale replies, unchanged approvals, notification safety and denial to another account using fixtures. For beta record only the new exercise’s result and privacy checks. Keep private content out of evidence.
+- Have an image-capable reviewer separately inspect Chromium and WebKit at 360 and 390 px with touch and 1440 px desktop. Record the actual screenshot paths for all layouts and the inspection result alongside `$HOME/ichor/shots/phone-sheet.png`. Check clipping, keyboard visibility and tap targets. Mark any missing proof unverified.

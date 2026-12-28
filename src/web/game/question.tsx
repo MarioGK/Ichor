@@ -13,12 +13,16 @@ import type { AnswerSuggestion, Quest, Question, QuestionPart } from "../../type
 import { activeAnswer } from "../answer-session.ts"
 import { liveSnapshot, useMe, useProject, type State } from "../live.ts"
 import { isOwner } from "../../rights.ts"
+import { forgetSubmission, picksStore, PICKS_PREFIX } from "../god-picks.ts"
 import { readerKey } from "../reply-draft.ts"
 import { useAnswerEditor, useAnswerState, type AnswerState } from "./answer-editor.ts"
 import { AnswerSuggestionControl, suggestedDraft, useSuggestionKey } from "./answer-suggestion.tsx"
 import { Icon } from "../icons.tsx"
 import { feel } from "../effects/feel.ts"
+import { normalizeOptions, type QuestionOption } from "../../question-options.ts"
 import { Button, Glyph, Plate, Tag } from "./kit.tsx"
+import { QuestionContent } from "./question-content.tsx"
+import { QuestionOptions } from "./question-options.tsx"
 import { RejectQuest } from "./reject-quest.tsx"
 import { injectStyleOnce } from "../style-once.ts"
 import { clock, day } from "../ui.tsx"
@@ -38,6 +42,31 @@ function recommendedChoice(part: QuestionPart) {
   return part.choices.find(choice => RECOMMENDATION_SUFFIX.test(choice))
 }
 
+type OptionModel = {
+  options: QuestionOption[]
+  original: (label: string) => string
+  display: (choice: string) => string
+}
+
+function buildOptionModel(part: QuestionPart): OptionModel {
+  const byDisplay = new Map<string, string>()
+  const byOriginal = new Map<string, string>()
+  const canonical = new Set(part.choices)
+  const options = normalizeOptions(part.options, part.choices).map(option => {
+    const choice = option.label
+    const stripped = choice.replace(RECOMMENDATION_SUFFIX, "").trim()
+    const displayLabel = stripped && !byDisplay.has(stripped) && !canonical.has(stripped) ? stripped : choice
+    byDisplay.set(displayLabel, choice)
+    byOriginal.set(choice, displayLabel)
+    return { ...option, label: displayLabel }
+  })
+  return {
+    options,
+    original: label => byDisplay.get(label) ?? label,
+    display: choice => byOriginal.get(choice) ?? choice,
+  }
+}
+
 function ChoiceLabel({ choice, recommended }: { choice: string; recommended: boolean }) {
   const label = choice.replace(RECOMMENDATION_SUFFIX, "") || choice
   return <>
@@ -48,29 +77,85 @@ function ChoiceLabel({ choice, recommended }: { choice: string; recommended: boo
 
 // Drafts and multi-part selections survive re-renders, reconnects, and view switches until answered or closed.
 const draftStore = new Map<string, string>()
-const picksStore = new Map<string, Record<number, string[]>>()
 const partDraftStore = new Map<string, Record<number, string>>()
 
 const DRAFT_PREFIX = "ichor:qdraft:"
-const PICKS_PREFIX = "ichor:qpicks:"
 const PARTS_PREFIX = "ichor:qparts:"
+// Strict per-(person, project, quest, question) localStorage keys survive mobile tab eviction
+// without leaking across accounts or quests.
+const scopedLocalKey = new Map<string, string>()
 
-function readStorage(key: string): string | undefined {
+function localKeyFor(prefix: string, questionId: string): string {
+  return prefix + (scopedLocalKey.get(questionId) ?? questionId)
+}
+
+function readOne(store: Storage | undefined, key: string): string | undefined {
   try {
-    if (typeof sessionStorage === "undefined") return undefined
-    const v = sessionStorage.getItem(key)
+    if (!store) return undefined
+    const v = store.getItem(key)
     return v === null ? undefined : v
   } catch {
     return undefined
   }
 }
 
-function writeStorage(key: string, val: string | undefined) {
+function writeOne(store: Storage | undefined, key: string, val: string | undefined) {
   try {
-    if (typeof sessionStorage === "undefined") return
-    if (val === undefined || val === "") sessionStorage.removeItem(key)
-    else sessionStorage.setItem(key, val)
+    if (!store) return
+    if (val === undefined || val === "") store.removeItem(key)
+    else store.setItem(key, val)
   } catch {}
+}
+
+function safeLocalStorage(): Storage | undefined {
+  try { return typeof localStorage === "undefined" ? undefined : localStorage } catch { return undefined }
+}
+
+function safeSessionStorage(): Storage | undefined {
+  try { return typeof sessionStorage === "undefined" ? undefined : sessionStorage } catch { return undefined }
+}
+
+function splitKey(key: string): { prefix: string; id: string } {
+  if (key.startsWith(DRAFT_PREFIX)) return { prefix: DRAFT_PREFIX, id: key.slice(DRAFT_PREFIX.length) }
+  if (key.startsWith(PARTS_PREFIX)) return { prefix: PARTS_PREFIX, id: key.slice(PARTS_PREFIX.length) }
+  if (key.startsWith(PICKS_PREFIX)) return { prefix: PICKS_PREFIX, id: key.slice(PICKS_PREFIX.length) }
+  return { prefix: "", id: key }
+}
+
+function readStorage(key: string): string | undefined {
+  const { prefix, id } = splitKey(key)
+  const local = safeLocalStorage()
+  const session = safeSessionStorage()
+  if (prefix) {
+    const lk = localKeyFor(prefix, id)
+    // Prefer scoped localStorage so drafts survive tab eviction, falling back to sessionStorage.
+    if (scopedLocalKey.has(id)) {
+      const scoped = readOne(local, lk)
+      if (scoped !== undefined) return scoped
+      return readOne(session, key)
+    }
+    const fromSession = readOne(session, key)
+    if (fromSession !== undefined) return fromSession
+    return readOne(local, lk)
+  }
+  return readOne(local, key) ?? readOne(session, key)
+}
+
+function writeStorage(key: string, val: string | undefined) {
+  const { prefix, id } = splitKey(key)
+  const local = safeLocalStorage()
+  const session = safeSessionStorage()
+  if (prefix) {
+    const lk = localKeyFor(prefix, id)
+    // Only write unscoped keys when deleting, or when the caller explicitly owns a scoped key.
+    if (scopedLocalKey.has(id) || val === undefined || val === "") {
+      writeOne(local, lk, val)
+    }
+    writeOne(session, key, val)
+    return
+  }
+  writeOne(local, key, val)
+  writeOne(session, key, val)
 }
 
 function clearDraftTexts(questionId: string) {
@@ -174,6 +259,7 @@ export function clearQuestionDraft(questionId: string) {
 function discardDraft(questionId: string) {
   recovering.delete(questionId)
   draftStore.delete(questionId)
+  forgetSubmission(questionId)
   picksStore.delete(questionId)
   partDraftStore.delete(questionId)
   writeStorage(DRAFT_PREFIX + questionId, undefined)
@@ -198,6 +284,7 @@ export function getStoredPicks(questionId: string): Record<number, string[]> {
 }
 
 export function setStoredPicks(questionId: string, next: Record<number, string[]>) {
+  forgetSubmission(questionId)
   const hasAny = Object.values(next).some(arr => arr.length > 0)
   if (hasAny) {
     picksStore.set(questionId, next)
@@ -291,7 +378,7 @@ export type QuestionCardProps = {
   /** Tighter spacing inside a quest card or conversation bubble. */
   compact?: boolean
   /** Sends an answer for this question. Returns true if sent, false if offline or a reason for refusal. */
-  onAnswer: (questionId: string, text: string) => boolean | string
+  onAnswer: (questionId: string, text: string, picksDraft?: string) => boolean | string
   /** Optional custom handler for Try again on unread/approval prompts; defaults to onAnswer(id, "Try again"). */
   onTryAgain?: () => boolean
 }
@@ -302,6 +389,10 @@ export const QuestionCard = memo(function QuestionCard(props: QuestionCardProps)
   if (me?.role === "guest" && props.owner !== false) return null
   if (props.quest && me?.role === "member" && (!project?.projectOwner || !props.quest.may)) return null
   const draftId = questionDraftKey(props.question.id, me?.id)
+  if (me?.id) {
+    const scope = JSON.stringify([me.id, props.quest?.project ?? props.project ?? "", props.quest?.id ?? "", props.question.id])
+    scopedLocalKey.set(draftId, scope)
+  }
   return <AnswerCard key={draftId} {...props} draftId={draftId} person={me?.id} />
 })
 
@@ -339,6 +430,7 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
     onTryAgain,
   } = editor.original
   const { queued, error } = props
+  const pendingTagRef = useRef<string | null>(null)
   const submitted = useRef<string | undefined>(undefined)
   const revised = useRef(false)
   function inspect(live: State): AnswerState {
@@ -366,7 +458,12 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
   useEffect(() => {
     if (stale) recovering.add(draftId)
     if (status === "sent") {
-      discardDraft(draftId)
+      // A multi-select reply and a written alternative are independent drafts.
+      if (godState && question.parts[0]?.multi) {
+        if (pendingTagRef.current === "__free__" && getQuestionDraft(draftId).trim() === submitted.current) {
+          setQuestionDraft(draftId, "")
+        }
+      } else discardDraft(draftId)
       editor.finish()
     }
   }, [status, draftId])
@@ -383,7 +480,6 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
     setStoredPicks(draftId, picks)
   }, [picks, savedPicks, draftId, isSecret, question.state])
   const [partTexts, setPartTexts] = useState<Record<number, string>>(() => (!isSecret && question.state === "open" ? getQuestionPartDrafts(draftId) : {}))
-  const pendingTagRef = useRef<string | null>(null)
   const draftRef = useRef(draft)
   draftRef.current = draft
   const partTextsRef = useRef(partTexts)
@@ -456,6 +552,7 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
   const singlePart = parts[0]!
   const canRecommend = question.kind === "asked" && !isSecret
     && (question.about === "other" || question.about === "unknown")
+  const isOrdinary = canRecommend
   const recommended = canRecommend ? recommendedChoice(singlePart) : undefined
   const hasAnyChoices = parts.some(p => p.choices.length > 0)
   const headingWho = asker ?? (isFallbackKind
@@ -494,7 +591,9 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
       return
     }
     setLocalError("")
-    const ok = tag === "__again__" && onTryAgain ? onTryAgain() : onAnswer(question.id, clean)
+    const ok = tag === "__again__" && onTryAgain ? onTryAgain()
+      : godState && tag === "__picks__" ? onAnswer(question.id, clean, draftId)
+      : onAnswer(question.id, clean)
     if (typeof ok === "string") return setLocalError(ok)
     if (ok) {
       feel("send")
@@ -747,33 +846,49 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
                 const recommended = canRecommend ? recommendedChoice(part) : undefined
                 return (
                   <li key={i} className="gask-part">
-                    <p className="gask-text" role="heading" aria-level={3}>
+                    <div className="gask-text" role="heading" aria-level={3}>
                       <span className="gask-part-num">{i + 1}. </span>
-                      {part.text}
-                    </p>
+                      {isOrdinary ? <QuestionContent text={part.text} /> : part.text}
+                    </div>
                     {part.choices.length > 0 ? (
                       isOpen && owner ? (
                         <>
                           {part.multi && <p className="gask-hint">Pick one or more</p>}
-                          <div className="gask-choices" role="group" aria-label={`Choices for part ${i + 1}`}>
-                            {part.choices.map(choice => {
-                              const selected = picked.includes(choice)
-                              return (
-                                <Button
-                                  key={choice}
-                                  kind={selected ? "you" : "quiet"}
-                                  className="gask-choice"
-                                  aria-pressed={selected}
-                                  icon={selected && <Icon name="check" size={14} />}
-                                  feelKind={false}
-                                  disabled={locked || stale}
-                                  onClick={() => togglePick(i, choice, part.multi)}
-                                >
-                                  <ChoiceLabel choice={choice} recommended={choice === recommended} />
-                                </Button>
-                              )
-                            })}
-                          </div>
+                          {isOrdinary ? (() => {
+                            const model = buildOptionModel(part)
+                            const selectedLabels = picked.map(model.display)
+                            const recommendedLabel = recommended ? model.display(recommended) : undefined
+                            return (
+                              <QuestionOptions
+                                options={model.options}
+                                multi={!!part.multi}
+                                selected={selectedLabels}
+                                recommended={recommendedLabel}
+                                disabled={locked || stale}
+                                onPick={label => togglePick(i, model.original(label), part.multi)}
+                              />
+                            )
+                          })() : (
+                            <div className="gask-choices" role="group" aria-label={`Choices for part ${i + 1}`}>
+                              {part.choices.map(choice => {
+                                const selected = picked.includes(choice)
+                                return (
+                                  <Button
+                                    key={choice}
+                                    kind={selected ? "you" : "quiet"}
+                                    className="gask-choice"
+                                    aria-pressed={selected}
+                                    icon={selected && <Icon name="check" size={14} />}
+                                    feelKind={false}
+                                    disabled={locked || stale}
+                                    onClick={() => togglePick(i, choice, part.multi)}
+                                  >
+                                    <ChoiceLabel choice={choice} recommended={choice === recommended} />
+                                  </Button>
+                                )
+                              })}
+                            </div>
+                          )}
                         </>
                       ) : isOpen ? (
                         <ul className="gask-guest-choices" aria-label={`Choices for part ${i + 1}`}>
@@ -821,44 +936,74 @@ const AnswerCard = memo(function AnswerCard(props: QuestionCardProps & { draftId
           </>
         ) : (
           <>
-            {body ?? <p className="gask-text" role="heading" aria-level={3}>{singlePart.text}</p>}
+            {body ?? <div className="gask-text" role="heading" aria-level={3}>
+              {isOrdinary ? <QuestionContent text={singlePart.text} /> : singlePart.text}
+            </div>}
             {singlePart.choices.length > 0 && isOpen && owner && (
               <>
                 <p className="gask-hint">{singlePart.multi ? "Pick one or more" : "Choose an answer to send it now"}</p>
-                <div className="gask-choices" role="group" aria-label="Answer choices">
-                  {singlePart.choices.map((choice, idx) => {
-                    const suggested = choice === recommended
-                    if (singlePart.multi) {
-                      const selected = (picks[0] ?? []).includes(choice)
+                {isOrdinary ? (() => {
+                  const model = buildOptionModel(singlePart)
+                  const selectedLabels = singlePart.multi
+                    ? (picks[0] ?? []).map(model.display)
+                    : busyTag?.startsWith("c:")
+                      ? (() => {
+                        const idx = Number(busyTag.slice(2))
+                        const choice = singlePart.choices[idx]
+                        return choice !== undefined ? [model.display(choice)] : []
+                      })()
+                      : []
+                  const recommendedLabel = recommended ? model.display(recommended) : undefined
+                  return (
+                    <QuestionOptions
+                      options={model.options}
+                      multi={!!singlePart.multi}
+                      selected={selectedLabels}
+                      recommended={recommendedLabel}
+                      disabled={singlePart.multi ? (locked || stale) : disabled}
+                      onPick={label => {
+                        const original = model.original(label)
+                        if (singlePart.multi) togglePick(0, original, true)
+                        else sendReply(original, `c:${Math.max(0, singlePart.choices.indexOf(original))}`)
+                      }}
+                    />
+                  )
+                })() : (
+                  <div className="gask-choices" role="group" aria-label="Answer choices">
+                    {singlePart.choices.map((choice, idx) => {
+                      const suggested = choice === recommended
+                      if (singlePart.multi) {
+                        const selected = (picks[0] ?? []).includes(choice)
+                        return (
+                          <Button
+                            key={choice}
+                            kind={selected ? "you" : "quiet"}
+                            className="gask-choice"
+                            aria-pressed={selected}
+                            icon={selected && <Icon name="check" size={14} />}
+                            feelKind={false}
+                            disabled={locked || stale}
+                            onClick={() => togglePick(0, choice, true)}
+                          >
+                            <ChoiceLabel choice={choice} recommended={suggested} />
+                          </Button>
+                        )
+                      }
                       return (
                         <Button
                           key={choice}
-                          kind={selected ? "you" : "quiet"}
+                          kind={suggested || isFallbackKind && idx === 0 ? "you" : "quiet"}
                           className="gask-choice"
-                          aria-pressed={selected}
-                          icon={selected && <Icon name="check" size={14} />}
-                          feelKind={false}
-                          disabled={locked || stale}
-                          onClick={() => togglePick(0, choice, true)}
+                          disabled={disabled}
+                          loading={busyTag === `c:${idx}`}
+                          onClick={() => sendReply(choice, `c:${idx}`)}
                         >
                           <ChoiceLabel choice={choice} recommended={suggested} />
                         </Button>
                       )
-                    }
-                    return (
-                      <Button
-                        key={choice}
-                        kind={suggested || isFallbackKind && idx === 0 ? "you" : "quiet"}
-                        className="gask-choice"
-                        disabled={disabled}
-                        loading={busyTag === `c:${idx}`}
-                        onClick={() => sendReply(choice, `c:${idx}`)}
-                      >
-                        <ChoiceLabel choice={choice} recommended={suggested} />
-                      </Button>
-                    )
-                  })}
-                </div>
+                    })}
+                  </div>
+                )}
                 {singlePart.multi && (
                   <div className="gask-actions gask-progress">
                     <span role="status">{picks[0]?.length ?? 0} selected</span>

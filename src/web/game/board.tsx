@@ -14,18 +14,20 @@ import { dueCount } from "../../todowords.ts"
 import type { Leader, Message, Project, Quest, Routine, Server, Settings, Task, Todo, User } from "../../types.ts"
 import { liveCounts, type Counts } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
-import { order, useAllTasks, useLiveSlice, useOwner, type State } from "../live.ts"
+import { loadOlderQuests, order, useAllTasks, useLiveSlice, useMoreQuests, useOwner, type State } from "../live.ts"
+import { questHref } from "../places.ts"
 import { TodoTab, wakeTodoTitle } from "../todo.tsx"
 import { go, questPath, span, Tile } from "../ui.tsx"
 import { useGlide } from "./glide.ts"
 import { Leaders } from "./heroes.tsx"
 import { Button, Empty, Glyph, KeysHelp, Tabs, TipAnnouncer, useClock, useSlowClock } from "./kit.tsx"
 import { TrophyHall } from "./trophies.tsx"
-import { BoardCommandHead, TelemetryLine, type FilterTab } from "./board/filters.tsx"
+import { BoardCommandHead, BoardReposBar, TelemetryLine, type FilterTab } from "./board/filters.tsx"
 import type { StateFilter } from "./board/model.ts"
 import { WorkspacePrioritiesView } from "./board/priorities.tsx"
 import { WorkspaceProgress } from "./board/progress.tsx"
 import { QuestCardView } from "./board/quest-card.tsx"
+import { classifyStuckRecovery } from "./board/reviews.ts"
 import {
   LiveTodaySection,
   NeedsSection,
@@ -226,20 +228,25 @@ export const QuestsView = memo(function QuestsView({
   const [query, setQuery] = useState("")
   const [stateFilter, setStateFilter] = useState<StateFilter>("all")
   const [leaderFilter, setLeaderFilter] = useState<string>("all")
+  const [repoFilter, setRepoFilter] = useState<string>("all")
   const [selectedId, setSelectedId] = useState<string | undefined>(chosen || undefined)
+
+  useEffect(() => { setRepoFilter("all") }, [project?.id])
 
   const switchStateFilter = useCallback((next: StateFilter) => startTransition(() => setStateFilter(next)), [])
   const switchLeaderFilter = useCallback((next: string) => setLeaderFilter(next), [])
+  const switchRepoFilter = useCallback((next: string) => startTransition(() => setRepoFilter(next)), [])
   const resetFilters = useCallback(() => startTransition(() => {
     setQuery("")
     setStateFilter("all")
     setLeaderFilter("all")
+    setRepoFilter("all")
   }), [])
 
   const data = useBoardData({
     quests, allQuests, tasks, leaders, projects, servers, notes, messages, suggestions,
     routines, settings, countsProp, users, me, guest, owner, isOwnerHere, project,
-    overrideNow, refNow, query, stateFilter, leaderFilter,
+    overrideNow, refNow, query, stateFilter, leaderFilter, repoFilter,
   })
   const { changedIds, partDoneIds, justLiveIds } = useQuestChangeMarks(quests, data.tasksByQuest)
   useGlide(deckRef, data.groupOf)
@@ -248,6 +255,14 @@ export const QuestsView = memo(function QuestsView({
   const [doneOpen, setDoneOpen] = useState(() => !!(initialDoneOpen || chosenInOlderDone))
   const [allDone, setAllDone] = useState(() => !!initialAllDone)
   useEffect(() => { if (chosenInOlderDone) setDoneOpen(true) }, [chosenInOlderDone, chosen])
+
+  const moreFromStore = useMoreQuests(project?.id)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const handleLoadOlder = useCallback(() => {
+    if (loadingOlder) return
+    setLoadingOlder(true)
+    void loadOlderQuests({ project: project?.id }).finally(() => setLoadingOlder(false))
+  }, [loadingOlder, project?.id])
 
   const effectiveDoneOpen = doneOpen || stateFilter === "done" || (!!data.qNorm && data.olderDone.length > 0)
   const showAllDone = allDone || stateFilter === "done" || data.olderDone.slice(DONE_PAGE).some(q => q.id === chosen)
@@ -284,12 +299,16 @@ export const QuestsView = memo(function QuestsView({
     <Button size="sm" feelKind={false} type="button" className="gb-history-link board-history" onClick={onHistory}>History</Button>
   ) : null
 
+  const canSeePrivate = owner && !!me && isOwner(me)
   const rowNode = (q: Quest) => {
     const p = data.projectById.get(q.project)
     const tMap = data.titleByProject.get(q.project)
     const titleOf = (n: number) => tMap?.get(n)
     const usualMap = data.usualByProject.get(q.project)
     if (renderCard) return renderCard(q, { project: p, usualMap, titleOf })
+    const deliveryRecoveryHref = canSeePrivate && p && !p.archived && classifyStuckRecovery(q) === "delivery"
+      ? questHref({ at: "w", id: q.project }, q.id)
+      : undefined
     return (
       <QuestCardView
         key={q.id}
@@ -304,6 +323,7 @@ export const QuestsView = memo(function QuestsView({
         titleOf={titleOf}
         owner={owner}
         locked={!!p?.archived}
+        deliveryRecoveryHref={deliveryRecoveryHref}
         groupOverride={data.allGrouped.groupById.get(q.id)}
         full
         expandable
@@ -322,7 +342,6 @@ export const QuestsView = memo(function QuestsView({
     )
   }
 
-  const canSeePrivate = owner && !!me && isOwner(me)
   const openQuestById = useCallback((id: string) => {
     const q = quests.find(item => item.id === id)
     if (q) openQuest(q)
@@ -332,6 +351,12 @@ export const QuestsView = memo(function QuestsView({
     return (
       <div className="gb-root board-quests">
         {owner && data.telemetry && <TelemetryLine telemetry={data.telemetry} historyBtn={historyBtn} />}
+        {owner && data.repoOptions.length > 1 && (
+          <BoardReposBar
+            repoOptions={data.repoOptions}
+            manageReposHref={canSeePrivate && project ? `#w/${project.id}/setup/general` : undefined}
+          />
+        )}
         {project && (
           <WorkspaceProgress
             project={project}
@@ -364,7 +389,9 @@ export const QuestsView = memo(function QuestsView({
   const youTitle = guest ? "Waits for the owner" : "Needs you"
   const youTotal = guest ? data.scope.forOwner : data.scope.needsYou
   const totalMatches = data.filtered.you.length + data.filteredOtherNeeds.length + data.filtered.run.length + data.filtered.wait.length + data.filtered.done.length
-  const hasMainCol = data.filtered.you.length > 0 || data.filteredOtherNeeds.length > 0 || data.openSuggestions.length > 0 || data.remainingNotes.length > 0 || data.filtered.run.length > 0
+  const showSuggestions = stateFilter === "all" && !data.qNorm && data.openSuggestions.length > 0
+  const showNotes = stateFilter === "all" && !data.qNorm && data.remainingNotes.length > 0
+  const hasMainCol = data.filtered.you.length > 0 || data.filteredOtherNeeds.length > 0 || showSuggestions || showNotes || data.filtered.run.length > 0
   const hasSideCol = data.waitGroups.length > 0 || data.todayWins.length > 0 || data.olderDone.length > 0
   const filterTabs: FilterTab[] = [
     { id: "all", label: "All", count: quests.length + data.otherNeeds.length },
@@ -386,11 +413,15 @@ export const QuestsView = memo(function QuestsView({
         query={query}
         leaderFilter={leaderFilter}
         leaderOptions={data.leaderOptions}
+        repoFilter={repoFilter}
+        repoOptions={data.repoOptions}
+        manageReposHref={canSeePrivate && project ? `#w/${project.id}/setup/general` : undefined}
         isFiltered={data.isFiltered}
         searchInputRef={searchInputRef}
         onStateFilter={switchStateFilter}
         onQuery={setQuery}
         onLeaderFilter={switchLeaderFilter}
+        onRepoFilter={switchRepoFilter}
         onReset={resetFilters}
       />
 
@@ -420,7 +451,7 @@ export const QuestsView = memo(function QuestsView({
         />
       )}
 
-      {data.isFiltered && totalMatches === 0 && !data.openSuggestions.length ? (
+      {data.isFiltered && totalMatches === 0 && !showSuggestions ? (
         <Empty
           title="No quests match this filter"
           text="Try clearing the search text or switching back to all states."
@@ -440,11 +471,11 @@ export const QuestsView = memo(function QuestsView({
                 onGo={onGo}
                 rowNode={rowNode}
               />
-              {stateFilter === "all" && !data.qNorm && (
+              {showSuggestions && (
                 <SuggestionsSection suggestions={data.openSuggestions} projectById={data.projectById} connected={connected} onSuggest={onSuggest} />
               )}
               <RunningSection quests={data.filtered.run} rowNode={rowNode} />
-              {data.remainingNotes.length > 0 && stateFilter === "all" && !data.qNorm && (
+              {showNotes && (
                 <OpenNotesSection notes={data.remainingNotes} projects={projects ?? (project ? [project] : undefined)} users={users} todos={todos} me={me} now={overrideNow} />
               )}
             </div>
@@ -483,8 +514,11 @@ export const QuestsView = memo(function QuestsView({
                 effectiveDoneOpen={effectiveDoneOpen}
                 visibleOlderDone={visibleOlderDone}
                 hiddenOlderDone={hiddenOlderDone}
+                moreOnServer={moreFromStore}
+                loadingMore={loadingOlder}
                 onToggle={(next, el) => { feel(next ? "open" : "close", { el }); setDoneOpen(next) }}
                 onShowAll={() => setAllDone(true)}
+                onLoadMore={handleLoadOlder}
                 rowNode={rowNode}
               />
             </div>

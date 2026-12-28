@@ -2,22 +2,23 @@
  * Leader roster, pixel portraits and live quest details.
  * Built on src/web/game/sigil/being.ts, levels.ts, world.ts, glance.ts, kit.tsx, and src/level.ts.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { levelOf, memoryRoom } from "../../level.ts"
 import { badge } from "../../status.ts"
-import type { Leader, Project, Quest, Task } from "../../types.ts"
+import type { Leader, Project, Quest, Task, User } from "../../types.ts"
 import { counts, type CountGroup } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLiveSlice, useOwner } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { useTheme } from "../plate.ts"
-import { useJumpSeq } from "./search.tsx"
+import { useJumpSeq } from "./search-state.ts"
 import { SavedField, go, over } from "../ui.tsx"
 import { leaderGlance, passedFirstTry } from "./glance.ts"
 import {
   Button,
   Empty,
   formatSince,
+  Glyph,
   Meter,
   Plate,
   Sheet,
@@ -28,6 +29,7 @@ import {
   You,
   type Tone,
 } from "./kit.tsx"
+import { later } from "./later.tsx"
 import {
   BEING_IDS,
   beingSvg,
@@ -48,6 +50,7 @@ import { emptyScene } from "./sigil/world.ts"
 // First pack on initial render. Other packs load as needed or when opening the picker.
 registerBeingPack(PACK_P1)
 const CORE_BEINGS: readonly BeingSpec[] = PACK_P1.specs
+const SkillDraftEditor = later(async () => (await import("./skill-draft.tsx")).SkillDraftEditor, "div")
 
 // ==========================================================================
 // BEING SELECTION (saved avatar, owner-changeable)
@@ -324,6 +327,7 @@ export type LeadersViewProps = {
   chosen?: string
   jumpSeq?: number
   guest?: boolean
+  me?: User
   now?: number
   questHref?: (q: Quest) => string
   onRename?: (id: string, name: string) => unknown
@@ -343,6 +347,7 @@ export const LeadersView = memo(function LeadersView({
   chosen,
   jumpSeq = 0,
   guest,
+  me,
   now: overrideNow,
   questHref,
   onRename,
@@ -357,10 +362,13 @@ export const LeadersView = memo(function LeadersView({
   const theme = useSvgTheme()
   const [beingOverrides, setBeingOverrides] = useState<Record<string, string>>({})
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [draft, setDraft] = useState<{ projectId: string; heroId: string; ownerId: string }>()
   const [allPickerBeings, setAllPickerBeings] = useState<readonly BeingSpec[]>(CORE_BEINGS)
   const [pickerGroup, setPickerGroup] = useState<"all" | "human" | "monster">("all")
   const [flashedId, setFlashedId] = useState<string | undefined>()
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const isTrying = Boolean(me && "trying" in me && (me as { trying?: unknown }).trying)
+  const canMakeSkill = !guest && !project.archived && me?.role === "owner" && !isTrying
 
   // Load all beings only when the owner opens the Change being sheet.
   useEffect(() => {
@@ -380,9 +388,7 @@ export const LeadersView = memo(function LeadersView({
     [leaders, project.id],
   )
 
-  const [archivedOpen, setArchivedOpen] = useState(
-    () => !!chosen && team.some(l => l.id === chosen && !!l.archived),
-  )
+  const [archivedOpen, setArchivedOpen] = useState(false)
 
   // A face chosen a moment ago shows at once. As soon as the server has saved one, that one counts.
   const avatars = team.map(l => `${l.id}:${l.avatar}`).join(",")
@@ -401,45 +407,53 @@ export const LeadersView = memo(function LeadersView({
   const activeRecords = useMemo(() => records.filter(r => !r.leader.archived), [records])
   const archivedRecords = useMemo(() => records.filter(r => !!r.leader.archived), [records])
 
-  const defaultSelected = useMemo(() => {
-    if (chosen && records.some(r => r.leader.id === chosen)) return chosen
-    return activeRecords[0]?.leader.id ?? archivedRecords[0]?.leader.id ?? ""
-  }, [chosen, records, activeRecords, archivedRecords])
+  const fallback = activeRecords[0] ?? archivedRecords[0]
+  const [selection, setSelection] = useState({
+    projectId: project.id, chosen, jumpSeq, id: "", pending: !!chosen, linked: false,
+  })
+  const newWorkspace = selection.projectId !== project.id
+  const navigated = newWorkspace || selection.chosen !== chosen || selection.jumpSeq !== jumpSeq
+  // A missing link can resolve later, until the user makes a choice. Once
+  // resolved, even removing and restoring that record must not replay the link.
+  const seeking = !!chosen && (navigated || selection.pending)
+  const target = seeking ? records.find(r => r.leader.id === chosen) : undefined
+  const current = newWorkspace || (navigated && chosen) ? undefined : records.find(r => r.leader.id === selection.id)
+  const selected = target ?? current ?? fallback
+  const selectedId = selected?.leader.id ?? ""
+  if (navigated || target || selection.id !== selectedId) {
+    setSelection({
+      projectId: project.id, chosen, jumpSeq, id: selectedId,
+      pending: seeking && !target, linked: !!target,
+    })
+    if (selected?.leader.archived) setArchivedOpen(true)
+  }
 
-  const [selectedId, setSelectedId] = useState<string>(defaultSelected)
+  // Invalidate before rendering children. Mounting the editor sends an open order.
+  const skillDraftOpen = !!draft && canMakeSkill && draft.projectId === project.id &&
+    draft.heroId === selectedId && draft.ownerId === me?.id
+  if (draft && !skillDraftOpen) setDraft(undefined)
 
+  const linked = selection.linked ? chosen : undefined
   useEffect(() => {
-    if (chosen && records.some(r => r.leader.id === chosen)) {
-      setSelectedId(chosen)
-      if (archivedRecords.some(r => r.leader.id === chosen)) setArchivedOpen(true)
-    } else if (records.length && !records.some(r => r.leader.id === selectedId)) {
-      setSelectedId(activeRecords[0]?.leader.id ?? archivedRecords[0]?.leader.id ?? "")
-    }
-  }, [chosen, records, activeRecords, archivedRecords, selectedId])
-
-  useEffect(() => {
-    if (!chosen) return
-    const el = document.querySelector<HTMLElement>(`.gh-roster-item[data-leader="${CSS.escape(chosen)}"]`)
-    if (el) el.scrollIntoView({ block: "nearest", inline: "center" })
     setFlashedId(undefined)
+    if (!linked) return
+    const el = document.querySelector<HTMLElement>(`.gh-roster-item[data-leader="${CSS.escape(linked)}"]`)
+    if (el) el.scrollIntoView({ block: "nearest", inline: "center" })
     let timer: ReturnType<typeof setTimeout> | undefined
     const raf = requestAnimationFrame(() => {
-      setFlashedId(chosen)
-      timer = setTimeout(() => setFlashedId(prev => (prev === chosen ? undefined : prev)), 2400)
+      setFlashedId(linked)
+      timer = setTimeout(() => setFlashedId(prev => (prev === linked ? undefined : prev)), 2400)
     })
     return () => {
       cancelAnimationFrame(raf)
       clearTimeout(timer)
     }
-  }, [chosen, jumpSeq, team.length])
+  }, [project.id, linked, jumpSeq])
 
-  const selectHero = useCallback((id: string) => {
-    setSelectedId(prev => {
-      if (prev === id) return prev
-      feel("switch")
-      return id
-    })
-  }, [])
+  const selectHero = (id: string) => {
+    if (id !== selectedId) feel("switch")
+    setSelection({ ...selection, id, pending: false, linked: false })
+  }
 
   const onRosterKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (!activeRecords.length) return
@@ -471,7 +485,7 @@ export const LeadersView = memo(function LeadersView({
     )
   }
 
-  if (!team.length) {
+  if (!selected) {
     return (
       <div className="gh-wrap">
         <div className="gh-empty">
@@ -483,7 +497,6 @@ export const LeadersView = memo(function LeadersView({
     )
   }
 
-  const selected = records.find(r => r.leader.id === selectedId) ?? activeRecords[0] ?? archivedRecords[0]!
   const workingNow = activeRecords.filter(r => r.isRunning)
   const waitingForYou = activeRecords.filter(r => r.needsOwner)
   const totalDelivered = records.reduce((s, r) => s + r.delivered, 0)
@@ -602,6 +615,13 @@ export const LeadersView = memo(function LeadersView({
           now={clockNow}
           flashed={flashedId === selected.leader.id}
           hrefOf={hrefOf}
+          canMakeSkill={canMakeSkill}
+          skillDraftOpen={skillDraftOpen}
+          onOpenSkillDraft={() => {
+            if (!canMakeSkill || !me) return
+            if (selection.pending) selectHero(selectedId)
+            setDraft({ projectId: project.id, heroId: selectedId, ownerId: me.id })
+          }}
           onOpenPicker={() => {
             feel("open")
             setPickerOpen(true)
@@ -692,6 +712,14 @@ export const LeadersView = memo(function LeadersView({
           ))
         })()}
       </Sheet>
+      {draft && skillDraftOpen && (
+        <SkillDraftEditor
+          key={draft.heroId}
+          source={{ kind: "hero", id: draft.heroId }}
+          open={skillDraftOpen}
+          onClose={() => setDraft(current => current === draft ? undefined : current)}
+        />
+      )}
     </div>
   )
 })
@@ -706,6 +734,9 @@ function HeroStage({
   now,
   flashed,
   hrefOf,
+  canMakeSkill,
+  skillDraftOpen,
+  onOpenSkillDraft,
   onOpenPicker,
   onRename,
   onChangeField,
@@ -718,6 +749,9 @@ function HeroStage({
   now: number
   flashed: boolean
   hrefOf: (q: Quest) => string
+  canMakeSkill?: boolean
+  skillDraftOpen?: boolean
+  onOpenSkillDraft?: () => void
   onOpenPicker: () => void
   onRename?: (id: string, name: string) => unknown
   onChangeField?: (id: string, field: string) => unknown
@@ -827,6 +861,27 @@ function HeroStage({
                 <p className="gh-now-idle">{r.doingSentence}</p>
               )}
             </div>
+
+            {canMakeSkill && (
+              <div className="gh-hero-actions">
+                <Button
+                  kind="quiet"
+                  size="sm"
+                  data-make-skill=""
+                  icon={<Glyph name="file" size={14} />}
+                  aria-haspopup="dialog"
+                  aria-expanded={skillDraftOpen}
+                  key={l.id}
+                  onClick={event => {
+                    // WebKit pointer activation can leave focus outside the trigger.
+                    event.currentTarget.focus({ preventScroll: true })
+                    onOpenSkillDraft?.()
+                  }}
+                >
+                  Make skill
+                </Button>
+              </div>
+            )}
 
             {/* Proven track record (real numbers, plain words, no frames) */}
             <dl className="gh-proof-list" aria-label="Real track record">
@@ -976,7 +1031,7 @@ function HeroStage({
 // ==========================================================================
 
 export function Leaders({ project, chosen }: { project: Project; chosen?: string }) {
-  const { leader, quest, guest } = useLiveSlice(s => ({ leader: s.leader, quest: s.quest, guest: s.me?.role === "guest" }))
+  const { leader, quest, guest, me } = useLiveSlice(s => ({ leader: s.leader, quest: s.quest, guest: s.me?.role === "guest", me: s.me }))
   const tasks = useAllTasks()
   const jumpSeq = useJumpSeq()
   return (
@@ -988,6 +1043,7 @@ export function Leaders({ project, chosen }: { project: Project; chosen?: string
       chosen={chosen}
       jumpSeq={jumpSeq}
       guest={guest}
+      me={me}
     />
   )
 }

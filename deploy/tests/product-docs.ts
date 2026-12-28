@@ -28,7 +28,7 @@ requireLinks("Getting around", navigation, [
 ])
 assert.match(navigation, /workspace opens in \*\*God chat\*\*/i)
 assert.match(navigation, /bookmark.*accessible quest.*workspace.*chat/i)
-assert.match(navigation, /private priorities.*late save.*draft/i)
+assert.match(navigation, /private priorities.*read-only.*God/i)
 assert.match(navigation, /estimated finish.*release|release policy.*estimated finish/i)
 assert.match(navigation, /Angel review.*check totals.*missing evidence.*Proof.*failed (push|deployment).*delivery/i)
 
@@ -48,6 +48,7 @@ const section = guideSection("## Continuity")
 const links = [
   "../../src/todos.ts",
   "../../src/god/prompt.ts",
+  "../../deploy/tests/todo-management.ts",
   "../../deploy/tests/todo-progress.ts",
   "../../deploy/tests/todo-conversation.ts",
   "../../deploy/tests/todo-wake-answer.ts",
@@ -69,7 +70,7 @@ for (const marker of [
   "export function todosDue",
   "export function settleClosedTodoWake",
   "export function applyGodTodos",
-  "export function setOwnerTodo",
+  "export function pendingWish",
   "recordTodoMissed",
 ]) need(todos.includes(marker), `src/todos.ts is missing the documented implementation: ${marker}`)
 
@@ -101,6 +102,7 @@ for (const [topic, re] of [
   ["evidence before completing", /\bevidence\b/i],
   ["explicit dates", /explicit date/i],
   ["owner corrections", /owner corrections/i],
+  ["God-only management", /read-only[\s\S]*every private owner turn/i],
   ["recovery when the list is full", /list is full/i],
   ["list maintenance versus idle work", /separate from starting work on an idle thread/i],
 ] as const) {
@@ -108,8 +110,33 @@ for (const [topic, re] of [
 }
 
 const models = read("docs/product/models.md")
+requireLinks("Party order", models, [
+  "src/web/model-settings.tsx", "src/main.ts", "src/task-routing.ts", "src/flash-work.ts", "src/models.ts",
+  "deploy/tests/quest-task-routing.ts", "deploy/tests/model-capacity.ts", "deploy/tests/models-page.ts",
+])
+for (const term of [
+  "Settings → Models → Party", "**Auto**", "**Configured order**",
+  "GET /api/party-order?project=", "POST /api/party-order?project=",
+  '{"partyOrder":"auto"}', '{"partyOrder":"configured"}',
+]) need(models.includes(term), "Models and quota must explain " + term)
+
 const media = read("docs/product/media.md")
 const both = `${models}\n${media}`
+
+for (const [page, text] of [["media.md", media], ["models.md", models], ["README.md", read("README.md")]] as const) {
+  const prose = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replaceAll("**", "")
+  assert.match(prose, /Attach[^\n]*?up to 500 MB \(524288000 bytes, inclusive\)/,
+    page + " must give the inclusive per-file Attach limit")
+  assert.match(text, /combined limit (?:of|is) 500 MB \(524288000 bytes, inclusive\)/, page + " must give the aggregate byte limit")
+  assert.match(text, /16 unfinished uploads per person/, page + " must explain the open upload count")
+  assert.match(text, /24 hours of inactivity/, page + " must explain upload expiry")
+  assert.match(prose, /[Dd]irect audio[^.\n]*?50 MB per file/, page + " must preserve the separate direct audio ceiling")
+}
+
+for (const [page, text] of [["media.md", media], ["README.md", read("README.md")]] as const) {
+  assert.match(text, /Photos over 50 MB [^.\n]*may retain location metadata/i,
+    page + " must warn about location data above the photo preparation limit")
+}
 
 const voiceLinks = [
   "../../src/voice-delivery.ts",
@@ -253,6 +280,37 @@ assert.match(access, /deploy\/tests\/project-owner-controls\.ts/)
 assert.match(recovery, /pending and new questions.*sensitive approvals/)
 assert.match(recovery, /first valid answer wins.*stale reply/)
 assert.match(delivery, /Only the global owner sets the policy.*project Owner.*Update repository/)
+
+// Keep journey evidence separate from unrelated mentions of roles and missing proof.
+const accountJourney = access.split(/^##+ /m).find(part => part.includes("](../../deploy/angel-journey.ts)"))
+need(accountJourney, "Access must explain the isolated Angel journey")
+requireLinks("Access journey", accountJourney, ["src/access.ts", "src/member.ts", "deploy/angel-journey.ts", "deploy/tests/angel-journey.ts"])
+assert.match(accountJourney, /\]\(delivery\.md(?:#[^)]+)?\)/)
+assert.match(accountJourney, /second Member with the same permissions.*controlled poor connection/i)
+assert.match(accountJourney, /shared chat history.*first message/i)
+assert.match(accountJourney, /drafts stay private/i)
+assert.match(accountJourney, /neither Member can invite/i)
+assert.match(accountJourney, /project Owner can invite Members.*cancel pending Member invitations/i)
+assert.match(accountJourney, /only the global owner can invite Owners.*change roles/i)
+assert.match(accountJourney, /grants no access.*neither sign-in nor live membership/i)
+
+requireLinks("Delivery journey", delivery, [
+  "deploy/angel-journey.ts", "deploy/tests/angel-journey.ts", "deploy/journey-comparison.ts", "src/angel-review.ts",
+])
+const reviewJourney = delivery.split(/^## /m).find(part => part.includes("](../../deploy/journey-comparison.ts)"))
+need(reviewJourney, "Delivery must explain the journey comparison")
+for (const journey of [accountJourney, reviewJourney]) {
+  assert.match(journey, /isolated|synthetic|disposable/i)
+  assert.match(journey, /new Member/i)
+  assert.match(journey, /returning (?:project )?Owner/i)
+  assert.match(journey, /poor|shaky|slow|degraded|throttled/i)
+  assert.match(journey, /unavailable|missing evidence|unverified|not proven/i)
+  assert.match(journey, /\bexpected\b/i)
+  assert.match(journey, /regression/i)
+}
+assert.match(reviewJourney, /step/i)
+assert.match(delivery, /Flash Angel.*independent|independent.*Flash Angel/i)
+
 for (const row of [
   "| `workspace-home` | `#w/:workspace` | Owner, member |",
   "| `workspace-chat` | `#w/:workspace/chat` | Owner, member |",

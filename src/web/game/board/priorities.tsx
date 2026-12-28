@@ -1,20 +1,17 @@
 /**
  * Private workspace priorities and decision-first quest summary for the Quest Board.
- * Drafts live in useKeptText so they survive delayed saves, tab switches, and quest detours.
  */
-import { useRef, useState } from "react"
 import { isOwner } from "../../../rights.ts"
 import { eta, say, shownQuestions, usual, type QuestEta } from "../../../status.ts"
 import { isDue, openTodos } from "../../../todowords.ts"
 import type { Leader, Project, Quest, Server, Task, Todo, User } from "../../../types.ts"
 import { etaSeenRef } from "../../eta-seen.ts"
 import { Icon } from "../../icons.tsx"
-import { useKeptText } from "../../kept-text.ts"
-import { change, useAllTasks, useLiveSlice } from "../../live.ts"
-import { formatTodoDueWhyUi, formatTodoWhenUi, MAX_OPEN_TODOS, MAX_TODO_TEXT } from "../../todo-display.ts"
+import { useAllTasks, useLiveSlice } from "../../live.ts"
+import { formatTodoDueWhyUi, formatTodoWhenUi, MAX_OPEN_TODOS } from "../../todo-display.ts"
 import { go } from "../../ui.tsx"
 import { etaModel, questGlance } from "../glance.ts"
-import { Button, Empty, Field, Meter, Plate, SigilFrame, useSlowClock } from "../kit.tsx"
+import { Button, Empty, Meter, Plate, SigilFrame, useSlowClock } from "../kit.tsx"
 import type { QuestGlance } from "../types.ts"
 import { angelWords } from "./art.tsx"
 import css from "./priorities.css" with { type: "text" }
@@ -67,8 +64,9 @@ export function importantQuests(
   },
 ): PriorityQuestEntry[] {
   const limit = opts?.limit ?? 3
-  const projectQuests = quests.filter(q => q.project === project.id && q.state !== "delivered" && q.state !== "stopped")
-  if (!projectQuests.length || limit <= 0) return []
+  const projectQuests = quests.filter(q => q.project === project.id)
+  const openQuests = projectQuests.filter(q => q.state !== "delivered" && q.state !== "stopped")
+  if (!openQuests.length || limit <= 0) return []
 
   const tasksByQuest = new Map<string, Task[]>()
   for (const t of tasks) {
@@ -85,7 +83,7 @@ export function importantQuests(
   const projectUsual = usual(projectQuests, [...tasks], project.id, { live: !!project.live })
   const projectEtaModel = etaModel(projectQuests, [...tasks], project.id, tasksByQuest, { now })
 
-  const ranked = projectQuests.map(q => {
+  const ranked = openQuests.map(q => {
     const qTasks = tasksByQuest.get(q.id) ?? []
     const hasQuestion = !project.archived && (
       shownQuestions(q, now).length > 0
@@ -158,36 +156,13 @@ type PriorityTodoProps = {
   todos: readonly Todo[]
   quests: readonly Quest[]
   connected: boolean
-  me: User
 }
 
-function PriorityTodos({ project, todos, quests, connected, me }: PriorityTodoProps) {
-  const [draft, setDraft] = useKeptText(`board todo ${me.id} ${project.id}`)
-  const [saving, setSaving] = useState("")
-  const [error, setError] = useState("")
-  const field = useRef<HTMLInputElement>(null)
+function PriorityTodos({ project, todos, quests, connected }: PriorityTodoProps) {
   const now = useSlowClock()
   const items = openTodos(todos.filter(t => t.project === project.id))
     .sort((a, b) => Number(isDue(b)) - Number(isDue(a)))
   const full = items.length >= MAX_OPEN_TODOS
-  const text = draft.replace(/\s+/g, " ").trim()
-  const locked = !connected || !!saving
-
-  async function save(item?: Todo) {
-    if (locked || project.archived || (!item && (!text || full))) return
-    const submitted = draft
-    setError("")
-    setSaving(item?.id ?? "add")
-    const result = await change("todo", item ? { id: item.id, state: "done" } : { project: project.id, text })
-    setSaving("")
-    if (!result.ok) return setError(result.why)
-    if (!item) {
-      // Only clear the draft that was actually submitted; keep newer text typed during save.
-      setDraft("", submitted)
-      field.current?.focus()
-    }
-  }
-
   return (
     <section className="gb-priority-todos" aria-label="Private workspace to-dos">
       <header>
@@ -196,34 +171,11 @@ function PriorityTodos({ project, todos, quests, connected, me }: PriorityTodoPr
           All <Icon name="next" size={14} />
         </Button>
       </header>
-      <p className="gb-priority-scope">Private to this workspace · Separate from God follow-ups in chat</p>
-      {project.archived ? (
-        <p role="status">Archived · Read only</p>
-      ) : full ? (
-        <p role="status">List full. Finish a to-do to add another.</p>
-      ) : (
-        <form onSubmit={e => { e.preventDefault(); void save() }}>
-          <Field label="New to-do">
-            <input
-              ref={field}
-              aria-label="New to-do"
-              placeholder="Add a to-do…"
-              maxLength={MAX_TODO_TEXT}
-              readOnly={saving === "add"}
-              value={draft}
-              onChange={e => setDraft(e.target.value)}
-            />
-          </Field>
-          <Button kind="main" type="submit" aria-label="Add to-do" disabled={locked || !text} loading={saving === "add"}>
-            <Icon name="plus" />
-          </Button>
-        </form>
-      )}
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : !connected && (
-        <p role="status">Offline · Changes need a connection.</p>
-      )}
+      <p className="gb-priority-scope">
+        Private to this workspace · {project.archived ? "Archived · Read only" : "Managed by the God in chat"}
+      </p>
+      {full && <p role="status">List full · {items.length} open</p>}
+      {!connected && <p role="status">Offline · Updates will appear when you reconnect.</p>}
       {items.length === 0 ? (
         <Empty title="No open to-dos" icon={<Icon name="check" />} />
       ) : (
@@ -232,19 +184,6 @@ function PriorityTodos({ project, todos, quests, connected, me }: PriorityTodoPr
             const when = isDue(item) ? formatTodoDueWhyUi(item.due, quests) : formatTodoWhenUi(item.when, quests, now)?.label
             return (
               <li key={item.id} data-todo={item.id} data-due={isDue(item) || undefined}>
-                {!project.archived && (
-                  <Button
-                    className="gb-priority-check"
-                    aria-label={`Complete ${item.text}`}
-                    title="Mark done"
-                    feelKind="tick"
-                    disabled={locked}
-                    loading={saving === item.id}
-                    onClick={() => void save(item)}
-                  >
-                    <span><Icon name="check" size={14} /></span>
-                  </Button>
-                )}
                 <span>{item.text}{when && <small>{when}</small>}</span>
               </li>
             )
@@ -294,9 +233,8 @@ export function WorkspacePrioritiesView({
           key={`${me.id}:${project.id}`}
           project={project}
           todos={todos}
-          quests={[...quests]}
+          quests={quests.filter(q => q.project === project.id)}
           connected={connected}
-          me={me}
         />
       )}
       <section className="gb-priority-quests" aria-label="Important quests">

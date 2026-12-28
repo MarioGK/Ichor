@@ -2,6 +2,7 @@
  * The way of a quest: a Leader claims it, plans, a party works, a judge tries it, and then it is on the main branch.
  * Every step is stored before the next one, so a restart goes on where it was. No code and no model runs here.
  */
+import { watchCleanup } from "./engine/cleanup-wake.ts"
 import { closeQuestions } from "./ask.ts"
 import { due, sweepOld } from "./cleanup.ts"
 import { due as illDue, mark, well } from "./ill.ts"
@@ -10,7 +11,7 @@ import { ended, wakeEngine } from "./hear.ts"
 import { reviewRepairQuestions } from "./engine/repair-questions.ts"
 import { releaseLegacyQuestions } from "./legacy-questions.ts"
 import { homeTick } from "./home.ts"
-import { all, automationPaused, get, taskForQuest, listen, manualOnly, save } from "./store.ts"
+import { all, automationPaused, get, taskForQuest, initialSnapshotReady, listen, manualOnly, save } from "./store.ts"
 import { slowWatchTick, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { unsureNotice } from "./touched.ts"
@@ -46,6 +47,7 @@ export { gitWait } from "./engine/waits.ts"
 export { deleteQuest } from "./engine/delete.ts"
 export { post, archiveProject, add, act, setQuestModel } from "./engine/orders.ts"
 export { type ResetTaskOpts, resetTaskForRetry, type ReopenOpts, reopenQuest } from "./engine/again.ts"
+export { taskRecoveryHold, ownerRecoveryTasks, hasOwnerRecoveryHold, verifySiblingMergeOnBranch, recoverHeldTasks } from "./engine/recovery-retry.ts"
 export { readSigil, planLimits, readTasks } from "./engine/plan.ts"
 export { standsAfter } from "./engine/part.ts"
 export { mainMoved } from "./engine/turn.ts"
@@ -61,6 +63,8 @@ export { tellChat } from "./waits.ts"
 export { buildsOnNumbers } from "./first.ts"
 
 if (!automationPaused) listen(change => {
+  // The first tick replays saved quests once private reports and chat history are loaded.
+  if (!initialSnapshotReady) return
   if (change.kind === "quest" && "doc" in change) reportQuest(change.doc)
 })
 
@@ -85,6 +89,7 @@ async function step(q: Kept) {
 
 export const busy = new Set<string>()
 let engineHalted = false
+let stopCleanup: (() => void) | undefined
 const retryWakes = new Map<string, () => void>()
 const rerun = new Map<string, () => void>()
 export const fails = new Map<string, { n: number; until: number }>()
@@ -92,6 +97,7 @@ export const fails = new Map<string, { n: number; until: number }>()
 /** Stops launching new engine steps during a graceful deploy restart. */
 export function haltEngine() {
   engineHalted = true
+  stopCleanup?.()
   retryWakes.clear()
   rerun.clear()
 }
@@ -182,6 +188,37 @@ function illTick() {
   }
 }
 
+/** The event path and the ordinary tick share a single closure and failure budget. */
+export function dispatchEnd(q: Kept) {
+  const key = `end ${q.id}`
+  const current = () => {
+    const cur = fresh(q)
+    if (!cur || cur.project !== q.project || cur.n !== q.n || cur.state !== q.state || cur.ended !== q.ended ||
+        cur.outcomeId !== q.outcomeId || cur.undo?.state === "taking" || cur.undo?.state === "bringing" ||
+        get("project", cur.project)?.archived) return
+    return cur
+  }
+  if (engineHalted || q.cleaned || !due(q)) return
+  if (busy.has(key)) {
+    rerun.set(key, () => {
+      const now = fresh(q)
+      if (now && (now.state === "delivered" || now.state === "stopped")) dispatchEnd(now)
+    })
+    return
+  }
+  const failures = questFailStore(q.id, "finishFails")
+  once(key, () => {
+    const now = current()
+    if (now && !now.cleaned && !engineHalted) return finish(now)
+  }, (_, n) => {
+    const now = current()
+    if (now && n >= waitTiming.finishTries) {
+      const stopped = move(now, { cleaned: true, finishFails: undefined })
+      if (stopped) tellCleanupStopped(stopped, n)
+    }
+  }, { read: failures.read, write: value => { if (current()) failures.write(value) } })
+}
+
 export function tick() {
   illTick()
   homeTick()
@@ -191,9 +228,10 @@ export function tick() {
   waitsTick()
   for (const q of all("quest")) reportQuest(q)
   for (const p of all("project")) if (!p.archived) {
-    once(`god ${p.id}`, () => godStep(p), why => godFailed(p, why))
+    once(`god ${p.id}`, () => godStep(p), (why, n) => godFailed(p, why, n))
   }
   const allQuests = (all("quest") as Kept[]).sort((a, b) => (a.small ? 0 : 1) - (b.small ? 0 : 1))
+  if (!engineHalted) stopCleanup ??= watchCleanup(allQuests, dispatchEnd)
   const byId = new Map(allQuests.map(q => [q.id, q]))
   const ordered: Kept[] = []
   for (const id of orderedGroupIds) {
@@ -240,14 +278,7 @@ export function tick() {
       }
       // After many tries it is left as it is, and the conversation is told once.
       if (!q.cleaned) {
-        if (due(q)) {
-          once(`end ${q.id}`, () => finish(q), (_, n) => {
-            if (n >= waitTiming.finishTries) {
-              const stopped = move(q, { cleaned: true, finishFails: undefined })
-              if (stopped) tellCleanupStopped(stopped, n)
-            }
-          }, questFailStore(q.id, "finishFails"))
-        }
+        dispatchEnd(q)
       }
       else if (!q.cleanup) once("end-old", () => sweepOld(q), () => {})
       else if (!manualOnly && needsCheckRecheck(q)) once(`check-recheck ${q.id}`, () => recheckOldCheck(q), () => {})

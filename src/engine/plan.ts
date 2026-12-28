@@ -1,6 +1,7 @@
 /** Reads what the Leader planned, and says what is wrong with it. */
 import { fileOrder } from "./file-order.ts"
 import { readProve } from "../proving.ts"
+import { findRepo, isMultiRepo } from "../repos.ts"
 import { rulesOf } from "../taught.ts"
 import { plannedRule } from "../teach.ts"
 import { hide } from "../secret.ts"
@@ -91,8 +92,11 @@ export function readTasks(x: unknown, p?: Project, x2: { after?: number; done?: 
     const plain = plainLine(t.plain)
     const prove = readProve(t.proof)
     const rule = plannedRule(rules, t.rule)
+    const rawRepo = typeof t.repo === "string" ? clean(t.repo, 120) : ""
+    const resolvedRepo = p && isMultiRepo(p) && rawRepo ? findRepo(p, rawRepo) : undefined
+    const repo = resolvedRepo && !resolvedRepo.primary ? resolvedRepo.id : undefined
     return {
-      n, title, ...(plain && { plain }), brief, role: (["scout", "builder", "tester"] as const).find(r => r === t.role) ?? "builder" as const,
+      n, ...(repo && { repo }), title, ...(plain && { plain }), brief, role: (["scout", "builder", "tester"] as const).find(r => r === t.role) ?? "builder" as const,
       ...(t.role === "tester" && t.optionalMeasurement === true && { optionalMeasurement: true as const }),
       done_means: clean(t.done_means, FINDING_MAX) || "The brief is met and the checks of the repository pass.",
       ...(rule && { rule }),

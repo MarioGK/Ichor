@@ -3,6 +3,7 @@
  * in declaration order and only while no quest waits for the workshop. Failures are reported privately. No engine here, only
  * what to run and to say.
  */
+import type { AfterAttempt } from "./after-attempt.ts"
 import { proveKey } from "./proof-scope.ts"
 import type { Project, Prove } from "./types.ts"
 
@@ -26,8 +27,22 @@ export type After = {
   interrupted?: { at: number; server: string; code: number | null; started?: number }
   /** Legacy link to an existing repair. New checks never create quests. */
   quest?: number
-  /** Where it runs now. */
+  /** Durable worker ownership. Only a matching result can settle this head. */
+  attempt?: AfterAttempt
+  /** A quest requested cancellation of this attempt. */
+  yielding?: boolean
+  /** Transient workshop display, independent of ownership. */
   on?: { server: string; since: number }
+}
+
+/** Retry grace window for an interrupted head with no active owned attempt. */
+export const INTERRUPTED_STALE_MS = 10 * 60_000
+
+/** Drops older duplicate checks, keeping the latest item for each check key in order. */
+function coalesceChecks(queue: AfterItem[], key: (what: Prove) => string): AfterItem[] {
+  const last = new Map<string, number>()
+  queue.forEach((item, i) => last.set(key(item.run), i))
+  return queue.filter((item, i) => last.get(key(item.run)) === i)
 }
 
 function cleanRun(run: Prove): Prove {
@@ -71,8 +86,28 @@ export function afterLanding(
   for (const item of prev?.pending ?? []) push(item)
   for (const run of incoming) push({ commit, run, at: now })
 
-  const [head, ...pending] = queue
+  // An interrupted head with no active owned attempt must not stall newer commits behind it.
+  let activeQueue = queue
+  const canDropHead = Boolean(
+    keptHead && prev?.interrupted && !prev.attempt && !prev.on && prev.interrupted.started === undefined,
+  )
+  if (canDropHead && queue.length > 1) {
+    const head0 = queue[0]!
+    const headKey = key(head0.run)
+    const superseded = queue.slice(1).some(item => item.commit !== head0.commit && key(item.run) === headKey)
+    const expired = now - prev!.interrupted!.at > INTERRUPTED_STALE_MS
+    if (superseded || expired) {
+      const nextQueue = expired && !superseded ? queue.slice(1) : coalesceChecks(queue, key)
+      if (nextQueue.length) {
+        activeQueue = nextQueue
+        keptHead = false
+      }
+    }
+  }
+
+  const [head, ...pending] = activeQueue
   if (!head) return
+  const sameHeadCommit = keptHead || (prev?.state === "waits" && head.commit === prev.commit)
   const on = keptHead && prev?.on ? { server: prev.on.server, since: prev.on.since } : undefined
   return {
     commit: head.commit,
@@ -80,7 +115,8 @@ export function afterLanding(
     at: head.at,
     state: "waits",
     ...(pending.length > 0 && { pending }),
-    ...(keptHead && prev?.failed && { failed: true }),
+    ...(keptHead && prev?.attempt && { attempt: prev.attempt, yielding: prev.yielding }),
+    ...(sameHeadCommit && prev?.failed && { failed: true }),
     ...(keptHead && prev?.interrupted && { interrupted: prev.interrupted }),
     ...(prev?.quest !== undefined && { quest: prev.quest }),
     ...(on && { on }),
@@ -90,18 +126,26 @@ export function afterLanding(
 /** Records one check result and advances atomically to the next waiting item, clearing `on`. */
 export function finishAfter(a: After, result: "ok" | "bad", quest?: number): After {
   const anyFailed = Boolean(a.failed || result === "bad")
-  const [next, ...rest] = a.pending ?? []
-  if (next) {
-    const sameCommit = next.commit === a.commit
-    const nextQuest = anyFailed || sameCommit ? (quest ?? a.quest) : quest
-    return {
-      commit: next.commit,
-      run: cleanRun(next.run),
-      at: next.at,
-      state: "waits",
-      ...(rest.length > 0 && { pending: rest.map(item => ({ commit: item.commit, run: cleanRun(item.run), at: item.at })) }),
-      ...(sameCommit && anyFailed && { failed: true }),
-      ...(nextQuest !== undefined && { quest: nextQuest }),
+  const remaining = a.pending ?? []
+  const rawNext = remaining[0]
+  if (rawNext) {
+    const sameCommit = rawNext.commit === a.commit
+    const queue = a.interrupted && !sameCommit
+      ? coalesceChecks(remaining, what => proveKey(what))
+      : remaining
+    const [next, ...rest] = queue
+    if (next) {
+      const nextSame = next.commit === a.commit
+      const nextQuest = anyFailed || nextSame ? (quest ?? a.quest) : quest
+      return {
+        commit: next.commit,
+        run: cleanRun(next.run),
+        at: next.at,
+        state: "waits",
+        ...(rest.length > 0 && { pending: rest.map(item => ({ commit: item.commit, run: cleanRun(item.run), at: item.at })) }),
+        ...(nextSame && anyFailed && { failed: true }),
+        ...(nextQuest !== undefined && { quest: nextQuest }),
+      }
     }
   }
   const nextQuest = anyFailed ? (quest ?? a.quest) : undefined

@@ -1,6 +1,7 @@
 /** Resumable browser uploads with real byte progress, offline recovery, server-restart survival and cancel. */
-import { MOST, PART } from "../limits.ts"
+import { ATTACHMENT_MAX_BYTES, PART } from "../limits.ts"
 import type { VoiceMedia } from "../voice-intent.ts"
+import { uploadChunkBytes } from "./rtt.ts"
 import { tooLargeMessage } from "./upload-limits.ts"
 export { tooLargeMessage } from "./upload-limits.ts"
 
@@ -109,7 +110,7 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
   const emit = (s: UploadState) => { try { opts.onState?.(s) } catch {} }
 
   // Refuse oversized and empty files before sending a single byte.
-  if (total > MOST) {
+  if (total > ATTACHMENT_MAX_BYTES) {
     const why = tooLargeMessage(total, file.type, name)
     emit({ state: "failed", why, retry: false, sent: 0, total })
     return { stop() {}, done: Promise.reject(new UploadError(why, { retry: false })) }
@@ -121,7 +122,7 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
   }
 
   const base = (opts.base ?? "").replace(/\/+$/, "")
-  const partSize = Math.max(1, Math.min(PART, Math.floor(opts.partSize ?? PART)))
+  const partSize = Math.max(1, Math.min(PART, Math.floor(opts.partSize ?? uploadChunkBytes())))
   const stallMs = Math.max(50, opts.stallMs ?? 30_000)
   const maxWaitMs = Math.max(100, opts.maxWaitMs ?? 5 * 60_000)
   const retryBaseMs = Math.max(10, opts.retryBaseMs ?? 500)
@@ -166,26 +167,33 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
       throw new ReadError("This file changed while it was going up. Pick it again.")
     }
     const expected = end - start
-    const slice = file.slice(start, end)
+    // Blob reads cannot be aborted. Release the chat's upload queue even if a cloud file never responds.
+    const cancelled = new Promise<never>((_, reject) => {
+      cancelActive = () => reject(new UploadError("Upload cancelled.", { retry: false, cancelled: true }))
+    })
+    const read = (blob: Blob) => Promise.race([blob.arrayBuffer(), cancelled])
     try {
+      const slice = file.slice(start, end)
       // Probe start and end byte so revoked or truncated phone files fail cleanly without copying megabytes into JS RAM.
       if (typeof slice.slice === "function" && expected > 16) {
-        const head = await slice.slice(0, 1).arrayBuffer()
-        const tail = await slice.slice(expected - 1, expected).arrayBuffer()
+        const head = await read(slice.slice(0, 1))
+        const tail = await read(slice.slice(expected - 1, expected))
         if (head.byteLength !== 1 || tail.byteLength !== 1) {
           throw new ReadError("This file changed while it was going up. Pick it again.")
         }
       } else {
-        const buf = await slice.arrayBuffer()
+        const buf = await read(slice)
         if (buf.byteLength !== expected) {
           throw new ReadError("This file changed while it was going up. Pick it again.")
         }
       }
+      return slice
     } catch (e) {
-      if (e instanceof ReadError) throw e
+      if (e instanceof ReadError || e instanceof UploadError) throw e
       throw new ReadError("The browser can no longer read this file. Pick it again.")
+    } finally {
+      cancelActive = undefined
     }
-    return slice
   }
 
   async function requestJson(method: string, url: string, timeoutMs: number): Promise<NetResult> {
@@ -338,8 +346,9 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
       }
       cancelActive = finish
       if (typeof addEventListener === "function") addEventListener("online", onOnline)
-      // While offline, wait for the browser's online event (bounded by the remaining wait budget).
-      const waitMs = isOffline() ? remaining : Math.min(rawDelay, remaining)
+      // While offline, wake immediately on `online`, or probe periodically (30 s) in case a
+      // browser misreports `navigator.onLine` during cellular handoff.
+      const waitMs = isOffline() ? Math.min(remaining, 30_000) : Math.min(rawDelay, remaining)
       timer = setTimeout(finish, Math.max(1, waitMs))
     })
 
@@ -349,12 +358,21 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
   const isTransient = (res: NetResult) =>
     res.kind === "network" ||
     res.kind === "stall" ||
-    (res.kind === "http" && (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504))
+    (res.kind === "http" && (
+      (res.status === 429 && res.data?.code !== "open_limit") ||
+      res.status === 502 || res.status === 503 || res.status === 504
+    ))
 
   function permanentFailure(status: number, data?: Record<string, unknown>): never {
     const serverWrong = typeof data?.wrong === "string" ? data.wrong : undefined
     if (status === 401 || status === 403) {
       throw new UploadError(deniedMessage(status, serverWrong, target), { retry: false })
+    }
+    if (status === 429 && data?.code === "open_limit") {
+      throw new UploadError(
+        serverWrong || "Too many uploads are still open. Wait for them to finish or cancel one, then try again.",
+        { retry: true },
+      )
     }
     throw new UploadError(serverWrong || `Ichor did not take the file (${status}).`, { retry: status >= 500 })
   }

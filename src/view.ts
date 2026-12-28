@@ -1,8 +1,9 @@
 /** Cached safe file reading (`view`) and cheap ZIP-aware file kind detection (`kindOfFile`). */
-import { mkdirSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 import { open, readFile, rename, rm } from "node:fs/promises"
 import { kindOfFile, type ReadRange } from "./file-kind.ts"
 import type { Readable } from "./kinds.ts"
+import { processingLimit, tooLarge } from "./processing-limit.ts"
 import { read as readMedia } from "./media.ts"
 import { isTransient, readable, type ReadableOptions } from "./readable.ts"
 import { home } from "./store.ts"
@@ -22,6 +23,17 @@ function isReadableShape(x: unknown): x is Readable {
   if (!x || typeof x !== "object") return false
   const r = x as Partial<Readable>
   return typeof r.kind === "string" && typeof r.text === "string" && Array.isArray(r.missing)
+}
+
+/** Applying a reply is synchronous. Only verify against the view prepared at dispatch. */
+export function preparedText(id: string): string | undefined {
+  if (!VALID_ID.test(id)) return
+  try {
+    const value: unknown = JSON.parse(readFileSync(`${cacheDir}/${id}.json`, "utf8"))
+    if (isReadableShape(value)) return value.text
+  } catch {
+    // A missing view cannot substantiate a quote.
+  }
 }
 
 async function readCache(path: string): Promise<Readable | undefined> {
@@ -72,6 +84,7 @@ async function computeView(m: Media, cacheFile: string, opts?: ReadableOptions):
   }
 
   const fileBytes = got.bytes
+  if (tooLarge(fileBytes.length)) return { kind: m.kind ?? "unknown", text: "", missing: [processingLimit] }
   const kind = m.kind ?? (await kindOfFile(
     fileBytes.subarray(0, 4096),
     m.name,
@@ -104,6 +117,7 @@ export function view(m: Media, opts?: ReadableOptions): Promise<Readable> {
     return Promise.resolve({ kind: m.kind ?? "unknown", text: "", missing: ["Invalid file id."] })
   }
 
+  if (tooLarge(m.size)) return Promise.resolve({ kind: m.kind ?? "unknown", text: "", missing: [processingLimit] })
   const running = inflight.get(m.id)
   if (running) return running
 

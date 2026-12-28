@@ -1,4 +1,5 @@
 /** Plain-language Quest summary rendered outside closed folds on active and finished quest pages. */
+import { isRecoveryReviewWait } from "../../../recovery-hold.ts"
 import type { Status } from "../../../status.ts"
 import type { Quest, Task } from "../../../types.ts"
 import type { QuestGlance } from "../types.ts"
@@ -21,8 +22,8 @@ export type QuestSummaryProps = {
 
 type SummaryField = keyof ReturnType<typeof questSummary>
 
-function toneOfBlocker(text: string): "you" | "bad" | "wait" {
-  if (/approval|permission|question|confirmation/i.test(text)) return "you"
+function toneOfBlocker(text: string, recoveryHold?: boolean): "you" | "bad" | "wait" {
+  if (recoveryHold || isRecoveryReviewWait(text) || /approval|permission|question|confirmation/i.test(text)) return "you"
   if (/failed|stuck|problem|required fix/i.test(text)) return "bad"
   return "wait"
 }
@@ -45,10 +46,11 @@ export function QuestSummary({
   variant = "hud",
 }: QuestSummaryProps) {
   const s = questSummary({ q, tasks, glance, status, guest, connected })
+  const recoveryHold = !guest && q.may === undefined && (isRecoveryReviewWait(q.why) || isRecoveryReviewWait(status?.now))
   const seen = new Set((shown ?? []).map(normProse).filter(Boolean))
 
   const rawRows: { field: SummaryField; label: string; value: string; tone?: string; dedupe?: boolean }[] = [
-    { field: "blocker", label: "Blocker", value: s.blocker, tone: s.blocker ? toneOfBlocker(s.blocker) : undefined },
+    { field: "blocker", label: "Blocker", value: s.blocker, tone: s.blocker ? toneOfBlocker(s.blocker, recoveryHold) : undefined },
     { field: "wish", label: "Wish", value: s.wish, dedupe: true },
     { field: "changed", label: "Changed", value: s.changed },
     { field: "progress", label: "Progress", value: s.progress },

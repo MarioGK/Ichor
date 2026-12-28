@@ -92,7 +92,7 @@ function failedSnapshot(serverId: string, prev: ServerSnapshot | undefined, why:
   return { id: serverId, at: now, ok: false, more: 0, why, providers: [] }
 }
 
-function loadCache() {
+export function loadModelCache() {
   try {
     const p = cachePath()
     if (!existsSync(p)) return
@@ -121,10 +121,10 @@ function saveCache() {
   }
 }
 
-loadCache()
+loadModelCache()
 
 /** Run beside T3. Only validated base and search results cross SSH, in request order. */
-const catalogClient = String.raw`
+const readClient = String.raw`
 const { execFile } = require("node:child_process")
 const token = require("node:fs").readFileSync(0, "utf8")
 const deadline = Date.now() + Number(process.env.BUDGET)
@@ -158,7 +158,7 @@ async function post(method, id, params, session) {
   if (headers.some(h => /[\r\n]/.test(h))) throw invalid
   const data = JSON.stringify({ jsonrpc: "2.0", id, method, params })
   const raw = await new Promise((resolve, reject) => {
-    const child = execFile("curl", ["-q", "-si", "-m", String(ms / 1000), "-K", "-", "--data", data,
+    const child = execFile("curl", ["-q", "--noproxy", "*", "-si", "-m", String(ms / 1000), "-K", "-", "--data", data,
       "--url", process.env.MCP_URL], { timeout: ms + 250, maxBuffer: 8000000 }, (err, stdout) => {
       if (!err) resolve(stdout)
       else reject(err.killed || [7, 18, 28, 52, 55, 56, 92].includes(Number(err.code)) ? transient : invalid)
@@ -191,28 +191,33 @@ async function initialize() {
   return session
 }
 
-async function read(session, id, search) {
-  const { result } = await post("tools/call", id, {
-    name: "orchestrator_capabilities", arguments: search ? { search } : {},
-  }, session)
+async function rows(session, id, name, args, field) {
+  const { result } = await post("tools/call", id, { name, arguments: args }, session)
   if ("isError" in result && result.isError !== false) throw invalid
   let caps = result.structuredContent ?? result
-  if (!Array.isArray(caps.providers) && Array.isArray(result.content)) {
+  if (!Array.isArray(caps?.[field]) && Array.isArray(result.content)) {
     for (const item of result.content) {
       if (item?.type !== "text" || typeof item.text !== "string") continue
       try { caps = JSON.parse(item.text) } catch { continue }
-      if (Array.isArray(caps?.providers)) break
+      if (Array.isArray(caps?.[field])) break
     }
   }
-  if (!Array.isArray(caps?.providers)) throw invalid
-  for (const p of caps.providers) {
+  if (!Array.isArray(caps?.[field])) throw invalid
+  return caps[field]
+}
+
+async function read(session, id, search) {
+  const providers = await rows(session, id, "orchestrator_capabilities", search ? { search } : {}, "providers")
+  for (const p of providers) {
     if (typeof p?.providerInstanceId !== "string" || !p.providerInstanceId.trim()) throw invalid
     if (p.models === undefined) continue
     if (!Array.isArray(p.models) || p.models.some(m => typeof m?.id !== "string" || !m.id.trim())) throw invalid
   }
-  return { providers: caps.providers }
+  return { providers }
 }
+`
 
+const catalogClient = String.raw`
 async function collect() {
   let session, base, recovered = false
   async function start() {
@@ -258,7 +263,8 @@ collect().catch(e => {
 
 // Reserve time inside cli's 90 seconds for usage limits and revocation. The token
 // travels on stdin only. A fresh MCP handshake never issues a second credential.
-const READ_SCRIPT = `set -u
+function sessionScript(client: string, seconds: number) {
+  return `set -u
 SECONDS=0
 sid=""
 cleanup() {
@@ -287,19 +293,38 @@ tok=""
 unset out
 [ -n "$tok" ] && [ -n "$sid" ] || { echo "@err auth"; exit 1; }
 
-budget=$((70 - SECONDS))
+budget=$((${seconds} - SECONDS))
 [ "$budget" -gt 0 ] || { echo "@err call"; exit 1; }
 printf '%s' "$tok" | MCP_URL="$url" BUDGET=$((budget * 1000)) timeout -k 1 "$((budget + 2))" "$rt" -e "$(cat <<'JS'
-${catalogClient}
+${readClient}
+${client}
 JS
 )" 2>/dev/null || exit 1
 unset tok
+`
+}
 
+const READ_SCRIPT = sessionScript(catalogClient, 70) + `
 lim=$(timeout -k 1 7 "$T3" usage limits 2>/dev/null || true)
 if [ -n "$lim" ]; then
   printf '@ichor-limits-begin\\n%s\\n@ichor-limits-end\\n' "$lim"
 fi
 `
+
+// Only pass/fail flags leave the worker. No project names, model data or usage calls.
+export const gatewayScript = sessionScript(String.raw`
+async function probe() {
+  const session = await initialize()
+  const [project, models] = await Promise.allSettled([
+    rows(session, 3, "t3_project_list", { limit: 1 }, "projects").then(list => {
+      if (!list.every(object)) throw invalid
+    }),
+    read(session, 2),
+  ])
+  console.log("@gateway", project.status, models.status)
+}
+probe().catch(() => { process.exitCode = 1 })
+`, 25)
 
 type RawModel = { id?: unknown; label?: unknown; favorite?: unknown; options?: RawOption[] }
 type RawProvider = {
@@ -485,7 +510,7 @@ async function readServer(s: Server): Promise<ServerSnapshot> {
 }
 
 /** Whether a server may be queried right now: must be on, not a sleeping/unready rented machine, and not known offline. */
-function queryable(s: Server, requireMeasured: boolean): boolean {
+export function queryable(s: Server, requireMeasured: boolean): boolean {
   if (!s.on) return false
   if (s.rented && s.rented.state !== "awake") return false
   if (s.load && !s.load.online) return false
@@ -548,8 +573,8 @@ export async function watchCatalog(): Promise<never> {
 }
 
 /** Builds the public ModelList from cached snapshots and the owner's star settings. */
-export function modelList(now = Date.now()): ModelList {
-  const settings = get("settings", "main")
+export function modelList(now = Date.now(), providerDefaults = false): ModelList {
+  const settings = providerDefaults ? undefined : get("settings", "main")
   const ownerStars = Array.isArray(settings?.stars) ? new Set(settings.stars) : undefined
   const knownServers = new Set(all("server").map(s => s.id))
   const activeSnaps = [...snapshots.values()].filter(s => !knownServers.size || knownServers.has(s.id))
@@ -698,14 +723,36 @@ export function canRun(server: string | Pick<Server, "id">, modelStr: string): b
   return !providerKnownElsewhere
 }
 
+/** Shared by the order and read-only favorite previews. */
+export function changedStars(base: readonly string[], key: string, on: boolean, position?: number): string[] {
+  if (on && !modelRouteAllowed(key)) throw new Error(OPEN_CODE_CHOICE)
+  const next = on ? [...new Set([...base, key])] : base.filter(k => k !== key)
+  if (position !== undefined) {
+    if (!on || !Number.isInteger(position) || position < 0 || position >= next.length ||
+        base.includes(key) && base[position] !== key) throw Error("Invalid favorite position.")
+    next.splice(next.indexOf(key), 1)
+    next.splice(position, 0, key)
+  }
+  if (next.length > 200) throw new Error("Too many starred models.")
+  return next
+}
+
+/** Undo the first favorite edit only if no other route would change. */
+export function inheritedStars(base: readonly string[], key: string, on: boolean) {
+  const next = changedStars(base, key, on)
+  const defaults = modelList(Date.now(), true).models.filter(m => m.star).map(m => m.key)
+  if (defaults.length !== next.length || defaults.some(k => !next.includes(k)))
+    throw Error("The provider favorites have changed.")
+  return defaults
+}
+
 /** Updates the owner's starred models in settings. Seeds from current server favourites on first edit. */
-export function setStar(key: string, on: boolean): string[] {
+export function setStar(key: string, on: boolean, inherit = false, position?: number): string[] {
   if (on && !modelRouteAllowed(key)) throw new Error(OPEN_CODE_CHOICE)
   const cur = get("settings", "main")
   if (!cur) throw new Error("Settings are not ready.")
   const base = Array.isArray(cur.stars) ? [...cur.stars] : modelList().models.filter(m => m.star).map(m => m.key)
-  const next = on ? [...new Set([...base, key])] : base.filter(k => k !== key)
-  if (next.length > 200) throw new Error("Too many starred models.")
-  save("settings", { ...cur, stars: next })
+  const next = inherit ? inheritedStars(base, key, on) : changedStars(base, key, on, position)
+  save("settings", { ...cur, stars: inherit ? undefined : next })
   return next
 }

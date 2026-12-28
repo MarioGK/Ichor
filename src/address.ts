@@ -64,10 +64,17 @@ const split = (s: string) => {
   return { parts: path.split("/").filter(Boolean), query: at < 0 ? "" : s.slice(at) }
 }
 
+function policyQuery(parts: string[], query: string) {
+  if (parts.join("/") !== "routines/policies") return ""
+  const id = new URLSearchParams(query).get("policy")
+  return id && /^[\w.-]{1,128}$/.test(id) ? "?policy=" + id : ""
+}
+
 /** Old workspace entries become chat links. City bookmarks carried an internal quest id. */
 export function workspaceDestination(path: string, projects: readonly Space[], quests: readonly Numbered[]): string | undefined {
   if (!path.startsWith("w/")) return
-  const [, ref, view, key, rawTarget, extra] = path.split("?", 1)[0]!.replace(/\/+$/, "").split("/")
+  const [, ref, rawView = "", key, rawTarget, extra] = path.split("?", 1)[0]!.replace(/\/+$/, "").split("/")
+  const view = decode(rawView)
   if (!ref || (view && !["atlas", "map", "citadel", "city"].includes(view))) return
   const id = decode(ref)
   if (!projects.some(p => p.id === id)) return
@@ -90,7 +97,7 @@ export function words(inner: string, projects: readonly Space[], quests: readonl
   if (!p) return
   const name = spaces(projects).get(p.id)!, tail = rest.map(x => encode(decode(x)))
   if (at === "r" && !view) return say(name, "chat")
-  if (view === "setup") return say(name, "settings", ...tail)
+  if (view === "setup") return say(name, "settings", ...tail) + policyQuery(tail, query)
   if (view !== "quest" || !rest[0]) return say(name, encode(decode(view)), ...tail)
   const q = quests.find(q => q.id === decode(rest[0]!) && q.project === p.id), [, sub = "", ...more] = rest
   const quest = q ? [String(q.n)] : ["quest", encode(decode(rest[0]))]
@@ -120,7 +127,10 @@ export function inner(address: string, projects: readonly Space[], quests: reado
     const destination = workspaceDestination(["w", id, second, ...rest].join("/"), projects, quests)
     if (destination) return here(true, destination)
   }
-  if (second === "settings") return here(found, "w", id, "setup", ...rest)
+  if (second === "settings") {
+    const setup = here(found, "w", id, "setup", ...rest)
+    return { ...setup, to: setup.to + policyQuery(rest, query) }
+  }
   const n = /^\d+(?=-|$)/.exec(second)?.[0], numbered = second === "quest" && !!rest[0]
   if (!n && !numbered) return here(found, "w", id, second, ...rest)
   // Older links may include a title after the number. Ignore it, even after a rename.

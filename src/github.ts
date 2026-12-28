@@ -9,6 +9,7 @@
 import { createPrivateKey, createSign, randomBytes, type KeyObject } from "node:crypto"
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { all, home, secret } from "./store.ts"
+import { projectRepos } from "./repos.ts"
 import type { Project } from "./types.ts"
 
 const api = () => (process.env.ICHOR_GITHUB_API ?? "https://api.github.com").replace(/\/+$/, "")
@@ -129,7 +130,10 @@ export const nameOf = (url: string) => /^(?:https:\/\/(?:[^/@]+@)?github\.com\/|
 /** The same in small letters, for comparing. */
 export const repoOf = (url: string) => nameOf(url)?.toLowerCase()
 /** The workspaces of a repository. Ichor cares for no other one, whoever installs the app. */
-export const workspacesOf = (repo: string): Project[] => all("project").filter(p => !p.archived && repoOf(p.url) === repo.toLowerCase())
+export const workspacesOf = (repo: string): Project[] => {
+  const want = repo.toLowerCase()
+  return all("project").filter(p => !p.archived && projectRepos(p).some(r => repoOf(r.url) === want))
+}
 
 /** Where the app may use this repository, or why it may not. */
 export async function installationOf(repo: string): Promise<Installation> {

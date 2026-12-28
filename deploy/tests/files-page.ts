@@ -17,10 +17,12 @@
  *     no horizontal page scroll, every tappable button >= 44px, 200-char name and 10 chips fit cleanly.
  *   - With `ICHOR_SHOTS=1`, saves dark & light screenshots at 390px and 1440px into `$HOME/ichor/shots/`.
  */
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { closeSync, copyFileSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { deflateRawSync } from "node:zlib"
+import { ATTACHMENT_MAX_BYTES } from "../../src/limits.ts"
+import { tooLargeMessage } from "../../src/web/upload-limits.ts"
 import { findChromium, launchPage, startIchor, type IchorServer, type Page } from "../page-kit.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -161,8 +163,29 @@ const fEvilSvg = join(tmpFiles, "evil.svg")
 const fFakePng = join(tmpFiles, "photo.png")
 const fFakePdfProgram = join(tmpFiles, "report.pdf")
 const fMacroDocm = join(tmpFiles, "macro.docm")
+function writeSparseFile(path: string, size: number, head?: Uint8Array): void {
+  const fd = openSync(path, "w")
+  try {
+    if (head?.length) writeSync(fd, head, 0, head.length, 0)
+    ftruncateSync(fd, size)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+const MP4_HEAD = new Uint8Array([
+  0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+  0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00,
+  0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
+])
+const JPEG_HEAD = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01])
+
 const fSlowPayload = join(tmpFiles, "release-notes.txt")
 const fLongDocx = join(tmpFiles, LONG_NAME_200)
+const fTooBigBin = join(tmpFiles, "too-big.bin")
+const fTooBigPhoto = join(tmpFiles, "too-big-photo.jpg")
+const fTooBigVideo = join(tmpFiles, "too-big-video.mp4")
+const fExact500 = join(tmpFiles, "exact-500mb.bin")
 const batchFiles: string[] = [fLongDocx]
 
 writeFileSync(fRealPng, PNG_BYTES)
@@ -172,6 +195,10 @@ writeFileSync(fFakePng, FAKE_PNG_HTML_BYTES)
 writeFileSync(fFakePdfProgram, MZ_BYTES)
 writeFileSync(fMacroDocm, DOCM_BYTES)
 writeFileSync(fSlowPayload, "SLOW-UPLOAD-PAYLOAD-LINE\n".repeat(48_000)) // ~1.2 MB
+writeSparseFile(fTooBigBin, ATTACHMENT_MAX_BYTES + 1)
+writeSparseFile(fTooBigPhoto, ATTACHMENT_MAX_BYTES + 1, JPEG_HEAD)
+writeSparseFile(fTooBigVideo, ATTACHMENT_MAX_BYTES + 1, MP4_HEAD)
+writeSparseFile(fExact500, ATTACHMENT_MAX_BYTES)
 copyFileSync(fBrief, fLongDocx)
 for (let i = 2; i <= 12; i++) {
   const p = join(tmpFiles, `batch-${String(i).padStart(2, "0")}.txt`)
@@ -235,11 +262,13 @@ async function setViewportAndWait(p: Page, vp: { width: number; height: number; 
 }
 
 async function openChipByName(p: Page, name: string, useTouch = false) {
-  const pt = await p.eval<{ x: number; y: number } | null>(`(() => {
+  const pt = await p.eval<{ x: number; y: number } | null>(`(async () => {
     const li = [...document.querySelectorAll('.tray li.chip')].find(el => el.querySelector('b')?.textContent === ${JSON.stringify(name)});
     const btn = li?.querySelector('.chip-open');
     if (!btn) return null;
     btn.scrollIntoView({ block: 'center', inline: 'nearest' });
+    // Let the tray settle after resizing from the short keyboard viewport before taking touch coordinates.
+    if (${useTouch}) await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const r = btn.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   })()`)
@@ -310,6 +339,21 @@ try {
           models: { god: "a/b", leader: "a/b", party: "a/b", judge: "a/b", helper: "a/b" },
         },
       },
+      // The old room carries members into its matching God. Keep the owner's draft in a private workspace.
+      {
+        kind: "project",
+        id: "hall",
+        doc: {
+          id: "hall",
+          name: "Hall",
+          url: "https://example.invalid/hall.git",
+          branch: "main",
+          rule: "any",
+          servers: [],
+          push: "alone",
+          models: { god: "a/b", leader: "a/b", party: "a/b", judge: "a/b", helper: "a/b" },
+        },
+      },
       {
         kind: "room",
         id: "r1",
@@ -318,7 +362,7 @@ try {
           name: "Hall",
           owner: "owner",
           members: ["owner", "guest-1"],
-          gods: ["p1"],
+          gods: ["hall"],
           at: now - 60_000,
         },
       },
@@ -392,24 +436,176 @@ try {
   await closeViewer(page)
 
   // ---------------------------------------------------------------------------
-  // 2. Empty file and >50 MB file are refused at once with their names, never uploaded
+  // 2. Empty file and >500 MB (524288001 bytes) files (bin, photo, video) are refused before network
   // ---------------------------------------------------------------------------
+  const exactMsg = tooLargeMessage(ATTACHMENT_MAX_BYTES, "video/mp4", "exact.mp4")
+  const overOneMsg = tooLargeMessage(ATTACHMENT_MAX_BYTES + 1, "video/mp4", "over.mp4")
+  check(exactMsg.includes("500 MB") && !exactMsg.includes("500.1 MB"), `tooLargeMessage(500 MiB) unexpected: ${exactMsg}`)
+  check(overOneMsg.includes("500.1 MB") && overOneMsg.includes("500 MB"), `tooLargeMessage(500 MiB + 1) must round up unambiguously: ${overOneMsg}`)
+
+  const mediaReqsBeforeRefusal = await page.eval<number>(`performance.getEntriesByType("resource").filter(r => r.name.includes("/media")).length`)
+  await page.chooseFiles('.say input[type="file"]', [fTooBigBin, fTooBigPhoto, fTooBigVideo])
+  await page.waitFor(`(() => {
+    const note = document.querySelector('.say .note')?.textContent || '';
+    return note.includes('too-big.bin') && note.includes('too-big-photo.jpg') && note.includes('too-big-video.mp4');
+  })()`, { timeout: 6_000, label: ">500 MB refusal note for bin, photo, and video" })
   await page.eval(`(() => {
     const dt = new DataTransfer();
     dt.items.add(new File([], "empty.txt", { type: "text/plain" }));
-    const mb = new Uint8Array(1024 * 1024);
-    const parts = Array.from({ length: 51 }, () => mb);
-    dt.items.add(new File(parts, "too-big.bin", { type: "application/octet-stream" }));
     window.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
   })()`)
-  await page.waitFor(`(() => {
-    const note = document.querySelector('.say .note')?.textContent || '';
-    return note.includes('empty.txt') && note.includes('too-big.bin');
-  })()`, { timeout: 6_000, label: "empty and >50 MB refusal note" })
+  await page.waitFor(`(document.querySelector('.say .note')?.textContent || '').includes('empty.txt')`, { timeout: 6_000, label: "empty refusal note" })
   const refusalNote = await page.eval<string>(`document.querySelector('.say .note')?.textContent || ''`)
-  check(refusalNote.includes("50 MB") && /empty/i.test(refusalNote), `Refusal note missing reasons: ${refusalNote}`)
+  const mediaReqsAfterRefusal = await page.eval<number>(`performance.getEntriesByType("resource").filter(r => r.name.includes("/media")).length`)
+  check(refusalNote.includes("500 MB") && /empty/i.test(refusalNote), `Refusal note missing 500 MB or empty reason: ${refusalNote}`)
+  check(mediaReqsAfterRefusal === mediaReqsBeforeRefusal, `>500 MB refusal must send 0 /media requests (${mediaReqsBeforeRefusal} -> ${mediaReqsAfterRefusal})`)
   check((await readChips(page)).length === 5, "Refused files must not be added to tray")
-  check(countMediaByName("empty.txt") === 0 && countMediaByName("too-big.bin") === 0, "Refused empty and >50 MB files must never be uploaded")
+  check(
+    countMediaByName("empty.txt") === 0
+    && countMediaByName("too-big.bin") === 0
+    && countMediaByName("too-big-photo.jpg") === 0
+    && countMediaByName("too-big-video.mp4") === 0,
+    "Refused empty and >500 MB files must never be uploaded",
+  )
+
+  // ---------------------------------------------------------------------------
+  // 2b. Exact 500 MB (524288000 bytes): quota 429 open_limit, rate-limit 429 auto-wait, resume, cancel, draft preserved
+  // ---------------------------------------------------------------------------
+  await setTextarea(page, "Keep my draft across 500 MB recovery")
+  await page.eval(`(() => {
+    const origFetch = window.fetch.bind(window);
+    window.__q162 = { origFetch, begins: 0, deletes: 0, puts: 0, phase: 'open_limit' };
+    window.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : (input instanceof Request ? input.url : String(input));
+      const method = (init && init.method) || (input instanceof Request ? input.method : 'GET');
+      if (url.includes('/media/up')) {
+        if (method === 'POST' && !url.includes('/media/up/')) {
+          window.__q162.begins++;
+          if (window.__q162.phase === 'open_limit') {
+            return new Response(
+              JSON.stringify({ code: 'open_limit', wrong: 'Too many uploads are still open. Wait for them to finish or cancel one.' }),
+              { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '5' } },
+            );
+          }
+          return new Response(
+            JSON.stringify({ key: 'exact500key', at: 0, size: 524288000, part: 2097152 }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (method === 'GET' && url.includes('/media/up/exact500key')) {
+          return new Response(
+            JSON.stringify({ key: 'exact500key', at: 0 }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (method === 'DELETE' && url.includes('/media/up/exact500key')) {
+          window.__q162.deletes++;
+          return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+      }
+      return origFetch(input, init);
+    };
+  })()`)
+
+  await page.chooseFiles('.say input[type="file"]', [fExact500])
+  await page.waitFor(`(() => {
+    const li = [...document.querySelectorAll('.tray li.chip')].find(el => el.querySelector('b')?.textContent === 'exact-500mb.bin');
+    return !!li && li.getAttribute('data-wrong') === 'true' && !!li.querySelector('.chip-retry');
+  })()`, { timeout: 10_000, label: "exact 500 MB open_limit error chip with Try again" })
+  const quotaErr = await page.eval<{ error: string; begins: number; draft: string }>(`(() => {
+    const li = [...document.querySelectorAll('.tray li.chip')].find(el => el.querySelector('b')?.textContent === 'exact-500mb.bin');
+    return {
+      error: li?.querySelector('.chip-error')?.textContent?.trim() || '',
+      begins: window.__q162.begins,
+      draft: document.querySelector('.say textarea')?.value || '',
+    };
+  })()`)
+  check(
+    quotaErr.begins === 1 && /open|wait|cancel/i.test(quotaErr.error) && quotaErr.draft === "Keep my draft across 500 MB recovery",
+    `Exact 500 MB open_limit quota error wrong: ${JSON.stringify(quotaErr)}`,
+  )
+
+  // Check error recovery layout at 360px, 390px (touch) and 1440px (plus short keyboard height)
+  for (const vp of [
+    { name: "360px-err", width: 360, height: 800, scale: 2, mobile: true, touch: true },
+    { name: "390px-err", width: 390, height: 844, scale: 2, mobile: true, touch: true },
+    { name: "360x340-err", width: 360, height: 340, scale: 2, mobile: true, touch: true },
+    { name: "1440px-err", width: 1440, height: 900, scale: 1, mobile: false, touch: false },
+  ]) {
+    await setViewportAndWait(page, vp)
+    const errGeom = await page.eval<{ overflow: boolean; retryH: number; removeH: number; taFont: number }>(`(() => {
+      const li = [...document.querySelectorAll('.tray li.chip')].find(el => el.querySelector('b')?.textContent === 'exact-500mb.bin');
+      const retry = li?.querySelector('.chip-retry')?.getBoundingClientRect();
+      const rem = li?.querySelector('.chip-remove')?.getBoundingClientRect();
+      const ta = document.querySelector('.say textarea');
+      return {
+        overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+        retryH: Math.round((retry?.height ?? 0) * 10) / 10,
+        removeH: Math.round((rem?.height ?? 0) * 10) / 10,
+        taFont: ta ? parseFloat(getComputedStyle(ta).fontSize) : 0,
+      };
+    })()`)
+    check(!errGeom.overflow && errGeom.retryH >= 43.5 && errGeom.removeH >= 43.5, `${vp.name}: error recovery geometry failed: ${JSON.stringify(errGeom)}`)
+    if (vp.mobile) check(errGeom.taFont >= 16, `${vp.name}: textarea font ${errGeom.taFont}px < 16px`)
+  }
+  await setViewportAndWait(page, { width: 1440, height: 900, scale: 1, mobile: false, touch: false })
+
+  // Switch mock to allow begin, return rate-limit 429 on first PUT (must auto-wait), then hold second PUT so we can cancel.
+  await page.eval(`(() => {
+    window.__q162.phase = 'rate_limit';
+    const origOpen = XMLHttpRequest.prototype.open;
+    const origSend = XMLHttpRequest.prototype.send;
+    window.__q162.origOpen = origOpen;
+    window.__q162.origSend = origSend;
+    XMLHttpRequest.prototype.open = function(method, url, ...rest) {
+      this.__q162Put = method === 'PUT' && typeof url === 'string' && url.includes('/media/up/exact500key');
+      return origOpen.call(this, method, url, ...rest);
+    };
+    XMLHttpRequest.prototype.send = function(body) {
+      if (this.__q162Put) {
+        window.__q162.puts++;
+        if (window.__q162.puts === 1) {
+          this.getResponseHeader = name => name.toLowerCase() === 'retry-after' ? '1' : null;
+          Object.defineProperty(this, 'status', { value: 429 });
+          Object.defineProperty(this, 'responseText', { value: JSON.stringify({ wrong: 'That was too much at once. Wait a moment.' }) });
+          setTimeout(() => this.onload && this.onload(new ProgressEvent('load')), 20);
+          return;
+        }
+        // Hold second PUT open so the UI shows active progress until user cancels.
+        setTimeout(() => {
+          if (this.upload && this.upload.onprogress) {
+            this.upload.onprogress({ loaded: 1024 * 1024, total: 2 * 1024 * 1024 });
+          }
+        }, 20);
+        return;
+      }
+      return origSend.call(this, body);
+    };
+  })()`)
+
+  await page.eval(`(() => {
+    const li = [...document.querySelectorAll('.tray li.chip')].find(el => el.querySelector('b')?.textContent === 'exact-500mb.bin');
+    li?.querySelector('.chip-retry')?.click();
+  })()`)
+  await page.waitFor(`(() => {
+    const li = [...document.querySelectorAll('.tray li.chip')].find(el => el.querySelector('b')?.textContent === 'exact-500mb.bin');
+    return !!li && li.getAttribute('data-wait') === 'true' && !li.hasAttribute('data-wrong');
+  })()`, { timeout: 10_000, label: "rate-limit 429 auto-waits without failing" })
+  await page.waitFor(`window.__q162.puts >= 2`, { timeout: 10_000, label: "rate-limit 429 automatically retried PUT" })
+  await page.eval(`(() => {
+    const li = [...document.querySelectorAll('.tray li.chip')].find(el => el.querySelector('b')?.textContent === 'exact-500mb.bin');
+    li?.querySelector('.chip-remove')?.click();
+  })()`)
+  await page.waitFor(`![...document.querySelectorAll('.tray li.chip')].some(el => el.querySelector('b')?.textContent === 'exact-500mb.bin')`, { timeout: 6_000, label: "exact 500 MB upload cancelled" })
+  await page.waitFor(`window.__q162.deletes >= 1`, { timeout: 4_000, label: "cancel sent DELETE to release server quota" })
+  check((await page.eval<string>(`document.querySelector('.say textarea').value`)) === "Keep my draft across 500 MB recovery", "Draft lost during 500 MB quota/rate-limit/cancel")
+  await page.eval(`(() => {
+    window.fetch = window.__q162.origFetch;
+    XMLHttpRequest.prototype.open = window.__q162.origOpen;
+    XMLHttpRequest.prototype.send = window.__q162.origSend;
+    delete window.__q162;
+  })()`)
+  await setTextarea(page, "")
 
   // ---------------------------------------------------------------------------
   // 3. Safety (HTML, SVG, HTML as photo.png, MZ as report.pdf, macro.docm), reload, legacy/malformed storage, outbox round-trip, send
@@ -508,8 +704,9 @@ try {
 
   await setTextarea(page, "Outbox round-trip with files")
   await page.eval(`document.querySelector('.say .send').click()`)
+  const refusedActions = '.gchat-mp-row[data-stage="failed"] .gchat-mp-actions button'
   await page.waitFor(
-    `document.querySelectorAll('.tray li').length === 0 && !!document.querySelector('.outbox li[data-wrong] .outbox-actions button')`,
+    `document.querySelectorAll('.tray li').length === 0 && !!document.querySelector('${refusedActions}')`,
     { timeout: 10_000, label: "message refused in outbox with Edit button" },
   )
 
@@ -526,13 +723,13 @@ try {
   )
 
   const outboxBtnOk = await page.eval<boolean>(`(() => {
-    const btns = [...document.querySelectorAll('.outbox-actions button')];
+    const btns = [...document.querySelectorAll('${refusedActions}')];
     return btns.length >= 2 && btns.every(b => { const r = b.getBoundingClientRect(); return r.width >= 43.5 && r.height >= 43.5; });
   })()`)
   check(outboxBtnOk, "Outbox Edit/Delete buttons must be at least 44px")
 
   // Click Edit to bring the 6 files and text back from outbox into composer tray
-  await page.eval(`document.querySelector('.outbox li[data-wrong] .outbox-actions button').click()`)
+  await page.eval(`document.querySelector('${refusedActions}').click()`)
   await page.waitFor(`document.querySelectorAll('.tray li.chip[data-state="ready"]').length === 6 && document.querySelector('.say textarea').value === 'Outbox round-trip with files'`, {
     timeout: 6_000,
     label: "editQueued restored 6 files and text",

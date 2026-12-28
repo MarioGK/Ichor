@@ -1,0 +1,402 @@
+/* Dismissible quest update for workspace God chat only: Fold into header (default)
+ * or Side flag. Positioned outside layout flow directly below .gchat-head so header,
+ * composer, scroll anchor, and navigation geometry never shift. */
+
+.god-cap-slot {
+  position: fixed;
+  z-index: 25;
+  top: var(--god-cap-top, 0px);
+  left: var(--god-cap-left, 0px);
+  width: var(--god-cap-width, 100%);
+  max-height: var(--god-cap-max-h, 50vh);
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+/* Override the generic floating [data-effect-caption] box from effects.css. */
+.god-cap-slot > [data-effect-caption] {
+  --accent: var(--blood-bright);
+  --accent-soft: var(--blood-soft);
+  --accent-border: var(--blood-border);
+  pointer-events: auto;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  width: auto;
+  max-width: min(100%, 28rem);
+  min-width: 0;
+  max-height: var(--god-cap-max-h, 50vh);
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--seam-2);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  box-shadow: 0 4px 16px var(--shadow);
+  color: var(--text);
+  font: 560 var(--size-3)/1.35 var(--font-body);
+  overflow: hidden;
+  box-sizing: border-box;
+  transform-origin: top right;
+  transition: transform var(--move), opacity var(--move);
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="card"],
+.god-cap-slot > [data-effect-caption][data-god-caption="details"] {
+  width: min(100%, 28rem);
+}
+
+/* Share the existing identity space. The tile still opens workspace details.
+ * Keep the model and the remaining header actions in their original order. */
+.gchat-head-actions:has([data-god-header]) { display: contents }
+.gchat-head:has([data-god-header]) .gchat-back { order: -3 }
+.gchat-head:has([data-god-header]) .gchat-head-id {
+  order: -2;
+  flex: 0 0 var(--tap);
+  justify-content: center;
+}
+.gchat-head:has([data-god-header]) .gchat-head-who { display: none }
+.gchat-head:has([data-god-header]) .mp-head-models:not([data-multiple]) {
+  flex-shrink: 1;
+  max-width: min(22%, 20rem);
+}
+.god-cap-slot:has([data-god-header]) {
+  position: static;
+  order: -1;
+  /* A 14px icon, gap and #133 need more than one tap beside dismiss. */
+  flex: 1 0 calc(2 * var(--tap) + var(--space-2));
+  min-width: 0;
+  width: auto;
+  justify-content: flex-start;
+}
+.god-cap-slot > [data-effect-caption][data-god-header] {
+  width: 100%;
+  max-width: 24rem;
+  height: var(--tap);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  transform-origin: top left;
+  transition: none;
+}
+[data-god-header][data-god-caption="details"] .god-cap-toggle {
+  height: var(--tap);
+  padding: 0;
+}
+[data-god-header][data-god-caption="details"] .god-cap-meta [data-effect-state] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 0;
+}
+[data-god-caption="folded"] .god-cap-toggle { padding: 0 }
+.god-cap-workspace {
+  font: 700 var(--size-4)/1.2 var(--pixel);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.god-cap-slot > [data-effect-caption][data-tone="bad"],
+.god-cap-slot > [data-effect-caption]:is([data-moment="back"], [data-moment="stuck"], [data-moment="wound"]) {
+  --accent: var(--bad-bright);
+  --accent-soft: var(--bad-soft);
+  --accent-border: var(--bad-border);
+}
+
+.god-cap-slot > [data-effect-caption][data-tone="done"],
+.god-cap-slot > [data-effect-caption]:is([data-moment="passed"], [data-moment="delivered"], [data-moment="live"], [data-moment="healed"], [data-moment="level"], [data-moment="streak"]) {
+  --accent: var(--done-ink);
+  --accent-soft: var(--done-soft);
+  --accent-border: var(--done-border);
+}
+
+.god-cap-slot > [data-effect-caption][data-tone="you"],
+.god-cap-slot > [data-effect-caption][data-moment="asks"] {
+  --accent: var(--gold);
+  --accent-soft: var(--gold-soft);
+  --accent-border: var(--gold-border);
+}
+
+.god-cap-slot > [data-effect-caption][data-tone="calm"] {
+  --accent: var(--calm);
+  --accent-soft: var(--calm-soft);
+  --accent-border: var(--calm-border);
+}
+
+.god-cap-slot > [data-god-caption="card"]:not([data-still]) {
+  animation: god-cap-settle var(--move) both;
+}
+
+.god-cap-slot > [data-god-caption="flag"]:not([data-still]) {
+  animation: god-cap-flag-in var(--move) both;
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="folded"]:not([data-still], [data-crowded]) {
+  animation: god-cap-fold var(--move) both;
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="flag"] {
+  width: auto;
+  touch-action: pan-y;
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="flag"][data-swiping="true"] {
+  transition: none !important;
+}
+
+@keyframes god-cap-settle {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes god-cap-flag-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes god-cap-fold {
+  from { transform: var(--god-cap-from, none); }
+  to { transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="anyway"]) .god-cap-slot > [data-effect-caption],
+  :root:not([data-motion="anyway"]) .god-cap-slot > [data-effect-caption] * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Toggle button (native sibling button, 44px minimum target). */
+.god-cap-toggle {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.god-cap-toggle:hover {
+  background: var(--raise);
+}
+
+.god-cap-toggle:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: -2px;
+}
+
+[data-god-caption="details"] .god-cap-toggle {
+  align-items: flex-start;
+  padding-block: var(--space-2);
+  max-height: calc(var(--god-cap-max-h, 50vh) - 2px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.god-cap-portrait {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.god-cap-body {
+  display: grid;
+  gap: var(--space-half);
+  min-width: 0;
+  flex: 1;
+}
+
+.god-cap-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+[data-god-caption="folded"] .god-cap-meta,
+[data-god-caption="flag"] .god-cap-meta {
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+}
+
+[data-god-caption="folded"] .god-cap-meta {
+  gap: var(--space-half);
+}
+
+.god-cap-state-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--accent);
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="folded"] .god-cap-state-icon {
+  display: none;
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="folded"][data-compact] .god-cap-state-icon {
+  display: inline-flex;
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="flag"] .god-cap-toggle {
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+}
+
+.god-cap-slot > [data-effect-caption] [data-effect-state] {
+  display: inline-block;
+  margin-inline-end: 0;
+  max-width: 100%;
+  padding: var(--space-hair) var(--space-2);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--round);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 700 var(--size-2)/1.25 var(--font-head);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Remove badge overhead in the narrow folded header so short states stay legible. */
+.god-cap-slot > [data-effect-caption][data-god-caption="folded"] [data-effect-state] {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+/* When full folded text still cannot fit, show the state icon + quest number
+ * while keeping the full state wording accessible to screen readers. */
+.god-cap-slot > [data-effect-caption][data-god-caption="folded"][data-compact] [data-effect-state] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.god-cap-num {
+  flex: none;
+  font: 700 var(--size-2)/1.25 var(--mono);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.god-cap-title {
+  min-width: 0;
+  font: 600 var(--size-2)/1.3 var(--font-body);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-god-caption="details"] .god-cap-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: var(--size-3);
+}
+
+.god-cap-text {
+  min-width: 0;
+  font: 400 var(--size-2)/1.4 var(--font-body);
+  color: var(--text-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Dismiss button (native sibling button, 44px minimum target). */
+.god-cap-dismiss {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 0;
+  border: 0;
+  border-inline-start: 1px solid var(--seam);
+  background: transparent;
+  color: var(--silver);
+  cursor: pointer;
+  flex: none;
+  box-sizing: border-box;
+  transition: transform var(--move-fast);
+}
+
+.god-cap-dismiss:hover {
+  background: var(--raise);
+  color: var(--text);
+}
+
+.god-cap-dismiss:active {
+  transform: scale(0.95);
+}
+
+.god-cap-dismiss:focus-visible {
+  outline: 2px solid var(--blood-bright);
+  outline-offset: -2px;
+}
+
+/* Thin countdown bar synchronized strictly to elapsedMs (transform only). */
+.god-cap-countdown-track {
+  grid-column: 1 / -1;
+  height: 2px;
+  width: 100%;
+  background: var(--seam);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.god-cap-countdown {
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  will-change: transform;
+}
+
+@media (max-width: 480px) {
+  /* Leave room for the model picker even when Decisions appears. */
+  .gchat-head:has([data-god-header]) { gap: var(--space-half) }
+
+  .god-cap-slot > [data-effect-caption][data-god-caption="card"],
+  .god-cap-slot > [data-effect-caption][data-god-caption="details"] {
+    width: 100%;
+    max-width: 100%;
+  }
+}

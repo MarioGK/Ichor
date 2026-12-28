@@ -86,7 +86,7 @@ async function tick(id: string, bad: string[] = [], during?: () => void) {
   }
   afterTick(p, run)
   afterTick(p, run)
-  for (let i = 0; i < 100 && busy.has(`after ${id}`); i++) await Bun.sleep(1)
+  for (let i = 0; i < 2000 && busy.has(`after ${id}`); i++) await Bun.sleep(1)
   assert.equal(busy.has(`after ${id}`), false)
   assert.equal(shopJobs().length, 0)
   assert.equal(fails.has(`after ${id}`), false)
@@ -103,7 +103,7 @@ async function check(id: string, code: number | null, during?: () => void) {
     pr.now = { ...pr.now!, server: x.on!.id, code, late: code === null, ms: 300_700 }
     return { proofs: [pr] }
   })
-  for (let i = 0; i < 100 && busy.has(`after ${id}`); i++) await Bun.sleep(1)
+  for (let i = 0; i < 2000 && busy.has(`after ${id}`); i++) await Bun.sleep(1)
   assert.equal(busy.has(`after ${id}`), false)
   assert.equal(fails.has(`after ${id}`), false)
   return request
@@ -112,6 +112,146 @@ function release(id: string, run = suite, minutes?: number) {
   save("project", { ...create(id), url: ichorRepo() })
   land(id, [{ ...waiting(run), what: { run, minutes } }])
 }
+type ReadAttempt = NonNullable<Parameters<typeof afterTick>[2]>
+async function idle(id: string) {
+  for (let i = 0; i < 2000 && busy.has(`after ${id}`); i++) await Bun.sleep(1)
+  assert.ok(!busy.has(`after ${id}`))
+  assert.ok(!fails.has(`after ${id}`))
+}
+async function recover(id: string, read: ReadAttempt) {
+  let starts = 0, reads = 0
+  const poll = () => afterTick(project(id), async () => {
+    starts++
+    return { proofs: [result(suite)] }
+  }, async (...args) => {
+    reads++
+    return read(...args)
+  })
+  poll()
+  poll()
+  await idle(id)
+  assert.equal(starts, 0)
+  assert.equal(reads, 1)
+}
+async function lost(id: string, yieldToQuest = false) {
+  const cancelled: string[] = []
+  let dispatched = ""
+  afterTick(project(id), async (_, x) => {
+    dispatched = x.afterAttempt!.id
+    assert.deepEqual(project(id).after!.attempt, x.afterAttempt)
+    appendFileSync(`${home}/calls`, `${id} ${dispatched}\n`)
+    if (yieldToQuest) shopJobs().find(j => j.project === id)!.yields!()
+    return { wait: "Connection closed" }
+  }, async () => ({ state: "unknown" }), async (_, __, ___, attempt) => { cancelled.push(attempt!); return undefined })
+  await idle(id)
+  assert.ok(dispatched)
+  assert.equal(project(id).after!.attempt?.id, dispatched)
+  assert.deepEqual(cancelled, yieldToQuest ? [dispatched] : [])
+  return dispatched
+}
+
+if (phase === "first") {
+  release("receipt")
+  await check("receipt", null)
+  const id = await lost("receipt")
+  land("receipt", [waiting(phone)], second)
+  assert.equal(project("receipt").after!.attempt?.id, id)
+  assert.equal(project("receipt").after!.on, undefined)
+} else {
+  const p = project("receipt"), saved = p.after!.attempt!
+  assert.equal(saved.retry, true)
+  assert.equal(saved.limitSec, 1800)
+  assert.deepEqual(calls(p.id), [`receipt ${saved.id}`])
+  const held = takeShop(p, "A release needs the worker", "own")!
+  await recover(p.id, async () => ({ state: "running" }))
+  await recover(p.id, async () => { throw new Error("transport unavailable") })
+  assert.deepEqual(project(p.id).after!.attempt, saved)
+  const grace = afterTiming.retryWaitMs
+  afterTiming.retryWaitMs = -2_000_000
+  landWaits.set("another", Date.now())
+  const failed = result(suite, first, true)
+  failed.now!.last = "assertion failed token=private12345"
+  await recover(p.id, async (server, _, commit, what, attempt) => {
+    assert.equal(server.id, saved.server)
+    assert.equal(commit, first)
+    assert.equal(what.run, suite)
+    assert.equal(what.minutes, 30)
+    assert.deepEqual(attempt, saved)
+    land(p.id, [waiting(test)], second)
+    return { state: "done", proof: failed }
+  })
+  landWaits.clear()
+  afterTiming.retryWaitMs = grace
+  held.leave()
+  assert.deepEqual(queue(p.id), [[phone, second], [test, second]])
+  assert.equal(reports(p.id).length, 1)
+  assert.ok(reports(p.id)[0]!.ownerOnly)
+  assert.match(reports(p.id)[0]!.text, /A check failed after release[\s\S]*assertion failed/)
+  assert.doesNotMatch(reports(p.id)[0]!.text, /private12345/)
+  await tick(p.id)
+  await tick(p.id)
+  assert.equal(calls(p.id).length, 3)
+
+  release("yield")
+  await lost("yield", true)
+  await recover("yield", async () => ({ state: "absent" }))
+  assert.ok(project("yield").after!.interrupted)
+  const retryId = await lost("yield", true)
+  await recover("yield", async () => ({ state: "unknown" }))
+  assert.equal(project("yield").after!.attempt?.id, retryId)
+  await recover("yield", async () => ({ state: "absent" }))
+  assert.equal(project("yield").after?.state, "bad")
+  assert.equal(calls("yield").length, 2)
+  assert.equal(reports("yield").length, 1)
+
+  release("late")
+  await lost("late")
+  const replacement = crypto.randomUUID()
+  await recover("late", async () => {
+    const cur = project("late")
+    save("project", { ...cur, after: { ...cur.after!, attempt: { ...cur.after!.attempt!, id: replacement } } })
+    return { state: "done", proof: result(suite) }
+  })
+  assert.equal(project("late").after!.attempt?.id, replacement)
+  await recover("late", async () => ({ state: "done", proof: result(suite) }))
+  assert.equal(project("late").after!.state, "ok")
+
+  release("oldRetry")
+  const old = project("oldRetry")
+  save("project", { ...old, after: { ...old.after!, interrupted: { at: 1, server: "local", code: 143, started: Date.now() } } })
+  assert.equal(await check("oldRetry", 0), undefined, "a legacy started retry cannot be submitted again")
+  afterTiming.retryWaitMs = -2_000_000
+  assert.equal(await check("oldRetry", 0), undefined)
+  afterTiming.retryWaitMs = grace
+  assert.equal(reports("oldRetry").length, 1)
+
+  release("hung")
+  let respond!: (value: { proofs: Proof[] }) => void
+  const pending = new Promise<{ proofs: Proof[] }>(resolve => { respond = resolve })
+  afterTiming.retryWaitMs = -2_000_000
+  afterTick(project("hung"), async () => pending, async () => ({ state: "done", proof: result(suite, first, true) }))
+  await idle("hung")
+  afterTiming.retryWaitMs = grace
+  respond({ proofs: [result(suite)] })
+  await pending
+  assert.equal(project("hung").after!.state, "bad")
+  assert.equal(reports("hung").length, 1)
+  assert.match(reports("hung")[0]!.text, /A check failed after release/)
+
+  release("missing")
+  await check("missing", 143)
+  await lost("missing")
+  land("missing", [waiting(test)], second)
+  afterTiming.retryWaitMs = -2_000_000
+  await recover("missing", async () => ({ state: "unknown" }))
+  afterTiming.retryWaitMs = grace
+  assert.match(reports("missing")[0]!.text, /retry did not return/)
+  await tick("missing")
+  assert.equal(project("missing").after!.state, "ok")
+  assert.equal(calls("missing").length, 2)
+  console.log("One persisted retry recovered exit 1 under contention. Preemption, late success and missing results stayed with their attempts.")
+}
+
 if (phase === "first") {
   release("timeout")
   const firstTry = await check("timeout", null, () => land("timeout", [waiting(phone)], second))
@@ -151,7 +291,12 @@ if (phase === "first") {
     }
     const key = "after outer"
     const attempt = async () => {
-      afterTick(project("outer"))
+      afterTick(project("outer"), undefined, async () => {
+        if (preparing) return { state: "absent" }
+        const proof = result(suite, first, true)
+        proof.now = { ...proof.now!, late: true, code: null, last: "It took too long." }
+        return { state: "done", proof }
+      })
       assert.ok(busy.has(key))
       for (let i = 0; i < 1_000 && busy.has(key); i++) await Bun.sleep(1)
       assert.ok(!busy.has(key), "The scheduler did not release the workshop")
@@ -264,8 +409,8 @@ if (phase === "restart") {
   save("project", { ...legacy, after: { commit: first, run: { run: test }, at: 1, state: "waits" } })
   const key = "after legacy"
   fails.set(key, { n: 5, until: 0 })
-  afterTick(project("legacy"), async () => ({ wait: "Workshop unavailable" }))
-  for (let i = 0; i < 100 && busy.has(key); i++) await Bun.sleep(1)
+  afterTick(project("legacy"), async () => ({ wait: "Workshop unavailable" }), async () => ({ state: "absent" }))
+  for (let i = 0; i < 2000 && busy.has(key); i++) await Bun.sleep(1)
   assert.equal(fails.get(key)?.n, 6)
   assert.deepEqual(queue("legacy"), [[test, first]])
   fails.delete(key)
@@ -289,7 +434,7 @@ if (phase === "restart") {
   land("stale", [waiting(test)])
   await tick("stale", [test], () => {
     const p = project("stale")
-    save("project", { ...p, after: { ...p.after!, run: { run: phone }, on: undefined } })
+    save("project", { ...p, after: { ...p.after!, run: { run: phone }, on: undefined, attempt: undefined } })
   })
   assert.deepEqual(queue("stale"), [[phone, first]])
   assert.equal(reports("stale").length, 0)

@@ -1,3 +1,5 @@
+import { adminPrompt } from "./admin-prompt.ts"
+import { choiceInstructions } from "../question-prompt.ts"
 import { localReference } from "../conversation-target.ts"
 import { validSource } from "./targets.ts"
 import { todoReview, todoScope } from "./todo-review.ts"
@@ -13,6 +15,7 @@ import * as home from "../home.ts"
 import { memberCite, onlyOf, ownerOnlyMessage, publicQuest, replyTitle, safeQuestTitle } from "../member.ts"
 import { allowedFor } from "../models.ts"
 import * as prompts from "../prompts.ts"
+import { formatWorkspaceRepos, isMultiRepo } from "../repos.ts"
 import { proofLine } from "../proven.ts"
 import { exact, snippet } from "../reply.ts"
 import { nearLines, refinementStage } from "../same.ts"
@@ -60,8 +63,8 @@ export function formatNote(p: Project, m: Note, wakeDir?: string): string {
     ? "; same topic: steer add; a topic of its own: new quest in quests[]"
     : ""
   const aboutLabel = aq ? ` (addition to quest ${aq.n}, "${guest(m) ? safeQuestTitle(aq) : aq.title}"${rule})` : ""
-  const body = m.wake ? formatWakeNote(m, wakeDir, p.id) : m.text.slice(0, 8_000)
-  const head = `[${tag(m.id)}] ${who(m)}${aboutLabel}:${body ? ` ${body.replaceAll("\n", "\n    ")}` : ""}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
+  const body = m.wake ? formatWakeNote(m, wakeDir, p.id) : m.text
+  const head = `[${tag(m.id)}] ${who(m)}${aboutLabel}:${body ? ` ${body.replaceAll("\n", "\n    ")}` : ""}${m.media ? ` (with ${m.media.length} file${m.media.length > 1 ? "s" : ""}, media: ${m.media.join(", ")})` : ""}${m.missed ? " (you left this one out before: deal with it now)" : ""}`
   if (m.wake || (!m.re && !m.cites?.length)) return head
   const lines = [head]
   if (m.re) {
@@ -170,7 +173,7 @@ function chatOf(p: Project, theirs: boolean, notes: Note[], after?: number) {
 function formatTurnCarry(carry: TurnCarry | undefined): string {
   if (!carry) return ""
   const parts: string[] = []
-  if (carry.toolAsks) parts.push('Your question tool cannot reach the owner. Recheck context and prior answers in scope. Only if human input is still required, use the God JSON reply with asks:true and answers for the Inbox. Do not use any question or approval tool.')
+  if (carry.toolAsks) parts.push('Your question tool cannot reach the owner. Recheck context and prior answers in scope. Only if human input is still required, use the God JSON reply with asks:true and answers for the Inbox. Do not use any question or approval tool. ' + choiceInstructions("answers"))
   if (carry.done) parts.push(`Already done (do not repeat these):\n${carry.done}`)
   if (carry.refused?.length) {
     parts.push(`Not saved:\n${carry.refused.map(r => `- ${r.path || "(missing path)"}: ${r.error}`).join("\n")}`)
@@ -232,19 +235,22 @@ export function buildTurn(
     const full = !prevTold || !!prevTold.recoveryOnly
     const chat = full ? chatOf(p, false, notes) : undefined
     const instructions = folder.on || folder.local !== undefined ? prompts.formatFolder(folder) : ""
+    const reposText = isMultiRepo(p) ? formatWorkspaceRepos(p) : ""
+    const reposHash = reposText ? shortHash(reposText) : ""
     const rules = shortHash(prompts.GOD_RULES)
-    const folderHash = shortHash(instructions)
+    const folderHash = instructions ? shortHash(instructions) : ""
     const state = { notes: formatNotes(p, notes), quests: [context], files: files || undefined }
     const body = full ? prompts.god({
-      ...state, name: p.name, url: p.url, branch: p.branch, instructions,
+      ...state, name: p.name, url: p.url, branch: p.branch, repos: reposText || undefined, instructions,
       memory: [], leaders: [], gods: [],
     }, chat!.lines) : prompts.godOn({
       ...state, rules: prevTold?.rules !== rules ? prompts.GOD_RULES : undefined,
-      instructions: prevTold?.folder !== folderHash ? instructions || "(instructions cleared)" : undefined,
+      repos: reposHash !== (prevTold?.repos ?? "") ? (reposText || "(primary repository only)") : undefined,
+      instructions: (prevTold?.folder ?? "") !== folderHash ? instructions || "(instructions cleared)" : undefined,
     })
     return {
       full, message: body + formatTurnCarry(carry) + "\n" + CHAT_RULE,
-      told: { questChat: first.questChat, rules, folder: folderHash, chat: chat?.last ?? first.at,
+      told: { questChat: first.questChat, rules, repos: reposHash, folder: folderHash, chat: chat?.last ?? first.at,
         abilities: [], quests: {}, memory: {}, routines: {}, leaders: {}, gods: {}, routing: "" },
     }
   }
@@ -262,6 +268,8 @@ export function buildTurn(
     }
   }
   if (prevTold?.recoveryOnly) prevTold = undefined
+  const admin = carry ? "" : adminPrompt(notes, !!p.members?.length || ofMembers(notes))
+  const adminRule = admin ? shortHash(admin) : prevTold?.adminRule
   const notice = noticePrompt(notes)
   const theirs = ofMembers(notes)
   // A member may read out of the God whatever it knows.
@@ -303,6 +311,8 @@ export function buildTurn(
   const folderOn = folder.on
   const instructions = (folderOn || folder.local !== undefined) ? prompts.formatFolder(folder) : ""
   const folderHash = instructions ? shortHash(instructions) : ""
+  const reposText = !theirs && isMultiRepo(p) ? formatWorkspaceRepos(p) : ""
+  const reposHash = reposText ? shortHash(reposText) : ""
 
   // Decide abilities strictly from state, never by guessing at words of the note (sent at most once per thread).
   const showTodos = scope === "private"
@@ -345,7 +355,7 @@ export function buildTurn(
   if (!prevTold) {
     const chat = chatOf(p, theirs, notes)
     const told: RunTold = {
-      rules, lines, priorityRule,
+      rules, lines, priorityRule, adminRule,
       abilities: [...possible],
       quests: questMap,
       memory: memMap,
@@ -355,11 +365,13 @@ export function buildTurn(
       todos: showTodos ? todoMap : undefined,
       routing: routingHash,
       teach: teachHash,
+      repos: reposHash,
       folder: folderHash,
       chat: chat.last,
     }
     const message = prompts.god({
       name: p.name, url: p.url, branch: p.branch,
+      repos: reposText || undefined,
       folder: folderOn ? folder.folder : undefined,
       abilities: possible,
       decide: dec.decide,
@@ -370,7 +382,7 @@ export function buildTurn(
       notes: noteLines,
       near,
       quests: qInfo.list.map(e => e.line),
-      todoReview: todoReview(scope, notes, todoMap, undefined, questMap, true),
+      todoReview: todoReview(scope, notes, todoMap),
       todos: todoState?.lines.length ? todoState.lines : undefined,
       todoNews: todoState?.news.length ? todoState.news : undefined,
       now: nowText,
@@ -383,7 +395,7 @@ export function buildTurn(
       gods: Object.values(godMap),
       noSave,
       files: files || undefined,
-    }, chat.lines) + formatTurnCarry(carry)
+    }, chat.lines) + formatTurnCarry(carry) + admin
     return { full: true, message, told, ...(heardNews && { heardNews }), ...(heardMissed && { heardMissed }) }
   }
 
@@ -453,15 +465,18 @@ export function buildTurn(
     if (!(id in godMap)) changedGods.push(`Removed: ${oldName}`)
   }
 
-  const changedInstructions = folderHash !== prevTold.folder
+  const changedInstructions = folderHash !== (prevTold.folder ?? "")
     ? (instructions || "(none — instructions cleared or folder turned off)")
+    : undefined
+  const changedRepos = reposHash !== (prevTold.repos ?? "")
+    ? (reposText || "(primary repository only)")
     : undefined
 
   // What others wrote in the meantime, and what the God answered them in its other thread.
   const since = isShared(p) ? chatOf(p, theirs, notes, prevTold.chat ?? 0) : undefined
 
   const told: RunTold = {
-    priorityRule,
+    priorityRule, adminRule,
     rules: newRules ? rules : prevTold.rules,
     lines: newLines ? lines : prevTold.lines,
     abilities: nextAbilities,
@@ -473,12 +488,14 @@ export function buildTurn(
     todos: showTodos ? todoMap : undefined,
     routing: routingHash,
     teach: teachHash,
+    repos: reposHash,
     folder: folderHash,
     chat: Math.max(since?.last ?? 0, prevTold.chat ?? 0, ...notes.map(m => m.at)),
   }
 
   const message = prompts.godOn({
     rules: newRules ? prompts.GOD_RULES : undefined,
+    repos: changedRepos,
     near,
     abilities: newAbilities.length ? newAbilities : undefined,
     decide: dec.decide,
@@ -486,7 +503,7 @@ export function buildTurn(
     instructions: changedInstructions,
     notice,
     quests: changedQuests.length ? changedQuests : undefined,
-    todoReview: todoReview(scope, notes, todoMap, prevTold, questMap, !!(changedTodos.length || todoState?.news.length || newLines)),
+    todoReview: todoReview(scope, notes, todoMap, prevTold),
     todos: changedTodos.length ? changedTodos : undefined,
     todoNews: todoState?.news.length ? todoState.news : undefined,
     now: nowText,
@@ -502,6 +519,6 @@ export function buildTurn(
     noDecide: dec.noDecide,
     notes: noteLines,
     files: files || undefined,
-  }) + formatTurnCarry(carry)
+  }) + formatTurnCarry(carry) + (prevTold.adminRule === adminRule ? "" : admin)
   return { full: false, message, told, ...(heardNews && { heardNews }), ...(heardMissed && { heardMissed }) }
 }

@@ -1,9 +1,9 @@
 /**
  * Visit lifecycle, in-order seen tracking, `look` flushing, and unread divider placement for Chat.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
-import type { Fresh, Message as MessageDoc, User } from "../../../types.ts"
-import { currentMark, onMark, order } from "../../live.ts"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react"
+import type { Fresh, User } from "../../../types.ts"
+import { currentMark, liveSnapshot, onLive, onMark, onOlder, order } from "../../live.ts"
 import {
   createLookState,
   firstNew,
@@ -15,7 +15,6 @@ import {
   noteLookKnown,
   openVisit,
   reconnectLook,
-  seenInOrder,
   showVisit,
   wantLook,
   type LookAction,
@@ -24,10 +23,11 @@ import {
 } from "../../seen.ts"
 import { parseRoute, type Route } from "../../ui.tsx"
 import { where } from "../../where.ts"
-import { JUMP_TIMEOUT_MS, type ActiveVisit, type InFlightUnread, type JumpTarget } from "./types.ts"
+import { JUMP_TIMEOUT_MS, type ActiveVisit, type JumpTarget } from "./types.ts"
+import { UnreadHistory, unreadLook, unreadSince } from "./unread-history.ts"
 
 // One active/suspended visit across mounts (survives visiting a quest page and returning within 5 min).
-let activeVisit: ActiveVisit | undefined
+let activeVisit: (ActiveVisit & { reader: string; divider?: string }) | undefined
 
 export function useChatVisit(opts: {
   scrollRef: RefObject<HTMLDivElement | null>
@@ -45,23 +45,15 @@ export function useChatVisit(opts: {
   activeJump?: JumpTarget
   renderedCount: number
   seenEntries: SeenEntry[]
-  messages: MessageDoc[]
   full: string[]
   historyBefore: number
   latestFresh?: Fresh
-  showBefore: boolean
+  cut: number
   newestAt: number
   newestNonOwnAt: number
   jumpHoldRef: RefObject<boolean>
-  inFlightUnread: RefObject<InFlightUnread | undefined>
-  unreadTimeout: RefObject<ReturnType<typeof setTimeout> | undefined>
-  offUnreadFlush: RefObject<(() => void) | undefined>
-  unreadOlderDoneRef: RefObject<boolean>
-  unreadOlderTick: number
-  setUnreadOlderTick: (f: (t: number) => number) => void
   placingUnread: boolean
   setPlacingUnread: (v: boolean) => void
-  cancelInFlightUnread: () => void
 }) {
   const {
     scrollRef,
@@ -78,22 +70,15 @@ export function useChatVisit(opts: {
     users,
     activeJump,
     seenEntries,
-    messages,
     full,
     historyBefore,
     latestFresh,
-    showBefore,
+    cut,
     newestAt,
     newestNonOwnAt,
     jumpHoldRef,
-    inFlightUnread,
-    unreadTimeout,
-    unreadOlderDoneRef,
-    unreadOlderTick,
-    setUnreadOlderTick,
     placingUnread,
     setPlacingUnread,
-    cancelInFlightUnread,
   } = opts
 
   const [chatVisible, setChatVisible] = useState(false)
@@ -102,7 +87,24 @@ export function useChatVisit(opts: {
   const [visitLineKey, setVisitLineKey] = useState<string | undefined>()
   const [visitMark, setVisitMark] = useState<number | undefined>()
   const [reachedEndInVisit, setReachedEndInVisit] = useState(false)
-  const [visitTick, setVisitTick] = useState(0)
+  const [readThrough, setReadThrough] = useState<number>()
+  const [visitKeys, setVisitKeys] = useState<Set<string>>()
+  const [, refresh] = useState(0)
+  const reader = JSON.stringify([me?.id, me?.role, chatKey])
+  const divider = JSON.stringify([latestFresh?.id, latestFresh?.at, cut])
+  // A first-ever visit has no divider, but after its first look a reconnect
+  // still has to cover everything since that initial snapshot.
+  const since = unreadSince(visitMark ?? currentMark(chatKey), cut)
+  const history = useMemo(() => new UnreadHistory(), [
+    reader, scopeKey, visitKeys, divider, liveHellos, liveState, pageVisible, chatVisible,
+  ])
+  const status = history.status(since, historyBefore, full.length > 0)
+  const unreadReady = !!visitKeys && status === "ready" && liveState === "open" && pageVisible && chatVisible
+  const unreadFailed = status === "failed" || (status === "pending" && liveState === "closed")
+  const retryUnread = useCallback(() => {
+    history.retry()
+    refresh(t => t + 1)
+  }, [history])
 
   const lookStateRef = useRef<LookState>(createLookState(currentMark(chatKey)))
   const lookTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -116,7 +118,8 @@ export function useChatVisit(opts: {
   const archivedRef = useRef(archived)
   const chatVisibleRef = useRef(chatVisible)
   const pageVisibleRef = useRef(pageVisible)
-  const placingUnreadRef = useRef(placingUnread)
+  const readyRef = useRef(false)
+  const coverageRef = useRef(false)
   const liveStateRef = useRef(liveState)
   const liveHellosRef = useRef(liveHellos)
   const liveMeRef = useRef(me)
@@ -129,7 +132,6 @@ export function useChatVisit(opts: {
   archivedRef.current = archived
   chatVisibleRef.current = chatVisible
   pageVisibleRef.current = pageVisible
-  placingUnreadRef.current = placingUnread
   liveStateRef.current = liveState
   liveHellosRef.current = liveHellos
   liveMeRef.current = me
@@ -138,12 +140,22 @@ export function useChatVisit(opts: {
   newestAtRef.current = newestAt
   newestNonOwnAtRef.current = newestNonOwnAt
 
+  useLayoutEffect(() => {
+    lookStateRef.current = createLookState(currentMark(chatKey))
+    setReadThrough(undefined)
+    currentlyIntersectingRef.current.clear()
+    return () => clearTimeout(lookTimerRef.current)
+  }, [reader, chatKey])
+
   const applyLookAction = useCallback((act: LookAction) => {
     lookStateRef.current = act.state
     clearTimeout(lookTimerRef.current)
     lookTimerRef.current = undefined
     if (act.send !== undefined) {
-      if (archivedRef.current) return
+      if (archivedRef.current || !coverageRef.current) {
+        lookStateRef.current = lookFailed(act.state)
+        return
+      }
       const ok = order("look", { project: projectId, at: act.send })
       if (!ok) lookStateRef.current = lookFailed(lookStateRef.current)
     } else if (act.waitMs !== undefined) {
@@ -158,6 +170,7 @@ export function useChatVisit(opts: {
   const requestLook = useCallback((at: number | undefined, immediate = false) => {
     if (archivedRef.current || at === undefined) return
     applyLookAction(wantLook(lookStateRef.current, at, Date.now(), immediate))
+    setReadThrough(lookStateRef.current.wanted)
   }, [applyLookAction])
 
   const flushLookNow = useCallback(() => {
@@ -168,7 +181,7 @@ export function useChatVisit(opts: {
   const evaluateSeen = useCallback((intentionalEnd = false) => {
     const av = activeVisit
     if (!av || av.visit.chatKey !== chatKey || av.visit.state !== "open" || !av.decided) return
-    if (placingUnreadRef.current) return
+    if (!readyRef.current || av.reader !== reader) return
     if (document.hidden || !pageVisibleRef.current || !chatVisibleRef.current) return
     if (archivedRef.current || archiveHoldRef.current || jumpHoldRef.current) return
     if (liveStateRef.current !== "open") return
@@ -194,11 +207,11 @@ export function useChatVisit(opts: {
       if (newestAtRef.current > 0) requestLook(newestAtRef.current)
       return
     }
-    const floor = Math.max(baseline, serverMark ?? baseline)
+    const floor = Math.max(baseline, serverMark ?? baseline, lookStateRef.current.wanted ?? baseline)
     const unseen = firstNew(seenEntriesRef.current, floor, liveMeRef.current, liveUsersRef.current).entries
-    const targetAt = seenInOrder(unseen, av.seenKeys, intentionalEnd)
+    const targetAt = unreadLook(status, unseen, av.seenKeys, intentionalEnd)
     if (targetAt !== undefined) requestLook(targetAt)
-  }, [chatKey, requestLook, scrollRef, itemRefs, jumpHoldRef])
+  }, [status, reader, chatKey, requestLook, scrollRef, itemRefs, jumpHoldRef])
 
   useEffect(() => {
     if (archived) {
@@ -213,7 +226,7 @@ export function useChatVisit(opts: {
     return onMark(chatKey, serverMark => {
       lookStateRef.current = noteLookKnown(lookStateRef.current, serverMark)
     })
-  }, [chatKey])
+  }, [chatKey, reader])
 
   // Track real on-screen visibility of `.chat`.
   useLayoutEffect(() => {
@@ -280,13 +293,13 @@ export function useChatVisit(opts: {
 
   // After a reconnect (`hello`), re-send any unsent/unconfirmed `look`.
   useEffect(() => {
-    if (liveState === "open" && liveHellos !== prevHellosRef.current) {
+    if (unreadReady && readyRef.current && liveHellos !== prevHellosRef.current) {
       prevHellosRef.current = liveHellos
       if (!archivedRef.current) {
         applyLookAction(reconnectLook(lookStateRef.current, currentMark(chatKey), Date.now()))
       }
     }
-  }, [liveState, liveHellos, chatKey, applyLookAction])
+  }, [unreadReady, liveHellos, chatKey, applyLookAction, visitKeys])
 
   // Leaving chat when hidden behind mobile menu/board while still mounted, and on unmount.
   useEffect(() => {
@@ -294,24 +307,22 @@ export function useChatVisit(opts: {
     prevChatVisibleRef.current = chatVisible
     if (wasVisible && !chatVisible) {
       flushLookNow()
-      cancelInFlightUnread()
+      setVisitKeys(undefined)
       setPlacingUnread(false)
       setVisitLineKey(undefined)
       setVisitMark(undefined)
       setReachedEndInVisit(false)
-      unreadOlderDoneRef.current = false
       if (activeVisit?.visit.chatKey === chatKey) {
         leaveVisit(activeVisit.visit, "other", Date.now())
         activeVisit = undefined
       }
     }
-  }, [chatVisible, chatKey, flushLookNow, cancelInFlightUnread, setPlacingUnread, unreadOlderDoneRef])
+  }, [chatVisible, chatKey, flushLookNow, setPlacingUnread])
 
   useEffect(() => () => {
     flushLookNow()
     clearTimeout(lookTimerRef.current)
-    cancelInFlightUnread()
-    if (activeVisit?.visit.chatKey === chatKey) {
+    if (activeVisit?.reader === reader) {
       const nextRoute = parseRoute(where())
       const toQuest = !guest && nextRoute.view === "quest" && nextRoute.at === "w" && nextRoute.id === projectId
       if (toQuest) {
@@ -322,10 +333,12 @@ export function useChatVisit(opts: {
         activeVisit = undefined
       }
     }
-  }, [chatKey, guest, projectId, flushLookNow, cancelInFlightUnread])
+  }, [reader, chatKey, guest, projectId, flushLookNow])
 
   // Visit start / wake-up decision.
   useLayoutEffect(() => {
+    readyRef.current = false
+    coverageRef.current = status === "ready" && liveState === "open" && !!visitKeys
     if (!chatVisible || !pageVisible) return
     if (liveState !== "open") return
     if (disconnectedWhileHiddenRef.current && liveHellos <= hiddenAtHellosRef.current) return
@@ -333,15 +346,14 @@ export function useChatVisit(opts: {
 
     const nowMs = Date.now()
     const serverMark = currentMark(chatKey)
-    let av = activeVisit
+    let av = activeVisit?.reader === reader ? activeVisit : undefined
 
     if (av && av.visit.chatKey === chatKey && av.visit.state === "hidden") {
       const arrived = Boolean(av.visit.cameWhileHidden) || newestNonOwnAt > (av.hiddenNewestAt ?? 0)
       const step = showVisit(av.visit, serverMark, nowMs, arrived)
       if (step.visit) {
         if (step.isNew) {
-          unreadOlderDoneRef.current = false
-          av = { visit: step.visit, decided: false, reachedEnd: false, seenKeys: new Set() }
+          av = { reader, visit: step.visit, decided: false, reachedEnd: false, seenKeys: new Set() }
         } else {
           av = { ...av, visit: step.visit }
         }
@@ -350,101 +362,67 @@ export function useChatVisit(opts: {
     } else if (!av || av.visit.chatKey !== chatKey || av.visit.state !== "open") {
       const step = openVisit(av?.visit, chatKey, serverMark, nowMs)
       if (step.isNew) {
-        unreadOlderDoneRef.current = false
-        av = { visit: step.visit, decided: false, reachedEnd: false, seenKeys: new Set() }
+        av = { reader, visit: step.visit, decided: false, reachedEnd: false, seenKeys: new Set() }
       } else if (av && av.visit.chatKey === chatKey) {
         av = { ...av, visit: step.visit }
       } else {
-        av = { visit: step.visit, decided: false, reachedEnd: false, seenKeys: new Set() }
+        av = { reader, visit: step.visit, decided: false, reachedEnd: false, seenKeys: new Set() }
       }
       activeVisit = av
     }
 
     if (!av) return
-    if (av.decided) {
-      setVisitLineKey(av.lineKey)
-      setVisitMark(av.visit.mark)
-      setReachedEndInVisit(av.reachedEnd)
-      setPlacingUnread(false)
-      setVisitTick(t => t + 1)
+    setVisitKeys(av.seenKeys)
+    setVisitMark(av.visit.mark)
+    setReachedEndInVisit(av.reachedEnd)
+    // A direct jump owns placement, but never establishes history coverage.
+    const ready = unreadReady && visitKeys === av.seenKeys
+    setPlacingUnread(!ready && !activeJump && !unreadFailed)
+    if (!ready) {
+      coverageRef.current = false
+      setVisitLineKey(undefined)
       return
     }
-
-    const markVal = av.visit.mark
-    if (activeJump) {
-      cancelInFlightUnread()
-      const found = firstNew(seenEntries, markVal, me, users)
-      av.lineKey = found.firstKey
+    if (!av.decided || av.divider !== divider) {
+      av.lineKey = firstNew(seenEntries, av.visit.mark, me, users).firstKey
+      av.divider = divider
       av.decided = true
-      setVisitLineKey(found.firstKey)
-      setVisitMark(markVal)
-      setReachedEndInVisit(false)
-      setPlacingUnread(false)
-      setVisitTick(t => t + 1)
-      return
     }
+    coverageRef.current = true
+    readyRef.current = true
+    setVisitLineKey(av.lineKey)
+  }, [chatVisible, pageVisible, visibilitySeq, liveState, liveHellos, reader, chatKey, activeJump,
+    seenEntries, me, users, newestNonOwnAt, visitKeys, status, unreadReady, unreadFailed, divider, setPlacingUnread])
 
-    const cutAt = latestFresh && !showBefore ? latestFresh.at : 0
-    const needOlder = markVal !== undefined && full.length > 0 && historyBefore > Math.max(markVal, cutAt) && !unreadOlderDoneRef.current
-
-    if (needOlder) {
-      setPlacingUnread(true)
-      if (!inFlightUnread.current) {
-        const before = historyBefore
-        const sent = order("older", { project: projectId, before, since: markVal })
-        if (!sent) {
-          unreadOlderDoneRef.current = true
-          setPlacingUnread(false)
-          setUnreadOlderTick(t => t + 1)
-          return
-        }
-        inFlightUnread.current = { scopeKey, since: markVal }
-        unreadTimeout.current = setTimeout(() => {
-          if (!inFlightUnread.current) return
-          cancelInFlightUnread()
-          unreadOlderDoneRef.current = true
-          setPlacingUnread(false)
-          setUnreadOlderTick(t => t + 1)
-        }, JUMP_TIMEOUT_MS)
-      }
-      return
+  // The jump hook sends first. Resolve the backlog independently, even if a
+  // link keeps focus for the rest of the visit.
+  useEffect(() => {
+    if (!chatVisible || !pageVisible || liveState !== "open" || !visitKeys ||
+        activeVisit?.seenKeys !== visitKeys || since === undefined || status !== "pending") return
+    const page = history.start(scopeKey, since, historyBefore)
+    let offFlush: (() => void) | undefined
+    const finish = (count?: number) => {
+      const before = liveSnapshot().historyStart?.[scopeKey] ?? historyBefore
+      if (!history.finish(page, before, count)) return
+      clearTimeout(timer)
+      offOlder()
+      offFlush?.()
+      refresh(t => t + 1)
     }
-
-    const found = firstNew(seenEntries, markVal, me, users)
-    av.lineKey = found.firstKey
-    av.decided = true
-    setVisitLineKey(found.firstKey)
-    setVisitMark(markVal)
-    setReachedEndInVisit(false)
-    setPlacingUnread(false)
-    setVisitTick(t => t + 1)
-  }, [
-    chatVisible,
-    pageVisible,
-    visibilitySeq,
-    liveState,
-    liveHellos,
-    me,
-    users,
-    chatKey,
-    scopeKey,
-    projectId,
-    activeJump,
-    seenEntries,
-    messages,
-    full,
-    historyBefore,
-    latestFresh,
-    showBefore,
-    newestNonOwnAt,
-    unreadOlderTick,
-    cancelInFlightUnread,
-    inFlightUnread,
-    unreadTimeout,
-    unreadOlderDoneRef,
-    setPlacingUnread,
-    setUnreadOlderTick,
-  ])
+    const timer = setTimeout(() => finish(), JUMP_TIMEOUT_MS)
+    const offOlder = onOlder(reply => {
+      if (!history.accepts(reply)) return
+      if (reply.lost) finish()
+      else offFlush = onLive(() => finish(reply.count))
+    })
+    if (!order("older", { project: projectId, before: historyBefore, since }, page.token)) finish()
+    return () => {
+      history.cancel(page)
+      clearTimeout(timer)
+      offOlder()
+      offFlush?.()
+    }
+  }, [history, chatVisible, pageVisible, liveState, visitKeys, since, status, scopeKey, projectId, historyBefore])
 
   // Observe seenEntries inside `.chat` for in-order seen tracking.
   const itemObserverRef = useRef<IntersectionObserver | undefined>(undefined)
@@ -493,7 +471,7 @@ export function useChatVisit(opts: {
       }
     }
     evaluateSeen()
-  }, [opts.renderedCount, seenEntries, chatVisible, pageVisible, liveState, visitLineKey, placingUnread, visitTick, evaluateSeen, itemRefs])
+  }, [opts.renderedCount, seenEntries, chatVisible, pageVisible, liveState, visitLineKey, placingUnread, unreadReady, visitKeys, evaluateSeen, itemRefs])
 
   const onUserScroll = useCallback((atEnd: boolean) => {
     jumpHoldRef.current = false
@@ -508,8 +486,16 @@ export function useChatVisit(opts: {
   }, [evaluateSeen, jumpHoldRef])
 
   return {
+    visitIdentity: visitKeys,
+    unreadReady,
+    unreadFailed,
+    retryUnread,
     visitLineKey,
     visitMark,
+    // Keep the visit divider fixed. After acknowledgement (or a clean open),
+    // later arrivals can still accumulate while the reader browses again.
+    countAfter: visitLineKey && !reachedEndInVisit ? visitMark
+      : readThrough === undefined ? visitMark : Math.max(visitMark ?? 0, readThrough),
     reachedEndInVisit,
     visible: chatVisible && pageVisible,
     visibilitySeq,

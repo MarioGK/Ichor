@@ -86,7 +86,13 @@ export function isAutomatedQuest(q: Partial<Pick<Quest, "title" | "part" | "faul
   return makesNone({ title: q.title ?? "", part: q.part }) || Boolean(q.fault) || isRestTitle(q.title)
 }
 
-export const singleQuest = (text: string) => /\b(?:one (?:single )?quest|single quest|uma (?:unica |única )?quest|do not split|don['’]t split|não divida)\b/i.test(text)
+export function singleQuest(text: string): boolean {
+  const request = oneLine(text)
+  // Require a unit after “per” or “por”. “Per our agreement” and “por enquanto” still mean one quest.
+  return /\b(?:do not split|don['’]t split|n[ãa]o divida)\b/i.test(request)
+    || /\b(?:one (?:single )?|single )quest\b(?! (?:for each|per (?:topic|item|feature|task|outcome|ticket|request|edit))\b)/i.test(request)
+    || /\buma (?:[uú]nica )?quest\b(?! (?:para cada|por (?:tema|t[oó]pico|item|recurso|tarefa|ticket|pedido|resultado))\b)/i.test(request)
+}
 
 /** Count the current quest as the first part and reuse any parts saved before a restart. */
 export function splitLimit(id: string, siblings: readonly Pick<Quest, "part">[]): number {
@@ -95,11 +101,12 @@ export function splitLimit(id: string, siblings: readonly Pick<Quest, "part">[])
 
 /** A quest may be cut only during first planning (no done tasks, not replanned), never when automated, a rest follow-up, or already cut. */
 export function canCut(
-  q: Pick<Quest, "part" | "replanned"> & Partial<Pick<Quest, "title" | "fault" | "words">> & { rest?: { quest?: number; pageOnly?: boolean }; isRest?: boolean },
+  q: Pick<Quest, "part" | "replanned"> & Partial<Pick<Quest, "title" | "fault" | "words" | "sourceItems">> & { rest?: { quest?: number; pageOnly?: boolean }; isRest?: boolean },
   doneCount = 0,
 ): boolean {
   // Collected leftovers, automated repairs/faults, rest follow-ups, and already-cut quests must not split into more quests.
   return !isAutomatedQuest(q)
+    && (q.sourceItems?.length ?? 0) < 2
     && !q.words?.some(singleQuest)
     && !q.isRest
     && !q.part

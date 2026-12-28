@@ -35,18 +35,20 @@ import { CopyNotice, HoldBar, JumpNotice } from "../../reply.tsx"
 import { firstNew } from "../../seen.ts"
 import { go, mark, useRoute } from "../../ui.tsx"
 import { SigilFrame, TipAnnouncer, useKeys } from "../kit.tsx"
-import { useJumpSeq } from "../search.tsx"
+import { useJumpSeq } from "../search-state.ts"
 import { renderChatEntry, Speaking } from "./entry.tsx"
+import { GodCaptionView } from "./god-caption.tsx"
 import { GodHead, type GodHeadMember } from "./head.tsx"
 import { OffscreenNeedsBar } from "./needs-bar.tsx"
 import { ChatRequests, openQuestionIds } from "./requests.tsx"
 import { Scroll } from "./scroll.tsx"
 import { Working } from "./status-lines.tsx"
 import { ownerIds, StreamRows, type ChatStreamEntry } from "./stream.tsx"
-import { turnOf, type InFlightUnread, type JumpTarget, type MessageComponentProps } from "./types.ts"
+import { turnOf, type JumpTarget, type MessageComponentProps } from "./types.ts"
 import { useChatActions } from "./use-chat-actions.ts"
 import { useChatJump } from "./use-chat-jump.ts"
 import { useChatStreamData } from "./use-chat-stream.ts"
+import { useUnreadShortcut } from "./use-unread-shortcut.ts"
 import { useOpeningRows } from "./use-opening-rows.ts"
 import { useChatVisit } from "./use-chat-visit.ts"
 
@@ -94,15 +96,10 @@ export function ChatView({
   )
   const [answeredSeq, setAnsweredSeq] = useState(0)
   const [placingUnread, setPlacingUnread] = useState(false)
-  const [unreadOlderTick, setUnreadOlderTick] = useState(0)
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const streamInnerRef = useRef<HTMLDivElement>(null)
   const itemRefs = useRef(new Map<string, HTMLDivElement>())
-  const inFlightUnread = useRef<InFlightUnread | undefined>(undefined)
-  const unreadTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const offUnreadFlush = useRef<(() => void) | undefined>(undefined)
-  const unreadOlderDoneRef = useRef(false)
   const activeJumpRef = useRef(activeJump)
   const jumpHoldRef = useRef(Boolean(focus))
   const lastJumpSeqForHold = useRef(focus ? 1 : 0)
@@ -150,14 +147,6 @@ export function ChatView({
 
   const mineInput = useMemo(() => ({ me, state: liveState, message: rawMessages }) as State, [me, liveState, rawMessages])
   const shownMessages = useWithMine(mineInput)
-
-  const cancelInFlightUnread = useCallback(() => {
-    inFlightUnread.current = undefined
-    clearTimeout(unreadTimeout.current)
-    unreadTimeout.current = undefined
-    offUnreadFlush.current?.()
-    offUnreadFlush.current = undefined
-  }, [])
 
   const chat = project!.id
   const chatKey = `w:${project!.id}`
@@ -229,7 +218,6 @@ export function ChatView({
     messages: data.messages, quests: data.quests, streamHasTarget, activeJump, setActiveJump,
     nextJumpSeq, activeJumpRef, answeredSeq, setAnsweredSeq, setRevealedQuests,
     streamInnerRef, itemRefs, setRovingKey: actions.setRovingKey, clearHold: actions.clearHold,
-    inFlightUnread, unreadOlderDoneRef, setPlacingUnread, setUnreadOlderTick, offUnreadFlush, cancelInFlightUnread,
   })
 
   const rows = useOpeningRows(data.stream, !!activeJump || showBefore)
@@ -237,10 +225,8 @@ export function ChatView({
     renderedCount: rows.length,
     scrollRef, itemRefs, chatKey, scopeKey, projectId, guest, archived, route, liveState,
     liveHellos: slice.hellos, me, users: allUsers, activeJump, seenEntries: data.seenEntries,
-    messages: data.messages, full: data.full, historyBefore: data.historyBefore, latestFresh,
-    showBefore, newestAt: data.newestAt, newestNonOwnAt: data.newestNonOwnAt, jumpHoldRef,
-    inFlightUnread, unreadTimeout, offUnreadFlush, unreadOlderDoneRef, unreadOlderTick,
-    setUnreadOlderTick, placingUnread, setPlacingUnread, cancelInFlightUnread,
+    full: data.full, historyBefore: data.historyBefore, latestFresh,
+    placingUnread, setPlacingUnread, cut: data.cut, newestAt: data.newestAt, newestNonOwnAt: data.newestNonOwnAt, jumpHoldRef,
   })
 
   const activeRovingKey = actions.rovingKey && data.itemEntries.some(it => it.key === actions.rovingKey)
@@ -259,13 +245,12 @@ export function ChatView({
       jump.setJumpFeedback(undefined)
       previousJump.current?.citeReq?.resolve("gone")
       jump.cancelInFlight()
-      cancelInFlightUnread()
       actions.clearHold()
       clearActiveHighlight()
       jump.clearJumpTimers()
     }
     previousJump.current = activeJump
-  }, [latestFreshId, activeJump, jump, actions, cancelInFlightUnread])
+  }, [latestFreshId, activeJump, jump, actions])
 
   useKeys([
     { key: "g", label: "Jump to next item needing you", group: "Chat", run: () => { if (!data.gold.length) return false; jump.jumpGold(data.gold[0]!) } },
@@ -302,10 +287,24 @@ export function ChatView({
   }), [MessageComponent, actions, activeRovingKey, archived, visit.visitLineKey, data, jump, activeJump, guest, owners, slice.routine, slice.todo, slice.media, slice.wrong, allProjects, allQuests, allUsers, me?.id, named, chat, target, sentWishes, liveState, markOnDraft])
 
   const visitNew = useMemo(
-    () => (visit.visitMark !== undefined && visit.visitLineKey ? firstNew(data.seenEntries, visit.visitMark, me, allUsers) : undefined),
-    [data.seenEntries, visit.visitMark, visit.visitLineKey, me, allUsers],
+    () => visit.unreadReady && !visit.unreadFailed
+      ? firstNew(data.seenEntries, visit.countAfter, me, allUsers)
+      : undefined,
+    [data.seenEntries, visit.unreadReady, visit.unreadFailed, visit.countAfter, me, allUsers],
   )
-  const unreadCount = visit.reachedEndInVisit ? 0 : (visitNew?.count ?? 0)
+  const unreadCount = visitNew?.count ?? 0
+  const firstUnread = visitNew?.first
+  const shortcut = useUnreadShortcut(visit.visitIdentity, visitNew, activeJump?.seq, scrollRef, itemRefs)
+  const onJumpUnread = useMemo(() => {
+    if (shortcut.dismissed) return undefined
+    if (!firstUnread) return undefined
+    if (firstUnread.quest) {
+      const questId = firstUnread.quest.id
+      return (viaKeyboard: boolean) => shortcut.start(jump.jumpTo(questId, "quest", viaKeyboard))
+    }
+    const msgId = firstUnread.key
+    return (viaKeyboard: boolean) => shortcut.start(jump.jumpTo(msgId, "msg", viaKeyboard))
+  }, [firstUnread, jump, shortcut])
 
   return (
     <main className="chatpane gchat">
@@ -317,15 +316,22 @@ export function ChatView({
         onPlan={!guest && !archived && project ? openPlanFirst : undefined}
         onDecisions={!guest ? openDecisions : undefined}
         onSettings={!guest ? () => go(`w/${project!.id}/setup`) : undefined}
-        actions={<FreshHeadActions project={project} guest={guest} archived={archived} openNotes={data.openNotes} />}
+        actions={<>
+          <GodCaptionView projectId={projectId} workspace={title} />
+          <FreshHeadActions project={project} guest={guest} archived={archived} openNotes={data.openNotes} />
+        </>}
       />
       <OffscreenNeedsBar scrollRef={scrollRef} items={data.gold} total={guest || archived ? 0 : data.chatScope.needsYou} onJump={jump.jumpGold} />
       <Scroll
         key={project!.id} scrollRef={scrollRef} innerRef={streamInnerRef} chatKey={chatKey}
         divider={latestFreshId} count={rows.length} first={rows[0]?.key} last={rows.at(-1)?.key}
         focus={activeJump && (activeJump.source !== "cite" || jump.citeVerified) ? activeJump.key : undefined}
-        focusSeq={activeJump?.seq ?? 0} onReached={jump.onReached}
-        messages={data.messages} historyBefore={data.historyBefore} hellos={slice.hellos}
+        focusSeq={activeJump?.seq ?? 0} onReached={(key, canPlace, placed) => {
+          jump.onReached(key, canPlace, placed)
+          shortcut.reached(key, canPlace)
+        }}
+        messages={data.messages} hellos={slice.hellos}
+        recoverMessage={to => order("older", { project: projectId, before: data.historyBefore, to })}
         visible={visit.visible} visibilitySeq={visit.visibilitySeq} placingUnread={placingUnread}
         onResume={() => {
           if (!activeJump) return
@@ -334,7 +340,12 @@ export function ChatView({
           activeJump.citeReq?.resolve("gone")
           setActiveJump(undefined)
         }}
-        unreadCount={unreadCount} onUserScroll={visit.onUserScroll} onToEnd={visit.onToEnd}
+        unreadCount={unreadCount}
+        onJumpUnread={onJumpUnread}
+        unreadFailed={visit.unreadFailed}
+        onRetryUnread={visit.retryUnread}
+        onUserScroll={visit.onUserScroll}
+        onToEnd={visit.onToEnd}
         hasItems={data.itemEntries.length > 0} hasNewLine={Boolean(visit.visitLineKey)} touchCite={Boolean(actions.touchCiteSel)}
         overlay={
           <>

@@ -1,4 +1,4 @@
-/* Blood Atlas. Tones set the seam, surface, lettering and narrow status bar. */
+/* Tones set the seam, surface, lettering and narrow status bar. */
 [data-tone="calm"], [data-tone="wait"] {
   --gk-accent: var(--silver);
   --gk-accent-text: var(--text-2);
@@ -339,7 +339,6 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
   color: var(--text);
   outline: none;
   overflow-wrap: anywhere;
-  animation: gkSlideLeft var(--move);
 }
 .gk-sheet-grab-bar { display: none }
 .gk-sheet-head, .gk-sheet-foot {
@@ -391,7 +390,6 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
     width: 100%;
     border-left: 0;
     border-top: 1px solid var(--gk-border);
-    animation: gkSlideUp var(--move);
   }
   .gk-sheet-grab-bar {
     display: flex;
@@ -415,7 +413,6 @@ button.gk-line, button.gk-now-row, button.gk-stat, .gk-done-toggle {
   border: 1px solid var(--gk-border);
   border-top: 3px solid var(--gk-accent);
   padding: 0;
-  animation: gkFadeIn var(--move);
 }
 .gk-sheet-backdrop[data-centered] .gk-sheet-grab-bar { display: none }
 

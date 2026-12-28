@@ -207,7 +207,7 @@ export type QuestPageViewProps = {
   jumpSeq?: number
   now?: number
   connected?: boolean
-  sessionKey?: string | number
+  reconnectKey?: number
   wrong?: string
   tell: (what: string, text?: string) => boolean
   onAnswer?: (questionId: string, text: string) => boolean
@@ -229,4 +229,6 @@ export type QuestPageViewProps = {
   /** Optional overrides for ChangesView (tests). */
   changesLoad?: Partial<ChangesLoader>
   changesInitial?: ChangesInitial
+  /** True while an unloaded older quest is being fetched on demand. */
+  loadingQuest?: boolean
 }

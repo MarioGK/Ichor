@@ -1,18 +1,18 @@
 import { createHmac, randomBytes } from "node:crypto"
+import { closeSync, openSync, readFileSync, writeSync } from "node:fs"
+import { join } from "node:path"
 import { sameGitObjectFormat } from "./git-object-format.ts"
 import type { Wait } from "./models.ts"
 import { independentTypecheck } from "./proving.ts"
 import { takeAgain } from "./shop.ts"
-import { ichorRepo, repoKey } from "./suggest.ts"
+import { home } from "./store.ts"
+import { needsIchorTypecheck } from "./ichor-repo.ts"
+export { needsIchorTypecheck }
 import type { Project, Proof, ProofRun, Server } from "./types.ts"
 
 export const ICHOR_TSC_ID = "ichor-tsc"
 const command = "bun x tsc --noEmit"
 export { sameGitObjectFormat }
-
-export function needsIchorTypecheck(p: Project): boolean {
-  return !!repoKey(p.url) && repoKey(p.url) === repoKey(ichorRepo())
-}
 
 // Resolve extends, files, include and exclude with the installed compiler. A successful
 // invocation with a narrowed root program cannot establish full coverage.
@@ -57,9 +57,31 @@ if (realpathSync("node_modules/.bin/tsc") !== realpathSync("node_modules/typescr
 console.log(info ? resolve(info) : "no-incremental")
 `
 
-// Only this process can issue a receipt. A restart requires fresh verification.
-// Sign fixed fields so a round trip through the document store preserves it.
-const signing = randomBytes(32)
+// Persist the HMAC signing key in Ichor's private local directory (0600, never in
+// the document store or Git) so deploys and restarts keep valid receipts and running
+// Angels intact while still rejecting any forged or tampered document-store entry.
+// Removing the key file forces fresh TypeScript verification.
+function loadSigningKey(): Buffer {
+  const file = join(home, "tsc-signing.key")
+  try {
+    const existing = readFileSync(file)
+    if (existing.length === 32) return existing
+  } catch {}
+  const key = randomBytes(32)
+  try {
+    const fd = openSync(file, "wx", 0o600)
+    try { writeSync(fd, key) } finally { closeSync(fd) }
+    return key
+  } catch {
+    try {
+      const existing = readFileSync(file)
+      if (existing.length === 32) return existing
+    } catch {}
+    return key
+  }
+}
+
+const signing = loadSigningKey()
 function receipt(r: ProofRun) {
   return createHmac("sha256", signing).update(JSON.stringify([
     ICHOR_TSC_ID, command, r.requested, r.commit, r.tree, r.code, r.at, r.ms, r.server, r.out, r.last,
@@ -83,8 +105,10 @@ export function validIchorTypecheck(proofs: readonly Proof[] | undefined, commit
     && !!r && fresh(r, commit, tree) && r.code === 0 && r.key === receipt(r)
 }
 
-export async function runIchorTypecheck(p: Project, on: Server, commit: string, tree: string): Promise<Proof | Wait> {
-  const wait: Wait = { wait: "Waiting for complete TypeScript evidence from a worker.", cause: "room" }
+type CompilerWait = Wait & { missingCandidate?: boolean }
+
+export async function runIchorTypecheck(p: Project, on: Server, commit: string, tree: string): Promise<Proof | CompilerWait> {
+  const wait: CompilerWait = { wait: "Waiting for complete TypeScript evidence from a worker.", cause: "room" }
   if (!needsIchorTypecheck(p) || !sameGitObjectFormat(commit, tree)) return wait
   const first = await compile(p, on, commit, tree)
   if (first || !on.rented) return first ?? wait
@@ -92,20 +116,39 @@ export async function runIchorTypecheck(p: Project, on: Server, commit: string, 
   // same rental can keep valid test results from ever reaching the Party.
   const retry = takeAgain(p)
   if (!retry) return wait
-  try { return await compile(p, retry.server, commit, tree) ?? wait }
+  try { return await compile(p, retry.server, commit, tree, true) ?? wait }
   finally { retry.leave() }
 }
 
-async function compile(p: Project, on: Server, commit: string, tree: string): Promise<Proof | undefined> {
+const SAFE_REASON = /^(?:prep-(?:timeout|killed):(?:json|install|coverage)|bad-exit:\d+|id-format|prefix|format|ms-limit|base64|size|invalid-shape|nonempty-zero|lost)$/
+
+async function compile(p: Project, on: Server, commit: string, tree: string, beside = false): Promise<Proof | CompilerWait | undefined> {
+  const started = Date.now()
+  // Never put the worker response, environment or repository address in logs.
+  const missing = (reason: string) => {
+    console.warn("Incomplete TypeScript proof", on.id, commit.slice(0, 12), beside ? "retry" : "primary", reason, Date.now() - started, "ms")
+    return undefined
+  }
   try {
-    const result = await independentTypecheck(p, on, commit, tree, command, coverage)
-    if (!("run" in result) || !fresh(result.run, commit, tree) || result.run.server !== on.id) return
+    const result = await independentTypecheck(p, on, commit, tree, command, coverage, beside)
+    // Only a completed fetch on an owned worker can retire a saved candidate.
+    if ("wait" in result && result.missingCandidate && !on.rented) return result
+    if ("wait" in result) {
+      const safe = result.reason && SAFE_REASON.test(result.reason) ? result.reason : undefined
+      return missing(safe
+        ?? (result.executionTimeout ? "execution timeout"
+          : result.cause === "git" || result.cause === "owner" ? "repository unavailable"
+          : result.wait.includes("checkout") || result.wait.includes("commit and tree") ? "checkout mismatch"
+          : result.wait.includes("fresh TypeScript") ? "incomplete response" : "worker unavailable"))
+    }
+    if (!("run" in result)) return missing("checkout failed")
+    if (!fresh(result.run, commit, tree) || result.run.server !== on.id) return missing("invalid receipt")
     const now = result.run
     const diagnostic = result.failure
-    if (now.code === 0 ? !!diagnostic : !diagnostic || (now.code !== 1 && now.code !== 2)) return
+    if (now.code === 0 ? !!diagnostic : !diagnostic || (now.code !== 1 && now.code !== 2)) return missing("invalid compiler exit")
     if (now.code === 0) now.key = receipt(now)
     return { id: ICHOR_TSC_ID, what: { run: command }, now, state: diagnostic ? "bad" : "ok", ...(diagnostic && { why: diagnostic }) }
   } catch {
-    return
+    return missing("worker exception")
   }
 }

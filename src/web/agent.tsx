@@ -8,7 +8,9 @@
  *
  * The agent and quest pages each load agent.css for their own route.
  */
+import { fetchQuestSummary, getLatestQuestSummary } from "./changes/cache-store.ts"
 import { Button } from "./game/kit.tsx"
+import { MissionControl } from "./game/mission-control.tsx"
 import { FullThread } from "./game/full-thread.tsx"
 import agentCss from "./agent.css" with { type: "text" }
 import {
@@ -907,6 +909,7 @@ export type AgentViewProps = {
   /** Transcript page data; omit while initially loading. */
   data?: AgentTranscriptPage
   threadUrl?: string
+  onReadThread?: () => void
   loading?: boolean
   error?: string
   onRetry?: () => void
@@ -953,6 +956,7 @@ export type AgentViewProps = {
 export function AgentView({
   data,
   threadUrl,
+  onReadThread,
   loading,
   error,
   onRetry,
@@ -1225,6 +1229,10 @@ export function AgentView({
               </div>
               {subtitle && <p className="ag-subtitle">{subtitle}</p>}
             </div>
+            {threadUrl && <MissionControl key={threadUrl} compact place={place} onOpen={onReadThread} roots={[{
+              url: threadUrl, title, started: agent.started, status: agentStateInfo(agent.state).word,
+              running: agent.state === "running",
+            }]} />}
           </div>
 
           <div className="ag-context">
@@ -1244,7 +1252,7 @@ export function AgentView({
                 <dd><Duration started={agent.started} ended={agent.ended} now={now} /></dd>
               </div>
             </dl>
-            {threadUrl && <FullThread key={threadUrl} url={threadUrl} title={title} />}
+            {threadUrl && <FullThread key={threadUrl} url={threadUrl} title={title} place={place} onOpen={onReadThread} />}
           </div>
 
           {agent.why && (
@@ -1548,6 +1556,7 @@ export function AgentPage({
   const [partErrors, setPartErrors] = useState<Record<number, string>>({})
   const [sayError, setSayError] = useState("")
   const [reloadTick, setReloadTick] = useState(0)
+  const [readQuest, setReadQuest] = useState<string>()
   const [loadedFiles, setLoadedFiles] = useState<string[] | undefined>(undefined)
   const [goneCite, setGoneCite] = useState<CiteTarget | undefined>()
   const [activeCiteJump, setActiveCiteJump] = useState<{ seq: number; req: CiteOpenRequest } | undefined>()
@@ -1746,17 +1755,18 @@ export function AgentPage({
   }, [target.kind === "quest" ? target.questId : ""])
 
   useEffect(() => {
-    if (target.kind !== "quest" || !needsChangedFiles || loadedFiles !== undefined) return
+    if (target.kind !== "quest" || (!needsChangedFiles && readQuest !== target.questId) || changedFiles !== undefined || loadedFiles !== undefined) return
+    const cached = getLatestQuestSummary(target.questId)
+    if (cached) {
+      setLoadedFiles(cached.files)
+      return
+    }
     const ac = new AbortController()
-    fetchJson<{ files?: { path: string }[] }>(`/changes/${encodeURIComponent(target.questId)}/quest`, ac.signal)
-      .then(res => {
-        if (!ac.signal.aborted) setLoadedFiles(Array.isArray(res.files) ? res.files.map(f => f.path) : [])
-      })
-      .catch(() => {
-        if (!ac.signal.aborted) setLoadedFiles([])
-      })
+    void fetchQuestSummary(target.questId, undefined, ac.signal).then(info => {
+      if (!ac.signal.aborted) setLoadedFiles(info?.files ?? [])
+    })
     return () => ac.abort()
-  }, [target.kind, target.kind === "quest" ? target.questId : "", needsChangedFiles, loadedFiles])
+  }, [target.kind, target.kind === "quest" ? target.questId : "", needsChangedFiles, loadedFiles, readQuest, changedFiles])
 
   // Track socket refusal (`live.wrong`) shortly after sending via default `agent.say`.
   useEffect(() => {
@@ -1977,6 +1987,7 @@ export function AgentPage({
     <style>{agentCss}</style>
     <AgentView
       threadUrl={url}
+      onReadThread={target.kind === "quest" ? () => setReadQuest(target.questId) : undefined}
       data={data}
       loading={loading}
       error={error}
@@ -2134,6 +2145,16 @@ export function AgentList({
     return `#agent/${encodeURIComponent(a.thread)}`
   }
 
+  const missionRoot = (run: AgentRun) => ({
+    url: `/agents/quest/${encodeURIComponent(questId)}/${encodeURIComponent(run.thread)}`,
+    href: linkFor(run),
+    title: agentTitle(run, { hero }),
+    detail: [run.n && taskByN.get(run.n)?.title, run.server].filter(Boolean).join(" · "),
+    status: agentStateInfo(run.state).word,
+    running: run.state === "running",
+    started: run.started,
+  })
+
   const rootCls = className ? `ag-list-wrap ${className}` : "ag-list-wrap"
 
   if (loading && !agents.length) {
@@ -2165,6 +2186,9 @@ export function AgentList({
 
   return (
     <div className={rootCls} data-agent-list="">
+      <MissionControl key={questId} roots={agents.map(missionRoot)}
+        quest={scope && { scope, id: questId }}
+        reload={async signal => (await (loadAgents ?? defaultLoader.list!)(questId, signal)).map(missionRoot)} />
       <ol className="ag-list">
         {groups.map(({ latest, earlier }) => {
           const task = latest.n !== undefined ? taskByN.get(latest.n) : undefined

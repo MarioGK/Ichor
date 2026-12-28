@@ -13,10 +13,11 @@ import {
   type ReactNode,
 } from "react"
 import { createPortal } from "react-dom"
+import { cancelControlMotion, controlMotion } from "../../effects/control-motion.ts"
 import { feel } from "../../effects/feel.ts"
 import { reducedMotion } from "../../effects/prefs.ts"
 import type { Tone } from "../types.ts"
-import { Glyph } from "./sigil-art.tsx"
+import { Glyph } from "./sigil-frame.tsx"
 
 let tipLiveListener: ((msg: string) => void) | undefined
 function announceTip(msg: string) {
@@ -42,6 +43,20 @@ export function TipView({ text, title, tone, block, label, mark, children, class
   const [open, setOpen] = useState(false)
   const [pinned, setPinned] = useState(false)
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: -9999, top: -9999 })
+  const tipExitedRef = useRef(false)
+
+  const captureTipExit = useCallback(() => {
+    const pop = popRef.current
+    if (!pop || !pop.isConnected || tipExitedRef.current) return
+    tipExitedRef.current = true
+    controlMotion(pop, "exit", "tip")
+  }, [])
+
+  const closeTip = useCallback(() => {
+    captureTipExit()
+    setOpen(false)
+    setPinned(false)
+  }, [captureTipExit])
 
   const place = useCallback(() => {
     const anchor = wrapRef.current
@@ -58,13 +73,30 @@ export function TipView({ text, title, tone, block, label, mark, children, class
     let top = ar.top - pr.height - gap
     if (top < pad) top = ar.bottom + gap
     if (top + pr.height > vh - pad) top = Math.max(pad, vh - pr.height - pad)
-    setPos({ left: Math.round(left), top: Math.round(top) })
+    const next = { left: Math.round(left), top: Math.round(top) }
+    pop.style.left = `${next.left}px`
+    pop.style.top = `${next.top}px`
+    setPos(next)
   }, [])
 
   useLayoutEffect(() => {
     if (!open) return
     place()
   }, [open, text, title, place])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const pop = popRef.current
+    if (!pop) return
+    place()
+    tipExitedRef.current = false
+    cancelControlMotion(pop)
+    const stop = controlMotion(pop, "enter", "tip")
+    return () => {
+      captureTipExit()
+      stop()
+    }
+  }, [open, place, captureTipExit])
 
   useEffect(() => {
     if (!open) return
@@ -73,15 +105,13 @@ export function TipView({ text, title, tone, block, label, mark, children, class
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault()
-        setOpen(false)
-        setPinned(false)
+        closeTip()
       }
     }
     const onDocPointer = (e: PointerEvent) => {
       const target = e.target as Node | null
       if (wrapRef.current?.contains(target) || popRef.current?.contains(target)) return
-      setOpen(false)
-      setPinned(false)
+      closeTip()
     }
     window.addEventListener("scroll", onScrollOrResize, true)
     window.addEventListener("resize", onScrollOrResize)
@@ -93,7 +123,7 @@ export function TipView({ text, title, tone, block, label, mark, children, class
       window.removeEventListener("keydown", onKey, true)
       document.removeEventListener("pointerdown", onDocPointer, true)
     }
-  }, [open, place])
+  }, [open, place, closeTip])
 
   const openReadout = () => {
     setOpen(true)
@@ -106,15 +136,14 @@ export function TipView({ text, title, tone, block, label, mark, children, class
     const interactive = target?.closest("button, a, input, select, textarea")
     if (!interactive) {
       e.preventDefault()
-      setPinned(p => {
-        const next = !p
-        setOpen(next)
-        if (next) {
-          feel("press", { silent: true })
-          announceTip(title ? `${title}. ${text}` : text)
-        }
-        return next
-      })
+      const next = !pinned
+      if (!next) captureTipExit()
+      setPinned(next)
+      setOpen(next)
+      if (next) {
+        feel("press", { silent: true })
+        announceTip(title ? `${title}. ${text}` : text)
+      }
     } else {
       openReadout()
     }
@@ -148,12 +177,11 @@ export function TipView({ text, title, tone, block, label, mark, children, class
         data-block={block || undefined}
         aria-describedby={open ? tipId : undefined}
         onMouseEnter={() => { if (!pinned) setOpen(true) }}
-        onMouseLeave={() => { if (!pinned) setOpen(false) }}
+        onMouseLeave={() => { if (!pinned) { captureTipExit(); setOpen(false) } }}
         onFocusCapture={() => openReadout()}
         onBlurCapture={e => {
           if (!wrapRef.current?.contains(e.relatedTarget as Node | null)) {
-            setOpen(false)
-            setPinned(false)
+            closeTip()
           }
         }}
         onPointerDown={onPointerDown}
@@ -165,12 +193,11 @@ export function TipView({ text, title, tone, block, label, mark, children, class
             aria-label={label ?? title ?? "Details"}
             aria-expanded={open}
             onClick={() => {
-              setPinned(p => {
-                const next = !p
-                setOpen(next)
-                if (next) openReadout()
-                return next
-              })
+              const next = !pinned
+              if (!next) captureTipExit()
+              setPinned(next)
+              setOpen(next)
+              if (next) openReadout()
             }}
           >
             {mark ?? <Glyph name="info" size={16} />}
@@ -231,9 +258,35 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
   const sheetRef = useRef<HTMLDivElement | null>(null)
   const closeRef = useRef(onClose)
   useLayoutEffect(() => { closeRef.current = onClose }, [onClose])
+  const motionKind = centered ? "dialog" : "sheet"
+  const exitedRef = useRef(false)
+  const captureExit = useCallback(() => {
+    const el = sheetRef.current
+    if (!el || !el.isConnected || exitedRef.current) return
+    exitedRef.current = true
+    controlMotion(el, "exit", motionKind)
+  }, [motionKind])
+  const closeNow = useCallback(() => {
+    captureExit()
+    feel("close")
+    closeRef.current()
+  }, [captureExit])
   const [dragY, setDragY] = useState(0)
   const dragStart = useRef<{ y: number; at: number } | null>(null)
   const [vv, setVv] = useState<{ h?: number; kb: number }>({ kb: 0 })
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const el = sheetRef.current
+    if (!el) return
+    exitedRef.current = false
+    cancelControlMotion(el)
+    const stop = controlMotion(el, "enter", motionKind)
+    return () => {
+      captureExit()
+      stop()
+    }
+  }, [open, motionKind, captureExit])
 
   useEffect(() => {
     if (!open) return
@@ -255,8 +308,7 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
       if (e.key === "Escape") {
         e.preventDefault()
         e.stopPropagation()
-        feel("close")
-        closeRef.current()
+        closeNow()
         return
       }
       if (e.key !== "Tab") return
@@ -305,6 +357,7 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
 
   const onDragStart = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (centered || window.innerWidth > 760 || (e.target as Element).closest("button, a, input, select, textarea")) return
+    cancelControlMotion(sheetRef.current)
     dragStart.current = { y: e.clientY, at: performance.now() }
     e.currentTarget.setPointerCapture?.(e.pointerId)
   }
@@ -315,14 +368,19 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
     setDragY(dy)
   }
 
+  const onDragCancel = () => {
+    if (!dragStart.current) return
+    dragStart.current = null
+    setDragY(0)
+  }
+
   const onDragEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!dragStart.current) return
     const dy = Math.max(0, e.clientY - dragStart.current.y)
     const dt = Math.max(1, performance.now() - dragStart.current.at)
     dragStart.current = null
     if (dy > 90 || (dy > 35 && dy / dt > 0.45)) {
-      feel("close")
-      onClose()
+      closeNow()
     } else {
       setDragY(0)
     }
@@ -339,10 +397,7 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
       data-centered={centered}
       style={sheetStyle}
       onMouseDown={e => {
-        if (e.target === e.currentTarget) {
-          feel("close")
-          onClose()
-        }
+        if (e.target === e.currentTarget) closeNow()
       }}
     >
       <div
@@ -360,7 +415,7 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
           onPointerDown={onDragStart}
           onPointerMove={onDragMove}
           onPointerUp={onDragEnd}
-          onPointerCancel={onDragEnd}
+          onPointerCancel={onDragCancel}
         >
           <span className="gk-sheet-grab" aria-hidden="true" />
         </div>
@@ -369,7 +424,7 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
           onPointerDown={onDragStart}
           onPointerMove={onDragMove}
           onPointerUp={onDragEnd}
-          onPointerCancel={onDragEnd}
+          onPointerCancel={onDragCancel}
         >
           <div className="gk-sheet-titles">
             <h2 id={titleId} className="gk-sheet-title">{title}</h2>
@@ -380,10 +435,7 @@ function OverlayFrame({ open, onClose, title, subtitle, tone = "calm", headerExt
             type="button"
             className="gk-sheet-close"
             aria-label="Close"
-            onClick={() => {
-              feel("close")
-              onClose()
-            }}
+            onClick={closeNow}
           >
             <Glyph name="close" size={18} />
           </button>

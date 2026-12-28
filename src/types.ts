@@ -1,10 +1,13 @@
 /** Everything that is stored. The page gets the same documents, so there is one model for both. */
 import type { Kind as FileKind } from "./kinds.ts"
+import type { InboxSnooze } from "./inbox-snooze.ts"
 import type { Family } from "./model-words.ts"
 import type { RentType, Size } from "./rent-sizes.ts"
+import type { QuestionOption } from "./question-options.ts"
 import type { RentLimit } from "./rent-words.ts"
 import type { QuestDecision } from "./quest-decision.ts"
 import type { ActionWhat } from "./status.ts"
+import type { TaskRecoveryHold } from "./recovery-hold.ts"
 import type { Word } from "./words.ts"
 import type { ActId, GroundId, SubjectId } from "./web/game/sigil/quest.ts"
 
@@ -25,7 +28,7 @@ export type Server = {
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
-  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; /** Retain an older disk after an owner-requested backup until normal expiry. */ recovered?: boolean; /** Owner wake for parked work only. */ recoveryUntil?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** The image it was made from. */ from?: string; /** When each model answered there, by its name without the level; 0 when it did not. */ answers?: Record<string, number>; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean; /** The tests that run there now. */ job?: string; /** One beside another: smaller, because that does more work for the money. */ more?: boolean; /** Hardly used, so it takes nothing new and sleeps when it is done. */ drain?: boolean; /** How full its cores were while it was awake, from 0 to 1, today and in the last minutes, the tests it ran today and what it cost today. */ used?: { today: number; now?: number; tests: number; usd: number }; /** Whether it is in the owner's own network since its last start: its address there, or why not. */ net?: { ip?: string; why?: string; at: number } }
+  rented?: { instance: string; sleepCycle?: string; sleepProof?: string[]; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; /** Retain an older disk after an owner-requested backup until normal expiry. */ recovered?: boolean; /** Owner wake for parked work only. */ recoveryUntil?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** The image it was made from. */ from?: string; /** When each model answered there, by its name without the level; 0 when it did not. */ answers?: Record<string, number>; /** Earliest automatic retry for models that did not answer. */ modelRetryAt?: Record<string, number>; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean; /** The tests that run there now. */ job?: string; /** One beside another: smaller, because that does more work for the money. */ more?: boolean; /** Hardly used, so it takes nothing new and sleeps when it is done. */ drain?: boolean; /** How full its cores were while it was awake, from 0 to 1, today and in the last minutes, the tests it ran today and what it cost today. */ used?: { today: number; now?: number; tests: number; usd: number }; /** Whether it is in the owner's own network since its last start: its address there, or why not. */ net?: { ip?: string; why?: string; at: number } }
   /** Owner's own quiet threads on this server: off when missing. */
   quietThreads?: { on: boolean; days: number }
   /** The small Ichor agent running on this machine. */
@@ -60,18 +63,36 @@ export type Logo = {
   /** Fingerprint of the candidate files, and the commit that was looked at. */
   mark?: string
   commit?: string
+  /** Per-repository commits, bases, and release states for multi-repo quests. */
+  repos?: Record<string, QuestRepoState>
   at?: number
 }
 
 /** A fresh start line in the chat of a workspace. Messages with `at >= line.at` are after it. */
 export type Fresh = { id: string; at: number; kept?: number; routine?: string }
 
-/** A workspace: one repository and exactly one God. */
+/** An additional repository belonging to a workspace (primary stays in Project.url / Project.branch). */
+export type ProjectRepo = {
+  /** Stable slug unique within the workspace (e.g. "ts-orchestrator"). */
+  id: string
+  /** Display name (e.g. "ts-orchestrator"). */
+  name: string
+  /** Git remote address. */
+  url: string
+  /** Main branch name (e.g. "main"). */
+  branch: string
+  /** Optional live version address for this repository. */
+  live?: string
+}
+
+/** A workspace: one or more repositories and exactly one God. */
 export type Project = {
   id: string
   name: string
   url: string
   branch: string
+  /** Additional repositories in this workspace, alongside the primary url/branch. Owner-only. */
+  repos?: ProjectRepo[]
   /** "any" server, "only" those in the list, or any "but" those. */
   rule: "any" | "only" | "but"
   servers: string[]
@@ -83,6 +104,8 @@ export type Project = {
   models: Record<Tier, string>
   /** Full provider route without thinking level. Missing means Automatic. */
   voiceDelivery?: Record<string, "transcript" | "audio">
+  /** Missing means automatic Party selection. */
+  partyOrder?: "auto" | "configured"
   /** Which other models a tier may use, in order. */
   allowed?: Partial<Record<Tier, string[]>>
   /** The owner's own words about which model does what. */
@@ -158,6 +181,7 @@ export type RunTold = {
   /** Marks of the fixed prompt and of the ability lines that stand in this thread. When they change, the new ones are sent once. */
   rules?: string
   priorityRule?: string
+  adminRule?: string
   lines?: string
   abilities: AbilityKey[]
   quests: Record<string, string>
@@ -169,6 +193,8 @@ export type RunTold = {
   routing: string
   /** The mark of the rules about models that stand in this thread. */
   teach?: string
+  /** Hash of the workspace repository list told to this God thread. */
+  repos?: string
   folder: string
   /** The newest message of the chat that this thread was told. What others wrote after it comes with the next turn. */
   chat?: number
@@ -195,7 +221,7 @@ export type FollowUp =
   | { kind: "near"; what: string[] }
 
 /** A quest that Ichor held back once, because it looks like one that is open. */
-export type Held = Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; small?: boolean; wished?: number; near: number; nearId?: string; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
+export type Held = Pick<Quest, "priority" | "priorityReason" | "sourceItems"> & { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; small?: boolean; wished?: number; near: number; nearId?: string; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
 
 export type PendingFollow = {
   follow: FollowUp
@@ -266,7 +292,7 @@ export type Tried = { at: number; how: "browser" | "plain"; checks: TryCheck[] }
 export type Went = { media: string; way: "sound" | "words" | "none"; model: string; why?: string }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; /** Allowed model before the effort override. */ picked?: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Pending question request ids stored before sending ASK_TOOL to this thread. */ toolAsked?: string[]; /** True while waiting for the agent's reply after sending ASK_TOOL. */ toolAsking?: boolean; /** How many words of the quest this agent was told, counted over the whole life of the quest. */ heard?: number; /** Asked once after a turn ended without the asked answer: "sending" before tellRun, "sent" afterwards; `since` keeps the original `started` for the run's time limit. */ asked?: { state: "sending" | "sent"; count?: number; since?: number }; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn; /** Owner to-do news snapshots sent in this turn, cleared once it gives a usable answer. */ heardNews?: Record<string, string>; /** Full-list missed to-do texts sent in this turn, cleared once it gives a usable answer. */ heardMissed?: string[]; went?: Went[] }
+export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; /** Allowed model before the effort override. */ picked?: string; /** Repository id when running on an additional workspace repository. */ repo?: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Pending question request ids stored before sending ASK_TOOL to this thread. */ toolAsked?: string[]; /** True while waiting for the agent's reply after sending ASK_TOOL. */ toolAsking?: boolean; /** How many words of the quest this agent was told, counted over the whole life of the quest. */ heard?: number; /** Asked once after a turn ended without the asked answer: "sending" before tellRun, "sent" afterwards; `since` keeps the original `started` for the run's time limit. */ asked?: { state: "sending" | "sent"; count?: number; since?: number }; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn; /** Owner to-do news snapshots sent in this turn, cleared once it gives a usable answer. */ heardNews?: Record<string, string>; /** Full-list missed to-do texts sent in this turn, cleared once it gives a usable answer. */ heardMissed?: string[]; went?: Went[] }
 
 export type AgentRole = "leader" | "builder" | "scout" | "tester" | "repair" | "check" | "judge" | "short"
 export type AgentState = "running" | "done" | "failed" | "lost" | "stopped"
@@ -281,6 +307,8 @@ export type AgentRun = {
   round?: number
   server: string
   model: string
+  /** Repository id when running on an additional workspace repository. */
+  repo?: string
   branch?: string
   started: number
   ended?: number
@@ -342,6 +370,8 @@ export type CiteChange = {
   to?: number
   side: "new" | "old"
   commit?: string
+  /** Per-repository commits, bases, and release states for multi-repo quests. */
+  repos?: Record<string, QuestRepoState>
 }
 
 /** One cited passage attached to a message: pointer, server-built place snapshot, passage and optional comment. */
@@ -375,7 +405,16 @@ export type SavedFile = {
 export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
+  /** Source-local checkpoint. Never projected to members or used as authority. */
+  coverage?: {
+    items: Array<{ key: string; quote: string; state: "created" | "reused" | "pending" | "refused"; questId?: string; reason?: string }>
+    remaining: string[]
+    unlisted?: string[]
+    started: number
+  }
   routineModel?: string
+  /** Actual request for this attempt, independent of a saved choice or confirmation. */
+  routineRequestedModel?: string
   /** Exact provider route and effort of the accepted recurring wish turn. */
   routineUsedModel?: string
   routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
@@ -424,8 +463,10 @@ export type Message = {
   other?: string
   /** First wishes to tap in a new workspace. */
   wishes?: string[]
-  /** Up to two short suggested answers for a God question (asks === true). */
+  /** Short suggested answers for a God question (asks === true). */
   answers?: string[]
+  options?: QuestionOption[]
+  multi?: boolean
   suggestion?: AnswerSuggestion
   /** On a God wait message: open note id it waits on. On a person's note: quest id this addition is about. */
   about?: string
@@ -506,6 +547,8 @@ export type Prove = {
   picture?: string
   page?: string
   why?: string
+  /** Repository id when this proof runs in a specific workspace repository. */
+  repo?: string
 }
 /** Copied file path and git blob ID from the candidate commit for a `before` proof run. */
 export type ProofFile = {
@@ -548,6 +591,8 @@ export type ProofRun = {
 export type Proof = {
   id: string
   n?: number
+  /** Repository id where this proof runs when on a multi-repo quest. */
+  repo?: string
   what: Prove
   state: "waits" | "runs" | "ok" | "bad" | "none"
   now?: ProofRun
@@ -583,7 +628,7 @@ export type QuestionAbout = "delete" | "money" | "keys" | "live" | "other" | "un
 export type QuestionWho = "leader" | "task" | "check" | "judge"
 export type QuestionKind = "asked" | "unread" | "approval"
 export type AnswerSuggestion = { text: string; why?: string }
-export type QuestionPart = { text: string; choices: string[]; multi?: boolean; recommended?: string; suggestion?: AnswerSuggestion }
+export type QuestionPart = { text: string; choices: string[]; options?: QuestionOption[]; multi?: boolean; recommended?: string; suggestion?: AnswerSuggestion }
 export type RepeatEvidence = {
   version: 1
   source: "quest" | "folder" | "memory"
@@ -648,6 +693,7 @@ export type Happened = {
   server?: string
   model?: string
   cause?: FailCause | WaitCause | StuckCause
+  repairSource?: "judge" | "check" | "merge" | "live"
   step?: StepKind
   from?: MergeFrom
   why?: string
@@ -655,7 +701,7 @@ export type Happened = {
   direct?: boolean
 }
 export type LeftOver =
-  | { kind: "thread"; server: string; thread: string; title?: string; link?: string; why: string }
+  | { kind: "thread"; server: string; thread: string; title?: string; link?: string; why: string; repairTries?: number; repairChecked?: boolean }
   | { kind: "worktree"; server: string; path: string; why: string; final?: boolean }
   | { kind: "server"; server: string; why: string }
 
@@ -664,6 +710,7 @@ export type Cleanup = {
   at: number
   next?: number
   left: LeftOver[]
+  repairDue?: { at: number; threads: string[]; delays: number }
   checkRecheck?: {
     branch: string
     at: number
@@ -768,6 +815,12 @@ export type LostTask = {
 }
 
 export type UndoFound = {
+  preview?: {
+    removes: string[]
+    stays: { n: number; title: string }[]
+    risks: { n?: number; title: string; reason: "builds" | "overlap" | "outside" }[]
+    incomplete: boolean
+  }
   /** The main branch when it was read. */
   main: string
   /** clash: newer work changed the same places. unknown: nobody knows exactly what the quest changed. */
@@ -804,17 +857,44 @@ export type QuestPriority = "critical" | "high" | "normal" | "low"
 
 export type QuestAttribution = { role: "requester" | "creator" | "contributor"; by: string; at: number }
 
+/** Per-repository state for a multi-repo quest, keyed by WorkspaceRepo.id. */
+export type QuestRepoState = {
+  base?: string
+  commit?: string
+  tip?: string
+  onto?: string
+  passed?: string
+  provedCommit?: string
+  smallChecked?: string
+  moved?: { at: number; by?: string }
+  landing?: { tip: string; head: string; base: string; pushed?: boolean }
+  tested?: { commit: string; base?: string; tree: string; ref?: string; with: number[] }
+  unjoin?: string
+  back?: string
+}
+
 export type Quest = {
   /** Outgoing views only, resolved against the reader's access. */
   attribution?: QuestAttribution[]
   id: string
   n: number
   project: string
+  /** Owner's UTC instant in milliseconds and chosen IANA time zone. Null records a clear. */
+  deadline?: { at: number; zone: string } | null
+  deadlineRev?: number
+  deadlineAlert?: {
+    rev: number
+    episode: number
+    late: boolean
+    forecastAt?: number
+    dependencyN?: number
+    warnedAt?: number
+  }
   /** Its hour: at most 60 minutes from posting to live. */
   clock?: import("./clock.ts").Clock
   /** What did not fit into the hour, and the quest that does it next. */
   rest?: { quest?: number; what: string[] }
-  /** Optional campaign grouping this quest into a vein on the Blood Atlas. */
+  /** Optional campaign grouping related quests. */
   campaign?: { id: string; name: string; order: number }
   title: string
   goal: string
@@ -941,8 +1021,14 @@ export type Quest = {
   /** Proofs run at the quest's joined commit. */
   proofs?: Proof[]
   /** Judge's check of each numbered wish, and which proofs back it. */
-  asked?: { of: number; what: string; there: boolean; saw: string; proofs?: string[] }[]
+  asked?: {
+    of: number; what: string; there: boolean; saw: string; proofs?: string[]
+    /** Half-open UTF-16 offsets in the trimmed numbered wish. */
+    promises?: { start: number; end: number; proofs: string[] }[]
+  }[]
   commit?: string
+  /** Per-repository commits, bases, and release states for multi-repo quests. */
+  repos?: Record<string, QuestRepoState>
   /** What broke on the live page since this is there. The owner decides whether it is taken back. */
   broke?: { saw: string[]; at: number }
   /** It is to be taken back from the main branch now. */
@@ -955,6 +1041,8 @@ export type Quest = {
   agents?: AgentRun[]
   /** Files that it changes, to notice when two quests touch the same. */
   files?: string[]
+  /** Stable outcome identities within each originating note. */
+  sourceItems?: Array<{ note: string; key: string }>
   /** The notes that it was made from. */
   notes?: string[]
   learned?: { memory: string[]; skills: { name: string; text: string }[] }
@@ -996,6 +1084,8 @@ export type Task = {
   id: string
   quest: string
   n: number
+  /** Repository id in the workspace that this task operates on (omitted = primary repository). */
+  repo?: string
   title: string
   /** What this task is for, in one plain sentence. */
   plain?: string
@@ -1030,6 +1120,8 @@ export type Task = {
   tries: number
   tried?: string[]
   commit?: string
+  /** Per-repository commits, bases, and release states for multi-repo quests. */
+  repos?: Record<string, QuestRepoState>
   /** One plain sentence describing the result of this task. */
   result?: string
   summary?: string
@@ -1039,6 +1131,8 @@ export type Task = {
   why?: string
   /** Consecutive step errors persisted across restarts. */
   stepFails?: StepFails
+  /** Owner-only projection when this task is held for recovery review. Never stored or sent to members. */
+  recoveryHold?: TaskRecoveryHold
 }
 
 /** Something learned. Only what a check can point at. */
@@ -1050,7 +1144,7 @@ export type Leader = { id: string; project: string; name: string; field: string;
 /** The board where the Leaders of a workspace talk. */
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
 
-export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: somebody who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number>; inboxPriority?: Record<string, 1 | 2> }
+export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: somebody who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number>; inboxPriority?: Record<string, 1 | 2>; inboxSnoozes?: InboxSnooze[]; godCaptionStyle?: "fold" | "flag" }
 /** What is left of the rooms, until `move.ts` has made each a part of its God. */
 export type Room = { id: string; name: string; members: string[]; gods: string[]; archived?: number; expected?: string[]; moved?: number }
 export type Film = { stills: { id: string; at: number }[]; words?: string; missing?: string[]; length?: number }
@@ -1070,6 +1164,8 @@ export type Media = { id: string; name: string; type: string; size: number; by: 
 /** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
 export type Routine = {
   routineModel?: string
+  /** Actual request for this attempt, independent of a saved choice or confirmation. */
+  routineRequestedModel?: string
   routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
   id: string
   project: string
@@ -1080,6 +1176,10 @@ export type Routine = {
   restartAttempt?: number
   pausedForDeploy?: true
   retryAt?: number
+  /** Present only on quest lifecycle history, never a scheduled slot. */
+  lifecyclePending?: NonNullable<Routine["threads"]>
+  resumes?: string
+  threadProgress?: { root: string; completed: string[] }
   pendingThread?: { server: string; thread: string; title: string; own?: boolean }
   run?: Run
   at: number

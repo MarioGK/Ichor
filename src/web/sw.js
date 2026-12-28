@@ -309,19 +309,38 @@ async function takeShare(request) {
   return new Response(null, { status: 303, headers: { location: `/?share=${id}` } })
 }
 
+function fetchWithTimeout(request, ms = 10_000) {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    return fetch(request, { signal: AbortSignal.timeout(ms) })
+  }
+  if (typeof AbortController !== "undefined") {
+    const ac = new AbortController()
+    const timer = setTimeout(() => ac.abort(), ms)
+    return fetch(request, { signal: ac.signal }).finally(() => clearTimeout(timer))
+  }
+  return fetch(request)
+}
+
 addEventListener("fetch", event => {
   const { request } = event
   const url = new URL(request.url)
   if (url.origin !== location.origin) return
+  // These retired images had a one-year immutable HTTP cache, separate from Cache Storage.
+  if ((request.method === "GET" || request.method === "HEAD") &&
+      /^\/(?:(?:realm|weather)-v1\.webp|(?:party|companions)-v1\.png)$/.test(url.pathname)) {
+    event.respondWith(new Response(null, { status: 404, headers: { "cache-control": "no-store" } }))
+    return
+  }
   if (request.method === "POST" && url.pathname === "/share") {
     event.respondWith(takeShare(request))
     return
   }
   if (request.method === "GET" && request.mode === "navigate") {
     // Pass the navigation request untouched so redirects (/auth/login, /auth/callback, /open/, /join/) keep working.
+    // Bound navigation waits so half-open TCP drops fall back cleanly instead of hanging 60-120 s.
     event.respondWith((async () => {
       try {
-        const answer = await fetch(request)
+        const answer = await fetchWithTimeout(request, 10_000)
         if (isPage(url.pathname) && (answer.status === 502 || answer.status === 503 || answer.status === 504)) return offline()
         return answer
       } catch {

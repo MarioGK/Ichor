@@ -56,7 +56,7 @@ export type GoalEvidence = {
 }
 
 function delivery(q: Quest, receipts: readonly EtaReceipt[] | undefined) {
-  if (q.state !== "delivered" || q.report || q.reviewOnly || !q.commit || !Number.isSafeInteger(q.at)
+  if (q.state !== "delivered" || q.report || q.reviewOnly || q.joined || q.undo || q.backWanted || !q.commit || !Number.isSafeInteger(q.at)
     || q.ended === undefined || !Number.isSafeInteger(q.ended) || q.ended < q.at) return
   const matches = receipts?.filter(r => r.at === q.ended && r.ref === q.commit)
   if (matches?.length !== 1) return
@@ -111,9 +111,9 @@ export function compareGoal(metric: string, baseline: GoalEvidence | undefined,
   if (baseline.metric !== metric || outcome.metric !== metric
     || baseline.unit !== definition.unit || outcome.unit !== definition.unit) return "unavailable"
   const a = baseline.sample, b = outcome.sample
-  if (a.value === null || b.value === null || !a.n || !b.n) return "missing"
   if (baseline.cohort !== outcome.cohort || a.to !== b.from
     || a.to - a.from !== goalWeek || b.to - b.from !== goalWeek) return "unavailable"
+  if (a.value === null || b.value === null || !a.n || !b.n) return "missing"
   if (a.n < definition.minimum || b.n < definition.minimum) return "low-sample"
   for (const { sample, low, high } of [baseline, outcome]) {
     if (!Number.isSafeInteger(sample.n) || low === undefined || high === undefined || sample.value === null

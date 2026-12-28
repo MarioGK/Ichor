@@ -232,8 +232,22 @@ async function verifyPlantedFaults() {
       @media (max-height:400px) { aside { position:fixed; inset:calc(50vh - 44px) 0 0; background:black } }
     </style><section><form><input aria-label="Name"><button type="submit">Continue</button></form></section>
     <footer></footer>${blocked ? "<aside></aside>" : ""}`
+  const shortChat = (blocked: boolean) => `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+      * { box-sizing:border-box; margin:0 }
+      body, button { background:black; color:white; font-size:16px }
+      .chat { height:96px; overflow-y:auto }
+      .chat::before { content:""; display:block; height:200px }
+      button { display:block; width:100%; height:44px }
+      .last { margin-top:200px; margin-bottom:64px }
+      .fresh-controls { position:absolute; top:0; width:100%; height:96px; pointer-events:none }
+      .fresh { position:absolute; left:25%; width:50%; bottom:8px; height:${blocked ? 88 : 44}px; pointer-events:auto }
+    </style><div class="chat"><button>Open message</button><button class="last">Last</button></div>
+    <div class="fresh-controls"><button class="fresh"><span>To the end</span></button></div>`
   const fixtures: Record<string, string> = {
     ...layoutFixtures(),
+    shortChat: shortChat(false),
+    blockedChat: shortChat(true),
     nestedForm: nestedForm(false),
     blockedForm: nestedForm(true),
     overflow: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box;margin:0;padding:0}body{background:#000;color:#fff;font:16px/1.5 sans-serif}.page{width:100vw;overflow-x:auto}.wide{width:520px;height:48px}</style></head><body><div class="page"><div class="wide">Too wide</div></div></body></html>`,
@@ -275,6 +289,8 @@ async function verifyPlantedFaults() {
         { path: "ellipsisOk" },
         { path: "covered", expectKind: "covered" },
         { path: "coveredMiddle", expectKind: "covered" },
+        { path: "shortChat" },
+        { path: "blockedChat", expectKind: "covered" },
         { path: "keyboard", expectKind: "keyboard", checkKeyboard: true },
         { path: "nestedForm", checkKeyboard: true },
         { path: "blockedForm", expectKind: "keyboard", checkKeyboard: true },
@@ -298,6 +314,12 @@ async function verifyPlantedFaults() {
           checkKeyboard: c.checkKeyboard,
         })
         if (c.expectKind) {
+          if (c.path === "blockedChat") {
+            need(found.some(f => f.kind === "covered" && f.detail.includes("Open message") && f.detail.includes("To the end")),
+              `Chat action must still fail when scrolling cannot uncover it: ${JSON.stringify(found)}`)
+            need(found.some(f => f.kind === "covered" && f.detail.includes("last control button.last") && f.detail.includes("To the end")),
+              `Last chat action must still fail when scrolling cannot uncover it: ${JSON.stringify(found)}`)
+          }
           if (c.path === "blockedForm") {
             need(found.some(f => f.kind === "keyboard" && f.detail.includes("Continue) covered with keyboard open by aside")),
               `Blocked form must identify the obstruction after scrolling: ${JSON.stringify(found)}`)

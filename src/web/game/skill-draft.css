@@ -1,0 +1,154 @@
+/* Private reusable skill draft editor. Deferred with skill-draft.tsx. */
+.sd-body {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.sd-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.sd-meta-note {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--size-2);
+  overflow-wrap: anywhere;
+}
+
+.sd-notice {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--size-3);
+}
+
+.sd-notice p {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sd-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.sd-textarea {
+  font-family: var(--mono);
+  font-size: var(--size-4);
+  line-height: 1.45;
+  min-height: 12rem;
+  resize: vertical;
+  tab-size: 2;
+}
+
+.sd-preview-plate {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.sd-preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.sd-preview-title {
+  margin: 0;
+  font-family: var(--font-head);
+  font-size: var(--size-2);
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.sd-facts {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--size-2);
+}
+
+.sd-fact {
+  display: grid;
+  gap: var(--space-half);
+  min-width: 0;
+}
+
+.sd-fact-label {
+  color: var(--dim);
+  font-size: var(--size-1);
+}
+
+.sd-fact-val {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sd-path {
+  font-family: var(--mono);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sd-preview {
+  margin: 0;
+  padding: var(--space-3);
+  background: var(--ground);
+  border: 1px solid var(--seam);
+  border-radius: var(--round);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: var(--size-2);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-height: 16rem;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.sd-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  width: 100%;
+  min-width: 0;
+}
+
+.sd-footer-left {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-right: auto;
+}
+
+@media (max-width: 520px) {
+  .sd-footer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sd-footer-left {
+    margin-right: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sd-footer .gk-btn {
+    width: 100%;
+  }
+}

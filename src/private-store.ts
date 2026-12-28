@@ -3,6 +3,7 @@
  * (`private_kv`). Because `private_kv` is intentionally absent from `src/schema.ts` and `src/types.ts`, nothing
  * stored here can ever enter `docsFor`, WebSockets, `/api/state`, or member views.
  */
+import { noteRevision } from "./write-revision.ts"
 import { defineCollection, field, type CollectionChangeEvent, type SdkError } from "@terrascale/sdk"
 import type { Verify } from "./store-sync.ts"
 import { confirmed, freshRead, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
@@ -31,10 +32,14 @@ type KeyRef = { ns: string; id: string }
 
 const NS_NAME = /^[a-z0-9_]+$/
 const SAFE_KEY = /^[A-Za-z0-9._-]{1,64}$/
+// High-volume webhook deduplication rows are checked on demand via ensurePrivate() rather than streamed on every boot.
+const LAZY_PRIVATE_NS = new Set(["github_events"])
 
 const tables = new Map<string, Map<string, Record<string, unknown>>>()
 const keyOfDoc = new Map<string, KeyRef>()
 const pending = writeQueue((failed, reason, count) => storageFailure("private", failed, reason, count))
+let storage: ReturnType<typeof terraStorage> | undefined
+const getStorage = () => (storage ??= db ? terraStorage(db) : undefined)
 const revs = new Map<string, number>()
 
 let last = 0
@@ -61,6 +66,7 @@ function docIdOf(ns: string, id: string): string {
 function enqueue(ns: string, id: string, value: Record<string, unknown> | null) {
   const docId = docIdOf(ns, id)
   const rev = newRev()
+  noteRevision("private", ns, id, rev)
   const base = keyOfDoc.has(docId) ? revs.get(docId) : undefined
   revs.set(docId, rev)
   if (value === null) keyOfDoc.delete(docId)
@@ -68,7 +74,7 @@ function enqueue(ns: string, id: string, value: Record<string, unknown> | null) 
   if (db) pending.enqueue({
     key: docId, collection: PRIVATE_COLLECTION, id: docId, rev,
     json: value === null ? null : JSON.stringify({ ns, k: id, v: value, rev }),
-    newer: data => take(docId, data),
+    newer: (data, updatedAt) => take(docId, data, updatedAt),
   }, base)
 }
 
@@ -135,12 +141,14 @@ export async function createPrivateOnce<T extends Record<string, unknown>>(ns: s
     // Same explicit-ID Create and duplicate status as the SDK's jobs queue.
     const result = await db.transaction(tx => { tx.create(PRIVATE_COLLECTION, row, { id: docId }) }, { returnDocuments: false })
     let winner: Record<string, unknown> = row
+    let winnerAt: string | undefined
     if (!result.ok || !confirmed(result.data, [{ collection: PRIVATE_COLLECTION, id: docId }], "Create")) {
       if (!result.ok && result.error.status !== 409 && !result.error.outcomeUnknown) throw new Error(wrong(result.error))
       const stored = await db.collection(PRIVATE_COLLECTION).get(docId, freshRead)
       if (!stored.ok) throw new Error(wrong(stored.error))
       if (stored.data.id !== docId) throw new Error("Unexpected private document")
       winner = stored.data.data
+      winnerAt = stored.data.updatedAt
     }
     const v = winner.v
     if (winner.ns !== ns || winner.k !== id || !v || typeof v !== "object" || Array.isArray(v)
@@ -148,7 +156,7 @@ export async function createPrivateOnce<T extends Record<string, unknown>>(ns: s
     // A remote winner can predate a local tombstone. Respect mutations made during the request.
     if (revs.get(docId) === previous && !pending.has(docId)) {
       revs.delete(docId)
-      take(docId, winner)
+      take(docId, winner, winnerAt)
     }
     return structuredClone(v) as T
   } finally {
@@ -156,15 +164,21 @@ export async function createPrivateOnce<T extends Record<string, unknown>>(ns: s
   }
 }
 
-function take(docId: string, data: Record<string, unknown>) {
+function take(docId: string, data: Record<string, unknown>, updatedAt?: string) {
   const ns = data.ns, k = data.k, v = data.v
   if (typeof ns !== "string" || typeof k !== "string" || typeof v !== "object" || v === null || Array.isArray(v)) return
   const rev = Number(data.rev ?? 0)
-  if (!Number.isSafeInteger(rev) || rev <= (revs.get(docId) ?? 0)) return
+  if (!Number.isSafeInteger(rev)) return
+  const known = revs.get(docId) ?? 0
+  if (rev <= known) {
+    if (updatedAt && rev === known && rev > 0 && !pending.has(docId)) getStorage()?.seedVersion?.(docId, rev, updatedAt)
+    return
+  }
   if (pending.has(docId)) return pending.changed(docId)
   last = Math.max(last, rev)
   revs.set(docId, rev)
   keyOfDoc.set(docId, { ns, id: k })
+  if (updatedAt) getStorage()?.seedVersion?.(docId, rev, updatedAt)
   tableMap(ns).set(k, v as Record<string, unknown>)
 }
 
@@ -196,15 +210,29 @@ export async function loadPrivate(removed?: ReadonlySet<string>) {
   const unseen = new Map(keyOfDoc)
   const writing = pending.keys()
   for (const docId of writing) unseen.delete(docId)
-  for await (const r of db.collection(PRIVATE_COLLECTION).query().limit(500).includeTotal(false).streamItems()) {
+  for await (const r of db.collection(PRIVATE_COLLECTION).query().where({ ns: { neq: "github_events" } }).limit(500).includeTotal(false).streamItems()) {
     if (!r.ok) throw new Error(`TerraScale does not give ${PRIVATE_COLLECTION}: ${wrong(r.error)}`)
     if (removed?.has(PRIVATE_COLLECTION + "/" + r.data.id)) continue
     unseen.delete(r.data.id)
-    if (!writing.has(r.data.id) || pending.has(r.data.id)) take(r.data.id, r.data.data)
+    if (!writing.has(r.data.id) || pending.has(r.data.id)) take(r.data.id, r.data.data, r.data.updatedAt)
   }
   for (const [docId, ref] of unseen) {
+    if (LAZY_PRIVATE_NS.has(ref.ns)) continue
     if (keyOfDoc.get(docId) === ref && !pending.has(docId)) forget(docId)
   }
+}
+
+/** Loads a single row from a lazy private_kv namespace (e.g. github_events) on demand and caches it in memory. */
+export async function ensurePrivate<T extends Record<string, unknown>>(ns: string, id: string): Promise<T | undefined> {
+  const existing = tableMap(ns).get(id)
+  if (existing) return existing as T
+  if (!db) return undefined
+  const docId = docIdOf(ns, id)
+  if (pending.has(docId)) return tableMap(ns).get(id) as T | undefined
+  const r = await db.collection(PRIVATE_COLLECTION).get(docId, freshRead)
+  if (!r.ok || r.data.id !== docId || !r.data.data) return tableMap(ns).get(id) as T | undefined
+  take(docId, r.data.data, r.data.updatedAt)
+  return tableMap(ns).get(id) as T | undefined
 }
 
 /** Creates `private_kv` (ignoring 409), streams all items into memory, and starts the background flush loop. */
@@ -223,7 +251,8 @@ export async function openPrivateStore() {
 }
 
 export function startPrivateWrites() {
-  if (db) pending.start(terraStorage(db))
+  const s = getStorage()
+  if (s) pending.start(s)
 }
 
 export const privateWritesPending = () => pending.size > 0 || creating > 0
@@ -239,4 +268,9 @@ export async function confirmPrivate(ns: string, id: string) {
   const key = docIdOf(ns, id)
   await waitForWrites(() => pending.has(key), 5_000)
   if (pending.has(key)) throw new Error("Storage has not confirmed the draft yet. Reopen it before continuing.")
+}
+
+/** Same revision used by the private write queue, without returning the contents. */
+export function privateRevision(ns: string, id: string): number {
+  return revs.get(docIdOf(ns, id)) ?? 0
 }

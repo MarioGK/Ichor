@@ -5,8 +5,10 @@
  * only when needed (>25 MB or non-MP4/WebM formats like .mov).
  */
 import { probeVideo, type SliceReader } from "../film-probe.ts"
+import { MOST } from "../limits.ts"
 import type { Media } from "../types.ts"
 import { DIRECT_AUDIO_LIMIT, type FilmStep, type FilmStill, type PreparedFilm, type PrepareFilmOpts } from "./film-limits.ts"
+import { fetchTimeoutMs } from "./rtt.ts"
 export { DIRECT_AUDIO_LIMIT, type FilmStep, type FilmStill, type PreparedFilm, type PrepareFilmOpts } from "./film-limits.ts"
 
 const DEFAULT_MAX_STILLS = 8
@@ -323,6 +325,7 @@ function encodeMonoWav(channels: Float32Array[], start: number, count: number, s
 
 async function extractSoundParts(file: File, signal: AbortSignal | undefined, partSeconds: number): Promise<Blob[]> {
   checkAborted(signal)
+  if (file.size > MOST) throw new Error("This video is over 50 MB.")
   const Ctx = globalThis.OfflineAudioContext ?? (globalThis as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext
   if (!Ctx) throw new Error("This browser cannot read the sound from this video.")
   const buf = await file.arrayBuffer()
@@ -416,8 +419,12 @@ export async function prepareFilm(file: File, signal?: AbortSignal, opts: Prepar
     } else {
       const serverDirect = (kind === "video/mp4" || kind === "video/webm") && file.size <= directAudioLimit
       if (!serverDirect) {
-        const parts = await extractSoundParts(file, signal, wavPartSeconds)
-        if (parts.length) sound = parts
+        if (file.size > MOST) {
+          missing.push("The sound could not be read from the video because it is over 50 MB.")
+        } else {
+          const parts = await extractSoundParts(file, signal, wavPartSeconds)
+          if (parts.length) sound = parts
+        }
       }
     }
   } catch (e) {
@@ -472,13 +479,31 @@ export async function sendFilm(
         total,
         label: parts.length === 1 ? "Transcribing sound…" : `Transcribing sound ${i + 1} of ${parts.length}…`,
       })
-      const r = await fetch(`${urlBase}?part=${i + 1}&of=${parts.length}&batch=${encodeURIComponent(batch)}`, {
-        method: "POST",
-        headers: { "content-type": "audio/wav" },
-        body: parts[i]!,
-        signal,
-      })
-      if (!r.ok) throw new Error(await readError(r))
+      let r: Response | undefined
+      for (let attempt = 0; attempt < 2; attempt++) {
+        checkAborted(signal)
+        const ac = new AbortController()
+        const onAbort = () => ac.abort(signal?.reason)
+        signal?.addEventListener("abort", onAbort, { once: true })
+        const timer = setTimeout(() => ac.abort(new DOMException("Timed out", "TimeoutError")), fetchTimeoutMs(30_000))
+        try {
+          r = await fetch(`${urlBase}?part=${i + 1}&of=${parts.length}&batch=${encodeURIComponent(batch)}`, {
+            method: "POST",
+            headers: { "content-type": "audio/wav" },
+            body: parts[i]!,
+            signal: ac.signal,
+          })
+          if (r.ok || (r.status < 500 && r.status !== 429) || attempt === 1) break
+        } catch (err) {
+          if (signal?.aborted) throw abortError(signal)
+          if (attempt === 1) throw err
+        } finally {
+          clearTimeout(timer)
+          signal?.removeEventListener("abort", onAbort)
+        }
+        await new Promise(resolve => setTimeout(resolve, 1_000 + Math.round(Math.random() * 500)))
+      }
+      if (!r || !r.ok) throw new Error(r ? await readError(r) : "Could not upload video sound part.")
       sentParts = i + 1
       const info = await r.json().catch(() => ({})) as { speechReady?: boolean }
       if (info.speechReady === false) break

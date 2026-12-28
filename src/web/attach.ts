@@ -4,7 +4,7 @@
  * Files run one after the other per chat, cancel cleanly at every step, and hold reloads while active.
  */
 import { kindOf, type Kind } from "../kinds.ts"
-import { MOST } from "../limits.ts"
+import { ATTACHMENT_MAX_BYTES, MOST } from "../limits.ts"
 import type { Film } from "../types.ts"
 import { svgOrHtmlKind } from "./filecard.tsx"
 import { nameFor } from "./filename.tsx"
@@ -13,6 +13,7 @@ import { savedFilm } from "./film-refresh.ts"
 import { getLoadedUpload, loadFilm, loadPhoto, loadUpload } from "./media-chunks.ts"
 import { parseKind, type Target } from "./outbox.ts"
 import { sniffPhoto } from "./photo-sniff.ts"
+import { isConstrainedNetwork } from "./rtt.ts"
 import { tooLargeMessage } from "./upload-limits.ts"
 import type { Uploaded, UploadState, UploadTarget } from "./upload.ts"
 import { clearLargeAudioHearing, needsBrowserWords, transcribeLargeAudio } from "./voice-message.tsx"
@@ -216,9 +217,14 @@ export function startAttach(args: RunAttachArgs): () => void {
     }
 
     try {
-      // 1. Look: sniff magic bytes (first 4 KB) for file kind, photo/video detection, and size check.
+      // 1. Look: check size before reading, sniffing, converting or uploading any file (including photos and videos).
       if (source.size === 0) {
         onError("That file is empty.", false)
+        return
+      }
+      if (source.size > ATTACHMENT_MAX_BYTES) {
+        const earlyName = (rawName !== undefined ? rawName : name).trim() || "file"
+        onError(tooLargeMessage(source.size, source.type, earlyName), false)
         return
       }
 
@@ -249,28 +255,21 @@ export function startAttach(args: RunAttachArgs): () => void {
 
       const photoMime = initialBlocked ? undefined : sniffPhoto(head)
       const video = !initialBlocked && !photoMime && isVideoFile(head, source)
-
-      // Videos and other non-photo files (and marked copies) are judged before any work or upload.
-      if (!photoMime || skipPrepare) {
-        if (source.size > MOST) {
-          onError(tooLargeMessage(source.size, source.type, resolvedName), false)
-          return
-        }
-      }
+      const skipPhotoDecode = Boolean(photoMime && !skipPrepare && source.size > MOST)
 
       let workFile = source
       let uploadName = resolvedName
 
-      if (skipPrepare && photoMime && photoMime !== "image/heic") {
+      if (skipPrepare && photoMime && photoMime !== "image/heic" && source.size <= MOST) {
         patch({ kind: "picture", preview: setPreview(workFile), previewKind: "picture", blob: workFile, type: photoMime })
-      } else if (video) {
+      } else if (video && source.size <= MOST) {
         patch({ kind: "video", preview: setPreview(workFile), previewKind: "video" })
-      } else if (!initialBlocked && detected.kind === "sound" && head.length) {
+      } else if (!initialBlocked && detected.kind === "sound" && head.length && source.size <= MOST) {
         patch({ preview: setPreview(workFile), previewKind: "sound" })
       }
 
-      // 2. Prepare photo: resize upright, strip location, convert HEIC on demand.
-      if (photoMime && !skipPrepare) {
+      // 2. Prepare photo: resize upright, strip location, convert HEIC on demand (only up to MOST to avoid decoding huge files into RAM).
+      if (photoMime && !skipPrepare && !skipPhotoDecode) {
         patch({ label: "Making the photo smaller", part: 0.08 })
         let photoMod
         try {
@@ -300,7 +299,7 @@ export function startAttach(args: RunAttachArgs): () => void {
         workFile = prepared.file
         uploadName = workFile.name || resolvedName
         const preparedMime = workFile.type || photoMime
-        if (workFile.size > MOST) {
+        if (workFile.size > ATTACHMENT_MAX_BYTES) {
           onError(tooLargeMessage(workFile.size, preparedMime, uploadName), false)
           return
         }
@@ -381,7 +380,7 @@ export function startAttach(args: RunAttachArgs): () => void {
       const finalOdd = typeof media.odd === "string" && media.odd.trim() ? media.odd : undefined
       const finalMacros = media.macros === true ? true : undefined
       const finalBlocked = svgOrHtmlKind({ name: media.name, type: media.type, kind: finalKind })
-      const keepPreview = !finalBlocked && (finalKind === "picture" || finalKind === "video" || finalKind === "sound")
+      const keepPreview = !finalBlocked && !skipPhotoDecode && (finalKind === "picture" || finalKind === "video" || finalKind === "sound")
       if (!keepPreview && previewUrl) {
         URL.revokeObjectURL(previewUrl)
         previewUrl = undefined
@@ -389,7 +388,8 @@ export function startAttach(args: RunAttachArgs): () => void {
 
       // Publishing ready synchronously releases a queued send. Wait for the final
       // piece to be stored first, including the time the browser takes to decode.
-      if (speechEnabled() && needsBrowserWords(media)) {
+      const largeAudioSkipped = Boolean(speechEnabled() && finalKind === "sound" && workFile.size > MOST)
+      if (speechEnabled() && needsBrowserWords(media) && workFile.size <= MOST) {
         const result = await transcribeLargeAudio(media.id, source, {
           signal: ac.signal,
           onProgress: p => patch({ wordsStatus: p.text }),
@@ -412,6 +412,11 @@ export function startAttach(args: RunAttachArgs): () => void {
       }
 
       if (!media.type.startsWith("video/")) {
+        const readyQuiet = skipPhotoDecode
+          ? "Over 50 MB · sent without resizing or location check"
+          : largeAudioSkipped
+            ? "Over 50 MB · no spoken words"
+            : undefined
         patch({
           id: media.id,
           name: media.name,
@@ -424,7 +429,7 @@ export function startAttach(args: RunAttachArgs): () => void {
           part: 1,
           ready: true,
           label: undefined,
-          quiet: undefined,
+          quiet: readyQuiet,
           error: undefined,
           retry: undefined,
           stop: undefined,
@@ -432,6 +437,30 @@ export function startAttach(args: RunAttachArgs): () => void {
           target: undefined,
           heard: undefined,
           ...(!keepPreview ? { preview: undefined, previewKind: undefined, blob: undefined } : {}),
+        })
+        return
+      }
+
+      // Videos above MOST skip browser decoding and full-file audio extraction to protect memory.
+      if (workFile.size > MOST) {
+        patch({
+          id: media.id,
+          name: media.name,
+          type: media.type,
+          size: media.size,
+          kind: finalKind ?? "video",
+          odd: finalOdd,
+          macros: finalMacros,
+          part: 1,
+          ready: true,
+          label: undefined,
+          quiet: "Over 50 MB · no stills or words",
+          error: undefined,
+          retry: undefined,
+          stop: undefined,
+          source: undefined,
+          target: undefined,
+          heard: undefined,
         })
         return
       }
@@ -491,10 +520,11 @@ export function startAttach(args: RunAttachArgs): () => void {
       let timedOut = false
       const onParentAbort = () => filmDeadline.abort()
       ac.signal.addEventListener("abort", onParentAbort, { once: true })
+      const deadlineMs = isConstrainedNetwork() ? 120_000 : CLIENT_FILM_DEADLINE_MS
       const deadlineTimer = setTimeout(() => {
         timedOut = true
         filmDeadline.abort()
-      }, CLIENT_FILM_DEADLINE_MS)
+      }, deadlineMs)
 
       try {
         finalMedia = await filmMod.sendFilm(media.id, preparedFilm, filmDeadline.signal, step => {

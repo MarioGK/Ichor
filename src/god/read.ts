@@ -1,3 +1,6 @@
+import { awaitingAdminTurn } from "../admin/intake.ts"
+import { mixedRequest } from "./admin-discovery.ts"
+import { releaseWishes } from "../todos.ts"
 import { validSource, validTurn } from "./targets.ts"
 import { canRun } from "../catalog.ts"
 import { recordGodWait } from "../god-waits.ts"
@@ -15,6 +18,7 @@ import { get, save } from "../store.ts"
 import { applyWakeAnswer } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { FollowUp, PendingFollow, Project, Run, RunTurn } from "../types.ts"
+import { checkpoint, numbered, ordinary, reconcile, replyParts } from "./coverage-recovery.ts"
 import { applyStep } from "./apply.ts"
 import { addLeaving, drainLeaving, markSoundFailed, miss, settleNotes } from "./notes.ts"
 import { formatNotes } from "./prompt.ts"
@@ -23,6 +27,7 @@ import {
   folderOf,
   freshId,
   GOD_ASKS,
+  isAdminNote,
   missedId,
   missedLine,
   MISSES,
@@ -236,7 +241,8 @@ async function sendFollowUp(p: Kept, run: KeptRun, link: string, lineAtStart: st
       return
     }
     const serverGone = !get("server", run.server) || (e instanceof t3.AgentFailure && e.gone === "server")
-    if (pin && serverGone) return recordGodWait(p.id, [pin], "routine:follow", "Waiting for beta to confirm the routine follow-up.", true)
+    const tracked = pin ?? allTurnNotes.find(m => m.routineRequestedModel)
+    if (tracked && serverGone) return recordGodWait(p.id, [tracked], "routine:follow", "Waiting for beta to confirm the routine follow-up.", true)
     if (serverGone) {
       if (notesForPrompt[0]) waits(cur, notesForPrompt, "follow:server-gone", plainErr)
       const carried: RunTurn = { ...turn, follow, pending: undefined }
@@ -285,8 +291,10 @@ async function reading(p: Kept) {
     return
   }
 
-  const pinned = notes.find(m => m.routineModel !== undefined)
-  if (pinned && (rawNotes.length !== 1 || run.model !== pinned.routineModel)) {
+  const tracked = notes.find(m => m.routineModel !== undefined || m.routineLaunch || m.routineRequestedModel)
+  const launch = tracked?.routineLaunch
+  if (tracked && (rawNotes.length !== 1 || run.model !== (tracked.routineModel ?? tracked.routineRequestedModel ?? launch?.model)
+    || (launch && (launch.server !== run.server || launch.branch !== run.branch || launch.model !== run.model)))) {
     return recordGodWait(p.id, notes, "routine:identity", "Check the routine thread and its selected model before resuming.", true)
   }
   const waitForResult = () => recordGodWait(p.id, notes, "routine:read", "Check the original routine thread on beta. I will wait for its result.", true)
@@ -312,7 +320,7 @@ async function reading(p: Kept) {
     const now = project(p.id)
     const same = now && runOf(now, theirs)
     if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
-    if (pinned && (look.lost || look.gone === "server" || look.state === "unknown")) return waitForResult()
+    if (tracked && (look.lost || look.gone === "server" || look.state === "unknown")) return waitForResult()
     if (look.state === "unknown") {
       if (Date.now() - pendingAt > retryTiming.timeoutMs) {
         failTurn(now, lane, { ...run.turn, follow: pending.follow }, notes, look.why ?? "the turn took too long", undefined)
@@ -355,14 +363,19 @@ async function reading(p: Kept) {
     l = await patient(run)
   }
 
+  // Load the registry only after startup and before the post-await identity check.
+  const candidates = l.state === "done" ? notes.filter(isAdminNote) : []
+  const requested = candidates.length ? await import("./admin-catalog.ts").then(({ adminMessage }) =>
+    candidates.filter(m => mixedRequest(m.text) || adminMessage(m.text))) : []
   if (changed()) { addLeaving(p.id, run); return }
   const now = project(p.id)
   const same = now && runOf(now, theirs)
   if (!now || now.archived || same?.thread !== run.thread || same.started !== run.started) return
-  if (pinned) {
-    const current = get("message", pinned.id)
-    if (same.ended || now.reading?.length !== 1 || now.reading[0] !== pinned.id
-      || current?.note !== pinned.note || current?.routineLaunch !== pinned.routineLaunch) return
+  if (tracked) {
+    const current = get("message", tracked.id)
+    if (same.ended || now.reading?.length !== 1 || now.reading[0] !== tracked.id
+      || current?.note !== tracked.note || current?.routineLaunch !== launch || current?.retrySeq !== tracked.retrySeq
+      || current?.routineRequestedModel !== tracked.routineRequestedModel || same.model !== run.model || same.server !== run.server) return
     // A lost connection or an overdue turn cannot prove that the request failed.
     if (l.lost || l.gone === "server" || l.state === "unknown" || (l.state === "busy" && Date.now() - run.started > TURN_MS)) {
       return waitForResult()
@@ -386,7 +399,7 @@ async function reading(p: Kept) {
       setTurn(now, theirs, undefined, undefined)
       return miss(now, notes.filter(m => (get("message", m.id) ?? m).note === "open"), "the turn took too long")
     }
-    if (l.link && l.link !== run.link) setTurn(now, theirs, { ...run, link: l.link }, now.reading)
+    if (l.link && l.link !== run.link && !awaitingAdminTurn(same)) setTurn(now, theirs, { ...run, link: l.link }, now.reading)
     return
   }
   // A model with nothing left and a server that is gone are not the fault of the notes.
@@ -412,6 +425,16 @@ async function reading(p: Kept) {
     const why = scrubEngineText(l.why ?? "my answer could not be read")
     noteGodEnd(now.id, run.started, "failed", scrubEngineText(l.why ?? "The answer could not be read."))
     if (run.went?.some(w => w.way === "sound")) markSoundFailed(notes)
+    // Even malformed JSON can be the only answer for a long source. Record
+    // its numbered gaps before miss() hands it back to the normal retry lane.
+    if (l.state === "done" && !requested.length) {
+      const affected = notes.filter(m => ordinary(m) && (m.coverage || m.text.length > 8000 || m.media?.length
+        || numbered(m.text).length || /"coverage"\s*:/.test(l.text)))
+      const batch = checkpoint(affected, {}, () => undefined, run.started, ["Unreadable answer"])
+      const text = reconcile(now, batch, [], new Set())
+      replyParts(text).forEach((part, i) => tellChat(`coverage-${affected[0]!.id}-${run.started}-${i}`, now.id,
+        part, privateTurn(notes) ? { ownerOnly: true } : {}))
+    }
     const gone = l.state === "failed" && l.gone === "agent"
     const nextRun = gone ? undefined : { ...done, told: resetTold, turn: undefined }
     if (run.turn) {
@@ -434,6 +457,51 @@ async function reading(p: Kept) {
       setTurn(now, theirs, { ...done, told: resetTold, turn: undefined }, undefined, { lane, turn: undefined })
       miss(now, [wakeNote], res.why)
     }
+    return
+  }
+
+  // Never apply model prose, classifications or side effects alongside an
+  // administrative decision. An omitted decision cannot become a coding quest.
+  const explicit = Object.hasOwn(a, "admin")
+  if (explicit || requested.length) {
+    if (same !== run || now.reading !== (turn?.pending?.notes ?? p.reading)) return
+    // A forged admin answer to ordinary work must not acknowledge any wish.
+    // Preserve follow-up guards and use the usual bounded retry path.
+    const recovering = notes.some(m => m.coverage)
+    if (recovering || !requested.length) {
+      const why = recovering ? "A recovery answer cannot authorize a setting change" : "I received an unrelated administration answer."
+      const retry = { ...done, told: resetTold, turn: undefined }
+      noteGodEnd(now.id, run.started, "failed", why)
+      if (run.turn) return failTurn(now, lane, run.turn, notes, why, retry)
+      setTurn(now, theirs, retry, undefined)
+      return miss(now, notes, why)
+    }
+    const only = explicit && Object.keys(a).length === 1 && rawNotes.length === 1 && !turn &&
+      !mixedRequest(requested[0]!.text)
+    const { handleAdminTurn } = await import("./admin-turn.ts")
+    const result = await handleAdminTurn(same, only ? a.admin ?? null : null)
+    const current = project(now.id)
+    if (changed() || !current || current.archived || runOf(current, theirs) !== same || current.reading !== now.reading) return
+    // Older retained turns can predate per-note lanes. Return siblings to
+    // normal dispatch with their original IDs and already-applied work.
+    if (run.turn) {
+      const siblings = run.turn.notes.map(id => get("message", id))
+        .filter((m): m is Note => !!m && !requested.some(r => r.id === m.id))
+      saveNoteGuards(siblings, run.turn.done)
+    }
+    const open = requested.filter(m => get("message", m.id) === m && m.note === "open")
+    if (open.length) {
+      const replyId = `reply-${open[0]!.id}-${run.started}`
+      const text = rawNotes.length > 1 || mixedRequest(open[0]!.text) ? "Send each request separately so I can verify who asked." : result.text
+      if (!get("message", replyId)) save("message", {
+        id: replyId, project: now.id, from: "god", text, turn: run.started, at: Date.now(), asks: false,
+        ...(privateTurn(notes) && { ownerOnly: true }), ...(scope && { questChat: scope, ownerOnly: true }),
+      })
+      for (const m of open) save("message", { ...m, note: "done", state: undefined, became: { kind: "answer", replyId } })
+      releaseWishes(now.id, new Set(open.map(m => m.id)))
+    }
+    noteGodEnd(now.id, run.started, "done")
+    setTurn(current, theirs, { ...done, ...(rawNotes.length > 1 && { told: resetTold }), turn: undefined }, undefined, { lane, turn: undefined })
     return
   }
 

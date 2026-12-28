@@ -12,6 +12,7 @@
  *    - zero horizontal overflow, >= 44px touch targets, >= 16px phone inputs, keyboard shortcuts, guest isolation
  *    - 60-quest scroll smoothness under 4x CPU throttling
  *
+ * Use --fold-only --require-browser for the responsive God reply fixture alone.
  * Optional: pass --shots <dir> to write Round 2 screenshots (r2-*.png).
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
@@ -39,6 +40,7 @@ function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
 }
 
+const foldOnly = process.argv.includes("--fold-only")
 const REPO = resolve(import.meta.dir, "../..")
 
 let shotsDir: string | undefined = process.env.ICHOR_CHAT_SHOTS
@@ -54,6 +56,7 @@ for (let i = 2; i < process.argv.length; i++) {
 // 1. PURE UNIT & SSR TESTS (10 real wish styles, 3 tiers, zero T3 links, guest)
 // ==========================================================================
 
+if (!foldOnly) {
 const ownerUser: User = { id: "u-owner", name: "Mario", email: "owner@example.com", role: "owner", at: NOW - 10_000_000, seen: NOW - 90 * 60_000 }
 const guestUser: User = { id: "u-guest", name: "Elena", email: "elena@example.com", role: "guest", at: NOW - 5_000_000 }
 const activeProject: Project = {
@@ -325,6 +328,7 @@ const activeProject: Project = {
   need(at({}) && at({ guest: true, meId: "mem" }), "The chat does not open at a question.")
 }
 console.log("Pure unit & SSR checks passed (including 10 real wish folding patterns).")
+}
 
 // ==========================================================================
 // 2. REAL HEADLESS CHROMIUM TESTS (360 / 390 / 1440, dark & light, 60 quests @ 4x CPU)
@@ -332,6 +336,7 @@ console.log("Pure unit & SSR checks passed (including 10 real wish folding patte
 
 const chromeBin = findChromium()
 if (!chromeBin) {
+  if (process.argv.includes("--require-browser")) throw new Error("Chromium is required for game-chat browser checks but was not found")
   console.log("Chromium not installed; skipping browser checks in game-chat.ts.")
   process.exit(0)
 }
@@ -459,6 +464,9 @@ function makeScenario(mode: string) {
         { id: "m-long", project: lantern.id, from: "you" as const, by: owner.id, text: longWish, at: ago(120) },
         { id: "m-god-long-a", project: lantern.id, from: "god" as const, text: longGodA, at: ago(90) },
         { id: "m-god-long-b", project: lantern.id, from: "god" as const, text: longGodB, at: ago(60) },
+        { id: "m-god-three", project: lantern.id, from: "god" as const, text: "Plan ready.\\nTests passed.\\nReview next.", at: ago(43) },
+        { id: "m-god-two", project: lantern.id, from: "god" as const, text: "**Build** passed.\\nReady to review.", at: ago(42) },
+        { id: "m-god-wrap", project: lantern.id, from: "god" as const, text: "The workspace report is ready for review. It includes the latest changes, test results and remaining questions for the team.", at: ago(41) },
         { id: "m-god-short", project: lantern.id, from: "god" as const, text: "Short update ready.", at: ago(40) },
         {
           id: "m-notice-message",
@@ -485,7 +493,7 @@ function makeScenario(mode: string) {
           id: "m-notice-warning",
           project: lantern.id,
           from: "god" as const,
-          text: "Warning: the referenced older quest is gone, so no stale link should appear.",
+          text: "Quest unavailable.",
           at: ago(24),
           ownerOnly: true,
           notice: { kind: "warning" as const, quest: "missing-quest-999" },
@@ -495,7 +503,7 @@ function makeScenario(mode: string) {
           project: lantern.id,
           from: "god" as const,
           quest: qWithQuestion.id,
-          text: "Should I keep the summary format while Quest 42 ships?",
+          text: "Keep the summary?",
           at: ago(20),
           asks: true,
           ownerOnly: true,
@@ -589,8 +597,8 @@ function Harness() {
 
   ;(window as any).__setMode = (m: string) => { setFlashed(undefined); setEnsureTarget(undefined); setExtraMsgs([]); setReplayVersion(0); setMode(m) }
   ;(window as any).__getActions = () => actions
-  ;(window as any).__streamStart = (key: string, text: string) => {
-    takePiece({ key, project: lantern.id, at: Date.now(), from: 0, text })
+  ;(window as any).__streamStart = (key: string, text: string, from = 0) => {
+    takePiece({ key, project: lantern.id, at: from ? undefined : Date.now(), from, text })
   }
   ;(window as any).__streamFinish = (id: string, text: string) => {
     const key = replaces({ id, project: lantern.id, text })
@@ -867,6 +875,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   })
   const baseUrl = `http://127.0.0.1:${server.port}`
 
+  if (!foldOnly) {
   const profileDir = join(tmp, "chrome")
   mkdirSync(profileDir, { recursive: true })
   const isHeadlessShell = basename(chromeBin).includes("headless")
@@ -1244,13 +1253,15 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   need(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join(" | ")}`)
   ws.close()
   console.log("All game-chat v2 browser & performance checks passed.")
+  }
 
   // ==========================================================================
   // 3. GOD REPLY EXPANSION, TOGGLES, LIVE UPDATES & RECONNECT (CHROMIUM + WEBKIT)
   // ==========================================================================
-  const streamText =
-    "Streaming God reply that should open in full while streaming and stay a single expanded row after completion.\\n\\n" +
-    "Extra streaming details to exceed the human fold threshold. ".repeat(5) + "STREAM_TAIL"
+  // Collect threshold failures until all widths have their before/after evidence.
+  const foldFailures: string[] = []
+  const streamStart = "Streaming update."
+  const streamText = streamStart + "\nChecks passed.\nSTREAM_TAIL"
   const reconnectText =
     "Unwatched God reply received during reconnect replay that must open expanded by default.\\n\\n" +
     "Extra reconnect details to exceed the human fold threshold. ".repeat(5) + "RECONNECT_TAIL"
@@ -1280,23 +1291,81 @@ createRoot(document.getElementById("app")!).render(<Harness />)
       document.querySelector(".app")?.clientHeight === ${h} && document.querySelector(".chat")?.clientHeight > 0`,
       `${label} visible chat at ${w}x${h}`)
 
+    // Measure visible text fragments independently of the app's folding logic.
+    // Inline emphasis can split one line into several overlapping rectangles.
+    const settle = async () => {
+      await p.eval(`window.__painted = false; requestAnimationFrame(() => requestAnimationFrame(() => {
+        requestAnimationFrame(() => { window.__painted = true })
+      })); void 0`)
+      await p.waitFor("window.__painted", label + " layout")
+    }
+    const inspect = async (id: string, stage: string, expected: number | "short" | "long" | "folded", full?: string) => {
+      const selector = id === "live" ? ".gchat-speaking" : `[data-msg="${id}"]`
+      if (shotsDir && (p.screenshot || p.picture)) {
+        await p.eval(`document.querySelector('${selector}').scrollIntoView({block:"center", behavior:"instant"})`)
+        await settle()
+        mkdirSync(shotsDir, { recursive: true })
+        const file = join(shotsDir, `${label}-${stage}.png`)
+        writeFileSync(file, await (p.screenshot ?? p.picture!)())
+        console.log("Shot:", file)
+      }
+      const state = await p.eval<{
+        lines: number; width: number; button: string; height: number; expanded: string | null
+        preview: boolean; text: string; formatted: boolean; count: number
+      }>(`(() => {
+        const row = document.querySelector('${selector}');
+        const body = row.querySelector('.gchat-msg-text');
+        const nodes = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        const centers = [];
+        while (nodes.nextNode()) {
+          range.selectNodeContents(nodes.currentNode);
+          for (const r of range.getClientRects()) {
+            if (r.width && r.height && !centers.some(y => y > r.top && y < r.bottom)) centers.push(r.top + r.height / 2);
+          }
+        }
+        const btn = row.querySelector('.gchat-fold-btn');
+        return {
+          width: innerWidth, lines: centers.length, text: body.innerText, formatted: !!body.querySelector('strong'),
+          count: row.querySelectorAll('.gchat-fold-btn').length, button: btn?.innerText || '',
+          height: btn?.getBoundingClientRect().height || 0, expanded: btn?.getAttribute('aria-expanded') ?? null,
+          preview: !!row.querySelector('.gchat-fold-preview')
+        };
+      })()`)
+      const proof = `[${label}] ${stage} ${JSON.stringify(state)}`
+      console.log(proof)
+      const folded = expected === "folded"
+      const linesOk = folded || (expected === "long" ? state.lines >= 3 :
+        expected === "short" ? state.lines >= 1 && state.lines <= 2 : state.lines === expected)
+      const buttonOk = (folded || state.lines >= 3)
+        ? state.count === 1 && state.expanded === String(!folded) && state.height >= 43.5 &&
+          state.button.includes(folded ? "Show full message" : "Fold message")
+        : state.count === 0
+      if (!linesOk || !buttonOk || state.preview !== folded || (id === "m-god-two" && !state.formatted) ||
+          (full && state.text.trim() !== full)) foldFailures.push(`${proof} expected ${expected} with matching fold control and content`)
+    }
+    await p.waitFor('document.fonts.status === "loaded"', label + " fonts")
+    await settle()
+    await inspect("m-god-short", "one", 1, "Short update ready.")
+    await inspect("m-god-two", "two", 2, "Build passed.\nReady to review.")
+    await inspect("m-god-three", "three", 3, "Plan ready.\nTests passed.\nReview next.")
+    for (const kind of ["progress", "warning", "request"]) await inspect("m-notice-" + kind, kind, "short")
+
     // 1. Expanded defaults for God replies + folded default for long human wish + 44px targets + no overflow
     const defaults = await p.eval<{
       overflow: boolean
       aExpanded: string | null
       bExpanded: string | null
-      sExpanded: string | null
       hExpanded: string | null
       aHasTail: boolean
       bHasTail: boolean
-      sHasText: boolean
       hHasPreview: boolean
       smallBtns: string[]
     }>(`(() => {
       const btn = id => document.querySelector('[data-msg="' + id + '"] .gchat-fold-btn');
       const txt = id => document.querySelector('[data-msg="' + id + '"]')?.textContent || "";
       const smallBtns = [];
-      for (const id of ["m-god-long-a", "m-god-long-b", "m-god-short", "m-long"]) {
+      for (const id of ["m-god-long-a", "m-god-long-b", "m-god-three", "m-long"]) {
         const b = btn(id);
         const r = b ? b.getBoundingClientRect() : null;
         if (!r || r.height < 43.5) smallBtns.push(id + ":" + (r ? Math.round(r.height) : "missing"));
@@ -1306,11 +1375,9 @@ createRoot(document.getElementById("app")!).render(<Harness />)
         overflow: document.documentElement.scrollWidth > innerWidth + 1 || (scroller ? scroller.scrollWidth > scroller.clientWidth + 1 : false),
         aExpanded: btn("m-god-long-a")?.getAttribute("aria-expanded") ?? null,
         bExpanded: btn("m-god-long-b")?.getAttribute("aria-expanded") ?? null,
-        sExpanded: btn("m-god-short")?.getAttribute("aria-expanded") ?? null,
         hExpanded: btn("m-long")?.getAttribute("aria-expanded") ?? null,
         aHasTail: txt("m-god-long-a").includes("GOD_LONG_A_TAIL") && !document.querySelector('[data-msg="m-god-long-a"] .gchat-fold-preview'),
         bHasTail: txt("m-god-long-b").includes("GOD_LONG_B_TAIL") && !document.querySelector('[data-msg="m-god-long-b"] .gchat-fold-preview'),
-        sHasText: txt("m-god-short").includes("Short update ready.") && txt("m-god-short").includes("Fold message"),
         hHasPreview: Boolean(document.querySelector('[data-msg="m-long"] .gchat-fold-preview')) && txt("m-long").includes("Show full message"),
         smallBtns,
       };
@@ -1318,7 +1385,6 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     need(!defaults.overflow, `[${label}] horizontal overflow`)
     need(defaults.aExpanded === "true" && defaults.aHasTail, `[${label}] long unwatched God reply A must open expanded`)
     need(defaults.bExpanded === "true" && defaults.bHasTail, `[${label}] long unwatched God reply B must open expanded`)
-    need(defaults.sExpanded === "true" && defaults.sHasText, `[${label}] short God reply must open expanded with Fold message`)
     need(defaults.hExpanded === "false" && defaults.hHasPreview, `[${label}] long human wish must stay folded by default`)
     need(defaults.smallBtns.length === 0, `[${label}] fold toggle targets < 44px: ${defaults.smallBtns.join(", ")}`)
 
@@ -1383,9 +1449,9 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     })()`)
     need(!noticesCheck.overflow, `[${label}] notice horizontal overflow`)
     need(noticesCheck.kinds.message.kind === "message" && noticesCheck.kinds.message.label.includes("Message") && noticesCheck.kinds.message.expanded === "true" && !noticesCheck.kinds.message.hasPreview && noticesCheck.kinds.message.hasTail, `[${label}] long message notice must open expanded: ${JSON.stringify(noticesCheck.kinds.message)}`)
-    need(noticesCheck.kinds.progress.kind === "progress" && noticesCheck.kinds.progress.label.includes("Progress") && noticesCheck.kinds.progress.expanded === "true" && noticesCheck.kinds.progress.linkHref === `#w/${project.id}/quest/q-expand-ask`, `[${label}] short ack progress notice must stay visible with valid quest link: ${JSON.stringify(noticesCheck.kinds.progress)}`)
-    need(noticesCheck.kinds.warning.kind === "warning" && noticesCheck.kinds.warning.label.includes("Warning") && noticesCheck.kinds.warning.expanded === "true" && noticesCheck.kinds.warning.linkHref === null, `[${label}] warning notice with stale quest must omit link: ${JSON.stringify(noticesCheck.kinds.warning)}`)
-    need(noticesCheck.kinds.request.kind === "request" && noticesCheck.kinds.request.label.includes("Request") && noticesCheck.kinds.request.expanded === "true" && noticesCheck.kinds.request.replyCount === 1, `[${label}] request notice must render one existing reply button: ${JSON.stringify(noticesCheck.kinds.request)}`)
+    need(noticesCheck.kinds.progress.kind === "progress" && noticesCheck.kinds.progress.label.includes("Progress") && noticesCheck.kinds.progress.linkHref === `#w/${project.id}/quest/q-expand-ask`, `[${label}] short ack progress notice must stay visible with valid quest link: ${JSON.stringify(noticesCheck.kinds.progress)}`)
+    need(noticesCheck.kinds.warning.kind === "warning" && noticesCheck.kinds.warning.label.includes("Warning") && noticesCheck.kinds.warning.linkHref === null, `[${label}] warning notice with stale quest must omit link: ${JSON.stringify(noticesCheck.kinds.warning)}`)
+    need(noticesCheck.kinds.request.kind === "request" && noticesCheck.kinds.request.label.includes("Request") && noticesCheck.kinds.request.replyCount === 1, `[${label}] request notice must render one existing reply button: ${JSON.stringify(noticesCheck.kinds.request)}`)
     need(noticesCheck.smallInputs.length === 0, `[${label}] inputs < 16px: ${noticesCheck.smallInputs.join(", ")}`)
     need(noticesCheck.bottomOk, `[${label}] composer/scroller bottom clearance violated`)
     if (mobile) {
@@ -1405,18 +1471,17 @@ createRoot(document.getElementById("app")!).render(<Harness />)
       await p.waitFor(`document.querySelector(${selector})?.getAttribute("aria-expanded") === "${expanded}"`, `${label} ${id} expanded=${expanded}`)
     }
     await toggle("m-god-long-a", false)
-    const afterFoldA = await p.eval<{ a: string | null; aPreview: boolean; b: string | null; s: string | null; h: string | null }>(`(() => {
+    const afterFoldA = await p.eval<{ a: string | null; aPreview: boolean; b: string | null; h: string | null }>(`(() => {
       const btn = id => document.querySelector('[data-msg="' + id + '"] .gchat-fold-btn');
       return {
         a: btn("m-god-long-a")?.getAttribute("aria-expanded") ?? null,
         aPreview: Boolean(document.querySelector('[data-msg="m-god-long-a"] .gchat-fold-preview')),
         b: btn("m-god-long-b")?.getAttribute("aria-expanded") ?? null,
-        s: btn("m-god-short")?.getAttribute("aria-expanded") ?? null,
         h: btn("m-long")?.getAttribute("aria-expanded") ?? null,
       };
     })()`)
     need(afterFoldA.a === "false" && afterFoldA.aPreview, `[${label}] folding A must collapse A to preview`)
-    need(afterFoldA.b === "true" && afterFoldA.s === "true", `[${label}] folding A must not change B or short reply`)
+    need(afterFoldA.b === "true", `[${label}] folding A must not change B`)
     need(afterFoldA.h === "false", `[${label}] folding A must not change human wish`)
 
     // 3. Focus stays on the toggle button across fold & reopen
@@ -1431,29 +1496,84 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     need(await focused("m-notice-message") && await p.eval(`document.activeElement.matches('button[type="button"]')`),
       `[${label}] notice fold toggle must stay focused and keyboard-operable`)
 
-    // 4. Stream completion: expanded while streaming, single expanded row after completion
-    await p.eval(`window.__streamStart("stream-1", ${JSON.stringify(streamText)})`)
-    await p.waitFor(`Boolean(document.querySelector('.gchat-speaking [aria-expanded="true"]'))`, `${label} streaming expanded`)
+    await inspect("m-god-short", "after-fold", 1, "Short update ready.")
+    await p.eval(`(() => {
+      const composer = window.__composerNode = document.querySelector(".say textarea");
+      composer.value = "Draft keep caret here";
+      composer.dispatchEvent(new Event("input", { bubbles: true }));
+      composer.focus();
+      composer.setSelectionRange(6, 10);
+      window.__historyIds = [...document.querySelectorAll('[data-msg]')].map(el => el.dataset.msg);
+    })()`)
+    const checkDraft = async (stage: string) => {
+      const state = await p.eval<{ intact: boolean; history: boolean; choices: string[] }>(`(() => {
+        const c = document.querySelector(".say textarea");
+        const ids = [...document.querySelectorAll('[data-msg]')].map(el => el.dataset.msg);
+        return {
+          intact: c === window.__composerNode && c === document.activeElement && c.value === "Draft keep caret here" &&
+            c.selectionStart === 6 && c.selectionEnd === 10,
+          history: window.__historyIds.every((id, i) => ids[i] === id),
+          choices: ["m-god-long-a", "m-god-long-b", "m-notice-message", "m-long"].map(id =>
+            document.querySelector('[data-msg="' + id + '"] .gchat-fold-btn')?.getAttribute("aria-expanded"))
+        };
+      })()`)
+      console.log(`[${label}] ${stage} focused draft selection 6..10, history, expanded A/B/notice/human`, state)
+      need(state.intact && state.history && state.choices.join() === "false,true,false,false", `[${label}] ${stage} lost draft, history or choices`)
+    }
+    const narrow = mobile ? w : 390
+    const resize = async (width: number) => {
+      const height = width === w ? h : width === 1440 ? 900 : 844
+      await p.setViewport(width, height, "dark", false, width < 820)
+      await p.waitFor(`innerWidth === ${width} && innerHeight === ${height}`, label + " resize " + width)
+      await settle()
+    }
+    const wrap = "m-god-wrap"
+    const wrapText = await p.eval<string>(`document.querySelector('[data-msg="m-god-wrap"] .gchat-msg-text').innerText`)
+    await inspect(wrap, "initial", mobile ? "long" : "short", wrapText)
+    if (!mobile) {
+      await resize(narrow)
+      await inspect(wrap, "narrow", "long", wrapText)
+    }
+    await toggle(wrap, false)
+    await inspect(wrap, "folded", "folded")
+    await resize(1440)
+    await inspect(wrap, "wide", "short", wrapText)
+    await checkDraft("wide")
+    await resize(narrow)
+    await inspect(wrap, "restored", "folded")
+    await checkDraft("restored")
+    if (!mobile) await resize(w)
+
+    // Grow one live row in place, then replace it with exactly one complete reply.
+    await p.eval(`window.__streamStart("stream-1", ${JSON.stringify(streamStart)})`)
+    await p.waitFor(`Boolean(document.querySelector('.gchat-speaking .gchat-msg-text'))`, label + " stream start")
+    await settle()
+    await inspect("live", "stream-start", 1, streamStart)
+    await checkDraft("stream start")
+    await p.eval(`window.__streamStart("stream-1", ${JSON.stringify(streamText.slice(streamStart.length))}, ${streamStart.length})`)
+    await p.waitFor(`document.querySelector('.gchat-speaking .gchat-msg-text')?.textContent.includes("STREAM_TAIL")`, label + " stream growth")
+    await settle()
+    await inspect("live", "stream-grown", 3, streamText)
+    await checkDraft("stream grown")
     await p.eval(`window.__streamFinish("m-stream-1", ${JSON.stringify(streamText)})`)
     await p.waitFor(`Boolean(document.querySelector('[data-msg="m-stream-1"]') && !document.querySelector('.gchat-speaking .gchat-msg'))`, `${label} stream completed`)
-    const streamCheck = await p.eval<{ expanded: string | null; tailCount: number }>(`(() => {
+    await settle()
+    await inspect("m-stream-1", "stream-complete", 3, streamText)
+    await checkDraft("stream completed")
+    const streamCheck = await p.eval<{ expanded: string | null; rows: number; tailCount: number }>(`(() => {
       const rows = [...document.querySelectorAll('.gchat-msg')].filter(el => el.textContent?.includes("STREAM_TAIL"));
       return {
         expanded: document.querySelector('[data-msg="m-stream-1"] .gchat-fold-btn')?.getAttribute("aria-expanded") ?? null,
+        rows: document.querySelectorAll('[data-msg="m-stream-1"]').length,
         tailCount: rows.length,
       };
     })()`)
-    need(streamCheck.expanded === "true" && streamCheck.tailCount === 1, `[${label}] completed stream must be one expanded row (${JSON.stringify(streamCheck)})`)
+    console.log(`[${label}] completed stream`, streamCheck)
+    need(streamCheck.rows === 1 && streamCheck.expanded === "true" && streamCheck.tailCount === 1, `[${label}] completed stream must be one expanded row (${JSON.stringify(streamCheck)})`)
 
     // 5. Reconnect replay preserves choices, unique rows, composer draft & caret, and focused answer input & caret
     await p.eval(`(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
-      const composer = document.querySelector(".say textarea");
-      window.__composerNode = composer;
-      setter.call(composer, "Draft keep caret here");
-      composer.dispatchEvent(new Event("input", { bubbles: true }));
-      composer.setSelectionRange(6, 10);
-
       const answer = document.querySelector(".gask textarea");
       window.__answerNode = answer;
       setter.call(answer, "Keep detailed format");
@@ -1465,6 +1585,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     await p.waitFor(`Boolean(document.querySelector('[data-msg="m-god-after-reconnect"]'))`, `${label} reconnect replay message`)
     await Bun.sleep(80)
     const replay = await p.eval<{
+      history: boolean
       uniqueRows: boolean
       aExpanded: string | null
       bExpanded: string | null
@@ -1485,6 +1606,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
       const composer = document.querySelector(".say textarea");
       const answer = document.querySelector(".gask textarea");
       return {
+        history: window.__historyIds.every((id, i) => ids[i] === id),
         uniqueRows,
         aExpanded: btn("m-god-long-a")?.getAttribute("aria-expanded") ?? null,
         bExpanded: btn("m-god-long-b")?.getAttribute("aria-expanded") ?? null,
@@ -1500,6 +1622,9 @@ createRoot(document.getElementById("app")!).render(<Harness />)
         answerSel: [answer?.selectionStart ?? -1, answer?.selectionEnd ?? -1],
       };
     })()`)
+    console.log(`[${label}] replay`, replay)
+    await inspect(wrap, "replay", mobile ? "folded" : "short", mobile ? undefined : wrapText)
+    need(replay.history, `[${label}] previous messages missing or reordered after replay`)
     need(replay.uniqueRows, `[${label}] duplicate [data-msg] rows after reconnect replay`)
     need(replay.aExpanded === "false", `[${label}] manually folded A must stay folded after reconnect`)
     need(replay.bExpanded === "true", `[${label}] expanded B must stay expanded after reconnect`)
@@ -1544,10 +1669,17 @@ createRoot(document.getElementById("app")!).render(<Harness />)
 
     await p.eval(`(() => {
       const scroller = document.querySelector(".chat");
+      // A resize can arrive before the scroll event. Mark the reader's gesture
+      // so Scroll can distinguish it from WebKit clamping a changed viewport.
+      scroller.dispatchEvent(${mobile} ? new Event("touchmove", { bubbles: true }) :
+        new WheelEvent("wheel", { bubbles: true, deltaY: scroller.scrollHeight }));
       scroller.scrollTop = scroller.scrollHeight;
       scroller.dispatchEvent(new Event("scroll"));
     })()`)
-    await Bun.sleep(100)
+    await p.waitFor(`(() => {
+      const scroller = document.querySelector(".chat")
+      return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 2 && !document.querySelector(".fresh")
+    })()`, `${label} following before bottom reply`)
     await p.eval(`window.__appendGodReply("m-god-new-bottom", ${JSON.stringify(bottomText)})`)
     await p.waitFor(`Boolean(document.querySelector('[data-msg="m-god-new-bottom"]'))`, `${label} bottom reply`)
     await Bun.sleep(120)
@@ -1567,13 +1699,14 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   const runEngine = async (engine: "chromium" | "webkit", launch: () => Promise<{ newPage(o?: object): Promise<PageHandle>; close(): Promise<void> }>) => {
     const b = await launch()
     try {
+      const before = foldFailures.length
       const p = await b.newPage({ ignoreHttpErrors: true })
       for (const [w, h, mobile] of [[360, 740, true], [390, 844, true], [1440, 900, false]] as const) {
         await runGodExpand(engine, p, w, h, mobile)
       }
       const errs = await p.takeErrors()
       need(errs.length === 0, `[${engine}] page errors: ${errs.join(" | ")}`)
-      console.log(`ok   god-expand ${engine} (360, 390, 1440)`)
+      if (foldFailures.length === before) console.log(`ok   god-expand ${engine} (360, 390, 1440)`)
     } finally {
       await b.close()
     }
@@ -1586,6 +1719,7 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   } else {
     console.log(`WebKit absent; skipping WebKit checks in game-chat.ts (${webkit.why}).`)
   }
+  need(!foldFailures.length, foldFailures.join("\n"))
 } finally {
   await cleanup()
 }

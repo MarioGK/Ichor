@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKey } from "react"
 import { createPortal } from "react-dom"
+import { cancelControlMotion, controlMotion } from "../effects/control-motion.ts"
 import { feel } from "../effects/feel.ts"
 import { Icon } from "../icons.tsx"
 import { liveSnapshot } from "../live.ts"
@@ -21,6 +22,16 @@ function eligible(target: EventTarget | null): target is Element {
 export function ContextMenu({ project }: { project?: string }) {
   const [popup, setPopup] = useState<Popup>()
   const dialog = useRef<HTMLDialogElement>(null)
+  const exitedPopup = useRef<Popup | undefined>(undefined)
+  const popupRef = useRef<Popup | undefined>(undefined)
+  popupRef.current = popup
+
+  function captureExit(targetPopup: Popup | undefined, el: HTMLDialogElement | null) {
+    if (!targetPopup || !el || !el.isConnected || exitedPopup.current === targetPopup) return
+    exitedPopup.current = targetPopup
+    controlMotion(el, "exit", "menu")
+  }
+
   useEffect(() => {
     let hold: PointerEvent | undefined, timer: ReturnType<typeof setTimeout> | undefined
     let swallowTap = false, lastTouch = false
@@ -30,6 +41,10 @@ export function ContextMenu({ project }: { project?: string }) {
     }
     function close() {
       cancel()
+      const current = popupRef.current
+      const el = dialog.current
+      captureExit(current, el)
+      if (el?.open) el.close()
       setPopup(undefined)
     }
     function show(target: Element, x: number, y: number) {
@@ -101,18 +116,27 @@ export function ContextMenu({ project }: { project?: string }) {
   useLayoutEffect(() => {
     const el = dialog.current
     if (!el || !popup) return
+    cancelControlMotion(el)
     el.showModal()
     el.style.setProperty("--menu-x", Math.max(8, Math.min(popup.x, innerWidth - el.offsetWidth - 8)) + "px")
     el.style.setProperty("--menu-y", Math.max(8, Math.min(popup.y, innerHeight - el.offsetHeight - 8)) + "px")
     el.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true })
-    return () => el.close()
+    const stop = controlMotion(el, "enter", "menu")
+    return () => {
+      captureExit(popup, el)
+      stop()
+      if (el.open) el.close()
+    }
   }, [popup])
 
   function close() {
-    dialog.current?.close()
+    captureExit(popupRef.current, dialog.current)
+    if (dialog.current?.open) dialog.current.close()
     setPopup(undefined)
   }
   function keys(e: ReactKey<HTMLDialogElement>) {
+    // Keep page shortcuts behind the modal from consuming Enter and other menu keys.
+    e.stopPropagation()
     const buttons = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]")]
     const index = buttons.indexOf(document.activeElement as HTMLElement)
     const n = buttons.length
@@ -123,12 +147,11 @@ export function ContextMenu({ project }: { project?: string }) {
     else if (e.key === "End") buttons[n - 1]?.focus()
     else return
     e.preventDefault()
-    e.stopPropagation()
   }
   return <>
     <style>{css}</style>
     {popup && createPortal(<dialog ref={dialog} className="context-menu" aria-label={popup.title}
-      onCancel={close} onKeyDown={keys}
+      onCancel={e => { e.preventDefault(); close() }} onKeyDown={keys}
       onClick={e => { if (e.target === e.currentTarget) close() }}>
       <header>
         <strong>{popup.title}</strong>

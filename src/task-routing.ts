@@ -1,3 +1,4 @@
+import { configuredPartyRoute } from "./party-order-route.ts"
 import { modelList } from "./catalog.ts"
 import { atCapacity } from "./model-capacity.ts"
 import { flashWork, safeFlashPath, textWork } from "./flash-work.ts"
@@ -16,6 +17,7 @@ type TaskRoute = Pick<Task, "rule" | "stands" | "modelSource" | "modelWhy"> & { 
 
 // Resolve the saved ID again at dispatch. Reordering cards cannot redirect pending work.
 export function routeTask(p: Project, t: Partial<Task> & Preference, q: Partial<Quest> = {}): TaskRoute | Wait {
+  if (p.partyOrder === "configured") return configuredPartyRoute(p, t, q)
   const own = q.own?.party
   // Known paths can rule out the fast lane before launch. The full diff is checked again before review.
   const paths = [...new Set([...(q.files ?? []), ...(t.files ?? [])])]

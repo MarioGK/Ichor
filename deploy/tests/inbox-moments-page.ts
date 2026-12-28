@@ -3,7 +3,7 @@
  * in isolation so a fresh proof never depends on files from a previous proof job. */
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { resolve } from "node:path"
 import type { Quest } from "../../src/types.ts"
@@ -85,13 +85,24 @@ const probe = String.raw`
     const s = seen.get(c)
     return s?.id === id && s.art && performance.now()-originTime-s.paintedAt >= 360
   })
-  function sample() {
-    const now = performance.now(), vv = visualViewport
+  function sampleDispatches(now) {
     // Fewer than 30 launches per page, so the stage log cannot wrap.
     const played = window.__ichorEffects?.status().played ?? []
     for (const d of played.slice(playedCount))
-      report.dispatches.push({id:d.name+"/"+d.questId,at:Math.round(now-originTime)})
+      report.dispatches.push({id:d.name+"/"+d.questId,at:Math.round((d.at ?? now)-originTime)})
     playedCount = played.length
+  }
+  // Use the stage timestamp even if a screenshot delays sampling. Only
+  // the archived stage lacks timestamps, and its cadence is not scored.
+  let lastFrame = 0
+  setInterval(() => {
+    const now = performance.now()
+    if (now-lastFrame >= 50 && document.querySelector("[data-inbox-moment]")) sample(now)
+    else sampleDispatches(now)
+  }, 20)
+  function sample(now) {
+    sampleDispatches(now)
+    const vv = visualViewport
     const foreground = document.hasFocus() && !document.hidden
     const bottom = Math.min(vv.offsetTop+vv.height,document.querySelector(".tabbar")?.getBoundingClientRect().top || Infinity)
     const outside = b => b.x < vv.offsetLeft-1 || b.y < vv.offsetTop-1 || b.x+b.width > vv.offsetLeft+vv.width+1 || b.y+b.height > bottom+1
@@ -166,9 +177,13 @@ const probe = String.raw`
       } else s.lastPaired=0
       s.lastVisible=visible ? now : 0
     }
-    requestAnimationFrame(sample)
   }
-  requestAnimationFrame(sample)
+  function frame() {
+    lastFrame = performance.now()
+    sample(lastFrame)
+    requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
 `
 
 type Kind = "wound" | "back" | "stuck"
@@ -179,7 +194,7 @@ const explains = { wound: /angel|found|fix|needs|must/i, back: /angel|fix|repair
 const idle = '!document.querySelector(".effect-scene") && !__ichorEffects.status().playing && !__ichorEffects.status().queued'
 const finding = { findings: [{ n: 1, weight: "must" as const, rounds: [1], open: true, text: "Restore the missing heading" }] }
 
-async function run(page: Page, width: number, makeLive: typeof fakeLive, label: string, old: boolean) {
+async function run(page: Page, width: number, makeLive: typeof fakeLive, label: string, old: boolean, onlyReplay = replayOnly) {
   const mobile = width < 500
   const live = await makeLive({
     project: [god("Lantern")], leader: [leader("Ash", "Lantern")],
@@ -244,18 +259,28 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
     let pausedMs = 0
     if (name!=="none") for (const [i,id] of expected.entries()) {
       const ready = `readyFrame("${id}")`
-      const absent = old && !replay ? ` || (${idle})` : ""
+      const [moment,questId] = id.split("/")
+      // A slow capture of the previous archived frame may span this scene.
+      // Treat a sampled but already unmounted scene as missing, never matched.
+      const absent = old && replay
+        ? `(report.events.some(e=>e.id==="${id}") && !document.querySelector('.effect-scene[data-name="${moment}"][data-quest-id="${questId}"] canvas'))`
+        : old ? idle : "false"
       // The intermediate Inbox implementation put even offscreen events in
       // the visible-card row. Report that render instead of timing out.
-      const [moment,questId] = id.split("/")
       const row = `[data-effect-caption][data-moment="${moment}"][data-quest="${questId}"] canvas`
-      const rendered = await page.waitFor(`${ready}${absent} || (document.querySelector('${row}') && "caption row")`,
-        {timeout:budget,label:name+" painted "+id})
+      const rendered = await page.waitFor(`(${ready} && "ready") || (${absent}) || (document.querySelector('${row}') && "caption row")`,
+        {timeout:budget,interval:old && replay ? 15 : 60,label:name+" painted "+id})
       assert.notEqual(rendered,"caption row",`${width} ${name} offscreen ${id} used the visible-card row instead of its own scene`)
-      if (!await page.eval(ready)) continue
+      if (rendered !== "ready") continue
       const frame = i ? file.replace(".png","-"+(i+1)+".png") : file
-      await page.shot(frame)
-      if (await page.eval(ready)) paths.set(id,frame)
+      // The original wound lasts only 950 ms. Bracket the screenshot itself
+      // with identity checks, before decoding or writing the PNG to disk.
+      const { data } = await page.cdp("Page.captureScreenshot", { format:"png", optimizeForSpeed:true })
+      if (await page.eval(ready)) {
+        mkdirSync(shots,{recursive:true})
+        writeFileSync(frame,Buffer.from(data,"base64"))
+        paths.set(id,frame)
+      }
       if (interact) await interact()
       if (!old && replay && i===0) {
         // Interrupt only after both following scenes belong to the FIFO.
@@ -330,7 +355,7 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
     await page.goto(live.url+"/#inbox")
     await page.waitFor('document.hasFocus() && document.querySelectorAll(".ib-item .gask-part-input").length>=6')
     await page.eval("document.fonts.ready.then(()=>true)")
-    if (!replayOnly) {
+    if (!onlyReplay) {
       await batch("wound",[["wound",1]])
       await batch("back",[["back",2]])
       await batch("stuck",[["stuck",3]])
@@ -338,7 +363,7 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
       await batch("separate",[["wound",5],["wound",6]])
     }
     await batch("replay",[["wound",7],["back",8],["stuck",9]],true)
-    if (replayOnly || (old && !capture)) return
+    if (onlyReplay || (old && !capture)) return
     await prefs("calm")
     await batch("calm-long",[["wound",10]])
     await prefs("wild")
@@ -381,12 +406,14 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
       })()`)
       if (mobile) await page.tap([x,y])
       else for (const type of ["mousePressed","mouseReleased"]) await page.cdp("Input.dispatchMouseEvent",{type,x,y,button:"left",clickCount:1})
-      await Bun.sleep(100)
+      if (old || capture) await Bun.sleep(100)
+      else await page.waitFor("choice.getAttribute('aria-pressed')==='true' && readyFrame('wound/q15')", {label:width+" Inbox choice during wound"})
       check(await page.eval("choice.getAttribute('aria-pressed')==='true' && editor.value==='keep my draft'"),"tap or draft lost")
       const before = await page.eval<number>("list.scrollTop")
       if (mobile) await page.drag([[180,650],[180,480]],{steps:10})
       else await page.cdp("Input.dispatchMouseEvent",{type:"mouseWheel",x:700,y:560,deltaY:180,deltaX:0})
-      await Bun.sleep(240)
+      if (old || capture) await Bun.sleep(240)
+      else await page.waitFor("list.scrollTop > "+before+" && readyFrame('wound/q15')", {label:width+" Inbox scroll during wound"})
       const after = await page.eval<number>("list.scrollTop")
       check(after>before,"scroll blocked")
       console.log(width,await page.eval("({draft:editor.value,pressed:choice.getAttribute('aria-pressed')})"),{before,after})
@@ -427,35 +454,56 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
   } finally { live.close() }
 }
 
-async function eachWidth(check: (page: Page, width: number) => Promise<void>) {
+async function eachWidth(check: (page: Page, width: number) => Promise<void>, serial = false) {
   // Keep the real reading clocks. Each width has its own Chromium profile,
   // live connection and screenshot names, so their waits can overlap.
-  const results = await Promise.allSettled(widths.map(width => withPage(async page => {
+  const measure = (width: number) => withPage(async page => {
     await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true })
     await check(page, width)
-  })))
+  })
+  // Avoid competing full-page PNG captures during the archive's 950 ms wound.
+  if (serial) {
+    for (const width of widths) await measure(width)
+    return
+  }
+  const results = await Promise.allSettled(widths.map(measure))
   for (const result of results) if (result.status === "rejected") throw result.reason
 }
 
 async function suite(makeLive: typeof fakeLive, label: string, old: boolean) {
   // fakeLive caches the finished bundle. Prepare it once before the three pages race to build it.
   await (await makeLive({})).close()
-  return eachWidth((page, width) => run(page, width, makeLive, label, old))
+  return eachWidth((page, width) => run(page, width, makeLive, label, old), old && !capture)
 }
 
 if (required && !capture) {
   const original = "7f37e2c5dc08df270ff6b8ff9b1b449429d3fa5ffc779fa51f8e5727ec7f65e2"
   const dir = mkdtempSync(resolve(tmpdir(),"inbox-original-"))
   try {
-    const archive = execFileSync("git",["archive",original,"src","tsconfig.json","package.json","deploy/fake-live.ts","deploy/side.ts"],{cwd:root,maxBuffer:100*1024*1024})
+    const archive = execFileSync("git",["archive",original,"src","tsconfig.json","package.json","deploy/fake-live.ts"],{cwd:root,maxBuffer:100*1024*1024})
     execFileSync("tar",["-xf","-","-C",dir],{input:archive})
+    // Keep the original app and live fixture, but use the same browser-safe ports for both runs.
+    symlinkSync(root+"/deploy/side.ts",dir+"/deploy/side.ts","file")
     symlinkSync(root+"/node_modules",dir+"/node_modules","dir")
     const originalPage: typeof import("../fake-live.ts") = await import(dir+"/deploy/fake-live.ts")
     await suite(originalPage.fakeLive,"before",true)
+    // If a capture outlived a short archived scene, recapture that
+    // width alone. Require a complete triplet from the same fresh replay.
+    for (const width of widths) {
+      const keys = ["wound","back","stuck"].map(kind => width+"-"+kind)
+      for (let attempt=2; attempt<=3 && keys.some(key => !baseline.has(key)); attempt++) {
+        console.log("Recapturing original Inbox replay", {width,attempt})
+        for (const key of keys) baseline.delete(key)
+        await withPage(async page => {
+          await page.cdp("Emulation.setFocusEmulationEnabled", { enabled:true })
+          await run(page,width,originalPage.fakeLive,"before",true,true)
+        })
+      }
+    }
   } finally { rmSync(dir,{recursive:true,force:true}) }
 }
 if (!process.argv.includes("--capture-before")) await suite(fakeLive,capture ?? "after",capture==="before")
-assert.deepEqual(failures,[])
+assert.deepEqual(failures,[],failures.join("\n"))
 
 // Visible card followed by offscreen updates in the same reading queue.
 if (!capture && !replayOnly) {
@@ -509,12 +557,13 @@ if (!capture && !replayOnly) {
           const details = await page.eval<{ text: string; label: string; size: number[]; count: number; blocked: boolean; dim: boolean; draft: boolean; fits: boolean; moving: boolean }>(`(() => {
             const c=document.querySelector("[data-effect-caption]"), a=c.querySelector("canvas"), r=c.getBoundingClientRect()
             const b=a.getBoundingClientRect()
-            const overlaps=[...document.querySelectorAll(".ib-page :is(button, input, textarea, select, summary, :focus), .mn-phonebar")].some(el=>{
+            const overlap=[...document.querySelectorAll(".ib-page :is(button, input, textarea, select, summary, :focus), .mn-phonebar")].find(el=>{
               const f=el.getBoundingClientRect()
               return f.width && f.height && r.top<f.bottom && r.bottom>f.top && r.left<f.right && r.right>f.left
             })
             return { text:c.innerText,label:c.querySelector("strong")?.innerText,size:[b.width,b.height],count:document.querySelectorAll("[data-effect-caption]").length,
-              blocked:getComputedStyle(a).pointerEvents!=="none" || overlaps,
+              blocked:getComputedStyle(a).pointerEvents!=="none" || !!overlap,
+              bounds:r.toJSON(), overlap:overlap && [overlap.tagName,overlap.className,overlap.getBoundingClientRect().toJSON()],
               dim:!!document.querySelector(".effect-scene") || getComputedStyle(document.querySelector(".ib-page")).opacity!=="1",
               draft:document.activeElement===editor && editor.value==="keep this draft" && editor.selectionStart===5 && editor.selectionEnd===9,
               fits:r.left>=0 && r.top>=0 && r.right<=innerWidth && r.bottom<=visualViewport.height && c.scrollWidth<=c.clientWidth,
@@ -525,7 +574,8 @@ if (!capture && !replayOnly) {
           assert.equal(details.label, name === "back" ? "Working" : MOMENT_INFO[name].label)
           assert.equal(await page.eval('document.querySelectorAll("[data-effect-caption] strong").length'), 1)
           assert.ok(details.size[0]! >= 120 && details.size[1]! >= 60)
-          assert.ok(details.draft && details.fits && !details.dim && !details.blocked)
+          assert.ok(details.draft && details.fits && !details.dim && !details.blocked,
+            width + " " + name + " q" + id + " " + JSON.stringify(details))
           assert.ok(details.text.includes(title) && details.text.includes("#"+id))
           assert.deepEqual(await page.eval(layout), initial)
           if (shots) await page.shot(shots + "/" + width + "-" + name + "-" + id + ".png")
@@ -555,6 +605,35 @@ if (!capture && !replayOnly) {
         if (mobile) await page.tap(point)
         else for (const type of ["mousePressed","mouseReleased"]) await page.cdp("Input.dispatchMouseEvent", { type, x: point[0], y: point[1], button: "left", clickCount: 1 })
         await page.waitFor('choice.getAttribute("aria-pressed")==="true"')
+        // The choice button took focus. Resume editing and select "my" before leaving.
+        await page.eval('editor.focus(); editor.setSelectionRange(5, 7)')
+        assert(await page.eval('document.activeElement === editor && editor.selectionStart === 5 && editor.selectionEnd === 7'))
+        // Second return on the active answer card: multiple hidden transitions keep
+        // one current result and leave draft, focus, selection and open decision intact.
+        await page.eval('Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false}); dispatchEvent(new Event("blur"))')
+        const openIdsBefore = ((live.get("quest", "q51") as Quest).questions ?? []).map(q => q.id)
+        live.change("quest", "q51", { state: "judging" })
+        live.change("quest", "q51", { state: "working" })
+        await Bun.sleep(250)
+        assert(await page.eval('!document.querySelector(".effect-scene, [data-effect-caption]")'))
+        await page.eval('delete document.hasFocus; dispatchEvent(new Event("focus"))')
+        await Bun.sleep(410)
+        const activeReturnState = await page.eval<{
+          draft: string; focused: boolean; start: number | null; end: number | null; captions: number; scene: boolean
+        }>(`({
+          draft: editor.value,
+          focused: document.activeElement === editor,
+          start: editor.selectionStart,
+          end: editor.selectionEnd,
+          captions: document.querySelectorAll("[data-effect-caption]").length,
+          scene: !!document.querySelector(".effect-scene"),
+        })`)
+        console.log(width, "active-answer-return", JSON.stringify({ ...activeReturnState, openIdsBefore }))
+        assert.ok(activeReturnState.focused && activeReturnState.draft === "keep my draft" && !activeReturnState.scene)
+        assert.deepEqual([activeReturnState.start, activeReturnState.end], [5, 7])
+        assert(await page.eval('editor.closest(".ib-item").querySelector(".gask-choice").getAttribute("aria-pressed") === "true"'))
+        assert.deepEqual(((live.get("quest", "q51") as Quest).questions ?? []).map(q => q.id), openIdsBefore)
+        if (shots) await page.shot(shots + "/" + width + "-active-answer-return.png")
         await page.eval('dispatchEvent(new StorageEvent("storage",{key:"effects",newValue:JSON.stringify({strength:"none",offered:true})}))')
         assert(await page.eval('!document.querySelector("[data-effect-caption]")'))
     } finally { await live.close() }

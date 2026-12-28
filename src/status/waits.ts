@@ -1,6 +1,7 @@
 /**
  * Plain wait, paused, and queue-position sentences for quest status.
  */
+import { RECOVERY_REVIEW_WAIT } from "../recovery-hold.ts"
 import { can } from "../rights.ts"
 import type { Quest, QuestState, WaitCause } from "../types.ts"
 import {
@@ -278,6 +279,7 @@ export function roomWaitNow(q: Quest, stage: "posted" | "planning" | "working" |
       rentOn: true,
     })
   }
+  if (RECOVERY_REVIEW_WAIT.test(q.why ?? "")) return q.why!
   if (plainRoom(q.why)) return q.why
   if (/no server answers/i.test(q.why ?? "")) return "No server answers right now."
   return waitByCause.room[stage]
@@ -294,6 +296,7 @@ export function nextAfterJudge(opts: SayOpts, guest?: boolean): string {
 
 export function ownerWaitYou(q: Quest): string {
   const w = oneLine(q.why ?? "").toLowerCase()
+  if (RECOVERY_REVIEW_WAIT.test(q.why ?? "")) return "Review the recovery records before retrying this task."
   if (w.includes("no model is chosen")) return "Choose a model in workspace settings so work can continue."
   if (w.includes("allows no server")) return "Allow an active server in workspace settings so work can continue."
   if (w.includes("disk is full")) return "Free some disk space on a server so work can continue."
@@ -315,6 +318,7 @@ export function ownerWaitNext(q: Quest, opts: SayOpts): string {
 }
 
 export function ownerWaitNow(q: Quest): string {
+  if (RECOVERY_REVIEW_WAIT.test(q.why ?? "")) return q.why!
   if (q.small && (q.state === "posted" || q.state === "planning")) return smallPostedWait.owner
   if (q.state === "posted") return waitByCause.owner.posted
   if (q.state === "planning") return waitByCause.owner.planning

@@ -2,9 +2,9 @@
   display: grid;
   gap: var(--space-3);
   padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--panel-2, var(--bg-soft, #141418));
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  border-radius: var(--round);
+  background: var(--plate);
+  border: 1px solid var(--seam);
 }
 
 .gb-priority-todos,
@@ -27,41 +27,27 @@
 .gb-priority-quests h2 {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--space-1) + var(--space-half));
   margin: 0;
-  font-size: var(--size-3, 14px);
+  font-size: var(--size-3);
   font-weight: 700;
-  color: var(--ink);
+  color: var(--text);
   min-width: 0;
 }
 
 .gb-priority-todos h2 small {
   color: var(--dim);
-  font-size: var(--size-1, 12px);
+  font-size: var(--size-1);
   font-weight: 600;
 }
 
 .gb-priority-scope {
   margin: 0;
-  font-size: var(--size-1, 12px);
+  font-size: var(--size-1);
   color: var(--dim);
   line-height: 1.35;
 }
 
-.gb-priority-todos form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-2);
-  align-items: end;
-}
-
-.gb-priority-todos input {
-  width: 100%;
-  min-height: 44px;
-  font-size: 16px;
-}
-
-.gb-priority-todos form .gk-btn,
 .gb-priority-todos header .gk-btn,
 .gb-priority-quests header .gk-btn {
   min-height: 44px;
@@ -70,7 +56,7 @@
 
 .gb-priority-todos ul {
   display: grid;
-  gap: 6px;
+  gap: calc(var(--space-1) + var(--space-half));
   margin: 0;
   padding: 0;
   list-style: none;
@@ -81,33 +67,27 @@
   align-items: center;
   gap: var(--space-2);
   min-height: 44px;
-  padding: 4px 6px;
-  border-radius: var(--radius-sm, 8px);
-  background: rgba(255, 255, 255, 0.03);
+  padding: var(--space-1) calc(var(--space-1) + var(--space-half));
+  border-radius: var(--round);
+  background: var(--plate-2);
 }
 
 .gb-priority-todos li > span {
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
   min-width: 0;
   overflow-wrap: anywhere;
-  font-size: var(--size-2, 13px);
-  color: var(--ink);
+  font-size: var(--size-2);
+  color: var(--text);
 }
 
 .gb-priority-todos li > span small {
-  font-size: var(--size-1, 12px);
+  font-size: var(--size-1);
   color: var(--dim);
 }
 
 .gb-priority-todos li[data-due="true"] > span small {
-  color: var(--gold, var(--you, #e6b84c));
-}
-
-.gb-priority-check {
-  min-width: 44px;
-  min-height: 44px;
-  flex: none;
+  color: var(--blood-bright);
 }
 
 .gb-priority-quest-list {
@@ -135,38 +115,38 @@
 .gb-priority-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: var(--size-1, 12px);
+  gap: var(--space-2);
+  font-size: var(--size-1);
   color: var(--dim);
   min-width: 0;
 }
 
 .gb-priority-meta b {
-  color: var(--silver, var(--ink));
+  color: var(--silver);
 }
 
 .gb-priority-meta strong {
   margin-left: auto;
-  color: var(--ink);
+  color: var(--text);
 }
 
 .gb-priority-disclosure {
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
-  background: var(--panel-2, var(--bg-soft, #141418));
+  border-radius: var(--round);
+  border: 1px solid var(--seam);
+  background: var(--plate);
 }
 
 .gb-priority-disclosure > summary {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: 44px;
   padding: 0 var(--space-3);
   cursor: pointer;
   list-style: none;
   font-weight: 600;
-  font-size: var(--size-2, 13px);
-  color: var(--ink);
+  font-size: var(--size-2);
+  color: var(--text);
 }
 
 .gb-priority-disclosure > summary::-webkit-details-marker {
@@ -181,7 +161,7 @@
 
 .gb-priority-disclosure[open] > .gb-priorities {
   border: 0;
-  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  border-top: 1px solid var(--seam);
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }

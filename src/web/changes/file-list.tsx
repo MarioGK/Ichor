@@ -1,8 +1,9 @@
 /**
  * Main body layout for ChangesView: phone drawer / wide sidebar file tree plus the list of FileCards.
  */
-import type { MutableRefObject } from "react"
+import { useCallback, useLayoutEffect, useRef, type MutableRefObject } from "react"
 import { ChangeCount, type LoadDiffFiles, type SelectedLineRange } from "../diff-lazy.tsx"
+import { cancelControlMotion, controlMotion } from "../effects/control-motion.ts"
 import { Button } from "../game/kit.tsx"
 import { FileCard } from "./file-card.tsx"
 import { SmallIcon } from "./parts.tsx"
@@ -111,6 +112,33 @@ export function ChangesBody({
   getWholeLoader,
   onLineSelectionEnd,
 }: ChangesBodyProps) {
+  const drawerRef = useRef<HTMLDivElement>(null)
+  const drawerExitedRef = useRef(false)
+  const captureDrawerExit = useCallback(() => {
+    const el = drawerRef.current
+    if (!el || !el.isConnected || drawerExitedRef.current) return
+    drawerExitedRef.current = true
+    controlMotion(el, "exit", "drawer")
+  }, [])
+
+  useLayoutEffect(() => {
+    if (isWideTree || !treeOpenPhone) return
+    const el = drawerRef.current
+    if (!el) return
+    drawerExitedRef.current = false
+    cancelControlMotion(el)
+    const stop = controlMotion(el, "enter", "drawer")
+    return () => {
+      captureDrawerExit()
+      stop()
+    }
+  }, [isWideTree, treeOpenPhone, captureDrawerExit])
+
+  const handleOpenFile = useCallback((file: ChangeFile) => {
+    if (!isWideTree && treeOpenPhone) captureDrawerExit()
+    onOpenFile(file)
+  }, [isWideTree, treeOpenPhone, captureDrawerExit, onOpenFile])
+
   const treeNode = (
     <FileTree
       fileFindId={fileFindId}
@@ -121,7 +149,7 @@ export function ChangesBody({
       visibleCount={visibleFiles.length}
       treeRows={treeRows}
       activePath={matchedTargetFile?.path}
-      onOpenFile={onOpenFile}
+      onOpenFile={handleOpenFile}
     />
   )
 
@@ -133,13 +161,20 @@ export function ChangesBody({
             type="button"
             className="chg-tree-toggle"
             aria-expanded={treeOpenPhone}
-            onClick={onToggleTreePhone}
+            onClick={() => {
+              if (treeOpenPhone) captureDrawerExit()
+              onToggleTreePhone()
+            }}
           >
             <SmallIcon kind="chev" />
             <span>Files ({visibleFiles.length})</span>
             <ChangeCount added={summary.added} removed={summary.removed} />
           </button>
-          {treeOpenPhone && treeNode}
+          {treeOpenPhone && (
+            <div ref={drawerRef} className="chg-tree-drawer">
+              {treeNode}
+            </div>
+          )}
         </section>
       )}
 

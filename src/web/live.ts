@@ -1,5 +1,6 @@
 /** The documents of the server, live. */
 import { createStore } from "zustand"
+import type { WatchView } from "../quest-watch.ts"
 import { activeAnswer } from "./answer-session.ts"
 import { answerView } from "./answer-view.ts"
 import { useShallow } from "zustand/react/shallow"
@@ -8,10 +9,14 @@ import type { AgentJoinEntry } from "../agents.ts"
 import type { CommitEntry, HomeFile, HomeStatus, ReadResult, SaveResult } from "../home.ts"
 import type { Hit } from "../search.ts"
 import type { SkillsView } from "../skills.ts"
+import { confirmGodPicks } from "./god-picks.ts"
 import { canAnswerQuest, openGodQuestion, questionVersion } from "./decisions.ts"
 import { isOwner } from "../rights.ts"
 import { hide } from "../secret.ts"
-import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
+import type { Change, Docs, Kind, Leader, Media, Message, Project, Quest, Task, Tavern, User } from "../types.ts"
+import { setServerEtaModel, setServerEtaModels } from "../eta/forecast.ts"
+import { deserializeEtaModel, type WireEtaModel } from "../eta/wire.ts"
+import { isFinishedQuest, questFinishedAt } from "../quest-window.ts"
 import { leaderMoments, questMoments, taskMoments } from "./effects/happened.ts"
 import type { MomentDetail } from "./effects/types.ts"
 import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
@@ -19,6 +24,7 @@ import type { MemberQuota, OwnerLine } from "../quota-member.ts"
 import type { OwnUse } from "../own-use.ts"
 import { endSaying, forgetSaying, replaces, sayingKeys, stillSaying, takePiece, type Piece } from "./saying.ts"
 import { connect, type Outage } from "./connection.ts"
+import { changeTimeoutMs } from "./rtt.ts"
 import { chatMark } from "./seen.ts"
 
 export { useShallow }
@@ -44,6 +50,8 @@ export type State = All & {
   update: boolean
   /** Workspaces that have no older messages than the ones here. */
   first: Record<string, boolean>
+  /** Unloaded older finished quests remaining per workspace. */
+  moreQuests?: Record<string, number>
   /** Oldest timestamp reached without gaps, independent of pending messages. */
   historyStart?: Record<string, number>
   version: string
@@ -64,13 +72,15 @@ export type LiveStore = State & {
 }
 export type LiveHello = {
   reconnect: boolean
+  userId?: string
   feast: number | undefined
   delivered: Quest[]
   newlyDelivered: Quest[]
+  previous?: ReadonlyMap<string, Quest>
 }
 
 export type Found = { ask: number; hits: Hit[] }
-export type OlderReply = { key: string; to?: string; since?: number; count: number; lost?: boolean }
+export type OlderReply = { token?: symbol; key: string; to?: string; since?: number; count: number; lost?: boolean }
 export type FolderReply = {
   localFile?: import("../local-files.ts").LocalResult
   ask?: number
@@ -86,6 +96,7 @@ export type FolderReply = {
 export type SkillTextFile = { path: string; text: string; was?: string; binary?: boolean }
 export type SkillText = { name: string; hash: string; files: SkillTextFile[] }
 export type SkillsReply = {
+  skillGateway?: import("../skill-gateway.ts").GatewayReport
   skills?: SkillsView
   skillText?: SkillText | null
   name?: string
@@ -98,8 +109,9 @@ export type AgentReply = { agentCode?: AgentCode; agents?: AgentJoinEntry[] }
 /** Only the fields that changed. */
 type Part = { kind: Kind; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
-type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
-type Incoming = { brainstorm: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; wrong?: string; again?: boolean } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
+type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; moreQuests?: Record<string, number>; etaModels?: Record<string, WireEtaModel>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
+type OlderQuestsPayload = { project?: string; id?: string; quests: Quest[]; tasks: Task[]; tavern: Tavern[]; media: Media[]; remainingByProject: Record<string, number> }
+type Incoming = { brainstorm: { ticket: string; output: string } } | { skillDraft: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | { retryPreview: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; watch?: WatchView; wrong?: string; again?: boolean; output?: string } | { wrong: string; id?: string; ask?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[]; media?: Media[]; ask?: string } | { olderQuests: OlderQuestsPayload } | { etaModel: { project: string; model: WireEtaModel } } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, schedule: true, todo: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -108,11 +120,24 @@ const lists = () => Object.fromEntries(names.map(k => [k, [...maps[k].values()]]
 
 const EMPTY_TASKS: Task[] = []
 const dirtyTaskQuests = new Set<string>()
+const questFrontier = new Map<string, { at: number; id: string }>()
 let rebuildAllTaskQuests = false
 let leaderMapDirty = false
 let projectMapDirty = false
 
-const initialState: State = { ...lists(), state: "opening", seen: false, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, version: "", hellos: 0 }
+function recordFrontier(quests: Iterable<Quest>, reset: boolean) {
+  if (reset) questFrontier.clear()
+  for (const q of quests) {
+    if (!isFinishedQuest(q)) continue
+    const at = questFinishedAt(q)
+    const cur = questFrontier.get(q.project)
+    if (!cur || at < cur.at || (at === cur.at && q.id.localeCompare(cur.id) < 0)) {
+      questFrontier.set(q.project, { at, id: q.id })
+    }
+  }
+}
+
+const initialState: State = { ...lists(), state: "opening", seen: false, wrong: "", note: "", speech: false, here: {}, update: false, first: {}, moreQuests: {}, version: "", hellos: 0 }
 export const useLiveStore = answerView(createStore<LiveStore>((_set, get, api) => {
   // Ichor is client-rendered only; let static-markup tests read the live store state.
   api.getInitialState = get
@@ -163,6 +188,13 @@ export const onMark = (chatKey: string, f: (mark: number | undefined) => void) =
   })
 export const useMark = (chatKey: string): number | undefined => useLiveStore(s => s.marks.get(chatKey))
 export const useOwn = () => useLiveStore(s => s.ownUse)
+export const useMoreQuests = (projectId?: string) => useLiveStore(s => {
+  const mq = s.moreQuests ?? {}
+  if (projectId) return mq[projectId] ?? 0
+  let total = 0
+  for (const n of Object.values(mq)) total += n
+  return total
+})
 
 // Many changes in one moment render once.
 const dirty = new Set<Kind>()
@@ -219,6 +251,7 @@ function flush() {
   if (projectMapDirty) { projectMapDirty = false; projectById = new Map(maps.project); projectChanged = true }
   dirty.clear(); pending = {}
   const next: State = { ...cur.snap, ...patch }
+  if (patch.message && next.state === "open") confirmGodPicks(next.me, maps.project, maps.message)
   useLiveStore.setState({
     ...patch,
     snap: next,
@@ -302,21 +335,36 @@ function update() {
 /** Up to where this page has heard everything. */
 let mark = ""
 let ws: WebSocket | undefined, version = ""
-type AskedOlder = { key: string; before?: number; to?: string; since?: number }
+type AskedOlder = { ask: string; token?: symbol; key: string; before?: number; to?: string; since?: number; timer?: ReturnType<typeof setTimeout> }
+let olderSeq = 0
 let asked: AskedOlder[] = []
+function emitLostOlder(req: AskedOlder) {
+  if (req.timer) clearTimeout(req.timer)
+  emitOlder({
+    key: req.key, ...(req.token && { token: req.token }),
+    ...(req.to !== undefined ? { to: req.to } : {}),
+    ...(req.since !== undefined ? { since: req.since } : {}),
+    count: 0,
+    lost: true,
+  })
+}
+function takeAsked(askId?: string): AskedOlder | undefined {
+  if (typeof askId === "string" && askId) {
+    const idx = asked.findIndex(r => r.ask === askId)
+    if (idx === -1) return undefined
+    const [req] = asked.splice(idx, 1)
+    if (req?.timer) clearTimeout(req.timer)
+    return req
+  }
+  const req = asked.shift()
+  if (req?.timer) clearTimeout(req.timer)
+  return req
+}
 function dropAsked() {
   if (!asked.length) return
   const dropped = asked
   asked = []
-  for (const req of dropped) {
-    emitOlder({
-      key: req.key,
-      ...(req.to !== undefined ? { to: req.to } : {}),
-      ...(req.since !== undefined ? { since: req.since } : {}),
-      count: 0,
-      lost: true,
-    })
-  }
+  for (const req of dropped) emitLostOlder(req)
 }
 let clear: ReturnType<typeof setTimeout> | undefined
 let clearNote: ReturnType<typeof setTimeout> | undefined
@@ -398,9 +446,19 @@ function take(m: Incoming, ready?: () => void) {
       ? m.skillsWaiting
       : m.more ? (pending.skillsWaiting ?? cur.skillsWaiting) : undefined
     ready?.()
+    if (!m.more) {
+      recordFrontier(maps.quest.values(), true)
+      if (m.etaModels) {
+        const models: Record<string, ReturnType<typeof deserializeEtaModel>> = {}
+        for (const [pid, wire] of Object.entries(m.etaModels)) models[pid] = deserializeEtaModel(wire)
+        setServerEtaModels(models)
+      } else {
+        setServerEtaModels(undefined)
+      }
+    }
     set({
       state: "open", outage: undefined, seen: true, me: liveMe, store: m.store, home: m.home, skillsWaiting, speech: !!m.speech,
-      ...(!m.more && { first: {}, historyStart: historyStart(maps.message.values()) }),
+      ...(!m.more && { first: {}, moreQuests: m.moreQuests ?? {}, historyStart: historyStart(maps.message.values()) }),
       here: {}, hellos: (pending.hellos ?? cur.hellos) + 1,
     })
     onOutboxHello(liveMe?.id)
@@ -412,22 +470,30 @@ function take(m: Incoming, ready?: () => void) {
           return prev !== undefined && prev.state !== "delivered"
         })
       : []
-    emitHello({ reconnect, feast: currentFeast(), delivered, newlyDelivered })
+    emitHello({ reconnect, userId: liveMe?.id, feast: currentFeast(), delivered, newlyDelivered, previous: reconnect ? oldQuests : undefined })
   } else if ("rentConsole" in m) {
     answers.get(m.rentConsole.ticket)?.({ ok: true, output: m.rentConsole.output })
   } else if ("brainstorm" in m) {
     answers.get(m.brainstorm.ticket)?.({ ok: true, output: m.brainstorm.output })
+  } else if ("skillDraft" in m) {
+    answers.get(m.skillDraft.ticket)?.({ ok: true, output: m.skillDraft.output })
+  } else if ("retryPreview" in m) {
+    answers.get(m.retryPreview.ticket)?.({ ok: true, output: m.retryPreview.output })
   } else if ("ack" in m) {
-    const { ack, wrong, again } = m
+    const { ack, wrong, again, output } = m
     // The change itself came just before, and shows after 4 ms. Its answer comes after that.
-    setTimeout(() => answers.get(ack)?.(wrong === undefined ? { ok: true } : { ok: false, why: wrong, offline: again }), 12)
+    setTimeout(() => answers.get(ack)?.(wrong === undefined ? { ok: true, ...(m.watch && { watch: m.watch }), ...(output !== undefined && { output }) } : { ok: false, why: wrong, offline: again }), 12)
   } else if ("got" in m) {
     // The message itself came just before. It is drawn first, so that nothing blinks.
     if (due) { clearTimeout(due); flush() }
     onGot(m.got)
   } else if ("wrong" in m) {
     if (m.id) onRefused(m.id, m.wrong, !!m.again)
-    else wrong(m.wrong)
+    else if (m.ask) {
+      const req = takeAsked(m.ask)
+      if (req) emitLostOlder(req)
+      wrong(m.wrong)
+    } else wrong(m.wrong)
   } else if ("here" in m) set({ here: { ...(pending.here ?? cur.here), [m.here.project]: { users: m.here.users, typing: m.here.typing } } })
   else if ("store" in m) set({ store: m.store })
   else if ("role" in m) {
@@ -438,16 +504,49 @@ function take(m: Incoming, ready?: () => void) {
     const reply = m as FolderReply
     if (reply.home) set({ home: reply.home })
     emitFolder(reply)
-  } else if ("skills" in m || "skillText" in m || "skillTaken" in m || "skillsRev" in m || "skillsWaiting" in m) {
+  } else if ("skillGateway" in m || "skills" in m || "skillText" in m || "skillTaken" in m || "skillsRev" in m || "skillsWaiting" in m) {
     const reply = m as SkillsReply
     if (typeof reply.skillsWaiting === "number") set({ skillsWaiting: reply.skillsWaiting })
     else if (reply.skills) set({ skillsWaiting: reply.skills.state === "off" ? 0 : reply.skills.skills.filter(s => !!s.waiting).length })
     emitSkills(reply)
   } else if ("agentCode" in m || "agents" in m) emitAgent(m as AgentReply)
-  else if ("older" in m) {
+  else if ("etaModel" in m) {
+    setServerEtaModel(m.etaModel.project, deserializeEtaModel(m.etaModel.model))
+    dirty.add("quest")
+    set({})
+  } else if ("olderQuests" in m) {
+    const { project, id: singleId, quests, tasks, tavern, media, remainingByProject } = m.olderQuests
+    for (const q of quests) maps.quest.set(q.id, q)
+    for (const t of tasks) { maps.task.set(t.id, t); dirtyTaskQuests.add(t.quest) }
+    for (const n of tavern) maps.tavern.set(n.id, n)
+    for (const f of media) maps.media.set(f.id, f)
+    if (quests.length) dirty.add("quest")
+    if (tasks.length) dirty.add("task")
+    if (tavern.length) dirty.add("tavern")
+    if (media.length) dirty.add("media")
+    if (!singleId) {
+      recordFrontier(quests, false)
+      const prev = pending.moreQuests ?? cur.moreQuests ?? {}
+      const next = project ? { ...prev } : {}
+      if (project) {
+        const rem = remainingByProject[project] ?? 0
+        if (rem > 0) next[project] = rem
+        else delete next[project]
+      } else {
+        for (const [pid, rem] of Object.entries(remainingByProject)) if (rem > 0) next[pid] = rem
+      }
+      set({ moreQuests: next })
+    } else if (quests.length || tasks.length || tavern.length || media.length) {
+      set({})
+    }
+  } else if ("older" in m) {
     for (const x of m.older) maps.message.set(x.id, x)
     dirty.add("message")
-    const req = asked.shift()
+    if (m.media?.length) {
+      for (const f of m.media) maps.media.set(f.id, f)
+      dirty.add("media")
+    }
+    const req = takeAsked(m.ask)
     if (req && req.to === undefined && req.since === undefined && !m.older.length) {
       set({ first: { ...(pending.first ?? cur.first), [req.key]: true } })
     } else if (req && m.older.length) {
@@ -457,11 +556,16 @@ function take(m: Incoming, ready?: () => void) {
       const gap = (req.before !== undefined && req.before < start && Number.isFinite(start))
         || (req.to && m.older.length === REACH_MAX && m.older.at(-1)!.at < start)
       const at = m.older[0]!.at
+      // A short since page includes context before the first hit. If even
+      // that context is newer than since, all earlier history is exhausted.
+      if (!gap && req.token && req.since !== undefined && !req.to && m.older.length < REACH_MAX && at > req.since) {
+        set({ first: { ...(pending.first ?? cur.first), [req.key]: true } })
+      }
       set(!gap && at < start ? { historyStart: { ...starts, [req.key]: at } } : {})
     } else set({})
     if (req) {
       emitOlder({
-        key: req.key,
+        key: req.key, ...(req.token && { token: req.token }),
         ...(req.to !== undefined ? { to: req.to } : {}),
         ...(req.since !== undefined ? { since: req.since } : {}),
         count: m.older.length,
@@ -507,7 +611,9 @@ function take(m: Incoming, ready?: () => void) {
         refreshMarks()
       }
       if (greeted) {
-        const moments = m.kind === "quest" ? questMoments(old as Quest | undefined, m.doc, maps.quest.values(), m.doc.hero ? maps.leader.get(m.doc.hero)?.name : undefined)
+        const moments = m.kind === "quest" ? questMoments(old as Quest | undefined, m.doc, maps.quest.values(), m.doc.hero ? maps.leader.get(m.doc.hero)?.name : undefined,
+          (old as Quest | undefined)?.state !== m.doc.state ? [...maps.task.values()].filter(t => t.quest === m.doc.id) : undefined,
+          maps.project.get(m.doc.project)?.live)
           : m.kind === "task" ? taskMoments(old as Task | undefined, m.doc, maps.quest.get(m.doc.quest), [...maps.task.values()].filter(t => t.quest === m.doc.quest))
           : m.kind === "leader" ? leaderMoments(old as Leader | undefined, m.doc) : []
         for (const x of moments) emitMoment(x)
@@ -539,8 +645,10 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
         liveMe = undefined
         forgetSaying()
         for (const k of names) { maps[k].clear(); dirty.add(k) }
+        questFrontier.clear()
+        setServerEtaModels(undefined)
         rebuildAllTaskQuests = leaderMapDirty = projectMapDirty = true
-        set({ seen: false, me: undefined, here: {}, home: undefined, first: {}, historyStart: {}, wrong: "", note: "", skillsWaiting: undefined, store: undefined })
+        set({ seen: false, me: undefined, here: {}, home: undefined, first: {}, moreQuests: {}, historyStart: {}, wrong: "", note: "", skillsWaiting: undefined, store: undefined })
         useLiveStore.setState({ marks: new Map(), ownUse: undefined })
       }
       set({ state, outage })
@@ -548,8 +656,31 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
   })
 }
 
+/** Loads the next batch (or all remaining) older finished quests on demand. */
+export async function loadOlderQuests(opts: { project?: string; limit?: number; all?: boolean } = {}): Promise<Answer> {
+  if (opts.project) {
+    const frontier = questFrontier.get(opts.project)
+    return change("quests.older", {
+      project: opts.project,
+      ...(frontier && { before: frontier.at, beforeId: frontier.id }),
+      ...(opts.limit !== undefined && { limit: opts.limit }),
+      ...(opts.all && { all: true }),
+    }, 15_000)
+  }
+  const more = useLiveStore.getState().moreQuests ?? {}
+  const projects = Object.entries(more).filter(([, n]) => n > 0).map(([pid]) => pid)
+  if (!projects.length) return { ok: true }
+  const results = await Promise.all(projects.map(project => loadOlderQuests({ project, limit: opts.limit, all: opts.all })))
+  return results.find(r => !r.ok) ?? { ok: true }
+}
+
+/** Loads a single older finished quest (and its tasks/tavern/media) on demand when opened by link. */
+export function loadQuestById(id: string, project?: string): Promise<Answer> {
+  return change("quests.older", { id, ...(project && { project }) }, 10_000)
+}
+
 const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add", "brainstorm"])
-const QUIET_ORDERS = new Set(["typing", "look", "push.look", "search", "home.list", "home.read", "home.history", "home.refresh", "skills.list", "skills.text", "agent.list"])
+const QUIET_ORDERS = new Set(["typing", "look", "push.look", "search", "quests.older", "home.list", "home.read", "home.history", "home.refresh", "skills.list", "skills.text", "skills.gateway", "agent.list", "watch.servers"])
 
 /** Takes keys out of what goes to a God or a leader, and says so. */
 function clean(name: string, x: object) {
@@ -561,8 +692,18 @@ function clean(name: string, x: object) {
   return { ...body, [field]: text }
 }
 
-/** Sends an order. False when there is no connection, so that the caller keeps what was written. */
-export function order(name: string, x: object = {}) {
+type RetryPreviewIntercept = {
+  order: (x: object) => boolean
+  change: (x: object, ms: number) => Promise<Answer>
+}
+let retryPreviewIntercept: RetryPreviewIntercept | undefined
+export function registerRetryPreview(handler: RetryPreviewIntercept | undefined) {
+  retryPreviewIntercept = handler
+}
+const isRetryQuestOrder = (name: string, x: object) => name === "quest" && (x as { what?: unknown }).what === "again"
+
+// Local correlation only. Retain FIFO identity even after a caller times out.
+function sendOrder(name: string, x: object = {}, token?: symbol) {
   const action = x as { id?: string; what?: string; quest?: string; question?: string }
   if (name === "answer") {
     const quest = maps.quest.get(action.quest ?? "")
@@ -578,35 +719,101 @@ export function order(name: string, x: object = {}) {
   if (ws?.readyState !== 1) { if (!quiet) wrong("Ichor is not connected right now. Nothing was sent."); return false }
   if (!quiet) wrong("")
   const body = clean(name, x)
-  ws.send(JSON.stringify({ order: name, ...body }))
-  if (name === "older") {
+  const askId = name === "older" ? `o${++olderSeq}` : undefined
+  try {
+    ws.send(JSON.stringify({ order: name, ...body, ...(askId ? { ask: askId } : {}) }))
+  } catch {
+    if (!quiet) wrong("Ichor is not connected right now. Nothing was sent.")
+    return false
+  }
+  if (name === "older" && askId) {
     const o = body as { project?: string; before?: number; to?: string; since?: number; questChat?: string }
     const key = typeof o.questChat === "string" && o.questChat ? `${o.project ?? ""}\0${o.questChat}` : (o.project ?? "")
+    const timer = setTimeout(() => {
+      const req = takeAsked(askId)
+      if (req) emitLostOlder(req)
+    }, changeTimeoutMs(30_000))
+    if (typeof timer === "object") (timer as { unref?: () => void }).unref?.()
     asked.push({
-      key,
+      ask: askId,
+      key, token,
       before: o.before,
       ...(typeof o.to === "string" && o.to ? { to: o.to } : {}),
       ...(typeof o.since === "number" && Number.isFinite(o.since) ? { since: o.since } : {}),
+      timer,
     })
   }
   return true
 }
 
+/** Sends an order. False when there is no connection or when a retry waits for preview confirmation. */
+export function order(name: string, x: object = {}, token?: symbol) {
+  if (isRetryQuestOrder(name, x)) {
+    if (ws?.readyState !== 1) { wrong("Ichor is not connected right now. Nothing was sent."); return false }
+    wrong("")
+    return retryPreviewIntercept ? retryPreviewIntercept.order(x) : false
+  }
+  return sendOrder(name, x, token)
+}
+
 /** What came of a change. `offline`: no answer, so it may have arrived or not, and sending the same again is safe. */
-export type Answer = { ok: true; output?: string } | { ok: false; why: string; offline?: boolean }
+export type Answer = { ok: true; output?: string; watch?: WatchView } | { ok: false; why: string; offline?: boolean; cancelled?: boolean }
 const answers = new Map<string, (a: Answer) => void>()
 let acks = 0
 const unanswered = () => { for (const f of [...answers.values()]) f({ ok: false, why: "No connection.", offline: true }) }
 
-/** Sends an order and waits for what Ichor says to it. A refusal is told only here, not in the general notice. */
-export function change(name: string, x: object = {}, ms = 8_000): Promise<Answer> {
+function sendChange(name: string, x: object = {}, ms = 8_000): Promise<Answer> {
   const socket = ws
   if (socket?.readyState !== 1) return Promise.resolve({ ok: false, why: "No connection.", offline: true })
   const ack = `c${++acks}`
+  const timeoutMs = changeTimeoutMs(ms)
   return new Promise(done => {
     const end = (a: Answer) => { clearTimeout(late); answers.delete(ack); done(a) }
-    const late = setTimeout(() => end({ ok: false, why: "Ichor does not answer.", offline: true }), ms)
+    const late = setTimeout(() => end({ ok: false, why: "Ichor does not answer.", offline: true }), timeoutMs)
     answers.set(ack, end)
-    socket.send(JSON.stringify({ ...clean(name, x), ...((name === "rent.console" || name === "brainstorm") && { ticket: ack }), order: name, ack }))
+    try {
+      socket.send(JSON.stringify({ ...clean(name, x), ...((name === "rent.console" || name === "brainstorm" || name === "quest.retryPreview" || name === "skills.draft") && { ticket: ack }), order: name, ack }))
+    } catch {
+      end({ ok: false, why: "No connection.", offline: true })
+    }
   })
 }
+
+/** Sends an order and waits for what Ichor says to it. A refusal is told only here, not in the general notice. */
+export function change(name: string, x: object = {}, ms = 8_000): Promise<Answer> {
+  if (isRetryQuestOrder(name, x)) {
+    if (ws?.readyState !== 1) return Promise.resolve({ ok: false, why: "No connection.", offline: true })
+    if (!retryPreviewIntercept) return Promise.resolve({ ok: false, why: "Retry preview is unavailable right now. Nothing was sent." })
+    return retryPreviewIntercept.change(x, ms)
+  }
+  return sendChange(name, x, ms)
+}
+
+/** Sends a quest retry order only after explicit confirmation in RetryPreviewHost. */
+export function confirmQuestRetryOrder(x: { id: string; what: "again"; confirmation: string; [key: string]: unknown }) {
+  if (x.what !== "again" || typeof x.confirmation !== "string" || !x.confirmation.trim()) return false
+  return sendOrder("quest", x)
+}
+
+/** Sends a quest retry change only after explicit confirmation in RetryPreviewHost. */
+export function confirmQuestRetryChange(
+  x: { id: string; what: "again"; confirmation: string; [key: string]: unknown },
+  ms = 8_000,
+): Promise<Answer> {
+  if (x.what !== "again" || typeof x.confirmation !== "string" || !x.confirmation.trim()) {
+    return Promise.resolve({ ok: false, why: "Review the retry preview before trying again." })
+  }
+  return sendChange("quest", x, ms)
+}
+
+// Keep the private sheet and its receipt adapter out of the initial page.
+export const subscribeAdmin: import("./game/admin-model.ts").AdminSubscribe = (listener, scope) => {
+  let gone = false, off: (() => void) | undefined
+  void import("./admin-channel.ts").then(channel => {
+    if (!gone) off = channel.subscribeAdmin(listener, scope)
+  })
+  return () => { gone = true; off?.() }
+}
+export const sendAdmin: import("./game/admin-model.ts").AdminSend = async action =>
+  (await import("./admin-channel.ts")).sendAdmin(action)
+export { subscribeAdminProgress, type AdminProgress } from "./admin-progress.ts"

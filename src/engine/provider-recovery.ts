@@ -1,6 +1,10 @@
 import { openQuestionForThread, unheard, unsentAnswerForThread } from "../ask.ts"
 import { canCarryWords, effectiveHeard } from "../ask-run.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
+import { overloaded } from "../model-capacity.ts"
+import { spent } from "../models.ts"
+import { limitModelOf } from "../small.ts"
+import { isRecoveryReviewWait } from "../recovery-hold.ts"
 import { confirmWrite, get, newId, save, taskForQuest } from "../store.ts"
 import { stepIsHeld } from "../stuck.ts"
 import { sleepingCopy } from "../worker-backup.ts"
@@ -12,9 +16,9 @@ import { record } from "./record.ts"
 import { over, sending } from "./threads.ts"
 import { taskWaits, updateQuestWait, wait } from "./waits.ts"
 import { blockedWait } from "./provider-wait.ts"
-import { reconcileWriter } from "./worker-ownership.ts"
+import { reconcileWriter, repairReceipt, type RecoveryClaim } from "./worker-ownership.ts"
 
-type Recovery = NonNullable<KeptTask["providerRecovery"]>
+type Recovery = RecoveryClaim
 const backoff = (attempts: number) => 15_000 * 2 ** Math.max(0, attempts - 1)
 const active = new Set<string>()
 
@@ -40,7 +44,7 @@ function store(t: KeptTask, providerRecovery: Recovery) {
   return save("task", { ...t, providerRecovery } as KeptTask) as KeptTask
 }
 
-export function quotaWait(p: Project, q: Kept, t: KeptTask, why: string, retryAt?: number, rolling = false) {
+export function quotaWait(p: Project, q: Kept, t: KeptTask, why: string, retryAt?: number, rolling = false, signal?: ProviderSignal) {
   if (!current(p, q, t) || !t.run) return
   const old = t.providerRecovery
   if (old && (old.stop || old.phase !== "waiting" || old.thread !== t.run.thread || old.started !== t.run.started))
@@ -49,10 +53,33 @@ export function quotaWait(p: Project, q: Kept, t: KeptTask, why: string, retryAt
     const deadline = new Date(retryAt).toISOString()
     if (!why.includes(deadline)) why += ` Retry at ${deadline}.`
   }
-  if (old?.thread === t.run.thread && old.phase === "waiting" && old.why === why && old.retryAt === retryAt && !!old.rolling === rolling)
-    return wait(q, why, t.id)
-  store(t, { attempts: old?.attempts ?? 0, phase: "waiting", why, retryAt, rolling, providerRetryAt: retryAt, providerWhy: why, thread: t.run.thread, started: t.run.started })
+  const now = Date.now()
+  // Stop pick() from dispatching concurrent quests into the same 429'd or exhausted model.
+  if (signal?.kind === "quota") {
+    const model = limitModelOf(t.run)
+    if (signal.failureClass === "usage_limit") {
+      spent(model, retryAt && retryAt > now ? `resets at ${new Date(retryAt).toISOString()}` : "You hit your usage limit.")
+    } else if (signal.reason === "HTTP 429") {
+      const hasReset = !!retryAt && retryAt > now && (!signal.retryDelayMs || Math.abs(retryAt - (signal.at + signal.retryDelayMs)) > 2_000)
+      if (hasReset) spent(model, `resets at ${new Date(retryAt).toISOString()}`)
+      else overloaded(model)
+    } else if (retryAt && retryAt > now) {
+      spent(model, `resets at ${new Date(retryAt).toISOString()}`)
+    }
+  }
+  const unchangedWait = old?.thread === t.run.thread && old.phase === "waiting" && old.why === why && old.retryAt === retryAt && !!old.rolling === rolling
+  if (!unchangedWait) {
+    store(t, { attempts: old?.attempts ?? 0, phase: "waiting", why, retryAt, rolling, providerRetryAt: retryAt, providerWhy: why, thread: t.run.thread, started: t.run.started })
+  }
+  const prevLast = fresh(q)?.events?.at(-1)
   wait(q, why, t.id)
+  const latest = fresh(q)
+  const last = latest?.events?.at(-1)
+  if (latest && last && last !== prevLast && last.what === "waits" && (!last.model || !last.server)) {
+    const events = [...(latest.events ?? [])]
+    events[events.length - 1] = { ...last, model: t.run.model, server: t.run.server }
+    save("quest", { ...latest, events })
+  }
 }
 
 /** The task snapshot is the in-process compare-and-set. Only a confirmed claim
@@ -63,7 +90,15 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
   const queued = t.state === "waiting" && !!r.ended
   if (!queued && (t.state !== "running" || r.ended)) return
   if (old && (old.thread !== r.thread || old.started !== r.started ||
-      (old.server && old.server !== r.server) || (old.branch && old.branch !== r.branch))) return
+      (old.server && old.server !== r.server) || (old.branch && old.branch !== r.branch))) {
+    if (queued && t.failedRepair) wait(q, "A different recovery owns this repair. Check the saved worker assignment.", t.id)
+    return
+  }
+  if (queued && t.failedRepair && r.seenCount === 1 && !t.parked?.verifyTerminal && old && (!old.token || old.server !== r.server || old.branch !== r.branch ||
+      old.providerWhy || old.providerRetryAt || (old.saved && !repairReceipt(t)) || old.stop)) {
+    return void wait(q, old.stop ? "The previous worker stop was denied or unconfirmed. Keep its repair protected."
+      : "The saved worker claim does not match this failed repair.", t.id)
+  }
   const stalled = !queued && signal?.kind === "stalled" && signal.at >= r.started && signal.runCount > (r.seenCount ?? 0)
   const deadline = old?.retryAt ?? (!queued && old?.phase === "waiting" ? old.providerRetryAt : undefined)
   if (old && deadline && deadline > Date.now() && !(old.rolling && stalled)) return void wait(q, old.why, t.id)
@@ -73,11 +108,12 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
   if (!Number.isSafeInteger(attempts) || attempts < 0 || attempts > 3 || (!queued && attempts === 3)) {
     const reason = why.startsWith("Automatic recovery stopped") ? why : `Automatic recovery stopped after three attempts. ${why}`
     if (old?.why !== reason) store(t, { ...old, attempts, phase: "blocked", why: reason, thread: r.thread, started: r.started })
-    return void wait(q, reason, t.id)
+    return void wait(q, { wait: reason, cause: "owner", owner: true }, t.id)
   }
   active.add(t.id)
   try {
     const claim: Recovery = { attempts, phase: "checking", why: previousStop && old?.why || why, stop: previousStop,
+      ...(repairReceipt(t) && { failedRepair: repairReceipt(t), saved: old?.saved }),
       server: r.server, branch: r.branch, runId: old?.runId,
       providerWhy: previousStop ? old?.providerWhy : stalled ? why : old?.providerWhy,
       providerRetryAt: previousStop ? old?.providerRetryAt : stalled ? signal.retryAt : old?.providerRetryAt,
@@ -97,7 +133,7 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
       if (previousStop && old?.phase === "blocked") reason = old.why
       else if (claim.stop || claim.providerWhy) reason = blockedWait(claim, reason)
       store(task, { ...claim, phase: "blocked", why: reason, retryAt: Date.now() + backoff(attempts) })
-      wait(q, reason, t.id)
+      wait(q, isRecoveryReviewWait(reason) ? { wait: reason, cause: "owner", owner: true } : reason, t.id)
     }
     const refresh = async () => {
       if (!owns()) throw new Error("Worker recovery changed.")
@@ -149,6 +185,19 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
     if (queued) {
       if (task.parked?.snapshot && task.parked.snapshot !== saved)
         return block("The saved worker edits changed. Checking the original checkout.")
+      if (report.failedRepair) {
+        // Reserve once per failed turn. Restarts after pickup reuse this same
+        // reservation. Pickup failures and proven-empty starts share the cap.
+        if (!claim.failedRepair) {
+          const used = task.workerRepairs?.count ?? 0
+          if (!Number.isSafeInteger(used) || used < 0 || used + attempts >= 3)
+            return block("Automatic recovery stopped after three attempts. Check the saved repair.")
+          claim.attempts++
+          claim.failedRepair = report.failedRepair
+        }
+        if (claim.failedRepair !== report.failedRepair || (claim.saved && claim.saved !== saved))
+          return block("The saved repair changed. Check its original turn.")
+      }
       task = store(task, { ...claim, saved, phase: "waiting", why: "" })
       if (await confirm() && owns()) return task
       return

@@ -128,6 +128,15 @@
   min-width: 0;
 }
 
+.gask-text :is(p, pre, blockquote) {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.gask-part-num + p {
+  display: inline;
+}
+
 .gask-parts {
   margin: 0;
   padding: 0;
@@ -449,7 +458,7 @@
   .gask-form > .gask-actions .gk-btn { width: 100%; }
 }
 
-/* Shared by the plan in Inbox and God questions in Inbox and Atlas. */
+/* Shared by plans and God questions in Inbox. */
 .ib-context > summary::-webkit-details-marker { display: none; }
 .ib-context > summary {
   display: flex;

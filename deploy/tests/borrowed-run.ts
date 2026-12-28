@@ -1,29 +1,33 @@
 /** An unsent offer to repair does not make a finished builder the repair's worker. */
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { Kept, KeptTask } from "../../src/engine/kept.ts"
 
 const home = mkdtempSync("/tmp/ichor-borrowed-")
-Object.assign(process.env, { HOME: home, ICHOR_HOME: home, ICHOR_TEST: "1", T3CODE_HOME: home })
+Object.assign(process.env, { ICHOR_HOME: home, ICHOR_TEST: "1", T3CODE_HOME: home })
 delete process.env.TS_KEY
 delete process.env.TS_KEY_FILE
 try {
   const { byAgent } = await import("../../src/servers.ts")
-  const { get, save } = await import("../../src/store.ts")
+  const { get, save, listen, remove } = await import("../../src/store.ts")
   const { taskStep } = await import("../../src/engine/part.ts")
   const { detachBorrowedRun } = await import("../../src/engine/borrowed-run.ts")
   const { sending } = await import("../../src/thread-sending.ts")
   const root = join(home, "ichor/git/demo"), url = join(home, "origin.git")
   mkdirSync(root, { recursive: true })
+  const isolated = { HOME: home, PATH: process.env.PATH!, GIT_CONFIG_NOSYSTEM: "1" }
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", ...args],
-    { cwd: root, encoding: "utf8" }).trim()
+    { cwd: root, env: isolated, encoding: "utf8" }).trim()
   git("init", "-q", "--bare", "-b", "main", url)
   git("init", "-q", "-b", "main")
   git("remote", "add", "origin", url)
   const commit = (what: string) => { git("commit", "--allow-empty", "-qm", what); return git("rev-parse", "HEAD") }
-  const prior = commit("before"), tip = commit("finished repair"), head = commit("more work")
+  const prior = commit("before")
+  writeFileSync(join(root, "saved"), "original builder work\n")
+  git("add", "saved")
+  const tip = commit("finished repair"), head = commit("more work")
   const branch = "ichor/q53-11-abc", B = "ichor/q53"
   git("push", "-q", "origin", tip + ":refs/heads/" + branch, head + ":refs/heads/" + B)
   const model = "codex/gpt-6.3-astra:medium"
@@ -41,7 +45,7 @@ try {
     if (script.includes("git ls-remote") && env.SOURCE) {
       if (race) save("task", { ...read(), tries: 1 })
       if (siblingRace) save("task", { ...get("task", "sibling")!, state: "running" })
-      const proc = Bun.spawn(["bash", "-c", script], { env: { PATH: process.env.PATH!, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" })
+      const proc = Bun.spawn(["bash", "-c", script], { cwd: root, env: { ...isolated, ...env }, stdout: "pipe", stderr: "pipe" })
       const [code, out, err] = await Promise.all([proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text()])
       return { ok: code === 0, out, err }
     }
@@ -178,8 +182,10 @@ try {
   let pending = save("task", { ...sleeping.t, parked: { ...sleeping.t.parked!, unsentRepair: true } } as KeptTask) as KeptTask
   const machine = save("server", { id: pending.run!.server, ssh: null, on: false,
     rented: { state: "asleep", project: p.id, instance: "rental", made: at - 100, idle_since: at + 100 } })
+  let contacts = 0
   const original = byAgent.run
   byAgent.run = async (server, ...args) => {
+    if (server.id === machine.id) contacts++
     assert.notEqual(server.id, machine.id, "A sleeping rental must not be contacted")
     return original(server, ...args)
   }
@@ -220,7 +226,7 @@ try {
   const tracked = "refs/remotes/origin/" + oldRef
   git("update-ref", "-d", tracked)
   execFileSync("git", ["update-ref", "--create-reflog", tracked, prior], { cwd: root,
-    env: { ...process.env, GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.invalid" } })
+    env: { ...isolated, GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.invalid" } })
   assert.equal(await detachBorrowedRun(p, sleeping.q, pending), true, "A branch observed before this wish blocked a new repair")
   assert.equal(read().run, undefined)
   assert.equal(git("--git-dir", url, "rev-parse", oldRef), prior)
@@ -232,7 +238,281 @@ try {
   const destination = B + "-24-" + hash("0 ").slice(0, 5)
   git("--git-dir", url, "update-ref", "refs/heads/" + destination, prior)
   execFileSync("git", ["update-ref", "--create-reflog", "refs/remotes/origin/" + destination, prior], { cwd: root,
-    env: { ...process.env, GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.invalid" } })
+    env: { ...isolated, GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.invalid" } })
   assert.equal(await detachBorrowedRun(p, sleeping.q, pending), false, "The actual destination must never be ignored")
   console.log("Clean sleep and a pre-wish branch allowed a new unsent repair without waking the rental or changing old work.")
+
+  const remote = (...args: string[]) => git("--git-dir", url, ...args)
+  const questRef = "refs/heads/" + B, savedRef = "refs/ichor/parked/mcp-former"
+  const builderRef = "refs/heads/" + branch, target = "refs/heads/" + destination
+  remote("update-ref", "-d", target, prior)
+  remote("update-ref", "-d", "refs/heads/" + oldRef, prior)
+  function edit(file: string, text: string, base = head) {
+    git("checkout", "-q", "--detach", base)
+    writeFileSync(join(root, file), text)
+    git("add", file)
+    return commit(text)
+  }
+  const left = edit("left", "one"), right = edit("right", "two"), third = edit("third", "three")
+  function merge(a: string, b: string) {
+    git("checkout", "-q", "--detach", a)
+    git("merge", "-q", "--no-edit", "-m", "Quest 53: join repair", b)
+    const id = git("rev-parse", "HEAD")
+    assert.equal(git("show", "-s", "--format=%P", id), a + " " + b)
+    assert.equal(git("rev-parse", id + "^{tree}"), git("merge-tree", "--write-tree", a, b))
+    return id
+  }
+  const joined = merge(left, right), longer = merge(joined, third)
+  assert.equal(git("merge-base", left, right), head)
+  for (const [id, file] of [[left, "left"], [right, "right"], [third, "third"]] as const) {
+    assert.equal(git("rev-parse", id + "^"), head)
+    assert.equal(git("diff", "--name-only", head, id), file)
+    git("merge-base", "--is-ancestor", id, longer)
+  }
+  git("merge-base", "--is-ancestor", tip, head)
+  const finished = (n: number, id: string): KeptTask => ({
+    ...sibling, id: "part" + n, n, commit: id, proved: id, result: "Done",
+    run: { ...sibling.run!, thread: "mcp:part" + n, branch: B + "-" + n + "-abcde", started: at + n, ended: at + n + 1 },
+  })
+  const a = finished(25, left), b = finished(26, right), c = finished(27, third)
+  remove("task", sibling.id)
+  git("push", "-q", "origin", joined + ":" + questRef, longer + ":refs/fixture/longer", ...[a, b, c].map(x => x.commit + ":refs/heads/" + x.run!.branch))
+  const mergedQuest: Kept = { ...sleeping.q, began: at, agents: [...sleeping.q.agents!, ...[a, b].map(x => ({
+    ...x.run!, n: x.n, role: "builder" as const, state: "done" as const,
+  }))] }
+  const sleepingOriginal = get("task", "original")!
+  const rightRef = "refs/heads/" + b.run!.branch
+  const { clearLaunchBackoff } = await import("../../src/engine/launch-backoff.ts")
+  const reset = () => {
+    clearLaunchBackoff()
+    save("quest", mergedQuest)
+    save("task", sleepingOriginal)
+    for (const x of [a, b, source, pending]) save("task", x)
+    remove("task", c.id)
+    save("server", machine)
+    sending.delete(thread)
+    remote("update-ref", rightRef, right)
+    remote("update-ref", questRef, joined)
+    remote("update-ref", savedRef, tip)
+    remote("update-ref", builderRef, tip)
+    remote("update-ref", "-d", target)
+    remote("update-ref", "-d", target + "-parked")
+  }
+  const ticks = () => Promise.all(Array.from({ length: 4 }, () => taskStep(q.id, pending.id)))
+  const refs = () => remote("show-ref")
+  const preserved = () => {
+    assert.equal(get("quest", q.id)?.commit, head)
+    for (const x of [sleepingOriginal, source, a, b]) assert.equal(get("task", x.id), x)
+    assert.equal(remote("rev-parse", builderRef), tip)
+    assert.equal(remote("show", builderRef + ":saved"), "original builder work")
+    assert.equal(contacts, 0)
+  }
+  const t3 = await import("../../src/t3.ts")
+  const { spyOn } = await import("bun:test")
+  let afterRead: (() => void) | undefined, beforeSend: (() => void) | undefined
+  const worker = byAgent.run
+  byAgent.run = async (server, script, env, ...rest) => {
+    if (server.id !== "delta" || env.ID !== p.id || !script.includes("ichor/git"))
+      return worker(server, script, env, ...rest)
+    const child = Bun.spawn(["bash", "-c", script], { cwd: root, env: { ...isolated, ...env }, stdout: "pipe", stderr: "pipe" })
+    const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()])
+    if (afterRead && script.includes("ls-remote")) {
+      const change = afterRead
+      afterRead = undefined
+      change()
+    }
+    return { ok: code === 0, out, err }
+  }
+  const starts: { server: string; branch: string; base: string; phase?: string }[] = []
+  spyOn(t3, "start").mockImplementation(async (server, _, x) => {
+    beforeSend?.()
+    await x.beforeSubmit!()
+    if (!x.guard!()) throw new t3.SendCancelled("Assignment changed")
+    starts.push({ server: server.id, branch: x.branch, base: x.base, phase: read().workerStart?.phase })
+    return { server: server.id, thread: "replacement", model: x.model, branch: x.branch, started: Date.now(), link: "" }
+  })
+  reset()
+  assert.equal(remote("rev-parse", questRef), joined)
+  assert.equal(remote("rev-parse", savedRef), tip)
+  assert.equal(pending.sleepCopy?.commit, tip)
+  const initialRefs = refs()
+  let releases = 0
+  const stop = listen(change => {
+    if (change.kind === "task" && "doc" in change && change.doc.id === pending.id && !change.doc.run) releases++
+  })
+  await ticks()
+  stop()
+  assert.equal(read().run, undefined, "Valid clean two-parent repair stayed attached to the sleeping builder")
+  assert.equal(releases, 1)
+  assert.equal(read().tries, 0)
+  assert.equal(read().providerRecovery, undefined)
+  assert.equal(read().parked?.thread, thread)
+  assert.equal(read().parked?.branch, branch)
+  assert.equal(read().parked?.from, machine.id)
+  assert.equal(refs(), initialRefs)
+  preserved()
+  await ticks()
+  assert.equal(starts.length, 1, JSON.stringify(read()))
+  const start = starts[0]!
+  assert.equal(start.server, "delta")
+  assert.equal(start.phase, "submit")
+  assert.equal(start.branch, destination)
+  assert.equal(read().run?.thread, "replacement")
+  assert.equal(read().tries, 1)
+  assert.equal(read().state, "running")
+  assert.equal(read().workerStart, undefined)
+  assert.equal(read().brief, pending.brief)
+  assert.equal(remote("rev-parse", questRef), joined)
+  const baseRef = start.base.replace(/^origin\//, "refs/heads/")
+  assert.equal(remote("show", baseRef + ":saved"), "original builder work")
+  assert.ok([savedRef, target + "-parked"].some(ref => remote("for-each-ref", "--format=%(objectname)", ref) === tip))
+  preserved()
+  console.log("Clean merge", joined, "parents", left, right, "releases", releases, "starts", starts.length, "saved", tip)
+
+  reset()
+  save("task", c)
+  save("quest", { ...mergedQuest, agents: [...mergedQuest.agents!, { ...c.run!, n: c.n, state: "done", role: "builder" }] } as Kept)
+  remote("update-ref", questRef, longer)
+  await ticks()
+  assert.equal(read().run, undefined, "Three siblings joined by successive clean merges")
+  assert.equal(get("task", c.id), c)
+  preserved()
+
+  // Keep each malformed history reachable in the bare fixture without adding
+  // another quest branch. In particular, valid parent IDs alone prove no tree.
+  const extra = edit("extra", "unauthorized", joined)
+  const synthetic = (tree: string, ...parents: string[]) =>
+    git("commit-tree", tree + "^{tree}", ...parents.flatMap(id => ["-p", id]), "-m", "Unverified join")
+  const injected = synthetic(extra, left, right)
+  const octopus = synthetic(longer, left, right, third)
+  const clash = edit("left", "different")
+  assert.throws(() => git("merge-tree", "--write-tree", left, clash))
+  const resolved = synthetic(left, left, clash)
+  const unrelated = edit("right", "two", tip)
+  const wrongBase = merge(left, unrelated)
+  git("push", "-q", "origin", ...[extra, injected, octopus, resolved, wrongBase].map((id, i) => id + ":refs/fixture/" + i))
+  const move = (ref: string, id: string) => () => remote("update-ref", ref, id)
+  const patch = (x: KeptTask, change: Partial<KeptTask>) => () => save("task", { ...x, ...change })
+  const invalidate = patch(b, { proved: head })
+  const changeTask = () => save("task", { ...read(), brief: "Changed while checking" })
+  const changeSleep = () => save("server", { ...machine, rented: { ...machine.rented!, idle_since: at + 101 } })
+  const queue = () => sending.set(thread, Promise.resolve())
+  const competing = () => save("task", { ...c, state: "running", run: { ...c.run!, branch, ended: undefined } } as KeptTask)
+  const badJoin = (parent: string, id: string) => () => {
+    save("task", finished(26, parent))
+    remote("update-ref", rightRef, parent)
+    remote("update-ref", questRef, id)
+  }
+  reset()
+  const otherOrigin = join(home, "other.git")
+  git("clone", "-q", "--mirror", url, otherOrigin)
+  const cases: [string, () => void][] = [
+    ["extra commit", move(questRef, extra)],
+    ["extra parent", move(questRef, octopus)],
+    ["injected tree", move(questRef, injected)],
+    ["resolved conflict", badJoin(clash, resolved)],
+    ["wrong ancestry", badJoin(unrelated, wrongBase)],
+    ["wrong recorded base", patch(b, { base: tip })],
+    ["missing sibling", () => remove("task", b.id)],
+    ["duplicate receipt", patch(c, { commit: left, proved: left })],
+    ["missing proof", patch(a, { proved: undefined })],
+    ["stale proof", invalidate],
+    ["unfinished sibling", patch(b, { state: "running" })],
+    ["open turn", patch(b, { run: { ...b.run!, ended: undefined } })],
+    ["shared thread", patch(b, { run: { ...b.run!, thread: a.run!.thread } })],
+    ["shared branch", patch(b, { run: { ...b.run!, branch: a.run!.branch } })],
+    ["unknown worker identity", patch(b, { run: { ...b.run!, thread: "" } })],
+    ["unknown owner", () => remove("task", source.id)],
+    ["unfinished owner", patch(source as KeptTask, { state: "running" })],
+    ["unproved owner", patch(source as KeptTask, { proved: undefined })],
+    ["wrong checkout", patch(pending, { parked: { ...pending.parked!, branch: B } })],
+    ["wrong origin", () => git("remote", "set-url", "origin", otherOrigin)],
+    ["advanced builder", move(builderRef, head)],
+    ["missing receipt", patch(pending, { sleepCopy: undefined })],
+    ["different receipt", patch(pending, { sleepCopy: { ...pending.sleepCopy!, commit: head } })],
+    ["missing backup", () => remote("update-ref", "-d", savedRef)],
+    ["changed backup", move(savedRef, head)],
+    ["different sleep", changeSleep],
+    ["replacement rental", () => save("server", { ...machine, rented: { ...machine.rented!, made: at - 99 } })],
+    ["ambiguous send", patch(pending, { parked: { ...pending.parked!, unsentRepair: undefined, why: "Send timed out" } })],
+    ["competing run", competing],
+    ["competing branch", move(target, head)],
+    ["queued work", queue],
+  ]
+  const detach = () => detachBorrowedRun(p, get("quest", q.id) as Kept, read())
+  for (const [name, change] of cases) {
+    reset()
+    change()
+    const before = read(), advertised = refs()
+    await detach()
+    assert.equal(read(), before, name)
+    assert.equal(refs(), advertised, name)
+    assert.equal(starts.length, 1, name)
+    git("remote", "set-url", "origin", url)
+  }
+
+  reset()
+  remote("update-ref", "-d", savedRef, tip)
+  const awake = seed("delta")
+  save("task", { ...awake.owner, proved: tip } as KeptTask)
+  save("quest", { ...mergedQuest, agents: [...awake.q.agents!, ...mergedQuest.agents!.slice(1)] })
+  save("task", { ...awake.t, parked: { ...awake.t.parked!, unsentRepair: true } } as KeptTask)
+  queued = true
+  await detach()
+  assert.ok(read().run, "Queued worker turn")
+  queued = false
+  dirty = true
+  await detach()
+  assert.ok(read().run, "Unpublished checkout changes")
+  dirty = false
+
+  // Return a successful, already stale Git read and require fresh evidence.
+  const races: [string, () => void][] = [
+    ["sibling", invalidate], ["task", changeTask], ["quest tip", move(questRef, extra)],
+    ["backup", move(savedRef, head)], ["sleep", changeSleep], ["send", queue],
+  ]
+  for (const [name, change] of races) {
+    reset()
+    afterRead = change
+    await detach()
+    assert.equal(afterRead, undefined, name)
+    assert.deepEqual(read().run, pending.run, name)
+    assert.deepEqual(read().parked, pending.parked, name)
+    assert.deepEqual(read().sleepCopy, pending.sleepCopy, name)
+    assert.equal(remote("rev-parse", builderRef), tip)
+    assert.equal(starts.length, 1, name)
+  }
+  for (const [name, change] of races) {
+    reset()
+    await ticks()
+    assert.equal(read().run, undefined, name)
+    let reached = false
+    beforeSend = () => { reached = true; change() }
+    await ticks()
+    beforeSend = undefined
+    assert.ok(reached, "Did not exercise submission guard for " + name)
+    assert.equal(starts.length, 1, name)
+    assert.equal(read().run, undefined, name)
+    assert.equal(read().tries, 0, name)
+    assert.equal(read().parked?.thread, thread, name)
+    assert.equal(remote("rev-parse", builderRef), tip)
+    assert.equal(remote("show", builderRef + ":saved"), "original builder work")
+  }
+  assert.equal(contacts, 0)
+  console.log("Successive clean merges", longer, "blocked cases", cases.length, "validation and submission races", races.length * 2, "sleeping worker contacts", contacts)
+
+  // Keep the original builder's end time when a second task reused its
+  // thread just to prove the same revision. Both receipts must survive.
+  reset()
+  const rental = save("server", { ...machine, agent: { joined: at - 86_405_000, connected: false },
+    rented: { ...machine.rented!, made: at - 86_400_000 } })
+  const proof = { seenCount: 1, seen: "builder result" }
+  save("task", { ...sleepingOriginal, commit: tip, proved: tip } as KeptTask)
+  save("task", { ...source, run: { ...source.run!, ...proof } } as KeptTask)
+  save("task", { ...pending, run: { ...pending.run!, ...proof }, sleepCopy: undefined } as KeptTask)
+  save("quest", { ...mergedQuest, agents: mergedQuest.agents!.map(agent => agent.thread === thread
+    ? { ...agent, ended: sleepingOriginal.run!.ended } : agent) } as Kept)
+  const { retiredSibling } = await import("./retired-sibling-fixture.ts")
+  await retiredSibling({ home, rental, destination, joined, injected, wrongBase, tip, head, builderRef, savedRef, questRef, rightRef })
+  assert.equal(contacts, 0)
 } finally { rmSync(home, { recursive: true, force: true }) }

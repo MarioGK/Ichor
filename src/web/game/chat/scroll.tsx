@@ -13,9 +13,9 @@ import {
 } from "react"
 import type { Message } from "../../../types.ts"
 import { activeAnswer, subscribeAnswer } from "../../answer-session.ts"
-import { streamForMessage, useStreamKeys } from "../../saying.ts"
+import { useStreamKeys } from "../../saying.ts"
 import { Button, Glyph } from "../kit.tsx"
-import { chatArrivals } from "./arrivals.ts"
+import { onLocalChatSend } from "./arrivals.ts"
 import { useChatViewport } from "./use-chat-viewport.ts"
 import { useReplyPosition } from "./use-reply-position.ts"
 
@@ -23,6 +23,71 @@ const EMPTY: Message[] = []
 
 const relTop = (b: HTMLElement, el: HTMLElement) =>
   el.offsetParent === b ? el.offsetTop : el.getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop
+
+export function FreshControls({
+  away,
+  unreadCount = 0,
+  onJumpUnread,
+  unreadFailed = false,
+  onRetryUnread,
+  onToEnd,
+}: {
+  away: boolean
+  unreadCount?: number
+  onJumpUnread?: (viaKeyboard: boolean) => void
+  unreadFailed?: boolean
+  onRetryUnread?: () => void
+  onToEnd: () => void
+}) {
+  const hasUnread = unreadCount > 0 && !unreadFailed
+  const showUnreadCount = hasUnread && Boolean(onJumpUnread)
+  const showRetry = unreadFailed && Boolean(onRetryUnread)
+  if (!showUnreadCount && !showRetry && !away) return null
+  const unreadLabel = unreadCount === 1
+    ? "1 new entry, jump to first unread"
+    : `${unreadCount} new entries, jump to first unread`
+  return (
+    <div className="fresh-controls" onMouseDown={e => {
+      // Blurring the composer restores the phone bar and moves the buttons before click.
+      if (document.activeElement?.matches(".say textarea")) e.preventDefault()
+    }}>
+      {showUnreadCount && (
+        <button
+          type="button"
+          className="fresh-count"
+          aria-label={unreadLabel}
+          onClick={e => {
+            onJumpUnread!(e.detail === 0)
+          }}
+        >
+          {unreadCount} new
+        </button>
+      )}
+      {showRetry && (
+        <Button
+          className="fresh-retry"
+          aria-label="Retry loading earlier unread messages"
+          onClick={() => {
+            onRetryUnread!()
+          }}
+        >
+          Retry unread
+        </Button>
+      )}
+      {away && (
+        <button
+          type="button"
+          className="fresh"
+          data-unread={hasUnread || undefined}
+          onClick={onToEnd}
+        >
+          <span>To the end</span>
+          <Glyph name="down" size={14} />
+        </button>
+      )}
+    </div>
+  )
+}
 
 export function Scroll({
   children,
@@ -38,13 +103,16 @@ export function Scroll({
   focusSeq = 0,
   onReached,
   messages = EMPTY,
-  historyBefore = 0,
+  recoverMessage,
   visible = true,
   visibilitySeq = 0,
   hellos = 0,
   onResume,
   placingUnread = false,
   unreadCount = 0,
+  onJumpUnread,
+  unreadFailed = false,
+  onRetryUnread,
   onUserScroll,
   onToEnd,
   hasItems,
@@ -65,13 +133,16 @@ export function Scroll({
   focusSeq?: number
   onReached?: (id: string, canPlace: () => boolean, placed: () => void) => void
   messages?: Message[]
-  historyBefore?: number
+  recoverMessage?: (id: string) => void
   visible?: boolean
   visibilitySeq?: number
   hellos?: number
   onResume?: () => void
   placingUnread?: boolean
   unreadCount?: number
+  onJumpUnread?: (viaKeyboard: boolean) => void
+  unreadFailed?: boolean
+  onRetryUnread?: () => void
   onUserScroll?: (atEnd: boolean) => void
   onToEnd?: () => void
   hasItems?: boolean
@@ -84,13 +155,12 @@ export function Scroll({
   const inner = innerRef ?? localInner
   const chatId = chatKey.startsWith("w:") ? chatKey.slice(2) : chatKey
   const streamKeys = useStreamKeys(chatId)
-  const [detectArrival] = useState(chatArrivals)
   const previous = useRef({ first, divider, hellos, visible, visibilitySeq, focusSeq: 0 })
   const shown = useRef(false)
   const following = useRef(true)
   const pending = useRef(false)
   const height = useRef(0)
-  const anchor = useRef<{ el: HTMLElement; offset: number } | null>(null)
+  const anchor = useRef<{ el: HTMLElement; offset: number; selector?: string } | null>(null)
   const placedTop = useRef<number | undefined>(undefined)
   const placedHeight = useRef(0)
   const gestureUntil = useRef(0)
@@ -107,7 +177,7 @@ export function Scroll({
 
   const remember = useCallback((b: HTMLElement, el?: HTMLElement) => {
     if (!el) {
-      const rows = inner.current?.querySelectorAll<HTMLElement>(":scope > .gchat-item, :scope > .gchat-day, :scope > .new-line")
+      const rows = inner.current?.querySelectorAll<HTMLElement>(":scope > .gchat-item")
       if (rows) {
         for (const row of rows) {
           if (relTop(b, row) + row.offsetHeight > b.scrollTop + 4) {
@@ -117,7 +187,10 @@ export function Scroll({
         }
       }
     }
-    anchor.current = el ? { el, offset: relTop(b, el) - b.scrollTop } : null
+    const attr = el?.dataset.msg ? "data-msg" : el?.dataset.item ? "data-item" : "data-stream"
+    const key = el?.getAttribute(attr)
+    const selector = key ? `[${attr}="${CSS.escape(key)}"]` : undefined
+    anchor.current = el ? { el, offset: relTop(b, el) - b.scrollTop, selector } : null
   }, [inner])
 
   // Scroll events can arrive much later than the write, especially on wake.
@@ -139,8 +212,17 @@ export function Scroll({
     const a = anchor.current
     if (following.current) {
       b.scrollTop = b.scrollHeight
-    } else if (a && inner.current?.contains(a.el)) {
-      b.scrollTop = relTop(b, a.el) - a.offset
+    } else if (a) {
+      const row = inner.current?.contains(a.el) ? a.el
+        : a.selector ? inner.current?.querySelector<HTMLElement>(a.selector) : undefined
+      // A full replay can temporarily omit older history. Keep the original
+      // offset until its replacement mounts or the reader moves elsewhere.
+      if (row) {
+        b.scrollTop = relTop(b, row) - a.offset
+        if (row !== a.el) a.el = row
+      } else if (!a.selector) {
+        remember(b)
+      }
     } else {
       if (prepended && height.current) b.scrollTop += b.scrollHeight - height.current
       remember(b)
@@ -151,7 +233,7 @@ export function Scroll({
   useReplyPosition(box, chatId)
   useChatViewport(box, inner, layout)
 
-  const resume = () => {
+  const resume = useCallback(() => {
     pending.current = false
     following.current = true
     anchor.current = null
@@ -159,23 +241,24 @@ export function Scroll({
     placement.current++
     if (!editing()) onResume?.()
     layout()
-  }
+  }, [editing, layout, onResume])
+
+  useLayoutEffect(() => onLocalChatSend(chatId, resume), [chatId, resume])
 
   useLayoutEffect(() => {
     const prev = previous.current
     previous.current = { first, divider, hellos, visible, visibilitySeq, focusSeq }
-    const arrival = detectArrival(messages, historyBefore, JSON.parse(streamKeys), streamForMessage)
     // The first visibility observation belongs to the opening jump itself.
     const returned = visible && shown.current && (!prev.visible || visibilitySeq !== prev.visibilitySeq)
     if (visible) shown.current = true
-    const reopen = divider !== prev.divider || hellos !== prev.hellos || returned
+    const reopen = divider !== prev.divider || returned
     const newJump = focusSeq !== 0 && focusSeq !== prev.focusSeq
     if (newJump) {
       pending.current = true
       following.current = false
       gestureUntil.current = 0
       placement.current++
-    } else if (arrival || (reopen && !pending.current)) {
+    } else if (reopen && !pending.current) {
       resume()
       return
     } else if (!focusSeq && pending.current) {
@@ -202,11 +285,14 @@ export function Scroll({
       }
       return
     }
+    const saved = anchor.current
+    if (prev.hellos !== hellos && saved?.el.dataset.msg && !inner.current?.contains(saved.el)
+      && !messages.some(m => m.id === saved.el.dataset.msg)) {
+      recoverMessage?.(saved.el.dataset.msg)
+    }
     layout(first !== prev.first)
   }, [first, last, count, divider, hellos, visible, visibilitySeq, focus, focusSeq,
-    messages, historyBefore, streamKeys, hasNewLine, placingUnread, guarded, layout])
-
-  const showUnreadCount = unreadCount > 0 && away
+    messages, streamKeys, hasNewLine, placingUnread, guarded, layout])
 
   return (
     <div className="scroller" data-touch-cite={touchCite ? "" : undefined}>
@@ -252,17 +338,17 @@ export function Scroll({
           {children}
         </div>
       </div>
-      {away && (
-        <button type="button" className="fresh" data-unread={showUnreadCount || undefined} onClick={() => {
+      <FreshControls
+        away={away}
+        unreadCount={unreadCount}
+        onJumpUnread={onJumpUnread}
+        unreadFailed={unreadFailed}
+        onRetryUnread={onRetryUnread}
+        onToEnd={() => {
           resume()
           if (!editing()) onToEnd?.()
-        }}>
-          {showUnreadCount
-            ? <><span>To the end</span><span className="fresh-count">{unreadCount} new</span></>
-            : "To the end"}
-          <Glyph name="down" size={14} />
-        </button>
-      )}
+        }}
+      />
       {overlay}
     </div>
   )

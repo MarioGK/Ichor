@@ -43,27 +43,23 @@ function eq<T>(actual: T, expected: T, what: string) {
   }
 }
 
-// Arrival follows message identities, including messages folded inside a quest row.
+// Only an explicit submission in the mounted composer can resume following.
 async function checkArrivals() {
-  const arrivals = await import("../../src/web/game/chat/arrivals.ts").catch(() => null)
-  if (!arrivals) throw new Error("chat arrival rule module is missing")
-  const check = arrivals.chatArrivals()
-  const a = { id: "a", at: 100 }
-  const old = { id: "old", at: 20 }
-  const grouped = { id: "grouped", at: 100, quest: "q" }
-  const sent = { id: "sent", at: 200 }
-  const saved = { id: "saved", at: 300 }
-  const streamFor = (id: string) => id === saved.id ? "run" : undefined
-  eq(check([a], 100, [], streamFor), false, "opening snapshot is the baseline")
-  eq(check([old, a], 20, [], streamFor), false, "older history preserves reading")
-  eq(check([old, { ...a, at: 110 }], 20, [], streamFor), false, "existing message update preserves reading")
-  eq(check([old, a, grouped], 20, [], streamFor), true, "new grouped message with tied time follows")
-  eq(check([a, grouped, sent], 100, [], streamFor), true, "optimistic send follows")
-  eq(check([a, grouped], 100, [], streamFor), false, "outbox fallback preserves reading")
-  eq(check([a, grouped, sent, old], 20, [], streamFor), false, "confirmation and replay preserve reading")
-  eq(check([a], 100, ["run"], streamFor), true, "first streamed piece follows")
-  eq(check([a], 100, ["run"], streamFor), false, "more pieces preserve reading")
-  eq(check([a, saved], 100, [], streamFor), false, "stream completion preserves reading")
+  const { localChatSend, onLocalChatSend } = await import("../../src/web/game/chat/arrivals.ts")
+  let resumes = 0
+  const off = onLocalChatSend("p", () => resumes++)
+  localChatSend("other")
+  eq(resumes, 0, "another chat cannot move this reader")
+  localChatSend("p")
+  eq(resumes, 1, "a deliberate local send resumes following")
+  off()
+  localChatSend("p")
+  eq(resumes, 1, "a closed chat ignores sends")
+
+  const skipped = [{ key: "gap", at: 100 }, { key: "arrival", at: 200 }]
+  const visible = new Set(["arrival"])
+  eq(seenInOrder(skipped, visible, false), undefined, "arrival and replay cannot clear skipped entries")
+  eq(seenInOrder(skipped, visible, true), 200, "deliberate return acknowledges the gap")
 }
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -718,6 +714,7 @@ if (!chromeBin) {
 
   const smallMark = ago(20)
   const manyMark = ago(75)
+  const manyUpdateAt = (n: number) => ago(70 - (n - 1) * 2)
   const deepMark = ago(1955)
   const jumpsMark = ago(110)
   const sharedOwnerMark = ago(36)
@@ -826,8 +823,9 @@ if (!chromeBin) {
         id: `m-many-new-${i + 1}`,
         project: "many",
         from: "god",
-        text: `Many Creek unread update #${i + 1} with enough detail to fill the viewport cleanly.`,
-        at: ago(70 - i * 2),
+        // Leave a real gap between the replayed viewport and the centered divider.
+        text: `Many Creek unread update #${i + 1}. The bridge inspection is complete. The crew checked the west approach, cleared debris from the channel and recorded the water level for tomorrow's report.`,
+        at: manyUpdateAt(i + 1),
       },
     })),
 
@@ -1093,14 +1091,24 @@ if (!chromeBin) {
       await phone.waitFor(atBottom, "visible return resumes following")
       await phone.eval(`document.querySelector(".chat").scrollTop -= 550`)
       await phone.waitFor(`document.querySelector(".fresh")`, "reading before reconnect")
+      const beforeReplay = await phone.eval<number>(`document.querySelector(".chat").scrollTop`)
       await ichor.stop()
       await phone.waitFor(`document.querySelector(".say .note")?.textContent?.includes("No connection")`, "disconnected while browsing")
       await ichor.restart()
       await phone.eval(`window.dispatchEvent(new Event("online"))`)
-      await phone.waitFor(atBottom, "reconnect hello returns to end without a new message")
+      await phone.waitFor(`document.querySelector(".say textarea:not(:disabled)") &&
+        !document.querySelector(".say .note")?.textContent?.includes("No connection")`, "reconnected while browsing")
+      await Bun.sleep(120)
+      const afterReplay = await phone.eval<number>(`document.querySelector(".chat").scrollTop`)
+      need(Math.abs(afterReplay - beforeReplay) <= 2, `reconnect moved reading position ${beforeReplay} to ${afterReplay}`)
+      eq(await phone.eval<string>(`document.querySelector(".fresh-count")?.textContent`), "24 new", "replay preserves count")
+      console.log("replayed many", { beforeReplay, afterReplay, manyMark, mark: readOwnerMark("w:many") })
       eq(readOwnerMark("w:many"), manyMark, "reconnect leaves skipped entries unread")
+      const skipped = `document.querySelector('[data-msg="m-many-new-8"]').getBoundingClientRect()`
+      const viewport = `document.querySelector(".chat").getBoundingClientRect()`
+      need(await phone.eval<boolean>(`${skipped}.bottom < ${viewport}.top`), "update 8 is above the replayed viewport")
       await phone.eval(`document.querySelector(".new-line").scrollIntoView({ block: "center" })`)
-      await phone.waitFor(`document.querySelector(".fresh")`, "reader reached divider")
+      await phone.waitFor(`document.querySelector(".fresh") && ${skipped}.top > ${viewport}.bottom`, "divider reached with update 8 still below the viewport")
 
       const manyCheck = await phone.eval<{
         nextId: string | null
@@ -1110,6 +1118,9 @@ if (!chromeBin) {
         btnCount: number
         btnText: string
         btnH: number
+        countText: string
+        countH: number
+        separate: boolean
         overflow: number
       }>(`(() => {
         const chat = document.querySelector(".chat");
@@ -1120,12 +1131,18 @@ if (!chromeBin) {
         const pr = prev.getBoundingClientRect();
         const btns = [...document.querySelectorAll(".fresh")];
         const btn = btns[0];
+        const counts = document.querySelectorAll(".fresh-count");
+        const count = counts[0];
         return {
           nextId: line.nextElementSibling?.getAttribute("data-item") ?? null,
           lineTopRel: Math.round(lr.top - cr.top),
           prevBottomRel: Math.round(pr.bottom - cr.top),
           atEnd: chat.scrollHeight - chat.scrollTop - chat.clientHeight < 80,
           btnCount: btns.length,
+          countText: count?.textContent ?? "",
+          countH: count?.getBoundingClientRect().height ?? 0,
+          separate: counts.length === 1 && count.matches("button:enabled") && btn?.matches("button:enabled") &&
+            count !== btn && !btn.contains(count) && !count.contains(btn),
           btnText: btn?.textContent?.replace(/\\s+/g, " ").trim() ?? "",
           btnH: Math.round(btn?.getBoundingClientRect().height ?? 0),
           overflow: Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, chat.scrollWidth - chat.clientWidth),
@@ -1134,28 +1151,31 @@ if (!chromeBin) {
       eq(manyCheck.nextId, "m-many-new-1", "many line above m-many-new-1 (picked up ts-owner mark)")
       need(manyCheck.lineTopRel > 0 && manyCheck.prevBottomRel > 0, "reader can still see context above divider")
       eq(manyCheck.atEnd, false, "manual browsing stays away from the end")
-      eq(manyCheck.btnCount, 1, "never two buttons")
-      need(manyCheck.btnText.includes("To the end") && manyCheck.btnText.includes("24"), `button must say To the end with count 24: ${manyCheck.btnText}`)
+      eq(manyCheck.btnCount, 1, "one To the end button")
+      need(manyCheck.separate, "the unread count and To the end are separate buttons")
+      need(manyCheck.btnText.includes("To the end") && !manyCheck.btnText.includes("24"), manyCheck.btnText)
+      need(/\b24\b/.test(manyCheck.countText), `expected 24 unread: ${manyCheck.countText}`)
+      need(manyCheck.countH >= 44, `phone unread count must be >=44px, got ${manyCheck.countH}px`)
       need(manyCheck.btnH >= 44, `phone To the end button must be >=44px, got ${manyCheck.btnH}px`)
       need(manyCheck.overflow <= 0, `no horizontal overflow on phone many chat: ${manyCheck.overflow}`)
 
-      // AA contrast on the joined button in dark and light
+      // AA contrast on both buttons in dark and light
       for (const theme of ["dark", "light"] as const) {
         await phone.setViewport({ width: 390, height: 844, mobile: true, theme })
         await Bun.sleep(50)
-        const fails = await phone.eval<{ text: string; ratio: number }[]>(contrastScript(theme, ".fresh"))
-        need(fails.length === 0, `To the end button contrast < 4.5:1 (${theme}): ${JSON.stringify(fails)}`)
+        const fails = await phone.eval<{ text: string; ratio: number }[]>(contrastScript(theme, ".fresh, .fresh-count"))
+        need(fails.length === 0, `Unread or end button contrast < 4.5:1 (${theme}): ${JSON.stringify(fails)}`)
       }
       await phone.setViewport({ width: 390, height: 844, mobile: true, theme: "dark" })
 
-      // Before reaching the end, server mark has NOT jumped to the last message (m-many-new-24).
-      const partialMark = readOwnerMark("w:many") ?? 0
-      need(partialMark < ago(24), `before scrolling to end, mark should not reach last message (ago(24)): got ${partialMark}`)
+      const partialMark = readOwnerMark("w:many")
+      need(partialMark !== undefined && partialMark >= manyMark && partialMark < manyUpdateAt(8),
+        `before To the end, mark must stay below skipped update 8 (${manyUpdateAt(8)}): got ${partialMark}`)
 
       // Tapping "To the end" scrolls to end, hides button, and marks all 24 as seen!
       await phone.eval(`document.querySelector(".fresh").click()`)
       await phone.waitFor(`!document.querySelector(".fresh")`, "button gone after clicking To the end")
-      await waitServerMark(() => readOwnerMark("w:many"), v => (v ?? 0) >= ago(24), "phone clicked To the end on many")
+      await waitServerMark(() => readOwnerMark("w:many"), v => v === manyUpdateAt(24), "phone clicked To the end on many")
 
       // Line still stays while Phone stays on `many`!
       eq(await phone.eval<boolean>(`Boolean(document.querySelector(".new-line"))`), true, "line stays on many until next visit")
@@ -1175,7 +1195,7 @@ if (!chromeBin) {
       await Bun.sleep(120)
       eq(readOwnerMark("w:deep"), deepMark, "automatic deep opening cannot skip unread entries")
       await desktop.eval(`document.querySelector(".new-line").scrollIntoView({ block: "center" })`)
-      await desktop.waitFor(`document.querySelector(".fresh")?.textContent.includes("315")`, "deep history has all 315 unread entries")
+      await desktop.waitFor(`document.querySelector("button.fresh-count")?.textContent.includes("315") && document.querySelector("button.fresh")`, "deep history has all 315 unread entries")
       need(await desktop.eval<boolean>(`(() => {
         const chat = document.querySelector(".chat").getBoundingClientRect()
         const prev = document.querySelector('[data-msg="m-deep-010"]').getBoundingClientRect()

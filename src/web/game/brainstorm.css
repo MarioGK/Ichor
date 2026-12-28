@@ -10,13 +10,43 @@
 .brainstorm { color: var(--text); font-size: var(--size-3); gap: var(--space-2) }
 .brainstorm :is(p, h3) { margin: 0; white-space: pre-wrap }
 .brainstorm p { color: var(--text-2) }
-.brainstorm h3 { font-size: var(--size-5); line-height: 1.24; color: var(--gold) }
+.brainstorm h3, .brainstorm .brain-question { font-size: var(--size-5); line-height: 1.24; color: var(--gold); font-weight: 680 }
+.brainstorm .brain-question :is(p, ul, ol) { color: inherit; margin: 0 }
+.brainstorm .brain-text { color: var(--text-2) }
+.brainstorm .brain-tradeoff {
+  color: var(--text);
+  font-size: var(--size-3);
+  line-height: 1.38;
+  padding: var(--space-1) var(--space-2);
+  background: var(--plate-2);
+  border-left: 3px solid var(--gold-border);
+}
+.brain-multi-actions {
+  display: grid;
+  gap: var(--space-1);
+}
+.brain-multi-buttons {
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.brain-multi-buttons > .gk-btn:first-child { flex: 1 }
 .brainstorm small, .brain-start small {
   font-size: var(--size-2);
   color: var(--dim);
   font-weight: 400;
 }
 .brainstorm textarea { resize: vertical; max-height: 30dvh }
+.brainstorm[data-template] textarea { min-height: 160px; max-height: 45dvh }
+.brain-template-fresh {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.brain-template-fresh .gk-btn { justify-self: end }
+@media (max-width: 420px) {
+  .brain-template-fresh { grid-template-columns: minmax(0, 1fr) }
+  .brain-template-fresh .gk-btn { justify-self: start }
+}
 .brain-start { width: 100%; gap: var(--space-1) }
 .brain-intro, .brain-line, .brain-actions, .brain-stage {
   display: flex;
@@ -24,7 +54,7 @@
   gap: var(--space-2);
   min-width: 0;
 }
-.brain-stage, .brain-line { justify-content: space-between }
+.brain-stage, .brain-line { justify-content: space-between; flex-wrap: wrap }
 .brain-stage .gk-tag { font-size: var(--size-2) }
 .brain-actions { flex-wrap: wrap }
 .brain-actions .voice-btn { width: var(--tap); padding: 0 }
@@ -81,26 +111,10 @@
 .brain-realm[data-many] .brain-project { flex: 1; justify-content: flex-start; text-align: left }
 .brainstorm details { border-top: 1px solid var(--seam); min-width: 0 }
 .brainstorm summary {
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
   min-height: var(--tap);
   cursor: pointer;
   font-weight: 630;
-  list-style: none;
 }
-.brainstorm summary::-webkit-details-marker { display: none }
-.brainstorm summary::after {
-  content: "";
-  flex: none;
-  width: var(--space-2);
-  height: var(--space-2);
-  border-right: 3px solid var(--text-2);
-  border-bottom: 3px solid var(--text-2);
-  margin: 0 var(--space-1) var(--space-1) auto;
-  transform: rotate(45deg);
-}
-.brainstorm details[open] > summary::after { transform: rotate(225deg); margin-bottom: 0 }
 .brain-round, .brain-input { gap: var(--space-2) }
 .brainstorm .brain-row {
   text-align: left;
@@ -123,3 +137,135 @@
   padding-block: var(--space-2);
 }
 .brain-reading a { display: flex; align-items: center; min-height: var(--tap); gap: var(--space-2) }
+.brain-diff {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--plate);
+  border: 1px solid var(--seam-2);
+  border-left: 3px solid var(--gold-border);
+  min-width: 0;
+}
+.brain-diff[data-plan-diff="unchanged"] { border-left-color: var(--seam-2) }
+.brain-diff-none {
+  font-size: var(--size-2);
+  color: var(--dim);
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid var(--seam);
+}
+.brain-diff-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.brain-diff-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text);
+}
+.brain-diff-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--size-2);
+  color: var(--text-2);
+}
+.brain-diff-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.brain-diff-item {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  min-width: 0;
+}
+.brain-diff-item[data-kind="added"] { border-left: 3px solid var(--done-border) }
+.brain-diff-item[data-kind="revised"] { border-left: 3px solid var(--gold-border) }
+.brain-diff-item[data-kind="dropped"] { border-left: 3px solid var(--bad-border) }
+.brain-diff-item[data-kind="check"] { border-left: 3px solid var(--seam-2) }
+.brain-diff-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.brain-diff-title strong { min-width: 0; overflow-wrap: anywhere }
+.brain-diff-values {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  margin: 0;
+  min-width: 0;
+}
+@media (min-width: 720px) {
+  .brain-diff-values[data-pair] { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
+.brain-diff-before, .brain-diff-after {
+  display: grid;
+  gap: var(--space-half);
+  padding: var(--space-1) var(--space-2);
+  background: var(--ground);
+  border: 1px solid var(--seam);
+  min-width: 0;
+}
+.brain-diff-before { border-left: 2px solid var(--bad-border) }
+.brain-diff-after { border-left: 2px solid var(--done-border) }
+.brain-diff-values dt { font-size: var(--size-1); font-weight: 630; color: var(--dim) }
+.brain-diff-values dd {
+  margin: 0;
+  font-size: var(--size-2);
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.brain-plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--seam);
+}
+.brainstorm .brain-history-review {
+  border-top: 0;
+  border-left: 2px solid var(--seam-2);
+  padding-left: var(--space-3);
+  margin-top: var(--space-1);
+}
+.brain-history-review summary span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.brain-history-brief, .brain-history-proof {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  margin-bottom: var(--space-2);
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  min-width: 0;
+}
+.brain-history-brief-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.brain-history-brief-head div { min-width: 0 }
+.brain-history-brief-head strong, .brain-history-brief-head small { display: block }

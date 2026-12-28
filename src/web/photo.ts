@@ -9,6 +9,7 @@
  * - Serializes work one photo at a time and releases bitmaps, object URLs, canvases, and workers promptly.
  */
 
+import { MOST } from "../limits.ts"
 import { sniffPhoto, type PhotoMime } from "./photo-sniff.ts"
 export { sniffPhoto, type PhotoMime } from "./photo-sniff.ts"
 
@@ -1163,6 +1164,7 @@ async function prepareOne(file: File, signal?: AbortSignal): Promise<PreparedPho
   const was = file.size
   checkAborted(signal)
   if (!was) return { file, changed: false, was }
+  if (was > MOST) return { file, changed: false, was, note: "This photo is over 50 MB and cannot be processed here. Send a smaller file." }
 
   const head = new Uint8Array(await raceAbort(file.slice(0, 512).arrayBuffer(), signal))
   const mime = sniffPhoto(head)

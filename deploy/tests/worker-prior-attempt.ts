@@ -71,5 +71,59 @@ try {
   }
   assert.deepEqual(unexpected, [])
   console.log("The unsent lookup returned to the queue. No unacknowledged submission was released.")
+
+  // Q156: plan-1 settled before plan-3 looked up; own-quest completed prior attempts must not deadlock.
+  const q156: Kept = {
+    id: "q156", n: 156, title: "Fix", goal: "Work", state: "planning", project: p.id, round: 1, starts: 2,
+    at: Date.parse("2026-12-28T11:55:00Z"), wished: Date.parse("2026-12-28T11:55:00Z"),
+    threads: ["plan-1-thread"],
+    agents: [{
+      thread: "plan-1-thread", role: "leader", server: s.id, model: x.model,
+      branch: "ichor/q156-plan-1", started: Date.parse("2026-12-28T12:00:00Z"),
+      ended: Date.parse("2026-12-28T12:15:00Z"), state: "failed",
+    }],
+  }
+  const p3 = { title: "[Q156][LEADER] Fix", branch: "ichor/q156-plan-3", questId: q156.id, model: x.model }
+  const settledPrior = {
+    threadId: "plan-1-thread", projectId: "checkout", title: p3.title, status: "completed", settled: true,
+    createdAt: "2026-12-28T12:00:00.000Z", updatedAt: "2026-12-28T12:15:00.000Z", settledAt: "2026-12-28T12:15:00.000Z",
+    latestRunId: "run:thread:plan-1-thread:ordinal:1", blockedOnThreadWait: false, waitingForInput: false, pendingBackgroundTasks: [],
+  }
+  const settledDetail = { ...settledPrior, branch: "ichor/q156-plan-1", activeRunId: null, pendingRequestCount: 0, runCount: 1 }
+  save("quest", q156)
+  rows = [settledPrior]
+  shown = settledDetail
+  assert.equal(await findWorkerStart(s, p, p3), null, "settled own-quest completed plan-1 must allow plan-3 lookup")
+  // Also allowed when claimed in q.threads with timestamps during this quest even without q.agents.
+  save("quest", { ...q156, agents: undefined } as Kept)
+  assert.equal(await findWorkerStart(s, p, p3), null, "settled own-quest plan-1 started after wish must allow plan-3 lookup")
+  // Negative: unclaimed recent settled thread.
+  save("quest", { ...q156, threads: [], agents: undefined } as Kept)
+  assert.equal(await findWorkerStart(s, p, p3), undefined, "unclaimed recent settled thread must stay blocked")
+  // Negative: wrong branch, still-running, active run, queued message, or live claim.
+  save("quest", q156)
+  for (const patch of [
+    { branch: "ichor/q155-plan-1" },
+    { branch: "ichor/q156-plan-4" },
+    { status: "running" },
+    { activeRunId: "run:live" },
+    { queuedMessageCount: 1 },
+  ]) {
+    shown = { ...settledDetail, ...patch }
+    assert.equal(await findWorkerStart(s, p, p3), undefined, JSON.stringify(patch))
+  }
+  // Exact branch match on a settled thread must stay blocked (not treated as an earlier attempt).
+  shown = { ...settledDetail, branch: p3.branch }
+  assert.equal(await findWorkerStart(s, p, p3), undefined, "settled exact match must not be treated as earlier attempt")
+  rows = [{ ...settledPrior, status: "running" }]
+  shown = { ...settledDetail, status: "running" }
+  assert.equal(await findWorkerStart(s, p, p3), undefined)
+  rows = [settledPrior]
+  shown = settledDetail
+  save("quest", { ...q156, agents: [{ ...q156.agents![0]!, state: "running", ended: undefined }] } as Kept)
+  assert.equal(await findWorkerStart(s, p, p3), undefined, "live agent entry must block settled own-quest thread")
+  save("quest", { ...q156, leader: { server: s.id, thread: "plan-1-thread", branch: "ichor/q156-plan-1", model: x.model, link: "", started: 1 } } as Kept)
+  assert.equal(await findWorkerStart(s, p, p3), undefined, "live quest.leader must block settled own-quest thread")
+  console.log("Q156: settled own-quest plan-1 allowed plan-3; unclaimed, wrong-branch, running, and live claims stayed blocked.")
 } finally { rmSync(home, { recursive: true, force: true }) }
 process.exit(0)

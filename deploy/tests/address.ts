@@ -45,6 +45,7 @@ for (const r of routes) {
   same(a, r.name === "workspace-home" ? { ...b, name: "workspace-chat" } : b, `${r.name} through ${said}`)
 }
 for (const [at, said] of [
+  [`w/${L}/setup/routines/policies?policy=draft-1`, "/lantern/settings/routines/policies?policy=draft-1"],
   ["", "/"], [`w/${L}/chat`, "/lantern/chat"], [`w/${L}/board`, "/lantern/board"], [`w/${L}/setup`, "/lantern/settings"], [`w/${L}/setup/models/god`, "/lantern/settings/models/god"],
   [`w/${L}/chat/0123456789abcdef01234567`, "/lantern/chat/0123456789abcdef01234567"], [`w/${L}/leaders/l1`, "/lantern/leaders/l1"], [`w/${L}/history/notes`, "/lantern/history/notes"],
   [`w/${L}/quest/q83`, "/lantern/83"], [`w/${L}/quest/q83/agents`, "/lantern/83/agents"], [`w/${L}/quest/q83/note/n1`, "/lantern/83/note/n1"],
@@ -145,6 +146,20 @@ for (const [was, said] of [
   [`/#w/gone/chat`, "/#w/gone/chat"], ["/lantern/83", "/lantern/83"],
 ] as const) same(spoken(was, gods, quests), said, was)
 need(oldLink("#r/room-1/board", gods) === `w/${L}/board` && within("/#r/room-1/board", gods, quests).to === "r/room-1/board", "A room from before")
+
+for (const view of ["%6dap", "%61tlas", "%63itadel", "%63ity/key/port"]) {
+  const address = `/#w/${L}/${view}/?old=1`
+  same(within(address, gods, quests), { to: `w/${L}/chat`, found: true }, address)
+  same(spoken(address, gods, quests), "/lantern/chat", address)
+}
+const city = `#w/${L}/c%69ty/key%2Fone/%70ier`
+same(within(city, gods, quests), { to: `w/${L}/quest/pier`, found: true }, city)
+same(spoken(city, gods, quests), "/lantern/1", city)
+same(spoken(city, guest, quests), city, "The workspace must be visible")
+for (const view of ["%2563ity/key/pier", "city%2Fkey/pier", "%ZZ/key/pier"]) {
+  const path = `w/${L}/${view}`
+  same(within("#" + path, gods, quests).to, path, "A view is one segment decoded once")
+}
 
 // --- What the server answers itself ---
 const main = readFileSync(`${import.meta.dir}/../../src/main.ts`, "utf8"), sw = readFileSync(`${import.meta.dir}/../../src/web/sw.js`, "utf8")

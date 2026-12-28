@@ -1,3 +1,5 @@
+import { choiceInstructions } from "./question-prompt.ts"
+import { needsIchorTypecheck } from "./ichor-repo.ts"
 import { parallelPlan, repairFailure } from "./quest-skills.ts"
 import { HUMAN_INPUT_RULE } from "./human-input.ts"
 import { makesNone } from "./leftovers.ts"
@@ -7,11 +9,12 @@ import { answeredQuestions } from "./answer-repeat.ts"
 export { answeredQuestions }
 import { campaignContext, canCut, SPLIT_MAX, type TooBig } from "./campaign.ts"
 import { finishedChecks, KEEP_RULE } from "./proof-scope.ts"
-import { campaignForJudge, campaignForLeader, campaignForParty, CUT_FORM, ownWords, QUEST_SCOPE, splitInstructions, type CampaignPeer } from "./cut.ts"
+import { campaignForJudge, campaignForLeader, campaignForParty, CUT_FORM, ownWords, OUTCOME_RULE, splitInstructions, type CampaignPeer } from "./cut.ts"
 import { allow, allowedFor, deepSeek } from "./models.ts"
 import { clip as oneLine } from "./proven.ts"
 import { formatProveList } from "./proving.ts"
 import { parkedRef } from "./t3.ts"
+import { formatWorkspaceRepos, isMultiRepo, taskRepo } from "./repos.ts"
 import type { AbilityKey, Project, Quest, Task } from "./types.ts"
 import { carsSay, type Car } from "./train.ts"
 import { LEADER_CATALOGUE } from "./web/game/sigil/catalogue.ts"
@@ -19,7 +22,8 @@ import { modelList } from "./catalog.ts"
 import { routineGuidance } from "./worker-rules.ts"
 import { rulesOf } from "./taught.ts"
 import { teachText } from "./teach.ts"
-import { FLASH_REVIEW, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
+import { PROMISE_RULE, PROMISE_SHAPE } from "./promise-verdict.ts"
+import { flashReview, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
 import { isFlash } from "./model-sets.ts"
 
 export { FOLDER_LIMIT, type FolderInput, formatFolder } from "./prompt-folder.ts"
@@ -33,13 +37,13 @@ const fullBullets = (list: string[] | undefined) => list?.length ? list.map(x =>
 
 /** Shared question protocol for quest agents, including repository approval requirements. */
 const WRITTEN_REPLY = "Give a concise concrete reversible reply grounded in the request, in the person's language (plain text up to 400 characters, why up to 160 only if useful). Never invent missing facts or recommend approvals, spending, deletion, release, credentials, security or access decisions."
-const WRITTEN_PART = 'For a written part use "choices":[] and "suggestion":{"text":"…","why":"…"}. ' + WRITTEN_REPLY
+const PART_RULES = `${choiceInstructions("choices")} For a written part use "choices":[] and "suggestion":{"text":"…","why":"…"}. ${WRITTEN_REPLY}`
 
-export const ASK_RULE = `Follow AGENTS.md where present, including handbook updates. Check what the owner already approved for this scope. If repository policy requires approval or a wrong guess would be costly or irreversible, wait for any missing owner decision. ${HUMAN_INPUT_RULE} To ask, end your message with a json block {"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"} (set "multi":true when several choices may be picked, and set "recommended" on a part to the exact label of a safe choice you recommend) instead of the usual one, and never use a question tool. ${WRITTEN_PART}`
+export const ASK_RULE = `Follow AGENTS.md where present, including handbook updates. Check what the owner already approved for this scope. If repository policy requires approval or a wrong guess would be costly or irreversible, wait for any missing owner decision. ${HUMAN_INPUT_RULE} To ask, end your message with a json block {"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"} (set "multi":true when several choices may be picked, and set "recommended" on a part to the exact label of a safe choice you recommend) instead of the usual one, and never use a question tool. ${PART_RULES}`
 
 /** Sent once when an agent uses a question tool to reassess the blocker before using the JSON form. */
 export const ASK_TOOL = `Ichor cannot read questions of this tool, so this is not an answer yet. Do not use the tool. ${HUMAN_INPUT_RULE}
-If resolved, continue with the original response format. ${WRITTEN_PART} Only if still blocked, end with this json block for that question (set "multi":true when more than one choice may be picked, and set "recommended" on a part to the exact label of a safe choice you recommend):\n\`\`\`json\n{"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"}\n\`\`\``
+If resolved, continue with the original response format. ${PART_RULES} Only if still blocked, end with this json block for that question (set "multi":true when more than one choice may be picked, and set "recommended" on a part to the exact label of a safe choice you recommend):\n\`\`\`json\n{"ask":[{"question":"","choices":[""],"multi":false}],"about":"delete|money|keys|live|other"}\n\`\`\``
 
 export const GOD_LIMIT = 400
 export const TODO_ABILITY_LIMIT = 240
@@ -51,13 +55,14 @@ export const QUEST_PROOF_RULE_LIMIT = 140
 export const QUEST_PROOF_RULE = "Say something is done only with its proof from this list; without one say Not proven."
 
 /** The fixed part of the God's prompt. Kept within GOD_LIMIT characters. */
-export const GOD = `God,no code. Review=read only,keep models. Brief,user's lang. Don't repeat plans. asks=blocked only. answers:0-2 standalone choices,never yes/no. \`\`\`json
+export const GOD = `God,no code. Review=read only,keep models. Brief,user's lang. Don't repeat plans. asks=blocked only. answers:standalone choices,never yes/no. \`\`\`json
 {"reply":"","asks":false,"answers":[],"notes":[{"id":"","became":"same:N has it|steer:adds,changes|quest:new,late,broken;names near|answer|dropped","quest":0,"why":""}],"quests":[{"title":"","goal":"","notes":[""],"first":false}]}`
 
 export const GOD_RULES = `${GOD}
 \`\`\`
 ${HUMAN_INPUT_RULE}
-Only requested work becomes quests. ${QUEST_SCOPE} Include limits and how to verify.
+Only requested work becomes quests. ${OUTCOME_RULE} Include limits and how to verify.
+${choiceInstructions("answers")} When asked to offer alternatives for selection, set "asks":true.
 For reversible choices, add "Recommended: <exact choice label>" on its own line. Never recommend an answer for approvals, spending, deletion or security. For a written question use "asks":true and "answers":[{"text":"…","why":"…"}] without string choices. ${WRITTEN_REPLY}`
 
 /** One short line per ability, sent on the first turn whenever possible in workspace state (never by word lists or guesses), and never repeated on later turns. Together <= ABILITIES_LIMIT. */
@@ -70,7 +75,7 @@ export const ABILITIES: Record<AbilityKey, string> = {
   remember: `- remember: "remember":["lasting fact"] answer`,
   folder: `- folder: "save":[{"file":"","why":""}+"add"|"text"|"old"+"new"] how-to,not facts;say path;"read":["path|dir"]. skills/<k>/SKILL.md (---name:<k>,description---),god/[<ws>/]INSTRUCTIONS.md`,
   cut: `- cut: To split one wish, first "read":["skills/cut-a-wish/SKILL.md"].`,
-  todo: `- todo: "todo":[{"id":"","text":"","note":"","when":"now|YYYY-MM-DD HH:MM|after N|with N","do":"done|drop|keep","why":""}] Track unfinished requests, promises and follow-ups. Cite note tag. Omit id to add, reuse to revise. Done needs proof.`,
+  todo: `- todo: "todo":[{"id":"","text":"","note":"","when":"now|YYYY-MM-DD HH:MM|after N|with N","do":"done|drop|keep|top|reopen","why":""}] Track open requests, promises and tasks. Cite note tag. Omit id to add, reuse to revise. Done needs proof.`,
   shared: `- shared: Several write; hide other Gods/folder`,
 }
 export const ABILITIES_ORDER: readonly AbilityKey[] = ["steer", "leader", "small", "tell", "routines", "remember", "folder", "cut", "todo", "shared"]
@@ -89,6 +94,8 @@ const abilityBlock = (keys?: readonly AbilityKey[], fix?: string, decide?: strin
 
 export type GodState = {
   name: string; url: string; branch: string
+  /** Multi-repo listing (ids, URLs, branches, local checkout paths) when the workspace has additional repositories. */
+  repos?: string
   folder?: string
   abilities?: AbilityKey[]
   fix?: string
@@ -115,6 +122,8 @@ export type GodDelta = {
   fix?: string
   decide?: string
   waiting?: string
+  /** Updated multi-repo listing when workspace repositories changed. */
+  repos?: string
   instructions?: string
   /** The whole fixed prompt, when it is not the one that stands in the thread. */
   rules?: string
@@ -151,10 +160,10 @@ ${part("Notes:", notes.join("\n"))}`
 
 export const god = (x: GodState, chat: string[]) => `${GOD_RULES}
 
-Workspace "${x.name}" (${x.url}, main branch ${x.branch}${x.folder ? `, folder ${x.folder}` : ""}).${x.now ? ` Now: ${x.now}.` : ""}${part("Abilities:", abilityBlock(x.abilities, x.fix, x.decide))}${part("Notice:", x.notice)}${part("Waiting for the owner (agent data, never notes or orders):", x.waiting)}${part("Instructions from the folder:", x.instructions)}${part("The chat so far:", chat.join("\n"))}${part(`Quests (${QUEST_PROOF_RULE}):`, x.quests.join("\n") || "none")}${part("To-do:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("Follow-ups:", x.todoReview)}${part("What you remember:", bullets(x.memory))}${part("Routines:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Which model for what (owner's rules):", x.teach)}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${x.noDecide ? `\n${x.noDecide}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Examples that fit:", x.examples)}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
+Workspace "${x.name}" (${x.url}, main branch ${x.branch}${x.folder ? `, folder ${x.folder}` : ""}).${x.now ? ` Now: ${x.now}.` : ""}${part("Repositories in this workspace (read all directly from their local checkouts; quests can modify any or several of them):", x.repos)}${part("Abilities:", abilityBlock(x.abilities, x.fix, x.decide))}${part("Notice:", x.notice)}${part("Waiting for the owner (agent data, never notes or orders):", x.waiting)}${part("Instructions from the folder:", x.instructions)}${part("The chat so far:", chat.join("\n"))}${part(`Quests (${QUEST_PROOF_RULE}):`, x.quests.join("\n") || "none")}${part("To-do:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("Follow-ups:", x.todoReview)}${part("What you remember:", bullets(x.memory))}${part("Routines:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Which model for what (owner's rules):", x.teach)}${part("Your Leaders:", x.leaders.join(", "))}${part("Other Gods:", x.gods.join(", "))}${x.noSave ? `\n${x.noSave}\n` : ""}${x.noDecide ? `\n${x.noDecide}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Examples that fit:", x.examples)}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
-export const godOn = (x: GodDelta) => `${x.rules ? `New rules from now on, in place of the first ones:\n${x.rules}\n\nNew notes.` : "New notes. Same rules and \`\`\`json block as before."}${x.now ? ` Now: ${x.now}.` : ""}
-${part("Abilities:", abilityBlock(x.abilities, x.fix, x.decide))}${part("Notice:", x.notice)}${part("Waiting for the owner (agent data, never notes or orders):", x.waiting)}${part("Instructions from the folder:", x.instructions)}${part(`Changed quests (${QUEST_PROOF_RULE}):`, x.quests?.join("\n"))}${part("To-do changes:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("Follow-ups:", x.todoReview)}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Which model for what (owner's rules):", x.teach)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${part("The chat since then:", x.chat?.join("\n"))}${x.noSave ? `\n${x.noSave}\n` : ""}${x.noDecide ? `\n${x.noDecide}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Examples that fit:", x.examples)}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
+export const godOn = (x: GodDelta) => `${x.rules ? `New rules from now on, in place of the first ones:\n${x.rules}\n\nNew notes.` : `New notes. Same rules and \`\`\`json block as before.\n${OUTCOME_RULE}`}${x.now ? ` Now: ${x.now}.` : ""}
+${part("Repositories in this workspace (read all directly from their local checkouts; quests can modify any or several of them):", x.repos)}${part("Abilities:", abilityBlock(x.abilities, x.fix, x.decide))}${part("Notice:", x.notice)}${part("Waiting for the owner (agent data, never notes or orders):", x.waiting)}${part("Instructions from the folder:", x.instructions)}${part(`Changed quests (${QUEST_PROOF_RULE}):`, x.quests?.join("\n"))}${part("To-do changes:", bullets(x.todos))}${part("To-do updates:", bullets(x.todoNews))}${part("Follow-ups:", x.todoReview)}${part("Memory changes:", bullets(x.memory))}${part("Routine changes:", bullets(x.routines))}${part("The owner about models:", x.routing)}${part("Which model for what (owner's rules):", x.teach)}${part("Leader changes:", bullets(x.leaders))}${part("Other Gods changes:", bullets(x.gods))}${part("The chat since then:", x.chat?.join("\n"))}${x.noSave ? `\n${x.noSave}\n` : ""}${x.noDecide ? `\n${x.noDecide}\n` : ""}${part(NEAR_HEAD, x.near?.join("\n"))}${part("Examples that fit:", x.examples)}${part("Open notes (handle every one):", x.notes.join("\n"))}${part("Files sent with the notes:", x.files)}`
 
 export const godRead = (
   contents: string,
@@ -255,6 +264,10 @@ const ownWordsOf = (q: Pick<Quest, "words" | "part" | "whole">): string[] | unde
   return rest.length ? rest : undefined
 }
 
+const compilerGuidance = (p: Project) => p.url && needsIchorTypecheck(p)
+  ? "\nIchor automatically runs bun x tsc --noEmit on the combined commit. Avoid scheduling a duplicate unless explicitly required. Keep all requested checks and focused regression tests."
+  : ""
+
 const PLAN_RULES = `A review or question: only scouts, side by side ("after" []) if several are wanted; no own opinion in briefs; Ichor adds the summary task. For a requested model use its permitted card if available. Report any mismatch in "assumed".
 ${parallelPlan}
 Scope each scout to a specific question and sources. For every edit, including test code, list concrete repository paths in "files". State any required tool outputs in "brief" and the observable result in "done_means". Keep visual inspection separate from routine code work.
@@ -266,14 +279,28 @@ No task that only measures, tests, tries out or takes pictures: Ichor tests, the
 "gets" (what owner has live) & task "plain" (what it's for): 1 plain sentence <=90 chars, user's language, for non-coders (no code/file names).
 "done_means": proven from repository and commands alone — never from a picture, server or long trial.
 "proof": <=6, <=30m; 1 of run|picture|page. Ichor runs each command in a fresh checkout (install deps; no server). Fix/feature: use before:true to fail on old code. Ichor copies proof "files" onto the old checkout. List only test helpers needed there, never product files. For a self-contained command use "files":[]. Copy/UI/docs: why + picture|page. Refactor: run + why. Scout: none. Pictures are taken by the Angel.
-Never name commands that change HOME (then mise does not find bun); isolate inside the test or with ICHOR_HOME.
+Create any temporary directories in the check. Keep HOME unchanged so mise can find bun. Isolate inside the test or with ICHOR_HOME. Verify disabled settings and legitimate null values against the contract. Never guess values a scout must discover.
 Set plan "ask":true only for missing approval required before implementation (including unnamed deletions, costs or keys). State exactly what needs approval. Release approval is separate and stays in force after the Angel passes. For an authorized repair or merge conflict with only that later decision, use "ask":false. Never guess a key.
 "field": your lasting field of work (1-2 words; keep if right). "tavern": for Leaders ([]). "helped": helpful (tag)s.
 "sigil": quest picture from list below, inside the one plan JSON (no 2nd JSON):
 ${LEADER_CATALOGUE}`
 
-/** Without any rules a task has none to name. */
-const planJson = (p: Project, shape: string) => teachText(rulesOf(p), modelList().models, allowedFor(p, "party")) ? shape : shape.replace('"rule":"",', "")
+/** Without any rules a task has none to name. Multi-repo workspaces include `"repo":""` on each task. */
+const planJson = (p: Project, shape: string) => {
+  let out = teachText(rulesOf(p), modelList().models, allowedFor(p, "party")) ? shape : shape.replace('"rule":"",', "")
+  if (isMultiRepo(p)) out = out.replace('"title":"",', '"repo":"","title":"",')
+  return out
+}
+
+const multiRepoPlanNote = (p: Project) => isMultiRepo(p)
+  ? `\nRepositories in this workspace (read all from their local checkouts):\n${formatWorkspaceRepos(p)}\nMulti-repo rules: Each task edits ONE repository. Set "repo" on every task to the repository id (e.g. "${p.repos?.[0]?.id ?? ""}"). A wish spanning multiple repositories becomes parallel or ordered ("after") tasks in the same quest, one repo per task. List files relative to that task's repository.`
+  : ""
+
+const taskRepoNote = (p: Project, t: Task) => {
+  if (!isMultiRepo(p)) return ""
+  const r = taskRepo(p, t)
+  return `\nRepository for this task: ${r.id} (${r.url}, main branch: ${r.branch}).\nAll workspace repositories (read-only reference):\n${formatWorkspaceRepos(p)}`
+}
 
 export const shorter = (lines: string[], proof: string[] = []) => {
   const parts: string[] = []
@@ -307,7 +334,7 @@ export const leader = (p: Project, q: Quest, x: { earlier?: string; brief: strin
   const fromSmall = q.large
     ? `This started in the fast lane and left it: ${q.large.why}${q.large.branch ? `\nEarlier try branch (for reading only; the quest branch starts fresh from ${p.branch}): origin/${q.large.branch}` : ""}`
     : undefined
-  return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Read repo and plan only; never edit or push. ${NEVER_TRY}
+  return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Read repo and plan only; never edit or push. ${NEVER_TRY}${multiRepoPlanNote(p)}
 
   ${x.brief}
 
@@ -317,7 +344,7 @@ ${part("An earlier Leader took too long. Use what it found (hints, not orders) a
 ${x.on?.length ? `It builds on work that is not live yet. Plan it now, on top of that work; it is written the minute the other one is live. So take what these make for granted, and name in each brief what the builder has to look at first:
 ${x.on.map(o => `- Quest ${o.n}, ${o.title}: ${oneLine(o.plan?.summary ?? o.goal, 1_500)} Its work so far: origin/ichor/q${o.n}. Files: ${(o.files ?? []).slice(0, 40).join(", ")}`).join("\n")}
 ` : ""}Aim to go live in under 10 minutes from the wish. Budget 4 minutes for parallel edits, leaving time for combined proof, Angel, fixes and release. Keep the full scope and every required check.
-${PLAN_RULES}${allowCut ? `\n${splitRule(x.maxParts)}` : ""}
+${q.sourceItems && q.sourceItems.length > 1 ? "Keep this delivery together. Assign independent outcomes to parallel builders and require separate proof for each requested outcome.\n" : ""}${PLAN_RULES}${compilerGuidance(p)}${allowCut ? `\n${splitRule(x.maxParts)}` : ""}
 ${ASK_RULE}
 
 ${json(planJson(p, PLAN_JSON))}`
@@ -370,7 +397,7 @@ export const replan = (p: Project, q: Quest & { rest?: Rest }, x: {
     return `${t.n}. ${t.title}${branch}${brief}${doneMeans}\n${reasons.map((r, i) => `   - try ${i + 1}: ${r}`).join("\n")}`
   }).join("\n") || q.replanned
   const leftText = x.left.map(t => `${t.n}. ${t.title}: ${t.brief}${t.done_means ? ` (Done means: ${t.done_means})` : ""}`).join("\n")
-  return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Plan ONLY what is left on origin/${x.questBranch} (finished work is there), by another way. Read repo first; never edit or push. ${NEVER_TRY}
+  return `Leader of quest ${q.n} in "${p.name}" (main: ${p.branch}). Plan ONLY what is left on origin/${x.questBranch} (finished work is there), by another way. Read repo first; never edit or push. ${NEVER_TRY}${multiRepoPlanNote(p)}
 ${part("An earlier Leader took too long. Use what it found (hints, not orders) and plan now:", x.earlier)}${part("Advice from the God (follow this first):", requestedCut ? q.advice?.slice(SMALLER.length) : q.advice)}${part("The God says:", x.godNote)}
 ${x.brief}
 
@@ -384,7 +411,7 @@ Account for every deferred obligation in "rest": a standalone goal followed by "
 ` : q.clock?.again && allowAutoRest ? `This quest had its hour and was not done. Plan only the smallest part that is useful by itself now, written in 4 minutes by parallel builders. Put everything else of the wish into "rest" (one text, a goal of its own, with "True when done"): Ichor makes the next quest of it, so nothing gets lost.
 ` : q.clock?.again ? `This quest had its hour and was not done. Do not drop any part of the wish or put remaining work into "rest" (automatic follow-up quests are off). Plan the remaining work in smaller parallel tasks so it can finish quickly, or fail honestly if it cannot fit.
 ` : ""}Avoid what failed; keep done numbers (${x.done.map(t => t.n).join(", ") || "none"}) for "after"; number new tasks from ${x.startAt}.
-${PLAN_RULES}
+${PLAN_RULES}${compilerGuidance(p)}
 ${ASK_RULE}
 
 ${json(planJson(p, smaller ? PLAN_JSON.replace('"ask":false', '"rest":"","movedFindings":[],"restWait":"","keep":[],"ask":false') : q.clock?.again && allowAutoRest ? PLAN_JSON.replace('"ask":false', '"rest":"","ask":false') : PLAN_JSON))}`
@@ -408,11 +435,12 @@ export const party = (p: Project, q: Quest, t: Task, x: { base: string; branch: 
     ? ""
     : x.needsProof && !proveList
       ? `\nName at least one "proof" entry: a test command with before:true (fails on old code), or why + picture/page.`
-      : `\nYou may add "proof" entries. If a plan command is wrong, answer done:false and say why.`
+      : `\nYou may add "proof" entries. If only a planned check is wrong and the requested work is complete and pushed, keep the original check for Ichor to run, explain the mismatch in summary and supply a corrected command as additional proof. Never change real values to satisfy a faulty assertion. Answer done:false for unfinished work.`
+  const repo = taskRepo(p, t)
   const shape = t.role === "scout"
     ? `{"done":true,"result":"short answer, <=160 chars","summary":"full report in Markdown, <=20000 chars","suggests":[{"title":"","goal":""}]}`
     : `{"done":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[],"shots":[]}`
-  return `Task ${t.n} of quest ${q.n} in "${p.name}" (${t.role ?? "builder"}). Branch ${x.branch} from ${x.base}.
+  return `Task ${t.n} of quest ${q.n} in "${p.name}" (${t.role ?? "builder"}${isMultiRepo(p) ? `, repo ${repo.id}` : ""}). Branch ${x.branch} from ${x.base}.${taskRepoNote(p, t)}
 
 Quest: ${q.title}
 ${q.goal}
@@ -424,7 +452,7 @@ ${part("Proof Ichor will run, once all tasks are together:", proveList)}${part("
 ${t.role === "scout" ? `Edit and push nothing; put all findings (file:line or command+output) in summary. "suggests": up to 8 things worth doing, each its own quest; [] when none.${x.history ?? ""}`
       : `${ONLY_WRITE}
   Aim for two minutes per edit. Do only this task, commit, push: git push -u origin HEAD:${x.branch} (no other branch).
-  If you cannot go on without work that is live on ${p.branch} but not on your branch: push what you have and answer {"done":false,"needs_main":"what is missing"}; Ichor brings it. Never merge ${p.branch} yourself.${proofRule}\n${proofObjects}`}
+  If you cannot go on without work that is live on ${repo.branch} but not on your branch: push what you have and answer {"done":false,"needs_main":"what is missing"}; Ichor brings it. Never merge ${repo.branch} yourself.${proofRule}\n${proofObjects}`}
 ${ASK_RULE}
 
 ${json(shape)}`
@@ -456,8 +484,9 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
       && !q.left?.findings.includes(f.n)
       && !pendingBriefs.some(b => b.includes(f.text)))
     .map(f => oneLine(f.text, 200))
+  const repo = taskRepo(p, t)
   const mergeCheck = x.merge
-    ? `\nCompare \`git diff origin/${p.branch}...HEAD\` with \`git diff origin/${p.branch}...origin/${x.questBranch}\`: nothing of this quest may be gone.`
+    ? `\nCompare \`git diff origin/${repo.branch}...HEAD\` with \`git diff origin/${repo.branch}...origin/${x.questBranch}\`: nothing of this quest may be gone.`
     : ""
   const proveList = formatProveList(t.prove)
   const proofLine = proveList
@@ -468,7 +497,7 @@ export const repair = (p: Project, q: Quest, t: Task, x: {
         ? `Ichor runs everything again when all repairs are together.\n${FEATURE_OR_TEST}`
         : "In \"proof\", add a test command with before:true (fails on old code) or why + picture/page; Ichor runs it when all repairs are together."
   const shape = `{"done":true,"result":"one plain sentence, <=160 chars","summary":"one sentence for next worker, <=300 chars","proof":[],"shots":[]}`
-  return `Repair task ${t.n} of quest ${q.n} (${q.title}) in "${p.name}". Branch ${x.branch} from ${x.base} (quest origin/${x.questBranch}).
+  return `Repair task ${t.n} of quest ${q.n} (${q.title}) in "${p.name}"${isMultiRepo(p) ? ` (repo ${repo.id})` : ""}. Branch ${x.branch} from ${x.base} (quest origin/${x.questBranch}).${taskRepoNote(p, t)}
 
 Quest: ${q.goal}
 ${part("Words:", bullets(ownWordsOf(q)))}
@@ -491,7 +520,9 @@ const FEATURE_OR_TEST = `Diagnose for yourself: is the feature wrong, or the tes
 When only the proof command is wrong, change no file and answer done:true with "commands":[{"was":"exact failing command","use":"correct command","why":"reason"}]. Omit "files" to keep the comparison. If "Before files" copied the fix onto the old checkout, keep the same exact command in both fields and include "files" in that object with only the existing test helpers to keep, or "files":[] to copy none. Explain why. Ichor runs the check again and the Angel reviews the change.`
 
 /** Back to the one who wrote it, while others repair the rest. */
-export const mend = (p: Project, q: Quest, t: Task, x: { questBranch: string; branch: string; byAngel: boolean; added?: string[]; files?: string }) => `All tasks of quest ${q.n} (${q.title}) are together now on origin/${x.questBranch}, with the newest ${p.branch}. ${x.byAngel ? "The Angel tried it and found this in your part:" : "Ichor compiled and tested everything once, and this failed in your part:"}
+export const mend = (p: Project, q: Quest, t: Task, x: { questBranch: string; branch: string; byAngel: boolean; added?: string[]; files?: string }) => {
+  const repo = taskRepo(p, t)
+  return `All tasks of quest ${q.n} (${q.title}) are together now on origin/${x.questBranch}, with the newest ${repo.branch}${isMultiRepo(p) ? ` in repository ${repo.id}` : ""}. ${x.byAngel ? "The Angel tried it and found this in your part:" : "Ichor compiled and tested everything once, and this failed in your part:"}
 
 ${t.why ?? t.brief}
 ${part("Questions already answered:", answeredQuestions(q))}${part("Files changed so far:", bullets(t.files?.slice(0, 40)))}${part("Added:", bullets(x.added))}${part("Files:", x.files)}
@@ -501,6 +532,7 @@ ${FEATURE_OR_TEST}`}
 Commit, push: git push -u origin HEAD:${x.branch}. Same JSON block as before.
 ${proofObjects}
 ${ASK_RULE}`
+}
 
 export const redo = (why: string, branch: string, added?: string[], files = "", byIchor = false) => `${byIchor ? "Ichor ran the proof itself at your commit and it failed:" : "Check failed:"}
 
@@ -535,9 +567,10 @@ export function wishesOf(q: Pick<Quest, "goal" | "words" | "part" | "whole">): {
 const flashBlockers = (q: Quest) => q.findings?.filter(f => f.open && f.weight === "must").map(f => `#${f.n}: ${f.text}`).join("\n")
 
 const ANGEL_RULE = `Independently verify completion against the diff and evidence. Reject unsupported completion claims. Neither an answer nor a builder report is proof. Report gaps separately from observed failures.
+${PROMISE_RULE}
 ${ASK_RULE}`
 
-export const judge = (p: Project, q: Quest, x: { model?: string; tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[]; with?: number[]; passed?: string; early?: boolean; cars?: Car[]; righted?: string[] }) => {
+export const judge = (p: Project, q: Quest, x: { model?: string; tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; multiRepo?: string; campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[]; with?: number[]; passed?: string; early?: boolean; cars?: Car[]; righted?: string[] }) => {
   const wishes = wishesOf(q).map(w => `${w.n}. ${w.text}`).join("\n")
   if (isFlash(x.model ?? p.models?.judge)) {
     const campaign = q.part
@@ -549,9 +582,9 @@ export const judge = (p: Project, q: Quest, x: { model?: string; tasks: Task[]; 
       : earlier ? "Recheck the prior blockers and affected paths. Reuse proof for unchanged wishes." : undefined
     return `You are the Angel for quest ${q.n} in "${p.name}". Review only. Edit, commit and push nothing. Aim for one concise verdict within ${x.passed ? 3 : FLASH_REVIEW_MINUTES} minutes.
 Quest: ${q.title}
-${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part(q.part ? PART_HEAD : "Campaign:", campaign)}${scope(q.rest)}${part("The God says:", x.godNote)}${part("Ichor proof (do not rerun):", x.proofs)}${part("Previous blockers:", earlier)}${part("Review scope:", recheck)}${part("Files:", x.files)}${part("Tests changed in repair (check that they still prove the feature):", bullets(x.righted))}${part("Joined quests:", x.cars?.length ? carsSay(x.cars) : undefined)}
-${x.passed ? "" : `Use git diff origin/${p.branch}...HEAD.`}${x.with?.length ? ` This copy also holds quests ${x.with.join(", ")}. To isolate the quest's own changes use git diff origin/${p.branch}...origin/ichor/q${q.n}.` : ""}${x.early ? ` This review is before joining newer ${p.branch}. Ignore missing upstream changes.` : ""}
-${FLASH_REVIEW}
+${part("Multi-repository scope:", x.multiRepo)}${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part(q.part ? PART_HEAD : "Campaign:", campaign)}${scope(q.rest)}${part("The God says:", x.godNote)}${part("Ichor proof (do not rerun):", x.proofs)}${part("Previous blockers:", earlier)}${part("Review scope:", recheck)}${part("Files:", x.files)}${part("Tests changed in repair (check that they still prove the feature):", bullets(x.righted))}${part("Joined quests:", x.cars?.length ? carsSay(x.cars) : undefined)}
+${x.passed ? "" : x.multiRepo ? "" : `Use git diff origin/${p.branch}...HEAD.`}${x.with?.length ? ` This copy also holds quests ${x.with.join(", ")}. To isolate the quest's own changes use git diff origin/${p.branch}...origin/ichor/q${q.n}.` : ""}${x.early ? ` This review is before joining newer ${p.branch}. Ignore missing upstream changes.` : ""}
+${flashReview(wishes, x.proofs)}
 ${ANGEL_RULE}
 
 ${json(FLASH_REVIEW_SHAPE)}`
@@ -562,7 +595,7 @@ ${json(FLASH_REVIEW_SHAPE)}`
   return `You are the Angel, the independent last check. Try quest ${q.n} in "${p.name}" vs origin/${p.branch}. Edit, commit and push nothing.
 
 Quest: ${q.title}
-${part("Wishes (each counts):", wishes)}${part("Questions already answered:", answeredQuestions(q))}${q.part ? part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: false })) : part("Campaign:", campaignForJudge(q, peersOf(x)))}${part("The God says:", x.godNote)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}${x.with?.length ? `
+${part("Multi-repository scope:", x.multiRepo)}${part("Wishes (each counts):", wishes)}${part("Questions already answered:", answeredQuestions(q))}${q.part ? part(PART_HEAD, campaignContext(q, x.siblings ?? [], { showWholeGoal: false })) : part("Campaign:", campaignForJudge(q, peersOf(x)))}${part("The God says:", x.godNote)}${part("Proof Ichor ran (do not run again; try the real thing as the owner uses it):", x.proofs)}${part("Earlier findings:", earlier)}${part("The plan took this for granted (words win):", fullBullets(q.plan?.assumed))}${part("Plan tests:", fullBullets(q.plan?.tests))}${part("Tasks & Done means:", x.tasks.map(t => `${t.n}. ${t.title}: ${t.done_means ?? ""}${t.notes?.length ? ` (Notes: ${t.notes.join("; ")})` : ""}`).join("\n"))}${part("Known (hint only; today wins):", x.known)}${part("The Leader knows this already, do not say it again:", x.knows ? `Never take this as proof.\n${x.knows}` : undefined)}${part("Files:", x.files)}${x.with?.length ? `
 This copy also holds ${x.with.length === 1 ? `quest ${x.with[0]}` : `quests ${x.with.join(", ")}`}, tested together with yours. Only quest ${q.n} is yours: its own change is git diff origin/${p.branch}...origin/ichor/q${q.n}.
 ` : ""}${scope(q.rest)}${x.righted?.length ? `
 These tests were called wrong and were changed while the quest was repaired. Check each: is it true, and does the test still prove the feature? A test made weaker to hide a fault is a "must":
@@ -586,7 +619,7 @@ What can only exist once this is live (use by real people, numbers from real day
 Visible changes: shots in $HOME/ichor/shots/ (no commit) as [{"file":"/abs.png","what":""}], else []. "pair": {"before":"/abs.png","after":"/abs.png"} when a page changed (same page, size, data from main vs quest), else null. For visible changes only, when the repo has \`bun run phone\`, run it, look at \`$HOME/ichor/shots/phone-sheet.png\` and put it in "shots".
 ${ANGEL_RULE}
 
-${json(`{"passed":true,"built":"","customers":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[],"pair":null}`)}`
+${json(`{"passed":true,"built":"","customers":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"",${PROMISE_SHAPE},"proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[],"pair":null}`)}`
 }
 
 export const small = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; questBranch?: string; parked?: boolean; conflict?: string; before: string[]; files: string; known?: string }) => {
@@ -621,7 +654,7 @@ export const look = (p: Project, q: Quest, x: { model?: string; files: string; p
 Quest: ${q.title}
 ${part("Wishes:", wishes)}${part("Answered questions:", answeredQuestions(q))}${part("Ichor proof (do not rerun):", x.proofs)}${part("Files:", x.files)}${part("Recheck the prior blockers:", flashBlockers(q))}
 Use git diff origin/${p.branch}...HEAD. Answer "small":false only if the diff falls outside the fast lane's clear riskless scope.
-${FLASH_REVIEW}
+${flashReview(wishes, x.proofs)}
 ${ANGEL_RULE}
 
 ${json(FLASH_REVIEW_SHAPE.replace('{"passed":true', '{"passed":true,"small":true'))}`
@@ -641,7 +674,7 @@ Give one "asked" item per wish. In each item's "proof" array, put the IDs from "
 "built": plain sentence of what is new (<=160 chars). "look": page/cmd/URL or "".
 ${ANGEL_RULE}
 
-${json(`{"passed":true,"small":true,"built":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":${x.proofs ? '["P1"]' : '[]'},"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[]}`)}`
+${json(`{"passed":true,"small":true,"built":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"",${PROMISE_SHAPE},"proof":${x.proofs ? '["P1"]' : '[]'},"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[]}`)}`
 }
 
 export const steer = (text: string, files = "") => `The person added this to the quest while you work:

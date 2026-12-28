@@ -3,6 +3,7 @@
  */
 import { useMemo } from "react"
 import { overAt } from "../../../clock.ts"
+import { isMultiRepo, projectRepos, questTouchedRepos } from "../../../repos.ts"
 import { isOwner } from "../../../rights.ts"
 import { say, usual, type Status, type StatusGroup, type Usual } from "../../../status.ts"
 import type {
@@ -54,6 +55,7 @@ export type UseBoardDataInput = {
   query: string
   stateFilter: StateFilter
   leaderFilter: string
+  repoFilter?: string
 }
 
 export function useBoardData(input: UseBoardDataInput) {
@@ -81,6 +83,7 @@ export function useBoardData(input: UseBoardDataInput) {
     query,
     stateFilter,
     leaderFilter,
+    repoFilter = "all",
   } = input
 
   const projectById = useMemo(() => {
@@ -132,9 +135,9 @@ export function useBoardData(input: UseBoardDataInput) {
     const pids = new Set(quests.map(q => q.project))
     if (project) pids.add(project.id)
     const m = new Map<string, EtaModel>()
-    for (const pid of pids) m.set(pid, etaModel(source, tasks, pid))
+    for (const pid of pids) m.set(pid, etaModel(source, tasks, pid, tasksByQuest))
     return m
-  }, [guest, allQuests, quests, tasks, project])
+  }, [guest, allQuests, quests, tasks, tasksByQuest, project])
 
   const openSuggestions = useMemo(
     () => (guest || !isOwnerHere ? [] : suggestions.filter(m => m.suggest?.state === "open")),
@@ -220,10 +223,10 @@ export function useBoardData(input: UseBoardDataInput) {
 
   const telemetry = useMemo(() => {
     if (guest) return undefined
+    const scopedQuests = project ? quests.filter(q => q.project === project.id) : quests
     return computeBoardTelemetry({
-      quests,
+      quests: scopedQuests,
       tasksByQuest,
-      servers,
       project,
       notes,
       usualMap: project ? usualByProject.get(project.id) : undefined,
@@ -233,7 +236,7 @@ export function useBoardData(input: UseBoardDataInput) {
       routines,
       now: refNow,
     })
-  }, [guest, quests, tasksByQuest, servers, project, notes, usualByProject, etaModelByProject, scope.agents, scope.runningQuests, routines, refNow])
+  }, [guest, quests, tasksByQuest, project, notes, usualByProject, etaModelByProject, scope.agents, scope.runningQuests, routines, refNow])
 
   const leaderOptions = useMemo(() => {
     if (guest) return []
@@ -250,8 +253,27 @@ export function useBoardData(input: UseBoardDataInput) {
     return items
   }, [guest, quests, leaderById])
 
+  const repoOptions = useMemo(() => {
+    if (guest || !owner || !project || !isMultiRepo(project)) return []
+    const repos = projectRepos(project)
+    const countsByRepo = new Map<string, number>()
+    for (const q of quests) {
+      const qTasks = tasksByQuest.get(q.id) ?? []
+      for (const r of questTouchedRepos(project, qTasks, q)) {
+        countsByRepo.set(r.id, (countsByRepo.get(r.id) ?? 0) + 1)
+      }
+    }
+    return repos.map(r => ({
+      id: r.id,
+      name: r.name,
+      branch: r.branch,
+      primary: r.primary,
+      count: countsByRepo.get(r.id) ?? 0,
+    }))
+  }, [guest, owner, project, quests, tasksByQuest])
+
   const qNorm = query.trim().toLowerCase()
-  const isFiltered = !!qNorm || stateFilter !== "all" || leaderFilter !== "all"
+  const isFiltered = !!qNorm || stateFilter !== "all" || leaderFilter !== "all" || repoFilter !== "all"
 
   const filtered = useMemo(() => {
     const matches = (q: Quest, group: StatusGroup) => {
@@ -260,14 +282,21 @@ export function useBoardData(input: UseBoardDataInput) {
         if (leaderFilter === "__none__") { if (q.hero) return false }
         else if (q.hero !== leaderFilter) return false
       }
+      const p = projectById.get(q.project)
+      const qTasks = tasksByQuest.get(q.id) ?? []
+      const touched = owner && p && isMultiRepo(p) ? questTouchedRepos(p, qTasks, q) : undefined
+      if (owner && repoFilter !== "all" && touched) {
+        if (!touched.some(r => r.id === repoFilter)) return false
+      }
       if (!qNorm) return true
       const st = allGrouped.statusById.get(q.id)
       const heroName = owner && q.hero ? leaderById.get(q.hero)?.name ?? "" : ""
-      return [`#${q.n}`, `quest ${q.n}`, q.title, q.goal, q.state, st?.now ?? "", st?.next ?? "", heroName].join(" ").toLowerCase().includes(qNorm)
+      const repoNames = touched ? touched.map(r => `${r.name} ${r.id}`).join(" ") : ""
+      return [`#${q.n}`, `quest ${q.n}`, q.title, q.goal, q.state, st?.now ?? "", st?.next ?? "", heroName, repoNames].join(" ").toLowerCase().includes(qNorm)
     }
     const pick = (g: StatusGroup) => allGrouped.buckets[g].filter(q => matches(q, g))
     return { you: pick("you"), run: pick("run"), wait: pick("wait"), done: pick("done") }
-  }, [allGrouped.buckets, allGrouped.statusById, leaderById, stateFilter, owner, leaderFilter, qNorm])
+  }, [allGrouped.buckets, allGrouped.statusById, leaderById, projectById, tasksByQuest, stateFilter, owner, leaderFilter, repoFilter, qNorm])
 
   const groupOf = useMemo(
     () => new Map(Object.entries(allGrouped.buckets).flatMap(([g, list]) => list.map(q => [q.id, g] as const))),
@@ -279,21 +308,16 @@ export function useBoardData(input: UseBoardDataInput) {
     [filtered.wait, questPool, owner, archivedProjects],
   )
   const { todayWins, olderDone } = useMemo(() => splitDoneQuests(filtered.done, refNow), [filtered.done, refNow])
-  const allTodayWins = useMemo(() => splitDoneQuests(allGrouped.buckets.done, refNow).todayWins, [allGrouped.buckets.done, refNow])
 
   const filteredOtherNeeds = useMemo(() => {
-    if (guest || (stateFilter !== "all" && stateFilter !== "you") || leaderFilter !== "all") return []
+    if (guest || (stateFilter !== "all" && stateFilter !== "you") || leaderFilter !== "all" || repoFilter !== "all") return []
     return qNorm ? otherNeeds.filter(n => `${n.title} ${n.body}`.toLowerCase().includes(qNorm)) : otherNeeds
-  }, [guest, stateFilter, leaderFilter, qNorm, otherNeeds])
+  }, [guest, stateFilter, leaderFilter, repoFilter, qNorm, otherNeeds])
 
   const summaryLine = useMemo(() => buildSummarySentence({
-    youCount: guest ? scope.forOwner : scope.needsYou,
-    runCount: scope.running,
-    waitCount: scope.waiting,
-    todayCount: allTodayWins.length,
-    nextLive: telemetry?.nextLive,
+    nextLive: !guest && owner && isOwner(me) ? telemetry?.nextLive : undefined,
     guest,
-  }), [scope.forOwner, scope.needsYou, scope.running, scope.waiting, allTodayWins.length, telemetry?.nextLive, guest])
+  }), [guest, owner, me, telemetry?.nextLive])
 
   return {
     projectById,
@@ -311,6 +335,7 @@ export function useBoardData(input: UseBoardDataInput) {
     allGrouped,
     telemetry,
     leaderOptions,
+    repoOptions,
     qNorm,
     isFiltered,
     filtered,

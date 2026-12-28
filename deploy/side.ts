@@ -34,7 +34,8 @@ export function freePort(): number {
   for (let i = 0; i < 200; i++) {
     crypto.getRandomValues(buf)
     const port = 10_000 + (buf[0]! % 22_000)
-    if (usedPorts.has(port)) continue
+    // Browsers block HTTP on 10080 even when the local bind succeeds.
+    if (port === 10_080 || usedPorts.has(port)) continue
     try {
       const s = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response() })
       s.stop(true)

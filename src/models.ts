@@ -40,6 +40,8 @@ function providerMatches(source: unknown, model?: string): boolean {
 }
 
 const usage = /^You hit your usage limit\.?(?: Resets in (?:\d+[dhms])+\.?)?$/i
+const antigravityQuota = /^You have reached your Antigravity quota for this period\.?(?: Resets in (?:\d+[dhms])+\.?)?$/i
+const individualReset = /^(?:⚠\uFE0F?\s*)?Individual quota reached\.(?: Please upgrade your subscription to increase your limits\.)? Resets in (?:\d+[dhms])+\.?$/i
 const codexUsage = /^You['’]ve hit your usage limit\.?(?: Resets in (?:\d+[dhms])+\.?| (?:Upgrade to |To get more usage, |Try again (?:at|in) |Visit https:\/\/chatgpt\.com\/codex\/settings\/usage).+)?$/i
 
 function usageLimit(detail: string, model?: string) {
@@ -80,15 +82,21 @@ export function modelFailure(raw: string, model?: string): ModelFailure {
     if (busyError(named[2]!, true)) return "capacity"
   }
   if (usageLimit(detail, model)) return "limit"
-  if (providerMatches("Antigravity", model) && /^You have reached your Antigravity quota for this period\.?(?: Resets in (?:\d+[dhms])+\.?)?$/i.test(detail)) return "limit"
+  if (providerMatches("Antigravity", model) && antigravityQuota.test(detail)) return "limit"
   return busyError(detail, false) ? "capacity" : "other"
 }
 
 // The same evidence is required on launch, on retry and after a failed turn.
 export const LIMIT = { test: (raw: string, model?: string) => modelFailure(raw, model) === "limit" }
 
-/** Internal diagnostic text from a look result, keeping raw provider limit/reset details off owner-facing `why`. */
-export const limitSaid = (l: t3.Look) => `${l.diagnostic ?? ""} ${l.why ?? ""} ${l.text}`
+/** On failure the last assistant message can describe an unrelated retry.
+ * Antigravity sometimes puts its reset only in a separate quota notice. */
+export function limitSaid(l: t3.Look) {
+  if (l.state === "done") return l.text
+  const detail = (l.diagnostic ?? l.why ?? "").trim()
+  if (antigravityQuota.test(detail) && !resetAt(detail) && individualReset.test(l.text.trim())) return l.text
+  return detail
+}
 
 export const limited = new Map<string, number>()
 const modelKey = (m: string) => splitModel(m.trim()).key
@@ -120,7 +128,7 @@ function prune(now = Date.now()) {
   if (s && (stale || s.limits?.some(x => x.until <= now))) persist(now)
 }
 
-function limitUntil(m: string, now: number): number | undefined {
+export function limitUntil(m: string, now: number): number | undefined {
   const k = modelKey(m)
   if (!k) return undefined
   let best: number | undefined
@@ -251,16 +259,25 @@ const tierWord = (tier: Tier) => tier === "judge" ? "Angel" : tier
 export function pick(p: Project, tier: Tier, x: { small?: boolean; routineFlash?: boolean; wanted?: string; own?: Partial<Record<Tier, string>>; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; skip?: ReadonlySet<string>; eligible?: (model: string) => boolean } = {}): { model: string } | Wait {
   const now = Date.now()
   prune(now)
-  const list = allowedFor(p, tier).filter(m => !deepSeek(m) || (tier === "judge" && isFlash(m)))
+  return selectModel(p, tier, x, m => limitUntil(m, now), m => atCapacity(m, now))
+}
+
+/** Same selection for a preview, without pruning limits or touching capacity state. */
+export function selectModel(p: Project, tier: Tier, x: NonNullable<Parameters<typeof pick>[2]>,
+  limit: (model: string) => number | undefined, capacity: (model: string) => number | undefined): { model: string } | Wait {
+  const configured = tier === "party" && p.partyOrder === "configured"
+  const list = allowedFor(p, tier).filter(m => !deepSeek(m) || ((configured || tier === "judge") && isFlash(m)))
   const first = p.models[tier]
   const own = x.own?.[tier]?.trim() || undefined
-  const want = own ?? allow(p, tier, x.wanted) ?? first
+  const want = own ?? (configured ? first : allow(p, tier, x.wanted) ?? first)
   if (!want) return { wait: `No model is chosen for the ${tierWord(tier)}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
   if (!modelRouteAllowed(want)) return { wait: `Choose an available OpenCode model for the ${tierWord(tier)}.`, owner: true, cause: "owner" }
+  if (configured && !list.includes(want))
+    return { wait: `Choose an authorized Party account, model and effort instead of ${want}.`, owner: true, cause: "owner" }
   const routineFlash = x.routineFlash && isFlash(want) && allow(p, tier, want) === want
   if (deepSeek(want) && !isFlash(want) && !(tier === "party" && (x.small === true || routineFlash)))
     return { wait: `Choose another model for the ${tierWord(tier)}. DeepSeek needs a small everyday quest or eligible routine work on an allowed Flash route.`, cause: "owner", owner: true }
-  const until = (m: string) => limitUntil(m, now) ?? atCapacity(m, now)
+  const until = (m: string) => limit(m) ?? capacity(m)
   const permitted = (m: string) => !x.skip?.has(m) && (!x.eligible || x.eligible(m))
   const free = (m: string) => !until(m) && permitted(m)
   const avoided = new Set(x.avoid)
@@ -268,31 +285,35 @@ export function pick(p: Project, tier: Tier, x: { small?: boolean; routineFlash?
   const other = (m: string) => free(m) && !avoided.has(modelKey(m))
   // Only a provider quota or overload can displace the selected model.
   if (!until(want)) {
+    if (configured && !permitted(want))
+      return { wait: "Check the selected Party account and effort on an approved server.", owner: true, cause: "owner" }
     if (tier === "party" && deepSeek(want) && x.eligible && !x.eligible(want))
       return { wait: "The selected DeepSeek model needs a current listing on an approved server.", owner: true, cause: "owner" }
     return { model: want }
   }
   const busy: Wait = { owner: false, cause: "room", wait: `The ${tierWord(tier)} is waiting for model capacity. I will retry shortly.` }
   // The models that the owner's rules give for this kind of work, which come before the rest.
-  const fit = (x.fit ?? []).filter(m => list.includes(m))
-  const alternate = allow(p, tier, x.instead?.[tier])
+  const fit = (configured ? [] : x.fit ?? []).filter(m => list.includes(m))
+  const alternate = configured ? x.instead?.party : allow(p, tier, x.instead?.[tier])
   const chosen = alternate && list.includes(alternate) ? alternate : undefined
   // The next fitting one takes over by itself; an explicit "ask" still asks, and so does the owner's own choice.
   const byRule = p.fallback === undefined && !own && fit.length > 0 && list.some(free)
   if (p.fallback === "auto" || byRule) {
     const order = own ? list : [...(byRule && chosen ? [chosen] : []), ...fit, ...list]
-    const found = (own ? undefined : order.find(other)) ?? order.find(free)
+    const found = configured ? list.find(m => !until(m)) : (own ? undefined : order.find(other)) ?? order.find(free)
+    if (found && configured && !permitted(found))
+      return { wait: "Check the next Party account and effort on an approved server.", owner: true, cause: "owner" }
     if (found) return { model: found }
     // A sole explicit primary is a restriction. Alternate effort levels are attempts
     // to provide a fallback, but share its quota. Never borrow a reviewer.
     const alternatives = p.allowed?.[tier] ?? []
     const effortOnly = first && alternatives.some(m => m !== first) && alternatives.every(m => modelKey(m) === modelKey(first))
-    const pool = tier !== "judge" && (!alternatives.length || effortOnly)
+    const pool = !configured && tier !== "judge" && (!alternatives.length || effortOnly)
       ? (["leader", "judge", "god", "party"] as const).map(t => p.models[t]).filter((m): m is string => !!m && modelRouteAllowed(m) && !deepSeek(m) && !list.includes(m))
       : []
     const borrowed = pool.find(free)
     if (borrowed) return { model: borrowed }
-    if ([want, ...list, ...pool].some(m => atCapacity(m, now))) return busy
+    if ([want, ...list, ...pool].some(m => capacity(m))) return busy
     if ([...list, ...pool].some(m => !until(m) && !permitted(m))) {
       return { owner: false, cause: "room", wait: `No eligible stand-in model is available for the ${tierWord(tier)} right now. Check the provider settings or server availability, or wait for the chosen model.` }
     }
@@ -300,7 +321,7 @@ export function pick(p: Project, tier: Tier, x: { small?: boolean; routineFlash?
   }
   const alt = chosen
   if (alt && free(alt)) return { model: alt }
-  if (atCapacity(alt ?? want, now)) return busy
+  if (capacity(alt ?? want)) return busy
   if (alt && !until(alt) && !permitted(alt)) {
     return { owner: false, cause: "room", wait: `The stand-in model ${alt} is not eligible for the ${tierWord(tier)} on the available servers.` }
   }

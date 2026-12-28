@@ -1,688 +1,441 @@
-/**
- * Unit, SSR, static safety, and headless Chromium verification for ReleaseGoal:
- *   src/web/game/release-goal.tsx, src/web/game/release-goal.css
- *
- * Covers:
- * - Pure helpers (readGoalView, formatting, verdict metadata)
- * - SSR markup for idle, denied, loading, error, attach, empty catalog, waiting,
- *   scheduled, all 6 verdicts, refused selection preservation, and long labels
- * - Guest isolation on QuestPageView
- * - Chromium tests via deploy/page-kit.ts (gracefully skipped if Chromium is missing):
- *   - Authorized attachment & duplicate-submit guard
- *   - Selection preservation after POST refusal
- *   - Stale-response discarding on identity/session switch
- *   - Immediate cleanup on 401/403/404 and canRead loss
- *   - Due-time revalidation without looping
- *   - Reproducible fixture states at 360x640, 390x844, and 1440x900
- *     (no horizontal overflow, >=44px targets, >=16px select text, no "Judge")
- *
- * Pass `--pairs` on the review host for main/quest pairs in ~/ichor/shots.
- * Pass `--shots DIR` to save screenshots of the fixture gallery.
- */
+// Reconciled deploy/tests/release-goal-ui.ts and the receipt/session setup in
+// deploy/tests/release-goals.ts from 6133702788deed3468c605794d968998ba4b2ee20853f4605ccbc228346ef24d
+// against 31f0be2f51dbc56eb090979cb70bae2e7c37435f044931963177d525a39d8946.
+// The quest renders real route responses. Only transport timing and failure are injected.
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { createElement } from "react"
-import { renderToStaticMarkup } from "react-dom/server"
-import { isPage } from "../../src/address.ts"
+import type { Quest, User } from "../../src/types.ts"
 import type { GoalView } from "../../src/release-metrics.ts"
-import { QuestPageView, synthQuestAgents } from "../../src/web/game/quest.tsx"
-import type { GoalVerdict, ReleaseGoalViewState } from "../../src/web/game/release-goal.tsx"
-import { fakeLive, god, part, quest } from "../fake-live.ts"
-import { findChromium, serveModule, withPage } from "../page-kit.ts"
-import { byKey, leaders, NOW, project, tasks as sampleTasks } from "../made-up.ts"
+import type { PageHandle } from "../phone.ts"
 
-const REPO = resolve(import.meta.dir, "../..")
-// Check the quest page before loading modules absent from the pre-feature checkout.
-const questPage = await Bun.file(resolve(REPO, "src/web/game/quest.tsx")).text()
-assert.ok(/<ReleaseGoal\b/.test(questPage), "The quest page must render the release goal")
+const root = resolve(import.meta.dir, "../..")
+assert.match(readFileSync(join(root, "src/main.ts"), "utf8"), /\/release-goal\/:id/,
+  "A quest must expose GET and POST /release-goal/:id before an owner can measure a release")
+const { isPage } = await import("../../src/address.ts")
+assert.equal(isPage("/release-goal/q1"), false, "Release goal requests must bypass the app shell")
 
-const { approvedMetrics } = await import("../../src/release-metrics.ts")
-const {
-  formatGoalDate,
-  formatMetricValue,
-  formatSampleCount,
-  formatWindowRange,
-  readGoalView,
-  ReleaseGoalView,
-  verdictMeta,
-} = await import("../../src/web/game/release-goal.tsx")
-
-const BASE_FROM = Date.UTC(2026, 11, 14)
-const BASE_TO = Date.UTC(2026, 11, 21)
-const OUT_FROM = Date.UTC(2026, 11, 21)
-const OUT_TO = Date.UTC(2026, 11, 28)
-const DUE_AT = OUT_TO
-
-const SAMPLE_OPTIONS = approvedMetrics.map(({ id, label }) => ({ id, label }))
-const WAITING = { metric: "working-ms", verdict: "waiting" } satisfies GoalView
-const SCHEDULED = {
-  metric: "working-ms", verdict: "scheduled", deliveredAt: BASE_TO, dueAt: DUE_AT,
-  baseline: { from: BASE_FROM, to: BASE_TO, value: 180, n: 420 },
-} satisfies GoalView
-
-function resultGoal(verdict: GoalVerdict): GoalView {
-  const missing = verdict === "missing"
-  return {
-    ...SCHEDULED,
-    verdict,
-    baseline: { ...SCHEDULED.baseline, value: missing ? null : 180, n: missing ? 0 : 420 },
-    outcome: {
-      from: OUT_FROM, to: OUT_TO,
-      value: missing ? null : verdict === "worse" ? 220 : verdict === "inconclusive" ? 179 : 140,
-      n: missing ? 0 : verdict === "low-sample" ? 6 : 465,
-    },
-  }
-}
-
-function renderView(state: ReleaseGoalViewState, connected = true): string {
-  return renderToStaticMarkup(
-    createElement(ReleaseGoalView, {
-      state,
-      connected,
-      onSelectMetric: () => {},
-      onAttach: () => {},
-      onRetry: () => {},
-    }),
-  )
-}
-
-const ALL_VERDICTS: readonly GoalVerdict[] = [
-  "improved",
-  "worse",
-  "missing",
-  "low-sample",
-  "inconclusive",
-  "unavailable",
-]
-
-const CAUSAL_PHRASES = /\b(?:caused by|because of this release|proves? (?:that )?this release|directly caused)\b/i
-
-// 1. PURE HELPERS
-{
-  const mapped = readGoalView(resultGoal("improved"))
-  assert.equal(mapped.metric, "working-ms")
-  assert.equal(mapped.label, "Shorter working time for comparable delivered quests")
-  assert.equal(mapped.baseline?.count, 420)
-  assert.equal(mapped.outcome?.count, 465)
-  assert.equal(mapped.state, "done")
-  assert.equal(mapped.minSamples, 7)
-  assert.equal(readGoalView({ ...resultGoal("improved"), metric: "unknown" }).outcome, null)
-  assert.equal(mapped.baseline?.unit, "ms")
-  assert.equal(mapped.outcome?.unit, "ms")
-  assert.equal(mapped.verdict, "improved")
-
-  assert.equal(formatMetricValue(4.8, "%"), "4.8%")
-  assert.equal(formatMetricValue(180, "ms"), "180 ms")
-  assert.equal(formatMetricValue(1.25, "s"), "1.25 s")
-  assert.equal(formatMetricValue(null, "%"), "No value")
-  assert.equal(formatSampleCount(0), "0 samples")
-  assert.equal(formatSampleCount(1), "1 sample")
-  assert.equal(formatSampleCount(42), "42 samples")
-  assert.equal(formatGoalDate(DUE_AT), "28 Dec 2026 UTC")
-  assert.equal(formatWindowRange(BASE_FROM, BASE_TO), "14 Dec – 21 Dec 2026 UTC")
-  assert.match(
-    formatWindowRange(Date.UTC(2026, 11, 28), Date.UTC(2027, 0, 4)),
-    /2026 – 4 Jan 2027 UTC$/,
-  )
-
-  for (const verdict of ALL_VERDICTS) {
-    const meta = verdictMeta(verdict)
-    assert.notEqual(meta.tone, "you", `Verdict ${verdict} must never use gold (tone="you")`)
-    assert.doesNotMatch(`${meta.label} ${meta.summary}`, /\bjudge\b/i, `Verdict ${verdict} must not say Judge`)
-    assert.doesNotMatch(meta.summary, CAUSAL_PHRASES, `Verdict ${verdict} must avoid causal claims`)
-  }
-}
-
-// 2. SSR CHECKS FOR EVERY STATE & VERDICT
-{
-  const base: ReleaseGoalViewState = {
-    status: "ready",
-    options: SAMPLE_OPTIONS,
-    goal: null,
-    canAttach: true,
-    draftMetric: "",
-    submitting: false,
-  }
-
-  assert.equal(renderView({ ...base, status: "idle" }), "")
-  assert.equal(renderView({ ...base, status: "denied" }), "")
-  assert.equal(renderView({ ...base, canAttach: false, goal: null }), "")
-
-  const loadingHtml = renderView({ ...base, status: "loading", canAttach: false, goal: null })
-  assert.match(loadingHtml, /role="status"/)
-  assert.match(loadingHtml, /data-status="loading"/)
-
-  const errHtml = renderView({ ...base, status: "error", canAttach: false, goal: null, loadError: "Temporary error." })
-  assert.match(errHtml, /role="alert"/)
-  assert.match(errHtml, /Retry/)
-
-  const attachHtml = renderView(base)
-  assert.match(attachHtml, /Shorter working time for comparable delivered quests/)
-  assert.doesNotMatch(attachHtml, /Abandoned uploads/)
-  assert.match(attachHtml, /Attach goal/)
-  assert.doesNotMatch(attachHtml, /data-tone="you"/)
-  assert.doesNotMatch(attachHtml, /\bjudge\b/i)
-
-  const refusedHtml = renderView({
-    ...base,
-    draftMetric: "working-ms",
-    submitError: "Metric is no longer approved.",
-  })
-  assert.match(refusedHtml, /Metric is no longer approved\./)
-  assert.match(refusedHtml, /<option[^>]*value="working-ms"[^>]*selected=""/)
-
-  const emptyCatalogHtml = renderView({ ...base, options: [] })
-  assert.match(emptyCatalogHtml, /No approved metrics are available/)
-  assert.doesNotMatch(emptyCatalogHtml, /<select/)
-
-  const waitingHtml = renderView({
-    ...base,
-    goal: readGoalView(WAITING),
-  })
-  assert.match(waitingHtml, /Waiting for delivery/)
-  assert.match(waitingHtml, /data-state="waiting"/)
-
-  const scheduledHtml = renderView({
-    ...base,
-    goal: readGoalView(SCHEDULED),
-  })
-  assert.match(scheduledHtml, /28 Dec 2026 UTC/)
-  assert.match(scheduledHtml, /Before release/)
-  assert.match(scheduledHtml, /180 ms/)
-  assert.match(scheduledHtml, /420 samples/)
-
-  for (const verdict of ALL_VERDICTS) {
-    const html = renderView({
-      ...base,
-      goal: readGoalView(resultGoal(verdict)),
-    })
-    if (verdict === "low-sample") assert.match(html, /At least 7 samples/)
-    if (verdict === "improved") assert.match(html, /140 ms/)
-    if (verdict === "missing") assert.match(html, /No value/)
-    assert.match(html, new RegExp(`data-verdict="${verdict}"`))
-    assert.doesNotMatch(html, /data-tone="you"/, `Verdict ${verdict} rendered gold tone`)
-    assert.doesNotMatch(html, /\bjudge\b/i, `Verdict ${verdict} leaked Judge wording`)
-    assert.doesNotMatch(html, CAUSAL_PHRASES, `Verdict ${verdict} made causal claim`)
-    assert.match(html, /14 Dec – 21 Dec 2026 UTC/)
-    assert.match(html, /21 Dec – 28 Dec 2026 UTC/)
-  }
-
-  const longLabelHtml = renderView({
-    ...base,
-    goal: {
-      ...readGoalView(resultGoal("inconclusive")),
-      label: "Checkout_abandonment_rate_after_payment_verification_retry_flow_with_very_long_unbroken_identifier",
-    },
-  })
-  assert.match(longLabelHtml, /Checkout_abandonment_rate_after_payment_verification_retry_flow/)
-
-  // Guest QuestPageView isolation
-  const deliveredQuest = byKey.delivered!
-  const qTasks = sampleTasks.filter(t => t.quest === deliveredQuest.id)
-  const guestHtml = renderToStaticMarkup(
-    createElement(QuestPageView, {
-      q: deliveredQuest,
-      tasks: qTasks,
-      project,
-      leaders,
-      users: [],
-      media: [],
-      guest: true,
-      backTo: "#/",
-      backLabel: "Back",
-      backShort: "Back",
-      now: NOW,
-      tell: () => true,
-      agents: synthQuestAgents(deliveredQuest, qTasks),
-    }),
-  )
-  assert.doesNotMatch(guestHtml, /data-release-goal/)
-}
-
-// 3. STATIC SAFETY CHECKS
-{
-  const css = await Bun.file(resolve(REPO, "src/web/game/release-goal.css")).text()
-  const tsx = await Bun.file(resolve(REPO, "src/web/game/release-goal.tsx")).text()
-  assert.doesNotMatch(css, /prefers-color-scheme:\s*light|data-theme=["']?light|color-scheme:\s*light/)
-  assert.match(css, /var\(--tap\)/)
-  assert.match(css, /var\(--size-4\)/)
-  assert.match(css, /overflow-wrap:\s*anywhere/)
-  assert.match(tsx, /credentials:\s*"same-origin"/)
-  assert.match(tsx, /cache:\s*"no-store"/)
-  assert.doesNotMatch(tsx, /\b(?:localStorage|sessionStorage|indexedDB)\b/)
-  assert.doesNotMatch(tsx, /tone="you"/)
-}
-
-// 4. CHROMIUM INTERACTIVE & VISUAL FIXTURE TESTS
-const viewports = [
-  { name: "360", width: 360, height: 640, mobile: true },
-  { name: "390", width: 390, height: 844, mobile: true },
-  { name: "1440", width: 1440, height: 900, mobile: false },
+const home = mkdtempSync(join(tmpdir(), "ichor-release-ui-"))
+Object.assign(process.env, { ICHOR_HOME: home, ICHOR_OWNER: "owner@example.invalid", ICHOR_DEV: "1" })
+for (const key of ["ICHOR_ORIGIN", "TS_KEY", "TS_KEY_FILE", "TS_OAUTH", "TS_OAUTH_FILE"]) delete process.env[key]
+const shots = join(process.env.SHOTS || join(homedir(), "ichor", "shots"), "release-goal")
+const metric = "working-ms"
+const label = "Shorter working time for comparable delivered quests"
+const options = [{ id: metric, label, unit: "ms" as const }]
+const week = 7 * 86400000
+// A virtual UTC timeline, independent of wall time and the browser's time zone.
+const end = Date.UTC(new Date().getUTCFullYear(), 0, 14), due = end + week
+const date = (ms: number) => new Date(ms).toLocaleDateString("en-GB", {
+  timeZone: "UTC", year: "numeric", month: "short", day: "numeric",
+}) + " UTC"
+const range = (from: number, to: number) => date(from).split(" ").slice(0, 2).join(" ") + " – " + date(to)
+let now = end - 1
+const before = [510, 490, 480, 500, 530, 470, 520]
+const cases = [
+  ["improved", [210, 190, 180, 200, 230, 170, 220], 200, /improved/i],
+  ["worse", [810, 790, 780, 800, 830, 770, 820], 800, /worse/i],
+  ["inconclusive", [430, 440, 450, 460, 470, 480, 490], 460, /inconclusive/i],
+  ["low-sample", [200, 250], 225, /low sample|too few/i],
+  ["missing", [], null, /missing|no data/i],
 ] as const
+type Payload = { options: typeof options, goal: GoalView | null, canAttach: boolean }
+const card = 'document.querySelector("[data-release-goal]")'
+const choice = card + '?.querySelector("input[type=checkbox][name=metric]")'
+const submit = card + '?.querySelector("button[type=submit]")'
 
-// The proof worker discards its private HOME. Run the same command on the
-// review host to retain the pairs for image inspection.
-if (process.argv.includes("--pairs")) {
-  assert.ok(findChromium(), "Release goal pairs require Chromium")
-  const base = mkdtempSync(join(tmpdir(), "ichor-rg-before-"))
+async function run() {
+  const { save, get, savePeople } = await import("../../src/store.ts")
+  const { privateTable } = await import("../../src/private-store.ts")
+  const { session, sha, token } = await import("../../src/auth.ts")
+  const { recordEtaReceipt, etaReceipts } = await import("../../src/eta-release.ts")
+  const { historyMetrics, makeReleaseGoals } = await import("../../src/release-goals.ts")
+  const { releaseGoalRoute } = await import("../../src/release-goal-route.ts")
+  const { serveModule, findChromium } = await import("../page-kit.ts")
+  const { findWebKit } = await import("../phone-webkit.ts")
+  const { ChromiumBrowser, WebKitBrowser } = await import("../phone.ts")
+  const chrome = findChromium(), wk = findWebKit()
+  assert.ok(chrome, "Chromium required for release goal proof")
+  assert.ok(wk.bin, "WebKit required for release goal proof: " + wk.why)
+  mkdirSync(shots, { recursive: true })
+
+  const sessions = privateTable("sessions")
+  const rows = privateTable("release_goals")
+  const open = () => makeReleaseGoals(historyMetrics, undefined, () => now)
+  let goals = open()
+  function restart() {
+    // Local-only store has no TerraScale connection. Rehydrate the private
+    // checkpoints in a different order before opening a fresh scheduler.
+    const snapshot = structuredClone(rows.entries())
+    rows.clear()
+    for (const [key, row] of snapshot.reverse()) rows.set(key, row)
+    goals = open()
+  }
+  function account(id: string, role: User["role"]) {
+    const email = id + "@example.invalid"
+    const user = save("user", { id, name: id, email, role, at: now })
+    const cookie = token(), hash = sha(cookie)
+    sessions.set(hash, { hash, user: id, email, via: "ts", until: Date.now() + 3600000 })
+    return { user, cookie, hash }
+  }
+  function quest(project: string, n: number, at: number) {
+    const id = project + "-" + n
+    const q = save("quest", { id, project, n, at, title: "Check delivery time", goal: "Shorten working time",
+      round: 1, state: "working", by: "owner" })
+    save("task", { id: "task-" + id, quest: id, title: "Compare times", n: 1, after: [], tries: 1,
+      brief: "Check timing", done_means: "Times checked", state: "done" })
+    return q
+  }
+  async function deliver(q: Quest, ended: number) {
+    const done = save("quest", { ...q, state: "delivered", ended, commit: sha(q.id),
+      events: [{ what: "posted", at: q.at }, { what: "delivered", at: ended }] })
+    await recordEtaReceipt(done, "live")
+    assert.deepEqual(etaReceipts(q.id), [{ quest: q.id, at: ended, ref: done.commit, kind: "live" }])
+    return done
+  }
+  async function history(project: string, from: number, values: readonly number[]) {
+    for (const [i, duration] of values.entries()) {
+      const at = from + i * 60000
+      await deliver(quest(project, (from === end ? 20 : 10) + i, at - duration), at)
+    }
+  }
+
+  const entry = join(home, "quest.tsx")
+  const css = ["design/tokens", "style", "now", "effects", "game/kit", "game/golive", "game/fight",
+    "game/quest", "game/quest/attribution", "game/quest/deadline"].map(name =>
+      readFileSync(join(root, "src/web", name + ".css"), "utf8")).join("\n")
+  writeFileSync(entry, `
+    import { createRoot } from "react-dom/client"
+    import { QuestPageView } from "${root}/src/web/game/quest.tsx"
+    const root = createRoot(document.getElementById("app"))
+    document.head.appendChild(document.createElement("style")).textContent = ${JSON.stringify(css)}
+    window.showQuest = props => {
+      Date.now = () => props.now
+      root.render(<div style={{display:"flex", height:"100dvh"}}>
+        <QuestPageView {...props} leaders={[]} users={[]} media={[]} tell={() => true}
+          backTo="#/" backLabel="Board" backShort="Board" />
+      </div>)
+    }
+    const send = window.fetch.bind(window)
+    window.calls = []
+    window.fetch = async (url, init) => {
+      if (!String(url).startsWith("/release-goal/")) return send(url, init)
+      const method = init?.method || "GET"
+      if (method === "POST" && window.failOnce) {
+        window.failOnce = false
+        throw new TypeError("Offline")
+      }
+      const delay = window.delay === method
+      if (delay) window.delay = null
+      const response = await send(url, init)
+      const body = await response.clone().json()
+      window.calls.push({url, method, status:response.status, body, sent:init?.body})
+      if (delay) {
+        await new Promise(resolve => window.release = resolve)
+        window.release = null
+      }
+      return response
+    }
+  `)
+  const server = await serveModule({ entry, async fetch(req, url) {
+    if (!url.pathname.startsWith("/release-goal/")) return
+    if (req.method === "POST" && req.headers.get("origin") !== url.origin) return new Response(null, { status: 403 })
+    const actor = session(req)
+    if (!actor) return Response.json({ error: "Sign in first." }, { status: 401 })
+    return releaseGoalRoute(req, decodeURIComponent(url.pathname.slice("/release-goal/".length)), actor, () => false, goals)
+  } })
+
+  async function journey(page: PageHandle, width: number, height: number, pressSpace: () => Promise<void>) {
+    const tag = page.engine + "-" + width
+    const mobile = width < 500
+    rows.clear()
+    now = end - 1
+    goals = open()
+    const owner = account("owner", "owner"), local = account("local", "guest"), member = account("member", "guest")
+    const targets: Quest[] = []
+    for (const [name] of cases) {
+      const id = tag + "-" + name
+      save("project", { id, name: "Workshop", url: "https://example.invalid/example.git", branch: "main",
+        rule: "any", push: "ask", members: ["local", "member"], servers: [],
+        models: { god: "a/b:medium", leader: "a/b:high", party: "a/b:medium", judge: "a/b:high", helper: "a/b:low" } })
+      savePeople(id, ["local", "member"], [], ["local"], 0)
+      targets.push(quest(id, 1, end - 1000))
+      await history(id, end - week, before)
+    }
+    await page.setViewport(width, height, "dark", mobile, mobile)
+    const login = (actor: typeof owner) => page.setCookie("ichor", actor.cookie, server.url)
+    await login(owner)
+    await page.navigate(server.url + "/")
+    const { eval: read, waitFor } = page
+    await waitFor("typeof window.showQuest === 'function'", tag + " quest entry")
+    assert.deepEqual(await read("[innerWidth,innerHeight]"), [width, height])
+    console.log(tag, { width, height, mobile })
+    let epoch = 0
+    async function show(q: Quest, connected = true, me = owner.user, guest = false) {
+      const props = { q, me, guest, connected, now, reconnectKey: epoch,
+        project: get("project", q.project), tasks: [get("task", "task-" + q.id)] }
+      await read(`window.showQuest(${JSON.stringify(props)})`)
+      await waitFor(`document.querySelector('.gq-page[data-quest="${q.id}"][data-state="${q.state}"]')`, tag + " " + q.id)
+    }
+    const count = () => read<number>("calls.length")
+    async function response(index: number, q: Quest, method = "GET") {
+      await waitFor(`calls.length > ${index}`, tag + " " + method + " " + q.id)
+      const call = await read(`calls[${index}]`)
+      assert.equal(call.method, method)
+      assert.equal(call.url, "/release-goal/" + q.id)
+      assert.equal(call.status, 200)
+      if (method === "POST") assert.deepEqual(JSON.parse(call.sent), { metric })
+      const payload: Payload = call.body
+      assert.deepEqual(payload.options, options)
+      assert.equal(payload.canAttach, payload.goal === null)
+      assert.deepEqual(payload, goals.view(q.id, { id: owner.user.id, owner: true, session: owner.hash }))
+      return payload.goal
+    }
+    async function capture(name: string) {
+      await read(`${card}.scrollIntoView({block:"center",behavior:"instant"})`)
+      const faults = await read(`(() => {
+        const card = ${card}, errors = []
+        for (const el of [document.documentElement, document.querySelector(".gq-scroll"), card, ...card.querySelectorAll("*")]) {
+          const r = el.getBoundingClientRect()
+          if (!r.width || !r.height) continue
+          if (el.clientWidth && el.scrollWidth > el.clientWidth + 1 && !el.matches("select,option"))
+            errors.push("overflow " + el.className)
+          if (el.matches("p,h3,button,select,input,label") && (r.left < -1 || r.right > innerWidth+1 || el.scrollHeight > el.clientHeight+1))
+            errors.push("clipped " + el.outerHTML.slice(0,80))
+          if (!el.matches("button,select,input")) continue
+          if (r.height < 44 || r.width < 44 || r.top < 0 || r.bottom > innerHeight ||
+              !el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))) errors.push("target " + el.tagName)
+          if (el.matches("select,input") && parseFloat(getComputedStyle(el).fontSize)<16) errors.push("small input")
+        }
+        return errors
+      })()`)
+      assert.deepEqual(faults, [], tag + " " + name + " " + JSON.stringify(faults))
+      const picture = page.picture ?? page.screenshot
+      assert.ok(picture)
+      const path = join(shots, tag + "-" + name + ".png")
+      writeFileSync(path, await picture())
+      console.log(path, await read(card + ".innerText"))
+    }
+    async function visible(goal: GoalView, wording: RegExp, scene: string = goal.verdict) {
+      await waitFor(`${card}?.dataset.verdict === "${goal.verdict}"`, tag + " " + goal.verdict)
+      const text = (await read<string>(card + ".innerText")).replace(/\s+/g, " ")
+      assert.match(text, wording)
+      assert.ok(text.includes(label), text)
+      assert.doesNotMatch(text, /\bjudge\b|caused by|because of this release/i)
+      if (goal.dueAt !== undefined) assert.ok(text.includes(date(goal.dueAt)), text)
+      if (goal.deliveredAt !== undefined) assert.ok(text.includes(date(goal.deliveredAt)), text)
+      const windows = await read<string[]>(`[...${card}.querySelectorAll(".rg-window")].map(el => el.innerText.replace(/\\s+/g," ").trim())`)
+      const expected: string[] = []
+      for (const [title, sample] of [
+        ["Before delivery", goal.baseline],
+        ["After delivery", goal.outcome],
+      ] as const) {
+        if (!sample) continue
+        const value = sample.value === null ? "No value" : sample.value + " ms"
+        expected.push([title, value, range(sample.from, sample.to), sample.n + " samples"].join(" "))
+      }
+      assert.deepEqual(windows.map(s => s.toLowerCase()), expected.map(s => s.toLowerCase()))
+      await capture(scene)
+    }
+
+    async function attach(q: Quest, active: boolean) {
+      const index = await count()
+      await show(q)
+      assert.equal(await response(index, q), null)
+      await waitFor(choice, tag + " approved measure")
+      assert.equal(await read(choice + ".labels[0].innerText"), label)
+      assert.equal(await read(choice + ".value"), metric)
+      assert.equal(await read(choice + ".checked"), false)
+      assert.equal(await read(submit + ".disabled"), true)
+      await read(choice + ".focus()")
+      assert.equal(await read(`document.activeElement === ${choice} && ${choice}.tabIndex >= 0`), true)
+      await pressSpace()
+      await waitFor(choice + ".checked", tag + " selected measure")
+      await waitFor(`!${submit}.disabled`, tag + " enabled submit")
+      if (active) {
+        await read("window.failOnce = true")
+        await read(submit + ".focus()")
+        assert.equal(await read(`document.activeElement === ${submit} && ${submit}.tabIndex >= 0`), true)
+        await pressSpace()
+        await waitFor(card + '?.querySelector("[role=alert]")', tag + " transport error")
+        assert.equal(await read(`${choice}.checked && ${choice}.value`), metric)
+        assert.equal(rows.all().length, 0)
+        const disconnected = await count()
+        await show(q, false)
+        await waitFor(submit + ".disabled", tag + " disconnected")
+        assert.equal(await response(disconnected, q), null)
+        await show(q)
+        assert.equal(await response(disconnected + 1, q), null)
+        await waitFor(`!${submit}.disabled`, tag + " reconnect")
+        assert.equal(await read(`${choice}.checked && ${choice}.value`), metric)
+      }
+      await capture(active ? "active" : "attach-" + q.project.slice(tag.length + 1))
+      const start = await count()
+      await read('window.delay = "POST"')
+      const point = await read<number[]>(`(() => {
+        const b = ${submit}, r = b.getBoundingClientRect()
+        window.originalButton = b
+        return [r.x+r.width/2, r.y+r.height/2]
+      })()`)
+      if (mobile) {
+        assert.ok(page.touchTap)
+        await page.touchTap(point[0]!, point[1]!)
+      } else await read("originalButton.click()")
+      await waitFor("typeof window.release === 'function'", tag + " delayed attachment")
+      await read("originalButton.click(); window.release()")
+      const attached = await response(start, q, "POST")
+      assert.ok(attached)
+      assert.equal(attached.metric, metric)
+      if (active) {
+        assert.deepEqual(attached, { metric, verdict: "waiting" })
+        await visible(attached, /waiting for delivery/i)
+      } else {
+        assert.equal(attached.verdict, "waiting")
+        await waitFor(`${card}?.dataset.verdict === "waiting"`, tag + " delivered attachment")
+        assert.ok((await read<string>(card + ".innerText")).includes(label))
+      }
+      assert.equal(await read(`calls.filter(c => c.method === "POST" && c.url === "/release-goal/${q.id}").length`), 1)
+    }
+
+    await attach(targets[0]!, true)
+    now = end
+    for (const [i, target] of targets.entries()) targets[i] = await deliver(target, end)
+    const main = targets[0]!
+    const baseline = { from: end - week, to: end, value: 500, n: 7 }
+    const scheduled = { metric, verdict: "scheduled", deliveredAt: end, dueAt: due, baseline } as const
+    await goals.tick()
+    const deliveryIndex = await count()
+    await show(main)
+    assert.deepEqual(await response(deliveryIndex, main), scheduled)
+    await visible(scheduled, /scheduled/i)
+    for (const q of targets.slice(1)) await attach(q, false)
+    await goals.tick()
+    now = due - 1
+    for (const [i, q] of targets.entries()) await history(q.project, end, cases[i]![1])
+    restart()
+    await goals.tick()
+    const results = () => rows.all().filter(r => r.kind === "result")
+    assert.equal(results().length, 0)
+    const start = await count()
+    await show(main)
+    assert.deepEqual(await response(start, main), scheduled)
+    await visible(scheduled, /scheduled/i, "before-due")
+    assert.equal(await count(), start + 1)
+
+    now = due
+    await Promise.all([goals.tick(), open().tick()])
+    const saved = results()
+    assert.equal(saved.length, cases.length)
+    assert.equal(new Set(saved.map(r => r.token)).size, cases.length)
+    for (const [i, q] of targets.entries()) {
+      const [verdict, values, value, wording] = cases[i]!
+      const index = await count()
+      await show(q) // First quest stays mounted. Only the clock changes.
+      const goal = await response(index, q)
+      assert.ok(goal)
+      assert.deepEqual(goal, { ...scheduled, verdict, outcome: { from: end, to: due, n: values.length, value } })
+      await visible(goal, wording)
+      assert.equal(await count(), index + 1, "one refresh per due goal")
+    }
+    restart()
+    now += week
+    await goals.tick()
+    assert.deepEqual(results().reverse(), saved)
+    console.log(tag, "private results unchanged after restart and overdue scan", saved.length)
+    const overdue = await count()
+    await show(main)
+    const persisted = await response(overdue, main)
+    assert.ok(persisted)
+    assert.equal(persisted.verdict, "improved")
+    await visible(persisted, /improved/i, "overdue")
+    const changed = save("quest", { ...main, commit: sha("different delivery") })
+    epoch++
+    const unavailable = await count()
+    await show(changed)
+    const hidden = await response(unavailable, changed)
+    assert.ok(hidden)
+    assert.deepEqual(hidden, { metric, verdict: "unavailable" })
+    await visible(hidden, /unavailable/i)
+    save("quest", main)
+    epoch++
+    const restored = await count()
+    await show(main)
+    assert.deepEqual(await response(restored, main), persisted)
+    await waitFor(card + '?.dataset.verdict === "improved"', tag + " restored")
+
+    // Keep a successful response in flight while the server revokes the
+    // account’s owner access. Reconnect with the same page identity, then release the old GET.
+    await read('window.delay = "GET"')
+    epoch++
+    const stale = await count()
+    await show(main)
+    await waitFor("typeof window.release === 'function'", tag + " delayed GET")
+    assert.deepEqual(await response(stale, main), persisted)
+    save("user", { ...owner.user, role: "guest" })
+    epoch++
+    await show(main)
+    await waitFor(`calls[${stale + 1}]?.status === 403 && !${card}`, tag + " revoked")
+    await read("window.release(); requestAnimationFrame(() => requestAnimationFrame(() => window.settled = true))")
+    await waitFor("window.release === null && window.settled", tag + " stale GET returned")
+    assert.equal(await read("!!" + card), false)
+    sessions.del(owner.hash)
+    for (const actor of [local, member]) {
+      await login(actor)
+      const prior = await count()
+      await show(main, true, { ...actor.user, role: "member" })
+      for (const method of ["GET", "POST"]) {
+        await read(`void fetch("/release-goal/${main.id}", {method:"${method}",
+          body: ${method === "GET" ? "undefined" : 'JSON.stringify({metric:"working-ms"})'}})`)
+      }
+      await waitFor(`calls.length >= ${prior + 2}`, tag + " role denial")
+      const denied = await read(`calls.slice(${prior})`)
+      assert.deepEqual(denied.map((c: { method: string }) => c.method).sort(), ["GET", "POST"])
+      assert.deepEqual(denied.map((c: { status: number }) => c.status), [403, 403])
+      for (const call of denied) assert.deepEqual(call.body, { error: "Release goal unavailable." })
+      assert.equal(await read(`!!${card} || document.body.innerText.includes("${label}")`), false)
+    }
+    await show(main, true, member.user, true)
+    await waitFor('document.querySelector(".gq-page[data-guest]")', tag + " guest")
+    assert.equal(await read("!!" + card), false)
+    assert.deepEqual(await page.takeErrors(), [])
+    console.log(tag, "revocation, stale GET, project Owner, Member and guest isolation passed", results().length, "results")
+  }
+
   try {
-    const before = (await Bun.$`git rev-parse origin/main`.cwd(REPO).text()).trim()
-    const after = (await Bun.$`git rev-parse HEAD`.cwd(REPO).text()).trim()
-    await Bun.$`git archive ${before} src deploy/fake-live.ts deploy/side.ts package.json tsconfig.json | tar -x -C ${base}`.cwd(REPO)
-    symlinkSync(join(REPO, "node_modules"), join(base, "node_modules"), "dir")
-    assert.doesNotMatch(await Bun.file(join(base, "src/web/game/quest.tsx")).text(), /<ReleaseGoal\b/)
-    const old: typeof fakeLive = (await import(join(base, "deploy/fake-live.ts"))).fakeLive
-    const workspace = "lantern"
-    const docs = {
-      project: [god(workspace)],
-      quest: [
-        quest(1, workspace, "working", { title: "Show weekly totals", at: DUE_AT - 3600000, events: [] }),
-        quest(2, workspace, "delivered", { title: "Save report drafts", built: "Reports keep unsent changes.",
-          at: BASE_TO - 3600000, ended: BASE_TO, events: [{ at: BASE_TO, what: "delivered" }] }),
-      ],
-      task: [part(1, 1, "running"), part(2, 1, "done")],
-    }
-    const replies = {
-      "/release-goal/q1": { options: SAMPLE_OPTIONS, canAttach: true, goal: null },
-      "/release-goal/q2": { options: SAMPLE_OPTIONS, canAttach: false, goal: resultGoal("improved") },
-    }
-    // The fetch stub below would otherwise hide a goal endpoint routed as a workspace page.
-    for (const path of Object.keys(replies)) {
-      assert.equal(isPage(path), false, `${path} must bypass the app shell`)
-    }
-    for (const [stage, revision, serve] of [["before", before, old], ["after", after, fakeLive]] as const) {
-      const app = await serve(structuredClone(docs))
+    let completed = 0
+    for (const engine of ["chromium", "webkit"] as const) {
+      const browser = engine === "chromium" ? await ChromiumBrowser.launch(chrome, home) : await WebKitBrowser.launch(wk.bin)
       try {
-        await withPage(async page => {
-          await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
-            const replies = ${JSON.stringify(replies)}, request = window.fetch.bind(window)
-            Date.now = () => ${DUE_AT}
-            window.fetch = (url, opts) => Object.hasOwn(replies, url) && opts?.method === "GET"
-              ? Promise.resolve(Response.json(replies[url])) : request(url, opts)
-          })()` })
-          for (const vp of viewports) {
-            await page.setViewport({ ...vp, scale: vp.mobile ? 2 : 1, touch: vp.mobile })
-            for (const [n, scene, expected] of [[1, "attach", "[data-status=attach] select"], [2, "result", "[data-verdict=improved]"]] as const) {
-              await page.goto(`${app.url}/${workspace}/${n}`)
-              const root = `main[data-quest=q${n}]`
-              const target = stage === "before" ? (n === 1 ? ".gq-col-pulse > .gq-fold" : ".gq-victory-shell > .gq-fold") : expected
-              const selector = JSON.stringify(`${root} ${target}`)
-              await page.waitFor(`document.querySelector(${selector})?.offsetHeight > 0`, { label: `${stage} ${scene} ${vp.width}` })
-              if (n === 1) {
-                await page.eval("document.fonts.ready.then(() => document.querySelector('.gq-scroll').scrollTop = 0)")
-                const entry = join(homedir(), "ichor", "shots", `release-goal-entry-${vp.width}-${stage}.png`)
-                await page.shot(entry)
-                console.log(revision, entry)
+        for (const [width, height] of [[360, 640], [390, 844], [1440, 900]] as const) {
+          const page = browser instanceof WebKitBrowser
+            ? await browser.newPage({ active: true, ignoreHttpErrors: true })
+            : await browser.newPage({ ignoreHttpErrors: true })
+          try {
+            await journey(page, width, height, async () => {
+              for (const type of ["keyDown", "keyUp"]) {
+                const params = { type, key: " ", code: "Space", windowsVirtualKeyCode: 32, modifiers: 0 }
+                if (browser instanceof WebKitBrowser) {
+                  const [pageProxyId] = browser["pagePrefs"].keys()
+                  assert.ok(pageProxyId)
+                  await browser["send"]("Input.dispatchKeyEvent", { ...params, isKeypad: false }, { pageProxyId })
+                } else {
+                  const [sessionId] = browser["listeners"].keys()
+                  assert.ok(sessionId)
+                  await browser.send("Input.dispatchKeyEvent", params, sessionId)
+                }
               }
-              const layout = await page.eval<{ width: number; overflow: number; visible: boolean; goals: number; text: string }>(`(async () => {
-                const el = document.querySelector(${selector}), scroll = el.closest(".gq-scroll")
-                await document.fonts.ready
-                el.scrollIntoView({block:"center", behavior:"instant"})
-                await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
-                const box = el.getBoundingClientRect(), goals = document.querySelectorAll("[data-release-goal]")
-                return { width: innerWidth, overflow: scroll.scrollWidth - scroll.clientWidth,
-                  visible: el.contains(document.elementFromPoint(box.left + box.width/2, box.top + box.height/2)),
-                  goals: goals.length, text: goals[0]?.innerText || "" }
-              })()`)
-              assert.equal(layout.width, vp.width)
-              assert.ok(layout.visible && layout.overflow <= 1, JSON.stringify(layout))
-              assert.equal(layout.goals, stage === "before" ? 0 : 1)
-              if (stage === "after") assert.match(layout.text, n === 1 ? /Attach goal/i : /180 ms[\s\S]*140 ms/)
-              const file = join(homedir(), "ichor", "shots", `release-goal-${scene}-${vp.width}-${stage}.png`)
-              await page.shot(file)
-              console.log(revision, file, JSON.stringify(layout))
-            }
-          }
-        })
-      } finally {
-        app.close()
-      }
-    }
-  } finally {
-    rmSync(base, { recursive: true, force: true })
-  }
-  process.exit(0)
-}
-
-const shotsArgIdx = process.argv.indexOf("--shots")
-const shotsDir = shotsArgIdx >= 0 ? process.argv[shotsArgIdx + 1] : undefined
-if (shotsDir) mkdirSync(shotsDir, { recursive: true })
-
-const chrome = findChromium()
-if (!chrome) {
-  console.log("release-goal-ui: pure/SSR/static checks passed (Chromium not found; browser step skipped).")
-  process.exit(0)
-}
-
-const work = mkdtempSync(join(tmpdir(), "ichor-rg-ui-"))
-try {
-  const entry = join(work, "harness.tsx")
-  const tokensPath = resolve(REPO, "src/web/design/tokens.css")
-  const kitCssPath = resolve(REPO, "src/web/game/kit.css")
-  const componentPath = resolve(REPO, "src/web/game/release-goal.tsx")
-
-  writeFileSync(
-    entry,
-    `
-import { useState } from "react"
-import { createRoot } from "react-dom/client"
-import tokensCss from ${JSON.stringify(tokensPath)} with { type: "text" }
-import kitCss from ${JSON.stringify(kitCssPath)} with { type: "text" }
-import { ReleaseGoal, ReleaseGoalView, readGoalView, type ReleaseGoalViewState } from ${JSON.stringify(componentPath)}
-
-const styleEl = document.createElement("style")
-styleEl.textContent = tokensCss + "\\n" + kitCss + "\\nbody { margin: 0; background: var(--ground); color: var(--text); font-family: var(--font-body); } .rg-harness { padding: var(--space-3); display: grid; gap: var(--space-3); max-width: 760px; margin: 0 auto; }"
-document.head.appendChild(styleEl)
-
-const OPTIONS = ${JSON.stringify(SAMPLE_OPTIONS)}
-const DUE_AT = ${DUE_AT}
-
-const fixtures: { id: string; title: string; state: ReleaseGoalViewState }[] = [
-  {
-    id: "attach",
-    title: "Attach",
-    state: { status: "ready", options: OPTIONS, goal: null, canAttach: true, draftMetric: "", submitting: false },
-  },
-  {
-    id: "empty-catalog",
-    title: "Empty catalog",
-    state: { status: "ready", options: [], goal: null, canAttach: true, draftMetric: "", submitting: false },
-  },
-  {
-    id: "refused",
-    title: "Refused (selection kept)",
-    state: { status: "ready", options: OPTIONS, goal: null, canAttach: true, draftMetric: "working-ms", submitting: false, submitError: "Metric is no longer approved." },
-  },
-  {
-    id: "waiting",
-    title: "Waiting for delivery",
-    state: {
-      status: "ready", options: OPTIONS, canAttach: true, draftMetric: "", submitting: false,
-      goal: readGoalView(${JSON.stringify(WAITING)}),
-    },
-  },
-  {
-    id: "scheduled",
-    title: "Scheduled",
-    state: {
-      status: "ready", options: OPTIONS, canAttach: true, draftMetric: "", submitting: false,
-      goal: readGoalView(${JSON.stringify(SCHEDULED)}),
-    },
-  },
-  ...${JSON.stringify(ALL_VERDICTS.map(resultGoal))}.map(goal => ({
-    id: goal.verdict,
-    title: goal.verdict,
-    state: {
-      status: "ready" as const,
-      options: OPTIONS,
-      canAttach: true,
-      draftMetric: "",
-      submitting: false,
-      goal: readGoalView(goal),
-    },
-  })),
-  {
-    id: "long-label",
-    title: "Long label",
-    state: {
-      status: "ready", options: OPTIONS, canAttach: true, draftMetric: "", submitting: false,
-      goal: {
-        ...readGoalView(${JSON.stringify(resultGoal("inconclusive"))}),
-        label: "Checkout_abandonment_rate_after_payment_verification_retry_flow_with_very_long_unbroken_identifier",
-      },
-    },
-  },
-]
-
-const mode = new URLSearchParams(location.search).get("mode") || "live"
-
-function App() {
-  const [liveProps, setLiveProps] = useState({
-    questId: "q-1",
-    workspaceId: "p-1",
-    userId: "u-a",
-    role: "owner",
-    sessionKey: 1,
-    canRead: true,
-    questState: "working",
-    deliveredAt: undefined as number | undefined,
-    connected: true,
-    now: DUE_AT - 1,
-  })
-  ;(window as unknown as { __setRGProps: typeof setLiveProps }).__setRGProps = setLiveProps
-
-  if (mode === "fixtures") {
-    return (
-      <main className="rg-harness">
-        {fixtures.map(fx => (
-          <div key={fx.id} data-fixture={fx.id}>
-            <ReleaseGoalView
-              state={fx.state}
-              connected={true}
-              onSelectMetric={() => {}}
-              onAttach={() => {}}
-              onRetry={() => {}}
-            />
-          </div>
-        ))}
-      </main>
-    )
-  }
-
-  return (
-    <main className="rg-harness">
-      <ReleaseGoal {...liveProps} />
-    </main>
-  )
-}
-
-createRoot(document.getElementById("app")!).render(<App />)
-`,
-  )
-
-  type Scenario = "attach" | "refuse" | "stale" | "revoke-403" | "revoke-401" | "revoke-404" | "due"
-  let scenario: Scenario = "attach"
-  let getCount = 0
-  let postCount = 0
-  let lastPostedMetric = ""
-  const slowGet = Promise.withResolvers<void>()
-
-  const server = await serveModule({
-    entry,
-    title: "ReleaseGoal UI test",
-    async fetch(req, url) {
-      if (!url.pathname.startsWith("/release-goal/")) return undefined
-      if (req.method === "GET") {
-        getCount += 1
-        const n = getCount
-        if (scenario === "revoke-403") return new Response(JSON.stringify({ error: "Forbidden" }), { status: 403, headers: { "content-type": "application/json" } })
-        if (scenario === "revoke-401") return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { "content-type": "application/json" } })
-        if (scenario === "revoke-404") return new Response(JSON.stringify({ error: "Not found" }), { status: 404, headers: { "content-type": "application/json" } })
-
-        if (scenario === "stale" && n === 1) {
-          await slowGet.promise
-          return Response.json({
-            options: SAMPLE_OPTIONS,
-            canAttach: false,
-            goal: resultGoal("worse"),
-          })
-        }
-        if (scenario === "stale" && n >= 2) {
-          return Response.json({
-            options: SAMPLE_OPTIONS,
-            canAttach: false,
-            goal: resultGoal("improved"),
-          })
-        }
-
-        if (scenario === "due") {
-          if (n === 1) {
-            return Response.json({
-              options: SAMPLE_OPTIONS,
-              canAttach: false,
-              goal: SCHEDULED,
             })
-          }
-          return Response.json({
-            options: SAMPLE_OPTIONS,
-            canAttach: false,
-            goal: resultGoal("improved"),
-          })
+            completed++
+          } finally { await page.close() }
         }
-
-        return Response.json({
-          options: SAMPLE_OPTIONS,
-          canAttach: true,
-          goal: null,
-        })
-      }
-
-      if (req.method === "POST") {
-        postCount += 1
-        const body = await req.json() as { metric?: string }
-        lastPostedMetric = String(body.metric ?? "")
-        if (scenario === "refuse") {
-          return new Response(JSON.stringify({ error: "Metric is no longer approved." }), {
-            status: 422,
-            headers: { "content-type": "application/json" },
-          })
-        }
-        await Bun.sleep(150)
-        return Response.json({
-          options: SAMPLE_OPTIONS,
-          canAttach: false,
-          goal: { ...WAITING, metric: lastPostedMetric },
-        })
-      }
-      return undefined
-    },
-  })
-
-  try {
-    await withPage({ viewport: "desktop" }, async page => {
-      // A. Authorized attachment & duplicate-submit guard
-      scenario = "attach"
-      getCount = 0
-      postCount = 0
-      await page.goto(`${server.url}/?mode=live`)
-      await page.waitFor(`!!document.querySelector('select[name="metric"]')`, { timeout: 5_000, label: "attach select visible" })
-      await page.eval(`(() => {
-        const sel = document.querySelector('select[name="metric"]')
-        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'working-ms')
-        sel.dispatchEvent(new Event('change', { bubbles: true }))
-      })()`)
-      await page.eval(`(() => {
-        const btn = document.querySelector('.rg-form button[type="submit"]')
-        btn.click()
-        btn.click()
-      })()`)
-      await page.waitFor(`document.querySelector('[data-release-goal]')?.getAttribute('data-state') === 'waiting'`, { timeout: 5_000, label: "attached waiting state" })
-      assert.equal(postCount, 1, "Rapid double-submit must send only one POST")
-      assert.equal(lastPostedMetric, "working-ms")
-
-      // B. Selection preservation after POST refusal
-      scenario = "refuse"
-      getCount = 0
-      postCount = 0
-      await page.goto(`${server.url}/?mode=live`)
-      await page.waitFor(`!!document.querySelector('select[name="metric"]')`, { timeout: 5_000, label: "refuse select visible" })
-      await page.eval(`(() => {
-        const sel = document.querySelector('select[name="metric"]')
-        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'working-ms')
-        sel.dispatchEvent(new Event('change', { bubbles: true }))
-      })()`)
-      await page.eval(`document.querySelector('.rg-form button[type="submit"]').click()`)
-      await page.waitFor(`document.body.textContent.includes('Metric is no longer approved.')`, { timeout: 5_000, label: "refusal error shown" })
-      const keptValue = await page.eval<string>(`document.querySelector('select[name="metric"]').value`)
-      assert.equal(keptValue, "working-ms", "Unsaved selection must survive POST refusal")
-
-      // C. Stale-response discarding across identity switch
-      scenario = "stale"
-      getCount = 0
-      await page.goto(`${server.url}/?mode=live`)
-      await page.waitFor(`!!document.querySelector('[data-release-goal][data-status="loading"]')`, { timeout: 5_000, label: "slow GET #1 started" })
-      await Bun.sleep(50)
-      await page.eval(`window.__setRGProps(p => ({ ...p, userId: "u-b", sessionKey: 2 }))`)
-      await page.waitFor(`document.body.textContent.includes('140 ms')`, { timeout: 5_000, label: "user B goal shown" })
-      slowGet.resolve()
-      await Bun.sleep(150)
-      const bodyAfterStale = await page.eval<string>(`document.body.textContent || ''`)
-      assert.ok(!bodyAfterStale.includes("220 ms"), "Stale response from user A must be discarded")
-      assert.ok(bodyAfterStale.includes("140 ms"), "Current user B goal must remain visible")
-
-      // D. Access revocation cleanup on 403, 401, 404, and !canRead
-      for (const code of ["revoke-403", "revoke-401", "revoke-404"] as const) {
-        scenario = code
-        await page.goto(`${server.url}/?mode=live`)
-        await Bun.sleep(150)
-        const cardCount = await page.eval<number>(`document.querySelectorAll('[data-release-goal]').length`)
-        assert.equal(cardCount, 0, `${code} must clear and hide private data`)
-      }
-
-      scenario = "attach"
-      await page.goto(`${server.url}/?mode=live`)
-      await page.waitFor(`!!document.querySelector('[data-release-goal]')`, { timeout: 5_000, label: "attach visible before canRead loss" })
-      await page.eval(`window.__setRGProps(p => ({ ...p, canRead: false }))`)
-      await page.waitFor(`document.querySelectorAll('[data-release-goal]').length === 0`, { timeout: 5_000, label: "cleared on !canRead" })
-
-      // E. Due-time revalidation without looping
-      scenario = "due"
-      getCount = 0
-      await page.goto(`${server.url}/?mode=live`)
-      await page.waitFor(`document.querySelector('[data-release-goal]')?.getAttribute('data-state') === 'scheduled'`, { timeout: 5_000, label: "scheduled shown" })
-      assert.equal(getCount, 1, "No revalidation before the due time")
-      await page.eval(`window.__setRGProps(p => ({ ...p, now: ${DUE_AT} }))`)
-      await page.waitFor(`document.querySelector('[data-release-goal]')?.getAttribute('data-verdict') === 'improved'`, { timeout: 5_000, label: "revalidated to improved at due time" })
-      await Bun.sleep(200)
-      assert.equal(getCount, 2, "Due-time revalidation should fire once, not loop")
-
-      // F. Fixture sweep at 360x640, 390x844, and 1440x900
-      for (const vp of viewports) {
-        await page.setViewport({ width: vp.width, height: vp.height, scale: vp.mobile ? 2 : 1, mobile: vp.mobile, touch: vp.mobile })
-        await page.goto(`${server.url}/?mode=fixtures`)
-        await page.waitFor(`document.querySelectorAll('[data-fixture]').length === 12`, { timeout: 5_000, label: `all fixtures at ${vp.name}` })
-
-        const metrics = await page.eval<{
-          overflow: boolean
-          smallTargets: string[]
-          smallSelectFont: number[]
-          hasJudge: boolean
-          hasGoldStatus: boolean
-        }>(`(() => {
-          const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
-          const smallTargets = []
-          for (const el of document.querySelectorAll('[data-release-goal] button, [data-release-goal] select')) {
-            const r = el.getBoundingClientRect()
-            if (r.height > 0 && r.height < 43.5) smallTargets.push(el.tagName + ':' + Math.round(r.height))
-          }
-          const smallSelectFont = []
-          for (const sel of document.querySelectorAll('[data-release-goal] select')) {
-            const px = parseFloat(getComputedStyle(sel).fontSize)
-            if (px < 16) smallSelectFont.push(px)
-          }
-          const hasJudge = /\\bjudge\\b/i.test(document.body.textContent || '')
-          const hasGoldStatus = !!document.querySelector('[data-release-goal][data-tone="you"], [data-release-goal] [data-tone="you"]')
-          return { overflow, smallTargets, smallSelectFont, hasJudge, hasGoldStatus }
-        })()`)
-
-        assert.equal(metrics.overflow, false, `Horizontal overflow at ${vp.name}px`)
-        assert.deepEqual(metrics.smallTargets, [], `Tap targets < 44px at ${vp.name}px: ${metrics.smallTargets.join(", ")}`)
-        assert.deepEqual(metrics.smallSelectFont, [], `Select font < 16px at ${vp.name}px: ${metrics.smallSelectFont.join(", ")}`)
-        assert.equal(metrics.hasJudge, false, `Visible Judge wording at ${vp.name}px`)
-        assert.equal(metrics.hasGoldStatus, false, `Gold status/verdict tone at ${vp.name}px`)
-
-        if (shotsDir) {
-          await page.shot(join(shotsDir, `release-goal-${vp.name}.png`), { fullPage: true })
-        }
-      }
-    })
-  } finally {
-    await server.close()
-  }
-} finally {
-  rmSync(work, { recursive: true, force: true })
+      } finally { await browser.close() }
+    }
+    assert.equal(completed, 6)
+    console.log("release-goal-ui: six journeys passed", shots)
+  } finally { await server.close() }
 }
 
-console.log(`release-goal-ui: all unit, SSR, static, and Chromium checks passed${shotsDir ? ` (shots in ${shotsDir})` : ""}.`)
+try {
+  await import("../release-goal-fixtures.ts")
+  if (!process.argv.includes("--pairs")) await run()
+} finally { rmSync(home, { recursive: true, force: true }) }

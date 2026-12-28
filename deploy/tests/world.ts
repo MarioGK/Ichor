@@ -13,7 +13,9 @@
  *   bun deploy/tests/world.ts
  *   bun deploy/tests/world.ts --shots ~/ichor/shots/ui-world
  */
-import { parseRoute } from "../../src/web/routes.ts"
+import { bundleWeb } from "../../src/bundle.ts"
+import { canSee, parseRoute, resolveRouteName } from "../../src/web/routes.ts"
+import { resolveView } from "../../src/web/workspace-view.ts"
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
@@ -21,6 +23,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { defaults as rentDefaults } from "../../src/elastic.ts"
 import type { Project, Quest, Server, Task } from "../../src/types.ts"
 import type { State } from "../../src/web/live.ts"
+import { svgUrl } from "../../src/web/game/art.tsx"
+import { emptyScene } from "../../src/web/game/sigil/world.ts"
 import { Gate, NewVersion, NoGod, NotFound, Notices, Welcome } from "../../src/web/game/gate.tsx"
 import { Menu, PhoneBar } from "../../src/web/game/menu.tsx"
 import { buildLocalEntries } from "../../src/web/game/search.tsx"
@@ -270,6 +274,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
 // 2. PURE SSR & UNIT VERIFICATION (every state, guest isolation, search moves)
 // ==========================================================================
 
+const firstScene = svgUrl(emptyScene("first-start"))
 {
   const { live, tasks } = makeFixture()
 
@@ -303,8 +308,26 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const guestMenuHtml = renderToStaticMarkup(createElement(Menu, { route: parseRoute("menu"), live: guestLive, tasks, now: NOW }))
   need(!guestMenuHtml.includes(">Quota<") && !guestMenuHtml.includes(">Servers<"), "Who belongs to nothing must see neither quota nor servers")
 
-  // 2c. The owner has Inbox in both layouts. Members without Inbox keep three tabs.
+  // 2c. The owner has Inbox and Agents in both layouts. Members and guests keep three tabs.
   need(menuHtml.includes(">Inbox<") && !memberMenuHtml.includes(">Inbox<") && !guestMenuHtml.includes(">Inbox<"), "Only the owner has the Inbox row")
+  need(menuHtml.includes('data-nav="menu/agents"') && menuHtml.includes(">Agents<") && !memberMenuHtml.includes('data-nav="menu/agents"') && !guestMenuHtml.includes('data-nav="menu/agents"'), "Only the owner has the Agents row in the desktop rail")
+  const agentsRoute = parseRoute("#menu/agents")
+  need(agentsRoute.matched && agentsRoute.name === "agents-overview" && agentsRoute.at === "menu", `Expected #menu/agents to match agents-overview, got ${JSON.stringify(agentsRoute)}`)
+  need(canSee("agents-overview", false, false) && !canSee("agents-overview", false, true) && !canSee("agents-overview", true, false), "Only the global owner may see agents-overview")
+  need(resolveRouteName(agentsRoute, false, { project: false }, false) === "agents-overview", "Owner resolves #menu/agents to agents-overview")
+  need(resolveRouteName(agentsRoute, false, { project: true }, true) === "home", "Member resolves #menu/agents to home")
+  need(resolveRouteName(agentsRoute, true, { project: true }, false) === "home", "Guest resolves #menu/agents to home")
+  const ownerAgentsView = resolveView({ route: agentsRoute, seen: true, guest: false, member: false, project: live.project.find(p => p.id === "lantern"), lastViews: new Map() })
+  need(ownerAgentsView.activeRoute === "agents-overview" && ownerAgentsView.page === "agents-overview" && ownerAgentsView.view === "page" && !ownerAgentsView.showBoard, `Expected owner agents-overview view page, got ${JSON.stringify(ownerAgentsView)}`)
+  const memberAgentsView = resolveView({ route: agentsRoute, seen: true, guest: false, member: true, project: memberLive.project[0], lastViews: new Map() })
+  need(memberAgentsView.activeRoute === "home" && memberAgentsView.page !== "agents-overview", "Member view must not render agents-overview")
+  const guestAgentsView = resolveView({ route: agentsRoute, seen: true, guest: true, lastViews: new Map() })
+  need(guestAgentsView.activeRoute === "home" && guestAgentsView.page !== "agents-overview", "Guest view must not render agents-overview")
+  const questAgentsRoute = parseRoute("#w/lantern/quest/q1/agents")
+  need(questAgentsRoute.matched && questAgentsRoute.name === "workspace-quest" && questAgentsRoute.target === "agents", `Per-quest Agents route must stay distinct, got ${JSON.stringify(questAgentsRoute)}`)
+  const agentsMenuHtml = renderToStaticMarkup(createElement(Menu, { route: agentsRoute, live, tasks, now: NOW }))
+  need(/data-nav="menu\/agents"[^>]*aria-current="page"/.test(agentsMenuHtml), "Desktop rail must mark Agents as current page on #menu/agents")
+
   const ownerBar = renderToStaticMarkup(createElement(PhoneBar, {
     route: parseRoute("inbox/question-1"),
     view: "page",
@@ -313,35 +336,65 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     onOpenInbox: () => {},
     inboxCount: 2,
     inboxActive: true,
+    onOpenAgents: () => {},
+    agentsActive: false,
   }))
-  need(ownerBar.includes('data-cols="4"') && ownerBar.includes(">God<") && ownerBar.includes(">Quests<") && ownerBar.includes(">Inbox<"), "Owner phone bar must include God, Quests and Inbox")
+  const ownerNavs = [...ownerBar.matchAll(/data-nav="([^"]+)"/g)].map(m => m[1])
+  need(ownerBar.includes('data-cols="5"') && ownerNavs.join(",") === "menu,w/lantern/chat,w/lantern/board,inbox,menu/agents", `Owner phone bar must show all five destinations in order, got ${ownerNavs.join(",")}`)
+  need(ownerBar.includes(">God<") && ownerBar.includes(">Quests<") && ownerBar.includes(">Inbox<") && ownerBar.includes(">Agents<"), "Owner phone bar must include God, Quests, Inbox and Agents")
   need(ownerBar.includes('aria-label="2 need you"') && ownerBar.match(/aria-current="page"/g)?.length === 1, "Inbox alone is current and labels the count")
   need(!ownerBar.includes("Servers") && !ownerBar.includes("Search"), "Phone bar must not duplicate Servers or Search from Menu")
 
-  const memberBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("w/lantern/chat"), view: "chat", project: memberLive.project[0], live: memberLive }))
-  need(memberBar.includes('data-cols="3"') && memberBar.includes(">God<") && memberBar.includes(">Quests<") && !memberBar.includes(">Inbox<"), "Members keep three tabs without Inbox")
+  const ownerAgentsBar = renderToStaticMarkup(createElement(PhoneBar, {
+    route: agentsRoute,
+    view: "page",
+    project: live.project.find(p => p.id === "lantern"),
+    live,
+    onOpenInbox: () => {},
+    inboxCount: 2,
+    inboxActive: false,
+    onOpenAgents: () => {},
+    agentsActive: true,
+  }))
+  need(/data-nav="menu\/agents"[^>]*aria-current="page"/.test(ownerAgentsBar) && ownerAgentsBar.match(/aria-current="page"/g)?.length === 1, "Agents alone is current on #menu/agents")
 
-  // 2d. World: map of citadels, compact needs on top, no model choice when none is free, beings strip, no Live today
+  const memberBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("w/lantern/chat"), view: "chat", project: memberLive.project[0], live: memberLive, onOpenAgents: () => {} }))
+  need(memberBar.includes('data-cols="3"') && memberBar.includes(">God<") && memberBar.includes(">Quests<") && !memberBar.includes(">Inbox<") && !memberBar.includes(">Agents<"), "Members keep three tabs without Inbox or Agents even if handler is passed")
+  const guestBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("menu"), view: "menu", live: guestLive, onOpenAgents: () => {} }))
+  need(guestBar.includes('data-cols="3"') && !guestBar.includes(">Inbox<") && !guestBar.includes(">Agents<"), "Guests keep three tabs without Inbox or Agents even if handler is passed")
+
+  // 2d. World: Needs you first, Since you left next (or first when cleared), Gods directory, no model choice when none is free, beings strip, no Live today
   await loadAllBeings()
+  const NEEDS_MARK = 'aria-label="Needs you across all Gods"'
+  const NEWS_MARK = 'data-news="true"'
+  const DIR_MARK = 'aria-label="Gods directory"'
+  const worldSections = (html: string) => ({
+    needs: html.indexOf(NEEDS_MARK),
+    news: html.indexOf(NEWS_MARK),
+    dir: html.indexOf(DIR_MARK),
+  })
+
+  // Needs-only: Needs you sits above Gods directory, no Since you left without a news mark
   const worldHtml = renderToStaticMarkup(createElement(World, {
     live,
     tasks,
     now: NOW,
     autoRedirectSingle: false,
   }))
-  const idxYou = worldHtml.indexOf("Needs you")
-  const idxMap = worldHtml.indexOf("wd-citadels")
-  const idxAgents = worldHtml.indexOf("Agents at work")
-  need(idxYou > 0 && idxMap > idxYou, "World must show Needs You above the Citadels world map")
-  need(idxAgents > 0, "World must show Agents at work")
+  const needsOnly = worldSections(worldHtml)
+  const idxAgents = worldHtml.indexOf('aria-label="Agents at work"')
+  need(needsOnly.needs > 0 && needsOnly.dir > needsOnly.needs, "World (needs-only) must show Needs you above Gods directory")
+  need(needsOnly.news === -1 && !worldHtml.includes("Since you left"), "World (needs-only) must not show Since you left without a news mark")
+  need(idxAgents > needsOnly.dir, "World must show Agents at work below the Gods directory")
   need(!worldHtml.includes("Live today"), "World must not show Live today")
-  need(!worldHtml.includes("Since you left"), "World must not show Since you left without a news mark")
   need(worldHtml.includes("data-being="), "World must render active agents as sculptural beings")
-  // With a news mark, Since you left sits above Needs you
+
+  // Mixed: with a news mark and waiting decisions, order is Needs you -> Since you left -> Gods directory
+  const newsMark = NOW - 100 * 60_000
   const liveWithNews: State = {
     ...live,
-    me: { ...live.me!, looked: { news: NOW - 100 * 60_000 } },
-    user: live.user.map(u => (u.id === live.me!.id ? { ...u, looked: { news: NOW - 100 * 60_000 } } : u)),
+    me: { ...live.me!, looked: { news: newsMark } },
+    user: live.user.map(u => (u.id === live.me!.id ? { ...u, looked: { news: newsMark } } : u)),
   }
   const worldWithNews = renderToStaticMarkup(createElement(World, {
     live: liveWithNews,
@@ -349,9 +402,49 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     now: NOW,
     autoRedirectSingle: false,
   }))
-  const idxNews = worldWithNews.indexOf("Since you left")
-  const idxYouAfterNews = worldWithNews.indexOf("Needs you")
-  need(idxNews > 0 && idxYouAfterNews > idxNews, "Since you left must appear above Needs you")
+  const mixed = worldSections(worldWithNews)
+  need(
+    mixed.needs > 0 && mixed.news > mixed.needs && mixed.dir > mixed.news,
+    `World (mixed) must order Needs you -> Since you left -> Gods directory (got needs=${mixed.needs}, news=${mixed.news}, dir=${mixed.dir})`,
+  )
+
+  // Cleared: no waiting decisions and unread news present -> Since you left sits first above Gods directory
+  const liveCleared: State = {
+    ...liveWithNews,
+    quest: liveWithNews.quest.filter(q => q.state === "delivered"),
+    task: [],
+    message: [],
+  }
+  const worldCleared = renderToStaticMarkup(createElement(World, {
+    live: liveCleared,
+    tasks: [],
+    now: NOW,
+    autoRedirectSingle: false,
+  }))
+  const cleared = worldSections(worldCleared)
+  need(
+    cleared.needs === -1 && cleared.news > 0 && cleared.dir > cleared.news,
+    `World (cleared) must omit Needs you and show Since you left above Gods directory (got needs=${cleared.needs}, news=${cleared.news}, dir=${cleared.dir})`,
+  )
+
+  // Empty: neither waiting decisions nor unread news -> only Gods directory (plus quiet agents strip)
+  const liveEmpty: State = {
+    ...live,
+    quest: [],
+    task: [],
+    message: [],
+  }
+  const worldEmpty = renderToStaticMarkup(createElement(World, {
+    live: liveEmpty,
+    tasks: [],
+    now: NOW,
+    autoRedirectSingle: false,
+  }))
+  const empty = worldSections(worldEmpty)
+  need(
+    empty.needs === -1 && empty.news === -1 && !worldEmpty.includes("Since you left") && empty.dir > 0,
+    `World (empty) must omit Needs you and Since you left and still show Gods directory (got needs=${empty.needs}, news=${empty.news}, dir=${empty.dir})`,
+  )
   // All allowed models at their limit: nothing to choose, so it does not ask the owner. One free model: it does.
   const noneFree = live.quest.find(q => q.id === "q-working-wants-none")!
   const oneFree = live.quest.find(q => q.id === "q-working-wants")!
@@ -459,15 +552,42 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   need(guestHeroEntries.length === 0, "Guest search must never expose Leaders")
 
   // 2g. Gate, Welcome, NoGod, NotFound, NewVersion, Notices
-  const gateLocked = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "locked" } }))
-  need(gateLocked.includes("Sign in with TerraScale") && gateLocked.includes("Say what you want. Your God gets it built, tested and live."), "Locked gate must show the night citadel title screen with one sentence and one button")
+  function match(html: string, selector: string) {
+    let count = 0, text = ""
+    new HTMLRewriter().on(selector, {
+      element() { count++ },
+      text(chunk) { text += chunk.text },
+    }).transform(html)
+    return { count, text: text.trim() }
+  }
+  const gate = (state: State["state"]) => renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state } }))
+  const pitch = "Say what you want. Your God gets it built, tested and live."
+  const opening = gate("opening")
+  need(match(opening, '.gt-screen[data-gate="opening"]').count === 1 && match(opening, ".gt-opening").count === 1, "Opening needs its own screen and layout")
+  need(match(opening, '.gt-opening-art[aria-hidden="true"]').count === 1, "Opening art must be decorative")
+  need(match(opening, "h1").text === "ICHOR", "Opening must identify ICHOR")
+  const status = match(opening, '[role="status"]')
+  need(status.count === 1 && status.text === "Opening Ichor…", "Announce Opening Ichor… exactly once")
+  const copy = opening.replace(/<[^>]+>/g, "")
+  need(!opening.includes("Say what you want.") && !copy.includes(pitch) && !opening.includes(firstScene) && !/gt-stage|gt-scene|gt-loader|Waking your Gods/.test(opening), "Opening must leave the pitch, welcome scene and sweeping loader behind")
+  need(!/\d\s*%/.test(copy) && !/<progress\b|role="progressbar"|aria-valuenow=|aria-(?:label|valuetext)="[^"]*\d\s*%/.test(opening), "Opening must not invent progress")
+  need(!/<(?:a|button|form|input|select|textarea)\b|role="(?:button|link)"/.test(opening), "Opening must require no action")
+
+  const gateLocked = gate("locked")
+  need(match(gateLocked, 'a[href="/auth/login"]').text === "Sign in with TerraScale" && gateLocked.includes(pitch), "Locked gate must show the sign-in link and what the God does")
   need(!gateLocked.includes("gt-pillars") && !gateLocked.includes("One-tap steer"), "Gate must not show advertising boxes")
-  const gateClosed = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "closed" } }))
-  need(gateClosed.includes("No connection") && gateClosed.includes("Try now") && !gateClosed.includes("What still works offline"), "Without any data the gate must not promise what does not work yet")
-  const gateOpening = renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state: "opening" } }))
-  need(gateOpening.includes("Waking your Gods"), "Opening gate must feel like a title screen")
+  const gateNoGod = gate("nogod")
+  need(gateNoGod.includes("No God yet") && gateNoGod.includes("Ask the owner to add your email address."), "No access must explain how to join a God")
+  need(match(gateNoGod, 'form[method="post"][action="/auth/logout"] button[type="submit"]').text === "Sign out", "No access must allow signing out")
+  const gateClosed = gate("closed")
+  need(gateClosed.includes("No connection to Ichor. Trying again.") && match(gateClosed, "button").text === "Try now" && !gateClosed.includes("What still works offline"), "Before the first update, explain retries and offer Try now without promising offline data")
   const welcomeEmpty = renderToStaticMarkup(createElement(Welcome, { archived: [] }))
-  need(welcomeEmpty.includes("Wake your first God") && welcomeEmpty.includes("Add a workspace") && !welcomeEmpty.includes("<form"), "Empty welcome must guide first repository with Add a workspace button and no form")
+  // SceneArt loads the drawing in an effect, after the initial render.
+  need(match(welcomeEmpty, '.gt-scene[aria-hidden="true"]').count === 1, "First start must reserve its decorative scene")
+  need(welcomeEmpty.includes("Wake your first God") && match(welcomeEmpty, "button").text === "Add a workspace" && !welcomeEmpty.includes("<form"), "First start must keep its heading and Add a workspace button")
+  for (const [view, html] of Object.entries({ gateLocked, gateNoGod, gateClosed, welcomeEmpty })) {
+    need(!/gt-opening|data-gate="opening"|Opening Ichor…/.test(html), `Opening must not appear in ${view}`)
+  }
   const welcomeArch = renderToStaticMarkup(createElement(Welcome, { archived: [live.project[3]!] }))
   need(welcomeArch.includes("Legacy Docs") && welcomeArch.includes("Bring back"), "Archived welcome must list archived workspaces")
   const notFound = renderToStaticMarkup(createElement(NotFound, { kind: "quest", name: "#999" }))
@@ -584,6 +704,7 @@ function Harness() {
         view={view}
         project={scene === "guest" ? undefined : activeProject}
         onOpenInbox={scene === "guest" ? undefined : () => nav("inbox")}
+        onOpenAgents={scene === "guest" ? undefined : () => nav("menu/agents")}
         inboxCount={liveNeeds(live).length}
         live={live}
         onGo={nav}
@@ -726,21 +847,91 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     writeFileSync(join(SHOTS_DIR, name), Buffer.from(data, "base64"))
   }
 
-  await setView(390, 844, true, "dark")
-  await cdp("Page.navigate", { url: `${baseUrl}/?scene=world` })
-  await waitFor(`document.querySelector("[data-world]")`, "World rendered")
-
-  // A. Check zero horizontal overflow across 360px, 390px, 1440px in dark & light across key scenes
-  const scenesToCheck = ["world", "menu", "servers", "gate-locked", "gate-closed", "welcome", "not-found", "guest"]
   const viewports: { w: number; h: number; mobile: boolean; name: string }[] = [
     { w: 360, h: 800, mobile: true, name: "360" },
     { w: 390, h: 844, mobile: true, name: "390" },
     { w: 1440, h: 900, mobile: false, name: "1440" },
   ]
 
+  // Exercise the production CSS with the real connection still waiting for its upgrade.
+  const files = await bundleWeb({ distDir: join(tmp, "production") })
+  const handshake = Promise.withResolvers<Response>()
+  let upgrades = 0
+  const opening = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(req) {
+      const path = new URL(req.url).pathname
+      if (path === "/live" && req.headers.get("upgrade") === "websocket") {
+        upgrades++
+        return handshake.promise
+      }
+      const file = files.get(path)
+      return file ? new Response(file.body, { headers: { "Content-Type": file.type || file.body.type } }) : new Response(null, { status: 404 })
+    },
+  })
+  try {
+    await setView(360, 800, true, "dark")
+    await cdp("Page.navigate", { url: opening.url.href })
+    await waitFor('document.querySelector(".gt-opening")', "Opening rendered")
+    type Progress = Record<string, number | null>
+    const strong = ["gtAuraPulse", "gtDropHover"]
+    for (const [strength, reduce, anyway, expected] of [
+      ["strong", false, false, strong],
+      ["calm", false, false, ["gtAuraCalm"]],
+      ["wild", false, false, ["gtAuraWild", "gtDropWild"]],
+      ["none", false, false, []],
+      ["strong", true, false, []],
+      ["strong", true, true, strong],
+    ] as const) {
+      await cdp("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }],
+      })
+      const label = anyway ? "Show effects anyway" : reduce ? "reduced motion" : strength
+      await evalPage(`window.dispatchEvent(new StorageEvent("storage", {
+        key: "effects", newValue: JSON.stringify(${JSON.stringify({ strength, anyway })})
+      }))`)
+      await waitFor(`document.querySelector('.gt-opening[data-strength="${strength}"]${expected.length ? ":not([data-still])" : "[data-still]"}')`, label)
+      const samples = await evalPage<[Progress, Progress]>(`(async () => {
+        const sample = () => Object.fromEntries(document.getAnimations()
+          .filter(a => a.effect.target.closest(".gt-opening"))
+          .map(a => [a.animationName, a.effect.getComputedTiming().progress]))
+        const first = sample()
+        await new Promise(resolve => setTimeout(resolve, 410))
+        return [first, sample()]
+      })()`)
+      console.log("Opening", label, "progress over 410 ms", JSON.stringify(samples))
+      need(upgrades === 1 && await evalPage('!!document.querySelector(".gt-opening")'), "Expected one pending opening handshake")
+      if (label === "strong" && SHOTS_DIR) {
+        for (const vp of viewports) {
+          await setView(vp.w, vp.h, vp.mobile, "dark")
+          await shot(`opening-${vp.name}.png`)
+        }
+        await setView(360, 800, true, "dark")
+      }
+      for (const sample of samples) need(Object.keys(sample).sort().join() === expected.join(), `${label}: expected ${expected.join() || "no animations"}`)
+      for (const name of expected) {
+        const start = samples[0][name], end = samples[1][name]
+        need(start != null && end != null && start !== end, `${label}: ${name} did not advance`)
+      }
+    }
+  } finally {
+    handshake.resolve(new Response(null, { status: 503 }))
+    opening.stop(true)
+  }
+
+  await setView(390, 844, true, "dark")
+  await cdp("Page.navigate", { url: `${baseUrl}/?scene=world` })
+  await waitFor(`document.querySelector("[data-world]")`, "World rendered")
+
+  // A. Check zero horizontal overflow across 360px, 390px, 1440px in dark & light across key scenes
+  const scenesToCheck = ["world", "menu", "servers", "gate-locked", "gate-closed", "welcome", "not-found", "guest"]
   for (const scene of scenesToCheck) {
     await evalPage(`window.__setScene(${JSON.stringify(scene)})`)
     await Bun.sleep(50)
+    if (scene === "welcome") {
+      await waitFor(`document.querySelector(".gt-inline-wrap .gt-scene img")?.naturalWidth > 0`, "first-start image to load")
+      need(await evalPage(`document.querySelector(".gt-inline-wrap .gt-scene img").getAttribute("src")`) === firstScene, "Welcome must show the first-start drawing")
+    }
     for (const theme of ["dark", "light"] as const) {
       for (const vp of viewports) {
         // Desktop doesn't have separate #menu full-screen view (rail is always visible beside world)
@@ -810,7 +1001,16 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   await Bun.sleep(60)
   await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "k", code: "KeyK", modifiers: 2, windowsVirtualKeyCode: 75 })
   await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "k", code: "KeyK", modifiers: 2, windowsVirtualKeyCode: 75 })
-  await waitFor(`document.querySelector(".sr-input")`, "Ctrl+K opened Search")
+  await waitFor(`document.querySelector(".sr-input:focus")`, "Ctrl+K focused Search")
+
+  // Search starts in Lantern. The running Quest #44 belongs to Atlas.
+  await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 })
+  await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 })
+  await waitFor(`document.querySelector('.sr-scope-btn[aria-pressed="true"]')?.textContent === "All Gods"`, "Tab widened Search to All Gods")
+
+  // Search opens in Lantern, but Quest #44 belongs to Atlas.
+  await evalPage(`Array.from(document.querySelectorAll(".sr-scope-btn")).find(b => b.textContent.trim() === "All Gods").click()`)
+  await waitFor(`document.querySelector('.sr-scope-btn[aria-pressed="true"]')?.textContent.trim() === "All Gods"`, "Search includes Atlas")
 
   await evalPage(`(() => {
     const el = document.querySelector(".sr-input");

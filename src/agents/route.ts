@@ -1,5 +1,6 @@
 /** Live 2.5s coalesced transcript cache and HTTP route GET /agents/quest/<id>[/<thread>] and /agents/god/<id>[/<started>]. */
 import type { Me } from "../auth.ts"
+import { compressResponse } from "../http-compress.ts"
 import { automationPaused, get, newId } from "../store.ts"
 import * as t3 from "../t3.ts"
 import type { AgentRun, GodTurn, Project, Quest } from "../types.ts"
@@ -11,7 +12,8 @@ import {
   saveQuestAgents,
   turnsOfProject,
 } from "./records.ts"
-import { readFullThread } from "./full-thread.ts"
+import { agentOverview } from "./overview.ts"
+import { readFullThread, readFullThreadTree } from "./full-thread.ts"
 import { readTranscriptFile, writeTranscriptFile } from "./storage.ts"
 import { buildTranscript, splitParts, trimMessageText } from "./transcript.ts"
 import {
@@ -97,23 +99,33 @@ async function fetchLiveCoalesced(
 // --- HTTP route helpers ---
 
 const NO_STORE = { "cache-control": "no-store" }
-const jsonRes = (data: unknown, status = 200) => Response.json(data, { status, headers: NO_STORE })
+const IMMUTABLE_PRIVATE = { "cache-control": "private, max-age=31536000, immutable" }
+const jsonRes = (data: unknown, status = 200, headers: Record<string, string> = NO_STORE) =>
+  Response.json(data, { status, headers })
 const missingRes = () => jsonRes({ wrong: "Nothing here." }, 404)
 
 /** Only resolve a worker from an authorized record. Never wake a rental for a read. */
 async function fullPage(project: string, record: AgentRun | GodTurn, sp: URLSearchParams, before?: number) {
-  const tools = sp.get("tools") ?? "0"
-  if (sp.get("full") !== "1" || (tools !== "0" && tools !== "1") ||
-      (before !== undefined && !Number.isSafeInteger(before))) return missingRes()
+  const tree = sp.has("tree")
+  const allowed = tree ? ["tree", "activity", "have"] : ["full", "tools", "before", "child", "have"]
   for (const key of sp.keys()) {
-    if (!["full", "tools", "before"].includes(key) || sp.getAll(key).length !== 1) return missingRes()
+    if (!allowed.includes(key) || sp.getAll(key).length !== 1) return missingRes()
   }
+  if (sp.get(tree ? "tree" : "full") !== "1" || !["0", "1"].includes(sp.get(tree ? "activity" : "tools") ?? "0") ||
+      (before !== undefined && !Number.isSafeInteger(before))) return missingRes()
+  const have = sp.get("have")
+  if (have !== null && !/^[a-z0-9]{1,16}$/.test(have)) return missingRes()
   const unavailable = () => jsonRes({ wrong: "The full thread is unavailable right now." }, 503)
   const server = get("server", record.server)
   if (automationPaused || !server || (server.rented &&
       (server.rented.state !== "awake" || server.rented.project !== project))) return unavailable()
-  const page = await readFullThread(server, project, record.thread, tools === "1", before).catch(() => undefined)
-  return page ? jsonRes(page) : unavailable()
+  const page = tree
+    ? await readFullThreadTree(server, project, record.thread, sp.get("activity") === "1")
+    : await readFullThread(server, project, record.thread, sp.get("tools") === "1", before, sp.get("child") ?? undefined)
+  if (page === null) return missingRes()
+  if (!page) return unavailable()
+  const mark = Bun.hash(JSON.stringify(page)).toString(36)
+  return jsonRes(have === mark ? { same: true } : { ...page, mark })
 }
 
 type PageMessage = {
@@ -129,11 +141,12 @@ type PageMessage = {
 function buildPage(
   agent: AgentRun | (GodTurn & { role: "god" }),
   transcript: StoredTranscript | undefined,
-  opts: { live: boolean; gone?: string; have?: string; before?: number; message?: number; part?: number },
+  opts: { live: boolean; gone?: string; have?: string; before?: number; message?: number; part?: number; immutable?: boolean },
 ): Response {
   const list = transcript?.messages ?? []
   const total = list.length
   const question = transcript?.question
+  const headers = opts.immutable ? IMMUTABLE_PRIVATE : NO_STORE
 
   // Part fetch for a single long message: ?message=<i>&part=<n>
   if (opts.message !== undefined) {
@@ -151,7 +164,7 @@ function buildPage(
       more: partIdx + 1 < parts.length,
       ...(msg.cut && { cut: true }),
       mark,
-    })
+    }, 200, headers)
   }
 
   // Paginated message window: at most 60 messages and 300 KB.
@@ -203,7 +216,7 @@ function buildPage(
   }
   const mark = Bun.hash(JSON.stringify(payload)).toString(36)
   if (opts.have && opts.have === mark) return jsonRes({ same: true })
-  return jsonRes({ ...payload, mark })
+  return jsonRes({ ...payload, mark }, 200, headers)
 }
 
 async function loadPausedTranscript(
@@ -374,6 +387,7 @@ function decodeSegment(raw: string): string | undefined {
 export async function agentsRoute(r: Request, url: URL, me: Me): Promise<Response> {
   if (r.method !== "GET") return missingRes()
   if (!me.owner) return missingRes()
+  if (url.pathname === "/agents/overview/current") return jsonRes(agentOverview(me))
 
   const parts = url.pathname.split("/").slice(1) // ["agents", kind, id, sub?]
   if (parts[0] !== "agents" || parts.length < 3 || parts.length > 4) return missingRes()
@@ -396,15 +410,16 @@ export async function agentsRoute(r: Request, url: URL, me: Me): Promise<Respons
     if (!q) return missingRes()
     const list = agentsOfQuest(q)
     if (sub === undefined) {
-      return jsonRes({ agents: list.map(publicAgent) })
+      return compressResponse(r, jsonRes({ agents: list.map(publicAgent) }))
     }
     // The thread must be in the records of exactly this quest.
     const found = list.find(a => a.thread === sub)
     if (!found) return missingRes()
-    if (sp.has("full")) return fullPage(q.project, found, sp, before)
+    if (sp.has("full") || sp.has("tree") || sp.has("child")) return compressResponse(r, await fullPage(q.project, found, sp, before))
     const loaded = await loadQuestTranscript(q, found)
     const latest = agentsOfQuest(get("quest", q.id) ?? q).find(a => a.thread === sub) ?? found
-    return buildPage(publicAgent(latest), loaded.transcript, { live: loaded.live, gone: loaded.gone, have, before, message, part })
+    const immutable = !loaded.live && latest.state !== "running" && Boolean(latest.transcript) && !loaded.gone && loaded.transcript !== undefined
+    return compressResponse(r, buildPage(publicAgent(latest), loaded.transcript, { live: loaded.live, gone: loaded.gone, have, before, message, part, immutable }))
   }
 
   if (kind === "god") {
@@ -412,16 +427,17 @@ export async function agentsRoute(r: Request, url: URL, me: Me): Promise<Respons
     if (!p) return missingRes()
     const list = turnsOfProject(p)
     if (sub === undefined) {
-      return jsonRes({ agents: list.map(publicTurn) })
+      return compressResponse(r, jsonRes({ agents: list.map(publicTurn) }))
     }
     if (!/^\d+$/.test(sub)) return missingRes()
     const started = Number(sub)
     const found = list.find(t => t.started === started)
     if (!found) return missingRes()
-    if (sp.has("full")) return fullPage(p.id, found, sp, before)
+    if (sp.has("full") || sp.has("tree") || sp.has("child")) return compressResponse(r, await fullPage(p.id, found, sp, before))
     const loaded = await loadGodTranscript(p, found)
     const latest = turnsOfProject(get("project", p.id) ?? p).find(t => t.started === started) ?? found
-    return buildPage(publicTurn(latest), loaded.transcript, { live: loaded.live, gone: loaded.gone, have, before, message, part })
+    const immutable = !loaded.live && latest.state !== "running" && Boolean(latest.transcript) && !loaded.gone && loaded.transcript !== undefined
+    return compressResponse(r, buildPage(publicTurn(latest), loaded.transcript, { live: loaded.live, gone: loaded.gone, have, before, message, part, immutable }))
   }
 
   return missingRes()

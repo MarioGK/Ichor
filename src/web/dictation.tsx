@@ -9,6 +9,7 @@ import { fold, offer, right, type Word } from "../words.ts"
 import { reducedMotion } from "./effects/prefs.ts"
 import { notice, order, useLiveSlice, useLiveStore, useOwner } from "./live.ts"
 import { HIDDEN_NOTICE, type Target } from "./outbox.ts"
+import { fetchTimeoutMs } from "./rtt.ts"
 import { Icon, type Route } from "./ui.tsx"
 import { drop, level, markTextHandled, start, stop, taken, undo, useVoice, useWaiting, type Voice } from "./voice/take.ts"
 
@@ -25,8 +26,8 @@ export type DictationProps = {
   onChange: (text: string) => void
   /** Ref to the field's textarea so new words go to the cursor without overwriting. */
   textarea: RefObject<HTMLTextAreaElement | null>
-  /** Called once for the take the user explicitly asked to send. */
-  onSend?: (takeId: string) => void
+  /** Resolve Send only while this recording is still attached and ready. */
+  sendForTake?: (takeId: string) => (() => void) | undefined
   around?: (button: ReactNode, voiceBusy: boolean) => ReactNode
   /** Offer a separate voice message action when automatic recognition must wait. */
   recordingOnly?: boolean
@@ -103,13 +104,18 @@ async function fetchWords(t: Target): Promise<Word[]> {
   const params = new URLSearchParams()
   if (t.project) params.set("project", t.project)
   const url = params.size ? `/voice/words?${params.toString()}` : "/voice/words"
-  const pending = fetch(url)
+  const timeoutMs = fetchTimeoutMs(10_000)
+  const ac = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? undefined : new AbortController()
+  const timer = ac ? setTimeout(() => ac.abort(), timeoutMs) : undefined
+  const signal = ac ? ac.signal : AbortSignal.timeout(timeoutMs)
+  const pending = fetch(url, { signal })
     .then(async res => {
       if (!res.ok) return cur?.words ?? []
       const data = await res.json().catch(() => null) as { words?: Word[] } | null
       return Array.isArray(data?.words) ? data.words : (cur?.words ?? [])
     })
     .catch(() => cur?.words ?? [])
+    .finally(() => { if (timer !== undefined) clearTimeout(timer) })
     .then(words => {
       const latest = wordsCache.get(key)
       if (!latest || latest.ver <= ver) {
@@ -494,7 +500,7 @@ function spliceText(s: Pick<TextSession, "prefix" | "lead" | "trail" | "suffix">
   return `${s.prefix}${s.lead}${inserted}${s.trail}${s.suffix}`
 }
 
-export function Dictation({ field, target, value, onChange, textarea, onSend, onRecording, recordingOnly, primary, hideOffer, around }: DictationProps) {
+export function Dictation({ field, target, value, onChange, textarea, sendForTake, onRecording, recordingOnly, primary, hideOffer, around }: DictationProps) {
   const { me, speech, seen, hellos, settingsWords } = useLiveSlice(s => ({
     me: s.me,
     speech: s.speech,
@@ -510,8 +516,8 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
   valueRef.current = value
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
-  const onSendRef = useRef(onSend)
-  onSendRef.current = onSend
+  const sendForTakeRef = useRef(sendForTake)
+  sendForTakeRef.current = sendForTake
   const onRecordingRef = useRef(onRecording)
   onRecordingRef.current = onRecording
   const targetRef = useRef(target)
@@ -943,7 +949,7 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
     if (uploaded === s) {
       if (tidying && !pending.early) return
       setPending(null)
-      onSendRef.current?.(s.takeId)
+      sendForTakeRef.current?.(s.takeId)?.()
       if (s.sentEarly) setNote("Your recording is safe even though the words aren’t ready yet.")
       return
     }
@@ -1061,12 +1067,14 @@ export function Dictation({ field, target, value, onChange, textarea, onSend, on
           stopRecording()
           return false
         }
-        if (!onSendRef.current || !onRecordingRef.current) return false
+        if (!sendForTakeRef.current || !onRecordingRef.current) return false
         const s = sessionRef.current
         if (v?.recordingOnly && s?.uploadFailed) return true
         if (!s || s.uploadFailed || v?.state === "failed") return false
         // After taken(), only the upload callback or the final text may still be outstanding.
         if (!v && (!s.uploadStarted || (uploaded === s && !tidying && !pending))) return false
+        // Removing the recording cancels the earlier request, but a fresh press sends the remaining draft.
+        if (!v && uploaded === s && !sendForTakeRef.current(s.takeId)) return false
         const revision = edits.current
         const early = pending?.session === s && pending.edits === revision && pending.unchanged(s.takeId)
         if (early) rightAbortRef.current?.abort()

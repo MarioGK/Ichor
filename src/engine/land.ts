@@ -2,8 +2,8 @@
 import type { QuestDecision } from "../quest-decision.ts"
 import { recordEtaReceipt } from "../eta-release.ts"
 import { bodyRef } from "../report-preview.ts"
-import { checkKey } from "../merged-checks.ts"
-import { finishAfter } from "../after.ts"
+import type { After } from "../after.ts"
+import { acceptAfter, completeAfter, currentAfter, interruptedAfter } from "./after-result.ts"
 import { closeQuestions } from "../ask.ts"
 import { handDeliveryHold, retainedWork } from "../worker-backup.ts"
 import { cleanQuest, due } from "../cleanup.ts"
@@ -13,9 +13,9 @@ import { recordPlan } from "../home.ts"
 import { delivered, rested } from "../leaders.ts"
 import * as liveTry from "../live-try.ts"
 import { trying } from "../tryout.ts"
-import { collectQuestProofs, endProof, proofText, prove } from "../proving.ts"
+import { collectQuestProofs, endProof, prove, readAfterAttempt, timing as provingTiming } from "../proving.ts"
 import { began, questsWait, shopFree, shopSpare, shopWait, takeShop } from "../shop.ts"
-import { all, get, manualOnly, save } from "../store.ts"
+import { all, confirmWrite, get, manualOnly, save } from "../store.ts"
 import { clearQuestHelp } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import { halves, type Joined } from "../together.ts"
@@ -30,8 +30,9 @@ import { builtFrom, reportOf, deliveryMessage, about, stuck, numbers } from "./s
 import { writeQuest, move, stepEvent, closeWait, times } from "./record.ts"
 import { halt, over } from "./threads.ts"
 import { taskWaits, wait, gitWait } from "./waits.ts"
-import { deliveryChecks, ichorSuite, reportFailure } from "./after-delivery.ts"
+import { deliveryChecks, ichorSuite } from "./after-delivery.ts"
 import { markMainMoved, clashed, riding } from "./turn.ts"
+import { combineRepoProofs, dropQuestBranchesAcrossRepos, isMultiRepoQuest, questTouchedRepos, repoStateOf, withRepoState } from "./quest-repos.ts"
 import { recoverRelease } from "./release-inclusion.ts"
 import { goingState } from "./live.ts"
 import { busy, fails, once } from "../quests.ts"
@@ -94,9 +95,120 @@ export function landed(p: Project, group: Kept[], commit?: string, base?: string
  * Brings every quest that the Angel passed to the main branch, several at once. Exactly the version that goes live was compiled and
  * tested before: the one the Angel saw when nothing else reached main since, else the new one that they make together with main.
  */
+async function landMultiRepoQuest(p: Project, q: Kept) {
+  const same = (x: Kept) => {
+    const now = fresh(x), project = get("project", p.id)
+    return !!project && !project.archived && project.branch === p.branch && project.url === p.url && project.live === p.live &&
+      now?.state === "pushing" && now.reviewTask === x.reviewTask && !now.reviewOnly && now.commit === x.commit
+  }
+  const tasks = tasksOf(q)
+  const touched = questTouchedRepos(p, tasks, q)
+  stepEvent(q, "send")
+  const plans: { repo: typeof touched[number]; joined: Joined; pushed: boolean }[] = []
+  for (const r of touched) {
+    const cur = fresh(q)
+    if (!cur || !same(q)) return
+    if (cur.repos?.[r.id]?.landing?.pushed) {
+      plans.push({ repo: r, joined: { head: cur.repos[r.id]!.landing!.head, main: cur.repos[r.id]!.landing!.base, tree: "", subject: "", in: [], there: [q.n], later: [], clash: new Map(), files: new Map(), forks: new Map(), included: new Set(), older: false, newer: false, said: "" }, pushed: true })
+      continue
+    }
+    const j = await joinAll(p, [cur], r)
+    if (!same(q)) return
+    if ("wait" in j) { wait(fresh(q), j); return }
+    if (j.there.includes(q.n)) {
+      const st = repoStateOf(cur, r)
+      const head = st.landing?.head ?? st.commit ?? j.head
+      const base = st.landing?.base ?? j.main
+      const tip = st.landing?.tip ?? st.commit ?? head
+      const nextRepos = withRepoState(cur.repos, r, { commit: head, base, tip, landing: { tip, head, base, pushed: true } })
+      save("quest", { ...cur, repos: nextRepos } as Kept)
+      plans.push({ repo: r, joined: j, pushed: true })
+      continue
+    }
+    if (j.clash.has(q.n)) { clashed(p, cur, j, r.id); return }
+    if (!j.in.includes(q.n)) return
+    plans.push({ repo: r, joined: j, pushed: false })
+  }
+  const unpushed = plans.filter(x => !x.pushed)
+  // Verify every unpushed repository BEFORE pushing any of them.
+  const collected: { repo: typeof touched[number]; proofs: Proof[] }[] = []
+  let nextRepos = { ...(fresh(q)?.repos ?? {}) }
+  for (const item of unpushed) {
+    const cur = fresh(q)
+    if (!cur || !same(q)) return
+    const st = repoStateOf(cur, item.repo)
+    const alreadyChecked = st.tested?.tree === item.joined.tree && st.tested.commit === item.joined.head && st.tested.base === item.joined.main
+    if (!alreadyChecked) {
+      const repoTasks = tasks.filter(t => (t.repo ?? touched[0]!.id) === item.repo.id || (item.repo.primary && !t.repo))
+      const planned = collectQuestProofs(repoTasks, cur.proofs, cur.scope).runWants.length > 0
+      if (item.joined.starts || planned) {
+        const shop = takeShop(p, `Going live: Q${q.n} (${item.repo.name})`)
+        if (!shop) { landWaits.set(p.id, Date.now()); wait(fresh(q), shopWait(p)); return }
+        landWaits.delete(p.id)
+        try {
+          const proofs = await proveAll(p, shop.server, [cur], item.joined, same, true, item.repo)
+          if (!same(q)) return
+          if ("wait" in proofs) { wait(fresh(q), proofs); return }
+          const got = proofs.get(q.id) ?? []
+          if (got.some(pr => pr.state === "bad")) {
+            await testFailed(p, fresh(q)!, got, true, item.joined.newer, () => same(q), item.repo)
+            return
+          }
+          collected.push({ repo: item.repo, proofs: got })
+        } finally { shop.leave() }
+      }
+      nextRepos = withRepoState(nextRepos, item.repo, {
+        tested: { commit: item.joined.head, base: item.joined.main, tree: item.joined.tree, ...(item.joined.ref && { ref: item.joined.ref }), with: [q.n] },
+      })
+    }
+    const tip = repoStateOf(cur, item.repo).commit ?? item.joined.head
+    nextRepos = withRepoState(nextRepos, item.repo, {
+      landing: { tip, head: item.joined.head, base: item.joined.main, pushed: false },
+    })
+  }
+  const beforePush = fresh(q)
+  if (!beforePush || !same(q)) return
+  save("quest", { ...beforePush, repos: nextRepos, ...(collected.length ? { proofs: combineRepoProofs(collected) } : {}) } as Kept)
+  // Push each unpushed repository in deterministic order, recording durable pushed state after each.
+  for (const item of unpushed) {
+    const cur = fresh(q)
+    if (!cur || !same(q)) return
+    const r = await git(p, `base=$(git rev-parse "origin/$MAIN")
+if [ "$base" != "$BASE" ]; then echo @moved; exit 0; fi
+git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT"
+git push -q origin "$COMMIT:refs/heads/$MAIN" && { echo "@pushed"; exit 0; }
+git fetch -q origin
+if [ "$(git rev-parse "origin/$MAIN")" != "$base" ]; then echo @moved; exit 0; fi
+echo @refused; exit 9`, { COMMIT: item.joined.head, BASE: item.joined.main }, false, item.repo)
+    const after = fresh(q)
+    if (!after || !same(q)) return
+    if (r.ok && /^@pushed$/m.test(r.out)) {
+      const tip = repoStateOf(after, item.repo).commit ?? item.joined.head
+      const updated = withRepoState(after.repos, item.repo, {
+        commit: item.joined.head, base: item.joined.main, tip,
+        landing: { tip, head: item.joined.head, base: item.joined.main, pushed: true },
+      })
+      save("quest", { ...after, repos: updated } as Kept)
+      markMainMoved(p, after, undefined, item.repo.id)
+      continue
+    }
+    if (/^@moved$/m.test(r.out)) return
+    if (!r.ready || r.lost || r.ok || !/^@refused$/m.test(r.out)) { wait(after, gitWait(r.err)); return }
+    stuck(after, `It could not be pushed to ${item.repo.name}: ${r.err}`, "send")
+    return
+  }
+  const done = fresh(q)
+  if (!done || !same(q)) return
+  const primary = touched[0]!
+  const pst = repoStateOf(done, primary)
+  landed(p, [done], pst.commit ?? done.commit, pst.base)
+}
+
 export async function land(p: Project) {
   const ready = (all("quest") as Kept[]).filter(q => q.project === p.id && q.state === "pushing" && !q.reviewOnly && !!q.commit).sort((a, b) => a.n - b.n)
   if (!ready.length) return void landWaits.delete(p.id)
+  const multi = ready.find(q => isMultiRepoQuest(p, tasksOf(q), q))
+  if (multi) return landMultiRepoQuest(p, multi)
   const easy = ready.filter(q => !q.alone)
   const smallReady = easy.filter(q => q.small)
   const group = (smallReady.length ? smallReady : easy.length ? easy : ready.slice(0, 1)).slice(0, TOGETHER_MOST)
@@ -223,90 +335,116 @@ export const WHOLE = "The whole check of what is live"
 /** Bounds on waiting for a workshop. A running retry has its own command limit. */
 export const afterTiming = { waitMs: 10 * 60_000, retryWaitMs: 10 * 60_000 }
 /** The whole check of what is live. Failures are reported privately. */
-export function afterTick(project: Project, run = prove) {
+export function afterTick(project: Project, run = prove, read = readAfterAttempt, cancel = endProof) {
   if (manualOnly) return
   const p = get("project", project.id)
   if (!p || p.archived) return
-  const a = p.after
-  if (a?.state !== "waits" || busy.has(`after ${p.id}`)) return
-  if ((fails.get(`after ${p.id}`)?.until ?? 0) > Date.now()) return
+  const a = p.after, key = `after ${p.id}`
+  if (a?.state !== "waits" || busy.has(key) || (fails.get(key)?.until ?? 0) > Date.now()) return
   const suite = needsIchorTypecheck(p) && ichorSuite(a.run)
   const retry = a.interrupted
-  // A deploy can restart the engine while a longer retry is still running. Allow that run to rejoin.
-  const retryMinutes = Math.min(30, a.run.minutes ?? 30)
-  if (retry && Date.now() > (retry.started ? retry.started + retryMinutes * 60_000 : retry.at) + afterTiming.retryWaitMs) {
-    const reason = retry.started ? "The retry did not return a result." : "No owned workshop opened for the retry."
-    reportFailure(p, `$ ${a.run.run}\n${retry.server}: ${retry.code === null ? "timed out" : "exit " + retry.code}. ${reason}`, true)
-    save("project", { ...p, after: finishAfter(a, "bad") })
-    return
+  const failed = (why: string) => console.error("The whole check after going live:", why)
+
+  // Reading an existing receipt takes no workshop and must precede even the expiry check.
+  const reconcile = async (head: After, wait?: { wait: string; executionTimeout?: boolean }) => {
+    const attempt = head.attempt!
+    const server = get("server", attempt.server)
+    if (!currentAfter(p.id, head)) return
+    const what = { ...head.run, minutes: head.run.minutes ?? attempt.limitSec / 60 }
+    const receipt = server ? await read(server, p, head.commit, what, attempt).catch(() => undefined) : undefined
+    if (!currentAfter(p.id, head)) return
+    if (receipt?.state === "done" && await acceptAfter(p, head, suite, receipt.proof)) return
+    const cur = currentAfter(p.id, head)
+    if (!cur) return
+    const expired = Date.now() >= attempt.started + attempt.limitSec * 1000 + afterTiming.retryWaitMs
+    const label = `$ ${head.run.run}\n${attempt.server}: `
+    if (receipt?.state === "absent") {
+      // An execution transport failure is different from prepRepo returning a wait.
+      const execution = wait?.executionTimeout || wait?.wait === "Waiting for the worker's post-release result."
+      if (cur.after.yielding && !suite && !attempt.retry) {
+        // Ordinary background checks resume after yielding their workshop.
+        save("project", { ...cur, after: { ...cur.after, attempt: undefined, yielding: undefined, on: undefined } })
+        return
+      }
+      if (cur.after.yielding || execution) {
+        return interruptedAfter(p, head, suite, null, label + (execution && wait ? wait.wait : "Interrupted for a waiting quest."))
+      }
+      if (wait && !attempt.retry && !expired) {
+        // Preparation did not reach the worker command. Preserve normal scheduler backoff.
+        save("project", { ...cur, after: { ...cur.after, attempt: undefined, on: undefined } })
+        throw new Error(wait.wait)
+      }
+      if (expired && !attempt.retry && suite) return interruptedAfter(p, head, suite, null, label + "No worker result.")
+    }
+    if (expired) {
+      return completeAfter(p, head, "bad", label + (attempt.retry ? "The retry" : "The check") + " did not return a result.", true)
+    }
+    if (receipt?.state === "running" && server && (cur.after.yielding || questsWait() || landWaits.size)) {
+      if (!cur.after.yielding) save("project", { ...cur, after: { ...cur.after, yielding: true } })
+      await cancel(server, p, head.commit, attempt.id)
+    }
+  }
+  if (a.attempt) return once(key, () => reconcile(a), failed)
+  // An old started retry has no attempt identity. Never mint another retry for it.
+  if (retry) {
+    const deadline = retry.started === undefined ? retry.at : retry.started + Math.min(30, a.run.minutes ?? 30) * 60_000
+    if (Date.now() > deadline + afterTiming.retryWaitMs) {
+      const reason = retry.started !== undefined ? "The retry did not return a result." : "No owned workshop opened for the retry."
+      return once(key, () => completeAfter(p, a, "bad", `$ ${a.run.run}\n${retry.server}: ${retry.code === null ? "timed out" : "exit " + retry.code}. ${reason}`, true), failed)
+    }
+    if (retry.started !== undefined) return
   }
   const quests = all("quest") as Kept[]
   const landing = landWaits.size > 0 || quests.some(q => q.state === "pushing")
   const quiet = !landing && !testing.size && !quests.some(q => q.state === "judging" && !q.judge && !(q.clash && q.passed))
-  const same = () => {
-    const now = get("project", p.id)
-    return now && !now.archived && now.after?.state === "waits" && now.after.commit === a.commit
-      && checkKey(now.after.run) === checkKey(a.run) ? now : undefined
+  if (questsWait() || (landing && (suite || !shopSpare(p)))) return
+  let submitted = false
+  const end = () => {
+    const cur = currentAfter(p.id, head)
+    if (!cur) return
+    save("project", { ...cur, after: { ...cur.after, yielding: true } })
+    if (submitted && shop) void cancel(shop.server, p, head.commit, attempt.id).catch(() => undefined)
   }
-  const tell = (on?: { server: string; since: number }) => {
-    const now = same()
-    if (!now || (!on && !now.after!.on)) return
-    const after = { ...now.after!, on }
-    if (on && after.interrupted && !after.interrupted.started) after.interrupted = { ...after.interrupted, started: on.since }
-    save("project", { ...now, after })
-  }
-  // A quest that waits goes first, on a rented machine too: on 25 December this check held one of two while 13 quests waited.
-  // A rented machine that is awake with cores left is paid anyway, so there it takes nothing from anybody.
-  if (questsWait() || (landing && (suite || !shopSpare(p)))) return tell()
-  let gone = false, over_ = false
-  // It may be about to start its next command, so it is ended until it is really over.
-  const end = () => { gone = true; if (!over_ && shop) void endProof(shop.server, p, a.commit).then(() => setTimeout(end, 2_000)) }
-  // Angels reserve workshops before this tick. An Angel on one worker leaves another free
-  // for Ichor's full suite, which yields immediately if a quest needs the slot.
   const own = () => suite || quiet ? takeShop(p, WHOLE, "own", undefined, end) : undefined
-  // A failed rental reservation signals demand to the fleet. The Ichor suite only uses existing spare capacity.
   const rented = () => !suite || shopSpare(p) ? takeShop(p, WHOLE, "rented", undefined, end) : undefined
   const shop = retry ? own() : suite ? own() ?? rented()
     : rented() ?? (Date.now() - a.at > afterTiming.waitMs ? own() : undefined)
-  if (!shop) return tell()
-  tell({ server: shop.server.id, since: Date.now() })
-  once(`after ${p.id}`, async () => {
+  if (!shop) return
+  const want = suite && !shop.server.rented && a.run.minutes === undefined ? { ...a.run, minutes: retry ? 30 : 15 } : a.run
+  const minutes = want.minutes && Number.isFinite(want.minutes) && want.minutes > 0 ? Math.min(30, want.minutes) : 5
+  const started = Date.now()
+  const limitSec = provingTiming.seconds !== undefined ? Math.max(1, Math.round(provingTiming.seconds)) : Math.max(1, Math.round(minutes * 60))
+  const attempt = { id: crypto.randomUUID(), server: shop.server.id, started, retry: !!retry, limitSec }
+  const head: After = { ...a, attempt, on: { server: attempt.server, since: started },
+    interrupted: retry && { ...retry, started } }
+  save("project", { ...p, after: head })
+  once(key, async () => {
     try {
-      if (gone || !same()) return
-      const want = suite && !shop.server.rented && a.run.minutes === undefined ? { ...a.run, minutes: retry ? retryMinutes : 15 } : a.run
-      const res = await run(p, { commit: a.commit, wants: [want], on: shop.server, stay: true, noRetry: true })
-      if (gone || !same()) return
-      let interrupted: { server: string; code: number | null } | undefined
-      let text: string | undefined
-      let state: "ok" | "bad" = "bad"
-      if ("wait" in res) {
-        if (!suite || !res.executionTimeout) throw new Error(res.wait)
-        interrupted = { server: shop.server.id, code: null }
-        text = `$ ${want.run}\n${res.wait}`
-      } else {
-        const pr = res.proofs[0]
-        if (!pr || (pr.state !== "ok" && pr.state !== "bad")) throw new Error(pr?.why || "The check did not finish.")
-        state = pr.state
-        const now = pr.now
-        if (state === "bad") {
-          if (suite && now && !now.error && (now.late || now.code === null || now.code === 130 || now.code === 137 || now.code === 143)) {
-            interrupted = { server: now.server, code: now.code }
-          }
-          if (!interrupted || retry) text = await proofText(pr, 6_000)
-        }
-      }
-      if (interrupted && !retry) {
-        const cur = same()!
-        save("project", { ...cur, after: { ...cur.after!, on: undefined, interrupted: { at: Date.now(), ...interrupted } } })
+      await confirmWrite("project", p.id)
+      const cur = currentAfter(p.id, head)
+      if (!cur) return
+      if (cur.after.yielding) {
+        save("project", { ...cur, after: { ...cur.after, attempt: undefined, yielding: undefined, on: undefined, interrupted: retry } })
         return
       }
-      const cur = same()
-      if (gone || !cur) return
-      if (text !== undefined) reportFailure(cur, text, !!interrupted)
-      const latest = same()
-      if (latest) save("project", { ...latest, after: finishAfter(latest.after!, state) })
-    } finally { over_ = true; shop.leave(); tell() }
-  }, why => console.error("The whole check after going live:", why))
+      submitted = true
+      // A transport promise may outlive its worker. Only the receipt can settle it after the deadline.
+      const remaining = started + attempt.limitSec * 1000 + afterTiming.retryWaitMs - Date.now()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const res = await Promise.race([
+        run(p, { commit: head.commit, wants: [want], on: shop.server, stay: true, noRetry: true, afterAttempt: attempt }),
+        new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), Math.max(0, remaining)) }),
+      ]).finally(() => clearTimeout(timer))
+      if (!currentAfter(p.id, head)) return
+      if (!res) return await reconcile(head)
+      if ("wait" in res) return await reconcile(head, res)
+      if (!res.proofs[0] || !await acceptAfter(p, head, suite, res.proofs[0])) await reconcile(head)
+    } finally {
+      shop.leave()
+      const cur = currentAfter(p.id, head)
+      if (cur?.after.on) save("project", { ...cur, after: { ...cur.after, on: undefined } })
+    }
+  }, failed)
 }
 
 export function landTick(p: Project) {
@@ -396,7 +534,7 @@ export async function finish(q: Kept) {
   }
   cur = fresh(cur)
   if (!cur || cur.state !== state || cur.ended !== ended) return
-  const dropBranches = p ? async () => {
+  const dropBranches = p ? async (retained: string[]) => {
     const now = fresh(cur)
     const proj = get("project", cur.project)
     if (!now || !proj || proj.archived || now.state !== state || now.ended !== ended) return
@@ -408,6 +546,7 @@ export async function finish(q: Kept) {
       ...(now.threads ?? []),
     ])]
     const held = retainedWork(now)
+    for (const branch of retained) held.branches.add(branch)
     const parked = threadIds.filter(thread => !held.threads.has(thread)).map(thread => t3.parkedRef({ thread })).join(" ")
     const drop = `if [ -n "$KEEP" ]; then
   refs=$(while read -r ref; do
@@ -419,11 +558,9 @@ fi
 ${t3.DROP_PARKED}`
     const env = { B: branchOf(now), PARKED: parked, KEEP: [...held.branches].join("\n") }
     if (now.state === "delivered") {
-      const r = await git(proj, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B" "refs/remotes/origin/$B-*"); ${drop}`, env)
-      if (!r.ok) throw new Error(`The branches of quest ${now.n} are still there: ${r.err}`)
+      await dropQuestBranchesAcrossRepos(proj, now, env, drop, true)
     } else if (now.state === "stopped") {
-      const r = await git(proj, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B-*-parked"); ${drop}`, env)
-      if (!r.ok) throw new Error(`Parked refs of quest ${now.n} are still there: ${r.err}`)
+      await dropQuestBranchesAcrossRepos(proj, now, env, drop, false)
     }
   } : undefined
   await cleanQuest(cur, { after: dropBranches })
@@ -434,10 +571,44 @@ export async function readQuestNotice(p: Project, q: Kept) {
   if (get("project", p.id)?.archived) return
   const commit = q.commit
   if (!commit || q.notice?.commit === commit) return
-  const res = await readTouched(p, commit)
-  if (!res.ok) throw new Error(res.err)
+  const touched = questTouchedRepos(p, tasksOf(q), q)
+  if (!isMultiRepoQuest(p, tasksOf(q), q)) {
+    const res = await readTouched(p, commit)
+    if (!res.ok) throw new Error(res.err)
+    const now = fresh(q)
+    if (get("project", p.id)?.archived) return
+    if (!now || now.state !== "push?" || now.commit !== commit) return
+    save("quest", { ...now, notice: res.notice } as Kept)
+    return
+  }
+  const rank = { no: 0, unsure: 1, yes: 2 } as const
+  const tbRank = { yes: 0, partly: 1, unsure: 2, no: 3 } as const
+  let merged: Quest["notice"]
+  for (const r of touched) {
+    const rc = repoStateOf(q, r).commit
+    if (!rc) continue
+    const res = await readTouched(p, rc, r.id)
+    if (!res.ok) throw new Error(res.err)
+    if (!merged) {
+      merged = { ...res.notice, commit }
+      continue
+    }
+    const areas = { ...merged.areas }
+    for (const k of ["payments", "taxes", "signin", "data"] as const) {
+      const a = areas[k], b = res.notice.areas[k]
+      if (rank[b.state] > rank[a.state]) areas[k] = { ...b, files: b.files?.map(f => `${r.id}:${f}`) }
+    }
+    const takeBack = tbRank[res.notice.takeBack.state] > tbRank[merged.takeBack.state] ? res.notice.takeBack : merged.takeBack
+    merged = {
+      commit,
+      at: Math.max(merged.at, res.notice.at),
+      areas,
+      takeBack,
+      ...(merged.incomplete || res.notice.incomplete ? { incomplete: [merged.incomplete, res.notice.incomplete].filter(Boolean).join("; ") } : {}),
+    }
+  }
   const now = fresh(q)
-  if (get("project", p.id)?.archived) return
+  if (get("project", p.id)?.archived || !merged) return
   if (!now || now.state !== "push?" || now.commit !== commit) return
-  save("quest", { ...now, notice: res.notice } as Kept)
+  save("quest", { ...now, notice: merged } as Kept)
 }

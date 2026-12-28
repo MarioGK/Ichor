@@ -17,6 +17,8 @@ export type SeedSession = { token: string; user: string; email: string; via?: st
 export type SeedMedia = { id: string; bytes: Uint8Array }
 
 export type StartIchorOptions = {
+  /** Optional isolated test entry that installs scripted providers and imports main. */
+  entry?: string
   docs?: SeedDoc[]
   sessions?: SeedSession[]
   media?: SeedMedia[]
@@ -116,7 +118,7 @@ export async function startIchor(opts: StartIchorOptions = {}): Promise<IchorApp
   let proc: Bun.Subprocess | undefined
 
   const spawn = async () => {
-    const child = Bun.spawn([process.execPath, "src/main.ts"], {
+    const child = Bun.spawn([process.execPath, opts.entry ?? "src/main.ts"], {
       cwd: REPO,
       stdout: "pipe",
       stderr: "pipe",

@@ -1,41 +1,16 @@
 /** Device preferences for effects and sound, persisted under localStorage key "effects". */
 import type { Prefs, Strength } from "./types.ts"
 
+import { readEffects as parse, strengths as STRENGTHS } from "../../device-preferences.ts"
+
 const KEY = "effects"
-const STRENGTHS: readonly Strength[] = ["none", "calm", "strong", "wild"]
 export const POWER: Record<Strength, number> = { none: 0, calm: 0.42, strong: 1, wild: 2.1 }
-
-const DEFAULTS: Prefs = { strength: "strong", sound: false, volume: 60, offered: false, anyway: false }
-
-function parse(raw: string | null): Prefs {
-  if (!raw) return { ...DEFAULTS }
-  try {
-    const o = JSON.parse(raw) as Record<string, unknown>
-    if (!o || typeof o !== "object") return { ...DEFAULTS }
-    let strength: Strength = DEFAULTS.strength
-    if (typeof o.strength === "string" && (STRENGTHS as readonly string[]).includes(o.strength)) {
-      strength = o.strength as Strength
-    } else if (o.bloom === false) {
-      // Migrate old `{ bloom: false }` preference cleanly.
-      strength = "none"
-    }
-    const sound = typeof o.sound === "boolean" ? o.sound : DEFAULTS.sound
-    const volume =
-      typeof o.volume === "number" && Number.isFinite(o.volume)
-        ? Math.min(100, Math.max(0, Math.round(o.volume)))
-        : DEFAULTS.volume
-    const offered = typeof o.offered === "boolean" ? o.offered : DEFAULTS.offered
-    return { strength, sound, volume, offered, anyway: o.anyway === true }
-  } catch {
-    return { ...DEFAULTS }
-  }
-}
 
 let chosen: Prefs = (() => {
   try {
     return parse(localStorage.getItem(KEY))
   } catch {
-    return { ...DEFAULTS }
+    return parse(null)
   }
 })()
 
@@ -61,7 +36,7 @@ function notify() {
   for (const f of listeners) f()
 }
 
-export function savePrefs(change: Partial<Prefs>) {
+export function savePrefs(change: Partial<Prefs>, requireStorage = false) {
   const next: Prefs = {
     strength: change.strength && (STRENGTHS as readonly string[]).includes(change.strength) ? change.strength : chosen.strength,
     sound: typeof change.sound === "boolean" ? change.sound : chosen.sound,
@@ -73,13 +48,17 @@ export function savePrefs(change: Partial<Prefs>) {
     anyway: typeof change.anyway === "boolean" ? change.anyway : chosen.anyway,
   }
   if (next.sound && !next.offered) next.offered = true
+  const previous = chosen
   chosen = next
   try {
     localStorage.setItem(KEY, JSON.stringify(chosen))
+    if (requireStorage && localStorage.getItem(KEY) !== JSON.stringify(chosen)) throw Error()
   } catch {
+    if (requireStorage) { chosen = previous; return false }
     // Private mode or full storage: keep working in memory.
   }
   notify()
+  return true
 }
 
 if (typeof window !== "undefined") {

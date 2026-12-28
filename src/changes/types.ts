@@ -15,6 +15,7 @@ export type ChangeCommit = {
   title: string
   at: number
   task?: number
+  repo?: string
 }
 
 export type ChangesViews = {
@@ -94,15 +95,17 @@ export const QUEST_ID_RE = /^[\w.-]{1,80}$/
 export const VIEW_TASK_RE = /^task-([1-9]\d{0,5})$/
 export const VIEW_OPEN_RE = /^open-([1-9]\d{0,5})$/
 export const VIEW_COMMIT_RE = /^commit-([0-9a-f]{7,64})$/
+export const VIEW_REPO_RE = /^repo-([a-z0-9][a-z0-9._-]{0,63})$/
 export const PART_RE = /^(\d{1,9})-(\d{1,9})-(\d{1,9})$/
 export const ZERO_SHA_RE = /^0{40,64}$/
 
 export const ALLOWED_IMAGES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif"])
 
 export const NO_STORE = { "cache-control": "no-store" }
+export const IMMUTABLE_PRIVATE = { "cache-control": "private, max-age=31536000, immutable" }
 
-export type GitMark = { k: "g"; b: string; m?: string; h: string }
-export type OpenMark = { k: "o"; s: string; br: string; h: string; st: string }
+export type GitMark = { k: "g"; b: string; m?: string; h: string; r?: string }
+export type OpenMark = { k: "o"; s: string; br: string; h: string; st: string; r?: string }
 export type EmptyMark = { k: "e" }
 export type MarkData = GitMark | OpenMark | EmptyMark
 

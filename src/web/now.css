@@ -220,6 +220,22 @@
 .eta-line[data-large] .eta-line-step {
   font-size: var(--size-2);
 }
+.eta-line-revision {
+  margin: 0;
+  font-size: var(--size-1);
+  line-height: 1.32;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.eta-line[data-large] .eta-line-revision {
+  font-size: var(--size-2);
+}
+.eta-line-revision[data-delta="up"] {
+  color: var(--text-2);
+}
+.eta-line-revision[data-delta="down"] {
+  color: var(--done-ink);
+}
 .eta-line-longer {
   margin: 2px 0 0;
   display: flex;
@@ -233,6 +249,30 @@
   overflow-wrap: anywhere;
 }
 .eta-line[data-large] .eta-line-longer {
+  font-size: var(--size-2);
+}
+.eta-line-revision {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--size-2);
+  font-weight: 550;
+  line-height: 1.35;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.eta-line-revision[data-direction="earlier"] {
+  color: var(--done-ink);
+}
+.eta-line-revision[data-direction="later"][data-reason="true"] {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  font-weight: 600;
+  color: var(--ask);
+}
+.eta-line[data-large] .eta-line-revision {
   font-size: var(--size-2);
 }
 .eta-line-mark {

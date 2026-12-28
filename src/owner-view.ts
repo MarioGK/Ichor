@@ -1,14 +1,22 @@
 /** What the pages of the owner get of a document: no link of an agent's thread, no list of agents, and no name of the program that runs them. */
 import { ownerDecisionView } from "./quest-decision-view.ts"
 import { conversationAnswerOf } from "./conversation-answer.ts"
+import { godChoices } from "./quick-answer.ts"
 import { secretQuestion } from "./ask-risk.ts"
 import type { Docs, Kind, Run } from "./types.ts"
 import { scrubEngineText } from "./engine-text.ts"
 import { verifiedAnswerAttribution } from "./owner-action.ts"
+import { unsentCorrectionForThread } from "./answer-delivery.ts"
+import { openQuestionForThread, unsentAnswerForThread } from "./ask.ts"
+import { all, get } from "./store.ts"
+import { sending } from "./thread-sending.ts"
+import { isRecoveryReviewWait, type TaskRecoveryHold } from "./recovery-hold.ts"
+import { activeLaunchBackoff, isLaunchEscalated, LAUNCH_CANCEL_LIMIT, launchBackoffState } from "./engine/launch-backoff.ts"
+import type { Kept, KeptTask } from "./engine/kept.ts"
 
 export { scrubEngineText } from "./engine-text.ts"
 
-const INTERNAL_PROVENANCE_KEYS = ["posting", "inferredSender", "conversationAnswer", "ownerAction", "answerActions", "answerAttribution", "repeat", "answerRevision", "correction", "repeatEligible", "routineLaunch"] as const
+const INTERNAL_PROVENANCE_KEYS = ["posting", "inferredSender", "conversationAnswer", "ownerAction", "answerActions", "answerAttribution", "repeat", "answerRevision", "correction", "repeatEligible", "repeatDispatchRevision", "routineLaunch"] as const
 
 /** Strips internal owner-action and repeat metadata from a question or message. */
 export function stripInternalProvenance<T extends object>(item: T): T {
@@ -24,14 +32,25 @@ export function stripInternalProvenance<T extends object>(item: T): T {
 }
 
 function ownerMessage(m: Docs["message"]) {
-  const stripped = stripInternalProvenance(m)
+  let stripped = stripInternalProvenance(m)
+  if (m.options !== undefined || m.multi !== undefined) {
+    const { options, multi, answers, ...rest } = stripped
+    stripped = { ...rest, ...godChoices(m.text, m, m.from === "god" && !!m.asks && !m.question && !m.notice) }
+  }
   const conversationAnswer = conversationAnswerOf(m)
   return conversationAnswer ? { ...stripped, conversationAnswer } : stripped
 }
-/** Only the signed-in account gets its own Inbox preferences. Shared feeds have no viewer. */
+export function hasPersonalFields(user: Docs["user"]) {
+  return user.inboxSnoozes !== undefined || user.inboxPriority !== undefined || user.godCaptionStyle !== undefined
+}
+
+/** Only the signed-in account gets its own preferences. Shared feeds have no viewer. */
 function personalView(user: Docs["user"], viewer?: string): Docs["user"] {
-  if (user.id === viewer || user.inboxPriority === undefined) return user
-  const { inboxPriority, ...rest } = user
+  if (!hasPersonalFields(user)) return user
+  // Even the account itself must go through the live eligibility check in shared.ts.
+  const { inboxSnoozes, ...preferences } = user
+  if (user.id === viewer) return preferences
+  const { inboxPriority, godCaptionStyle, ...rest } = preferences
   return rest
 }
 
@@ -55,8 +74,123 @@ export function forOwnerApi<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
 
 function stripRun(r?: Run): Run | undefined {
   if (!r) return undefined
-  const { link: _, ...rest } = r
+  const { link: _, told: _t, ...rest } = r
   return rest as Run
+}
+
+const PICKUP_STOPPED = "Automatic recovery stopped after three attempts. Saved work could not be verified."
+const nonEmpty = (v: unknown): v is string => typeof v === "string" && !!v.trim()
+
+function taskAttemptKey(q: Kept, t: KeptTask) {
+  return JSON.stringify([q.project, q.id, q.starts ?? 0, [t.id, t.role, t.tries, t.run?.thread, t.branchRetry ?? 0]])
+}
+
+function taskWorkerRepairs(q: Kept, t: KeptTask) {
+  const prior = t.workerRepairs
+  if (prior && t.failedRepair?.resume && t.parked && t.run?.ended && t.run.seenCount === 1 &&
+      t.parked.thread === t.run.thread && !t.parked.verifyTerminal) return prior.count
+  return prior?.key === taskAttemptKey(q, t) ? prior.count : 0
+}
+
+function isDetachedRepair(t: KeptTask) {
+  const a = t.parked
+  return t.role === "repair" && t.tries === 0 && a?.unsentRepair === true && nonEmpty(a.thread) &&
+    nonEmpty(a.branch) && nonEmpty(a.from) && nonEmpty(a.said) &&
+    Object.keys(a).every(k => ["thread", "branch", "from", "said", "unsentRepair"].includes(k)) &&
+    !t.run && !t.together && !t.providerRecovery && !t.sleepCopy && !t.retainedRental &&
+    !t.retryRun && !t.retryMerge && !t.retryProof && !t.moves && !t.slow && !t.gotMain &&
+    !t.check && !t.checked && !t.checkStarts && !t.checkTries && !t.merge && !t.mergeOk && !t.mergeTries &&
+    !t.commit && !t.proved && !t.base && !t.proofTarget && !t.proofs?.length && !t.agentProve?.length &&
+    !t.notes?.length && !t.shots?.length && !t.tried?.length && !t.result && !t.summary
+}
+
+function hasBlockingWork(q: Kept, t: KeptTask): boolean {
+  if (t.workerStart) return true
+  if (t.run && !t.run.ended) return true
+  if (t.check && !t.check.ended) return true
+  if (t.providerRecovery?.stop) return true
+  const threads = [...new Set([t.parked?.thread, t.run?.thread, t.providerRecovery?.thread].filter((x): x is string => !!x))]
+  const branches = [...new Set([t.parked?.branch, t.run?.branch, t.providerRecovery?.branch].filter((x): x is string => !!x))]
+  for (const thread of threads) {
+    if (sending.has(thread)) return true
+    if (openQuestionForThread(q, thread)) return true
+    if (unsentAnswerForThread(q, thread)) return true
+    if (unsentCorrectionForThread(q, thread)) return true
+  }
+  for (const other of all("task") as KeptTask[]) {
+    if (other.quest !== q.id || other.id === t.id || !other.run || other.run.ended) continue
+    if (threads.includes(other.run.thread)) return true
+    if (other.run.branch && branches.includes(other.run.branch)) return true
+  }
+  return false
+}
+
+/** Leaf projection matching taskRecoveryHold() without pulling engine cycles into owner-view.ts. */
+function projectTaskRecoveryHold(q: Kept, t: KeptTask): TaskRecoveryHold | undefined {
+  if (t.state !== "waiting" || t.workerStart || hasBlockingWork(q, t)) return undefined
+  if (t.parked) {
+    const repairs = t.workerRepairs
+    const count = taskWorkerRepairs(q, t)
+    const prior = t.providerRecovery?.attempts ?? 0
+    const collisionQueued = t.collisionRetry && isDetachedRepair(t) && count === 3 &&
+      t.collisionRetry.count === count && t.branchRetry === 1 && !repairs?.pickup && !repairs?.scoutQueuedAt
+    if (!collisionQueued) {
+      if (count === 3 && t.parked.siblingMerge && t.parked.unsentRepair &&
+          !t.run && !t.providerRecovery && t.tries === 0 && !q.events?.some(e => e.n === t.n && e.what === "begun")) {
+        return {
+          kind: "siblingMerge",
+          attempts: count,
+          maxAttempts: 3,
+          zeroStart: true,
+          ...(t.parked.branch && { branch: t.parked.branch }),
+          hasReceipt: true,
+          reason: `Q${q.n} task ${t.n} used all three attempts at automatic recovery (3/3). ` +
+            "The detached repair has zero tries, no recorded start and no pending launch. Keep the receipt and branches. " +
+            "Review the launch and cancellation records before any further work.",
+        }
+      }
+      if (![count, prior].every(n => Number.isSafeInteger(n) && n >= 0) ||
+          (count + prior >= 3 && (count > 0 || prior > 3 || t.providerRecovery?.phase !== "waiting" || !t.providerRecovery.token))) {
+        const isSiblingMerge = !!(t.parked.siblingMerge && t.parked.unsentRepair && t.tries === 0 && !t.run)
+        return {
+          kind: isSiblingMerge ? "siblingMerge" : "parked",
+          attempts: isSiblingMerge ? count : count + prior,
+          maxAttempts: 3,
+          ...(isSiblingMerge && { zeroStart: true }),
+          ...(t.parked.branch && { branch: t.parked.branch }),
+          hasReceipt: isSiblingMerge || !!t.failedRepair || !!t.parked.siblingMerge,
+          reason: PICKUP_STOPPED,
+        }
+      }
+    }
+  }
+  if (t.providerRecovery?.phase === "blocked" &&
+      (t.providerRecovery.attempts >= 3 || isRecoveryReviewWait(t.providerRecovery.why))) {
+    const branch = t.parked?.branch ?? t.run?.branch
+    return {
+      kind: "provider",
+      attempts: t.providerRecovery.attempts,
+      maxAttempts: 3,
+      ...(branch && { branch }),
+      hasReceipt: !!t.failedRepair,
+      reason: t.providerRecovery.why,
+    }
+  }
+  const key = taskAttemptKey(q, t)
+  if (isLaunchEscalated(key)) {
+    const state = launchBackoffState(key)!
+    const wait = activeLaunchBackoff(key)!
+    const branch = t.parked?.branch
+    return {
+      kind: "launch",
+      attempts: state.count,
+      maxAttempts: LAUNCH_CANCEL_LIMIT,
+      ...(branch && { branch }),
+      hasReceipt: !!t.parked?.siblingMerge || !!t.failedRepair,
+      reason: wait.wait,
+    }
+  }
+  return undefined
 }
 
 /**
@@ -151,13 +285,17 @@ export function forOwner<K extends Kind>(kind: K, doc: Docs[K], viewer?: string)
     }
     case "task": {
       const t = doc as Docs["task"] & { parked?: { thread: string; branch?: string; from?: string; why?: string; said?: string } }
-      if (!t.run && !t.check && !t.why && !t.tried?.length && !t.parked?.why) return doc
+      const q = t.state === "waiting" ? get("quest", t.quest) as Kept | undefined : undefined
+      const hold = q ? projectTaskRecoveryHold(q, t as KeptTask) : undefined
+      const recoveryHold = hold ? { ...hold, reason: scrubEngineText(hold.reason) } : undefined
+      if (!t.run && !t.check && !t.why && !t.tried?.length && !t.parked?.why && !recoveryHold) return doc
       const out = { ...t }
       if (t.run) out.run = stripRun(t.run)
       if (t.check) out.check = stripRun(t.check)
       if (t.why) out.why = scrubEngineText(t.why)
       if (t.tried?.length) out.tried = t.tried.map(scrubEngineText)
       if (t.parked?.why) out.parked = { ...t.parked, why: scrubEngineText(t.parked.why) }
+      if (recoveryHold) out.recoveryHold = recoveryHold
       return out as Docs[K]
     }
     case "routine": {

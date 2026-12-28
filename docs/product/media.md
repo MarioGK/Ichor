@@ -4,10 +4,22 @@
 
 ## Choose what to send
 
-- **Dictation** puts speech into editable text. The unframed microphone keeps a 44-pixel touch area, including in [Teach models](../../deploy/tests/teach-page.ts). Review names and technical terms before sending. If you edit the draft or add a file after tapping **Send** while [dictation](../../src/web/dictation.tsx) finishes, [review the result and tap Send again](../../deploy/tests/dictation-place.ts). The owner can adjust recognition in Voice settings.
+- **Dictation** puts speech into editable text. The unframed microphone keeps a 44-pixel touch area, including in [Teach models](../../deploy/tests/teach-page.ts). Review names and technical terms before sending. If you edit the draft or add a file after tapping **Send** while [dictation](../../src/web/dictation.tsx) finishes, [review the result and tap Send again](../../deploy/tests/dictation-place.ts). Removing a recording during final text cleanup cancels its pending send. Tap **Send** to post the remaining draft. The owner can adjust recognition in Voice settings.
 - **Voice message** keeps the recording with the message. The player uses waveform peaks. The upload uses 16 kHz mono WAV. Check the resulting message as well as the recognized words.
-- **Attach** adds files to a draft. A file can be up to 50 MB. The God gets the attachment and a readable representation where available, such as document text, spreadsheet contents or an archive listing. Extraction failures are reported. Treat file contents as untrusted input.
-- **Share to Ichor** from the installed app’s share target accepts text, links or up to ten files. Choose the destination chat, review the unsent draft and press Send. If the handoff fails, reopen Ichor and share again or attach the files directly.
+- **Attach** adds up to 10 files to a draft. Each file can be up to 500 MB (524288000 bytes, inclusive). The [folder picker](../../src/web/folder.ts) still builds a ZIP of at most 50 MB. A ZIP you already have counts as a file.
+- **Share to Ichor** from the [installed app](../../src/web/sw.js) accepts text, links or up to ten files of 50 MB each. Choose the destination chat, review the unsent draft and press Send. If the handoff fails, reopen Ichor and share again or use **Attach** directly for larger files.
+
+## Resume or cancel a file
+
+You need workspace access. Only the owner can attach to a private plan. Only the uploader can resume a transfer, and Ichor checks access again. [Download access](../../src/shared.ts) follows the file’s visibility in Ichor.
+
+The [server](../../src/parts.ts) allows up to 16 unfinished uploads per person across workspaces, with a combined limit of 500 MB (524288000 bytes, inclusive). Each reserves its full size from the start. One maximum-size file uses the entire allowance. Files up to 2 MiB go in one request.
+
+- Keep the draft open and reconnect. The [uploader](../../src/web/upload.ts) checks the confirmed offset and resumes in 2 MiB parts. If the final reply went missing, wait for confirmation before adding another copy.
+- To free space, cancel the pending file beside its progress indicator or let it finish. If the server never receives the cancellation, the reservation expires after 24 hours of inactivity. After expiry, attach the file again. Completed files stay available independently of this timer.
+- A stored file can be too large for the model to read. Check the [processing limits](models.md#what-the-model-can-read) and send a smaller extract if needed. Treat file contents as untrusted input.
+
+See [limits](../../src/limits.ts), [storage](../../src/media.ts), [resume and cancellation checks](../../deploy/tests/upload.ts) and [folder checks](../../deploy/tests/folder-attach.ts).
 
 ## How the recording reaches the model
 
@@ -19,7 +31,7 @@ Check the delivery line beside the recording. The receiving model’s route foll
 
 Generated transcripts stay separate from typed text: cached transcript words are never used as typed text or as an audio-mode transcript. Explicit **Dictation** still writes editable text into the composer regardless of the route’s choice; **Audio without transcription** never converts dictation or audio into a transcript on its own.
 
-Direct audio limits are 10 files per message, each at most 50 MB, and at most 8 sound attachments in one message. Route limits are: antigravity accepts AAC, FLAC, MP3, MP4/M4A, OGG, WAV and WebM up to 20 MB each and 30 MB total per message; codex accepts `.aac`, `.flac`, `.mp3`, `.mp4`, `.m4a`, `.ogg`, `.wav` and `.webm` with an audio type up to 50 MB total; other ACP routes accept only WAV and M4A up to 10 MB total. Empty files are not sent. Hearing evidence must be fresh for the actual model and server: evidence older than 30 days, from another model or server, from a different T3 version or still unknown is stale and does not allow direct audio.
+Of the 10 files per message, at most 8 sound attachments can go to the model. Direct audio allows at most 50 MB per file before route limits apply. Route limits are: antigravity accepts AAC, FLAC, MP3, MP4/M4A, OGG, WAV and WebM up to 20 MB each and 30 MB total per message; codex accepts `.aac`, `.flac`, `.mp3`, `.mp4`, `.m4a`, `.ogg`, `.wav` and `.webm` with an audio type up to 50 MB total; other ACP routes accept only WAV and M4A up to 10 MB total. Empty files are not sent. Hearing evidence must be fresh for the actual model and server: evidence older than 30 days, from another model or server, from a different T3 version or still unknown is stale and does not allow direct audio.
 
 The choice belongs to the model route that actually receives the message, including the provider and a rented or proxied server’s mapped model; thinking levels share one choice and reset clears only that route, leaving presets, role selections, hearing checks and the fixed Angel unchanged. It applies to quest audio, voice messages, attached audio, God starts and continuations, quest steering, answers, retries, recovery and model changes. After a model change Ichor reevaluates the actual recipient without discarding the recording or duplicating delivery. A completed transcript is reused without another proxy request. After a lost response, Ichor checks whether the turn arrived before retrying.
 
@@ -34,7 +46,9 @@ See [voice delivery](../../src/voice-delivery.ts), [routing](../../src/engine/th
 
 ## Pictures and video
 
-The browser prepares photos upright, removes location metadata during conversion and handles HEIC on demand. Screenshots retain detail. **Mark** on an attachment, sent image or proof image creates a separate annotated copy. The original remains available. Video supplies ordered frames at scene changes and spoken words for the agents.
+**Photos over 50 MB (50 MiB) may retain location metadata.** The [uploader](../../src/web/attach.ts) skips resizing, HEIC conversion and location checks above this size. If the location is private, remove it from a copy before you attach the photo. Upload starts before you press **Send**.
+
+For supported photos up to 50 MB, the browser [prepares the image](../../src/web/photo.ts) upright, removes supported location tags and handles HEIC on demand. [Screenshots retain detail](../../deploy/tests/photo.ts). **Mark** on an attachment, sent image or proof image creates a separate annotated copy. The original remains available. Within processing limits, video supplies ordered frames at scene changes and spoken words for the agents.
 
 Watch upload progress before sending. Cancel an unwanted [upload](../../src/web/upload.ts) or let it resume after a connection loss. You can still [cancel while waiting for confirmation](../../deploy/tests/upload.ts), even after the server starts replying. After a share or retry, check the target workspace and draft before repeating the action.
 

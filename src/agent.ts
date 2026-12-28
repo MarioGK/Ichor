@@ -4,7 +4,8 @@
  * Modes: `join` (pair with one-time code), `keep` (small supervisor), `work` (live connection).
  */
 import { createHash, randomUUID } from "node:crypto"
-import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeSync } from "node:fs"
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs"
+import { readdir, stat, unlink } from "node:fs/promises"
 import { freemem, homedir, hostname, totalmem } from "node:os"
 import { join } from "node:path"
 
@@ -17,6 +18,7 @@ const WELCOME_MS = Math.max(1_000, Number(process.env.ICHOR_AGENT_WELCOME_MS || 
 const UPDATE_DRAIN_MS = 10 * 60_000
 const BAD_TTL_MS = 10 * 60_000
 const JOURNAL_TTL_MS = 24 * 60 * 60_000
+const ACKED_TTL_MS = 2 * 60 * 60_000
 const RETRY_MIN_MS = Math.max(100, Number(process.env.ICHOR_AGENT_RETRY_MS || 1_000))
 const RETRY_MAX_MS = Math.max(RETRY_MIN_MS, Number(process.env.ICHOR_AGENT_RETRY_MAX_MS || 30_000))
 const EXIT_REVOKED = 78
@@ -405,6 +407,10 @@ function drain(stream: ReadableStream<Uint8Array>) {
         text += text.length + chunk.length <= OUT_MAX ? chunk : chunk.slice(0, OUT_MAX - text.length)
       }
     }
+    if (text.length < OUT_MAX) {
+      const tail = decoder.decode()
+      if (tail) text += text.length + tail.length <= OUT_MAX ? tail : tail.slice(0, OUT_MAX - text.length)
+    }
   })().catch(() => {})
   return async () => {
     await Promise.race([done, Bun.sleep(2_000)])
@@ -437,21 +443,49 @@ async function runWork(restarts = 0) {
   const ackedPath = (id: string) => join(p.journal, `${id}.acked`)
   const resultPath = (id: string) => join(p.results, `${id}.json`)
 
-  function sweepJournal() {
-    const cutoff = Date.now() - JOURNAL_TTL_MS
-    for (const dir of [p.journal, p.results]) {
-      for (const f of readdirSync(dir)) {
-        const id = f.replace(/\.(started|acked|json)$/, "")
-        if (running.has(id)) continue
-        const full = join(dir, f)
-        try {
-          if (statSync(full).mtimeMs < cutoff) unlinkSync(full)
-        } catch {}
+  const clearOutbound = () => {
+    for (const o of outbound.values()) o.b64 = ""
+    outbound.clear()
+  }
+  const clearIncoming = () => {
+    for (const inc of incoming.values()) inc.chunks.length = 0
+    incoming.clear()
+  }
+
+  let sweeping = false
+  let revoked = false
+  let stopping = false
+  async function sweepJournal() {
+    if (sweeping) return
+    sweeping = true
+    try {
+      const now = Date.now()
+      const journalCutoff = now - JOURNAL_TTL_MS
+      const ackedCutoff = now - ACKED_TTL_MS
+      for (const dir of [p.journal, p.results]) {
+        let entries: string[]
+        try { entries = await readdir(dir) } catch { continue }
+        for (let i = 0; i < entries.length; i += 64) {
+          if (stopping || revoked) return
+          const batch = entries.slice(i, i + 64)
+          await Promise.all(batch.map(async f => {
+            const id = f.replace(/\.(started|acked|json)$/, "")
+            if (running.has(id)) return
+            const cutoff = f.endsWith(".acked") ? ackedCutoff : journalCutoff
+            const full = join(dir, f)
+            try {
+              if ((await stat(full)).mtimeMs < cutoff) await unlink(full)
+            } catch {}
+          }))
+          if (i + 64 < entries.length) await new Promise<void>(r => setImmediate(r))
+        }
       }
+    } finally {
+      sweeping = false
     }
   }
-  sweepJournal()
-  const sweepTimer = setInterval(sweepJournal, 30 * 60_000)
+  void sweepJournal()
+  const sweepTimer = setInterval(() => void sweepJournal(), 30 * 60_000)
   sweepTimer.unref()
 
   function knownState(id: string): "running" | "done" | "acked" | "lost" | "unknown" {
@@ -517,24 +551,58 @@ async function runWork(restarts = 0) {
   let ws: WebSocket | undefined
   let welcomed = false
   let updating = false
-  let revoked = false
-  let stopping = false
+  let offeredVersion = mySha
   let jumped = false
   let rental = false
+  const supervised = () => rental && welcomed && !updating && !revoked && process.argv[2] === "connect"
   function pulse(until = 0) {
     if (!process.send || process.argv[2] !== "connect") return
     for (const cmd of running.values()) until = Math.max(until, cmd.until)
-    process.send({ armed: rental && welcomed && !updating && !revoked, holdMs: Math.max(0, until - performance.now()) } satisfies Pulse)
+    process.send({ armed: supervised(), holdMs: Math.max(0, until - performance.now()) } satisfies Pulse)
   }
   let backoff = RETRY_MIN_MS
   let lastRecv = Date.now()
   let lastPingSent = Date.now()
   let lastTick = Date.now()
+  let lastMono = performance.now()
 
   const send = (msg: object) => {
     if (ws && ws.readyState === WebSocket.OPEN) {
       try { ws.send(JSON.stringify(msg)) } catch {}
     }
+  }
+
+  // This program ships as a single file. Keep the local endpoint inside the private
+  // temp directory cleared at startup. A lookup never enters the command journal.
+  const searches = new Map<string, (data?: unknown) => void>()
+  let listening = false, searchable = false
+  function offerResearch() {
+    if (listening) return
+    try {
+      const socket = join(p.tmp, "firecrawl.sock")
+      const server = Bun.serve({
+        unix: socket, maxRequestBodySize: 512, idleTimeout: 20,
+        async fetch(req) {
+          if (req.method !== "POST" || new URL(req.url).pathname !== "/search") return new Response(null, { status: 404 })
+          const query = (await req.text()).trim()
+          if (query.length < 3 || query.length > 120) return new Response(null, { status: 400 })
+          if (!searchable || !welcomed || updating || stopping || revoked || searches.size >= 3)
+            return new Response(null, { status: 503 })
+          const id = randomUUID()
+          return new Promise<Response>(resolve => {
+            const timer = setTimeout(() => searches.get(id)?.(), 17_000)
+            searches.set(id, data => {
+              clearTimeout(timer)
+              searches.delete(id)
+              resolve(Array.isArray(data) ? Response.json({ untrustedSources: data }) : new Response(null, { status: 503 }))
+            })
+            send({ t: "research", id, query })
+          })
+        },
+      })
+      server.unref()
+      listening = true
+    } catch { /* An unavailable optional socket must not stop worker dispatch. */ }
   }
 
   function revokeAndExit(): never {
@@ -568,7 +636,14 @@ async function runWork(restarts = 0) {
 
   function startCommand(id: string, ms: number, payload: { script: string; env: Record<string, string>; input: string }) {
     if (knownState(id) !== "unknown") return
-    if (!markStarted(id)) return
+    // The journal fsync and input writes can block local check-ins before
+    // the command exists. Renew the same bounded hold at the actual spawn.
+    const commandDeadline = () => performance.now() + ms + 15_000
+    pulse(commandDeadline())
+    if (!markStarted(id)) {
+      send({ t: "run.lost", id })
+      return
+    }
 
     let exportsText = ""
     for (const [k, v] of Object.entries(payload.env ?? {})) {
@@ -588,7 +663,7 @@ async function runWork(restarts = 0) {
 
     const seconds = Math.max(1, Math.ceil(ms / 1000))
     // Give the independent command timeout and final output drain priority over a restart.
-    const until = performance.now() + ms + 15_000
+    const until = commandDeadline()
     pulse(until)
     const proc = Bun.spawn(["timeout", "-k", "5", String(seconds), "bash", "-l", scriptFile], {
       stdin: Bun.file(inputFile),
@@ -606,7 +681,8 @@ async function runWork(restarts = 0) {
 
     const out = drain(proc.stdout)
     const err = drain(proc.stderr)
-    const late = setTimeout(kill, ms + 10_000)
+    let timedOut = false
+    const late = setTimeout(() => { timedOut = true; kill() }, ms + 10_000)
 
     void proc.exited.then(async code => {
       clearTimeout(late)
@@ -615,12 +691,17 @@ async function runWork(restarts = 0) {
       try { unlinkSync(inputFile) } catch {}
       running.delete(id)
       completed++
-      if (code === 124 || code === 137) timeouts++
+      const isTimeout = timedOut || code === 124
+      if (isTimeout) timeouts++
       if (revoked) return
       const res: Result = {
         ok: code === 0,
         out: o,
-        err: code === 124 || code === 137 ? "It took too long." : e.trim().split("\n").slice(-4).join("\n"),
+        err: isTimeout
+          ? "It took too long."
+          : code === 137
+            ? "Process was killed (exit 137 / possible OOM)."
+            : e.trim().split("\n").slice(-4).join("\n"),
       }
       saveResult(id, res)
       pulse()
@@ -633,9 +714,11 @@ async function runWork(restarts = 0) {
     updating = true
     send({ t: "updating", to: targetSha })
 
-    // Wait for running commands to finish (at most 10 minutes), and briefly for outbound results to ack.
-    const drainUntil = Date.now() + UPDATE_DRAIN_MS
-    while (running.size > 0 && Date.now() < drainUntil && !revoked && !stopping) {
+    // A command can have a longer timeout than the normal update grace period.
+    // Give it the same bounded protection as the watchdog and never exit over it.
+    let drainUntil = performance.now() + UPDATE_DRAIN_MS
+    for (const cmd of running.values()) drainUntil = Math.max(drainUntil, cmd.until)
+    while (running.size > 0 && performance.now() < drainUntil && !revoked && !stopping) {
       await Bun.sleep(50)
     }
     const ackUntil = Date.now() + 5_000
@@ -643,6 +726,13 @@ async function runWork(restarts = 0) {
       await Bun.sleep(50)
     }
     if (revoked || stopping) return
+    // A newer release can be offered on a reconnect during the drain.
+    targetSha = offeredVersion
+    if (!welcomed || running.size || targetSha === mySha || readBad(p)?.sha === targetSha) {
+      updating = false
+      if (welcomed) send({ t: "update.failed", sha: targetSha, why: "Agent update deferred." })
+      return
+    }
 
     let res: Response
     try {
@@ -694,7 +784,7 @@ async function runWork(restarts = 0) {
       pulse()
       send({ t: "pong", at: msg.at, metrics: {
         uptimeMs: Math.floor(performance.now()), rssBytes: process.memoryUsage().rss,
-        freeBytes: freemem(), totalBytes: totalmem(), supervised: rental && process.argv[2] === "connect",
+        freeBytes: freemem(), totalBytes: totalmem(), supervised: supervised(),
         running: running.size, receiving: incoming.size, sending: outbound.size,
         completed, timeouts, reconnects: Math.max(0, connections - 1), restarts, loopLagMs,
       } })
@@ -705,6 +795,8 @@ async function runWork(restarts = 0) {
 
     if (t === "welcome") {
       welcomed = true
+      searchable = msg.research === true
+      if (searchable) offerResearch()
       rental = msg.rental === true
       pulse()
       connections++
@@ -718,10 +810,20 @@ async function runWork(restarts = 0) {
       for (const id of want) if (validId(id)) sendResult(id)
 
       const targetSha = msg.version
+      if (validSha(targetSha)) offeredVersion = targetSha
       if (validSha(targetSha) && targetSha !== mySha && !updating) {
         const bad = readBad(p)
-        if (!bad || bad.sha !== targetSha) void beginUpdate(targetSha)
+        if (!bad || bad.sha !== targetSha) void beginUpdate(targetSha).catch(() => {
+          // A dropped response body or failed file write must not leave dispatch closed.
+          updating = false
+          send({ t: "update.failed", sha: targetSha, why: "Could not finish the agent update." })
+        })
       }
+      return
+    }
+
+    if (t === "research.result") {
+      if (validId(msg.id)) searches.get(msg.id)?.(msg.readings)
       return
     }
 
@@ -750,14 +852,21 @@ async function runWork(restarts = 0) {
         return
       }
       incoming.delete(id)
+      const rawPayload = inc.chunks.join("")
+      inc.chunks.length = 0
       try {
-        const parsed = JSON.parse(Buffer.from(inc.chunks.join(""), "base64").toString("utf8")) as { script?: unknown; env?: unknown; input?: unknown }
-        if (typeof parsed.script !== "string") return
+        const parsed = JSON.parse(Buffer.from(rawPayload, "base64").toString("utf8")) as { script?: unknown; env?: unknown; input?: unknown }
+        if (!parsed || typeof parsed.script !== "string") {
+          send({ t: "run.lost", id })
+          return
+        }
         const env = parsed.env && typeof parsed.env === "object" && !Array.isArray(parsed.env) ? parsed.env as Record<string, string> : {}
         const input = typeof parsed.input === "string" ? parsed.input : ""
         startCommand(id, inc.ms, { script: parsed.script, env, input })
         send({ t: "run.ack", id, seq })
-      } catch {}
+      } catch {
+        send({ t: "run.lost", id })
+      }
       return
     }
 
@@ -774,7 +883,8 @@ async function runWork(restarts = 0) {
     if (t === "res.done") {
       const { id } = msg
       if (!validId(id)) return
-      outbound.delete(id)
+      const o = outbound.get(id)
+      if (o) { o.b64 = ""; outbound.delete(id) }
       ackResult(id)
       return
     }
@@ -785,11 +895,14 @@ async function runWork(restarts = 0) {
   const tickMs = Math.min(2_000, Math.max(250, Math.floor(PING_MS / 2)))
   const tickTimer = setInterval(() => {
     const now = Date.now()
+    const mono = performance.now()
     pulse()
-    const gap = now - lastTick
+    const wallDelta = now - lastTick
+    const monoDelta = mono - lastMono
     lastTick = now
-    loopLagMs = Math.max(loopLagMs, gap - tickMs)
-    if (gap > 15_000 || gap < -5_000) {
+    lastMono = mono
+    loopLagMs = Math.max(loopLagMs, Math.floor(Math.max(0, monoDelta - tickMs)))
+    if (Math.abs(wallDelta - monoDelta) > 5_000) {
       if (ws && ws.readyState === WebSocket.OPEN) {
         jumped = true
         endNow(ws)
@@ -823,8 +936,8 @@ async function runWork(restarts = 0) {
     welcomed = false
     rental = false
     jumped = false
-    incoming.clear()
-    outbound.clear()
+    clearIncoming()
+    clearOutbound()
 
     await new Promise<void>(resolve => {
       let done = false
@@ -849,12 +962,14 @@ async function runWork(restarts = 0) {
         lastRecv = Date.now()
         lastPingSent = Date.now()
         lastTick = Date.now()
+        lastMono = performance.now()
         const j = scanJournal()
         const bad = readBad(p)
         send({
           t: "hello",
           install,
           version: mySha,
+          updating,
           host: hostname(),
           running: j.running,
           done: j.done,
@@ -868,8 +983,9 @@ async function runWork(restarts = 0) {
         closeCode = e.code
         ws = undefined
         welcomed = false
-        incoming.clear()
-        outbound.clear()
+        for (const finishSearch of searches.values()) finishSearch()
+        clearIncoming()
+        clearOutbound()
         finish()
       }
     })

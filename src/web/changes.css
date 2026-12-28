@@ -42,6 +42,63 @@
   gap: var(--space-2);
 }
 
+.chg-repo-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--round);
+  background: var(--plate);
+  border: 1px solid var(--seam);
+}
+
+.chg-repo-bar-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--size-2);
+  font-weight: 600;
+  color: var(--dim);
+}
+
+.chg-repo-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.chg-repo-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--tap);
+  padding: 0 var(--space-3);
+  border-radius: var(--round);
+  border: 1px solid var(--seam);
+  background: var(--ground);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--size-2);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--move-fast), border-color var(--move-fast), color var(--move-fast);
+}
+
+.chg-repo-tab:hover,
+.chg-repo-tab:focus-visible {
+  background: var(--raise);
+  color: var(--text);
+  border-color: var(--seam-2);
+}
+
+.chg-repo-tab[aria-pressed="true"] {
+  background: var(--blood-soft);
+  border-color: var(--blood-border);
+  color: var(--text);
+}
+
 .chg-pick-row {
   display: flex;
   flex-wrap: wrap;
@@ -396,6 +453,12 @@
 
 .chg-tree-toggle[aria-expanded="false"] .chg-icon {
   transform: rotate(-90deg);
+}
+
+.chg-tree-drawer {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .chg-tree-body {

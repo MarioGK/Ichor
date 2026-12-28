@@ -18,6 +18,7 @@ import {
   validCorrectionAuthority,
 } from "./answer-delivery.ts"
 import { repeatEvidence, sameEvidence } from "./answer-evidence.ts"
+import type { Selection } from "./engine/worker-start.ts"
 import type { TellPayload, voiceTurn } from "./engine/threads.ts"
 import { addedMedia } from "./quest-media.ts"
 import { canResumeReview } from "./angel-review.ts"
@@ -40,10 +41,12 @@ import { get, taskForQuest, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { Project, Quest, QuestionAbout, QuestionPart, QuestionWho, Run, Server, Task } from "./types.ts"
 
-export type KeptRun = Run & { seen?: string; seenCount?: number }
+export type KeptRun = import("./engine/kept.ts").KeptRun
 
 export type EngineQuestion = KeptQuestion & {
   sentHeard?: number
+  /** Revision handed to the transport, which can differ from a later owner override. */
+  repeatDispatchRevision?: number
 }
 
 export type ShorterPending = {
@@ -69,6 +72,7 @@ export type AskEngineTask = Task & {
 }
 
 export type TellOpts = t3.SendOpts & {
+  source?: import("./engine/repair-turns.ts").TurnSource
   /** When set, abort sending if the fresh pre-send look is asks/unknown/failed or holds an unread JSON ask for this role. */
   guardAsk?: QuestionWho
 }
@@ -86,6 +90,7 @@ export type AttendResult<Q extends AskEngineQuest, T extends AskEngineTask> =
   | { handled: false; q: Q; task?: T; run: KeptRun; look: Seen }
 
 export type RunStamp = {
+  repairTurns?: KeptRun["repairTurns"]
   started?: number
   ended?: number | undefined
   seen?: string
@@ -141,6 +146,7 @@ function applyStamp(stored: KeptRun, patch: RunStamp): KeptRun {
     ...stored,
     // A message was sent: the next end without an answer may be asked about again.
     ...(patch.started !== undefined && { started: patch.started, asked: undefined }),
+    ...(patch.started !== undefined && stored.repairTurns && { repairTurns: patch.repairTurns }),
     ...("ended" in patch && { ended: patch.ended }),
     ...(patch.went && { went: patch.went }),
     ...("seen" in patch && { seen: patch.seen }),
@@ -187,6 +193,7 @@ function reopenInvalidAnswer(questId: string, questionId: string) {
       ended: _e,
       sent: _s,
       sentHeard: _h,
+      repeatDispatchRevision: _d,
       ownerAction: _o,
       repeat: _r,
       correction: _c,
@@ -237,7 +244,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
     target: AttendTarget,
     thread: string,
     patch: RunStamp,
-    extra?: { clearRetry?: boolean; clearShorter?: boolean },
+    extra?: { clearRetry?: boolean; clearShorter?: boolean; selection?: Selection },
   ): boolean {
     const q = get("quest", target.questId) as Q | undefined
     if (!q) return false
@@ -271,8 +278,10 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       if (extra?.clearRetry) {
         save("task", dropLegacyHad({
           ...t,
+          ...extra.selection,
           state: "running",
           run: nextRun,
+          repairEvidence: undefined,
           retryRun: undefined,
           retryProof: undefined,
           retryMerge: undefined,
@@ -296,12 +305,13 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       ended: undefined,
       seen: stamp.seen,
       seenCount: stamp.seenCount,
+      repairTurns: stamp.repairTurns,
       ...extraPatch,
     })
   }
 
-  /** Keeper callback for sendBack — re-reads task & run from store and updates only stamp/heard/retry fields. */
-  const keepSendBack = (questId: string, taskId: string, thread: string, getHeard: () => number, onSaved?: (run: KeptRun) => void) => (stamp: KeptRun) => {
+  /** Save the retry selection with its new turn, preserving all other changes since dispatch. */
+  const keepSendBack = (questId: string, taskId: string, thread: string, getHeard: () => number, onSaved?: (run: KeptRun) => void, selection?: Selection) => (stamp: KeptRun) => {
     const saved = stampSlot(
       { who: "task", questId, taskId },
       thread,
@@ -310,11 +320,12 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         ended: undefined,
         seen: stamp.seen,
         seenCount: stamp.seenCount,
+        repairTurns: stamp.repairTurns,
         went: stamp.went,
         heard: getHeard(),
         toolAsking: undefined,
       },
-      { clearRetry: true },
+      { clearRetry: true, selection },
     )
     const task = get("task", taskId) as T | undefined
     if (task && task.quest !== questId) return
@@ -484,6 +495,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             ended: undefined,
             seen: stamp.seen,
             seenCount: stamp.seenCount,
+            repairTurns: stamp.repairTurns,
             toolAsked: reqKeys,
             toolAsking: true,
           })
@@ -757,7 +769,12 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             },
           )
         }
-        markQuestionSent(q.id, question.id)
+        // The thread moved, but it may have received the automatic answer while
+        // the owner replaced it. Recover the same follow-up as a live receipt.
+        if (question.repeat && question.by === "owner" && question.repeatDispatchRevision === sentRevision - 1) {
+          const outcome = finishOrQueueCorrectionAfterSend(q.id, question.id, question.repeatDispatchRevision, true)
+          if (outcome === "queued-correction") wakeForQuestion(q.id, question.id)
+        } else markQuestionSent(q.id, question.id)
         d.clearLook(run.thread)
         return
       }
@@ -815,6 +832,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
                 ended: undefined,
                 seen: stamp.seen,
                 seenCount: stamp.seenCount,
+                repairTurns: stamp.repairTurns,
                 went: stamp.went,
                 ...(heardTo !== undefined && { heard: heardTo }),
                 toolAsking: undefined,
@@ -828,8 +846,18 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
           }
         },
         {
+          source: target.who === "task" ? { ...target, kind: "answer", question: question.id, revision: sentRevision } : undefined,
           answers: true,
-          guard: ready,
+          guard: () => {
+            if (!ready()) return false
+            if (!question.repeat) return true
+            const cur = get("quest", q.id)!
+            const item = uniqueQuestion(cur, question.id) as EngineQuestion
+            if (item.repeatDispatchRevision === sentRevision) return true
+            const questions = cur.questions!.map(x => x === item ? { ...x, repeatDispatchRevision: sentRevision } : x)
+            save("quest", { ...cur, questions })
+            return ready()
+          },
         },
       )
     } catch (e) {
@@ -917,9 +945,11 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             ended: undefined,
             seen: stamp.seen,
             seenCount: stamp.seenCount,
+            repairTurns: stamp.repairTurns,
           })
         },
         {
+          source: target.who === "task" ? { ...target, kind: "correction", question: question.id, revision: rev } : undefined,
           guardAsk: target.who,
           guard: curCount => {
             const ok = ready()
@@ -972,11 +1002,13 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             ended: undefined,
             seen: stamp.seen,
             seenCount: stamp.seenCount,
+            repairTurns: stamp.repairTurns,
             went: stamp.went,
             heard: heardTo,
           })
         },
-        { guardAsk: target.who, guard: () => {
+        { source: target.who === "task" ? { ...target, kind: "words" } : undefined,
+          guardAsk: target.who, guard: () => {
           const slot = readSlot(target)
           return !!slot && slot.run.thread === r.thread && slot.run.started === r.started && slot.run.model === r.model
             && slot.q.state !== "paused" && !slot.run.toolAsking

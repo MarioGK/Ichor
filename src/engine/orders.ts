@@ -33,8 +33,12 @@ import { reopenReview, restoreReviewTask } from "./review-refinement.ts"
 import { planWait, staging, stagingMessage } from "./plan-release.ts"
 import { taskWaits } from "./waits.ts"
 import { tickQuest } from "./turn.ts"
+import { leftProblems, retryVoiceFirst } from "./retry-preview.ts"
 import { retryVoice } from "./voice-hold.ts"
 import { resetTaskForRetry, reopenQuest } from "./again.ts"
+import { hasOwnerRecoveryHold, recoverHeldTasks } from "./recovery-retry.ts"
+import { clearLaunchBackoff, launchBackoffState } from "./launch-backoff.ts"
+import { attemptKey } from "./worker-start.ts"
 import { closeRetryQuestions, resumePendingPlan } from "./retry-flight.ts"
 import { restOf, makeLeft } from "./cut.ts"
 import { lineSnapshot } from "./line.ts"
@@ -53,7 +57,7 @@ function decisionEvent(decision?: QuestDecision): Event[] {
   return decision ? [{ what: "decision", decision }] : []
 }
 
-export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; repairFor?: Quest["repairFor"]; small?: boolean; wished?: number; [followUpDecision]?: QuestDecision },
+export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason" | "sourceItems"> & { title: string; goal: string; words?: string[]; whole?: number; media?: string[]; by?: string; hero?: string; notes?: string[]; campaign?: Quest["campaign"]; after?: number[]; part?: Quest["part"]; fault?: string; repairFor?: Quest["repairFor"]; small?: boolean; wished?: number; [followUpDecision]?: QuestDecision },
   creatorOrStage?: string | { id: string; release: string; reviewOnly?: boolean }): Quest {
   const creator = typeof creatorOrStage === "string" ? creatorOrStage : undefined
   const staged = typeof creatorOrStage === "object" ? creatorOrStage : undefined
@@ -71,6 +75,7 @@ export function post(p: Project, x: Pick<Quest, "priority" | "priorityReason"> &
     id, n, project: p.id,
     ...(staged && { planHold: staged.release, reviewOnly: staged.reviewOnly || undefined }),
     ...requesterRoutes(p.id, x.notes),
+    ...(x.sourceItems?.length && { sourceItems: x.sourceItems }),
     ...(!x.part && { posting: { notes: x.notes?.length ?? 0, ...(creator && get("user", creator) && { creator }) } }),
     ...(x.priority && { priority: x.priority, priorityReason: x.priorityReason }),
     ...(x.campaign && { campaign: x.campaign }),
@@ -125,7 +130,7 @@ export function claim(p: Project, q: Quest) {
     ...(released ? closeWait(now) : []), ...ev)
 }
 
-export function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_means" | "files" | "held" | "prove"> & { after?: number[]; merge?: { other?: string }; wordsAt?: number; needsProof?: boolean; tested?: boolean }): KeptTask {
+export function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "done_means" | "files" | "held" | "prove" | "repo"> & { after?: number[]; merge?: { other?: string }; wordsAt?: number; needsProof?: boolean; tested?: boolean }): KeptTask {
   const tasks = tasksOf(q), n = 1 + Math.max(highestTask(q, tasks), ...tasks.map(t => t.n))
   if (reviewDecision(fresh(q) ?? q, tasks) && x.role !== "scout") {
     stuck(q, scoutsOnly, "plans")
@@ -135,8 +140,10 @@ export function addTask(q: Quest, x: Pick<Task, "title" | "brief" | "role" | "do
   return save("task", { id: `${q.id}-${n}`, quest: q.id, n, ...x, after, state: "waiting", tries: 0 } as KeptTask) as KeptTask
 }
 
-export function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?: string[]; merge?: boolean; other?: string; tested?: boolean; owner?: KeptTask } = {}): KeptTask {
+export function addRepairTask(q: Kept, problems: string[], x: { title?: string; files?: string[]; repo?: string; merge?: boolean; other?: string; tested?: boolean; owner?: KeptTask } = {}): KeptTask {
+  const repo = x.repo ?? x.owner?.repo
   const t = addTask(q, {
+    ...(repo && { repo }),
     title: x.title ?? (x.merge ? "Bring it together with what others changed" : "Repair what the Angel found"),
     brief: problems.map(p => `- ${p}`).join("\n"),
     role: "repair",
@@ -161,11 +168,7 @@ export function addRepairTask(q: Kept, problems: string[], x: { title?: string; 
   return save("task", { ...t, run: effRun, retryRun: true, together: true, why: problems.join("\n\n") } as KeptTask) as KeptTask
 }
 
-export function leftProblems(q: Kept): string[] {
-  if (!q.left?.findings.length) return []
-  const byN = new Map((q.findings ?? []).map(f => [f.n, f.text]))
-  return q.left.findings.map(n => byN.get(n)).filter((s): s is string => !!s)
-}
+export { leftProblems }
 
 /** Older saved quests lack the origin flag. Match their open finding to a failed command exactly. */
 export function leftRepair(q: Kept) {
@@ -417,7 +420,9 @@ export function added(text: string, { reviewOnly, small }: Quest) {
     : { ...x, role: "builder" as const, done_means: "What was added is there, and the checks of the repository pass.", ...(!small && { needsProof: true }) }
 }
 
-export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "first" | "change" | "say" | "model" | "later" | "make" | (string & {}), text = "", by?: string, decision?: QuestDecision): { note?: string } | void {
+export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resume" | "anyway" | "first" | "change" | "say" | "model" | "later" | "make", text?: string, by?: string, decision?: QuestDecision): { note?: string } | void
+export function act(quest: Quest, what: "again" | (string & {}), text?: string, by?: string, decision?: QuestDecision): { note?: string } | Promise<{ note?: string } | void> | void
+export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resume" | "again" | "anyway" | "first" | "change" | "say" | "model" | "later" | "make" | (string & {}), text = "", by?: string, decision?: QuestDecision): { note?: string } | Promise<{ note?: string } | void> | void {
   const q = fresh(quest), p = q && get("project", q.project)
   if (!q || !p || (decision && q !== quest)) return
   if (p.archived) throw new Error("This workspace is archived. Bring it back first.")
@@ -444,6 +449,12 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
   }
   else if (what === "resume" && q.state === "paused") {
     clearLimits(); dropWaits()
+    for (const t of tasksOf(q) as KeptTask[]) {
+      if (t.state !== "waiting") continue
+      const key = attemptKey(q, t)
+      const backoff = launchBackoffState(key)
+      if (backoff && !backoff.escalated) clearLaunchBackoff(key)
+    }
     const target = q.before ?? "working"
     const nextStep: Event[] = target === "planning" && !q.leader ? [{ what: "step", step: "branch" }]
       : target === "judging" && !q.judge ? [{ what: "step", step: "join" }]
@@ -452,7 +463,10 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const tasks = tasksOf(q)
     const resuming = isActiveState({ state: target, replanned: !!q.replanned })
       && (q.began !== undefined || hasBegun(q, tasks)) && !hasLiveAgent(q, tasks)
-    const resumed = set({ state: target, resuming: resuming || undefined, before: undefined, stepFails: undefined, why: undefined }, ...closeWait(q), { what: "resumed", decision }, ...nextStep)
+    // A legacy quest can lack a clock. Initialize it in the resume write so
+    // keepHour's first wake cannot supersede the decision during readback.
+    const resumed = set({ state: target, clock: q.clock ?? { from: Date.now() },
+      resuming: resuming || undefined, before: undefined, stepFails: undefined, why: undefined }, ...closeWait(q), { what: "resumed", decision }, ...nextStep)
     tickQuest(resumed)
     wakeQuest(resumed.id)
     if (resumed.state === "working") {
@@ -461,12 +475,17 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
   }
   // What was taken back comes back only with words about what to repair, never the usual way.
   else if (what === "again" && q.undo) throw new Error("Say what has to be repaired.")
+  else if (what === "again" && q.state === "working" && hasOwnerRecoveryHold(q, tasksOf(q) as KeptTask[])) {
+    return recoverHeldTasks(p, q, { by, decision, text }).then(res => {
+      if (!res.ok) throw new Error(res.why)
+    })
+  }
   else if (what === "again" && (q.state === "stuck" || q.state === "stopped")) {
-    if (q.state === "stuck" && q.voiceHold) { void retryVoice(q, decision); return }
+    if (retryVoiceFirst(q)) { void retryVoice(q, decision); return }
     clearQuestHelp(q.id)
     if (q.joined !== undefined) apart(q)
     reopenQuest(p, fresh(q) as Kept, { clearHelp: true, decision })
-  } else if (what === "back" && q.state === "stuck" && q.broke) {
+  } else if (what === "back" && !text && q.state === "stuck" && q.broke) {
     // Everything that went live as this version goes back with it.
     for (const o of all("quest") as Kept[]) if (o.project === q.project && o.state === "stuck" && o.broke && o.commit === q.commit) writeQuest(o, { state: "going", backWanted: true, why: "It is being taken back.", ended: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed", decision: o.id === q.id ? decision : undefined })
   } else if (what === "back") takeItBack(q, text, by, decision)

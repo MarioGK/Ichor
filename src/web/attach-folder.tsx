@@ -4,8 +4,8 @@
  * lifecycle (cancellation, 10-file limit, workspace affinity), and stacked multi-line notes.
  */
 import { useEffect, useRef, useState } from "react"
-import { MAX_BYTES, MAX_FILES } from "./chip.tsx"
-import { canPickFolder, dropped, picked, type FolderResult } from "./folder.ts"
+import { MAX_FILES } from "./chip.tsx"
+import { canPickFolder, dropped, MOST as FOLDER_MAX_BYTES, picked, type FolderResult } from "./folder.ts"
 import { Icon } from "./ui.tsx"
 
 export type FolderHooks = {
@@ -79,7 +79,7 @@ function settleFolderPromise(
       hooks.dropPacking(key, true)
       return
     }
-    if (zip.size > MAX_BYTES) {
+    if (zip.size > FOLDER_MAX_BYTES) {
       hooks.addNotes([`${zip.name} is over 50 MB and was not attached.`])
       hooks.dropPacking(key, true)
       return

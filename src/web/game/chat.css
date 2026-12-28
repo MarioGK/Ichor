@@ -341,6 +341,135 @@
   min-width: 0;
 }
 
+.gchat-repos {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.gchat-repos-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.gchat-repos-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--size-2);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.gchat-repos-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.gchat-repo-card {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+  min-width: 0;
+}
+
+.gchat-repo-card[data-primary="true"] {
+  border-color: var(--seam-2);
+}
+
+.gchat-repo-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.gchat-repo-name {
+  font-weight: 600;
+  font-size: var(--size-3);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gchat-repo-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.gchat-repo-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.gchat-repo-url {
+  font-family: var(--mono);
+  font-size: var(--size-2);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.gchat-repo-acts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.gchat-repo-ext {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--tap);
+  padding: 0 var(--space-3);
+  border-radius: var(--round);
+  border: 1px solid var(--seam-2);
+  background: var(--plate);
+  color: var(--text-2);
+  font-size: var(--size-2);
+  font-weight: 600;
+  text-decoration: none;
+  transition: background var(--move-fast), color var(--move-fast), border-color var(--move-fast);
+}
+
+.gchat-repo-ext:hover,
+.gchat-repo-ext:focus-visible {
+  background: var(--raise);
+  color: var(--text);
+  border-color: var(--text-2);
+}
+
+.gchat-repo-live {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--size-2);
+  color: var(--done-ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.gchat-repo-live:hover,
+.gchat-repo-live:focus-visible {
+  text-decoration: underline;
+}
+
 .gchat-member {
   display: inline-flex;
   align-items: center;
@@ -686,6 +815,24 @@
   min-width: 0;
   max-width: 100%;
   justify-items: start;
+}
+
+.gchat-fold-wrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gchat-fold-wrap[data-folded="true"] > .gchat-msg-text {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  max-height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .gchat-msg-text {
@@ -1282,6 +1429,56 @@ a .gchat-qtitle-text {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
+}
+
+.gchat-qcard-context .gchat-plan-preview,
+.gchat-qcard-context .gchat-plan-full {
+  margin: 0;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.gchat-qcard-context .gchat-plan-details {
+  min-width: 0;
+}
+
+.gchat-qcard-context .gchat-plan-summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  max-width: 100%;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--gold-border);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  color: var(--gold);
+  font-size: var(--size-2);
+  font-weight: 660;
+  line-height: 1.2;
+  cursor: pointer;
+  list-style: none;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.gchat-qcard-context .gchat-plan-summary::-webkit-details-marker {
+  display: none;
+}
+
+.gchat-qcard-context .gchat-plan-summary:hover {
+  border-color: var(--gold);
+  color: var(--text);
+}
+
+.gchat-qcard-context .gchat-plan-summary:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.gchat-qcard-context .gchat-plan-details[open] > .gchat-plan-full {
+  margin-top: var(--space-2);
 }
 
 .gchat-qcard-actions {

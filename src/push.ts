@@ -5,8 +5,10 @@ import { plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
 import { wish } from "./god.ts"
 import { inInbox, openNeeds, type Need, type NeedAnswer, type NeedKind } from "./needs.ts"
-import { privateTable } from "./private-store.ts"
+import { quietPair, quietRevision, repeatedKeys } from "./admin-device-protocol.ts"
+import { privateRevision, privateTable } from "./private-store.ts"
 import { orders as questOrders } from "./orders/quest.ts"
+import { observeWatches, watchAlert, watchTag, type WatchRef } from "./quest-watch-push.ts"
 import { quickAnswers } from "./quick-answer.ts"
 import { belongs, godsOf } from "./access.ts"
 import { seen } from "./member.ts"
@@ -109,6 +111,13 @@ type CloseRow = { device: string; day: string; n: number }
 
 const pushKeys = privateTable<KeyRow>("push_keys")
 const pushDevices = privateTable<DeviceRow>("push_devices")
+// Bind even identical resubscriptions and change-away-and-back saves to a new observation.
+const subscriptionRevision = (d: DeviceRow) =>
+  sha(JSON.stringify([d.id, d.session, privateRevision("push_devices", d.id)]))
+const stillAllowed = (me: Me) => {
+  const current = live(me.session)
+  return current?.id === me.id && current.owner === me.owner && (current.owner || godsOf(current).length > 0)
+}
 const pushQueue = privateTable<QueueRow>("push_queue")
 const pushSeen = privateTable<SeenRow>("push_seen")
 const pushTold = privateTable<StoredToldRow>("push_told")
@@ -368,13 +377,14 @@ function singleProjectOf(projects: readonly (string | undefined)[]): string | un
 
 function buttonsFor(need: Need): NeedAnswer[] {
   if (need.kind !== "question") return need.answers.slice(0, 2)
+  if (need.multi) return []
   const labels = quickAnswers(need.answers.map(a => a.text))
-  return need.answers.filter(a => a.do === "say" && a.label === a.text && labels.includes(a.label)).slice(0, 2)
+  return need.answers.filter(a => a.do === "say" && a.label === a.text && !/[<>\[\]`*\p{Cf}]|:\/\//u.test(a.label) && labels.includes(a.label)).slice(0, 2)
 }
 
 // A position from an older notification must never select a different reply.
-function actionId(key: string, answer: NeedAnswer, index: number): string {
-  return answer.do === "say" ? sha(JSON.stringify([key, answer.text])).slice(0, 20) : String(index)
+function actionId({ key, version }: Need, answer: NeedAnswer, index: number): string {
+  return answer.do === "say" ? sha(JSON.stringify(version ? [key, answer.text, version] : [key, answer.text])).slice(0, 20) : String(index)
 }
 
 /**
@@ -484,7 +494,7 @@ export function decide(input: {
     const n = sendNeeds[0]!
     const icon = n.project ? iconOf?.(n.project) : undefined
     const buttons = device.v >= 2 ? buttonsFor(n) : []
-    const actions = buttons.map((a, i) => ({ action: actionId(n.key, a, i), title: a.label }))
+    const actions = buttons.map((a, i) => ({ action: actionId(n, a, i), title: a.label }))
     return finish({
       send: {
         payload: {
@@ -803,7 +813,8 @@ export function setPrefs(me: Me, endpoint: string, patch: Record<string, unknown
   pushDevices.set(d.id, { ...d, session: me.session, tz: zone, prefs: savePrefsJson(prefs) })
   const due = quietUntil(now, zone, prefs) ?? now
   for (const [k, r] of pushQueue.entries()) {
-    if (r.device === d.id && r.kind === "called" && r.tries === 0) pushQueue.set(k, { ...r, due })
+    if (r.device === d.id && r.kind === "watch" && !prefs.live) pushQueue.del(k)
+    else if (r.device === d.id && (r.kind === "called" || r.kind === "watch") && r.tries === 0) pushQueue.set(k, { ...r, due })
   }
   return prefs
 }
@@ -905,7 +916,7 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
   if (project && need.project !== project) return { ok: false, url: "/" }
   if (need.project && !activeFor(me, need.project)) return { ok: false, url: "/" }
   if (receipt?.models && receipt.models !== modelChoices(need)) return { ok: false, url: need.url }
-  const chosen = buttonsFor(need).find((a, i) => actionId(need.key, a, i) === x.action)
+  const chosen = buttonsFor(need).find((a, i) => actionId(need, a, i) === x.action)
   if (!chosen) return { ok: false, url: need.url }
 
   if (chosen.do === "model") {
@@ -928,7 +939,7 @@ export function answer(me: Me, x: { endpoint: string; key: string; action: strin
     if (!p || p.archived) return { ok: false, url: need.url }
     const question = need.message && get("message", need.message)
     if (!question || question.project !== p.id || question.from !== "god" || !question.asks ||
-        !Array.isArray(question.answers) || !question.answers.includes(chosen.text) ||
+        question.multi || !Array.isArray(question.answers) || !question.answers.includes(chosen.text) ||
         !quickAnswers(question.answers).includes(chosen.text)) return { ok: false, url: need.url }
     const msgId = sha(`push-answer:${need.key}`).slice(0, 24)
     if (get("message", msgId)) return { ok: false, url: need.url }
@@ -1061,6 +1072,21 @@ function onMessage(m: Message) {
   }
 }
 
+function queueWatch(ref: WatchRef, now: number) {
+  const tag = watchTag(ref)
+  for (const d of pushDevices.all()) {
+    if (d.user !== ref.user || pushQueue.has(queueKey(d.id, tag)) || pushTold.has(toldKey(d.id, tag))) continue
+    const me = live(d.session)
+    if (!me || me.id !== d.user) continue
+    const prefs = parsePrefs(d.prefs, me.owner)
+    if (!prefs.live) continue
+    // Preserve the ordinary delivery batch, including its retries and recipient checks.
+    if (ref.what === "delivered" && (pushQueue.has(queueKey(d.id, "live-" + ref.quest)) ||
+        pushTold.has(toldKey(d.id, "live:" + ref.quest)))) continue
+    putQueue(d.id, tag, JSON.stringify(ref), "watch", quietUntil(now, d.tz, prefs) ?? now, 0)
+  }
+}
+
 function onChange(c: Change) {
   rev++
   if ("gone" in c) {
@@ -1068,6 +1094,7 @@ function onChange(c: Change) {
     else if (c.kind === "message") seenMessages.delete(c.gone)
   } else if (c.kind === "quest") onQuest(c.doc)
   else if (c.kind === "message") onMessage(c.doc)
+  if (["quest", "task", "project", "user"].includes(c.kind)) observeWatches(nowFn(), queueWatch, c)
   if (["quest", "task", "message", "settings", "project", "user"].includes(c.kind)) {
     // Manual flushes supply their own clock. Still observe settlements between them.
     reconcileNeeds(pushDevices.all(), liveLoop ? nowFn() : undefined)
@@ -1151,6 +1178,7 @@ function reconcileNeeds(devices: DeviceRow[], now?: number) {
 export async function flushOnce(now = nowFn(), sender: typeof send = send) {
   const keys = await loadKeys()
   const devices = pushDevices.all()
+  observeWatches(now, queueWatch, "tick")
   const { needs, openSet, seen } = reconcileNeeds(devices, now)
   const revision = rev
   const subject = https ? origin : "mailto:ichor@example.com"
@@ -1302,12 +1330,13 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
     }
   }
 
-  // 3. Deliver due `called` notifications.
-  const dueCalled = pushQueue.all()
-    .filter(r => r.kind === "called" && r.due <= now)
+  // 3. Rebuild individual notifications from current, authorized documents.
+  const individual = pushQueue.all()
+    .filter(r => r.kind === "watch" || (r.kind === "called" && r.due <= now))
     .sort((a, b) => a.due - b.due)
-    .slice(0, 50)
-  for (const row of dueCalled) {
+  let remaining = 50
+  for (const row of individual) {
+    if (pushQueue.get(queueKey(row.device, row.tag)) !== row) continue
     const flightKey = `call:${row.device}:${row.tag}`
     if (inFlight.has(flightKey)) continue
     inFlight.add(flightKey)
@@ -1316,32 +1345,53 @@ export async function flushOnce(now = nowFn(), sender: typeof send = send) {
       const host = d ? pushHost(d.endpoint) : undefined
       if (!d || !host) { dropExact(row); continue }
       const me = live(d.session)
-      if (!me || me.id !== d.user || me.owner) { dropExact(row); continue }
-      let data: { ref?: string; id?: string }
-      try { data = JSON.parse(row.payload) as { ref?: string; id?: string } } catch { dropExact(row); continue }
-      const prefs = parsePrefs(d.prefs, false)
-      if (!prefs.called) { dropExact(row); continue }
+      if (!me || me.id !== d.user) { dropExact(row); continue }
+      const prefs = parsePrefs(d.prefs, me.owner)
+      let built: { payload: AlertPayload; urgency: Urgency } | undefined
+      let receipt: string, projectId: string
+      if (row.kind === "watch") {
+        let ref: WatchRef
+        try { ref = JSON.parse(row.payload) } catch { dropExact(row); continue }
+        if (!prefs.live || !ref || watchTag(ref) !== row.tag ||
+            (ref.what === "delivered" && (pushQueue.has(queueKey(d.id, "live-" + ref.quest)) ||
+              pushTold.has(toldKey(d.id, "live:" + ref.quest))))) { dropExact(row); continue }
+        const alert = watchAlert(me, ref, now, row.due > now)
+        if (!alert) { dropExact(row); continue }
+        if (alert === "pending") continue
+        receipt = row.tag
+        projectId = ref.project
+        built = { payload: { ...alert, tag: row.tag, badge: badgeOf(me), kind: "live" }, urgency: "normal" }
+      } else {
+        if (me.owner || !prefs.called) { dropExact(row); continue }
+        let data: { id?: string }
+        try { data = JSON.parse(row.payload) } catch { dropExact(row); continue }
+        const message = data?.id && get("message", data.id)
+        const project = message && get("project", message.project)
+        if (!message || !project || row.tag !== `call-${project.id}` ||
+            (!calledUsers(project, message.text).has(me.id) && answers(message, me) !== me.id)) {
+          dropExact(row)
+          continue
+        }
+        receipt = `called:${message.id}`
+        projectId = project.id
+        built = buildCalledPayload(me, message.id)
+      }
+      if (!built || pushTold.has(toldKey(d.id, receipt))) { dropExact(row); continue }
       const until = quietUntil(now, d.tz, prefs)
       if (until !== undefined) { rescheduleExact(row, until, row.tries); continue }
-      if (isVisible(d.id, now)) { dropExact(row); continue }
-      const message = data?.id && get("message", data.id)
-      const project = message && get("project", message.project)
-      if (!message || !project || row.tag !== `call-${project.id}` ||
-          (!calledUsers(project, message.text).has(me.id) && answers(message, me) !== me.id)) {
+      if (isVisible(d.id, now)) {
+        if (row.kind === "watch") putTold(d.id, receipt, now, now, "", { project: projectId })
         dropExact(row)
         continue
       }
-      const receipt = `called:${message.id}`
-      if (pushTold.has(toldKey(d.id, receipt))) { dropExact(row); continue }
-      const built = buildCalledPayload(me, message.id)
-      if (!built) { dropExact(row); continue }
+      if (remaining-- <= 0) break
       const status = await sender(
         { endpoint: d.endpoint, p256dh: d.p256dh, auth: d.auth },
         JSON.stringify(inWords(me, built.payload)),
         { keys, subject, tag: built.payload.tag, urgency: built.urgency },
       )
       if (status >= 200 && status < 300) {
-        putTold(d.id, receipt, now, now, "", { project: project.id })
+        if (pushDevices.get(d.id)?.user === d.user) putTold(d.id, receipt, now, now, "", { project: projectId })
         dropExact(row)
       } else if (status === 404 || status === 410) {
         console.error("Push:", host, status)
@@ -1408,6 +1458,7 @@ export async function start(loop = true, clock: () => number = Date.now) {
     seenMessages.clear()
     for (const q of all("quest")) questStates.set(q.id, q.state)
     for (const m of all("message")) seenMessages.add(m.id)
+    observeWatches(nowFn(), queueWatch, "start")
     unlisten = listen(onChange)
   }
   if (loop) {
@@ -1433,8 +1484,11 @@ const asString = (v: unknown, max: number) => typeof v === "string" && v.length 
 
 async function readJson(r: Request): Promise<Record<string, unknown>> {
   if (Number(r.headers.get("content-length") ?? 0) > 16_384) throw new Error("That is too much.")
-  const x = await r.json().catch(() => { throw new Error("Send JSON.") })
+  const raw = await r.text()
+  let x: unknown
+  try { x = JSON.parse(raw) } catch { throw new Error("Send JSON.") }
   if (!x || typeof x !== "object" || Array.isArray(x)) throw new Error("Send a JSON object.")
+  if ("expected" in x && repeatedKeys(raw, x)) throw new Error("Send each preference only once.")
   return x as Record<string, unknown>
 }
 
@@ -1454,6 +1508,11 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
   const x = await readJson(r)
   const endpoint = asString(x.endpoint, 2_000)
   if (action === "status") {
+    if (x.readOnly === true) {
+      const d = endpoint ? pushDevices.get(sha(endpoint)) : undefined
+      return Response.json(d && d.user === me.id && d.session === me.session && x.user === me.id && d.endpoint === endpoint && stillAllowed(me)
+        ? { subscribed: true, prefs: parsePrefs(d.prefs, me.owner), revision: subscriptionRevision(d) } : { subscribed: false })
+    }
     const key = (await loadKeys()).publicKey
     const defaults = defaultPrefs(me.owner)
     const d = endpoint ? pushDevices.get(sha(endpoint)) : undefined
@@ -1494,6 +1553,24 @@ export async function route(r: Request, action: string, sameOrigin: boolean, sto
         if (k === "endpoint" || k === "tz") continue
         patch[k] = v
       }
+    }
+    if (x.expected !== undefined) {
+      const d = pushDevices.get(sha(endpoint))
+      const expected = x.expected as Record<string, unknown>
+      if (!d || d.endpoint !== endpoint || d.user !== me.id || d.session !== me.session || expected?.user !== me.id ||
+        !stillAllowed(me) || typeof expected.expires !== "number" || !Number.isSafeInteger(expected.expires) ||
+        expected.expires <= Date.now()) return wrong(409, "Check Notifications again before saving.")
+      const current = parsePrefs(d.prefs, me.owner)
+      if (expected.field === "quietHours") {
+        if (Object.keys(x).length !== 3 || Object.keys(expected).length !== 4 || !quietPair(x.prefs) ||
+          !current.quiet || expected.revision !== quietRevision(current, subscriptionRevision(d)))
+          return wrong(409, "Check Notifications again before saving.")
+        setPrefs(me, endpoint, patch)
+        return Response.json({ ok: true, revision: subscriptionRevision(d) })
+      }
+      if (Object.keys(expected).length !== 3 || Object.keys(patch).length !== 1 ||
+        JSON.stringify(current) !== expected.revision)
+        return wrong(409, "Check Notifications again before saving.")
     }
     const prefs = setPrefs(me, endpoint, patch, typeof x.tz === "string" ? x.tz : undefined)
     return Response.json({ ok: true, prefs })

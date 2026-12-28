@@ -1,5 +1,6 @@
 /** Runs task and quest proofs on an own server in a fresh checkout, hides secrets, and keeps the real output. */
 import { createHash } from "node:crypto"
+import { afterKey, afterOwner, afterTree, afterWorker, publishAfter, readAfter, type AfterAttempt } from "./after-attempt.ts"
 import { agentWorkshop } from "./agent-workshop.ts"
 import { agentFailure, agentFinish, agentProof, agentSetup, agentWait, providerWait } from "./agent-proof.ts"
 import { sameGitObjectFormat } from "./git-object-format.ts"
@@ -19,20 +20,28 @@ import { proofCachePrefix, proofShell } from "./proof-shell.ts"
 import { orderProofs } from "./proof-order.ts"
 import { worker } from "./server-role.ts"
 import { hide } from "./secret.ts"
-import { run, takes } from "./servers.ts"
+import { compilerFits } from "./compiler-capacity.ts"
+import { measured } from "./startup-memory.ts"
+import { compilerHeadroom, run, takes } from "./servers.ts"
+import { ProofQueue } from "./proof-queue.ts"
 import { elsewhere, queued, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
-import type { Project, Proof, ProofFile, ProofRun, Prove, Server, Task, WaitCause } from "./types.ts"
+import { repoTarget, type WorkspaceRepo } from "./repos.ts"
+import type { Project, Proof, ProofFile, ProofRun, Prove, Quest, Server, Task, WaitCause } from "./types.ts"
 
 export { checksAll, collectQuestProofs, mergeProve, mergeQuestProofs, OLD_MAIN, planProveAll, proveKey, startFirst, type QuestProofPlan } from "./proof-comparison.ts"
 export { classifyBeforeOutputFailure, failedLines, hasBeforeProvenance, inconclusiveBeforeReason, isInconclusiveRun, verdict } from "./proof-evidence.ts"
 
-/** Commands of one job that run side by side: three, and more on a server with very many cores. Each may use several cores itself. On a rented machine more than it has cores: a test of a page mostly waits for its browser. */
-const perServer = (id: string) => {
+/** Commands of one job that run side by side: three, and more on a server with very many cores. On a rented machine bounded by both cores and memory (2.5 GB/slot) to avoid OOM kills. */
+export const perServer = (id: string) => {
   if (typeof timing.slots === "number" && Number.isFinite(timing.slots) && timing.slots >= 1) return Math.floor(timing.slots)
   const s = get("server", id), cores = s?.load?.cores ?? 0
-  return Math.max(3, s?.rented ? Math.ceil(cores * 1.5) : Math.floor(cores / 12))
+  if (s?.rented) {
+    const memCap = Math.max(2, Math.floor((s.load?.totalGb || 8) / 2.5))
+    return cores > 0 ? Math.max(1, Math.min(cores, memCap)) : memCap
+  }
+  return Math.max(3, Math.floor(cores / 12))
 }
 const OUT_MAX = 8_000
 /** A command that ran longer than this is tried again side by side with others. */
@@ -91,57 +100,104 @@ function repoId(projectId: string): string {
 const GIT_AUTH = /permission denied|authentication failed|could not read username|repository not found/i
 
 // The commands running side by side on a server, bounded by perServer(id).
-type ServerSlot = { active: number; queue: (() => void)[] }
+type CompilerHold = { started: number; freeGb: number; totalGb: number }
+type ServerSlot = { active: number; compiling: Set<CompilerHold>; queue: ProofQueue<CompilerHold> }
 const serverSlots = new Map<string, ServerSlot>()
 
-/** Whether a rented machine can run one command more than it has cores: those that wait for a browser need hardly any. Not when memory is short. */
+/** Rented machines with <= 12 GB (or unmeasured memory) serialize independent TypeScript compiler runs to avoid OOM kills. */
+function isSmallRented(s: Server | undefined): boolean {
+  if (!s?.rented) return false
+  const totalGb = s.load?.totalGb ?? 0
+  return totalGb <= 0 || totalGb <= 12
+}
+
+/** Whether a rented machine can run one command more than its base slots, without oversubscribing past cores or running short of memory. */
 export function roomForMore(s: Server | undefined, active: number): boolean {
   const l = s?.load
-  return !!s?.rented && !!l?.online && active < l.cores * 3 && l.load1 < l.cores * 0.75 && l.freeGb > 2.5
+  return !!s?.rented && !!l?.online && active < l.cores && l.load1 < l.cores * 0.75 && l.freeGb > 2.5
 }
 /** One more every two seconds, so that the next look already sees what the last one costs. */
 let looking: ReturnType<typeof setInterval> | undefined
 function lookForRoom() {
   looking ??= setInterval(() => {
-    let waits = false
     for (const [id, slot] of serverSlots) {
-      const head = slot.queue[0]
-      if (head && slot.active >= perServer(id) && roomForMore(get("server", id), slot.active)) { slot.queue.shift(); slot.active++; head() }
-      queued.set(id, slot.queue.length)
-      if (slot.queue.length) waits = true
+      const s = get("server", id)
+      if (slot.active < perServer(id)) drainServerSlot(id, slot)
+      else if (slot.queue.length && !(slot.compiling.size > 0 && isSmallRented(s)) && roomForMore(s, slot.active)) startQueued(id, slot)
     }
-    if (!waits) { clearInterval(looking); looking = undefined; queued.clear() }
   }, 2_000)
 }
 
-function drainServerSlot(serverId: string, slot: ServerSlot) {
-  while (slot.queue.length > 0 && slot.active < perServer(serverId)) {
-    const head = slot.queue.shift()!
-    slot.active++
-    head()
-  }
-  if (slot.active === 0 && slot.queue.length === 0) {
-    serverSlots.delete(serverId)
+/** No await between reading the worker, charging it and waking the caller. */
+function reserveCompiler(id: string, slot: ServerSlot): CompilerHold | undefined {
+  const server = get("server", id)
+  if (!server?.load || (slot.compiling.size > 0 && isSmallRented(server))) return
+  const headroom = compilerHeadroom(server)
+  if (headroom === undefined) return
+  const started = Date.now(), { load } = server
+  const settled = Array.from(slot.compiling).filter(h => h.totalGb === load.totalGb && measured(id, load, h.started, started))
+  if (!compilerFits(headroom, load.freeGb, slot.compiling.size, settled.map(h => h.freeGb))) return
+  const hold = { started, freeGb: load.freeGb, totalGb: load.totalGb }
+  slot.compiling.add(hold)
+  return hold
+}
+
+function syncQueue(id: string, slot: ServerSlot) {
+  if (slot.queue.length) queued.set(id, slot.queue.length)
+  else {
+    queued.delete(id)
+    if (!slot.active) serverSlots.delete(id)
+    if (!queued.size && looking) { clearInterval(looking); looking = undefined }
   }
 }
 
-async function withServerSlot<T>(serverId: string, fn: () => Promise<T>, free = false): Promise<T> {
-  if (free) return await fn()
-  let slot = serverSlots.get(serverId)
-  if (!slot) {
-    slot = { active: 0, queue: [] }
-    serverSlots.set(serverId, slot)
+function startQueued(id: string, slot: ServerSlot) {
+  const next = slot.queue.shift(slot.compiling.size > 0, () => reserveCompiler(id, slot))
+  if (!next) return false
+  slot.active++
+  syncQueue(id, slot)
+  next.start(next.hold)
+  return true
+}
+
+function drainServerSlot(id: string, slot: ServerSlot) {
+  while (slot.queue.length && slot.active < perServer(id)) {
+    if (!startQueued(id, slot)) break
   }
-  if (slot.queue.length === 0 && slot.active < perServer(serverId)) {
+  syncQueue(id, slot)
+}
+
+async function withServerSlot(id: string, fn: () => Promise<RunResult>, free: boolean, compiler: boolean): Promise<RunResult> {
+  if (free && !compiler) return await fn()
+  const slot: ServerSlot = serverSlots.get(id) ?? { active: 0, compiling: new Set(), queue: new ProofQueue<CompilerHold>() }
+  serverSlots.set(id, slot)
+  let hold: CompilerHold | undefined
+  if (!slot.queue.length && slot.active < perServer(id) && (!compiler || (hold = reserveCompiler(id, slot)))) {
     slot.active++
   } else {
-    await new Promise<void>(resolve => { slot!.queue.push(resolve); lookForRoom() })
+    const admitted = await new Promise<boolean>(resolve => {
+      let timeout: ReturnType<typeof setTimeout> | undefined
+      const cancel = slot.queue.push(reservation => {
+        if (timeout) clearTimeout(timeout)
+        hold = reservation
+        resolve(true)
+      }, compiler)
+      if (compiler) timeout = setTimeout(() => {
+        if (!cancel()) return
+        drainServerSlot(id, slot)
+        resolve(false)
+      }, timing.shopWaitMs)
+      drainServerSlot(id, slot)
+      if (slot.queue.length) lookForRoom()
+    })
+    if (!admitted) return { wait: WAIT_SHOP, cause: "room" }
   }
   try {
     return await fn()
   } finally {
     slot.active--
-    drainServerSlot(serverId, slot)
+    if (hold) slot.compiling.delete(hold)
+    drainServerSlot(id, slot)
   }
 }
 
@@ -157,13 +213,17 @@ type RunSpec = {
   cmd: string
   limitSec: number
   expectedExit?: number
+  afterAttempt?: AfterAttempt
   bounded?: boolean
   coverage?: string
   comparisonMain?: string
 }
 
 // History-sensitive checks can change even when two commits share a tree.
-const comparisonKey = (p: Project, checkout: string, main?: string) => main ? [p.branch, main, checkout] : []
+const comparisonKey = (p: Project, checkout: string, main?: string, repo?: string | WorkspaceRepo) => {
+  const t = repoTarget(p, repo)
+  return main ? [t.branch, main, checkout, ...(t.repo.primary ? [] : [t.id])] : []
+}
 
 function executionKey(inputs: unknown[], command: string, seconds: number, history: string[]) {
   const program = proofShell(command)
@@ -173,7 +233,8 @@ function executionKey(inputs: unknown[], command: string, seconds: number, histo
 /** Looks up a reusable finished `ProofRun` with the same key and valid provenance already stored on a task or quest of this project. */
 function findCachedRun(
   projectId: string,
-  spec: Pick<RunSpec, "role" | "key" | "tree" | "fileManifest" | "expectedExit">,
+  resumed: readonly Pick<Quest, "id" | "proofs">[] | undefined,
+  spec: RunSpec,
 ): { run: ProofRun; from: string } | undefined {
   const usable = (r: ProofRun | undefined): r is ProofRun =>
     !!r && r.key === spec.key && (spec.role === "before" || r.code === (spec.expectedExit ?? 0)) && canReuseCachedRun(r, {
@@ -190,6 +251,17 @@ function findCachedRun(
     }
   }
   const questIds = new Set(quests.map(q => q.id))
+  // The progress callback replaces the store's proofs with "runs" before
+  // lookup. Check its pre-update snapshot with the same provenance rules.
+  for (const q of resumed ?? []) if (questIds.has(q.id)) {
+    for (const pr of q.proofs ?? []) {
+      const run = spec.role === "before" ? pr.before : pr.now
+      if ((pr.state === "ok" || pr.state === "runs") && usable(run) &&
+          run.commit === spec.checkout && run.comparisonMain === spec.comparisonMain &&
+          (spec.role !== "before" || run.from === spec.newCommit))
+        return { run, from: `quest:${q.id}:${pr.id}` }
+    }
+  }
   for (const t of all("task")) {
     if (!questIds.has(t.quest)) continue
     for (const pr of t.proofs ?? []) {
@@ -199,7 +271,7 @@ function findCachedRun(
   }
 }
 
-type ProofWait = { wait: string; cause?: WaitCause; owner?: boolean; executionTimeout?: boolean }
+type ProofWait = { missingCandidate?: boolean; wait: string; cause?: WaitCause; owner?: boolean; executionTimeout?: boolean; reason?: string }
 type RunResult = { run: ProofRun; failure?: string } | ProofWait | { bad: string }
 const inflight = new Map<string, Promise<RunResult>>()
 
@@ -327,7 +399,10 @@ find "$root" -maxdepth 1 -mindepth 1 -type d \\( -name 'wt-*' -o -name 'tmp-*' \
   fetch_ref "$COMMIT"
   for b in \${BASES:-}; do fetch_ref "$b"; done
 )
-cs=$(git -C "$d" rev-parse --verify "\${COMMIT}^{commit}")
+if ! cs=$(git -C "$d" rev-parse --verify "\${COMMIT}^{commit}"); then
+  [ -z "\${VERIFY_CANDIDATE:-}" ] || echo @missing-candidate
+  exit 1
+fi
 ct=$(git -C "$d" rev-parse --verify "\${COMMIT}^{tree}")
 printf '@commit-sha %s\\n@commit-tree %s\\n' "$cs" "$ct"
 for b in \${BASES:-}; do
@@ -472,6 +547,8 @@ mark="$KEY-\${wt##*/wt-}"
 # What was already run for exactly this code is not run again.
 shop="$root/shop"; mkdir -p "$shop" "$root/done"
 find "$root/done" -maxdepth 1 -type f -mmin +1440 -delete 2>/dev/null || true
+find "$shop" -maxdepth 1 -name 'preempt-*' -mmin +120 -delete 2>/dev/null || true
+if [ -z "\${AFTER_CHECK:-}" ]; then
 exec 8>"$root/done/$KEY.lock"
 if [ -z "\${AGAIN:-}" ]; then
   # What was cut off counts again only for one that would give it the same time.
@@ -490,6 +567,8 @@ if [ -z "\${AGAIN:-}" ]; then
   }
   if ! flock -w "$LIMIT" 8 && ! known >/dev/null; then
     # The same command began before Ichor was started again and has not ended in all this time either.
+    ksafe=\${KEY//[^A-Za-z0-9._:-]/_}
+    : > "$shop/preempt-key-$ksafe"
     for i in 1 2 3; do
       for o in $(grep -z -l -F -x -- "KEY=$KEY" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||'); do [ "$o" = "$$" ] || kill -KILL "$o" 2>/dev/null || true; done
       sleep 0.1
@@ -502,24 +581,30 @@ else
   # Who asks for the same after a restart waits for this second try, and does not begin it again.
   flock -n 8 || true
 fi
+fi
 waited=0
 while [ "$JOB" != light ]; do
   exec 7>"$shop/lock"; flock 7
   other=0
   for f in "$shop"/run-*; do
     [ -e "$f" ] || continue
-    if ! kill -0 "\${f##*-}" 2>/dev/null; then rm -f -- "$f"
+    if ! kill -0 "\${f##*-}" 2>/dev/null; then rm -f -- "$f" "$shop/preempt-\${f##*-}"
     elif [ "$(cat "$f" 2>/dev/null)" != "$JOB" ]; then other=1; fi
   done
   if [ "$other" -eq 0 ]; then printf '%s' "$JOB" > "$shop/run-$$"; exec 7>&-; break; fi
   exec 7>&-
   waited=$((waited + 1))
   # Ichor gives each server one job at a time. So another one is left over from before Ichor was started again, and nobody waits for it.
-  if [ "$waited" -eq 10 ]; then
+  if [ "$waited" -eq 10 ] && [ -z "\${AFTER_CHECK:-}" ]; then
     for f in "$shop"/run-*; do
+      [ -e "$f" ] || continue
       j=$(cat "$f" 2>/dev/null) || continue
       [ -n "$j" ] && [ "$j" != "$JOB" ] && [ "$j" != light ] || continue
-      for o in $(grep -z -l -F -x -- "JOB=$j" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||'); do kill -KILL "$o" 2>/dev/null || true; done
+      pids=$(grep -z -l -F -x -- "JOB=$j" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||') || true
+      if [ -n "$pids" ]; then
+        : > "$shop/preempt-\${f##*-}"
+        for o in $pids; do kill -KILL "$o" 2>/dev/null || true; done
+      fi
     done
   fi
   if [ "$waited" -gt 120 ]; then rm -f -- "$out" "$rcf" "$hf" "$tf" "$tf2"; rmdir "$wt"; echo "@busy"; exit 0; fi
@@ -561,7 +646,7 @@ kill_proof_procs() {
 cleaned_procs=0
 cleanup() {
   [ "\${cleaned_procs:-0}" -eq 1 ] || kill_proof_procs
-  rm -f -- "$shop/run-$$" 2>/dev/null || true
+  rm -f -- "$shop/run-$$" "$shop/preempt-$$" 2>/dev/null || true
   if [ -n "\${wt:-}" ]; then
     [ -n "$COMPARISON_MAIN" ] || git -C "$d" worktree remove --force "$wt" 2>/dev/null || true
     rm -rf -- "$wt" 2>/dev/null || true
@@ -653,6 +738,7 @@ for file in package.json tsconfig.json; do
 done
 [ -f bun.lock ] || [ -f bun.lockb ] || invalid_config "Commit a Bun lockfile."
 [ ! -e node_modules ] || invalid_config "Remove tracked node_modules before the locked install."
+prc=0
 own env CI=1 ICHOR_PROOF="$mark" timeout -k 5 15 bun -e '
   import { existsSync, readFileSync } from "node:fs"
   for (const file of ["package.json", "bun.lock"]) {
@@ -667,16 +753,27 @@ own env CI=1 ICHOR_PROOF="$mark" timeout -k 5 15 bun -e '
       console.log(file)
       break
     }
-  }' </dev/null >"$hf"
+  }' </dev/null >"$hf" || prc=$?
+if [ "$prc" -eq 124 ]; then printf '@prep-timeout json\\n'; exit 0; fi
+if [ "$prc" -eq 137 ]; then printf '@prep-killed json\\n'; exit 0; fi
+[ "$prc" -eq 0 ] || exit "$prc"
 case "$(cat "$hf")" in
   package.json|bun.lock) invalid_config "Repair invalid $(cat "$hf") before installing dependencies." ;;
   "") ;;
   *) exit 1 ;;
 esac
-own env CI=1 ICHOR_PROOF="$mark" timeout -k 5 90 bun install --frozen-lockfile --ignore-scripts </dev/null >/dev/null
+prc=0
+own env CI=1 ICHOR_PROOF="$mark" timeout -k 5 90 bun install --frozen-lockfile --ignore-scripts </dev/null >/dev/null || prc=$?
+if [ "$prc" -eq 124 ]; then printf '@prep-timeout install\\n'; exit 0; fi
+if [ "$prc" -eq 137 ]; then printf '@prep-killed install\\n'; exit 0; fi
+[ "$prc" -eq 0 ] || exit "$prc"
 [ -x node_modules/.bin/tsc ]
 git diff --quiet HEAD --
-own env CI=1 ICHOR_PROOF="$mark" timeout -k 5 30 bun -e "$COVERAGE" </dev/null >"$hf"
+prc=0
+own env CI=1 ICHOR_PROOF="$mark" timeout -k 5 120 bun -e "$COVERAGE" </dev/null >"$hf" || prc=$?
+if [ "$prc" -eq 124 ]; then printf '@prep-timeout coverage\\n'; exit 0; fi
+if [ "$prc" -eq 137 ]; then printf '@prep-killed coverage\\n'; exit 0; fi
+[ "$prc" -eq 0 ] || exit "$prc"
 info=$(cat "$hf")
 case "$info" in
   "invalid "*) invalid_config "\${info#invalid }" ;;
@@ -696,6 +793,11 @@ set_if MISE_DATA_DIR "$real/.local/share/mise"; set_if MISE_CONFIG_DIR "$real/.c
 set_if PLAYWRIGHT_BROWSERS_PATH "$real/.cache/ms-playwright"; set_if BUN_INSTALL_CACHE_DIR "$real/.bun/install/cache"; set_if npm_config_cache "$real/.npm"
 set_if NUGET_PACKAGES "$real/.nuget/packages"; set_if CARGO_HOME "$real/.cargo"; set_if RUSTUP_HOME "$real/.rustup"; set_if GOMODCACHE "$real/go/pkg/mod"
 ${agent ? agentSetup : 'set_if GIT_CONFIG_GLOBAL "$real/.gitconfig"'}
+if [ -n "\${AFTER_CHECK:-}" ]; then
+  [ "$head_sha" = "$CHECKOUT" ] && [ "$head_tree" = "$EXPECTED_TREE" ] || exit 1
+  [ ! -e "$root/after/$PROOF_OF.cancel" ] || exit 1
+  touch "$receipt.started"
+fi
 t0=$(date +%s%3N)
 set +e
 (
@@ -711,21 +813,36 @@ cleaned_procs=1
 ms=$((t1 - t0))
 [ "$ms" -lt 0 ] && ms=0
 got=$(cat "$rcf" 2>/dev/null || true)
-${strict ? `[ "$trc" -eq 0 ] && [ -n "$got" ] || exit 1
+ksafe=\${KEY//[^A-Za-z0-9._:-]/_}
+report_early_kill() {
+  if [ -e "$shop/preempt-$$" ] || { [ -e "$shop/preempt-key-$ksafe" ] && [ "$shop/preempt-key-$ksafe" -nt "$out" ]; }; then
+    rm -f -- "$shop/preempt-$$" "$shop/preempt-key-$ksafe" 2>/dev/null || true
+    echo "@busy"
+  else
+    echo "@killed 137"
+  fi
+  exit 0
+}
+${strict ? `if [ -z "$got" ] && [ "$trc" -eq 137 ] && [ "$ms" -lt $((LIMIT * 1000)) ]; then report_early_kill; fi
+if [ "$trc" -ne 0 ] || [ -z "$got" ]; then
+  printf '@bad-exit %s\\n' "$trc"
+  exit 1
+fi
 [ "$(git -C "$wt" rev-parse HEAD)" = "$head_sha" ] || exit 1
 git -C "$wt" diff --quiet HEAD --
 if [ "$got" = 0 ] && [ "$info" != no-incremental ]; then [ -s "$info" ]; fi
 printf '@executed %s\\n' "$KEY"` : ""}
 late=0
 code="$got"
-# Killed before its time was over: somebody needed the place. That says nothing about the test, so it waits for its turn again.
+# Killed before its time was over: distinguish preemption (@busy) from SIGKILL / possible OOM (@killed 137).
 if [ -z "$got" ] && [ "$trc" -eq 137 ] && [ "$ms" -lt $((LIMIT * 1000)) ]; then
-  echo "@busy"; exit 0
+  report_early_kill
 fi
 if [ -z "$got" ] && { [ "$trc" -eq 124 ] || [ "$trc" -eq 137 ]; }; then
   late=1
   code=""
 elif [ -z "$got" ]; then
+  [ -z "\${AFTER_CHECK:-}" ] || exit 1
   code="$trc"
 fi
 
@@ -777,7 +894,7 @@ else
 fi
 printf '@proof-done\\n'
 }
-${agent || strict ? "answer; exit 0" : ""}
+${agent || strict ? "answer; exit 0" : publishAfter}
 # What was cut off says nothing for one that gives it longer. But it is kept for now runs: tests that were cut off at four minutes began again after each release
 # of Ichor and never came to an end (quests 38 and 57, 26 December 2026). Inconclusive before runs are never cached on disk.
 inconclusive=0
@@ -826,19 +943,25 @@ async function prepRepo(
   filesToCheck: string[],
   trialFilters: readonly string[] = [],
   expectedTree?: string,
-): Promise<PrepInfo | { wait: string; cause?: WaitCause; owner?: boolean }> {
+  repo?: string | WorkspaceRepo,
+): Promise<PrepInfo | ProofWait> {
   const scanTrials = trialFilters.length > 0
   const pruneMin = Math.max(1, Math.round(timing.pruneHours * 60))
+  const target = repoTarget(p, repo)
   const env: Record<string, string> = {
-    ID: repoId(p.id),
-    URL: p.url,
+    ID: repoId(target.id),
+    URL: target.url,
     COMMIT: commit,
     PRUNE_MIN: String(pruneMin),
+    ...(expectedTree && { VERIFY_CANDIDATE: "1" }),
     ...(bases.length ? { BASES: bases.join(" ") } : {}),
     ...(filesToCheck.length ? { CHECK_FILES: filesToCheck.join("\n") } : {}),
     ...(scanTrials ? { TRIAL_SCAN: "1", TRIAL_FILTERS: trialFilters.join("\n") } : {}),
   }
   const r = await run(server, PREP_SCRIPT, env, "", 180_000).catch(e => ({ ok: false, out: "", err: String(e) }))
+  if (expectedTree && !r.ok && r.out.trim() === "@missing-candidate" && !("lost" in r && r.lost)) {
+    return { wait: "The checked commit is unavailable after fetching.", cause: "git", missingCandidate: true }
+  }
   if (!r.ok || !/^@prep-ok$/m.test(r.out)) {
     const detail = r.err || "The server did not finish preparing the repository."
     const isAuth = GIT_AUTH.test(detail)
@@ -947,8 +1070,8 @@ async function makeErrorRun(
   }
 }
 
-/** The caller holds this worker's workshop. Never use the ordinary tree cache or retry policies. */
-export async function independentTypecheck(p: Project, server: Server, commit: string, tree: string, cmd: string, coverage: string): Promise<RunResult> {
+/** The caller holds the workshop or a separate owned retry slot. Never use the ordinary tree cache or retry policies. */
+export async function independentTypecheck(p: Project, server: Server, commit: string, tree: string, cmd: string, coverage: string, beside = false): Promise<RunResult> {
   if (!sameGitObjectFormat(commit, tree) || !coverage.trim() || !cmd.trim()) return { wait: "Incomplete TypeScript request.", cause: "room" }
   if (!worker(server) || !worker(get("server", server.id) ?? server)) return { wait: "TypeScript needs a worker.", cause: "room" }
   const prep = await prepRepo(server, p, commit, [], [], [], tree)
@@ -956,30 +1079,58 @@ export async function independentTypecheck(p: Project, server: Server, commit: s
   return executeRun(server, p, {
     role: "now", key: crypto.randomUUID(), checkout: prep.commitSha, requested: commit, tree: prep.commitTree,
     newCommit: commit, files: [], fileManifest: [], cmd, coverage, limitSec: limitSeconds({ minutes: 5 }),
-  }, `${repoId(p.id)}:${commit}`, true)
+  }, `${repoId(p.id)}:${commit}`, true, beside)
 }
+
+export type TypecheckReason =
+  | "ok"
+  | "id-format"
+  | "prefix"
+  | "format"
+  | "ms-limit"
+  | "base64"
+  | "size"
+  | "invalid-shape"
+  | "nonempty-zero"
+  | `bad-exit:${number}`
 
 // Bind both stages to this invocation. Reject duplicate, missing and cached fields,
 // including an empty exit code (Number("") would silently turn it into success).
-function completeTypecheck(answer: string, spec: RunSpec): boolean {
-  if (!sameGitObjectFormat(spec.requested, spec.checkout, spec.tree) || spec.requested !== spec.checkout) return false
+export function completeTypecheck(
+  answer: string,
+  spec: Pick<RunSpec, "key" | "requested" | "checkout" | "tree" | "limitSec">,
+): TypecheckReason {
+  if (!sameGitObjectFormat(spec.requested, spec.checkout, spec.tree) || spec.requested !== spec.checkout) return "id-format"
   const invalid = answer.startsWith("@invalid ")
   const stage = invalid ? `@invalid ${spec.key}` : `@prepared ${spec.key}\n@executed ${spec.key}`
   const prefix = `${stage}\n@prov 3\n@commit ${spec.checkout}\n@tree ${spec.tree}\n`
-  if (!answer.startsWith(prefix)) return false
-  const match = /^@code ([012])\n@late 0\n@ms (\d+)\n@size (\d+)\n(?:@all (\S*)|@omitted (\d+)\n@head (\S*)\n@tail (\S*))\n@proof-done\n?$/.exec(answer.slice(prefix.length))
-  if (!match || !Number.isSafeInteger(Number(match[2])) || Number(match[2]) >= spec.limitSec * 1000) return false
+  if (!answer.startsWith(prefix)) return "prefix"
+  const rest = answer.slice(prefix.length)
+  const match = /^@code ([012])\n@late 0\n@ms (\d+)\n@size (\d+)\n(?:@all (\S*)|@omitted (\d+)\n@head (\S*)\n@tail (\S*))\n@proof-done\n?$/.exec(rest)
+  if (!match) {
+    const codeMatch = /^@code (\d+)\n/.exec(rest)
+    if (codeMatch && Number.isSafeInteger(Number(codeMatch[1]))) {
+      const n = Number(codeMatch[1])
+      if (n !== 0 && n !== 1 && n !== 2) return `bad-exit:${n}`
+    }
+    return "format"
+  }
+  if (!Number.isSafeInteger(Number(match[2])) || Number(match[2]) >= spec.limitSec * 1000) return "ms-limit"
   let size = Number(match[5] ?? 0)
   for (const text of [match[4], match[6], match[7]]) {
     if (text === undefined) continue
     const bytes = Buffer.from(text, "base64")
-    if (bytes.toString("base64") !== text) return false
+    if (bytes.toString("base64") !== text) return "base64"
     size += bytes.length
   }
-  if (!Number.isSafeInteger(size) || size !== Number(match[3])) return false
-  if (invalid) return match[1] === "1" && match[2] === "0" && !!match[4]
-    && /^TypeScript configuration: .+$/.test(Buffer.from(match[4], "base64").toString())
-  return match[1] !== "0" || match[4] === ""
+  if (!Number.isSafeInteger(size) || size !== Number(match[3])) return "size"
+  if (invalid) {
+    return match[1] === "1" && match[2] === "0" && !!match[4]
+      && /^TypeScript configuration: .+$/.test(Buffer.from(match[4], "base64").toString())
+      ? "ok"
+      : "invalid-shape"
+  }
+  return match[1] !== "0" || match[4] === "" ? "ok" : "nonempty-zero"
 }
 
 async function executeRun(
@@ -991,14 +1142,16 @@ async function executeRun(
   anew = false,
   /** Another job works on that server, and this one neither waits for it nor ends it. */
   beside = false,
+  repo?: string | WorkspaceRepo,
 ): Promise<RunResult> {
   return withServerSlot(server.id, async () => {
+    const target = repoTarget(p, repo)
     const env: Record<string, string> = {
-      ID: repoId(p.id),
+      ID: repoId(target.id),
       ROLE: spec.role,
       COMPARISON_MAIN: spec.comparisonMain ?? "",
-      MAIN_BRANCH: p.branch,
-      ...(spec.coverage && { COVERAGE: spec.coverage, EXPECTED_TREE: spec.tree, FILES: "" }),
+      MAIN_BRANCH: target.branch,
+      ...(spec.coverage && { COVERAGE: spec.coverage, EXPECTED_TREE: spec.tree, FILES: "", NODE_OPTIONS: "--max-old-space-size=4096" }),
       CHECKOUT: spec.checkout,
       NEW_COMMIT: spec.newCommit,
       CMD: proofShell(spec.cmd),
@@ -1010,22 +1163,57 @@ async function executeRun(
       JOB: server.rented || beside ? "light" : job,
       // Its cores are all for tests, so the whole check may use every one of them.
       ...(server.rented && { ICHOR_RENTED: "1" }),
-      PROOF_OF: job,
+      PROOF_OF: spec.afterAttempt ? afterOwner(server, p, spec.checkout, spec.afterAttempt.id) : job,
+      AFTER_CHECK: spec.afterAttempt ? "1" : "",
+      ...(spec.afterAttempt && { EXPECTED_TREE: spec.tree, FILES: "" }),
       ...(anew ? { AGAIN: "1" } : {}),
       ...(spec.files.length ? { FILES: spec.files.join("\n") } : {}),
     }
     const outerMs = spec.limitSec * 1000 + 300_000
+    const script = RUN_SCRIPT(!!agentProof(p, spec.cmd), !!spec.coverage)
+    const r = await run(server, spec.afterAttempt ? afterWorker(script) : script, env, "", outerMs).catch(e => ({ ok: false, out: "", err: String(e) }))
+    if (spec.afterAttempt && (!r.ok || ("lost" in r && r.lost) || afterTree(r.out, spec.key, spec.checkout) !== spec.tree))
+      return { wait: "Waiting for the worker's post-release result.", cause: "room" }
+    return parseAnswer(server, p, spec, r)
+  }, job === "light" && !spec.coverage, !!spec.coverage)
+}
+
+async function parseAnswer(server: Server, p: Project, spec: RunSpec, r: Awaited<ReturnType<typeof run>>): Promise<RunResult> {
     const probe = agentProof(p, spec.cmd)
-    const r = await run(server, RUN_SCRIPT(!!probe, !!spec.coverage), env, "", outerMs).catch(e => ({ ok: false, out: "", err: String(e) }))
     if (probe && (!r.ok || /^@agent-unavailable$/m.test(r.out) || !/^@proof-done$/m.test(r.out))) return agentWait
+    if (spec.coverage) {
+      const prepTimeout = /^@prep-timeout (json|install|coverage)$/m.exec(r.out)?.[1]
+      if (prepTimeout) {
+        return { wait: `The worker timed out during TypeScript preparation (${prepTimeout}).`, cause: "room", reason: `prep-timeout:${prepTimeout}` }
+      }
+      const prepKilled = /^@prep-killed (json|install|coverage)$/m.exec(r.out)?.[1]
+      if (prepKilled) {
+        return { wait: `The worker killed TypeScript preparation (${prepKilled}).`, cause: "room", reason: `prep-killed:${prepKilled}` }
+      }
+    }
+    if (/^@killed 137$/m.test(r.out)) {
+      return { wait: `Server ${server.id} killed the command (SIGKILL / possible OOM).`, cause: "room", ...(spec.coverage && { reason: "bad-exit:137" }) }
+    }
     if (/^@busy$/m.test(r.out)) return { wait: `Server ${server.id} still ends its last job.`, cause: "room" }
     if (!r.ok || !/^@proof-done$/m.test(r.out)) {
+      const badExit = spec.coverage ? /^@bad-exit (\d+)$/m.exec(r.out)?.[1] : undefined
       const detail = r.err || "The connection ended before the command finished."
       // Preparation and execution can return the same error. Only the latter spent a suite attempt.
-      return { wait: `Server ${server.id} failed: ${detail}`, cause: "room", ...(!r.ok && r.err === "It took too long." && { executionTimeout: true }) }
+      return {
+        wait: `Server ${server.id} failed: ${detail}`,
+        cause: "room",
+        ...(((!r.ok && r.err === "It took too long.") || badExit === "124") && { executionTimeout: true }),
+        ...(badExit && { reason: `bad-exit:${badExit}` }),
+      }
     }
-    if (spec.coverage && (("lost" in r && r.lost) || !completeTypecheck(r.out, spec))) {
-      return { wait: "The worker did not confirm a fresh TypeScript run.", cause: "room" }
+    if (spec.coverage) {
+      if ("lost" in r && r.lost) {
+        return { wait: "The worker did not confirm a fresh TypeScript run.", cause: "room", reason: "lost" }
+      }
+      const check = completeTypecheck(r.out, spec)
+      if (check !== "ok") {
+        return { wait: `The worker did not confirm a fresh TypeScript run (${check}).`, cause: "room", reason: check }
+      }
     }
     const decodeB64 = (b64: string) => new TextDecoder("utf-8", { fatal: false }).decode(Buffer.from(b64, "base64"))
     const observedCommit = /^@commit ([0-9a-fA-F]+)$/m.exec(r.out)?.[1]
@@ -1150,7 +1338,6 @@ async function executeRun(
       ...(outId ? { out: outId } : {}),
     }
     return { run: proofRun, failure }
-  }, job === "light")
 }
 
 function runOrReuse(
@@ -1158,9 +1345,11 @@ function runOrReuse(
   p: Project,
   spec: RunSpec,
   job: string,
+  resumed?: readonly Pick<Quest, "id" | "proofs">[],
+  repo?: string | WorkspaceRepo,
 ): Promise<RunResult> {
-  if (agentProof(p, spec.cmd)) return executeRun(server, p, spec, job, true)
-  const cached = findCachedRun(p.id, spec)
+  if (agentProof(p, spec.cmd)) return executeRun(server, p, spec, job, true, false, repo)
+  const cached = findCachedRun(p.id, resumed, spec)
   if (cached) {
     return Promise.resolve({
       run: cloneProofRun(cached.run, {
@@ -1179,7 +1368,7 @@ function runOrReuse(
         : res,
     )
   }
-  const promise = executeRun(server, p, spec, job).finally(() => {
+  const promise = executeRun(server, p, spec, job, false, false, repo).finally(() => {
     if (inflight.get(spec.key) === promise) inflight.delete(spec.key)
   })
   inflight.set(spec.key, promise)
@@ -1202,13 +1391,41 @@ export const lightShop = (p: Project): Shop | { wait: string; cause?: WaitCause;
   return server ? { server, leave: () => {} } : shopWait(p)
 }
 
-/** Ends everything that runs on a server for one version of a repository. */
-export const endProof = (server: Server, p: Project, commit: string) => run(server, `for i in 1 2 3 4 5; do
+/** Inspect the assigned worker without preparing a checkout, waking a rental or submitting a command. */
+export async function readAfterAttempt(server: Server, p: Project, commit: string, what: Prove, attempt: AfterAttempt):
+  Promise<{ state: "running" | "absent" | "unknown" } | { state: "done"; proof: Proof }> {
+  const key = afterKey(server, p, commit, what, attempt)
+  const current = get("server", server.id) ?? server
+  if (!key || !server.on || !worker(server) || !worker(current) || !current.on || agentProof(p, what.run) ||
+      (current.rented && current.rented.state !== "awake") || current.rented?.instance !== server.rented?.instance)
+    return { state: "unknown" }
+  const r = await run(server, readAfter, { KEY: key }, "", 15_000).catch(() => undefined)
+  if (!r?.ok || r.lost) return { state: "unknown" }
+  if (r.out.trim() === "@running") return { state: "running" }
+  if (r.out.trim() === "@absent") return { state: "absent" }
+  const tree = afterTree(r.out, key, commit)
+  if (!tree) return { state: "unknown" }
+  const result = await parseAnswer(server, p, {
+    role: "now", key, checkout: commit, requested: commit, tree, newCommit: commit, files: [], fileManifest: [],
+    cmd: what.run!, expectedExit: what.exit, limitSec: attempt.limitSec, afterAttempt: attempt,
+  }, r)
+  if (!("run" in result)) return { state: "unknown" }
+  const now = result.run
+  return { state: "done", proof: { id: "P1", what: { ...what, run: hide(what.run!) }, now, ...verdict(what, now) } }
+}
+
+/** Cancel only this submission when an attempt ID is supplied, including a delayed launch. */
+export const endProof = (server: Server, p: Project, commit: string, attemptId?: string) => run(server, `if [ "$SCOPED" = 1 ]; then
+  mkdir -p "$HOME/ichor/proofs/after"
+  touch "$HOME/ichor/proofs/after/$END.cancel"
+fi
+for i in 1 2 3 4 5; do
   pids=$(grep -z -l -F -x -- "PROOF_OF=$END" /proc/[0-9]*/environ 2>/dev/null | sed 's|/proc/||;s|/environ||') || true
   [ -n "$pids" ] || break
   kill -KILL $pids 2>/dev/null || true
   sleep 0.2
-done`, { END: `${repoId(p.id)}:${commit}` }, "", 30_000).catch(() => undefined)
+done`, { END: attemptId === undefined ? `${repoId(p.id)}:${commit}` : afterOwner(server, p, commit, attemptId),
+  SCOPED: attemptId === undefined ? "0" : "1" }, "", 30_000).catch(() => undefined)
 
 /** Whether two runs failed with the same words. Numbers such as times and ports may differ. */
 async function sameFault(a: ProofRun, b: ProofRun): Promise<boolean> {
@@ -1244,13 +1461,20 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { freshChecks?: ReadonlySet<number>; freshRun?: string; quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { afterAttempt?: AfterAttempt; resumed?: readonly Pick<Quest, "id" | "proofs">[]; freshChecks?: ReadonlySet<number>; freshRun?: string; quest?: string; repo?: string | WorkspaceRepo; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<ProofWait | { proofs: Proof[] }> {
   const wants = x.wants ?? []
+  const rTarget = repoTarget(p, x.repo)
+  const taskN = { ...(x.n !== undefined ? { n: x.n } : {}), ...(rTarget.repo.primary ? {} : { repo: rTarget.repo.id }) }
+  const attempt = x.afterAttempt
+  const attemptKey = attempt && x.on && wants.length === 1 && afterKey(x.on, p, x.commit, wants[0]!, attempt)
+  if (attempt && (!attemptKey || x.main || agentProof(p, wants[0]?.run) ||
+      (wants[0]?.minutes !== undefined && attempt.limitSec > limitSeconds(wants[0])) ||
+      (x.most !== undefined && attempt.limitSec > x.most)))
+    return { wait: "Invalid post-release assignment.", cause: "room" }
   if (!wants.length) return { proofs: [] }
 
   const idOf = (i: number) => x.ids?.[i] || `P${i + 1}`
-  const taskN = x.n !== undefined ? { n: x.n } : {}
   const storedWhat = (w: Prove): Prove => (w.run !== undefined ? { ...w, run: hide(w.run) } : { ...w })
 
   const hasRuns = wants.some(w => typeof w.run === "string" && w.run.trim().length > 0)
@@ -1285,7 +1509,7 @@ export async function prove(
   const server = shop.server
   let extra: Shop | undefined
   // `on` and `light` together: that server is chosen already, and it waits for nobody there.
-  const job = x.light ? "light" : `${repoId(p.id)}:${x.commit}`
+  const job = x.light ? "light" : `${repoId(rTarget.id)}:${x.commit}`
   try {
     // Validate `files` paths up front and gather unique valid paths to resolve in `commit`.
     const pathErrors = new Map<number, string>()
@@ -1310,8 +1534,9 @@ export async function prove(
     const main = x.main && validRef(x.main) && x.main !== x.commit ? x.main : undefined
     const bases = [...new Set([...wants.map((_, i) => baseOf(i)), main].filter((b): b is string => !!b))]
     const trialFilterList = [...trialFilters]
-    const prep = await prepRepo(server, p, x.commit, bases, [...uniqueFiles], trialFilterList)
+    const prep = await prepRepo(server, p, x.commit, bases, [...uniqueFiles], trialFilterList, undefined, x.repo)
     if ("wait" in prep) return onlyAgents && prep.cause === "room" ? agentWait : prep
+    if (attempt && prep.commitSha !== x.commit) return { wait: "The post-release checkout changed.", cause: "git" }
     const comparisonMain = main ? prep.baseShas.get(main) : x.main === x.commit ? prep.commitSha : undefined
     if (x.main && !sameGitObjectFormat(prep.commitSha, comparisonMain)) {
       return { wait: "Waiting for the verified main commit for this comparison.", cause: "git" }
@@ -1372,7 +1597,7 @@ export async function prove(
           return { proof }
         }
         const cmd = w.run
-        const lim = Math.min(cutoff(w), limitSeconds(w))
+        const lim = attempt?.limitSec ?? Math.min(cutoff(w), limitSeconds(w))
         const expectedExit = w.exit ?? 0
         const pathErr = pathErrors.get(i)
         if (pathErr) {
@@ -1405,13 +1630,14 @@ export async function prove(
         const probe = probes[i]
         const target = probe && !onlyAgents ? await (agent ??= prepareAgent()) : { server }
         if ("wait" in target) return target
-        const recheck = x.freshChecks?.has(i) || x.freshRun === cmd
-        const check = (spec: RunSpec) => recheck ? executeRun(target.server, p, spec, job, true) : runOrReuse(target.server, p, spec, job)
-        const nowKey = executionKey(["now", p.id, prep.commitTree], cmd, limitSeconds(w), comparisonKey(p, prep.commitSha, comparisonMain))
+        const recheck = !!attempt || x.freshChecks?.has(i) || x.freshRun === cmd
+        const check = (spec: RunSpec) => recheck ? executeRun(target.server, p, spec, job, true, false, x.repo) : runOrReuse(target.server, p, spec, job, x.resumed, x.repo)
+        const nowKey = executionKey(["now", rTarget.id, prep.commitTree], cmd, limitSeconds(w), comparisonKey(p, prep.commitSha, comparisonMain, x.repo))
         const nowSpec: RunSpec = {
           role: "now",
           comparisonMain,
-          key: nowKey,
+          key: attemptKey || nowKey,
+          afterAttempt: attempt,
           checkout: prep.commitSha,
           requested: x.commit,
           tree: prep.commitTree,
@@ -1496,7 +1722,7 @@ export async function prove(
           const fileEntries = files.map(f => [f, blobOf(f)!] as const)
           const fileManifest: ProofFile[] = fileEntries.map(([path, blob]) => ({ path, blob }))
           // Earlier store and server entries may hide a trial timeout behind its summary.
-          const beforeKey = executionKey(["before-v2", p.id, baseTree, fileEntries], cmd, lim, comparisonKey(p, actualBase, comparisonMain))
+          const beforeKey = executionKey(["before-v2", rTarget.id, baseTree, fileEntries], cmd, lim, comparisonKey(p, actualBase, comparisonMain, x.repo))
           const beforeSpec: RunSpec = {
             role: "before",
             comparisonMain,
@@ -1516,6 +1742,13 @@ export async function prove(
             check(nowSpec),
             check(beforeSpec),
           ])
+          // A lost connection on one side need not discard the other side.
+          // This is progress only. The verdict still needs both results.
+          if ("wait" in nowRes || "wait" in beforeRes) {
+            publish(i, { id, ...taskN, what: resolvedWhat, state: "runs",
+              ...("run" in nowRes && !nowRes.failure && { now: nowRes.run }),
+              ...("run" in beforeRes && !beforeRes.failure && { before: beforeRes.run }) })
+          }
           if ("wait" in nowRes) return nowRes
           if ("wait" in beforeRes) return beforeRes
           if ("bad" in nowRes) {
@@ -1606,14 +1839,14 @@ export async function prove(
       return executeRun(at, p, {
         ...r.spec,
         role: "now",
-        key: executionKey(["now", p.id, tree], r.spec.cmd, r.spec.limitSec, comparisonKey(p, mainSha, r.spec.comparisonMain)),
+        key: executionKey(["now", rTarget.id, tree], r.spec.cmd, r.spec.limitSec, comparisonKey(p, mainSha, r.spec.comparisonMain, x.repo)),
         checkout: mainSha,
         requested: main!,
         tree,
         newCommit: mainSha,
         files: [],
         fileManifest: [],
-      }, job, false, beside)
+      }, job, false, beside, x.repo)
     }
     /** On a full server a page test failed on main too, and a finished quest was sent out of its train for it (quest 42, 25 December 2026). */
     const alsoOnMain = async (r: RetrySpec, run_: ProofRun, there: Promise<RunResult>) => {
@@ -1627,7 +1860,7 @@ export async function prove(
       const tree = main && prep.baseTrees.get(main)
       const tried = await Promise.all(retries.filter(r => !onOwn.includes(r)).map(async r => {
         const there = alike && slow(r) && asksMain(r, tree) ? onMain(server, tree!, r, false) : undefined
-        return { r, first: proofs[r.index]?.now, there, x: await executeRun(server, p, r.spec, job, true) }
+        return { r, first: proofs[r.index]?.now, there, x: await executeRun(server, p, r.spec, job, true, false, x.repo) }
       }))
       const sure = new Set<RetrySpec>()
       for (const { r, first, there, x: res } of tried) {
@@ -1653,13 +1886,13 @@ export async function prove(
     try {
     let mainTree = main && prep.baseTrees.get(main)
     if (again) {
-      const ready = await prepRepo(second, p, x.commit, main ? [main] : [], [])
+      const ready = await prepRepo(second, p, x.commit, main ? [main] : [], [], [], undefined, x.repo)
       if ("wait" in ready) return ready
       mainTree = main && ready.baseTrees.get(main)
     }
     const once = async (r: RetrySpec, earlyMain: boolean): Promise<{ wait: string; cause?: WaitCause } | undefined> => {
       const asks = asksMain(r, mainTree), early = asks && earlyMain ? onMain(second, mainTree!, r, !!again) : undefined
-      const retryRes = await executeRun(second, p, r.spec, job, true, !!again)
+      const retryRes = await executeRun(second, p, r.spec, job, true, !!again, x.repo)
       if ("wait" in retryRes) return retryRes
       if ("bad" in retryRes) {
         const proof: Proof = {
@@ -1762,6 +1995,8 @@ function parseProveEntry(raw: unknown): { ok: true; entry: Prove } | { ok: false
     entry.page = page
   }
   if (why) entry.why = why
+  const repo = cleanStr(r.repo, 80)
+  if (repo) entry.repo = repo
   return { ok: true, entry }
 }
 

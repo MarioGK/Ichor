@@ -1,10 +1,12 @@
 /** Agents of a quest: start one, look at it, write to it, stop it. */
+import { launchedBuilder, pendingTurnEvidence, type TurnSource } from "./repair-turns.ts"
 import { voiceDeliveryFor } from "../voice-delivery.ts"
-import { groupLine } from "../groups.ts"
+import { firstMessage } from "../agent-search.ts"
 import { tellShape } from "../shapes.ts"
 import { receipt, uncertainTurns } from "../voice-receipt.ts"
 import { holdVoice } from "./voice-hold.ts"
 import { hasUnreadAsk, wordsTotal } from "../ask.ts"
+import { withQuestThread } from "../thread-pending.ts"
 import { sending } from "../thread-sending.ts"
 import type { TellOpts } from "../ask-run.ts"
 import { blames } from "../ill.ts"
@@ -24,22 +26,24 @@ import { atLimit, modelFailure, limitHit, noServer, pick, recordModelError, reco
 import * as prompts from "../prompts.ts"
 import { leftBehind } from "../behind.ts"
 import { whyHere } from "../spread.ts"
-import { forGods } from "../server-role.ts"
+import { angelHost } from "../server-role.ts"
 import { claimWorker, run, takes, type Ran } from "../servers.ts"
 import { refuseProvider } from "../project-providers.ts"
 import { eligibleBuilder, queueBuilder } from "./builder-dispatch.ts"
 import { angelPlace, reviewServer } from "./angel-place.ts"
-import { all, get, save } from "../store.ts"
+import { all, get, save, taskForQuest } from "../store.ts"
 import { maybeOpenTwiceCase } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Quest, Run, Server, Task, Tier, Went } from "../types.ts"
 import { limitModelOf, withEffort } from "../small.ts"
 import { splitModel } from "../model-list.ts"
+import { exactPartyServer } from "../party-order-route.ts"
 import { supportsTask } from "../task-dispatch.ts"
 import { routeAngel, routeTask } from "../task-routing.ts"
 import { scoutsOnly } from "../review-only.ts"
 import { TRIES, type Kept, type KeptTask, type KeptRun, message, hash, clean, fresh } from "./kept.ts"
 import { type Event, move, stepEvent, closeWait } from "./record.ts"
+import { clearLaunchBackoff, recordLaunchCancel } from "./launch-backoff.ts"
 import { attemptKey, checking, recoverWorker, workerSlot, type Selection, type WorkerSlot } from "./worker-start.ts"
 import { stuck } from "./say.ts"
 
@@ -58,6 +62,7 @@ export const looks = new Map<string, LookEntry>()
 export const pauseTiming = { ms: QUIET_MS, lookMs: LOOK_MS, lostMs: LOST_MS }
 export type Seen = t3.Look & { lost?: boolean }
 export type WaitAnswer = {
+  source?: TurnSource
   /** A replan or review follow-up cannot use the previous turn, even after the quiet time. */
   requireFresh?: boolean
   /** Whether `text` holds the asked answer for this role. */
@@ -220,7 +225,7 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
     }, opts.flashReview ? {
       guardAsk: "judge",
       guard: current => (count === undefined || current === count) && (opts.correctionGuard?.() ?? true),
-    } : opts.correctionGuard ? { guard: opts.correctionGuard } : undefined)
+    } : opts.correctionGuard ? { guard: opts.correctionGuard } : opts.source ? { source: opts.source } : undefined)
     return busy(look)
   } catch (e) {
     const image = opts.flashReview && imageError(r, e)
@@ -249,8 +254,9 @@ export const runSince = (r: KeptRun) => r.asked?.since ?? r.started
 
 /** Writes into a thread that runs or ran, one message after the other. `keep` stores the run before anybody looks again. */
 export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, keep: (r: KeptRun) => void, opts?: TellOpts): Promise<boolean> {
-  const next = (sending.get(r.thread) ?? Promise.resolve()).catch(() => {}).then(async () => {
-    const before = await t3.look(r)
+  const repair = !!r.ended && !!opts?.guard && /^ichor\/q\d+-\d+-/.test(r.branch ?? "")
+  const send = async () => {
+    const before = await t3.look(r, repair)
     if (opts?.guardAsk === "judge" && isFlash(r.model) && flashImageFailure(before)) return false
     if (opts?.guardAsk) {
       if (before.state === "asks" || before.state === "unknown" || before.state === "failed") {
@@ -275,6 +281,8 @@ export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, 
       seen: before.state === "asks" ? undefined : (before.text ? hash(before.text) : undefined),
       seenCount: before.runCount,
     }
+    const record = opts?.source && pendingTurnEvidence(opts.source, r, before)
+    let received: [t3.SentMessage, t3.ThreadShown] | undefined
     try {
       const validate = typeof payload === "string" ? undefined : payload.validate
       const guarded = !validate ? opts : { ...opts, guard: async (count?: number) => {
@@ -282,21 +290,34 @@ export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, 
         validate()
         return true
       } }
-      await t3.send(r, body, guarded, sound)
+      if (repair && before.settled) {
+        const s = get("server", r.server)
+        const info = s?.on && await t3.threadInfo(s, r.thread, true).catch(() => undefined)
+        if (!info || !info.ok || !info.thread.settled || info.thread.threadId !== r.thread ||
+            info.thread.branch !== r.branch || info.thread.activeRunId != null ||
+            !t3.endedWorker(info.thread) || t3.pendingTurn(info.thread) ||
+            !await guarded?.guard?.(info.thread.runCount) || !(await t3.unsettle(r)).ok)
+          throw new t3.SendCancelled()
+      }
+      await t3.send(r, body, record ? { ...guarded, onSent: (message, prior) => { received = [message, prior] } } : guarded, sound)
     } catch (e) {
       if (e instanceof t3.SoundDeliveryUnknown) uncertainTurns.set(e, receipt(stamp, [tellShape(body)]))
       throw e
     }
     looks.delete(r.thread)
-    keep({ ...stamp, started: Date.now(), ...(went?.length && { went: [...went] }) })
+    const next = { ...stamp, started: Date.now(), ...(went?.length && { went: [...went] }) }
+    if (next.repairTurns) next.repairTurns = received && record?.(next, ...received)
+    keep(next)
     return true
-  })
+  }
+  const next = (sending.get(r.thread) ?? Promise.resolve()).catch(() => {}).then(() =>
+    repair ? withQuestThread(r.server, r.thread, send) : send())
   sending.set(r.thread, next)
   return next.finally(() => { if (sending.get(r.thread) === next) sending.delete(r.thread) })
 }
 
 // Both may throw at once, when the server is gone.
-/** A thread that is done stays open in the group of its quest. All of them are settled together when the quest is over (cleanup.ts). */
+/** A turn ending alone proves nothing. Quest cleanup reads the final saved receipt separately. */
 export const settle = async (_: Run) => {}
 export const halt = (r: Run) => Promise.resolve().then(() => t3.stop(r)).then(() => {}, e => console.error("A thread could not be stopped:", message(e)))
 export const over = (r: Run, link = r.link): Run => ({ ...r, link, ended: Date.now() })
@@ -397,6 +418,7 @@ export const placeFlashAngel = (p: Project, quest?: string) => reviewServer(p, F
 
 type Prompt = { branch: string; message: (files: string, extra?: string) => string }
 const dispatching = new Set<string>()
+export const isDispatching = (key: string): boolean => dispatching.has(key)
 type Start = { reviewGuard?: () => boolean; onIntent?: (token?: string) => void; had?: number; fields?: Selection; prepare?: () => Promise<string | Wait>; title: string; base: string; media?: string[]; model?: string; effort?: string; instead?: Partial<Record<Tier, string>>; fit?: string[]; avoid?: string[]; task?: KeptTask; n?: number; noteText?: string; forceWords?: boolean; extra?: (s: Server) => Promise<string> }
   & (Prompt | { review: (model: string) => Promise<Prompt> })
 
@@ -426,7 +448,12 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     if (x.task) {
       const task = get("task", x.task.id) as KeptTask | undefined
       if (now?.project !== p.id || !task || !eligibleBuilder(now, task)) return { wait: "The task changed." }
-      return decisionFor(project, now, task)
+      const choice = decisionFor(project, now, task)
+      if (!task.merge && !("wait" in choice) && x.fields &&
+          (project.partyOrder === "configured" || p.partyOrder === "configured") &&
+          ("modelWhy" in choice ? choice.modelWhy : undefined) !== x.fields.modelWhy)
+        return { wait: "The Party selection changed. Choosing again." }
+      return choice
     }
     if (tier === "party") return { wait: "The task is missing." }
     if (tier === "judge") {
@@ -436,7 +463,8 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     }
     return pickFor(project, tier, now, x.model, now ? now.instead : x.instead, x.fit, x.avoid, skip)
   }
-  const supports = x.task || tier === "judge" ? supportsTask : canRun
+  const supports = tier === "party" && p.partyOrder === "configured" ? exactPartyServer
+    : x.task || tier === "judge" ? supportsTask : canRun
   // Merge repairs use the Leader model on workers.
   if (tier !== "judge" || x.task) {
     if (!q || q.project !== p.id) return { wait: "The quest is missing." }
@@ -488,17 +516,21 @@ async function placeAgent(p: Project, tier: Tier, quest: string | undefined, x: 
     if (waiting && skip.has(m.model)) return waiting
     const runModel = x.effort ? withEffort(m.model, x.effort) : m.model
     if (x.reviewGuard && !isFlash(runModel)) return { wait: "Waiting for a Flash Angel." }
-    const seat = await angelPlace(p, quest, runModel)
-    if ("wait" in seat) {
-      if (get("project", p.id)?.archived) return seat
-      waiting ??= seat
-    } else {
+    const exclude = new Set<string>()
+    for (;;) {
+      const seat = await angelPlace(p, quest, runModel, exclude)
+      if ("wait" in seat) {
+        if (get("project", p.id)?.archived) return seat
+        waiting ??= seat
+        break
+      }
       try {
         return await launch(p, tier, quest, x, m.model, runModel, seat.server, seat.release, () => decide(skip, true), supports)
       } catch (e) {
         if (!(e instanceof ProjectRefusal)) throw e
         refuseProvider(seat.server, p, runModel)
-        waiting ??= { wait: "The Angel is waiting for provider access on beta.", cause: "room" }
+        exclude.add(seat.server.id)
+        waiting ??= { wait: `The Angel is waiting for provider access on ${seat.server.id === "beta-gods" ? "beta" : seat.server.id}.`, cause: "room" }
       }
     }
     skip.add(m.model)
@@ -547,33 +579,38 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       brought?.validate()
       const current = decide(), server = get("server", s.id)
       return !("wait" in current) && current.model === pickedModel && !!server?.on
-        && (slot ? slot.eligible(s, runModel) : forGods(server)) && supports(server, runModel)
+        && (slot ? slot.eligible(s, runModel) : angelHost(p, server)) && supports(server, runModel)
     }
     const submission = slot?.submission({
       server: s.id, title: x.title, branch, base, model: runModel, had: x.had ?? 0, fields: x.fields, ...metadata(),
     }, allowed)
     try {
       if (!(submission ? submission.guard() : allowed())) return { wait: "Model availability changed. Choosing again." }
-      const starting = t3.start(s, p, { questId: quest, title: x.title, base, branch, model: runModel, message: body, sound: soundOpt,
+      let launch: t3.SentMessage | undefined
+      const starting = t3.start(s, p, { onLaunch: message => { launch = message }, questId: quest, repo: x.task?.repo, title: x.title, base, branch, model: runModel, message: body, sound: soundOpt,
         guard: x.reviewGuard,
-        ...(submission && { guard: submission.guard, beforeSubmit: async () => {
+        ...(submission && { guard: submission.guard, beforeLookup: submission.beforeLookup, beforeSubmit: async () => {
           await submission.beforeSubmit()
-          x.onIntent?.(slot?.pending()?.token)
+          x.onIntent?.(submission.token)
         } }) })
       hold(); hold = undefined
       const r = await starting
+      // A pre-existing match on the replacement branch belongs to someone else.
+      if (x.task?.collisionRetry && !submission?.submitted()) return checking(s.id)
       if (submission && !submission.valid()) return checking(s.id)
-      const run: Run = { ...r, ...metadata() }
+      if (slot && initial) clearLaunchBackoff(attemptKey(initial, x.task))
+      const run = { ...r, ...metadata() }
       if (get("project", p.id)?.archived) {
         await halt(run)
         return { wait: "This workspace is archived." }
       }
-      return run
+      return initial && x.task && submission?.submitted() && launch && s.rented
+        ? launchedBuilder(initial, x.task, run, submission.token, launch) : run
     } catch (e) {
       if (x.task && get("task", x.task.id)?.quest !== quest) return { wait: "The task changed." }
       if (missing()) return changed
       if (e instanceof TranscriptUnavailable) {
-        submission?.cancel()
+        if (submission) submission.cancel(!submission.submitted())
         throw e
       }
       if (x.reviewGuard && e instanceof t3.SendCancelled) return { wait: "The review candidate changed." }
@@ -582,7 +619,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       if (submission) {
         if (e instanceof t3.WorkerStartUnknown) {
           const saving = submission.uncertain()
-          if (!submission.submitted()) x.onIntent?.(slot?.pending()?.token)
+          if (!submission.submitted() && slot?.pending()?.token === submission.token) x.onIntent?.(submission.token)
           if (!await saving) return { wait: "The worker assignment changed." }
           return checking(s.id)
         }
@@ -590,19 +627,37 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
         // transport (even one reporting a model limit) gives no such guarantee.
         if (e instanceof t3.SendCancelled) {
           if (!submission.cancelledBeforeSend()) return checking(s.id)
-          submission.cancel()
+          submission.cancel(true)
           x.onIntent?.()
+          if (
+            x.task &&
+            initial &&
+            fresh(initial)?.state === "working" &&
+            !get("project", p.id)?.archived &&
+            taskForQuest(initial.id, x.task.id)?.state === "waiting"
+          ) {
+            return recordLaunchCancel(attemptKey(initial, x.task), e.message)
+          }
           return { wait: e.message, cause: "room" }
         }
         if (!submission.valid()) return checking(s.id)
-        if (refused || e instanceof t3.BranchTaken || !submission.submitted()) submission.cancel()
+        if (x.task?.collisionRetry && submission.submitted() && (refused || e instanceof t3.BranchTaken))
+          return checking(s.id)
+        if ((refused || e instanceof t3.BranchTaken) && submission.refuseRetiredSibling()) {
+          x.onIntent?.()
+          if (e instanceof t3.BranchTaken)
+            return { wait: "Check the existing repair checkout before using the saved branch again.", cause: "room" }
+          return { wait: "The worker refused the saved repair. Check its availability before another placement.", cause: "room" }
+        }
+        if (!submission.submitted()) submission.cancel(true)
+        else if (refused || e instanceof t3.BranchTaken) submission.cancel()
         else if (!(e instanceof t3.SoundDeliveryUnknown)) return checking(s.id)
       }
       if (e instanceof t3.SoundDeliveryUnknown && quest) {
         const current = get("quest", quest)
         if (current?.project === p.id) {
           uncertainTurns.set(e, receipt({ server: s.id, model: runModel, branch, thread: "", link: "", started: Date.now(), went: brought?.went },
-            [groupLine(p, x.title) + tellShape(body, p)], x.title))
+            [firstMessage(p, x.title, body)], x.title))
           holdVoice(initial ?? current, e, wordsTotal(initial ?? current), x.task?.id)
         }
         return { wait: e.message }
@@ -630,7 +685,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       const blamed = blames(s.id, p.id, quest, message(e))
       if (refused) throw e
       if (blamed) {
-        const wait = tier === "judge" && !x.task ? "The Angel could not start on beta. I will try again." : `${s.id} could not start it. It goes to another server.`
+        const wait = tier === "judge" && !x.task ? `The Angel could not start on ${s.id === "beta-gods" ? "beta" : s.id}. I will try again.` : `${s.id} could not start it. It goes to another server.`
         return { wait, cause: "room" }
       }
       throw e

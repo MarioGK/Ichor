@@ -1,8 +1,11 @@
 /** Shared plain-status pieces for quest cards, sheets and the quest page: NowNext, EtaLine, StepLine, MainButton. */
-import { memo, useId } from "react"
-import { eta, steps, type QuestEta, type QuestStep, type Status, type Usual } from "../status.ts"
+import { memo, useCallback, useId, useMemo } from "react"
+import { eta, steps, type EtaPresentation, type QuestEta, type QuestStep, type Status, type Usual } from "../status.ts"
+import type { EtaRevision } from "../status/eta-revision.ts"
 import type { Quest, Task } from "../types.ts"
+import { useEtaRevision } from "./eta-revision.ts"
 import { etaSeenRef } from "./eta-seen.ts"
+import { formatEtaRevision } from "./eta-time.ts"
 import { Button, useSlowClock } from "./game/kit.tsx"
 import { LimitModels } from "./model-places.tsx"
 import { Icon, over, span, useNow } from "./ui.tsx"
@@ -39,7 +42,147 @@ function StepMark({ step, state, first }: { step: QuestStep["step"]; state: Ques
   </span>
 }
 
-/** Honest time estimate from status.ts eta(): whole quest first, step below, longer reason with sign + colour. Never aria-live. */
+function fmtEtaMinutes(mins: number): string {
+  const m = Math.max(0, Math.round(mins))
+  if (m < 60) return `${m} min`
+  const h = Math.floor(m / 60)
+  const rem = m % 60
+  return rem ? `${h} h ${rem}` : `${h} h`
+}
+
+function unitWord(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+/** Natural singular/plural signed minute difference: positive means later, negative means earlier. */
+export function formatEtaDelta(deltaMin: number): string {
+  const abs = Math.abs(Math.round(deltaMin))
+  const dir = deltaMin > 0 ? "later" : "earlier"
+  if (abs < 60) return `${unitWord(abs, "minute", "minutes")} ${dir}`
+  const h = Math.floor(abs / 60)
+  const rem = abs % 60
+  return rem
+    ? `${unitWord(h, "hour", "hours")} ${unitWord(rem, "minute", "minutes")} ${dir}`
+    : `${unitWord(h, "hour", "hours")} ${dir}`
+}
+
+/** Plain-English comparison between previous and current displayed estimate bounds. */
+export function formatEtaRevisionText(revision: EtaRevision): string {
+  const label = revision.bound === "upperMin" ? "at most" : "about"
+  const prev = `${label} ${fmtEtaMinutes(revision.previousMin)}`
+  const curr = `${label} ${fmtEtaMinutes(revision.currentMin)}`
+  const delta = formatEtaDelta(revision.deltaMin)
+  const reason = revision.reason?.trim()
+  return reason
+    ? `Was ${prev}, now ${curr} (${delta} because ${reason}).`
+    : `Was ${prev}, now ${curr} (${delta}).`
+}
+
+function hasUsableRevision(revision?: EtaRevision): revision is EtaRevision {
+  return Boolean(
+    revision
+    && Number.isFinite(revision.previousMin)
+    && Number.isFinite(revision.currentMin)
+    && Number.isFinite(revision.deltaMin)
+    && revision.deltaMin !== 0,
+  )
+}
+
+/** Renders the revision comparison beside the main estimate line, without aria-live. */
+export function EtaRevisionLine({ revision }: { revision: EtaRevision }) {
+  if (!hasUsableRevision(revision)) return null
+  const reason = revision.reason?.trim() || undefined
+  const direction = revision.deltaMin > 0 ? "later" : "earlier"
+  const text = formatEtaRevisionText({ ...revision, reason })
+  return <p
+    className="eta-line-revision"
+    data-bound={revision.bound}
+    data-direction={direction}
+    data-reason={reason ? "true" : undefined}
+  >
+    {direction === "later" && reason && <span className="eta-line-mark" aria-hidden="true">!</span>}
+    <span>{text}</span>
+  </p>
+}
+
+/** Presentational ETA block so revision wording and reason suppression can be checked directly. */
+export function EtaLineView({
+  eta: est,
+  large,
+  id,
+  revision,
+  tracking,
+  mainRef,
+}: {
+  eta: QuestEta
+  large?: boolean
+  id?: string
+  revision?: EtaRevision
+  tracking?: boolean
+  mainRef?: (node: HTMLElement | null) => void | (() => void)
+}) {
+  const showRevision = hasUsableRevision(revision)
+  // Replayed event times cannot stand in for an owner’s previous visible estimate.
+  const replay = tracking || showRevision ? null : formatEtaRevision(est.revision, est.longer)
+  const showLonger = !showRevision && Boolean(est.longer)
+  return <div
+    id={id}
+    className="eta-line"
+    data-large={large || undefined}
+    data-known={est.known ? "true" : "false"}
+    data-longer={showLonger ? "true" : undefined}
+    data-revised={showRevision ? "true" : undefined}
+  >
+    <p className="eta-line-main" ref={mainRef}>{est.text}</p>
+    {showRevision && revision && <EtaRevisionLine revision={revision} />}
+    {est.stepText && <p className="eta-line-step">{est.stepText}</p>}
+    {replay && <p
+      className="eta-line-revision"
+      data-delta={replay.deltaMinutes === 0 ? "0" : replay.deltaMinutes > 0 ? "up" : "down"}
+    >{replay.text}</p>}
+    {showLonger && est.longer && <p className="eta-line-longer">
+      <span className="eta-line-mark" aria-hidden="true">!</span>
+      <span>{est.longer}</span>
+    </p>}
+  </div>
+}
+
+function samePresentation(a?: EtaPresentation, b?: EtaPresentation): boolean {
+  return a?.quest === b?.quest
+    && a?.middleMin === b?.middleMin
+    && a?.upperMin === b?.upperMin
+    && a?.start === b?.start
+    && a?.target === b?.target
+    && a?.version === b?.version
+}
+
+function sameEta(a?: QuestEta, b?: QuestEta): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return a.known === b.known
+    && a.middle === b.middle
+    && a.low === b.low
+    && a.high === b.high
+    && a.atMostOnly === b.atMostOnly
+    && a.waitsFor === b.waitsFor
+    && a.text === b.text
+    && a.stepText === b.stepText
+    && a.short === b.short
+    && a.longer === b.longer
+    && a.reasonAt === b.reasonAt
+    && a.reasonBound === b.reasonBound
+    && a.blockerN === b.blockerN
+    && a.revision?.fromAt === b.revision?.fromAt
+    && a.revision?.toAt === b.revision?.toAt
+    && a.revision?.reason === b.revision?.reason
+    && a.step?.step === b.step?.step
+    && a.step?.middle === b.step?.middle
+    && a.step?.high === b.step?.high
+    && samePresentation(a.presentation, b.presentation)
+    && samePresentation(a.shortPresentation, b.shortPresentation)
+}
+
+/** Honest time estimate from status.ts eta(): whole quest first, revision/step below, longer reason with sign + colour. Never aria-live. */
 export const EtaLine = memo(function EtaLine({
   eta: est,
   large,
@@ -49,30 +192,27 @@ export const EtaLine = memo(function EtaLine({
   large?: boolean
   id?: string
 }) {
+  const { ref: revisionRef, revision, tracking } = useEtaRevision(est)
+  const seenQuest = est?.presentation?.quest
+  const seenText = est?.text
+  const seenRef = useMemo(
+    () => etaSeenRef(seenQuest, "full", seenText),
+    [seenQuest, seenText],
+  )
+  const mainRef = useCallback((node: HTMLElement | null) => {
+    seenRef(node)
+    revisionRef(node)
+    return () => {
+      revisionRef(null)
+      seenRef(null)
+    }
+  }, [seenRef, revisionRef])
   if (!est) return null
-  const seenRef = etaSeenRef(est.presentation?.quest, "full", est.text)
-  return <div
-    id={id}
-    className="eta-line"
-    data-large={large || undefined}
-    data-known={est.known ? "true" : "false"}
-    data-longer={est.longer ? "true" : undefined}
-  >
-    <p className="eta-line-main" ref={seenRef}>{est.text}</p>
-    {est.stepText && <p className="eta-line-step">{est.stepText}</p>}
-    {est.longer && <p className="eta-line-longer">
-      <span className="eta-line-mark" aria-hidden="true">!</span>
-      <span>{est.longer}</span>
-    </p>}
-  </div>
+  return <EtaLineView eta={est} large={large} id={id} revision={revision} tracking={tracking} mainRef={mainRef} />
 }, (a, b) =>
   a.large === b.large
   && a.id === b.id
-  && a.eta?.known === b.eta?.known
-  && a.eta?.text === b.eta?.text
-  && a.eta?.presentation?.quest === b.eta?.presentation?.quest
-  && a.eta?.stepText === b.eta?.stepText
-  && a.eta?.longer === b.eta?.longer,
+  && sameEta(a.eta, b.eta),
 )
 
 function StepLineBody({

@@ -1,3 +1,4 @@
+import { policyCandidate } from "./admin-policy-intent.ts"
 import { applySettledCorrection, hideSecretReply, isOwnerNote } from "../decide.ts"
 import { consumeDeletion } from "./delete-quest.ts"
 import { validSource } from "./targets.ts"
@@ -185,12 +186,17 @@ export function wish(p: Project, m: { id?: string; inferredSender?: boolean; pro
     ? { ...c, note: "(hidden)" } : c)
   const text = hidden
     ? "(hidden)"
-    : hide(m.text).trim().slice(0, 20_000)
+    : hide(m.text).trim()
+  if (text.length > 20_000) throw new Error("A wish can contain up to 20,000 characters. Send the full request as a file or split it into messages.")
   const id = m.id ?? newId()
   const ownerAction = hidden ? undefined : bindOwnerNote(id, p.id, text, m.re?.message, m.re?.quest, m.about, m.questChat)
   const routine = m.habit && get("habit", m.habit)
   const restricted = routine && routine.project === p.id && routine.tidyOnly
-  const note = { id, ...(m.inferredSender && { inferredSender: true }), ...(restricted && { tidyOnly: true }), ...(m.projectAnswerTo && { projectAnswerTo: m.projectAnswerTo }), ...(m.questChat && { questChat: m.questChat, ownerOnly: true }), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.habit && m.routineModel !== undefined && { routineModel: m.routineModel }), ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
+  // Owner-authored tidy routines stay private so todoScope returns "private" on shared workspaces.
+  const ownerTidy = restricted && !!m.by && m.by === routine.by && !m.back && !(m.hops !== undefined && m.hops > 0) && isOwnerNote({ from: "you", by: m.by })
+  const note = { id, ...(m.inferredSender && { inferredSender: true }), ...(restricted && { tidyOnly: true, ...(ownerTidy && { ownerOnly: true }) }), ...(m.projectAnswerTo && { projectAnswerTo: m.projectAnswerTo }), ...(m.questChat && { questChat: m.questChat, ownerOnly: true }), from: "you", text, by: m.by, media: m.media?.length ? m.media : undefined, ...(m.re && { re: m.re }), ...(m.about && { about: m.about }), hops: m.hops, back: m.back, habit: m.habit, ...(m.habit && m.routineModel !== undefined && { routineModel: m.routineModel }), ...(m.manualHabit && { manualHabit: true }), ...(m.by && m.by !== p.id && project(m.by) && { other: m.by }), note: "open", project: p.id, ...(cites?.length && { cites }), ...(m.todo && { todo: m.todo }), ...(ownerAction && { ownerAction }), at: Math.max(m.at ?? Date.now(), freshAt(p)), missed: 0 } as Note
+  // Classify before the first store broadcast, including for future members.
+  if (ownerAction && policyCandidate(text) && get("user", m.by ?? "")?.role === "owner") note.ownerOnly = true
   if (m.conversationAnswer && !hidden) note.conversationAnswer = m.conversationAnswer
   const saved = (!note.questChat ? directStatus(p, note) : undefined) ?? save("message", note)
   const evidence = !hidden && routeReviewEvidence(p, saved)
@@ -221,7 +227,11 @@ function clarifyLostReply(p: Project, m: Note) {
 
 // A crash can leave several campaign parts saved before the note closes.
 function closeLinked(m: Note) {
+  if (m.coverage) return false
   const [first, ...rest] = all("quest").filter(q => q.project === m.project && q.notes?.includes(m.id))
+  // A saved item proves only its own write. A retry still has to reconcile
+  // the rest of this open request before either closing it or falling back.
+  if (first && [first, ...rest].some(q => q.sourceItems?.some(s => s.note === m.id))) return true
   const revised = m.about && get("quest", m.about)
   if (revised && revised.project === m.project && !rest.length && (!first || first.id === revised.id)
     && revised.better?.some(b => b.notes?.includes(m.id))) {

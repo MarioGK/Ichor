@@ -1,4 +1,8 @@
 /** Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs. */
+import { available, checkpoints, currentGroup, discoverGroup, prepareEvidence, replaceCompiler, requirements, stillWaiting, type Prepared, type Refresh } from "./review-checkpoint.ts"
+import { proofBatches } from "./proof-batches.ts"
+import { proveAcross } from "./proof-workers.ts"
+import { usable } from "../startup-memory.ts"
 import { angelProofMinutes, overdueAngelProof } from "../angel-proof-minutes.ts"
 import { checkKey, coveredChecks, mergedPlan } from "../merged-checks.ts"
 import { ichorRepo, repoKey } from "../suggest.ts"
@@ -7,10 +11,12 @@ import { isLeftover } from "../leftovers.ts"
 import { comparisonMain } from "./comparison-main.ts"
 import { git } from "../git.ts"
 import { cleanPath } from "../leaders.ts"
+import { isMultiRepoQuest, primaryRepo, questTouchedRepos, scopedFile, taskRepo, type WorkspaceRepo } from "../repos.ts"
 import type { Wait } from "../models.ts"
-import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, prove, proveKey } from "../proving.ts"
+import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, proveKey } from "../proving.ts"
 import { required } from "../proof-scope.ts"
-import { began, hot, shopOpen, shopServers, shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
+import { type Shop, began, hot, shopOpen, shopServers, shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
+import { takes } from "../servers.ts"
 import { WAIT_SHOP } from "../status.ts"
 import { all, get, save } from "../store.ts"
 import { blame, bestOwner, halves, JOIN_ALL, OWN, readJoin, type Joined, type Owner } from "../together.ts"
@@ -21,14 +27,26 @@ import { move, closeWait } from "./record.ts"
 import { stuck, numbers } from "./say.ts"
 import { wait, gitWait } from "./waits.ts"
 import { clashed, riding, leaveTrain } from "./turn.ts"
+import { combineRepoProofs, repoStateOf, withRepoState } from "./quest-repos.ts"
 import { proofWas, applyFindings } from "./findings.ts"
-import { fails, once } from "../quests.ts"
+import { busy, fails, once } from "../quests.ts"
 
 /** So many finished quests are compiled and tested together at most: more would make it hard to find the guilty one. */
 export const TOGETHER_MOST = 6
 
-export async function changedFiles(p: Project, q: Kept, B: string): Promise<string[]> {
-  const g = await git(p, `git diff --name-only "origin/$MAIN...$REF" 2>/dev/null | sed 's/^/@file /' || true`, { REF: q.commit || `origin/${B}` })
+export async function changedFiles(p: Project, q: Kept, B: string, repo?: WorkspaceRepo): Promise<string[]> {
+  if (!repo && isMultiRepoQuest(p, tasksOf(q), q)) {
+    const out: string[] = []
+    for (const r of questTouchedRepos(p, tasksOf(q), q)) {
+      const ref = repoStateOf(q, r).commit || `origin/${B}`
+      const g = await git(p, `git diff --name-only "origin/$MAIN...$REF" 2>/dev/null | sed 's/^/@file /' || true`, { REF: ref }, false, r)
+      if (g.ready && g.ok) for (const f of parseFiles(g.out)) out.push(scopedFile(r, f, true))
+    }
+    if (out.length) return out
+    return (q.files ?? []).slice(0, 40)
+  }
+  const ref = (repo ? repoStateOf(q, repo).commit : q.commit) || `origin/${B}`
+  const g = await git(p, `git diff --name-only "origin/$MAIN...$REF" 2>/dev/null | sed 's/^/@file /' || true`, { REF: ref }, false, repo)
   if (g.ready && g.ok) {
     const files = parseFiles(g.out)
     if (files.length) return files
@@ -40,20 +58,29 @@ export async function changedFiles(p: Project, q: Kept, B: string): Promise<stri
 export async function partFiles(p: Project, q: Kept): Promise<Map<number, string[]>> {
   const done = (tasksOf(q) as KeptTask[]).filter(t => t.state === "done" && t.role !== "scout" && t.run)
   const out = new Map(done.map(t => [t.n, (t.files ?? []).map(cleanPath).filter(f => f && f !== ".")]))
-  const list = done.filter(t => t.commit && t.base).map(t => `${t.n} ${t.base} ${t.commit}`)
-  if (!list.length) return out
-  const g = await git(p, `while read -r n b c; do git diff --name-only "$b" "$c" 2>/dev/null | head -300 | sed "s/^/@file $n /" || true; done <<< "$LIST"`, { LIST: list.join("\n") })
-  if (g.ready && g.ok) for (const t of done) {
-    const files = [...g.out.matchAll(new RegExp(`^@file ${t.n} (.+)$`, "gm"))].map(m => m[1]!.trim())
-    if (files.length) out.set(t.n, files)
+  const byRepo = new Map<string, { repo: WorkspaceRepo; tasks: KeptTask[] }>()
+  for (const t of done) {
+    if (!t.commit || !t.base) continue
+    const r = taskRepo(p, t)
+    const entry = byRepo.get(r.id) ?? { repo: r, tasks: [] }
+    entry.tasks.push(t)
+    byRepo.set(r.id, entry)
+  }
+  for (const { repo, tasks: repoTasks } of byRepo.values()) {
+    const list = repoTasks.map(t => `${t.n} ${t.base} ${t.commit}`)
+    const g = await git(p, `while read -r n b c; do git diff --name-only "$b" "$c" 2>/dev/null | head -300 | sed "s/^/@file $n /" || true; done <<< "$LIST"`, { LIST: list.join("\n") }, false, repo)
+    if (g.ready && g.ok) for (const t of repoTasks) {
+      const files = [...g.out.matchAll(new RegExp(`^@file ${t.n} (.+)$`, "gm"))].map(m => m[1]!.trim())
+      if (files.length) out.set(t.n, files)
+    }
   }
   return out
 }
 
-export type Fix = { problems: string[]; files?: string[]; owner?: KeptTask }
+export type Fix = { problems: string[]; files?: string[]; repo?: string; owner?: KeptTask }
 
 /** Gives each failure to the one who wrote that part. They all repair at the same time. After two rounds new eyes look at it. */
-export function shareOut(q: Kept, items: { text: string; n?: number; output?: boolean; sharedCompiler?: boolean }[], parts: Map<number, string[]>): Fix[] {
+export function shareOut(q: Kept, items: { text: string; n?: number; repo?: string; output?: boolean; sharedCompiler?: boolean }[], parts: Map<number, string[]>): Fix[] {
   const done = (tasksOf(q) as KeptTask[]).filter(t => t.state === "done" && t.role !== "scout" && t.run && !t.merge)
   // One thread may have written several parts: its newest one stands for all.
   const newest = new Map<string, KeptTask>(), files = new Map<string, Set<string>>()
@@ -64,13 +91,18 @@ export function shareOut(q: Kept, items: { text: string; n?: number; output?: bo
     files.set(t.run!.thread, set)
   }
   if (!newest.size) return []
-  const owners: Owner[] = [...newest.values()].map(t => ({ n: t.n, files: [...files.get(t.run!.thread)!] }))
-  const biggest = [...owners].sort((a, b) => b.files.length - a.files.length)[0]!
+  const allOwners = [...newest.values()].map(t => ({ n: t.n, repo: t.repo, files: [...files.get(t.run!.thread)!] }))
+  const biggestOf = (list: typeof allOwners) => [...list].sort((a, b) => b.files.length - a.files.length)[0]!
   const problems = new Map<number, string[]>()
   const give = (n: number, text: string) => problems.set(n, [...(problems.get(n) ?? []), text])
   for (const x of items) {
     const by = x.n === undefined ? undefined : done.find(t => t.n === x.n)
     if (by) { give(newest.get(by.run!.thread)!.n, x.text); continue }
+    const tagMatch = /^\[([a-z0-9][a-z0-9._-]{0,63})\]/i.exec(x.text.trim())?.[1]?.toLowerCase()
+    const repoFilter = x.repo?.toLowerCase() ?? tagMatch
+    const scoped = repoFilter ? allOwners.filter(o => (o.repo ?? "").toLowerCase() === repoFilter) : []
+    const owners: Owner[] = scoped.length ? scoped : allOwners
+    const biggest = biggestOf(scoped.length ? scoped : allOwners)
     if (!x.output) { give((bestOwner(x.text, owners) ?? biggest).n, x.text); continue }
     const lines = blame(x.text, owners)
     const named = [...lines.keys()].filter(n => n)
@@ -82,10 +114,15 @@ export function shareOut(q: Kept, items: { text: string; n?: number; output?: bo
     for (const n of named) give(n, [head, ...lines.get(n)!, ...(n === named[0] ? rest : [])].join("\n"))
   }
   const again = q.round < ROUNDS || (q.testRounds ?? 0) % 3 !== 2
-  return [...problems].slice(0, 8).map(([n, list]) => ({
-    problems: list, files: owners.find(o => o.n === n)?.files.slice(0, 40),
-    ...(again && { owner: done.find(t => t.n === n) }),
-  }))
+  // Keep every owner in the repair round. Dispatch still enforces worker limits.
+  return [...problems].map(([n, list]) => {
+    const owner = done.find(t => t.n === n)
+    return {
+      problems: list, files: allOwners.find(o => o.n === n)?.files.slice(0, 40),
+      ...(owner?.repo && { repo: owner.repo }),
+      ...(again && { owner }),
+    }
+  })
 }
 
 // --- Tested once, together ---
@@ -94,18 +131,21 @@ export const testing = new Set<string>()
 /** A landing waits for a workshop, so no new test takes the next one. */
 export const landWaits = new Map<string, number>()
 
-function proofParts(group: Kept[]) {
+function proofParts(p: Project, group: Kept[], repo?: WorkspaceRepo) {
   const parts = group.flatMap(q => [q, ...riding(q)]).flatMap(tasksOf)
-    .flatMap(t => t.state === "done" && t.role !== "repair" && t.base && t.commit && t.base !== t.commit ? [t.commit] : [])
+    .flatMap(t => (!repo || taskRepo(p, t).id === repo.id) && t.state === "done" && t.role !== "repair" && t.base && t.commit && t.base !== t.commit ? [t.commit] : [])
   return [...new Set(parts)].join(" ")
 }
 
-export async function joinAll(p: Project, group: Kept[]): Promise<Joined | Wait> {
+export async function joinAll(p: Project, group: Kept[], repo?: WorkspaceRepo): Promise<Joined | Wait> {
   const list = group.map(q => {
-    const pending = q.state === "pushing" && q.landing && q.landing.tip === q.commit ? q.landing : undefined
-    return `${q.n} ${q.commit}` + (pending ? ` ${pending.head} ${pending.base}` : "")
+    const st = repo ? repoStateOf(q, repo) : undefined
+    const commit = st?.commit ?? q.commit
+    const land = st?.landing ?? q.landing
+    const pending = q.state === "pushing" && land && land.tip === commit ? land : undefined
+    return `${q.n} ${commit}` + (pending ? ` ${pending.head} ${pending.base}` : "")
   })
-  const g = await git(p, JOIN_ALL, { PROOF_PARTS: proofParts(group), LIST: list.join("\n"), LEAD: String(group[0]!.n) })
+  const g = await git(p, JOIN_ALL, { PROOF_PARTS: proofParts(p, group, repo), LIST: list.join("\n"), LEAD: String(group[0]!.n) }, false, repo)
   if (!g.ready) return gitWait(g.err)
   const j = g.ok ? readJoin(g.out) : undefined
   // Kept with the quest while the test runs, so without the long lists of files.
@@ -119,8 +159,9 @@ export async function joinAll(p: Project, group: Kept[]): Promise<Joined | Wait>
 }
 
 /** The quest as it is, without what others brought to main since: it is tried like this while it waits for its turn. */
-export async function ownVersion(p: Project, q: Kept): Promise<Joined | Wait> {
-  const g = await git(p, OWN, { PROOF_PARTS: proofParts([q]), N: String(q.n), COMMIT: q.commit! })
+export async function ownVersion(p: Project, q: Kept, repo?: WorkspaceRepo): Promise<Joined | Wait> {
+  const commit = (repo ? repoStateOf(q, repo).commit : q.commit)!
+  const g = await git(p, OWN, { PROOF_PARTS: proofParts(p, [q], repo), N: String(q.n), COMMIT: commit }, false, repo)
   if (!g.ready) return gitWait(g.err)
   const j = g.ok ? readJoin(g.out) : undefined
   if (!j) throw new Error(`The quest's own version could not be read: ${g.err}`)
@@ -129,27 +170,30 @@ export async function ownVersion(p: Project, q: Kept): Promise<Joined | Wait> {
 }
 
 /** Compiles and tests exactly this version, with the proofs of every quest in it. What two quests prove alike runs once. */
-export async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false): Promise<Wait | Map<string, Proof[]>> {
-  const typecheck = needsIchorTypecheck(p)
+export async function proveAll(p: Project, on: Server | undefined, group: Kept[], j: Joined, live: (q: Kept) => boolean, landing = false, repo?: WorkspaceRepo): Promise<Wait | Map<string, Proof[]>> {
+  const typecheck = (!repo || repo.primary) && needsIchorTypecheck(p)
   if (typecheck && !sameGitObjectFormat(j.head, j.tree, j.main, ...group.map(q => q.commit ?? (q.ride ? q.passed : undefined)))) {
     return { wait: "Waiting for matching Git object IDs for TypeScript verification." }
   }
   const revised = new Set(group.filter(q => !landing && q.reviewTask !== undefined && !q.provedCommit).map(q => q.id))
   const merged = j.newer || group.some(q => q.joinedMain && !q.clash)
+  const primId = primaryRepo(p).id
   const quests = await Promise.all(group.map(async q => {
     const now = fresh(q) ?? q
-    const tasks = tasksOf(now)
+    const allTasks = tasksOf(now)
+    const tasks = repo ? allTasks.filter(t => taskRepo(p, t).id === repo.id) : allTasks
     // The independent run must never lend its ID or coverage to a planned command.
-    const proofs = typecheck ? now.proofs?.filter(pr => pr.id !== ICHOR_TSC_ID) : now.proofs
+    const rawProofs = repo ? now.proofs?.filter(pr => (pr.repo ?? primId) === repo.id) : now.proofs
+    const proofs = typecheck ? rawProofs?.filter(pr => pr.id !== ICHOR_TSC_ID) : rawProofs
     const plan = collectQuestProofs(tasks, proofs, now.scope)
     const compare = (!landing || merged) && plan.runWants.some((w, i) => w.before && plan.runBases[i] === OLD_MAIN)
     return { id: q.id, tasks, proofs, scope: now.scope,
-      comparisonMain: compare ? await comparisonMain(p, now, tasks, j) : undefined }
+      comparisonMain: compare && (!repo || repo.primary) ? await comparisonMain(p, now, tasks, j) : undefined }
   }))
   const { plans, wants, bases, first, news } = planProveAll(quests, {
     forks: j.forks, included: j.included, main: j.main, starts: j.starts, older: j.older, landing,
     merged: merged ? {
-      plan: collected => mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript, repoKey(p.url) === repoKey(ichorRepo())),
+      plan: collected => mergedPlan(collected, j.starts, landing, j.checks ?? [], p.after?.run, j.checkScript, (!repo || repo.primary) && repoKey(p.url) === repoKey(ichorRepo())),
       key: what => checkKey(what, j),
       covered: revised.size ? new Map<string, Proof>() : coveredChecks(j.tree, quests.flatMap(q => q.proofs ?? []), j),
     } : undefined,
@@ -157,13 +201,14 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const byId = new Map(group.map(q => [q.id, q]))
   const share = (proofs?: Proof[]) => new Map(plans.map(({ id, plan, where, had }) => {
     const results = where.map((k, i): Proof => {
-      const entry = { id: plan.runIds[i]!, what: plan.runWants[i]! }
+      const entry = { id: plan.runIds[i]!, ...(repo && !repo.primary ? { repo: repo.id } : {}), what: plan.runWants[i]! }
       if (typeof k !== "number") return { ...entry, state: k.state, now: k.now }
       return proofs?.[k] ?? { ...entry, state: "runs" }
     })
     return [id, mergeQuestProofs(plan, results, had)] as const
   }))
   const show = (proofs?: Proof[]) => {
+    if (repo) return
     const all_ = share(proofs)
     for (const { id } of plans) {
       const q = byId.get(id)!
@@ -175,13 +220,26 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const retry = !landing && group.length === 1 ? group[0]?.mainProofRetry : undefined
   const freshRun = retry?.commit === j.head ? retry.run : undefined
   const freshChecks = new Set(plans.flatMap(({ id, where }) => revised.has(id) ? where.filter((i): i is number => typeof i === "number") : []))
-  const res = await prove(p, { freshChecks, freshRun, quest: group[0]!.id, commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show })
+  const planned = () => proveAcross(p, { resumed: quests, freshChecks, freshRun, quest: group[0]!.id, ...(repo && { repo }), commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show }, landWaits.size > 0)
+  // Both paths use isolated checkouts of this exact commit and the same
+  // bounded command queue. Keep the workshop until both have settled.
+  const worker = on && (get("server", on.id) ?? on)
+  const load = worker?.load
+  const overlap = typecheck && worker && load && usable(load, Date.now())
+    && load.cores >= 4 && load.freeGb >= 8 && !hot(worker)
+    && wants.some(w => w.run?.trim())
+  const [result, compiler] = await Promise.allSettled([
+    planned(), overlap ? runIchorTypecheck(p, worker!, j.head, j.tree) : undefined,
+  ])
+  if (result.status === "rejected") throw result.reason
+  const res = result.value
   if ("wait" in res) return res
   const shared = share(res.proofs)
   if (typecheck) {
     show(res.proofs)
     if (!on) return shopWait(p)
-    const check = await runIchorTypecheck(p, on, j.head, j.tree)
+    if (compiler.status === "rejected") throw compiler.reason
+    const check = compiler.value ?? await runIchorTypecheck(p, on, j.head, j.tree)
     if ("wait" in check) return check
     if (check.now?.requested !== j.head || check.now.commit !== j.head || check.now.tree !== j.tree || (check.state !== "bad" && !validIchorTypecheck([check], j.head, j.tree))) {
       return { wait: "Waiting for TypeScript evidence from the combined commit." }
@@ -202,11 +260,11 @@ export function tellParts(q: Kept, proofs: Proof[]) {
   }
 }
 
-export async function testFailed(p: Project, q: Kept, proofs: Proof[], landing: boolean, newer = false, current = () => true) {
+export async function testFailed(p: Project, q: Kept, proofs: Proof[], landing: boolean, newer = false, current = () => true, repo?: WorkspaceRepo) {
   const bad = proofs.filter(pr => pr.state === "bad")
   const budget = Math.max(400, Math.floor(6_000 / bad.length))
   const texts_ = await Promise.all(bad.map(async pr => await proofText(pr, pr.id === ICHOR_TSC_ID ? 6_000 : budget) || pr.why || "Proof failed."))
-  const [parts, files] = await Promise.all([partFiles(p, q), changedFiles(p, q, branchOf(q))])
+  const [parts, files] = await Promise.all([partFiles(p, q), changedFiles(p, q, branchOf(q), repo)])
   const now = fresh(q)
   if (!current() || get("project", p.id)?.archived || now?.state !== q.state || now.reviewTask !== q.reviewTask || now.commit !== q.commit || (!landing && now.judge && needsIchorTypecheck(p))) return
   tellParts(now, proofs)
@@ -214,6 +272,7 @@ export async function testFailed(p: Project, q: Kept, proofs: Proof[], landing: 
   const applied = applyFindings(kept.findings, texts_.map(text => ({ text, weight: "must" as const, was: proofWas(text, kept.findings) })), kept.round, new Set(), !landing)
   repair(kept, texts_, undefined, false, {
     files,
+    ...(repo && !repo.primary && { repo: repo.id }),
     roundBump: !landing,
     title: landing ? "Repair what broke together with the newest version" : "Repair failing proof",
     findings: applied.findings,
@@ -222,6 +281,7 @@ export async function testFailed(p: Project, q: Kept, proofs: Proof[], landing: 
     tested: true,
     fixes: shareOut(kept, bad.map((pr, i) => ({
       text: texts_[i]!, output: true, sharedCompiler: pr.id === ICHOR_TSC_ID,
+      ...(repo && !repo.primary ? { repo: repo.id } : pr.repo ? { repo: pr.repo } : {}),
       n: pr.id === ICHOR_TSC_ID || checksAll(pr.what.run ?? "") ? undefined : pr.n,
     })), parts),
   })
@@ -239,8 +299,46 @@ export async function suspectsOf(proofs: Map<string, Proof[]>, group: Kept[], fi
   return group.filter(q => guilty.has(q.n))
 }
 
+async function siftMultiRepo(p: Project, on: Server, q: Kept): Promise<void> {
+  const same = (x: Kept) => { const now = fresh(x); return !get("project", p.id)?.archived && now?.state === "judging" && !now.judge && now.reviewTask === x.reviewTask && now.commit === x.commit }
+  if (!same(q)) return
+  const touched = questTouchedRepos(p, tasksOf(q), q)
+  const collected: { repo: WorkspaceRepo; proofs: Proof[] }[] = []
+  let nextRepos = { ...(fresh(q)?.repos ?? {}) }
+  let primaryTested: Kept["tested"]
+  move(fresh(q)!, { why: undefined }, ...closeWait(fresh(q)!), { what: "step", step: "test", server: on.id })
+  for (const r of touched) {
+    const cur = fresh(q)
+    if (!cur || !same(q)) return
+    const j = await ownVersion(p, cur, r)
+    if (!same(q)) return
+    if ("wait" in j) { wait(fresh(q), j); return }
+    if (j.clash.has(q.n)) { clashed(p, cur, j, r.id); return }
+    const proofs = await proveAll(p, on, [cur], j, same, false, r)
+    if (!same(q)) return
+    if ("wait" in proofs) { wait(fresh(q), proofs); return }
+    const got = proofs.get(q.id) ?? []
+    if (got.some(pr => pr.state === "bad")) {
+      await testFailed(p, fresh(q)!, got, false, j.newer, () => same(q), r)
+      return
+    }
+    const tested = { commit: j.head, base: j.main, tree: j.tree, ...(j.ref && { ref: j.ref }), with: [q.n] }
+    nextRepos = withRepoState(nextRepos, r, { provedCommit: repoStateOf(cur, r).commit, tested })
+    if (r.primary || !primaryTested) primaryTested = tested
+    collected.push({ repo: r, proofs: got })
+  }
+  const latest = fresh(q)
+  if (!latest || !same(q)) return
+  const allProofs = combineRepoProofs(collected)
+  tellParts(latest, allProofs)
+  move(latest, { proofs: allProofs, provedCommit: latest.commit, reviewCheckpoint: undefined, repos: nextRepos, trying: undefined, ...(primaryTested && { tested: primaryTested }), why: undefined }, { what: "step", step: "start" })
+}
+
 /** Tests these quests together in a workshop that is held. When it fails, the guilty one is found by files or by halving, and only that one goes back. */
 export async function sift(p: Project, on: Server, group: Kept[], quick = false): Promise<void> {
+  if (group.length === 1 && isMultiRepoQuest(p, tasksOf(group[0]!), group[0]!)) {
+    return siftMultiRepo(p, on, group[0]!)
+  }
   const same = (q: Kept) => { const now = fresh(q); return !get("project", p.id)?.archived && now?.state === "judging" && !now.judge && now.reviewTask === q.reviewTask && now.commit === q.commit }
   const typecheck = needsIchorTypecheck(p)
   const waitForIds = (q: Kept) => {
@@ -256,16 +354,23 @@ export async function sift(p: Project, on: Server, group: Kept[], quick = false)
   if (!ready.length) return
   // A clashing rider can have only its passed tip until the lead rejoins main.
   const train = typecheck && ready.length === 1 ? riding(ready[0]!) : []
+  const revisions = new Map((typecheck ? [...ready, ...train] : []).map(q => [q.id, requirements(p, q)]))
   const unchanged = (lead: Kept) => {
+    const project = get("project", p.id)
+    if (!project || requirements(project, fresh(lead)!) !== revisions.get(lead.id)) return false
     const cars = riding(lead)
     return cars.length === train.length && cars.length === (fresh(lead)?.turn?.with?.length ?? 0)
-      && train.every(q => cars.some(o => o.id === q.id && o.commit === q.commit && o.passed === q.passed))
+      && train.every(q => cars.some(o => o.id === q.id && o.commit === q.commit && o.passed === q.passed && requirements(project, o) === revisions.get(o.id)))
   }
   const commits = ready.map(q => `${q.n} ${q.commit}`).join("\n")
-  // What one quest is by itself is read anew each time: it costs nothing, and what Ichor makes of it may have changed.
-  // Saved joins record only the lead tip, so refresh them when riders are present.
-  const was = !train.length && !(ready.length === 1 && ready[0]!.clash) && ready.every(q => q.trying?.commits === commits && q.trying.join === ready[0]!.trying?.join) ? readJoin(ready[0]!.trying!.join) : undefined
-  const j = was ?? (ready.length === 1 && ready[0]!.clash ? await ownVersion(p, ready[0]!) : await joinAll(p, ready))
+  // Each quest is verified independently on its own branch before Angel review;
+  // land() merges with main and checks the combined release commit before push.
+  const soloOwn = ready.length === 1 && !train.length
+  const savedJoin = soloOwn
+    ? (ready[0]!.trying?.commits === commits ? readJoin(ready[0]!.trying!.join) : undefined)
+    : (!train.length && ready.every(q => q.trying?.commits === commits && q.trying.join === ready[0]!.trying?.join) ? readJoin(ready[0]!.trying!.join) : undefined)
+  const was = soloOwn ? (savedJoin && savedJoin.head === ready[0]!.commit && !savedJoin.ref ? savedJoin : undefined) : savedJoin
+  const j = was ?? (soloOwn ? await ownVersion(p, ready[0]!) : await joinAll(p, ready))
   if (typecheck && (!ready.every(same) || !ready.every(unchanged))) return
   if ("wait" in j) { for (const q of ready) if (same(q)) wait(q, j); return }
   if (typecheck && !sameGitObjectFormat(j.head, j.tree, j.main, ...ready.map(q => q.commit))) {
@@ -283,7 +388,7 @@ export async function sift(p: Project, on: Server, group: Kept[], quick = false)
   const nums = inside.map(q => q.n)
   for (const q of inside) {
     const now = fresh(q)!, others = nums.filter(n => n !== q.n)
-    move(now, { why: undefined, ...(typecheck && { provedCommit: undefined, tested: undefined }) }, ...closeWait(now), { what: "step", step: "test", server: on.id, ...(others.length && { why: `Together with ${numbers(others)}.` }) })
+    move(now, { why: undefined, ...(typecheck && { provedCommit: undefined, tested: undefined, reviewCheckpoint: undefined }) }, ...closeWait(now), { what: "step", step: "test", server: on.id, ...(others.length && { why: `Together with ${numbers(others)}.` }) })
   }
   // Who rides with it is tested in the same run.
   const lead = inside.length === 1 ? inside[0]! : undefined, cars = lead ? riding(lead) : []
@@ -301,10 +406,18 @@ export async function sift(p: Project, on: Server, group: Kept[], quick = false)
   }
   for (const o of cars) if (!failed && there(o)) save("quest", { ...fresh(o)!, proofs: proofs.get(o.id) } as Kept)
   if (!failed) {
-    for (const q of inside) if (same(q)) {
+    const tested = { commit: j.head, base: j.main, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums }
+    const verified = inside.filter(same).map(q => {
       const got = proofs.get(q.id)!
       tellParts(q, got)
-      move(fresh(q)!, { proofs: got, provedCommit: q.commit, trying: undefined, tested: { commit: j.head, base: j.main, tree: j.tree, ...(j.ref && { ref: j.ref }), with: nums }, why: undefined }, { what: "step", step: "start" })
+      return { ...fresh(q)!, proofs: got, provedCommit: q.commit, trying: undefined, tested }
+    })
+    const order = lead?.turn?.with ?? []
+    const riders = typecheck ? cars.map(o => fresh(o)!).sort((a, b) => order.indexOf(a.n) - order.indexOf(b.n)) : []
+    const saved = typecheck ? checkpoints(p, verified, riders) : undefined
+    for (const q of verified) {
+      move(q, { proofs: q.proofs, provedCommit: q.commit, trying: undefined, tested,
+        reviewCheckpoint: saved?.get(q.id), why: undefined }, { what: "step", step: "start" })
     }
     return
   }
@@ -317,63 +430,184 @@ export async function sift(p: Project, on: Server, group: Kept[], quick = false)
   await sift(p, on, likely, quick)
 }
 
-/** Gives a free workshop to all quests of a workspace that are built and joined, at most TOGETHER_MOST at once. */
+async function refresh(p: Project, on: Server, batch: Refresh, prepared: Prepared) {
+  const { commit, tree } = batch.tested
+  const current = () => prepared.work === batch.work && prepared.intact() &&
+    batch.inside.every(o => testing.has(o.id)) && !batch.riders.some(o => testing.has(o.id)) ? stillWaiting(batch) : undefined
+  const invalidate = () => {
+    for (const q of current()?.inside ?? []) move(q, { tested: undefined, provedCommit: undefined, reviewCheckpoint: undefined })
+  }
+  if (!current()) return
+  const check = await runIchorTypecheck(p, on, commit, tree)
+  if (!current()) return
+  if ("wait" in check) {
+    if (check.missingCandidate) return invalidate()
+    for (const q of current()?.inside ?? []) if (!q.wait) wait(q, check)
+    return
+  }
+  if (check.now?.requested !== commit || check.now.commit !== commit || check.now.tree !== tree) return
+  const retained = await available(batch)
+  if (!retained) return retained === false ? invalidate() : undefined
+  const latest = current()
+  if (!latest) return
+  const { inside, riders } = latest
+  if (check.state === "bad") {
+    const members = [...inside, ...riders]
+    const proofs = new Map(members.map(q => [q.id, replaceCompiler(q, check).proofs]))
+    const lead = inside[0]!
+    if (members.length > 1) {
+      const suspects = await suspectsOf(proofs, members, new Map())
+      if (!current()) return
+      const out = riders.filter(q => suspects.includes(q)).map(q => q.n)
+      if (out.length) return leaveTrain(lead, out, `The shared test failed over ${numbers(out)}, which left the train.`)
+      if (inside.length > 1) {
+        const [likely, others] = halves(inside, suspects)
+        invalidate()
+        await sift(p, on, others)
+        await sift(p, on, likely)
+        return
+      }
+    }
+    return testFailed(p, lead, proofs.get(lead.id)!, false, false, () => !!current())
+  }
+  if (!validIchorTypecheck([check], commit, tree)) return
+  for (const q of [...inside, ...riders]) move(q, replaceCompiler(q, check))
+}
+
+// Fetch before taking a workshop. On completion run the same priority and
+// capacity checks again, including any intervening release reservations.
+function prepareRefresh(batch: Refresh) {
+  const key = `review proof ${batch.work}`
+  if (busy.has(key)) return
+  once(key, async () => {
+    let ready: Prepared | undefined
+    try {
+      const result = await prepareEvidence(batch)
+      const latest = currentGroup(batch, false, true)
+      if (!latest || !latest.inside.every(o => testing.has(o.id) && !o.judge && !o.resuming) ||
+          latest.riders.some(o => testing.has(o.id))) return
+      if (result.status === "invalid" && result.intact()) {
+        for (const q of latest.inside) move(q, { tested: undefined, provedCommit: undefined, reviewCheckpoint: undefined })
+        return
+      }
+      if (result.status === "ready" && result.intact() && stillWaiting(batch)) ready = result
+    } finally {
+      for (const q of batch.inside) testing.delete(q.id)
+    }
+    const project = get("project", batch.inside[0]!.project)
+    if (ready && project && !project.archived) schedule(project, ready)
+  }, () => {})
+  if (busy.has(key)) for (const q of batch.inside) testing.add(q.id)
+}
+
+/** Gives free workshops to built quests in `judging`, one quest per branch so unrelated quests and main deploys never hold each other up. */
 export function testTick(p: Project) {
+  const project = get("project", p.id)
+  if (project && !project.archived) schedule(project)
+}
+
+function schedule(p: Project, prepared?: Prepared) {
   const now = Date.now()
   const typecheck = needsIchorTypecheck(p)
+  const refreshes = new Map<string, Refresh>()
+  const needsRefresh = (q: Kept) => {
+    if (!typecheck || !q.reviewCheckpoint || validIchorTypecheck(q.proofs, q.tested?.commit, q.tested?.tree)) return false
+    const batch = discoverGroup(q, false)
+    if (!batch) return false
+    refreshes.set(q.id, batch)
+    return true
+  }
   const ready = (all("quest") as Kept[]).filter(q =>
-    q.project === p.id && q.state === "judging" && !q.judge && !q.short && !!q.commit && (!q.small || q.smallChecked === q.commit) && (!q.moved || !!q.trying || !!q.clash) && !(q.clash && q.passed)
+    q.project === p.id && q.state === "judging" && !q.judge && !q.short && !!q.commit && (!q.small || q.smallChecked === q.commit) && !(q.clash && q.passed)
     && (q.provedCommit !== q.commit || (typecheck && (!sameGitObjectFormat(q.commit, q.tested?.commit, q.tested?.tree)
       || !validIchorTypecheck(q.proofs, q.tested?.commit, q.tested?.tree))))
     && !testing.has(q.id) && (fails.get(`test ${q.id}`)?.until ?? 0) <= now && (typecheck || collectQuestProofs(tasksOf(q), q.proofs, q.scope).runWants.length > 0))
-    // Nearest to live first: what the Angel has passed (a train above all), then more rounds, then the oldest.
+    // Nearest to live first: small quests, what the Angel has passed, more rounds, then the oldest.
     .sort((a, b) => Number(!!b.small) - Number(!!a.small) || Number(isLeftover(a)) - Number(isLeftover(b)) || (b.turn?.with?.length ?? 0) - (a.turn?.with?.length ?? 0) || Number(!!b.passed) - Number(!!a.passed) || b.round - a.round || a.at - b.at)
   if (!ready.length) return
-  // Spread short proofs over eligible workers so an unrelated check cannot hold up every Angel.
-  // With one worker, keep batching so a shared check still runs only once.
-  const small = typecheck ? [] : ready.filter(q => q.small && !q.joinedMain && !q.trying && !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
-  const workers = small.length ? lightServers(p).filter((s, i) => i === 0 || (shopOpen(s) && !hot(s))).slice(0, small.length) : []
-  if (workers.length) {
-    for (const [i, server] of workers.entries()) {
-      const batch = small.filter((_, j) => j % workers.length === i)
-      const lead = batch[0]!
-      for (const q of batch) testing.add(q.id)
-      once(`test ${lead.id}`, async () => {
-        try { await sift(p, server, batch, true) } finally { for (const q of batch) testing.delete(q.id) }
-      }, (why, n) => { if (n < 6) wait(fresh(lead), why); else stuck(fresh(lead) ?? lead, why, "error") })
+  for (const q of ready) needsRefresh(q)
+  // A quest waiting for its original worker must not stall other workshops.
+  const holding = new Set<string>()
+  const started = new Set<string>()
+  const blocked = landWaits.size && !shopSpare(p)
+  const early = now - began.from < began.ms
+  let restartWait = false
+  const multiReady = ready.filter(q => isMultiRepoQuest(p, tasksOf(q), q))
+  const singleReady = ready.filter(q => !isMultiRepoQuest(p, tasksOf(q), q))
+  const ordinary = singleReady.filter(q => !refreshes.has(q.id))
+  const batches: Kept[][] = [...multiReady.map(q => [q]), ...ordinary.map(q => [q])]
+  const rank = new Map(singleReady.map((q, i) => [q.id, i]))
+  const seen = new Set<string>()
+  for (const q of singleReady) {
+    const batch = refreshes.get(q.id)
+    if (!batch || seen.has(batch.checkpoint.group) || !batch.inside.every(o => refreshes.has(o.id))) continue
+    seen.add(batch.checkpoint.group)
+    const index = batches.findIndex(group => !group[0]!.trying &&
+      group.every(o => (rank.get(o.id) ?? -1) > rank.get(q.id)!))
+    batches.splice(index < 0 ? batches.length : index, 0, batch.inside)
+  }
+  for (const group of batches) {
+    const lead = group[0]!
+    const soloCommits = `${lead.n} ${lead.commit}`
+    const previous = group.length === 1 && lead.trying?.commits === soloCommits ? lead.trying.server : undefined
+    // Give an overdue Angel retry up to two minutes for an owned workshop.
+    const preferOwned = previous && get("server", previous)?.rented && !lead.turn?.with?.length
+      && overdueAngelProof(group, now) && now - (lead.wait?.at ?? now) < 120_000
+      && (early || shopServers(p).some(s => !s.rented))
+    const batch = refreshes.get(lead.id)
+    if (batch && batch.work !== prepared?.work && !blocked && shopServers(p).some(shopOpen)) {
+      if (!prepared && !batch.riders.some(o => testing.has(o.id))) prepareRefresh(batch)
+      for (const q of group) holding.add(q.id)
+      continue
     }
-    return
-  }
-  // Ichor was started again in the middle of a test: the same quests go on with the same version.
-  const going_ = ready.find(q => q.trying)?.trying?.commits
-  const same = going_ === undefined ? [] : ready.filter(q => q.trying?.commits === going_)
-  const group = same.length && same.length === going_!.split("\n").length ? same
-    : ready[0]!.clash || ready[0]!.turn?.with?.length ? [ready[0]!] : ready.filter(q => !q.clash && !q.turn?.with?.length).slice(0, TOGETHER_MOST)
-  // A rental can lose the compiler on each restart before it reports a retryable failure.
-  // Let owned machines finish measuring, then give one existing workshop up to two minutes to open.
-  const lead = group[0]!, previous = lead.trying?.server
-  const preferOwned = previous && get("server", previous)?.rented && !lead.turn?.with?.length
-    && overdueAngelProof(group, now) && now - (lead.wait?.at ?? now) < 120_000
-    && (now - began.from < began.ms || shopServers(p).some(s => !s.rented))
-  const shop = landWaits.size && !shopSpare(p) ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, preferOwned ? "own" : undefined, preferOwned ? undefined : previous)
-  if (!shop) {
-    for (const q of ready) {
-      const holding = preferOwned && q.id === lead.id
-      if (!holding) shopWaits(p, `Test of quest ${q.n}`)
-      wait(q, holding ? { wait: WAIT_SHOP, cause: "room" } : shopWait(p))
+    const shop = blocked ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, preferOwned ? "own" : undefined, preferOwned ? undefined : previous)
+    if (shop) {
+      for (const q of group) started.add(q.id)
+      startBatch(p, group, shop, batch, prepared)
+      continue
     }
-    return
+    if (preferOwned) {
+      holding.add(lead.id)
+      wait(lead, { wait: WAIT_SHOP, cause: "room" })
+    } else if (!blocked && !early) {
+      // With no restart preference left, the same workshops serve every quest.
+      break
+    } else if (!blocked && early && previous && all("server").some(s => s.id === previous && s.on && takes(p, s) && (!s.rented || s.rented.state === "awake"))) {
+      restartWait = true
+    }
   }
-  for (const q of group) {
-    testing.add(q.id)
-    const cur = fresh(q)
-    if (cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
+  const reason: Wait = blocked
+    ? { wait: "A release check goes live first.", cause: "room" }
+    : restartWait
+      ? { wait: WAIT_SHOP, cause: "room" }
+      : shopWait(p)
+  for (const q of ready) if (!started.has(q.id) && !holding.has(q.id)) {
+    shopWaits(p, `Test of quest ${q.n}`)
+    if (!refreshes.has(q.id) || !q.wait) wait(q, reason)
   }
-  // The first of them stands for the group when something goes wrong that is nobody's fault, such as a server that is gone.
-  once(`test ${lead.id}`, async () => {
-    try { await sift(p, shop.server, group) } finally {
+}
+
+function startBatch(p: Project, group: Kept[], shop: Shop, batch?: Refresh, prepared?: Prepared) {
+  const lead = group[0]!
+  const key = `test ${lead.id}`
+  if (busy.has(key)) { shop.leave(); return }
+  once(key, async () => {
+    try {
+      if (!batch) await sift(p, shop.server, group)
+      else if (prepared) await refresh(p, shop.server, batch, prepared)
+    } finally {
       shop.leave()
       for (const q of group) testing.delete(q.id)
     }
-  }, (why, n) => { if (n < 6) wait(fresh(lead), why); else stuck(fresh(lead) ?? lead, why, "error") })
+  }, (why, n) => {
+    if (batch && !stillWaiting(batch)) return
+    if (n < 6) wait(fresh(lead), why)
+    else stuck(fresh(lead) ?? lead, why, "error")
+  })
+  if (!busy.has(key)) { shop.leave(); return }
+  for (const q of group) {
+    testing.add(q.id)
+    const cur = fresh(q)
+    if (!batch && cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
+  }
 }

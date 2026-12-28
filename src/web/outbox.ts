@@ -4,6 +4,7 @@ import type { Kind } from "../kinds.ts"
 import { cut, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL } from "../cite.ts"
 import { hide } from "../secret.ts"
 import type { CiteChange } from "../types.ts"
+import { currentRttMs } from "./rtt.ts"
 
 export type Target = { project?: string; questChat?: string }
 
@@ -40,6 +41,10 @@ export type DraftReply = {
   quest?: string
   who: string
   text: string
+}
+function wireReply(re: DraftReply | undefined) {
+  if (re?.message) return { re: { message: re.message, ...(re.question?.startsWith("rich/") && { version: re.question }) } }
+  return re?.quest ? { re: { quest: re.quest } } : {}
 }
 export type DraftCiteChange = Omit<CiteChange, "commit">
 export type DraftCite = {
@@ -215,7 +220,7 @@ const MAX_SOCKET_BYTES = 256 * 1024
 
 export const HIDDEN_NOTICE = "A key was hidden. Ichor does not keep keys or show them to agents."
 const KEY = "ichor.outbox"
-const RESEND_MS = 10_000
+const resendMs = () => Math.max(10_000, Math.min(30_000, Math.round(currentRttMs() * 6)))
 
 /** 12 hex digits of the time, then 12 random ones. Works without HTTPS. */
 export function makeId(at = Date.now()): string {
@@ -337,17 +342,25 @@ const subscribe = (f: () => void) => (listeners.add(f), () => void listeners.del
 const emit = () => { for (const f of listeners) f() }
 
 function refresh(stored = readStored()) {
-  const seen = new Set(stored.map(m => m.id))
-  // Keep submission order on ties, including when storage recovers between two sends.
-  const prior = volatile.length && stored.length ? new Map(snapshot.map((m, i) => [m.id, i])) : undefined
-  const rank = (m: OutboxItem) => prior?.get(m.id) ?? snapshot.length
-  snapshot = [...stored, ...volatile.filter(m => !seen.has(m.id))].sort((a, b) => a.at - b.at || rank(a) - rank(b))
+  // Storage is append-ordered even when the device clock moves backwards.
+  // Keep memory-only submissions in their previous positions as storage recovers.
+  if (volatile.length && stored.length) {
+    const seen = new Set(stored.map(m => m.id))
+    const prior = new Map(snapshot.map((m, i) => [m.id, i]))
+    const rank = (m: OutboxItem) => prior.get(m.id) ?? snapshot.length
+    snapshot = [...stored, ...volatile.filter(m => !seen.has(m.id))].sort((a, b) => rank(a) - rank(b))
+  } else snapshot = [...stored, ...volatile]
   emit()
 }
 refresh()
 
 export const queuedReply = (person: string | undefined, project: string, message: string) =>
   snapshot.find(item => item.person === person && item.target.project === project && item.re?.message === message && !item.wrong)
+export function watchOutbox(listener: (items: readonly OutboxItem[]) => void) {
+  const read = () => listener(snapshot)
+  read()
+  return subscribe(read)
+}
 export const useOutbox = () => useSyncExternalStore(subscribe, () => snapshot, () => snapshot)
 export const hasVolatile = () => volatile.length > 0 || pending.size > 0
 
@@ -391,19 +404,35 @@ function drain(): void {
   const mine = snapshot.filter(m => m.person === who && !m.wrong)
   if (!mine.length) { setFlight(undefined); clearTimer(); return }
 
-  const next = mine[0]!
-  const now = Date.now()
+  const now = performance.now()
+  const waitMs = resendMs()
   if (inFlight) {
-    if (inFlight.id !== next.id) {
+    if (!mine.some(m => m.id === inFlight!.id)) {
       setFlight(undefined)
     } else {
-      const left = RESEND_MS - (now - inFlight.sentAt)
+      const left = waitMs - (now - inFlight.sentAt)
       if (left > 0) return schedule(left)
     }
   }
 
-  const wait = (retryAt.get(next.id) ?? 0) - now
-  if (wait > 0) return schedule(wait)
+  // Per-chat FIFO: only the first unsent item in each chat may go next, so a backed-off chat
+  // never blocks unrelated chats behind it.
+  const seenChats = new Set<string>()
+  const heads: OutboxItem[] = []
+  for (const m of mine) {
+    if (seenChats.has(m.chat)) continue
+    seenChats.add(m.chat)
+    heads.push(m)
+  }
+
+  let next: OutboxItem | undefined
+  let earliestWait = Infinity
+  for (const candidate of heads) {
+    const wait = (retryAt.get(candidate.id) ?? 0) - now
+    if (wait <= 0) { next = candidate; break }
+    if (wait < earliestWait) earliestWait = wait
+  }
+  if (!next) return schedule(earliestWait)
 
   if (next.re?.question && checkReply) {
     const state = checkReply(next)
@@ -422,13 +451,13 @@ function drain(): void {
     ...(next.target.questChat ? { questChat: next.target.questChat } : {}),
     text: next.text,
     ...(next.media?.length ? { media: next.media } : {}),
-    ...(next.re?.message ? { re: { message: next.re.message } } : next.re?.quest ? { re: { quest: next.re.quest } } : {}),
+    ...wireReply(next.re),
     ...(wireCites?.length ? { cites: wireCites } : {}),
   }
   const ok = sendRaw(payload)
   if (!ok) { setFlight(undefined); clearTimer(); return }
   setFlight({ id: next.id, sentAt: now })
-  schedule(RESEND_MS)
+  schedule(waitMs)
 }
 
 export function onHello(person?: string) {
@@ -458,8 +487,9 @@ export function onRefused(id: string, why: string, again: boolean) {
   if (again) {
     const n = (retries.get(id) ?? 0) + 1
     retries.set(id, n)
-    const delay = Math.min(30_000, 2_000 * 2 ** (n - 1))
-    retryAt.set(id, Date.now() + delay)
+    const jitter = 0.8 + Math.random() * 0.4
+    const delay = Math.round(Math.min(30_000, 2_000 * 2 ** (n - 1)) * jitter)
+    retryAt.set(id, performance.now() + delay)
     drain()
     return
   }
@@ -544,7 +574,7 @@ export function enqueue(input: { person?: string; chat: string; target: (text: s
       ...(target.questChat ? { questChat: target.questChat } : {}),
       text: clean,
       ...(media ? { media } : {}),
-      ...(re?.message ? { re: { message: re.message } } : re?.quest ? { re: { quest: re.quest } } : {}),
+      ...wireReply(re),
       cites: cites.map(toWireCite),
     })
     if (new TextEncoder().encode(wire).byteLength > MAX_SOCKET_BYTES) {

@@ -16,7 +16,7 @@ export type FakeTsMutation = {
   op: "upsert" | "delete"
   collection: string
   id: string
-  source: "transaction" | "delete"
+  source: "transaction" | "delete" | "put"
   atMs: number
   count: number
   tx: number
@@ -79,6 +79,12 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
   const buckets = new Map<string, Map<string, { bytes: Uint8Array; type: string; sha256: string }>>()
   const subscribers = new Set<ReadableStreamDefaultController<Uint8Array>>()
   const enc = new TextEncoder()
+  const versions = new WeakMap<object, string>()
+  let lastVersion = 0
+  function version(data: object) {
+    if (!versions.has(data)) versions.set(data, new Date(lastVersion = Math.max(Date.now(), lastVersion + 1)).toISOString())
+    return versions.get(data)!
+  }
   let lastRev = 0
   let seq = 0
   let txs = 0
@@ -90,7 +96,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
     op: "upsert" | "delete",
     collection: string,
     id: string,
-    source: "transaction" | "delete",
+    source: "transaction" | "delete" | "put",
     tx: number,
   ) => {
     if (!trackingMutations) return
@@ -131,8 +137,29 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
     }
   }
 
-  const pageOf = (name: string, limitRaw: unknown, cursorRaw: unknown) => {
-    const all = [...col(name).entries()]
+  type WireFilter = { op?: string; field?: string; value?: unknown; children?: WireFilter[]; child?: WireFilter }
+  const matchesFilter = (id: string, data: Record<string, unknown>, f: WireFilter | undefined): boolean => {
+    if (!f || !f.op) return true
+    const op = f.op.toLowerCase()
+    if (op === "and") return (f.children ?? []).every(c => matchesFilter(id, data, c))
+    if (op === "or") return (f.children ?? []).some(c => matchesFilter(id, data, c))
+    if (op === "not") return !matchesFilter(id, data, f.child ?? f.children?.[0])
+    const actual = f.field === "id" ? id : f.field ? data[f.field] : undefined
+    switch (op) {
+      case "eq": return actual === f.value
+      case "neq": return actual !== f.value
+      case "gt": return typeof actual === "number" && typeof f.value === "number" && actual > f.value
+      case "gte": return typeof actual === "number" && typeof f.value === "number" && actual >= f.value
+      case "lt": return typeof actual === "number" && typeof f.value === "number" && actual < f.value
+      case "lte": return typeof actual === "number" && typeof f.value === "number" && actual <= f.value
+      case "in": return Array.isArray(f.value) && f.value.includes(actual)
+      case "notin": return Array.isArray(f.value) && !f.value.includes(actual)
+      default: return true
+    }
+  }
+
+  const pageOf = (name: string, limitRaw: unknown, cursorRaw: unknown, where?: WireFilter) => {
+    const all = [...col(name).entries()].filter(([id, data]) => matchesFilter(id, data, where))
     const limit = typeof limitRaw === "number" && Number.isFinite(limitRaw) && limitRaw > 0 ? Math.floor(limitRaw) : 500
     const offset = typeof cursorRaw === "string" && /^\d+$/.test(cursorRaw) ? Number(cursorRaw) : 0
     const slice = all.slice(offset, offset + limit)
@@ -144,7 +171,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
       collection: name,
       data,
       createdAt: nowIso,
-      updatedAt: nowIso,
+      updatedAt: version(data),
     }))
     return {
       items,
@@ -244,14 +271,16 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
         const name = decodeURIComponent(parts[0] ?? "")
 
         if (req.method === "POST" && parts.length === 2 && parts[1] === "query") {
-          const body = await req.json().catch(() => ({})) as { limit?: unknown; cursor?: unknown }
-          return Response.json(pageOf(name, body.limit, body.cursor))
+          const body = await req.json().catch(() => ({})) as { limit?: unknown; cursor?: unknown; where?: WireFilter }
+          return Response.json(pageOf(name, body.limit, body.cursor, body.where))
         }
 
         if (req.method === "GET" && parts.length === 2 && parts[1] === "documents") {
           const limParam = url.searchParams.get("limit")
           const limit = limParam ? Number(limParam) : undefined
-          return Response.json(pageOf(name, limit, url.searchParams.get("cursor")))
+          const whereParam = url.searchParams.get("where")
+          const where = whereParam ? JSON.parse(whereParam) as WireFilter : undefined
+          return Response.json(pageOf(name, limit, url.searchParams.get("cursor"), where))
         }
 
         if (parts.length === 3 && parts[1] === "documents") {
@@ -260,7 +289,19 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
             const data = col(name).get(id)
             if (!data) return Response.json({ error: { code: "not_found", message: "missing" } }, { status: 404 })
             const nowIso = new Date().toISOString()
-            return Response.json({ id, collection: name, data, createdAt: nowIso, updatedAt: nowIso })
+            return Response.json({ id, collection: name, data, createdAt: nowIso, updatedAt: version(data) })
+          }
+          const data = req.method === "PUT" ? await req.json() as Record<string, unknown> : undefined
+          const expected = url.searchParams.get("expectedUpdatedAt")
+          const current = col(name).get(id)
+          if (expected !== null && (!current || expected !== version(current))) {
+            return Response.json({ error: { code: "conflict", message: "revision changed" } }, { status: 412 })
+          }
+          if (data) {
+            col(name).set(id, data)
+            recordMutation("upsert", name, id, "put", 0)
+            broadcast("upsert", name, id, data)
+            return Response.json({ id, collection: name, data, updatedAt: version(data) })
           }
           if (req.method === "DELETE") {
             if (!col(name).delete(id)) {

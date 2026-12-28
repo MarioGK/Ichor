@@ -1,6 +1,9 @@
 /** WebSocket handlers (onOpen, onMessage, onClose) for connected machine agents. */
 import type { ServerWebSocket } from "bun"
+import { downloadRetry, refreshIdleRental } from "./machine-refresh.ts"
 import { machineMetrics } from "./machine-metrics.ts"
+import { firecrawlEnabled } from "../god/firecrawl.ts"
+import { research } from "./research.ts"
 import type { Ran } from "../servers.ts"
 import {
   conns,
@@ -30,6 +33,11 @@ export function onOpen(ws: ServerWebSocket<AgentSocketData>) {
   if (old) {
     conns.delete(server)
     try { old.ws.close(4000, "Replaced by a new connection.") } catch {}
+    for (const o of old.outbound.values()) {
+      if (!o.sentAll) resolvePending(o.id, "never-started")
+    }
+    old.outbound.clear()
+    old.inbound.clear()
   }
   const now = Date.now()
   conns.set(server, {
@@ -67,6 +75,7 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
     const seen = Date.now()
     const metrics = machineMetrics(msg.metrics, conn.lastPing, seen)
     showAgent(server, { seen, metrics })
+    refreshIdleRental(conn, metrics)
     return
   }
 
@@ -78,11 +87,16 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
     conn.version = version
     conn.welcomed = true
     setupAttempts.del(server)
-    conn.updating = false
+    // The old agent may already be draining and will not announce its update
+    // a second time. Close dispatch before waking any command waiters.
+    const target = program().sha
+    const quarantined = msg.bad && typeof msg.bad === "object" && (msg.bad as { sha?: unknown }).sha === target
+    conn.updating = msg.updating === true || (/^[a-f0-9]{64}$/.test(version) && version !== target && !quarantined)
 
     const badWhy = msg.bad && typeof msg.bad === "object" && typeof (msg.bad as { why?: unknown }).why === "string"
       ? (msg.bad as { why: string }).why.slice(0, 300)
       : undefined
+    downloadRetry(conn, target, quarantined ? badWhy : undefined)
     showAgent(server, { connected: true, seen: Date.now(), version, why: badWhy, metrics: undefined })
 
     const runSet = new Set(Array.isArray(msg.running) ? msg.running.filter((x): x is string => typeof x === "string") : [])
@@ -97,7 +111,7 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
       else forget.push(id)
     }
 
-    sendFrame(conn, { t: "welcome", server, version: program().sha, want, forget, rental: watchRental(server) })
+    sendFrame(conn, { t: "welcome", server, version: target, want, forget, rental: watchRental(server), research: firecrawlEnabled() })
 
     for (const [id, p] of [...pending]) {
       if (p.server !== server) continue
@@ -116,11 +130,16 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
       }
     }
 
-    notifyReady(server)
+    if (!conn.updating) notifyReady(server)
     return
   }
 
   if (!conn.welcomed) return
+
+  if (t === "research") {
+    void research(conn, msg)
+    return
+  }
 
   if (t === "updating") {
     conn.updating = true
@@ -130,6 +149,7 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
   if (t === "update.failed") {
     conn.updating = false
     const why = typeof msg.why === "string" ? msg.why.slice(0, 300) : "Agent update failed."
+    downloadRetry(conn, msg.sha, why)
     showAgent(server, { why })
     notifyReady(server)
     return
@@ -175,8 +195,10 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
     sendFrame(conn, { t: "res.ack", id, seq })
     if (inc.got === inc.parts) {
       conn.inbound.delete(id)
+      const raw = inc.chunks.join("")
+      inc.chunks.length = 0
       try {
-        const parsed = JSON.parse(Buffer.from(inc.chunks.join(""), "base64").toString("utf8")) as Partial<Ran>
+        const parsed = JSON.parse(Buffer.from(raw, "base64").toString("utf8")) as Partial<Ran>
         sendFrame(conn, { t: "res.done", id })
         const p = pending.get(id)
         if (p && p.server === server) {
@@ -187,6 +209,7 @@ export function onMessage(ws: ServerWebSocket<AgentSocketData>, data: string | B
           })
         }
       } catch {
+        sendFrame(conn, { t: "res.done", id })
         const p = pending.get(id)
         if (p && p.server === server) {
           resolvePending(id, { ok: false, out: "", err: "Connection closed: unreadable agent response.", lost: true })
@@ -207,4 +230,6 @@ export function onClose(ws: ServerWebSocket<AgentSocketData>) {
   for (const o of conn.outbound.values()) {
     if (!o.sentAll) resolvePending(o.id, "never-started")
   }
+  conn.outbound.clear()
+  conn.inbound.clear()
 }

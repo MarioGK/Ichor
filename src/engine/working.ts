@@ -2,6 +2,7 @@
 import { unsentAnswers } from "../ask.ts"
 import { correctedQuestProofs, fixLine, withCommands, type CommandFix } from "../command-fix.ts"
 import { git } from "../git.ts"
+import { isMultiRepoQuest } from "../repos.ts"
 import { required } from "../proof-scope.ts"
 import { proveKey } from "../proving.ts"
 import { get, taskForQuest, remove, save } from "../store.ts"
@@ -18,10 +19,12 @@ import { describeTried } from "./plan.ts"
 import { restoreReviewTask } from "./review-refinement.ts"
 import { readyTasks } from "./ready-tasks.ts"
 import { taskStep } from "./part.ts"
+import { clearReposTransient, earlyMergeRepos, ensureQuestBranches } from "./quest-repos.ts"
 import { deliver } from "./land.ts"
 import { busy, once } from "../quests.ts"
 
 export async function earlyMerge(p: Project, q: Kept): Promise<"done" | "stop"> {
+  if (isMultiRepoQuest(p, tasksOf(q), q)) return earlyMergeRepos(p, q)
   const movedAt = q.moved?.at
   const B = branchOf(q)
   stepEvent(q, "branch")
@@ -60,7 +63,7 @@ fi`, { B })
 // Only fields written by planning are safe. New worker or recovery metadata
 // must keep the task until its meaning is known.
 const plannedFields = new Set([
-  "id", "quest", "n", "title", "plain", "brief", "role", "optionalMeasurement", "rule",
+  "id", "quest", "n", "repo", "title", "plain", "brief", "role", "optionalMeasurement", "rule",
   "done_means", "prove", "files", "after", "held", "state", "tries",
 ])
 
@@ -123,17 +126,28 @@ export async function working(p: Project, q: Kept) {
     }
   } else if (!hasBegun(q, tasks)) {
     if (q.began === undefined) return
+    const multi = isMultiRepoQuest(p, tasks, q)
     if (q.resetBranch || q.behind?.length) {
       // Nothing is on the quest branch yet: bring it to the newest main before the first task.
       stepEvent(q, "branch")
-      const r = await git(p, `git push -q -f origin "refs/remotes/origin/$MAIN:refs/heads/$B"`, { B: branchOf(q) })
-      if (get("project", p.id)?.archived) return
-      if (!r.ready) return wait(q, gitWait(r.err))
-      if (!r.ok) throw new Error(`The branch of the quest could not be updated: ${r.err}`)
+      if (multi) {
+        if (await ensureQuestBranches(p, q, tasks, { reset: true }) !== "ok") return
+      } else {
+        const r = await git(p, `git push -q -f origin "refs/remotes/origin/$MAIN:refs/heads/$B"`, { B: branchOf(q) })
+        if (get("project", p.id)?.archived) return
+        if (!r.ready) return wait(q, gitWait(r.err))
+        if (!r.ok) throw new Error(`The branch of the quest could not be updated: ${r.err}`)
+      }
       const cleared = move(q, { resetBranch: undefined, behind: undefined, behindStuck: undefined, behindOwner: undefined, behindStopped: undefined, moved: undefined, why: undefined }, ...closeWait(q))
       if (!cleared) return
       q = cleared
+    } else if (multi) {
+      // Ensure quest branches exist on every extra repository referenced by planned tasks.
+      if (await ensureQuestBranches(p, q, tasks) !== "ok") return
     }
+  } else if (isMultiRepoQuest(p, tasks, q)) {
+    // Replan or added repair task can introduce another repository after work began.
+    if (await ensureQuestBranches(p, q, tasks) !== "ok") return
   }
   for (const t of tasks) if (t.state === "running" || (t as KeptTask).workerStart) startTask(q.id, t.id)
   // Main comes in early only for parts that have not begun: they start from it. Where all are being written already it would only make them
@@ -159,7 +173,8 @@ export async function working(p: Project, q: Kept) {
     if (curQ.reviewOnly) return void deliver(p, curQ)
     const last = curQ.events?.at(-1)
     const joinEv: Event[] = last?.what === "step" && last.step === "join" && last.n === undefined ? [] : [{ what: "step", step: "join" }]
-    return void move(q, { state: "judging", reviewAddition: undefined, judge: undefined, short: undefined, commit: undefined, smallChecked: undefined, provedCommit: undefined, tries: 0, why: undefined }, ...closeWait(curQ), ...joinEv)
+    const repos = clearReposTransient(curQ.repos, ["commit", "provedCommit", "smallChecked"])
+    return void move(q, { state: "judging", reviewAddition: undefined, judge: undefined, short: undefined, commit: undefined, smallChecked: undefined, provedCommit: undefined, ...(repos && { repos }), tries: 0, why: undefined }, ...closeWait(curQ), ...joinEv)
   }
   const failed = now.filter(t => t.state === "stuck")
   const nowDone = (n: number) => now.find(t => t.n === n)?.state === "done"

@@ -3,6 +3,7 @@
  * same wish once, and how a quest gets better by new words instead of getting a twin.
  */
 import type { QuestDecision } from "./quest-decision.ts"
+import { joinedAddition } from "./engine/retry-preview.ts"
 import { happened } from "./engine/record.ts"
 import { planNeeds } from "./engine/plan-release.ts"
 import type { Kept } from "./engine/kept.ts"
@@ -180,9 +181,9 @@ export function apart(from: Quest) {
   if (from.joined === undefined) return
   const into = all("quest").find(q => q.project === from.project && q.n === from.joined)
   if (into) {
-    const mine = into.better?.find(b => b.from === from.id)
+    const mine = joinedAddition(from, into)
     const joinedFrom = [...new Set([...(into.joinedFrom ?? []), from.id])]
-    if (mine && stage(into) !== "live") {
+    if (mine) {
       const better = into.better!.filter(b => b !== mine)
       save("quest", { ...into, better, goal: whole(into.wish ?? into.goal, better), words: into.words?.filter(w => w !== mine.words), joinedFrom })
     } else if (!into.joinedFrom?.includes(from.id)) {
@@ -211,5 +212,5 @@ export const postNear = (p: Project, h: Held, why = "") => {
   const named = !near || new RegExp(`(?<!\\d)${h.near}(?!\\d)`).test(h.goal)
   const chain = h.chain ? get("quest", h.chain) : undefined
   const campaign = chain && chain.project === p.id ? joinCampaign(p, chain) : undefined
-  return post(p, { priority: h.priority, priorityReason: h.priorityReason, title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near && canCopyQuest(near) ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, by: h.by, hero: h.hero, notes: h.notes, ...(h.small && { small: true }), ...(h.wished !== undefined && { wished: h.wished }), ...(campaign && { campaign }) })
+  return post(p, { priority: h.priority, priorityReason: h.priorityReason, title: h.title, goal: named && !why ? h.goal : `${h.goal}\n\nNear to quest ${h.near}${near && canCopyQuest(near) ? ` ("${near.title}")` : ""}, and something else${why ? `: ${why}` : ""}. Leave to that quest what it does.`, words: h.words, media: h.media, by: h.by, hero: h.hero, notes: h.notes, sourceItems: h.sourceItems, ...(h.small && { small: true }), ...(h.wished !== undefined && { wished: h.wished }), ...(campaign && { campaign }) })
 }

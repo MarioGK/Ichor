@@ -89,12 +89,13 @@ await scenario("to-do: wish of three parts with one quest, delta prompt, timed w
   need(p2.includes(`[${todosMod.todoTag(tTimed.id)}] Ship the schedule digest`) && p2.includes(`[${todosMod.todoTag(tLater.id)}] Review the footer copy`),
     `Turn 2 prompt must show both to-dos with tags:\n${p2}`)
 
-  // Turn 3: later turn without changes does NOT repeat them.
+  // Turn 3: unchanged requests stay visible without being called changes.
   const m3 = god.wish(p, { text: "Anything else?", by: owner.id, at: fakeNow + 2_000 })
   await c.waitUntil("turn 3 done", () => c.store.get("message", m3.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
   const p3 = godPrompts[2]!
-  need(!p3.includes("To-do changes:") && !p3.includes(todosMod.todoTag(tTimed.id)) && !p3.includes(todosMod.todoTag(tLater.id)) && !p3.includes("Ship the schedule digest") && !p3.includes("Review the footer copy"),
-    `Turn 3 without to-do changes must not repeat open to-dos:\n${p3}`)
+  need(!p3.includes("To-do changes:") && p3.includes(`Still open: [${todosMod.todoTag(tTimed.id)}] Ship the schedule digest`)
+    && p3.includes(`Still open: [${todosMod.todoTag(tLater.id)}] Review the footer copy`),
+    `Turn 3 must review both open requests:\n${p3}`)
 
   // Advance controlled clock past 14:00 -> tTimed wakes and becomes quest 2!
   fakeNow += 3 * HOUR

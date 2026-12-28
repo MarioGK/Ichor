@@ -1,10 +1,10 @@
 /**
- * Lazy quest-local Release Goal card and 7-day outcome view.
+ * Lazy quest-local Release Goal card and 7-day comparison view.
  * Loaded on demand by src/web/game/quest.tsx so first-page weight stays small.
  * Uses only component-local React state (never shared store or persistent storage).
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
-import { approvedMetrics, type GoalView } from "../../release-metrics.ts"
+import type { GoalSample, GoalView } from "../../release-metrics.ts"
 import { injectStyleOnce } from "../style-once.ts"
 import { Button, Field, Glyph, Plate, Skeleton, Tag } from "./kit.tsx"
 import type { Tone } from "./types.ts"
@@ -14,19 +14,23 @@ injectStyleOnce("release-goal", css)
 
 const MAX_TIMEOUT_MS = 2_147_483_647
 
-export type GoalVerdict =
-  | "improved"
-  | "worse"
-  | "missing"
-  | "low-sample"
-  | "inconclusive"
-  | "unavailable"
+export type GoalVerdict = GoalView["verdict"]
 
-export type GoalLifecycleState = "waiting" | "scheduled" | "done" | "unavailable"
+const GOAL_VERDICTS: ReadonlySet<GoalVerdict> = new Set<GoalVerdict>([
+  "waiting",
+  "scheduled",
+  "improved",
+  "worse",
+  "inconclusive",
+  "missing",
+  "low-sample",
+  "unavailable",
+])
 
 export type ReleaseGoalOption = {
   id: string
   label: string
+  unit: "ms"
 }
 
 export type ReleaseGoalResponse = {
@@ -35,11 +39,7 @@ export type ReleaseGoalResponse = {
   canAttach: boolean
 }
 
-export type NormalizedWindow = {
-  from: number
-  to: number
-  value: number | null
-  count: number
+export type ResolvedGoalSample = GoalSample & {
   unit: string
 }
 
@@ -47,15 +47,11 @@ export type NormalizedGoal = {
   metric: string
   label: string
   unit: string
-  direction?: "lower" | "higher"
-  state: GoalLifecycleState
+  verdict: GoalVerdict
+  deliveredAt?: number
   dueAt?: number
-  evaluatedAt?: number
-  minSamples?: number
-  baseline: NormalizedWindow | null
-  outcome: NormalizedWindow | null
-  verdict?: GoalVerdict
-  reason?: string
+  baseline?: ResolvedGoalSample
+  outcome?: ResolvedGoalSample
 }
 
 export type ReleaseGoalProps = {
@@ -63,12 +59,12 @@ export type ReleaseGoalProps = {
   workspaceId?: string
   userId?: string
   role?: string
-  sessionKey?: string | number
+  reconnectKey?: number
   canRead: boolean
   questState?: string
   deliveredAt?: number
   connected: boolean
-  /** Deterministic timestamp override (tests/fixtures). Omit to use real clock. */
+  /** Controllable current-time input for refresh scheduling (distinct from frozen completion clock). */
   now?: number
 }
 
@@ -120,52 +116,116 @@ const UTC_DAY_MONTH = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
 })
 
-export function readGoalView(goal: GoalView): NormalizedGoal {
-  const metric = approvedMetrics.find(m => m.id === goal.metric)
-  if (!metric) {
-    return { metric: goal.metric, label: "Unknown metric", unit: "", state: "unavailable",
-      baseline: null, outcome: null, verdict: "unavailable" }
-  }
-  const readWindow = (w: GoalView["baseline"]): NormalizedWindow | null =>
-    w ? { from: w.from, to: w.to, value: w.value, count: w.n, unit: metric.unit } : null
-  const { verdict } = goal
-  const pending = verdict === "waiting" || verdict === "scheduled"
-  return {
-    metric: goal.metric,
-    label: metric.label,
-    unit: metric.unit,
-    direction: metric.direction,
-    state: pending || verdict === "unavailable" ? verdict : "done",
-    dueAt: goal.dueAt,
-    minSamples: metric.minimum,
-    baseline: readWindow(goal.baseline),
-    outcome: readWindow(goal.outcome),
-    verdict: pending ? undefined : verdict,
-  }
-}
-
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function isGoalVerdict(value: unknown): value is GoalVerdict {
+  return typeof value === "string" && GOAL_VERDICTS.has(value as GoalVerdict)
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value)
+}
+
+function parseGoalSample(raw: unknown): GoalSample | undefined {
+  if (!isPlainRecord(raw)) return undefined
+  const { value, n, from, to } = raw
+  if (value !== null && !isFiniteNumber(value)) return undefined
+  if (!isFiniteNumber(n) || !Number.isInteger(n) || n < 0) return undefined
+  if (!isFiniteNumber(from) || !isFiniteNumber(to)) return undefined
+  return { value, n, from, to }
+}
+
+function parseGoalView(raw: unknown): GoalView | null {
+  if (!isPlainRecord(raw)) return null
+  if (typeof raw.metric !== "string" || !raw.metric.trim()) return null
+  if (!isGoalVerdict(raw.verdict)) return null
+
+  const goal: GoalView = {
+    metric: raw.metric.trim(),
+    verdict: raw.verdict,
+  }
+
+  if (raw.deliveredAt !== undefined) {
+    if (!isFiniteNumber(raw.deliveredAt)) return null
+    goal.deliveredAt = raw.deliveredAt
+  }
+  if (raw.dueAt !== undefined) {
+    if (!isFiniteNumber(raw.dueAt)) return null
+    goal.dueAt = raw.dueAt
+  }
+  if (raw.baseline !== undefined) {
+    const baseline = parseGoalSample(raw.baseline)
+    if (!baseline) return null
+    goal.baseline = baseline
+  }
+  if (raw.outcome !== undefined) {
+    const outcome = parseGoalSample(raw.outcome)
+    if (!outcome) return null
+    goal.outcome = outcome
+  }
+
+  return goal
 }
 
 function parseResponse(raw: unknown): ReleaseGoalResponse | null {
   if (!isPlainRecord(raw)) return null
   if (!Array.isArray(raw.options) || typeof raw.canAttach !== "boolean") return null
+
   const options: ReleaseGoalOption[] = []
   for (const item of raw.options) {
     if (!isPlainRecord(item) || typeof item.id !== "string" || typeof item.label !== "string") {
       return null
     }
+    if (item.unit !== "ms") return null
     const id = item.id.trim()
     const label = item.label.trim()
     if (!id || !label) continue
-    options.push({ id, label })
+    options.push({ id, label, unit: "ms" })
   }
-  if (raw.goal !== null && !isPlainRecord(raw.goal)) return null
+
+  if (raw.goal === null) {
+    return { options, goal: null, canAttach: raw.canAttach }
+  }
+
+  const goal = parseGoalView(raw.goal)
+  if (!goal) return null
+
+  return { options, goal, canAttach: raw.canAttach }
+}
+
+/**
+ * Reconciles server `GoalView` and `GoalSample` with approved option metadata.
+ * Resolves label and unit only from matching approved options and never derives
+ * verdicts from dates, invents counts, or treats zero values as missing.
+ */
+export function readGoalView(
+  goal: GoalView,
+  options: readonly ReleaseGoalOption[],
+): NormalizedGoal {
+  const matched = options.find(o => o.id === goal.metric)
+  if (!matched) return { metric: goal.metric, label: "Unknown metric", unit: "", verdict: "unavailable" }
+  const unit = matched.unit
+  const resolveSample = (sample: GoalSample | undefined): ResolvedGoalSample | undefined => {
+    if (!sample) return undefined
+    return {
+      value: sample.value,
+      n: sample.n,
+      from: sample.from,
+      to: sample.to,
+      unit,
+    }
+  }
   return {
-    options,
-    goal: raw.goal as GoalView | null,
-    canAttach: raw.canAttach,
+    metric: goal.metric,
+    label: matched.label,
+    unit,
+    verdict: goal.verdict,
+    deliveredAt: goal.deliveredAt,
+    dueAt: goal.dueAt,
+    baseline: resolveSample(goal.baseline),
+    outcome: resolveSample(goal.outcome),
   }
 }
 
@@ -195,10 +255,10 @@ export function formatMetricValue(value: number | null, unit: string): string {
   return `${num} ${trimmed}`
 }
 
-export function formatSampleCount(count: number): string {
-  if (!Number.isFinite(count) || count < 0) return "Sample count unavailable"
-  const n = Math.round(count)
-  return n === 1 ? "1 sample" : `${n} samples`
+export function formatSampleCount(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return "Sample count unavailable"
+  const count = Math.round(n)
+  return count === 1 ? "1 sample" : `${count} samples`
 }
 
 export function verdictMeta(verdict: GoalVerdict): {
@@ -208,79 +268,72 @@ export function verdictMeta(verdict: GoalVerdict): {
   summary: string
 } {
   switch (verdict) {
+    case "waiting":
+      return {
+        label: "Waiting",
+        tone: "calm",
+        shape: "dot",
+        summary: "Waiting for delivery. The 7-day check starts after this quest goes live.",
+      }
+    case "scheduled":
+      return {
+        label: "Scheduled",
+        tone: "wait",
+        shape: "dot",
+        summary: "Check scheduled after delivery. It compares the 7 days before delivery with the 7 days after.",
+      }
     case "improved":
       return {
         label: "Improved",
         tone: "done",
         shape: "check",
-        summary: "Values moved in the better direction after delivery compared with the earlier window. Other changes may also affect this metric.",
+        summary: "The following week was faster than the week before delivery. Other changes may also affect this metric.",
       }
     case "worse":
       return {
         label: "Worse",
         tone: "bad",
         shape: "repair",
-        summary: "Values moved in the worse direction after delivery compared with the earlier window. Other changes may also affect this metric.",
-      }
-    case "missing":
-      return {
-        label: "Missing data",
-        tone: "calm",
-        shape: "dot",
-        summary: "Data was missing for one or both comparison windows, so this check cannot tell which way the metric moved.",
-      }
-    case "low-sample":
-      return {
-        label: "Low sample",
-        tone: "wait",
-        shape: "dot",
-        summary: "Too few samples were recorded to read this comparison reliably. Wait for more data before drawing conclusions.",
+        summary: "The following week was slower than the week before delivery. Other changes may also affect this metric.",
       }
     case "inconclusive":
       return {
         label: "Inconclusive",
         tone: "calm",
         shape: "dot",
-        summary: "The change between the two windows is too small or mixed to call better or worse. Other changes may also affect this metric.",
+        summary: "The two weekly ranges overlap, so this comparison is inconclusive. Other changes may also affect this metric.",
+      }
+    case "missing":
+      return {
+        label: "Missing data",
+        tone: "calm",
+        shape: "dot",
+        summary: "Data was missing for one or both comparison weeks, so this check cannot tell which way the metric moved.",
+      }
+    case "low-sample":
+      return {
+        label: "Low sample",
+        tone: "wait",
+        shape: "dot",
+        summary: "Too few samples were recorded. At least 7 samples are needed in each week.",
       }
     case "unavailable":
       return {
         label: "Unavailable",
         tone: "wait",
         shape: "dot",
-        summary: "This metric could not be read for the comparison window.",
+        summary: "This metric is unavailable for comparison right now.",
       }
   }
 }
 
-function statusTagForGoal(goal: NormalizedGoal): {
-  label: string
-  tone: Tone
-  shape: "check" | "repair" | "dot"
-} {
-  if (goal.verdict) {
-    const meta = verdictMeta(goal.verdict)
-    return { label: meta.label, tone: meta.tone, shape: meta.shape }
-  }
-  switch (goal.state) {
-    case "waiting":
-      return { label: "Waiting", tone: "calm", shape: "dot" }
-    case "scheduled":
-      return { label: "Scheduled", tone: "wait", shape: "dot" }
-    case "done":
-      return { label: "Checked", tone: "calm", shape: "dot" }
-    case "unavailable":
-      return { label: "Unavailable", tone: "wait", shape: "dot" }
-  }
-}
-
-function ReleaseGoalWindow({ title, window }: { title: string; window: NormalizedWindow }) {
+function ReleaseGoalWindow({ title, sample }: { title: string; sample: ResolvedGoalSample }) {
   return (
     <div className="rg-window">
       <p className="rg-window-head">{title}</p>
-      <p className="rg-window-val">{formatMetricValue(window.value, window.unit)}</p>
-      <p className="rg-window-sub">{formatWindowRange(window.from, window.to)}</p>
-      <p className="rg-window-sub gk-num">{formatSampleCount(window.count)}</p>
+      <p className="rg-window-val">{formatMetricValue(sample.value, sample.unit)}</p>
+      <p className="rg-window-sub">{formatWindowRange(sample.from, sample.to)}</p>
+      <p className="rg-window-sub gk-num">{formatSampleCount(sample.n)}</p>
     </div>
   )
 }
@@ -292,7 +345,6 @@ function buildIdentityKey(props: ReleaseGoalProps): string {
     props.questId,
     props.userId ?? "",
     props.role ?? "",
-    props.sessionKey ?? "",
   ].join(":")
 }
 
@@ -311,7 +363,7 @@ export function ReleaseGoalView({
 
   if (state.status === "loading" && !state.goal && !state.canAttach) {
     return (
-      <Plate as="section" tone="calm" cut="sm" className="rg-card" data-release-goal="" data-status="loading" role="status" aria-label="Release goal">
+      <Plate as="section" tone="calm" cut="sm" className="rg-card" data-release-goal="" data-state="loading" role="status" aria-label="Release goal">
         <div className="rg-head">
           <p className="rg-kicker">Release goal</p>
         </div>
@@ -322,7 +374,7 @@ export function ReleaseGoalView({
 
   if (state.status === "error" && !state.goal && !state.canAttach) {
     return (
-      <Plate as="section" tone="calm" cut="sm" className="rg-card" data-release-goal="" data-status="error" aria-label="Release goal">
+      <Plate as="section" tone="calm" cut="sm" className="rg-card" data-release-goal="" data-state="error" aria-label="Release goal">
         <div className="rg-head">
           <p className="rg-kicker">Release goal</p>
           <Tag tone="wait" size="sm" shape="dot">Unavailable</Tag>
@@ -344,33 +396,32 @@ export function ReleaseGoalView({
     const validSelection = draftMetric && options.some(o => o.id === draftMetric)
     const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
       e.preventDefault()
-      if (!hasChoices || !validSelection || submitting) return
+      if (!hasChoices || !validSelection || submitting || !connected) return
       onAttach()
     }
 
     return (
-      <Plate as="section" tone="calm" cut="sm" className="rg-card" data-release-goal="" data-status="attach" aria-label="Release goal">
+      <Plate as="section" tone="calm" cut="sm" className="rg-card" data-release-goal="" data-state="attach" aria-label="Release goal">
         <div className="rg-head">
           <p className="rg-kicker">Release goal</p>
           <Tag tone="calm" size="sm" shape="dot">Optional</Tag>
         </div>
         {hasChoices ? (
           <form className="rg-form" onSubmit={handleSubmit}>
-            <p className="rg-copy">Pick one approved metric to compare after delivery with the window before delivery.</p>
-            <Field label="Approved metric" error={submitError}>
-              <select
-                className="rg-select"
-                name="metric"
-                value={validSelection ? draftMetric : ""}
-                disabled={submitting}
-                onChange={e => onSelectMetric(e.currentTarget.value)}
-              >
-                <option value="">Choose a metric</option>
-                {options.map(option => (
-                  <option key={option.id} value={option.id}>{option.label}</option>
-                ))}
-              </select>
-            </Field>
+            <p className="rg-copy">Pick one approved metric to compare the week before delivery with the week after.</p>
+            {options.map(option => (
+              <Field key={option.id} className="rg-choice" label={option.label}
+                error={draftMetric === option.id ? submitError : undefined}>
+                <input
+                  type="checkbox"
+                  name="metric"
+                  value={option.id}
+                  checked={draftMetric === option.id}
+                  disabled={submitting}
+                  onChange={e => onSelectMetric(e.currentTarget.checked ? option.id : "")}
+                />
+              </Field>
+            ))}
             <div className="rg-actions">
               <Button
                 type="submit"
@@ -386,12 +437,14 @@ export function ReleaseGoalView({
           </form>
         ) : (
           <p className="rg-copy">
-            No approved metrics are available for this workspace yet. Add a metric to the approved catalog before attaching a release goal.
+            No approved metrics are available for this workspace yet.
           </p>
         )}
         {loadError && (
           <div className="rg-refresh-row">
-            <p className="rg-refresh-msg" role="alert">{loadError}</p>
+            <p className="rg-refresh-msg" role="alert">
+              <Glyph name="info" size={14} /> {loadError}
+            </p>
             <Button kind="quiet" size="sm" onClick={onRetry}>Retry</Button>
           </div>
         )}
@@ -399,70 +452,49 @@ export function ReleaseGoalView({
     )
   }
 
-  const tag = statusTagForGoal(goal)
-  const vMeta = goal.verdict ? verdictMeta(goal.verdict) : undefined
+  const meta = verdictMeta(goal.verdict)
   const showCompare = !!(goal.baseline || goal.outcome)
-  const lowSampleNote = goal.verdict === "low-sample" && typeof goal.minSamples === "number"
-    ? `At least ${formatSampleCount(goal.minSamples)} are needed in each window.`
-    : undefined
+  const scheduledLine = goal.verdict === "scheduled" && typeof goal.dueAt === "number"
+    ? `Check scheduled for ${formatGoalDate(goal.dueAt)}. It compares the 7 days before delivery with the 7 days after.`
+    : meta.summary
 
   return (
     <Plate
       as="section"
-      tone={tag.tone}
+      tone={meta.tone}
       cut="sm"
       className="rg-card"
       data-release-goal=""
-      data-state={goal.state}
-      data-verdict={goal.verdict ?? undefined}
+      data-state={goal.verdict}
+      data-verdict={goal.verdict}
       aria-label="Release goal"
     >
       <div className="rg-head">
         <div className="rg-title-wrap">
           <p className="rg-kicker">Release goal</p>
         </div>
-        <Tag tone={tag.tone} size="sm" shape={tag.shape}>{tag.label}</Tag>
+        <Tag tone={meta.tone} size="sm" shape={meta.shape}>{meta.label}</Tag>
       </div>
 
       <h3 className="rg-metric">{goal.label}</h3>
 
-      {goal.state === "waiting" && (
-        <p className="rg-copy">
-          Waiting for delivery. The 7-day check starts after this quest goes live.
-        </p>
-      )}
+      <p className="rg-copy">{scheduledLine}</p>
 
-      {goal.state === "scheduled" && (
-        <p className="rg-copy">
-          {typeof goal.dueAt === "number"
-            ? `Check scheduled for ${formatGoalDate(goal.dueAt)}. It compares the window before delivery with the 7 days after.`
-            : "Check scheduled after delivery. It compares the window before delivery with the 7 days after."}
-        </p>
-      )}
-
-      {goal.state === "unavailable" && !vMeta && (
-        <p className="rg-copy">This metric is currently unavailable for comparison.</p>
-      )}
-
-      {vMeta && <p className="rg-copy">{vMeta.summary}</p>}
-      {lowSampleNote && <p className="rg-note">{lowSampleNote}</p>}
-      {goal.reason && <p className="rg-note">{goal.reason}</p>}
-
-      {(typeof goal.dueAt === "number" || typeof goal.evaluatedAt === "number") && (
+      {(typeof goal.deliveredAt === "number" || typeof goal.dueAt === "number") && (
         <p className="rg-meta">
+          {typeof goal.deliveredAt === "number" && (
+            <span><span className="rg-meta-label">Delivered </span><span className="gk-num">{formatGoalDate(goal.deliveredAt)}</span></span>
+          )}
           {typeof goal.dueAt === "number" && (
             <span><span className="rg-meta-label">Due </span><span className="gk-num">{formatGoalDate(goal.dueAt)}</span></span>
-          )}
-          {typeof goal.evaluatedAt === "number" && (
-            <span><span className="rg-meta-label">Checked </span><span className="gk-num">{formatGoalDate(goal.evaluatedAt)}</span></span>
           )}
         </p>
       )}
 
       {showCompare && (
         <div className="rg-compare">
-          {goal.baseline && <ReleaseGoalWindow title="Before release" window={goal.baseline} />}
-          {goal.outcome && <ReleaseGoalWindow title="After release" window={goal.outcome} />}
+          {goal.baseline && <ReleaseGoalWindow title="Before delivery" sample={goal.baseline} />}
+          {goal.outcome && <ReleaseGoalWindow title="After delivery" sample={goal.outcome} />}
         </div>
       )}
 
@@ -479,14 +511,23 @@ export function ReleaseGoalView({
 }
 
 export function ReleaseGoal(props: ReleaseGoalProps) {
-  const { questId, canRead, questState, deliveredAt, connected, now: overrideNow } = props
+  const {
+    questId,
+    canRead,
+    questState,
+    deliveredAt,
+    connected,
+    reconnectKey = 0,
+    now: overrideNow,
+  } = props
   const identityKey = buildIdentityKey(props)
-  const revalidateKey = `${questState ?? ""}:${deliveredAt ?? ""}:${connected ? 1 : 0}`
+  const revalidateKey = `${questState ?? ""}:${deliveredAt ?? ""}:${connected ? 1 : 0}:${reconnectKey}`
 
   const [store, setStore] = useState<KeyedState>(EMPTY_KEYED_STATE)
   const [retryTick, setRetryTick] = useState(0)
 
   const activeKeyRef = useRef(identityKey)
+  const storeRef = useRef(store)
   const reqSeqRef = useRef(0)
   const postSeqRef = useRef(0)
   const getAbortRef = useRef<AbortController | null>(null)
@@ -495,6 +536,7 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
   const dueTriggeredRef = useRef<string | null>(null)
 
   activeKeyRef.current = identityKey
+  storeRef.current = store
 
   // Synchronously hide private state from any prior identity or lost access.
   const viewState: ReleaseGoalViewState = canRead && store.key === identityKey ? store : EMPTY_VIEW_STATE
@@ -520,7 +562,7 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
     }
   }, [identityKey])
 
-  // Fetch on mount and revalidate when delivery, connection, or explicit retry changes.
+  // Fetch on mount and revalidate when delivery, connection, reconnectKey, or explicit retry changes.
   useEffect(() => {
     if (!canRead || !questId) return
     const key = identityKey
@@ -580,7 +622,7 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
           })
           return
         }
-        const nextGoal = parsed.goal ? readGoalView(parsed.goal) : null
+        const nextGoal = parsed.goal ? readGoalView(parsed.goal, parsed.options) : null
         setStore(prev => {
           if (prev.key !== key || prev.status === "denied") return prev
           const keepDraft = !nextGoal && parsed!.options.some(o => o.id === prev.draftMetric)
@@ -618,8 +660,9 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
     }
   }, [canRead, identityKey, questId, revalidateKey, retryTick])
 
-  // Revalidate once when a scheduled goal reaches its due time.
-  const scheduledDueAt = viewState.goal?.state === "scheduled" ? viewState.goal.dueAt : undefined
+  // Revalidate once when a scheduled goal reaches its due time, using the controllable clock.
+  // Never derives or displays a verdict locally before the server responds.
+  const scheduledDueAt = viewState.goal?.verdict === "scheduled" ? viewState.goal.dueAt : undefined
   useEffect(() => {
     if (!canRead || typeof scheduledDueAt !== "number" || !Number.isFinite(scheduledDueAt)) return
     const marker = `${identityKey}:${scheduledDueAt}`
@@ -635,16 +678,24 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
 
     if (overrideNow !== undefined) return
 
-    const delay = Math.min(Math.max(remaining, 100), MAX_TIMEOUT_MS)
-    const timer = setTimeout(() => {
-      if (activeKeyRef.current !== identityKey) return
-      if (Date.now() >= scheduledDueAt) {
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const schedule = () => {
+      if (cancelled || activeKeyRef.current !== identityKey) return
+      const left = scheduledDueAt - Date.now()
+      if (left <= 0) {
         if (dueTriggeredRef.current === marker) return
         dueTriggeredRef.current = marker
+        setRetryTick(n => n + 1)
+        return
       }
-      setRetryTick(n => n + 1)
-    }, delay)
-    return () => clearTimeout(timer)
+      timer = setTimeout(schedule, Math.min(Math.max(left, 100), MAX_TIMEOUT_MS))
+    }
+    schedule()
+    return () => {
+      cancelled = true
+      if (timer !== undefined) clearTimeout(timer)
+    }
   }, [canRead, identityKey, overrideNow, scheduledDueAt])
 
   const handleSelectMetric = useCallback((metric: string) => {
@@ -663,7 +714,8 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
   const handleAttach = useCallback(() => {
     if (!canRead || !questId || submittingRef.current) return
     const key = activeKeyRef.current
-    const current = store.key === key ? store : EMPTY_VIEW_STATE
+    const prevStore = storeRef.current
+    const current = prevStore.key === key ? prevStore : EMPTY_VIEW_STATE
     const metric = current.draftMetric
     if (!metric || !current.options.some(o => o.id === metric)) return
 
@@ -718,6 +770,10 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
             if (prev.key !== key || prev.status === "denied") return prev
             return { ...prev, submitting: false, submitError: message }
           })
+          // On conflict, refresh so the already-attached goal replaces the form.
+          if (res.status === 409) {
+            setRetryTick(n => n + 1)
+          }
           return
         }
         let parsed: ReleaseGoalResponse | null = null
@@ -740,7 +796,7 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
           })
           return
         }
-        const nextGoal = parsed.goal ? readGoalView(parsed.goal) : null
+        const nextGoal = parsed.goal ? readGoalView(parsed.goal, parsed.options) : null
         // Abort any GET that may have started while this POST was in flight.
         getAbortRef.current?.abort()
         reqSeqRef.current += 1
@@ -774,7 +830,7 @@ export function ReleaseGoal(props: ReleaseGoalProps) {
           }
         })
       })
-  }, [canRead, questId, store])
+  }, [canRead, questId])
 
   if (!canRead) return null
 
