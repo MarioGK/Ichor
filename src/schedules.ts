@@ -30,7 +30,8 @@ const CARE_KIND: Record<"memory" | "learn", "tidy" | "improve"> = {
 
 /** Replaceable in unit tests so tests never start real models or touch real T3 threads. */
 export const scheduleHooks = {
-  begin: (p: Project, kind: "tidy" | "improve", opts?: { at?: number } & Partial<Launch>) => care.begin(p, kind, opts),
+  begin: (p: Project, kind: "tidy" | "improve", opts?: { at?: number } & Partial<Launch>, previous?: Routine) =>
+    care.begin(p, kind, opts, { previous }),
   clearThreads: (r: Routine, paused?: () => boolean) => threads.clearThreads(r, { paused }),
 }
 
@@ -306,14 +307,15 @@ async function stepCareWorkspace(id: "memory" | "learn", launch: Launch, project
   const p = get("project", projectId)
   if (schedulesStopping || !p || p.archived || (!manual && !byItself(p))) return
   const sched = get("schedule", id)
+  let previous = recovery
   if (!recovery) {
     if (!sched?.on || sched.slot !== slot) return
     const st = slotStatus(p.id, kind, slot)
     if (st !== "pending" && st !== "retry") return
     // A failed manual run can also satisfy this slot. Absence of a pin is itself a snapshot.
-    const prior = st === "retry" && all("routine").find(r => r.project === p.id && r.kind === kind
+    if (st === "retry") previous = all("routine").find(r => r.project === p.id && r.kind === kind
       && r.state === "failed" && (r.slot ?? r.at) >= slot)
-    launch = { ...launch, routineModel: prior ? prior.routineModel : sched.model }
+    launch = { ...launch, routineModel: previous ? previous.routineModel : sched.model }
   } else if (recovery.routineLaunch || (recovery.run && !recovery.run.ended)) {
     await care.resumeInterrupted(recovery)
     return
@@ -333,7 +335,7 @@ async function stepCareWorkspace(id: "memory" | "learn", launch: Launch, project
     return
   }
 
-  const wait = care.placementWait(p, launch.routineModel)
+  const wait = care.placementWait(p, launch.routineModel, { previous })
   if (wait) {
     setWait(id, p.id, now, wait)
     return
@@ -349,11 +351,11 @@ async function stepCareWorkspace(id: "memory" | "learn", launch: Launch, project
     return { ...s, places }
   })
 
-  await beginCare(id, p, launch, now).done
+  await beginCare(id, p, launch, now, previous).done
 }
 
-function beginCare(id: "memory" | "learn", p: Project, launch: Launch, now: number) {
-  const { routine, done } = scheduleHooks.begin(p, CARE_KIND[id], { at: now, ...launch })
+function beginCare(id: "memory" | "learn", p: Project, launch: Launch, now: number, previous?: Routine) {
+  const { routine, done } = scheduleHooks.begin(p, CARE_KIND[id], { at: now, ...launch }, previous)
   return { routine, done: finishCare(id, routine, done, launch, now) }
 }
 

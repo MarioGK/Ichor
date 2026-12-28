@@ -17,7 +17,7 @@ if (ts) {
   writeFileSync(home + "/models.json", JSON.stringify({ v: 1, servers: ["worker", "disabled"].map(id => ({
     id, at: Date.now(), ok: true, more: 0, providers: [{
       id: "opencode", driver: "opencode", canRun: id === "worker", more: 0,
-      models: [{ id: flash.slice("opencode/".length), key: flash, name: "Flash", maker: "DeepSeek", levels: [], favorite: false }],
+      models: [{ id: flash.slice("opencode/".length), key: flash, name: "Flash", maker: "DeepSeek", levels: ["high"], optionId: "variant", favorite: false }],
     }],
   })) }))
   const seed = Bun.spawn([process.execPath, import.meta.path, "--accept", home], {
@@ -28,10 +28,13 @@ if (ts) {
 
 const { all, get, save, openStore, settled, remove } = await import("../../src/store.ts")
 await openStore()
-const { care, careTransport } = await import("../../src/care.ts")
+const { care, careTransport, begin, ownServer } = await import("../../src/care.ts")
 const { orders } = await import("../../src/orders/schedule.ts")
 const { runNow, look, scheduleHooks, setSchedule } = await import("../../src/schedules.ts")
 const { wanting } = await import("../../src/servers.ts")
+const { overloaded } = await import("../../src/model-capacity.ts")
+const { spent, clearLimits } = await import("../../src/models.ts")
+const { WorkerStartUnknown, SendCancelled } = await import("../../src/t3.ts")
 const now = Date.now()
 const worker = save("server", { id: "worker", ssh: "worker", on: true,
   load: { at: now, online: true, cores: 8, freeGb: 32, totalGb: 64, load1: 0, diskGb: 100 } })
@@ -54,13 +57,13 @@ careTransport.look = async () => {
   return { state: "done", link: "", text: JSON.stringify({ drop: [{ id: "000001", why: "Outdated" }], changes: [] }) }
 }
 careTransport.start = async (server, p, x) => {
-  assert.equal(server.id, worker.id)
+  assert.ok(p.servers.includes(server.id))
   assert.ok(!server.rented && x.guard?.())
   await x.beforeSubmit!()
   const r = all("routine").find(r => r.routineLaunch?.branch === x.branch)!
   assert.equal(r.project, p.id)
   assert.equal(r.routineLaunch?.model, x.model)
-  assert.equal(!!x.exactRoutine, !!r.routineModel)
+  assert.equal(!!x.exactRoutine, !!r.routineModel || x.model === flash)
   starts.push(x.model)
   const run = { model: x.model, server: server.id, thread: r.id, link: "", branch: x.branch, started: now }
   if (child) {
@@ -177,6 +180,150 @@ for (const [id, kind] of [["learn", "improve"], ["memory", "tidy"]] as const) {
   assert.equal(all("routine").at(-1)?.restartAttempt, 0)
   assert.deepEqual(get("project", project.id)?.models, models)
   console.log(id, "kept Flash through retry, waited without paid fallback and preserved an unpinned manual deploy recovery.")
+}
+
+const eligible: Project = { ...project, servers: ["disabled", "worker"], allowed: { helper: [models.helper, flash] } }
+const full = { ...worker, load: { ...worker.load!, freeGb: 0 } }
+const available = { ...worker, load: { ...worker.load!, load1: 6 } }
+const reset = (p = eligible) => {
+  for (const r of all("routine")) remove("routine", r.id)
+  save("server", available)
+  save("project", p)
+  clearLimits()
+  starts.length = 0
+}
+for (const [id, kind] of [["learn", "improve"], ["memory", "tidy"]] as const) {
+  const check = (label: string, r: Routine, requested: string, server: string, pin?: string) => {
+    console.log(id, label, { requested: r.routineRequestedModel, confirmed: r.run?.model, server: r.run?.server,
+      saved: get("schedule", id)?.model, pin: r.routineModel, submissions: starts.length, why: r.why })
+    assert.deepEqual(starts, [requested])
+    assert.equal(r.state, "done")
+    assert.equal(r.routineRequestedModel, requested)
+    assert.equal(r.run?.model, requested)
+    assert.equal(r.run?.server, server)
+    assert.equal(r.routineModel, pin)
+    assert.equal(get("schedule", id)?.model, pin)
+  }
+  const manual = async () => {
+    const count = settlements
+    const r = runNow(id, project.id) as Routine
+    await until(() => routine(r.id).state !== "running" && settlements === count + 1)
+    assert.equal(r.manual, true)
+    assert.equal(get("schedule", id)?.on, false)
+    return routine(r.id)
+  }
+
+  reset()
+  assert.equal(ownServer(eligible)?.id, "disabled")
+  const { model: ignored, ...legacy } = setSchedule({ id, on: true, when, tz: "UTC" }, slot - 1)
+  save("schedule", legacy)
+  await Promise.all([look(slot), look(slot)])
+  const timed = all("routine")[0]!
+  check("legacy timed", timed, flash, worker.id)
+  assert.equal(timed.manual, false)
+  const high = flash + ":high"
+  setSchedule({ id, on: false, model: high })
+  reset()
+  check("saved effort", await manual(), high, worker.id, high)
+  reset()
+  overloaded(flash)
+  assert.throws(() => runNow(id, project.id), error => {
+    console.log(id, "saved effort wait", String(error), "submissions", starts.length)
+    return /capacity/.test(String(error))
+  })
+  assert.deepEqual(starts, [])
+  setSchedule({ id, model: null })
+  reset()
+  check("cleared while paused", await manual(), flash, worker.id)
+  const empty = runNow(id, project.id) as Routine
+  assert.equal(empty.state, "done")
+  assert.equal(empty.routineRequestedModel, undefined)
+  assert.equal(empty.run, undefined)
+  assert.deepEqual(starts, [flash])
+
+  for (const reason of ["forbidden", "unlisted", "busy", "limited", "full"]) {
+    reset(reason === "forbidden" ? project : reason === "unlisted" ? { ...eligible, servers: ["disabled"] } : eligible)
+    if (reason === "busy") overloaded(flash)
+    if (reason === "limited") spent(flash)
+    if (reason === "full") save("server", full)
+    check(reason, await manual(), models.helper, reason === "forbidden" ? worker.id : "disabled")
+  }
+  const alternate = "codex/gpt-6.3-neon:medium"
+  reset({ ...eligible, allowed: { helper: [models.helper, flash, alternate] } })
+  overloaded(flash)
+  overloaded(models.helper)
+  check("ordinary automatic fallback", await manual(), alternate, "disabled")
+  reset()
+  overloaded(flash)
+  overloaded(models.helper)
+  const blocked = runNow(id, project.id) as Routine
+  await until(() => routine(blocked.id).state === "failed")
+  console.log(id, "both busy", routine(blocked.id).why, "submissions", starts.length)
+  assert.match(routine(blocked.id).why!, /capacity/)
+  assert.deepEqual(starts, [])
+  reset()
+  const direct = await begin(eligible, kind).done
+  assert.equal(direct?.run?.model, models.helper)
+  assert.equal(direct?.routineRequestedModel, undefined)
+  assert.deepEqual(starts, [models.helper])
+
+  for (const prior of [undefined, models.helper, flash]) {
+    reset()
+    setSchedule({ id, model: high })
+    save("routine", { id: "interrupted", kind, state: "interrupted", project: project.id, at: slot,
+      manual: true, slot, pausedForDeploy: true, retryAt: slot, routineRequestedModel: prior })
+    await Promise.all([look(slot + 1), look(slot + 1)])
+    const retried = all("routine").find(r => r.id !== "interrupted")!
+    assert.equal(retried.manual, true)
+    assert.equal(retried.restartAttempt, 0)
+    assert.equal(get("schedule", id)?.model, high)
+    setSchedule({ id, model: null })
+    check("interrupted request " + prior, retried, prior ?? models.helper, prior === flash ? worker.id : "disabled")
+  }
+
+  reset()
+  const send = careTransport.start
+  careTransport.start = async (s, p, x) => {
+    if (x.model === flash) {
+      save("project", { ...eligible, allowed: project.allowed })
+      assert.equal(x.guard?.(), false)
+      throw new SendCancelled()
+    }
+    return send(s, p, x)
+  }
+  check("policy revoked before submission", await manual(), models.helper, "disabled")
+
+  reset()
+  let acceptedRun: Run | undefined
+  careTransport.start = async (s, p, x) => {
+    acceptedRun = await send(s, p, x)
+    throw new WorkerStartUnknown()
+  }
+  const pending = runNow(id, project.id) as Routine
+  await until(() => !!routine(pending.id).retryAt)
+  assert.equal(routine(pending.id).routineLaunch?.submitted, true)
+  assert.equal(routine(pending.id).routineRequestedModel, flash)
+  assert.equal(routine(pending.id).run, undefined)
+  setSchedule({ id, model: high })
+  assert.throws(() => runNow(id, project.id), /already/)
+  let probes = 0
+  careTransport.find = async (s, p, launch) => {
+    probes++
+    assert.equal(s.id, worker.id)
+    assert.equal(p.id, project.id)
+    assert.equal(launch.model, flash)
+    assert.equal(launch.branch, acceptedRun?.branch)
+    return acceptedRun
+  }
+  const count = settlements
+  care()
+  care()
+  await until(() => settlements === count + 1)
+  assert.equal(probes, 1)
+  assert.equal(get("schedule", id)?.model, high)
+  setSchedule({ id, model: null })
+  check("recovered accepted request", routine(pending.id), flash, worker.id)
+  careTransport.start = send
 }
 
 // A saved Run needs neither a new submission nor a branch lookup.
