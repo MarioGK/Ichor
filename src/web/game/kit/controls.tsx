@@ -9,8 +9,9 @@ import {
   type ComponentPropsWithoutRef,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react"
-import { feel } from "../../effects/feel.ts"
+import { resolveTabPanel, switchFeedback, useLocalViewMotion } from "../local-view-motion.ts"
 import type { Tone } from "../types.ts"
 import { TipView } from "./overlay.tsx"
 import { Glyph } from "./sigil-art.tsx"
@@ -181,14 +182,38 @@ export type TabsProps = {
   onChange: (id: string) => void
   label: string
   className?: string
+  panelId?: string
+  panelRef?: RefObject<HTMLElement | null>
+  motionScope?: string
 }
 
-export function TabsView({ items, value, onChange, label, className }: TabsProps) {
+export function TabsView({ items, value, onChange, label, className, panelId, panelRef, motionScope }: TabsProps) {
+  const uid = useId()
+  const tablistRef = useRef<HTMLDivElement>(null)
   const btnRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const scopeSlug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "group"
+  const scope = motionScope ?? `tabs:${scopeSlug}:${uid}`
 
-  const select = (id: string, el?: HTMLElement | null) => {
+  useLocalViewMotion({
+    scope,
+    key: value,
+    order: items.map(it => it.id),
+    selected: () => {
+      const idx = items.findIndex(it => it.id === value)
+      return idx >= 0 ? (btnRefs.current[idx] ?? null) : null
+    },
+    content: () => {
+      const idx = items.findIndex(it => it.id === value)
+      const selectedBtn = idx >= 0 ? (btnRefs.current[idx] ?? null) : null
+      const doc = tablistRef.current?.ownerDocument
+      const explicit = panelRef?.current ?? (panelId && doc ? doc.getElementById(panelId) : null)
+      return resolveTabPanel(tablistRef.current, selectedBtn, explicit)
+    },
+  })
+
+  const select = (id: string) => {
     if (id === value) return
-    feel("switch", { el })
+    switchFeedback()
     onChange(id)
   }
 
@@ -206,11 +231,11 @@ export function TabsView({ items, value, onChange, label, className }: TabsProps
     const target = enabled[nextPos]!
     const btn = btnRefs.current[target.i]
     btn?.focus()
-    select(target.it.id, btn)
+    select(target.it.id)
   }
 
   return (
-    <div className={`gk-tabs${className ? ` ${className}` : ""}`} role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+    <div ref={tablistRef} className={`gk-tabs${className ? ` ${className}` : ""}`} role="tablist" aria-label={label} onKeyDown={onKeyDown}>
       {items.map((it, i) => {
         const selected = it.id === value
         const btn = (
@@ -221,10 +246,11 @@ export function TabsView({ items, value, onChange, label, className }: TabsProps
             role="tab"
             className="gk-tab"
             aria-selected={selected}
+            aria-controls={panelId}
             tabIndex={selected ? 0 : -1}
             disabled={it.disabled}
             data-tone={it.tone ?? "run"}
-            onClick={e => select(it.id, e.currentTarget)}
+            onClick={() => select(it.id)}
           >
             {it.icon}
             <span>{it.label}</span>

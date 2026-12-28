@@ -2,7 +2,9 @@
  * Top bar and controls toolbar for ChangesView: view picker, uncommitted badge, layout/wrap/fold
  * toggles, and in-diff word search.
  */
+import { useRef } from "react"
 import { Button } from "../game/kit.tsx"
+import { switchFeedback, useLocalViewMotion } from "../game/local-view-motion.ts"
 import { ChangeCount } from "../diff-lazy.tsx"
 import { formatCommitDate, formatViewOptionLabel } from "./helpers.ts"
 import { SmallIcon } from "./parts.tsx"
@@ -83,6 +85,16 @@ export function ChangesHeader({
   loadingRemaining,
   onLoadUnloadedForSearch,
 }: ChangesHeaderProps) {
+  const segRef = useRef<HTMLDivElement>(null)
+  useLocalViewMotion({
+    scope: `changes-layout:${pickerId}`,
+    key: effectiveStyle,
+    order: ["unified", "split"],
+    selected: () => segRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? null,
+    content: () => segRef.current?.closest(".chg")?.querySelector<HTMLElement>(".chg-body") ?? null,
+    enabled: !!(summary && summary.files.length > 0),
+  })
+
   return (
     <header className="chg-head">
       <div className="chg-pick-row">
@@ -183,11 +195,15 @@ export function ChangesHeader({
       {summary && summary.files.length > 0 && (
         <div className="chg-toolbar">
           <div className="chg-controls">
-            <div className="chg-seg" role="group" aria-label="Diff layout">
+            <div ref={segRef} className="chg-seg" role="group" aria-label="Diff layout">
               <button
                 type="button"
                 aria-pressed={effectiveStyle === "unified"}
-                onClick={() => onUpdatePrefs({ layout: "unified" })}
+                onClick={() => {
+                  if (effectiveStyle === "unified") return
+                  switchFeedback()
+                  onUpdatePrefs({ layout: "unified" })
+                }}
               >
                 Unified
               </button>
@@ -196,7 +212,11 @@ export function ChangesHeader({
                 aria-pressed={effectiveStyle === "split"}
                 disabled={!canSplit}
                 title={!canSplit ? "Needs a wider screen for side by side" : undefined}
-                onClick={() => onUpdatePrefs({ layout: "split" })}
+                onClick={() => {
+                  if (effectiveStyle === "split") return
+                  switchFeedback()
+                  onUpdatePrefs({ layout: "split" })
+                }}
               >
                 Side by side
               </button>
