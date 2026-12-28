@@ -6,7 +6,20 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import {
+import type {
+  AdminConfirmation,
+  AdminReceipt,
+  AdminSnapshot,
+  AdminStatus,
+} from "../../src/web/game/admin-model.ts"
+
+// Check the chat entry point before loading modules absent on the pre-admin checkout.
+const chatSrc = readFileSync("src/web/game/chat.tsx", "utf8")
+assert.ok(chatSrc.includes('import("./admin.tsx")'), "admin.tsx must be lazily imported from game/chat.tsx")
+assert.ok(!/^\s*import\s+.*from\s+["']\.\/admin\.tsx["']/m.test(chatSrc), "admin.tsx must not be eagerly imported")
+assert.ok(chatSrc.includes('me.role !== "guest"'), "guest users must not load the private admin surface")
+
+const {
   adminDraftKey,
   canUndoReceipt,
   clearAdminDraft,
@@ -20,16 +33,12 @@ import {
   resolveAdminSettingLink,
   sanitizeAdminSnapshot,
   setAdminDraft,
-  type AdminConfirmation,
-  type AdminReceipt,
-  type AdminSnapshot,
-  type AdminStatus,
-} from "../../src/web/game/admin-model.ts"
-import {
+} = await import("../../src/web/game/admin-model.ts")
+const {
   AdminConfirmationCard,
   AdminReceiptCard,
   AdminSurfaceView,
-} from "../../src/web/game/admin.tsx"
+} = await import("../../src/web/game/admin.tsx")
 
 const NOW = 1_800_000_000_000
 
@@ -330,12 +339,7 @@ setAdminDraft("owner-1", "ws-alpha", "conf-1", "Clear me")
 clearAllAdminDrafts()
 assert.equal(getAdminDraft("owner-1", "ws-alpha", "conf-1"), "")
 
-// 10. Static invariants: lazy mount in game/chat.tsx and token/44px CSS in admin.css.
-const chatSrc = readFileSync("src/web/game/chat.tsx", "utf8")
-assert.ok(chatSrc.includes('import("./admin.tsx")'), "admin.tsx must be lazily imported from game/chat.tsx")
-assert.ok(!/^\s*import\s+.*from\s+["']\.\/admin\.tsx["']/m.test(chatSrc), "admin.tsx must not be eagerly imported")
-assert.ok(chatSrc.includes('me.role !== "guest"'), "guest users must not load the private admin surface")
-
+// 10. Token/44px CSS in admin.css.
 const cssSrc = readFileSync("src/web/game/admin.css", "utf8")
 assert.ok(cssSrc.includes("min-height: var(--tap)"), "actions must meet 44px touch target token")
 assert.ok(cssSrc.includes("font-size: var(--size-4)"), "inputs must be >= 16px via --size-4")
