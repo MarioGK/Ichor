@@ -1,9 +1,11 @@
+import { Database } from "bun:sqlite"
+import { renameSync, writeFileSync } from "node:fs"
 import { FLASH_ANGEL, OPEN_CODE_FLASH } from "../../src/model-list.ts"
-import type { Project, Quest } from "../../src/types.ts"
+import type { Project, Quest, Run } from "../../src/types.ts"
 import { need } from "../trial-root.ts"
 import { byRole, json, type Turn } from "../trial-t3.ts"
 import {
-  catalogMod, defaultModels, finishFakeThread, freshLoad, models, passCheck, scenario, SERVERS, store,
+  catalogMod, defaultModels, finishFakeThread, freshLoad, models, passCheck, readFakeThread, scenario, SERVERS, store, t3Home,
   TRIAL_CAPABILITIES, world,
 } from "../trial-kit.ts"
 
@@ -97,6 +99,31 @@ await scenario("Party configured order respects exact routes, quota, overload an
   }
 })
 
+// End the existing turn without inventing a second run. Recovery checks the
+// owning host, thread show and the terminal SQLite projection independently.
+function failWorker(run: Run, error: object) {
+  const d = readFakeThread(run.thread)
+  const messages = d?.messages, runId = messages?.at(-1)?.runId
+  need(d?.status === "running" && d.runCount === 1 && messages && runId && d.branch === run.branch &&
+    typeof d.projectId === "string" && d.projectId && typeof d.worktree === "string", "Missing active synthetic worker")
+  const db = new Database(`${t3Home}/userdata/statev2.sqlite`)
+  try {
+    db.run("CREATE TABLE IF NOT EXISTS orchestration_v2_projection_threads (thread_id TEXT, project_id TEXT, payload_json TEXT, deleted_at TEXT)")
+    db.run("CREATE TABLE IF NOT EXISTS orchestration_v2_projection_runs (thread_id TEXT, run_id TEXT, status TEXT)")
+    db.run("CREATE TABLE IF NOT EXISTS orchestration_v2_projection_runtime_requests (thread_id TEXT, status TEXT)")
+    db.run("CREATE TABLE IF NOT EXISTS orchestration_v2_projection_provider_threads (thread_id TEXT, payload_json TEXT)")
+    db.run("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, NULL)",
+      [run.thread, d.projectId, JSON.stringify({ branch: d.branch, worktreePath: d.worktree, activeRunId: null })])
+    db.run("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, 'failed')", [run.thread, runId])
+  } finally {
+    db.close()
+  }
+  const path = `${t3Home}/threads/${run.thread}.json`
+  writeFileSync(path + ".failed", JSON.stringify({ ...d, trialServer: run.server, status: "failed", error,
+    updatedAt: new Date().toISOString(), messages: [...messages, { role: "assistant", runId, text: "" }] }))
+  renameSync(path + ".failed", path)
+}
+
 function delivered(q: Quest) {
   need(q.state !== "stuck" && q.state !== "stopped", q.why || q.state)
   return q.state === "delivered"
@@ -150,10 +177,11 @@ await scenario("Party configured order rechecks queued work and retries without 
   const active = c.tasks(q.id)[1]!
   need(active.run?.server === "alpha" && !active.rule && active.modelWhy?.includes("Configured order"), JSON.stringify(active))
   choose(proxy)
-  finishFakeThread(builder.thread, "Missing result")
+  need(c.turns.some(t => t.thread === builder.thread && t.server === active.run?.server && t.model === direct), "Missing direct Flash submission")
+  failWorker(active.run, { message: "Editor failed to save the greeting" })
   const done = await c.waitFor(q.id, delivered)
   const [first, retry] = c.tasks(q.id)
-  need(first?.run?.model === astra && retry?.tries === 2 && retry.run?.model === proxy && retry.run.server === "delta"
+  need(first?.run?.model === astra && retry?.tries === 2 && retry.run?.model === proxy && retry.run.server === "delta" && retry.run.thread !== builder.thread
     && retry.modelWhy?.includes(proxy) && !retry.stands && !retry.rule && workers[2]?.model === proxy, JSON.stringify(retry))
   need(done.judge?.model === FLASH_ANGEL && done.judge.server === "beta-gods" && c.mainFile(p, "copy.txt") === "Hello\n", JSON.stringify(done.judge))
   console.log(JSON.stringify({ workers: workers.map(t => t.model), reason: retry.modelWhy, angel: done.judge.model }))
@@ -179,7 +207,7 @@ await scenario("Party configured order ignores everyday and dispatches Flash onl
   const p = c.project({ ...options, models: { ...options.models, party: astra },
     teach: [{ ...card, id: "everyday", model: direct }], allowed: { party: [proxy, direct, neon] } })
   c.agent(byRole({
-    builder: [{ status: "failed", text: "", error: { provider: "codex", code: 429, message: "Rate limit exceeded" } }, t => {
+    builder: [{ status: "running", text: "" }, t => {
       t.write("copy.txt", "Hello\n")
       t.ship("Correct spelling")
       return json({ done: true, small: true, result: "Corrected copy.txt.", summary: "Corrected copy.txt.", proof: [], shots: [] })
@@ -189,10 +217,17 @@ await scenario("Party configured order ignores everyday and dispatches Flash onl
   }))
   try {
     const q = c.post(p, { title: "Fix a typo", goal: "Correct the spelling in copy.txt", small: true })
+    await c.waitFor(q.id, x => {
+      need(!delivered(x), "Unexpected delivery before the provider limit")
+      return c.tasks(q.id)[0]?.state === "running"
+    })
+    const first = c.tasks(q.id)[0]!.run!
+    need(first.model === astra && c.turns[0]?.model === astra && c.turns[0].server === first.server, JSON.stringify(first))
+    failWorker(first, { provider: "codex", code: 429, message: "Rate limit exceeded" })
     const done = await c.waitFor(q.id, delivered)
     const t = c.tasks(q.id)[0]!
     need(c.turns.map(x => x.model).join() === [astra, proxy, FLASH_ANGEL].join(), JSON.stringify(c.turns))
-    need(t.run?.model === proxy && t.run.server === "delta" && !t.rule && t.stands?.why === "limit"
+    need(t.run?.model === proxy && t.run.thread !== first.thread && t.run.server === "delta" && !t.rule && t.stands?.why === "limit"
       && t.modelWhy?.includes(astra) && t.modelWhy.includes(proxy) && done.judge?.thread !== t.run.thread, JSON.stringify(t))
     console.log(JSON.stringify({ turns: c.turns.map(x => x.model), reason: t.modelWhy }))
   } finally {
