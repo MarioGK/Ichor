@@ -40,6 +40,8 @@ function providerMatches(source: unknown, model?: string): boolean {
 }
 
 const usage = /^You hit your usage limit\.?(?: Resets in (?:\d+[dhms])+\.?)?$/i
+const antigravityQuota = /^You have reached your Antigravity quota for this period\.?(?: Resets in (?:\d+[dhms])+\.?)?$/i
+const individualReset = /^(?:⚠\uFE0F?\s*)?Individual quota reached\.(?: Please upgrade your subscription to increase your limits\.)? Resets in (?:\d+[dhms])+\.?$/i
 const codexUsage = /^You['’]ve hit your usage limit\.?(?: Resets in (?:\d+[dhms])+\.?| (?:Upgrade to |To get more usage, |Try again (?:at|in) |Visit https:\/\/chatgpt\.com\/codex\/settings\/usage).+)?$/i
 
 function usageLimit(detail: string, model?: string) {
@@ -80,15 +82,21 @@ export function modelFailure(raw: string, model?: string): ModelFailure {
     if (busyError(named[2]!, true)) return "capacity"
   }
   if (usageLimit(detail, model)) return "limit"
-  if (providerMatches("Antigravity", model) && /^You have reached your Antigravity quota for this period\.?(?: Resets in (?:\d+[dhms])+\.?)?$/i.test(detail)) return "limit"
+  if (providerMatches("Antigravity", model) && antigravityQuota.test(detail)) return "limit"
   return busyError(detail, false) ? "capacity" : "other"
 }
 
 // The same evidence is required on launch, on retry and after a failed turn.
 export const LIMIT = { test: (raw: string, model?: string) => modelFailure(raw, model) === "limit" }
 
-/** Internal diagnostic text from a look result, keeping raw provider limit/reset details off owner-facing `why`. */
-export const limitSaid = (l: t3.Look) => `${l.diagnostic ?? ""} ${l.why ?? ""} ${l.text}`
+/** On failure the last assistant message can describe an unrelated retry.
+ * Antigravity sometimes puts its reset only in a separate quota notice. */
+export function limitSaid(l: t3.Look) {
+  if (l.state === "done") return l.text
+  const detail = (l.diagnostic ?? l.why ?? "").trim()
+  if (antigravityQuota.test(detail) && !resetAt(detail) && individualReset.test(l.text.trim())) return l.text
+  return detail
+}
 
 export const limited = new Map<string, number>()
 const modelKey = (m: string) => splitModel(m.trim()).key

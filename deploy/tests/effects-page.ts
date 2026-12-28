@@ -246,8 +246,18 @@ try {
     need(await page.eval(`document.documentElement.dataset.motion`) === "anyway", "The style sheets do not hear of it.")
     await Bun.sleep(100) // Repeated answers of the same kind coalesce within 75 ms.
     need(await tapOpen() === 1, "Tap answer did not play after 'Show effects anyway'.")
+    // Observe the exact pulse before tapping. It must replace the automatic
+    // Delivered preview, even when that preview would outlast the pulse.
+    await page.eval(`document.addEventListener("animationstart", function pulseStarted(event) {
+      const pulse = event.target
+      if (!pulse.matches(".fx-row[data-on] .fx-look[data-on] .gk-live-pulse")) return
+      if (!pulse.getAnimations().some(a => a.playState === "running")) return
+      window.pulseStarted = true
+      document.removeEventListener("animationstart", pulseStarted)
+    })`)
     await press1(page, 2, "pulse", 0)
-    await page.waitFor(`document.getAnimations().some(a => a.playState === "running" && a.effect?.target?.closest?.(".fx-row[data-on]"))`, { label: "the pulse after the tap" })
+    need(!await page.eval(`!!document.querySelector("#effect")`), "The automatic Delivered preview still blocks the selected pulse.")
+    await page.waitFor(`window.pulseStarted === true`, { label: "the pulse after the tap" })
     await sized(page, "anyway", [sizes[0]])
     await page.reload()
     await ready(page)

@@ -724,7 +724,7 @@ const JUDGE_SIGN_SHAPES: Record<JudgeState, readonly Shape[]> = {
 export const JUDGE_STATES: readonly JudgeState[] = ["waiting", "fighting", "beaten"]
 export const ANGEL_STATES: readonly AngelState[] = JUDGE_STATES
 
-/** Renders the compact 36x36 Angel of Judgement boss sign (for cards, strips, and atlas markers). */
+/** Renders the compact 36x36 Angel of Judgement boss sign (for cards and strips). */
 export function judgeSign(state: JudgeState, opts?: SigilOpts): string {
   return renderIcon("0 0 36 36", JUDGE_SIGN_SHAPES[state], opts)
 }

@@ -262,10 +262,11 @@ try {
   const ownerPage = await openContextPage(1440, 900, false, "dark")
   await ownerPage.cdp("Page.navigate", { url: `${url}/open/${encodeURIComponent(key)}` })
   await ownerPage.waitFor(`document.querySelector(".app")`, "owner signed in")
-  await ownerPage.evalPage(`location.hash = "#w/p-main"`)
-  await ownerPage.waitFor(`document.querySelector(".who h1")?.textContent === "Lantern"`, "owner Lantern loaded")
-  await ownerPage.evalPage(`location.hash = "#w/p-main/chat"`)
-  await ownerPage.waitFor(`document.querySelector(".chatpane .gchat-head-title")?.textContent === "Lantern"`, "owner Lantern chat loaded")
+  for (const hash of ["#w/p-main", "#w/p-main/chat"]) {
+    await ownerPage.evalPage(`location.hash = ${JSON.stringify(hash)}`)
+    await ownerPage.waitFor(`location.pathname === "/lantern/chat" && !location.hash &&
+      document.querySelector(".chatpane .gchat-head-title")?.textContent === "Lantern"`, `owner Lantern chat from ${hash}`)
+  }
 
   // 1. Desktop head shows "Start fresh" button + tune button; phone menu is hidden.
   {
