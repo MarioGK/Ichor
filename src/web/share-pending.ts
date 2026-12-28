@@ -1,4 +1,5 @@
 import type { Kind } from "../kinds.ts"
+import { ATTACHMENT_MAX_BYTES } from "../limits.ts"
 import { nameFor } from "./filename.tsx"
 
 const SHARE_CACHE = "ichor-share"
@@ -32,9 +33,18 @@ export type Pending = {
   skipped: Skipped[]
   error?: string
 }
-function shareErrorText(code: ShareErr): string {
+function quota(err: unknown) {
+  if (!err || typeof err !== "object") return false
+  if ("name" in err && err.name === "QuotaExceededError") return true
+  return "message" in err && /quota|no space|storage (is )?full/i.test(string(err.message))
+}
+
+function shareErrorText(code: ShareErr, partial = false): string {
   if (code === "worker") return "Ichor could not receive the share. Open Ichor and share again, or attach the files with the clip."
-  if (code === "full") return "Browser storage is full, so the share could not be kept — attach it with the clip instead."
+  if (code === "full") {
+    const result = partial ? "Only part of the share is available." : "The share is unavailable."
+    return `Browser storage is full. ${result} Free up space and share again, or attach it with the clip instead.`
+  }
   if (code === "form") return "The shared data could not be read — attach it with the clip instead."
   return "The share could not be kept — attach it with the clip instead."
 }
@@ -114,23 +124,33 @@ async function unpack({ id, at, meta, cache, discard }: Source): Promise<Pending
     .filter(s => typeof s?.name === "string" && typeof s?.why === "string")
     .map(s => ({ name: string(s.name), why: string(s.why) }))
   const files: PendingFile[] = []
-  let error = meta.error === "full" || meta.error === "form" || meta.error === "store" ? shareErrorText(meta.error) : undefined
+  let full = meta.error === "full"
+  let error = meta.error === "form" || meta.error === "store" ? shareErrorText(meta.error) : undefined
   let unnamedFile = 0, unnamedPic = 0
   const seen = new Set<string>()
   for (const item of Array.isArray(meta.files) ? meta.files : []) {
+    const rawName = string(item?.name).trim()
+    const displayName = rawName || "File"
     try {
       const key = string(item?.key)
       if (!/^\/__share\/file\/[0-9]$/.test(key)) throw new Error()
       if (seen.has(key)) continue
       seen.add(key)
+      if (typeof item.size === "number" && item.size > ATTACHMENT_MAX_BYTES) {
+        skipped.push({ name: displayName, why: "over 500 MB" })
+        continue
+      }
       const res = await cache.match(key)
       if (!res?.ok) throw new Error()
       const blob = await res.blob()
-      if (!blob.size || (typeof item.size === "number" && blob.size !== item.size)) throw new Error()
+      if (blob.size > ATTACHMENT_MAX_BYTES) {
+        skipped.push({ name: displayName, why: "over 500 MB" })
+        continue
+      }
+      if (!blob.size || (item.size !== undefined && blob.size !== item.size)) throw new Error()
       const { kindOf, label } = await import("../kinds.ts")
       const head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer())
       const saidType = typeof item.type === "string" && item.type ? item.type : blob.type || "application/octet-stream"
-      const rawName = typeof item.name === "string" ? item.name.trim() : ""
       const initial = kindOf({ head, name: rawName || "file", type: saidType })
       let name = rawName
       if (!name) {
@@ -150,11 +170,17 @@ async function unpack({ id, at, meta, cache, discard }: Source): Promise<Pending
         odd: detected.odd,
         preview: isRealPicture ? URL.createObjectURL(file) : undefined,
       })
-    } catch {
-      skipped.push({ name: string(item?.name) || "File", why: "could not be read" })
-      error ??= missing
+    } catch (err) {
+      if (quota(err)) {
+        full = true
+        skipped.push({ name: displayName, why: "no room in browser storage" })
+      } else {
+        skipped.push({ name: displayName, why: "could not be read" })
+        error ??= missing
+      }
     }
   }
+  if (full) error = shareErrorText("full", !!text || files.length > 0)
   if (!text && !files.length && !skipped.length && !error) return
   return { id, at, text, files, skipped, error, discard }
 }
@@ -172,8 +198,9 @@ async function readPending(marker: typeof landing, dismissed: Set<string>, shown
     }
     if (typeof caches === "undefined") return
     const sources: Source[] = []
+    let full = false
     for (const name of await caches.keys()) {
-      const source = await published(name).catch(() => undefined)
+      const source = await published(name).catch(err => { if (quota(err)) full = true })
       if (source && !dismissed.has(source.id)) sources.unshift(source)
     }
     // Cache names are in creation order. Prefer the last created on a timestamp tie.
@@ -182,8 +209,9 @@ async function readPending(marker: typeof landing, dismissed: Set<string>, shown
       const next = await unpack(source)
       if (next) return next
     }
-  } catch {
-    if (marker) return failure(missing)
+    if (full && !shown) return failure(shareErrorText("full"))
+  } catch (err) {
+    if (marker) return failure(quota(err) ? shareErrorText("full") : missing)
   }
 }
 

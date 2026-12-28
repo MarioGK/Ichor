@@ -9,9 +9,10 @@ const legacy = "ichor-share", meta = "/__share/meta", file = "/__share/file/0"
 const at = Date.now()
 const id = (n: number) => `${at}-00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 const name = (n: number) => legacy + "-" + id(n)
-const stores = new Map<string, Map<string, string>>()
+type Entry = string | (() => Promise<Blob>)
+const stores = new Map<string, Map<string, Entry>>()
 function create(key: string) {
-  const entries = new Map<string, string>()
+  const entries = new Map<string, Entry>()
   stores.set(key, entries)
   return entries
 }
@@ -32,6 +33,7 @@ const storage = {
       async match(path: string) {
         const data = entries.get(path)
         await beforeRead(path, key)
+        if (typeof data === "function") return { ok: true, blob: data }
         return data === undefined ? undefined : new Response(data)
       },
       keys: async () => [...entries.keys()].map(path => new Request("https://app.test" + path)),
@@ -208,6 +210,91 @@ assert.equal(current().id, id(3))
 assert.ok(!stores.has(name(9)))
 racing.stop()
 
+// Simulate the reported size on a small real Blob, without allocating hundreds of MiB.
+stores.clear()
+const limit = 524288000
+const pathFor = (i: number) => "/__share/file/" + i
+const slices: number[][] = []
+function sized(size: number) {
+  const blob = new Blob(["payload"])
+  const slice = blob.slice.bind(blob)
+  return Object.defineProperties(blob, {
+    size: { value: size },
+    slice: { value(start: number, end: number) {
+      slices.push([start, end])
+      return slice(start, end)
+    } },
+  })
+}
+const entries = publish(10, { text: "shared note", files: [
+  { key: file, name: "declared.zip", size: limit + 1 },
+  { key: pathFor(1), name: "below.zip", size: limit - 1 },
+  { key: pathFor(2), name: "exact.zip", size: limit },
+  { key: pathFor(3), name: "actual.zip" },
+  { key: pathFor(4), name: "truncated.txt", size: 8 },
+  { key: pathFor(5), name: "local.zip" },
+  { key: pathFor(6), name: "legacy-limit.zip" },
+  { key: pathFor(7), name: "underreported.zip", size: 7 },
+] })
+const reads: string[] = []
+beforeRead = async path => { reads.push(path) }
+entries.set(file, "unread")
+entries.set(pathFor(1), async () => sized(limit - 1))
+entries.set(pathFor(2), async () => sized(limit))
+entries.set(pathFor(3), async () => sized(limit + 1))
+entries.set(pathFor(4), "short")
+const noSpace = new DOMException("Quota exceeded", "QuotaExceededError")
+entries.set(pathFor(5), async () => { throw noSpace })
+entries.set(pathFor(6), async () => sized(limit))
+entries.set(pathFor(7), async () => sized(limit + 1))
+const recovering = shareReader(p => { shown = p })
+await recovering.check()
+const partial = current()
+assert.equal(partial.id, id(10))
+assert.equal(partial.text, "shared note")
+assert.ok(!reads.includes(file), "a declared oversize body was requested")
+assert.deepEqual(slices, [[0, 4096], [0, 4096], [0, 4096]])
+assert.deepEqual(partial.files.map(f => f.file.name), ["below.zip", "exact.zip", "legacy-limit.zip"])
+assert.deepEqual(partial.skipped.map(s => [s.name, s.why]), [
+  ["declared.zip", "over 500 MB"], ["actual.zip", "over 500 MB"],
+  ["truncated.txt", "could not be read"], ["local.zip", "no room in browser storage"],
+  ["underreported.zip", "over 500 MB"],
+])
+assert.match(partial.error!, /full.*part of the share.*Free up space.*clip/)
+assert.ok(recovering.begin(partial))
+await recovering.finish(partial, false)
+assert.equal(current(), partial)
+recovering.stop()
+assert.equal(stores.get(name(10)), entries)
+
+// A reload after a failed choice can read the previously unavailable file.
+entries.set(pathFor(5), "available again")
+page.href = "https://app.test/?share=" + id(10)
+beforeRead = async path => { if (path === meta) throw noSpace }
+const interrupted = shareReader(p => { shown = p })
+await interrupted.check()
+assert.match(current().error!, /full.*Free up space.*clip/)
+assert.equal(current().files.length, 0)
+interrupted.stop()
+assert.equal(stores.get(name(10)), entries)
+beforeRead = async () => {}
+const reload = shareReader(p => { shown = p })
+await reload.check()
+assert.equal(current().id, id(10))
+assert.equal(await current().files.find(f => f.file.name === "local.zip")?.file.text(), "available again")
+reload.stop()
+
+const empty = publish(11, { text: "", files: [{ key: file, name: "only.zip" }] })
+empty.set(file, async () => { throw noSpace })
+const failed = shareReader(p => { shown = p })
+await failed.check()
+assert.equal(current().id, id(11))
+assert.equal(current().files.length, 0)
+assert.equal(current().text, "")
+assert.match(current().error!, /full.*share is unavailable.*Free up space.*clip/)
+assert.ok(stores.has(name(11)))
+failed.stop()
+
 // Run the actual fill and change functions with a controlled tray. Completing both uploads synchronously
 // would invoke the registered send if fill forgot to clear queued before take.
 const composer = readFileSync(web + "composer.tsx", "utf8")
@@ -225,15 +312,22 @@ const boxes = new Map([[keyFor("chat"), draft], [ownerKey, ownerDraft]])
 const box = (chat: string) => boxes.get(keyFor(chat))!
 let sent = 0
 const sends = new Map([[keyFor("chat"), () => sent++]])
-const runFill = new Function("readerKey", "boxes", "box", "sends", "listeners", "unloading", "files",
+const runFill = new Function("readerKey", "boxes", "box", "sends", "listeners", "unloading", "files", "text",
   ts.transformSync(source + `
     function take(chat, target, files) {
       change(chat, { files: [...box(chat).files, ...files].map(f => ({ name: f.name, ready: true })) })
     }
-    fill("chat", {}, { files })
+    fill("chat", {}, { files, text })
   `))
 runFill(keyFor, boxes, box, sends, [], true, [first.files[0]!.file])
 assert.equal(sent, 0)
 assert.equal(boxes.get(ownerKey), ownerDraft)
 assert.deepEqual(box("chat"), { ...draft, queued: false, files: [{ name: "old", ready: true }, { name: "a.svg", ready: true }] })
+boxes.set(keyFor("chat"), draft)
+runFill(keyFor, boxes, box, sends, [], true, partial.files.map(f => f.file), partial.text)
+assert.equal(sent, 0)
+assert.equal(box("chat").text, "unsent\n\nshared note")
+assert.equal(box("chat").queued, false)
+assert.deepEqual(box("chat").files.map(f => f.name), ["old", "below.zip", "exact.zip", "legacy-limit.zip"])
+assert.equal(boxes.get(ownerKey), ownerDraft)
 console.log("Unpublished files survived, late cleanup preserved the next share, landing errors survived routing and the draft stayed unsent.")
