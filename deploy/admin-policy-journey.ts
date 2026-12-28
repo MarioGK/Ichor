@@ -107,6 +107,12 @@ function instrument(src: string, effect: Effect) {
           servers: [{ id: "gamma", listed: true, can: true, levels: [] }],
         })),
       }))
+      // Exercise the supplied clock even when the whole preview fits in one millisecond.
+      const previewAt = 1_700_000_000_000
+      const listing = catalog.modelList(previewAt)
+      const gamma = listing.servers.find(server => server.id === "gamma")
+      if (listing.at !== previewAt || gamma?.at !== previewAt || gamma.goodAt !== previewAt)
+        throw Error("Fixture modelList must use the preview timestamp for listing, server and goodAt")
       const jobs = automationPaused ? [] : (${registration})
       const registered = jobs.filter(job => job === policyLoop)
       const { recordPartyQuota } = await import("./policies/quota.ts")
