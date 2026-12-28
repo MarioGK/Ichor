@@ -958,6 +958,12 @@ async function measureCase(
       await tapElement(page, btnExpr(firstLabel), { scrollCenter: false })
 
       // Check reachability of Send from top WITHOUT calling scrollIntoView on Send!
+      // The first pick enables the positioning effect in a second React commit.
+      // Wait for that commit on the tall chat fixture without moving the page.
+      if (ctx.panel === "chat" && ctx.captureMode !== "before") {
+        await page.waitFor(`(${btnExpr(firstLabel)}).getAttribute('aria-pressed') === 'true' &&
+          !!(${rootExpr}).querySelector('[data-question-actions="sticky"]')`, "selected chat actions", 4000)
+      }
       await waitSettled(page)
       const topCheck = await page.eval<{
         present: boolean
@@ -1696,12 +1702,18 @@ async function runEngine(
             [1440, 900, false],
           ]
           for (const [w, h, mobile] of resizePlan) {
+            const viewportReady = `innerWidth === ${w} && innerHeight === ${h} &&
+              visualViewport.width === ${w} && visualViewport.height === ${h}`
             if (engine === "webkit" && mobile) {
               // WPE can retain the previous visual viewport across mobile resizes.
               await page.setViewport(w, h, "dark", false, false)
+              await page.waitFor(viewportReady, `fluid viewport ${w}x${h}`, 4000)
               await waitSettled(page)
             }
             await page.setViewport(w, h, "dark", false, mobile)
+            if (engine === "webkit" && mobile) {
+              await page.waitFor(viewportReady, `mobile viewport ${w}x${h}`, 4000)
+            }
             await waitSettled(page)
             if (engine === "webkit" && w === 360) {
               const metrics = await page.eval<number[]>(`[
@@ -1871,7 +1883,8 @@ if (import.meta.main) {
 
     const allFailures = reports.flatMap(r => r.failures)
     if (captureMode !== "before" && allFailures.length > 0) {
-      throw Error(`Adaptive layout benchmark recorded ${allFailures.length} failure(s); see ${combinedPath}`)
+      const first = allFailures[0]!
+      throw Error(`Adaptive layout benchmark recorded ${allFailures.length} failure(s): [${first.scope}] ${first.rule}: ${first.detail}; see ${combinedPath}`)
     }
   })
 }
