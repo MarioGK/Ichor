@@ -234,6 +234,8 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Show all](#control.inbox.more) · global — inbox more
 - [Next decision](#control.chat.next) · workspace — chat next
 - [Expand or collapse a reply](#control.chat.fold) · workspace — chat fold
+- [Jump to first unread](#control.chat.unread) · workspace — chat unread
+- [Retry unread](#control.chat.retryUnread) · workspace — chat retryUnread
 - [Latest messages](#control.chat.latest) · workspace — chat latest
 - [Original message](#control.chat.replyTarget) · workspace — chat replyTarget
 - [Open citation](#control.chat.citation) · workspace — chat citation
@@ -2077,12 +2079,30 @@ Rank this project in your private Inbox across devices.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `control.chat.fold`
 
+<a id="control.chat.unread"></a>
+### Jump to first unread
+
+- **Where** `#w/{project}/chat` · workspace · member
+- **Choices** No fixed list
+- **Effect** Tap the unread count to find the first unseen entry. Jumping leaves skipped entries unread.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.chat.unread`
+
+<a id="control.chat.retryUnread"></a>
+### Retry unread
+
+- **Where** `#w/{project}/chat` · workspace · member
+- **Choices** No fixed list
+- **Effect** After reconnecting, retry loading earlier unread messages without losing your draft or reply target.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `control.chat.retryUnread`
+
 <a id="control.chat.latest"></a>
 ### Latest messages
 
 - **Where** `#w/:workspace/chat` · workspace · member
 - **Choices** No fixed list
-- **Effect** Return to new arrivals in chat.
+- **Effect** Choose “To the end” to acknowledge the remaining backlog and follow live replies.
 - **Risk** read · **Reversibility** none · **Policy eligible** no
 - **Sources** `control.chat.latest`
 
