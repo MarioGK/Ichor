@@ -413,7 +413,7 @@ export function QuestPageView({
   if (isLive) {
     return (
       <QuestVictoryView mainRef={mainRef} headingRef={headingRef} panelId={panelId} activeTabId={activeTabId} activeTab={activeTab}
-        tabsBar={tabsBar} q={q} qBase={qBase} tasks={tasks} allQuests={allQuests} project={project} laterQuest={laterQuest}
+        tabsBar={tabsBar} q={q} qBase={qBase} tasks={tasks} allQuests={allQuests} project={project} me={me} laterQuest={laterQuest}
         scopeName={scopeName} backLabel={backLabel} backShort={backShort} summary={q.built?.trim() || glance.gets}
         glance={glance} status={status}
         locked={locked} guest={guest} canAct={canAct} citeDisabled={citeDisabled} fightCiteOpen={fightCiteOpen} flashed={flashed}

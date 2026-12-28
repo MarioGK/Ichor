@@ -1,7 +1,7 @@
 /** Live Victory Mode layout for a delivered quest. */
 import type { ReactNode, RefObject } from "react"
 import type { QuestEta, QuestStep, Status } from "../../../status.ts"
-import type { Project, Quest, Task } from "../../../types.ts"
+import type { Project, Quest, Task, User } from "../../../types.ts"
 import { CiteGoneBanner, questCiteAttr, type CiteOpenRequest, type CiteTarget } from "../../cite.tsx"
 import { feel } from "../../effects/feel.ts"
 import { order } from "../../live.ts"
@@ -14,6 +14,7 @@ import { folderHref, questPath, WorkspaceLogo } from "../../ui.tsx"
 import { VictoryHero, type FightCiteOpen, type TryTarget } from "../fight.tsx"
 import { Button, Glyph, KeysHelp, Plate, Tag, TipAnnouncer, ToastStack } from "../kit.tsx"
 import { QuestionCard } from "../question.tsx"
+import { QuestTemplateOpen } from "../quest-template.tsx"
 import { TakeBack } from "../takeback.tsx"
 import type { QuestGlance } from "../types.ts"
 import type { QuestTab } from "./helpers.ts"
@@ -36,6 +37,7 @@ export function QuestVictoryView({
   tasks,
   allQuests,
   project,
+  me,
   laterQuest,
   scopeName,
   backLabel,
@@ -96,6 +98,7 @@ export function QuestVictoryView({
   tasks: Task[]
   allQuests?: Quest[]
   project?: Project
+  me?: User
   laterQuest?: Quest
   scopeName: string
   backLabel: string
@@ -244,6 +247,7 @@ export function QuestVictoryView({
 
           {!q.report && <QuestSummary q={q} tasks={tasks} glance={glance} status={status} guest={guest} connected={connected} shown={[q.title]} variant="victory" />}
           {!q.report && <QuestJourney steps={stepList} progress={1} live={!!project?.live} />}
+          <QuestTemplateOpen key={`tpl:${q.id}`} q={q} project={project} me={me} guest={guest} locked={locked} connected={connected} />
           <TakeBack key={q.id} q={q} live={!!project?.live} canAct={canAct} tell={tell} />
 
           {/* Victory mode returns early without QuestOrders, so additions render once here. */}
