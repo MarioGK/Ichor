@@ -155,6 +155,10 @@ If a save fails, keep your edits and correct the reported problem. If another ta
 
 See [method generation](../../src/skill-method.ts), [sanitization checks](../../deploy/tests/skill-method.ts), [private storage and acceptance](../../src/skill-drafts.ts) and [recovery and distribution checks](../../deploy/tests/skill-drafts.ts).
 
+### Make a skill from a Hero
+
+Open [Heroes → selected Hero → Make skill](navigation.md#make-a-skill-from-a-hero). The Hero’s private draft stays separate from each [delivered quest draft](quests.md#reuse-a-delivered-method). Keep transcripts, credentials, personal details and project identifiers out of edits. The same [save, preview and recovery steps](#make-a-skill-from-a-delivered-quest) apply. If the library is off, the draft stays private and acceptance leaves the library off. After an interrupted share, reopen the same Hero to check the saved revision’s status before retrying. See [acceptance recovery](../../src/skill-drafts.ts) and [worker checks](../../deploy/tests/skill-drafts.ts).
+
 ### Review skills and check MCP
 
 Open **Skills** from the owner menu. The [inbox](../../src/web/game/skill-inventory.tsx) opens the latest proposal first. Compare **What changed** with **Full text** before accepting. If the proposal changes, use **Read latest** and check it again. The arrow skips to another decision. **Keep local** and **Leave unchanged** dismiss that copy only until you leave the page or the copy changes. They leave the library and workers untouched.

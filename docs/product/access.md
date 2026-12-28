@@ -67,7 +67,9 @@ If a step cannot be observed, the Angel reports unavailable evidence for that st
 
 Only the global owner sees **Make skill** on a delivered quest in an unarchived workspace. The [server](../../src/orders/skill-drafts.ts) checks that access and the quest’s eligibility on every `skills.draft` request. Guests, Members and project Owners cannot open, save, cancel or accept a draft, even if they know the quest ID. Permission to approve a release grants no access to the draft.
 
-Saved drafts stay outside shared workspace history, Git and worker synchronization. The global owner can reopen one from the same quest. Canceling shares nothing. Only **Accept and share** sends the [reviewed revision](automation.md#make-a-skill-from-a-delivered-quest) to the shared library for owned and rented workers. See the [permission and privacy checks](../../deploy/tests/skill-drafts.ts).
+The same [owner-only checks](../../src/orders/skill-drafts.ts) apply to [Hero drafts](navigation.md#make-a-skill-from-a-hero), including when reopening them. A read-only trial session cannot use either workflow. The Hero must exist in an active workspace. Work from another workspace cannot supply evidence, and making a skill leaves the Hero’s history and quest drafts intact.
+
+Saved drafts stay outside shared workspace history, Git and worker synchronization. The global owner can reopen one from the same quest or Hero. Canceling shares nothing. Only **Accept and share** sends the [reviewed revision](automation.md#make-a-skill-from-a-delivered-quest) to the shared library for owned and rented workers. See the [permission and privacy checks](../../deploy/tests/skill-drafts.ts).
 
 ## Private quest watches
 
