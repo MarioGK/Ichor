@@ -17,6 +17,7 @@ import * as t3 from "./t3.ts"
 import { unsureNotice } from "./touched.ts"
 import { failBackoffMs, questFailStore, tellCleanupStopped, waitsTick, waitTiming, type FailStore } from "./waits.ts"
 import { todosDue } from "./todos.ts"
+import { tickReleaseGoals } from "./release-goals.ts"
 import { reviewDecision, reviewProblem } from "./review-only.ts"
 import { checkingDelivery, recoverDeliveries, recoveryBatch } from "./engine/delivery-recovery.ts"
 import { reconcileLive, timedOut } from "./engine/reconcile-live.ts"
@@ -223,6 +224,7 @@ export function tick() {
   homeTick()
   const { orderedGroupIds, groupIds, starts } = admitLine()
   if (!manualOnly) todosDue()
+  if (!manualOnly && !automationPaused) once("release goals", tickReleaseGoals, () => {})
   waitsTick()
   for (const q of all("quest")) reportQuest(q)
   for (const p of all("project")) if (!p.archived) {

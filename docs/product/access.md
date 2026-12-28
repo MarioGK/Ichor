@@ -135,6 +135,14 @@ An old Owner entry for someone who has left gives them no access. The next membe
 
 See [PeopleView](../../src/web/settings/tabs/people.tsx), [server orders](../../src/orders/people.ts) and [access rules](../../src/access.ts). Focused checks cover the [browser role flow](../../deploy/tests/settings-page.ts), the [initial-viewport regression](../../deploy/tests/people-first-view.ts), [invitations and membership](../../deploy/tests/people.ts), [People and release controls](../../deploy/tests/project-owner-controls.ts), [conflicting requests](../../deploy/tests/rights.ts) and [live revocation and restart](../../deploy/tests/project-owner-live.ts).
 
+## Release goal access
+
+Only the global owner can attach or view a [release goal](delivery.md#measure-whether-a-release-helped). Project Owners can still approve a release where permitted. That permission gives them no access to the measure. The [server](../../src/release-goal-route.ts) checks the signed-in account, session and quest identity. Trial sessions and archived workspaces are ineligible. The page receives aggregate times and counts. Individual histories and verification receipts stay private. No new tracking or external data is used.
+
+For each automatic read, [Ichor](../../src/release-goals.ts) checks the original requester’s current account, workspace rights and eligibility for the measure before and after reading. Signing out alone leaves those rights intact. Revocation blocks a pending read or discards one already in progress. Restoring access cannot fill in a sample saved as unavailable.
+
+Each viewer needs current access even for saved results. Losing access hides the result without deleting it. See the [revocation checks](../../deploy/tests/release-goals.ts) and [quest page checks](../../deploy/tests/release-goal-ui.ts).
+
 ## When a control is missing
 
 Check the workspace, the user’s role, who requested the quest and its current state. For example a member may pause a shared quest, but **Go** and **Stop** require their own wish. Members and project Owners can [send wishes and create quests](conversation.md#what-happens-after-send) directly in each workspace they belong to. Project Owners can approve a push and [put a quest first](quests.md#quest-priority-and-queue-order) within their project. Joining, taking a quest back and choosing the first quest across all workspaces require the global owner. A visible settings tab does not grant every operation within it. Members see a reduced [quota view](../quota.md).

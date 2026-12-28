@@ -61,6 +61,14 @@ Ask the God in chat to [follow up after a quest](conversation.md#picking-up-to-d
 
 Only the linked quest in this workspace counts, even when another workspace also has Q1. A link to another workspace or an outdated delivery or stop record cannot trigger a wake. If an item stays open with a broken link, ask the God to link the intended quest in this workspace or set a time. See [wake handling](../../src/todos.ts) and [workspace and restart checks](../../deploy/tests/project-todo-wakes.ts).
 
+## When a release goal is checked
+
+An attached [release goal](delivery.md#measure-whether-a-release-helped) waits for delivery. On the first [automatic scan](../../src/quests.ts) after both attachment and delivery, Ichor records the delivery time and commit and saves the baseline. The outcome is due exactly seven days after delivery. The first scan at or after that time saves one result. A late attachment can therefore produce both weeks on the same scan. This check creates no routine or God wake.
+
+[Manual-only mode and the automation pause](operations.md) suspend scans. When automation resumes, the [comparison](../../src/release-goals.ts) catches up from the last saved step using the original dates, even after a restart. Repeated scans cannot replace a saved baseline or add another result. A changed delivery time or commit makes the comparison unavailable. Reopen the quest to read the result. Refreshing the page does not rerun the check.
+
+See the [controlled clock and restart checks](../../deploy/tests/release-goals.ts).
+
 ## Built-in work
 
 | Schedule | Purpose |

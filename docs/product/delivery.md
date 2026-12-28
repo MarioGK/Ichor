@@ -150,6 +150,25 @@ If Git cannot identify the running version yet, Ichor retries the lookup even wh
 
 For older shared releases missing the push event, [recovery](../../src/engine/delivery-recovery.ts) requires a recorded send failure, a matching reviewed commit, membership in the tested release and completed tasks. The [shared release check](../../deploy/tests/reconcile-release.ts) covers a later main commit and a quest paused during verification.
 
+## Measure whether a release helped
+
+As the [global owner](access.md#release-goal-access), open an active or delivered quest in **Quests**. Under [Release goal](../../src/web/game/release-goal.tsx), choose **Shorter working time for comparable delivered quests** and tap **Attach goal**. Each quest accepts one goal. If the connection drops while saving, reopen the quest to see whether it was saved. Joined, stopped, review-only, report and rollback quests are ineligible. Attaching a goal leaves release approval unchanged.
+
+Return after the [seven-day check](automation.md#when-a-release-goal-is-checked) to compare each week’s observation count and median [working time](../../src/eta/timeline.ts) in milliseconds (ms). The baseline starts seven days before delivery and excludes the delivery instant. The outcome includes that instant and ends just before the same time seven days later. Attaching late keeps both windows.
+
+The [measure](../../src/release-metrics.ts) uses existing local history. Each other verified delivery in the same workspace counts once if its size (small or regular) and delivery kind (live or repository) match the target. Ichor checks the commit and delivery time against private receipts and requires a usable work history. The quest being measured never counts toward its own result.
+
+| Result | How to read it |
+| --- | --- |
+| Missing data | At least one week lacks usable observations. A measured 0 ms is valid. |
+| Low sample | Both weeks have observations, but at least one has fewer than seven. |
+| Improved | Both weeks have at least seven observations. Even the longest outcome time is shorter than the shortest baseline time. |
+| Worse | Both weeks have at least seven observations. Even the shortest outcome time is longer than the longest baseline time. |
+| Inconclusive | Both weeks have at least seven observations but their ranges overlap or touch. A lower median alone cannot establish improvement. |
+| Unavailable | Ichor could not read or safely compare the evidence. Check the delivery record and [access](access.md#release-goal-access). |
+
+Even a clear improvement does not establish cause. To verify with synthetic history, run [`bun deploy/tests/release-goals.ts`](../../deploy/tests/release-goals.ts) for the comparison and [`bun deploy/tests/release-goal-ui.ts`](../../deploy/tests/release-goal-ui.ts) for the quest page.
+
 ## Take it back
 
 Only the [global owner](../../src/rights.ts) can open **Take it back** on a delivered quest. The first tap opens a [review](../../src/web/game/takeback.tsx). Before you decide, check three things.
