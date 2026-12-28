@@ -11,7 +11,7 @@ import { confirmPrivate, createPrivateOnce, privateRevision, privateTable } from
 import { confirmWrite, documentRevision, newId } from "../store.ts"
 import type { AdminBinding } from "./binding.ts"
 import { policyGrant } from "../policies/execute.ts"
-import { parseRequest } from "./input.ts"
+import { parseRequest, quietEndpoints } from "./input.ts"
 import { writtenRevision } from "../write-revision.ts"
 import type { Kind } from "../types.ts"
 
@@ -47,7 +47,7 @@ type Intent = {
   reason: "requested" | "policy" | "undo"; undoOf?: string; at: number; items: Item[]
 }
 type Outcome =
-  | { phase: "verified"; revision: number; at: number; evidence: "confirmed-write-and-readback" }
+  | { phase: "verified"; revision: number; pair?: { second: number; saved: string; binding: string }; at: number; evidence: "confirmed-write-and-readback" }
   | { phase: "conflicted"; revision?: never; at: number; evidence: "guard-refused" }
 export type AdminRecord = Omit<Intent, "items"> & {
   items: (Item & { phase: AdminPhase; result?: Outcome; reversedBy?: string; attempts: number })[]
@@ -86,12 +86,33 @@ function count(k: string) {
   return n
 }
 
+function pairBinding(row: Intent, revision: number, second: number, saved: string) {
+  return hash([row.operationId, row.identity, row.items.map(x => [x.id, x.resource, x.revision, x.before, x.after]),
+    revision, second, saved])
+}
+
+// One immutable proof and receipt serve both items. A scalar or truncated
+// proof at the same key must never certify either endpoint.
+function complete(row: Intent, proof: Outcome) {
+  if (proof.phase !== "verified" || !(proof.revision > row.items[0]!.revision)) return false
+  const pair = proof.pair
+  return !!pair && Number.isSafeInteger(proof.revision) && Number.isSafeInteger(pair.second) &&
+    pair.second > row.items[1]!.revision && /^[a-f0-9]{64}$/.test(pair.saved) &&
+    proof.evidence === "confirmed-write-and-readback" &&
+    pair.binding === pairBinding(row, proof.revision, pair.second, pair.saved)
+}
+
 function record(row: Intent): AdminRecord {
   return structuredClone({ ...row, items: row.items.map((item, i) => {
-    const k = key(row.operationId, i)
-    const result = privateTable<Outcome>(receipts).get(k)
+    const paired = quietEndpoints(row.items)
+    const k = key(row.operationId, paired ? 0 : i)
+    let result = privateTable<Outcome>(receipts).get(k)
+    if (paired && result?.phase === "verified") {
+      if (!complete(row, result)) result = undefined
+      else if (i) result = { ...result, revision: result.pair!.second }
+    }
     const reversedBy = privateTable<{ operation: string }>(reversals).get(k)?.operation
-    const phase: AdminPhase = reversedBy ? "reversed" : result?.phase ??
+    const phase: AdminPhase = reversedBy && (!paired || result?.phase === "verified") ? "reversed" : result?.phase ??
       (privateTable("admin_uncertain").has(k) ? "uncertain" : privateTable(claims).has(k) ? "applying" : "prepared")
     return { ...item, phase, result, reversedBy, attempts: count(k) }
   }) })
@@ -140,6 +161,12 @@ export async function beginAdmin(c: Context, input: AdminIntent, binding?: Admin
   }
   if (!input.items.length || !input.requestId || !input.turn || !/^[a-f0-9]{64}$/.test(input.identity) ||
       !["human", "god", "policy"].includes(input.source) || input.undoOf && !/^[a-f0-9]{64}$/.test(input.undoOf)) throw unavailable()
+  if (input.items.length > 1 && input.items.some(x => preferenceField(x.id))) {
+    if (!quietEndpoints(input.items) || input.items.every(x => x.before === x.after) || !c.device || c.audience !== "private" ||
+      !input.items.every(x => "ns" in x.resource && x.resource.ns === "admin_device" &&
+        x.resource.id === c.device + "." + preferenceField(x.id) &&
+        safe(x.id, x.before) !== undefined && safe(x.id, x.after) !== undefined)) throw unavailable()
+  }
   const requestId = hash(input.requestId)
   const operationId = hash([c.me.id, requestId])
   const items = input.items.map(item => {
@@ -192,6 +219,7 @@ async function finish(row: Intent, i: number, outcome: Outcome) {
 
 export type AdminEffect = {
   resource: AdminTarget
+  quiet?: { second: AdminTarget; saved(): string }
   /** Recheck exact preview, authority and confirmation synchronously before dispatch. */
   ready(): boolean
   /** Only a guarded writer can prove it never reached its synchronous save. */
@@ -219,6 +247,9 @@ export async function advanceAdmin(c: Context, operationId: string, i: number, e
   const resource = structuredClone(effect.resource)
   const row = rows.get(operationId), item = row?.items[i]
   if (!row || !item || !permittedRecord(c, row) || item.resource !== resourceKey(resource)) throw unavailable()
+  const paired = quietEndpoints(row.items)
+  const second = effect.quiet && structuredClone(effect.quiet.second)
+  if (paired ? i !== 0 || !second || row.items[1]!.resource !== resourceKey(second) : !!second) throw unavailable()
   const k = key(operationId, i), nonce = newId()
   if (active.has(k)) return record(row)
   active.add(k)
@@ -228,11 +259,32 @@ export async function advanceAdmin(c: Context, operationId: string, i: number, e
       const proof = privateTable<Outcome>(evidence).get(k)
       if (proof && !privateTable(receipts).has(k) && count(k) < 3) await reconcile(row, i, count(k))
     } else {
-      const locked = await acquire(item.resource, k)
+      const locked = await acquire(item.resource, k) && (!second || await acquire(row.items[1]!.resource, k))
+      if (second) await confirm(second)
       await confirm(resource)
-      if (!locked || !inverseMatches(row, i, resource) || !permittedRecord(c, row) ||
+      if (!locked || second && (!inverseMatches(row, 1, second) || adminRevision(second) !== row.items[1]!.revision) ||
+          !inverseMatches(row, i, resource) || !permittedRecord(c, row) ||
           adminRevision(resource) !== item.revision || effect.ready() !== true) {
         await finish(row, i, { phase: "conflicted", at: Date.now(), evidence: "guard-refused" })
+      } else if (second && effect.quiet) {
+        await effect.apply()
+        if (!await effect.verify() || !permittedRecord(c, row) || !("ns" in resource) || !("ns" in second) ||
+          adminRevision(resource) !== item.revision || adminRevision(second) !== row.items[1]!.revision) throw unavailable()
+        // These are private concurrency markers, never browser mutations or
+        // independent evidence. Both must settle before publishing one proof.
+        const saved = effect.quiet.saved()
+        const mark = (r: { ns: string; id: string }) => {
+          privateTable(r.ns).set(r.id, { operation: operationId, at: Date.now() })
+          return adminRevision(r)
+        }
+        const revision = mark(resource), other = mark(second)
+        await Promise.all([confirm(resource), confirm(second)])
+        if (revision !== adminRevision(resource) || other !== adminRevision(second)) throw unavailable()
+        const binding = pairBinding(row, revision, other, saved)
+        const proof = await once<Outcome>(evidence, k, { phase: "verified", revision, at: Date.now(),
+          evidence: "confirmed-write-and-readback", pair: { second: other, saved, binding } })
+        if (!complete(row, proof)) throw unavailable()
+        await finish(row, i, proof)
       } else {
         const revision = await writtenRevision("ns" in resource
           ? { store: "private", collection: resource.ns, id: resource.id }
@@ -264,7 +316,8 @@ async function reconcile(row: Intent, i: number, attempt: number) {
   const k = key(row.operationId, i), nonce = newId()
   if ((await once(attempts, key(k, attempt), { nonce })).nonce !== nonce) return
   const proof = privateTable<Outcome>(evidence).get(k)
-  if (proof?.phase === "verified" && proof.revision && proof.revision > row.items[i]!.revision)
+  if (proof?.phase === "verified" && proof.revision && proof.revision > row.items[i]!.revision &&
+    (!quietEndpoints(row.items) || complete(row, proof)))
     await finish(row, i, proof)
   else await once("admin_uncertain", k, { at: Date.now() })
 }
@@ -272,6 +325,7 @@ async function reconcile(row: Intent, i: number, attempt: number) {
 /** Called only after both snapshots have loaded. Repair receipts, never replay effects. */
 export async function recoverAdmin() {
   for (const row of rows.all()) for (const [i, item] of record(row).items.entries()) {
+    if (i && quietEndpoints(row.items)) continue
     const k = key(row.operationId, i)
     if (active.has(k) || item.attempts >= 3 || item.phase === "prepared" || item.phase === "reversed" ||
         item.phase === "conflicted" || item.phase === "verified" && (!row.undoOf ||

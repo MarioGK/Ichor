@@ -14,7 +14,7 @@ import {
 import { resolveTabPanel, switchFeedback, useLocalViewMotion } from "../local-view-motion.ts"
 import type { Tone } from "../types.ts"
 import { TipView } from "./overlay.tsx"
-import { Glyph } from "./sigil-art.tsx"
+import { Glyph } from "./sigil-frame.tsx"
 
 export type PlateProps = {
   tone?: Tone

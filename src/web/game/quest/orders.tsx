@@ -1,5 +1,5 @@
 /** Quiet quest controls row, inline composer, dictation, and owner addition status lines. */
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { sortsThroughGod } from "../../../additions.ts"
 import { canRejectPlan } from "../../../reject-quest.ts"
 import { RejectQuest } from "../reject-quest.tsx"
@@ -7,9 +7,11 @@ import { can } from "../../../rights.ts"
 import { hide } from "../../../secret.ts"
 import type { Status } from "../../../status.ts"
 import type { Quest } from "../../../types.ts"
+import { makeActionId } from "../../action-id.ts"
 import { sends } from "../../device.ts"
 import { Dictation, notifySent, useQuestVoice } from "../../dictation.tsx"
 import { feel } from "../../effects/feel.ts"
+import { change } from "../../live.ts"
 import { hasHelpAnswer } from "../help-answer.tsx"
 import { LimitModels } from "../../model-places.tsx"
 import type { QuestAddition } from "../../quest.tsx"
@@ -50,6 +52,8 @@ export function QuestOrders({
   draftRef.current = draft
   const setDraft = (t: string) => { draftRef.current = t; onDraft(t) }
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const [sending, setSending] = useState(false)
+  const pendingRef = useRef<{ text: string; clientId: string } | undefined>(undefined)
 
   useEffect(() => {
     if (composerMode) {
@@ -82,23 +86,37 @@ export function QuestOrders({
 
   const send = () => {
     const text = draftRef.current.trim()
-    if (!text || !composerMode) return
+    if (!text || !composerMode || sending) return
     const what = composerMode === "change" && q.state === "asking" ? "change" : "say"
-    if (!tell(what, text)) return
-    const sorted = what === "say" && sortsThroughGod(q) && q.help?.state !== "asked" && !q.help?.question
-    if (sorted) onSentAddition(hide(text).trim())
-    notifySent(voice.field, text)
-    feel("send")
-    pushToast(
-      composerMode === "change"
-        ? (q.small ? "Change sent." : "Change sent to the Leader.")
-        : sorted
-          ? "Addition arrived, sorting now."
-          : "Note added to the quest.",
-      { tone: "run" },
-    )
-    setDraft("")
-    onComposerMode(null)
+    const clientId = what === "say"
+      ? (pendingRef.current?.text === text ? pendingRef.current.clientId : makeActionId())
+      : undefined
+    if (clientId) pendingRef.current = { text, clientId }
+    setSending(true)
+    void change("quest", { id: q.id, what, text, ...(clientId ? { clientId } : {}) })
+      .then(a => {
+        if (!a.ok) {
+          if (!a.offline) pendingRef.current = undefined
+          pushToast(a.offline ? "Connection lost. Your note is kept — tap Send to retry." : (a.why || "Could not send. Your note is kept."), { tone: "bad" })
+          return
+        }
+        pendingRef.current = undefined
+        const sorted = what === "say" && sortsThroughGod(q) && q.help?.state !== "asked" && !q.help?.question
+        if (sorted) onSentAddition(hide(text).trim())
+        notifySent(voice.field, text)
+        feel("send")
+        pushToast(
+          composerMode === "change"
+            ? (q.small ? "Change sent." : "Change sent to the Leader.")
+            : sorted
+              ? "Addition arrived, sorting now."
+              : "Note added to the quest.",
+          { tone: "run" },
+        )
+        setDraft("")
+        onComposerMode(null)
+      })
+      .finally(() => setSending(false))
   }
 
   return (
@@ -210,10 +228,10 @@ export function QuestOrders({
           />
           <Dictation field={voice.field} target={voice.target} value={draft} onChange={setDraft} textarea={inputRef} hideOffer />
           <div className="gq-composer-foot">
-            <Button type="submit" kind="main" size="sm" disabled={!draft.trim()}>
+            <Button type="submit" kind="main" size="sm" disabled={!draft.trim() || sending} loading={sending}>
               Send
             </Button>
-            <Button kind="quiet" size="sm" onClick={() => onComposerMode(null)}>
+            <Button kind="quiet" size="sm" disabled={sending} onClick={() => onComposerMode(null)}>
               Cancel
             </Button>
           </div>

@@ -8,6 +8,7 @@
  *
  * The agent and quest pages each load agent.css for their own route.
  */
+import { fetchQuestSummary, getLatestQuestSummary } from "./changes/cache-store.ts"
 import { Button } from "./game/kit.tsx"
 import { MissionControl } from "./game/mission-control.tsx"
 import { FullThread } from "./game/full-thread.tsx"
@@ -1755,14 +1756,15 @@ export function AgentPage({
 
   useEffect(() => {
     if (target.kind !== "quest" || (!needsChangedFiles && readQuest !== target.questId) || changedFiles !== undefined || loadedFiles !== undefined) return
+    const cached = getLatestQuestSummary(target.questId)
+    if (cached) {
+      setLoadedFiles(cached.files)
+      return
+    }
     const ac = new AbortController()
-    fetchJson<{ files?: { path: string }[] }>(`/changes/${encodeURIComponent(target.questId)}/quest`, ac.signal)
-      .then(res => {
-        if (!ac.signal.aborted) setLoadedFiles(Array.isArray(res.files) ? res.files.map(f => f.path) : [])
-      })
-      .catch(() => {
-        if (!ac.signal.aborted) setLoadedFiles([])
-      })
+    void fetchQuestSummary(target.questId, undefined, ac.signal).then(info => {
+      if (!ac.signal.aborted) setLoadedFiles(info?.files ?? [])
+    })
     return () => ac.abort()
   }, [target.kind, target.kind === "quest" ? target.questId : "", needsChangedFiles, loadedFiles, readQuest, changedFiles])
 

@@ -1,4 +1,5 @@
 import { canResumeReview, FLASH_BRANCH } from "./angel-review.ts"
+import { matchesReviewGroup } from "./engine/review-checkpoint.ts"
 import type { Kept } from "./engine/kept.ts"
 import { ICHOR_TSC_ID, sameGitObjectFormat, validIchorTypecheck } from "./ichor-typecheck.ts"
 import { isFlash } from "./model-sets.ts"
@@ -14,9 +15,9 @@ export function candidate(q: Kept) {
   if (q.short || !t || !Array.isArray(t.with) || !t.with.includes(q.n) ||
       !q.commit || q.commit !== q.provedCommit ||
       !sameGitObjectFormat(q.commit, t.commit, t.tree) ||
-      !validIchorTypecheck(q.proofs, t.commit, t.tree)) return
+      !validIchorTypecheck(q.proofs, t.commit, t.tree) || (q.reviewCheckpoint && !matchesReviewGroup(q))) return
   const receipt = q.proofs!.find(p => p.id === ICHOR_TSC_ID)!.now!.key
-  return JSON.stringify([q.id, q.round, !!q.small, q.commit, t.commit, t.tree, t.ref, t.base, t.with, receipt])
+  return JSON.stringify([q.id, q.round, !!q.small, q.commit, t.commit, t.tree, t.ref, t.base, t.with, receipt, q.reviewTask, q.reviewCheckpoint?.local])
 }
 
 export function currentReview(q: Kept, expected: Run | undefined = q.judge) {
