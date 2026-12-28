@@ -50,6 +50,7 @@ function fixture(member: boolean) {
   const requests: OlderRequest[] = []
   const returned: Message[] = []
   const looks: Look[] = []
+  let publish: (doc: Message) => void = () => { throw new Error("No socket") }
   let connections = 0
   let disconnect: () => void = () => { throw new Error("No socket") }
   const server = Bun.serve({
@@ -65,6 +66,7 @@ function fixture(member: boolean) {
       open(socket) {
         connections++
         disconnect = () => socket.close()
+        publish = doc => { socket.send(JSON.stringify({ kind: "message", doc })) }
         socket.send(JSON.stringify({
           hello: "fixture", me, more: connections > 1,
           docs: { project: projects, user: [me], message: initial },
@@ -97,6 +99,10 @@ function fixture(member: boolean) {
   })
   return {
     url: "http://127.0.0.1:" + server.port + "/" + route(main), initial, requests, returned, looks, marks,
+    arrive(n: number, own = false) {
+      const row: Message = { id: id(main, n), project: main, from: "god", at: at(n), text: "Report entry " + n }
+      publish(own ? { ...row, from: "you", by: me.id, note: "done" } : row)
+    },
     disconnect: () => disconnect(), connections: () => connections, close: () => server.stop(true),
   }
 }
@@ -115,7 +121,7 @@ const draft = `document.querySelector(".say textarea")?.value === "Still writing
   document.querySelector(".composer-reply")?.textContent.includes("Report entry 350")`
 const settle = () => Bun.sleep(LOOK_THROTTLE_MS + 300)
 
-async function activate(page: BrowserPage, button: string, how: "touch" | "Enter" | " ") {
+async function activate(page: BrowserPage, button: string, how: "touch" | "click" | "Enter" | " ") {
   const point = await page.eval(`(() => {
     const b = ${button}, r = b.getBoundingClientRect()
     const x = r.left + r.width / 2, y = r.top + r.height / 2
@@ -126,13 +132,14 @@ async function activate(page: BrowserPage, button: string, how: "touch" | "Enter
   assert(point.reachable && point.height >= 44 && point.name.trim(), JSON.stringify(point))
   if (button === count) assert.match(point.name, /first unread/i)
   console.log("activate", how === " " ? "Space" : how, point.name)
+  if (how === "click") return page.mouseClick(point.x, point.y)
   if (how === "touch") return page.touchTap(point.x, point.y)
   await page.eval(`${button}.focus()`)
   assert(await page.eval(`document.activeElement === ${button}`))
   await page.key(how)
 }
 
-async function destination(page: BrowserPage, target: string) {
+async function destination(page: BrowserPage, feed: Feed, target: string) {
   await page.waitFor(`(() => {
     const b = ${chat}, row = b.querySelector('[data-msg="${target}"]')
     if (!row || !${end} || ${divider} !== "${target}") return false
@@ -140,7 +147,9 @@ async function destination(page: BrowserPage, target: string) {
     return r.height > 0 && r.top >= v.top - 1 && r.bottom <= v.bottom + 1 &&
       b.scrollHeight - b.scrollTop - b.clientHeight > b.clientHeight
   })()`, "first unseen row visible at " + target)
-  console.log("destination", await page.eval(divider))
+  console.log("destination", JSON.stringify({ target: await page.eval(divider), count: await page.eval(count + "?.textContent ?? null"),
+    marks: feed.marks, looks: feed.looks }))
+  await page.waitFor('!document.querySelector(".fresh-count")', "dismissed without a scroll gesture at " + target)
 }
 
 async function boundary(page: BrowserPage, feed: Feed, p: string, mark: number, first: number) {
@@ -196,7 +205,7 @@ async function journey(page: BrowserPage, feed: Feed, width: number, member: boo
   await page.eval("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
   if (width === 1440) await page.cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 })
   await activate(page, count, "touch")
-  await destination(page, target)
+  await destination(page, feed, target)
   await settle()
   assert(await page.eval(draft))
   assert.equal(feed.looks.length, 0, "jump or delayed flush advanced the mark")
@@ -212,9 +221,9 @@ async function journey(page: BrowserPage, feed: Feed, width: number, member: boo
   const deadline = Date.now() + 30_000
   while (feed.connections() === connections && Date.now() < deadline) await Bun.sleep(50)
   assert(feed.connections() > connections)
-  await page.waitFor(`${count} && ${divider} === "${target}"`, "unread shortcut after reconnect", 30_000)
+  await page.waitFor(`${divider} === "${target}" && !${chat}.hasAttribute("data-placing")`, "divider after reconnect", 30_000)
   await settle()
-  await destination(page, target)
+  await destination(page, feed, target)
   const afterReplay = await page.eval<number>(chat + ".scrollTop")
   assert(Math.abs(afterReplay - beforeReplay) <= 2, `reconnect moved reading position ${beforeReplay} to ${afterReplay}`)
   assert.equal(feed.looks.length, 0, "reconnect acknowledged skipped entries")
@@ -223,9 +232,33 @@ async function journey(page: BrowserPage, feed: Feed, width: number, member: boo
   await page.eval(`${chat}.scrollTop = ${chat}.scrollHeight`)
   await boundary(page, feed, main, member ? 20 : 10, first)
   await activate(page, count, width === 390 ? " " : "Enter")
-  await destination(page, target)
+  await destination(page, feed, target)
   await page.waitFor(`document.activeElement?.dataset.msg === "${target}"`, "keyboard focus on first unread")
   assert.equal(feed.looks.length, 0)
+
+  let newest = last
+  if (!member) {
+    const position = await page.eval<number>(chat + ".scrollTop")
+    feed.arrive(++newest, true)
+    await page.waitFor(`document.querySelector('[data-msg="${id(main, newest)}"]')`, "own message rendered")
+    assert(!await page.eval(count + " != null"), "own message reopened the shortcut")
+    feed.arrive(++newest)
+    feed.arrive(++newest)
+    const expected = last - first + 1 + 2
+    await page.waitFor(`${count}?.textContent === "${expected} new"`, "both arrivals counted once")
+    console.log("arrivals", target, await page.eval(count + ".textContent"), JSON.stringify(feed.marks))
+    assert.equal(await page.eval(chat + ".scrollTop"), position)
+    await page.eval(`${chat}.onscroll = () => { ${chat}.dataset.moved = "yes" }; true`)
+    await activate(page, count, "click")
+    await destination(page, feed, target)
+    await settle()
+    assert.equal(await page.eval(chat + ".scrollTop"), position)
+    assert(!await page.eval(chat + ".dataset.moved"), "already centered jump scrolled")
+    await page.eval(chat + ".onscroll = null")
+    assert.equal(feed.looks.length, 0)
+    assert.equal(feed.marks["w:" + main], at(10))
+    assert(await page.eval(draft))
+  }
 
   // Move by less than one viewport at a time and bound the mark by the rows actually exposed.
   const visible = new Set<string>()
@@ -256,19 +289,19 @@ async function journey(page: BrowserPage, feed: Feed, width: number, member: boo
   await activate(page, end, width < 600 ? "touch" : "Enter")
   await page.waitFor(`${bottom} && !document.querySelector(".fresh-count")`, "zero unread at end")
   await settle()
-  assert.equal(feed.marks["w:" + main], at(last))
-  assert.equal(feed.looks.at(-1)?.at, at(last))
+  assert.equal(feed.marks["w:" + main], at(newest))
+  assert.equal(feed.looks.at(-1)?.at, at(newest))
   assert(feed.looks.every(l => l.project === main))
   assert.equal(await page.eval(divider), target)
   assert(await page.eval(draft))
-  console.log("deliberate end", width, id(main, last), JSON.stringify(feed.looks))
+  console.log("deliberate end", width, id(main, newest), JSON.stringify(feed.looks))
   if (!member) return
 
   await page.eval(`location.hash = "${route(other)}"`)
   await boundary(page, feed, other, 30, 31)
   assert(!await page.eval('document.querySelector(".composer-reply") || document.querySelector(".say textarea").value'))
   await activate(page, count, "touch")
-  await destination(page, id(other, 31))
+  await destination(page, feed, id(other, 31))
   await settle()
   assert(feed.looks.every(l => l.project === main))
   await page.eval(`location.hash = "${route(main)}"`)
