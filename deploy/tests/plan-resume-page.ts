@@ -22,7 +22,8 @@ const memberB = { id: "member-b", role: "guest" as const, email: "memberb@exampl
 
 const ichorProject = { ...project, id: "ichor", name: "Ichor", members: [memberA.id] }
 const terraProject = { ...project, id: "terra", name: "TerraScale", push: "alone", members: [memberA.id, memberB.id] }
-const atlasProject = { ...project, id: "atlas", name: "Atlas" }
+// Keep both members in All Gods after revocation. A single workspace opens chat directly.
+const atlasProject = { ...project, id: "atlas", name: "Atlas", members: [memberA.id, memberB.id] }
 const archivedProject = { ...project, id: "old", name: "Archived God", archived: 100, members: [memberA.id] }
 const projects = [ichorProject, terraProject, atlasProject, archivedProject]
 
@@ -181,7 +182,10 @@ const probeScript = `(() => {
       super.addEventListener("message", event => {
         let msg = null
         try { msg = JSON.parse(event.data) } catch {}
-        if (msg && msg.hello) state.hellos++
+        if (msg && msg.hello) {
+          state.hellos++
+          state.account = msg.me?.id
+        }
         if (msg && msg.brainstorm && state.requests.some(r => r.ticket === msg.brainstorm.ticket)) {
           let parsed = null
           try { parsed = JSON.parse(msg.brainstorm.output) } catch {}
@@ -378,7 +382,7 @@ try {
 
       // 4. Ordinary God row navigation stays unchanged
       await tap(page, ".wd-god-row[data-god=atlas]")
-      await wait(page, 'location.hash.includes("w/atlas")')
+      await wait(page, 'location.pathname === "/atlas/chat" && !!document.querySelector(".gchat .write textarea")')
       await page.eval("history.back()")
       await wait(page, '!!document.querySelector("[data-plan-resume=ichor]")')
 
@@ -417,7 +421,7 @@ try {
         // 6. Revoke Member A's membership in ichor live -> shortcut and row vanish while terra stays
         app.ts.seed("project", { ...ichorProject, members: [] })
         await wait(page, '!document.querySelector(".wd-god-row[data-god=ichor]") && !document.querySelector("[data-plan-resume=ichor]")')
-        assert.ok(await page.eval<boolean>('!!document.querySelector("[data-plan-resume=terra]")'), "Other participating workspace must stay visible")
+        await wait(page, `document.querySelector("[data-plan-resume=terra]")?.textContent.includes(${JSON.stringify(MEMBER_A_TERRA_Q)})`)
 
         // 7. Disconnect hides cached results immediately; reconnect refreshes
         await page.setOffline(true)
@@ -429,19 +433,21 @@ try {
         await wait(page, '!!document.querySelector("[data-plan-resume=terra]")')
 
         // 8. Pending response from previous account is discarded when switching to Member B
+        await tap(page, ".wd-god-row[data-god=terra]")
+        await wait(page, 'location.pathname === "/terrascale/chat" && !!document.querySelector(".gchat .write textarea")')
         await page.eval("window.__resumeProbe.holdNext = true")
         const reqsBeforeHold = await page.eval<number>("window.__resumeProbe.requests.length")
-        await page.eval('location.hash = "#w/terra/chat"')
-        await wait(page, 'location.hash.includes("w/terra/chat")')
         await page.eval("history.back()")
         await wait(page, `window.__resumeProbe.requests.length > ${reqsBeforeHold} && window.__resumeProbe.held.length === 1`)
 
+        const responsesBeforeB = await page.eval<number>("window.__resumeProbe.responses.length")
         const hellosBeforeB = await page.eval<number>("window.__resumeProbe.hellos")
         await page.setCookie({ name: "ichor", value: "member-b-sess", url: app.url })
         await page.eval("window.__resumeProbe.closeActive()")
-        await wait(page, `window.__resumeProbe.hellos > ${hellosBeforeB}`)
-        await wait(page, '!document.querySelector("[data-plan-resume=terra]")')
-        await page.eval("window.__resumeProbe.releaseHeld()")
+        await wait(page, `window.__resumeProbe.hellos > ${hellosBeforeB} && window.__resumeProbe.account === "${memberB.id}"`)
+        await wait(page, `window.__resumeProbe.responses.length > ${responsesBeforeB} && !!document.querySelector(".wd-god-row[data-god=terra]")`)
+        assert.ok(await page.eval<boolean>('!document.querySelector("[data-plan-resume=terra]")'), "Member B has no plan")
+        assert.equal(await page.eval<number>("window.__resumeProbe.releaseHeld()"), 1)
         await Bun.sleep(150)
         assert.ok(!(await page.eval<string>("document.body.innerText")).includes(MEMBER_A_TERRA_Q), "Late response from previous account must be discarded")
 
