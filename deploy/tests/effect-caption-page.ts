@@ -459,6 +459,8 @@ async function runScenario(
     need(progressBars > 0, `${tag} board missing progress labels`)
 
     // Trigger live task completion & quest update to observe changed/part-done flash labels
+    await driver.waitFor(`document.hasFocus() && !document.hidden &&
+      !!document.querySelector('.gb-row[data-quest="q1"][data-state="working"]')`, `${tag} foreground board before live updates`)
     live.change("task", "t1-1", { state: "done" })
     await Bun.sleep(250)
     live.change("quest", "q1", { round: 2 })
@@ -621,7 +623,7 @@ async function main() {
     const browser = await WebKitBrowser.launch(webkit.bin)
     try {
       for (const vp of VIEWPORTS) {
-        const handle = await browser.newPage()
+        const handle = await browser.newPage({ active: true })
         try {
           const driver = wrapWebKit(handle)
           await runScenario(driver, vp, report)
