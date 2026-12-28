@@ -18,13 +18,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { isPage } from "../../src/address.ts"
-import {
-  deadlineWarning,
-  epochToLocalInput,
-  formatEtaRevision,
-  localInputToEpoch,
-  parseWatchReply,
-} from "../../src/web/eta-time.ts"
 import { god, leader, part, quest, type Docs } from "../fake-live.ts"
 import { findChromium, serveModule, withPage, type Page } from "../page-kit.ts"
 import { freePort } from "../side.ts"
@@ -44,9 +37,13 @@ const VIEWPORTS = [
 const REPO = resolve(import.meta.dir, "../..")
 
 // ---------------------------------------------------------------------------
-// 1. Pure helper unit checks (always run, even without Chromium)
+// 1. Pure helper unit checks (also run without Chromium)
 // ---------------------------------------------------------------------------
-function checkPureHelpers() {
+async function checkPureHelpers() {
+  // The baseline has no ETA helpers. Check the rendered Watch control before loading them.
+  const { deadlineWarning, epochToLocalInput, formatEtaRevision, localInputToEpoch, parseWatchReply } =
+    await import("../../src/web/eta-time.ts")
+
   // Round-trip local timestamp with zero UTC date shift
   const localSample = new Date(2026, 11, 28, 23, 45, 0, 0)
   const localStr = epochToLocalInput(localSample.getTime())
@@ -139,12 +136,12 @@ function checkPureHelpers() {
   assert.equal(parseWatchReply({ ok: true, output: JSON.stringify({ watching: "yes", deadlineAt: null }) }).ok, false)
   assert.equal(parseWatchReply({ ok: true }).ok, false)
   assert.equal(parseWatchReply({ ok: false, why: "Denied" }).ok, false)
+  return epochToLocalInput
 }
-
-checkPureHelpers()
 
 const chromeBin = findChromium()
 if (!chromeBin) {
+  await checkPureHelpers()
   if (process.env.ICHOR_REQUIRE_CHROME === "1") {
     throw new Error("quest-watch-page requires Chromium")
   }
@@ -450,6 +447,10 @@ async function runOwnerSuite() {
         }
         return
       }
+
+      assert.ok(await page.eval<boolean>(`!!document.querySelector('[data-quest="q121"] .gq-watch-btn')`),
+        "The owner must be able to watch this quest")
+      const epochToLocalInput = await checkPureHelpers()
 
       // Initial read fires and renders Watch off + No deadline set
       await page.waitFor(`document.querySelector('.gq-watch-btn')?.getAttribute('aria-pressed') === 'false'`, {
