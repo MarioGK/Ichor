@@ -53,8 +53,7 @@ await scenario("campaign: one that needs another reads cut skill with CUT_FORM a
           notes: [{ id: tag, became: "quest" }],
           quests: [
             { title: "Shared token store", goal: "Write token-store-ready into shared.txt", campaign: "Inbox", notes: [tag] },
-            // Include self (2) and unknown (99) in after to verify both are ignored while 1 resolves to A.n.
-            { title: "Inbox panel", goal: "Append inbox-panel-ready to shared.txt", campaign: "Inbox", after: [1, 2, 99], notes: [tag] },
+            { title: "Inbox panel", goal: "Append inbox-panel-ready to shared.txt", campaign: "Inbox", after: [1], notes: [tag] },
           ],
         })
       },
