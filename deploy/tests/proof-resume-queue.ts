@@ -32,7 +32,8 @@ try {
   const calls: string[] = []
   byAgent.run = async (server, _script, env) => {
     const head = env.COMMIT ?? env.CHECKOUT
-    const answer = env.COMMIT ? `@commit-sha ${head}\n@commit-tree ${sha(9)}\n@base-sha ${sha(0)} ${sha(0)}\n@base-tree ${sha(0)} ${sha(8)}\n@prep-ok\n`
+    const base = env.BASES === sha(0) ? `@base-sha ${sha(0)} ${sha(0)}\n@base-tree ${sha(0)} ${sha(8)}\n` : ""
+    const answer = env.COMMIT ? `@commit-sha ${head}\n@commit-tree ${sha(9)}\n${base}@prep-ok\n`
       : `@prepared ${env.KEY}\n@executed ${env.KEY}\n@prov 3\n@commit ${head}\n@tree ${sha(9)}\n`
         + "@code 0\n@late 0\n@ms 10\n@size 0\n@all \n@proof-done\n"
     if (env.COVERAGE) calls.push(server.id + ":" + head![0])
@@ -61,5 +62,9 @@ try {
   await finish()
   assert(validIchorTypecheck(now(1).proofs, sha(1), sha(9)))
   assert.deepEqual(calls, ["ready:2", "slow:1"])
+  for (const n of [2, 1]) {
+    const guard = now(n).proofs?.find(pr => pr.what.run === "bun deploy/tests/admin-coverage.ts")
+    assert(guard?.state === "ok" && guard.now?.commit === sha(n) && guard.now.comparisonMain === sha(0))
+  }
   console.log("Only the original solo candidates ran, with fresh compiler receipts", calls)
 } finally { rmSync(home, { recursive: true, force: true }) }
