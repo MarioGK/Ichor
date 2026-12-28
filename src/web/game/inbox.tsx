@@ -182,6 +182,7 @@ function OwnerInbox(props: Props & {
   chooseProject: (id: string) => void
 }) {
   const page = useRef<HTMLElement>(null)
+  const panelId = useId()
   const previous = useRef<{ needs: Need[]; shown: string[] }>({ needs: [], shown: [] })
   const active = useRef<string | undefined>(undefined)
   const deferred = useRef(false)
@@ -352,6 +353,7 @@ function OwnerInbox(props: Props & {
         {isOwner(live.me) && <InboxPriority projects={(props.priorityProjects ?? live.project).filter(p => !p.archived)}
           priorities={priorities ?? {}} connected={connected} />}
         {mixed && <Tabs className="ib-filters" label="Filter inbox" items={tabs} value={selected}
+          panelId={panelId} motionScope="inbox-filter"
           onChange={id => {
             setFilter(id)
             if (page.current) page.current.scrollTop = 0
@@ -362,11 +364,11 @@ function OwnerInbox(props: Props & {
       </header>
       {!connected && <p role="status">Offline. Answers wait for the connection.</p>}
       {focus && !target && <p role="status">That question is already answered.</p>}
-      {!needs.length && project && eligible.length > 0 ? <Empty className="ib-empty" title="Nothing waits in this project."
-        text="Choose All projects to see what’s waiting elsewhere." /> :
-        !needs.length ? <Empty className="ib-empty" title="Nothing waits for you."
-        text="When an agent or a God asks something, it stands here." /> :
-        <div className="ib-list" role={mixed ? "tabpanel" : undefined}
+      {!needs.length && project && eligible.length > 0 ? <div id={panelId} role={mixed ? "tabpanel" : undefined} aria-label={mixed ? tabs.find(t => t.id === selected)?.label : undefined}><Empty className="ib-empty" title="Nothing waits in this project."
+        text="Choose All projects to see what’s waiting elsewhere." /></div> :
+        !needs.length ? <div id={panelId} role={mixed ? "tabpanel" : undefined} aria-label={mixed ? tabs.find(t => t.id === selected)?.label : undefined}><Empty className="ib-empty" title="Nothing waits for you."
+        text="When an agent or a God asks something, it stands here." /></div> :
+        <div id={panelId} className="ib-list" role={mixed ? "tabpanel" : undefined}
           aria-label={mixed ? tabs.find(t => t.id === selected)?.label : undefined}>
           {shown.map(n => {
             const content = card(n)

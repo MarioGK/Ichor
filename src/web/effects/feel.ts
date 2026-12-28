@@ -162,8 +162,8 @@ export function feel(
     vibrate(MOVE_VIBRATE[kind])
   }
 
-  // To the eye: on what was named, else on what was tapped. What Ichor does by itself has no finger to answer.
-  answer(kind, opts?.el ?? (opts?.gesture === false ? null : tapped()))
+  // To the eye: on what was named, else on what was tapped. Explicit null skips the standalone tap line.
+  answer(kind, opts?.el !== undefined ? opts.el : (opts?.gesture === false ? null : tapped()))
   return true
 }
 
