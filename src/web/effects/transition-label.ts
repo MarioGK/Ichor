@@ -74,15 +74,27 @@ function showsPrompts(q: Quest) {
   return !["asking", "push?", "stopped", "paused", "delivered"].includes(q.state)
 }
 
+function promptState(kind: string | undefined) {
+  if (kind === "approval") return destination("asks", "Permission needed", "An agent needs permission to continue.")
+  if (kind === "unread") return destination("asks", "Stuck", "An agent’s question could not be read.")
+  return question
+}
+
+export function currentDestination(q: Quest, captured?: string) {
+  const prompt = showsPrompts(q) && shownQuestions(q).at(-1)
+  if (prompt) return promptState(prompt.kind)
+  const state = questState(q)
+  // Retain a newly failed check, without reviving old failures on a retry.
+  if (captured === failedCheck.stateLabel && (state === stages.working || state === stages.judging)
+    && q.proofs?.some(p => p.state === "bad")) return failedCheck
+  return state
+}
+
 /** Compare visible requests by identity, so editing or closing one never reopens another. */
 export function questTransition(old: Quest, q: Quest) {
   const before = shownQuestions(old), after = showsPrompts(q) ? shownQuestions(q) : []
   const added = after.find(x => !before.some(y => y.id === x.id))
-  if (added) {
-    if (added.kind === "approval") return destination("asks", "Permission needed", "An agent needs permission to continue.")
-    if (added.kind === "unread") return destination("asks", "Stuck", "An agent’s question could not be read.")
-    return question
-  }
+  if (added) return promptState(added.kind)
   const next = questState(q)
   if (old.state !== q.state) return next
   if (after.length) return

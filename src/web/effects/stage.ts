@@ -1,7 +1,7 @@
 /** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
 import { captionMoment } from "./caption-queue.ts"
 import { captionParts } from "./captions.ts"
-import { liveSnapshot, questHeard } from "../live.ts"
+import { projectHeard, questHeard } from "../live.ts"
 import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
 import { vibrateMoment } from "./feel.ts"
@@ -602,6 +602,7 @@ let serial = 0
 const playedLog: { name: MomentName; questId?: string; still: boolean; sound: boolean }[] = []
 
 function recordStart(detail: MomentDetail, still: boolean, sound: boolean) {
+  if (detail.delivery && detail.questIds) detail.onPresented?.(detail.questIds)
   playedLog.push({ name: detail.name, questId: detail.questId, still, sound: sound && !detail.silent })
   if (playedLog.length > 30) playedLog.shift()
 }
@@ -871,7 +872,7 @@ function presentCaptionOnly(detail: MomentDetail) {
   if (detail.project) {
     const route = parseRoute(where())
     if (route.at === "w" && route.id !== detail.project) return true
-    if (!liveSnapshot().project.some(p => p.id === detail.project)) return true
+    if (!projectHeard(detail.project)) return true
   }
   if (prefs().strength === "none") {
     if (detail.questId && !questHeard(detail.questId)) return true
@@ -891,7 +892,7 @@ export function playReplay(detail: MomentDetail): boolean {
   const route = parseRoute(where())
   if (detail.project) {
     if (route.at === "w" && route.id !== detail.project) return true
-    if (!liveSnapshot().project.some(p => p.id === detail.project)) return true
+    if (!projectHeard(detail.project)) return true
   }
   if (detail.name === "delivered" && questElement(detail.questId)?.matches(".gq-page")) {
     detail = { ...detail, name: "live" }
