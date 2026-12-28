@@ -1,18 +1,14 @@
 /** A trial of the engine. What it uses is in deploy/trial-kit.ts. */
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
+import { throws } from "node:assert/strict"
 import { need } from "../trial-root.ts"
 import { json, byRole } from "../trial-t3.ts"
-import { god, quests, todosMod, scenario, deployDir } from "../trial-kit.ts"
+import { god, quests, todosMod, scenario } from "../trial-kit.ts"
 
-await scenario("to-do: owner adds, changes, moves to top and ticks through setOwnerTodo without starting a turn", async c => {
+await scenario("to-do: direct owner orders refused and historical edits survive", async c => {
   const owner = c.store.save("user", { id: "u-todo-7", name: "Alex", email: "alex7@test.invalid", role: "owner", at: 1 })
   const p = c.project({ push: "alone" })
-  const mainSrc = readFileSync(join(deployDir, "../src/orders/todo.ts"), "utf8")
-  const { ORDERS } = await import("../../src/rights.ts")
-  need(mainSrc.includes("todo(x) { setOwnerTodo(x) }") && ORDERS.todo.who === "owner",
-    "src/orders/todo.ts must route owner 'todo' order to setOwnerTodo and src/rights.ts must keep it owner-only.")
-
+  const { orders } = await import("../../src/orders/todo.ts")
+  throws(() => orders.todo(), /Only the God/)
   let fakeNow = Date.UTC(2026, 7, 1, 10, 0, 0)
   todosMod.todoClock.now = () => fakeNow
   const godPrompts: string[] = []
@@ -29,9 +25,9 @@ await scenario("to-do: owner adds, changes, moves to top and ticks through setOw
   await c.waitUntil("initial turn done", () => c.store.get("message", m0.id)?.note === "done" && !!c.store.get("project", p.id)?.god?.ended)
   need(godPrompts.length === 1, "Expected 1 initial turn.")
 
-  // Owner adds, changes, moves to top, and ticks a to-do whose wake note is still open.
-  const t1 = todosMod.setOwnerTodo({ project: p.id, text: "First owner item" }, fakeNow + 1_000)
-  const t2 = todosMod.setOwnerTodo({ project: p.id, text: "Second owner item" }, fakeNow + 2_000)
+  // Replay a pre-upgrade session with pending corrections.
+  const t1 = todosMod.setOwnerTodo({ project: p.id, text: "First owner item", when: { at: fakeNow + 3600000 } }, fakeNow + 1_000)
+  const t2 = todosMod.setOwnerTodo({ project: p.id, text: "Second owner item", when: { at: fakeNow + 3600000 } }, fakeNow + 2_000)
   todosMod.setOwnerTodo({ id: t1.id, text: "Renamed owner item" }, fakeNow + 3_000)
   const t2Top = todosMod.setOwnerTodo({ id: t2.id, top: true }, fakeNow + 4_000)
   need(t2Top.order < c.store.get("todo", t1.id)!.order, "Moving to top must place t2 before t1.")

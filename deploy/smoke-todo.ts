@@ -16,11 +16,8 @@ export async function todoStaysTheOwners({ owner, member, project, storedBytes }
 
   const secret = ["sk_live", "SmokeTodoKey123456"].join("_")
   owner.order("todo", { project, text: `Owner private todo ${secret}` })
-  const added = await owner.until("Owner could not add a to-do.", m => m.kind === "todo" && m.doc?.project === project && m.doc)
-  need(added.text === "Owner private todo (hidden)" && added.state === "open" && added.touched > 0 && added.news, `Unexpected added todo: ${JSON.stringify(added)}`)
-  await owner.until("Adding a to-do did not emit a chat line.", m => m.kind === "message" && Array.isArray(m.doc?.todos) && m.doc.todos.length > 0)
-  owner.order("todo", { id: added.id, state: "done" })
-  await owner.until("Owner could not tick a to-do.", m => m.kind === "todo" && m.doc?.id === added.id && m.doc?.state === "done")
+  await owner.until("Owner could still add a to-do.", m => m.wrong === "Only the God can change the to-do list. Ask in chat.")
+  need(!owner.told.some(m => m.kind === "todo" && m.doc?.text?.includes("Owner private todo")), "Manual add created an item.")
   need(!member.told.some(m => m.kind === "todo" || JSON.stringify(m).includes("Owner private todo")), "Guest saw owner to-do.")
   need(!storedBytes().includes(secret) && !JSON.stringify(owner.told).includes(secret), "To-do secret leaked.")
 }

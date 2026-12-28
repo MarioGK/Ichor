@@ -42,12 +42,12 @@ export function pickupHold(q: Kept, t: KeptTask): Wait | undefined {
       t.branchRetry === 1 && !repairs?.pickup && !repairs?.scoutQueuedAt) return
   if (count === 3 && t.parked.siblingMerge && t.parked.unsentRepair && t.state === "waiting" &&
       !t.run && !t.providerRecovery && t.tries === 0 && !q.events?.some(e => e.n === t.n && e.what === "begun"))
-    return { cause: "room", wait: `Q${q.n} task ${t.n} used all three attempts at automatic recovery (3/3). ` +
+    return { cause: "owner", owner: true, wait: `Q${q.n} task ${t.n} used all three attempts at automatic recovery (3/3). ` +
       "The detached repair has zero tries, no recorded start and no pending launch. Keep the receipt and branches. " +
       "Review the launch and cancellation records before any further work." }
   if (![count, prior].every(n => Number.isSafeInteger(n) && n >= 0) ||
     count + prior >= 3 && (count > 0 || prior > 3 || t.providerRecovery?.phase !== "waiting" || !t.providerRecovery.token))
-  return { wait: stopped, cause: "room" }
+  return { wait: stopped, cause: "owner", owner: true }
   if (count && repairs?.pickup && repairs.pickup.retryAt > Date.now())
     return { wait: repairs.pickup.why, cause: "room" }
 }
@@ -110,11 +110,14 @@ export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: st
     if (!current()) return changed
     // Share the attempt's durable repair count with preflight recovery.
     const count = workerRepairs(q, t) + 1
-    if (count + (t.providerRecovery?.attempts ?? 0) >= 3) why = stopped
+    const exhausted = count + (t.providerRecovery?.attempts ?? 0) >= 3
+    if (exhausted) why = stopped
     const pickup = { why, retryAt: Date.now() + failBackoffMs(count) }
     const saved = save("task", { ...t, workerRepairs: { key: attemptKey(q, t), count, pickup } } as KeptTask)
     await confirmWrite("task", t.id)
-    return taskForQuest(q.id, t.id) === saved ? { wait: why, cause: "room" } : changed
+    return taskForQuest(q.id, t.id) === saved
+      ? { wait: why, cause: exhausted ? "owner" : "room", ...(exhausted && { owner: true }) }
+      : changed
   }
   if ((!r && t.sleepCopy) || (old.snapshot !== undefined && !commit(old.snapshot)) || (sleep && old.snapshot && sleep !== old.snapshot) ||
       (old.verifyTerminal && (!revision || !r)) || (r && (r.thread !== old.thread || !r.ended ||
@@ -141,7 +144,7 @@ export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: st
   const recheck = async () => {
     const report = await reconcileWriter(p, fresh(q)!, t, "inspect")
     if (report.state !== "clear" || report.failedRepair !== repair)
-      return { wait: report.why, cause: "room" as const }
+      return { wait: report.why, cause: "owner" as const, owner: true }
   }
   if (repair) {
     const hold = await recheck()

@@ -260,6 +260,31 @@ stop()
 console.log("Worker returned before", retry.next, "cleaned at", get("quest", waiting.id)?.cleanup?.at)
 drops = 0
 
+// returned(server) ignores quests kept for worktree or protected thread guards,
+// and still wakes quests with a server failure for that server.
+const future = Date.now() + 600_000
+const wtOnly = save("quest", { ...quest(12), state: "stopped", ended: at, closed: true, cleaned: false,
+  cleanup: { tries: 1, at, next: future, left: [{ kind: "worktree", server: beta.id, path: home + "/wt-12", why: "worktree changed or is in use", final: false }] } })
+const thrOnly = save("quest", { ...quest(13), state: "stopped", ended: at, closed: true, cleaned: false,
+  cleanup: { tries: 1, at, next: future, left: [{ kind: "thread", server: beta.id, thread: "t-13", why: "thread is active or protected (blocked)" }] } })
+const srvFail = save("quest", { ...quest(14), state: "stopped", ended: at, closed: true, cleaned: false,
+  cleanup: { tries: 1, at, next: future, left: [{ kind: "server", server: beta.id, why: "server does not answer" }] } })
+show("server", { ...beta, load: { ...load, online: false } })
+stop = watchCleanup(all("quest"), dispatchEnd)
+show("server", beta)
+await until(() => !!get("quest", srvFail.id)?.cleaned, "server failure quest did not wake on worker recovery")
+await Bun.sleep(40)
+assert.equal(get("quest", wtOnly.id)?.cleanup?.next, future, "worktree-only quest must not reset next on reconnect")
+assert.equal(get("quest", wtOnly.id)?.cleanup?.tries, 1)
+assert.equal(get("quest", thrOnly.id)?.cleanup?.next, future, "protected-thread quest must not reset next on reconnect")
+assert.equal(get("quest", thrOnly.id)?.cleanup?.tries, 1)
+stop()
+remove("quest", wtOnly.id)
+remove("quest", thrOnly.id)
+remove("quest", srvFail.id)
+drops = 0
+console.log("returned(server) skipped worktree-only and protected-thread quests, woke server-failure quest")
+
 // A real upload-pack changes registration after the locked pre-fetch listing.
 // Only temporary clones and worktrees in this private HOME are touched.
 for (const s of all("server")) if (s.id !== alpha.id) save("server", { ...s, on: false })
