@@ -117,15 +117,18 @@
 
 /* Stepped pixel-art motion: GPU-only transform/opacity, complete static frame at 0%. */
 .gt-opening:not([data-still]) .gt-opening-aura {
-  animation: gtAuraPulse var(--hero-stance) steps(4, end) infinite;
+  animation: gtAuraPulse var(--hero-stance) infinite;
+  animation-timing-function: steps(4, end);
 }
 
 .gt-opening:not([data-still]) .gt-opening-drop {
-  animation: gtDropHover var(--hero-stance) steps(4, end) infinite;
+  animation: gtDropHover var(--hero-stance) infinite;
+  animation-timing-function: steps(4, end);
 }
 
 .gt-opening[data-strength="calm"]:not([data-still]) .gt-opening-aura {
-  animation: gtAuraCalm var(--hero-stance) steps(2, end) infinite;
+  animation: gtAuraCalm var(--hero-stance) infinite;
+  animation-timing-function: steps(2, end);
 }
 
 .gt-opening[data-strength="calm"]:not([data-still]) .gt-opening-drop {
@@ -133,11 +136,13 @@
 }
 
 .gt-opening[data-strength="wild"]:not([data-still]) .gt-opening-drop {
-  animation: gtDropWild var(--pulse) steps(4, end) infinite;
+  animation: gtDropWild var(--pulse) infinite;
+  animation-timing-function: steps(4, end);
 }
 
 .gt-opening[data-strength="wild"]:not([data-still]) .gt-opening-aura {
-  animation: gtAuraWild var(--pulse) steps(4, end) infinite;
+  animation: gtAuraWild var(--pulse) infinite;
+  animation-timing-function: steps(4, end);
 }
 
 @keyframes gtAuraCalm {

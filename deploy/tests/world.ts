@@ -13,6 +13,7 @@
  *   bun deploy/tests/world.ts
  *   bun deploy/tests/world.ts --shots ~/ichor/shots/ui-world
  */
+import { bundleWeb } from "../../src/bundle.ts"
 import { parseRoute } from "../../src/web/routes.ts"
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
@@ -805,18 +806,84 @@ createRoot(document.getElementById("app")!).render(<Harness />)
     writeFileSync(join(SHOTS_DIR, name), Buffer.from(data, "base64"))
   }
 
-  await setView(390, 844, true, "dark")
-  await cdp("Page.navigate", { url: `${baseUrl}/?scene=world` })
-  await waitFor(`document.querySelector("[data-world]")`, "World rendered")
-
-  // A. Check zero horizontal overflow across 360px, 390px, 1440px in dark & light across key scenes
-  const scenesToCheck = ["world", "menu", "servers", "gate-locked", "gate-closed", "welcome", "not-found", "guest"]
   const viewports: { w: number; h: number; mobile: boolean; name: string }[] = [
     { w: 360, h: 800, mobile: true, name: "360" },
     { w: 390, h: 844, mobile: true, name: "390" },
     { w: 1440, h: 900, mobile: false, name: "1440" },
   ]
 
+  // Exercise the production CSS with the real connection still waiting for its upgrade.
+  const files = await bundleWeb({ distDir: join(tmp, "production") })
+  const handshake = Promise.withResolvers<Response>()
+  let upgrades = 0
+  const opening = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(req) {
+      const path = new URL(req.url).pathname
+      if (path === "/live" && req.headers.get("upgrade") === "websocket") {
+        upgrades++
+        return handshake.promise
+      }
+      const file = files.get(path)
+      return file ? new Response(file.body, { headers: { "Content-Type": file.type || file.body.type } }) : new Response(null, { status: 404 })
+    },
+  })
+  try {
+    await setView(360, 800, true, "dark")
+    await cdp("Page.navigate", { url: opening.url.href })
+    await waitFor('document.querySelector(".gt-opening")', "Opening rendered")
+    type Progress = Record<string, number | null>
+    const strong = ["gtAuraPulse", "gtDropHover"]
+    for (const [strength, reduce, anyway, expected] of [
+      ["strong", false, false, strong],
+      ["calm", false, false, ["gtAuraCalm"]],
+      ["wild", false, false, ["gtAuraWild", "gtDropWild"]],
+      ["none", false, false, []],
+      ["strong", true, false, []],
+      ["strong", true, true, strong],
+    ] as const) {
+      await cdp("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }],
+      })
+      const label = anyway ? "Show effects anyway" : reduce ? "reduced motion" : strength
+      await evalPage(`window.dispatchEvent(new StorageEvent("storage", {
+        key: "effects", newValue: JSON.stringify(${JSON.stringify({ strength, anyway })})
+      }))`)
+      await waitFor(`document.querySelector('.gt-opening[data-strength="${strength}"]${expected.length ? ":not([data-still])" : "[data-still]"}')`, label)
+      const samples = await evalPage<[Progress, Progress]>(`(async () => {
+        const sample = () => Object.fromEntries(document.getAnimations()
+          .filter(a => a.effect.target.closest(".gt-opening"))
+          .map(a => [a.animationName, a.effect.getComputedTiming().progress]))
+        const first = sample()
+        await new Promise(resolve => setTimeout(resolve, 410))
+        return [first, sample()]
+      })()`)
+      console.log("Opening", label, "progress over 410 ms", JSON.stringify(samples))
+      need(upgrades === 1 && await evalPage('!!document.querySelector(".gt-opening")'), "Expected one pending opening handshake")
+      if (label === "strong" && SHOTS_DIR) {
+        for (const vp of viewports) {
+          await setView(vp.w, vp.h, vp.mobile, "dark")
+          await shot(`opening-${vp.name}.png`)
+        }
+        await setView(360, 800, true, "dark")
+      }
+      for (const sample of samples) need(Object.keys(sample).sort().join() === expected.join(), `${label}: expected ${expected.join() || "no animations"}`)
+      for (const name of expected) {
+        const start = samples[0][name], end = samples[1][name]
+        need(start != null && end != null && start !== end, `${label}: ${name} did not advance`)
+      }
+    }
+  } finally {
+    handshake.resolve(new Response(null, { status: 503 }))
+    opening.stop(true)
+  }
+
+  await setView(390, 844, true, "dark")
+  await cdp("Page.navigate", { url: `${baseUrl}/?scene=world` })
+  await waitFor(`document.querySelector("[data-world]")`, "World rendered")
+
+  // A. Check zero horizontal overflow across 360px, 390px, 1440px in dark & light across key scenes
+  const scenesToCheck = ["world", "menu", "servers", "gate-locked", "gate-closed", "welcome", "not-found", "guest"]
   for (const scene of scenesToCheck) {
     await evalPage(`window.__setScene(${JSON.stringify(scene)})`)
     await Bun.sleep(50)
