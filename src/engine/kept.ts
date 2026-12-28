@@ -125,6 +125,7 @@ export type Kept = Quest & {
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
 export type KeptTask = Task & Preference & {
+  failedRepair?: import("../failed-repair-backup.ts").FailedRepair
   workerRepairs?: { key: string; count: number; scoutQueuedAt?: number; pickup?: { retryAt: number; why: string } }
   providerRecovery?: {
     attempts: number
