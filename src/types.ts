@@ -1,5 +1,6 @@
 /** Everything that is stored. The page gets the same documents, so there is one model for both. */
 import type { Kind as FileKind } from "./kinds.ts"
+import type { InboxSnooze } from "./inbox-snooze.ts"
 import type { Family } from "./model-words.ts"
 import type { RentType, Size } from "./rent-sizes.ts"
 import type { QuestionOption } from "./question-options.ts"
@@ -1129,7 +1130,7 @@ export type Leader = { id: string; project: string; name: string; field: string;
 /** The board where the Leaders of a workspace talk. */
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
 
-export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: somebody who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number>; inboxPriority?: Record<string, 1 | 2>; godCaptionStyle?: "fold" | "flag" }
+export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: somebody who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number>; inboxPriority?: Record<string, 1 | 2>; inboxSnoozes?: InboxSnooze[]; godCaptionStyle?: "fold" | "flag" }
 /** What is left of the rooms, until `move.ts` has made each a part of its God. */
 export type Room = { id: string; name: string; members: string[]; gods: string[]; archived?: number; expected?: string[]; moved?: number }
 export type Film = { stills: { id: string; at: number }[]; words?: string; missing?: string[]; length?: number }
