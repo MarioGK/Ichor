@@ -14,7 +14,7 @@ import { findChromium } from "../page-kit.ts"
 import { freePort } from "../side.ts"
 import { findWebKit } from "../phone-webkit.ts"
 import { withPhoneLifecycle, type PhoneLifecycle } from "../phone-lifecycle.ts"
-import { openProfiles, Profile, zone, type Engine } from "./inbox-snooze-browser.ts"
+import { observeReturns, openProfiles, Profile, zone, type Engine } from "./inbox-snooze-browser.ts"
 
 // New York springs forward on March 10. Tomorrow at 09:00 is only 23 hours away.
 const morning = Date.parse("2030-03-09T09:00:00-05:00")
@@ -202,6 +202,7 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
     await openProfiles(life, engine, bin, width, height, url, `(() => {
       globalThis.clockOffset = Number(sessionStorage.fixtureOffset ?? ${offset})
       ${clock}
+      ;${observeReturns}
     })()`, profiles)
     const [page, remote, other] = profiles as [Profile, Profile, Profile]
     for (const p of profiles) {
@@ -211,6 +212,22 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
       assert.ok(await p.eval(`innerWidth === ${width} && innerHeight === ${height} &&
         new Date().getHours() === 9 && new Date().getTimezoneOffset() === 300`))
     }
+    async function verifyReturn() {
+      for (const p of profiles) {
+        const rows = await p.eval<{ type: string; trusted?: boolean; label?: string; key?: string; project?: string }[]>(
+          'JSON.parse(sessionStorage.returnTrace || "[]")')
+        console.log(p.name, "Return trace", JSON.stringify(rows))
+        assert.ok(await p.eval('!JSON.parse(localStorage.effects || "{}").sound'))
+        if (p !== remote) { assert.deepEqual(rows, []); continue }
+        const events = rows.filter(r => r.type !== "operation")
+        assert.ok(events.every(r => r.trusted && r.label === "Return now"))
+        for (const type of width < 500 ? ["touchstart", "touchend", "click"] : ["mousedown", "mouseup", "click"])
+          assert.equal(events.filter(r => r.type === type).length, 1, type)
+        assert.deepEqual(rows.filter(r => r.type === "operation").map(r => [r.project, r.key]),
+          [[shared.id, source.id + ":question:" + question.id]])
+      }
+    }
+    for (const p of profiles) assert.ok(await p.eval('!localStorage.getItem("effects")'))
     const joined = await page.eval<boolean>(`!!${snooze(question.id)}`)
     version = joined ? "joined" : "baseline"
     await capture(page, "before")
@@ -314,6 +331,9 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
     assert.ok(await page.eval(filtered))
     assert.deepEqual(ts.get<User>("user", owner.id)?.inboxSnoozes, [])
     await page.center(toggle)
+    await verifyReturn()
+    await state(other, question.id, false)
+    assert.deepEqual(await other.eval(entries), otherQueue)
     await capture(page, "early")
     await defer(remote, question.id, tomorrow)
     await state(page, question.id, true)
@@ -448,7 +468,10 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
     assert.equal(final?.questions?.[0]?.answer, "1. Print, Digital\n2. " + draft)
     assert.equal(final?.questions?.[0]?.answerActions?.length, 1)
     assert.equal(final?.events?.filter(e => e.what === "answered").length, 1)
-    page.mark("both queues settled, one complete answer")
+    await verifyReturn()
+    assert.deepEqual(ts.docs<{ re?: { message?: string }; text: string }>("message")
+      .filter(m => m.re?.message === god.id).map(m => m.text), ["Spiral"])
+    page.mark("both queues settled, one Return now, one God reply, one complete multipart answer")
   } catch (error) {
     const answer = ts.get<Quest>("quest", source.id)?.questions?.[0]
     console.error(engine, width, height, "persisted", answer?.state, answer?.answer?.slice(0, 120), answer?.answerActions?.length)
@@ -461,7 +484,7 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
         buttons: [...document.querySelectorAll('.ib-item button')].filter(b => b.getClientRects().length)
           .slice(0,32).map(b => [(b.getAttribute('aria-label') || b.innerText).slice(0,55),b.disabled]),
         errors: [...document.querySelectorAll('[role=alert],.gask-status')].slice(0,4).map(e => e.innerText.slice(0,160)),
-        moves: window.moves?.slice(0,10), impact: window.impactSample
+        returnTrace: sessionStorage.returnTrace, moves: window.moves?.slice(0,10), impact: window.impactSample
       })`).catch(String)
       console.error(p.name, p.stage, await Promise.race([details, Bun.sleep(1500).then(() => "diagnostic timeout")]))
     }))
