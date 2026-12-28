@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
 import { adminFixture } from "../admin-fixture.ts"
-import { deviceRevision, quietRequest, quietRevision, type DeviceRequest, type QuietRequest } from "../../src/admin-device-protocol.ts"
+import type { DeviceRequest, QuietRequest } from "../../src/admin-device-protocol.ts"
+
+// The old executor rejects the pair before sending a frame, so only the socket needs the new helpers.
+const { deviceRevision, quietRequest, quietRevision } = await import("../../src/admin-device-protocol.ts")
 
 const f = await adminFixture()
 const { handleDeviceReply } = await import("../../src/admin/device.ts")
@@ -76,7 +79,7 @@ try {
   assert.equal((await executeAdmin(expired, { requestId: "expired", changes })).status, "blocked")
   assert.equal(requests.length, 0)
   const stale = await previewAdmin(f.binding, changes, true)
-  assert.equal(stale.status, "confirmation")
+  assert.equal(stale.status, "confirmation", "A valid quiet-hours pair must preview together for confirmation")
   assert.throws(() => transferConfirmation(f.binding, page, stale))
   transferConfirmation(f.binding, f.human, stale)
   version++
