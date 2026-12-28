@@ -505,6 +505,9 @@
 /* Compact header status styling when folded into .gchat-head. */
 .god-cap-slot > [data-effect-caption][data-god-caption="folded"] [data-effect-state] {
   display: inline-block;
+  /* The header switches to icon + number on overflow. Let glyphs use the
+   * space inside the button instead of clipping them to the short line box. */
+  overflow: visible;
   padding: 0;
   border: 0;
   border-radius: 0;

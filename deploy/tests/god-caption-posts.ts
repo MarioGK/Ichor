@@ -341,7 +341,7 @@ export function sameCaption(a: Sample, b: Sample) {
 
 async function decode(page: PageHandle, png: Buffer, { frame: f, viewport }: Sample) {
   const boxes = { portrait:f.portrait ?? null, line:f.line ?? null, headline:f.headline?.rect ?? null, title:f.title?.rect ?? null,
-    card:f.r, edge:f.r && {...f.r,w:4}, close:f.close }
+    number:f.number?.rect ?? null, card:f.r, edge:f.r && {...f.r,w:4}, close:f.close }
   // WebKit Runtime.evaluate does not await promises. Decode the captured
   // image at native resolution on a detached canvas and poll for completion.
   await page.eval(`(() => {
@@ -737,6 +737,10 @@ function evidence(page: PageHandle, width: number, name: string) {
     if (analyze) {
       check(report.width === width, "wrong viewport width")
       check(report.close?.range > 35 && report.close?.bright >= 10, "missing × pixels")
+      if (label === "header") {
+        check(report.number?.range > 35 && report.number?.bright > 0, "missing folded number pixels")
+        if (!f.compact) check(report.headline?.range > 35 && report.headline?.bright > 0, "missing folded status pixels")
+      }
       if (f.mode === "card") {
         check(report.portrait?.colors >= 4 && report.portrait?.range > 55 && report.portrait?.bright >= 15, "blank portrait")
         if (f.moment === "posted") check(report.portrait?.chroma > 100, "missing colored workspace character")
@@ -867,14 +871,15 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
         await phase(p,"fold")
         await shot("fold-between")
         await phase(p,"header")
-        const folded = await shot("header")
+        const folded = await shot("header",true)
         const fold = (await frames(p)).filter(x => x.mode === "folded")
         check(near((fold[0]?.ms ?? 0)-resumed,4000,260), "fold time")
         check(near(parseFloat(folded.duration || "")*1000,340,20) &&
           fold.some(x => Math.abs(x.ty)>1 || Math.abs(x.tx)>1 || Math.abs(x.scale-1)>.02), "missing fold motion")
         check(folded.r && folded.r.bottom <= folded.head.bottom+2 && folded.words?.includes("#"+q.n), "missing numbered header")
-        check(folded.number?.visible && folded.number.fits &&
-          (folded.compact ? folded.icon : folded.headline?.visible && folded.headline.fits), "unreadable header status")
+        check(folded.number?.visible && folded.number.fits && folded.number.value === "#"+q.n, "unreadable folded number")
+        check(folded.compact ? folded.icon : folded.headline?.visible && folded.headline.fits &&
+          folded.headline.value === "Posted", "unreadable header status")
         targets(folded,check)
       }
       await tap(p,toggle,width)
