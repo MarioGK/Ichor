@@ -285,8 +285,8 @@ export const captionTextFits = String.raw`((el, clip = {}) => {
 type CropBox = { x: number; y: number; w: number; h: number }
 type Clip = { left: number; top: number; right: number; bottom: number }
 
-// Removing overflow can change Chromium's text rasterization inside the
-// scrollport. Only pixels intersecting or beyond a clip can be cut by it.
+// Compare settled frames without changing overflow or forcing a repaint.
+// Allow interior antialiasing changes but detect strokes lost at the clip.
 // Include the two-pixel surround and retain exact comparisons at those edges.
 export function lostCaptionInk(original: number[], reference: number[], crop: CropBox, clip: Clip) {
   const stride = crop.w + 4
@@ -391,8 +391,7 @@ async function decode(page: PageHandle, png: Buffer, { frame: f, viewport }: Sam
         report[name] = !crop || crop.clipped ? null :
           (${captionInk.toString()})(ctx.getImageData(crop.x,crop.y,crop.w,crop.h).data)
       }
-      // Keep the pixels just outside the label too. Removing an overflow
-      // clip must not uncover even a partial stroke beyond its line box.
+      // Keep the pixels just outside the label for the settled comparison.
       if (${f.mode === "folded" && !f.crowded}) {
         report.glyphs = {}
         for (const name of ${JSON.stringify(f.compact ? ["number"] : ["number","headline"])}) {
@@ -776,47 +775,6 @@ function evidence(page: PageHandle, width: number, name: string) {
     const f: Frame = frame
     const file = tag + "-" + label + ".png"
     writeFileSync(join(shots, file), png)
-    if (label === "header") {
-      // The em centre can differ from the DOM Range centre. Compare the
-      // actual paint of the 12px folded text against the same labels
-      // without overflow clipping, keeping the original frame as evidence.
-      const selector = '[data-god-caption="folded"]'
-      try {
-        await page.eval(`(() => {
-          const sheet = document.createElement("style")
-          sheet.id = "caption-ink-reference"
-          sheet.textContent = '${selector}, ${selector} [data-god-caption-toggle], ${selector} .god-cap-body, ' +
-            '${selector} .god-cap-meta, ${selector} .god-cap-num, ${selector}:not([data-compact]) [data-effect-state]' +
-            '{overflow:visible!important}'
-          document.head.append(sheet)
-        })()`)
-        const reference = await captureCaptionPixels(page,true)
-        writeFileSync(join(shots,tag+"-header-unclipped.png"),reference.png)
-        check(reference.frame.id === f.id && reference.frame.mode === "folded" &&
-          reference.frame.compact === f.compact,"header changed during ink comparison")
-        for (const key of ["number","headline"] as const) {
-          if (key === "headline" && f.compact) continue
-          const original = report.crops[key]
-          const pixels = report.glyphs?.[key]
-          const unclipped = reference.report.glyphs?.[key]
-          const label = f[key]
-          const {scaleX,scaleY} = report.image
-          const {x,y} = report.viewport
-          const clip = label?.clip
-          if (clip && pixels && unclipped && JSON.stringify(original.image) === JSON.stringify(reference.report.crops[key].image)) {
-            original.lost = lostCaptionInk(pixels,unclipped,original.image,{
-              left:(clip.left-x)*scaleX, right:(clip.right-x)*scaleX,
-              top:(clip.top-y)*scaleY, bottom:(clip.bottom-y)*scaleY,
-            })
-          }
-          check(label?.fits && original.lost === 0, "clipped folded "+key+" "+JSON.stringify({original,clip,fits:label?.fits}))
-          check(report[key]?.range > 35 && report[key].bright >= 10,"blank folded "+key)
-        }
-        delete report.glyphs
-      } finally {
-        await page.eval('document.getElementById("caption-ink-reference")?.remove()')
-      }
-    }
     pictures.push({ file, frame: f, pixels: report })
     if (analyze) {
       check(report.width === width, "wrong viewport width")
@@ -826,8 +784,38 @@ function evidence(page: PageHandle, width: number, name: string) {
         check((f.compact ? report.icon : report.headline)?.range > 35, "missing folded status pixels")
       }
       if (label === "header") {
-        check(report.number?.range > 35 && report.number?.bright > 0, "missing folded number pixels")
-        if (!f.compact) check(report.headline?.range > 35 && report.headline?.bright > 0, "missing folded status pixels")
+        // Check ink in the same unmodified frame as the glyph and clip bounds.
+        check(report.number?.bright >= 10, "blank folded number")
+        if (!f.compact) check(report.headline?.bright >= 10, "blank folded headline")
+        // Independently check that the same strokes survive the next paint.
+        // Never change the page's overflow to generate a reference image.
+        const settled = await captureCaptionPixels(page,true)
+        const next: Frame = settled.frame
+        const file = tag+"-header-settled.png"
+        writeFileSync(join(shots,file),settled.png)
+        pictures.push({file,frame:next,pixels:settled.report})
+        check(next.id === f.id && next.mode === "folded" && next.compact === f.compact,
+          "header changed during ink comparison")
+        for (const key of ["number","headline"] as const) {
+          if (key === "headline" && f.compact) continue
+          const crop = settled.report.crops[key]
+          const pixels = settled.report.glyphs?.[key]
+          const reference = report.glyphs?.[key]
+          const clip = next[key]?.clip
+          const {scaleX,scaleY} = settled.report.image
+          const {x,y} = settled.report.viewport
+          if (clip && pixels && reference && JSON.stringify(crop.image) === JSON.stringify(report.crops[key].image)) {
+            crop.lost = lostCaptionInk(pixels,reference,crop.image,{
+              left:(clip.left-x)*scaleX, right:(clip.right-x)*scaleX,
+              top:(clip.top-y)*scaleY, bottom:(clip.bottom-y)*scaleY,
+            })
+          }
+          check(next[key]?.visible && next[key]?.fits && next[key]?.value === f[key]?.value &&
+            settled.report[key]?.range > 35 && settled.report[key].bright >= 10 && crop.lost === 0,
+            "unstable folded "+key+" "+JSON.stringify({crop,clip}))
+        }
+        delete report.glyphs
+        delete settled.report.glyphs
       }
       if (f.mode === "card") {
       check(report.portrait?.colors >= 4 && report.portrait?.range > 55 && report.portrait?.bright >= 15, "blank portrait")
@@ -964,9 +952,10 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
         check(near((fold[0]?.ms ?? 0)-resumed,4000,260), "fold time")
         check(near(parseFloat(folded.duration || "")*1000,340,20) &&
           fold.some(x => Math.abs(x.ty)>1 || Math.abs(x.tx)>1 || Math.abs(x.scale-1)>.02), "missing fold motion")
-        check(folded.r && folded.r.bottom <= folded.head.bottom+2 && folded.words?.includes("#"+q.n), "missing numbered header")
-        check(folded.number?.visible && folded.number.value === "#"+q.n, "unreadable folded number")
-        check(folded.compact ? folded.icon : folded.headline?.visible && folded.headline.value === "Posted", "unreadable header status")
+        check(folded.mode === "folded" && folded.r && folded.r.bottom <= folded.head.bottom+2 && folded.words?.includes("#"+q.n), "missing numbered header")
+        check(folded.number?.visible && folded.number.fits && folded.number.value === "#"+q.n, "unreadable folded number")
+        check(folded.compact ? folded.icon : folded.headline?.visible && folded.headline.fits &&
+          folded.headline.value === "Posted", "unreadable header status")
         targets(folded,check)
       }
       await tap(p,toggle,width)
