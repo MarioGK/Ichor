@@ -1,4 +1,5 @@
 import { reviewed } from "../../quest-confirmation.ts"
+import { questSnoozeTargets } from "../../inbox-snooze-targets.ts"
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type { Need } from "../../needs.ts"
 import { isOwner } from "../../rights.ts"
@@ -405,14 +406,18 @@ function OwnerInbox(props: Props & {
     const content = card(n)
     const currentNeed = content && isQuestion(n) ? current.get(identity(n)) : undefined
     const impact = currentNeed ? answerImpact(currentNeed, impactQueue, impactTasks) : []
+    const allowSnooze = !!content && canSnooze(n)
+    const targets = allowSnooze && currentNeed
+      ? questSnoozeTargets(currentNeed, queue.accessibleQuests, live.message)
+      : undefined
     return <div key={identity(n)} className="ib-item" tabIndex={-1}
       onClickCapture={() => { active.current = entry(n) }}
       data-entry={entry(n)} data-quest={n.quest} data-focused={entry(n) === focus || n.key === focus || undefined}
       data-decision={!isQuestion(n) || undefined}>
       {content}
       {content && isQuestion(n) && <InboxImpact quests={impact} />}
-      {content && canSnooze(n) && <InboxSnoozeControl need={n} person={live.me?.id}
-        records={records} connected={connected} now={currentTime} />}
+      {allowSnooze && <InboxSnoozeControl need={n} person={live.me?.id}
+        records={records} connected={connected} now={currentTime} targets={targets} />}
     </div>
   })
   if (later.length) rows.splice(first.length, 0, <h2 key="ib-snoozed" className="ib-snoozed">Snoozed</h2>)

@@ -34,7 +34,7 @@ const question: Question = { id: "edition-choice", n: 1, who: "leader", thread: 
     { text: "Which editions?", choices: ["Print", "Digital", "Audio"], multi: true },
     { text: "Which cover?", choices: [] },
   ] }
-const source: Quest = { id: "edition", project: shared.id, n: 1, title: "Choose editions", goal: "Make a guide",
+const source: Quest = { id: "edition", project: shared.id, n: 1, title: "Choose editions", goal: "Make a guide for #7",
   state: "planning", round: 1, at, leader, questions: [question], events: [{ what: "asks", at }] }
 function held(id: string, n: number, title: string): Quest {
   return { id, n, title, project: shared.id, goal: "Build on quest 1", state: "planning", round: 1, at,
@@ -46,6 +46,12 @@ const index = held("index", 3, "Print the index")
 const hidden = { ...held("private-print", 4, "Confidential printing"), project: restricted.id }
 const paper: Quest = { id: "paper", project: shared.id, n: 5, title: "Order paper", goal: "Choose stock",
   state: "posted", round: 1, at }
+const press: Quest = { id: "press", project: shared.id, n: 7, title: "Prepare print press", goal: "Set up press",
+  state: "working", round: 1, at }
+const studioPress: Quest = { id: "studio-press", project: spare.id, n: 7, title: "Studio duplicate press",
+  goal: "Different workspace same quest number", state: "working", round: 1, at }
+const privatePress: Quest = { id: "private-press", project: restricted.id, n: 8, title: "Confidential press",
+  goal: "Hidden target", state: "working", round: 1, at }
 const god = { id: "binding", project: shared.id, from: "god", asks: true, at: at + 1,
   text: "Which binding?", answers: ["Spiral", "Cloth"] }
 const draft = "Use the lighthouse illustration."
@@ -186,9 +192,11 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
     for (const [token, user] of [["first", owner], ["second", owner], ["other", editor]] as const)
       ts.seedSession({ token, user: user.id, email: user.email, until: nextAfternoon + 86_400_000 })
     for (const doc of [shared, spare, restricted]) ts.seed("project", doc)
-    for (const doc of [source, cover, index, hidden, paper, { ...paper, id: "plan", n: 6, state: "asking" }])
+    for (const doc of [source, cover, index, hidden, paper, press, studioPress, privatePress, { ...paper, id: "plan", n: 6, state: "asking" }])
       ts.seed("quest", doc)
     ts.seed("message", god)
+    ts.seed("message", { id: "press-link", project: shared.id, from: "god", at: at + 2, questChat: source.id,
+      text: "Coordinates with #7 before print." })
     ts.seed("message", { ...god, id: "studio-note", project: spare.id, at: at - 1, text: "Which format?" })
     const offset = morning - Date.now()
     await start(offset)
@@ -234,10 +242,48 @@ async function scenario(life: PhoneLifecycle, engine: Engine, bin: string, width
       await capture(page, stage)
     }
     await editing([source, cover, index], "three")
+    if (!joined) {
+      ts.seed("quest", { ...index, after: [paper.n] })
+      await editing([source, cover], "two")
+      await impact(other, [source, cover])
+      throw Error("Baseline 3 → 2 verified while editing. Snooze unavailable.")
+    }
+    // Exercise linked-quest Snooze alongside the 3 → 2 blocker drop before time Snooze.
+    await page.activate(snooze(question.id), "open Snooze for linked quest")
+    const questChoice = `${card(question.id)}?.querySelector('[data-snooze-quest="${press.id}"]')`
+    await page.waitFor(`!!${questChoice} && !document.querySelector('[data-snooze-quest="${studioPress.id}"]') &&
+      !document.querySelector('[data-snooze-quest="${privatePress.id}"]')`)
+    await page.center(questChoice)
+    await capture(page, "quest-open")
+    await page.activate(questChoice, "select linked quest target")
+    await state(page, question.id, true)
+    await page.waitFor(`${card(question.id)}.innerText.includes("Unresolved") &&
+      ${card(question.id)}.innerText.includes("${press.title}") &&
+      !${card(question.id)}.innerText.includes("${studioPress.title}") &&
+      !${card(question.id)}.innerText.includes("${privatePress.title}")`)
+    await state(remote, question.id, true)
+    await state(other, question.id, false)
+    assert.deepEqual(ts.get<User>("user", owner.id)?.inboxSnoozes, [{
+      project: shared.id, key: source.id + ":question:" + question.id, at, trigger: { kind: "quest", questId: press.id },
+    }])
+    await impact(page, [source, cover, index])
+    await checkDraft(page)
+    await page.center(toggle)
+    await capture(page, "quest-snoozed-three")
     ts.seed("quest", { ...index, after: [paper.n] })
-    await editing([source, cover], "two")
+    await impact(page, [source, cover])
     await impact(other, [source, cover])
-    if (!joined) throw Error("Baseline 3 → 2 verified while editing. Snooze unavailable.")
+    await checkDraft(page)
+    await page.center(toggle)
+    await capture(page, "quest-snoozed-two")
+    // Delivering the linked quest restores the question while keeping the draft intact.
+    ts.seed("quest", { ...press, state: "delivered", ended: morning })
+    await state(page, question.id, false)
+    await state(remote, question.id, false)
+    await checkDraft(page)
+    await impact(page, [source, cover])
+    await page.center(toggle)
+    await capture(page, "quest-returned")
     const before = unchanged()
     await defer(page, question.id, afternoon)
     await state(remote, question.id, true)
