@@ -50,8 +50,9 @@ async function prepare(home: string, db: Database) {
   const worker = { HOME: home, PATH: process.env.PATH!, T3CODE_HOME: home, GIT_CONFIG_NOSYSTEM: "1" }
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
     ...args], { cwd: home, env: worker, encoding: "utf8", stdio: "pipe" }).trim()
-  git("init", "--bare", "-q", "-b", "main", url)
-  git("init", "-q", "-b", "main", checkout)
+  const format = process.env.ICHOR_FIXTURE_FORMAT === "sha256" ? "--object-format=sha256" : "--object-format=sha1"
+  git("init", format, "--bare", "-q", "-b", "main", url)
+  git("init", format, "-q", "-b", "main", checkout)
   git("-C", checkout, "remote", "add", "origin", url)
   const commit = (dir: string, file: string) => {
     writeFileSync(dir + "/" + file, file)
@@ -84,8 +85,8 @@ async function prepare(home: string, db: Database) {
 
   db.exec(`CREATE TABLE projection_projects(project_id,workspace_root,deleted_at);
     CREATE TABLE orchestration_v2_projection_threads(thread_id,project_id,payload_json,deleted_at);
-    CREATE TABLE orchestration_v2_projection_runs(thread_id,ordinal,run_id,status,requested_at,completed_at);
-    CREATE TABLE orchestration_v2_projection_messages(thread_id,run_id,role,streaming,created_at,updated_at,payload_json);
+    CREATE TABLE orchestration_v2_projection_runs(thread_id,ordinal,run_id,status,requested_at,completed_at,payload_json);
+    CREATE TABLE orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json);
     CREATE TABLE orchestration_v2_projection_runtime_requests(thread_id,status);
     CREATE TABLE orchestration_v2_projection_provider_threads(thread_id,status,payload_json);`)
   db.run("INSERT INTO projection_projects VALUES ('p',?,NULL)", [checkout])
@@ -99,14 +100,16 @@ async function prepare(home: string, db: Database) {
     pendingRequestCount: 0, pendingApprovalCount: 0, pendingBackgroundTasks: [], pendingMessages: [], queuedMessages: [] })
   function complete(answer: string, end = Date.now()) {
     const n = messages.length / 2 + 1, id = runId(n)
-    db.run("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,?,'completed',?,?)",
-      [thread, n, id, iso(request.at), iso(end)])
+    const run = { id, threadId: thread, ordinal: n, status: "completed", requestedAt: iso(request.at),
+      completedAt: iso(end), userMessageId: "user-" + n }
+    db.run("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,?,'completed',?,?,?)",
+      [thread, n, id, run.requestedAt, run.completedAt, JSON.stringify(run)])
     for (const [role, text, time] of [["user", request.text, request.at], ["assistant", answer, end]] as const) {
       const createdAt = iso(time)
-      const m = { threadId: thread, runId: id, role, text, streaming: false, createdAt, updatedAt: createdAt }
+      const m = { id: role + "-" + n, threadId: thread, runId: id, role, text, streaming: false, createdAt, updatedAt: createdAt }
       messages.push(m)
-      db.run("INSERT INTO orchestration_v2_projection_messages VALUES (?,?,?,0,?,?,?)",
-        [thread, id, role, createdAt, createdAt, JSON.stringify(m)])
+      db.run("INSERT INTO orchestration_v2_projection_messages VALUES (?,?,?,?,0,?,?,?)",
+        [m.id, thread, id, role, createdAt, createdAt, JSON.stringify(m)])
     }
     db.run("DELETE FROM orchestration_v2_projection_threads WHERE thread_id=?", [thread])
     db.run("INSERT INTO orchestration_v2_projection_threads VALUES (?,'p',?,NULL)", [thread, JSON.stringify(row())])
