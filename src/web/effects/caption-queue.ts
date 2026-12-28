@@ -3,17 +3,44 @@ import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
 import { captionMs, captionParts } from "./captions.ts"
 import { captionQueue } from "./caption-clock.ts"
+import { godPresenter, type GodCaption } from "./god-caption.ts"
 import type { News } from "./happened.ts"
 import { inboxNoticeTop } from "./inbox-position.ts"
 import { prefs, subscribePrefs } from "./prefs.ts"
-import type { MomentDetail } from "./types.ts"
+import { MOMENT_INFO, type MomentDetail } from "./types.ts"
 
-type Caption = { node: HTMLElement; project?: string; questId?: string; leaderId?: string }
+type Identity = { project?: string; questId?: string; leaderId?: string }
+type Caption = Identity & {
+  node: HTMLElement
+  god?: Pick<GodCaption, "project" | "questId" | "questN" | "title" | "leaderId" | "state" | "text" | "moment">
+}
 let strip: HTMLElement | undefined
 let place: (() => void) | undefined
 const announced = new WeakSet<HTMLElement>()
-const queue = captionQueue<Caption>(rows => {
+function inChat(row: Caption) {
+  if (!row.god || !godPresenter.accepts(row.god.project)) return false
+  const route = parseRoute(where())
+  return route.at === "w" && route.id === row.god.project && route.view === "chat"
+}
+
+const queue = captionQueue<Caption>((rows, header) => {
   if (!strip) return
+  if (header?.value.god) {
+    const { value, ...phase } = header
+    godPresenter.show({ ...header.value.god, ...phase })
+    // Announce once through the existing log, including identical consecutive events.
+    if (phase.paused && !phase.expanded) {
+      if (strip.childElementCount) strip.replaceChildren()
+    } else if (!announced.has(value.node)) {
+      const message = document.createElement("span")
+      message.className = "effect-live-status"
+      message.textContent = header.value.god.text
+      strip.replaceChildren(message)
+      announced.add(value.node)
+    } else if (strip.firstElementChild?.matches("[data-effect-caption]")) strip.replaceChildren()
+    return
+  }
+  godPresenter.show(null)
   // Keep surviving nodes mounted so the live region announces only additions.
   for (const child of [...strip.children]) if (!rows.some(row => row.node === child)) child.remove()
   for (const row of rows) {
@@ -23,9 +50,9 @@ const queue = captionQueue<Caption>(rows => {
     announced.add(row.node)
   }
   place?.()
-})
+}, undefined, inChat, allowed)
 
-function allowed({ project, questId, leaderId }: Omit<Caption, "node">) {
+function allowed({ project, questId, leaderId }: Identity) {
   const route = parseRoute(where())
   if (project && (!projectHeard(project) || (route.at === "w" && project !== route.id))) return false
   if (questId && questHeard(questId)?.project !== project) return false
@@ -63,10 +90,10 @@ export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElem
       if (last && (last.what === detail.name || (last.what === "done" && (detail.name === "task" || detail.name === "vein"))
         || (detail.name === "asks" && (q.state === "asking" || q.state === "push?")))) highlights.set(q.id, last.at)
     }
+    const questN = (primary ? detail.questN : undefined) ?? q?.n
+    const questTitle = (primary ? detail.questTitle : undefined) ?? q?.title
     const parts = captionParts({
-      ...detail, project, questId, leaderId,
-      questN: (primary ? detail.questN : undefined) ?? q?.n,
-      questTitle: (primary ? detail.questTitle : undefined) ?? q?.title,
+      ...detail, project, questId, leaderId, questN, questTitle,
       leaderName: (primary ? detail.leaderName : undefined) ?? leader?.name,
       count: delivery && questId ? 1 : detail.count,
       report: delivery && questId ? (primary ? (detail.report ?? !!q?.report) : (q ? !!q.report : detail.report)) : detail.report,
@@ -93,7 +120,11 @@ export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElem
       node.textContent = parts.body
     }
     illustrate?.(node, detail)
-    queue.push({ node, project, questId, leaderId: leader?.id }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : parts.text))
+    const god = questId && project ? {
+      project, questId, questN, title: questTitle ?? "", leaderId: leader?.id,
+      moment: detail.name, state: parts.heading ?? MOMENT_INFO[detail.name].label, text: parts.text,
+    } : undefined
+    queue.push({ node, project, questId, leaderId: leader?.id, god }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : parts.text))
     covered = true
   }
   return covered
@@ -122,6 +153,7 @@ export function captionNews(n: News) {
 
 export function mountCaptions(host: HTMLElement) {
   strip = host
+  const disconnect = godPresenter.connect(queue)
   const viewport = window.visualViewport
   const filter = () => queue.retain(allowed)
   const modal = 'dialog[open], [aria-modal="true"]'
@@ -129,7 +161,7 @@ export function mountCaptions(host: HTMLElement) {
   // Temporary update labels can move an existing answer field when they appear or expire.
   const layoutChanges = obstacles + ", .gb-row-state-note"
   const position = () => {
-    if (!host.childElementCount) return
+    if (!host.childElementCount || host.firstElementChild?.matches(".effect-live-status")) return
     const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0
     const width = viewport?.width ?? innerWidth
     let bottom = top + (viewport?.height ?? innerHeight)
@@ -151,10 +183,9 @@ export function mountCaptions(host: HTMLElement) {
   }
   place = position
   const refresh = () => {
-    filter()
     const paused = document.hidden || !document.hasFocus() || document.querySelector(modal)
     queue.capacity(paused ? 0 : 1)
-    position()
+    queue.refresh()
   }
   const preference = () => { if (prefs().strength === "none") queue.clear() }
   const off = subscribePrefs(preference)
@@ -175,10 +206,12 @@ export function mountCaptions(host: HTMLElement) {
       n instanceof Element && (n.matches(layoutChanges) || n.querySelector(layoutChanges))))) position()
   })
   dialogs.observe(document.body, { childList: true, subtree: true, attributeFilter: ["open", "aria-modal"] })
+  const hide = () => queue.capacity(0)
+  window.addEventListener("pagehide", hide)
   document.addEventListener("visibilitychange", refresh)
   for (const event of ["hashchange", "focus", "blur", "pageshow"]) window.addEventListener(event, refresh)
-  viewport?.addEventListener("resize", refresh)
-  viewport?.addEventListener("scroll", refresh)
+  viewport?.addEventListener("resize", position)
+  viewport?.addEventListener("scroll", position)
   refresh()
   return () => {
     off()
@@ -188,12 +221,14 @@ export function mountCaptions(host: HTMLElement) {
     document.removeEventListener("scroll", boardScroll, true)
     place = undefined
     dialogs.disconnect()
+    window.removeEventListener("pagehide", hide)
     document.removeEventListener("visibilitychange", refresh)
     for (const event of ["hashchange", "focus", "blur", "pageshow"]) window.removeEventListener(event, refresh)
-    viewport?.removeEventListener("resize", refresh)
-    viewport?.removeEventListener("scroll", refresh)
+    viewport?.removeEventListener("resize", position)
+    viewport?.removeEventListener("scroll", position)
     queue.capacity(0)
     queue.clear()
+    disconnect()
     strip = undefined
     deliveries.clear()
     highlights.clear()
