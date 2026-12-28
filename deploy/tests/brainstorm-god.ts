@@ -67,7 +67,7 @@ if (!home) {
   assert.equal(parse({ ...research, tradeoff: "Cuts 10.0.0.1 waits, costs setup." }, researching)?.tradeoff,
     "Cuts (a server) waits, costs setup.")
   for (const tradeoff of [null, 42, { text: "x" }, ["x"], "", "   ", "x".repeat(161), " " + "x".repeat(161)]) {
-    const malformed = parse({ ...research, tradeoff }, researching)
+    const malformed = readPlanReply(researching, JSON.stringify({ ...research, tradeoff }))
     assert.ok(malformed, JSON.stringify(tradeoff))
     assert.equal(malformed.tradeoff, undefined)
     assert.equal("tradeoff" in malformed, false)
