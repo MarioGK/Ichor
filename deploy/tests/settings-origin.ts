@@ -116,7 +116,7 @@ try {
     for (const entry of [viaMenu, viaWorkspace]) {
       arrive(destination, entry)
       assert.equal(settingsReturn(destination), entry === viaMenu ? global : workspace)
-      const id = entry === viaMenu ? harbor.id : project.id
+      const id: string = entry === viaMenu ? harbor.id : project.id
       assert.equal(settingsWorkspace(), id)
       signIn({ ...owner, id: "two" })
       assert.equal(settingsReturn(destination), undefined)
