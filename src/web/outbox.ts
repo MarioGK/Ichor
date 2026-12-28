@@ -4,6 +4,7 @@ import type { Kind } from "../kinds.ts"
 import { cut, MAX_CITE_CHARS, MAX_CITE_NOTE, MAX_CITES, MAX_CITES_TOTAL } from "../cite.ts"
 import { hide } from "../secret.ts"
 import type { CiteChange } from "../types.ts"
+import { currentRttMs } from "./rtt.ts"
 
 export type Target = { project?: string; questChat?: string }
 
@@ -219,7 +220,7 @@ const MAX_SOCKET_BYTES = 256 * 1024
 
 export const HIDDEN_NOTICE = "A key was hidden. Ichor does not keep keys or show them to agents."
 const KEY = "ichor.outbox"
-const RESEND_MS = 10_000
+const resendMs = () => Math.max(10_000, Math.min(30_000, Math.round(currentRttMs() * 6)))
 
 /** 12 hex digits of the time, then 12 random ones. Works without HTTPS. */
 export function makeId(at = Date.now()): string {
@@ -403,19 +404,35 @@ function drain(): void {
   const mine = snapshot.filter(m => m.person === who && !m.wrong)
   if (!mine.length) { setFlight(undefined); clearTimer(); return }
 
-  const next = mine[0]!
   const now = performance.now()
+  const waitMs = resendMs()
   if (inFlight) {
-    if (inFlight.id !== next.id) {
+    if (!mine.some(m => m.id === inFlight!.id)) {
       setFlight(undefined)
     } else {
-      const left = RESEND_MS - (now - inFlight.sentAt)
+      const left = waitMs - (now - inFlight.sentAt)
       if (left > 0) return schedule(left)
     }
   }
 
-  const wait = (retryAt.get(next.id) ?? 0) - now
-  if (wait > 0) return schedule(wait)
+  // Per-chat FIFO: only the first unsent item in each chat may go next, so a backed-off chat
+  // never blocks unrelated chats behind it.
+  const seenChats = new Set<string>()
+  const heads: OutboxItem[] = []
+  for (const m of mine) {
+    if (seenChats.has(m.chat)) continue
+    seenChats.add(m.chat)
+    heads.push(m)
+  }
+
+  let next: OutboxItem | undefined
+  let earliestWait = Infinity
+  for (const candidate of heads) {
+    const wait = (retryAt.get(candidate.id) ?? 0) - now
+    if (wait <= 0) { next = candidate; break }
+    if (wait < earliestWait) earliestWait = wait
+  }
+  if (!next) return schedule(earliestWait)
 
   if (next.re?.question && checkReply) {
     const state = checkReply(next)
@@ -440,7 +457,7 @@ function drain(): void {
   const ok = sendRaw(payload)
   if (!ok) { setFlight(undefined); clearTimer(); return }
   setFlight({ id: next.id, sentAt: now })
-  schedule(RESEND_MS)
+  schedule(waitMs)
 }
 
 export function onHello(person?: string) {
@@ -470,7 +487,8 @@ export function onRefused(id: string, why: string, again: boolean) {
   if (again) {
     const n = (retries.get(id) ?? 0) + 1
     retries.set(id, n)
-    const delay = Math.min(30_000, 2_000 * 2 ** (n - 1))
+    const jitter = 0.8 + Math.random() * 0.4
+    const delay = Math.round(Math.min(30_000, 2_000 * 2 ** (n - 1)) * jitter)
     retryAt.set(id, performance.now() + delay)
     drain()
     return

@@ -27,6 +27,7 @@ import { baseName, bytesHavePrivateKey, hasPrivateKey, scrubLine, scrubText } fr
 import {
   ALLOWED_IMAGES,
   EMPTY_TREE,
+  IMMUTABLE_PRIVATE,
   MAX_IMAGE_BYTES,
   MAX_WHOLE_BYTES,
   NO_STORE,
@@ -42,12 +43,13 @@ import {
 
 // --- Response helpers ---
 
-export const jsonRes = (data: unknown, status = 200) => Response.json(data, { status, headers: NO_STORE })
+export const jsonRes = (data: unknown, status = 200, headers: Record<string, string> = NO_STORE) =>
+  Response.json(data, { status, headers })
 export const wrong = (status: number, why: string, extra: Record<string, string> = {}) =>
   Response.json({ wrong: why }, { status, headers: { ...NO_STORE, ...extra } })
 export const notFound = () => wrong(404, "Nothing here.")
 
-function imageResponse(bytes: Uint8Array, mime: string, path: string): Response {
+function imageResponse(bytes: Uint8Array, mime: string, path: string, immutable = false): Response {
   const safeName = baseName(path).replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 200).toWellFormed() || "image"
   const name = encodeURIComponent(safeName).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16)}`)
   return new Response(bytes as BodyInit, {
@@ -57,7 +59,7 @@ function imageResponse(bytes: Uint8Array, mime: string, path: string): Response 
       "content-disposition": `inline; filename*=UTF-8''${name}`,
       "content-security-policy": "default-src 'none'; img-src 'self'; media-src 'self'; sandbox",
       "x-content-type-options": "nosniff",
-      "cache-control": "no-store",
+      "cache-control": immutable ? IMMUTABLE_PRIVATE["cache-control"] : "no-store",
     },
   })
 }
@@ -89,16 +91,17 @@ export async function handleFilePatch(ctx: SubRouteCtx): Promise<Response> {
 
     const whole = entry.file.kind === "text" && entry.oldSize <= MAX_WHOLE_BYTES && entry.newSize <= MAX_WHOLE_BYTES
 
+    const headers = markData.k === "g" ? IMMUTABLE_PRIVATE : NO_STORE
     if (entry.file.kind === "binary" || entry.file.kind === "image") {
       const patch = `${buildGitFileHeader(entry).join("\n")}\n`
       const out: ChangeFilePatch = { path: entry.file.path, patch, whole: false }
-      return jsonRes(out)
+      return jsonRes(out, 200, headers)
     }
 
     const patchCacheKey = markData.k === "g" ? `file:${q.id}:${view}:${mark}:${entry.file.path}:${part.skip}:${part.oldLine}:${part.newLine}` : undefined
     if (patchCacheKey) {
       const hit = cache.get<ChangeFilePatch>(patchCacheKey)
-      if (hit) return jsonRes(hit)
+      if (hit) return jsonRes(hit, 200, headers)
     }
 
     let parsed: ParsedPart
@@ -192,7 +195,7 @@ export async function handleFilePatch(ctx: SubRouteCtx): Promise<Response> {
       ...(parsed.next ? { next: parsed.next } : {}),
     }
     if (patchCacheKey) cache.set(patchCacheKey, out, Buffer.byteLength(out.patch) + 200)
-    return jsonRes(out)
+    return jsonRes(out, 200, headers)
 }
 
 export async function handleFileText(ctx: SubRouteCtx): Promise<Response> {
@@ -203,10 +206,11 @@ export async function handleFileText(ctx: SubRouteCtx): Promise<Response> {
       return wrong(413, "This file is too large to load in full.")
     }
 
+    const headers = markData.k === "g" ? IMMUTABLE_PRIVATE : NO_STORE
     const textCacheKey = markData.k === "g" ? `text:${q.id}:${view}:${mark}:${entry.file.path}` : undefined
     if (textCacheKey) {
       const hit = cache.get<ChangeFileText>(textCacheKey)
-      if (hit) return jsonRes(hit)
+      if (hit) return jsonRes(hit, 200, headers)
     }
 
     const sep = randomBytes(8).toString("hex")
@@ -276,7 +280,7 @@ export async function handleFileText(ctx: SubRouteCtx): Promise<Response> {
     if (textCacheKey) {
       cache.set(textCacheKey, out, (out.old ? Buffer.byteLength(out.old) : 0) + (out.new ? Buffer.byteLength(out.new) : 0) + 128)
     }
-    return jsonRes(out)
+    return jsonRes(out, 200, headers)
 }
 
 export async function handleFileImage(ctx: SubRouteCtx): Promise<Response> {
@@ -344,5 +348,5 @@ export async function handleFileImage(ctx: SubRouteCtx): Promise<Response> {
     const mime = sniff(bytes)
     if (!mime || !ALLOWED_IMAGES.has(mime)) return notFound()
 
-    return imageResponse(bytes, mime, side === "old" ? (entry.file.old ?? entry.file.path) : entry.file.path)
+    return imageResponse(bytes, mime, side === "old" ? (entry.file.old ?? entry.file.path) : entry.file.path, markData.k === "g")
 }

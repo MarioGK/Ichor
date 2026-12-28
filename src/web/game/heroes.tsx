@@ -11,7 +11,7 @@ import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLiveSlice, useOwner } from "../live.ts"
 import { Markdown } from "../markdown.tsx"
 import { useTheme } from "../plate.ts"
-import { useJumpSeq } from "./search.tsx"
+import { useJumpSeq } from "./search-state.ts"
 import { SavedField, go, over } from "../ui.tsx"
 import { leaderGlance, passedFirstTry } from "./glance.ts"
 import {

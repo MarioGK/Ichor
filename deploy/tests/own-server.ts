@@ -317,6 +317,8 @@ try {
   ok("owner, member, and guest without an open God connect to /live", !!ownerHello && !!memHello && !!guestHello && guestHello.me?.role === "guest")
   ok("hello.docs.server never includes beta", !ownerHello?.docs?.server?.some((s: any) => s.id === "beta"))
 
+  wsOwner.send("watch.servers", { on: true })
+  wsMem.send("watch.servers", { on: true })
   const ownerOwn = await wsOwner.wait(m => m.own)
   ok("owner receives { own } matching cgroup files", !!ownerOwn && ownerOwn.name === "beta" && ownerOwn.cores === 4 && ownerOwn.usedBytes === 491184128 && ownerOwn.maxBytes === TWO_GB)
   ok("owner first { own } omits busy", !!ownerOwn && !("busy" in ownerOwn), JSON.stringify(ownerOwn))
