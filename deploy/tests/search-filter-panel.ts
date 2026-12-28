@@ -8,13 +8,12 @@
  *   so `"my delivered quests last week with screenshots"` matches deterministic local bounds.
  * - Proof screenshots: attached through `q.shots` (never text-only mentions).
  * - Run: `bun deploy/tests/search-filter-panel.ts`
- * - Screenshots saved to:
- *   `$HOME/ichor/shots/search-filter-panel-360.png`
- *   `$HOME/ichor/shots/search-filter-panel-390.png`
- *   `$HOME/ichor/shots/search-filter-panel-1440.png`
+ * - Copy this test alone to the pre-feature checkout for the before run.
+ *   Both runs save $HOME/ichor/shots/search-filter-panel-{before,after}-{360,390,1440}.png.
+ *   The old page must show the literal match at every width before the missing filters fail the test.
  */
 import assert from "node:assert/strict"
-import { mkdirSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import type { Message, Project, Quest, User } from "../../src/types.ts"
@@ -248,7 +247,7 @@ const quests: Quest[] = [
   },
   {
     id: "q-edge-next-midnight",
-    n: 10,
+    n: 20, // Keep the q1 substring search unambiguous.
     project: "harbor",
     title: "Next midnight edge delivery",
     goal: "Delivered exactly at the exclusive next midnight bound.",
@@ -320,7 +319,9 @@ async function waitForHitIds(page: Page, expected: string[], label: string) {
     })()`,
     { label, timeout: 6000 },
   )
-  sameIds(await hitIds(page), expected)
+  const actual = await hitIds(page)
+  console.log(label, "expected", expected, "actual", actual)
+  sameIds(actual, expected)
 }
 
 async function click(page: Page, selector: string) {
@@ -328,36 +329,62 @@ async function click(page: Page, selector: string) {
   await page.eval(`document.querySelector(${JSON.stringify(selector)}).click()`)
 }
 
+async function tap(page: Page, selector: string) {
+  const point = await page.eval<[number, number]>(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)})
+    el.scrollIntoView({ block: "center", behavior: "instant" })
+    const r = el.getBoundingClientRect()
+    const x = r.left + r.width / 2, y = r.top + r.height / 2
+    if (!el.contains(document.elementFromPoint(x, y))) throw new Error("Covered target: " + el.className)
+    return [x, y]
+  })()`)
+  await page.tap(point)
+  console.log("touch", selector, point)
+}
+
 async function openSearch(page: Page) {
   await page.eval(`location.hash = "#menu"`)
-  await page.waitFor(`!!document.querySelector(".sr-trigger")`, { label: "menu trigger" })
-  await click(page, ".sr-trigger")
+  await page.waitFor(`document.querySelector(".sr-trigger")?.getClientRects().length`, { label: "menu trigger" })
+  await tap(page, ".sr-trigger")
   await page.waitFor(`!!document.querySelector(".sr-input")`, { label: "Search dialog" })
 }
 
 async function checkLayout(page: Page, width: number, label: string) {
   const report = await page.eval<{
-    overflow: boolean
+    width: number
+    height: number
+    overflow: number
+    clipped: string[]
+    minHeight: number
     inputFont: number
     dateFont: number | null
     smallTargets: string[]
   }>(`(() => {
     const panel = document.querySelector(".sr-panel")
-    const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth
-      || (panel ? panel.scrollWidth > panel.clientWidth + 1 : false)
+    const body = panel.querySelector(".sr-body")
+    const overflow = Math.max(...[document.documentElement, panel, body].map(el => el.scrollWidth - el.clientWidth))
+    const bounds = body.getBoundingClientRect()
+    const clipped = []
+    if (bounds.bottom > innerHeight + 1 || bounds.top < 0) clipped.push("results viewport")
+    let minHeight = Infinity
     const input = document.querySelector(".sr-input")
     const inputFont = input ? parseFloat(getComputedStyle(input).fontSize) : 0
     const dateInput = document.querySelector(".sr-date-input")
     const dateFont = dateInput ? parseFloat(getComputedStyle(dateInput).fontSize) : null
     const smallTargets = []
-    for (const el of document.querySelectorAll(".sr-filter-edit, .sr-filter-remove, .sr-filter-action, .sr-filter-opt, .sr-date-input")) {
+    for (const el of document.querySelectorAll(".sr-filter-edit, .sr-filter-remove, .sr-filter-action, .sr-filter-opt, .sr-filter-done, .sr-date-input")) {
       const r = el.getBoundingClientRect()
-      if (r.width === 0 && r.height === 0) continue
-      if (r.height < 43.5) smallTargets.push(el.className + ":" + r.height.toFixed(1))
+      minHeight = Math.min(minHeight, r.height)
+      if (r.left < bounds.left - 1 || r.right > bounds.right + 1 || el.scrollWidth > el.clientWidth + 1 ||
+          el.scrollHeight > el.clientHeight + 1 || r.height > body.clientHeight) clipped.push(el.className)
+      if (r.height < 44) smallTargets.push(el.className + ":" + r.height.toFixed(1))
     }
-    return { overflow, inputFont, dateFont, smallTargets }
+    return { width: innerWidth, height: innerHeight, overflow, clipped, minHeight, inputFont, dateFont, smallTargets }
   })()`)
-  assert.equal(report.overflow, false, `${label} (${width}px) horizontal overflow`)
+  console.log(label, JSON.stringify(report))
+  assert.equal(report.width, width)
+  assert.deepEqual(report.clipped, [], `${label} (${width}px) clipped controls`)
+  assert.equal(report.overflow, 0, `${label} (${width}px) horizontal overflow`)
   assert.ok(report.inputFont >= 16, `${label} (${width}px) .sr-input font-size ${report.inputFont} < 16px`)
   if (report.dateFont !== null) {
     assert.ok(report.dateFont >= 16, `${label} (${width}px) .sr-date-input font-size ${report.dateFont} < 16px`)
@@ -376,14 +403,34 @@ function openOwnerWs(appUrl: string): Promise<WebSocket> {
   })
 }
 
-const chromeBin = findChromium()
-if (!chromeBin) {
-  console.log("No Chromium available for search filter panel checks.")
-  process.exit(0)
-}
+const chromeBin = findChromium() ?? Bun.which("google-chrome") ?? Bun.which("chromium") ?? Bun.which("chromium-browser")
+if (!chromeBin) throw new Error("Search proof requires Chromium. Set ICHOR_CHROME to a working browser.")
 
 const shotsDir = join(homedir(), "ichor", "shots")
 mkdirSync(shotsDir, { recursive: true })
+
+const baselineWidths: number[] = []
+async function capture(page: Page, width: number, phase: "before" | "after") {
+  await page.eval("document.fonts.ready.then(() => true)")
+  assert.equal(await page.eval("innerWidth"), width)
+  assert.equal(await page.eval('document.querySelector(".sr-input").value'), QUERY)
+  const file = join(shotsDir, `search-filter-panel-${phase}-${width}.png`)
+  await page.shot(file)
+  const png = readFileSync(file)
+  assert.equal(png.readUInt32BE(16), width, "PNG width")
+  assert.equal(png.readUInt32BE(20), 800, "PNG height")
+  console.log(phase, width, QUERY, file)
+}
+
+async function captureLegacySearch(page: Page, width: number) {
+  if (await page.eval('document.querySelector(".sr-panel").hasAttribute("data-search-mode")')) return false
+  await page.waitFor(`document.querySelector(".sr-hit-title")?.textContent.includes("Text-only screenshot mention")
+    && !document.querySelector(".sr-updating")`, { label: "pre-filter literal match" })
+  assert.equal(await page.eval('document.querySelectorAll(".sr-filter-chip").length'), 0)
+  await capture(page, width, "before")
+  baselineWidths.push(width)
+  return true
+}
 
 const app = await startIchor({
   docs: [
@@ -401,7 +448,7 @@ const app = await startIchor({
 
 try {
   // 1. Owner desktop (1440px): full filter inspection, corrections, removals, scope, literal fallback, reset, stale replies, moves, offline edits.
-  await withPage({ chromeBin, viewport: "desktop" }, async page => {
+  await withPage({ chromeBin, viewport: { width: 1440, height: 800, scale: 1 } }, async page => {
     await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: WS_SPY_SCRIPT })
     await page.cdp("Network.setCookie", { name: "ichor", value: OWNER_TOKEN, url: app.url, path: "/", httpOnly: true })
     await page.goto(`${app.url}/#w/harbor/chat`)
@@ -415,6 +462,7 @@ try {
     await page.press("k", { ctrl: true })
     await page.waitFor(`!!document.querySelector(".sr-input")`, { label: "Search via Ctrl+K" })
     await setInputValue(page, ".sr-input", QUERY)
+    if (await captureLegacySearch(page, 1440)) return
     await page.waitFor(`document.querySelectorAll(".sr-filter-chip").length === 4`, { label: "four filter chips" })
 
     const chipText = await page.eval<Record<string, string>>(`(() => {
@@ -438,7 +486,7 @@ try {
     assert.ok(firstPayload.filters, "expected structured filters payload")
 
     await checkLayout(page, 1440, "desktop filtered")
-    await page.shot(join(shotsDir, "search-filter-panel-1440.png"))
+    await capture(page, 1440, "after")
 
     // Owner edit: mine -> others.
     await click(page, `[data-filter-edit="owner"]`)
@@ -446,7 +494,7 @@ try {
     // Escape closes editor FIRST and returns focus to chip button.
     await page.press("Escape")
     await page.waitFor(`!document.querySelector('[data-filter-editor="owner"]')`, { label: "editor closed by Escape" })
-    assert.equal(await page.eval(`document.activeElement?.getAttribute("data-filter-edit")`), "owner")
+    await page.waitFor(`document.activeElement?.getAttribute("data-filter-edit") === "owner"`, { label: "Escape restored owner focus" })
     assert.equal(await page.eval(`!!document.querySelector(".sr-panel")`), true, "first Escape kept Search open")
 
     await click(page, `[data-filter-edit="owner"]`)
@@ -517,6 +565,7 @@ try {
     await page.waitFor(`document.body.textContent.includes("All filters removed")`, { label: "all filters removed status" })
     sameIds(await hitIds(page), [])
 
+    await click(page, `[data-search-reset="true"]`)
     // Offline edit preservation: edits remain, offline filtered notice shows, unfiltered local entries do not merge.
     await setInputValue(page, ".sr-input", QUERY)
     await page.waitFor(`document.querySelectorAll(".sr-filter-chip").length === 4`, { label: "re-parsed chips" })
@@ -529,13 +578,15 @@ try {
     await page.setNetwork("online")
     await page.waitFor(`!document.body.textContent.includes("Filtered quest search requires reconnecting")`, { label: "reconnected" })
 
+    await waitForHitIds(page, ["q-hit-owner", "q-hit-end-bound", "q-other-deliv-shot", "q-unknown-deliv-shot"], "reconnected without owner filter")
+
     // Reset, ordinary quest number, and normal command move.
     await click(page, `[data-search-reset="true"]`)
     assert.equal(await page.eval<string>(`document.querySelector(".sr-input").value`), "")
     await setInputValue(page, ".sr-input", "q1")
     await waitForHitIds(page, ["q-hit-owner"], "ordinary quest number q1")
     await setInputValue(page, ".sr-input", "open servers")
-    await page.waitFor(`document.body.textContent.includes("Servers")`, { label: "normal move open servers" })
+    await page.waitFor(`document.querySelector('.sr-hit[data-move="true"] .sr-hit-title')?.textContent === "Open Servers"`, { label: "normal move open servers" })
 
     // Close Search and reopen to verify stale reply rejection across panel reopen + retained chat draft.
     await page.press("Escape")
@@ -562,25 +613,37 @@ try {
       await page.cdp("Input.insertText", { text: `Draft ${width}` })
       await openSearch(page)
       await setInputValue(page, ".sr-input", QUERY)
+      if (await captureLegacySearch(page, width)) return
       await page.waitFor(`document.querySelectorAll(".sr-filter-chip").length === 4`, { label: `phone ${width} chips` })
       await waitForHitIds(page, ["q-hit-owner", "q-hit-end-bound"], `phone ${width} hits`)
       await checkLayout(page, width, "phone filtered")
-      await page.shot(join(shotsDir, `search-filter-panel-${width}.png`))
+      await capture(page, width, "after")
 
       // Open range editor to audit 16px date inputs and 44px Apply button on phone.
-      await click(page, `[data-filter-edit="range"]`)
+      await tap(page, `[data-filter-edit="range"]`)
       await page.waitFor(`!!document.querySelector('[data-filter-editor="range"]')`, { label: `phone ${width} range editor` })
       await checkLayout(page, width, "phone date editor")
+      await page.waitFor(`document.activeElement?.matches(".sr-filter-done")`, { label: "editor focus" })
+      await page.setViewport({ width, height: 460, mobile: true, touch: true })
+      await page.waitFor('document.querySelector(".sr-panel").clientHeight === 460', { label: "keyboard-sized viewport" })
+      await checkLayout(page, width, "short viewport")
       // Tab moves cleanly inside filter editor without toggling scope.
       await page.press("Tab")
-      assert.equal(await page.eval(`!!document.querySelector('[data-filter-editor="range"]')?.contains(document.activeElement)`), true, "Tab stayed inside editor")
-      await page.press("Escape")
+      const focused = await page.eval(`document.activeElement?.getAttribute("data-filter-date")`)
+      console.log(width, "Tab from Done to", focused)
+      assert.equal(focused, "from")
+      await tap(page, '[data-filter-apply="range"]')
+      await page.waitFor(`document.activeElement?.getAttribute("data-filter-edit") === "range"`, { label: "Apply restored focus" })
       await page.press("Escape")
       await page.waitFor(`!document.querySelector(".sr-panel")`, { label: `phone ${width} closed` })
+      await page.eval('location.hash = "#w/harbor/chat"')
+      await page.waitFor(`document.querySelector(".chatpane textarea")?.value === "Draft ${width}"`, { label: "return to draft" })
       assert.equal(await page.eval<string>(`document.querySelector(".chatpane textarea").value`), `Draft ${width}`)
       console.log(`Phone ${width}px filter checks passed.`)
     })
   }
+
+  assert.deepEqual(baselineWidths, [], "Search returned only a literal match without editable filters at these widths")
 
   // 3. Shared member isolation and live revoked-access guard.
   await withPage({ chromeBin, viewport: { width: 390, height: 800, touch: true, mobile: true, scale: 1 } }, async page => {
@@ -600,7 +663,7 @@ try {
     try {
       ownerWs.send(JSON.stringify({ order: "people.remove", project: "harbor", user: "member-maren" }))
       await page.waitFor(
-        `document.querySelectorAll('.sr-hit[data-hit-id]').length === 0 && (document.body.textContent.includes("no longer available") || document.body.textContent.includes("belong to no God"))`,
+        `document.querySelectorAll('.sr-hit[data-hit-id]').length === 0 && (document.body.textContent.includes("no longer available") || document.body.textContent.includes("No God yet"))`,
         { label: "revoked member access cleared Search", timeout: 6000 },
       )
     } finally {
