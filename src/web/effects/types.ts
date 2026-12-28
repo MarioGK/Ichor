@@ -77,6 +77,8 @@ export type MomentDetail = {
   silent?: boolean
   /** True when this is a real delivery (eligible for the one-time sound offer and feast update). */
   delivery?: boolean
+  /** Foreground deliveries earn a receipt only once the stage starts. */
+  onPresented?: (ids: string[]) => void
   /** All quest IDs covered by a coalesced delivery batch. */
   questIds?: string[]
   /** The delivered quest was a report instead of a code delivery. */

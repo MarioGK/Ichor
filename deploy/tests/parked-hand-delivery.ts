@@ -65,12 +65,15 @@ try {
     git("-C", root, "push", "-q", "origin", ...[...keep, ...remove].map(ref => "HEAD:" + ref))
     const settled: string[] = []
     let blocked: string[] = []
+    const sibling = { threadId: "sibling" + n, title: "[Q" + n + "][T1] Other", status: "completed", branch: base + "-1-other" }
     byAgent.run = async (server, script, env) => {
       if (server.rented) rentalCalls++
       if (script.includes("thread list")) return { ok: true, err: "", out: JSON.stringify([
-        { threadId: thread, title }, { threadId: "sibling" + n, title: "[Q" + n + "][T1] Other" },
+        { threadId: thread, title }, sibling,
         ...(t.workerStart ? [{ threadId: "pending", title }] : []),
       ]) }
+      if (script.includes("thread show") && env.ID === sibling.threadId)
+        return { ok: true, err: "", out: JSON.stringify({ thread: sibling }) }
       if (script.includes("thread settle")) { settled.push(env.ID!); return { ok: true, err: "", out: "" } }
       if (env.UNSETTLED !== undefined) { blocked = env.UNSETTLED.split("\n"); return { ok: true, err: "", out: "@done" } }
       const child = Bun.spawnSync(["bash", "-c", script], { env: { ...process.env, ...env, HOME: home, T3CODE_HOME: home + "/.t3" } })

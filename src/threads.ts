@@ -4,15 +4,15 @@
  */
 import { checkpoint, completed } from "./thread-progress.ts"
 import { sending } from "./thread-sending.ts"
-import { eligibility } from "./thread-eligibility.ts"
+import { eligibility, type Lifecycle } from "./thread-eligibility.ts"
 import { checkSavedThread } from "./thread-safety.ts"
 import { runWorktreeCleanup } from "./cleanup.ts"
 import type { Kept, KeptTask } from "./quests.ts"
 import { hide } from "./secret.ts"
 import { run, type Ran } from "./servers.ts"
-import { all, get, save } from "./store.ts"
+import { all, confirmWrite, get, save } from "./store.ts"
 import * as t3 from "./t3.ts"
-import { prepareSettlement, reconcile, reconcileAll } from "./thread-pending.ts"
+import { prepareSettlement, reconcile, reconcileAll, withQuestThread } from "./thread-pending.ts"
 import type { LeftOver, Project, Quest, Routine, Run, ScheduleOwn, Server } from "./types.ts"
 
 export const MIN_AGE_MS = 30 * 60_000
@@ -71,8 +71,8 @@ export function collectStoreThreads(docs: {
   quests: readonly Kept[]
   tasks: readonly KeptTask[]
   routines: readonly Routine[]
-}): StoreThreads {
-  const evidence = eligibility(docs)
+}, lifecycle?: Lifecycle): StoreThreads {
+  const evidence = eligibility(docs, lifecycle)
   const knownIds = new Set(evidence.claims.keys())
   const activeRunIds = new Set<string>()
   const godPresentIds = new Set<string>()
@@ -139,9 +139,10 @@ export function collectStoreThreads(docs: {
 
     for (const r of [q.leader, q.judge, q.short?.by]) {
       if (!r) continue
-      trackRun(q.project, r, !ended)
+      const passed = r === q.judge && evidence.completions.get(r.thread)?.passedReview
+      trackRun(q.project, r, !ended && !passed)
       linkQuestThread(r.thread)
-      if (!ended && r.thread) openQuestNamedIds.add(r.thread)
+      if (!ended && !passed && r.thread) openQuestNamedIds.add(r.thread)
     }
     for (const a of q.agents ?? []) {
       linkQuestThread(a.thread)
@@ -421,15 +422,19 @@ export function chooseIchorThread(
     byId: ReadonlyMap<string, t3.Listed>
     branches: ReadonlyMap<string, string | null | undefined>
     snapshot: StoreThreads
+    lifecycle?: Lifecycle
     godProtected: ReadonlySet<string>
     keepIds: ReadonlySet<string>
   },
 ): IchorDecision {
+  const immediate = ctx.lifecycle && ctx.snapshot.claims.get(t.threadId)?.quest === ctx.lifecycle.questId &&
+    ctx.snapshot.completions.has(t.threadId)
+  const age = immediate ? 0 : MIN_AGE_MS
   const quiet = checkQuiet(t, {
     now: ctx.now,
-    minAgeMs: MIN_AGE_MS,
-    minUpdatedMs: MIN_AGE_MS,
-    checkSnoozed: false,
+    minAgeMs: age,
+    minUpdatedMs: age,
+    checkSnoozed: !!immediate,
     activeRunIds: ctx.snapshot.activeRunIds,
     keepIds: ctx.keepIds,
   })
@@ -456,7 +461,7 @@ export function chooseIchorThread(
       (claim?.branch && ctx.branches.has(t.threadId) && branchName !== claim.branch)) {
     return { action: "skip", why: "protected work or conflicting thread identity" }
   }
-  if (proof && (branchName !== proof.branch || !t.title.startsWith(proof.tag) || proof.ended > ctx.now - MIN_AGE_MS)) {
+  if (proof && (branchName !== proof.branch || !t.title.startsWith(proof.tag) || proof.ended > ctx.now - age)) {
     return { action: "skip", why: "task identity or end time could not be confirmed" }
   }
   if (ctx.snapshot.openQuestNamedIds.has(t.threadId)) {
@@ -655,7 +660,7 @@ function needBranchForClassification(list: readonly t3.Listed[], knownIds: Reado
   return [...wanted].map(id => byId.get(id)!).filter(Boolean)
 }
 
-function mergeListAndShow(listed: t3.Listed, shown: Extract<t3.ThreadInfo, { ok: true }>["thread"]): QuietCheckInput {
+export function mergeListAndShow(listed: t3.Listed, shown: Extract<t3.ThreadInfo, { ok: true }>["thread"]): QuietCheckInput {
   return {
     threadId: listed.threadId,
     status: shown.status,
@@ -673,11 +678,12 @@ function mergeListAndShow(listed: t3.Listed, shown: Extract<t3.ThreadInfo, { ok:
 }
 
 /** Even a settled intermediate child can have a live descendant. */
-function hasLiveDescendant(id: string, list: readonly t3.Listed[], snap: StoreThreads, now: number) {
+export function hasLiveDescendant(id: string, list: readonly t3.Listed[], snap: StoreThreads, now: number, lifecycle?: Lifecycle) {
   const parents = new Map(list.map(t => [t.threadId, t.parentThreadId]))
   for (const t of list) {
     if (!t.parentThreadId) continue
-    if (t.settled && !snap.blocked.has(t.threadId) && checkQuiet({ ...t, settled: false }, {
+    const pending = lifecycle && (("activeRunId" in t && t.activeRunId != null) || t3.pendingTurn(t))
+    if (t.settled && !pending && !snap.blocked.has(t.threadId) && checkQuiet({ ...t, settled: false }, {
       now, minAgeMs: 0, minUpdatedMs: 0, checkSnoozed: true, activeRunIds: snap.activeRunIds,
     }).ok) continue
     const seen = new Set<string>()
@@ -691,17 +697,40 @@ function hasLiveDescendant(id: string, list: readonly t3.Listed[], snap: StoreTh
   return false
 }
 
+function threadDocuments() {
+  return {
+    projects: all("project"),
+    quests: all("quest") as Kept[],
+    tasks: all("task") as KeptTask[],
+    routines: all("routine"),
+  }
+}
+
+function buildSnapshot(docs: ReturnType<typeof threadDocuments>, checking?: Routine["pendingThread"], lifecycle?: Lifecycle, owner?: string) {
+  const snap = collectStoreThreads({
+    ...docs,
+    // Ignore only this candidate's own reservation, retaining every other protection.
+    routines: docs.routines.map(r => checking && (owner === undefined || r.id === owner) && r.pendingThread === checking
+      ? { ...r, pendingThread: undefined } : r),
+  }, lifecycle)
+  for (const id of sending.keys()) {
+    snap.activeRunIds.add(id)
+    const claim = snap.claims.get(id)
+    if (claim?.branch) addMapSet(snap.activeBranchesByProject, claim.project, claim.branch)
+  }
+  return snap
+}
+
+export function liveSnapshot(checking?: Routine["pendingThread"], lifecycle?: Lifecycle): StoreThreads {
+  return buildSnapshot(threadDocuments(), checking, lifecycle)
+}
+
 // Compare document identities, including silent writes, before reusing an index.
 function snapshotReader(id: string) {
   let previous: unknown[] = []
   let cached: StoreThreads | undefined
   return (checking?: Routine["pendingThread"]): StoreThreads => {
-    const docs = {
-      projects: all("project"),
-      quests: all("quest") as Kept[],
-      tasks: all("task") as KeptTask[],
-      routines: all("routine"),
-    }
+    const docs = threadDocuments()
     // Progress writes and this candidate's own intent do not change protections.
     const refs: unknown[] = [...docs.projects, ...docs.quests, ...docs.tasks, ...sending.keys()]
     for (const routine of docs.routines) {
@@ -711,17 +740,8 @@ function snapshotReader(id: string) {
     }
     if (cached && refs.length === previous.length && refs.every((ref, i) => ref === previous[i])) return cached
     previous = refs
-    const snap = collectStoreThreads({
-      ...docs,
-      routines: docs.routines.map(r => r.id === id && checking && r.pendingThread === checking ? { ...r, pendingThread: undefined } : r),
-    })
-    for (const id of sending.keys()) {
-      snap.activeRunIds.add(id)
-      const claim = snap.claims.get(id)
-      if (claim?.branch) addMapSet(snap.activeBranchesByProject, claim.project, claim.branch)
-    }
-    cached = snap
-    return snap
+    cached = buildSnapshot(docs, checking, undefined, id)
+    return cached
   }
 }
 
@@ -1319,13 +1339,23 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
   }
 }
 
+const restoring = new Map<string, Promise<Routine>>()
+
 /**
  * Unsettles exactly the threads settled by `r`, records any failures, and adds unsettled thread IDs to
  * `Schedule.keep` (newest 500) so the next run leaves them alone. Removed folders never come back.
  * A run that was cut off, or still has a thread in doubt, keeps its state and its retry: only what came back
  * leaves its list.
  */
-export async function takeBackThreads(r: Routine): Promise<Routine> {
+export function takeBackThreads(r: Routine): Promise<Routine> {
+  const active = restoring.get(r.id)
+  if (active) return active
+  const work = restoreThreads(r).finally(() => restoring.delete(r.id))
+  restoring.set(r.id, work)
+  return work
+}
+
+async function restoreThreads(r: Routine): Promise<Routine> {
   const takeable = () => {
     const found = get("routine", r.id)
     if (!found || found.kind !== "threads" || !["done", "failed", "interrupted"].includes(found.state)) {
@@ -1337,7 +1367,7 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
   await reconcile(r.id)
   const cur = takeable()
   if (!cur.threads?.length) {
-    throw new Error(cur.pendingThread
+    throw new Error(cur.pendingThread || cur.lifecyclePending?.length
       ? "Its server does not answer, so it is not known yet whether a thread was cleared. Try again later."
       : "There are no settled threads to take back here. Removed folders do not come back.")
   }
@@ -1347,12 +1377,20 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
   const failed: string[] = []
 
   for (const item of cur.threads) {
-    const res = await t3.unsettle({ server: item.server, thread: item.thread })
+    const res = await withQuestThread(item.server, item.thread, async () => {
+      if (!takeable().threads?.some(x => key(x) === key(item))) return { ok: false, why: "Already restored" }
+      const result = await t3.unsettle({ server: item.server, thread: item.thread })
+      if (result.ok) {
+        const sched = get("schedule", "threads")
+        if (sched) {
+          save("schedule", { ...sched, keep: mergeKeep(sched.keep, [item.thread], KEEP_LIMIT) })
+          await confirmWrite("schedule", "threads")
+        }
+      }
+      return result
+    })
     if (res.ok) {
       restored.add(key(item))
-      // Protected at once, so that a retry or a restart in the middle of this leaves it alone.
-      const sched = get("schedule", "threads")
-      if (sched) save("schedule", { ...sched, keep: mergeKeep(sched.keep, [item.thread], KEEP_LIMIT) })
     } else {
       const label = item.own
         ? `your thread ${item.thread} on ${item.server}`
@@ -1375,7 +1413,7 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
   // Taking back a recovery attempt must not turn its failure into a successful schedule slot.
   const remaining = (latest.threads ?? []).filter(item => !restored.has(key(item)))
   const failedRecovery = latest.state === "failed" && (!!latest.resumes || (latest.restartAttempt ?? 0) > 0)
-  const open = latest.state === "interrupted" || failedRecovery || !!latest.pendingThread
+  const open = latest.state === "interrupted" || failedRecovery || !!latest.pendingThread || !!latest.lifecyclePending?.length
   // Why it was cut off stays in front of what Take back says.
   const history = open ? (latest.why ?? "").split(/ ?(?:Brought back|Could not bring back)/)[0] : ""
   const warning = " Removed folders do not come back."
@@ -1384,6 +1422,7 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
 
   return save("routine", {
     ...latest,
+    ...(latest.lifecyclePending && restored.size ? { undoneAt: Date.now() } : {}),
     ...(open || remaining.length
       ? { threads: remaining }
       : { state: "undone" as const }),

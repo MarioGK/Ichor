@@ -36,6 +36,21 @@ export type RoutineModelDraft =
 
 export const UNCHANGED_MODEL_DRAFT: RoutineModelDraft = { kind: "unchanged" }
 
+export const UNPINNED_DEFAULT_LABEL = "Flash first"
+export const CLEAR_MODEL_LABEL = "Use Flash first"
+export const FLASH_FIRST_EXPLANATION = "DeepSeek V4.1 Flash via CLI Proxy is preferred when eligible. Ordinary workspace selection and fallback still apply."
+
+export type RoutineRequestEvidence = {
+  routineRequestedModel?: string
+  routineModel?: string
+  routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
+}
+
+/** Resolves actual request evidence without inferring past Flash use from future settings or confirmation alone. */
+export function resolveRoutineRequestedModel(record: RoutineRequestEvidence): string | undefined {
+  return record.routineRequestedModel || record.routineLaunch?.model || record.routineModel || undefined
+}
+
 export const KNOWN_FLASH_ROUTES: readonly string[] = [
   FLASH_ANGEL,
   OPEN_CODE_FLASH,
@@ -97,7 +112,7 @@ export function inspectRoutineModel(
   catalog: readonly CatalogModel[],
 ): { name: string; route?: string; unavailable?: string; limit?: string } {
   const trimmed = value.trim()
-  if (!trimmed) return { name: "Ordinary default" }
+  if (!trimmed) return { name: UNPINNED_DEFAULT_LABEL }
   const { key, level } = splitModel(trimmed)
   const name = label(trimmed, catalog) || trimmed
   if (!catalog.length) return { name, route: trimmed }
@@ -195,12 +210,12 @@ export function RoutineModelField({
     (draft.kind === "set" && draft.model !== (saved ?? ""))
   )
   const statusTag = draft.kind === "clear" && saved !== undefined
-    ? { text: "Will use default", tone: "wait" as const }
+    ? { text: "Will use Flash first", tone: "wait" as const }
     : isDirty
       ? { text: "Unsaved change", tone: "calm" as const }
       : saved
         ? { text: "Saved choice", tone: "calm" as const }
-        : { text: "Ordinary default", tone: "calm" as const }
+        : { text: UNPINNED_DEFAULT_LABEL, tone: "calm" as const }
 
   const first = useMemo(() => {
     const out: string[] = []
@@ -242,10 +257,10 @@ export function RoutineModelField({
         once
         first={first}
         firstTitle="Routine choices"
-        placeholder="Ordinary default"
-        clearLabel="Use ordinary default"
+        placeholder={UNPINNED_DEFAULT_LABEL}
+        clearLabel={CLEAR_MODEL_LABEL}
         notes={[
-          "Leave unset for ordinary default behavior. OpenCode Go Flash routes are separate accounts.",
+          `${FLASH_FIRST_EXPLANATION} OpenCode Go Flash routes are separate accounts.`,
         ]}
         disabled={disabled}
         catalog={cat}
@@ -262,7 +277,7 @@ export function RoutineModelField({
         </div>
       ) : (
         <p className="rm-default-note">
-          Uses the routine’s ordinary default behavior until you pick a specific route.
+          {FLASH_FIRST_EXPLANATION}
         </p>
       )}
 
@@ -282,7 +297,7 @@ export function RoutineModelField({
             disabled={disabled}
             onClick={() => onChange(saved !== undefined ? { kind: "clear" } : UNCHANGED_MODEL_DRAFT)}
           >
-            Use ordinary default
+            {CLEAR_MODEL_LABEL}
           </Button>
         )}
         {isDirty && (
@@ -309,7 +324,7 @@ export function RoutineSavedModel({
   model?: string
   catalog?: readonly CatalogModel[]
 }) {
-  const name = model ? (label(model, catalog ?? []) || model) : "Ordinary default"
+  const name = model ? (label(model, catalog ?? []) || model) : UNPINNED_DEFAULT_LABEL
   return (
     <span className="rm-saved-line">
       <b>Model:</b>{" "}
@@ -340,7 +355,7 @@ export function RoutineModelDetails({
   catalog?: readonly CatalogModel[]
 }) {
   const list = catalog ?? []
-  const recorded = hasEvidence ?? (requested !== undefined || confirmed !== undefined || pending || launch !== undefined)
+  const recorded = hasEvidence ?? (requested !== undefined || confirmed !== undefined || launch !== undefined)
 
   return (
     <dl className="rm-facts">
@@ -354,7 +369,7 @@ export function RoutineModelDetails({
                 <code className="rm-route-inline">{saved}</code>
               </>
             ) : (
-              <span className="rm-muted">Ordinary default</span>
+              <span className="rm-muted">{UNPINNED_DEFAULT_LABEL}</span>
             )}
           </dd>
         </div>
@@ -429,16 +444,18 @@ export function CareRunModelDetails({
   r,
   catalog,
 }: {
-  r: Routine
+  r: Routine & { routineRequestedModel?: string }
   catalog?: readonly CatalogModel[]
 }) {
   if (r.kind === "threads") return null
   const pending = r.state === "running"
-  const hasEvidence = r.routineModel !== undefined || r.run?.model !== undefined || pending || r.routineLaunch !== undefined
+  const requested = resolveRoutineRequestedModel(r)
+  const confirmed = r.run?.model
+  const hasEvidence = requested !== undefined || confirmed !== undefined || r.routineLaunch !== undefined || r.routineModel !== undefined
   return (
     <RoutineModelDetails
-      requested={r.routineModel}
-      confirmed={r.run?.model}
+      requested={requested}
+      confirmed={confirmed}
       launch={r.routineLaunch}
       pending={pending}
       hasEvidence={hasEvidence}
@@ -519,7 +536,9 @@ export function HabitInvocationHistory({
     const isOpen = m.note === "open"
     const failed = m.state === "failed" || m.became?.kind === "dropped"
     const failText = m.became?.kind === "dropped" ? m.became.why : undefined
-    const hasEvidence = m.routineModel !== undefined || m.routineUsedModel !== undefined || m.routineLaunch !== undefined || isOpen
+    const requested = resolveRoutineRequestedModel(m as Message & { routineRequestedModel?: string })
+    const confirmed = m.routineUsedModel
+    const hasEvidence = requested !== undefined || confirmed !== undefined || m.routineLaunch !== undefined || m.routineModel !== undefined
     return (
       <div className="rm-invocation" data-failed={failed || undefined} data-open={isOpen || undefined}>
         <div className="rm-invocation-head">
@@ -536,8 +555,8 @@ export function HabitInvocationHistory({
         </div>
         <RoutineWaitNotice noteId={m.id} godWait={godWait} messagesById={messagesById} />
         <RoutineModelDetails
-          requested={m.routineModel}
-          confirmed={m.routineUsedModel}
+          requested={requested}
+          confirmed={confirmed}
           launch={m.routineLaunch}
           pending={isOpen}
           hasEvidence={hasEvidence}
