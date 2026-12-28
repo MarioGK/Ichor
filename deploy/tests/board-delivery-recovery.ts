@@ -410,7 +410,7 @@ assertSingleCardRecovery(directExpanded, sendStuck, directHref, true)
 
 // 6. Accessibility, touch target, wrapping, and no-order navigation invariants
 const cardSrc = readFileSync(new URL("../../src/web/game/board/quest-card.tsx", import.meta.url), "utf8")
-const recoveryBlock = /<a[\s\S]*?data-recovery="delivery"[\s\S]*?<\/a>/.exec(cardSrc)
+const recoveryBlock = /<a\s[^>]*\bdata-recovery="delivery"[\s\S]*?<\/a>/.exec(cardSrc)
 assert.ok(recoveryBlock, "Expected native recovery anchor in quest-card.tsx")
 assert.doesNotMatch(recoveryBlock[0], /\bonClick=/, "Recovery anchor must not intercept clicks to dispatch orders")
 
