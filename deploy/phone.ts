@@ -277,6 +277,7 @@ export function buildAuditScript(opts: {
   width: number
   height: number
   openDetails?: boolean
+  scrollQuestPane?: boolean
 }): string {
   return `(() => {
     const theme = ${JSON.stringify(opts.theme)};
@@ -464,7 +465,15 @@ export function buildAuditScript(opts: {
             continue;
           }
         }
-        el.scrollIntoView({ block: "center", inline: "nearest" });
+        // WPE's scrollIntoView can move the outer shell too, centering
+        // each successive control at y=0. Scroll the quest pane itself.
+        const pane = ${!!opts.scrollQuestPane} && el.closest(".gq-scroll");
+        if (pane && pane.scrollHeight > pane.clientHeight && ["auto", "scroll"].includes(getComputedStyle(pane).overflowY)) {
+          const top = pane.getBoundingClientRect().top + pane.clientTop;
+          pane.scrollTop += (r0.top + r0.bottom - Math.max(0, top) - Math.min(safeBottom, top + pane.clientHeight)) / 2;
+        } else {
+          el.scrollIntoView({ block: "center", inline: "nearest" });
+        }
         // WebKit can center a control on the top edge after expanding details.
         // Try a real scroll within the visible pane before measuring again.
         const centered = el.getBoundingClientRect();
@@ -1571,7 +1580,10 @@ export async function auditPage(
 ): Promise<PhoneFault[]> {
   const faults: PhoneFault[] = []
   const res = await page.eval<{ faults: { kind: FaultKind; detail: string }[] }>(
-    buildAuditScript({ theme: opts.theme, width: opts.width, height: opts.height, openDetails: opts.openDetails }),
+    buildAuditScript({
+      theme: opts.theme, width: opts.width, height: opts.height, openDetails: opts.openDetails,
+      scrollQuestPane: page.engine === "webkit" && opts.openDetails && opts.pageName.startsWith("golive-"),
+    }),
   )
   for (const f of res.faults) {
     faults.push({ engine: page.engine, page: opts.pageName, context: opts.context, kind: f.kind, detail: f.detail })
@@ -1794,6 +1806,19 @@ async function runRoutedMatrix(opts: {
           `${pageName} (${ctx})`,
           20_000,
         )
+        if (page.engine === "webkit" && openDetails) {
+          // Opening proof details changes the height of the card. Measure
+          // after layout settles, including lazy content mounted on toggle.
+          await page.eval(`window.__questLayout = null;
+            for (const d of document.querySelectorAll(".gq-scroll details")) d.open = true`)
+          await page.waitFor(`(() => {
+            const pane = document.querySelector(".gq-scroll")
+            if (!pane?.clientHeight) return false
+            const previous = window.__questLayout
+            window.__questLayout = JSON.stringify([pane.getBoundingClientRect(), pane.scrollHeight])
+            return previous === window.__questLayout
+          })()`, `expanded ${pageName} layout`, 4000)
+        } else await Bun.sleep(20)
       } catch (e) {
         faults.push({
           engine: page.engine,
@@ -1804,7 +1829,6 @@ async function runRoutedMatrix(opts: {
         })
         continue
       }
-      await Bun.sleep(20)
       checked++
       if (capturePanels && page.screenshot && (item.key === "harmless" || item.key === "payments" || item.key === "data")) {
         await page.eval(`(() => { for (const s of document.querySelectorAll(".gq-scroll")) s.scrollTop = 0; return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`)

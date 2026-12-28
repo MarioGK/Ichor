@@ -73,20 +73,13 @@ try {
     await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true })
     await page.setViewport({ width: 390, height: 640, scale: 1, mobile: true, touch: true })
     await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "no-preference" }] })
-    await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `if (sessionStorage.getItem("away")) { sessionStorage.removeItem("away"); localStorage.setItem("effects-here", String(Date.now() - 2 * 3600e3)) } window.__lights = []; document.addEventListener("DOMContentLoaded", () => new MutationObserver(l => { for (const n of l.flatMap(m => [...m.addedNodes])) if (n.className === "back-lights") for (const e of n.children) window.__lights.push([Math.round(performance.now()), e.dataset.tone]) }).observe(document.documentElement, { childList: true }))` })
-    await page.goto(`${live.url}/`)
-    await page.waitFor(`!!document.querySelector(".app")`, { label: "the first page" })
-
-    // --- Back after two hours ---
+    await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `if (location.search.startsWith("?away=")) { localStorage.setItem("effects-here", String(Date.now() - 2 * 3600e3)) } window.__lights = []; document.addEventListener("DOMContentLoaded", () => new MutationObserver(l => { for (const n of l.flatMap(m => [...m.addedNodes])) if (n.className === "back-lights") for (const e of n.children) window.__lights.push([Math.round(performance.now()), e.dataset.tone]) }).observe(document.documentElement, { childList: true }))` })
+    // Open the board on the first greeting. Opening All Gods first can
+    // advance the server's feast watermark while the board is loading.
     const lights = `document.querySelectorAll(".back-light").length`
-    const cameBack = async (hash: string) => {
-      await page.eval(`location.hash = ${JSON.stringify(hash)}`)
-      await page.eval(`sessionStorage.setItem("away", "1")`)
-      await page.reload()
-    }
-    // The first opening has played on the first page already; this person starts anew.
-    live.quietly("user", "me", { feast: now - 2 * hours })
-    await cameBack("w/Lantern/board")
+    let visit = 0
+    const cameBack = () => page.goto(`${live.url}/?away=${++visit}#w/Lantern/board`)
+    await cameBack()
     const said = () => page.eval<string>(`window.__lights.map(l => l[1]).sort().join()`)
     await page.waitFor(`window.__lights.length >= 1`, { label: "the lights of what happened" })
     need(await page.eval<boolean>(`getComputedStyle(document.querySelector(".back-lights")).pointerEvents === "none"`), "The lights take taps away.")
@@ -98,7 +91,7 @@ try {
     await page.waitFor(`window.__lights.length >= 3`, { label: "what went live, once one scrolls there" })
     same(await said(), "live,live,you", "What lights up in all")
     need(Number(live.get("user", "me").feast) >= now - 1, "It is not kept that this person has seen it.")
-    await cameBack("w/Lantern/board")
+    await cameBack()
     await page.waitFor(`document.querySelectorAll('[data-quest="q1"]').length`, { label: "the board" })
     await Bun.sleep(1500)
     await page.eval(`document.querySelector('.gb-win-item[data-quest="q1"]').scrollIntoView({ block: "center" })`)
@@ -109,7 +102,7 @@ try {
     await page.setViewport({ width: 390, height: 844, scale: 1, mobile: true, touch: true })
     // Any tap ends it.
     live.quietly("user", "me", { feast: now - 2 * hours })
-    await cameBack("w/Lantern/board")
+    await cameBack()
     await page.waitFor(`${lights} >= 1`, { label: "the lights again" })
     await page.eval(`document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`)
     need(await page.eval(`${lights} === 0`), "A tap does not end the lights.")
