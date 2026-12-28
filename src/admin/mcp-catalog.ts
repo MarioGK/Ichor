@@ -60,12 +60,6 @@ function valueSchema(e: Entry) {
       break
     case "work":
       if (id === "setting.god.routines.night") return options()
-      if (id === "order.todo") return object({
-        id: { ...string, description: "Open item ID from current" },
-        changed: { type: "integer", description: "Copy changed from that same item" },
-        when: { oneOf: [clear, object({ at: { type: "integer", description: "Future Unix milliseconds" } }),
-          object({ after: { ...string, description: "Open quest ID in this workspace" } })] },
-      })
       if (id === "order.schedule" || id === "order.habit") {
         const schedule = id === "order.schedule"
         return { ...object({

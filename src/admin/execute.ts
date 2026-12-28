@@ -91,9 +91,9 @@ function resourceFor(c: Context, entry: Entry, x: Change): AdminTarget {
   if (entry.scope === "personal") return { kind: "user", id: c.me.id }
   if (entry.scope === "quest") return { kind: "quest", id: x.target ?? c.quest!.id }
   if (entry.scope === "server") return { kind: "server", id: x.target! }
-  if (x.id === "order.schedule" || x.id === "order.habit" || x.id === "order.todo") {
+  if (x.id === "order.schedule" || x.id === "order.habit") {
     const id = (x.value as { id: string }).id
-    return { kind: x.id === "order.schedule" ? "schedule" : x.id === "order.habit" ? "habit" : "todo", id }
+    return { kind: x.id === "order.schedule" ? "schedule" : "habit", id }
   }
   if (entry.scope === "global") return { kind: "settings", id: "main" }
   return { kind: "project", id: c.project!.id }

@@ -345,8 +345,8 @@ define({
   setting: ["god", "general", "repos"],
   sources: order("project", "repos"),
   read(c) {
-    const p = c.project!
-    const list = (p.repos ?? get("project", p.id)?.repos ?? []).map(r => ({
+    const repos = c.me.owner ? c.project!.repos ?? get("project", c.project!.id)?.repos : undefined
+    const list = (repos ?? []).map(r => ({
       id: r.id,
       name: r.name,
       url: safeAddress(r.url),
