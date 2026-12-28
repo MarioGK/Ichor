@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Project, Server } from "../../src/types.ts"
+import type { Project, Proof, Server } from "../../src/types.ts"
 
 const home = mkdtempSync(join(tmpdir(), "proof-history-"))
 Object.assign(process.env, { HOME: home, ICHOR_HOME: home + "/ichor", T3CODE_HOME: home + "/t3", ICHOR_TEST: "1" })
@@ -87,6 +87,29 @@ exec "\${args[@]}"
   }
   const ok = await check("git log --oneline origin/main..HEAD | grep -q 'add feature'")
   assert.equal(ok.state, "ok")
+  // Progress has already replaced this quest's saved proofs with "runs".
+  // A new workshop has no on-disk cache. Only the pre-update snapshot remains.
+  const { save } = await import("../../src/store.ts")
+  const q = save("quest", { id: "q", n: 1, at: 1, round: 1, state: "judging", project: p.id,
+    title: "Check", goal: "Check history", commit: head })
+  const resume = async (prior: Proof, fresh = false) => {
+    const resumed = [{ id: q.id, proofs: [prior] }]
+    const result = await prove(p, { commit: head, main, wants: [ok.what], on, light: true, noRetry: true,
+      resumed, freshChecks: fresh ? new Set([0]) : undefined })
+    assert.ok("proofs" in result)
+    return result.proofs[0]!.now!
+  }
+  rmSync(home + "/ichor/proofs/done", { recursive: true, force: true })
+  const hit = await resume(ok)
+  console.log("Replacement workshop proof", hit.cache, hit.cacheFrom)
+  assert.equal(hit.cache, "store")
+  assert.equal(hit.cacheFrom, "quest:q:P1")
+  for (const patch of [{ comparisonMain: other }, { commit: other }, { tree: head }, { code: 1 }, { late: true }, { error: "connection lost" }]) {
+    const tried = await resume({ ...ok, now: { ...ok.now!, ...patch } })
+    assert.notEqual(tried.cache, "store", JSON.stringify(patch))
+  }
+  assert.equal((await resume(ok, true)).cache, "fresh")
+  console.log("Changed history, stale evidence, timeouts and explicit fresh checks did not reuse the snapshot")
   const joined = { head, main, tree }
   assert.equal(coveredChecks(tree, [index], joined).size, 1)
   assert.equal(coveredChecks(tree, [{ ...index, now: { ...index.now!, key: "a".repeat(64) } }], joined).size, 0)
