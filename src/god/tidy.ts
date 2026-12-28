@@ -6,7 +6,7 @@ import { close, freshAt, tag, type Answer, type Note } from "./shared.ts"
 import { todoScope } from "./todo-review.ts"
 
 // A model's explanation, age, or matching quest title cannot establish completion.
-function evidence(t: Todo, started: number) {
+export function tidyEvidence(t: Todo, started: number, candidates: readonly Todo[]) {
   if (t.state !== "open" || t.by !== "god" || t.changed > started || t.touched !== undefined
     || t.news || t.pendingWish || t.pickup || t.due || t.asked !== undefined) return
   const source = t.from ? get("message", t.from) : undefined
@@ -28,7 +28,7 @@ function evidence(t: Todo, started: number) {
   // Only an identical, newer copy of the same commitment can supersede
   // an undated note. Independent requests can have the same wording.
   if (!source || t.sourceText) return
-  const newer = all("todo").find(o => o.project === t.project && o.state === "open" && o.by === "god"
+  const newer = candidates.find(o => o.project === t.project && o.state === "open" && o.by === "god"
     && o.from === source.id && o.text === t.text && o.at > t.changed && o.changed <= started
     && !o.sourceText && !o.when && !o.due && !o.pendingWish && !o.pickup && o.touched === undefined)
   if (newer) return `Superseded by to-do [${tag(newer.id)}]`
@@ -50,7 +50,7 @@ export function applyGodTidy(p: Project, m: Note, a: Answer, turn: RunTurn, now:
       if (x.note !== undefined && ![m.id, tag(m.id), `[${tag(m.id)}]`].includes(x.note)) continue
       const t = findTodoById(p.id, x.id)
       if (!t) continue
-      const closed = evidence(t, turn.started)
+      const closed = tidyEvidence(t, turn.started, all("todo"))
       if (!closed) continue
       save("todo", { ...t, state: "done", ended: now, changed: now, closed })
       lines.push({ what: "done", text: t.text })

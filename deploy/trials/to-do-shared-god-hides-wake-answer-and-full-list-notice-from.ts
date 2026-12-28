@@ -19,14 +19,14 @@ await scenario("to-do: shared God hides wake answer and full-list notice from me
       const tags = [...openSection.matchAll(/^\[([0-9a-f]{6})\]/gm)].map(m => m[1]!)
       if (openSection.includes("SECRET_WAKE_TODO_DELTA")) {
         return json({
-          reply: "Handled @Sam SECRET_WAKE_REPLY_DELTA privately.",
+          reply: "Reminder: SECRET_WAKE_TODO_DELTA @Sam SECRET_WAKE_REPLY_DELTA.",
           asks: false,
           notes: tags.map(id => ({ id, became: "answer" })),
         })
       }
       if (openSection.includes("SECRET_WAKE_TODO")) {
         return json({
-          reply: "Handled @Sam SECRET_WAKE_REPLY privately.",
+          reply: "Reminder: SECRET_WAKE_TODO @Sam SECRET_WAKE_REPLY.",
           asks: false,
           notes: tags.map(id => ({ id, became: "answer" })),
         })
@@ -41,7 +41,7 @@ await scenario("to-do: shared God hides wake answer and full-list notice from me
           todo: batch,
         })
       }
-      if (openSection.includes("Putback with stopped")) {
+      if (/Putback (with|after) stopped/.test(openSection)) {
         const tdTag = openSection.match(/To-do \[([0-9a-f]{6})\]:/)?.[1]
         return json({
           reply: "Dropping stopped putback item.",
@@ -52,7 +52,7 @@ await scenario("to-do: shared God hides wake answer and full-list notice from me
       }
       if (openSection.includes("Putback ")) {
         return json({
-          reply: "Handled putback wake.",
+          reply: openSection.includes("Putback timed at") ? "Reminder: Putback timed at." : "Reminder: Putback after delivered.",
           asks: false,
           notes: tags.map(id => ({ id, became: "answer" })),
         })
@@ -75,7 +75,7 @@ await scenario("to-do: shared God hides wake answer and full-list notice from me
       text: "Hello @Sam normal shared message.", at: Date.now(), note: "done",
     })
     const tdWake = c.store.save("todo", {
-      id: "td6b00000001", project: p.id, text: "SECRET_WAKE_TODO", by: "god", state: "open",
+      id: "td6b00000001", project: p.id, text: "Remind me about SECRET_WAKE_TODO @Sam SECRET_WAKE_REPLY", by: "god", state: "open",
       when: { now: true }, order: 1, at: Date.now(), changed: Date.now(),
     })
     await c.waitUntil("first wake answered", () =>
@@ -100,7 +100,7 @@ await scenario("to-do: shared God hides wake answer and full-list notice from me
     const oneOpen = c.store.all("todo").find(t => t.project === p.id && t.state === "open")!
     todosMod.setOwnerTodo({ id: oneOpen.id, state: "done" })
     const tdWake2 = c.store.save("todo", {
-      id: "td6b00000002", project: p.id, text: "SECRET_WAKE_TODO_DELTA", by: "god", state: "open",
+      id: "td6b00000002", project: p.id, text: "Remind me about SECRET_WAKE_TODO_DELTA @Sam SECRET_WAKE_REPLY_DELTA", by: "god", state: "open",
       when: { now: true }, order: 0, at: Date.now(), changed: Date.now(),
     })
     await c.waitUntil("second wake answered", () =>
@@ -137,13 +137,14 @@ await scenario("to-do: shared God hides wake answer and full-list notice from me
 
   // Part 2: Put back holds across all four fired cases (at, after, with, stopped).
   const HOUR = 3_600_000
-  let fakeNow = Date.now() + HOUR
+  // The saved reminder reply must follow the wake on the real chat clock.
+  let fakeNow = Date.now() - 3 * HOUR
   todosMod.todoClock.now = () => fakeNow
 
   const qDel = c.store.save("quest", { id: "q-6b-del", n: 1, project: p2.id, title: "Delivered Q", goal: "g", state: "paused", round: 1, at: fakeNow })
   const qStop = c.store.save("quest", { id: "q-6b-stop", n: 2, project: p2.id, title: "Stopped Q", goal: "g", state: "paused", round: 1, at: fakeNow })
-  const tAt = todosMod.setOwnerTodo({ project: p2.id, text: "Putback timed at", when: { at: fakeNow + HOUR } }, fakeNow)
-  const tAfter = todosMod.setOwnerTodo({ project: p2.id, text: "Putback after delivered", when: { after: qDel.id } }, fakeNow)
+  const tAt = todosMod.setOwnerTodo({ project: p2.id, text: "Remind me about Putback timed at", when: { at: fakeNow + HOUR } }, fakeNow)
+  const tAfter = todosMod.setOwnerTodo({ project: p2.id, text: "Remind me about Putback after delivered", when: { after: qDel.id } }, fakeNow)
   const tWith = c.store.save("todo", {
     id: "td6b00000003", project: p2.id, text: "Putback with delivered", by: "god", state: "open",
     when: { with: qDel.id }, order: 50, at: fakeNow, changed: fakeNow,

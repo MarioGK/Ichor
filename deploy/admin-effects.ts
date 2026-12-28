@@ -29,6 +29,7 @@ function persisted(f: AdminFixture, c: Context, x: Change) {
     case "setting.god.models.voiceDelivery": return p.voiceDelivery ?? {}
     case "setting.god.general.name": return p.name
     case "setting.god.general.url": return p.url
+    case "setting.god.general.repos": return p.repos ?? []
     case "setting.god.general.branch": return p.branch
     case "setting.god.live.site": return p.live
     case "order.model.star": return f.read("settings", "main").stars ?? []
@@ -39,10 +40,8 @@ function persisted(f: AdminFixture, c: Context, x: Change) {
     case "order.inbox.priority": return f.read("user", c.me.id).inboxPriority?.[p.id] ?? 0
     case "setting.god.routines.night": return p.care
     case "order.habit":
-    case "order.schedule":
-    case "order.todo": {
+    case "order.schedule": {
       assert.ok(value && typeof value === "object" && "id" in value && typeof value.id === "string")
-      if (id === "order.todo") return f.read("todo", value.id).when
       const saved = f.get(id === "order.habit" ? "habit" : "schedule", value.id)
       return saved && structuredClone([saved.on, saved.when, saved.tz, saved.model])
     }
