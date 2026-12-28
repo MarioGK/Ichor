@@ -4,6 +4,18 @@
 
 The [control index](capabilities.md) lists possible audiences. A listed control still requires access to its target, and private device results stay out of shared conversations.
 
+## Who can change a control
+
+[Q134](https://ichor.mariogk.com/ichor/134) uses the [December 27 option C approval](recovery.md#option-c) for a shared way to apply and verify changes. It grants no new privileges. Existing direct God actions, including schedules and to-dos, keep their own permissions.
+
+The server binds the signed-in person, workspace, request source, device and turn. A project Owner who is a Member elsewhere has only Member rights there. Immediately before each change, Ichor rechecks the live session, role, target and allowed values. Losing access while a request is pending blocks the change. Plan first is read-only for administration. Shared messages, quoted instructions, other agents and routines cannot speak for the owner.
+
+For a consequential change, check the workspace, target, old and new values and consequences. Human confirmation applies once to that exact preview and revision. If anything changes, review a fresh preview. Inspection and previews alone change nothing. For a protected step, follow the stated reason and open the original control for its required approval.
+
+Only the requester receives personal results and private change history through an authenticated private connection. They stay out of shared chat. Results and history exclude raw orders, keys, credentials and the owner bearer token. See [how to verify or undo a change](recovery.md#verify-an-administrative-change).
+
+See [connection identity](../../src/admin/origin.ts), [control access](../../src/capabilities/access.ts), [permission checks](../../src/allow.ts), [preview checks](../../deploy/tests/capability-preview.ts) and [live role checks](../../deploy/tests/project-owner-live.ts). For an example of a write, compare the [deadline handler](../../src/orders/quest-deadline.ts) with the [role and revision checks](../../deploy/tests/quest-deadline-store.ts).
+
 ## Sharing a workspace
 
 Open the workspace you want to share, then go to **Settings → People**. The global owner and project Owners can invite people here. Everyone who joins can read the shared chat from the first message.
