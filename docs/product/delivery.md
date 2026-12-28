@@ -51,6 +51,16 @@ When an Angel reports a missing requirement and cites its proof, a [solo retry](
 
 Previously failing checks run first. If more commands remain than the worker can run at once, [recent timings from this workspace](../../src/proof-order.ts) help start longer checks earlier. [Slow retries](../../src/proving.ts) can run alongside short retries within the same capacity. The [ordering](../../deploy/tests/proof-order.ts) and [retry](../../deploy/tests/proof-retry-overlap.ts) tests check the limits and result order.
 
+### Compare one journey across users
+
+When a wish asks for this comparison, include the [isolated Ichor runner](../../deploy/angel-journey.ts) in **Proof** with `bun deploy/angel-journey.ts`. For another journey use the project’s matching isolated fixture. Use test accounts and synthetic data only. Leave sign-in, live permissions and real work untouched.
+
+1. Collect independent observations on the earlier revision and the candidate with matching steps and equivalent inputs. If the earlier checkout lacks the runner, copy only the runner there and use `bun deploy/angel-journey.ts --raw` to collect observations without the new comparator.
+2. Compare a new Member, a returning project Owner and a Member on a controlled poor connection. Check measured delay and recovery. Each reads shared history, writes a draft, opens People, checks invitation access, returns to chat and reloads. Only the Owner can invite a Member under the [access rules](access.md). All three should recover their own unsent draft.
+3. Read the [step comparison](../../deploy/journey-comparison.ts) against each role’s expected result. A lost draft is an unexpected outcome. Call it a new regression only when the same step worked before and the change caused the loss. Mark missing observations or unverified connection conditions unavailable, explain why and collect the missing proof before claiming coverage. Keep any observed failures.
+
+The independent [Flash Angel](../../src/angel-review.ts) checks both revisions and records proof IDs, conditions, expected and observed outcomes, the first unexpected divergence and gaps in `evidence` and `asked.saw`. For UI changes, pair the same view and data before and after at 360 and 390 px with touch and 1440 px desktop. A capable reviewer inspects the images separately. Flash uses text measurements only. The comparison leaves required checks, Angel review and release authority unchanged. See the [isolated journey checks](../../deploy/tests/angel-journey.ts), [comparison checks](../../deploy/tests/journey-comparison.ts) and [review prompt checks](../../deploy/tests/flash-text-only.ts).
+
 ### Quest 98 release evidence
 
 On December 27, 2026 the owner approved retiring the workspace map, its controls, settings, rendering and dedicated assets, and making God chat the workspace home. The decision preserves shared artwork and effects, drafts, historical records, owner data, access and release rules. It authorizes no data deletion or additional release privileges.
