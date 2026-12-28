@@ -93,6 +93,8 @@ export async function runIchorTypecheck(p: Project, on: Server, commit: string, 
   finally { retry.leave() }
 }
 
+const SAFE_REASON = /^(?:prep-(?:timeout|killed):(?:json|install|coverage)|bad-exit:\d+|id-format|prefix|format|ms-limit|base64|size|invalid-shape|nonempty-zero|lost)$/
+
 async function compile(p: Project, on: Server, commit: string, tree: string, beside = false): Promise<Proof | undefined> {
   const started = Date.now()
   // Never put the worker response, environment or repository address in logs.
@@ -102,10 +104,14 @@ async function compile(p: Project, on: Server, commit: string, tree: string, bes
   }
   try {
     const result = await independentTypecheck(p, on, commit, tree, command, coverage, beside)
-    if ("wait" in result) return missing(result.executionTimeout ? "execution timeout"
-      : result.cause === "git" || result.cause === "owner" ? "repository unavailable"
-      : result.wait.includes("checkout") || result.wait.includes("commit and tree") ? "checkout mismatch"
-      : result.wait.includes("fresh TypeScript") ? "incomplete response" : "worker unavailable")
+    if ("wait" in result) {
+      const safe = result.reason && SAFE_REASON.test(result.reason) ? result.reason : undefined
+      return missing(safe
+        ?? (result.executionTimeout ? "execution timeout"
+          : result.cause === "git" || result.cause === "owner" ? "repository unavailable"
+          : result.wait.includes("checkout") || result.wait.includes("commit and tree") ? "checkout mismatch"
+          : result.wait.includes("fresh TypeScript") ? "incomplete response" : "worker unavailable"))
+    }
     if (!("run" in result)) return missing("checkout failed")
     if (!fresh(result.run, commit, tree) || result.run.server !== on.id) return missing("invalid receipt")
     const now = result.run

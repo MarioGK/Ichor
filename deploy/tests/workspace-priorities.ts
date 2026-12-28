@@ -89,13 +89,13 @@ assert.deepEqual([...linked.matchAll(/<small>([^<]+)<\/small><\/span>/g)].map(m 
 ])
 assert.match(linked, /Follow up/)
 assert.match(page, /Private to this workspace/)
-assert.match(page, /The God picks up new to-dos when free/)
+assert.match(page, /Managed by the God in chat/)
 assert.doesNotMatch(page, /Separate from God follow-ups/)
 assert.doesNotMatch(page, /Pending wish|Hidden|Servers/)
 assert.deepEqual([...page.matchAll(/data-todo="([^"]+)"/g)].map(m => m[1]), ["due", "base", "next"])
 assert.match(page, /Due now/)
 assert.match(page, /After quest 2/)
-assert.match(page, /maxLength="200"/i)
+assert.doesNotMatch(page, /New to-do|Complete Review|<input|<form/i)
 
 // 3. Owner-only access for private to-dos
 for (const viewer of [{ ...me, role: "member" as const }, { ...me, role: "guest" as const }, undefined]) {
@@ -118,7 +118,7 @@ assert.match(empty, /No open to-dos/)
 
 const offline = render(open, { connected: false })
 assert.match(offline, /Offline/)
-assert.match(offline, /<button(?=[^>]*aria-label="Complete Review the release")[^>]*disabled/)
+assert.doesNotMatch(offline, /Complete Review|New to-do/)
 
 // 5. Accessible disclosure closed by default on phones
 const closed = render(open, { collapsible: true })
@@ -159,17 +159,13 @@ for (const unauthorized of [{ ...me, role: "member" as const }, { ...me, role: "
   assert.doesNotMatch(boardHtml, /Private workspace to-dos|New to-do|data-todo=|Review the release/)
 }
 
-// 7. Draft retention across delayed saves and unmounts, 44px touch targets, 16px input, dark-only CSS, no atlas imports
+// 7. No manual writes, 44px touch targets, dark-only CSS, no atlas imports
 const src = readFileSync(new URL("../../src/web/game/board/priorities.tsx", import.meta.url), "utf8")
-assert.match(src, /useKeptText\(/)
-assert.match(src, /setDraft\("",\s*submitted\)/)
+assert.doesNotMatch(src, /useKeptText|change\("todo"/)
 assert.doesNotMatch(src, /from\s+["'][^"']*atlas\//)
 
 const css = readFileSync(new URL("../../src/web/game/board/priorities.css", import.meta.url), "utf8")
 assert.match(css, /min-height:\s*44px/)
-const tokens = readFileSync(new URL("../../src/web/design/tokens.css", import.meta.url), "utf8")
-assert.match(css, /\.gb-priority-todos input\s*\{[^}]*font-size:\s*var\(--size-4\)/)
-assert.match(tokens, /--size-4:\s*16px;/)
 assert.doesNotMatch(css, /prefers-color-scheme:\s*light|color-scheme:\s*light|data-theme=["']?light/)
 
-console.log("Workspace priorities passed: decision-first ordering, owner-only private to-dos, draft retention, board entry point, and touch CSS.")
+console.log("Workspace priorities passed: decision-first ordering, owner-only private to-dos, read-only entries, board entry point, and touch CSS.")

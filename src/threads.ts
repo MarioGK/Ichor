@@ -7,6 +7,7 @@ import { sending } from "./thread-sending.ts"
 import { eligibility, type Lifecycle } from "./thread-eligibility.ts"
 import { checkSavedThread } from "./thread-safety.ts"
 import { runWorktreeCleanup } from "./cleanup.ts"
+import { fastProjectThreads } from "./thread-inventory-fast.ts"
 import type { Kept, KeptTask } from "./quests.ts"
 import { hide } from "./secret.ts"
 import { run, type Ran } from "./servers.ts"
@@ -139,10 +140,11 @@ export function collectStoreThreads(docs: {
 
     for (const r of [q.leader, q.judge, q.short?.by]) {
       if (!r) continue
-      const passed = r === q.judge && evidence.completions.get(r.thread)?.passedReview
-      trackRun(q.project, r, !ended && !passed)
+      const proof = evidence.completions.get(r.thread) as { passedReview?: true; finishedLeader?: true } | undefined
+      const done = (r === q.judge && proof?.passedReview) || (r === q.leader && proof?.finishedLeader)
+      trackRun(q.project, r, !ended && !done)
       linkQuestThread(r.thread)
-      if (!ended && !passed && r.thread) openQuestNamedIds.add(r.thread)
+      if (!ended && !done && r.thread) openQuestNamedIds.add(r.thread)
     }
     for (const a of q.agents ?? []) {
       linkQuestThread(a.thread)
@@ -832,6 +834,22 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
     const listLimit = 30_000
     let listTimedOut = false
     const readList = async (p: Project) => {
+      const validate = (rows: t3.Listed[]) => {
+        const ids = new Set<string>()
+        let projectId: string | undefined
+        for (const t of rows) {
+          if (!t || typeof t.threadId !== "string" || !t.threadId.trim() || ids.has(t.threadId) ||
+              typeof t.title !== "string" || (projectId && t.projectId && projectId !== t.projectId)) return
+          ids.add(t.threadId)
+          projectId ??= t.projectId
+        }
+        return rows
+      }
+      const fast = await fastProjectThreads(s, p, 5_000).catch(() => undefined)
+      if (fast) {
+        const checked = validate(fast)
+        if (checked) return checked
+      }
       const started = Date.now()
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
@@ -850,15 +868,7 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
           if (Date.now() - started >= listLimit) listTimedOut = true
           return
         }
-        const ids = new Set<string>()
-        let projectId: string | undefined
-        for (const t of rows) {
-          if (!t || typeof t.threadId !== "string" || !t.threadId.trim() || ids.has(t.threadId) ||
-              typeof t.title !== "string" || (projectId && t.projectId && projectId !== t.projectId)) return
-          ids.add(t.threadId)
-          projectId ??= t.projectId
-        }
-        return rows
+        return validate(rows)
       } finally {
         if (timer !== undefined) clearTimeout(timer)
       }

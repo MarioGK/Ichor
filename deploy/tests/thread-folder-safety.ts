@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import { spawnGroup, tracker } from "../side.ts"
 import type { Server } from "../../src/types.ts"
 
@@ -102,7 +102,60 @@ const local = git(wt, "rev-parse", "HEAD")
 await protectedWork()
 git(wt, "reset", "-q", "--hard", head)
 assert(!(await saved(local)).ok, "a published HEAD cannot vouch for a local task commit")
-console.log("Dirty, locked, protected and unpublished work survived")
+
+// Ignored build artifacts pass, while ignored .env* files with content or symlinks still block.
+const excludePath = repo + "/.git/info/exclude"
+const prevExclude = existsSync(excludePath) ? readFileSync(excludePath, "utf8") : ""
+writeFileSync(excludePath, `${prevExclude}\nartifacts/\ndist/\n.env*\nnode_modules/\n`)
+mkdirSync(wt + "/artifacts/bin", { recursive: true })
+mkdirSync(wt + "/dist", { recursive: true })
+mkdirSync(wt + "/node_modules", { recursive: true })
+writeFileSync(wt + "/artifacts/bin/app.dll", "compiled")
+writeFileSync(wt + "/dist/bundle.js", "console.log(1)")
+writeFileSync(wt + "/node_modules/.env", "IGNORED=1\n")
+writeFileSync(wt + "/.env", "")
+assert.deepEqual(await saved(), { ok: true }, "ignored build artifacts, node_modules/.env, and empty .env must pass")
+writeFileSync(wt + "/.env", "SECRET=1\n")
+await protectedWork()
+unlinkSync(wt + "/.env")
+mkdirSync(wt + "/apps/web", { recursive: true })
+writeFileSync(wt + "/apps/web/.env.local", "SECRET=2\n")
+await protectedWork()
+rmSync(wt + "/apps", { recursive: true, force: true })
+symlinkSync(wt + "/file", wt + "/.env.link")
+await protectedWork()
+unlinkSync(wt + "/.env.link")
+symlinkSync(root + "/missing-target", wt + "/.env.dangling")
+await protectedWork()
+unlinkSync(wt + "/.env.dangling")
+rmSync(wt + "/artifacts", { recursive: true, force: true })
+rmSync(wt + "/dist", { recursive: true, force: true })
+rmSync(wt + "/node_modules", { recursive: true, force: true })
+writeFileSync(excludePath, prevExclude)
+
+// on_origin() succeeds for ancestor commits via fast path 2 and fallback, and rejects stale tracking refs.
+assert.equal(git(repo, "rev-parse", "refs/remotes/origin/main"), head)
+assert.deepEqual(await saved(base), { ok: true }, "ancestor of up-to-date origin/main must pass")
+const ahead = git(repo, "commit-tree", `${head}^{tree}`, "-p", head, "-m", "ahead")
+git(repo, "push", "-q", "origin", `${ahead}:refs/heads/main`)
+git(repo, "update-ref", "refs/remotes/origin/main", base)
+assert.deepEqual(await saved(head), { ok: true }, "ancestor must still pass when origin/main moved ahead locally")
+assert.deepEqual(await saved(base), { ok: true }, "older ancestor must still pass when origin/main is stale locally")
+git(repo, "push", "-q", "origin", `${ahead}:refs/heads/feature`)
+git(remote, "update-ref", "refs/heads/main", base)
+assert.deepEqual(await saved(head), { ok: true }, "ancestor of up-to-date non-main origin branch must pass")
+const staleOnly = git(repo, "commit-tree", `${head}^{tree}`, "-p", head, "-m", "stale-only")
+git(repo, "push", "-q", "origin", `${staleOnly}:refs/heads/temp-keep`)
+git(remote, "update-ref", "refs/heads/temp-keep", base)
+assert(!(await saved(staleOnly)).ok, "stale local origin/temp-keep cannot prove a force-pushed commit is still on origin")
+git(remote, "update-ref", "-d", "refs/heads/temp-keep")
+assert(!(await saved(staleOnly)).ok, "stale local origin/temp-keep cannot prove a deleted branch is still on origin")
+git(repo, "update-ref", "-d", "refs/remotes/origin/temp-keep")
+git(remote, "update-ref", "-d", "refs/heads/feature")
+git(repo, "update-ref", "-d", "refs/remotes/origin/feature")
+git(remote, "update-ref", "refs/heads/main", head)
+git(repo, "update-ref", "refs/remotes/origin/main", head)
+console.log("Dirty, locked, protected, env-protected and unpublished work survived; ignored build artifacts and on_origin ancestor checks passed")
 
 renameSync(admin + "/gitdir", admin + "/interrupted")
 assert(!(await sweep()).ok && !(await saved()).ok && existsSync(wt))

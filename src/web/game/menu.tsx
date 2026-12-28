@@ -15,6 +15,7 @@ import { godAt } from "../device.ts"
 import { plain } from "../../blocks.ts"
 import { spaceLine } from "../../status.ts"
 import type { Project, Task } from "../../types.ts"
+import { isMultiRepo } from "../../repos.ts"
 import { isOwner } from "../../rights.ts"
 import { openAdd } from "../add-state.ts"
 import dark from "../brand/wordmark.svg"
@@ -25,6 +26,7 @@ import { projectSummary, useRailOrder } from "../order.ts"
 import { scheduleStatus } from "../schedule-status.ts"
 import { go, Icon, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { Tag } from "./kit.tsx"
+import { multiRepoCountLabel, repoSummaryTip } from "./repo-ui.ts"
 import { SearchTrigger } from "./search.tsx"
 import "./menu.css"
 
@@ -233,6 +235,9 @@ function MenuView({
                   : !askLine && runningQuests === 1 && waitingQuests > 0
                     ? `${waitingQuests} waiting`
                     : ""
+                const repoLabel = owner && isMultiRepo(p) ? multiRepoCountLabel(p) : ""
+                const repoTip = owner && isMultiRepo(p) ? repoSummaryTip(p) : undefined
+                const countsLine = [extraCounts, repoLabel].filter(Boolean).join(" · ")
                 const isSelected = current === p.id
                 const lastAt = s.lastAt || undefined
                 const shortcut = i < 9 ? i + 1 : undefined
@@ -242,6 +247,7 @@ function MenuView({
                       type="button"
                       className="mn-row"
                       data-god={p.id}
+                      title={repoTip}
                       aria-current={isSelected ? "page" : undefined}
                       aria-keyshortcuts={shortcut !== undefined ? `Alt+${shortcut}` : undefined}
                       onClick={() => {
@@ -268,7 +274,7 @@ function MenuView({
                             <span className="mn-dot" role="img" aria-label="God is reading" title="God is reading" />
                           ) : null}
                         </span>
-                        {extraCounts && <span className="mn-row-counts">{extraCounts}</span>}
+                        {countsLine && <span className="mn-row-counts">{countsLine}</span>}
                       </span>
                     </button>
                   </li>

@@ -24,7 +24,6 @@ export function observe(id: string, previous: Load | undefined, load: Load, time
   const last = history.at(-1)
   if (!usable(load, received) || (timed && (received - load.at > MAX_DELAY_MS ||
       (previous && load.at <= previous.at) || (last && received < last.received)))) {
-    recent.delete(id)
     return false
   }
   if (!timed) {

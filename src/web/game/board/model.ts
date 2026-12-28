@@ -2,6 +2,7 @@
  * Pure glance, ETA, chain-grouping, done-splitting, and telemetry logic for the Quest Board.
  */
 import { pickFirst } from "../../../first.ts"
+import { isMultiRepo } from "../../../repos.ts"
 import type { ModelNames } from "../../../model-words.ts"
 import {
   eta,
@@ -35,6 +36,7 @@ import {
 } from "../kit.tsx"
 import { angelWords } from "./art.tsx"
 import { capacityDelayed } from "./capacity.ts"
+import { multiRepoCountLabel, repoSummaryTip } from "../repo-ui.ts"
 
 export type StateFilter = "all" | StatusGroup
 
@@ -464,6 +466,13 @@ export function computeBoardTelemetry({
 
   const items: TelemetryItem[] = [
     { key: "agents", text: agentsText, title: "Agents at work", tip: agentsTip, tone: activeAgents > 0 ? "run" : "calm" },
+    ...(project && isMultiRepo(project) ? [{
+      key: "repos",
+      text: multiRepoCountLabel(project),
+      title: "Repositories",
+      tip: repoSummaryTip(project),
+      tone: "calm" as Tone,
+    }] : []),
     ...(capacityWaiting ? [{
       key: "capacity",
       text: "Work is waiting for server capacity",

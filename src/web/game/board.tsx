@@ -22,7 +22,7 @@ import { useGlide } from "./glide.ts"
 import { Leaders } from "./heroes.tsx"
 import { Button, Empty, Glyph, KeysHelp, Tabs, TipAnnouncer, useClock, useSlowClock } from "./kit.tsx"
 import { TrophyHall } from "./trophies.tsx"
-import { BoardCommandHead, TelemetryLine, type FilterTab } from "./board/filters.tsx"
+import { BoardCommandHead, BoardReposBar, TelemetryLine, type FilterTab } from "./board/filters.tsx"
 import type { StateFilter } from "./board/model.ts"
 import { WorkspacePrioritiesView } from "./board/priorities.tsx"
 import { WorkspaceProgress } from "./board/progress.tsx"
@@ -228,20 +228,25 @@ export const QuestsView = memo(function QuestsView({
   const [query, setQuery] = useState("")
   const [stateFilter, setStateFilter] = useState<StateFilter>("all")
   const [leaderFilter, setLeaderFilter] = useState<string>("all")
+  const [repoFilter, setRepoFilter] = useState<string>("all")
   const [selectedId, setSelectedId] = useState<string | undefined>(chosen || undefined)
+
+  useEffect(() => { setRepoFilter("all") }, [project?.id])
 
   const switchStateFilter = useCallback((next: StateFilter) => startTransition(() => setStateFilter(next)), [])
   const switchLeaderFilter = useCallback((next: string) => setLeaderFilter(next), [])
+  const switchRepoFilter = useCallback((next: string) => startTransition(() => setRepoFilter(next)), [])
   const resetFilters = useCallback(() => startTransition(() => {
     setQuery("")
     setStateFilter("all")
     setLeaderFilter("all")
+    setRepoFilter("all")
   }), [])
 
   const data = useBoardData({
     quests, allQuests, tasks, leaders, projects, servers, notes, messages, suggestions,
     routines, settings, countsProp, users, me, guest, owner, isOwnerHere, project,
-    overrideNow, refNow, query, stateFilter, leaderFilter,
+    overrideNow, refNow, query, stateFilter, leaderFilter, repoFilter,
   })
   const { changedIds, partDoneIds, justLiveIds } = useQuestChangeMarks(quests, data.tasksByQuest)
   useGlide(deckRef, data.groupOf)
@@ -338,6 +343,12 @@ export const QuestsView = memo(function QuestsView({
     return (
       <div className="gb-root board-quests">
         {owner && data.telemetry && <TelemetryLine telemetry={data.telemetry} historyBtn={historyBtn} />}
+        {owner && data.repoOptions.length > 1 && (
+          <BoardReposBar
+            repoOptions={data.repoOptions}
+            manageReposHref={canSeePrivate && project ? `#w/${project.id}/setup/general` : undefined}
+          />
+        )}
         {project && (
           <WorkspaceProgress
             project={project}
@@ -394,11 +405,15 @@ export const QuestsView = memo(function QuestsView({
         query={query}
         leaderFilter={leaderFilter}
         leaderOptions={data.leaderOptions}
+        repoFilter={repoFilter}
+        repoOptions={data.repoOptions}
+        manageReposHref={canSeePrivate && project ? `#w/${project.id}/setup/general` : undefined}
         isFiltered={data.isFiltered}
         searchInputRef={searchInputRef}
         onStateFilter={switchStateFilter}
         onQuery={setQuery}
         onLeaderFilter={switchLeaderFilter}
+        onRepoFilter={switchRepoFilter}
         onReset={resetFilters}
       />
 
