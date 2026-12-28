@@ -43,12 +43,13 @@ For load, memory, availability, offline reasons and active agents, open **Server
 
 ## Make a skill from a Hero
 
-1. As the [global owner](access.md#private-skill-drafts), open **[Heroes](../../src/web/game/heroes.tsx)**, select a Hero in an active workspace and choose **Make skill**.
+1. As the [global owner](access.md#private-skill-drafts), open **[Heroes](../../src/web/game/heroes.tsx)** in an active workspace. A direct link selects a Hero when you arrive. If you choose another Hero from the roster, **Make skill** opens that Hero’s draft.
 2. Check when to use the method, the steps and how to verify the result. Ichor looks for completed work on that Hero’s delivered quests in the same workspace with matching proof. A portrait, level or claim alone cannot establish a method. If there is too little verified evidence, check **Proof** on the Hero’s deliveries or choose another Hero.
-3. Edit the name and instructions in the [private editor](../../src/web/game/skill-draft.tsx). **Save draft** keeps your changes. **Cancel** shares nothing. Reopen **Make skill** on the same Hero to resume the last save.
-4. Review the path and full saved file under **What will be shared**. Save and review again after any edit. Only **Accept and share** sends that exact revision to the shared library for owned and rented workers. If interrupted, reopen the draft to [check acceptance](automation.md#make-a-skill-from-a-hero).
+3. Edit the name and instructions in the [private editor](../../src/web/game/skill-draft.tsx). **Save draft** keeps your changes private across sessions. **Cancel** discards unsaved edits, keeps the last save and shares nothing.
+4. Switching Heroes closes the editor without canceling. To resume, select the original Hero and reopen **Make skill** in the same browser. Ichor restores any unfinished edits still stored there for your account and that Hero. If a newer save exists, compare it with your edits before saving again.
+5. Review the path and full saved file under **What will be shared**. Save and review again after any edit. Only **Accept and share** sends that exact revision to the shared library for owned and rented workers. If interrupted, reopen the draft to [check acceptance](automation.md#make-a-skill-from-a-hero).
 
-See the [draft order](../../src/orders/skill-drafts.ts) and [Hero recovery and worker checks](../../deploy/tests/skill-drafts.ts).
+See the [Hero selection and draft browser checks](../../deploy/tests/skill-draft-page.ts), [draft order](../../src/orders/skill-drafts.ts) and [Hero recovery and worker checks](../../deploy/tests/skill-drafts.ts).
 
 ## Bookmarks and Back
 
