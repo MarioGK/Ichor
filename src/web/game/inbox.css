@@ -120,3 +120,92 @@
 .ib-body:has([data-answering]) :is(.gask, .help-answer):not([data-answering]) [data-answer-offline] {
   display: none;
 }
+
+.ib-impact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  min-width: 0;
+}
+.ib-impact-toggle.gk-btn {
+  width: 100%;
+  height: auto;
+  min-height: var(--tap);
+  justify-content: flex-start;
+  text-align: left;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--size-2);
+  color: var(--text-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.ib-impact-toggle .gk-btn-label {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+.ib-impact-toggle .icon {
+  transition: transform var(--move-fast);
+}
+.ib-impact-toggle[aria-expanded="false"] .icon {
+  transform: rotate(-90deg);
+}
+.ib-impact-toggle.gk-btn:focus-visible,
+.ib-impact-link:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+.ib-impact-panel[hidden] {
+  display: none;
+}
+.ib-impact-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border: 1px solid var(--seam);
+  border-top: 0;
+  background: var(--plate);
+}
+.ib-impact-list > li + li {
+  border-top: 1px solid var(--seam);
+}
+.ib-impact-link {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-height: var(--tap);
+  min-width: 0;
+  padding: var(--space-3);
+  box-sizing: border-box;
+  color: var(--text);
+  font-size: var(--size-2);
+  line-height: 1.4;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.ib-impact-link:hover {
+  background: var(--raise);
+  color: var(--text);
+}
+.ib-impact-num {
+  flex: none;
+  font: 600 var(--size-2)/1.4 var(--mono);
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.ib-impact-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: var(--seam-2);
+  text-underline-offset: 3px;
+}
+.ib-impact-link:hover .ib-impact-title {
+  text-decoration-color: var(--gold);
+}
