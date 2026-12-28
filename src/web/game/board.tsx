@@ -15,6 +15,7 @@ import type { Leader, Message, Project, Quest, Routine, Server, Settings, Task, 
 import { liveCounts, type Counts } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLiveSlice, useOwner, type State } from "../live.ts"
+import { questHref } from "../places.ts"
 import { TodoTab, wakeTodoTitle } from "../todo.tsx"
 import { go, questPath, span, Tile } from "../ui.tsx"
 import { useGlide } from "./glide.ts"
@@ -26,6 +27,7 @@ import type { StateFilter } from "./board/model.ts"
 import { WorkspacePrioritiesView } from "./board/priorities.tsx"
 import { WorkspaceProgress } from "./board/progress.tsx"
 import { QuestCardView } from "./board/quest-card.tsx"
+import { classifyStuckRecovery } from "./board/reviews.ts"
 import {
   LiveTodaySection,
   NeedsSection,
@@ -284,12 +286,16 @@ export const QuestsView = memo(function QuestsView({
     <Button size="sm" feelKind={false} type="button" className="gb-history-link board-history" onClick={onHistory}>History</Button>
   ) : null
 
+  const canSeePrivate = owner && !!me && isOwner(me)
   const rowNode = (q: Quest) => {
     const p = data.projectById.get(q.project)
     const tMap = data.titleByProject.get(q.project)
     const titleOf = (n: number) => tMap?.get(n)
     const usualMap = data.usualByProject.get(q.project)
     if (renderCard) return renderCard(q, { project: p, usualMap, titleOf })
+    const deliveryRecoveryHref = canSeePrivate && p && !p.archived && classifyStuckRecovery(q) === "delivery"
+      ? questHref({ at: "w", id: q.project }, q.id)
+      : undefined
     return (
       <QuestCardView
         key={q.id}
@@ -304,6 +310,7 @@ export const QuestsView = memo(function QuestsView({
         titleOf={titleOf}
         owner={owner}
         locked={!!p?.archived}
+        deliveryRecoveryHref={deliveryRecoveryHref}
         groupOverride={data.allGrouped.groupById.get(q.id)}
         full
         expandable
@@ -322,7 +329,6 @@ export const QuestsView = memo(function QuestsView({
     )
   }
 
-  const canSeePrivate = owner && !!me && isOwner(me)
   const openQuestById = useCallback((id: string) => {
     const q = quests.find(item => item.id === id)
     if (q) openQuest(q)
