@@ -56,6 +56,14 @@ When you reply directly to a written God or quest question, the [composer](../..
 
 The [reply check](../../src/web/game/reply-suggestion.ts) matches the exact question in this workspace and chat. You cannot insert a suggestion while offline or dictating. During a disconnect and reconnect, your draft, target and [reading position](../../src/web/game/chat/use-reply-position.ts) stay in place. If the question changed or closed elsewhere, the old suggestion stays unavailable. See [targeted reply checks](../../deploy/tests/god-question-view.ts) and [chat and reconnect checks](../../deploy/tests/answer-suggestion-chat.ts).
 
+## Quest updates while you type
+
+In workspace God chat, [quest updates](../../src/web/game/chat/god-caption.tsx) appear below the header, away from your answers, controls and composer. You can keep typing with the keyboard open. An arriving update leaves your draft, selection, focus and reading position in place.
+
+Tap the card or its folded status in the header to read the complete caption. Opening details pauses the [timer](../../src/web/effects/god-caption.ts) until you collapse them. The card folds after four seconds. Time spent in another tab, in an unfocused window or behind a dialog doesn’t count. The folded status stays until you dismiss it or another [queued update](../../src/web/effects/caption-queue.ts) takes its place after the reading time. Tap **×** before or after folding to clear just that update and let the next one through immediately.
+
+Dismissal leaves [Inbox questions and approvals](recovery.md) open. With reduced motion you can read and dismiss the same updates without animation. Choose **None** under [Strength of effects](navigation.md#effects) to turn off effect captions. See the [chat caption browser check](../../deploy/tests/caption-position.ts).
+
 ## One wish, one place to follow it
 
 When you refine an open quest, by number or by replying to it, the change belongs to that same quest. The [refinement resolver](../../src/god/refinement.ts) reads only your message and the quest numbers around the reply or addition; the [request check](../../src/god/apply-quests.ts) applies the requirement once under the same number. A God’s differently worded proposal does not turn that clear refinement into a second quest. The original wish, author, history and permissions stay in place.
