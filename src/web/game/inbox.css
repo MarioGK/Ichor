@@ -209,3 +209,11 @@
 .ib-impact-link:hover .ib-impact-title {
   text-decoration-color: var(--gold);
 }
+
+.ib-snoozed, .ib-more { grid-column: 1 / -1; }
+.ib-snoozed {
+  margin: var(--space-2) 0 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--seam-2);
+  font: 700 var(--size-4)/1.25 var(--font-head);
+}
