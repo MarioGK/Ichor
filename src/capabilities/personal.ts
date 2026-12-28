@@ -55,6 +55,7 @@ function verified(c: Context) {
 }
 
 const deviceFields = new Map<string, Field>()
+export const preferenceField = (id: string) => deviceFields.get(id)
 /** The registry groups both local scopes under device so neither can be applied server-side. */
 export function preferenceScope(entry: Entry) {
   if (entry.scope === "personal") return "account"

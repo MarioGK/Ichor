@@ -24,11 +24,12 @@ export function holdVoice(q: Quest, error: Error, heard?: number, task?: string)
 }
 
 /** Called only by an explicit retry. Never infer rejection from an unreachable thread. */
-export async function retryVoice(q: Kept, decision?: QuestDecision) {
+export async function retryVoice(q: Kept, decision?: QuestDecision, guard?: () => void) {
   const hold = q.voiceHold
   const p = get("project", q.project)
   if (!hold || !p || p.archived) return
   const found = hold.check && await arrived(p, hold.check).catch(() => undefined)
+  guard?.()
   const now = fresh(q)
   const project = get("project", q.project)
   if (!now || now.project !== q.project || now.state !== "stuck" || now.voiceHold !== hold || !project || project.archived) return
