@@ -56,7 +56,7 @@ try {
     if (!metrics) throw new Error(`Settings summaries and tap targets must fit at ${width}px.`)
     if (process.env.ICHOR_SHOTS === "1") await page.shot(`/tmp/ichor-settings-priority-${width}.png`)
 
-    const summary = () => `${tag(folderLink + " small")}?.textContent?.trim() ?? ""`
+    const summary = () => `(${tag(folderLink + " small")}?.textContent?.trim() ?? "")`
     await page.eval(`window.__emitHome({ state: "ok", pending: 2, failed: [] })`)
     await page.waitFor(`${summary()}.includes("2 waiting") && !${summary()}.includes("offline")`, { label: "Online waiting summary" })
     await page.eval(`window.__emitHome({ state: "offline", pending: 0, failed: [] })`)
