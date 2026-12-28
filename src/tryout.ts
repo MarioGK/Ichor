@@ -525,7 +525,9 @@ try {
       if (process.env.XDG_RUNTIME_DIR === temp) process.env.XDG_RUNTIME_DIR = alias
     } catch { throw new Error("Browser startup failed (profile-create).") }
   }
-  try { chromeProc = Bun.spawn(args, { stdout: "pipe", stderr: "pipe", detached: true }) }
+  // Pass the updated TMPDIR explicitly. The inherited environment can still
+  // contain the worker's original long path after the version probe.
+  try { chromeProc = Bun.spawn(args, { env: { ...process.env }, stdout: "pipe", stderr: "pipe", detached: true }) }
   catch { throw new Error("Browser startup failed (spawn).") }
   // Drain stdout in background so the pipe buffer never blocks Chromium.
   ;(async () => {
