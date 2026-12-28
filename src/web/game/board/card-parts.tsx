@@ -8,7 +8,8 @@ import { RejectQuest } from "../reject-quest.tsx"
 import { can } from "../../../rights.ts"
 import { hide } from "../../../secret.ts"
 import type { QuestEta, QuestStep, Status } from "../../../status.ts"
-import type { Leader, Message, Quest, Task } from "../../../types.ts"
+import { isMultiRepoQuest } from "../../../repos.ts"
+import type { Leader, Message, Project, Quest, Task } from "../../../types.ts"
 import { sends } from "../../device.ts"
 import { etaSeenRef } from "../../eta-seen.ts"
 import { Dictation, notifySent, useQuestVoice } from "../../dictation.tsx"
@@ -20,8 +21,9 @@ import { EtaLine } from "../../now.tsx"
 import { changesHref } from "../../places.ts"
 import { canOrderSmall, shortModel } from "../../promises.tsx"
 import { questAdditions, type QuestAddition } from "../../quest.tsx"
-import { busy, over, span } from "../../ui.tsx"
+import { busy, Icon, over, span } from "../../ui.tsx"
 import { Button, formatSince, Glyph, Tip, useClock, type Doing } from "../kit.tsx"
+import { questRepoEntries, repoCommitUrl } from "../repo-ui.ts"
 
 const EMPTY_MESSAGES: Message[] = []
 const EMPTY_QUESTS: Quest[] = []
@@ -407,9 +409,11 @@ export function CardActionRow({
   )
 }
 
-export function CardDetails({ q }: { q: Quest; tasks: readonly Task[] }) {
+export function CardDetails({ q, tasks, project }: { q: Quest; tasks: readonly Task[]; project?: Project }) {
   const hasWhy = !!q.why?.trim()
-  const hasCommit = !!q.commit
+  const multi = !q.may && !!project && isMultiRepoQuest(project, tasks, q)
+  const repoCommits = multi ? questRepoEntries(project, q, tasks).filter(r => r.commit) : []
+  const hasCommit = repoCommits.length > 0 || !!q.commit
   if (!hasWhy && !hasCommit) return null
   const scope = { at: "w" as const, id: q.project }
 
@@ -421,14 +425,37 @@ export function CardDetails({ q }: { q: Quest; tasks: readonly Task[] }) {
       </summary>
       <div className="gb-details-body">
         {hasWhy && <p className="gb-details-why">{q.why}</p>}
-        {hasCommit && (
+        {repoCommits.length > 0 ? (
+          <div className="gb-details-commits">
+            {repoCommits.map(entry => {
+              const ext = repoCommitUrl(entry.repo.url, entry.commit!)
+              return (
+                <div key={entry.repo.id} className="gb-details-commit">
+                  <span>{entry.repo.name} </span>
+                  {q.may ? (
+                    <code>{entry.commit!.slice(0, 7)}</code>
+                  ) : (
+                    <a className="qp-commit-link" href={changesHref(scope, q.id, entry.changesView)}>
+                      <code>{entry.commit!.slice(0, 7)}</code>
+                    </a>
+                  )}
+                  {!q.may && ext && (
+                    <a className="gb-commit-ext" href={ext} target="_blank" rel="noreferrer" aria-label={`Open ${entry.repo.name} commit on Git host`}>
+                      <Icon name="out" size={12} />
+                    </a>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        ) : hasCommit ? (
           <div className="gb-details-commit">
             <span>Commit </span>
             {q.may ? <code>{q.commit!.slice(0, 7)}</code> : <a className="qp-commit-link" href={changesHref(scope, q.id, "quest")}>
               <code>{q.commit!.slice(0, 7)}</code>
             </a>}
           </div>
-        )}
+        ) : null}
       </div>
     </details>
   )

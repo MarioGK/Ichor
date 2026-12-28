@@ -9,6 +9,7 @@ import { reviewed } from "../../quest-confirmation.ts"
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import type { Need } from "../../needs.ts"
 import type { Project, Quest, Task } from "../../types.ts"
+import { isMultiRepo } from "../../repos.ts"
 import { isOwner } from "../../rights.ts"
 import { openAdd } from "../add-state.ts"
 import { agentsLabel, liveCounts, needsLabel } from "../counts.ts"
@@ -32,6 +33,7 @@ import {
   type QuestGlance,
 } from "./kit.tsx"
 import { angelWords, SinceYouLeft } from "./news.tsx"
+import { multiRepoCountLabel, projectMatchesRepoQuery, repoSummaryTip } from "./repo-ui.ts"
 import { anyUiIcon, type AnyUiIconName } from "./sigil/icons-more.ts"
 import { type SigilTone } from "./sigil/icons.ts"
 import "./world.css"
@@ -486,9 +488,13 @@ export function World({
   const trimmedQuery = query.trim().toLowerCase()
   const filteredGods = useMemo(
     () => (trimmedQuery
-      ? gods.filter(g => g.name.toLowerCase().includes(trimmedQuery) || g.line.toLowerCase().includes(trimmedQuery))
+      ? gods.filter(g =>
+          g.name.toLowerCase().includes(trimmedQuery)
+          || g.line.toLowerCase().includes(trimmedQuery)
+          || (owner && projectMatchesRepoQuery(projectById.get(g.id), trimmedQuery)),
+        )
       : gods),
-    [gods, trimmedQuery],
+    [gods, trimmedQuery, owner, projectById],
   )
 
   if (!activeProjects.length) {
@@ -759,6 +765,9 @@ export function World({
                           <span><CountUp value={deliveredCount} /> live</span>
                           {pc.agentsCount > 0 && <span>· {agentsLabel(pc.agentsCount)}</span>}
                           {pc.waiting > 0 && <span>· {pc.waiting} waiting</span>}
+                          {owner && isMultiRepo(proj) && (
+                            <span title={repoSummaryTip(proj)}>· {multiRepoCountLabel(proj)}</span>
+                          )}
                         </span>
                       </span>
                       <span className="wd-god-badges">
