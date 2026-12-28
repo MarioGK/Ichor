@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { QuestEta } from "../../src/status.ts"
-import type { EtaRevision } from "../../src/web/eta-revision.ts"
+import type { EtaRevision } from "../../src/status/eta-revision.ts"
 import { EtaLineView, EtaRevisionLine, formatEtaDelta, formatEtaRevisionText } from "../../src/web/now.tsx"
 
 function decode(html: string): string {

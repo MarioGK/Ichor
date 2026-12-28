@@ -1,8 +1,9 @@
 /** Shared plain-status pieces for quest cards, sheets and the quest page: NowNext, EtaLine, StepLine, MainButton. */
 import { memo, useCallback, useId, useMemo } from "react"
 import { eta, steps, type EtaPresentation, type QuestEta, type QuestStep, type Status, type Usual } from "../status.ts"
+import type { EtaRevision } from "../status/eta-revision.ts"
 import type { Quest, Task } from "../types.ts"
-import { useEtaRevision, type EtaRevision } from "./eta-revision.ts"
+import { useEtaRevision } from "./eta-revision.ts"
 import { etaSeenRef } from "./eta-seen.ts"
 import { Button, useSlowClock } from "./game/kit.tsx"
 import { LimitModels } from "./model-places.tsx"
