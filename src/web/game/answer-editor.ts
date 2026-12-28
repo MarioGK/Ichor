@@ -18,15 +18,23 @@ export function useAnswerEditor<T>(key: string, props: T) {
   useEffect(() => {
     if (!active) return
     const root = held.current!.root
+    function sameImpactToggle(target: EventTarget | null) {
+      if (!(target instanceof Element)) return false
+      const toggle = target.closest("[data-inbox-impact-toggle]")
+      if (!toggle) return false
+      const item = root.closest(".ib-item")
+      return !!item && item.contains(toggle)
+    }
     function leave(e: Event) {
-      if (e.target instanceof Element && !root.contains(e.target) &&
+      if (e.target instanceof Element && !root.contains(e.target) && !sameImpactToggle(e.target) &&
         e.target.closest("button,a,input,textarea,select,summary,[role=tab],[contenteditable=true]")) finish()
     }
     // Wait for the tap to land before releasing queued layout changes.
     function tab(e: KeyboardEvent) {
       if (e.key !== "Tab") return
       setTimeout(() => {
-        if (document.activeElement !== document.body && !root.contains(document.activeElement)) finish()
+        if (document.activeElement !== document.body && !root.contains(document.activeElement) &&
+          !sameImpactToggle(document.activeElement)) finish()
       }, 0)
     }
     document.addEventListener("click", leave, true)

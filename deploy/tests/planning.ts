@@ -1,7 +1,8 @@
 /** User replies cannot create work. Exercise the private draft boundary and the explicit launch transition. */
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
-import type { PlanDraft, PlanReply } from "../../src/plan-draft.ts"
+import type { Me } from "../../src/auth.ts"
+import type { PlanDraft, PlanReply, PlanResume } from "../../src/plan-draft.ts"
 import { project } from "../made-up.ts"
 
 const dir = mkdtempSync("/tmp/ichor-planning-")
@@ -15,9 +16,17 @@ try {
   const { planning } = await import("../../src/planning.ts")
   const { docsFor } = await import("../../src/shared.ts")
   const { orders } = await import("../../src/orders/brainstorm.ts")
+  async function resume(me: Me, expected: PlanResume[]) {
+    const response = await orders.brainstorm({ ticket: "directory", action: "resume" }, me)
+    assert.deepEqual(Object.keys(response), ["brainstorm"])
+    const { output, ...receipt } = response.brainstorm
+    assert.deepEqual(receipt, { ticket: "directory" })
+    assert.deepEqual(JSON.parse(output), expected)
+  }
   const owner = { id: "owner", owner: true, session: "" }
   const member = { id: "member", owner: false, session: "" }
-  const a = save("project", { ...project, members: [member.id] })
+  const peer = { ...member, id: "peer" }
+  const a = save("project", { ...project, members: [member.id, peer.id] })
   const b = save("project", { ...project, id: "b", name: "B" })
   const projects = [a.id, b.id]
   const id = "7".repeat(24)
@@ -41,6 +50,8 @@ try {
   const wait = Promise.withResolvers<PlanReply>()
   const busy = await planning(message, owner, () => wait.promise) as PlanDraft
   assert(busy.busy)
+  await resume(owner, [])
+  await assert.rejects(resume({ ...owner, trying: true }, []), /only look/)
   await assert.rejects(acknowledge(busy))
   await assert.rejects(planning(message, owner))
   await assert.rejects(start(busy))
@@ -51,6 +62,10 @@ try {
   await Bun.sleep(1)
   const asked = await read()
   assert.equal(asked.turns[0]?.reply?.phase, "ideas")
+  await resume(owner, [{ id, projects, question: "Which approach?", updated: asked.updated }])
+  save("project", { ...b, archived: Date.now() })
+  await resume(owner, [])
+  save("project", b)
   await assert.rejects(start(asked))
   await assert.rejects(acknowledge(asked))
   const next = { ...message, text: "Keep my original idea", version: asked.version }
@@ -59,12 +74,14 @@ try {
   const failed = await read()
   await assert.rejects(acknowledge(failed))
   assert(failed.error && !failed.error.includes("diagnostics"))
+  await resume(owner, []) // The latest user answer supersedes the earlier question even on failure.
   await planning({ action: "retry", id, version: failed.version }, owner, async () => review)
   await Bun.sleep(1)
   const ready = await read()
   assert.equal(ready.turns.length, 2)
   assert.equal(ready.turns[1]?.text, next.text)
   assert(ready.scopeKey)
+  await resume(owner, [])
   await assert.rejects(start(asked))
   await assert.rejects(start({ ...ready, scopeKey: undefined }))
   await assert.rejects(planning({ ...message, version: ready.version, text: "changed" }, member))
@@ -149,7 +166,36 @@ try {
   await planning(second, member, async () => ask)
   await Bun.sleep(1)
   assert.equal((await planning({ action: "list" }, member) as PlanDraft[]).length, 1)
+  const saved = table.get(second.id)!
+  const mine = { id: second.id, projects: [a.id], question: "Which approach?", updated: saved.updated }
+  await resume(member, [mine])
+  await resume({ ...member, owner: true }, [])
+
+  // Give excluded states a question too, so the absence of a question cannot mask a broken guard.
+  function seed(key: string, selected: string[], updated: number, question: string, patch: Partial<PlanDraft> = {}) {
+    const draft = { id: key.repeat(24), projects: selected, updated, question }
+    const turns = [...asked.turns, { text: "private decision", reply: { ...ask, question } }]
+    table.set(draft.id, { ...asked, id: draft.id, projects: selected, updated, ownerContext: true, turns, ...patch })
+    return draft
+  }
+  const older = seed("1", [a.id], 10, "Older question?")
+  const other = seed("3", [b.id], 20, "Other workspace?")
+  const newest = seed("2", [a.id], 20, "Newest question?")
+  seed("4", [a.id], 30, "   ")
+  seed("0", [a.id], 30, "Busy?", { busy: true })
+  seed("5", [a.id], 30, "Interrupted Start?", { starting: true })
+  seed("6", [a.id], 30, "Started?", { quests: first.quests })
+  seed("9", [a.id, "missing"], 30, "Missing workspace?")
+  seed("7", projects, 30, "Already reserved?") // Real launch record survives a stale draft.
+  await resume(owner, [newest, other, older])
+  await resume(member, [mine])
+  await resume(peer, [])
+  for (const reader of [owner, member, peer]) {
+    assert.doesNotMatch(JSON.stringify(docsFor(reader)), /private decision|Newest question|Which approach|Other workspace/)
+  }
   savePeople(a.id, [], [])
+  await resume(member, [])
+  await resume(owner, [newest, other, older])
   await assert.rejects(planning({ action: "get", id: second.id }, member))
   assert.deepEqual(await planning({ action: "list" }, member), [])
   console.log("Concurrent Start and recovery returned the same two IDs. Only reviewed briefs reached quests. Revocation hid the member draft.")

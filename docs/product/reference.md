@@ -126,6 +126,7 @@ These are the [server permission rules](../../src/rights.ts) for the live connec
 | `project` | member | project | `id`, `name`, `rule`, `servers`, `models`, `voiceDelivery`, `allowed`, `fallback` |
 | `push.look` | all |  |  |
 | `quest` | member | quest | `id`, `what`, `text`, `confirmation` |
+| `quest.deadline` | owner |  |  |
 | `quest.model` | owner |  |  |
 | `rent` | owner |  |  |
 | `rent.console` | owner |  |  |
