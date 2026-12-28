@@ -693,22 +693,24 @@ try {
     const settingsTab = (id: string, text = "small") => `${q(`.st-side a:is([href="#settings/${id}"],[href="/settings/${id}"])` + (text ? " " + text : ""))}`
     const settingsMark = (id: string) => `${q(`.st-side a:is([href="#settings/${id}"],[href="/settings/${id}"]) .st-tab-mark`)}`
     const tabBody = (id: string) => `.st-main[data-tab="${id}"]`
+    const checkSettingsNote = async (id: string, note: string, bad: boolean, label: string) => {
+      const el = q(tabBody(id) + " .st-note")
+      await browser.waitFor(`${el}?.textContent?.trim() === ${JSON.stringify(note)}`, `${label} note`)
+      need(await browser.evalPage<boolean>(`${el}?.hasAttribute("data-bad") === ${bad}`), `${label}: data-bad`)
+    }
     const checkSettingsStatus = async (
       id: string,
       expected: { summary: string; mark?: string; tone?: string; label?: string; note?: string; bad?: boolean },
       label: string,
     ) => {
       if (expected.note !== undefined) {
-        await browser.waitFor(`${q(tabBody(id) + " .st-note")}?.textContent?.trim() === ${JSON.stringify(expected.note)}`, `${label} note`)
+        await checkSettingsNote(id, expected.note, expected.bad ?? false, label)
       }
       await browser.waitFor(`${settingsTab(id)}?.textContent?.trim() === ${JSON.stringify(expected.summary)} && ` + (
         expected.mark
           ? `${settingsMark(id)}?.textContent?.trim() === ${JSON.stringify(expected.mark)} && ${settingsMark(id)}?.getAttribute("aria-label") === ${JSON.stringify(expected.label ?? expected.mark)} && ${settingsMark(id)}?.getAttribute("data-tone") === ${JSON.stringify(expected.tone ?? "")}`
           : `!${settingsMark(id)}`
       ), label)
-      if (expected.bad !== undefined) {
-        need(await browser.evalPage<boolean>(`${q(tabBody(id) + " .st-note")}?.hasAttribute("data-bad") === ${expected.bad}`), `${label}: data-bad`)
-      }
     }
 
     // --- A. Member isolation: no menu shortcut, no #schedules page, and no owner Settings destination ---
@@ -1222,9 +1224,8 @@ try {
             `${width}px ${id} must be a primary Settings destination outside More settings`)
         }
         await checkSettingsStatus("skills", { summary: "No proposals waiting" }, `${width}px Settings Skills status`)
-        await checkSettingsStatus("schedules", {
-          summary: "Waiting", mark: "Waiting", tone: "you", label: "Schedule waiting for workspace",
-        }, `${width}px Settings Schedules waiting status`)
+        const waiting = { summary: "Waiting", mark: "Waiting", tone: "you", label: "Schedule waiting for workspace" }
+        await checkSettingsStatus("schedules", waiting, `${width}px Settings Schedules waiting status`)
 
         await searchSettings("local files", "settings/folder")
         await waitPath("/settings/folder/home", `${width}px folder search target`)
@@ -1240,10 +1241,9 @@ try {
         await searchSettings("recurring wishes", "settings/schedules")
         const schedulesSearchPath = await browser.evalPage<string>("location.pathname")
         need(schedulesSearchPath.startsWith("/settings/schedules"), `${width}px Schedules search path, got ${schedulesSearchPath}`)
-        await checkSettingsStatus("schedules", {
-          summary: "Waiting", mark: "Waiting", tone: "you", label: "Schedule waiting for workspace",
-          note: "Schedule waiting for workspace.", bad: false,
-        }, `${width}px Schedules Settings tab live status`)
+        // Phones replace the list with the tab. Check the badge again when the list returns.
+        await checkSettingsNote("schedules", "Schedule waiting for workspace.", false, `${width}px Schedules Settings tab live status`)
+        if (!mobile) await checkSettingsStatus("schedules", waiting, `${width}px Schedules sidebar while open`)
         await hit(`${tab("schedules")} a:is([href="#schedules"],[href="/schedules"])`, width, "Open Schedules")
         await waitPath("/schedules", `${width}px full Schedules page`)
         await browser.waitFor(`Boolean(document.querySelector(".sched-page")) && document.querySelector(".sched-back")?.getAttribute("aria-label") === "Back to Settings"`,
@@ -1271,6 +1271,7 @@ try {
         await waitPath(schedulesSearchPath, `${width}px Escape on Schedules returns to exact Settings`)
         await browser.waitFor(`Boolean(document.querySelector('.st-main[data-tab="schedules"]'))`, `${width}px Schedules Settings restored after Escape`)
         await backToList()
+        await checkSettingsStatus("schedules", waiting, `${width}px Settings Schedules waiting status after return`)
 
         await hit(primary("skills"), width, "primary Skills Settings link")
         await waitPath("/settings/skills", `${width}px Skills Settings tab`)
