@@ -92,7 +92,7 @@ Under **When a linked quest finishes**, choose a quest by number and title. Youâ
 
 Look under **Snoozed** for **Unresolved** and the chosen quest or local return time. Open **This answer unblocks** to see which quests still need this answer alone. With either reminder, adding a second blocker to one of the three quests above reduces both the count and the list to two.
 
-Snoozing sends no answer, grants no approval and leaves the same work blocked. It preserves decision history. Choose **Return now** to clear just the reminder, or answer while snoozed. Your draft and selected choices stay in the same browser.
+Snoozing sends no answer, grants no approval and leaves the same work blocked. It preserves decision history. Choose **Return now** once to clear only your reminder across all your devices, or answer while snoozed. Even if a delivery triggers the sound invitation mid-tap, that tap only activates **Return now**. Your draft and selected choices stay in the browser where you entered them.
 
 The [private reminder](access.md#private-inbox-reminders) follows you across devices. Snooze leaves other peopleâ€™s queues and your notification settings unchanged. Snoozed questions still count toward Inbox and project totals. Project and kind filters and project priorities still apply. If you cannot find a question, choose **All projects** and **All** when available.
 
