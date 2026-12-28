@@ -24,6 +24,11 @@ export type AdminItem = {
 
 /** Private receipt only. No context, authorizing token, journal revision or inverse. */
 export type AdminResult = {
+  presentation?: {
+    workspaceName?: string
+    kind?: "answer" | "clarification" | "comparison" | "change"
+    message?: string
+  }
   requestId: string
   operationId?: string
   previewId?: string

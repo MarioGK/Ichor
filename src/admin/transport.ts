@@ -7,7 +7,7 @@ import type { AdminResult } from "../admin-protocol.ts"
 import { looksSecret } from "../secret.ts"
 import { adminDevice } from "./origin.ts"
 import { bindAdminPage, endAdminTurn, resolveAdmin, type AdminBinding } from "./binding.ts"
-import { adminReceipt, cancelAdmin, confirmAdmin, previewAdmin, undoAdmin } from "./execute.ts"
+import { adminReceipt, cancelAdmin, confirmAdmin, previewAdmin, transferConfirmation, undoAdmin } from "./execute.ts"
 import { listAdmin } from "./journal.ts"
 import { handleDeviceReply } from "./device.ts"
 import { parseRequest, validId } from "./input.ts"
@@ -16,13 +16,34 @@ type Page = { send(text: string): unknown; close?(code: number): void }
 type Scope = { project: string; role: string; binding: AdminBinding }
 const origins = new Map<string, (binding: AdminBinding, result: AdminResult) => boolean>()
 
-/** For the God bridge. Only this fixed acknowledgement may enter a shared turn. */
-export function deliverAdmin(binding: AdminBinding, result: AdminResult) {
+function deliverPrivate(binding: AdminBinding, result: AdminResult): boolean {
   try {
     const { device } = resolveAdmin(binding)
-    if (device && origins.get(device)?.(binding, result)) return "Check your private settings."
-  } catch {}
-  return "Open your private history to check the result."
+    return !!device && !!origins.get(device)?.(binding, structuredClone(result))
+  } catch { return false }
+}
+
+/** The page must receive the exact review while the originating turn is live. */
+export function holdAdminConfirmation(binding: AdminBinding, result: AdminResult): boolean {
+  return result.status === "confirmation" && !!result.previewId && deliverPrivate(binding, result)
+}
+
+/** The shared answer cannot reveal even whether private delivery succeeded. */
+export function deliverAdmin(binding: AdminBinding, result: AdminResult) {
+  if (result.status === "confirmation" && (!result.presentation?.kind || result.presentation.kind === "change")) {
+    holdAdminConfirmation(binding, result)
+  } else {
+    // A comparison may have been computed from a real executable preview.
+    const { previewId, expiresAt, ...card } = result
+    if (card.status === "confirmation") card.status = "preview"
+    if (card.status === "preview" || card.presentation?.kind && card.presentation.kind !== "change") {
+      delete card.operationId
+      card.undo = false
+      card.items = card.items.map(item => ({ ...item, undo: false }))
+    }
+    deliverPrivate(binding, card)
+  }
+  return "Check your private settings."
 }
 
 export function openAdmin(page: Page, me: Me, running: () => boolean) {
@@ -55,7 +76,12 @@ export function openAdmin(page: Page, me: Me, running: () => boolean) {
       return page.send(text) !== 0
     } catch { return false }
   }
-  function resultFor(scope: Scope, requestId: string, result: AdminResult) {
+  function present(scope: Scope, result: AdminResult): AdminResult {
+    return { ...result, presentation: { kind: "change", ...result.presentation,
+      workspaceName: get("project", scope.project)?.name } }
+  }
+  function resultFor(scope: Scope, requestId: string, raw: AdminResult) {
+    const result = present(scope, raw)
     if (!send(scope, { kind: "result", requestId, result })) return false
     if (result.previewId && result.expiresAt) {
       prune()
@@ -109,7 +135,11 @@ export function openAdmin(page: Page, me: Me, running: () => boolean) {
     const c = resolveAdmin(binding)
     if (!c.project || c.device !== origin || c.me.session !== me.session || c.me.id !== me.id) return false
     const scope = open(c.project.id)
-    return !!scope && resultFor(scope, result.requestId, result)
+    if (!scope) return false
+    if (result.previewId) transferConfirmation(binding, scope.binding, result)
+    if (resultFor(scope, result.requestId, result)) return true
+    if (result.previewId) cancelAdmin(scope.binding, result.previewId)
+    return false
   })
 
   async function receive(input: unknown, bytes: number) {
@@ -152,8 +182,11 @@ export function openAdmin(page: Page, me: Me, running: () => boolean) {
           return true
         }
         const pending = [...previews.values()].reverse().filter(p => p.scope === scope).map(p => p.result).filter(fits)
-        const c = resolveAdmin(scope.binding)
-        const history = listAdmin(c).slice(0, 30).map(row => ({ ...adminReceipt(c, row), at: row.at })).filter(fits)
+        const activeScope = scope
+        const c = resolveAdmin(activeScope.binding)
+        const history = listAdmin(c).slice(0, 30).map(row => ({
+          ...present(activeScope, adminReceipt(c, row)), at: row.at,
+        })).filter(fits)
         send(scope, { kind: "history", requestId, history, pending })
       } else if (x.kind === "preview" && exact("requestId", "changes")) {
         const { changes } = parseRequest({ requestId, changes: x.changes })

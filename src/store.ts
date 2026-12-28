@@ -3,6 +3,7 @@
  * Writes update memory synchronously and flush to TerraScale from an in-memory coalescing queue, and what something
  * else changes at TerraScale arrives live. Without a key Ichor keeps everything in memory alone.
  */
+import { noteProjectWrite } from "./project-revision.ts"
 import { noteRevision } from "./write-revision.ts"
 import { mkdirSync, existsSync, readFileSync } from "node:fs"
 import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sdk"
@@ -166,10 +167,17 @@ function deleted(kind: Kind, doc: { id: string; quest?: unknown }) {
   return typeof id === "string" && deletedQuests().has(id)
 }
 
-function keep<K extends Kind>(kind: K, doc: Docs[K]) {
-  if (deleted(kind, doc)) return doc
+function replaceStored<K extends Kind>(kind: K, doc: Docs[K]) {
+  const old = kind === "project" ? maps.project.get(doc.id) : undefined
+  const previous = kind === "project" ? documentRevision(kind, doc.id) : 0
   maps[kind].set(doc.id, doc)
   write(kind, doc.id, doc)
+  if (kind === "project") noteProjectWrite(old, doc as Project, previous, documentRevision(kind, doc.id))
+}
+
+function keep<K extends Kind>(kind: K, doc: Docs[K]) {
+  if (deleted(kind, doc)) return doc
+  replaceStored(kind, doc)
   tell({ kind, doc } as Change)
   return doc
 }
@@ -178,8 +186,7 @@ function keep<K extends Kind>(kind: K, doc: Docs[K]) {
 export function saveQuiet<K extends Kind>(kind: K, doc: Docs[K]) {
   if (deleted(kind, doc)) return doc
   doc = preserveGuardedFields(kind, doc)
-  maps[kind].set(doc.id, doc)
-  write(kind, doc.id, doc)
+  replaceStored(kind, doc)
   return doc
 }
 
