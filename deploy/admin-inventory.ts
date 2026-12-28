@@ -288,6 +288,7 @@ control.todo.done protected-ui
 control.todo.dropped protected-ui
 control.todo.open protected-ui
 control.todo.top protected-ui
+order.god.captionStyle protected-ui
 order.look internal
 order.push.look internal
 order.words protected-ui

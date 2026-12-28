@@ -17,7 +17,7 @@ import { affectedQuests } from "./attribution-feed.ts"
 import { questAttribution } from "./quest-attribution.ts"
 import { changedQuest, mark, missed, told, toldOwner, unchangedOwnerQuest } from "./feed.ts"
 import { read as readMedia } from "./media.ts"
-import { forOwner } from "./owner-view.ts"
+import { forOwner, hasPersonalFields } from "./owner-view.ts"
 import { inside, member, roleOf, seen, type Seen } from "./member.ts"
 import { acceptConversationReply } from "./conversation-answer.ts"
 import { acceptProjectReply } from "./project-answer.ts"
@@ -40,8 +40,9 @@ const REACH_BEFORE = 20
 /** What a member gets of a document: undefined for nothing. What it holds is decided in `member.ts`. */
 export function partOf(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undefined {
   if (kind === "user" && doc.id === s.me.id) {
-    const { id, name, email, role, at, seen, feast, looked } = doc as Docs["user"]
-    return { id, name, email, role, at, seen, ...(feast !== undefined && { feast }), ...(looked !== undefined && { looked }) } as Docs["user"]
+    const { id, name, email, role, at, seen, feast, looked, godCaptionStyle } = doc as Docs["user"]
+    return { id, name, email, role, at, seen, ...(feast !== undefined && { feast }), ...(looked !== undefined && { looked }),
+      ...(godCaptionStyle !== undefined && { godCaptionStyle }) } as Docs["user"]
   }
   return member(s, kind, doc)
 }
@@ -235,7 +236,7 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
       if (c.kind === "quest" && "doc" in c) return send(JSON.stringify({ kind: c.kind, doc: ownerDoc("quest", previewQuest(c.doc), me.id) }))
     }
     // The shared owner delta never contains personal fields. Send the account its own full document.
-    const personal = c.kind === "user" && "doc" in c && c.doc.id === me.id && c.doc.inboxPriority !== undefined
+    const personal = c.kind === "user" && "doc" in c && c.doc.id === me.id && hasPersonalFields(c.doc)
     if (parts && !personal) return send(text())
     send(JSON.stringify("gone" in c ? c : { kind: c.kind, doc: ownerDoc(c.kind, c.doc, me.id) }))
   } }

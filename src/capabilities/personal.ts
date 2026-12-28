@@ -236,6 +236,7 @@ export function deviceIntent(c: Context, change: Parameters<Adapter["validate"]>
 }
 
 export const exclusions: Exclusion[] = [
+  { source: { kind: "order", name: "god.captionStyle" }, kind: "protected-ui", reason: "Choose the private God chat update style in personal settings." },
   { source: { kind: "order", name: "look" }, kind: "internal", reason: "Viewing a chat advances the signed-in reader’s timestamp. A command cannot establish that they read it." },
   { source: { kind: "order", name: "push.look" }, kind: "internal", reason: "Visibility heartbeats suppress duplicate alerts and require the browser’s private push endpoint." },
   { source: { kind: "order", name: "words" }, kind: "protected-ui", reason: "Bulk replacement can erase the owner’s entire vocabulary. Review individual changes in Voice." },
