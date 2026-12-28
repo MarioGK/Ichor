@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
@@ -38,14 +38,24 @@ if (process.argv.includes("--shots")) {
     copyFileSync(join(root, page), join(old, page))
     for (const [mode, cwd, sha] of [["before", old, before], ["after", root, after]] as const) {
       console.log(mode, sha, shots)
-      execFileSync(process.execPath, [page], { cwd, env: { ...env, ICHOR_DECISION_MODE: mode }, stdio: "inherit" })
+      const run = spawnSync(process.execPath, [page], {
+        cwd, env: { ...env, ICHOR_DECISION_MODE: mode }, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
+      })
+      if (run.error) throw run.error
+      process.stdout.write(run.stdout)
+      assert.equal(run.status, 0, mode + " capture failed: " + (run.signal ?? run.status))
       for (const [width, height, scale] of [[360, 800, 2], [390, 844, 2], [1440, 900, 1]] as const) {
         const file = join(shots, mode + "-" + width + ".png")
         const png = readFileSync(file)
         assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", file)
         assert.equal(png.readUInt32BE(16), width * scale, file)
         assert.equal(png.readUInt32BE(20), height * scale, file)
-        if (mode === "after") assert.ok(!png.equals(readFileSync(join(shots, "before-" + width + ".png"))), file)
+        if (mode === "after") {
+          assert.ok(!png.equals(readFileSync(join(shots, "before-" + width + ".png"))), file)
+          // Older page helpers save PNGs but silently ignore ICHOR_DECISION_PAIR.
+          assert.ok(run.stdout.split("\n").some(line => line.startsWith(width + " ") && line.includes('{"changed":') && line.includes('"contrast":')),
+            "Missing decision row pixel and contrast measurements at " + width)
+        }
         const dir = join(parent, "q115-" + mode)
         mkdirSync(dir, { recursive: true })
         const saved = join(dir, mode + "-" + width + ".png")
