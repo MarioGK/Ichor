@@ -14,7 +14,7 @@ import type { RentImage, Tool } from "./types.ts"
 
 const NAME = process.env.ICHOR_RENT_IMAGE || "ichor-tools"
 const text = (file: string) => readFileSync(new URL(`../deploy/rent/${file}`, import.meta.url), "utf8")
-export const timing = { lookMs: 60 * 60_000, dayMs: 24 * 60 * 60_000, againMs: 3 * 60 * 60_000, /** When the recipe itself has changed. */ recipeMs: 20 * 60_000, pollMs: 15_000, longMs: 60 * 60_000, /** After something went wrong. */ restMs: 2 * 60_000 }
+export const timing = { lookMs: 60 * 60_000, dayMs: 24 * 60 * 60_000, againMs: 3 * 60 * 60_000, /** When the recipe itself has changed. */ recipeMs: 20 * 60_000, pollMs: 15_000, longMs: 60 * 60_000, /** After something went wrong. */ restMs: 2 * 60_000, /** After a memory-limit refusal. */ limitRestMs: 15 * 60_000 }
 
 const ARG = /\b([A-Z][A-Z0-9]+)=([\w.-]+)(?=\s)/g
 let known: Record<string, string> | undefined
@@ -88,7 +88,8 @@ const required = ["T3 Code", "Claude Code", "OpenCode", "Codex", "Git", "Node", 
 export const passes = (t: Tool[]) => t.length > 30 && t.every(x => !x.why || (x.name.startsWith("Agent: ") && x.name !== MUST)) && required.every(name => t.some(x => x.name === name))
 
 let working = false
-const looked = new Map<string, number>()
+const looked = new Map<string, number>(), lastError = new Map<string, string>()
+const isMemoryLimit = (msg: string) => /GB of memory awake at once|GB are awake already/i.test(msg)
 /** One look, for each account. `trial` starts a machine from this image, tests it and gives it back. */
 export function imageTick(now: number, keys: a37.KeyId[], trial: (k: a37.KeyId, template: string) => Promise<Tool[]>) {
   if (working) return
@@ -97,7 +98,16 @@ export function imageTick(now: number, keys: a37.KeyId[], trial: (k: a37.KeyId, 
     if (now - (looked.get(id(k)) ?? 0) < wait) continue
     looked.set(id(k), now)
     working = true
-    void one(k, x, now, trial).catch(e => { console.error("Agent 37: the image:", e instanceof Error ? e.message : e); looked.set(id(k), Date.now() + timing.restMs) }).finally(() => { working = false })
+    void one(k, x, now, trial).then(() => {
+      lastError.delete(id(k))
+    }).catch(e => {
+      const msg = e instanceof Error ? e.message : String(e)
+      const limited = isMemoryLimit(msg)
+      if (!limited || lastError.get(id(k)) !== msg) console.error("Agent 37: the image:", msg)
+      lastError.set(id(k), msg)
+      const delay = limited ? timing.limitRestMs : timing.restMs
+      looked.set(id(k), now + Math.max(0, delay - wait))
+    }).finally(() => { working = false })
     return
   }
 }

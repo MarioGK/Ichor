@@ -48,20 +48,6 @@
   line-height: 1.35;
 }
 
-.gb-priority-todos form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-2);
-  align-items: end;
-}
-
-.gb-priority-todos input {
-  width: 100%;
-  min-height: 44px;
-  font-size: var(--size-4);
-}
-
-.gb-priority-todos form .gk-btn,
 .gb-priority-todos header .gk-btn,
 .gb-priority-quests header .gk-btn {
   min-height: 44px;
@@ -101,13 +87,7 @@
 }
 
 .gb-priority-todos li[data-due="true"] > span small {
-  color: var(--gold);
-}
-
-.gb-priority-check {
-  min-width: 44px;
-  min-height: 44px;
-  flex: none;
+  color: var(--blood-bright);
 }
 
 .gb-priority-quest-list {

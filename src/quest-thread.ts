@@ -5,7 +5,6 @@ import { hide } from "./secret.ts"
 import { automationPaused, get, manualOnly } from "./store.ts"
 import * as t3 from "./t3.ts"
 import { settleQuestThread, withQuestThread } from "./thread-pending.ts"
-import { checkSavedThread } from "./thread-safety.ts"
 import {
   checkQuiet, chooseIchorThread, hasLiveDescendant, mergeListAndShow,
   poolLimit, protectedGodIds, type StoreThreads,
@@ -43,9 +42,7 @@ async function inspect(s: Server, p: Project, id: string, branch: string, listed
       !checkQuiet(mergeListAndShow(row, shown), {
         now: Date.now(), minAgeMs: 0, minUpdatedMs: 0, checkSnoozed: true,
       }).ok) return
-  const identity = JSON.stringify([row.projectId, row.title, row.createdAt, row.updatedAt,
-    shown.worktreePath, shown.latestRunId, shown.runCount])
-  return { row, rows, byId, identity, path: shown.worktreePath }
+  return { row, rows, byId }
 }
 
 async function release(questId: string, id: string, initial: StoreThreads, snapshotNow: () => StoreThreads, p: Project, s: Server, listed?: t3.Listed[]) {
@@ -74,11 +71,8 @@ async function release(questId: string, id: string, initial: StoreThreads, snaps
       })
       return decision.action === "settle" && decision.category === "open-quest"
     }
-    if (!valid(before) || !(await checkSavedThread(s, p.id, proof.branch, before.path, proof.commit)).ok) return
-    if (!current(snapshotNow())) return
-    const after = await inspect(s, p, id, proof.branch)
-    if (!after || after.identity !== before.identity || !valid(after)) return
-    await settleQuestThread({ server: s.id, thread: id, title: hide(after.row.title).slice(0, 120) }, () => valid(after))
+    if (!valid(before)) return
+    await settleQuestThread({ server: s.id, thread: id, title: hide(before.row.title).slice(0, 120) }, () => valid(before))
   })
 }
 
@@ -87,7 +81,8 @@ export async function settleFinishedQuestThreads(questId: string, snapshotNow = 
   const p = q && get("project", q.project)
   if (!enabled() || !p || p.archived) return
   const initial = snapshotNow()
-  // Git probes take a nonblocking workspace lock. Do not race siblings for it.
+  // Group by physical host so sibling threads share one preliminary inventory
+  // per server before settling concurrently.
   const hosts = new Map<string, { id: string; server: Server }[]>()
   for (const [id, proof] of initial.completions) {
     const claim = initial.claims.get(id)
@@ -101,17 +96,21 @@ export async function settleFinishedQuestThreads(questId: string, snapshotNow = 
     hosts.set(key, members)
   }
   await poolLimit([...hosts.values()], 4, async members => {
-    // Share only the preliminary inventory. Every mutation still requires
-    // another strict list and detail under the guard after the Git probe.
     const inventories = new Map<string, t3.Listed[] | undefined>()
-    for (const { id, server } of members) {
+    for (const { server } of members) {
+      if (!enabled()) return
+      if (!inventories.has(server.id)) {
+        try { inventories.set(server.id, await readQuestInventory(server, p, "initial")) }
+        catch { inventories.set(server.id, undefined) }
+      }
+    }
+    await poolLimit(members, 4, async ({ id, server }) => {
       try {
         if (!enabled()) return
-        if (!inventories.has(server.id)) inventories.set(server.id, await readQuestInventory(server, p, "initial"))
         const listed = inventories.get(server.id)
-        if (!listed?.some(row => row?.threadId === id && !row.settled)) continue
+        if (!listed?.some(row => row?.threadId === id && !row.settled)) return
         await release(questId, id, initial, snapshotNow, p, server, listed)
-      } catch { console.warn("Could not verify finished quest thread", questId, server.id, id) }
-    }
+      } catch (e) { console.warn("Could not verify finished quest thread", questId, server.id, id, hide(String(e)).slice(0, 200)) }
+    })
   })
 }

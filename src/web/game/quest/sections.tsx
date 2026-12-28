@@ -1,10 +1,12 @@
 /** Quest page collapsible sections (Plan, Asked, Developer Details) and tab navigation chrome. */
 import { can } from "../../../rights.ts"
+import { isMultiRepo, isMultiRepoQuest } from "../../../repos.ts"
 import { partialNote, type Status } from "../../../status.ts"
 import type { TimelineItem } from "../../../quest-timeline.ts"
 import type { Leader, Media, Project, Quest, Task, Tavern, User } from "../../../types.ts"
 import { questCiteAttr } from "../../cite.tsx"
 import { feel } from "../../effects/feel.ts"
+import { Icon } from "../../icons.tsx"
 import { Markdown } from "../../markdown.tsx"
 import { QuestModels } from "../../model-places.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "../../places.ts"
@@ -13,6 +15,7 @@ import { formatModel } from "../../way.tsx"
 import { Attachment } from "../chat.tsx"
 import { Button, Glyph, Plate, pushToast, Tag } from "../kit.tsx"
 import { NotesList } from "../notes.tsx"
+import { questRepoEntries, repoBrowseUrl, repoCommitUrl, safeLiveUrl } from "../repo-ui.ts"
 import { QuestAttributionList } from "./attribution.tsx"
 import { normProse, parseNoteTarget } from "./helpers.ts"
 import { CleanLeftOver, FoldText, FoldWords, Hardness, RunElapsed } from "./shared.tsx"
@@ -228,6 +231,7 @@ export function QuestAskedSection({
 export function QuestDevDetailsSection({
   q,
   qBase,
+  tasks = [],
   project,
   hero,
   leaders,
@@ -258,6 +262,7 @@ export function QuestDevDetailsSection({
 }: {
   q: Quest
   qBase: string
+  tasks?: readonly Task[]
   project?: Project
   hero?: Leader
   leaders: Leader[]
@@ -378,16 +383,85 @@ export function QuestDevDetailsSection({
 
           <QuestModels q={q} project={project} locked={locked} owner={!guest} />
 
-          {q.commit && (
+          {!guest && !q.may && project && (isMultiRepo(project) || isMultiRepoQuest(project, tasks, q)) ? (() => {
+            const entries = questRepoEntries(project, q, tasks)
+            return entries.length > 0 ? (
+              <div className="gq-dev-block" data-target="commit" data-flash={flashed === "commit" || undefined}>
+                <h3>Repositories</h3>
+                <ul className="gq-repos-list" role="list">
+                  {entries.map(entry => {
+                    const browse = repoBrowseUrl(entry.repo.url)
+                    const extCommit = entry.commit ? repoCommitUrl(entry.repo.url, entry.commit) : undefined
+                    const liveHref = safeLiveUrl(entry.repo.live)
+                    return (
+                      <li key={entry.repo.id} className="gq-repo-row">
+                        <div className="gq-repo-main">
+                          <span className="gq-repo-name">
+                            <Icon name="repo" size={13} />
+                            <span>{entry.repo.name}</span>
+                          </span>
+                          <Tag tone="calm"><Icon name="branch" size={11} /> {entry.branch ?? entry.repo.branch}</Tag>
+                          {entry.taskCount > 0 && (
+                            <span className="gq-dim gk-num">
+                              {entry.doneCount}/{entry.taskCount} {entry.taskCount === 1 ? "part" : "parts"}
+                            </span>
+                          )}
+                        </div>
+                        <div className="gq-repo-links">
+                          {entry.commit && (
+                            scope ? (
+                              <a className="qp-commit-link" href={changesHref(scope, q.id, entry.changesView)}>
+                                <code className="gk-mono gq-commit-sha">{entry.commit.slice(0, 10)}</code>
+                              </a>
+                            ) : (
+                              <code className="gk-mono gq-commit-sha">{entry.commit.slice(0, 10)}</code>
+                            )
+                          )}
+                          {scope && (
+                            <a className="agent-open" href={changesHref(scope, q.id, entry.changesView)}>Changes</a>
+                          )}
+                          {(extCommit ?? browse) && (
+                            <a
+                              className="gq-repo-ext"
+                              href={extCommit ?? browse}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={extCommit ? `Open ${entry.repo.name} commit on Git host` : `Open ${entry.repo.name} on Git host`}
+                            >
+                              <Icon name="out" size={12} />
+                              <span>{extCommit ? "Commit" : "Repo"}</span>
+                            </a>
+                          )}
+                          {liveHref && (
+                            <a className="gq-repo-ext" href={liveHref} target="_blank" rel="noreferrer">
+                              <Icon name="out" size={12} />
+                              <span>Live</span>
+                            </a>
+                          )}
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            ) : null
+          })() : q.commit && (
             <div className="gq-dev-block gq-commit-row" data-target="commit" data-flash={flashed === "commit" || undefined}>
               <h3>Commit</h3>
-              {scope ? (
-                <a className="qp-commit-link" href={changesHref(scope, q.id, "quest")}>
+              <div className="gq-fact-repo">
+                {scope ? (
+                  <a className="qp-commit-link" href={changesHref(scope, q.id, "quest")}>
+                    <code className="gk-mono gq-commit-sha">{q.commit}</code>
+                  </a>
+                ) : (
                   <code className="gk-mono gq-commit-sha">{q.commit}</code>
-                </a>
-              ) : (
-                <code className="gk-mono gq-commit-sha">{q.commit}</code>
-              )}
+                )}
+                {!guest && !q.may && project?.url && repoCommitUrl(project.url, q.commit) && (
+                  <a className="gq-repo-ext" href={repoCommitUrl(project.url, q.commit)} target="_blank" rel="noreferrer" aria-label="Open commit on Git host">
+                    <Icon name="out" size={12} />
+                  </a>
+                )}
+              </div>
             </div>
           )}
 

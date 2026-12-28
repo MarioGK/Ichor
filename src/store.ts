@@ -27,10 +27,21 @@ export function secret(name: string): string | undefined {
   return (process.env[name] ?? (file && existsSync(file) ? readFileSync(file, "utf8") : undefined))?.trim() || undefined
 }
 
+const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"])
+/** Disable Bun keep-alive socket reuse on mutations so pooled stale sockets do not trigger ECONNRESET. */
+export function terraFetch(input: string, init?: RequestInit): Promise<Response> {
+  const method = (init?.method ?? "GET").toUpperCase()
+  if (typeof Bun !== "undefined" && MUTATION_METHODS.has(method)) {
+    return globalThis.fetch(input, { ...init, keepalive: false })
+  }
+  return globalThis.fetch(input, init)
+}
+
 const apiKey = secret("TS_KEY")
-export const terrascale = apiKey ? createClient({ url: process.env.TS_URL ?? "https://terrascale.tech", apiKey }) : undefined
+export const terrascale = apiKey ? createClient({ url: process.env.TS_URL ?? "https://terrascale.tech", apiKey, fetch: terraFetch }) : undefined
 export const db: DatabaseClient | undefined = terrascale?.db(process.env.TS_DATABASE ?? "main")
 
+const storage = db ? terraStorage(db) : undefined
 const pending = writeQueue((failed, reason, count) => storageFailure("public", failed, reason, count))
 const superseded = new Map<string, number>()
 const tombstones = new Set<string>()
@@ -251,9 +262,9 @@ function write(kind: Kind, id: string, doc: Docs[Kind] | null, after?: number) {
   if (db) pending.enqueue({
     key, collection: collections[kind].name, id, rev,
     json: doc === null ? null : JSON.stringify({ ...doc, id: undefined, rev }),
-    newer(data) {
+    newer(data, updatedAt) {
       superseded.set(key, Number(data.rev))
-      take(kind, id, data)
+      take(kind, id, data, updatedAt)
     },
   }, base, after)
 }
@@ -283,13 +294,19 @@ function fromStorage(id: string, data: Record<string, unknown>) {
 }
 
 /** Takes a document that came from TerraScale, unless this process knows something newer. */
-function take(kind: Kind, id: string, data: Record<string, unknown>) {
+function take(kind: Kind, id: string, data: Record<string, unknown>, updatedAt?: string) {
   const key = `${kind} ${id}`, { rev, doc } = fromStorage(id, data)
-  if (!Number.isSafeInteger(rev) || rev <= (revs.get(key) ?? 0)) return
+  if (!Number.isSafeInteger(rev)) return
+  const known = revs.get(key) ?? 0
+  if (rev <= known) {
+    if (updatedAt && rev === known && rev > 0 && !pending.has(key)) storage?.seedVersion?.(key, rev, updatedAt)
+    return
+  }
   if (pending.has(key)) return pending.changed(key)
   last = Math.max(last, rev)
   revs.set(key, rev)
   tombstones.delete(key)
+  if (updatedAt) storage?.seedVersion?.(key, rev, updatedAt)
   if (deleted(kind, doc)) { write(kind, id, null); return }
   ;(maps[kind] as Map<string, unknown>).set(id, doc)
   tell({ kind, doc } as unknown as Change)
@@ -324,7 +341,7 @@ async function load(kind: Kind, removed: ReadonlySet<string>) {
     if (removed.has(collections[kind].name + "/" + r.data.id)) continue
     unseen.delete(r.data.id)
     const key = `${kind} ${r.data.id}`
-    if (!writing.has(key) || pending.has(key)) take(kind, r.data.id, r.data.data)
+    if (!writing.has(key) || pending.has(key)) take(kind, r.data.id, r.data.data, r.data.updatedAt)
   }
   // A newer event can have a lower clock than another writer. Compare the actual entry.
   for (const [id, doc] of unseen) {
@@ -387,7 +404,7 @@ export async function openStore() {
     for (const doc of all(kind)) if (deleted(kind, doc)) remove(kind, doc.id)
   }
   state.ok = !failures.size
-  pending.start(terraStorage(db))
+  if (storage) pending.start(storage)
   startPrivateWrites()
 }
 /** Waits until TerraScale has everything, for a clean end. */

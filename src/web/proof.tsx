@@ -193,6 +193,7 @@ export function ProofRowItem({
   forceOpenSeq,
   outputs,
   cite,
+  showRepo,
   onMark,
 }: {
   row: Row
@@ -200,6 +201,7 @@ export function ProofRowItem({
   forceOpenSeq?: number
   outputs?: Readonly<Record<string, string>>
   cite?: { "data-cite"?: string }
+  showRepo?: boolean
   onMark?: (file: File) => true | string | Promise<true | string>
 }) {
   const [open, setOpen] = useState(!!defaultOpen)
@@ -252,7 +254,7 @@ export function ProofRowItem({
         {row.proofs.map((p, idx) => <div key={`${p.id}-${idx}`} className="proof-entry">
           {p.what.run && <>
             <div className="proof-cmd-block">
-              <span className="qp-kicker">Command</span>
+              <span className="qp-kicker">Command{showRepo && p.repo ? ` · ${p.repo}` : ""}</span>
               <code className="proof-exact-cmd">{p.what.run}</code>
             </div>
             {p.why && <p className="proof-detail-why">{p.why}</p>}
@@ -369,6 +371,7 @@ export const ProofList = memo(function ProofList({
             forceOpenSeq={citeRevealSeq}
             outputs={outputs}
             cite={rowCite}
+            showRepo={!q.may}
             onMark={onMark}
           />
         ))}
@@ -403,6 +406,7 @@ export const ProofList = memo(function ProofList({
               key={row.key}
               row={row}
               defaultOpen={initialOpenKeys?.has(row.key)}
+              showRepo={!q.may}
               forceOpenSeq={citeRevealSeq}
               outputs={outputs}
               cite={rowCite}

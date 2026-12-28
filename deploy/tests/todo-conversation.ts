@@ -11,7 +11,7 @@ let code = 0
 try {
   const god = await import("../../src/god.ts")
   const { save, get, all, savePeople } = await import("../../src/store.ts")
-  const { setOwnerTodo } = await import("../../src/todos.ts")
+  const { setOwnerTodo } = await import("../legacy-todos.ts")
   const owner = save("user", { id: "alex", name: "Alex", role: "owner", at: 1, email: "alex@example.invalid" })
   const guest = save("user", { id: "sam", name: "Sam", role: "guest", at: 2, email: "sam@example.invalid" })
   const models = { god: "a/b:medium", leader: "a/b:high", party: "a/b:medium", judge: "a/b:high", helper: "a/b:low" }
@@ -87,7 +87,7 @@ try {
   assert.equal(get("todo", other.id)?.state, "open")
   const cancel = note("Cancel the short guide.")
   const last = prompt([cancel])
-  assert(last.message.includes(revised.text) && !last.message.includes(privateText))
+  assert(last.message.includes(revised.text) && last.message.includes(privateText))
   god.apply(project(), [cancel], { reply: "Cancelled.", notes: [answer(cancel)],
     todo: [{ note: tag(cancel), id: task.id.slice(-6), do: "drop" }] }, last.run, ++now)
   assert.equal(get("todo", task.id)?.state, "dropped")

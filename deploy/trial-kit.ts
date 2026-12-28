@@ -106,7 +106,7 @@ export const threadsMod = await import("../src/threads.ts")
 export const habitsMod = await import("../src/habits.ts")
 export const whenMod = await import("../src/when.ts")
 export const noticeMod = await import("../src/notice.ts")
-export const todosMod = await import("../src/todos.ts")
+export const todosMod = await import("./legacy-todos.ts")
 export const todowordsMod = await import("../src/todowords.ts")
 export const stuckFixtures = await import("./fixtures/stuck.ts")
 

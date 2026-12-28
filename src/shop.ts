@@ -6,6 +6,7 @@ import { rentOf } from "./rent-money.ts"
 import { tested } from "./rent-use.ts"
 
 import { LEAST_DISK_GB, shopFits, takes } from "./servers.ts"
+import { usable } from "./startup-memory.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
 import type { Project, Server, WaitCause } from "./types.ts"
@@ -28,7 +29,7 @@ export const shopBusy = (id: string) => at(id).length > (away.get(id) ?? 0)
 export const BUSY = 0.85
 export const hot = (s: Server) => (s.load?.load1 ?? 0) >= (s.load?.cores ?? 1) * BUSY
 /** What has just begun is not in the numbers yet. */
-const NEW_MS = 15_000, NEW_CORES = 1
+const NEW_MS = 45_000, NEW_CORES = 2
 /** An own server does one job at a time. A rented one is paid by the hour, so it takes jobs until its cores are busy. */
 /** How many commands wait for a place on each server. `proving.ts` counts them. */
 export const queued = new Map<string, number>()
@@ -37,8 +38,18 @@ const open = (s: Server) => {
   if (!s.rented) return !here.length
   // Commands stand in line there already. Another server, or a new machine, begins at once.
   if (s.rented.drain || (queued.get(s.id) ?? 0) > 0) return false
-  const cores = s.load?.cores ?? 1, young = here.filter(j => Date.now() - j.since < NEW_MS).length
-  return here.length - (away.get(s.id) ?? 0) < Math.max(1, cores * 2) && (s.load?.load1 ?? 0) + young * NEW_CORES < cores * BUSY
+  const active = here.length - (away.get(s.id) ?? 0)
+  const cores = s.load?.cores ?? 1
+  const totalGb = s.load?.totalGb ?? 0
+  const freeGb = s.load?.freeGb ?? 0
+  const load1 = s.load?.load1 ?? 0
+  const small = cores <= 4 || (totalGb > 0 && totalGb <= 10)
+  if (small) {
+    if (active >= Math.max(1, Math.floor(cores / 2))) return false
+    if (active >= 1 && (load1 >= cores * 0.5 || freeGb < 4.5)) return false
+  }
+  const young = here.filter(j => Date.now() - j.since < NEW_MS).length
+  return active < Math.max(1, cores * 2) && load1 + young * NEW_CORES < cores * BUSY
 }
 /** What waits in each workspace, by its name: since when, and when it asked last. */
 const asked = new Map<string, Map<string, { since: number; last: number }>>()
@@ -169,11 +180,14 @@ export const shopFree = (p: Project) => may(p).some(s => open(s) && shopFits(s))
 /** Why no workshop is free. */
 export function shopWait(p: Project): { wait: string; cause: WaitCause; owner?: boolean } {
   const on = may(p)
+  const now = Date.now()
   if (on.some(s => at(s.id).length)) return { wait: WAIT_SHOP, cause: "room" }
-  if (on.some(s => !s.load)) return { wait: "The servers are being measured.", cause: "room" }
+  const active = on.filter(s => !s.rented?.drain)
+  if (!active.length && on.length) return { wait: "Waiting for a free workshop server.", cause: "room" }
+  if (active.some(s => !s.load || (s.load.online && !usable(s.load, now)))) return { wait: "The servers are being measured.", cause: "room" }
   if (!on.length) return { wait: "This project allows no server that is on.", cause: "owner", owner: true }
-  if (!on.some(s => s.load?.online)) return { wait: "No server answers.", cause: "room" }
-  if (on.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) {
+  if (!active.some(s => s.load?.online)) return { wait: "No server answers.", cause: "room" }
+  if (active.every(s => !s.load?.online || (s.load.diskGb ?? Infinity) < LEAST_DISK_GB)) {
     return { wait: "The disk is full on every server. Free some space.", cause: "owner", owner: true }
   }
   return { wait: "The servers are short of memory or disk. It is tested as soon as some is free.", cause: "room" }
