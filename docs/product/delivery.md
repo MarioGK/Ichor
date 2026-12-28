@@ -169,6 +169,8 @@ The [measure](../../src/release-metrics.ts) uses existing local history. Each ot
 
 Even a clear improvement does not establish cause. To verify with synthetic history, run [`bun deploy/tests/release-goals.ts`](../../deploy/tests/release-goals.ts) for the comparison and [`bun deploy/tests/release-goal-ui.ts`](../../deploy/tests/release-goal-ui.ts) for the quest page.
 
+For independent verification, the Flash Angel checks the [approved metric fixture](../../deploy/tests/release-metrics.ts), the single follow-up and revoked access. Run `bun deploy/tests/release-goal-ui.ts --pairs` for [matching quest screenshots](../../deploy/release-goal-fixtures.ts). Have an independent image reviewer compare the next action, attachment and result at 360, 390 and 1440 px alongside the phone sheet.
+
 ## Take it back
 
 Only the [global owner](../../src/rights.ts) can open **Take it back** on a delivered quest. The first tap opens a [review](../../src/web/game/takeback.tsx). Before you decide, check three things.

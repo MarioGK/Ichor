@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, readdirSync } from "node:fs"
+import { isPage } from "../../src/address.ts"
 import type { GoalMetrics, GoalStorage } from "../../src/release-goals.ts"
 import type { Quest } from "../../src/types.ts"
 import type { EtaReceipt } from "../../src/eta-release.ts"
@@ -87,10 +88,12 @@ try {
   }
   const scan = () => Promise.all([goals.tick(), goals.tick(), open().tick()])
   const metric = "working-ms"
-  const request = (q: Quest, user = me, body?: unknown) => releaseGoalRoute(
-    new Request("https://example.invalid/release-goal/" + q.id,
-      body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
-    q.id, user, () => false, goals)
+  const request = (q: Quest, user = me, body?: unknown) => {
+    const url = new URL("https://example.invalid/release-goal/" + q.id)
+    assert.equal(isPage(url.pathname), false, "Release goal requests must bypass the app shell")
+    const req = new Request(url, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) })
+    return releaseGoalRoute(req, q.id, user, () => false, goals)
+  }
   let denied = 0
   async function forbidden(response: Promise<Response>) {
     const r = await response

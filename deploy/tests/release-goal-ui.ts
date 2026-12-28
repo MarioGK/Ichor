@@ -13,6 +13,9 @@ import type { PageHandle } from "../phone.ts"
 const root = resolve(import.meta.dir, "../..")
 assert.match(readFileSync(join(root, "src/main.ts"), "utf8"), /\/release-goal\/:id/,
   "A quest must expose GET and POST /release-goal/:id before an owner can measure a release")
+const { isPage } = await import("../../src/address.ts")
+assert.equal(isPage("/release-goal/q1"), false, "Release goal requests must bypass the app shell")
+
 const home = mkdtempSync(join(tmpdir(), "ichor-release-ui-"))
 Object.assign(process.env, { ICHOR_HOME: home, ICHOR_OWNER: "owner@example.invalid", ICHOR_DEV: "1" })
 for (const key of ["ICHOR_ORIGIN", "TS_KEY", "TS_KEY_FILE", "TS_OAUTH", "TS_OAUTH_FILE"]) delete process.env[key]
@@ -432,4 +435,7 @@ async function run() {
   } finally { await server.close() }
 }
 
-try { await run() } finally { rmSync(home, { recursive: true, force: true }) }
+try {
+  await import("../release-goal-fixtures.ts")
+  if (!process.argv.includes("--pairs")) await run()
+} finally { rmSync(home, { recursive: true, force: true }) }

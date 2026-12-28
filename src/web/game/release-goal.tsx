@@ -205,7 +205,8 @@ export function readGoalView(
   options: readonly ReleaseGoalOption[],
 ): NormalizedGoal {
   const matched = options.find(o => o.id === goal.metric)
-  const unit = matched?.unit ?? ""
+  if (!matched) return { metric: goal.metric, label: "Unknown metric", unit: "", verdict: "unavailable" }
+  const unit = matched.unit
   const resolveSample = (sample: GoalSample | undefined): ResolvedGoalSample | undefined => {
     if (!sample) return undefined
     return {
@@ -218,7 +219,7 @@ export function readGoalView(
   }
   return {
     metric: goal.metric,
-    label: matched?.label ?? goal.metric,
+    label: matched.label,
     unit,
     verdict: goal.verdict,
     deliveredAt: goal.deliveredAt,
@@ -314,7 +315,7 @@ export function verdictMeta(verdict: GoalVerdict): {
         label: "Low sample",
         tone: "wait",
         shape: "dot",
-        summary: "Too few samples were recorded in one or both weeks to read this comparison reliably.",
+        summary: "Too few samples were recorded. At least 7 samples are needed in each week.",
       }
     case "unavailable":
       return {

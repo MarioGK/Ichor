@@ -359,7 +359,7 @@ addEventListener("fetch", event => {
 })
 
 // The same list as `ANSWERED` in src/address.ts: what the server answers itself is no page of the app.
-const ANSWERED = ["about", "add", "agent", "agents", "api", "auth", "changes", "diff-worker", "eta", "github", "health", "join", "live", "logo", "media", "models", "open", "pdfjs", "push", "quota", "relay", "report", "share", "voice"]
+const ANSWERED = ["about", "add", "agent", "agents", "api", "auth", "changes", "diff-worker", "eta", "github", "health", "join", "live", "logo", "media", "models", "open", "pdfjs", "push", "quota", "relay", "release-goal", "report", "share", "voice"]
 function isPage(path) {
   const [, first = "", second] = path.split("/")
   return path.startsWith("/") && !path.startsWith("//") && (!ANSWERED.includes(first.toLowerCase()) || (first === "quota" && !second)) && !first.includes(".")
