@@ -6,13 +6,11 @@ import { allowedFor, limitUntil } from "../models.ts"
 import type { PolicyEvidence, PolicyTerms } from "../policy-protocol.ts"
 import { looksSecret } from "../secret.ts"
 import { place } from "../servers.ts"
-import { documentRevision, get } from "../store.ts"
+import { get } from "../store.ts"
 import type { Project } from "../types.ts"
+import { freshnessMs, partyQuota } from "./quota.ts"
 
-const freshnessMs = 60_000
-type Sample = { since: number; last: number; until: number; revision: number }
-const samples = new Map<string, Sample>()
-const issued = new WeakMap<PolicyEvidence, { project: string; sample: Sample }>()
+const issued = new WeakMap<PolicyEvidence, { project: string; reading: NonNullable<ReturnType<typeof partyQuota>> }>()
 
 function available(p: Project, target: string, now: number) {
   if (limitUntil(target, now) || (capacityUntil(target) ?? 0) > now) return false
@@ -32,37 +30,35 @@ function available(p: Project, target: string, now: number) {
   return !("full" in result)
 }
 
-/** Sample on each evaluator tick (at most a minute apart). Loss of continuity,
- * a workspace write or restart starts the sustained interval over. Only the
- * original in-process observation can accompany a reservation. */
-export function observePolicy(project: string, replacement: string): Readonly<PolicyEvidence> | undefined {
-  const p = get("project", project), now = Date.now()
-  const until = p && limitUntil(p.models.party, now)
-  if (!p || p.archived || !until) { samples.delete(project); return }
-  const revision = documentRevision("project", project)
-  let sample = samples.get(project)
-  if (!sample || sample.revision !== revision || sample.until !== until ||
-    now < sample.last || now - sample.last > freshnessMs) {
-    sample = { since: now, last: now, until, revision }
-    samples.set(project, sample)
-  }
-  sample.last = now
-  const model = p.models.party
-  if (replacement === model || !allowedFor(p, "party").includes(replacement) ||
-    looksSecret(model) || looksSecret(replacement) || !available(p, replacement, now)) return
-  const evidence = Object.freeze({ exhaustedSince: sample.since, observedAt: now, model, replacement })
-  issued.set(evidence, { project, sample })
+function replacementReady(p: Project, target: string) {
+  return !looksSecret(target) && splitModel(target).key !== splitModel(p.models.party).key &&
+    allowedFor(p, "party").includes(target) && available(p, target, Date.now())
+}
+
+/** Bind a reservation to the original report and workspace revision. */
+export function observePolicy(project: string, replacement?: string): Readonly<PolicyEvidence> | undefined {
+  const p = get("project", project), reading = partyQuota(project)
+  if (!p || !reading?.exhausted || looksSecret(reading.model)) return
+  if (replacement === undefined ? p.fallback === "ask" : !replacementReady(p, replacement)) return
+  const evidence = Object.freeze({ exhaustedSince: reading.since, observedAt: reading.at, model: reading.model,
+    ...(replacement !== undefined && { replacement }) })
+  issued.set(evidence, { project, reading })
   return evidence
 }
 
 export function checkEvidence(e: PolicyEvidence, project: string, target: unknown, terms: PolicyTerms) {
-  const now = Date.now(), proof = issued.get(e), p = get("project", project)
-  requireAdmin(proof && proof.project === project && samples.get(project) === proof.sample &&
-    p && !p.archived && documentRevision("project", project) === proof.sample.revision &&
-    e.model === p.models.party && e.replacement === target && e.observedAt <= now &&
-    now - e.observedAt <= freshnessMs && limitUntil(e.model, now) === proof.sample.until &&
-    available(p, e.replacement, now))
+  const proof = issued.get(e), p = get("project", project)
+  requireAdmin(proof && proof.project === project && p && e.model === p.models.party &&
+    proof.reading === partyQuota(project))
   const condition = terms.conditions.find(c => c.kind === "partyQuotaExhausted")
-  requireAdmin(terms.project === project && condition && terms.conditions.some(c => c.kind === "replacementAvailable") &&
-    e.observedAt - e.exhaustedSince >= condition.sustainedMs)
+  requireAdmin(terms.project === project && condition && e.observedAt - e.exhaustedSince >= condition.sustainedMs)
+  if (e.replacement === undefined) {
+    requireAdmin(target === "ask" && p.fallback !== "ask" && terms.conditions.length === 1 &&
+      terms.actions.some(x => x.id === "setting.god.models.fallback" && x.value === target))
+  } else {
+    requireAdmin(typeof e.replacement === "string" && e.replacement === target &&
+      terms.conditions.some(c => c.kind === "replacementAvailable") &&
+      terms.actions.some(x => x.id === "setting.god.models.party" && x.value === target) &&
+      replacementReady(p, e.replacement))
+  }
 }

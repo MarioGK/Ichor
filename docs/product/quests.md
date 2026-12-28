@@ -4,6 +4,8 @@
 
 Check the [quest actions](capabilities.md#actions) for consequences. The quest’s current stage and recovery rules still decide which moves are available.
 
+A [standing policy](automation.md#standing-policies) can change the workspace default for later model selection. It leaves active progress and quest overrides intact. A quota report from an unrelated route cannot authorize a switch. See [Party observations](../../src/engine/part.ts) and [progress checks](../../deploy/tests/policy-scheduler.ts).
+
 A [Grand Quest](planning.md) connects individual quests across workspaces. The saved plan shows their progress together. While another quest is waiting, its prerequisite is protected against deletion and joining into a different quest, even across workspaces.
 
 ## Read the quest

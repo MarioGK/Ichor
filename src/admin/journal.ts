@@ -133,6 +133,7 @@ export async function beginAdmin(c: Context, input: AdminIntent, binding?: Admin
     if (!grant || input.source !== "policy" || input.policy !== grant.policy || input.undoOf ||
         input.requestId !== grant.requestId || input.turn !== grant.requestId || input.items.length !== 1 ||
         !item || item.id !== grant.change.id || item.target !== grant.change.target ||
+        item.revision !== grant.write.revision || item.before !== grant.write.previous ||
         item.after !== grant.change.value || !item.reversible || !("kind" in item.resource) ||
         item.resource.kind !== "project" || item.resource.id !== c.project?.id) throw unavailable()
     grant.check(c, grant.change)
@@ -148,6 +149,7 @@ export async function beginAdmin(c: Context, input: AdminIntent, binding?: Admin
     const retain = (value: unknown) => entry.adapter.intent.kind === "workspace" && item.reversible
       ? workspaceValue(c, item, value) : safe(item.id, value)
     const before = retain(item.before), after = retain(item.after)
+    if (grant && (before === undefined || after === undefined)) throw unavailable()
     return { id: item.id, target: item.target ?? (entry.scope === "quest" ? c.quest?.id : undefined),
       resource: resourceKey(item.resource), revision: item.revision, before, after,
       inverse: item.reversible && after !== undefined ? before : undefined }

@@ -68,6 +68,7 @@ useLiveStore.setState({ ...snap, snap })
 function connect(me: Me, foreground = false) {
   const events: AdminEvent[] = []
   const frames: string[] = []
+  const acknowledgements: string[] = []
   const socket = { send(data: string) {
     frames.push(data)
     const { admin } = JSON.parse(data)
@@ -78,14 +79,16 @@ function connect(me: Me, foreground = false) {
   openAdminSocket(socket, me)
   const channel = openAdmin(socket, me, () => true)
   const client = { readyState: 1, send(text: string) {
-    void channel.receive(JSON.parse(text).admin, Buffer.byteLength(text))
+    const { admin } = JSON.parse(text)
+    if (admin.kind === "device" && admin.reply.kind === "ack") acknowledgements.push(admin.reply.field)
+    void channel.receive(admin, Buffer.byteLength(text))
   } } as unknown as WebSocket
   if (foreground) adminConnected(client)
   async function request(fields: object) {
     const data = { project, requestId: newId(), ...fields }
     await channel.receive(data, Buffer.byteLength(JSON.stringify(data)))
   }
-  return { me, socket, events, frames, request, close() {
+  return { me, socket, events, frames, acknowledgements, request, close() {
     if (foreground) adminDisconnected(client)
     closeAdminSocket(socket)
     channel.close()
@@ -186,6 +189,14 @@ try {
     if (method === "ichor_preview") assert.match(rows.at(-1)!.reason, /Ask me/)
     assert.equal(settings()!.current, initial)
   }
+  const question = "Can you make this workspace ask before it switches to a backup model?"
+  const explanation = await turn(question, read("ichor_inspect"))
+  assert.match(prompts.at(-1)!, /setting\.god\.models\.fallback\|.*Ask me="ask"/)
+  assert.deepEqual(explanation.calls.filter(c => c.startsWith("ichor_")), ["ichor_inspect"])
+  assert.ok(explanation.rows.some(r => r.items.some(item => item.id === fallback)))
+  const forced = await turn(question, changeFallback)
+  assert.ok(!forced.calls.length && forced.rows.every(r => !r.previewId && !r.operationId))
+  assert.equal(settings()!.current, initial)
   const vague = await turn("Change the model", { admin: { clarify: "Which model and role?" } })
   assert.deepEqual(progress.filter(e => e.startsWith(vague.id)), ["submitted", "processing", "clarification"].map(stage => vague.id + " " + stage))
   assert.ok(vague.rows.some(r => r.presentation?.kind === "clarification" && !r.previewId))
@@ -255,6 +266,26 @@ try {
   await phone.request({ kind: "confirm", previewId: stale })
   assert.equal(results(phone.events).at(-1)?.status, "blocked")
   assert.equal(volume(), 40)
+  const mute = "Please mute the sounds on this phone"
+  const speed = "Set voice message playback speed to 1.5x on this phone"
+  const beforeAcks = phone.acknowledgements.length
+  for (const [text, id, value, guidance] of [
+    [mute, "setting.ichor.look.sound", false, "Off=false"],
+    [speed, "control.voice.speed", 1.5, "1.5"],
+  ] as const) {
+    const result = await turn(text, execute(id, value))
+    const prompt = prompts.at(-1)!
+    assert.ok(prompt.split("\n").some(line => line.startsWith(id + "|") && line.includes(guidance)), text)
+    assert.ok(!prompt.includes(owner.session) && !prompt.includes(f.canary))
+    assert.deepEqual(result.calls.filter(c => c.startsWith("ichor_")), ["ichor_execute"])
+    assert.equal(result.rows.at(-1)?.status, "verified")
+  }
+  assert.equal(readEffects(storage.get("effects") ?? null).sound, false)
+  assert.equal(storage.get("ichor.voice.speed"), "1.5")
+  assert.deepEqual(phone.acknowledgements.slice(beforeAcks), ["sound", "speed"])
+  assert.ok(!peer.frames.concat(laptop.frames).join("").includes("adminDevice"))
+  const omitted = await turn(speed, { reply: "Done", quests: [{ title: "Unexpected", goal: "Never create" }] })
+  assert.ok(!omitted.calls.length && omitted.rows.some(r => r.presentation?.kind === "clarification"))
   const branchReview = await propose("Use the develop branch for this workspace", "setting.god.general.branch", "develop")
   assert.equal(get("project", project)!.branch, "main")
   await confirm(branchReview)

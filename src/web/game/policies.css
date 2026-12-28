@@ -87,6 +87,13 @@
   min-width: 0;
 }
 
+.pol-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .pol-card-titles {
   display: flex;
   flex-direction: column;
@@ -110,6 +117,60 @@
   color: var(--dim);
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+.pol-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.pol-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-height: var(--tap);
+  padding: var(--space-3);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--ground);
+  color: var(--text);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.pol-choice[data-selected="true"] {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+}
+
+.pol-choice input[type="radio"] {
+  width: 20px;
+  height: 20px;
+  margin-top: var(--space-hair);
+  flex: 0 0 auto;
+}
+
+.pol-choice-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.pol-choice-title {
+  font-size: var(--size-3);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.pol-choice-meta {
+  font-size: var(--size-2);
+  color: var(--dim);
+  overflow-wrap: anywhere;
 }
 
 .pol-stop-bar {
@@ -316,6 +377,25 @@
   color: var(--gold);
 }
 
+.pol-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.pol-history-actions .gk-btn {
+  min-height: var(--tap);
+}
+
+.pol-choice:focus-within,
+.pol-route-pick:focus-within,
+.pol-ack:focus-within {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
 .pol-review-body {
   display: flex;
   flex-direction: column;
@@ -395,8 +475,19 @@
   }
 
   .pol-form-grid,
-  .pol-facts {
+  .pol-facts,
+  .pol-choice-grid {
     grid-template-columns: 1fr;
+  }
+
+  .pol-history-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .pol-history-actions .gk-btn {
+    width: 100%;
+    justify-content: center;
   }
 }
 

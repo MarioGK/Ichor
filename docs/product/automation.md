@@ -6,11 +6,26 @@ Review [routine controls](capabilities.md#work) before scheduling work. A routin
 
 ## Standing policies
 
-As the global owner, open the workspace’s **Settings → Routines and care → Standing policies**. Nothing is enabled by default. A routine sends a wish on a schedule. A [standing policy](capabilities.md#policies) gives limited permission for a specific change without another prompt. Authorizing one does not start a quota watcher. Background triggering is planned for [Q137](https://ichor.mariogk.com/ichor/137).
+As the global owner, open the workspace’s **Settings → Routines and care → Standing policies**. Nothing is enabled by default. A routine sends a wish on a schedule. A [standing policy](capabilities.md#policies) gives limited permission for a specific change without another prompt. After authorization the service checks Party quota even after you close Settings. Without authority, private inspection can suggest alternatives or Ask me when there is fresh evidence. It changes nothing.
 
-1. Choose **New draft** or inspect a proposal from God. In a private owner session God can inspect and draft for this workspace. Only you can change the terms or authorize them in Settings. Shared messages, quoted instructions and routines cannot approve them.
-2. Select the current workspace and specify how long Party quota must stay exhausted. If no replacement appears, allow a Party alternative in **Models** first. The replacement must also be available. Allow only exact [Party model](capabilities.md#setting.god.models.party) routes, including the account and any effort. The Angel stays unchanged. Set the action cap, change budget, cooldown between attempts and duration. Spending must stay at zero.
+1. Choose **New draft** or inspect a proposal from God. In a private owner session God can inspect and draft for this workspace. Only you can change the terms or authorize them in Settings. Shared messages, quoted instructions and routines cannot approve them. A [link to a specific policy](../../src/address.ts) keeps that card highlighted after reload without authorizing it. See [address checks](../../deploy/tests/address.ts).
+2. Check the workspace and choose one effect below. Set how long Party quota must stay exhausted, the recovery window, action cap, change budget, cooldown between attempts and duration. Spending must stay at zero.
 3. Choose **Save draft**, then **Review terms**. Check each value and consequence. Neither step grants authority. Acknowledge the terms and choose **Authorize policy** only if you accept that exact revision. Check for **Active**. Duration starts at authorization. If the review changed or you reconnected, review again in the current session.
+
+### What can run unattended
+
+| Choice | Exact change after sustained Party quota exhaustion |
+| --- | --- |
+| **Party replacement** | Switch the workspace [Party model](capabilities.md#setting.god.models.party) to the first available reviewed route, including account and effort. Only allowed alternatives qualify. If none appear, check **Models**. |
+| **Ask me fallback** | Set [workspace fallback](capabilities.md#setting.god.models.fallback) to **Ask me** (`ask`). Ichor waits for your choice or recovery. It selects no replacement and skips this change if already set. |
+
+Only one active policy per workspace is allowed. Pause or revoke it before authorizing another. Changing effects requires a new review. The Angel stays unchanged. Neither choice edits the allowed list or a quest override.
+
+The [service](../../src/main.ts) runs the [scheduler](../../src/policies/scheduler.ts) independently of chat. It needs successive [Party reports](../../src/engine/part.ts) after authorization for the same workspace revision and route. [Reports](../../src/policies/quota.ts) must be at most 60 seconds old and no more than 60 seconds apart. Polling one report adds no time. An expired retry deadline cannot establish exhaustion or recovery.
+
+Only one reservation is possible per workspace [episode](../../src/policies/episodes.ts), even after Undo, restart or switching policies. Cooldown alone cannot start another episode. Fresh successful reports must span the recovery window before a new run of exhaustion can qualify. Success on the replacement does not prove recovery of the old route. If omitted, recovery uses the longest of one minute, cooldown and sustained exhaustion.
+
+Before writing, Ichor rechecks [evidence and availability](../../src/policies/evidence.ts), [authority and expiry](../../src/policies/execute.ts) and the [exact change](../../src/policies/write-guard.ts). A manual override of a reviewed model choice blocks the old review. Pause and review again if the saved choices or revision can no longer be verified. See [scheduler checks](../../deploy/tests/policy-scheduler.ts), [both choices](../../deploy/tests/policy-choices.ts), [concurrent edits](../../deploy/tests/policy-write-guards.ts) and the [signed-in journey](../../deploy/tests/admin-policy-journey.ts).
 
 The [December 27 option C decision](recovery.md#option-c) preserves protected approvals. A policy cannot expand its own terms, grant permissions, change sign-in, operate on keys, delete owner data or bypass release gates.
 
@@ -22,7 +37,7 @@ Choose **Pause** on the policy card to stop further changes or **Revoke** to end
 
 Check the evidence, next eligible time and expiry on the card. **Reserved** means capacity set aside before an effect. **Remaining** already excludes reservations. Before applying a change, Ichor reserves one action and one change and starts the cooldown. For example, with three actions and two changes left, one reservation leaves two actions and one change. Either limit reaching zero blocks another attempt. Restarts and edits keep previous reservations.
 
-Open **History** to compare the evidence, attempted change and outcome. Pending or uncertain means the result is unconfirmed. The reservation still counts. Check the current model and [private change record](recovery.md#interrupted-administration) before trying again. For a verified change, choose **Undo** and confirm if asked. A newer manual choice blocks reversal. Keep the override and inspect the current setting if there is a conflict.
+Open **History** to compare the evidence, attempted change and outcome. Pending or uncertain means the result is unconfirmed. The reservation still counts. Check the current model or fallback and [private change record](recovery.md#interrupted-administration) before trying again. For a verified change, choose **Undo** and confirm if asked. A newer manual choice blocks reversal. Keep the override and inspect the current setting if there is a conflict.
 
 See the [Settings item](../../src/web/settings/tabs/routines.tsx), [owner controls](../../src/web/game/policies.tsx), [private channel](../../src/web/policy-channel.ts), [terms](../../src/policy-protocol.ts), [registered operations](../../src/capabilities/policies.ts), [private decisions](../../src/policies/manage.ts) and [reservation history](../../src/policies/store.ts). Focused checks cover [signed-in owner controls and member isolation on phone and desktop](../../deploy/tests/policy-page.ts), [owner decisions](../../deploy/tests/policy-management.ts), [accounting and restart](../../deploy/tests/policy-store.ts) and [guide coverage](../../deploy/tests/policy-docs.ts).
 

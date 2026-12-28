@@ -1,12 +1,17 @@
 // Keep the ordinary God queue independent of registry initialization. The
 // action domain itself imports shared chat, including prompt construction.
-const coding = /^(?:build|implement|fix|redesign|test|write|create (?:a )?quest|remind|schedule|reschedule|(?:add|edit|update|move|drop) (?:a |the |my )?to-?do)\b/i
-const topic = /\b(?:fallback|quota|switch(?:ing)? models?|model switching|inbox priority|workspace|branch|settings?|preferences?|sounds?|volume|loudness|texto|letras?|fonte|ramo|sons?|reading|font|letters|effects|enter key|voice playback|project owner|promote|demote|(?:setting|order|move|control)\.[\w.-]+)\b/i
+import { policyCandidate } from "./admin-policy-intent.ts"
+
+const coding = /^(?:(?:can|could|would) you (?:please )?)?(?:build|implement|fix|redesign|test|write|create (?:a )?quest|remind|schedule|reschedule|(?:add|edit|update|move|drop) (?:a |the |my )?to-?do)\b/i
+const topic = /\b(?:fallback|backup models?|quota|switch(?:ing)? models?|model switching|inbox priority|workspace|branch|settings?|preferences?|sounds?|volume|loudness|texto|letras?|fonte|ramo|sons?|reading|font|letters|effects|enter key|voice playback|project owner|promote|demote|(?:setting|order|move|control)\.[\w.-]+)\b/i
 export function adminCandidate(text: string) {
   const s = text.trim().replace(/^please\s+/i, "")
   if (!s || coding.test(s)) return false
+  if (policyCandidate(text)) return true
+  if (/\b(?:to-?do|schedule|reminder|routine)\b/i.test(s) && !/\b(?:order|setting)\./.test(s) &&
+    !/^(?:show|inspect|explain|find|compare)\b/i.test(s)) return false
   return topic.test(s) || /^(?:make|increase|decrease|enlarge|reduce|adjust|use|prefer|switch)\b/i.test(s) && !!suggestedControl(s) ||
-    /^(?:set|change|execute|rename|why did it switch|what would happen if i changed it|undo that)\b/i.test(s)
+    /^(?:set|change|execute|rename|turn|enable|disable|mute|unmute|show|find|inspect|explain|compare|preview|pause|resume|switch|choose|what|how|can you|why did it switch|what would happen if i changed it|undo that)\b/i.test(s)
 }
 
 // A proposal needs a single, unambiguous subject in the current message.

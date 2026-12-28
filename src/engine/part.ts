@@ -8,6 +8,7 @@ import { TranscriptUnavailable } from "../transcript-unavailable.ts"
 import { pickupAllowed, pickupHold, preparePickup, workerRepairs } from "./parked-pickup.ts"
 import { known } from "../leaders.ts"
 import { modelList } from "../catalog.ts"
+import { recordPartyQuota } from "../policies/quota.ts"
 import { atLimit, limitHit, limitSaid, recordModelError, recordModelFailure, resetAt } from "../models.ts"
 import { pictures, taskRoom } from "../proof.ts"
 import * as prompts from "../prompts.ts"
@@ -416,6 +417,14 @@ async function step(questId: string, id: string) {
     return
   }
   const completed = l.state === "done" && typeof t3.answer<{ done?: unknown }>(l.text)?.done === "boolean"
+  // Date the report at the provider event, never at our poll. Neither
+  // silence nor a retry deadline is evidence of restored quota.
+  const endedAt = Date.parse(l.updatedAt ?? "")
+  if (completed && endedAt >= r.started) recordPartyQuota(p.id, r.model, false, endedAt)
+  else if (signal?.kind === "quota" && !completed)
+    recordPartyQuota(p.id, r.model, true, signal.at, signal.retryAt)
+  else if (l.state === "failed" && l.providerLimited && endedAt >= r.started)
+    recordPartyQuota(p.id, r.model, true, endedAt)
   const deadline = old?.retryAt ?? (old?.phase === "waiting" ? old.providerRetryAt : undefined)
   if (!completed && old && deadline && deadline > Date.now() &&
       !(old.rolling && (signal?.kind === "stalled" || signal?.kind === "quota")) &&

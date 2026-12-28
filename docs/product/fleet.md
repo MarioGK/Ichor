@@ -4,6 +4,8 @@
 
 Check [capacity and rental controls](capabilities.md#fleet) for placement limits. A preview neither reserves a worker nor authorizes spending.
 
+For [Party replacement](automation.md#standing-policies), Ichor [checks placement](../../src/policies/evidence.ts) without reserving a worker, creating demand or starting a rental. A policy cannot increase spending limits or approve a paid wake. Existing rental controls still govern capacity. See [scheduler checks](../../deploy/tests/policy-scheduler.ts).
+
 ## Where work runs
 
 | Work | Eligible destination |

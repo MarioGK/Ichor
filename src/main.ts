@@ -1,5 +1,6 @@
 /** The server: the page, signing in, the live socket with what the page may ask for, files, and the API for agents and the CLI. */
 import { openAdmin } from "./admin/transport.ts"
+import { policyLoop, stopPolicies } from "./policies/scheduler.ts"
 import { startAdminRecovery } from "./admin/journal.ts"
 import { reconcileWatches } from "./quest-watch.ts"
 import { allOrders } from "./orders.ts"
@@ -657,7 +658,7 @@ async function stop() {
   setTimeout(() => process.exit(0), 10_500).unref?.()
   // Stop accepting new connections without forcibly resetting active /relay/ streams or in-flight God/quest steps.
   void server.stop(false).catch(() => {})
-  await Promise.all([drainEngine(5_000), drainRelay(5_000), drainSchedules(5_000)])
+  await Promise.all([stopPolicies(), drainEngine(5_000), drainRelay(5_000), drainSchedules(5_000)])
   agents.stop()
   push.stop()
   stopAgents()
@@ -715,7 +716,7 @@ if (automationPaused) {
   if (!process.env.ICHOR_EMPTY) {
     care()
     // Without one of these Ichor stands still, so its end is the end of the process, and the service starts it again.
-    const automaticJobs = manualOnly ? [] : [habits, schedules]
+    const automaticJobs = manualOnly ? [] : [habits, schedules, policyLoop]
     for (const loop of [watchServers, () => maintainMachineAgents(() => stopping), hearing, quotas, engine, behind, elastic, logos, watchCatalog, agentsLoop, () => skills.skillsLoop(), ...automaticJobs]) void loop().catch((e: unknown) => { console.error(e); process.exit(1) })
   }
 }

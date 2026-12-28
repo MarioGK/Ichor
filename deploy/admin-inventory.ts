@@ -104,6 +104,7 @@ order.skills.list protected protected-ui none order.skills.list
 order.skills.gateway read inspect none order.skills.gateway
 order.skills.look protected protected-ui none order.skills.look
 order.skills.text protected protected-ui none order.skills.text order.skills.text:name
+order.skills.draft protected protected-ui none control.quest.makeSkill order.skills.draft order.skills.draft:action order.skills.draft:name order.skills.draft:revision order.skills.draft:source order.skills.draft:text
 order.skills.accept protected protected-ui none order.skills.accept order.skills.accept:hash order.skills.accept:name
 order.skills.take protected protected-ui none order.skills.take order.skills.take:hash order.skills.take:name order.skills.take:server
 control.policy.inspect read inspect none control.policy.inspect setting.god.routines.policies
