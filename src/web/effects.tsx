@@ -69,8 +69,12 @@ function replayDelivery(m: MomentDetail) {
 }
 
 const replay = createReplay(m => {
-  if (!stage || !foreground() || !stage.playReplay(m)) return false
-  const d = m.delivery && replayDelivery(m)
+  if (!stage || !foreground()) return false
+  const d = m.delivery ? replayDelivery(m) : undefined
+  // Hello replaces the maps before React commits the delivery card. Keep the
+  // same deadline across replay snapshots and revalidate on every retry.
+  if (d && m.impact?.confirmedLive) d.lookupUntil ??= performance.now() + 1000
+  if (!stage.playReplay(m, d?.lookupUntil)) return false
   if (d) {
     pendingDeliveries = pendingDeliveries.filter(item => item !== d)
     markSeen([d])
@@ -174,6 +178,7 @@ export function triggerMoment(m: MomentDetail) {
 // --- Unseen deliveries & live moment wiring ---
 
 type PendingDelivery = {
+  lookupUntil?: number
   impact?: MomentDetail["impact"]
   offRoute?: boolean
   staged?: boolean

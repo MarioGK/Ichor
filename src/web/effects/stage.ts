@@ -1044,7 +1044,7 @@ function presentCaptionOnly(detail: MomentDetail) {
 }
 
 /** The caller owns replay order, timing and delivery receipts. Never enter the foreground pump. */
-export function playReplay(detail: MomentDetail): boolean {
+export function playReplay(detail: MomentDetail, lookupUntil = 0): boolean {
   if (document.hidden || !document.hasFocus()) return false
   const app = document.querySelector(".app")
   if (!app || app.hasAttribute("data-pending")) return false
@@ -1060,6 +1060,7 @@ export function playReplay(detail: MomentDetail): boolean {
   }
   if (inboxCandidate(detail)) return presentInbox(detail)
   if (!present(detail, true)) {
+    if (detail.impact?.confirmedLive && performance.now() < lookupUntil) return false
     dropped([detail], "away")
     recordStart(detail, reducedMotion(), false)
   }

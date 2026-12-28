@@ -160,7 +160,12 @@ const delivered: MomentDetail = { ...base, name: "delivered", ended: 42, impact:
 assert.equal(destination({ ...delivered, ended: 41 }), null)
 assert.equal(destination({ ...delivered, report: true }), null)
 assert.equal(destination({ ...delivered, impact: {} }), undefined)
-assert.ok(playReplay(delivered))
+cards = [board]
+const lookupUntil = performance.now() + 1000
+assert.equal(playReplay(delivered, lookupUntil), false, "old row cannot acknowledge a delivery before React commits")
+assert.deepEqual(notices, ["judge", "judge", "back"])
+cards = [tile]
+assert.ok(playReplay(delivered, lookupUntil))
 assert.equal(scene!.index, 2)
 assert.equal(landings.at(-1)?.endpoint, tile.endpoint, "no glide capture, land on the visible tile")
 assert.equal(hosts, 1)
