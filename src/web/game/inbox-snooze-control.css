@@ -1,0 +1,168 @@
+.ib-snooze {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--seam);
+}
+
+.ib-snooze-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ib-snooze-trigger-wrap {
+  display: inline-flex;
+  min-width: 0;
+}
+
+.ib-snooze-trigger,
+.ib-snooze-return,
+.ib-snooze-preset,
+.ib-snooze-apply,
+.ib-snooze-close,
+.ib-snooze-retry {
+  min-height: var(--tap);
+  max-width: 100%;
+}
+
+.ib-snooze-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+  background: var(--plate-2);
+}
+
+.ib-snooze-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ib-snooze-title {
+  margin: 0;
+  color: var(--text);
+  font: 600 var(--size-3)/1.25 var(--font-head);
+}
+
+.ib-snooze-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ib-snooze-custom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ib-snooze-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--tap);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--ground);
+  color: var(--text);
+  color-scheme: dark;
+  font: 400 var(--size-4)/1.25 var(--font-body);
+}
+
+.ib-snooze-input:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
+  border-color: var(--gold-border);
+}
+
+.ib-snooze-input[aria-invalid="true"] {
+  border-color: var(--bad-bright);
+}
+
+.ib-snooze-input:disabled {
+  color: var(--dim);
+}
+
+.ib-snooze-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ib-snooze-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ib-snooze-when {
+  color: var(--text-2);
+  font-size: var(--size-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.ib-snooze-when time {
+  color: var(--text);
+}
+
+.ib-snooze-note {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--size-2);
+  overflow-wrap: anywhere;
+}
+
+.ib-snooze-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--bad-border);
+  border-radius: var(--round);
+  background: var(--bad-soft);
+  color: var(--bad-bright);
+  font-size: var(--size-2);
+  overflow-wrap: anywhere;
+}
+
+.ib-snooze-error > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+@media (max-width: 420px) {
+  .ib-snooze-presets,
+  .ib-snooze-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ib-snooze-preset,
+  .ib-snooze-apply,
+  .ib-snooze-return,
+  .ib-snooze-retry {
+    width: 100%;
+  }
+}
