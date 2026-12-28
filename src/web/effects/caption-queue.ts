@@ -9,7 +9,7 @@ import { inboxNoticeTop } from "./inbox-position.ts"
 import { prefs, subscribePrefs } from "./prefs.ts"
 import { MOMENT_INFO, type MomentDetail } from "./types.ts"
 
-type Identity = { project?: string; questId?: string; leaderId?: string }
+type Identity = { project?: string; questId?: string; leaderId?: string; silent?: boolean }
 type Caption = Identity & {
   node: HTMLElement
   god?: Pick<GodCaption, "project" | "questId" | "questN" | "title" | "leaderId" | "state" | "text" | "moment">
@@ -131,7 +131,12 @@ export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElem
       project, questId, questN, title: questTitle ?? "", leaderId: leader?.id,
       moment: detail.name, state: parts.heading ?? MOMENT_INFO[detail.name].label, text: parts.text,
     } : undefined
-    queue.push({ node, project, questId, leaderId: leader?.id, god }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : parts.text))
+    // Retire superseded return captions still waiting behind another notice;
+    // keep mounted/paused active rows and foreground duplicates intact.
+    if (detail.silent && questId) {
+      queue.retain(row => !(row.silent && row.questId === questId && !announced.has(row.node)))
+    }
+    queue.push({ node, project, questId, leaderId: leader?.id, god, silent: detail.silent }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : parts.text))
     covered = true
   }
   return covered

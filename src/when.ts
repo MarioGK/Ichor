@@ -127,6 +127,12 @@ function cmpCivil(p: Parts, y: number, mo: number, d: number, h: number, mi: num
  * - Non-existent time (clocks spring forward, skipped): the next existing local time (the transition instant).
  */
 export function resolveLocal(y: number, mo: number, d: number, h: number, mi: number, tz: string): number {
+  return resolveMinute(y, mo, d, h, mi, tz).at
+}
+
+type Resolution = { at: number; kind: "exact" | "repeated" | "gap" | "missing-date" }
+
+function resolveMinute(y: number, mo: number, d: number, h: number, mi: number, tz: string): Resolution {
   const targetUtc = Date.UTC(y, mo - 1, d, h, mi, 0)
   const guess = targetUtc - offsetMs(targetUtc, tz)
   const probes = [-12, -3, 0, 3, 12]
@@ -138,7 +144,7 @@ export function resolveLocal(y: number, mo: number, d: number, h: number, mi: nu
   for (const c of cands) {
     if (sameMinute(partsOf(c, tz), y, mo, d, h, mi)) exact.push(c)
   }
-  if (exact.length) return Math.min(...exact)
+  if (exact.length) return { at: Math.min(...exact), kind: exact.length > 1 ? "repeated" : "exact" }
 
   // Non-existent wall time (spring forward gap): binary search for the first minute whose local time >= target.
   const sorted = [...cands].sort((a, b) => a - b)
@@ -154,11 +160,19 @@ export function resolveLocal(y: number, mo: number, d: number, h: number, mi: nu
     if (cmpCivil(partsOf(mid, tz), y, mo, d, h, mi) >= 0) hi = mid
     else lo = mid + 60_000
   }
-  return lo
+  // A gap can cross midnight without skipping the entire requested date.
+  const missing = cmpCivil(partsOf(lo, tz), y, mo, d, 23, 59) > 0
+    && cmpCivil(partsOf(lo - 60_000, tz), y, mo, d, 0, 0) < 0
+  return { at: lo, kind: missing ? "missing-date" : "gap" }
 }
 
 /** Computes the next due UTC timestamp strictly after `after` (ms) for `when` in IANA time zone `tz`. */
 export function nextRun(when: When, tz: string, after: number): number {
+  return nextRunDetails(when, tz, after).at
+}
+
+/** UTC midnights encode civil dates for calendar arithmetic only. Only at is a run instant. */
+export function nextRunDetails(when: When, tz: string, after: number) {
   if (!validZone(tz)) throw new Error(`Unknown time zone: ${tz}`)
   const err = checkWhen(when)
   if (err) throw new Error(err)
@@ -167,7 +181,7 @@ export function nextRun(when: When, tz: string, after: number): number {
   // Start 1 calendar day before `after`'s local date so timezone boundaries never miss a match.
   const baseDateUtc = Date.UTC(start.y, start.mo - 1, start.d) - 86_400_000
 
-  let best = Number.POSITIVE_INFINITY
+  let best: (Resolution & { day: number; minute: number }) | undefined
   for (let i = 0; i <= 9; i++) {
     const dt = new Date(baseDateUtc + i * 86_400_000)
     const y = dt.getUTCFullYear(), mo = dt.getUTCMonth() + 1, d = dt.getUTCDate()
@@ -175,8 +189,8 @@ export function nextRun(when: When, tz: string, after: number): number {
 
     if ("at" in when) {
       const m = hmToMin(when.at)
-      const t = resolveLocal(y, mo, d, Math.floor(m / 60), m % 60, tz)
-      if (t > after && t < best) best = t
+      const run = resolveMinute(y, mo, d, Math.floor(m / 60), m % 60, tz)
+      if (run.at > after && (!best || run.at < best.at)) best = { ...run, day: dt.getTime(), minute: m }
     } else {
       const startMin = when.from ? hmToMin(when.from) : 0
       const endMin = when.to ? hmToMin(when.to) : 1439
@@ -187,17 +201,21 @@ export function nextRun(when: When, tz: string, after: number): number {
       const maxAllowed = nextFirst - MIN_EVERY * 60_000
       let prev = Number.NEGATIVE_INFINITY
       for (let m = startMin; m <= endMin; m += when.every) {
-        const t = resolveLocal(y, mo, d, Math.floor(m / 60), m % 60, tz)
+        const run = resolveMinute(y, mo, d, Math.floor(m / 60), m % 60, tz)
+        const t = run.at
         if (t > maxAllowed) break
         if (t - prev < MIN_EVERY * 60_000) continue
         prev = t
-        if (t > after && t < best) { best = t; break }
+        if (t > after && (!best || t < best.at)) {
+          best = { ...run, day: dt.getTime(), minute: m }
+          break
+        }
       }
     }
-    if (best < Number.POSITIVE_INFINITY && i >= 2) break
+    if (best && i >= 2) break
   }
-  if (!Number.isFinite(best)) throw new Error("Could not compute next run.")
-  return best
+  if (!best || !Number.isFinite(best.at)) throw new Error("Could not compute next run.")
+  return { ...best, startDay: baseDateUtc + 86_400_000 }
 }
 
 // --- Plain-word formatting ---

@@ -20,6 +20,7 @@ import { modelList } from "./catalog.ts"
 import { routineGuidance } from "./worker-rules.ts"
 import { rulesOf } from "./taught.ts"
 import { teachText } from "./teach.ts"
+import { PROMISE_RULE, PROMISE_SHAPE } from "./promise-verdict.ts"
 import { flashReview, FLASH_REVIEW_MINUTES, FLASH_REVIEW_SHAPE } from "./angel-review.ts"
 import { isFlash } from "./model-sets.ts"
 
@@ -540,6 +541,7 @@ export function wishesOf(q: Pick<Quest, "goal" | "words" | "part" | "whole">): {
 const flashBlockers = (q: Quest) => q.findings?.filter(f => f.open && f.weight === "must").map(f => `#${f.n}: ${f.text}`).join("\n")
 
 const ANGEL_RULE = `Independently verify completion against the diff and evidence. Reject unsupported completion claims. Neither an answer nor a builder report is proof. Report gaps separately from observed failures.
+${PROMISE_RULE}
 ${ASK_RULE}`
 
 export const judge = (p: Project, q: Quest, x: { model?: string; tasks: Task[]; files: string; known?: string; knows?: string; proofs?: string; godNote?: string; campaignPeers?: CampaignPeer[]; siblings?: readonly CampaignSibling[]; with?: number[]; passed?: string; early?: boolean; cars?: Car[]; righted?: string[] }) => {
@@ -591,7 +593,7 @@ What can only exist once this is live (use by real people, numbers from real day
 Visible changes: shots in $HOME/ichor/shots/ (no commit) as [{"file":"/abs.png","what":""}], else []. "pair": {"before":"/abs.png","after":"/abs.png"} when a page changed (same page, size, data from main vs quest), else null. For visible changes only, when the repo has \`bun run phone\`, run it, look at \`$HOME/ichor/shots/phone-sheet.png\` and put it in "shots".
 ${ANGEL_RULE}
 
-${json(`{"passed":true,"built":"","customers":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[],"pair":null}`)}`
+${json(`{"passed":true,"built":"","customers":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"",${PROMISE_SHAPE},"proof":["P1"],"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[],"pair":null}`)}`
 }
 
 export const small = (p: Project, q: Quest, t: Task, x: { base: string; branch: string; questBranch?: string; parked?: boolean; conflict?: string; before: string[]; files: string; known?: string }) => {
@@ -646,7 +648,7 @@ Give one "asked" item per wish. In each item's "proof" array, put the IDs from "
 "built": plain sentence of what is new (<=160 chars). "look": page/cmd/URL or "".
 ${ANGEL_RULE}
 
-${json(`{"passed":true,"small":true,"built":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"","proof":${x.proofs ? '["P1"]' : '[]'},"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[]}`)}`
+${json(`{"passed":true,"small":true,"built":"","look":"","evidence":["proof"],"asked":[{"of":1,"what":"","there":true,"saw":"",${PROMISE_SHAPE},"proof":${x.proofs ? '["P1"]' : '[]'},"was":0,"plain":""}],"findings":[{"text":"","plain":"","stops":"must|later|live","was":0}],"gone":[],"shots":[]}`)}`
 }
 
 export const steer = (text: string, files = "") => `The person added this to the quest while you work:

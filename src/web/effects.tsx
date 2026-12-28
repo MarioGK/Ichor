@@ -7,11 +7,15 @@ import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { soundEligible, audioState, noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
 import { captionMoment, mountCaptions, queueGodCaption } from "./effects/caption-queue.ts"
+import { parseRoute } from "./routes.ts"
+import { where } from "./where.ts"
+import { questMoments } from "./effects/happened.ts"
+import { latestResult, replayResult } from "./effects/replay-result.ts"
 import { createReplay } from "./effects/replay.ts"
 import { claimNews, playWhenBack } from "./effects/back.ts"
 import { announceQuiet, dismissOffer, feastUiSnapshot, subscribeFeastUi } from "./effects/say.ts"
 import { MOMENTS, MOVE_FEELS, wordsFor, type MomentDetail, type MomentName, type MoveFeel, type Prefs, type Strength } from "./effects/types.ts"
-import { currentFeast, liveSnapshot, onFeastUpdate, onHello, onMoment, order, questsHeard } from "./live.ts"
+import { currentFeast, liveSnapshot, onFeastUpdate, onHello, onMoment, order, projectHeard, questHeard, questsHeard } from "./live.ts"
 
 export {
   feel,
@@ -49,7 +53,9 @@ export function loadStage(): Promise<void> {
     }
   }, () => {
     coming = undefined
-    for (const m of loading.splice(0)) captionMoment(m)
+    for (const m of loading.splice(0)) {
+      if (captionMoment(m) && m.questIds) m.onPresented?.(m.questIds)
+    }
   })
 }
 
@@ -58,7 +64,7 @@ const foreground = () => !away && !document.hidden && document.hasFocus()
 const loading: MomentDetail[] = []
 
 function replayDelivery(m: MomentDetail) {
-  return pendingDeliveries.find(d => d.replaying && d.id === m.questId)
+  return pendingDeliveries.find(d => d.replaying && d.id === m.questId && d.ended === m.ended)
 }
 
 const replay = createReplay(m => {
@@ -73,31 +79,56 @@ const replay = createReplay(m => {
 }, () => !!stage && foreground(), m => {
   if (!m.delivery) return false
   const d = replayDelivery(m)
-  // A foreground batch was already acknowledged before stage lookup.
-  if (!d) return !m.questId || !bloomedIds.has(m.questId)
+  if (!d) return true
   if (!unseen(d, localFeast)) {
     pendingDeliveries = pendingDeliveries.filter(item => item !== d)
     return true
   }
   return false
+}, (m, missed) => {
+  if (!m.questId) return m
+  const q = questHeard(m.questId)
+  const route = parseRoute(where())
+  if (!q || !projectHeard(q.project) || (route.at === "w" && route.id !== q.project)) {
+    // The stage treats a skipped route as success. Never issue a receipt for it.
+    const d = m.delivery && replayDelivery(m)
+    if (d && !currentDelivery(d)) pendingDeliveries = pendingDeliveries.filter(item => item !== d)
+    else if (d) d.offRoute = true
+    return
+  }
+  const result = replayResult(m, q, missed)
+  if (m.delivery && !result?.delivery) {
+    const discarded = replayDelivery(m)
+    pendingDeliveries = pendingDeliveries.filter(item => item !== discarded)
+  }
+  return result
 })
 
-function remember(m: MomentDetail) {
+function remember(m: MomentDetail, missed = !foreground()) {
   if (m.questId) claimNews(m.questId, !!m.delivery)
-  replay.push({ ...m, silent: true })
+  replay.push({ ...m, silent: true }, missed)
 }
 
 function pauseEffects() {
   away = true
   replay.pause()
-  const waiting = stage?.takeWaiting() ?? []
+  retainWaiting()
   stage?.cancelActive("foreground-pause")
+}
+
+function retainWaiting() {
+  const waiting = stage?.takeWaiting() ?? []
   for (const m of [...waiting, ...loading.splice(0)]) {
-    remember(m)
+    if (m.delivery && m.questIds) {
+      for (const id of m.questIds) {
+        const d = pendingDeliveries.find(item => item.id === id)
+        if (d && !d.replaying) queueDelivery(d, true)
+      }
+    } else remember(m, true)
   }
   for (const d of pendingDeliveries) {
     d.silent = true
-    if (!d.past && !d.replaying) queueDelivery(d)
+    if (!d.past && !d.replaying) queueDelivery(d, true)
     d.past = true
   }
 }
@@ -105,29 +136,27 @@ function pauseEffects() {
 function resumeEffects() {
   if (document.hidden || !document.hasFocus()) return pauseEffects()
   away = false
+  replay.resume()
   if (!stage && (replay.pending() || loading.length)) {
     void loadStage()
     return
   }
-  replay.resume()
   for (const m of loading.splice(0)) triggerMoment(m)
   flushDeliveries()
 }
 
 /** Plays a moment where its quest is seen. */
 export function triggerMoment(m: MomentDetail) {
-  if (m.captionOnly) {
-    captionMoment(m)
-    return
-  }
   if (!foreground() || replay.pending()) {
     if (!foreground() && !away) pauseEffects()
     remember(m)
     if (foreground() && !stage) resumeEffects()
     return
   }
-  if (!soundEligible()) m = { ...m, silent: true }
+  if (m.captionOnly) { captionMoment(m); return }
+  // Muting a live scene must not mark its queued chat caption as a missed result.
   if (!m.captionQueued) m = queueGodCaption(m)
+  if (!soundEligible()) m = { ...m, silent: true }
   if (stage) return stage.triggerMoment(m)
   loading.push(m)
   void loadStage()
@@ -135,20 +164,41 @@ export function triggerMoment(m: MomentDetail) {
 
 // --- Unseen deliveries & live moment wiring ---
 
-type PendingDelivery = { replaying?: boolean; deferredThrough?: number; silent?: boolean; past?: boolean; id: string; project?: string; n?: number; title?: string; ended?: number; report?: boolean; stateLabel?: string }
+type PendingDelivery = {
+  offRoute?: boolean
+  staged?: boolean
+  replaying?: boolean
+  deferredThrough?: number
+  silent?: boolean
+  past?: boolean
+  id: string
+  project?: string
+  n?: number
+  title?: string
+  ended?: number
+  report?: boolean
+  stateLabel?: string
+}
 
 let pendingDeliveries: PendingDelivery[] = []
 let localFeast = -1
 const bloomedIds = new Set<string>()
 
-function queueDelivery(d: PendingDelivery) {
+function queueDelivery(d: PendingDelivery, missed = !foreground()) {
+  d.staged = false
   d.replaying = d.silent = d.past = true
   remember({ name: "delivered", delivery: true, questId: d.id, questIds: [d.id],
     project: d.project, questN: d.n, questTitle: d.title, ended: d.ended, report: d.report,
-    ...(d.stateLabel ? { stateLabel: d.stateLabel } : {}), count: 1 })
+    ...(d.stateLabel ? { stateLabel: d.stateLabel } : {}), count: 1 }, missed)
+}
+
+function currentDelivery(d: PendingDelivery) {
+  const q = questHeard(d.id)
+  return q?.state === "delivered" && q.ended === d.ended && q.project === d.project && projectHeard(q.project)
 }
 
 function addPending(item: PendingDelivery) {
+  pendingDeliveries = pendingDeliveries.filter(d => d.id !== item.id || currentDelivery(d))
   if (bloomedIds.has(item.id)) return
   // A repeated hello cannot turn an earlier silent delivery into an audible one.
   if (pendingDeliveries.some(d => d.id === item.id)) return
@@ -194,6 +244,7 @@ function restoreDeliveries() {
 }
 
 function markSeen(list: PendingDelivery[]) {
+  pendingDeliveries = pendingDeliveries.filter(currentDelivery)
   for (const d of list) bloomedIds.add(d.id)
   const newestEnded = list.reduce((m, d) => Math.max(m, d.ended ?? 0), 0)
   if (newestEnded > 0 && newestEnded > localFeast) {
@@ -211,21 +262,27 @@ function markSeen(list: PendingDelivery[]) {
   } else if (list.some(d => d.deferredThrough !== undefined)) saveDeferred()
 }
 
+function presented(ids: string[]) {
+  const list = pendingDeliveries.filter(d => d.staged && ids.includes(d.id) && currentDelivery(d))
+  pendingDeliveries = pendingDeliveries.filter(d => !list.includes(d))
+  if (list.length) markSeen(list)
+}
+
 function flushDeliveries() {
   if (!foreground() || replay.pending() || !pendingDeliveries.length) return
   const app = document.querySelector(".app")
   if (!app) return
   const f = currentFeast()
   const cutoff = Math.max(f ?? -1, localFeast)
-  const list = pendingDeliveries.filter(
-    d => !bloomedIds.has(d.id) && unseen(d, cutoff),
+  pendingDeliveries = pendingDeliveries.filter(
+    d => currentDelivery(d) && !bloomedIds.has(d.id) && unseen(d, cutoff),
   )
-  pendingDeliveries = []
+  const list = pendingDeliveries.filter(d => !d.staged && !d.replaying)
   if (!list.length) return
 
   list.sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))
   const primary = list[0]!
-  markSeen(list)
+  for (const d of list) d.staged = true
   const detail: MomentDetail = {
     name: "delivered",
     questId: primary.id,
@@ -239,13 +296,16 @@ function flushDeliveries() {
     ...(list.every(d => d.report) ? { report: true } : {}),
     ...(list.length === 1 && primary.stateLabel ? { stateLabel: primary.stateLabel } : {}),
     delivery: true,
+    onPresented: presented,
   }
   // What went live while nobody looked lives in the "Since you left" card on All Gods (no delivery toast).
   if (list.every(d => d.past)) {
+    presented(detail.questIds!)
     for (const _ of list) metMoment("delivered", "hidden")
     return
   }
   if (reducedMotion()) {
+    presented(detail.questIds!)
     for (const _ of list) metMoment("delivered", "off")
     if (!captionMoment(detail)) announceQuiet(wordsFor(detail))
     return
@@ -253,7 +313,7 @@ function flushDeliveries() {
   triggerMoment(detail)
 }
 
-onHello(({ reconnect, feast, delivered, newlyDelivered }) => {
+onHello(({ reconnect, feast, delivered, newlyDelivered, previous }) => {
   if (typeof feast === "number") updateFeast(feast)
   const newestEnded = delivered.reduce((m, q) => Math.max(m, q.ended ?? 0), 0)
 
@@ -271,11 +331,23 @@ onHello(({ reconnect, feast, delivered, newlyDelivered }) => {
   for (const q of unseen) addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended, report: !!q.report })
 
   if (reconnect) {
-    for (const q of newlyDelivered) {
-      if (!bloomedIds.has(q.id) && (typeof q.ended !== "number" || q.ended > cutoff)) {
-        addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended, report: !!q.report })
-      }
+    replay.pause()
+    retainWaiting()
+    // Hello replaces the maps without emitting ordinary changes. Compare
+    // known quests only, so a backfill never becomes a burst of creations.
+    if (previous) for (const q of questsHeard()) {
+      const old = previous.get(q.id)
+      if (!old || old === q || q.state === "delivered") continue
+      const moments = questMoments(old, q, [])
+      if (moments.length) remember(moments.reduce(latestResult), true)
     }
+    for (const q of newlyDelivered) {
+      if (typeof q.ended === "number" && q.ended <= cutoff) continue
+      const d = pendingDeliveries.find(item => item.id === q.id) ??
+        addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended, report: !!q.report })
+      if (d && !d.replaying) queueDelivery(d, true)
+    }
+    if (foreground()) resumeEffects()
   }
   flushDeliveries()
 })
@@ -289,10 +361,8 @@ function updateFeast(feast: number) {
 onFeastUpdate(updateFeast)
 
 onMoment((m: MomentDetail) => {
-  if (m.captionOnly) {
-    captionMoment(m)
-    return
-  }
+  if (pendingDeliveries.length && m.questId && m.name !== "delivered")
+    pendingDeliveries = pendingDeliveries.filter(d => d.id !== m.questId || currentDelivery(d))
   if (m.name === "delivered") {
     const id = m.questId ?? `delivery-${Date.now()}`
     const f = currentFeast()
@@ -318,6 +388,15 @@ if (typeof document !== "undefined") {
   addEventListener("pagehide", pauseEffects)
   addEventListener("focus", resumeEffects)
   addEventListener("pageshow", resumeEffects)
+  addEventListener("hashchange", () => {
+    const route = parseRoute(where())
+    for (const d of pendingDeliveries) {
+      if (!d.offRoute || (route.at === "w" && route.id !== d.project)) continue
+      d.offRoute = false
+      queueDelivery(d, true)
+    }
+    if (foreground() && replay.pending()) resumeEffects()
+  })
   addEventListener("online", () => { if (foreground()) resumeEffects() })
   document.addEventListener("visibilitychange", resumeEffects)
   playWhenBack(questsHeard)
