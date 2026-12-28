@@ -44,7 +44,11 @@ async function run(f: AdminFixture, field: DeviceField) {
     Object.defineProperty(globalThis, key, { configurable: true, value })
   }
   provide("localStorage", { getItem: (k: string) => data.get(k) ?? null,
-    setItem(k: string, v: string) { data.set(k, v); writes++ } })
+    setItem(k: string, v: string) {
+      if (k === "effects-met-since") return // Module startup, independent of preferences.
+      data.set(k, v)
+      writes++
+    } })
   provide("matchMedia", () => ({ matches: true }))
   const endpoint = "https://example.invalid/isolated"
   const devices = privateTable<{ id: string; user: string; session: string; endpoint: string; prefs: string; tz: string }>("push_devices")
@@ -90,9 +94,13 @@ async function run(f: AdminFixture, field: DeviceField) {
     })().catch(e => { failure = e })
     return 1
   } })
+  const initial = new Map(data)
+  const initialPush = saved()
   const before = await writer.read(c, x)
   assert.notEqual(before.value, value)
   assert.equal(writes, 0)
+  assert.deepEqual(data, initial)
+  assert.deepEqual(saved(), initialPush)
   const receipt = await executeAdmin(page, { requestId: crypto.randomUUID(), changes: [x] })
   if (failure) throw failure
   assert.equal(receipt.status, "verified", id + " " + receipt.reason)

@@ -692,42 +692,44 @@ export function AdminSurfaceView({
 
       {!loading && safe.authorized && (
         <>
-          <section className="gadm-section" aria-label="Pending confirmations">
-            <div className="gadm-section-head">
-              <h3 className="gadm-section-title">
-                <Icon name="you" size={14} />
-                <span>Waiting for confirmation ({safe.confirmations.length})</span>
-              </h3>
-            </div>
-            {safe.confirmations.length === 0 ? (
-              <Empty
-                title="No pending confirmations"
-                text="When God proposes a change that needs your approval, it will appear here privately."
-              />
-            ) : (
-              <div className="gadm-list">
-                {safe.confirmations.map(conf => (
-                  <AdminConfirmationCard
-                    key={conf.id}
-                    confirmation={conf}
-                    workspaceId={workspaceId}
-                    workspaceName={effectiveWorkspaceName}
-                    authorized={safe.authorized}
-                    connected={connected}
-                    guest={guest}
-                    now={now}
-                    busy={busyId === conf.id}
-                    error={errors?.[conf.id]}
-                    draftNote={drafts?.[conf.id] ?? ""}
-                    onDraftChange={onDraftChange ? text => onDraftChange(conf.id, text) : undefined}
-                    onConfirm={onConfirm}
-                    onCancel={onCancel}
-                    onRefresh={onRefresh}
-                  />
-                ))}
+          {(safe.confirmations.length > 0 || safe.history.length === 0) && (
+            <section className="gadm-section" aria-label="Pending confirmations">
+              <div className="gadm-section-head">
+                <h3 className="gadm-section-title">
+                  <Icon name="you" size={14} />
+                  <span>Waiting for confirmation ({safe.confirmations.length})</span>
+                </h3>
               </div>
-            )}
-          </section>
+              {safe.confirmations.length === 0 ? (
+                <Empty
+                  title="No pending confirmations"
+                  text="When God proposes a change that needs your approval, it will appear here privately."
+                />
+              ) : (
+                <div className="gadm-list">
+                  {safe.confirmations.map(conf => (
+                    <AdminConfirmationCard
+                      key={conf.id}
+                      confirmation={conf}
+                      workspaceId={workspaceId}
+                      workspaceName={effectiveWorkspaceName}
+                      authorized={safe.authorized}
+                      connected={connected}
+                      guest={guest}
+                      now={now}
+                      busy={busyId === conf.id}
+                      error={errors?.[conf.id]}
+                      draftNote={drafts?.[conf.id] ?? ""}
+                      onDraftChange={onDraftChange ? text => onDraftChange(conf.id, text) : undefined}
+                      onConfirm={onConfirm}
+                      onCancel={onCancel}
+                      onRefresh={onRefresh}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
 
           <section className="gadm-section" aria-label="Recent private history">
             <div className="gadm-section-head">

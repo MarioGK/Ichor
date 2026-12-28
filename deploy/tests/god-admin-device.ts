@@ -21,6 +21,7 @@ Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
   getItem: (key: string) => storage.get(key) ?? null,
   setItem(key: string, value: string) {
     if (denied) throw Error("Storage unavailable")
+    if (key === "effects-met-since") return // Module startup, independent of preferences.
     storage.set(key, value)
     writes++
   },
@@ -61,11 +62,13 @@ try {
   const id = "setting.ichor.you.enter"
   const request = { requestId: crypto.randomUUID(), changes: [{ id, value: "line" }] }
   const c = f.context()
+  const initial = new Map(storage)
   await deviceWriters.find(w => w.ids.includes(id))!.read(c, request.changes[0]!)
   assert.equal(f.inspect(c, id)?.current, "send")
   assert.equal(f.inspect(resolveAdmin(second), id)?.current, undefined)
   assert.equal(f.inspect(f.context(), id)?.current, undefined)
   assert.equal(writes, 0)
+  assert.deepEqual(storage, initial)
   const result = await executeAdmin(f.binding, request)
   assert.equal(result.status, "verified", result.reason)
   assert.ok(result.operationId && result.undo)

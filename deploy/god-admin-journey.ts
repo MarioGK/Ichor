@@ -62,6 +62,8 @@ async function browserJourney(width: number) {
           await page.waitFor(`!!document.querySelector('${selector}')`)
         }
         const shot = async (name: string) => {
+          await page.waitFor(`[...document.querySelectorAll('.gk-sheet-backdrop, .gk-sheet')]
+            .every(el => el.getAnimations().length === 0)`, { label: "Sheet finished opening" })
           assert.ok(await page.eval("document.documentElement.scrollWidth <= innerWidth"))
           const file = shots + "-" + name + ".png"
           await page.shot(file)
@@ -83,6 +85,7 @@ async function browserJourney(width: number) {
         await tap(page, review + " button", "Confirm")
         await page.waitFor(`!!document.querySelector('${verified}') && !document.querySelector('${review}')`)
         await shot("receipt")
+        await reachable(page, verified + " button", "Undo")
         await tap(page, verified + " a", "View setting")
         const selected = (value: "ask" | "auto") => `[...document.querySelectorAll('.st-choice')].some(group =>
           group.innerText.includes('Go on with another') && group.querySelector('input[value="${value}"]:checked'))`
@@ -95,6 +98,7 @@ async function browserJourney(width: number) {
         await page.reload()
         await open(verified)
         await shot("undo")
+        await reachable(page, verified + " a", "View setting")
         await tap(page, verified + " button", "Undo")
         await page.waitFor(`!!document.querySelector('${review}') || [...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Confirm Undo')`)
         if (!await page.eval(`!!document.querySelector('${review}')`)) await tap(page, "button", "Confirm Undo")
@@ -115,7 +119,11 @@ async function browserJourney(width: number) {
 // Do not scroll the primary action into view. Require the real hit target to
 // fit before the first tap, including while the sheet is open.
 async function tap(page: Page, selector: string, label?: string) {
-  const point = await page.waitFor<{ x: number; y: number }>(`(() => {
+  await page.tap(await reachable(page, selector, label))
+}
+
+function reachable(page: Page, selector: string, label?: string) {
+  return page.waitFor<{ x: number; y: number }>(`(() => {
     const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find(e =>
       !e.disabled && e.offsetWidth && (${JSON.stringify(label)} === undefined || e.innerText.trim() === ${JSON.stringify(label)}))
     if (!el) return false
@@ -124,7 +132,6 @@ async function tap(page: Page, selector: string, label?: string) {
         !el.contains(document.elementFromPoint(x,y))) return false
     return { x, y }
   })()`, { label: "Reachable " + (label ?? selector) })
-  await page.tap(point)
 }
 
 if (import.meta.main) for (const width of [360, 390, 1440]) await browserJourney(width)
