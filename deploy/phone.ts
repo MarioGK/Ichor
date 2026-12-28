@@ -796,6 +796,7 @@ function buildKeyboardCheckScript(idx: number, remH: number, width: number): str
 
 export type PageHandle = {
   engine: "chromium" | "webkit"
+  touchTap?(x: number, y: number): Promise<void>
   desktopPage?: () => Promise<PageHandle>
   setCookie(name: string, value: string, url: string): Promise<void>
   clearCookies(): Promise<void>
@@ -942,6 +943,10 @@ export class ChromiumBrowser {
 
     return {
       engine: "chromium",
+      async touchTap(x, y) {
+        await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+        await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      },
       async setCookie(name, value, url) {
         await cdp("Network.setCookie", { name, value, url, path: "/", httpOnly: true, sameSite: "Lax" })
       },
@@ -1318,6 +1323,9 @@ export class WebKitBrowser {
     return {
       engine: "webkit",
       desktopPage: () => self.newPage(),
+      async touchTap(x, y) {
+        await self.send("Input.dispatchTapEvent", { x, y, modifiers: 0 }, { pageProxyId })
+      },
       async setCookie(name, value, url) {
         const u = new URL(url)
         await self.send("Playwright.setCookies", {
