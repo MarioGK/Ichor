@@ -17,6 +17,7 @@ import { later, loadRest, quiet } from "./game/later.tsx"
 import { Menu, PhoneBar } from "./game/menu.tsx"
 import { usePageGlide } from "./game/pages.ts"
 import { RejectQuestHost } from "./game/reject-quest.tsx"
+import { RetryPreviewHost } from "./game/retry-preview.tsx"
 import { openSearch, SearchPanel, useJumpSeq } from "./game/search.tsx"
 import { useWideWorkspace, WorkspacePane } from "./game/workspace-pane.tsx"
 import { World } from "./game/world.tsx"
@@ -390,6 +391,7 @@ function App() {
       <Files />
       <SearchPanel project={project} />
       {owner && <RejectQuestHost />}
+      <RetryPreviewHost />
       <ContextMenu project={project?.id} />
       <AddWorkspaceHost />
       <TipAnnouncer />

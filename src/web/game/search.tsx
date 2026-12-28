@@ -270,6 +270,8 @@ export function buildLocalEntries(opts: {
             run: () => {
               if (opens) {
                 onNavigate(dest)
+              } else if (vm.verb === "again") {
+                onOrder("quest", { id: q.id, what: vm.verb, ...reviewed(q, projectMap.get(q.project)) })
               } else if (onOrder("quest", { id: q.id, what: vm.verb, ...reviewed(q, projectMap.get(q.project)) })) {
                 feel("send")
                 pushToast(`${vm.label}: Quest #${q.n} ${q.title}`, { tone: vm.verb === "stop" ? "wait" : "run" })
@@ -796,7 +798,7 @@ function SearchPanelBody({ project, live, inputRef }: { project?: Project; live:
     }
     setArmedId(undefined)
     entry.run()
-    if (entry.kind === "move") closeSearch(true)
+    if (entry.kind === "move") closeSearch(!entry.id.startsWith("move:q:again:"))
   }
 
   const onInputKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
