@@ -102,6 +102,7 @@ async function checkDraft(page: Page) {
 }
 
 const missing: number[] = []
+const missingImpact: number[] = []
 for (const [width, height] of [[360, 740], [390, 844], [1440, 900]] as const) {
   const viewport = { width, height, mobile: width < 500, touch: width < 500 }
   const home = mkdtempSync(join(tmpdir(), "ichor-snooze-"))
@@ -181,11 +182,21 @@ for (const [width, height] of [[360, 740], [390, 844], [1440, 900]] as const) {
         return
       }
       const otherQueue = await other.eval(entries)
-      await impact(other, [source.id, cover.id, index.id])
-      await capture(other, "three")
+      // Keep testing Snooze when the companion Inbox control is missing, but fail the run below.
+      const hasImpact = await other.eval<boolean>(`!!${toggle}`)
+      if (hasImpact) {
+        await impact(other, [source.id, cover.id, index.id])
+        await capture(other, "three")
+      } else {
+        missingImpact.push(width)
+        console.error(width + "px missing quest 102 control: This answer unblocks 3 quests")
+      }
       ts.seed("quest", { ...index, after: [paper.n] })
-      await impact(other, [source.id, cover.id])
-      await capture(other, "two")
+      if (hasImpact) {
+        await impact(other, [source.id, cover.id])
+        await capture(other, "two")
+        console.log(width + "px Inbox impact 3 → 2 passed")
+      }
       await page.eval(`${picker}.value = '${shared.id}'; ${picker}.dispatchEvent(new Event('change', { bubbles: true }))`)
       await activate(page, "document.querySelectorAll('.ib-filters [role=tab]')[1]")
       const filtered = `${picker}?.value === '${shared.id}' && !${card("studio-note")} &&
@@ -204,7 +215,7 @@ for (const [width, height] of [[360, 740], [390, 844], [1440, 900]] as const) {
       await state(other, question.id, false)
       assert.deepEqual(await other.eval(entries), otherQueue)
       assert.ok(await page.eval(filtered))
-      await impact(page, [source.id, cover.id])
+      if (hasImpact) await impact(page, [source.id, cover.id])
       await checkDraft(page)
       await page.eval(`${early(question.id)}.scrollIntoView({ block: "center", behavior: "instant" })`)
       await capture(page, "snoozed")
@@ -229,7 +240,7 @@ for (const [width, height] of [[360, 740], [390, 844], [1440, 900]] as const) {
       await state(remote, god.id, true)
       await checkDraft(page)
       assert.equal(await page.eval(`${picker}.value`), shared.id)
-      await impact(page, [source.id, cover.id])
+      if (hasImpact) await impact(page, [source.id, cover.id])
       await state(other, god.id, false)
       await activate(other, button(card(god.id), "Spiral"))
       for (const p of profiles) await p.waitFor(`!${card(god.id)} && !!${quest}`)
@@ -238,7 +249,7 @@ for (const [width, height] of [[360, 740], [390, 844], [1440, 900]] as const) {
 
       // Sam's own reminder must not survive loss of decision rights, even on reconnect.
       await defer(other, question.id)
-      await impact(other, [source.id, cover.id])
+      if (hasImpact) await impact(other, [source.id, cover.id])
       ts.seed("project", { ...shared, owners: [] })
       const revoked = `!${quest} && !!${card("studio-note")} && !document.body.innerText.includes('Which editions?')`
       await other.waitFor(revoked)
@@ -259,7 +270,7 @@ for (const [width, height] of [[360, 740], [390, 844], [1440, 900]] as const) {
       for (const p of [page, remote]) {
         await state(p, question.id, false)
         assert.ok(await p.eval(`!${card(god.id)}`), "Settled God question stayed closed")
-        await impact(p, [source.id, cover.id])
+        if (hasImpact) await impact(p, [source.id, cover.id])
       }
       await checkDraft(page)
       assert.equal(await page.eval(`${picker}.value`), shared.id)
@@ -272,7 +283,7 @@ for (const [width, height] of [[360, 740], [390, 844], [1440, 900]] as const) {
       const answer = ts.get<Quest>("quest", source.id)?.questions?.[0]
       assert.equal(answer?.state, "answered")
       for (const text of ["Print", "Digital", draft]) assert.ok(answer?.answer?.includes(text))
-      console.log(width + "px 3 → 2, private Snooze, Return now, restart, remote reply, demotion, expiry and draft submission passed")
+      console.log(width + "px private Snooze, Return now, restart, remote reply, demotion, expiry and draft submission passed")
     })))
   } finally {
     await stop()
@@ -281,3 +292,4 @@ for (const [width, height] of [[360, 740], [390, 844], [1440, 900]] as const) {
   }
 }
 assert.deepEqual(missing, [], "Inbox Snooze unavailable at these widths")
+assert.deepEqual(missingImpact, [], "Quest 102 Inbox impact missing at these widths. Cannot verify the blocked quest count and list during Snooze.")
