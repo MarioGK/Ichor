@@ -92,7 +92,7 @@ function failedSnapshot(serverId: string, prev: ServerSnapshot | undefined, why:
   return { id: serverId, at: now, ok: false, more: 0, why, providers: [] }
 }
 
-function loadCache() {
+export function loadModelCache() {
   try {
     const p = cachePath()
     if (!existsSync(p)) return
@@ -121,7 +121,7 @@ function saveCache() {
   }
 }
 
-loadCache()
+loadModelCache()
 
 /** Run beside T3. Only validated base and search results cross SSH, in request order. */
 const readClient = String.raw`
@@ -573,8 +573,8 @@ export async function watchCatalog(): Promise<never> {
 }
 
 /** Builds the public ModelList from cached snapshots and the owner's star settings. */
-export function modelList(now = Date.now()): ModelList {
-  const settings = get("settings", "main")
+export function modelList(now = Date.now(), providerDefaults = false): ModelList {
+  const settings = providerDefaults ? undefined : get("settings", "main")
   const ownerStars = Array.isArray(settings?.stars) ? new Set(settings.stars) : undefined
   const knownServers = new Set(all("server").map(s => s.id))
   const activeSnaps = [...snapshots.values()].filter(s => !knownServers.size || knownServers.has(s.id))
@@ -724,20 +724,35 @@ export function canRun(server: string | Pick<Server, "id">, modelStr: string): b
 }
 
 /** Shared by the order and read-only favorite previews. */
-export function changedStars(base: readonly string[], key: string, on: boolean): string[] {
+export function changedStars(base: readonly string[], key: string, on: boolean, position?: number): string[] {
   if (on && !modelRouteAllowed(key)) throw new Error(OPEN_CODE_CHOICE)
   const next = on ? [...new Set([...base, key])] : base.filter(k => k !== key)
+  if (position !== undefined) {
+    if (!on || !Number.isInteger(position) || position < 0 || position >= next.length ||
+        base.includes(key) && base[position] !== key) throw Error("Invalid favorite position.")
+    next.splice(next.indexOf(key), 1)
+    next.splice(position, 0, key)
+  }
   if (next.length > 200) throw new Error("Too many starred models.")
   return next
 }
 
+/** Undo the first favorite edit only if no other route would change. */
+export function inheritedStars(base: readonly string[], key: string, on: boolean) {
+  const next = changedStars(base, key, on)
+  const defaults = modelList(Date.now(), true).models.filter(m => m.star).map(m => m.key)
+  if (defaults.length !== next.length || defaults.some(k => !next.includes(k)))
+    throw Error("The provider favorites have changed.")
+  return defaults
+}
+
 /** Updates the owner's starred models in settings. Seeds from current server favourites on first edit. */
-export function setStar(key: string, on: boolean): string[] {
+export function setStar(key: string, on: boolean, inherit = false, position?: number): string[] {
   if (on && !modelRouteAllowed(key)) throw new Error(OPEN_CODE_CHOICE)
   const cur = get("settings", "main")
   if (!cur) throw new Error("Settings are not ready.")
   const base = Array.isArray(cur.stars) ? [...cur.stars] : modelList().models.filter(m => m.star).map(m => m.key)
-  const next = changedStars(base, key, on)
-  save("settings", { ...cur, stars: next })
+  const next = inherit ? inheritedStars(base, key, on) : changedStars(base, key, on, position)
+  save("settings", { ...cur, stars: inherit ? undefined : next })
   return next
 }
