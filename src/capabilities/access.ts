@@ -4,6 +4,7 @@ import { projectRole } from "../access.ts"
 import { allow } from "../allow.ts"
 import { live, sessionAccount, type Me } from "../auth.ts"
 import { member, seen, seesServer } from "../member.ts"
+import { policyScope } from "../policies/scope.ts"
 import { MOVES, ORDERS, type Right } from "../rights.ts"
 import { seesSetting, type SettingContext } from "../setting-metadata.ts"
 import { speech } from "../speech.ts"
@@ -16,19 +17,21 @@ import { settingSource } from "./settings.generated.ts"
 import type { Context, Entry } from "./types.ts"
 
 type Scope = { project?: string; quest?: string; audience: Context["audience"] }
-type Binding = Scope & { me: Me; socket?: object; device?: string; checkTurn?: () => void }
+type Binding = Scope & { policy?: string; me: Me; socket?: object; device?: string; checkTurn?: () => void }
 const registered = new Set(registry)
 const bindings = new WeakMap<Context, Binding>()
 const valid = (s: unknown): s is string => typeof s === "string" && !!s && s.length <= 160 && !/[\s\x00-\x1f]/.test(s)
 function deny(): never { throw Error("Control unavailable.") }
 
-function resolve({ me, project, quest, audience, socket, device, checkTurn }: Binding) {
+function resolve({ policy, me, project, quest, audience, socket, device, checkTurn }: Binding) {
   checkTurn?.()
   if (socket && (!device || device !== adminDevice(socket, me))) deny()
   if (!me || me.trying || !valid(me.session) || !valid(me.id) || !["private", "shared"].includes(audience)) deny()
-  const actor = live(me.session)
+  const scope = policy && policyScope(policy)
+  if (scope && (scope.project !== project || quest || socket || audience !== "private")) deny()
+  const actor: Me | undefined = scope ? scope.me : live(me.session)
   if (!actor || actor.trying || actor.id !== me.id || actor.owner !== me.owner) deny()
-  const user = sessionAccount(actor.session, actor.id)
+  const user = scope ? get("user", actor.id) : sessionAccount(actor.session, actor.id)
   if (!user || user.role !== (actor.owner ? "owner" : "guest")) deny()
   if (quest !== undefined && !valid(quest) || project !== undefined && !valid(project)) deny()
   const q = quest ? get("quest", quest) : undefined
@@ -46,7 +49,7 @@ function resolve({ me, project, quest, audience, socket, device, checkTurn }: Bi
     p: { projectOwner: audience === "private" && role === "owner" },
     live: { get speech() { return speech() }, get project() { return owner ? all("project") : [] } },
   }
-  return { actor, owner, view, settings, p, q, audience, socket, device, checkTurn }
+  return { policy, actor, owner, view, settings, p, q, audience, socket, device, checkTurn }
 }
 type Access = ReturnType<typeof resolve>
 
@@ -107,6 +110,9 @@ function snapshot(a: Access): Context {
   // Search and explanation need no metrics. Materialize this turn's immutable
   // evidence only on first use by an authorized adapter.
   const base = structuredClone({ me: { ...actor, owner }, project, quest, audience, ...(a.device && { device: a.device }), now: Date.now() })
+  // Party projections read the current catalog. They need no account,
+  // fleet or other policy evidence from the general diagnostic snapshot.
+  if (a.policy) return { ...base, snapshot: {} }
   let data: Context["snapshot"] | undefined
   const result: Context = { ...base, get snapshot() {
     if (!data) {
@@ -151,6 +157,15 @@ export function context(me: Me, { project, quest, audience }: Scope, socket?: ob
   return result
 }
 
+/** Background authority has no session or socket. Only the Party writer and
+ * read-only comparison of the other model roles are available. */
+export function policyContext(policy: string): Context {
+  const binding: Binding = { policy, ...policyScope(policy), audience: "private" }
+  const result = freeze(snapshot(resolve(binding)))
+  bindings.set(result, binding)
+  return result
+}
+
 function current(c: Context) {
   const binding = bindings.get(c)
   if (!binding) deny()
@@ -167,6 +182,8 @@ function narrow(a: Access, e: Entry, target?: string): Access {
 
 function permits(a: Access, e: Entry, target: string | undefined, change: boolean) {
   const { p, q, actor, owner, settings, audience } = a
+  if (a.policy && (change ? e.id !== "setting.god.models.party" || !e.policyEligible :
+    !/^setting[.]god[.]models[.](party|leader|god|helper|judge)$/.test(e.id))) return false
   if (!registered.has(e) || target !== undefined && !valid(target)) return false
   if (audience === "shared" && (e.scope !== "workspace" && e.scope !== "quest" || e.audience === "own")) return false
   if (!owner) {
