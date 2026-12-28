@@ -81,6 +81,9 @@ async function checkSequence(p: Profile, start: string, due: string, label: stri
 async function race(p: Profile, point: Point, mobile: boolean, inbox: boolean) {
   const target = inbox ? early : calm
   if (inbox) {
+    // At 360px focusing the editor releases the sticky question actions.
+    // Enter editing layout before activate measures the trusted tap point.
+    await p.eval(`${field}.focus({preventScroll:true})`)
     await p.activate(field, "enter draft")
     await p.waitFor(`document.activeElement === ${field}`)
     await p.driver.type(draft)
