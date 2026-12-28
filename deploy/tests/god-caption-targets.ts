@@ -156,7 +156,9 @@ async function armLandCapture(page: Page, targetMode: "card" | "details") {
     const capture = () => {
       const el = document.querySelector("[data-god-caption=${targetMode}]")
       if (!el) return false
-      const anim = el.getAnimations().find(a => a.animationName === "god-cap-land")
+      // Capture the actual entrance even when it lacks the required scale.
+      const animations = el.getAnimations()
+      const anim = animations.find(a => a.animationName === "god-cap-land") ?? animations.find(a => a instanceof CSSAnimation)
       if (!anim) {
         window.__godCapRaf = requestAnimationFrame(capture)
         return false
@@ -164,7 +166,12 @@ async function armLandCapture(page: Page, targetMode: "card" | "details") {
       anim.pause()
       anim.currentTime = 0
       void el.offsetWidth
-      window.__godCapAnim = { elId: el.getAttribute("data-quest") || "", duration: Number(anim.effect?.getComputedTiming().duration ?? 0) }
+      const transform = getComputedStyle(el).transform
+      const matrix = transform === "none" ? new DOMMatrix() : new DOMMatrix(transform)
+      window.__godCapAnim = {
+        name: anim.animationName, scaleX: matrix.a, scaleY: matrix.d,
+        duration: Number(anim.effect?.getComputedTiming().duration ?? 0),
+      }
       window.__godCapAnimRef = anim
       window.__godCapObs?.disconnect()
       window.__godCapRaf = 0
@@ -180,9 +187,14 @@ async function armLandCapture(page: Page, targetMode: "card" | "details") {
 async function waitForCapturedLand(page: Page, ctx: string, expectedMode: "card" | "details"): Promise<number> {
   await page.waitFor(
     `!!window.__godCapAnimRef && !!document.querySelector("[data-god-caption=${expectedMode}]")`,
-    { label: `${ctx}: captured god-cap-land`, timeout: 8000, interval: 20 },
+    { label: `${ctx}: captured entrance`, timeout: 8000, interval: 20 },
   )
-  const duration = await page.eval<number>(`Number(window.__godCapAnim?.duration ?? 0)`)
+  const { name, scaleX, scaleY, duration } = await page.eval<{
+    name: string; scaleX: number; scaleY: number; duration: number
+  }>("window.__godCapAnim")
+  assert.ok(Math.abs(scaleX - 0.94) < 0.0001 && Math.abs(scaleY - 0.94) < 0.0001,
+    `${ctx}: ${name} starts at scale ${scaleX}x${scaleY}, expected 0.94 on both axes`)
+  assert.equal(name, "god-cap-land", `${ctx}: wrong entrance animation`)
   assert.ok(duration > 0, `${ctx}: expected positive god-cap-land duration, got ${duration}`)
   return duration
 }
