@@ -63,8 +63,8 @@ try {
   assert.equal(eta(moved, [], history, { now: now + 3 * m, previous, live: false })?.revision, undefined)
   assert.equal(eta({ ...moved, state: "push?" }, [], history, { now: now + 3 * m, previous })?.revision, undefined)
 
-  // A sixteen-minute review and a two-minute release cap. At minute
-  // twelve, starting the review over moves the upper-only finish by twelve.
+  // At minute 12 the upper bound still uses the minute-11 look (next is 13).
+  // A 16-minute review plus a 2-minute release cap therefore shows 7 minutes.
   const table = (minutes: number) => new Float64Array(8).fill(minutes)
   const review = { forecast: { ...history.forecast, model: {
     ...history.forecast.model, judgeRoundDurs: table(16), fromJudgeDurs: table(16), liveDurs: table(1),
@@ -76,7 +76,12 @@ try {
       { at: now, what: "again", who: "judge", cause: "server" },
     ],
   }
-  const expected = { fromAt: now + 6 * m, toAt: now + 18 * m }
+  const before = eta({
+    ...retry, events: retry.events!.slice(0, -1),
+    judge: { server: "", thread: "", link: "", model: "", started: now - 12 * m },
+  }, [], review, { now })
+  assert.equal(before?.presentation?.upperMin, 7)
+  const expected = { fromAt: now + 7 * m, toAt: now + 18 * m }
   const known = eta(retry, [], review, { now })
   assert.equal(known?.presentation?.upperMin, 18)
   assert.deepEqual(known?.revision, { ...expected, reason: "a server stopped answering" })
