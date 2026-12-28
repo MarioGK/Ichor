@@ -1,0 +1,299 @@
+/** Browser proof for the real live feed. Copy just this file to the old
+ * checkout for --capture=before. No imports from the new renderer. */
+import assert from "node:assert/strict"
+import { mkdirSync } from "node:fs"
+import { homedir } from "node:os"
+import { resolve } from "node:path"
+import { fakeLive, god, leader, part, quest } from "../fake-live.ts"
+import { findChromium, withPage, type Page } from "../page-kit.ts"
+import { taskMoments } from "../../src/web/effects/happened.ts"
+import type { Quest, Task } from "../../src/types.ts"
+
+const capture = process.argv.find(x => x.startsWith("--capture="))?.slice(10)
+if (capture && !["before", "after"].includes(capture)) throw Error("Expected --capture=before or --capture=after")
+const before = capture === "before"
+const dir = resolve(process.env.SHOTS || homedir() + "/ichor/shots", "impact", capture || "check")
+const failures: string[] = []
+const manifest: object[] = []
+function check(value: unknown, reason: string) {
+  if (!before && !value) failures.push(reason)
+}
+const task = (n: number, state: string) => part(42, n, state) as unknown as Task
+const unknown = taskMoments(undefined, task(7, "done"), undefined, [])[0]!
+check(unknown.taskN === 7 && !JSON.stringify(unknown).includes('"total"') && !JSON.stringify(unknown).includes('Pct"'), "invented missing task facts")
+const [completed] = taskMoments(task(2, "running"), task(2, "done"), quest(42,"Lantern","working") as unknown as Quest,
+  [task(1, "done"), task(2, "done"), task(3, "waiting")])
+const facts = (completed as { impact?: { done?:number; total?:number; fromPct?:number; toPct?:number } } | undefined)?.impact
+check(facts?.done===2 && facts.total===3 && facts.fromPct===42 && facts.toPct===56, "wrong event-time counts or segment")
+if (!findChromium()) {
+  console.log("Impact browser proof unavailable")
+  process.exit(process.argv.includes("--require-browser") ? 1 : 0)
+}
+mkdirSync(dir, { recursive: true })
+
+const durations = [1750,2050,2400,1900,2300,2150,1580,2410,1900]
+const contacts = [.54,.65,.74,.43,.147,.52,.65,.63,.6]
+const source = String.raw`
+  localStorage.setItem("effects",JSON.stringify({strength:"strong",sound:false,offered:true}))
+  window.starts=[]; window.notices=[]; window.received=0; window.peak=0
+  window.WebSocket=class extends WebSocket {
+    set onmessage(fn){super.onmessage=e=>{
+      fn.call(this,e)
+      if(["quest","task"].includes(JSON.parse(e.data).kind)) received++
+    }}
+  }
+  window.statusNow=()=>window.__ichorEffects.status()
+  window.pictures=()=>document.querySelectorAll(".effect-scene,.impact-overlay:not(.effect-scene *)")
+  window.idle=()=>!pictures().length&&!statusNow().playing&&!statusNow().queued&&!statusNow().audio.active
+  window.setting=(strength,sound=false,anyway=false,volume=55)=>{
+    const newValue=JSON.stringify({strength,sound,anyway,volume,offered:true})
+    localStorage.setItem("effects",newValue)
+    dispatchEvent(new StorageEvent("storage",{key:"effects",newValue}))
+  }
+  window.hide=value=>{
+    Object.defineProperty(document,"hidden",{configurable:true,value})
+    document.dispatchEvent(new Event("visibilitychange"))
+  }
+  window.rect=e=>e?.getBoundingClientRect().toJSON()
+  window.targets=()=>[...document.querySelectorAll('[data-quest="q42"]:is(.gb-row,.gb-win-item,.gq-page,.gchat-qrow,.gchat-qcard)')]
+    .filter(e=>e.getBoundingClientRect().width).map(e=>({
+      card:e.className,state:e.dataset.state,box:rect(e),
+      parts:[...e.querySelectorAll(".face,.gb-art-svg,.gb-being-badge,.gb-row-percent,.gk-meter-seg,[data-main-button],[data-move=push],.gq-journey,.gq-summary,.jf-victory-hero,.jf-try-link,.gchat-thin-bar,.gchat-qrow-end")]
+        .map(n=>({part:n.getAttribute("class"),box:rect(n),value:n.getAttribute("aria-valuenow")||n.dataset.s}))
+    }))
+  window.progress=()=>Number(document.querySelector("[data-impact]")?.dataset.progress||0)
+  window.frame=()=>{
+    const c=document.querySelector(".impact-overlay,#effect canvas"), r=rect(c)
+    const blocked=[...document.querySelectorAll(".write,textarea,.mn-phonebar,.tabbar,.gchat-msg,nav")].map(rect)
+    let ink=0,unsafe=0
+    if(c?.width && c.height){
+      const data=c.getContext("2d").getImageData(0,0,c.width,c.height).data
+      for(let i=3;i<data.length;i+=4){
+        if(data[i]<12)continue
+        ink++
+        const j=i>>2,x=r.x+(j%c.width+.5)*r.width/c.width,y=r.y+(Math.floor(j/c.width)+.5)*r.height/c.height
+        if(x<0||x>innerWidth||y<0||y>innerHeight||blocked.some(b=>x>b.left&&x<b.right&&y>b.top&&y<b.bottom))unsafe++
+      }
+    }
+    return {targets:targets(),clip:r,ink,unsafe,progress:progress(),pointer:c&&getComputedStyle(c).pointerEvents,
+      settings:JSON.parse(localStorage.effects),sound:statusNow().audio,notices:[...notices],
+      draft:!window.editor||(editor===document.activeElement&&editor.value==="keep my draft"&&editor.selectionStart===5&&editor.selectionEnd===7)}
+  }
+  new MutationObserver(records=>{
+    for(const record of records)for(const n of record.addedNodes){
+      if(n.matches?.(".effect-scene"))starts.push({index:n.dataset.impact,quest:n.dataset.questId,name:n.dataset.name,at:performance.now()})
+      if(n.matches?.("[data-effect-caption]"))notices.push(n.textContent)
+    }
+    peak=Math.max(peak,document.querySelectorAll(".impact-overlay").length)
+  }).observe(document,{childList:true,subtree:true})
+`
+const title = "Keep reply drafts"
+const project = "Lantern"
+const settings = { live:"https://example.invalid/version" }
+const finding = { n:1, weight:"must", rounds:[1], open:true, text:"Keep the offline draft" }
+const livePatch = () => ({ state:"delivered", ended:Date.now(), built:"Drafts survive reload.", look:"https://example.invalid/drafts" })
+type Feed = Awaited<ReturnType<typeof fakeLive>>
+type Frame = { ink:number; unsafe:number; draft:boolean; pointer:string; progress:number; sound:{played:number} }
+type Start = { quest:string; name:string; index?:string; at:number }
+const motion = (p:Page, reduce:boolean) => p.cdp("Emulation.setEmulatedMedia", {
+  features:[{ name:"prefers-reduced-motion",value:reduce?"reduce":"no-preference" }],
+})
+const viewport = (page:Page,width:number) => page.setViewport({width,height:width<500?844:900,scale:1,mobile:width<500,touch:width<500})
+let serial=0
+async function open(page:Page, width:number, index:number, state?:string, repo=false, many=false) {
+  const chat=index>=6, detail=index>=3&&!chat
+  const route=chat?"chat":detail?"quest/q42":"board"
+  const initial=state ?? (index%3===2?"going":[1,4,7].includes(index)?"judging":"working")
+  const live=await fakeLive({
+    project:[god(project,repo?{}:settings)],leader:[leader("Sable",project,{quest:"q42"})],
+    quest:[quest(42,project,initial,{hero:"Sable",round:2,title,customers:"Keep drafts after reload.",at:Date.now()-2000}),
+      ...Array.from({length:many?28:1},(_,i)=>quest(i+1,project,"working",{round:2, title:"Other work "+i,at:Date.now()-50000-i}))],
+    task:[part(42,1,"done"),part(42,2,"running"),part(42,3,"waiting"),part(1,1,"running")],
+  })
+  try {
+    await viewport(page,width)
+    await motion(page,false)
+    await page.goto(live.url+"/?impact="+(++serial)+"#w/Lantern/"+route)
+    const card=(chat?".gchat-qrow":detail?".gq-page":".gb-row")+"[data-quest=q42]"
+    await page.waitFor(`document.querySelector('${card}')?.getBoundingClientRect().width && !!window.__ichorEffects`,{label:card})
+    await page.eval(`document.querySelector('${card}').scrollIntoView({block:"nearest"})`)
+    if(chat){
+      await page.waitFor('!!document.querySelector(".gchat .write textarea")')
+      await page.eval('window.editor=document.querySelector(".gchat .write textarea"); editor.focus()')
+      await page.keys("keep my draft")
+      await page.eval("editor.setSelectionRange(5,7)")
+    }
+    await Bun.sleep(370)
+    return live
+  } catch(e) { live.close(); throw e }
+}
+function change(live:Feed,index:number) {
+  if(index===0||index===6) live.change("task","t42-2",{state:"done"})
+  else live.change("quest","q42",index===3?{state:"judging"}:index===4?{state:"working",findings:[finding]}:
+    index===1||index===7?{state:"push?"}:livePatch())
+}
+
+async function captureScene(page:Page,width:number,index:number) {
+  const live=await open(page,width,index)
+  const key=width+"-"+index
+  try {
+    const initial=await page.eval<unknown[]>("targets()")
+    if(width===1440 && index===6) check(initial.length>=2,"desktop split panes missing")
+    if(width===390) await page.eval('setting("wild")')
+    const start=Date.now()
+    change(live,index)
+    await page.waitFor("received>0")
+    const phases:object[]=[]
+    let ink=0
+    for(const [phase,t] of [["charge",index===4 ? .06 : index===7 ? .32 : index===1 ? .26 : .16],["contact",contacts[index]!],["finish",.8]] as const){
+      if(before) await Bun.sleep(Math.max(0,start+t*durations[index]!-Date.now()))
+      else await page.waitFor(`progress()>=${t} || (received && idle() && performance.now()>1800)`,{interval:12,timeout:7000,label:key+" "+phase})
+      const frame=await page.eval<Frame>("frame()")
+      ink+=frame.ink
+      const file=key+"-"+phase+".png"
+      await page.shot(resolve(dir,file))
+      phases.push({phase,file,...frame})
+      check(frame.draft&&frame.pointer==="none"&&!frame.unsafe&&frame.progress>=t,key+" "+phase+" unsafe or missing frame")
+      check(!frame.sound.played,key+" sound while muted")
+    }
+    await page.waitFor("idle()",{timeout:13000})
+    const starts=await page.eval<Start[]>("starts")
+    const cleanup=await page.eval("({idle:idle(),peak,notices,status:statusNow(),targets:targets()})")
+    manifest.push({width,index,quest:"q42",initial,starts,phases,cleanup})
+    check(ink>8 && starts.length===1 && starts[0]?.index===String(index)&&starts[0].quest==="q42",key+" incorrect dispatch "+JSON.stringify(starts))
+    check(await page.eval('peak===1 && frame().draft && notices.some(s=>s.includes("Keep reply drafts"))'),key+" missing identity, focus or notice")
+    console.log(key,JSON.stringify(starts),ink,"painted pixels")
+  } finally { live.close() }
+}
+
+async function interruptions(page: Page) {
+  const run = async (name:string, index:number, test:(feed:Feed)=>Promise<void>, repo=false, many=false) => {
+    const live=await open(page,390,index,undefined,repo,many)
+    try {
+      await test(live)
+      await page.waitFor("idle()",{timeout:12000,label:name+" cleanup"})
+      const result=await page.eval<{starts:Start[];peak:number}>("({starts,peak,notices,cleanup:idle(),status:statusNow()})")
+      manifest.push({name,...result})
+      check(result.peak<=1,name+" overlapping impacts")
+      console.log(name,JSON.stringify(result))
+    } finally { live.close() }
+  }
+  const noMint=async (reason:string) => {
+    await page.waitFor("received && notices.length")
+    await page.waitFor("idle()")
+    check(await page.eval('starts.every(s=>s.index==null && s.name!=="live")'),reason+" became Live")
+  }
+  await run("report",5,async live=>{
+    live.change("quest","q42",{...livePatch(),report:{short:"Review",text:"Research only",suggests:[]}})
+    await noMint("report")
+    check(await page.eval('notices.some(n=>/report/i.test(n))'),"missing report caption")
+  })
+  await run("repository",8,async live=>{
+    change(live,8)
+    await noMint("repository")
+  },true)
+  await run("automatic push",1,async live=>{
+    live.change("project",project,{push:"alone"})
+    live.change("quest","q42",{state:"pushing"})
+    await noMint("automatic push")
+    check(await page.eval('!starts.some(s=>s.name==="asks")'),"automatic push asked for release")
+  })
+  await run("lost and offscreen",0,async live=>{
+    await page.eval('document.querySelector(".gb-row[data-quest=q42]").scrollIntoView({block:"center"})')
+    change(live,0)
+    await page.waitFor("progress()>.12")
+    await viewport(page,360)
+    await page.waitFor("progress()>.23")
+    const scrolled=await page.eval(`(()=>{
+      const pane=document.querySelector(".gb-panel"),row=pane.querySelector(".gb-row[data-quest=q42]")
+      pane.scrollTop=0
+      if(row.getBoundingClientRect().top<pane.getBoundingClientRect().bottom) pane.scrollTop=pane.scrollHeight
+      return {top:pane.scrollTop,row:rect(row),pane:rect(pane)}
+    })()`)
+    await page.waitFor("idle()",{timeout:1000,label:"scroll cancelled immediately"})
+    await page.shot(resolve(dir,"scrolled.png"))
+    manifest.push({scrolled})
+    live.change("task","t42-3",{state:"done"})
+    await page.waitFor("received===2 && notices.length>=2",{timeout:12000})
+    check(await page.eval("starts.length===1 && notices.every(t=>t.includes('Keep reply drafts'))"),"offscreen scene or lost notice")
+  },false,true)
+  await run("missing replay target",8,async live=>{
+    await page.eval('hide(true)')
+    change(live,8)
+    await page.waitFor("received===1")
+    await page.eval('document.querySelector(".gchat").hidden=true; hide(false)')
+    await page.waitFor("notices.some(n=>n.includes('Keep reply drafts'))")
+    check(await page.eval("idle() && !starts.length"),"offscreen replay drew a delivery")
+  })
+  await run("quiet and hidden",6,async live=>{
+    change(live,6)
+    await page.waitFor("progress()>.15")
+    await page.eval('setting("none")')
+    await page.waitFor("idle()")
+    await page.eval('setting("calm")')
+    live.change("task","t42-3",{state:"done"})
+    await page.waitFor("progress()>.1")
+    await page.eval("hide(true)")
+    await page.waitFor("idle()")
+    await page.eval("hide(false)")
+    await Bun.sleep(850)
+    check(await page.eval("starts.length===2 && idle() && frame().draft"),"interrupted scene restarted or draft lost")
+  })
+  await run("silent replay",6,async live=>{
+    await page.eval("hide(true)")
+    change(live,6)
+    live.change("task","t1-1",{state:"done"})
+    await page.waitFor("received===2")
+    await Bun.sleep(150)
+    check(await page.eval("idle()&&!starts.length"),"played while hidden")
+    await page.eval("hide(false)")
+    await page.waitFor("statusNow().played.length>=2")
+    check(await page.eval(`statusNow().played.map(s=>s.questId).join()==="q42,q1" &&
+      !statusNow().audio.played && starts.length===2 && starts[1].at-starts[0].at>=680`),"replay identity, timing or audio")
+  })
+  for (const anyway of [false,true]) await run("reduced "+anyway,3,async live=>{
+    await motion(page,true)
+    await page.eval(`setting("strong",false,${anyway})`)
+    change(live,3)
+    await page.waitFor('starts.length && document.querySelector("#effect canvas")?.width')
+    check(await page.eval(anyway?'starts[0].index==="3"':'!!document.querySelector("#effect[data-still]")&&!peak'),"motion override "+anyway)
+  })
+  for (const strength of ["none","strong"]) await run("sound "+strength,6,async live=>{
+    await page.eval(`setting("${strength}",true)`)
+    await page.press("ArrowLeft")
+    await page.eval("editor.setSelectionRange(5,7); __ichorEffects.resetStats()")
+    change(live,6)
+    await page.waitFor("statusNow().audio.played>0",{label:"opt-in sound "+strength})
+    await page.waitFor("idle()")
+    check(await page.eval(`statusNow().audio.played===1 && starts.length===${strength==="none"?0:1}`),"sound gate "+strength)
+    await page.eval(`setting("${strength}",true,false,0)`)
+    live.change("task","t42-3",{state:"done"})
+    await page.waitFor("received===2 && statusNow().played.length===2")
+    await page.waitFor("idle()")
+    check(await page.eval("statusNow().audio.played===1"),"zero volume "+strength)
+  })
+  await run("overlap",6,async live=>{
+    change(live,6)
+    await page.waitFor("progress()>.1")
+    live.change("task","t1-1",{state:"done"})
+    live.change("task","t42-3",{state:"done"})
+    await page.waitFor("received===3 && idle() && starts.length>=2",{timeout:15000})
+    check(await page.eval('starts.map(s=>s.quest).join()==="q42,q1,q42" && frame().draft'),"overlap lost identity or draft")
+  })
+}
+
+try {
+  await withPage({},async page=>{
+    await page.cdp("Emulation.setFocusEmulationEnabled",{enabled:true})
+    await page.cdp("Page.addScriptToEvaluateOnNewDocument",{source})
+    for(const width of [360,390,1440]) {
+      for(let i=0;i<9;i++) await captureScene(page,width,i)
+    }
+    if(!before) await interruptions(page)
+  })
+} finally {
+  await Bun.write(resolve(dir,"manifest.json"),JSON.stringify({capture:capture||"check",manifest,failures},null,2))
+  console.log(dir)
+}
+assert.deepEqual(failures,[])
+console.log("Impact frames recorded for all nine events at 360, 390 and 1440")

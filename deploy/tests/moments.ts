@@ -41,7 +41,7 @@ if (!findChromium()) { console.log("Moments: no browser here, only the rules wer
 const now = Date.now(), hours = 3600e3
 const live = await fakeLive({
   user: [{ id: "me", name: "Olive", email: "o@example.invalid", role: "owner", at: 1, feast: now - 2 * hours }],
-  project: [god("Lantern"), god("Harbor")], leader: [leader("Sable", "Lantern")],
+  project: [god("Lantern", { live: "https://example.invalid/version" }), god("Harbor")], leader: [leader("Sable", "Lantern")],
   quest: [
     quest(1, "Lantern", "delivered", { ended: now - 2, round: 2 }), quest(2, "Lantern", "delivered", { ended: now - 1, round: 2 }),
     quest(3, "Lantern", "asking", { plan: { summary: "s", tests: [], risks: [], assumed: [] }, events: [{ at: now - 1 * hours, what: "planned" }] }),
@@ -115,7 +115,8 @@ try {
     const vein = await plays(page, "vein", "q4")
     need(vein.waited < 3000, `A part that is done shows after ${vein.waited} ms.`)
     live.change("quest", "q5", { state: "working", findings: [f(1, true)] })
-    await plays(page, "back", "q5"); await plays(page, "wound", "q5")
+    await plays(page, "back", "q5")
+    need(!(await played(page)).some(p => p.questId === "q5" && p.name === "wound"), "One Angel return started two impacts.")
     live.change("quest", "q5", { state: "judging", findings: [f(1, false)] })
     await plays(page, "healed", "q5")
     // A tap is answered to the eye, on what was tapped.
@@ -131,8 +132,11 @@ try {
 
     // The card moves to another group, and the effect goes with it to its end. The numbers count, and the card is seen moving.
     await page.eval(`window.__moves = []; { const a = Element.prototype.animate; Element.prototype.animate = function (k, o) { window.__moves.push([this.dataset?.quest ?? this.className, Object.keys(k[0] ?? {}).join()]); return a.call(this, k, o) } }`)
+    // Keep the Running source and the Live today destination in the same viewport.
+    await page.setViewport({ width: 390, height: 1100, scale: 1, mobile: true, touch: true })
+    await page.eval(`document.querySelector('.gb-row[data-quest="q6"]').scrollIntoView({ block: "center" })`)
     live.change("quest", "q6", { state: "delivered", ended: now })
-    await page.waitFor(`window.__moves.some(m => m[0] === "q6" && m[1].includes("translate"))`, { label: "the card on its way to the other group", timeout: 5000 })
+    await page.waitFor(`!!document.querySelector('#effect[data-impact="2"][data-quest-id="q6"] canvas')`, { label: "the card on its way to the other group", timeout: 5000 })
     await page.waitFor(`window.__moves.some(m => String(m[0]).includes("gk-count"))`, { label: "a number that counts", timeout: 5000 })
     const went = await plays(page, "delivered", "q6")
     need(went.seen > 1500, `Going live is cut off after ${went.seen} ms.`)
