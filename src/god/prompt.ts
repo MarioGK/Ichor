@@ -1,3 +1,4 @@
+import { adminPrompt } from "./admin-prompt.ts"
 import { choiceInstructions } from "../question-prompt.ts"
 import { localReference } from "../conversation-target.ts"
 import { validSource } from "./targets.ts"
@@ -263,6 +264,8 @@ export function buildTurn(
     }
   }
   if (prevTold?.recoveryOnly) prevTold = undefined
+  const admin = carry ? "" : adminPrompt(notes, !!p.members?.length || ofMembers(notes))
+  const adminRule = admin ? shortHash(admin) : prevTold?.adminRule
   const notice = noticePrompt(notes)
   const theirs = ofMembers(notes)
   // A member may read out of the God whatever it knows.
@@ -346,7 +349,7 @@ export function buildTurn(
   if (!prevTold) {
     const chat = chatOf(p, theirs, notes)
     const told: RunTold = {
-      rules, lines, priorityRule,
+      rules, lines, priorityRule, adminRule,
       abilities: [...possible],
       quests: questMap,
       memory: memMap,
@@ -384,7 +387,7 @@ export function buildTurn(
       gods: Object.values(godMap),
       noSave,
       files: files || undefined,
-    }, chat.lines) + formatTurnCarry(carry)
+    }, chat.lines) + formatTurnCarry(carry) + admin
     return { full: true, message, told, ...(heardNews && { heardNews }), ...(heardMissed && { heardMissed }) }
   }
 
@@ -462,7 +465,7 @@ export function buildTurn(
   const since = isShared(p) ? chatOf(p, theirs, notes, prevTold.chat ?? 0) : undefined
 
   const told: RunTold = {
-    priorityRule,
+    priorityRule, adminRule,
     rules: newRules ? rules : prevTold.rules,
     lines: newLines ? lines : prevTold.lines,
     abilities: nextAbilities,
@@ -503,6 +506,6 @@ export function buildTurn(
     noDecide: dec.noDecide,
     notes: noteLines,
     files: files || undefined,
-  }) + formatTurnCarry(carry)
+  }) + formatTurnCarry(carry) + (prevTold.adminRule === adminRule ? "" : admin)
   return { full: false, message, told, ...(heardNews && { heardNews }), ...(heardMissed && { heardMissed }) }
 }

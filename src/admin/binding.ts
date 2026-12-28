@@ -48,8 +48,8 @@ export function adminOrigin(binding: AdminBinding) {
   const grant = policyGrant(binding)
   if (grant) return { source: "policy" as const, turn: grant.requestId, origin: grant.policy }
   active(binding)
-  const { source, turn, device } = turns.get(binding)!
-  return { source, turn, origin: device }
+  const { source, turn, device, expires } = turns.get(binding)!
+  return { source, turn, expires, origin: device }
 }
 
 function active(binding: AdminBinding) {
@@ -86,4 +86,11 @@ export function resolveAdmin(binding: AdminBinding): Context {
 
 export function endAdminTurn(binding: AdminBinding) {
   turns.delete(binding)
+}
+
+/** Never use a tool argument or the operation id to identify an outbox row. */
+export function adminSubmission(binding: AdminBinding) {
+  const { socket, project } = active(binding)
+  const t = turns.get(binding)!
+  if (t.source === "god") return { socket, project, ids: [...t.reading] }
 }

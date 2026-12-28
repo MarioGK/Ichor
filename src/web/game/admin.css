@@ -96,6 +96,132 @@
   min-width: 0;
 }
 
+.gadm-card-heading {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.gadm-hero-diff {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--seam-2);
+  background: var(--plate-2);
+  border-radius: var(--round);
+  min-width: 0;
+}
+
+.gadm-hero-transition {
+  margin: 0;
+  font-family: var(--font-head);
+  font-size: var(--size-4);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.gadm-hero-sub {
+  margin: 0;
+  font-size: var(--size-2);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.gadm-item-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.gadm-item-reason {
+  margin: 0;
+  font-size: var(--size-3);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.gadm-evidence {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--size-2);
+  color: var(--dim);
+}
+
+.gadm-details {
+  border-top: 1px solid var(--seam);
+  padding-top: var(--space-2);
+  min-width: 0;
+}
+
+.gadm-details-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap);
+  cursor: pointer;
+  font-size: var(--size-3);
+  font-weight: 600;
+  color: var(--text-2);
+  list-style: none;
+}
+
+.gadm-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.gadm-details[open] .gadm-details-summary {
+  color: var(--text);
+}
+
+.gadm-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+  min-width: 0;
+}
+
+.gadm-notice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.gadm-notice-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.gadm-notice-title {
+  font-size: var(--size-3);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.gadm-notice-text,
+.gadm-notice-hint {
+  margin: 0;
+  font-size: var(--size-3);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.gadm-notice-hint {
+  font-size: var(--size-2);
+  color: var(--dim);
+}
+
 .gadm-card-title {
   margin: 0;
   font-size: var(--size-4);
@@ -343,6 +469,14 @@
   .gadm-actions {
     display: grid;
     grid-template-columns: 1fr;
+  }
+
+  .gadm-actions-pair {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .gadm-actions-span {
+    grid-column: 1 / -1;
   }
 
   .gadm-actions .gk-btn,

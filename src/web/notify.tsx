@@ -364,16 +364,20 @@ export async function toggle(want: boolean, owner: boolean) {
 type ExpectedPush = { user: string; expires: number; revision: string }
 
 /** Read the existing subscription without repairing it, subscribing or asking for permission. */
-export async function existingPush(user: string) {
+export async function existingPush(user: string, active: () => boolean) {
   if (!state.on || state.busy || !state.endpoint || currentPerm() !== "granted") return
-  const endpoint = state.endpoint
+  const endpoint = state.endpoint, seq = saveSeq
   const reg = await bounded(navigator.serviceWorker.getRegistration())
   if (!reg || (await bounded(reg.pushManager.getSubscription()))?.endpoint !== endpoint) return
   const res = await postJson("/push/status", { endpoint, readOnly: true, user })
   if (!res.ok) return
   const data = await res.json() as { subscribed: boolean; prefs?: PushPrefs }
-  if (!data.subscribed || !data.prefs || state.endpoint !== endpoint || !state.on || state.busy ||
+  if (!active() || seq !== saveSeq || !data.subscribed || !data.prefs || state.endpoint !== endpoint || !state.on || state.busy ||
     currentPerm() !== "granted" || JSON.stringify(state.prefs) !== JSON.stringify(state.savedPrefs)) return
+  // A verified read also reconciles a missing save response. Do not publish
+  // anything from an old account, a retired socket or over a manual edit.
+  if (JSON.stringify(state.savedPrefs) !== JSON.stringify(data.prefs))
+    set({ prefs: data.prefs, savedPrefs: data.prefs, error: "" })
   return data.prefs
 }
 
@@ -381,13 +385,15 @@ export async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean, exp
   if (!state.on || !state.endpoint) return { ok: false, why: "Notifications are off on this device." }
   const endpoint = state.endpoint
   const seq = ++saveSeq
-  set({ prefs: { ...state.prefs, ...patch }, error: "" })
+  if (!expected) set({ prefs: { ...state.prefs, ...patch }, error: "" })
   try {
     const res = await postJson("/push/prefs", { endpoint, prefs: patch, ...(expected ? { expected } : { tz: timeZone() }) })
+    // The device handler publishes only the independent /status readback.
+    if (expected) return res.ok && seq === saveSeq && state.endpoint === endpoint
+      ? { ok: true } : { ok: false, why: "Check Notifications again." }
     if (!res.ok) {
       const msg = await readError(res, "Could not save that change.")
-      if (seq === saveSeq && expected) set({ prefs: state.savedPrefs })
-      else if (seq === saveSeq) await restoreSaved(endpoint, "", owner)
+      if (seq === saveSeq) await restoreSaved(endpoint, "", owner)
       return { ok: false, why: msg }
     }
     const data = await res.json() as { prefs?: Partial<PushPrefs> }
@@ -399,7 +405,7 @@ export async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean, exp
     set({ prefs: nextPrefs, savedPrefs: nextPrefs, error: "" })
     return { ok: true }
   } catch {
-    if (seq === saveSeq) set({ prefs: state.savedPrefs })
+    if (!expected && seq === saveSeq) set({ prefs: state.savedPrefs })
     return { ok: false, why: "No connection.", offline: true }
   }
 }

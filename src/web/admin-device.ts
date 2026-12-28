@@ -9,16 +9,17 @@ import { existingPush, updatePrefs } from "./notify.tsx"
 const used = new Map<string, number>()
 
 /** Called only on the private socket. Never forward a storage record, endpoint or error. */
-export async function handleAdminDevice(input: unknown): Promise<DeviceReply | undefined> {
+export async function handleAdminDevice(input: unknown, connected = () => true, actorId?: string): Promise<DeviceReply | undefined> {
   if (!deviceRequest(input)) return
   const { operation, challenge, field, expires, expectedRevision } = input
   const envelope = { operation, challenge, field, expires, expectedRevision }
   const unavailable: DeviceReply = { ...envelope, kind: "unavailable", value: null }
   const { me, hellos } = liveSnapshot()
-  if (!me || !me.id || (field === "called" && isOwner(me))) return unavailable
+  if (!me || !me.id || (actorId !== undefined && me.id !== actorId) || (field === "called" && isOwner(me))) return unavailable
   const active = () => {
     const s = liveSnapshot()
-    return s.state === "open" && s.hellos === hellos && s.me?.id === me.id && s.me.role === me.role && Date.now() < expires
+    return connected() && (typeof navigator === "undefined" || navigator.onLine !== false) &&
+      s.state === "open" && s.hellos === hellos && s.me?.id === me.id && s.me.role === me.role && Date.now() < expires
   }
   for (const [key, until] of used) if (until <= Date.now()) used.delete(key)
   if (!active() || used.has(challenge)) return
@@ -31,14 +32,14 @@ export async function handleAdminDevice(input: unknown): Promise<DeviceReply | u
   try {
     let value: unknown
     if (pushField(field)) {
-      const prefs = await existingPush(me.id)
+      const prefs = await existingPush(me.id, active)
       if (!prefs || ((field === "from" || field === "to") && !prefs.quiet) || !matches(input, prefs[field])) return unavailable
       if (input.kind === "apply" && prefs[field] !== input.value) {
         const saved = await updatePrefs({ [field]: input.value }, isOwner(me), {
           user: me.id, expires, revision: JSON.stringify(prefs),
         })
-        if (!saved.ok) return unavailable
-        value = (await existingPush(me.id))?.[field]
+        if (!saved.ok || !active()) return unavailable
+        value = (await existingPush(me.id, active))?.[field]
       } else value = prefs[field]
     } else if (field === "speed") {
       const { setPlaybackSpeed, SPEED_STORAGE_KEY } = await import("./voice-message.tsx")
@@ -51,14 +52,15 @@ export async function handleAdminDevice(input: unknown): Promise<DeviceReply | u
       const before = read()
       if (!matches(input, before[field])) return unavailable
       if (input.kind === "apply" && before[field] !== input.value &&
-        !saveDevice({ ...before, [field]: input.value })) return unavailable
+        !saveDevice({ ...before, [field]: input.value }, true)) return unavailable
       value = read()[field]
     } else {
       const read = () => readEffects(localStorage.getItem("effects"))
       const before = read()
       if ((field === "volume" && !before.sound) || (field === "anyway" && !deviceAsksLess()) ||
         !matches(input, before[field])) return unavailable
-      if (input.kind === "apply" && before[field] !== input.value) savePrefs({ ...before, [field]: input.value })
+      if (input.kind === "apply" && before[field] !== input.value &&
+        !savePrefs({ ...before, [field]: input.value }, true)) return unavailable
       value = read()[field]
     }
     if (!active() || !deviceValue(field, value) || (input.kind === "apply" && value !== input.value)) return unavailable

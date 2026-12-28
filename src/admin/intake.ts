@@ -18,6 +18,7 @@ type Request = {
   audience: "shared" | "private"
   expires: number
 }
+const originals = new WeakMap<Message, string>()
 const pending = new WeakMap<Message, Request>()
 const accepted = new WeakMap<Run, Request & { notes: Message[]; reading: string[] }>()
 
@@ -31,6 +32,7 @@ export function captureAdminNote(socket: unknown, me: Me, note: Message, text: s
   const device = adminDevice(socket, me)
   const p = get("project", note.project), role = projectRole(me, note.project)
   if (!device || !p || p.archived || !role || !validSource(p, note)) return
+  originals.set(note, text)
   pending.set(note, {
     me: { ...me }, socket: new WeakRef(socket), device, project: p.id, quest: note.re?.quest,
     role, revision: p.peopleRev ?? 0, audience: p.members?.length ? "shared" : "private",
@@ -58,3 +60,8 @@ export function takeAdminTurn(run: Run) {
   accepted.delete(run)
   return request
 }
+
+// A poll may learn a new thread URL while the answer is pending. Defer that
+// cosmetic update until completion instead of replacing a bound Run object.
+export const awaitingAdminTurn = (run: Run) => accepted.has(run)
+export const originalAdminText = (note: Message) => originals.get(note)

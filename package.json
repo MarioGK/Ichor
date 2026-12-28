@@ -13,8 +13,10 @@
     "ship": "bun deploy/ship.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@pierre/diffs": "1.7.3",
     "@terrascale/sdk": "./vendor/terrascale-sdk-847dd9fb29210f93.tgz",
+    "ajv": "8.21.0",
     "fast-xml-parser": "^5.12.2",
     "fflate": "^0.8.4",
     "file-type": "^22.4.0",
