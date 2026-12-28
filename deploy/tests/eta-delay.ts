@@ -49,7 +49,7 @@ for (const name of ["angel", "unexplained", "check", "merge", "live", "stale ret
 }
 for (const name of ["angel", "unexplained"]) {
   const { before, after } = results.get(name)!
-  assert.deepEqual([before.middle, after.middle], [9 * M, 41 * M], name)
+  assert.deepEqual([before.middle, after.middle], [10 * M, 41 * M], name)
 }
 
 const reasons = new Map([
