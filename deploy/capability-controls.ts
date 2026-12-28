@@ -3692,7 +3692,7 @@ export const controls: Record<string, readonly [string, string]> = {
   "quest.diff.task": ["web/changes/header.tsx", "ChangesHeader/select.onChange"],
   "quest.diff.commit": ["web/changes/header.tsx", "ChangesHeader/select.onChange"],
   "quest.agents": ["main.ts", "server/route:/agents"],
-  "quest.proof": ["web/game/quest/tabs.tsx", "ProofOverview.onMark,onQuest"],
+  "quest.proof": ["web/game/quest/tabs.tsx", "ProofOverview.onMark,onQuest:"],
   "quest.shots": ["web/game/golive.tsx", "GoLiveCard/Tabs.onChange:"],
   "quest.release": ["web/game/golive.tsx", "onMove(m)"],
   "quest.try": ["web/game/fight.tsx", "tryTarget.url"],
