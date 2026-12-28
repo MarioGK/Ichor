@@ -99,6 +99,19 @@ export function sites(file: string, source: string): string[] {
       found.push((parent?.name?.getText(tree) ?? scope) + "/" + n.expression.text)
     }
     if (inputs[file]) {
+      // These orders parse the entire request instead of reading x.field.
+      if (((file === "orders/inbox-snooze.ts" && scope === "request") ||
+          (file === "orders/watch.ts" && scope === "watchServers")) &&
+          ts.isVariableDeclaration(n) && n.initializer && ts.isCallExpression(n.initializer) &&
+          compact(n.initializer.expression) === "strictObject") {
+        const shape = n.initializer.arguments[0]
+        if (!shape || !ts.isObjectLiteralExpression(shape)) throw Error("unresolved request shape " + file)
+        for (const field of shape.properties) {
+          if (!ts.isPropertyAssignment(field) || !ts.isIdentifier(field.name)) throw Error("unresolved order field " + file)
+          wire.add(field.name.text)
+          record("input:" + compact(field))
+        }
+      }
       if (ts.isPropertyAccessExpression(n) && compact(n.expression) === "x") wire.add(n.name.text)
       if (ts.isElementAccessExpression(n) && compact(n.expression) === "x") {
         if (!ts.isStringLiteralLike(n.argumentExpression)) throw Error("unresolved order field " + file + " " + compact(n))
@@ -119,7 +132,9 @@ export function sites(file: string, source: string): string[] {
       const first = n.arguments[0]
       // These callbacks receive an already identified retry payload, not an order name.
       // Bind both the intercept and its final transport calls to the reviewed receiver and arguments.
-      if (file === "web/live.ts" && (["retryPreviewIntercept.order", "retryPreviewIntercept.change"].includes(compact(n.expression))
+      const replay = file === "web/game/retry-preview-host.tsx" && scope === "takeQueuedRetryCalls" &&
+        ["handler.order(call.raw)", "handler.change(call.raw, call.ms)"].includes(compact(n))
+      if (replay || file === "web/live.ts" && (["retryPreviewIntercept.order", "retryPreviewIntercept.change"].includes(compact(n.expression))
         || name === "sendOrder" || name === "sendChange")) {
         record("call:" + compact(n))
       } else if (first && live.has(name) && !["web/composer.tsx", "web/voice-upload.ts", "web/saying.ts", "web/game/takeback.tsx"].includes(file)) {

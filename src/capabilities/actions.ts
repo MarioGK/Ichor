@@ -348,6 +348,7 @@ export const entries: Entry[] = [
   nav("nav.trophies", "Trophies", "Inspect workspace achievements.", "#w/:workspace/trophies"),
   nav("nav.history", "History", "Find completed and stopped work and workspace notes.", "#w/:workspace/history"),
   nav("nav.quest", "Open quest", "Read the wish, progress, next step and delivery estimate.", detail, "quest"),
+  nav("nav.agents", "Agents overview", "Filter agent activity by workspace, model, role, server and status.", "#menu/agents", "global", "owner"),
   nav("nav.agent", "Agent thread", "Inspect a specific worker conversation.", detail + "/agent/:thread", "quest", "owner"),
   nav("nav.god", "God turn", "Read the selected God thread.", "#w/:workspace/god/:turn", "workspace", "owner"),
   nav("nav.inbox", "Inbox", "Review questions and decisions within your authority.", "#inbox", "global", "projectOwner"),
@@ -388,6 +389,7 @@ const ui = (id: string, reason: string): Exclusion => ({ source: control(id), ki
 export const exclusions: Exclusion[] = [
   { source: order("typing"), kind: "internal", reason: "Transient presence reflects real composer activity." },
   { source: order("feast"), kind: "internal", reason: "The effects renderer acknowledges deliveries already celebrated on screen." },
+  ui("quest.releaseGoal", "Choose the release metric on the open quest. An attached goal cannot be replaced there."),
   ui("quest.retry.confirm", "Only the viewer can confirm Try again against the exact quest and task state shown in the open preview."),
   ui("quest.retry.cancel", "Cancel dismisses the active retry request on this device without restarting work."),
   ui("quest.deadline.edit", "Only the owner’s active editor holds the unsaved local time and zone."),
