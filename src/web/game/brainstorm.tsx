@@ -12,6 +12,7 @@ import { Icon, short } from "../ui.tsx"
 import { useVoice } from "../voice/take.ts"
 import { BeingArt } from "./art.tsx"
 import { AnswerHistory, PlanQuestion, PlanReview, ProjectPicker, type PlanComparison } from "./brainstorm-parts.tsx"
+import { ResumePlan } from "./brainstorm-resume.tsx"
 import { Button, Field, Sheet, Tag } from "./kit.tsx"
 import {
   clearTemplateDraft,
@@ -28,13 +29,14 @@ import css from "./brainstorm.css" with { type: "text" }
 type Props = {
   me: User
   project?: string
+  resumeId?: string
   template?: PlanTemplate
   templateKey?: string
   freshTemplate?: PlanTemplate
   onUseFresh?: () => void
   close: () => void
 }
-type Request = Exclude<PlanRequest, { action: "list" | "reviewed" }>
+type Request = Exclude<PlanRequest, { action: "resume" | "list" | "reviewed" }>
 type AckFailure = { key: string; id: string; version: number; message: string; stale: boolean }
 const problem = (error: unknown) => error instanceof Error ? error.message : "Reopen the draft and try again."
 const isStaleError = (message: string) => /draft changed|reviewed plan changed|release rules changed|evidence changed/i.test(message)
@@ -49,7 +51,14 @@ function remember(key: string, value?: string) {
   try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key) } catch {}
 }
 
-export function Brainstorm({ me, project, template, templateKey, freshTemplate, onUseFresh, close }: Props) {
+export function Brainstorm(props: Props) {
+  if (props.resumeId === undefined) return <Conversation {...props} />
+  return <ResumePlan {...props} resumeId={props.resumeId}>
+    {saved => <Conversation {...props} saved={saved} />}
+  </ResumePlan>
+}
+
+function Conversation({ me, project, template, templateKey, freshTemplate, onUseFresh, close, saved }: Props & { saved?: PlanDraft }) {
   const owner = me.role === "owner"
   const isTemplate = !!template
   const { all, connected, hello } = useLiveSlice(s => ({ all: s.project, connected: s.state === "open", hello: s.hellos }))
@@ -57,15 +66,14 @@ export function Brainstorm({ me, project, template, templateKey, freshTemplate, 
   const names = new Map(projects.map(p => [p.id, p.name]))
   const storage = (key: string) => JSON.stringify(["plan", me.id, key])
   const origin = storage("new " + (project ?? ""))
-  const [newId] = useState(() => template?.id ?? (remembered(origin) || makeId()))
+  const [newId] = useState(() => saved?.id ?? template?.id ?? (remembered(origin) || makeId()))
   const recoveryKey = template ? (templateKey ?? templateIdRecoveryKey(me.id, project, template.id)) : undefined
-  const [plan, setPlan] = useState<PlanDraft>()
+  const [plan, setPlan] = useState<PlanDraft | undefined>(saved)
   const [recent, setRecent] = useState<PlanDraft[]>([])
   const [selected, setSelected] = useState<string[]>(() => {
-    if (!isTemplate) {
-      const saved = owner && remembered(storage("scope " + newId))
-      if (saved) return saved.split(",")
-    }
+    if (saved) return saved.projects
+    const scope = !isTemplate && owner && remembered(storage("scope " + newId))
+    if (scope) return scope.split(",")
     return project ? [project] : projects.length === 1 ? [projects[0]!.id] : []
   })
   const [beforeEdit, setBeforeEdit] = useState<string[]>()
@@ -78,7 +86,11 @@ export function Brainstorm({ me, project, template, templateKey, freshTemplate, 
   const [pageVisible, setPageVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden")
   const lock = useRef(false)
   const seededIdRef = useRef<string | undefined>(undefined)
-  const mounted = useRef(true)
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const planRef = useRef<PlanDraft | undefined>(plan)
   planRef.current = plan
   const ackInFlight = useRef(false)
@@ -126,11 +138,9 @@ export function Brainstorm({ me, project, template, templateKey, freshTemplate, 
   const resume = !plan && recent.find(d => d.id === newId)
 
   useEffect(() => {
-    mounted.current = true
     const onVisibility = () => setPageVisible(document.visibilityState !== "hidden")
     document.addEventListener("visibilitychange", onVisibility)
     return () => {
-      mounted.current = false
       document.removeEventListener("visibilitychange", onVisibility)
     }
   }, [])
@@ -143,6 +153,7 @@ export function Brainstorm({ me, project, template, templateKey, freshTemplate, 
   }
 
   useLayoutEffect(() => {
+    if (saved) return
     if (isTemplate) {
       if (!plan && recoveryKey && template && seededIdRef.current !== template.id) {
         seededIdRef.current = template.id
@@ -158,7 +169,7 @@ export function Brainstorm({ me, project, template, templateKey, freshTemplate, 
     }
     remember(origin, newId)
     if (project) copyPlanInput("plan " + newId, project)
-  }, [isTemplate, plan, recoveryKey, template, project, newId, origin])
+  }, [isTemplate, plan, recoveryKey, template, project, newId, origin, saved])
 
   useEffect(() => {
     if (isTemplate) return
@@ -172,13 +183,13 @@ export function Brainstorm({ me, project, template, templateKey, freshTemplate, 
 
   useEffect(() => {
     let gone = false
-    if (connected) void planRequest({ action: "list" }).then(plans => {
+    if (connected && !saved && !isTemplate) void planRequest({ action: "list" }).then(plans => {
       if (!gone && mounted.current && useLiveStore.getState().me?.id === me.id) setRecent(plans)
     }, reason => {
       if (!gone && mounted.current && useLiveStore.getState().me?.id === me.id) setError(problem(reason))
     })
     return () => { gone = true }
-  }, [connected, hello, me.id])
+  }, [connected, hello, me.id, saved, isTemplate])
 
   function receive(next: PlanDraft, opts?: { preserveChoices?: boolean }) {
     const samePlan = planRef.current?.id === next.id

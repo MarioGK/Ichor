@@ -5,8 +5,8 @@ import { planning } from "../planning.ts"
 import { questTemplate } from "../quest-template.ts"
 
 function request(x: Record<string, unknown>): PlanRequest {
-  const action = parse(vOne(["list", "get", "send", "reviewed", "start", "retry"]), x.action)
-  if (action === "list") return { action }
+  const action = parse(vOne(["resume", "list", "get", "send", "reviewed", "start", "retry"]), x.action)
+  if (action === "list" || action === "resume") return { action }
   const key = msgId(x.id)
   if (action === "get") return { action, id: key }
   const version = parse(vInt(0, Number.MAX_SAFE_INTEGER), x.version)
