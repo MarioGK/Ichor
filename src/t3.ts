@@ -1,4 +1,5 @@
 /** Threads of T3 Code, on any server, over its own command line. */
+import { noteRepairRead } from "./repair-evidence.ts"
 import { AudioUnavailable } from "./transcript-unavailable.ts"
 import { requireAudioFormat } from "./required-audio.ts"
 import { pickScheduleModel, supportedRoutineModel } from "./schedule-model.ts"
@@ -364,6 +365,7 @@ export type ThreadShown = {
 /** Ownership needs a fresh, strict show, never the cached worker feed. */
 export async function writerDetails(s: Server, id: string, observe = false) {
   const d = await show(s, id, 1, 20_000, "writer", observe)
+  if (!("thread" in d)) noteRepairRead(d)
   if ("thread" in d && d.thread.threadId === id && Array.isArray(d.messages)) return d
 }
 
