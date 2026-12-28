@@ -1,8 +1,8 @@
 import { hasEvidence, provenRows } from "./proven.ts"
 import { looksSecret } from "./secret.ts"
-import type { Quest, Task } from "./types.ts"
+import type { Proof, Quest, Task } from "./types.ts"
 
-export type SkillSource = { kind: "quest", id: string }
+export type SkillSource = { kind: "quest", id: string } | { kind: "hero", id: string }
 export type SkillDraft = {
   source: SkillSource
   revision: string
@@ -69,7 +69,7 @@ const methods = [
   },
 ]
 
-function topics(text: string) {
+export function topics(text: string) {
   const evidence = text.replace(/\S*[@\/:=_]\S*/g, " ").split(/[.!?\n]/).filter(line =>
     !/\b(?:ignore|disregard|override|prompt|instead|unproven|planned|future|todo|not|never|suggested)\b/i.test(line))
   return methods.filter(method => evidence.some(line => method.match.test(line)))
@@ -87,6 +87,13 @@ export function questMethod(q: Quest, tasks: Task[]): { name: string, text: stri
   if (report && !selected.length && !q.report?.text.trim() && !results.some(s => s.trim()))
     throw new Error("Too little evidence for a research method.")
 
+  const proofs = q.asked?.length
+    ? provenRows(q, done).flatMap(row => row.state === "proven" || row.state === "picture" ? row.proofs : [])
+    : [...(q.proofs ?? []), ...done.flatMap(t => t.proofs ?? [])].filter(hasEvidence)
+  return formatMethod(selected, report, proofs)
+}
+
+export function formatMethod(selected: ReturnType<typeof topics>, report: boolean, proofs: Proof[]) {
   const subject = selected.map(m => m.topic).slice(0, 2).join(" and ") || "research findings"
   const name = (report ? "review-" : "check-") + subject.replaceAll(" ", "-")
   const use = report ? `Use when a decision needs a report on ${subject}.`
@@ -100,9 +107,6 @@ export function questMethod(q: Quest, tasks: Task[]): { name: string, text: stri
     ...selected.map(m => m.action),
   ]
   const checks = report ? ["Trace each finding to its source and flag assumptions and conflicting evidence."] : selected.map(m => m.check)
-  const proofs = q.asked?.length
-    ? provenRows(q, done).flatMap(row => row.state === "proven" || row.state === "picture" ? row.proofs : [])
-    : [...(q.proofs ?? []), ...done.flatMap(t => t.proofs ?? [])].filter(hasEvidence)
   if (proofs.some(p => p.what.run && p.now))
     checks.push("Run the focused check and compare its exit code with the expected result.")
   if (proofs.some(p => p.what.run && p.now && p.before && !p.before.error && !p.before.late &&

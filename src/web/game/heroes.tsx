@@ -5,7 +5,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { levelOf, memoryRoom } from "../../level.ts"
 import { badge } from "../../status.ts"
-import type { Leader, Project, Quest, Task } from "../../types.ts"
+import type { Leader, Project, Quest, Task, User } from "../../types.ts"
 import { counts, type CountGroup } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
 import { order, useAllTasks, useLiveSlice, useOwner } from "../live.ts"
@@ -18,6 +18,7 @@ import {
   Button,
   Empty,
   formatSince,
+  Glyph,
   Meter,
   Plate,
   Sheet,
@@ -28,6 +29,7 @@ import {
   You,
   type Tone,
 } from "./kit.tsx"
+import { later } from "./later.tsx"
 import {
   BEING_IDS,
   beingSvg,
@@ -48,6 +50,7 @@ import { emptyScene } from "./sigil/world.ts"
 // First pack on initial render. Other packs load as needed or when opening the picker.
 registerBeingPack(PACK_P1)
 const CORE_BEINGS: readonly BeingSpec[] = PACK_P1.specs
+const SkillDraftEditor = later(async () => (await import("./skill-draft.tsx")).SkillDraftEditor, "div")
 
 // ==========================================================================
 // BEING SELECTION (saved avatar, owner-changeable)
@@ -324,6 +327,7 @@ export type LeadersViewProps = {
   chosen?: string
   jumpSeq?: number
   guest?: boolean
+  me?: User
   now?: number
   questHref?: (q: Quest) => string
   onRename?: (id: string, name: string) => unknown
@@ -343,6 +347,7 @@ export const LeadersView = memo(function LeadersView({
   chosen,
   jumpSeq = 0,
   guest,
+  me,
   now: overrideNow,
   questHref,
   onRename,
@@ -357,10 +362,13 @@ export const LeadersView = memo(function LeadersView({
   const theme = useSvgTheme()
   const [beingOverrides, setBeingOverrides] = useState<Record<string, string>>({})
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [skillDraftOpen, setSkillDraftOpen] = useState(false)
   const [allPickerBeings, setAllPickerBeings] = useState<readonly BeingSpec[]>(CORE_BEINGS)
   const [pickerGroup, setPickerGroup] = useState<"all" | "human" | "monster">("all")
   const [flashedId, setFlashedId] = useState<string | undefined>()
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const isTrying = Boolean(me && "trying" in me && (me as { trying?: unknown }).trying)
+  const canMakeSkill = !guest && !project.archived && me?.role === "owner" && !isTrying
 
   // Load all beings only when the owner opens the Change being sheet.
   useEffect(() => {
@@ -407,6 +415,15 @@ export const LeadersView = memo(function LeadersView({
   }, [chosen, records, activeRecords, archivedRecords])
 
   const [selectedId, setSelectedId] = useState<string>(defaultSelected)
+  const effectiveSelectedId =
+    records.find(r => r.leader.id === selectedId)?.leader.id ??
+    activeRecords[0]?.leader.id ??
+    archivedRecords[0]?.leader.id ??
+    ""
+
+  useEffect(() => {
+    setSkillDraftOpen(false)
+  }, [effectiveSelectedId, project.id, canMakeSkill])
 
   useEffect(() => {
     if (chosen && records.some(r => r.leader.id === chosen)) {
@@ -602,6 +619,9 @@ export const LeadersView = memo(function LeadersView({
           now={clockNow}
           flashed={flashedId === selected.leader.id}
           hrefOf={hrefOf}
+          canMakeSkill={canMakeSkill}
+          skillDraftOpen={skillDraftOpen}
+          onOpenSkillDraft={() => setSkillDraftOpen(true)}
           onOpenPicker={() => {
             feel("open")
             setPickerOpen(true)
@@ -692,6 +712,14 @@ export const LeadersView = memo(function LeadersView({
           ))
         })()}
       </Sheet>
+      {canMakeSkill && skillDraftOpen && (
+        <SkillDraftEditor
+          key={selected.leader.id}
+          source={{ kind: "hero", id: selected.leader.id }}
+          open={skillDraftOpen}
+          onClose={() => setSkillDraftOpen(false)}
+        />
+      )}
     </div>
   )
 })
@@ -706,6 +734,9 @@ function HeroStage({
   now,
   flashed,
   hrefOf,
+  canMakeSkill,
+  skillDraftOpen,
+  onOpenSkillDraft,
   onOpenPicker,
   onRename,
   onChangeField,
@@ -718,6 +749,9 @@ function HeroStage({
   now: number
   flashed: boolean
   hrefOf: (q: Quest) => string
+  canMakeSkill?: boolean
+  skillDraftOpen?: boolean
+  onOpenSkillDraft?: () => void
   onOpenPicker: () => void
   onRename?: (id: string, name: string) => unknown
   onChangeField?: (id: string, field: string) => unknown
@@ -827,6 +861,22 @@ function HeroStage({
                 <p className="gh-now-idle">{r.doingSentence}</p>
               )}
             </div>
+
+            {canMakeSkill && (
+              <div className="gh-hero-actions">
+                <Button
+                  kind="quiet"
+                  size="sm"
+                  data-make-skill=""
+                  icon={<Glyph name="file" size={14} />}
+                  aria-haspopup="dialog"
+                  aria-expanded={skillDraftOpen}
+                  onClick={onOpenSkillDraft}
+                >
+                  Make skill
+                </Button>
+              </div>
+            )}
 
             {/* Proven track record (real numbers, plain words, no frames) */}
             <dl className="gh-proof-list" aria-label="Real track record">
@@ -976,7 +1026,7 @@ function HeroStage({
 // ==========================================================================
 
 export function Leaders({ project, chosen }: { project: Project; chosen?: string }) {
-  const { leader, quest, guest } = useLiveSlice(s => ({ leader: s.leader, quest: s.quest, guest: s.me?.role === "guest" }))
+  const { leader, quest, guest, me } = useLiveSlice(s => ({ leader: s.leader, quest: s.quest, guest: s.me?.role === "guest", me: s.me }))
   const tasks = useAllTasks()
   const jumpSeq = useJumpSeq()
   return (
@@ -988,6 +1038,7 @@ export function Leaders({ project, chosen }: { project: Project; chosen?: string
       chosen={chosen}
       jumpSeq={jumpSeq}
       guest={guest}
+      me={me}
     />
   )
 }

@@ -8,7 +8,7 @@ import { change, useConnectionState, useLiveStore, useMe } from "../live.ts"
 import { Button, Field, Glyph, Plate, pushToast, Sheet, Skeleton, Tag } from "./kit.tsx"
 import css from "./skill-draft.css" with { type: "text" }
 
-export type SkillDraftSource = { kind: "quest"; id: string }
+export type SkillDraftSource = { kind: "quest"; id: string } | { kind: "hero"; id: string }
 export type SkillDraftStatus = "draft" | "accepting" | "accepted"
 export type SkillDraft = {
   source: SkillDraftSource
@@ -99,7 +99,8 @@ export function SkillDraftEditor({
   onClose: () => void
 }) {
   const me = useMe()
-  const ownerId = me?.role === "owner" ? me.id : ""
+  const isTrying = Boolean(me && "trying" in me && (me as { trying?: unknown }).trying)
+  const ownerId = me?.role === "owner" && !isTrying ? me.id : ""
   const connState = useConnectionState()
   const connected = connState === "open"
   const hellos = useLiveStore(s => s.hellos)
@@ -313,6 +314,7 @@ function SkillDraftSheet({
     })
 
     if (!activeRef.current || seq !== seqRef.current) return
+    if (sourceRef.current.kind !== reqSource.kind || sourceRef.current.id !== reqSource.id) return
     setBusy(undefined)
 
     if (!res.ok) {
@@ -358,6 +360,7 @@ function SkillDraftSheet({
     })
 
     if (!activeRef.current || seq !== seqRef.current) return
+    if (sourceRef.current.kind !== reqSource.kind || sourceRef.current.id !== reqSource.id) return
     setBusy(undefined)
 
     if (!res.ok) {
@@ -386,6 +389,7 @@ function SkillDraftSheet({
     })
 
     if (!activeRef.current || seq !== seqRef.current) return
+    if (sourceRef.current.kind !== reqSource.kind || sourceRef.current.id !== reqSource.id) return
     setBusy(undefined)
 
     if (!res.ok) {
@@ -439,20 +443,25 @@ function SkillDraftSheet({
     saved.name.trim() &&
     saved.text.trim(),
   )
-  const canCancel = Boolean(connected && !busy && !isAccepted && !isAccepting)
+  const canCancel = Boolean(connected && !busy && saved && !isAccepted && !isAccepting)
+  const returnOnly = !loading && !saved
 
   const previewName = saved && !isDirty ? saved.name : draftName
   const previewText = saved && !isDirty ? saved.text : draftText
-  const statusTone = isAccepted ? "done" : isAccepting ? "wait" : conflict || isDirty ? "you" : "calm"
-  const statusLabel = isAccepted
-    ? "Accepted & shared"
-    : isAccepting
-      ? "Checking acceptance"
-      : conflict
-        ? "Revision changed"
-        : isDirty
-          ? "Unsaved changes"
-          : "Private draft"
+  const statusTone = returnOnly
+    ? error ? "bad" : "wait"
+    : isAccepted ? "done" : isAccepting ? "wait" : conflict || isDirty ? "you" : "calm"
+  const statusLabel = returnOnly
+    ? error ? "Cannot make skill" : "Offline"
+    : isAccepted
+      ? "Accepted & shared"
+      : isAccepting
+        ? "Checking acceptance"
+        : conflict
+          ? "Revision changed"
+          : isDirty
+            ? "Unsaved changes"
+            : "Private draft"
 
   return (
     <>
@@ -481,13 +490,18 @@ function SkillDraftSheet({
                   Done
                 </Button>
               )}
+              {returnOnly && (
+                <Button kind="main" onClick={onClose}>
+                  {source.kind === "hero" ? "Back to Hero" : "Close"}
+                </Button>
+              )}
             </div>
             {canEdit && (
               <Button kind="quiet" disabled={!canSave} loading={busy === "save"} onClick={() => void handleSave()}>
                 Save draft
               </Button>
             )}
-            {!isAccepted && (
+            {!isAccepted && !returnOnly && (
               <Button
                 kind="you"
                 disabled={!canAccept}
@@ -500,7 +514,7 @@ function SkillDraftSheet({
           </div>
         }
       >
-        <div className="sd-body" data-skill-draft="" data-status={saved?.status ?? "loading"} data-dirty={isDirty || undefined}>
+        <div className="sd-body" data-skill-draft="" data-status={saved?.status ?? (loading ? "loading" : "error")} data-dirty={isDirty || undefined}>
           <div className="sd-meta">
             <Tag tone={statusTone} size="sm" shape={isAccepted ? "check" : "dot"}>
               {statusLabel}
@@ -540,7 +554,7 @@ function SkillDraftSheet({
 
           {loading && !saved ? (
             <Skeleton lines={6} />
-          ) : (
+          ) : saved ? (
             <>
               <Field
                 label="Skill name"
@@ -601,7 +615,7 @@ function SkillDraftSheet({
                 </p>
               )}
             </>
-          )}
+          ) : null}
         </div>
       </Sheet>
     </>
