@@ -62,9 +62,49 @@
   width: min(100%, 28rem);
 }
 
+/* Share the existing identity space. The tile still opens workspace details.
+ * Keep the model and the remaining header actions in their original order. */
+.gchat-head-actions:has([data-god-caption="folded"]) { display: contents }
+.gchat-head:has([data-god-caption="folded"]) .gchat-back { order: -3 }
+.gchat-head:has([data-god-caption="folded"]) .gchat-head-id {
+  order: -2;
+  flex: 0 0 var(--tap);
+  justify-content: center;
+}
+.gchat-head:has([data-god-caption="folded"]) .gchat-head-who { display: none }
+.gchat-head:has([data-god-caption="folded"]) .mp-head-models:not([data-multiple]) {
+  flex-shrink: 1;
+  max-width: min(22%, 20rem);
+}
+.god-cap-slot:has([data-god-caption="folded"]) {
+  position: static;
+  order: -1;
+  flex: 1 0 calc(2 * var(--tap));
+  min-width: 0;
+  width: auto;
+  justify-content: flex-start;
+}
 .god-cap-slot > [data-effect-caption][data-god-caption="folded"] {
-  max-width: min(100%, 24rem);
-  background: var(--plate);
+  width: 100%;
+  max-width: 24rem;
+  height: var(--tap);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  transform-origin: top left;
+  transition: none;
+}
+[data-god-caption="folded"] .god-cap-toggle { padding: 0 }
+.god-cap-workspace {
+  font: 700 var(--size-4)/1.2 var(--pixel);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.god-cap-slot > [data-god-caption="folded"] [data-effect-state] {
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .god-cap-slot > [data-effect-caption][data-tone="bad"],
@@ -94,7 +134,7 @@
   --accent-border: var(--calm-border);
 }
 
-.god-cap-slot > [data-effect-caption]:not([data-still]) {
+.god-cap-slot > [data-god-caption="card"]:not([data-still]) {
   animation: god-cap-settle var(--move) both;
 }
 
@@ -105,7 +145,7 @@
 @keyframes god-cap-settle {
   from {
     opacity: 0;
-    transform: translateY(-6px);
+    transform: translateY(-4px);
   }
   to {
     opacity: 1;
@@ -114,14 +154,8 @@
 }
 
 @keyframes god-cap-fold {
-  from {
-    opacity: 0.72;
-    transform: translateY(-4px) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+  from { transform: var(--god-cap-from, none); }
+  to { transform: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -192,6 +226,7 @@
 
 [data-god-caption="folded"] .god-cap-meta {
   flex-wrap: nowrap;
+  gap: var(--space-half);
 }
 
 .god-cap-slot > [data-effect-caption] [data-effect-state] {
@@ -238,12 +273,6 @@
   color: var(--text-2);
   white-space: normal;
   overflow-wrap: anywhere;
-}
-
-.god-cap-chev {
-  flex: none;
-  color: var(--dim);
-  margin-inline-start: var(--space-half);
 }
 
 /* Dismiss button (native sibling button, 44px minimum target). */

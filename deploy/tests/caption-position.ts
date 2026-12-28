@@ -15,7 +15,7 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { fakeLive, god, leader, quest } from "../fake-live.ts"
+import { fakeLive, god, leader, quest, type Docs } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { findWebKit, WebKitBrowser, type PageHandle } from "../phone.ts"
 
@@ -246,7 +246,7 @@ type ActionInfo = {
   text: string
 }
 
-async function seedChat(driver: Driver, width: number, height: number, extraDocs: Record<string, object[]> = {}) {
+async function seedChat(driver: Driver, width: number, height: number, extraDocs: Docs = {}) {
   const live = await fakeLive({
     project: [god("Lantern"), ...(extraDocs.project ?? [])],
     leader: [leader("Liv", "Lantern", { avatar: 3 }), ...(extraDocs.leader ?? [])],
@@ -283,13 +283,15 @@ function assertActionable(action: ActionInfo, ctx: string) {
   }
 }
 
-async function verifyHitTests(driver: Driver, ctx: string) {
-  const hit = await driver.eval<{ toggleOk: boolean; dismissOk: boolean; belowHead: boolean; inBounds: boolean; noSideScroll: boolean }>(`(() => {
+const COUNTDOWN_WIDTH = 'document.querySelector("[data-god-caption-countdown]")?.getBoundingClientRect().width ?? 0'
+
+async function verifyHitTests(driver: Driver, ctx: string, folded = false) {
+  const hit = await driver.eval<{ toggleOk: boolean; dismissOk: boolean; placed: boolean; clear: boolean; inBounds: boolean; noSideScroll: boolean }>(`(() => {
     const el = document.querySelector("[data-effect-caption]")
     const head = document.querySelector(".gchat-head")
     const toggle = el?.querySelector("[data-god-caption-toggle]")
     const dismiss = el?.querySelector("[data-god-caption-dismiss]")
-    if (!el || !head || !toggle || !dismiss) return { toggleOk: false, dismissOk: false, belowHead: false, inBounds: false, noSideScroll: false }
+    if (!el || !head || !toggle || !dismiss) return { toggleOk: false, dismissOk: false, placed: false, clear: false, inBounds: false, noSideScroll: false }
     const er = el.getBoundingClientRect()
     const hr = head.getBoundingClientRect()
     const tr = toggle.getBoundingClientRect()
@@ -299,14 +301,22 @@ async function verifyHitTests(driver: Driver, ctx: string) {
     return {
       toggleOk: !!th && (th === toggle || toggle.contains(th)),
       dismissOk: !!dh && (dh === dismiss || dismiss.contains(dh)),
-      belowHead: er.top >= hr.bottom - 1,
+      placed: ${folded}
+        ? head.contains(el) && er.top >= hr.top && er.bottom <= hr.bottom && er.left >= hr.left && er.right <= hr.right
+        : er.top >= hr.bottom - 1,
+      clear: [...document.querySelectorAll(".gchat-needs-bar, .gchat .say, .gchat textarea, .gchat input, .gchat-head button, .gchat .chat button")].every(control => {
+        if (el.contains(control)) return true
+        const r = control.getBoundingClientRect()
+        return !r.width || !r.height || r.right <= er.left || r.left >= er.right || r.bottom <= er.top || r.top >= er.bottom
+      }),
       inBounds: er.left >= 0 && er.right <= innerWidth + 1 && er.bottom <= innerHeight + 1,
       noSideScroll: document.documentElement.scrollWidth <= innerWidth + 1,
     }
   })()`)
   assert.ok(hit.toggleOk, `${ctx}: toggle button is covered or not hittable`)
   assert.ok(hit.dismissOk, `${ctx}: dismiss button is covered or not hittable`)
-  assert.ok(hit.belowHead, `${ctx}: caption overlaps .gchat-head`)
+  assert.ok(hit.placed, `${ctx}: expected caption ${folded ? "inside" : "below"} .gchat-head`)
+  assert.ok(hit.clear, `${ctx}: caption covers another control`)
   assert.ok(hit.inBounds, `${ctx}: caption extends outside viewport`)
   assert.ok(hit.noSideScroll, `${ctx}: page scrolls sideways`)
 }
@@ -315,6 +325,13 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
   const tag = `${driver.engine} ${width}px`
   const live = await seedChat(driver, width, 844)
   try {
+    if (extended && CAPTURE !== "before") {
+      await driver.eval(`(() => {
+        const message = document.querySelector('[data-msg="m1"] .gchat-msg-text')
+        const text = document.createTreeWalker(message, NodeFilter.SHOW_TEXT).nextNode()
+        getSelection().setBaseAndExtent(text, 0, text, 7)
+      })()`)
+    }
     const before = await driver.eval(LAYOUT_EXPR)
     live.change("quest", "q63", { state: "working", findings: [{ n: 1, open: true, weight: "must", text: "Repair" }] })
     await driver.waitFor('document.querySelector("[data-effect-caption]")?.textContent.includes("#63")', `${tag} caption #63`)
@@ -325,12 +342,14 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
     if (SHOTS_DIR) await driver.shot(shotPath(width, driver.engine))
     console.log(tag, "before", JSON.stringify(before), "during", JSON.stringify(during), "mode", action.mode)
 
-    // Fail specifically for missing actionable target before later assertions.
+    // Collect every original frame before reporting the missing target.
+    if (CAPTURE === "before") return { action, tag }
     assertActionable(action, tag)
 
+    if (extended) assert.equal(await driver.eval("getSelection().toString()"), "Lantern", `${tag}: message selection lost`)
     assert.deepEqual(during, before, `${tag}: layout shifted when caption appeared`)
     assert.equal(action.quest, "q63", `${tag}: wrong data-quest`)
-    assert.ok(action.moment, `${tag}: missing data-moment`)
+    assert.equal(action.moment, "back", `${tag}: expected the Angel return`)
     assert.equal(action.mode, "card", `${tag}: expected initial card mode`)
     assert.ok(action.state.length > 0, `${tag}: missing readable [data-effect-state]`)
     assert.ok(action.hasCountdown, `${tag}: missing [data-god-caption-countdown] in card mode`)
@@ -338,30 +357,29 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
     assert.ok(action.dismissH >= 43.5 && action.dismissW >= 43.5, `${tag}: dismiss tap target < 44px (${action.dismissW}x${action.dismissH})`)
     await verifyHitTests(driver, `${tag} card`)
 
+    const checkFold = extended || width === 390 || CAPTURE === "after"
+    if (checkFold) {
+      const p1 = await driver.eval<number>(COUNTDOWN_WIDTH)
+      await Bun.sleep(900)
+      const p2 = await driver.eval<number>(COUNTDOWN_WIDTH)
+      console.log(tag, "Angel return countdown px", p1, "->", p2)
+      assert.ok(p2 > 0 && p2 < p1, `${tag}: countdown did not advance (${p1} -> ${p2})`)
+    }
+
     // Tap to expand full details.
     await driver.tap("[data-god-caption-toggle]")
     await driver.waitFor('document.querySelector("[data-effect-caption]")?.getAttribute("data-god-caption") === "details"', `${tag} details expanded`)
     const details = await driver.eval<ActionInfo>(ACTION_EXPR)
     assert.ok(details.text.includes("#63") && details.text.includes("Restore skill synchronization on Agent 37 workers"), `${tag}: details missing full title`)
+    assert.ok(details.text.includes("Angel found a problem"), `${tag}: missing finding on return`)
     assert.ok(details.text.includes("Liv"), `${tag}: details missing leader name`)
     if (SHOTS_DIR && CAPTURE === "after") await driver.shot(shotPath(width, driver.engine, "details"))
     await verifyHitTests(driver, `${tag} details`)
     assert.deepEqual(await driver.eval(LAYOUT_EXPR), before, `${tag}: layout shifted in details`)
 
-    // Dismiss immediately from details.
-    await driver.tap("[data-god-caption-dismiss]")
-    await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} dismissed from details`)
-    assert.deepEqual(await driver.eval(LAYOUT_EXPR), before, `${tag}: layout shifted after dismiss`)
-
-    // Verify countdown progress and fold into header on 390px (short) or all widths (full).
-    if (extended || width === 390) {
-      live.change("quest", "q63", { state: "judging" })
-      await driver.waitFor('document.querySelector("[data-effect-caption]")?.getAttribute("data-god-caption") === "card"', `${tag} second caption card`)
-      const p1 = await driver.eval<number>('Number(document.querySelector("[data-god-caption-countdown]")?.getAttribute("data-progress") ?? 1)')
-      await Bun.sleep(900)
-      const p2 = await driver.eval<number>('Number(document.querySelector("[data-god-caption-countdown]")?.getAttribute("data-progress") ?? 1)')
-      assert.ok(p2 < p1, `${tag}: countdown did not advance (${p1} -> ${p2})`)
-
+    if (checkFold) {
+      await driver.tap("[data-god-caption-toggle]")
+      await driver.waitFor('!!document.querySelector("[data-god-caption-countdown]")', `${tag} countdown resumed`)
       if (extended) {
         // Foreground pause freezes countdown.
         await driver.eval(`(() => {
@@ -370,10 +388,10 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
           document.dispatchEvent(new Event("visibilitychange"))
         })()`)
         await Bun.sleep(150)
-        const pausedStart = await driver.eval<number>('Number(document.querySelector("[data-god-caption-countdown]")?.getAttribute("data-progress") ?? -1)')
+        const pausedStart = await driver.eval<number>(COUNTDOWN_WIDTH)
         await Bun.sleep(700)
-        const pausedEnd = await driver.eval<number>('Number(document.querySelector("[data-god-caption-countdown]")?.getAttribute("data-progress") ?? -1)')
-        assert.ok(Math.abs(pausedEnd - pausedStart) <= 0.02, `${tag}: countdown moved while paused (${pausedStart} -> ${pausedEnd})`)
+        const pausedEnd = await driver.eval<number>(COUNTDOWN_WIDTH)
+        assert.ok(pausedStart > 0 && Math.abs(pausedEnd - pausedStart) <= 0.02, `${tag}: countdown moved while paused (${pausedStart} -> ${pausedEnd})`)
         await driver.eval(`(() => {
           Object.defineProperty(document, "hidden", { configurable: true, value: false })
           document.dispatchEvent(new Event("visibilitychange"))
@@ -383,24 +401,37 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
 
       // Wait for automatic fold after ~4 foreground seconds.
       await driver.waitFor('document.querySelector("[data-effect-caption]")?.getAttribute("data-god-caption") === "folded"', `${tag} folded after 4s`, 7500)
+      await driver.waitFor('document.querySelector("[data-god-caption=folded]")?.getAnimations().every(a => a.playState === "finished")', `${tag} fold settled`)
       const folded = await driver.eval<ActionInfo>(ACTION_EXPR)
+      assert.deepEqual(await driver.eval(LAYOUT_EXPR), before, `${tag}: layout shifted on fold`)
+      assert.ok(folded.toggleW >= 43.5 && folded.dismissW >= 43.5, `${tag}: folded targets too narrow`)
       assert.ok(folded.toggleH >= 43.5 && folded.dismissH >= 43.5, `${tag}: folded targets < 44px`)
       if (SHOTS_DIR && CAPTURE === "after") await driver.shot(shotPath(width, driver.engine, "folded"))
-      await verifyHitTests(driver, `${tag} folded`)
+      await verifyHitTests(driver, `${tag} folded`, true)
 
       // Keyboard toggle and Escape collapse on extended run.
       if (extended) {
         await driver.focusAndKey("[data-god-caption-toggle]", "Enter")
         await driver.waitFor('document.querySelector("[data-effect-caption]")?.getAttribute("data-god-caption") === "details"', `${tag} keyboard expand`)
         await driver.focusAndKey("[data-god-caption-toggle]", "Escape")
-        await driver.waitFor('document.querySelector("[data-effect-caption]")?.getAttribute("data-god-caption") === "folded"', `${tag} escape collapse`)
+        await driver.waitFor('document.querySelector("[data-god-caption=folded]")?.getAnimations().every(a => a.playState === "finished")', `${tag} escape collapse`)
       }
 
       // Dismiss while folded.
       await driver.tap("[data-god-caption-dismiss]")
       await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} dismissed from folded`)
       assert.deepEqual(await driver.eval(LAYOUT_EXPR), before, `${tag}: layout shifted after folded dismiss`)
+
+      live.change("quest", "q63", { state: "judging" })
+      await driver.waitFor('!!document.querySelector("[data-god-caption=card]")', `${tag} second caption card`)
+      await driver.tap("[data-god-caption-toggle]")
+      await driver.waitFor('!!document.querySelector("[data-god-caption=details]")', `${tag} second details`)
     }
+
+    // Dismiss immediately from details.
+    await driver.tap("[data-god-caption-dismiss]")
+    await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} dismissed from details`)
+    assert.deepEqual(await driver.eval(LAYOUT_EXPR), before, `${tag}: layout shifted after dismiss`)
   } finally {
     await live.close()
   }
@@ -428,12 +459,15 @@ async function runExtendedMatrix(driver: Driver) {
     await driver.waitFor('document.querySelectorAll("[data-effect-caption]").length === 1', `${tag} single burst caption`)
     const first = await driver.eval<ActionInfo>(ACTION_EXPR)
     assert.equal(first.count, 1, `${tag}: stacked captions during burst`)
-    assert.ok(first.text.includes("2") || first.text.includes("problem"), `${tag}: missing combined findings wording`)
+    assert.equal(first.quest, "q63", `${tag}: wrong first burst caption`)
+    await driver.tap("[data-god-caption-toggle]")
+    await driver.waitFor('!!document.querySelector("[data-god-caption=details]")', `${tag} burst details`)
+    assert.ok((await driver.eval<ActionInfo>(ACTION_EXPR)).text.includes("2 problems"), `${tag}: missing combined findings wording`)
     await driver.tap("[data-god-caption-dismiss]")
-    await Bun.sleep(250)
-    const afterBurstDismiss = await driver.eval<number>('document.querySelectorAll("[data-effect-caption]").length')
-    assert.ok(afterBurstDismiss <= 1, `${tag}: stacked after dismissing first burst caption`)
-    if (afterBurstDismiss === 1) await driver.tap("[data-god-caption-dismiss]")
+    await driver.waitFor('document.querySelector("[data-effect-caption]")?.dataset.quest === "q64"', `${tag} second burst caption`)
+    assert.equal((await driver.eval<ActionInfo>(ACTION_EXPR)).count, 1, `${tag}: stacked after first dismissal`)
+    await driver.tap("[data-god-caption-dismiss]")
+    await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} burst dismissed`)
 
     // 2. Protect draft, focus, text selection, scroll anchor, and keyboard-sized viewport.
     await driver.setViewport(390, 420, true)
@@ -447,16 +481,8 @@ async function runExtendedMatrix(driver: Driver) {
         setter?.call(ta, "Keep this draft")
         ta.dispatchEvent(new Event("input", { bubbles: true }))
       }
-      const msg = document.querySelector(".gchat-msg-text")
-      if (msg?.firstChild) {
-        const range = document.createRange()
-        range.setStart(msg.firstChild, 0)
-        range.setEnd(msg.firstChild, Math.min(6, msg.textContent?.length || 0))
-        const sel = getSelection()
-        sel?.removeAllRanges()
-        sel?.addRange(range)
-      }
-      const scroller = document.querySelector(".gchat .scroll, .gchat-scroll")
+      ta.setSelectionRange(5, 9)
+      const scroller = document.querySelector(".gchat .chat")
       const br = box?.getBoundingClientRect()
       return { scrollTop: scroller?.scrollTop ?? 0, composerRect: br ? [br.x, br.y, br.width, br.height].map(Math.round) : null }
     })()`)
@@ -468,23 +494,31 @@ async function runExtendedMatrix(driver: Driver) {
     const check = await driver.eval<{ draft: string; hasFocus: boolean; selText: string; scrollTop: number; composerRect: number[] | null }>(`(() => {
       const box = document.querySelector(".gchat .write")
       const ta = box?.querySelector("textarea")
-      const scroller = document.querySelector(".gchat .scroll, .gchat-scroll")
+      const scroller = document.querySelector(".gchat .chat")
       const br = box?.getBoundingClientRect()
       return {
         draft: ta?.value ?? "",
         hasFocus: !!ta && document.activeElement === ta,
-        selText: getSelection()?.toString() ?? "",
+        selText: ta.value.slice(ta.selectionStart, ta.selectionEnd),
         scrollTop: scroller?.scrollTop ?? 0,
         composerRect: br ? [br.x, br.y, br.width, br.height].map(Math.round) : null,
       }
     })()`)
     assert.equal(check.draft, "Keep this draft", `${tag}: draft lost`)
     assert.ok(check.hasFocus, `${tag}: composer lost focus`)
-    assert.ok(check.selText.length > 0, `${tag}: selected text cleared`)
+    assert.equal(check.selText, "this", `${tag}: selected text cleared`)
     assert.equal(check.scrollTop, setup.scrollTop, `${tag}: scroll anchor shifted`)
     assert.deepEqual(check.composerRect, setup.composerRect, `${tag}: composer moved`)
+    await driver.tap("[data-god-caption-toggle]")
+    await driver.waitFor('!!document.querySelector("[data-god-caption=details]")', `${tag} keyboard details`)
+    await verifyHitTests(driver, `${tag} keyboard details`)
     await driver.tap("[data-god-caption-dismiss]")
     await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} keyboard caption dismissed`)
+    assert.ok(await driver.eval(`(() => {
+      const ta = document.querySelector(".gchat .write textarea")
+      return document.activeElement === ta && ta.value === "Keep this draft" &&
+        ta.selectionStart === 5 && ta.selectionEnd === 9
+    })()`), `${tag}: dismissal disturbed the selected draft`)
 
     // 3. Reduced motion sets data-still="true".
     await driver.setViewport(390, 844, true)
@@ -493,6 +527,7 @@ async function runExtendedMatrix(driver: Driver) {
     live.change("quest", "q63", { state: "working", findings: [{ n: 3, open: true, weight: "must", text: "Check reduced" }] })
     await driver.waitFor('!!document.querySelector("[data-effect-caption]")', `${tag} reduced motion caption`)
     assert.equal(await driver.eval('document.querySelector("[data-effect-caption]")?.getAttribute("data-still")'), "true", `${tag}: missing data-still in reduced motion`)
+    assert.equal(await driver.eval('document.querySelector("[data-god-caption]").getAnimations().length'), 0, `${tag}: animated in reduced motion`)
     await driver.tap("[data-god-caption-dismiss]")
     await driver.setMotion("normal")
 
@@ -513,6 +548,8 @@ async function runExtendedMatrix(driver: Driver) {
     // 6. Outstanding decision survives dismissal.
     live.change("quest", "q65", { state: "asking", plan: { summary: "Check plan", assumed: [], risks: [] } })
     await driver.waitFor('!!document.querySelector("[data-effect-caption]")', `${tag} asking caption`)
+    await driver.waitFor('document.querySelector("[data-god-caption=card]")?.getAnimations().every(a => a.playState === "finished")', `${tag} decision card settled`)
+    await verifyHitTests(driver, `${tag} decision`)
     await driver.tap("[data-god-caption-dismiss]")
     await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} asking caption dismissed`)
     await driver.goto(live.url + "/#inbox")
@@ -548,9 +585,12 @@ async function main() {
       source: 'localStorage.setItem("effects", JSON.stringify({strength:"strong", offered:true, sound:false}))',
     })
     const driver = wrapChromium(page)
+    const originals = []
     for (const width of WIDTHS) {
-      await runWidth(driver, width, FULL)
+      const frame = await runWidth(driver, width, FULL)
+      if (frame) originals.push(frame)
     }
+    for (const { action, tag } of originals) assertActionable(action, tag)
     if (FULL) await runExtendedMatrix(driver)
   })
 

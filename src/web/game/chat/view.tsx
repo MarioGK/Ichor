@@ -318,9 +318,11 @@ export function ChatView({
         onPlan={!guest && !archived && project ? openPlanFirst : undefined}
         onDecisions={!guest ? openDecisions : undefined}
         onSettings={!guest ? () => go(`w/${project!.id}/setup`) : undefined}
-        actions={<FreshHeadActions project={project} guest={guest} archived={archived} openNotes={data.openNotes} />}
+        actions={<>
+          <GodCaptionView projectId={projectId} workspace={title} />
+          <FreshHeadActions project={project} guest={guest} archived={archived} openNotes={data.openNotes} />
+        </>}
       />
-      <GodCaptionView projectId={projectId} />
       <OffscreenNeedsBar scrollRef={scrollRef} items={data.gold} total={guest || archived ? 0 : data.chatScope.needsYou} onJump={jump.jumpGold} />
       <Scroll
         key={project!.id} scrollRef={scrollRef} innerRef={streamInnerRef} chatKey={chatKey}
