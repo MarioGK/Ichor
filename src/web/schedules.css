@@ -774,3 +774,63 @@
   -webkit-line-clamp: 3;
   overflow: hidden;
 }
+
+.sched-thread-history {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  min-width: 0;
+}
+
+.sched-thread-summary {
+  font-size: var(--size-2);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.sched-run-item[data-thread-status="recovered"] {
+  border-color: var(--done-border);
+}
+
+.sched-run-item[data-thread-status="recovering"] {
+  border-color: var(--blood-border);
+}
+
+.sched-run-item[data-thread-status="paused_for_update"],
+.sched-run-item[data-thread-status="waiting"],
+.sched-run-item[data-thread-status="unresolved"] {
+  border-color: var(--wait-border);
+}
+
+.sched-run-item[data-thread-status="superseded"] {
+  border-color: var(--calm-border);
+}
+
+.sched-run-proj-note,
+.sched-pending-note {
+  font-size: var(--size-2);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.sched-run-proj-note {
+  color: var(--text-2);
+}
+
+.sched-pending-note {
+  color: var(--gold);
+}
+
+.sched-runs-more {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--seam);
+}
+
+.sched-runs-count {
+  font-size: var(--size-2);
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
