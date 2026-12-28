@@ -528,6 +528,10 @@ async function runExtendedMatrix(driver: Driver) {
   const tag = `${driver.engine} extended`
   const live = await seedChat(driver, 390, 844, {
     project: [god("Other")],
+    message: [{
+      id: "history", project: "Lantern", from: "god", at: Date.now() - 7_200_000,
+      text: "The lantern is ready for the next round of checks. ".repeat(60),
+    }],
     quest: [
       quest(64, "Lantern", "posted", { title: "Follow-up lantern task", hero: "Liv" }),
       quest(65, "Lantern", "working", { title: "Plan awaiting owner", hero: "Liv" }),
@@ -565,8 +569,7 @@ async function runExtendedMatrix(driver: Driver) {
 
     // 2. Protect draft, focus, text selection, scroll anchor, and keyboard-sized viewport.
     await driver.setViewport(390, 420, true)
-    await Bun.sleep(250)
-    const setup = await driver.eval<{ scrollTop: number; composerRect: number[] | null }>(`(() => {
+    await driver.eval(`(() => {
       const box = document.querySelector(".gchat .write")
       const ta = box?.querySelector("textarea")
       if (ta) {
@@ -576,10 +579,27 @@ async function runExtendedMatrix(driver: Driver) {
         ta.dispatchEvent(new Event("input", { bubbles: true }))
       }
       ta.setSelectionRange(5, 9)
+      // Let ResizeObserver and the chat viewport's queued layout frame run.
+      window.chatReady = false
+      requestAnimationFrame(() => requestAnimationFrame(() => { window.chatReady = true }))
+    })()`)
+    await driver.waitFor("window.chatReady", `${tag} keyboard layout`)
+    // Leave bottom-follow mode after the draft and keyboard resize. At the
+    // end, a quest row changing height can legitimately move scrollTop.
+    await driver.eval(`(() => {
+      const scroller = document.querySelector(".gchat .chat")
+      const history = scroller.querySelector('[data-msg="history"]').getBoundingClientRect()
+      scroller.dispatchEvent(Object.assign(new Event("touchmove", { bubbles: true }), { touches: [{ clientX: 100, clientY: 240 }] }))
+      scroller.scrollTop += history.top - scroller.getBoundingClientRect().top + history.height / 2
+    })()`)
+    await driver.waitFor('!!document.querySelector(".gchat .scroller .fresh")', `${tag} reading earlier history`)
+    const setup = await driver.eval<{ scrollTop: number; composerRect: number[] | null }>(`(() => {
+      const box = document.querySelector(".gchat .write")
       const scroller = document.querySelector(".gchat .chat")
       const br = box?.getBoundingClientRect()
       return { scrollTop: scroller?.scrollTop ?? 0, composerRect: br ? [br.x, br.y, br.width, br.height].map(Math.round) : null }
     })()`)
+    assert.ok(setup.scrollTop > 0, `${tag}: missing reading position`)
     live.change("quest", "q63", { state: "judging" })
     await driver.waitFor('!!document.querySelector("[data-effect-caption]")', `${tag} keyboard-viewport caption`)
     await Bun.sleep(300)

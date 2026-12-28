@@ -148,6 +148,9 @@ async function run(page: Page, width: number, chat: boolean) {
 
     const switchTab = await prepareSwitch(page, false)
     const blurWindow = await prepareSwitch(page, true)
+    // Measure return to first draw on a ready page. The normal four-second
+    // warmup can otherwise race the first return and include a cold import.
+    await page.waitFor("__ichorEffects.stageReady", { timeout: 15_000, label: label + " stage warmup" })
     const tab = await switchTab()
     change(1, "judging", { title: "Already updated" })
     const ended = Date.now()

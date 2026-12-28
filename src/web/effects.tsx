@@ -328,6 +328,7 @@ if (typeof document !== "undefined") {
 declare global {
   interface Window {
     __ichorEffects?: {
+      readonly stageReady: boolean
       status: Stage["engineStatus"]
       renderOffline: typeof renderOfflineSound
       renderOfflineMove: typeof renderOfflineMoveSound
@@ -339,6 +340,7 @@ declare global {
 }
 if (typeof window !== "undefined") {
   window.__ichorEffects = {
+    get stageReady() { return !!stage },
     status: () => stage?.engineStatus() ?? { playing: "", queued: 0, audio: audioState(), played: [] },
     renderOffline: renderOfflineSound,
     renderOfflineMove: renderOfflineMoveSound,
