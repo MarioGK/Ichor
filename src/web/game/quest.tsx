@@ -56,6 +56,7 @@ import { modelFromMove, questGlance } from "./glance.ts"
 // Keep GoLiveCard referenced here (deploy/tests/golive-card.ts checks this file).
 export { GoLiveCard } from "./golive.tsx"
 import { Button, Empty, formatMs, Glyph, pushToast, useClock, useSlowClock } from "./kit.tsx"
+import { later } from "./later.tsx"
 import { questNotes } from "./notes.tsx"
 import { QuestChat, questChatHref } from "./quest-chat.tsx"
 import { useJumpSeq } from "./search.tsx"
@@ -81,6 +82,7 @@ import { QuestVictoryView } from "./quest/victory.tsx"
 import type { Move, Tone } from "./types.ts"
 
 const NARROW = "(max-width: 1180px)"
+const ReleaseGoal = later(async () => (await import("./release-goal.tsx")).ReleaseGoal, "div")
 const useNarrow = () => useSyncExternalStore(
   fn => { const m = matchMedia(NARROW); m.addEventListener("change", fn); return () => m.removeEventListener("change", fn) },
   () => matchMedia(NARROW).matches,
@@ -94,7 +96,7 @@ const EMPTY_MEDIA: Media[] = []
 export function QuestPageView({
   q, questId, tasks, quests: allQuests, allTasks, messages, servers, hero, project, leaders, users, media, notes, me,
   usualMap, titleOf, laterQuest, locked, guest, glance: providedGlance, backTo, backLabel, backShort, target,
-  jumpSeq = 0, now: overrideNow, connected = true, wrong, tell, onAnswer, onBack, onRestore, onGo,
+  jumpSeq = 0, now: overrideNow, connected = true, sessionKey, wrong, tell, onAnswer, onBack, onRestore, onGo,
   openProofKeys, proofOutputs, agents, loadAgents, changedFiles, questChanges, taskCounts, changesLoad, changesInitial,
 }: QuestPageViewProps) {
   const clockNow = useClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
@@ -392,6 +394,26 @@ export function QuestPageView({
     ? <RecentMilestones items={timeline.items} start={q.at} />
     : null
 
+  const deliveredAt = q.state === "delivered"
+    ? (q.events?.reduce<number | undefined>((last, e) => (e.what === "delivered" ? e.at : last), undefined) ?? q.ended)
+    : undefined
+
+  // Mounted once per quest view; endpoint enforces authorization and clears private data on 401/403/404.
+  const releaseGoalSection = !guest && q ? (
+    <ReleaseGoal
+      questId={q.id}
+      workspaceId={q.project}
+      userId={me?.id}
+      role={me?.role}
+      sessionKey={sessionKey}
+      canRead={!guest && !!q}
+      questState={q.state}
+      deliveredAt={deliveredAt}
+      connected={connected}
+      now={overrideNow}
+    />
+  ) : null
+
   if (canQuestChat && chatOpen) {
     return (
       <QuestChat
@@ -423,7 +445,7 @@ export function QuestPageView({
         additions={additions} milestones={milestones} victoryMoreOpen={victoryMoreOpen} onToggleVictoryMore={toggleVictoryMore}
         selectedTaskId={selectedTaskId} onSelectTask={selectTask} planSection={planSection} askedSection={askedSection}
         proofSection={proofSection} pastQuestions={pastQuestions} devChips={devChips} stepList={stepList} questEta={questEta}
-        devDetailsSection={devDetailsSection} taskCounts={taskCounts} markProof={markProof} tell={tell} onAnswer={handleAnswer}
+        releaseGoalSection={releaseGoalSection} devDetailsSection={devDetailsSection} taskCounts={taskCounts} markProof={markProof} tell={tell} onAnswer={handleAnswer}
         onBack={goBack} onOpenChat={openChat} onRestore={onRestore} onOpenDetails={openDetails} onTry={handleTry} />
     )
   }
@@ -440,7 +462,7 @@ export function QuestPageView({
       scope={scope} goneCite={goneCite} onClearGoneCite={() => setGoneCite(undefined)} composerMode={composerMode}
       onComposerMode={setComposerMode} goLiveDraft={goLiveDraft} onGoLiveDraft={setGoLiveDraft} draft={draft} onDraft={setDraft}
       additions={additions} onSentAddition={handleSentAddition} planSection={planSection} askedSection={askedSection}
-      proofSection={proofSection} devDetailsSection={devDetailsSection} workDetailsOpen={workDetailsOpen}
+      proofSection={proofSection} releaseGoalSection={releaseGoalSection} devDetailsSection={devDetailsSection} workDetailsOpen={workDetailsOpen}
       selectedTaskId={selectedTaskId} onSelectTask={selectTask} showDoneMap={showDoneMap} onToggleDoneMap={toggleDoneMap}
       taskCounts={taskCounts} markProof={markProof} tell={tell} onAnswer={handleAnswer} onBack={goBack} onOpenChat={openChat} onRestore={onRestore}
       onMove={handleMove} onOpenDetails={openDetails}
@@ -480,6 +502,7 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
   const users = useUsers()
   const leaders = useLiveStore(s => s.leader)
   const connState = useConnectionState()
+  const hellos = useLiveStore(s => s.hellos)
   const wrong = useLiveStore(s => s.wrong)
   const me = useLiveStore(s => (guest ? undefined : s.me))
   const q = useLiveStore(s => s.quest.find(x => x.id === questId && x.project === project?.id))
@@ -533,7 +556,7 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
     <QuestPageView q={q} questId={questId} tasks={tasks} quests={quests} allTasks={allTasks} messages={messages} servers={servers}
       hero={hero} project={questProject} leaders={leaders} users={users} media={media} notes={qNotes} me={me} usualMap={usualMap}
       titleOf={titleOf} laterQuest={laterQuest} locked={locked} guest={guest} backTo={backTo} backLabel={backLabel} backShort={backShort}
-      target={target} jumpSeq={jumpSeq} connected={connState === "open"} wrong={wrong} tell={tell} onAnswer={handleAnswer} onGo={go}
+      target={target} jumpSeq={jumpSeq} connected={connState === "open"} sessionKey={hellos} wrong={wrong} tell={tell} onAnswer={handleAnswer} onGo={go}
       changedFiles={needsFilesForPlace ? summaryInfo?.files : undefined} questChanges={summaryInfo?.count} />
     <style>{questCss}</style>
     <style>{attributionCss}</style>
