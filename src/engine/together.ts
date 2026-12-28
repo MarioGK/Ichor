@@ -1,4 +1,5 @@
 /** Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs. */
+import { proveAcross } from "./proof-workers.ts"
 import { usable } from "../startup-memory.ts"
 import { angelProofMinutes, overdueAngelProof } from "../angel-proof-minutes.ts"
 import { checkKey, coveredChecks, mergedPlan } from "../merged-checks.ts"
@@ -9,7 +10,7 @@ import { comparisonMain } from "./comparison-main.ts"
 import { git } from "../git.ts"
 import { cleanPath } from "../leaders.ts"
 import type { Wait } from "../models.ts"
-import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, prove, proveKey } from "../proving.ts"
+import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, proveKey } from "../proving.ts"
 import { required } from "../proof-scope.ts"
 import { began, hot, shopOpen, shopServers, shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
 import { WAIT_SHOP } from "../status.ts"
@@ -177,7 +178,7 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const retry = !landing && group.length === 1 ? group[0]?.mainProofRetry : undefined
   const freshRun = retry?.commit === j.head ? retry.run : undefined
   const freshChecks = new Set(plans.flatMap(({ id, where }) => revised.has(id) ? where.filter((i): i is number => typeof i === "number") : []))
-  const planned = () => prove(p, { freshChecks, freshRun, quest: group[0]!.id, commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show })
+  const planned = () => proveAcross(p, { resumed: quests, freshChecks, freshRun, quest: group[0]!.id, commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show }, landWaits.size > 0)
   // Both paths use isolated checkouts of this exact commit and the same
   // bounded command queue. Keep the workshop until both have settled.
   const worker = on && (get("server", on.id) ?? on)
