@@ -251,8 +251,8 @@ export function applyStep(
   if (notes.some(m => m.questChat !== undefined) || original.some(m => m.questChat !== undefined)) {
     return applyQuestChat(p, notes, a, run, turn)
   }
-  if ((a.coverage !== undefined || original.some(m => m.coverage)) &&
-    original.some(m => guest(m) && !project(p.id)?.members?.includes(m.by!))) return reject()
+  // Legacy proposals without an inventory need the same live membership check.
+  if (original.some(m => guest(m) && !project(p.id)?.members?.includes(m.by!))) return reject()
   if (a.coverage !== undefined && original.every(m => m.note === "done") && !run.turn) return reject()
   const recovering = original.some(m => m.coverage && ordinary(m))
   if (recovering) {

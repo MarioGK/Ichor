@@ -1,6 +1,7 @@
 import { isOwnerNote } from "../decide.ts"
 import { hide } from "../secret.ts"
 import { get } from "../store.ts"
+import type { Project } from "../types.ts"
 import { preparedText } from "../view.ts"
 import { guest, otherGodNote, type Note } from "./shared.ts"
 
@@ -36,6 +37,14 @@ export function disposition(rows: OutcomeResult[], state: OutcomeResult["state"]
   }
 }
 
+export function authorizedOutcomeSource(workspace: Project | undefined, m: Note) {
+  if (!workspace || workspace.archived || m.project !== workspace.id || m.from !== "you"
+    || m.habit || m.todo || m.other || m.wake || m.hops || otherGodNote(m)
+    || !(isOwnerNote(m) || (guest(m) && workspace.members?.includes(m.by!)))) return
+  const saved = get("message", m.id)
+  return saved?.project === workspace.id && saved.by === m.by && saved.text === m.text && saved.retrySeq === m.retrySeq ? saved : undefined
+}
+
 // A tag is resolved by the caller against the original turn, before any notes were consumed.
 export function inventory(project: string, notes: Note[], noteOf: (id: unknown) => Note | undefined, raw: unknown) {
   const data = record(raw)
@@ -63,11 +72,9 @@ export function inventory(project: string, notes: Note[], noteOf: (id: unknown) 
       continue
     }
     seen.set(key, row)
-    if (!workspace || workspace.archived || !m || !notes.includes(m) || m.project !== project || m.from !== "you"
-      || m.habit || m.todo || m.other || m.wake || m.hops || otherGodNote(m)
-      || !(isOwnerNote(m) || (guest(m) && workspace.members?.includes(m.by!)))) continue
-    const saved = get("message", m.id)
-    if (!saved || saved.project !== project || saved.by !== m.by || saved.text !== m.text || saved.retrySeq !== m.retrySeq) continue
+    if (!m || !notes.includes(m)) continue
+    const saved = authorizedOutcomeSource(workspace, m)
+    if (!saved) continue
 
     row.reason = "Unverified attachment"
     const ids: unknown[] = item.media === undefined ? [] : Array.isArray(item.media) ? item.media : [item.media]

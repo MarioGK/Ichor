@@ -28,7 +28,7 @@ import {
   type Answer,
   type Note,
 } from "./shared.ts"
-import { disposition, inventory, legacyExcerpt, overlaps, type Evidence, type OutcomeResult } from "./outcome-coverage.ts"
+import { authorizedOutcomeSource, disposition, inventory, legacyExcerpt, overlaps, type Evidence, type OutcomeResult } from "./outcome-coverage.ts"
 
 export type SaidEntry = { m: Note; kind: string; quest: number; why: string }
 export type FirstResult = { ok: boolean; text: string; quest?: number }
@@ -645,6 +645,11 @@ export function applyQuestsAndSteers(x: {
       ? h.sourceItems.every(a => made.sourceItems?.some(b => a.note === b.note && a.key === b.key))
       : h.notes.some(n => made.notes.includes(n)) && (wanted.length === 1 || alike(h.title, title)))
     if (before?.chain && made.chain && before.chain !== made.chain) continue
+    // A previous sibling write can notify listeners and change access during this batch.
+    if (!existing && from.some(m => (scoped || guest(m)) && !authorizedOutcomeSource(get("project", p.id), m))) {
+      disposition(entry.rows, "refused", "Source no longer authorized")
+      continue
+    }
     if (before) turn.held = turn.held!.filter(h => h !== before)
     let q: Quest
     if (existing) {

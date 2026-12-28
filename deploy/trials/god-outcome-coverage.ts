@@ -167,9 +167,18 @@ await scenario("ordinary outcome coverage", async c => {
   replay()
   assert.equal(records().length, 19)
   await boundaries(c, owner.id, p)
+  assert.equal(records().length, 19)
+})
+
+await scenario("ordinary outcome boundaries", async c => {
+  const owner = c.store.save("user", { id: "garden-owner", name: "Owner", role: "owner", email: "owner@test.invalid", at: 1 })
+  await boundaries(c, owner.id, c.project({ name: "Sementes" }))
 })
 
 async function boundaries(c: ScenarioContext, by: string, original: Project) {
+  const { arrive, invitePerson, projectRole, removePerson } = await import("../../src/access.ts")
+  const foreignIds = () => c.store.all("quest").filter(q => q.project === original.id).map(q => q.id)
+  const originalIds = foreignIds()
   const me = { id: by, owner: true, session: "" }
   const guest = c.store.save("user", { id: "visitor", name: "Visitor", email: "guest@test.invalid", role: "guest", at: 2 })
   const member = { id: guest.id, owner: false, session: "" }
@@ -222,17 +231,51 @@ async function boundaries(c: ScenarioContext, by: string, original: Project) {
 
   const fake = note("Listar ferramentas.")
   god.apply(p, [fake], propose(fake.id, ["Comprar adubo."]), run())
+  assert.equal(records().length, 3, "Unquoted proposal created work")
   const foreign = god.wish(original, { by, text: "Pintar portão." })
   const local = note("Revisar o jardim.")
   god.apply(p, [local], propose(foreign.id, [foreign.text]), run())
-  const revoked = note("Catalogar mudas.", member.id)
-  const restricted = c.store.save("project", { ...c.store.get("project", p.id)!, members: [] })
-  god.apply(restricted, [revoked], propose(revoked.id, [revoked.text]), run())
-  assert.equal(records().length, 3)
+  assert.equal(records().length, 3, "Foreign proposal created work")
   assert.equal(c.store.get("message", foreign.id)?.note, "open")
-  assert.equal(c.store.all("quest").filter(q => q.project === original.id).length, 19)
+  assert.deepEqual(foreignIds(), originalIds)
 
-  const shared = c.store.save("project", { ...restricted, members: [member.id] })
+  const restore = () => {
+    invitePerson(me, p.id, guest.email)
+    arrive(member.id, guest.email)
+    assert.equal(projectRole(member, p.id), "member")
+    return c.store.get("project", p.id)!
+  }
+  assert.equal(projectRole(member, p.id), "member")
+  const revoked = note("Catalogar mudas.", member.id)
+  removePerson(me, p.id, member.id)
+  assert.equal(projectRole(member, p.id), undefined)
+  // The running turn still holds the project from before removal.
+  const denied = propose(revoked.id, [revoked.text])
+  assert.deepEqual(god.apply(p, [revoked], denied, run()).map(m => m.id), [revoked.id])
+  assert.equal(records().length, 3, "Revoked member created an outcome")
+  god.apply(p, [revoked], { notes: denied.notes, quests: [{ title: revoked.text, goal: revoked.text, notes: [revoked.id] }] }, run())
+  assert.equal(records().length, 3, "Revoked member created a legacy quest")
+
+  const active = restore()
+  const items = ["Separar sementes.", "Medir umidade."]
+  const batch = god.wish(active, { by: member.id, text: items.join("\n") })
+  const stop = c.store.listen(change => {
+    if (change.kind === "quest" && "doc" in change && change.doc.project === p.id && change.doc.by === member.id
+      && projectRole(member, p.id)) removePerson(me, p.id, member.id)
+  })
+  try {
+    god.apply(active, [batch], propose(batch.id, items), run())
+  } finally {
+    stop()
+  }
+  assert.equal(projectRole(member, p.id), undefined)
+  assert.deepEqual(records().filter(q => q.by === member.id).map(q => [q.goal, q.sourceItems]),
+    [[items[0], [{ note: batch.id, key: "item0" }]]])
+  assert.equal(records().length, 4, "Only the authorized first outcome may persist")
+  const unfinished = c.store.get("message", batch.id)!
+  assert.equal(unfinished.note, "open")
+  assert.equal(unfinished.coverage?.items.find(row => row.key === "item1")?.state, "refused")
+  const shared = restore()
   for (const about of ["money", "delete"] as const) {
     const leader = run()
     const q = c.store.save("quest", { ...c.post(shared, { title: about, goal: about }), leader })
