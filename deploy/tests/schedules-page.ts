@@ -28,9 +28,10 @@ import type { Habit, Message, Project, Quest, Routine, Schedule, Server, Setting
 import { escapeTarget } from "../../src/web/workspace-view.ts"
 import { canSee, parseRoute, resolveRouteName } from "../../src/web/routes.ts"
 import { scheduleStatus } from "../../src/web/schedule-status.ts"
-import { recoveryFixture } from "../schedule-recovery-fixture.ts"
+import { mixedThreadHistoryFixture, recoveryFixture } from "../schedule-recovery-fixture.ts"
 import { SuggestionCard } from "../../src/web/suggestion.tsx"
 import { findChromium } from "../logo-shots.ts"
+import { findWebKit, WebKitBrowser } from "../phone.ts"
 import { started } from "../pace.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -1051,6 +1052,33 @@ try {
 
     for (const width of [360, 390, 1440]) await modelWorkflow(browser, width)
 
+    async function verifyTakeBack(
+      evalFn: BrowserSession["evalPage"], waitFn: BrowserSession["waitFor"], id: string, label: string,
+    ) {
+      const button = `document.querySelector('[data-routine="${id}"] button')`
+      need(await evalFn(`${button}?.textContent.trim() === "Take back"`), `${label}: missing Take back on ${id}`)
+      await evalFn(`(() => {
+        window.__undoSent = [];
+        window.__origSend = WebSocket.prototype.send;
+        WebSocket.prototype.send = function(data) {
+          if (typeof data === "string" && data.startsWith("{")) {
+            const msg = JSON.parse(data);
+            if (msg.order === "routine.undo") { window.__undoSent.push(msg.id); return; }
+          }
+          return window.__origSend.call(this, data);
+        };
+        ${button}.click();
+      })()`)
+      try {
+        await waitFn(`${button}?.textContent.trim() === "Bring threads back?"`, `${label}: confirm ${id}`)
+        need(await evalFn("window.__undoSent.length === 0"), `${label}: first tap sent an order`)
+        const sent = await evalFn<string[]>(`(() => { ${button}.click(); return window.__undoSent })()`)
+        need(sent.length === 1 && sent[0] === id, `${label}: expected one undo for ${id}, got ${JSON.stringify(sent)}`)
+      } finally {
+        await evalFn("void (WebSocket.prototype.send = window.__origSend)")
+      }
+    }
+
     for (const state of ["waiting", "queued", "failed", "success", "independent"] as const) {
       const fixture = recoveryFixture(state)
       const srv = await startTestServer(join(tmp, state), tmp, procs, put => {
@@ -1101,15 +1129,126 @@ try {
         }
         if (row("cut-0").querySelector("button") || row("cut-1").querySelector("button")) return "Unconfirmed or undone action";
         const partial = row("cut-2");
-        const undo = partial.querySelector("button");
-        const historyState = state === "queued" || state === "independent" ? "failed" : "interrupted";
-        if (!partial.textContent.includes(historyState) || undo?.textContent !== "Take back") return "Missing partial Take back";
-        undo.click();
+        const failed = state === "queued" || state === "independent";
+        const raw = failed ? "failed" : "interrupted";
+        const status = failed ? "failed" : state === "waiting" ? "waiting" : "superseded";
+        const expectedLabel = failed ? "failed · retrying" : state === "waiting" ? "interrupted · retrying" : "superseded";
+        const label = partial.querySelector(".gk-tag-text")?.textContent;
+        if (partial.dataset.state !== raw || partial.dataset.threadStatus !== status || label !== expectedLabel)
+          return "Wrong cut-2 history: " + [partial.dataset.state, partial.dataset.threadStatus, label].join(", ");
         return "ok";
       })()`)
       need(result === "ok", `${state}: ${result}`)
-      await browser.waitFor(`document.querySelector('[data-routine="cut-2"] button')?.textContent === "Bring threads back?"`, "confirm interrupted cleanup")
+      await verifyTakeBack(browser.evalPage, browser.waitFor, "cut-2", state)
       srv.app.kill("SIGTERM")
+    }
+
+    // --- F. Mixed thread history (>10 records, recovery projection, progressive disclosure, older Take back, Chromium + WebKit) ---
+    {
+      const startMixed = (engine: string, width: number) =>
+        startTestServer(join(tmp, `mixed-${engine}-${width}`), tmp, procs, put => {
+          const mixed = mixedThreadHistoryFixture()
+          put("user", { id: "owner", name: "Owner", email: "owner@example.invalid", role: "owner", at: min(1000) } satisfies User)
+          put("project", {
+            id: "ichor", name: "Ichor", url: "https://example.invalid/ichor.git",
+            branch: "main", rule: "any", servers: [], push: "alone", models,
+          } satisfies Project)
+          put("schedule", mixed.schedule)
+          for (const r of mixed.routines) put("routine", r)
+        })
+      const verifyMixed = async (
+        evalFn: <T = any>(expr: string) => Promise<T>,
+        waitFn: (expr: string, label: string) => Promise<void>,
+        width: number,
+        engine: string,
+        ts: ReturnType<typeof fakeTs>,
+      ) => {
+        await waitFn(`document.querySelector('[data-schedule="threads"]')`, `${engine} ${width}px mixed card`)
+        const step1 = await evalFn<string>(`(() => {
+          const card = document.querySelector('[data-schedule="threads"]');
+          const pill = card.querySelector(".sched-pill")?.textContent?.trim() || "";
+          if (pill !== "Recovering") return "Expected Recovering pill, got " + pill;
+          card.querySelector(".sched-fold:not(.sched-server-settings)").open = true;
+          const initialCount = card.querySelectorAll("[data-routine]").length;
+          if (initialCount !== 10) return "Expected 10 initial rows, got " + initialCount;
+          const moreCount = card.querySelector(".sched-runs-count")?.textContent?.trim() || "";
+          if (moreCount !== "Showing 10 of 15 runs") return "Unexpected count text: " + moreCount;
+          const expandBtn = [...card.querySelectorAll(".sched-runs-more button")].find(b => /older runs/i.test(b.textContent || ""));
+          if (!expandBtn) return "Missing progressive disclosure button";
+          if (innerWidth < 760 && expandBtn.getBoundingClientRect().height < 43.5) return "Disclosure button < 44px on phone";
+          expandBtn.click();
+          return "ok";
+        })()`)
+        need(step1 === "ok", `${engine} ${width}px mixed thread history (initial): ${step1}`)
+        await waitFn(`document.querySelectorAll('[data-schedule="threads"] [data-routine]').length === 15`, `${engine} ${width}px all 15 rows expanded`)
+        const row = `document.querySelector('[data-routine="old-interrupted"]')`
+        await evalFn(`${row}.scrollIntoView({ block: "center" })`)
+        const pending = `${row}.querySelector(".sched-pending-note")`
+        const visible = `${pending}?.getBoundingClientRect().height > 0 &&
+          ${pending}.innerText.replace(/\\s+/g, " ").trim() === "Outcome not yet confirmed for Old Pending Quest on gamma."`
+        await waitFn(visible, `${engine} ${width}px visible uncertainty on old-interrupted`)
+        const step2 = await evalFn<string>(`(() => {
+          const card = document.querySelector('[data-schedule="threads"]');
+          const status = id => card.querySelector('[data-routine="' + id + '"]')?.dataset.threadStatus || "";
+          if (status("dec-active-running") !== "recovering") return "Active zero-attempt run must be recovering";
+          if (status("dec-active-2") !== "superseded") return "Predecessor of active run must be superseded";
+          if (status("upd-await-0") !== "paused_for_update") return "Unrelated success must not recover upd-await-0";
+          if (status("dec-rec-0") !== "recovered") return "Linked interrupted run dec-rec-0 must be recovered";
+          if (status("dec-fail-exhausted") !== "failed") return "Exhausted failure must stay failed";
+          if (status("old-interrupted") !== "unresolved") return "Old exhausted interruption must be unresolved";
+          const oldRow = card.querySelector('[data-routine="old-interrupted"]');
+          if (!oldRow.innerText.replace(/\\s+/g, " ").includes("Old Pending Quest")) return "Missing pendingThread uncertainty on old-interrupted";
+          if (document.documentElement.scrollWidth > window.innerWidth + 1) return "Horizontal overflow at " + innerWidth + "px";
+          return "ok";
+        })()`)
+        need(step2 === "ok", `${engine} ${width}px mixed thread history (expanded): ${step2}`)
+        await verifyTakeBack(evalFn, waitFn, "old-interrupted", `${engine} ${width}px`)
+        // Feed the result of restoring the confirmed thread. The unanswered one stays pending.
+        const old = ts.get<Routine>("routine", "old-interrupted")!
+        assert.equal(old.pendingThread?.thread, "pend-old")
+        assert.equal(old.threads?.[0]?.thread, "old-th-14")
+        ts.seed("routine", { ...old, threads: [], why: old.why + " Brought back 1 thread. Removed folders do not come back." })
+        await waitFn(`${row}?.innerText.includes("Brought back 1 thread.") && !${row}.querySelector("button") && ${visible}`,
+          `${engine} ${width}px restored confirmed thread with remaining uncertainty`)
+        console.log(`PASS ${engine} ${width}px mixed cleanup history, pending settlement and confirmed Take back order`)
+      }
+      for (const [w, h, mobile] of [[360, 640, true], [390, 844, true], [1440, 900, false]] as const) {
+        const srvMixed = await startMixed("chromium", w)
+        try {
+          await browser.clearCookies()
+          await browser.setViewport(w, h, mobile, "dark")
+          await browser.setCookie("ichor", srvMixed.ownerToken, srvMixed.url)
+          await browser.navigate(`${srvMixed.url}/#schedules`)
+          await verifyMixed(browser.evalPage, browser.waitFor, w, "chromium", srvMixed.ts)
+        } finally {
+          srvMixed.app.kill("SIGTERM")
+        }
+      }
+      const wk = findWebKit()
+      if (!wk.bin) {
+        console.log(`SKIP Schedules WebKit mixed-history check: ${wk.why}`)
+      } else {
+        const wkBrowser = await WebKitBrowser.launch(wk.bin)
+        try {
+          for (const [w, h, mobile] of [[360, 640, true], [390, 844, true], [1440, 900, false]] as const) {
+            const srvMixed = await startMixed("webkit", w)
+            const handle = await wkBrowser.newPage()
+            try {
+              await handle.setViewport(w, h, "dark", false, mobile)
+              await handle.setCookie("ichor", srvMixed.ownerToken, srvMixed.url)
+              await handle.navigate(`${srvMixed.url}/#schedules`)
+              // WebKit navigation restores fixed mobile layout even for a desktop viewport.
+              if (!mobile) await handle.setViewport(w, h, "dark", false, false)
+              await verifyMixed(handle.eval, handle.waitFor, w, "webkit", srvMixed.ts)
+            } finally {
+              srvMixed.app.kill("SIGTERM")
+              await handle.close()
+            }
+          }
+        } finally {
+          await wkBrowser.close()
+        }
+      }
     }
 
     console.log("All schedules-page checks passed (routes, guest isolation, server persistence, wrong-time refusal, live draft preservation, rule/skill cards, waits/skipped, Take back, own servers, 20 routines, no workspace, offline, 360/390px dark & light, 1440px).")
