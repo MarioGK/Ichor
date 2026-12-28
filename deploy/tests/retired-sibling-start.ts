@@ -179,6 +179,41 @@ try {
   assert.equal(read().tries, 0)
   assert.equal(sends, 3)
   console.log("No placement fallback or branch change after refusal, no second send after lost reply.")
+
+  // The reported task exhausted its budget on lookup recovery. It has no
+  // pickup failure or pending launch, and no historical cancellation marker.
+  const { taskStep } = await import("../../src/engine/part.ts")
+  const { taskWaits } = await import("../../src/engine/waits.ts")
+  const { retryWork, retryTask } = await import("../../src/engine/retry-preview.ts")
+  const exhausted = structuredClone({ ...t, workerRepairs: { key: attemptKey(q, t), count: 3 } })
+  save("quest", q)
+  save("task", exhausted)
+  order.length = 0
+  const previous = sends
+  for (let i = 0; i < 2; i++) {
+    taskWaits.clear()
+    await taskStep(q.id, t.id)
+    const reason = taskWaits.get(t.id)?.wait
+    assert.match(reason ?? "", /Q124 task 7.*3\/3.*zero tries.*no recorded start.*no pending launch/)
+    assert.equal(read(), exhausted)
+    assert.equal(read().tries, 0)
+    assert.equal(read().workerStart, undefined)
+    assert.equal(read().run, undefined)
+    assert.equal(get("quest", q.id)?.events?.some(e => e.what === "begun" && e.n === t.n) ?? false, false)
+    assert.deepEqual(read().parked, t.parked)
+    assert.equal(sends, previous)
+    assert.deepEqual(order, [])
+    console.log(reason, "begun 0, additional sends", sends - previous)
+  }
+  // A preview for a hypothetical stuck quest retains the parked data but
+  // changes the generation included in both the stamp and the attempt key.
+  const stuck = { ...q, state: "stuck" as const }
+  const preview = retryWork(stuck, [first, ...parts, exhausted])
+  const reset = retryTask(exhausted, true)
+  assert(reset.kind === "reset" && reset.parked === exhausted.parked)
+  assert.equal(preview.starts, 3)
+  assert.notEqual(attemptKey({ ...q, starts: preview.starts }, exhausted), exhausted.workerRepairs.key)
+  console.log("Retry preview changes starts from", q.starts, "to", preview.starts, "and cannot reuse the stamped generation.")
 } finally {
   rmSync(home, { recursive: true, force: true })
 }
