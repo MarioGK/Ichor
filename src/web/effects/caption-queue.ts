@@ -159,7 +159,7 @@ export function mountCaptions(host: HTMLElement) {
   const modal = 'dialog[open], [aria-modal="true"]'
   const obstacles = ".mn-phonebar, .tabbar, .gb-actions, .write, .toast, textarea, input:not([type=hidden])"
   // Temporary update labels can move an existing answer field when they appear or expire.
-  const layoutChanges = obstacles + ", .gb-row-state-note"
+  const layoutChanges = obstacles + ", .gb-row-state-note, .gchat-item, .gb-row"
   const position = () => {
     if (!host.childElementCount || host.firstElementChild?.matches(".effect-live-status")) return
     const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0
@@ -169,8 +169,21 @@ export function mountCaptions(host: HTMLElement) {
     host.style.left = left + "px"
     const box = host.firstElementChild!.getBoundingClientRect()
     // Move above stacked controls from the bottom up, independent of DOM order.
-    const controls = document.querySelectorAll(obstacles + ", :focus")
-    const rects = [...controls].filter(el => !host.contains(el)).map(el => el.getBoundingClientRect())
+    const controls = [...document.querySelectorAll(obstacles + ", :focus")]
+    // A new quest often sits directly above the composer. Leave its animation
+    // visible, using the empty space above a short conversation when available.
+    const quest = host.firstElementChild!.getAttribute("data-quest")
+    if (quest) {
+      const rows = document.querySelectorAll(`:is(.gchat-qrow, .gchat-qcard, .gb-row)[data-quest="${CSS.escape(quest)}"]`)
+      for (const row of rows) {
+        const chat = row.closest(".chat")
+        const first = chat?.querySelector(".gchat-stream > :first-child")
+        if (chat && first && first.getBoundingClientRect().top >= chat.getBoundingClientRect().top + host.offsetHeight) {
+          controls.push(...chat.querySelectorAll(".gchat-stream > *"))
+        } else controls.push(row)
+      }
+    }
+    const rects = controls.filter(el => !host.contains(el)).map(el => el.getBoundingClientRect())
       .filter(r => r.height && r.width && r.left < box.right && r.right > box.left && r.top >= top + host.offsetHeight)
       .sort((a, b) => b.top - a.top)
     for (const r of rects) if (r.top < bottom && r.bottom > bottom - host.offsetHeight) bottom = r.top
@@ -193,10 +206,10 @@ export function mountCaptions(host: HTMLElement) {
   const size = new ResizeObserver(position)
   size.observe(host)
   document.addEventListener("focusin", position)
-  const boardScroll = (event: Event) => {
-    if (host.childElementCount && event.target instanceof Element && event.target.matches(".gb-panel")) position()
+  const onScroll = (event: Event) => {
+    if (host.childElementCount && event.target instanceof Element && event.target.matches(".gb-panel, .gchat .chat")) position()
   }
-  document.addEventListener("scroll", boardScroll, true)
+  document.addEventListener("scroll", onScroll, true)
   const dialogs = new MutationObserver(records => {
     for (const r of records) {
       if (r.type === "attributes" || [...r.addedNodes, ...r.removedNodes].some(n =>
@@ -218,7 +231,7 @@ export function mountCaptions(host: HTMLElement) {
     stop()
     size.disconnect()
     document.removeEventListener("focusin", position)
-    document.removeEventListener("scroll", boardScroll, true)
+    document.removeEventListener("scroll", onScroll, true)
     place = undefined
     dialogs.disconnect()
     window.removeEventListener("pagehide", hide)

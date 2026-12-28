@@ -6,7 +6,7 @@ For a private discussion before committing to work, tap [Plan first](planning.md
 
 ## What happens after Send
 
-Choose a workspace in **Gods** to open [God chat](../../src/web/game/chat.tsx). Write a wish and tap **Send**. You can switch to Quests and back without losing the next draft.
+Choose a workspace in **Gods** to open [God chat](../../src/web/game/chat.tsx). Write a wish and tap **Send**. You can switch to Quests and back without losing the next draft. The [outbox](../../src/web/outbox.ts) keeps [send order](../../deploy/tests/outbox-order.ts) across reconnects even if the phone clock moves backwards.
 
 Members and project Owners can [send a wish](../../src/orders/say.ts) in each workspace they belong to. Open the intended workspace and write to its God. The quest appears there under your name. Creating a quest needs no queue permission. A project Owner can also ask to put a new or existing quest [first in that workspace](quests.md#quest-priority-and-queue-order). See the [two-workspace check](../../deploy/tests/project-first.ts).
 
@@ -44,9 +44,13 @@ See [answer verification](../../src/conversation-answer.ts), the [chat label](..
 
 ## Reading a conversation
 
-Opening chat, returning to it or reconnecting takes you to the latest message. On phones, [recent rows appear first](../../src/web/game/chat/use-opening-rows.ts) in long chats. Earlier rows fill in automatically, and a link to an older message opens its target directly. The end stays visible as a reply streams, content expands or the keyboard changes the space available. The conversation fits above the phone keyboard, follows the visible viewport when Safari pans it, keeps the composer above the safe area and follows a growing multiline draft; dismissing the keyboard restores the full chat without losing the draft, focus or selection. While you edit an answer, chat keeps the line you’re editing visible above the keyboard and preserves your draft, focus and selection.
+When you open chat or return to it, you normally see the latest message. On phones, [recent rows appear first](../../src/web/game/chat/use-opening-rows.ts) in long chats. Earlier rows fill in automatically, and a link to an older message opens its target directly. While you’re at the bottom, chat follows the latest reply as it streams, content expands or the keyboard changes the space available.
 
-Scroll up to read earlier messages, or jump to a quote, search result, notification or question. Loading older history and updates to existing messages keep your place. Sending or receiving a new message resumes following the end. You can also scroll back down or tap **To the end**.
+The conversation fits above the phone keyboard, follows the visible viewport when Safari pans it, keeps the composer above the safe area and follows a growing multiline draft. Dismissing the keyboard restores the full chat without losing the draft, focus or selection. While you edit an answer, chat keeps the line you’re editing visible above the keyboard and preserves your draft, focus and selection.
+
+Scroll up to read earlier messages or jump to a quote, search result, notification or question. Chat keeps your place as older history loads, new messages arrive and replies stream or change. If the connection drops and returns, you stay where you were reading. These updates preserve your draft and keep focus and selection in the answer you’re editing.
+
+**To the end** shows how many new messages are waiting. Tap it or scroll back to the bottom to resume following live replies. Sending a message from this chat also takes you to the end and resumes following.
 
 **New since your last visit** marks the first unread entry for you across devices. Scroll up to find it even in a long conversation. Automatic scrolling and direct jumps leave skipped entries unread. Reading entries in order advances your mark. Deliberately returning to the end acknowledges the backlog. The line stays for the visit.
 
@@ -149,6 +153,8 @@ Keeping this list accurate (capturing, changing and completing entries during co
 The God [reviews your list](../../src/god/todo-review.ts) as you talk. A commitment such as “send me usage instructions once export ships” can be captured without a reminder request. A later correction or cancellation should update the same entry. Delivery can fulfill a commitment directly or leave a separate action for the God. Questions, suggestions and ordinary quest updates alone create no work. If the list fills up, unsaved work stays available for review. Shared replies keep existing entries private. Reply to a private to-do message to discuss it in a shared workspace. See the [scripted conversation check](../../deploy/tests/todo-conversation.ts).
 
 ### Picking up to-dos
+
+In **To-do** and **Priorities**, a [missing quest or one from a different workspace](../../deploy/tests/todo-page.ts) has no link. If the due reason says **Quest unavailable**, edit the schedule to select a quest in this workspace.
 
 A newly added owner to-do without a date is picked up on the God’s next free turn. A turn already sent finishes first, and a new owner message or request goes ahead of waiting pickups. Pickups run one at a time in the order shown in the list, so **Move to top** changes which is next. Giving a newly added to-do a time (**At a time**) or a quest dependency (**After a quest**) protects it from pickup; quest-linked entries keep their existing behavior. Older undated entries and God-created follow-ups keep their existing schedule and three-day check.
 
