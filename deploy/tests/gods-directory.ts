@@ -6,7 +6,7 @@
  * 3. Access rules: owners see Add God and Grand God wiring; members do not; guests see no Gods directory.
  * 4. Gate screens (locked, closed, nogod, opening) render without terrain or forts.
  * 5. Planning components (ProjectPicker, PlanReview) and Menu render without GodFort, PixelTerrain or canvas.
- * 6. Shared artwork exports: map-only renderers removed; Angels, empty scenes, relics, citadel and quest sigils remain usable.
+ * 6. Shared artwork exports: map-only renderers removed; Angels, empty scenes, relics and quest sigils remain usable.
  * 7. Source audit: owned UI files contain zero imports of pixel-terrain, pixel-fort, mapGround, mapPiece, sigil/city or sigil/stronghold.
  */
 import assert from "node:assert/strict"
@@ -20,7 +20,7 @@ import type { Project, Quest, Task } from "../../src/types.ts"
 import type { State } from "../../src/web/live.ts"
 import { parseRoute } from "../../src/web/routes.ts"
 import { PlanReview, ProjectPicker } from "../../src/web/game/brainstorm-parts.tsx"
-import { Gate, Welcome } from "../../src/web/game/gate.tsx"
+import { Gate } from "../../src/web/game/gate.tsx"
 import * as kitMod from "../../src/web/game/kit.tsx"
 import { Menu } from "../../src/web/game/menu.tsx"
 import { loadAllBeings } from "../../src/web/game/sigil/being.ts"
@@ -28,7 +28,9 @@ import { questSigil } from "../../src/web/game/sigil/quest.ts"
 import { relic, RELIC_SHOWCASE } from "../../src/web/game/sigil/relics.ts"
 import * as worldArt from "../../src/web/game/sigil/world.ts"
 import { World } from "../../src/web/game/world.tsx"
+import { fakeLive, god, quest } from "../fake-live.ts"
 import { leaders, NOW, project as sampleProject } from "../made-up.ts"
+import { findChromium, withPage } from "../page-kit.ts"
 
 const REPO = resolve(import.meta.dir, "../..")
 
@@ -171,6 +173,14 @@ const idxRun = worldHtml.indexOf('data-god="run-app"')
 const idxCalm = worldHtml.indexOf('data-god="calm-app"')
 assert(idxAsk > 0 && idxRun > idxAsk && idxCalm > idxRun, "Gods must be sorted by priority: needs you -> running -> calm")
 
+const recentState = makeState({
+  quest: [],
+  task: [],
+  message: [{ id: "recent", project: "ask-app", from: "you", text: "Recent wish", at: NOW }],
+})
+const recentHtml = renderToStaticMarkup(createElement(World, { live: recentState, tasks: [], now: NOW }))
+assert.equal(recentHtml.match(/data-god="([^"]+)"/)?.[1], "ask-app", "Quiet Gods follow recent chat activity like the menu")
+
 // 2. Access rules: member & guest
 const memberState = makeState({
   me: { id: "u-member", name: "Sam", email: "sam@example.com", role: "member", at: NOW - 60_000 },
@@ -197,14 +207,20 @@ const guestHtml = renderToStaticMarkup(createElement(World, {
 }))
 assertNoLandscape(guestHtml, "World (guest)")
 assert(!guestHtml.includes('class="wd-gods"'), "Guest must not see Gods directory")
+assert(guestHtml.includes("No God yet") && !guestHtml.includes("Add a workspace"), "Guests see access guidance without owner onboarding")
 
 // 3. Empty & archived-only Welcome states
-const emptyHtml = renderToStaticMarkup(createElement(Welcome, { archived: [] }))
+const welcome = (project: Project[]) => renderToStaticMarkup(createElement(World, {
+  live: makeState({ project, quest: [], message: [], task: [] }),
+  tasks: [],
+  now: NOW,
+}))
+const emptyHtml = welcome([])
 assertNoLandscape(emptyHtml, "Welcome (empty)")
 assert(emptyHtml.includes("Wake your first God") && emptyHtml.includes("Add a workspace"), "Empty Welcome keeps onboarding action")
 
 const archivedProj: Project = { ...sampleProject, id: "old-one", name: "Old Repo", archived: NOW - 86_400_000 }
-const archivedHtml = renderToStaticMarkup(createElement(Welcome, { archived: [archivedProj] }))
+const archivedHtml = welcome([archivedProj])
 assertNoLandscape(archivedHtml, "Welcome (archived)")
 assert(archivedHtml.includes("Every workspace is archived") && archivedHtml.includes("Bring back") && archivedHtml.includes("Add a workspace"), "Archived Welcome keeps restore and add actions")
 
@@ -262,7 +278,7 @@ const worldArtKeys = Object.keys(worldArt)
 for (const gone of ["mapGround", "mapPiece", "mapPlace", "MAP_GROUND_KINDS", "MAP_PIECE_NAMES", "MAP_PLACE_SIZES"]) {
   assert(!worldArtKeys.includes(gone), `sigil/world.ts must not export ${gone}`)
 }
-for (const kept of ["angel", "angel256", "judge", "judge256", "angelSign", "judgeSign", "emptyScene", "citadel"]) {
+for (const kept of ["angel", "angel256", "judge", "judge256", "angelSign", "judgeSign", "emptyScene"]) {
   assert(worldArtKeys.includes(kept), `sigil/world.ts must keep exporting ${kept}`)
 }
 const kitKeys = Object.keys(kitMod)
@@ -291,6 +307,42 @@ for (const rel of ownedFiles) {
 }
 
 const worldSrc = readFileSync(join(REPO, "src/web/game/world.tsx"), "utf8")
+assert(!worldSrc.includes("GodFort"), "The directory must not keep the retired fort renderer")
 assert(worldSrc.includes("isOwner(live.me) && <PlanOpen />"), "world.tsx must gate Grand God PlanOpen behind isOwner(live.me)")
 
+if (findChromium()) {
+  const live = await fakeLive({
+    project: [god("Amber"), god("Cobalt"), god("Old", { archived: NOW })],
+    quest: [quest(1, "Cobalt", "stuck")],
+  })
+  try {
+    await withPage({ viewport: "desktop" }, async page => {
+      await page.goto(live.url)
+      await page.waitFor("!!document.querySelector('.wd-need-act button') && !!document.querySelector('[data-plan-open=grand]')")
+      const rows = "Array.from(document.querySelectorAll('.wd-god-row'), row => row.dataset.god)"
+      assert.deepEqual(await page.eval(rows), ["Cobalt", "Amber"])
+      for (const width of [360, 390, 1440]) {
+        await page.setViewport({ width, height: 844, mobile: width < 760, touch: width < 760 })
+        assert(await page.eval(`[document.documentElement, document.querySelector('.wd-page')].every(el => el.scrollWidth <= el.clientWidth)`), `No overflow at ${width}px`)
+        assert(await page.eval(`Array.from(document.querySelectorAll('.wd-god-row, .wd-search-input, .wd-need-act button')).every(el => el.getBoundingClientRect().height >= 44)`), `Tap targets at ${width}px`)
+      }
+      await page.eval("document.querySelector('.wd-search-input').focus()")
+      await page.keys("AMB")
+      assert.deepEqual(await page.eval(rows), ["Amber"])
+      await page.keys("X")
+      await page.waitFor("!!document.querySelector('.wd-empty-search button')")
+      await page.eval("document.querySelector('.wd-empty-search button').click()")
+      await page.waitFor(rows + ".length === 2")
+      await page.eval("document.querySelector('.wd-god-row').focus()")
+      await page.press("ArrowDown")
+      assert.equal(await page.eval("document.activeElement.dataset.god"), "Amber")
+      await page.eval("document.querySelector('.wd-need-act button').focus()")
+      await page.press("Enter")
+      const retries = () => live.orders.filter(o => o.order === "quest" && o.what === "again" && o.id === "q1")
+      for (let i = 0; i < 60 && !retries().length; i++) await Bun.sleep(25)
+      assert.equal(retries().length, 1, "Enter on Try again must retry the quest once")
+      console.log("Gods directory: 360/390/1440px, search, keyboard switching, Grand God and Try again passed.")
+    })
+  } finally { live.close() }
+}
 console.log("gods-directory: all directory, empty, access, gate, planning, menu, artwork and source checks passed.")

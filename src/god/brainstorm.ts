@@ -13,6 +13,7 @@ import { all, get } from "../store.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Server } from "../types.ts"
 import { planningPrompt, readPlanReply } from "./brainstorm-turn.ts"
+import { protectedTerms, readSearch, searchPublic, type Reading } from "./plan-search.ts"
 
 /** Only messages written here may cross the private planning API on a failed turn. */
 export class PlanningIssue extends Error {}
@@ -74,8 +75,6 @@ export async function brainstorm(d: PlanDraft, me: Me): Promise<PlanningReply> {
   const server = placeGod(primary, chosen.model, s => canRun(s, chosen.model))
   if ("full" in server) throw new PlanningIssue("The God is unavailable. Your plan is saved. Try again later.")
   const release = reserve(server.id)
-  let session: Awaited<ReturnType<typeof t3.startPlanning>> | undefined
-  let ended = false
   try {
     for (const id of turn.media ?? []) {
       const m = get("media", id)
@@ -86,57 +85,77 @@ export async function brainstorm(d: PlanDraft, me: Me): Promise<PlanningReply> {
       project: primary.id, model: chosen.model, noteText: turn.text,
     }) : undefined
     const readings = await readEvidence(d, projects, server, me.owner)
-    scope(d, me)
-    const latest = get("server", server.id)
-    if (!latest?.on || !forGods(latest) || latest.ssh !== server.ssh || !canRun(latest, chosen.model))
-      throw new PlanningIssue("The God moved. Try again.")
-    files?.validate()
-    const message = planningPrompt(d, projects, me.owner, readings.map(r => r.text), files?.text ?? "")
-    try {
-      session = await t3.startPlanning(latest, {
-        title: projects.length > 1 ? "Grand God · Private planning" : "God · Private planning",
-        message, model: chosen.model, attachments: files?.attachments ?? [], audioRequired: files?.audioRequired,
-      })
-    } catch (error) {
-      recordModelError(chosen.model, error)
-      throw new PlanningIssue("The God could not start a private planning turn. Try again.")
+    const deadline = Date.now() + 240_000
+    // Both passes use the same model, scope, evidence snapshot, reservation and time limit.
+    const ask = async (web?: Reading[]) => {
+      let session: Awaited<ReturnType<typeof t3.startPlanning>> | undefined
+      let ended = false
+      try {
+        if (Date.now() >= deadline) throw new PlanningIssue("This turn took too long. Your plan is saved. Try again.")
+        scope(d, me)
+        const latest = get("server", server.id)
+        if (!latest?.on || !forGods(latest) || latest.ssh !== server.ssh || !canRun(latest, chosen.model))
+          throw new PlanningIssue("The God moved. Try again.")
+        files?.validate()
+        const message = planningPrompt(d, projects, me.owner, readings.map(r => r.text), files?.text ?? "", web)
+        try {
+          session = await t3.startPlanning(latest, {
+            title: projects.length > 1 ? "Grand God · Private planning" : "God · Private planning",
+            message, model: chosen.model, attachments: files?.attachments ?? [], audioRequired: files?.audioRequired,
+          })
+        } catch (error) {
+          recordModelError(chosen.model, error)
+          throw new PlanningIssue("The God could not start a private planning turn. Try again.")
+        }
+
+        while (Date.now() < deadline) {
+          await Bun.sleep(2_000)
+          if (projects.some(p => !belongs(me, p.id) || get("project", p.id)?.archived)) throw new Error(NOT_HERE)
+          const seen = await t3.look(session, true)
+          if (seen.state === "busy" || seen.state === "unknown") continue
+          if (seen.state === "asks") throw new PlanningIssue("The God requested a tool or permission outside planning. Try again.")
+          if (seen.state === "done" && !seen.text && Date.now() - session.started < 20_000) continue
+          ended = true
+          if (seen.state !== "done") {
+            recordModelFailure(chosen.model, seen)
+            throw new PlanningIssue("The God could not finish this turn. Try again.")
+          }
+          return seen.text
+        }
+        throw new PlanningIssue("This turn took too long. Your plan is saved. Try again.")
+      } finally {
+        if (session) {
+          if (ended) void t3.settle(session, server)
+          else void t3.retireReview(session)
+        }
+      }
     }
 
-    while (Date.now() - session.started < 240_000) {
-      await Bun.sleep(2_000)
-      if (projects.some(p => !belongs(me, p.id) || get("project", p.id)?.archived)) throw new Error(NOT_HERE)
-      const seen = await t3.look(session, true)
-      if (seen.state === "busy" || seen.state === "unknown") continue
-      if (seen.state === "asks") throw new PlanningIssue("The God requested a tool or permission outside planning. Try again.")
-      if (seen.state === "done" && !seen.text && Date.now() - session.started < 20_000) continue
-      ended = true
-      if (seen.state !== "done") {
-        recordModelFailure(chosen.model, seen)
-        throw new PlanningIssue("The God could not finish this turn. Try again.")
-      }
-      const reply = readPlanReply(d, seen.text)
-      if (!reply) throw new PlanningIssue("The God returned an incomplete plan. Try again.")
+    let raw = await ask()
+    const lookup = readSearch(raw)
+    let web: Reading[] | undefined
+    if (lookup) {
       scope(d, me)
-      if (!me.owner) {
-        const safe = onlyOf(primary, reply)
-        // A workspace name such as "Ideas" can match a phase or part of a public URL.
-        safe.phase = reply.phase
-        safe.sources?.forEach((s, i) => { if (s.url !== reply.sources?.[i]?.url) delete s.url })
-        return safe
-      }
-      // Local briefs are visible to the destination's members. Never copy the whole conversation.
-      if (reply.briefs) reply.briefs = reply.briefs.map(b => onlyOf(myGod(me, b.project), b))
-      if (reply.phase === "review" && readings.some(r => r.digest)) {
-        return { ...reply, evidenceKeys: readings.map(r => r.digest ?? null) }
-      }
-      return reply
+      const blocked = protectedTerms(d, [...readings.map(r => r.text), files?.text ?? ""].join("\n"))
+      web = await searchPublic(lookup, all("project"), { blocked })
+      raw = await ask(web)
     }
-    throw new PlanningIssue("This turn took too long. Your plan is saved. Try again.")
-  } finally {
-    release()
-    if (session) {
-      if (ended) void t3.settle(session, server)
-      else void t3.retireReview(session)
+    const reply = readPlanReply(d, raw)
+    if (!reply) throw new PlanningIssue("The God returned an incomplete plan. Try again.")
+    if (web) reply.sources = reply.sources?.filter(s => !s.url || web.some(r => r.url === s.url))
+    scope(d, me)
+    if (!me.owner) {
+      const safe = onlyOf(primary, reply)
+      // A workspace name such as "Ideas" can match a phase or part of a public URL.
+      safe.phase = reply.phase
+      safe.sources?.forEach((s, i) => { if (s.url !== reply.sources?.[i]?.url) delete s.url })
+      return safe
     }
-  }
+    // Local briefs are visible to the destination's members. Never copy the whole conversation.
+    if (reply.briefs) reply.briefs = reply.briefs.map(b => onlyOf(myGod(me, b.project), b))
+    if (reply.phase === "review" && readings.some(r => r.digest)) {
+      return { ...reply, evidenceKeys: readings.map(r => r.digest ?? null) }
+    }
+    return reply
+  } finally { release() }
 }

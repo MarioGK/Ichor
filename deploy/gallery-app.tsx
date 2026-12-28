@@ -194,7 +194,7 @@ function GalleryApp() {
     <div className="gal-shell">
       <header className="gal-bar">
         <div className="gal-brand">
-          <SigilFrame kind="citadel" citadelStage={4} citadelHealth="whole" tone="run" size={28} active />
+          <SigilFrame kind="workspace" tone="run" size={28} active />
           <div>
             <div className="gal-brand-title">Ichor Game Kit</div>
           </div>
@@ -279,7 +279,7 @@ function GalleryApp() {
       {tab === "primitives" && (
         <main className="gal-sec">
           <div className="gal-sec-head">
-            <h2>Forged Art: Quest Sigils, Beings, Citadel, Angel, Relics &amp; Glyphs</h2>
+            <h2>Forged Art: Quest Sigils, Beings, Angel, Relics &amp; Glyphs</h2>
             <small>Pure SVG functions rendered through SigilFrame &amp; Glyph — zero corner red bobbles</small>
           </div>
           <div className="gal-grid-2">
@@ -312,11 +312,8 @@ function GalleryApp() {
 
             <Plate tone="calm" cut="md">
               <div style={{ display: "grid", gap: 10 }}>
-                <strong style={{ fontSize: 13 }}>World Assets: Citadel · Angel · Relics</strong>
+                <strong style={{ fontSize: 13 }}>World Assets: Angel · Relics</strong>
                 <div className="gal-row">
-                  <SigilFrame kind="citadel" citadelStage={1} citadelHealth="whole" size={48} label="Outpost" />
-                  <SigilFrame kind="citadel" citadelStage={4} citadelHealth="cracked" tone="bad" size={48} label="Cracked Bastion" />
-                  <SigilFrame kind="citadel" citadelStage={8} citadelHealth="whole" tone="done" size={48} label="Sovereign Citadel" />
                   <SigilFrame kind="judge-emblem" judgeState="fighting" size={48} label="Angel fighting" />
                   <SigilFrame kind="relic" size={48} label="Sovereign relic" />
                 </div>

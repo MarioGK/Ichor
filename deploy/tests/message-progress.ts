@@ -154,5 +154,9 @@ const file = { ...first, text: "", media: ["private-id"] }
 const cite = { ...second, text: "", cites: [{ key: "private", where: "private path", text: "private passage" }] }
 assert.deepEqual(rows({ outbox: [file, cite] }).map(r => r.preview), ["Attachment", "Citation"])
 assert.doesNotMatch(rows({ messages: [{ ...note, text: "token=secret1234" }] })[0]!.preview, /secret1234/)
+// The preview boundary must keep both halves of a supplementary character or neither.
+const prefix = "a".repeat(118)
+assert.equal(rows({ outbox: [{ ...first, text: prefix + "𠮷野東京" }] })[0]!.preview, prefix + "…")
+assert.equal(rows({ messages: [{ ...note, text: prefix + "𠮷" }] })[0]!.preview, prefix + "𠮷")
 
 console.log("Message progress, replay, privacy and outbox transitions passed")

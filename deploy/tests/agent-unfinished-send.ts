@@ -1,0 +1,55 @@
+/** Replace the socket twice, either before or after the last command frame. */
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import type { ServerWebSocket } from "bun"
+import type { AgentSocketData } from "../../src/agents/machine-state.ts"
+
+const home = mkdtempSync("/tmp/ichor-unsent-")
+process.env.ICHOR_HOME = home
+process.env.ICHOR_EMPTY = process.env.ICHOR_TEST = "1"
+delete process.env.TS_KEY
+delete process.env.TS_KEY_FILE
+try {
+  await import("../../src/quests.ts")
+  const { save } = await import("../../src/store.ts")
+  const { conns, keysTable, pending, program } = await import("../../src/agents/machine-state.ts")
+  const { onOpen, onMessage } = await import("../../src/agents/machine-socket.ts")
+  const { runOnAgent, stop } = await import("../../src/agents/machine.ts")
+  const id = "a37-123abc"
+  const server = save("server", { id, on: true, ssh: null, agent: { only: true, joined: Date.now() },
+    rented: { instance: "fixture", made: Date.now(), project: "p", state: "awake" } })
+  keysTable.set(id, { server: id, hash: "fixture", joined: Date.now() })
+  let sent = 0
+  function replace() {
+    const ws = { data: { server: id, keyHash: "fixture", ip: "127.0.0.1", kind: "agent" },
+      send(data: string) { if (JSON.parse(data).t === "run.start") sent++ }, close() {},
+    } as unknown as ServerWebSocket<AgentSocketData>
+    onOpen(ws)
+    onMessage(ws, JSON.stringify({ t: "hello", version: program().sha, install: "same" }))
+  }
+  replace()
+  const partial = runOnAgent(server, "true", {}, "x".repeat(500_000), 1000)
+  assert.equal([...pending.values()][0]?.sentAll, false)
+  replace()
+  await Bun.sleep(0)
+  assert.equal(sent, 2)
+  assert.equal([...pending.values()][0]?.sentAll, false)
+  replace()
+  const result = await partial
+  assert.ok(result && !result.ok && !result.lost && result.notStarted)
+  assert.equal(pending.size, 0)
+  assert.equal(sent, 2)
+  console.log("Two interrupted transfers before the final frame proved the command never started.")
+  const complete = runOnAgent(server, "true", {}, "", 1000)
+  assert.equal([...pending.values()][0]?.sentAll, true)
+  replace()
+  const unknown = await complete
+  assert.ok(unknown?.lost && !unknown.notStarted)
+  assert.equal(sent, 3)
+  assert.equal(pending.size, 0)
+  assert.equal(conns.size, 1)
+  console.log("An unacknowledged complete send stayed protected without another command.")
+  stop()
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}
