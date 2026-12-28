@@ -5,16 +5,11 @@ import { resolve } from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Need } from "../../src/needs.ts"
 import type { InboxSnooze } from "../../src/inbox-snooze.ts"
+import { project } from "../made-up.ts"
+import { InboxView, replyToGod } from "../../src/web/game/inbox.tsx"
 import { inboxSnoozeSave } from "../../src/web/game/inbox-snooze-save.ts"
 
 process.env.TZ = "America/New_York"
-
-const {
-  InboxSnoozeControlView,
-  formatReturnTime,
-  parseLocalDateTime,
-  toLocalDateTimeInput,
-} = await import("../../src/web/game/inbox-snooze-control.tsx")
 
 const local = (y: number, month: number, d: number, h: number, minute = 0) =>
   new Date(y, month - 1, d, h, minute, 0, 0).getTime()
@@ -34,6 +29,32 @@ const need: Need = {
   url: "/#inbox/edition-choice",
   answers: [],
 }
+
+// Both revisions can render Inbox. Check the actual question before loading the new control directly.
+const inbox = renderToStaticMarkup(<InboxView needs={[need]} now={morning} outbox={[]}
+  answer={() => true} reply={replyToGod} live={{
+    me: { id: "owner-1", role: "owner", name: "Owner", email: "", at: morning },
+    state: "open", wrong: "", project: [project], message: [],
+    quest: [{
+      id: need.quest!, n: 1, project: project.id, title: need.title, goal: need.body,
+      state: "working", round: 1, at: need.at,
+      questions: [{
+        id: need.question!, n: 1, who: "leader", thread: "print", server: "home", at: need.at,
+        kind: "asked", about: "other", state: "open", parts: [{ text: need.body, choices: [] }],
+      }],
+    }],
+  }} />)
+assert.ok(inbox.includes('data-question="edition-choice"') && inbox.includes("Send answer"),
+  "Inbox renders the open question and its answer form")
+assert.ok(inbox.includes(">Snooze<"), "Inbox offers Snooze alongside the answer form")
+
+const {
+  InboxSnoozeControlView,
+  formatReturnTime,
+  parseLocalDateTime,
+  toLocalDateTimeInput,
+} = await import("../../src/web/game/inbox-snooze-control.tsx")
+
 const savedSnooze: InboxSnooze = {
   project: need.project!,
   key: need.key,
