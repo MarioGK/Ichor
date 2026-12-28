@@ -120,3 +120,11 @@
 .ib-body:has([data-answering]) :is(.gask, .help-answer):not([data-answering]) [data-answer-offline] {
   display: none;
 }
+
+.ib-snoozed, .ib-more { grid-column: 1 / -1; }
+.ib-snoozed {
+  margin: var(--space-2) 0 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--seam-2);
+  font: 700 var(--size-4)/1.25 var(--font-head);
+}
