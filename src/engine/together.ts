@@ -1,5 +1,5 @@
 /** Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs. */
-import { available, checkpoints, refreshGroup, replaceCompiler, requirements, stillWaiting, type Refresh } from "./review-checkpoint.ts"
+import { available, checkpoints, currentGroup, discoverGroup, prepareEvidence, replaceCompiler, requirements, stillWaiting, type Prepared, type Refresh } from "./review-checkpoint.ts"
 import { proofBatches } from "./proof-batches.ts"
 import { proveAcross } from "./proof-workers.ts"
 import { usable } from "../startup-memory.ts"
@@ -29,7 +29,7 @@ import { wait, gitWait } from "./waits.ts"
 import { clashed, riding, leaveTrain } from "./turn.ts"
 import { combineRepoProofs, repoStateOf, withRepoState } from "./quest-repos.ts"
 import { proofWas, applyFindings } from "./findings.ts"
-import { fails, once } from "../quests.ts"
+import { busy, fails, once } from "../quests.ts"
 
 /** So many finished quests are compiled and tested together at most: more would make it hard to find the guilty one. */
 export const TOGETHER_MOST = 6
@@ -430,15 +430,13 @@ export async function sift(p: Project, on: Server, group: Kept[], quick = false)
   await sift(p, on, likely, quick)
 }
 
-async function refresh(p: Project, on: Server, batch: Refresh) {
+async function refresh(p: Project, on: Server, batch: Refresh, prepared: Prepared) {
   const { commit, tree } = batch.tested
-  const current = () => stillWaiting(batch)
+  const current = () => prepared.work === batch.work && prepared.intact() &&
+    batch.inside.every(o => testing.has(o.id)) && !batch.riders.some(o => testing.has(o.id)) ? stillWaiting(batch) : undefined
   const invalidate = () => {
     for (const q of current()?.inside ?? []) move(q, { tested: undefined, provedCommit: undefined, reviewCheckpoint: undefined })
   }
-  if (!current()) return
-  const evidence = await available(batch)
-  if (!evidence) return evidence === false ? invalidate() : undefined
   if (!current()) return
   const check = await runIchorTypecheck(p, on, commit, tree)
   if (!current()) return
@@ -476,14 +474,45 @@ async function refresh(p: Project, on: Server, batch: Refresh) {
   for (const q of [...inside, ...riders]) move(q, replaceCompiler(q, check))
 }
 
+// Fetch before taking a workshop. On completion run the same priority and
+// capacity checks again, including any intervening release reservations.
+function prepareRefresh(batch: Refresh) {
+  const key = `review proof ${batch.work}`
+  if (busy.has(key)) return
+  once(key, async () => {
+    let ready: Prepared | undefined
+    try {
+      const result = await prepareEvidence(batch)
+      const latest = currentGroup(batch, false, true)
+      if (!latest || !latest.inside.every(o => testing.has(o.id) && !o.judge && !o.resuming) ||
+          latest.riders.some(o => testing.has(o.id))) return
+      if (result.status === "invalid" && result.intact()) {
+        for (const q of latest.inside) move(q, { tested: undefined, provedCommit: undefined, reviewCheckpoint: undefined })
+        return
+      }
+      if (result.status === "ready" && result.intact() && stillWaiting(batch)) ready = result
+    } finally {
+      for (const q of batch.inside) testing.delete(q.id)
+    }
+    const project = get("project", batch.inside[0]!.project)
+    if (ready && project && !project.archived) schedule(project, ready)
+  }, () => {})
+  if (busy.has(key)) for (const q of batch.inside) testing.add(q.id)
+}
+
 /** Gives free workshops to built quests in `judging`, one quest per branch so unrelated quests and main deploys never hold each other up. */
 export function testTick(p: Project) {
+  const project = get("project", p.id)
+  if (project && !project.archived) schedule(project)
+}
+
+function schedule(p: Project, prepared?: Prepared) {
   const now = Date.now()
   const typecheck = needsIchorTypecheck(p)
   const refreshes = new Map<string, Refresh>()
   const needsRefresh = (q: Kept) => {
     if (!typecheck || !q.reviewCheckpoint || validIchorTypecheck(q.proofs, q.tested?.commit, q.tested?.tree)) return false
-    const batch = refreshGroup(q)
+    const batch = discoverGroup(q, false)
     if (!batch) return false
     refreshes.set(q.id, batch)
     return true
@@ -525,10 +554,16 @@ export function testTick(p: Project) {
     const preferOwned = previous && get("server", previous)?.rented && !lead.turn?.with?.length
       && overdueAngelProof(group, now) && now - (lead.wait?.at ?? now) < 120_000
       && (early || shopServers(p).some(s => !s.rented))
+    const batch = refreshes.get(lead.id)
+    if (batch && batch.work !== prepared?.work && !blocked && shopServers(p).some(shopOpen)) {
+      if (!prepared && !batch.riders.some(o => testing.has(o.id))) prepareRefresh(batch)
+      for (const q of group) holding.add(q.id)
+      continue
+    }
     const shop = blocked ? undefined : takeShop(p, `Test of ${numbers(group.map(q => q.n))}`, preferOwned ? "own" : undefined, preferOwned ? undefined : previous)
     if (shop) {
       for (const q of group) started.add(q.id)
-      startBatch(p, group, shop, refreshes.get(lead.id))
+      startBatch(p, group, shop, batch, prepared)
       continue
     }
     if (preferOwned) {
@@ -552,21 +587,27 @@ export function testTick(p: Project) {
   }
 }
 
-function startBatch(p: Project, group: Kept[], shop: Shop, batch?: Refresh) {
+function startBatch(p: Project, group: Kept[], shop: Shop, batch?: Refresh, prepared?: Prepared) {
   const lead = group[0]!
+  const key = `test ${lead.id}`
+  if (busy.has(key)) { shop.leave(); return }
+  once(key, async () => {
+    try {
+      if (!batch) await sift(p, shop.server, group)
+      else if (prepared) await refresh(p, shop.server, batch, prepared)
+    } finally {
+      shop.leave()
+      for (const q of group) testing.delete(q.id)
+    }
+  }, (why, n) => {
+    if (batch && !stillWaiting(batch)) return
+    if (n < 6) wait(fresh(lead), why)
+    else stuck(fresh(lead) ?? lead, why, "error")
+  })
+  if (!busy.has(key)) { shop.leave(); return }
   for (const q of group) {
     testing.add(q.id)
     const cur = fresh(q)
     if (!batch && cur && (cur.wait || cur.why)) move(cur, { why: undefined }, ...closeWait(cur))
   }
-  // The first of them stands for the group when something goes wrong that is nobody's fault, such as a server that is gone.
-  once(`test ${lead.id}`, async () => {
-    try {
-      if (batch) await refresh(p, shop.server, batch)
-      else await sift(p, shop.server, group)
-    } finally {
-      shop.leave()
-      for (const q of group) testing.delete(q.id)
-    }
-  }, (why, n) => { if (n < 6) wait(fresh(lead), why); else stuck(fresh(lead) ?? lead, why, "error") })
 }
