@@ -2,6 +2,8 @@
 
 [Handbook](README.md) · [Voice and attachments](media.md)
 
+Use the [control index](capabilities.md) to find the right setting. A comparison alone sends no order and gives the God no standing authority.
+
 For a private discussion before committing to work, tap [Plan first](planning.md) in God chat for a new wish. The God challenges the approach, asks questions and proposes quests for your review. Only **Start** creates them.
 
 ## What happens after Send

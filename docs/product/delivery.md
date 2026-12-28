@@ -2,6 +2,8 @@
 
 [Handbook](README.md) · [Quest lifecycle](quests.md)
 
+Comparing [deployment choices](capabilities.md#workspace) leaves release gates intact. A preview cannot approve a release.
+
 For a [Grand Quest](planning.md), check each brief’s required proof and the integration test in the final dependent quest. Start leaves each workspace’s release policy in effect. Research-only quests return findings without a release.
 
 ## Build and prove

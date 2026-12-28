@@ -2,6 +2,8 @@
 
 [Handbook](README.md) · [Full permission tables](reference.md)
 
+The [control index](capabilities.md) lists possible audiences. A listed control still requires access to its target, and private device results stay out of shared conversations.
+
 ## Sharing a workspace
 
 Open the workspace you want to share, then go to **Settings → People**. The global owner and project Owners can invite people here. Everyone who joins can read the shared chat from the first message.

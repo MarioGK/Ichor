@@ -2,6 +2,8 @@
 
 [Handbook](README.md) · [Server eligibility](fleet.md)
 
+Compare the [model and quota controls](capabilities.md#workspace) with the quest override before interpreting a workspace default. An old quota reading cannot confirm that a model is available.
+
 ## Choose a model
 
 Open the workspace’s **Models** settings. The God handles conversation, a Leader plans, the party executes tasks, helpers assist with checks and an Angel reviews. Start with a preset or pick individual role models. The [preset definitions](../../src/model-sets.ts) contain the current provider routes and thinking levels. A provider route matters even when two accounts offer the same model name.

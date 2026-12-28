@@ -8,6 +8,15 @@ When a proposal substantially changes how Ichor works, the agent asks the owner 
 
 The [quest prompts](../../src/prompts.ts) carry the repository rule and prior answers. The [question tests](../../deploy/tests/ask.ts) check both. See [how to decide](README.md) for examples.
 
+<a id="option-c"></a>
+### Option C and autonomous administration
+
+On December 27, 2026, the owner chose option C for [quest 131](https://ichor.mariogk.com/ichor/131) — “C i really like C, make it work great and test a lot”.
+
+The campaign approves autonomous administration only within explicitly authorized scoped policies and budgets. The God may then optimize within the owner’s workspace, allowed actions, conditions and duration without a fresh request for each change. No standing policy is enabled by default. This gives no approval for spending, key operations, sign-in changes, deletion of owner data or bypassing release gates.
+
+Quest 131 delivers a [read-only registry](capabilities.md) for finding, inspecting and comparing controls. Execution, God chat integration and policy management belong to later quests. Existing permissions, approvals and recovery paths remain in force.
+
 ## Interrupted planning
 
 Open [Saved plans](planning.md) in the planner. **Try again** retries a saved reply. **Retry Start** finishes the original set with the same quest IDs. If a prerequisite stops after launch, resume that quest to let its dependents proceed.

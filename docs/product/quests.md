@@ -2,6 +2,8 @@
 
 [Handbook](README.md) · [Actions and permissions](reference.md)
 
+Check the [quest actions](capabilities.md#actions) for consequences. The quest’s current stage and recovery rules still decide which moves are available.
+
 A [Grand Quest](planning.md) connects individual quests across workspaces. The saved plan shows their progress together. While another quest is waiting, its prerequisite is protected against deletion and joining into a different quest, even across workspaces.
 
 ## Read the quest
