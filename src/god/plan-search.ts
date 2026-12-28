@@ -4,6 +4,7 @@ import * as v from "valibot"
 import { guardedGet } from "../going.ts"
 import { findAll, findFirst, parseXml, textContent } from "../readable/xml.ts"
 import { hide, looksSecret } from "../secret.ts"
+import { firecrawlSearch } from "./firecrawl.ts"
 import type { PlanDraft } from "../plan-draft.ts"
 import type { Project } from "../types.ts"
 
@@ -103,13 +104,16 @@ export async function searchPublic({ search, pages }: Search, projects: Pick<Pro
     return looksSecret(s) || names.some(name => name.length < 5 ? words.has(name) : key.includes(name))
       || [...words].some(word => blocked.has(word))
   }
-  if (!/^[\p{L}\p{N} .+-]+$/u.test(search) || /\d{7}|\S{35}|\b(?:password|secret|credential|bearer|token|private|hidden)\b/i.test(search)
-      || sensitive(search) || search.split(/\s+/).length > 15) return []
+  // Check the original before splitting method names like wait_for into public keywords.
+  if (sensitive(search) || /\S{35}/.test(search)) return []
+  const query = search.replace(/(?<=[a-z])_(?=[a-z])/g, " ")
+  if (!/^[\p{L}\p{N} .+-]+$/u.test(query) || /\d{7}|\b(?:password|secret|credential|bearer|token|private|hidden|api key|access key)\b/i.test(query)
+      || query.split(/\s+/).length > 15) return []
   const terms = [...new Set(search.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu))]
   if (!terms.length) return []
   let found = new Set<string>()
   try {
-    const index = await get("https://www.bing.com/search?format=rss&q=" + encodeURIComponent(search),
+    const index = await get("https://www.bing.com/search?format=rss&q=" + encodeURIComponent(query),
       { accept: "application/rss+xml", maxBytes: 128_000, timeoutMs: 4500 })
     if (!("why" in index) && index.status === 200) found = links(index.body, terms)
   } catch { /* Verified documentation can still be read during an index outage. */ }
@@ -122,11 +126,27 @@ export async function searchPublic({ search, pages }: Search, projects: Pick<Pro
     if (docs.has(hostname) || hosts.has(hostname)) targets.add(url)
   }
   for (const url of found) if (!sensitive(url)) targets.add(url)
-  const results = await Promise.allSettled([...targets].slice(0, 4).map(async url => {
+  const tried = new Set<string>()
+  const read = async (url: string) => {
+    tried.add(url)
     const page = await get(url, { accept: "text/html, text/plain", maxBytes: 1_500_000, timeoutMs: 6000 })
     if ("why" in page || page.status !== 200 || !pageURL(page.url) || !/^text\/(html|plain)\b/i.test(page.type)) return
     const excerpt = passages(page.body, /^text\/html\b/i.test(page.type), terms)
     if (excerpt) return { url: page.url, excerpt }
-  }))
-  return results.flatMap(r => r.status === "fulfilled" && r.value ? [r.value] : [])
+  }
+  async function readBatch(urls: Set<string>) {
+    const results = await Promise.allSettled([...urls].slice(0, 4).map(read))
+    return results.flatMap(r => r.status === "fulfilled" && r.value ? [r.value] : [])
+  }
+  const primary = await readBatch(targets)
+  if (primary.length) return primary
+
+  // An empty feed, unreadable results and irrelevant pages all need a different index.
+  // Ignore search snippets and apply the same restrictions to every new candidate.
+  const alternatives = new Set<string>()
+  for (const candidate of await firecrawlSearch(query)) {
+    const url = pageURL(candidate)
+    if (url && !tried.has(url) && !sensitive(url)) alternatives.add(url)
+  }
+  return readBatch(alternatives)
 }
