@@ -95,6 +95,25 @@ The [worker read](../../src/agents/full-thread.py) needs an available machine an
 
 Verify [project isolation and long conversations](../../deploy/tests/full-thread.ts), [access and offline recovery](../../deploy/tests/agents.ts), [streaming and timeline](../../deploy/tests/thread-history.ts), [Markdown and export](../../deploy/tests/thread-content.ts) and [phone and desktop interactions](../../deploy/full-thread-browser.ts).
 
+## Reading the Agents dashboard
+
+Open [Agents](navigation.md#agents-across-workspaces) as the global owner. **Activity** shows the workspace, quest, task, role, actual model and provider, and assigned server where recorded. The [snapshot](../../src/agents/overview.ts) draws on existing quest runs and history, explicit waits, permitted God turns and server heartbeats. Only active workspaces are included. The snapshot holds up to 2,000 activity rows, with running and waiting work first. **Partial coverage** means a limit left some records out. Read the totals as counts of the available records only.
+
+Choose **1h**, **6h**, **24h** (default) or **7d**. Narrow the results by workspace, model or server. Select a workload bar to focus on a server, model or role. Choose a status card or **Status** to narrow **Activity** while keeping the comparison totals visible. If nothing matches, widen the window or choose **Reset filters**.
+
+- **Running** means a run is underway. **Waiting** means work is explicitly on hold. Both stay visible even if they began before the window. Waits contribute to workload but are excluded from run counts and elapsed summaries.
+- **Elapsed** measures wall time from the recorded start to the end, or to now for active work. Missing times stay unavailable. Average and longest use only measurable runs.
+- **Outcomes over time** groups runs by end time in UTC. An outcome without an end time stays in the totals but has no place on the chart. Each retry counts separately. Duplicate records of the same run count once.
+- **Pass rate** divides completed runs by completed plus failed runs. With neither, the rate is unavailable. **Lost** and **Stopped** stay separate. **Failure reasons** groups failed runs by category. A completed run alone does not confirm quest delivery.
+
+**Server heartbeats** shows load and free and total memory in GiB for each selected server. These readings describe the whole server. A reading that ages past 60 seconds on screen is stale. On refresh, the [server check](../../src/startup-memory.ts) treats an expired or unusable heartbeat as offline and withholds its measurements.
+
+**Verified usage** currently has no per-run records. Account quota, transcript size and message counts cannot tell you how much a run used. Only verified values with the same label and unit can be added together. A recorded zero counts as zero. Missing measurements stay unavailable.
+
+While offline, treat any visible activity as the last known snapshot. Reconnecting refreshes the page data with your filters in place. Choose **Retry** or **Try again** if the update fails.
+
+See the [dashboard](../../src/web/game/agents-overview.tsx), [calculations](../../src/web/game/agents-overview-model.ts), [known totals and filter checks](../../deploy/tests/agents-dashboard.ts) and [isolated server checks](../../deploy/tests/agents-overview.ts).
+
 ## Following several agents
 
 As the global owner, open **Quest → Agents → Mission control**. **Activity** combines recent prompts, replies and tool summaries across that quest’s runs and their verified subagents, newest first. Tap a row to read the thread. The [feed](../../src/web/game/mission-control.tsx) checks active runs about every four seconds while visible, sampling the three most recent entries per thread. It shows up to 200 recent events. Fast bursts can skip previews. Open the thread for the full sequence.

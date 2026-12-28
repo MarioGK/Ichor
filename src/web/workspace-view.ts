@@ -118,6 +118,6 @@ export function escapeTarget(route: Route, questOpen: boolean, backTo: string): 
   if (route.view === "setup" && route.quest) return `w/${encodeURIComponent(route.id)}/setup`
   if (route.at === "settings" && route.id) return "settings"
   if (route.at === "w" && (route.view !== "chat" || route.quest)) return `w/${encodeURIComponent(route.id)}/chat`
-  if (route.at === "inbox" || route.at === "servers" || route.at === "quota" || route.at === "skills" || route.at === "schedules" || route.at === "settings") return ""
+  if (route.at === "inbox" || route.name === "agents-overview" || route.at === "servers" || route.at === "quota" || route.at === "skills" || route.at === "schedules" || route.at === "settings") return ""
   return undefined
 }
