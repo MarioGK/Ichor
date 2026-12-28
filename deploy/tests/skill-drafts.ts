@@ -4,13 +4,16 @@ import { join } from "node:path"
 import type { SkillDraft } from "../../src/skill-method.ts"
 import type { Me } from "../../src/auth.ts"
 
+const hero = process.argv.includes("--hero")
+const gitEnv = { GIT_ALLOW_PROTOCOL: "file", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" }
 if (!process.env.DRAFT_FIXTURE) {
   const root = mkdtempSync("/tmp/ichor-drafts-")
   try {
     for (const phase of ["save", "interrupt", "recover"]) {
-      const child = Bun.spawnSync([process.execPath, import.meta.path, phase], {
-        env: { HOME: root, PATH: process.env.PATH!, ICHOR_HOME: join(root, "ichor"), ICHOR_TEST: "1",
-          DRAFT_FIXTURE: root, T3CODE_HOME: join(root, "t3"), GIT_ALLOW_PROTOCOL: "file" },
+      const child = Bun.spawnSync([process.execPath, import.meta.path, phase, ...(hero ? ["--hero"] : [])], {
+        cwd: root,
+        env: { HOME: process.env.HOME!, PATH: process.env.PATH!, ICHOR_HOME: join(root, "ichor"), ICHOR_TEST: "1",
+          DRAFT_FIXTURE: root, T3CODE_HOME: join(root, "t3"), ...gitEnv },
         stdout: "inherit", stderr: "inherit",
       })
       assert.equal(child.exitCode, phase === "interrupt" ? 42 : 0, phase)
@@ -26,7 +29,7 @@ const snapshot = join(root, "saved")
 globalThis.fetch = Object.assign(async (): Promise<Response> => { throw new Error("External requests are disabled") }, { preconnect: () => {} }) as typeof fetch
 const { allOrders } = await import("../../src/orders.ts")
 const { allow } = await import("../../src/allow.ts")
-const { save, savePeople } = await import("../../src/store.ts")
+const { all, get, save, savePeople } = await import("../../src/store.ts")
 const { BALANCED } = await import("../../src/model-sets.ts")
 const { byAgent } = await import("../../src/servers.ts")
 const { defaults } = await import("../../src/elastic.ts")
@@ -45,15 +48,44 @@ const task = save("task", { id: "part", quest: q.id, n: 1, title: "Repair", brie
   state: "done", tries: 1, after: [], result: "Fixed mobile overflow. Contact person@example.invalid." })
 save("task", { ...task, id: "unfinished", n: 2, state: "running", result: "Added search." })
 const other = save("quest", { ...q, id: "other", n: 2, built: "Fixed mobile overflow." })
-const source = { kind: "quest", id: q.id }
+const questSource = { kind: "quest", id: q.id }
+const source = hero ? heroFixture() : questSource
+function heroFixture() {
+  const leader = save("leader", { id: q.id, project: project.id, name: "PortraitCanary", field: "Search",
+    avatar: 1, xp: 900, level: 20, delivered: 1, done: [q.id], memory: [], skills: [], at: 1 })
+  const transcript = "TranscriptCanary token=sample000000 person@example.invalid /home/fixture"
+  const now = { key: "run-canary", commit: "commit-canary", tree: "tree-canary", server: "owned",
+    code: 0, ms: 1, at: 1, last: transcript }
+  const what = { run: "bun mobile-canary.ts", why: "Check mobile overflow." }
+  const proof = { id: "P1", n: task.n, state: "ok" as const, what, now }
+  const delivery = save("quest", { ...q, hero: leader.id, built: "Fixed mobile overflow.", words: [transcript],
+    commit: now.commit, proofs: [proof], asked: [{ of: 1, what: "Fix mobile overflow.", there: true, saw: transcript, proofs: [proof.id] }] })
+  const completed = save("task", { ...task, commit: now.commit, prove: [what], proofs: [proof] })
+  const empty = save("leader", { ...leader, id: "unproven", done: ["unsupported", "foreign"] })
+  save("quest", { ...q, id: "unsupported", n: 3, hero: empty.id, built: delivery.built })
+  save("task", { ...task, id: "unsupported-task", quest: "unsupported" })
+  const foreign = save("project", { ...project, id: "elsewhere" })
+  save("quest", { ...delivery, id: "foreign", project: foreign.id, hero: empty.id })
+  save("task", { ...completed, id: "foreign-task", quest: "foreign" })
+  return { kind: "hero", id: leader.id }
+}
+const records = () => [all("leader"), all("quest"), all("task"), all("message")]
+const originalRecords = structuredClone(records())
+const questFile = join(root, "quest-draft")
+async function unchanged() {
+  if (!hero) return
+  assert.deepEqual(await send("open", { source: questSource }), JSON.parse(readFileSync(questFile, "utf8")))
+  assert.deepEqual(records(), originalRecords)
+}
 const ticket = "fixture"
-async function send(action: string, fields: object = {}, me = owner) {
+async function send(action: string, fields: object = {}) {
   const request = { action, source, ticket, ...fields }
-  if (!me.owner) allow(me, "skills.draft", request)
-  const reply = await order(request, me) as { skillDraft: { ticket: string; output: string } }
+  const reply = await order(request, owner) as { skillDraft: { ticket: string; output: string } }
   assert.deepEqual(Object.keys(reply), ["skillDraft"])
   assert.equal(reply.skillDraft.ticket, ticket)
-  return JSON.parse(reply.skillDraft.output) as SkillDraft
+  const draft = JSON.parse(reply.skillDraft.output) as SkillDraft
+  if (hero) assert.doesNotMatch(JSON.stringify({ ...draft, source: undefined }), /canary|sample000000|example[.]invalid|workspace|\/home\/fixture|search/i)
+  return draft
 }
 
 const calls: string[] = []
@@ -70,7 +102,7 @@ byAgent.run = async (server, script, env, input) => {
   for (const line of input.split("\n")) if (line.startsWith("INSTALL ")) installs.push(server.id + "/" + line.split(" ")[1])
   const cwd = join(root, server.id)
   const p = Bun.spawn(["bash", "-c", script], { cwd,
-    env: { PATH: process.env.PATH!, HOME: cwd, GIT_ALLOW_PROTOCOL: "file", ...env },
+    env: { PATH: process.env.PATH!, ...env, HOME: cwd, ...gitEnv },
     stdin: Buffer.from(input), stdout: "pipe", stderr: "pipe" })
   const [code, out, err] = await Promise.all([p.exited, new Response(p.stdout).text(), new Response(p.stderr).text()])
   if (phase === "interrupt" && env.SKILL_NAME && /^@pushed /m.test(out)) process.exit(42)
@@ -86,25 +118,46 @@ skills.skillsTiming.tickMs = 300_000
 const loop = phase === "recover" ? skills.skillsLoop(stop.signal) : undefined
 save("settings", { id: "main", home: repo, rent: { ...defaults, on: false } })
 if (phase === "save") {
-  for (const action of ["open", "save", "cancel", "accept"]) {
-    for (const id of ["guest", "member", "manager"]) {
-      const me = { ...owner, owner: false, id }
-      await assert.rejects(send(action, {}, me), /Only the owner/)
-      await assert.rejects(async () => order({ action, source, ticket }, me), /Only the owner/)
-    }
-    save("quest", { ...q, state: "working" })
-    await assert.rejects(send(action), /delivered/)
-    save("quest", q)
-    save("project", { ...project, archived: 1 })
-    await assert.rejects(send(action), /active workspace/)
-    save("project", project)
-    await assert.rejects(send(action, { source: { ...source, kind: "hero" } }))
-    await assert.rejects(send(action, { source: { ...source, project: "wrong" } }))
+  if (hero) {
+    const quest = await send("open", { source: questSource })
+    const prior = await send("save", { source: questSource, revision: quest.revision, name: quest.name,
+      text: quest.text + "- Repeat the check with longer content.\n" })
+    writeFileSync(questFile, JSON.stringify(prior))
   }
   const first = await send("open")
+  assert.deepEqual(first.source, source)
+  if (hero) {
+    assert.match(first.text, /## When to use[^]*## Steps[^]*## Verification/)
+    await assert.rejects(send("open", { source: { ...source, id: "unproven" } }), /evidence|proof|verified/i)
+  }
+  assert.deepEqual(get("project", project.id)?.owners, ["manager"])
+  const denied: Me[] = ["guest", "member", "manager"].map(id => ({ ...owner, owner: false, id }))
+  denied.push({ ...owner, trying: true })
+  for (const action of ["open", "save", "cancel", "accept"]) {
+    const fields = action === "open" ? {} : { revision: first.revision,
+      ...(action === "save" && { name: first.name, text: first.text }) }
+    const request = { action, source, ticket, ...fields }
+    for (const me of denied) {
+      assert.throws(() => allow(me, "skills.draft", request), /Only the owner/)
+      await assert.rejects(async () => order(request, me), /Only the owner/)
+    }
+    if (hero) {
+      await assert.rejects(send(action, { ...fields, source: { ...source, id: "missing" } }), /leader|hero/i)
+    } else {
+      save("quest", { ...q, state: "working" })
+      await assert.rejects(send(action, fields), /delivered/)
+      save("quest", q)
+    }
+    const active = get("project", project.id)!
+    save("project", { ...active, archived: 1 })
+    await assert.rejects(send(action, fields), /active workspace|archived/i)
+    save("project", active)
+    await assert.rejects(send(action, { ...fields, source: { ...source, kind: "unknown" } }))
+    await assert.rejects(send(action, { ...fields, source: { ...source, project: "wrong" } }))
+  }
   assert.deepEqual(first, await send("open"))
   assert.doesNotMatch(first.text, /canary|example\.invalid|search/i)
-  assert.match(first.text, /narrowest width/)
+  assert.match(first.text, hero ? /mobile|responsive layout|narrowest width/i : /narrowest width/)
   const { name, revision } = first
   const text = first.text + "- Compare the final result with the original example.\n"
   const edited = await send("save", { name, text, revision })
@@ -114,12 +167,22 @@ if (phase === "save") {
   await assert.rejects(send("accept", { revision }), /revision/)
   await assert.rejects(send("accept", { revision: edited.revision, text: first.text }))
   await assert.rejects(send("save", { name, text: text + "person@example.invalid", revision: edited.revision }))
-  const second = { source: { ...source, id: other.id } }
-  await send("open", second)
+  const second = { source: hero ? questSource : { ...source, id: other.id } }
+  const separate = await send("open", second)
+  await assert.rejects(send("accept", { revision: separate.revision }), /revision/)
   await assert.rejects(send("accept", { ...second, revision: edited.revision }), /revision/)
   assert.deepEqual(await send("cancel", { revision: edited.revision }), edited)
   assert.deepEqual(await send("open"), edited)
+  if (hero) {
+    const settings = get("settings", "main")!
+    save("settings", { ...settings, home: "" })
+    await assert.rejects(send("accept", { revision: edited.revision }), /turned off/)
+    assert.equal(get("settings", "main")?.home, "")
+    assert.deepEqual(await send("open"), edited)
+    await unchanged()
+  }
   assert.deepEqual(calls, [])
+  for (const id of ["owned", "rental"]) assert.equal(existsSync(join(root, id, ".agents/skills")), false)
   assert.equal(existsSync(repo), false)
   assert.equal(accepted.all().length, 0)
   writeFileSync(snapshot, JSON.stringify(edited))
@@ -131,6 +194,8 @@ if (phase === "save") {
 const saved: SkillDraft = JSON.parse(readFileSync(snapshot, "utf8"))
 if (phase === "interrupt") {
   assert.deepEqual(await send("open"), saved)
+  await unchanged()
+  assert.deepEqual(calls, [])
   await send("accept", { revision: saved.revision })
   assert.fail("Expected interruption after push")
 }
@@ -148,19 +213,33 @@ assert.equal(accepted.all().length, 0)
 assert.deepEqual(installs, [])
 replace(saved.text)
 const before = history()
-assert.doesNotMatch(before, /delivery-canary|workspace|example.invalid/)
+assert.doesNotMatch(before, /canary|sample000000|workspace|example[.]invalid/i)
 async function installed(draft: SkillDraft) {
   for (const id of ["owned", "rental"]) {
     const path = join(root, id, ".agents/skills", draft.name, "SKILL.md")
     const deadline = Date.now() + 15000
     while (!existsSync(path) && Date.now() < deadline) await Bun.sleep(20)
-    assert.equal(readFileSync(path, "utf8"), draft.text)
+    assert.deepEqual(readFileSync(path), Buffer.from(draft.text))
   }
 }
 const recovered = await send("open")
 assert.deepEqual(recovered, { ...saved, status: "accepted" })
 assert.equal(history(), before)
 await installed(saved)
+if (hero) {
+  assert.deepEqual(await send("open"), recovered)
+  assert.deepEqual(await send("accept", { revision: saved.revision }), recovered)
+  await unchanged()
+  stop.abort()
+  await loop
+  assert.equal(history(), before)
+  assert.equal(before.match(/Ichor-Save:/g)?.length, 1)
+  assert.equal(accepted.all().length, 1)
+  assert.equal(git("--git-dir", repo, "show", "HEAD:skills/" + saved.name + "/SKILL.md"), saved.text)
+  assert.deepEqual(installs.sort(), ["owned/" + saved.name, "rental/" + saved.name])
+  console.log("Hero acceptance recovered once, quest draft and history unchanged, exact owned and rented installs", installs)
+  process.exit(0)
+}
 const second = { source: { ...source, id: other.id } }
 const original = await send("open", second)
 assert.equal(original.name, saved.name)
