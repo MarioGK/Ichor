@@ -361,34 +361,47 @@ export async function toggle(want: boolean, owner: boolean) {
   }
 }
 
-type ExpectedPush = { user: string; expires: number; revision: string }
+type ExpectedPush = { field?: "quietHours"; user: string; expires: number; revision: string }
 
 /** Read the existing subscription without repairing it, subscribing or asking for permission. */
 export async function existingPush(user: string, active: () => boolean) {
+  return (await observePush(user, active, false))?.prefs
+}
+
+export async function observePush(user: string, active: () => boolean, recheck = true) {
   if (!state.on || state.busy || !state.endpoint || currentPerm() !== "granted") return
   const endpoint = state.endpoint, seq = saveSeq
   const reg = await bounded(navigator.serviceWorker.getRegistration())
   if (!reg || (await bounded(reg.pushManager.getSubscription()))?.endpoint !== endpoint) return
   const res = await postJson("/push/status", { endpoint, readOnly: true, user })
   if (!res.ok) return
-  const data = await res.json() as { subscribed: boolean; prefs?: PushPrefs }
+  const data = await res.json() as { subscribed: boolean; prefs?: PushPrefs; revision?: string }
+  if (recheck && (await bounded(reg.pushManager.getSubscription()))?.endpoint !== endpoint) return
   if (!active() || seq !== saveSeq || !data.subscribed || !data.prefs || state.endpoint !== endpoint || !state.on || state.busy ||
     currentPerm() !== "granted" || JSON.stringify(state.prefs) !== JSON.stringify(state.savedPrefs)) return
   // A verified read also reconciles a missing save response. Do not publish
   // anything from an old account, a retired socket or over a manual edit.
   if (JSON.stringify(state.savedPrefs) !== JSON.stringify(data.prefs))
     set({ prefs: data.prefs, savedPrefs: data.prefs, error: "" })
-  return data.prefs
+  const current = () => seq === saveSeq && state.endpoint === endpoint && state.on && !state.busy &&
+    currentPerm() === "granted" && active()
+  return { prefs: data.prefs, revision: data.revision, endpoint, seq, current }
 }
 
 export async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean, expected?: ExpectedPush): Promise<Answer> {
-  if (!state.on || !state.endpoint) return { ok: false, why: "Notifications are off on this device." }
+  if (!state.on || !state.endpoint || (expected?.field === "quietHours" && (state.busy || currentPerm() !== "granted")))
+    return { ok: false, why: "Notifications are off on this device." }
   const endpoint = state.endpoint
   const seq = ++saveSeq
   if (!expected) set({ prefs: { ...state.prefs, ...patch }, error: "" })
   try {
     const res = await postJson("/push/prefs", { endpoint, prefs: patch, ...(expected ? { expected } : { tz: timeZone() }) })
     // The device handler publishes only the independent /status readback.
+    if (expected?.field === "quietHours") {
+      const saved = res.ok && await res.json() as { ok?: boolean; revision?: string }
+      return saved && saved.ok === true && typeof saved.revision === "string" && seq === saveSeq && state.endpoint === endpoint
+        ? { ok: true, output: saved.revision } : { ok: false, why: "Check Notifications again." }
+    }
     if (expected) return res.ok && seq === saveSeq && state.endpoint === endpoint
       ? { ok: true } : { ok: false, why: "Check Notifications again." }
     if (!res.ok) {

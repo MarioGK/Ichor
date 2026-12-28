@@ -56,5 +56,14 @@ export function parseRequest(input: unknown): AdminRequest {
     requireAdmin(x && Object.hasOwn(x, "value") && Object.keys(x).every(k => ["id", "target", "value"].includes(k)) &&
       typeof x.id === "string" && (x.target === undefined || typeof x.target === "string"))
   }
+  const reversed = [...request.changes].reverse()
+  if (quietEndpoints(reversed)) return Object.freeze({ ...request, changes: Object.freeze(reversed) })
   return request
+}
+
+const start = "setting.ichor.notifications.from", end = "setting.ichor.notifications.to"
+type Endpoint = { id: string; target?: string }
+export function quietEndpoints(items: readonly Endpoint[]) {
+  return items.length === 2 && items[0]?.id === start && items[1]?.id === end &&
+    items.every(item => item.target === undefined)
 }
