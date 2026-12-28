@@ -25,6 +25,7 @@ import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+import { isPage } from "../../src/address.ts"
 import type { GoalView } from "../../src/release-metrics.ts"
 import { QuestPageView, synthQuestAgents } from "../../src/web/game/quest.tsx"
 import type { GoalVerdict, ReleaseGoalViewState } from "../../src/web/game/release-goal.tsx"
@@ -286,6 +287,10 @@ if (process.argv.includes("--pairs")) {
     const replies = {
       "/release-goal/q1": { options: SAMPLE_OPTIONS, canAttach: true, goal: null },
       "/release-goal/q2": { options: SAMPLE_OPTIONS, canAttach: false, goal: resultGoal("improved") },
+    }
+    // The fetch stub below would otherwise hide a goal endpoint routed as a workspace page.
+    for (const path of Object.keys(replies)) {
+      assert.equal(isPage(path), false, `${path} must bypass the app shell`)
     }
     for (const [stage, revision, serve] of [["before", before, old], ["after", after, fakeLive]] as const) {
       const app = await serve(structuredClone(docs))
