@@ -67,6 +67,7 @@ try {
   results.resume()
   assert.deepEqual(launches.map(m => [m.questId, m.stateLabel, m.captionOnly, m.questTitle]),
     [["a/7", "Question requested", true, "Current lamp"]])
+  assert.equal(replayResult(five.at(-1)!, records, true)?.stateLabel, "Working", "an older question cannot mask later work")
   assert.deepEqual(records, before, "history and the open decision must survive selection")
   assert.equal(replayResult({ name: "judge", questId: work.id, project: "b" }, records, true), undefined)
   for (let i = 0; i < 2; i++) results.push({ name: "wound", questId: work.id })

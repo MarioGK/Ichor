@@ -81,7 +81,8 @@ function promptState(kind: string | undefined) {
 }
 
 export function currentDestination(q: Quest, captured?: string) {
-  const prompt = showsPrompts(q) && shownQuestions(q).at(-1)
+  // A question that was already open does not replace a later state change.
+  const prompt = showsPrompts(q) && shownQuestions(q).find(x => promptState(x.kind).stateLabel === captured)
   if (prompt) return promptState(prompt.kind)
   const state = questState(q)
   // Retain a newly failed check, without reviving old failures on a retry.
