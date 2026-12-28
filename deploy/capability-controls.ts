@@ -3808,7 +3808,7 @@ export const controls: Record<string, readonly [string, string]> = {
   "plan.history": ["web/game/brainstorm-parts.tsx", "HistoricalReview/summary.:"],
   "plan.revisit": ["web/game/brainstorm-parts.tsx", "revise("],
   "plan.grand": ["web/game/brainstorm-parts.tsx", "toggle(project.id)"],
-  "plan.choice": ["web/game/brainstorm-parts.tsx", "QuestionOptions.onPick:disabled={disabled} onPick={onPick}"],
+  "plan.choice": ["web/game/brainstorm-parts.tsx", "optionsBlock/QuestionOptions.onPick:disabled={disabled} onPick={onPick}"],
   "search.requester": ["web/game/search-filters.tsx", "owner:"],
   "search.state": ["web/game/search-filters.tsx", "state: st"],
   "search.dates": ["web/game/search-filters.tsx", "onClick={applyDates}"],
