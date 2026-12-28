@@ -188,6 +188,11 @@ try {
 
       // Check selection does not leak to draft 2.
       await click(page, ".gk-sheet-close")
+      if (width === 1440) {
+        // Closing the sheet leaves the pointer over the repository toolbar.
+        await page.mouseMove(700, 450)
+        await wait(page, '!document.querySelector(".gk-tip-pop")')
+      }
       await click(page, "[data-plan-open=grand]")
       await click(page, ".brainstorm summary", "Saved plans")
       await click(page, ".brainstorm button", "Separate draft same labels")

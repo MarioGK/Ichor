@@ -4,7 +4,6 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { Message, Quest } from "../../src/types.ts"
 import type { PlanDraft } from "../../src/plan-draft.ts"
-import { questionLayout } from "../../src/question-options.ts"
 import { byKey, project } from "../made-up.ts"
 import { startIchor, type IchorApp } from "../page.ts"
 import { ChromiumBrowser, WebKitBrowser, findChromium, findWebKit, type PageHandle } from "../phone.ts"
@@ -133,6 +132,8 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
     if (plan) {
       const options = planFor()?.turns[0]?.reply?.choices
       assert.ok(options)
+      // Let the pre-adaptive app exercise real chat choices before loading this planner check.
+      const { questionLayout } = await import("../../src/question-options.ts")
       assert.equal(questionLayout(options), f.layout)
     }
     await page.eval(`(()=>{
