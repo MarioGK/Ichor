@@ -66,7 +66,8 @@
 .god-cap-slot:has([data-god-header]) {
   position: static;
   order: -1;
-  flex: 1 0 calc(2 * var(--tap));
+  /* A 14px icon, gap and #133 need more than one tap beside dismiss. */
+  flex: 1 0 calc(2 * var(--tap) + var(--space-2));
   min-width: 0;
   width: auto;
   justify-content: flex-start;
@@ -390,6 +391,9 @@
 }
 
 @media (max-width: 480px) {
+  /* Leave room for the model picker even when Decisions appears. */
+  .gchat-head:has([data-god-header]) { gap: var(--space-half) }
+
   .god-cap-slot > [data-effect-caption][data-god-caption="card"],
   .god-cap-slot > [data-effect-caption][data-god-caption="details"] {
     width: 100%;

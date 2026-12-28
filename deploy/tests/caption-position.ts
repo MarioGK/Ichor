@@ -829,6 +829,15 @@ async function runFoldedVariants(driver: Driver, width: number) {
     await driver.waitFor(captionSettled("folded"), `${tag} #133 long fold settled`)
     await verifyHitTests(driver, `${tag} #133 long`, true)
     await verifyFoldedLegibility(driver, `${tag} #133 long`, "#133", "Plan approval requested")
+    if (width === 360) {
+      assert.ok(await driver.eval<boolean>(`(() => {
+        const model = document.querySelector(".gchat-head .mp-head-btn")
+        const r = model?.getBoundingClientRect()
+        return !!r && r.width >= 44 && r.height >= 44 &&
+          model.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+      })()`), `${tag} #133 long: model picker needs a usable 44px target`)
+    }
+    if (SHOTS_DIR && CAPTURE === "after") await driver.shot(shotPath(width, driver.engine, "folded-133-long"))
     await driver.tap("[data-god-caption-dismiss]")
     await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} #133 long dismissed`)
   } finally {
