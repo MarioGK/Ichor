@@ -1150,6 +1150,18 @@ async function measureCase(
           }
         })()`)
         await page.setFakeVisualViewport(420)
+        // Chat resizes its pane and reveals the active answer in scheduled
+        // layout passes. Observe that work without scrolling on its behalf.
+        if (ctx.panel === "chat") {
+          await page.waitFor(`(() => {
+            const ta = (${rootExpr}).querySelector('textarea');
+            const chat = ta?.closest('.chat')?.getBoundingClientRect();
+            if (!chat || document.activeElement !== ta || visualViewport.height !== 420) return false;
+            const r = ta.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && r.top >= Math.max(0, chat.top) - 1 &&
+              r.bottom <= Math.min(420, chat.bottom) + 1;
+          })()`, "focused chat reply inside the message pane above the simulated keyboard", 4000)
+        }
         await waitSettled(page)
         const kbState = await page.eval<{ released: boolean; taVisible: boolean; note: string }>(`(() => {
           const root = ${rootExpr};
