@@ -1,4 +1,4 @@
-/** Time the first draw of each real stage canvas, independently of the replay scheduler. */
+/** Time the mount and first draw of each real stage canvas, independently of the replay scheduler. */
 import assert from "node:assert/strict"
 import { fakeLive, god, leader, quest } from "../fake-live.ts"
 import { findChromium, withPage, type Page } from "../page-kit.ts"
@@ -23,13 +23,14 @@ const instrument = `
   addEventListener("focus", gate)
   addEventListener("blur", gate)
   document.addEventListener("visibilitychange", gate)
+  const mountedAt = new WeakMap()
   const drawn = new WeakSet()
   const clear = CanvasRenderingContext2D.prototype.clearRect
   CanvasRenderingContext2D.prototype.clearRect = function(...args) {
     const box = this.canvas.parentElement
     if (box?.matches(".effect-scene, #effect") && box.isConnected && !drawn.has(this.canvas)) {
       drawn.add(this.canvas)
-      starts.push({ id: box.dataset.name + "/" + box.dataset.questId, at: performance.now(),
+      starts.push({ id: box.dataset.name + "/" + box.dataset.questId, at: performance.now(), mountedAt: mountedAt.get(this.canvas),
         eligible: eligible(), still: !!box.dataset.still, words: box.querySelector('[role=status]')?.textContent })
     }
     return clear.apply(this, args)
@@ -37,12 +38,16 @@ const instrument = `
   new MutationObserver(records => {
     for (const r of records) for (const node of r.addedNodes) {
       if (node.className === "back-lights") lights++
-      if (node.id === "effect" || node.className === "effect-scene") mounted.push(node.querySelector("canvas"))
+      if (node.id === "effect" || node.className === "effect-scene") {
+        const canvas = node.querySelector("canvas")
+        mountedAt.set(canvas, performance.now())
+        mounted.push(canvas)
+      }
     }
   }).observe(document, {childList:true, subtree:true})
 `
 
-type Start = { id: string; at: number; eligible: boolean; still: boolean; words?: string }
+type Start = { id: string; at: number; mountedAt?: number; eligible: boolean; still: boolean; words?: string }
 const idle = `!document.querySelector(".effect-scene,#effect,.back-lights") &&
   !__ichorEffects.status().playing && !__ichorEffects.status().queued && !__ichorEffects.status().audio.active`
 const notify = `document.dispatchEvent(new Event("visibilitychange")); dispatchEvent(new Event("focus"))`
@@ -161,12 +166,20 @@ async function run(page: Page, width: number, chat: boolean) {
     await page.waitFor(idle)
     await Bun.sleep(800)
     const starts = await page.eval<Start[]>("starts")
-    const samples = [1, 3, 5, 6].map(i => starts[i]!.at - starts[i - 1]!.at)
+    // Animated scenes mount at launch and draw on the next animation frame.
+    // A delayed first frame can shorten the observed gap to the following draw.
+    const intervals = [1, 3, 5, 6]
+    const draws = intervals.map(i => starts[i]!.at - starts[i - 1]!.at)
+    const samples = intervals.map(i => starts[i]!.mountedAt! - starts[i - 1]!.mountedAt!)
     const sorted = [...samples].sort((a, b) => a - b)
-    console.log(label, JSON.stringify({ starts, samples, median: (sorted[1]! + sorted[2]!) / 2 }))
+    console.log(label, JSON.stringify({ starts, draws, samples, median: (sorted[1]! + sorted[2]!) / 2 }))
     assert.deepEqual(starts.map(s => s.id), ["judge/q1", "delivered/q2", "back/q1", "delivered/q3", "judge/q4", "back/q4", "judge/q1"])
     assert.ok(starts.every(s => s.eligible && !s.still))
-    // Allow frame quantization and up to 120 ms of scheduling jitter on shared browser hosts.
+    for (const s of starts) {
+      assert.ok(s.mountedAt !== undefined && s.at >= s.mountedAt && s.at - s.mountedAt < 350,
+        label + " missing or late first frame " + JSON.stringify(s))
+    }
+    // Keep the launch interval budget independent of rendering latency.
     for (const ms of samples) assert.ok(ms >= 620 && ms <= 820, label + " interval " + ms)
     assert.equal(await page.eval("lights"), 0, "return lights duplicated a scene")
 

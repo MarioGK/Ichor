@@ -3,7 +3,7 @@
  * in isolation so a fresh proof never depends on files from a previous proof job. */
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { resolve } from "node:path"
 import type { Quest } from "../../src/types.ts"
@@ -179,7 +179,7 @@ const explains = { wound: /angel|found|fix|needs|must/i, back: /angel|fix|repair
 const idle = '!document.querySelector(".effect-scene") && !__ichorEffects.status().playing && !__ichorEffects.status().queued'
 const finding = { findings: [{ n: 1, weight: "must" as const, rounds: [1], open: true, text: "Restore the missing heading" }] }
 
-async function run(page: Page, width: number, makeLive: typeof fakeLive, label: string, old: boolean) {
+async function run(page: Page, width: number, makeLive: typeof fakeLive, label: string, old: boolean, onlyReplay = replayOnly) {
   const mobile = width < 500
   const live = await makeLive({
     project: [god("Lantern")], leader: [leader("Ash", "Lantern")],
@@ -244,18 +244,28 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
     let pausedMs = 0
     if (name!=="none") for (const [i,id] of expected.entries()) {
       const ready = `readyFrame("${id}")`
-      const absent = old && !replay ? ` || (${idle})` : ""
+      const [moment,questId] = id.split("/")
+      // A slow capture of the previous archived frame may span this scene.
+      // Treat a sampled but already unmounted scene as missing, never matched.
+      const absent = old && replay
+        ? ` || (report.events.some(e=>e.id==="${id}") && !document.querySelector('.effect-scene[data-name="${moment}"][data-quest-id="${questId}"] canvas'))`
+        : old ? ` || (${idle})` : ""
       // The intermediate Inbox implementation put even offscreen events in
       // the visible-card row. Report that render instead of timing out.
-      const [moment,questId] = id.split("/")
       const row = `[data-effect-caption][data-moment="${moment}"][data-quest="${questId}"] canvas`
       const rendered = await page.waitFor(`${ready}${absent} || (document.querySelector('${row}') && "caption row")`,
         {timeout:budget,label:name+" painted "+id})
       assert.notEqual(rendered,"caption row",`${width} ${name} offscreen ${id} used the visible-card row instead of its own scene`)
       if (!await page.eval(ready)) continue
       const frame = i ? file.replace(".png","-"+(i+1)+".png") : file
-      await page.shot(frame)
-      if (await page.eval(ready)) paths.set(id,frame)
+      // The original wound lasts only 950 ms. Bracket the screenshot itself
+      // with identity checks, before decoding or writing the PNG to disk.
+      const { data } = await page.cdp("Page.captureScreenshot", { format:"png", optimizeForSpeed:true })
+      if (await page.eval(ready)) {
+        mkdirSync(shots,{recursive:true})
+        writeFileSync(frame,Buffer.from(data,"base64"))
+        paths.set(id,frame)
+      }
       if (interact) await interact()
       if (!old && replay && i===0) {
         // Interrupt only after both following scenes belong to the FIFO.
@@ -330,7 +340,7 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
     await page.goto(live.url+"/#inbox")
     await page.waitFor('document.hasFocus() && document.querySelectorAll(".ib-item .gask-part-input").length>=6')
     await page.eval("document.fonts.ready.then(()=>true)")
-    if (!replayOnly) {
+    if (!onlyReplay) {
       await batch("wound",[["wound",1]])
       await batch("back",[["back",2]])
       await batch("stuck",[["stuck",3]])
@@ -338,7 +348,7 @@ async function run(page: Page, width: number, makeLive: typeof fakeLive, label: 
       await batch("separate",[["wound",5],["wound",6]])
     }
     await batch("replay",[["wound",7],["back",8],["stuck",9]],true)
-    if (replayOnly || (old && !capture)) return
+    if (onlyReplay || (old && !capture)) return
     await prefs("calm")
     await batch("calm-long",[["wound",10]])
     await prefs("wild")
@@ -452,6 +462,19 @@ if (required && !capture) {
     symlinkSync(root+"/node_modules",dir+"/node_modules","dir")
     const originalPage: typeof import("../fake-live.ts") = await import(dir+"/deploy/fake-live.ts")
     await suite(originalPage.fakeLive,"before",true)
+    // If concurrent captures outlived a short archived scene, recapture that
+    // width alone. Require a complete triplet from the same fresh replay.
+    for (const width of widths) {
+      const keys = ["wound","back","stuck"].map(kind => width+"-"+kind)
+      for (let attempt=2; attempt<=3 && keys.some(key => !baseline.has(key)); attempt++) {
+        console.log("Recapturing original Inbox replay", {width,attempt})
+        for (const key of keys) baseline.delete(key)
+        await withPage(async page => {
+          await page.cdp("Emulation.setFocusEmulationEnabled", { enabled:true })
+          await run(page,width,originalPage.fakeLive,"before",true,true)
+        })
+      }
+    }
   } finally { rmSync(dir,{recursive:true,force:true}) }
 }
 if (!process.argv.includes("--capture-before")) await suite(fakeLive,capture ?? "after",capture==="before")
