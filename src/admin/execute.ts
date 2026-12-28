@@ -15,6 +15,7 @@ import { preferenceField } from "../capabilities/personal.ts"
 import { deviceValue } from "../admin-device-protocol.ts"
 import { beginAdmin, advanceAdmin, adminRevision, getAdmin, unchangedForUndo, permittedRecord, type AdminRecord, type AdminTarget } from "./journal.ts"
 import { workspaceReceipt, workspaceWriters } from "./workspace.ts"
+import { hasChangeSchema } from "./mcp-catalog.ts"
 import { writers } from "./writers.ts"
 import { parseRequest, requireAdmin, validId } from "./input.ts"
 
@@ -128,6 +129,8 @@ async function prepare(binding: AdminBinding, request: AdminRequest, undoOf?: st
   const { key } = live(binding)
   const { changes, requestId } = request
   const c = current(binding, key, changes)
+  // Only a journal-backed inverse can proceed without a forward schema.
+  requireAdmin(undoOf || changes.every(x => hasChangeSchema(x.id)))
   // Device validation consumes evidence bound to this exact Context. Obtain it
   // from the authenticated reader before asking Q131 for a projection.
   const deviceChange = changes.find(x => controls.get(x.id)?.scope === "device")
@@ -343,6 +346,7 @@ async function run(plan: Plan, approver?: AdminBinding): Promise<AdminResult> {
     if (approver) human(approver, binding)
     requireAdmin(plan.result.expiresAt! > Date.now())
     const fresh = refresh()
+    requireAdmin(undoOf || changes.every(x => hasChangeSchema(x.id)))
     grant?.check(fresh, changes[0]!)
     return plan.device ?? fresh
   }
