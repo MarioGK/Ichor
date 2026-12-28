@@ -1,0 +1,104 @@
+import { existsSync, readFileSync } from "node:fs"
+import assert from "node:assert/strict"
+
+// The before checkout gets only the three audit files. Diagnose missing product coverage
+// before resolving any new imports (including the isolated fixture).
+if (!existsSync("src/capabilities/registry.ts"))
+  throw Error("Absent capability coverage: no registry for settings, orders, moves or outside controls")
+
+const { audit, discover, identity, observations, sites, checkSites } = await import("../capability-audit.ts")
+const { capabilityFixture } = await import("../capability-fixture.ts")
+const fixture = await capabilityFixture()
+const { required, totals, rows, orders } = await discover()
+console.log("Discovered", JSON.stringify(totals))
+const { registry, exclusions } = await import("../../src/capabilities/registry.ts")
+audit(required, registry, exclusions)
+const context = fixture.context(fixture.owner, { project: fixture.project.id, quest: fixture.quest.id, audience: "private" })
+observations(registry, context)
+
+function rejects(label: string, run: () => unknown) {
+  assert.throws(run, error => {
+    if (!(error instanceof Error) || !error.message.includes(label)) return false
+    console.log("Rejected", error.message)
+    return true
+  })
+}
+
+// Remove a single source, even when multiple settings share an adapter.
+for (const key of [
+  "setting.god.models.fallback", "order.project", "order.skills.gateway", "move.pause", "control.voice.speed",
+  "order.rent:cpu", "order.brainstorm:retry", "control.home.local.read", "order.brainstorm:reviewed", "order.quest.deadline",
+  "control.quest.deadline.edit", "control.quest.deadline.cancel", "control.quest.deadline.latest",
+  "order.quest.retryPreview", "move.again",
+  "control.quest.retry.confirm", "control.quest.retry.cancel", "control.quest.retry.reload", "control.quest.retry.expand",
+  "control.plan.reasoning", "control.search.dates", "control.search.literal",
+  "order.brainstorm:resume", "control.plan.resume",
+  "order.brainstorm:template", "control.plan.template", "control.plan.useFresh", "control.search.decision", "control.search.source",
+  "control.plan.history", "control.plan.save", "control.plan.attach", "control.quest.deliveryRecovery", "control.chat.fold",
+  "control.chat.unread", "control.chat.retryUnread", "control.chat.latest",
+  "control.inbox.impact", "control.schedule.runs.more", "control.schedule.runs.all", "control.schedule.runs.fewer",
+]) {
+  assert(required.has(key), "missing fixture identity " + key)
+  const entries = registry.map(e => ({ ...e, sources: e.sources.filter(s => identity(s) !== key) }))
+  rejects("missing source " + key, () => audit(required, entries, exclusions.filter(e => identity(e.source) !== key)))
+}
+const extraSetting = "setting.god.models.unclassified"
+assert(!required.has(extraSetting))
+rejects("missing source " + extraSetting, () => audit(new Set([...required, extraSetting]), registry, exclusions))
+
+const operations = "orders/brainstorm.ts"
+const variants = rows.get(operations)!
+assert(variants.includes("operation:reviewed"))
+rejects("operation:reviewed", () => checkSites(new Map(rows).set(operations, variants.filter(v => v !== "operation:reviewed")), orders))
+rejects("operation:unclassified", () => checkSites(new Map(rows).set(operations, [...variants, "operation:unclassified"]), orders))
+
+// Exercise a real reviewed button through both the site comparison and the control links.
+// Locate the action by handler so tomorrow's copy change doesn't break this regression.
+const plan = "web/game/brainstorm.tsx"
+const source = readFileSync("src/" + plan, "utf8")
+const renamed = source.replace(/onClick=\{close\}[^>]*>/, "$&Draft · ")
+assert.notEqual(renamed, source)
+const same = sites(plan, renamed)
+assert.deepEqual(same, rows.get(plan))
+assert(checkSites(new Map(rows).set(plan, same), orders).has("control.plan.save"))
+const changed = sites(plan, renamed.replace("onClick={close}", "onClick={erase}"))
+rejects("onClick={erase}", () => checkSites(new Map(rows).set(plan, changed), orders))
+
+const first = exclusions[0]!
+rejects("invalid exclusion " + identity(first.source), () => audit(required, registry, [{ ...first, reason: "" }, ...exclusions.slice(1)]))
+rejects("wildcard exclusion control.*", () => audit(required, registry, [{ ...first, source: { kind: "control", id: "*" } }, ...exclusions.slice(1)]))
+rejects("duplicate source", () => audit(required, registry, [...exclusions, first]))
+rejects("stale source control.old", () => audit(required, registry, [...exclusions, { ...first, source: { kind: "control", id: "old" } }]))
+const entry = registry[0]!
+const stub = { ...entry, adapter: { ...entry.adapter, inspect: () => ({ freshness: "unknown" as const, unknown: "Unknown", evidence: [] }) } }
+rejects("placeholder observation " + entry.id, () => observations([stub], context))
+rejects("empty adapter " + entry.id, () => audit(required, [{ ...entry, adapter: { ...entry.adapter, validate: undefined! } }, ...registry.slice(1)], exclusions))
+
+for (const [code, anchor] of [
+  ['function NewAction(){return <button onClick={erase}>Erase</button>}', "NewAction/button.onClick"],
+  ['const NewForm = <form onSubmit={save} />', "NewForm/form.onSubmit"],
+  ['const NewChoice = <CustomChoice save={accept} />', "NewChoice/CustomChoice.save"],
+  ['localStorage.setItem("newPreference", value)', 'module/setItem:"newPreference"'],
+  ['const actions = [{command: "ship", run: send}]', 'command: "ship"'],
+  ['import { order as send } from "./live.ts"; send(input.name)', "unresolved dynamic dispatch"],
+  ['fetch("/new/action")', 'module/fetch:"/new/action"'],
+] as const) {
+  const file = "web/new-control.tsx"
+  rejects(anchor, () => checkSites(new Map(rows).set(file, sites(file, code)), orders))
+}
+// The retry intercept takes a payload. Other receivers must still resolve an order name.
+const live = "web/live.ts"
+const transport = readFileSync("src/" + live, "utf8")
+const redirected = sites(live, transport.replace('sendOrder("quest", x)', 'sendOrder("other", x)'))
+rejects('confirmQuestRetryOrder/call:sendOrder("other", x)', () => checkSites(new Map(rows).set(live, redirected), orders))
+const unknown = sites(live, transport + "\nother.order(input.name, payload)")
+rejects("unresolved dynamic dispatch", () => checkSites(new Map(rows).set(live, unknown), orders))
+
+const routes = new Map(rows)
+routes.set("main.ts", [...rows.get("main.ts")!, ...sites("main.ts", 'const routes = { "/new/direct": { POST: save } }')])
+rejects("route:/new/direct", () => checkSites(routes, orders))
+const repeated = new Map(rows)
+const repeatedFile = "web/game/takeback.tsx"
+repeated.set(repeatedFile, [...rows.get(repeatedFile)!, ...rows.get(repeatedFile)!])
+rejects("unclassified site src/" + repeatedFile, () => checkSites(repeated, orders))
+console.log(`Covered ${required.size} distinct sources with ${registry.length} entries and ${exclusions.length} exclusions`)
