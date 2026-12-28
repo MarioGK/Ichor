@@ -24,9 +24,19 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { approvedMetrics, type GoalView } from "../../src/release-metrics.ts"
+import type { GoalView } from "../../src/release-metrics.ts"
 import { QuestPageView, synthQuestAgents } from "../../src/web/game/quest.tsx"
-import {
+import type { GoalVerdict, ReleaseGoalViewState } from "../../src/web/game/release-goal.tsx"
+import { findChromium, serveModule, withPage } from "../page-kit.ts"
+import { byKey, leaders, NOW, project, tasks as sampleTasks } from "../made-up.ts"
+
+const REPO = resolve(import.meta.dir, "../..")
+// Check the quest page before loading modules absent from the pre-feature checkout.
+const questPage = await Bun.file(resolve(REPO, "src/web/game/quest.tsx")).text()
+assert.ok(/<ReleaseGoal\b/.test(questPage), "The quest page must render the release goal")
+
+const { approvedMetrics } = await import("../../src/release-metrics.ts")
+const {
   formatGoalDate,
   formatMetricValue,
   formatSampleCount,
@@ -34,13 +44,8 @@ import {
   readGoalView,
   ReleaseGoalView,
   verdictMeta,
-  type GoalVerdict,
-  type ReleaseGoalViewState,
-} from "../../src/web/game/release-goal.tsx"
-import { findChromium, serveModule, withPage } from "../page-kit.ts"
-import { byKey, leaders, NOW, project, tasks as sampleTasks } from "../made-up.ts"
+} = await import("../../src/web/game/release-goal.tsx")
 
-const REPO = resolve(import.meta.dir, "../..")
 const BASE_FROM = Date.UTC(2026, 11, 14)
 const BASE_TO = Date.UTC(2026, 11, 21)
 const OUT_FROM = Date.UTC(2026, 11, 21)
