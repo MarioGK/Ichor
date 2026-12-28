@@ -95,6 +95,15 @@ assert(variants.includes("operation:reviewed"))
 rejects("operation:reviewed", () => checkSites(new Map(rows).set(operations, variants.filter(v => v !== "operation:reviewed")), orders))
 rejects("operation:unclassified", () => checkSites(new Map(rows).set(operations, [...variants, "operation:unclassified"]), orders))
 
+// The invitation is recorded only when presented. Its navigation listener lives separately.
+const offer = "web/effects/say.ts"
+const gesture = "web/effects/offer-gesture.ts"
+const withoutOffer = rows.get(offer)!.filter(site => site !== "present/savePrefs:{ offered: true }")
+rejects("stale control.effects.offered", () => checkSites(new Map(rows).set(offer, withoutOffer), orders))
+const withoutGesture = new Map(rows)
+withoutGesture.delete(gesture)
+rejects(`stale site src/${gesture} guardOffer/addEventListener:"hashchange"`, () => checkSites(withoutGesture, orders))
+
 // Exercise a real reviewed button through both the site comparison and the control links.
 // Locate the action by handler so tomorrow's copy change doesn't break this regression.
 const plan = "web/game/brainstorm.tsx"
