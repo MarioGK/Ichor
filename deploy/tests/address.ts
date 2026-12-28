@@ -45,6 +45,7 @@ for (const r of routes) {
   same(a, r.name === "workspace-home" ? { ...b, name: "workspace-chat" } : b, `${r.name} through ${said}`)
 }
 for (const [at, said] of [
+  [`w/${L}/setup/routines/policies?policy=draft-1`, "/lantern/settings/routines/policies?policy=draft-1"],
   ["", "/"], [`w/${L}/chat`, "/lantern/chat"], [`w/${L}/board`, "/lantern/board"], [`w/${L}/setup`, "/lantern/settings"], [`w/${L}/setup/models/god`, "/lantern/settings/models/god"],
   [`w/${L}/chat/0123456789abcdef01234567`, "/lantern/chat/0123456789abcdef01234567"], [`w/${L}/leaders/l1`, "/lantern/leaders/l1"], [`w/${L}/history/notes`, "/lantern/history/notes"],
   [`w/${L}/quest/q83`, "/lantern/83"], [`w/${L}/quest/q83/agents`, "/lantern/83/agents"], [`w/${L}/quest/q83/note/n1`, "/lantern/83/note/n1"],
