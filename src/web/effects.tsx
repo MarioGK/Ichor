@@ -6,7 +6,7 @@ import { feel, feelStats, resetFeelStats, vibrate, vibrateMoment } from "./effec
 import { met, metMoment } from "./effects/met.ts"
 import { prefs, reducedMotion, savePrefs, subscribePrefs } from "./effects/prefs.ts"
 import { soundEligible, audioState, noteUserGesture, playMomentSound, playMoveSound, playPreviewSound, renderOfflineMoveSound, renderOfflineSound, resetAudioCounters } from "./effects/sound.ts"
-import { captionMoment, mountCaptions } from "./effects/caption-queue.ts"
+import { captionMoment, mountCaptions, queueGodCaption } from "./effects/caption-queue.ts"
 import { createReplay } from "./effects/replay.ts"
 import { claimNews, playWhenBack } from "./effects/back.ts"
 import { announceQuiet, dismissOffer, feastUiSnapshot, subscribeFeastUi } from "./effects/say.ts"
@@ -127,6 +127,7 @@ export function triggerMoment(m: MomentDetail) {
     return
   }
   if (!soundEligible()) m = { ...m, silent: true }
+  if (!m.captionQueued) m = queueGodCaption(m)
   if (stage) return stage.triggerMoment(m)
   loading.push(m)
   void loadStage()

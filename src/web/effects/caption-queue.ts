@@ -17,10 +17,10 @@ type Caption = Identity & {
 let strip: HTMLElement | undefined
 let place: (() => void) | undefined
 const announced = new WeakSet<HTMLElement>()
-function inChat(row: Caption) {
-  if (!row.god || !godPresenter.accepts(row.god.project)) return false
+function inGodChat(project: string | undefined) {
+  if (!project || !godPresenter.accepts(project)) return false
   const route = parseRoute(where())
-  return route.at === "w" && route.id === row.god.project && route.view === "chat"
+  return route.at === "w" && route.id === project && route.view === "chat"
 }
 
 const queue = captionQueue<Caption>((rows, header) => {
@@ -50,7 +50,13 @@ const queue = captionQueue<Caption>((rows, header) => {
     announced.add(row.node)
   }
   place?.()
-}, undefined, inChat, allowed)
+}, undefined, row => inGodChat(row.god?.project), allowed)
+
+// A later caption-only transition must not overtake a scene waiting for its card.
+export function queueGodCaption(detail: MomentDetail): MomentDetail {
+  if (!detail.questId || !inGodChat(detail.project) || !captionMoment(detail)) return detail
+  return { ...detail, captionQueued: true }
+}
 
 function allowed({ project, questId, leaderId }: Identity) {
   const route = parseRoute(where())
@@ -67,6 +73,7 @@ const deliveries = new Map<string, number>()
 const highlights = new Map<string, number>()
 
 export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElement, d: MomentDetail) => void) {
+  if (detail.captionQueued) return true
   if (prefs().strength === "none") return false
   if (detail.name === "wound" && detail.repairCount) return true
   const delivery = !detail.captionOnly && (detail.name === "delivered" || detail.name === "live")
