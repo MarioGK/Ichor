@@ -66,10 +66,10 @@ export function save<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
 function preserveGuardedFields<K extends Kind>(kind: K, doc: Docs[K]): Docs[K] {
   if (kind === "quest") {
     const old = maps.quest.get(doc.id), next = doc as Quest
-    if (next.deadline === old?.deadline && next.deadlineRev === old?.deadlineRev) return doc
-    const { deadline, deadlineRev, ...rest } = next
+    if (next.deadline === old?.deadline && next.deadlineRev === old?.deadlineRev && next.deadlineAlert === old?.deadlineAlert) return doc
+    const { deadline, deadlineRev, deadlineAlert, ...rest } = next
     return (old?.deadlineRev === undefined ? rest
-      : { ...rest, deadline: old.deadline, deadlineRev: old.deadlineRev }) as Docs[K]
+      : { ...rest, deadline: old.deadline, deadlineRev: old.deadlineRev, deadlineAlert: old.deadlineAlert }) as Docs[K]
   }
   if (kind !== "project") return doc
   const old = maps.project.get(doc.id), next = doc as Project
@@ -85,7 +85,15 @@ export function saveDeadline(id: string, expectedRev: number, deadline: Required
   const q = maps.quest.get(id)
   if (!q || deleted("quest", q)) throw new Error("There is no such quest.")
   if ((q.deadlineRev ?? 0) !== expectedRev) throw new Error("The deadline changed. Review it and try again.")
-  return keep("quest", { ...q, deadline, deadlineRev: expectedRev + 1 })
+  const { deadlineAlert, ...rest } = q
+  return keep("quest", { ...rest, deadline, deadlineRev: expectedRev + 1 })
+}
+
+/** An observation belongs to one immutable snapshot. Never commit over a newer observation or edit. */
+export function saveDeadlineAlert(q: Quest, alert: NonNullable<Quest["deadlineAlert"]>) {
+  if (maps.quest.get(q.id) !== q || deleted("quest", q) || !q.deadline || q.deadlineRev !== alert.rev) return
+  if (q.state === "delivered" || q.state === "stopped") return
+  return keep("quest", { ...q, deadlineAlert: alert })
 }
 
 export type OwnerGrant = { invite: string } | { verifiedOwner: string }

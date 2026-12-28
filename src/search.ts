@@ -3,7 +3,7 @@ import type { Me } from "./auth.ts"
 import { overAt } from "./clock.ts"
 import { seen } from "./member.ts"
 import { scrubEngineText } from "./owner-view.ts"
-import { partOf } from "./shared.ts"
+import { hiddenDeadlineMessage, partOf } from "./shared.ts"
 import { all, get } from "./store.ts"
 import type { Docs, Kind, Leader, Media, Message, Project, Quest, Task, Tavern, User } from "./types.ts"
 
@@ -302,7 +302,7 @@ export function search(me: Me, x: { project?: string; text: string }): Hit[] {
 
     // 1. Messages (including Media.words attached to each message)
     for (const m of see("message")) {
-      if (m.wake || m.todos || (s && (m.todo || m.todoOnly))) continue
+      if (m.wake || hiddenDeadlineMessage(me, m.id) || m.todos || (s && (m.todo || m.todoOnly))) continue
       if (scopeProject && m.project !== scopeProject) continue
       const baseText = shownMessageText(m)
       let rawText = baseText
