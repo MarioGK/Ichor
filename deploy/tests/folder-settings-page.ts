@@ -205,8 +205,24 @@ async function journey(page: Page, width: number, url: string, home: string) {
   await wait("offline editor starts from accepted revision", value(sharedEditor, newer))
   const queued = "Queued offline edit"
   await fill(sharedEditor, queued)
-  await hit('.folder-editor button[type="submit"]')
-  await wait("offline save returns to reader with edited text", contains(".folder-read article", queued))
+  await wait("offline draft persisted", `JSON.parse(localStorage.getItem("ichor.folder.draft:${sharedPath}"))?.text === ${JSON.stringify(queued)}`)
+  // The phone editor adjusts its scroll to keep the focused field visible. Finish editing
+  // and let Chromium paint the scrolled Save button before dispatching the touch.
+  const save = '.folder-editor button[type="submit"]'
+  await page.eval(`(async () => {
+    ${q(sharedEditor)}.blur()
+    const button = ${q(save)}
+    button.form.addEventListener("submit", () => { window.offlineSubmitted = true }, { once: true })
+    button.scrollIntoView({ block: "center", behavior: "instant" })
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+  })()`)
+  await hit(save)
+  await wait("offline Save submitted the form", "window.offlineSubmitted")
+  await page.waitFor(`(() => {
+    const error = ${q(".folder-banner-alert, .folder-conflict, .notices [role=alert]")}?.innerText
+    if (error) throw new Error("Offline save: " + error)
+    return ${contains(".folder-read article", queued)}
+  })()`, { label: `${width}px offline save returns to reader with edited text`, timeout: 30_000 })
   await wait("offline save is queued", contains(".folder-read .folder-banner-offline", "1 change waiting"))
   await hit(back)
   await wait("pending file marked Waiting", contains(".folder-row .folder-pill", "Waiting"))
