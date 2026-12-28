@@ -4,10 +4,8 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { previewRuns } from "../../src/run-preview.ts"
 import type { When } from "../../src/types.ts"
 import { ALL_DAYS, nextRun, WEEKDAYS } from "../../src/when.ts"
-import { RunPreview } from "../../src/web/game/run-preview.tsx"
 import { draftFromWhen, WhenFields, type WhenDraft } from "../../src/web/habits.tsx"
 
 process.env.TZ = "UTC"
@@ -100,7 +98,7 @@ function renderWhenFields(draft: WhenDraft, now: number): string {
   return renderToStaticMarkup(createElement(WhenFields, { draft, onChange: () => {}, now }))
 }
 
-function checkFixture(
+async function checkFixture(
   name: string,
   when: When,
   rawTz: string,
@@ -122,6 +120,8 @@ function checkFixture(
   assert.equal(rows.length, 3, `${name}: expected exactly 3 preview rows`)
 
   const expectedTimes = expectedThree(when, tz, now)
+  // Let the pre-feature editor fail on its missing preview before loading preview-only modules.
+  const { previewRuns } = await import("../../src/run-preview.ts")
   const previewResult = previewRuns(when, tz, now)
   assert.equal(previewResult.length, 3, `${name}: previewRuns must return 3 occurrences`)
 
@@ -157,7 +157,7 @@ assert.notEqual(hostTz, "Pacific/Apia", "Host zone must differ from Apia fixture
 assert.notEqual(hostTz, "Asia/Tokyo", "Host zone must differ from Tokyo fixture")
 
 // 2. New York spring-forward (2026-03-08 02:30 does not exist; shifts to 03:00 UTC-04:00).
-checkFixture(
+await checkFixture(
   "New York spring-forward",
   { days: [...ALL_DAYS], at: "02:30" },
   "America/New_York",
@@ -165,8 +165,8 @@ checkFixture(
   true,
 )
 
-// 3. New York fall-back (2026-11-01 01:30 occurs twice; picks first 01:30 UTC-04:00, then 01:30 UTC-05:00).
-checkFixture(
+// 3. New York fall-back (2026-11-01 01:30 occurs twice; only the first 01:30 UTC-04:00 counts that day).
+await checkFixture(
   "New York fall-back",
   { days: [...ALL_DAYS], at: "01:30" },
   "America/New_York",
@@ -175,7 +175,7 @@ checkFixture(
 )
 
 // 4. Apia's missing date (Friday 2011-12-30 skipped across the date line jump from UTC-10:00 to UTC+14:00).
-checkFixture(
+await checkFixture(
   "Apia skipped date",
   { days: [...ALL_DAYS], at: "09:00" },
   "Pacific/Apia",
@@ -185,7 +185,7 @@ checkFixture(
 
 // 5. Weekday exclusion in a zone different from host, with surrounding whitespace trimmed.
 const weekdayNow = Date.parse("2026-05-01T01:00:00Z") // Fri 2026-05-01 10:00 JST
-checkFixture(
+await checkFixture(
   "Weekday exclusion (trimmed zone != host)",
   { days: [...WEEKDAYS], at: "09:00" },
   "  Asia/Tokyo  ",
@@ -219,6 +219,7 @@ assert.match(reInvalidHtml, /role="alert"/)
 assert.doesNotMatch(reInvalidHtml, /data-run-preview|<time\b/)
 
 // 7. Direct calculation failure fallback inside RunPreview does not throw or emit <time> rows.
+const { RunPreview } = await import("../../src/web/game/run-preview.tsx")
 const failedHtml = renderToStaticMarkup(createElement(RunPreview, {
   when: { days: [...ALL_DAYS], at: "09:00" },
   tz: "Mars/Olympus",
