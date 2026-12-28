@@ -147,9 +147,10 @@ async function destination(page: BrowserPage, feed: Feed, target: string) {
     return r.height > 0 && r.top >= v.top - 1 && r.bottom <= v.bottom + 1 &&
       b.scrollHeight - b.scrollTop - b.clientHeight > b.clientHeight
   })()`, "first unseen row visible at " + target)
-  console.log("destination", JSON.stringify({ target: await page.eval(divider), count: await page.eval(count + "?.textContent ?? null"),
+  const remaining = await page.eval('document.querySelector(".fresh-count")?.textContent ?? null')
+  console.log("destination", JSON.stringify({ target: await page.eval(divider), count: remaining,
     marks: feed.marks, looks: feed.looks }))
-  await page.waitFor('!document.querySelector(".fresh-count")', "dismissed without a scroll gesture at " + target)
+  assert.equal(remaining, null, "unread count still present at visible destination " + target)
 }
 
 async function boundary(page: BrowserPage, feed: Feed, p: string, mark: number, first: number) {
