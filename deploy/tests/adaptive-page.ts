@@ -131,6 +131,12 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
         ? questions().some(q => q.parts[0]?.text.includes(marker))
         : messages().some(m => m.asks && m.text.includes(marker)))
       if (surface !== "chat") await open(route)
+      else if (width < 600) {
+        // Send refocuses the composer. Restore the phone tab bar before measuring
+        // choices so blur cannot move the target between touch and click in WebKit.
+        await page.eval(`document.querySelector(".gchat .write textarea")?.blur()`)
+        await page.waitFor(`!document.querySelector(".app[data-chat-focus]")`, "chat composer dismissed")
+      }
     }
     await ready()
     const target = messages().find(m => m.asks && m.text.includes(marker))
@@ -222,6 +228,9 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
         // Interrupt exactly the outgoing reply. Keep the real socket reconnect,
         // hello reconciliation, outbox replay and server acknowledgement.
         await page.eval(`(()=>{
+          if (innerWidth < 600) {
+            (${last}).addEventListener("click", event => { window.choiceTapped=event.isTrusted }, {capture:true,once:true})
+          }
           const send=WebSocket.prototype.send
           let dropped
           WebSocket.prototype.send=function(raw) {
@@ -242,6 +251,7 @@ async function exercise(app: IchorApp, page: PageHandle, width: number) {
       }
       await tap(page, last)
       if (i === 0) {
+        if (width < 600) await page.waitFor("window.choiceTapped", "trusted tap on the last chat choice")
         await page.waitFor("window.interrupted", "first chat tap interrupted the outgoing reply")
         await page.waitFor("window.replayed", "same reply replayed on a new socket")
       }
