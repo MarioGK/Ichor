@@ -1,0 +1,192 @@
+/* Deferred styles for Quest Watch toggle, local deadline editor, and late dependency warning. */
+
+.gq-watch-btn {
+  min-height: var(--tap);
+  flex: none;
+  white-space: nowrap;
+}
+
+.gq-watch-btn[data-watch-state="on"] {
+  border-color: var(--blood-border);
+  background: var(--blood-soft);
+  color: var(--text);
+}
+
+.gq-watch-btn[data-watch-state="on"]:hover:not(:disabled) {
+  border-color: var(--bright);
+  background: var(--mine);
+}
+
+.gq-watch-notice {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--seam);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  color: var(--text-2);
+  font-size: var(--size-2);
+  line-height: 1.36;
+  overflow-wrap: anywhere;
+}
+
+.gq-watch-notice[data-tone="bad"] {
+  border-color: var(--bad-border);
+  background: var(--bad-soft);
+  color: var(--bad-bright);
+}
+
+.gq-deadline {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--seam);
+  overflow-wrap: anywhere;
+}
+
+.gq-deadline[data-compact="true"] {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--seam);
+  border-radius: var(--round);
+  background: var(--plate);
+}
+
+.gq-deadline-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gq-deadline-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1 1 180px;
+  font-size: var(--size-2);
+  color: var(--text-2);
+  line-height: 1.36;
+  overflow-wrap: anywhere;
+}
+
+.gq-deadline-text strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.gq-deadline-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.gq-deadline-actions .gk-btn,
+.gq-deadline-toggle {
+  min-height: var(--tap);
+  white-space: nowrap;
+}
+
+.gq-deadline-form {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gq-deadline-label {
+  font-size: var(--size-2);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.gq-deadline-input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: var(--tap);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--ground);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: var(--size-4);
+  line-height: 1.35;
+  color-scheme: dark;
+  transition: border-color var(--move-fast);
+}
+
+.gq-deadline-input:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: 2px;
+  border-color: var(--bright);
+}
+
+.gq-deadline-hint {
+  margin: 0;
+  font-size: var(--size-1);
+  color: var(--dim);
+  line-height: 1.32;
+}
+
+.gq-deadline-error {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--bad-border);
+  border-radius: var(--round);
+  background: var(--bad-soft);
+  color: var(--bad-bright);
+  font-size: var(--size-2);
+  line-height: 1.36;
+  overflow-wrap: anywhere;
+}
+
+.gq-deadline-warn {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--bad-border);
+  border-left: 3px solid var(--bad);
+  border-radius: var(--round);
+  background: var(--bad-soft);
+  color: var(--bad-bright);
+  font-size: var(--size-2);
+  font-weight: 600;
+  line-height: 1.36;
+  overflow-wrap: anywhere;
+}
+
+.gq-deadline-warn .icon {
+  flex: none;
+  margin-top: var(--space-hair);
+}
+
+.gq-deadline-blocker {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.gq-deadline-blocker:focus-visible {
+  outline: 2px solid var(--bright);
+  outline-offset: 2px;
+}

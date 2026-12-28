@@ -23,6 +23,7 @@ import { QuestPriorityLine } from "./priority.tsx"
 import { QuietDevLine, type DevChip } from "./pulse.tsx"
 import { QuestAdditionsList, StepBreakdown } from "./shared.tsx"
 import { QuestSummary } from "./summary.tsx"
+import { QuestDeadlineRow, QuestWatchButton, QuestWatchNotice, type QuestWatchController } from "./watch.tsx"
 
 export function QuestVictoryView({
   mainRef,
@@ -84,6 +85,7 @@ export function QuestVictoryView({
   onRestore,
   onOpenDetails,
   onTry,
+  watch,
 }: {
   mainRef: RefObject<HTMLElement | null>
   headingRef: RefObject<HTMLHeadingElement | null>
@@ -144,6 +146,7 @@ export function QuestVictoryView({
   onRestore?: () => void
   onOpenDetails: () => void
   onTry: (t: TryTarget) => void
+  watch: QuestWatchController
 }) {
   return (
     <main
@@ -180,12 +183,16 @@ export function QuestVictoryView({
             <Tag tone="run" size="md" shape="bolt">
               {q.report ? "Answered" : project?.live ? "Live" : "Delivered"}
             </Tag>
+            <QuestWatchButton watch={watch} />
             {onOpenChat && (
               <Button kind="quiet" size="sm" className="gq-chat-entry-btn" icon={<Glyph name="chat" size={14} />} onClick={onOpenChat}>
                 Chat
               </Button>
             )}
           </header>
+
+          <QuestWatchNotice watch={watch} />
+          <QuestDeadlineRow watch={watch} allQuests={allQuests} projectId={q.project} now={clockNow} delivered compact />
 
           <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
 

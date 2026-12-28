@@ -78,6 +78,7 @@ import { QuestAskedSection, QuestDevDetailsSection, QuestPlanSection } from "./q
 import { QuestNonQuestTab, QuestSubHeader, QuestTabsBar } from "./quest/tabs.tsx"
 import { useQuestNavigation } from "./quest/use-quest-navigation.ts"
 import { QuestVictoryView } from "./quest/victory.tsx"
+import { useQuestWatch } from "./quest/watch.tsx"
 import type { Move, Tone } from "./types.ts"
 
 const NARROW = "(max-width: 1180px)"
@@ -94,7 +95,7 @@ const EMPTY_MEDIA: Media[] = []
 export function QuestPageView({
   q, questId, tasks, quests: allQuests, allTasks, messages, servers, hero, project, leaders, users, media, notes, me,
   usualMap, titleOf, laterQuest, locked, guest, glance: providedGlance, backTo, backLabel, backShort, target,
-  jumpSeq = 0, now: overrideNow, connected = true, wrong, tell, onAnswer, onBack, onRestore, onGo,
+  jumpSeq = 0, now: overrideNow, connected = true, reconnectKey = 0, wrong, tell, onAnswer, onBack, onRestore, onGo,
   openProofKeys, proofOutputs, agents, loadAgents, changedFiles, questChanges, taskCounts, changesLoad, changesInitial,
 }: QuestPageViewProps) {
   const clockNow = useClock(overrideNow ?? (q && over(q) ? (q.ended ?? q.at) : undefined))
@@ -148,6 +149,16 @@ export function QuestPageView({
   const effectiveQuestId = q?.id ?? questId
   const canAct = !guest && !locked && !!q
   const canQuestChat = !guest && !q?.may && isOwner(me)
+  const canWatch = !guest && !!q && !!me
+  const canDeadline = !guest && !!q && !!me && !q.may && isOwner(me)
+  const watch = useQuestWatch({
+    questId: q?.id,
+    meId: me?.id,
+    canWatch,
+    canDeadline,
+    connected,
+    reconnectKey,
+  })
   const [chatOpen, setChatOpen] = useState<boolean>(() => canQuestChat && target === "chat")
 
   useEffect(() => {
@@ -424,7 +435,7 @@ export function QuestPageView({
         selectedTaskId={selectedTaskId} onSelectTask={selectTask} planSection={planSection} askedSection={askedSection}
         proofSection={proofSection} pastQuestions={pastQuestions} devChips={devChips} stepList={stepList} questEta={questEta}
         devDetailsSection={devDetailsSection} taskCounts={taskCounts} markProof={markProof} tell={tell} onAnswer={handleAnswer}
-        onBack={goBack} onOpenChat={openChat} onRestore={onRestore} onOpenDetails={openDetails} onTry={handleTry} />
+        onBack={goBack} onOpenChat={openChat} onRestore={onRestore} onOpenDetails={openDetails} onTry={handleTry} watch={watch} />
     )
   }
 
@@ -460,7 +471,7 @@ export function QuestPageView({
         else if (key === "step-approve-plan") { togglePlan(true); jumpTo('[data-target="plan"]') }
         else if (key === "open-more") { startTransition(() => setWorkDetailsOpen(true)); jumpTo('[data-target="way"]') }
       }}
-      onSelectPart={selectPart} onTry={handleTry} />
+      onSelectPart={selectPart} onTry={handleTry} watch={watch} />
   )
 }
 
@@ -480,6 +491,7 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
   const users = useUsers()
   const leaders = useLiveStore(s => s.leader)
   const connState = useConnectionState()
+  const hellos = useLiveStore(s => s.hellos)
   const wrong = useLiveStore(s => s.wrong)
   const me = useLiveStore(s => (guest ? undefined : s.me))
   const q = useLiveStore(s => s.quest.find(x => x.id === questId && x.project === project?.id))
@@ -533,7 +545,7 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
     <QuestPageView q={q} questId={questId} tasks={tasks} quests={quests} allTasks={allTasks} messages={messages} servers={servers}
       hero={hero} project={questProject} leaders={leaders} users={users} media={media} notes={qNotes} me={me} usualMap={usualMap}
       titleOf={titleOf} laterQuest={laterQuest} locked={locked} guest={guest} backTo={backTo} backLabel={backLabel} backShort={backShort}
-      target={target} jumpSeq={jumpSeq} connected={connState === "open"} wrong={wrong} tell={tell} onAnswer={handleAnswer} onGo={go}
+      target={target} jumpSeq={jumpSeq} connected={connState === "open"} reconnectKey={hellos} wrong={wrong} tell={tell} onAnswer={handleAnswer} onGo={go}
       changedFiles={needsFilesForPlace ? summaryInfo?.files : undefined} questChanges={summaryInfo?.count} />
     <style>{questCss}</style>
     <style>{attributionCss}</style>
