@@ -398,10 +398,14 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
           Object.defineProperty(document, "hidden", { configurable: true, value: true })
           document.dispatchEvent(new Event("visibilitychange"))
         })()`)
-        await Bun.sleep(150)
+        // The visibility event updates the queue before React commits the paused
+        // transform. Let the re-entering card settle before sampling its line.
+        await driver.waitFor('document.querySelector("[data-god-caption=card][data-paused]")?.getAnimations().every(a => a.playState === "finished")', `${tag} paused card settled`)
+        assert.ok(await driver.eval('document.querySelector("[data-god-caption-countdown]")?.getAnimations().every(a => a.playState === "paused")'), `${tag}: countdown animation still active while paused`)
         const pausedStart = await driver.eval<number>(COUNTDOWN_WIDTH)
         await Bun.sleep(700)
         const pausedEnd = await driver.eval<number>(COUNTDOWN_WIDTH)
+        console.log(tag, "paused countdown px", pausedStart, "->", pausedEnd)
         assert.ok(pausedStart > 0 && Math.abs(pausedEnd - pausedStart) <= 0.02, `${tag}: countdown moved while paused (${pausedStart} -> ${pausedEnd})`)
         await driver.eval(`(() => {
           Object.defineProperty(document, "hidden", { configurable: true, value: false })
