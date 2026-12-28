@@ -1,9 +1,12 @@
 import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
 import { spyOn } from "bun:test"
 import type { AdminRequest } from "../../src/admin-protocol.ts"
 import type { Me } from "../../src/auth.ts"
 import { capabilityFixture } from "../capability-fixture.ts"
 
+assert.ok(existsSync(new URL("../../src/admin/execute.ts", import.meta.url)),
+  "Changing fallback to Ask me requires the shared administration executor and human confirmation.")
 const f = await capabilityFixture()
 const { store, project, owner, member } = f
 const { openAdminSocket } = await import("../../src/admin/origin.ts")
