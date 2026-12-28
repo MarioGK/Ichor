@@ -111,6 +111,8 @@ async function run(f: AdminFixture, field: DeviceField) {
   assert.equal(requests.at(-1)?.kind, "read")
   if (pushField(field)) {
     assert.deepEqual(saved(), { ...prefs, v: 3, [field]: value })
+    assert.equal(getPushState().prefs[field], value)
+    assert.equal(getPushState().savedPrefs[field], value)
   } else if (field === "speed") assert.equal(data.get("ichor.voice.speed"), "1.5")
   else {
     const local = JSON.parse(data.get(field === "read" || field === "enter" ? "device" : "effects")!)
@@ -154,7 +156,7 @@ export const deviceCases: AdminCase[] = (Object.keys(changes) as DeviceField[]).
   id: changes[field][0], run: f => run(f, field),
 }))
 
-async function browserStorage(home: string) {
+export async function browserStorage(home: string) {
   const { findChromium, startBrowser } = await import("./page.ts")
   const chromeBin = findChromium()
   if (!chromeBin) {
@@ -172,7 +174,7 @@ async function browserStorage(home: string) {
   const browser = await startBrowser({ chromeBin })
   try {
     const page = await browser.newPage({ isolated: true })
-    async function initialize() {
+    async function initialize(page: import("./page.ts").BrowserPage) {
       // Page.reload returns before navigation commits. Never reuse the old handler.
       await page.waitFor("document.body?.id === 'device-test' && !window.handleAdminDevice", "fresh device document")
       // Await module evaluation so Chromium reports the actual startup exception.
@@ -184,13 +186,37 @@ async function browserStorage(home: string) {
       assert.equal(await page.eval("typeof window.handleAdminDevice"), "function")
     }
     await page.goto(new URL("file://" + file).href)
-    await initialize()
+    await initialize(page)
+    const other = await browser.newPage({ isolated: true })
+    await other.goto(new URL("file://" + file).href)
+    await initialize(other)
     const request = { kind: "apply", field: "enter", operation: crypto.randomUUID(), challenge: crypto.randomUUID(),
       expectedRevision: deviceRevision("enter", "send"), value: "line", expires: Date.now() + 12000 }
     const reply = await page.eval("handleAdminDevice(" + JSON.stringify(request) + ")")
     assert.equal(reply.kind, "ack")
+    assert.equal(await page.eval("device().enter"), "line")
+    assert.equal(await other.eval("device().enter"), "send")
+    assert.equal(await other.eval('localStorage.getItem("device")'), null)
+    const apply = (overrides: object = {}, guard = "true", actor = "isolated") => {
+      const next = { ...request, challenge: crypto.randomUUID(), ...overrides }
+      return other.eval("handleAdminDevice(" + JSON.stringify(next) + ", () => " + guard + ", " + JSON.stringify(actor) + ")")
+    }
+    assert.equal((await apply({}, "true", "other-account")).kind, "unavailable")
+    assert.equal(await apply({}, "false"), undefined)
+    await other.setOffline(true)
+    await other.waitFor("navigator.onLine === false", "offline device")
+    assert.equal(await apply(), undefined)
+    await other.setOffline(false)
+    await other.waitFor("navigator.onLine", "reconnected device")
+    assert.equal((await apply({ expectedRevision: reply.revision })).kind, "unavailable")
+    await other.eval('Storage.prototype.setItem = () => { throw new DOMException("Blocked") }; true')
+    assert.equal((await apply()).kind, "unavailable")
+    assert.equal((await apply({ field: "sound", expectedRevision: deviceRevision("sound", false), value: true })).kind, "unavailable")
+    assert.equal(await other.eval("prefs().sound"), false)
+    assert.equal(await other.eval("device().enter"), "send")
+    assert.equal(await other.eval('localStorage.getItem("device")'), null)
     await page.reload()
-    await initialize()
+    await initialize(page)
     assert.equal(await page.eval('JSON.parse(localStorage.getItem("device")).enter'), "line")
     const read = { kind: "read", field: "enter", operation: request.operation, challenge: crypto.randomUUID(),
       expectedRevision: reply.revision, expires: Date.now() + 12000 }

@@ -70,10 +70,13 @@ const speedListeners = new Set<() => void>()
 export function setPlaybackSpeed(next: PlaybackSpeed, persist = false): void {
   const clean = parseSpeed(next)
   if (!persist && speedValue === clean) return
-  speedValue = clean
   try {
     if (typeof localStorage !== "undefined") localStorage.setItem(SPEED_STORAGE_KEY, String(clean))
-  } catch {}
+    if (persist && localStorage.getItem(SPEED_STORAGE_KEY) !== String(clean)) throw Error()
+  } catch (error) {
+    if (persist) throw error
+  }
+  speedValue = clean
   for (const fn of speedListeners) fn()
 }
 

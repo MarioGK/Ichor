@@ -18,9 +18,15 @@ if (typeof window !== "undefined") window.addEventListener("storage", e => { if 
 export const device = () => now
 export const useDevice = () => useSyncExternalStore(f => { listeners.add(f); return () => { listeners.delete(f) } }, device, device)
 /** Says whether this device really keeps it. A private window may not. */
-export function saveDevice(change: Partial<Device>): boolean {
+export function saveDevice(change: Partial<Device>, requireStorage = false): boolean {
+  const previous = now
   now = { ...now, ...change }
-  try { localStorage.setItem(KEY, JSON.stringify(now)) } catch {}
+  try {
+    localStorage.setItem(KEY, JSON.stringify(now))
+    if (requireStorage && localStorage.getItem(KEY) !== JSON.stringify(now)) throw Error()
+  } catch {
+    if (requireStorage) { now = previous; return false }
+  }
   show()
   return JSON.stringify(readDevice(stored())) === JSON.stringify(now)
 }

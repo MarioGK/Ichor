@@ -1,6 +1,8 @@
 /** Server-only. The executor supplies typed effects and an independent read-back.
  * Immutable rows separate ownership, durable evidence and the final receipt. */
 import { isDeepStrictEqual } from "node:util"
+import { deviceValue } from "../admin-device-protocol.ts"
+import { preferenceField } from "../capabilities/personal.ts"
 import { authorized } from "../capabilities/access.ts"
 import { registry } from "../capabilities/registry.ts"
 import type { Context } from "../capabilities/types.ts"
@@ -67,10 +69,11 @@ async function once<T extends Record<string, unknown>>(ns: string, id: string, v
   } catch { throw unavailable() }
 }
 
-function permitted(c: Context, row: Intent) {
+export function permittedRecord(c: Context, row: Intent) {
   return row.actor === c.me.id && row.workspace === c.project?.id && row.items.every(item => {
     const entry = registry.find(e => e.id === item.id)
-    return entry && authorized(c, entry, item.target, "change")
+    return entry && (entry.scope !== "device" || !!c.device && row.origin === hash(c.device)) &&
+      authorized(c, entry, item.target, "change")
   })
 }
 
@@ -93,12 +96,12 @@ function record(row: Intent): AdminRecord {
 
 export function getAdmin(c: Context, operationId: string) {
   const row = rows.get(operationId)
-  if (c.audience === "private" && row && permitted(c, row)) return record(row)
+  if (c.audience === "private" && row && permittedRecord(c, row)) return record(row)
 }
 
 export function listAdmin(c: Context) {
   if (c.audience !== "private") return []
-  return rows.all().filter(row => permitted(c, row)).sort((a, b) => b.at - a.at).map(record)
+  return rows.all().filter(row => permittedRecord(c, row)).sort((a, b) => b.at - a.at).map(record)
 }
 
 // Only retain a workspace proposal that passes both the bounded, secret-free
@@ -114,6 +117,8 @@ function workspaceValue(c: Context, item: AdminIntent["items"][number], value: u
 }
 
 function safe(id: string, value: unknown): Value | undefined {
+  const field = preferenceField(id)
+  if (field) return deviceValue(field, value) ? value : undefined
   if (value === null || typeof value === "boolean" || typeof value === "number" && Number.isFinite(value)) return value
   if (typeof value === "string" && registry.find(e => e.id === id)?.choices.some(choice => choice.value === value)) return value
 }
@@ -143,7 +148,7 @@ export async function beginAdmin(c: Context, input: AdminIntent): Promise<AdminR
   }
   const winner = await once(intents, operationId, candidate)
   if (!isDeepStrictEqual(winner, JSON.parse(JSON.stringify({ ...candidate, at: winner.at }))) ||
-      !permitted(c, winner)) throw unavailable()
+      !permittedRecord(c, winner)) throw unavailable()
   return record(winner)
 }
 
@@ -191,7 +196,7 @@ export async function advanceAdmin(c: Context, operationId: string, i: number, e
   if (!Number.isSafeInteger(i) || i < 0) throw unavailable()
   const resource = structuredClone(effect.resource)
   const row = rows.get(operationId), item = row?.items[i]
-  if (!row || !item || !permitted(c, row) || item.resource !== resourceKey(resource)) throw unavailable()
+  if (!row || !item || !permittedRecord(c, row) || item.resource !== resourceKey(resource)) throw unavailable()
   const k = key(operationId, i), nonce = newId()
   if (active.has(k)) return record(row)
   active.add(k)
@@ -203,7 +208,7 @@ export async function advanceAdmin(c: Context, operationId: string, i: number, e
     } else {
       const locked = await acquire(item.resource, k)
       await confirm(resource)
-      if (!locked || !inverseMatches(row, i) || !permitted(c, row) ||
+      if (!locked || !inverseMatches(row, i) || !permittedRecord(c, row) ||
           adminRevision(resource) !== item.revision || effect.ready() !== true) {
         await finish(row, i, { phase: "conflicted", at: Date.now(), evidence: "guard-refused" })
       } else {
@@ -220,7 +225,7 @@ export async function advanceAdmin(c: Context, operationId: string, i: number, e
     if (privateTable(claims).has(k)) await once("admin_uncertain", k, { at: Date.now() })
     throw unavailable()
   } finally { active.delete(k) }
-  if (!permitted(c, row)) throw unavailable()
+  if (!permittedRecord(c, row)) throw unavailable()
   return record(row)
 }
 
