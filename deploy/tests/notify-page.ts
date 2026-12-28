@@ -601,7 +601,8 @@ function renderSettings(owner: boolean, over?: Partial<PushState>, iosNeedsInsta
 
   // Ensure no old PushPrefs names (waits, stuck, delivered, asks) remain in notify.tsx preferences.
   const notifySrc = readFileSync(join(import.meta.dir, "../../src/web/notify.tsx"), "utf8")
-  const prefsTypeBlock = /export type PushPrefs = \{[\s\S]*?\}/.exec(notifySrc)?.[0] ?? ""
+  const preferencesSrc = readFileSync(join(import.meta.dir, "../../src/device-preferences.ts"), "utf8")
+  const prefsTypeBlock = /export type PushPrefs = \{[\s\S]*?\}/.exec(preferencesSrc)?.[0] ?? ""
   need(prefsTypeBlock.includes("needs: boolean") && prefsTypeBlock.includes("live: boolean"), "PushPrefs missing needs/live")
   for (const oldName of ["waits", "stuck", "delivered", "asks"]) {
     need(!prefsTypeBlock.includes(oldName), `Old pref name "${oldName}" still in PushPrefs`)

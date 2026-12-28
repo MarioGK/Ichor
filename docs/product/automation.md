@@ -2,6 +2,8 @@
 
 [Handbook](README.md) · [Access](access.md)
 
+Review [routine controls](capabilities.md#work) before scheduling work. A routine cannot authorize a standing administration policy.
+
 ## Schedule a wish
 
 Open **Schedules** as the owner or follow **Routines and care** from a workspace. Select **New routine** to open the dialog. Choose the God, enter the recurring wish, set local time and time zone, then check the next run. For example, schedule “Tell me which quests have waited overnight” for the start of your day. The wish reaches that God through the usual conversation path.
