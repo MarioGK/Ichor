@@ -279,7 +279,7 @@ const busyTelem = computeBoardTelemetry({
 assertNoMachineTelemetry(busyTelem, "busy")
 need(!busyTelem.items.some(i => i.key === "capacity"), "busy: must not emit capacity item when not delayed")
 const busyAgents = busyTelem.items.find(i => i.key === "agents")
-need(busyAgents?.text === "1 agent active" && busyAgents.tip.includes("atelier/spark:medium"),
+need(busyAgents?.text === "1 agent active" && busyAgents.tip === "spark (medium) ×1",
   `busy: expected agent activity with model tip and no server name, got ${JSON.stringify(busyAgents)}`)
 const busyHtml = renderBoard({ quests: [deliveredToday, runningQuest], tasks: [runningTask], servers: hotServers })
 assertNoLoadButton(busyHtml, "busy")
