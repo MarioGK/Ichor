@@ -535,7 +535,9 @@ const server = Bun.serve<Socket>({
         }
         // Only the owner's key gets here: work that somebody put on the main branch by hand ends its quest.
         if (x.what === "landed") { await byHand(q, text(x.commit, 64), opt(x.text, v => text(v, 600))); return Response.json(withTasks(get("quest", q.id)!)) }
-        const res = act(q, one(x.what, WHAT), opt(x.text, v => text(v, 20_000)) ?? "")
+        const what = one(x.what, WHAT)
+        const words = opt(x.text, v => text(v, 20_000)) ?? ""
+        const res = await act(q, what, words, what === "again" && q.state === "working" ? "owner" : undefined)
         const out = withTasks(get("quest", q.id)!)
         return Response.json(res?.note ? { ...out, note: res.note } : out)
       }),

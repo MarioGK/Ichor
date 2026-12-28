@@ -5,7 +5,8 @@ import { live, sha } from "../auth.ts"
 import { isOwnerNote } from "../decide.ts"
 import { restOf } from "../engine/cut.ts"
 import { decisionActor } from "../engine/decision-actor.ts"
-import type { Kept } from "../engine/kept.ts"
+import { tasksOf, type Kept, type KeptTask } from "../engine/kept.ts"
+import { hasOwnerRecoveryHold } from "../engine/recovery-retry.ts"
 import { planLaunched, reviewed } from "../engine/plan-launch.ts"
 import { planNeeds, staging } from "../engine/plan-release.ts"
 import { canMarkFirst } from "../first.ts"
@@ -107,7 +108,8 @@ function questGate(id: string, q: Kept, p: Project, c: Context, move?: ActionWha
     case "stop": return s !== "stopped" && s !== "delivered" ? undefined : unavailable
     case "pause": return ["posted", "planning", "asking", "working", "judging", "push?"].includes(s) ? undefined : unavailable
     case "resume": return s === "paused" ? undefined : unavailable
-    case "again": return !u && (s === "stuck" || s === "stopped") ? undefined : unavailable
+    case "again": return !u && (s === "stuck" || s === "stopped"
+      || (c.me.owner && s === "working" && hasOwnerRecoveryHold(q, tasksOf(q) as KeptTask[]))) ? undefined : unavailable
     case "anyway": return !q.planHold && !restOf(q) && !q.anyway && s !== "delivered" && s !== "stopped"
       ? undefined : "Required dependencies cannot be skipped or work has already moved on."
     case "first": return canMarkFirst(q) ? undefined : unavailable

@@ -1,6 +1,7 @@
 /**
  * Plain wait, paused, and queue-position sentences for quest status.
  */
+import { RECOVERY_REVIEW_WAIT } from "../recovery-hold.ts"
 import { can } from "../rights.ts"
 import type { Quest, QuestState, WaitCause } from "../types.ts"
 import {
@@ -269,8 +270,6 @@ export function behindYou(q: Pick<Quest, "behind" | "behindStuck" | "first" | "m
   if (plain.length <= MAX_SENTENCE) return plain
   return clip(`Help the stuck quests${suffix}`, MAX_SENTENCE)
 }
-
-const RECOVERY_REVIEW_WAIT = /used all three attempts at automatic recovery|Automatic recovery stopped after three attempts|Missing the exact failed turn and final clean checkout receipt|Keep the branch protected for recovery review|Review the launch and cancellation records/i
 
 export function roomWaitNow(q: Quest, stage: "posted" | "planning" | "working" | "judging" | "short" | "pushing"): string {
   if (q.wait?.key.startsWith("rent:")) {

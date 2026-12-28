@@ -9,6 +9,7 @@ import type { Clash, Turn } from "../turn.ts"
 import type { UndoRange } from "../undo.ts"
 import type { Train } from "../undo-train.ts"
 import type { Prove, Quest, Run, Task } from "../types.ts"
+import type { TaskRecoveryHoldKind } from "../recovery-hold.ts"
 import type { Preference } from "../task-dispatch.ts"
 import { eventsAfterLarge } from "./lane.ts"
 import { busy } from "../quests.ts"
@@ -208,6 +209,19 @@ export type KeptTask = Task & Preference & {
   moves?: number
   /** Legacy word counter read once by effectiveHeard for tasks stored before Run.heard existed. */
   wordsHad?: number
+  /** Append-only snapshots archived when an owner confirms recovery retry for a held task. */
+  recoveryHistory?: {
+    at: number
+    by?: string
+    kind: TaskRecoveryHoldKind
+    reason: string
+    verifiedTip?: string
+    parked?: KeptTask["parked"]
+    workerRepairs?: KeptTask["workerRepairs"]
+    siblingCancelled?: string
+    collisionRetry?: KeptTask["collisionRetry"]
+    providerRecovery?: KeptTask["providerRecovery"]
+  }[]
 }
 
 export const message = (e: unknown) => e instanceof Error ? e.message : String(e)

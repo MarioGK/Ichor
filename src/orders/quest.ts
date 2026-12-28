@@ -4,6 +4,7 @@ import { id, no, text, one, opt, model, quest, WHAT } from "../asked.ts"
 import type { Me } from "../auth.ts"
 import { tasksOf, type Kept, type KeptTask } from "../engine/kept.ts"
 import { planWait, staging, stagingMessage } from "../engine/plan-release.ts"
+import { hasOwnerRecoveryHold, recoverHeldTasks } from "../engine/recovery-retry.ts"
 import { retryPreview } from "../engine/retry-preview.ts"
 import { decisionActor } from "../engine/decision-actor.ts"
 import { approveMissingVerdict } from "../engine/no-verdict.ts"
@@ -62,8 +63,9 @@ function current(name: "quest" | "quest.model" | "quest.retryPreview", x: Record
   const q = quest(x.id) as Kept
   const p = get("project", q.project) ?? no("There is no such workspace.")
   if (p.archived) no("This workspace is archived. Bring it back first.")
+  const isOwnerRecovery = () => me.owner && q.state === "working" && hasOwnerRecoveryHold(q, tasksOf(q) as KeptTask[])
   const preview = () => {
-    if (x.what !== "again" || (q.state !== "stuck" && q.state !== "stopped")) return no(stale)
+    if (x.what !== "again" || (q.state !== "stuck" && q.state !== "stopped" && !isOwnerRecovery())) return no(stale)
     if (q.undo) return no("Say what has to be repaired.")
     if (staging(q)) return no(stagingMessage)
     const shown = view(me, "quest", q) ?? no(stale)
@@ -81,7 +83,7 @@ function current(name: "quest" | "quest.model" | "quest.retryPreview", x: Record
       && !(x.what === "again" && x.confirmation === preview().confirmation)) no(stale)
   }
   const actor = decisionActor(q.project, me.id) ?? no("There is no such quest.")
-  return { q, actor, preview }
+  return { p, q, actor, preview, isOwnerRecovery }
 }
 
 export const orders = {
@@ -90,9 +92,11 @@ export const orders = {
     return { retryPreview: { ticket: id(x.ticket), output: JSON.stringify(preview()) } }
   },
   quest(x, me) {
-    const { q, actor } = current("quest", x, me)
+    const { p, q, actor, isOwnerRecovery } = current("quest", x, me)
     const what = one(x.what, WHAT)
     const words = opt(x.text, v => text(v, 20_000)) ?? ""
+    const recovery = what === "again" && isOwnerRecovery()
+    if (what === "again" && q.state === "working" && (!recovery || x.confirmation === undefined)) no(stale)
     const reject = x.rejectState !== undefined || x.rejectQuestion !== undefined
     if (reject && (!me.owner || what !== "stop" || !canRejectQuest(q) || q.state !== x.rejectState
       || (x.rejectQuestion !== undefined && !q.questions?.some(item => item.id === x.rejectQuestion && item.state === "open")))) no(stale)
@@ -100,7 +104,7 @@ export const orders = {
       || (what === "push" && (q.state !== "push?" || q.wants))
       || (what === "stop" && (q.state === "stopped" || q.state === "delivered"))
       || (what === "model" && !q.wants)
-      || (what === "again" && q.state !== "stuck" && q.state !== "stopped")) no(stale)
+      || (what === "again" && q.state !== "stuck" && q.state !== "stopped" && !recovery)) no(stale)
 
     // A late reply must never become a new instruction on a quest that already moved on.
     if (x.helpWake !== undefined || x.helpQuestion !== undefined) {
@@ -132,6 +136,11 @@ export const orders = {
     const clientId = checkClientId(x.clientId)
     const dedupeKey = what === "say" && clientId ? `${me.id}\0${q.id}\0${clientId}` : undefined
     if (dedupeKey && seenRecently(dedupeKey)) return
+    if (recovery) {
+      return recoverHeldTasks(p, q, { by: me.id, decision, text: words }).then(res => {
+        if (!res.ok) no(res.why)
+      })
+    }
     act(q, what, words, me.id, decision)
     if (dedupeKey) rememberSay(dedupeKey)
   },

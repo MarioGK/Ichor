@@ -199,7 +199,9 @@ async function restart(stage: string) {
     for (const [key, row] of data.usage) usage.set(key, row)
   }
   let recording = false
+  const { clearLaunchBackoff } = await import("../../src/engine/launch-backoff.ts")
   const restore = () => {
+    clearLaunchBackoff()
     recording = false
     taskWaits.clear()
     sending.clear()

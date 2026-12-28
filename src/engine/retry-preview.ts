@@ -6,6 +6,9 @@ import { hide } from "../secret.ts"
 import type { Project, Quest } from "../types.ts"
 import { highestTask, type Kept, type KeptTask } from "./kept.ts"
 import { keptParked } from "./lane.ts"
+import { isLaunchEscalated } from "./launch-backoff.ts"
+import { hasOwnerRecoveryHold, taskRecoveryHold } from "./recovery-retry.ts"
+import { attemptKey } from "./worker-start.ts"
 
 export const retryVoiceFirst = (q: Kept) => q.state === "stuck" && !!q.voiceHold
 export const pendingPlan = (q: Kept) => q.state === "stuck" && !!q.workerStart && !q.leader
@@ -69,16 +72,19 @@ function label(n: number, title?: string) {
 export function retryPreview(p: Project, q: Kept, tasks: KeptTask[], shown: Quest,
   titles: Map<string, string>, viewer: string, into?: Quest, wait?: string): RetryPreview {
   const kept: string[] = [], repeat: string[] = [], protectedWork: string[] = []
-  const voice = retryVoiceFirst(q)
-  const delivery = !voice && retryDelivery(p, q)
-  const planning = !voice && !delivery && pendingPlan(q)
-  const work = !voice && !delivery && !planning
+  const recovery = q.state === "working" && hasOwnerRecoveryHold(q, tasks)
+  const voice = !recovery && retryVoiceFirst(q)
+  const delivery = !recovery && !voice && retryDelivery(p, q)
+  const planning = !recovery && !voice && !delivery && pendingPlan(q)
+  const work = !recovery && !voice && !delivery && !planning
   const { review, leftTexts, openTasks } = retryWork(q, tasks)
   const done = new Set(tasks.filter(t => t.state === "done").map(t => t.n))
-  if (!voice && q.joined !== undefined) repeat.push(joinedAddition(q, into)
+  if (!recovery && !voice && q.joined !== undefined) repeat.push(joinedAddition(q, into)
     ? `Remove this wish from quest ${q.joined} and retry separately`
     : `Retry separately from quest ${q.joined}`)
-  if (voice) {
+  if (recovery) {
+    if (wait) protectedWork.push(wait)
+  } else if (voice) {
     kept.push("Saved recording")
     repeat.push(q.voiceHold?.check ? "Check the original thread for voice delivery"
       : q.voiceHold?.unknown ? "Keep waiting for voice delivery confirmation" : "Resume the interrupted voice step")
@@ -92,6 +98,21 @@ export function retryPreview(p: Project, q: Kept, tasks: KeptTask[], shown: Ques
   const after = tasks.map(t => {
     const name = label(t.n, titles.get(t.id))
     if (t.state === "done") { kept.push(name); return t }
+    if (recovery) {
+      const hold = taskRecoveryHold(q, t)
+      if (hold) {
+        if (hold.kind === "siblingMerge") {
+          kept.push(name + " · saved commit receipt")
+          repeat.push(name + " · verify saved commit is on quest branch, archive recovery receipt, and start fresh")
+        } else {
+          if (t.parked || t.failedRepair) kept.push(name + " · saved edits")
+          repeat.push(name + " · archive recovery record and retry from saved work")
+        }
+        return t
+      }
+      protectedWork.push(name + " · continues untouched")
+      return t
+    }
     const step = retryTask(t, q.state === "stuck")
     const parked = work && step.kind === "reset" ? step.parked : t.parked
     if (parked && !parked.verifyTerminal) kept.push(name + " · saved edits")
@@ -120,7 +141,7 @@ export function retryPreview(p: Project, q: Kept, tasks: KeptTask[], shown: Ques
   for (const item of q.questions ?? []) {
     if (!visible.has(item.id) || !(item.state === "open" || (item.state === "answered" && !item.sent))) continue
     const name = item.state === "open" ? "Question " + item.n : "Unsent reply to question " + item.n
-    if (voice || (!delivery && active.has(item.thread))) protectedWork.push(name)
+    if (recovery || voice || (!delivery && active.has(item.thread))) protectedWork.push(name)
     else repeat.push(item.state === "open" ? "Close question " + item.n : name + " will be marked sent")
   }
   // Repository-only completion records delivery locally. No other route has a firm incremental quote.
@@ -129,12 +150,14 @@ export function retryPreview(p: Project, q: Kept, tasks: KeptTask[], shown: Ques
   // Do not include raw private worker identities or question data in the response.
   const confirmation = createHash("sha256").update(JSON.stringify([
     viewer, questConfirmation(shown, p), result, p.branch, p.live, p.push, p.peopleRev,
-    q.outcomeId, q.n, q.starts, q.joined, into?.id, into?.state, joinedAddition(q, into), q.pushed, q.voiceHold,
+    q.outcomeId, q.n, q.starts, q.tip, q.joined, into?.id, into?.state, joinedAddition(q, into), q.pushed, q.voiceHold,
     q.workerStart, q.help?.state, q.help?.n, q.help?.question, q.left, leftTexts, q.reviewOnly, q.small, q.planHold,
     q.questions?.map(i => [i.id, i.at, i.thread, i.state, i.sent, i.answerRevision, i.correction?.revision]),
     tasks.map(t => [t.id, t.n, t.title, t.brief, t.state, t.role, t.after, t.tries, t.commit, t.parked, t.workerStart,
       t.workerRepairs, t.branchRetry, t.run?.started, t.run?.branch, t.run?.server, t.check?.started,
-      t.providerRecovery, t.run?.thread, t.run?.ended, t.check?.thread, t.check?.ended]),
+      t.providerRecovery, t.run?.thread, t.run?.ended, t.check?.thread, t.check?.ended,
+      t.collisionRetry, t.sleepCopy, t.siblingCancelled, t.failedRepair, t.retainedRental, t.together,
+      t.recoveryHistory?.length, isLaunchEscalated(attemptKey(q, t))]),
   ])).digest("hex")
   return { ...result, confirmation }
 }

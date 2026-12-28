@@ -44,6 +44,8 @@ import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
 import { captureFailedRepair } from "./failed-repair.ts"
 import { partRefs } from "./part-refs.ts"
+import { activeLaunchBackoff, clearLaunchBackoff } from "./launch-backoff.ts"
+import { isRecoveryReviewWait } from "../recovery-hold.ts"
 import { attemptKey, recoverWorker, workerSlot, type Selection } from "./worker-start.ts"
 import { terminalRevision, previousWorkerWait, queuedWait } from "./worker-terminal.ts"
 import { providerWait } from "./provider-wait.ts"
@@ -301,6 +303,7 @@ async function step(questId: string, id: string) {
         const latest = fresh(q)
         if (taskForQuest(questId, id) !== adopted || latest?.project !== p.id || latest.starts !== q.starts) return
       }
+      clearLaunchBackoff(attemptKey(nq, now))
       rememberThread(q.id, r.thread)
       taskWaits.delete(id)
       const ev: Event[] = taskOpen(nq, now.n) ? [] : [{ what: "begun", n: now.n, server: r.server, model: r.model, why: fields.modelWhy }]
@@ -323,7 +326,13 @@ async function step(questId: string, id: string) {
         !currentRepair(p, q, t)) return wait(q, previousWorkerWait, id)
     const held = pickupHold(q, t)
     if (held) return wait(q, held, id)
-    if (t.providerRecovery?.retryAt && t.providerRecovery.retryAt > Date.now()) return wait(q, t.providerRecovery.why, id)
+    const cancelWait = activeLaunchBackoff(attemptKey(q, t))
+    if (cancelWait) return wait(q, cancelWait, id)
+    if (t.providerRecovery?.retryAt && t.providerRecovery.retryAt > Date.now()) {
+      const rec = t.providerRecovery
+      const isOwner = rec.phase === "blocked" && (rec.attempts >= 3 || isRecoveryReviewWait(rec.why))
+      return wait(q, isOwner ? { wait: rec.why, cause: "owner", owner: true } : rec.why, id)
+    }
     if (t.parked && !pickupAllowed(q, t)) return
     let revision: string | undefined
     if (t.parked?.verifyTerminal) {
