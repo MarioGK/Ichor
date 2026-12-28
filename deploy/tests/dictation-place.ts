@@ -304,6 +304,29 @@ async function sends(page: Page, ts: FakeTs, file: string) {
 
   await page.setViewport("phone")
   const input = new Input(page, true)
+
+  // Once a recording is removed, its delayed cleanup must not swallow Send on the remaining text.
+  await page.eval(`(() => {
+    const original = window.fetch
+    window.fetch = async (...args) => {
+      if (args[0] !== "/voice/right") return original(...args)
+      window.fetch = original
+      const response = await original(...args)
+      await new Promise(resolve => { window.finishCleanup = resolve })
+      return response
+    }
+  })()`)
+  await input.tap(mic)
+  await input.speaking()
+  await input.tap(".say .voice-stop")
+  await input.draft()
+  await page.waitFor('!!window.finishCleanup && document.querySelector(".say .voice-status")?.innerText.includes("Tidying")')
+  await input.removeFile()
+  await input.write("send only this")
+  await input.tap(send)
+  await page.eval("window.finishCleanup()")
+  await delivered("send only this", false)
+
   for (const mode of ["slow", "empty", "finishing", "edited", "attachment", "away"]) {
     const text = mode === "empty" || mode === "away" ? "" : "written " + mode
     await input.write(text)
@@ -393,10 +416,10 @@ async function run(bin: string) {
       await page.setViewport("phone")
       await page.eval(frames)
       await gestures(new Input(page, true))
-      const unchanged = await sends(page, app.ts, file)
       await page.eval('location.hash = "w/proj-atlas"')
       await page.waitFor('!!document.querySelector(".gchat .say .voice-btn")')
       await layout(page, "workspace home")
+      const unchanged = await sends(page, app.ts, file)
       await page.eval('location.hash = "settings/voice"')
       await page.waitFor('!!document.querySelector(".st-main .voice-words-block")')
       need(await page.eval('!document.querySelector(".voice-auto")'), "Voice settings still show the old switch")

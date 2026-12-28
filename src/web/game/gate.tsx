@@ -31,7 +31,7 @@ function SceneArt({ kind, tone }: { kind: EmptySceneName; tone: SigilTone }) {
 }
 
 // ==========================================================================
-// 1. GATE — Game title screen: night citadel, one sentence, one button
+// 1. GATE — Game title screen: one sentence, one button
 // ==========================================================================
 
 export function Gate({

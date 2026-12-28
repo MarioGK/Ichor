@@ -210,14 +210,19 @@ export function buildChainGroups(
   allQuests: readonly Quest[],
   opts?: { owner?: boolean; archived?: ReadonlySet<string> },
 ): WaitChainGroup[] {
+  if (!waitingQuests.length) return []
   const owner = opts?.owner ?? true
   const activeFirst = owner ? resolveActiveFirst(allQuests, opts?.archived) : undefined
-  const byN = new Map<number, Quest>()
+  // The priority override is global, but blocker numbers are local to a workspace.
+  const byProject = new Map<string, Map<number, Quest>>()
+  for (const q of waitingQuests) {
+    if (!byProject.has(q.project)) byProject.set(q.project, new Map())
+  }
   for (const q of allQuests) {
-    if (q.n !== undefined) byN.set(q.n, q)
+    if (q.n !== undefined) byProject.get(q.project)?.set(q.n, q)
   }
 
-  const chains = new Map<number, { quests: Quest[]; extras: Set<number> }>()
+  const chains = new Map<string, { blockerN: number; blockerQuest?: Quest; quests: Quest[]; extras: Set<number> }>()
   const singles: Quest[] = []
 
   for (const q of waitingQuests) {
@@ -226,14 +231,16 @@ export function buildChainGroups(
       singles.push(q)
       continue
     }
+    const byN = byProject.get(q.project)!
     const openBlockers = behind.filter(n => {
       const bq = byN.get(n)
       return !bq || !over(bq)
     })
     const effective = (openBlockers.length ? openBlockers : behind).sort((a, b) => a - b)
     const primary = effective[0]!
-    let bucket = chains.get(primary)
-    if (!bucket) chains.set(primary, bucket = { quests: [], extras: new Set() })
+    const key = `chain:${q.project}:${primary}`
+    let bucket = chains.get(key)
+    if (!bucket) chains.set(key, bucket = { blockerN: primary, blockerQuest: byN.get(primary), quests: [], extras: new Set() })
     bucket.quests.push(q)
     for (const other of effective.slice(1)) bucket.extras.add(other)
   }
@@ -241,7 +248,8 @@ export function buildChainGroups(
   type RankedGroup = { group: WaitChainGroup; rank: number; movedN: number; size: number; keyN: number }
   const ranked: RankedGroup[] = []
 
-  for (const [blockerN, bucket] of chains.entries()) {
+  for (const [key, bucket] of chains.entries()) {
+    const { blockerN, blockerQuest } = bucket
     if (bucket.quests.length >= 2) {
       const ordered = [...bucket.quests].sort((a, b) => compareWaiting(a, b, owner, activeFirst, allQuests))
       const hasFirst = ordered.some(q => isFirstActive(q, owner, activeFirst, allQuests))
@@ -252,9 +260,9 @@ export function buildChainGroups(
       ranked.push({
         group: {
           kind: "chain",
-          key: `chain:${blockerN}`,
+          key,
           blockerN,
-          blockerQuest: byN.get(blockerN),
+          blockerQuest,
           extraBlockers: [...bucket.extras].sort((a, b) => a - b),
           quests: ordered,
         },

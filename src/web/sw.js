@@ -313,6 +313,12 @@ addEventListener("fetch", event => {
   const { request } = event
   const url = new URL(request.url)
   if (url.origin !== location.origin) return
+  // These retired images had a one-year immutable HTTP cache, separate from Cache Storage.
+  if ((request.method === "GET" || request.method === "HEAD") &&
+      /^\/(?:(?:realm|weather)-v1\.webp|(?:party|companions)-v1\.png)$/.test(url.pathname)) {
+    event.respondWith(new Response(null, { status: 404, headers: { "cache-control": "no-store" } }))
+    return
+  }
   if (request.method === "POST" && url.pathname === "/share") {
     event.respondWith(takeShare(request))
     return

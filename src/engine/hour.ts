@@ -1,4 +1,5 @@
 /** Time limits and a single replan that keeps the unfinished work on its quest. */
+import { awaitingScout } from "./scout-queue.ts"
 import { closeQuestions } from "../ask.ts"
 import { canCopyQuest } from "../member-privacy.ts"
 import { isAutomatedQuest, nextOrder } from "../campaign.ts"
@@ -51,7 +52,7 @@ export function nextQuest(p: Project, q: Kept, left: string[], done: string[]): 
 export function keepHour(p: Project, q: Kept): boolean {
   // Replanning would discard the only identity capable of adopting a late launch.
   if ((q.state === "planning" && q.workerStart) || (q.state === "working" &&
-      tasksOf(q).some(t => t.state === "waiting" && (t as KeptTask).workerStart))) return false
+      (tasksOf(q) as KeptTask[]).some(t => (t.state === "waiting" && t.workerStart) || awaitingScout(q, t)))) return false
   if (q.state === "planning" && !q.advice?.startsWith(prompts.SMALLER) && q.clock?.again && !q.clock.last && q.replanned?.startsWith("Not done in time")) {
     const all_ = tasksOf(q) as KeptTask[], parts = all_.filter(x => x.role !== "repair")
     // It was sent back although every part was written. It goes on where it was.

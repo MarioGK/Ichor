@@ -1,4 +1,6 @@
 /** Step 3: finished quests are joined, compiled and tested once, and each fault goes to whom it belongs. */
+import { proveAcross } from "./proof-workers.ts"
+import { usable } from "../startup-memory.ts"
 import { angelProofMinutes, overdueAngelProof } from "../angel-proof-minutes.ts"
 import { checkKey, coveredChecks, mergedPlan } from "../merged-checks.ts"
 import { ichorRepo, repoKey } from "../suggest.ts"
@@ -8,7 +10,7 @@ import { comparisonMain } from "./comparison-main.ts"
 import { git } from "../git.ts"
 import { cleanPath } from "../leaders.ts"
 import type { Wait } from "../models.ts"
-import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, prove, proveKey } from "../proving.ts"
+import { checksAll, collectQuestProofs, lightServers, mergeQuestProofs, OLD_MAIN, planProveAll, proofText, proveKey } from "../proving.ts"
 import { required } from "../proof-scope.ts"
 import { began, hot, shopOpen, shopServers, shopSpare, shopWait, takeShop, waits as shopWaits } from "../shop.ts"
 import { WAIT_SHOP } from "../status.ts"
@@ -82,7 +84,8 @@ export function shareOut(q: Kept, items: { text: string; n?: number; output?: bo
     for (const n of named) give(n, [head, ...lines.get(n)!, ...(n === named[0] ? rest : [])].join("\n"))
   }
   const again = q.round < ROUNDS || (q.testRounds ?? 0) % 3 !== 2
-  return [...problems].slice(0, 8).map(([n, list]) => ({
+  // Keep every owner in the repair round. Dispatch still enforces worker limits.
+  return [...problems].map(([n, list]) => ({
     problems: list, files: owners.find(o => o.n === n)?.files.slice(0, 40),
     ...(again && { owner: done.find(t => t.n === n) }),
   }))
@@ -175,13 +178,26 @@ export async function proveAll(p: Project, on: Server | undefined, group: Kept[]
   const retry = !landing && group.length === 1 ? group[0]?.mainProofRetry : undefined
   const freshRun = retry?.commit === j.head ? retry.run : undefined
   const freshChecks = new Set(plans.flatMap(({ id, where }) => revised.has(id) ? where.filter((i): i is number => typeof i === "number") : []))
-  const res = await prove(p, { freshChecks, freshRun, quest: group[0]!.id, commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show })
+  const planned = () => proveAcross(p, { resumed: quests, freshChecks, freshRun, quest: group[0]!.id, commit: j.head, wants, bases, first, previous: quests.flatMap(q => q.proofs ?? []), ...(on && { on }), ...((!on || (!merged && group.every(q => q.small))) && { light: true }), most: TEST_MOST.seconds, fullMinutes, ...(j.main && { main: j.main, news }), onUpdate: show }, landWaits.size > 0)
+  // Both paths use isolated checkouts of this exact commit and the same
+  // bounded command queue. Keep the workshop until both have settled.
+  const worker = on && (get("server", on.id) ?? on)
+  const load = worker?.load
+  const overlap = typecheck && worker && load && usable(load, Date.now())
+    && load.cores >= 4 && load.freeGb >= 8 && !hot(worker)
+    && wants.some(w => w.run?.trim())
+  const [result, compiler] = await Promise.allSettled([
+    planned(), overlap ? runIchorTypecheck(p, worker!, j.head, j.tree) : undefined,
+  ])
+  if (result.status === "rejected") throw result.reason
+  const res = result.value
   if ("wait" in res) return res
   const shared = share(res.proofs)
   if (typecheck) {
     show(res.proofs)
     if (!on) return shopWait(p)
-    const check = await runIchorTypecheck(p, on, j.head, j.tree)
+    if (compiler.status === "rejected") throw compiler.reason
+    const check = compiler.value ?? await runIchorTypecheck(p, on, j.head, j.tree)
     if ("wait" in check) return check
     if (check.now?.requested !== j.head || check.now.commit !== j.head || check.now.tree !== j.tree || (check.state !== "bad" && !validIchorTypecheck([check], j.head, j.tree))) {
       return { wait: "Waiting for TypeScript evidence from the combined commit." }
