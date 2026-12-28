@@ -15,7 +15,18 @@ On December 27, 2026, the owner chose option C for [quest 131](https://ichor.mar
 
 The campaign approves autonomous administration only within explicitly authorized scoped policies and budgets. The God may then optimize within the owner’s workspace, allowed actions, conditions and duration without a fresh request for each change. No standing policy is enabled by default. This gives no approval for spending, key operations, sign-in changes, deletion of owner data or bypassing release gates.
 
-Quest 131 delivers a [read-only registry](capabilities.md) for finding, inspecting and comparing controls. Execution, God chat integration and policy management belong to later quests. Existing permissions, approvals and recovery paths remain in force.
+Quest 131 delivers a [read-only registry](capabilities.md) for finding, inspecting and comparing controls. [Q134](https://ichor.mariogk.com/ichor/134) applies this approval to [authorized execution and private results](access.md#who-can-change-a-control), verification and recovery. God chat integration (Q135) and standing policy controls (Q136) are separate future work. Q134 enables neither.
+
+## Verify an administrative change
+
+1. Open **View setting** when offered to check the saved value in its original workspace. Compare it with the private history for the change, including who requested it, why, the evidence, before and after values and the result. Ichor independently reads back the resulting state before reporting success.
+2. For a device preference, check the originating device. Only a verified acknowledgement for this change on the original connection counts. After reconnecting, inspect the value there. Another device or an old reply cannot confirm the change.
+3. If the receipt was lost or Ichor restarted, check the original operation before submitting anything new. Ichor uses its durable record and current state to reconcile the request without repeating the effect. An uncertain result proves neither success nor failure. If it stays uncertain, inspect the original control and seek help with the operation details privately.
+4. Use **Undo** when offered for a verified reversible change. Ichor checks current access and the saved revision again before restoring the previous value and verifying it. A conflict preserves the newer edit. Review the latest setting before making a fresh change.
+
+If Undo is unavailable, open the original control and restore the earlier choice manually where permitted. Keep any newer edits you want. Existing [deadline recovery](#recover-a-deadline-edit), [People controls](access.md#project-ownership) and [release safeguards](delivery.md#release) still apply.
+
+See [device requests and replies](../../src/admin-device-protocol.ts), [manual Settings saves](../../src/web/settings/save.ts), [save and conflict checks](../../deploy/tests/settings.ts) and [handbook checks](../../deploy/tests/admin-handbook.ts).
 
 ## Interrupted administration
 
