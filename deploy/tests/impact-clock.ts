@@ -1,6 +1,18 @@
 /** Deterministic tests for Ichor Impact clock, cue crossings, hit-stop, strengths, clipping and idempotent disposal. */
 import assert from "node:assert/strict"
-import {
+import { taskMoments } from "../../src/web/effects/happened.ts"
+import type { Quest, Task } from "../../src/types.ts"
+import { part, quest } from "../fake-live.ts"
+
+// A timed sweep needs both endpoints from the same live update, even during replay.
+const running = part(42, 2, "running") as unknown as Task
+const done = part(42, 2, "done") as unknown as Task
+const parts = [part(42, 1, "done"), done, part(42, 3, "waiting")] as unknown as Task[]
+const [event] = taskMoments(running, done, quest(42, "Lantern", "working") as unknown as Quest, parts)
+assert.deepEqual([event?.impact?.fromPct, event?.impact?.toPct], [42, 56],
+  "The task event must preserve the completed meter interval for the sweep")
+
+const {
   IMPACT_COLORS,
   IMPACT_CONTACTS,
   IMPACT_CUES,
@@ -12,8 +24,8 @@ import {
   impactMode,
   intersectRects,
   phase,
-  type RectLike,
-} from "../../src/web/effects/impact.ts"
+  startImpact,
+} = await import("../../src/web/effects/impact.ts")
 
 // 1. Reference durations, contacts, cue tables and colors.
 assert.deepEqual([...IMPACT_DURATIONS], [1750, 2050, 2400, 1900, 2300, 2150, 1580, 2410, 1900])
@@ -45,7 +57,7 @@ assert.equal(IMPACT_COLORS.silver, "#bcddff")
 // 2. phase() clamping and degenerate range.
 assert.equal(phase(0, 0.2, 0.6), 0)
 assert.equal(phase(0.2, 0.2, 0.6), 0)
-assert.equal(phase(0.4, 0.2, 0.6), 0.5)
+assert.ok(Math.abs(phase(0.4, 0.2, 0.6) - 0.5) <= Number.EPSILON / 2, "midpoint within one ULP")
 assert.equal(phase(0.6, 0.2, 0.6), 1)
 assert.equal(phase(0.9, 0.2, 0.6), 1)
 assert.equal(phase(0.5, 0.5, 0.5), 1)
@@ -134,6 +146,7 @@ for (let i = 0; i < 9; i++) {
 }
 
 // 7. Clip intersection and label clamping math.
+type RectLike = Parameters<typeof intersectRects>[0]
 const vp: RectLike = { left: 0, top: 0, right: 390, bottom: 844, width: 390, height: 844 }
 const inside: RectLike = { left: 20, top: 100, right: 370, bottom: 300, width: 350, height: 200 }
 assert.deepEqual(intersectRects(vp, inside), inside)
@@ -148,7 +161,6 @@ assert.deepEqual(clampLabelCenter(195, 200, 100, 28, vp, 4), [195, 200])
 
 // 8. Idempotent disposal via startImpact in a headless environment (no DOM).
 {
-  const { startImpact } = await import("../../src/web/effects/impact.ts")
   let ended = 0
   let cleaned = 0
   const stop = startImpact(

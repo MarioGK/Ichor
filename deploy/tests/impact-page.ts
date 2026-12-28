@@ -9,6 +9,7 @@ import { findChromium, withPage, type Page } from "../page-kit.ts"
 import { taskMoments } from "../../src/web/effects/happened.ts"
 import type { Quest, Task } from "../../src/types.ts"
 
+const startedAt = Date.now()
 const capture = process.argv.find(x => x.startsWith("--capture="))?.slice(10)
 if (capture && !["before", "after"].includes(capture)) throw Error("Expected --capture=before or --capture=after")
 const before = capture === "before"
@@ -25,10 +26,8 @@ const [completed] = taskMoments(task(2, "running"), task(2, "done"), quest(42,"L
   [task(1, "done"), task(2, "done"), task(3, "waiting")])
 const facts = (completed as { impact?: { done?:number; total?:number; fromPct?:number; toPct?:number } } | undefined)?.impact
 check(facts?.done===2 && facts.total===3 && facts.fromPct===42 && facts.toPct===56, "wrong event-time counts or segment")
-if (!findChromium()) {
-  console.log("Impact browser proof unavailable")
-  process.exit(process.argv.includes("--require-browser") ? 1 : 0)
-}
+const chromeBin = findChromium() ?? Bun.which("google-chrome") ?? Bun.which("chromium")
+assert.ok(chromeBin, "Impact verification requires Chrome or Chromium")
 mkdirSync(dir, { recursive: true })
 
 const durations = [1750,2050,2400,1900,2300,2150,1580,2410,1900]
@@ -141,10 +140,13 @@ async function open(page:Page, width:number, index:number, state?:string, repo=f
   const chat=index>=6, detail=index>=3&&!chat
   const route=chat?"chat":detail?"quest/q42":"board"
   const initial=state ?? (index%3===2?"going":[1,4,7].includes(index)?"judging":"working")
+  const now=Date.now()
   const live=await fakeLive({
+    // Keep the earlier tile for layout without queuing a missed delivery ahead of q42.
+    user:[{id:"me",name:"Olive",email:"o@example.invalid",role:"owner",at:1,feast:now-30000}],
     project:[god(project,repo?{}:settings)],leader:[leader("Sable",project,{quest:"q42"})],
     quest:[quest(42,project,initial,{hero:"Sable",round:2,title,customers:"Keep drafts after reload.",at:Date.now()-2000}),
-      ...(index===2 ? [quest(38,project,"delivered",{title:"Earlier delivery",ended:Date.now()-60000})] : []),
+      ...(index===2 ? [quest(38,project,"delivered",{title:"Earlier delivery",ended:now-60000})] : []),
       ...Array.from({length:many?28:1},(_,i)=>quest(i+1,project,"working",{round:2, title:"Other work "+i,at:Date.now()-50000-i}))],
     message:chat ? [{id:"preceding",project,from:"god",text:"I’ll keep the draft on this device until you send it.",at:Date.now()-3000}] : [],
     task:[part(42,1,"done"),part(42,2,"running"),part(42,3,"waiting"),part(1,1,"running")],
@@ -331,17 +333,20 @@ async function interruptions(page: Page) {
 }
 
 try {
-  await withPage({},async page=>{
+  // Overlap real-time animation waits in two isolated profiles. Keep each
+  // width serial and finish both profiles before writing the evidence.
+  const runs=await Promise.allSettled([[360,1440],[390]].map(widths=>withPage({chromeBin},async page=>{
     await page.cdp("Emulation.setFocusEmulationEnabled",{enabled:true})
     await page.cdp("Page.addScriptToEvaluateOnNewDocument",{source})
-    for(const width of [360,390,1440]) {
+    for(const width of widths) {
       for(let i=0;i<9;i++) await captureScene(page,width,i)
     }
-    if(!before) await interruptions(page)
-  })
+    if(!before && widths.includes(390)) await interruptions(page)
+  })))
+  for(const run of runs) if(run.status==="rejected") throw run.reason
 } finally {
   await Bun.write(resolve(dir,"manifest.json"),JSON.stringify({capture:capture||"check",manifest,failures},null,2))
-  console.log(dir)
+  console.log(dir, Date.now()-startedAt, "ms")
 }
 assert.deepEqual(failures,[])
 console.log("Impact frames recorded for all nine events at 360, 390 and 1440")

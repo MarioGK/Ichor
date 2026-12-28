@@ -35,8 +35,10 @@ const on = (page: string, view: string, more: object = {}) => ({ page, view, ...
 need(wayTo(on("chat", "chat", { id: "A" }), on("chat", "board", { id: "A" })) === 1 && wayTo(on("chat", "board", { id: "A" }), on("chat", "chat", { id: "A" })) === -1, "Pages beside each other come from the wrong side.")
 need(wayTo(on("chat", "board"), on("chat", "quest", { quest: "q" })) === 1 && wayTo(on("chat", "quest", { quest: "q" }), on("chat", "board")) === -1, "Into a quest and back go the same way.")
 need(wayTo(undefined, on("world", "chat")) === 0 && wayTo(on("chat", "board", { id: "A" }), on("chat", "board", { id: "A" })) === 0, "The same page glides.")
-if (process.env.ONLY === "rules") { console.log(`Moments: ${passed} rules hold.`); process.exit(0) }
-if (!findChromium()) { console.log("Moments: no browser here, only the rules were checked."); process.exit(0) }
+const required = process.argv.includes("--require-browser")
+if (!required && process.env.ONLY === "rules") { console.log(`Moments: ${passed} rules hold.`); process.exit(0) }
+const chromeBin = findChromium() ?? Bun.which("google-chrome") ?? Bun.which("chromium")
+if (!chromeBin) throw Error("Moments requires Chrome or Chromium")
 
 const now = Date.now(), hours = 3600e3
 const live = await fakeLive({
@@ -62,7 +64,7 @@ async function plays(page: Page, name: string, questId: string) {
 }
 
 try {
-  await withPage({}, async page => {
+  await withPage({ chromeBin }, async page => {
     const wait = page.waitFor.bind(page)
     page.waitFor = (x, o) => wait(x, { timeout: 40_000, interval: 25, ...o })
     // Start with the wins below the fold, even on the compact board.
@@ -111,12 +113,44 @@ try {
     need(await page.eval(`${lights} === 0`), "A tap does not end the lights.")
 
     // --- While one looks: on the board ---
+    const showRow = async (id: string) => {
+      const row = `document.querySelector('.gb-row[data-quest="${id}"]')`
+      await page.waitFor(`${row}?.getBoundingClientRect().width > 0`)
+      await page.eval(`${row}.scrollIntoView({ block: "center", behavior: "instant" })`)
+      await page.waitFor(`(() => {
+        const row = ${row}, pane = row.closest(".gb-panel").getBoundingClientRect()
+        const r = row.querySelector(".gb-row-bar").getBoundingClientRect()
+        return r.width && r.height && r.top >= pane.top && r.bottom <= Math.min(pane.bottom, innerHeight)
+      })()`, { label: `visible meter for ${id}` })
+    }
+    await showRow("q4")
     live.change("task", "t4-1", { state: "done" })
     const vein = await plays(page, "vein", "q4")
     need(vein.waited < 3000, `A part that is done shows after ${vein.waited} ms.`)
+
+    // Scroll the same meter completely out of the pane for the final task.
+    await page.setViewport({ width: 390, height: 390, scale: 1, mobile: true, touch: true })
+    await page.eval(`{
+      const row = document.querySelector('.gb-row[data-quest="q4"]'), pane = row.closest(".gb-panel")
+      pane.scrollTop = 0
+      if (row.getBoundingClientRect().top < pane.getBoundingClientRect().bottom) pane.scrollTop = pane.scrollHeight
+    }`)
+    await page.waitFor(`(() => {
+      const row = document.querySelector('.gb-row[data-quest="q4"]'), pane = row.closest(".gb-panel").getBoundingClientRect()
+      const r = row.querySelector(".gb-row-bar").getBoundingClientRect()
+      return r.bottom <= pane.top || r.top >= pane.bottom
+    })()`, { label: "q4 meter outside the board" })
+    live.change("task", "t4-2", { state: "done" })
+    await page.waitFor(`document.querySelector('[data-effect-caption][data-quest="q4"][data-moment="task"]')?.textContent.includes('quest #4 "Quest 4"')`,
+      { label: "named notice for the offscreen completion" })
+    await page.waitFor(`!__ichorEffects.status().queued && !__ichorEffects.status().playing`, { label: "offscreen lookup finished" })
+    need(!(await played(page)).some(p => p.questId === "q4" && p.name === "task"), "An offscreen task drew a scene.")
+    await page.setViewport({ width: 390, height: 844, scale: 1, mobile: true, touch: true })
+    await showRow("q5")
     live.change("quest", "q5", { state: "working", findings: [f(1, true)] })
     await plays(page, "back", "q5")
     need(!(await played(page)).some(p => p.questId === "q5" && p.name === "wound"), "One Angel return started two impacts.")
+    await showRow("q5")
     live.change("quest", "q5", { state: "judging", findings: [f(1, false)] })
     await plays(page, "healed", "q5")
     // A tap is answered to the eye, on what was tapped.
@@ -134,15 +168,17 @@ try {
     await page.eval(`window.__moves = []; { const a = Element.prototype.animate; Element.prototype.animate = function (k, o) { window.__moves.push([this.dataset?.quest ?? this.className, Object.keys(k[0] ?? {}).join()]); return a.call(this, k, o) } }`)
     // Keep the Running source and the Live today destination in the same viewport.
     await page.setViewport({ width: 390, height: 1100, scale: 1, mobile: true, touch: true })
-    await page.eval(`document.querySelector('.gb-row[data-quest="q6"]').scrollIntoView({ block: "center" })`)
+    await showRow("q6")
     live.change("quest", "q6", { state: "delivered", ended: now })
     await page.waitFor(`!!document.querySelector('#effect[data-impact="2"][data-quest-id="q6"] canvas')`, { label: "the card on its way to the other group", timeout: 5000 })
     await page.waitFor(`window.__moves.some(m => String(m[0]).includes("gk-count"))`, { label: "a number that counts", timeout: 5000 })
     const went = await plays(page, "delivered", "q6")
     need(went.seen > 1500, `Going live is cut off after ${went.seen} ms.`)
     console.log(`Going live followed the moving card for ${went.seen} ms.`)
+    await showRow("q7")
     live.change("quest", "q7", { state: "delivered", ended: now + 1 })
     await plays(page, "delivered", "q7")
+    await showRow("q8")
     live.change("quest", "q8", { state: "delivered", ended: now + 2 })
     await plays(page, "delivered", "q8"); await plays(page, "streak", "q8")
 

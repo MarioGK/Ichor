@@ -8,9 +8,20 @@
  *   same-quest destination check, measured sibling gap close & cleanup
  */
 import assert from "node:assert/strict"
-import { BOARD_IMPACT_TIMING, boardImpact, isBoxVisible, selectBoardScene } from "../../src/web/effects/impact-board.ts"
+import { questMoments } from "../../src/web/effects/happened.ts"
+import type { Quest } from "../../src/types.ts"
+import { quest } from "../fake-live.ts"
 import type { MomentDetail } from "../../src/web/effects/types.ts"
-import { captureGlide, clearGlide, consumeGlide, GLIDE_EXPIRY_MS, paneKeyFor, readGlide } from "../../src/web/game/glide.ts"
+
+// Exercise the existing event API before loading the new painters on an old checkout.
+const going = quest(42, "Lantern", "going") as unknown as Quest
+const delivered = { ...going, state: "delivered", ended: Date.now() } as Quest
+const delivery = questMoments(going, delivered, [], undefined, [], "https://example.invalid/live")
+assert.equal(delivery.find(m => m.name === "delivered")?.impact?.confirmedLive, true,
+  "A confirmed delivery must carry the Live signal for the board flight")
+
+const { BOARD_IMPACT_TIMING, boardImpact, isBoxVisible, selectBoardScene } = await import("../../src/web/effects/impact-board.ts")
+const { captureGlide, clearGlide, consumeGlide, GLIDE_EXPIRY_MS, paneKeyFor, readGlide } = await import("../../src/web/game/glide.ts")
 
 type RectInit = { left: number; top: number; width: number; height: number }
 
