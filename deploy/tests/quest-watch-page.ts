@@ -158,7 +158,7 @@ type WatchOverride = { delayMs?: number; fail?: string; result?: WatchRecord }
 
 let builtWeb: Map<string, Blob> | undefined
 
-async function startMockLive(docs: Docs, me: Record<string, unknown>, initialWatch: Record<string, WatchRecord> = {}) {
+async function startMockLive(docs: Docs, me: Docs["user"][number], initialWatch: Record<string, WatchRecord> = {}) {
   if (!builtWeb) {
     const b = await Bun.build({
       entrypoints: [join(REPO, "src/web/index.html")],
@@ -339,7 +339,7 @@ function makeDocs(extraQuestFields: Record<string, unknown> = {}): Docs {
       god("atlas", { name: LONG_PROJECT_NAME, live: "https://atlas.example.invalid" }),
       god("fresh", { name: "Fresh Workspace" }),
     ],
-    leader: [leader("sable", { name: "Sable" })],
+    leader: [leader("sable", "atlas", { name: "Sable" })],
     quest: [
       quest(14, "atlas", "working", {
         id: "q14",
