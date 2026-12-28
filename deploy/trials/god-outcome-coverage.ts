@@ -41,7 +41,7 @@ await scenario("ordinary outcome coverage", async c => {
   c.agent(byRole({
     god: t => {
       attempts.push(t.thread)
-      if (attempts.length === 1) return { status: "failed", text: "", error: "The thread is no longer available." }
+      if (attempts.length === 1) return { status: "running" }
       if (t.model !== p.models.god) errors.push("God used " + t.model)
       prompt = t.message
       rig.fullServers = true
@@ -82,6 +82,13 @@ await scenario("ordinary outcome coverage", async c => {
   assert.equal(note.note, "open")
   assert.equal(note.text, text)
   assert.equal(records().length, 0)
+  // A failed reply leaves a reusable thread. Lose the running thread after Ichor records its ID.
+  const lost = await c.waitUntil("God starts reading the note", () => {
+    const current = c.store.get("project", p.id)
+    return current?.reading?.includes(note.id) ? current.god?.thread : undefined
+  })
+  assert.equal(lost, attempts[0])
+  rig.deleteFakeThread(lost)
   await c.waitUntil("God receives the ordinary note", () => prompt)
   need(prompt.includes(outcomes.at(-1)!.quote), "God lost ticket 17 beyond character 8000")
   await c.waitUntil("God applies the inventory", () => c.store.get("message", note.id)?.note === "done" || records().length === 19)
