@@ -51,10 +51,12 @@ try {
   let active = 0, peak = 0
   let capturedScript = ""
   const jobs: string[] = []
+  const nodeOpts: (string | undefined)[] = []
   byAgent.run = async (_, script, env) => {
     if (env.COMMIT) return { ok: true, out: `@commit-sha ${commit}\n@commit-tree ${tree}\n@prep-ok\n`, err: "" }
     capturedScript = script
     jobs.push(env.JOB!)
+    nodeOpts.push(env.NODE_OPTIONS)
     active++
     peak = Math.max(peak, active)
     await Bun.sleep(40)
@@ -73,6 +75,7 @@ try {
   assert(results.every(r => "run" in r && r.run.code === 0))
   assert.equal(peak, 1, "rented 8GB VM must run at most 1 concurrent spec.coverage compiler")
   assert.deepEqual(jobs, ["light", "light", "light"], "rented VM keeps JOB=light so it never evicts other jobs")
+  assert.deepEqual(nodeOpts, ["--max-old-space-size=4096", "--max-old-space-size=4096", "--max-old-space-size=4096"], "spec.coverage raises V8 heap limit to prevent exit 134 OOM")
 
   // 4. Inspect & syntax-check the real generated strict RUN_SCRIPT.
   assert(capturedScript.length > 0, "RUN_SCRIPT was captured")
