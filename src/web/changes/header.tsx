@@ -4,6 +4,7 @@
  */
 import { Button } from "../game/kit.tsx"
 import { ChangeCount } from "../diff-lazy.tsx"
+import { Icon } from "../icons.tsx"
 import { formatCommitDate, formatViewOptionLabel } from "./helpers.ts"
 import { SmallIcon } from "./parts.tsx"
 import type {
@@ -19,6 +20,8 @@ export type ChangesHeaderProps = {
   wordFindId: string
   view: string
   onPlace: (view: string, path?: string) => void
+  questViewLabel?: string
+  repoViews?: readonly { id: string; title: string }[]
   openViews: readonly { id: string; title: string }[]
   taskViews: readonly { id: string; title: string }[]
   commitViews: readonly ChangeCommit[]
@@ -54,6 +57,8 @@ export function ChangesHeader({
   wordFindId,
   view,
   onPlace,
+  questViewLabel,
+  repoViews = [],
   openViews,
   taskViews,
   commitViews,
@@ -83,8 +88,44 @@ export function ChangesHeader({
   loadingRemaining,
   onLoadUnloadedForSearch,
 }: ChangesHeaderProps) {
+  const repoSwitchTabs = repoViews.length > 0
+    ? [
+        {
+          id: "quest",
+          label: questViewLabel?.replace(/^Whole quest \((.+)\)$/i, "$1") || "Primary",
+        },
+        ...repoViews.map(v => ({
+          id: v.id,
+          label: v.title.replace(/^Repository:\s*/i, "") || v.id.slice(5),
+        })),
+      ]
+    : []
+
   return (
     <header className="chg-head">
+      {repoSwitchTabs.length > 1 && (
+        <div className="chg-repo-bar" role="group" aria-label="Choose repository">
+          <span className="chg-repo-bar-label">
+            <Icon name="repo" size={14} />
+            <span>Repositories</span>
+          </span>
+          <div className="chg-repo-tabs">
+            {repoSwitchTabs.map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                className="chg-repo-tab"
+                data-repo-view={tab.id}
+                aria-pressed={view === tab.id}
+                onClick={() => onPlace(tab.id)}
+              >
+                <Icon name="repo" size={13} />
+                <span>{tab.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="chg-pick-row">
         <label htmlFor={pickerId} className="chg-pick-label">Show</label>
         <div className="chg-pick-wrap">
@@ -95,7 +136,16 @@ export function ChangesHeader({
             aria-label="Choose which changes to show"
             onChange={e => onPlace(e.target.value)}
           >
-            <option value="quest">The whole quest</option>
+            <option value="quest">{questViewLabel || "The whole quest"}</option>
+            {repoViews.length > 0 && (
+              <optgroup label="Repositories">
+                {repoViews.map(v => (
+                  <option key={v.id} value={v.id}>
+                    {v.title}
+                  </option>
+                ))}
+              </optgroup>
+            )}
             {openViews.length > 0 && (
               <optgroup label="Not saved yet">
                 {openViews.map(v => (
@@ -119,9 +169,10 @@ export function ChangesHeader({
                 {commitViews.map(c => {
                   const short = c.sha.slice(0, 7)
                   const when = formatCommitDate(c.at, refNow)
+                  const repoTag = c.repo ? `[${c.repo}] ` : ""
                   const label = c.title
-                    ? `${c.title} (${short}${when ? `, ${when}` : ""})`
-                    : `Saved step (${short})`
+                    ? `${repoTag}${c.title} (${short}${when ? `, ${when}` : ""})`
+                    : `${repoTag}Saved step (${short})`
                   return (
                     <option key={c.sha} value={`commit-${c.sha}`}>
                       {label}
@@ -142,7 +193,7 @@ export function ChangesHeader({
           </select>
           {activeShortSha && (
             <code className="chg-sha" title={activeCommit?.sha ?? view.slice(7)}>
-              {activeShortSha}
+              {activeCommit?.repo ? `${activeCommit.repo}: ` : ""}{activeShortSha}
             </code>
           )}
           {isOpenView && (

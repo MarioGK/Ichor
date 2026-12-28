@@ -80,12 +80,15 @@ try {
   assert.equal(searchControls(owner, "pause memory schedule")[0]?.id, "order.schedule")
   assert.equal(searchControls(owner, "remind me")[0]?.id, "order.todo")
 
+  const todo = describeControl(owner, "order.todo")
+  assert.equal(todo?.mode, "read-only")
+  assert.equal(todo?.change, undefined)
+  assert.equal(todo?.canChange, false)
   for (const x of [
     { id: fallback, value: "ask" }, { id: fallback, value: null },
     { id: "setting.god.general.name", value: "Renamed" },
     { id: "order.schedule", value: { id: "memory", on: true } },
     { id: "order.habit", value: { id: f.habit.id, on: true } },
-    { id: "order.todo", value: { id: f.todo.id, changed: f.todo.changed, when: { after: f.quest.id } } },
     { id: "order.server.quiet", target: "worker", value: { on: true, days: 14 } },
     { id: "order.inbox.priority", value: 2 },
   ]) {

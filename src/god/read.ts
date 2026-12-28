@@ -1,5 +1,5 @@
 import { awaitingAdminTurn } from "../admin/intake.ts"
-import { adminCandidate } from "./admin-discovery.ts"
+import { mixedRequest } from "./admin-discovery.ts"
 import { releaseWishes } from "../todos.ts"
 import { validSource, validTurn } from "./targets.ts"
 import { canRun } from "../catalog.ts"
@@ -26,6 +26,7 @@ import {
   folderOf,
   freshId,
   GOD_ASKS,
+  isAdminNote,
   missedId,
   missedLine,
   MISSES,
@@ -362,9 +363,9 @@ async function reading(p: Kept) {
   }
 
   // Load the registry only after startup and before the post-await identity check.
-  const requested = l.state === "done" && notes.some(m => adminCandidate(m.text)) &&
-    await import("./admin-intent.ts").then(({ adminRequest }) =>
-      notes.some(m => !m.habit && !m.todo && !m.other && !m.questChat && !m.about && adminRequest(m.text)))
+  const candidates = l.state === "done" ? notes.filter(isAdminNote) : []
+  const requested = candidates.length ? await import("./admin-catalog.ts").then(({ adminMessage }) =>
+    candidates.filter(m => mixedRequest(m.text) || adminMessage(m.text))) : []
   if (changed()) { addLeaving(p.id, run); return }
   const now = project(p.id)
   const same = now && runOf(now, theirs)
@@ -451,17 +452,35 @@ async function reading(p: Kept) {
   // Never apply model prose, classifications or side effects alongside an
   // administrative decision. An omitted decision cannot become a coding quest.
   const explicit = Object.hasOwn(a, "admin")
-  if (explicit || requested) {
-    if (same !== run || now.reading !== p.reading) return
-    const only = explicit && Object.keys(a).length === 1 && notes.length === 1 && !turn
+  if (explicit || requested.length) {
+    if (same !== run || now.reading !== (turn?.pending?.notes ?? p.reading)) return
+    // A forged admin answer to ordinary work must not acknowledge any wish.
+    // Preserve follow-up guards and use the usual bounded retry path.
+    if (!requested.length) {
+      const why = "I received an unrelated administration answer."
+      const retry = { ...done, told: resetTold, turn: undefined }
+      noteGodEnd(now.id, run.started, "failed", why)
+      if (run.turn) return failTurn(now, lane, run.turn, notes, why, retry)
+      setTurn(now, theirs, retry, undefined)
+      return miss(now, notes, why)
+    }
+    const only = explicit && Object.keys(a).length === 1 && rawNotes.length === 1 && !turn &&
+      !mixedRequest(requested[0]!.text)
     const { handleAdminTurn } = await import("./admin-turn.ts")
     const result = await handleAdminTurn(same, only ? a.admin ?? null : null)
     const current = project(now.id)
     if (changed() || !current || current.archived || runOf(current, theirs) !== same || current.reading !== now.reading) return
-    const open = notes.filter(m => get("message", m.id) === m && m.note === "open")
+    // Older retained turns can predate per-note lanes. Return siblings to
+    // normal dispatch with their original IDs and already-applied work.
+    if (run.turn) {
+      const siblings = run.turn.notes.map(id => get("message", id))
+        .filter((m): m is Note => !!m && !requested.some(r => r.id === m.id))
+      saveNoteGuards(siblings, run.turn.done)
+    }
+    const open = requested.filter(m => get("message", m.id) === m && m.note === "open")
     if (open.length) {
       const replyId = `reply-${open[0]!.id}-${run.started}`
-      const text = notes.length > 1 ? "Send each request separately so I can verify who asked." : result.text
+      const text = rawNotes.length > 1 || mixedRequest(open[0]!.text) ? "Send each request separately so I can verify who asked." : result.text
       if (!get("message", replyId)) save("message", {
         id: replyId, project: now.id, from: "god", text, turn: run.started, at: Date.now(), asks: false,
         ...(privateTurn(notes) && { ownerOnly: true }), ...(scope && { questChat: scope, ownerOnly: true }),
@@ -470,7 +489,7 @@ async function reading(p: Kept) {
       releaseWishes(now.id, new Set(open.map(m => m.id)))
     }
     noteGodEnd(now.id, run.started, "done")
-    setTurn(current, theirs, { ...done, turn: undefined }, undefined, { lane, turn: undefined })
+    setTurn(current, theirs, { ...done, ...(rawNotes.length > 1 && { told: resetTold }), turn: undefined }, undefined, { lane, turn: undefined })
     return
   }
 

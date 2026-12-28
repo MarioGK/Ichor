@@ -1,10 +1,12 @@
 /** Parts map: parallel stages, blood-vein curves, folded done parts, inline proof details. */
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { isMultiRepo, taskRepo } from "../../../repos.ts"
 import { taskSay } from "../../../status.ts"
 import type { Project, Quest, Role, Task } from "../../../types.ts"
 import { questCiteAttr } from "../../cite.tsx"
 import { ChangeCount } from "../../diff-lazy.tsx"
 import { feel } from "../../effects/feel.ts"
+import { Icon } from "../../icons.tsx"
 import { Markdown } from "../../markdown.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "../../places.ts"
 import { taskModel } from "../../promises.tsx"
@@ -14,6 +16,7 @@ import { TaskRule } from "../../teach/why.tsx"
 import { formatModel, RoleIcon } from "../../way.tsx"
 import { ProofShots, StitchMark } from "../fight.tsx"
 import { Button, Done, Glyph, Plate, Tag } from "../kit.tsx"
+import { repoBrowseUrl, repoCommitUrl } from "../repo-ui.ts"
 import { TaskEvidence, taskEvidence } from "../task-evidence.tsx"
 import type { Tone } from "../types.ts"
 import { RunElapsed } from "./shared.tsx"
@@ -328,6 +331,12 @@ export const PartsMap = memo(function PartsMap({
                         <span className="gq-node-state" data-task={st}>{ts.word}</span>
                       </span>
                       <span className="gq-node-title">{ts.title}</span>
+                      {!guest && !q.may && project && (isMultiRepo(project) || t.repo) && (
+                        <span className="gq-node-repo gk-mono">
+                          <Icon name="repo" size={11} />
+                          <span>{taskRepo(project, t).name}</span>
+                        </span>
+                      )}
                       {(ts.waits || ts.again) && (
                         <span className="gq-node-note">{ts.again ?? ts.waits}</span>
                       )}
@@ -437,25 +446,53 @@ export const PartsMap = memo(function PartsMap({
                 )}
 
                 <dl className="gq-facts">
+                  {!q.may && project && (isMultiRepo(project) || selectedTask.repo) && (() => {
+                    const tr = taskRepo(project, selectedTask)
+                    const browse = repoBrowseUrl(tr.url)
+                    return (
+                      <div>
+                        <dt>Repository</dt>
+                        <dd className="gq-fact-repo">
+                          {browse ? (
+                            <a className="qp-commit-link" href={browse} target="_blank" rel="noreferrer">
+                              <code className="gk-mono">{tr.name}</code>
+                            </a>
+                          ) : (
+                            <code className="gk-mono">{tr.name}</code>
+                          )}
+                          <span className="gq-dim">({tr.branch})</span>
+                        </dd>
+                      </div>
+                    )
+                  })()}
                   {selectedTask.tries > 0 && <div><dt>Tries</dt><dd className="gk-num">{selectedTask.tries}</dd></div>}
                   {model && <div><dt>Model</dt><dd><code className="gk-mono" title={model}>{formatModel(model)}</code></dd></div>}
                   {selectedTask.run?.server && <div><dt>Server</dt><dd>{selectedTask.run.server}</dd></div>}
                   {selectedTask.run && <div><dt>Time</dt><dd><RunElapsed run={selectedTask.run} now={now} /></dd></div>}
                   {selectedTask.run?.branch && <div><dt>Branch</dt><dd><code className="gk-mono">{selectedTask.run.branch}</code></dd></div>}
-                  {selectedTask.commit && (
-                    <div>
-                      <dt>Commit</dt>
-                      <dd>
-                        {scope ? (
-                          <a className="qp-commit-link" href={changesHref(scope, q.id, `commit-${selectedTask.commit}`)}>
+                  {selectedTask.commit && (() => {
+                    const tr = !q.may && project ? taskRepo(project, selectedTask) : undefined
+                    const ext = tr ? repoCommitUrl(tr.url, selectedTask.commit) : undefined
+                    return (
+                      <div>
+                        <dt>Commit</dt>
+                        <dd className="gq-fact-repo">
+                          {scope ? (
+                            <a className="qp-commit-link" href={changesHref(scope, q.id, `commit-${selectedTask.commit}`)}>
+                              <code className="gk-mono">{selectedTask.commit.slice(0, 10)}</code>
+                            </a>
+                          ) : (
                             <code className="gk-mono">{selectedTask.commit.slice(0, 10)}</code>
-                          </a>
-                        ) : (
-                          <code className="gk-mono">{selectedTask.commit.slice(0, 10)}</code>
-                        )}
-                      </dd>
-                    </div>
-                  )}
+                          )}
+                          {ext && (
+                            <a className="gq-repo-ext" href={ext} target="_blank" rel="noreferrer" aria-label="Open commit on Git host">
+                              <Icon name="out" size={12} />
+                            </a>
+                          )}
+                        </dd>
+                      </div>
+                    )
+                  })()}
                   {selectedTask.after.length > 0 && <div><dt>After</dt><dd className="gk-mono">{selectedTask.after.map(n => `#${n}`).join(", ")}</dd></div>}
                   {!!selectedTask.held?.length && <div><dt>Held for file</dt><dd>{selectedTask.held.map(h => `#${h.n} (${h.file})`).join(", ")}</dd></div>}
                   {selectedTask.check && (

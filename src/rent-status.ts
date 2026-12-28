@@ -25,7 +25,7 @@ type Worker = { identity: string; turns: Map<string, Turn>; collecting: Request[
 
 const CHECK = 300_000
 const MAX_WAIT = 30_000
-const SNAPSHOT = 5_000
+const SNAPSHOT = 8_000
 const BATCH = 32
 
 function identity(s: Server) {

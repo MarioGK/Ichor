@@ -106,8 +106,8 @@ rejectSiteChange(model, `sessionStorage.removeItem(${draftKey})`, "",
   `clearSavedDraft/removeItem:${draftKey} @ sessionStorage`)
 
 const heroes = "web/game/heroes.tsx"
-rejectSiteChange(heroes, "onClick={onOpenSkillDraft}", "onClick={onOpenPicker}")
-rejectSiteChange(heroes, "onOpenSkillDraft={() => setSkillDraftOpen(true)}", "onOpenSkillDraft={() => setSkillDraftOpen(false)}")
+rejectSiteChange(heroes, "onOpenSkillDraft?.()", "onOpenPicker?.()")
+rejectSiteChange(heroes, "setDraft({ projectId: project.id, heroId: selectedId, ownerId: me.id })", "setDraft(undefined)")
 const sheet = "web/game/skill-draft.tsx"
 const sheetSource = readFileSync("src/" + sheet, "utf8")
 const closeButton = sheetSource.match(/<Button kind="main" onClick=\{onClose\}>[^<]*<\/Button>/)?.[0]
