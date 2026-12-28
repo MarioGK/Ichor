@@ -78,7 +78,7 @@ export type MenuProps = {
   onGo?: (to: string) => void
 }
 
-type MenuLiveState = Pick<State, "me" | "state" | "project" | "quest" | "message" | "user" | "leader" | "routine" | "settings" | "server" | "schedule" | "skillsWaiting" | "home" | "version">
+type MenuLiveState = Pick<State, "me" | "state" | "project" | "quest" | "message" | "user" | "leader" | "routine" | "settings" | "server" | "schedule" | "skillsWaiting" | "version">
 type BarLiveState = Pick<State, "me" | "project" | "quest" | "message" | "user" | "leader" | "routine" | "settings">
 
 export function Menu(props: MenuProps) {
@@ -95,7 +95,7 @@ function MenuConnected(props: MenuProps) {
   const live = useLiveSlice(s => ({
     me: s.me, state: s.state, project: s.project, quest: s.quest, message: s.message,
     user: s.user, leader: s.leader, routine: s.routine, settings: s.settings,
-    server: s.server, schedule: s.schedule, skillsWaiting: s.skillsWaiting, home: s.home,
+    server: s.server, schedule: s.schedule, skillsWaiting: s.skillsWaiting,
     version: s.version,
   }))
   const tasksStore = useAllTasks()
@@ -344,24 +344,6 @@ function MenuView({
                 {live.skillsWaiting}
               </span>
             )}
-          </button>
-        )}
-
-        {owner && (
-          <button
-            type="button"
-            className="mn-foot-btn" data-nav={route.at === "w" ? `folder/local/${route.id}` : "folder/local"}
-            aria-current={route.at === "folder" ? "page" : undefined}
-            onClick={() => {
-              feel("switch")
-              nav(route.at === "w" ? `folder/local/${route.id}` : "folder/local")
-            }}
-          >
-            <Icon name="store" size={17} />
-            <span>God’s folder</span>
-            <span className="mn-foot-meta" data-tone={live.home?.state === "offline" ? "bad" : undefined}>
-              {live.home?.pending ? `${live.home.pending} waiting` : live.home?.state === "offline" ? "Offline" : ""}
-            </span>
           </button>
         )}
 
