@@ -10,7 +10,6 @@
 // With `ICHOR_PAGE=1`, starts real Ichor via `startIchor` of `deploy/page-kit.ts`, runs all browser
 // checks through the real Service Worker in headless Chromium, and writes 360px, 390px and 1440px screenshots
 // to `$HOME/ichor/shots/`.
-import { exerciseBoundaries, prepareDraft, shareShots } from "../share-boundaries.ts"
 import { exerciseReloads, shareDestination } from "../share-reload.ts"
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -88,6 +87,7 @@ if (process.env.ICHOR_PAGE !== "1") {
 // 2. Real-browser & real-service-worker checks (`ICHOR_PAGE=1`)
 // ---------------------------------------------------------------------------
 
+const { exerciseBoundaries, prepareDraft, shareShots } = await import("../share-boundaries.ts")
 const chromeBin = findChromium()
 if (!chromeBin) {
   console.error("No Chromium browser was found (checked ICHOR_CHROME and ~/.cache/ms-playwright).")
