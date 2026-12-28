@@ -4,6 +4,8 @@
 
 ## From home to a change
 
+[**Opening Ichor…**](../../src/web/game/gate.tsx) appears while Ichor waits for the first update. As soon as it arrives, [Ichor takes you straight to your destination](../../src/web/app.tsx). If the connection fails while you wait, Ichor [retries automatically](../../src/web/connection.ts). Tap **Try now** to retry immediately. See the [opening and recovery checks](../../deploy/tests/world.ts).
+
 The [Gods directory](../../src/web/game/world.tsx) lists the workspaces you can access. With one workspace you can go straight to its chat. With several workspaces, `/` opens the directory. Sharing to Ichor can reopen the last workspace you still have access to. The global owner can open [Grand God](planning.md) from the directory to plan across projects. See the [directory checks](../../deploy/tests/gods-directory.ts).
 
 In **All Gods**, tapping a God still opens its chat. **Continue your plan** is a separate link beside each God where your [private plan](planning.md#start-or-return-later) awaits a reply. If several of your drafts in that workspace await a reply, the link shows the latest unanswered question from the most recently updated one. Open **Saved plans** for the others or to return to review. See the [directory resume check](../../deploy/tests/plan-resume-page.ts).
