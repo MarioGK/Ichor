@@ -29,7 +29,13 @@ The global owner’s review and delivery recovery lists do not change who can op
 
 Keep secrets in the appropriate settings. Each person has their own drafts and read positions. A member speaks through a separate God thread with restricted context. The shared conversation carries messages between the threads. Private instructions, machine addresses and keys stay out of member context.
 
-[Planning drafts](planning.md) belong to their author. Members and project Owners can plan within their workspace. Only the global owner can combine projects. Each resulting quest is visible in its own workspace under the usual rules.
+## Private plans
+
+Only the author can see a [planning draft](planning.md#start-or-return-later) or its **Continue your plan** question beside a participating God. Members and project Owners can plan in one workspace at a time. Only the global owner can combine projects. The [server](../../src/planning.ts) checks the author and access to every selected workspace. Each resulting quest is visible in its own workspace under the usual rules.
+
+The directory hides the preview when you disconnect, switch accounts or lose access. Another account on the same device sees neither your draft nor a cached question or unsent reply, even in a shared workspace. When you return, Ichor checks your access again before showing the question or reopening the plan. Once access is restored, use **Saved plans** if the shortcut is missing.
+
+See the [draft permission checks](../../deploy/tests/planning.ts) and [same-device account switch](../../deploy/tests/plan-resume-page.ts).
 
 ### Whose access does the Angel compare?
 
