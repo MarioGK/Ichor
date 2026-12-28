@@ -958,6 +958,10 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "k", code: "KeyK", modifiers: 2, windowsVirtualKeyCode: 75 })
   await waitFor(`document.querySelector(".sr-input")`, "Ctrl+K opened Search")
 
+  // Search opens in Lantern, but Quest #44 belongs to Atlas.
+  await evalPage(`Array.from(document.querySelectorAll(".sr-scope-btn")).find(b => b.textContent.trim() === "All Gods").click()`)
+  await waitFor(`document.querySelector('.sr-scope-btn[aria-pressed="true"]')?.textContent.trim() === "All Gods"`, "Search includes Atlas")
+
   await evalPage(`(() => {
     const el = document.querySelector(".sr-input");
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
