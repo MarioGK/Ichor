@@ -1,8 +1,11 @@
 import { createHmac, randomBytes } from "node:crypto"
+import { closeSync, openSync, readFileSync, writeSync } from "node:fs"
+import { join } from "node:path"
 import { sameGitObjectFormat } from "./git-object-format.ts"
 import type { Wait } from "./models.ts"
 import { independentTypecheck } from "./proving.ts"
 import { takeAgain } from "./shop.ts"
+import { home } from "./store.ts"
 import { needsIchorTypecheck } from "./ichor-repo.ts"
 export { needsIchorTypecheck }
 import type { Project, Proof, ProofRun, Server } from "./types.ts"
@@ -54,9 +57,31 @@ if (realpathSync("node_modules/.bin/tsc") !== realpathSync("node_modules/typescr
 console.log(info ? resolve(info) : "no-incremental")
 `
 
-// Only this process can issue a receipt. A restart requires fresh verification.
-// Sign fixed fields so a round trip through the document store preserves it.
-const signing = randomBytes(32)
+// Persist the HMAC signing key in Ichor's private local directory (0600, never in
+// the document store or Git) so deploys and restarts keep valid receipts and running
+// Angels intact while still rejecting any forged or tampered document-store entry.
+// Removing the key file forces fresh TypeScript verification.
+function loadSigningKey(): Buffer {
+  const file = join(home, "tsc-signing.key")
+  try {
+    const existing = readFileSync(file)
+    if (existing.length === 32) return existing
+  } catch {}
+  const key = randomBytes(32)
+  try {
+    const fd = openSync(file, "wx", 0o600)
+    try { writeSync(fd, key) } finally { closeSync(fd) }
+    return key
+  } catch {
+    try {
+      const existing = readFileSync(file)
+      if (existing.length === 32) return existing
+    } catch {}
+    return key
+  }
+}
+
+const signing = loadSigningKey()
 function receipt(r: ProofRun) {
   return createHmac("sha256", signing).update(JSON.stringify([
     ICHOR_TSC_ID, command, r.requested, r.commit, r.tree, r.code, r.at, r.ms, r.server, r.out, r.last,

@@ -20,7 +20,7 @@ function check(value: unknown, reason: string) {
   if (!before && !value) failures.push(reason)
 }
 const task = (n: number, state: string) => part(42, n, state) as unknown as Task
-const unknown = taskMoments(undefined, task(7, "done"), undefined, [])[0]!
+const unknown = taskMoments(task(7, "running"), task(7, "done"), undefined, [])[0]!
 check(unknown.taskN === 7 && !JSON.stringify(unknown).includes('"total"') && !JSON.stringify(unknown).includes('Pct"'), "invented missing task facts")
 const [completed] = taskMoments(task(2, "running"), task(2, "done"), quest(42,"Lantern","working") as unknown as Quest,
   [task(1, "done"), task(2, "done"), task(3, "waiting")])

@@ -228,7 +228,9 @@ try {
       && !t3.message.includes("Other Gods changes:") && !t3.message.includes("The owner about models:"),
       `Unchanged turn 3 sent extra sections:\n${t3.message}`)
     need(t3.message.includes("Open notes (handle every one):"), "Turn 3 must include open notes.")
-    need(t3.message.length < 240, `Unchanged later turn should be tiny, got ${t3.message.length} chars:\n${t3.message}`)
+    const { OUTCOME_RULE } = await import("../../src/cut.ts")
+    need(t3.message.includes(OUTCOME_RULE), "The current outcome contract must reach resumed turns.")
+    need(t3.message.replace(OUTCOME_RULE, "").length < 240, `Unchanged later turn should be tiny, got ${t3.message.length} chars:\n${t3.message}`)
 
     const t3Repeat = god.buildTurn(p, [plainOtherLang], "", folderSnap, t2.told)
     need(!t3Repeat.message.includes("Abilities:"), `Already-told abilities must not repeat:\n${t3Repeat.message}`)

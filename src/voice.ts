@@ -5,6 +5,7 @@ import { belongs, NOT_HERE } from "./access.ts"
 import { session, tooMany, type Me } from "./auth.ts"
 import { defaults } from "./elastic.ts"
 import { wish } from "./god.ts"
+import { processingLimit, tooLarge } from "./processing-limit.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { makeRight, MEDIA_PIECE_MAX, PROXY_MAX_BYTES, transcribe, transcribeMediaPiece, transcribePiece, vocabulary, VOICE_PIECE_MAX, VoiceBadError, VoiceRetryError, VoiceTooBigError } from "./speech.ts"
 import { all, get, listen, save } from "./store.ts"
@@ -20,7 +21,7 @@ export const isLateVoice = (v: Media["voice"]): v is LateVoice => typeof v === "
 
 // A legacy LateVoice object represents explicit deferred dictation. Automatic retries use hearing alone.
 function suppressed(m: VoiceMedia): boolean {
-  return !!m.skipVoiceSTT || (!isLateVoice(m.voice) && !!m.project && deferVoiceSTT(get("project", m.project)))
+  return tooLarge(m.size) || !!m.skipVoiceSTT || (!isLateVoice(m.voice) && !!m.project && deferVoiceSTT(get("project", m.project)))
 }
 
 function recordingOnly(m: VoiceMedia): VoiceMedia {
@@ -143,8 +144,10 @@ const MISSES = 3
 function together(before: string, more: string): string {
   const a = before.trim(), b = more.trim()
   if (!b) return before
-  if (!a) return b.slice(0, 20_000)
-  return containsWords(a, b) ? before : `${a}\n\n${b}`.slice(0, 20_000)
+  if (containsWords(a, b)) return before
+  // Keep the complete words on the attached recording when they cannot fit as editable text.
+  const combined = a ? `${a}\n\n${b}` : b
+  return combined.length > 20_000 ? before : combined
 }
 
 /**
@@ -160,10 +163,12 @@ export function deliverText(media: string, raw: string): boolean {
     const p = get("project", m.project)
     const read = !!p && [p.reading ?? [], ...Object.values(p.turns ?? {}).map(t => t.notes)].some(notes => notes.includes(m.id))
     if (m.note && p && !p.archived && (read || m.note !== "open" || (m.missed ?? 0) >= MISSES)) {
-      // A new note alone only carries 8,000 characters into the turn. Replying
-      // to the recording also brings its complete Media.words without another upload.
-      const re = text.length > 8_000 ? { message: m.id, from: "you" as const, by: m.by, text: "", files: m.media?.length } : undefined
-      wish(p, { id: createHash("sha256").update(`late-voice:${m.id}:${media}:${p.id}`).digest("hex").slice(0, 24), text, by: m.by, re })
+      // Above the wish admission limit, deliver the transcript via its original recording.
+      const id = createHash("sha256").update(`late-voice:${m.id}:${media}:${p.id}`).digest("hex").slice(0, 24)
+      const source = text.length > 20_000
+        ? { text: "Read the complete deferred dictation in the attached recording.", media: [media] }
+        : { text }
+      wish(p, { id, ...source, by: m.by })
       continue
     }
     const next = together(m.text, text)
@@ -492,6 +497,7 @@ export async function mediaWordsPiece(
   if (m.by !== me.id) return wrong(403, "Only who sent the file can add its words.")
   if (!m.type.startsWith("audio/")) return wrong(400, "That is no audio file.")
 
+  if (tooLarge(m.size)) return wrong(413, processingLimit)
   const blocked = () => {
     const current = get("media", mediaId)
     if (current && suppressed(current)) {
@@ -558,7 +564,7 @@ export async function mediaWordsPiece(
 /** A recording that was sent as a file: `later` means that the page asks for its text when it can be had. */
 export async function recorded(file: Media, me: Me, project: string | undefined, mode: string | null): Promise<VoiceMedia & { text?: string }> {
   const current: VoiceMedia = get("media", file.id) ?? file
-  if (current.skipVoiceSTT || mode === "audio" || (mode !== "later" && suppressed(current))) {
+  if (tooLarge(current.size) || current.skipVoiceSTT || mode === "audio" || (mode !== "later" && suppressed(current))) {
     return recordingOnly(current)
   }
   if (current.words?.trim() || current.hearing !== undefined || isLateVoice(current.voice)) {

@@ -31,10 +31,14 @@ const once = <T>(url: string, init: RequestInit, ms: number, key: string): Promi
   if (e instanceof Refused) throw new Refused(e.status, clean(e.code), clean(e.message))
   throw new Error(clean(e instanceof Error ? e.message : String(e)))
 })
+const deleted = Symbol("DELETE completed")
 async function ask<T>(url: string, init: RequestInit, ms: number): Promise<T> {
   // Without `timeout: false` Bun ends a connection on which nothing came for five minutes, such as a long command.
   const r = await fetch(url, { ...init, signal: AbortSignal.timeout(ms), timeout: false } as RequestInit)
+  if (init.method === "DELETE" && r.status === 204) return deleted as T
   const body = await r.json().catch(() => ({})) as any
+  // Accepted is not completed, even if the body echoes a target state.
+  if (r.status === 202 && (init.method === "DELETE" || url.endsWith("/sleep"))) return {} as T
   if (r.ok) return body as T
   // Errors before the machine is reached are flat, `{ "error": "not_found" }`.
   const code = typeof body.error === "string" ? body.error : String(body.error?.code ?? r.status)
@@ -71,14 +75,23 @@ export const create = (k: KeyId, body: object, once: string) => call<Instance>(k
 const PATIENT = 7
 export const start = (k: KeyId, id: string) => call<Instance>(k, "POST", `/instances/${encodeURIComponent(id)}/start`, undefined, {}, PATIENT, 180_000)
 export async function sleep(k: KeyId, id: string) {
-  try { await call(k, "POST", `/instances/${encodeURIComponent(id)}/sleep`) } catch (e) {
-    // It sleeps, only without its memory.
+  try {
+    const reply = await call<Instance>(k, "POST", `/instances/${encodeURIComponent(id)}/sleep`)
+    return reply?.id === id && (reply.status === "sleeping" || reply.status === "stopped")
+  } catch (e) {
+    // Cleanup can proceed without saved memory. Require positive inventory
+    // confirmation before counting it as evidence of sleep.
     if (!(e instanceof Refused && e.code === "memory_not_saved")) throw e
+    return false
   }
 }
 export async function remove(k: KeyId, id: string) {
-  try { await call(k, "DELETE", `/instances/${encodeURIComponent(id)}`, undefined, {}, PATIENT) } catch (e) {
+  try {
+    const reply = await call<Instance | typeof deleted>(k, "DELETE", `/instances/${encodeURIComponent(id)}`, undefined, {}, PATIENT)
+    return reply === deleted || (reply?.id === id && reply.status === "deleted")
+  } catch (e) {
     if (!(e instanceof Refused && e.status === 404)) throw e
+    return false // Already absent is sufficient for cleanup only.
   }
 }
 

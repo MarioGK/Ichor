@@ -1,9 +1,10 @@
 // --- Quest owner actions (You), progress, and stats projections ---
 import type { ModelNames } from "../../../model-words.ts"
 import { noticeOf, releaseMove } from "../../../notice.ts"
+import { isRecoveryReviewWait, recoveryTaskNumber } from "../../../recovery-hold.ts"
 import { canRejectPlan } from "../../../reject-quest.ts"
 import { can } from "../../../rights.ts"
-import { inferStuckCause, modelChoiceName, needsYou, shownQuestions, whoLabel } from "../../../status.ts"
+import { inferStuckCause, modelChoiceName, needsYou, openWait, shownQuestions, whoLabel } from "../../../status.ts"
 import type { ActionWhat } from "../../../status.ts"
 import type { Project, Quest, QuestState, Task } from "../../../types.ts"
 import { questHref } from "../../places.ts"
@@ -17,7 +18,7 @@ export function modelFromMove(id: string): string | undefined {
   return id.startsWith("model:") ? id.slice("model:".length) : undefined
 }
 
-type YouOptions = { questByN?: Map<number, Quest>; live?: boolean; archived?: boolean; guest?: boolean; modelNames?: ModelNames }
+type YouOptions = { questByN?: Map<number, Quest>; tasks?: readonly Task[]; live?: boolean; archived?: boolean; guest?: boolean; modelNames?: ModelNames }
 
 export function buildYou(q: Quest, opts: YouOptions): { text: string; moves: Move[] } | undefined {
   const you = allYou(q, opts)
@@ -146,6 +147,30 @@ function allYou(
       ],
     }
   }
+  if (q.state === "working" && !q.may) {
+    const ow = openWait(q)
+    const qTasks = opts.tasks ?? []
+    const hasRecoveryHold = qTasks.length > 0 ? qTasks.some(t => !!t.recoveryHold) : isRecoveryReviewWait(q.why)
+    if (ow.open && ow.cause === "owner" && hasRecoveryHold) {
+      const held = qTasks.filter(t => !!t.recoveryHold)
+      const taskN = recoveryTaskNumber(q.why) ?? (held.length === 1 ? held[0]!.n : undefined)
+      const text = taskN
+        ? `Task ${taskN} hit its automatic recovery limit. Review records before retrying.`
+        : "Automatic recovery stopped. Review the recovery records before retrying."
+      return {
+        text,
+        moves: [
+          {
+            id: "again",
+            say: taskN ? `Review & retry task ${taskN}` : "Review & retry",
+            tip: "Review the saved work and retry this held task.",
+            main: true,
+          },
+          { id: "stop", say: "Stop", tip: "Stop this quest.", asksFirst: true },
+        ],
+      }
+    }
+  }
   if ((q.state === "planning" || q.state === "working") && !q.anyway && q.behind?.length) {
     const stopped = [...new Set(q.behindStopped)].filter(n => {
       const blocker = opts.questByN?.get(n)
@@ -186,7 +211,7 @@ export function buildProgress(q: Quest, qTasks: readonly Task[]): number {
     for (let i = 0; i < qTasks.length; i++) {
       const t = qTasks[i]!
       if (t.state === "done") s += 1
-      else if (t.state === "running") s += t.check && !t.check.ended ? 0.75 : 0.35
+      else if (t.state === "running") s += t.check && t.check.ended == null ? 0.75 : 0.35
     }
     return s / qTasks.length
   }

@@ -163,6 +163,7 @@ if (cmd === "thread" && sub === "list") {
   for (const name of readdirSync(threadsDir)) {
     if (!name.endsWith(".json")) continue
     const d = JSON.parse(readFileSync(\`\${threadsDir}/\${name}\`, "utf8"))
+    if (d.trialServer && d.trialServer !== process.env.ICHOR_TRIAL_SERVER) continue
     if (project) {
       const hit = d.projectDir === project
         || (d.projectId && d.projectId === project)
@@ -210,6 +211,7 @@ if (cmd === "thread" && sub === "show") {
   const messages = n > 0 ? (d.messages ?? []).slice(-n) : []
   console.log(JSON.stringify({
     thread: { threadId: d.threadId, status: d.status, link: d.link, branch: d.branch, updatedAt: d.updatedAt,
+      ...(d.trialServer && { projectId: d.projectId, worktreePath: d.worktree, createdAt: d.createdAt, latestRunId: d.messages?.at(-1)?.runId }),
       activeRunId: d.status === "running" ? d.messages?.at(-1)?.runId : null, runCount: d.runCount ?? 1, pendingRequestCount: d.pendingRequestCount ?? 0, pendingBackgroundTasks: bgTasks(d.pendingBackgroundTasks), pendingQuestionRequestIds: d.pendingQuestionRequestIds ?? null, ...(Array.isArray(d.pendingRequests) ? { pendingRequests: d.pendingRequests } : {}) },
     messages,
     ...(d.error !== undefined ? { error: d.error } : {}),

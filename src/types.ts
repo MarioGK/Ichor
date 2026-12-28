@@ -1,11 +1,13 @@
 /** Everything that is stored. The page gets the same documents, so there is one model for both. */
 import type { Kind as FileKind } from "./kinds.ts"
+import type { InboxSnooze } from "./inbox-snooze.ts"
 import type { Family } from "./model-words.ts"
 import type { RentType, Size } from "./rent-sizes.ts"
 import type { QuestionOption } from "./question-options.ts"
 import type { RentLimit } from "./rent-words.ts"
 import type { QuestDecision } from "./quest-decision.ts"
 import type { ActionWhat } from "./status.ts"
+import type { TaskRecoveryHold } from "./recovery-hold.ts"
 import type { Word } from "./words.ts"
 import type { ActId, GroundId, SubjectId } from "./web/game/sigil/quest.ts"
 
@@ -26,7 +28,7 @@ export type Server = {
   /** Only in what a member is sent: how many agents of Gods that are not theirs work there. Never stored. */
   other?: number
   /** A machine that Ichor rents by itself. Without it the server is an own one. */
-  rented?: { instance: string; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; /** Retain an older disk after an owner-requested backup until normal expiry. */ recovered?: boolean; /** Owner wake for parked work only. */ recoveryUntil?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** The image it was made from. */ from?: string; /** When each model answered there, by its name without the level; 0 when it did not. */ answers?: Record<string, number>; /** Earliest automatic retry for models that did not answer. */ modelRetryAt?: Record<string, number>; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean; /** The tests that run there now. */ job?: string; /** One beside another: smaller, because that does more work for the money. */ more?: boolean; /** Hardly used, so it takes nothing new and sleeps when it is done. */ drain?: boolean; /** How full its cores were while it was awake, from 0 to 1, today and in the last minutes, the tests it ran today and what it cost today. */ used?: { today: number; now?: number; tests: number; usd: number }; /** Whether it is in the owner's own network since its last start: its address there, or why not. */ net?: { ip?: string; why?: string; at: number } }
+  rented?: { instance: string; sleepCycle?: string; sleepProof?: string[]; state: "making" | "awake" | "asleep" | "leaving"; made: number; idle_since?: number; /** Retain an older disk after an owner-requested backup until normal expiry. */ recovered?: boolean; /** Owner wake for parked work only. */ recoveryUntil?: number; pinged?: number; why?: string; /** The workspace it was made for. It never works for another one. */ project?: string; /** What it really has, for its price. */ size?: Size; /** The image it was made from. */ from?: string; /** When each model answered there, by its name without the level; 0 when it did not. */ answers?: Record<string, number>; /** Earliest automatic retry for models that did not answer. */ modelRetryAt?: Record<string, number>; /** Which key of Agent 37 it was made with, by an id that says nothing. Missing means the shared one. */ key?: string; /** It may compile and test too. */ shop?: boolean; /** The tests that run there now. */ job?: string; /** One beside another: smaller, because that does more work for the money. */ more?: boolean; /** Hardly used, so it takes nothing new and sleeps when it is done. */ drain?: boolean; /** How full its cores were while it was awake, from 0 to 1, today and in the last minutes, the tests it ran today and what it cost today. */ used?: { today: number; now?: number; tests: number; usd: number }; /** Whether it is in the owner's own network since its last start: its address there, or why not. */ net?: { ip?: string; why?: string; at: number } }
   /** Owner's own quiet threads on this server: off when missing. */
   quietThreads?: { on: boolean; days: number }
   /** The small Ichor agent running on this machine. */
@@ -102,6 +104,8 @@ export type Project = {
   models: Record<Tier, string>
   /** Full provider route without thinking level. Missing means Automatic. */
   voiceDelivery?: Record<string, "transcript" | "audio">
+  /** Missing means automatic Party selection. */
+  partyOrder?: "auto" | "configured"
   /** Which other models a tier may use, in order. */
   allowed?: Partial<Record<Tier, string[]>>
   /** The owner's own words about which model does what. */
@@ -217,7 +221,7 @@ export type FollowUp =
   | { kind: "near"; what: string[] }
 
 /** A quest that Ichor held back once, because it looks like one that is open. */
-export type Held = Pick<Quest, "priority" | "priorityReason"> & { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; small?: boolean; wished?: number; near: number; nearId?: string; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
+export type Held = Pick<Quest, "priority" | "priorityReason" | "sourceItems"> & { title: string; goal: string; words: string[]; media?: string[]; by?: string; hero?: string; notes: string[]; small?: boolean; wished?: number; near: number; nearId?: string; /** Quest id whose campaign this new quest should join when posted. */ chain?: string }
 
 export type PendingFollow = {
   follow: FollowUp
@@ -401,6 +405,13 @@ export type SavedFile = {
 export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
+  /** Source-local checkpoint. Never projected to members or used as authority. */
+  coverage?: {
+    items: Array<{ key: string; quote: string; state: "created" | "reused" | "pending" | "refused"; questId?: string; reason?: string }>
+    remaining: string[]
+    unlisted?: string[]
+    started: number
+  }
   routineModel?: string
   /** Actual request for this attempt, independent of a saved choice or confirmation. */
   routineRequestedModel?: string
@@ -1030,6 +1041,8 @@ export type Quest = {
   agents?: AgentRun[]
   /** Files that it changes, to notice when two quests touch the same. */
   files?: string[]
+  /** Stable outcome identities within each originating note. */
+  sourceItems?: Array<{ note: string; key: string }>
   /** The notes that it was made from. */
   notes?: string[]
   learned?: { memory: string[]; skills: { name: string; text: string }[] }
@@ -1118,6 +1131,8 @@ export type Task = {
   why?: string
   /** Consecutive step errors persisted across restarts. */
   stepFails?: StepFails
+  /** Owner-only projection when this task is held for recovery review. Never stored or sent to members. */
+  recoveryHold?: TaskRecoveryHold
 }
 
 /** Something learned. Only what a check can point at. */
@@ -1129,7 +1144,7 @@ export type Leader = { id: string; project: string; name: string; field: string;
 /** The board where the Leaders of a workspace talk. */
 export type Tavern = { id: string; project: string; quest?: string; from: string; kind: "leader" | "ichor" | "you" | "god"; text: string; at: number }
 
-export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: somebody who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number>; inboxPriority?: Record<string, 1 | 2>; godCaptionStyle?: "fold" | "flag" }
+export type User = { id: string; name: string; email: string; role: "owner" | "guest" | /** Only in what the page is told of the one who looks: somebody who belongs to a God. Never stored. */ "member"; at: number; seen?: number; feast?: number; looked?: Record<string, number>; inboxPriority?: Record<string, 1 | 2>; inboxSnoozes?: InboxSnooze[]; godCaptionStyle?: "fold" | "flag" }
 /** What is left of the rooms, until `move.ts` has made each a part of its God. */
 export type Room = { id: string; name: string; members: string[]; gods: string[]; archived?: number; expected?: string[]; moved?: number }
 export type Film = { stills: { id: string; at: number }[]; words?: string; missing?: string[]; length?: number }
@@ -1275,4 +1290,4 @@ export type Settings = {
 
 export type Docs = { server: Server; project: Project; message: Message; quest: Quest; task: Task; leader: Leader; tavern: Tavern; user: User; room: Room; media: Media; routine: Routine; habit: Habit; schedule: Schedule; todo: Todo; settings: Settings }
 export type Kind = keyof Docs
-export type Change = { [K in Kind]: { kind: K; doc: Docs[K] } }[Kind] | { kind: Kind; gone: string }
+export type Change = { [K in Kind]: { kind: K; doc: Docs[K]; created?: K extends "quest" ? true : never } }[Kind] | { kind: Kind; gone: string }

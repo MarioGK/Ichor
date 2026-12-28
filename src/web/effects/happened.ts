@@ -6,7 +6,8 @@ import { needsYou } from "../../status.ts"
 import type { Finding, Leader, Quest, Task } from "../../types.ts"
 import { buildProgress } from "../game/glance/quest-you.ts"
 import { passedFirstTry } from "../game/glance.ts"
-import { questTransition, taskTransition, transitionLabel } from "./transition-label.ts"
+import { assigned, destinationReaction } from "./classify-reaction.ts"
+import { currentDestination, questTransition, taskTransition, transitionLabel } from "./transition-label.ts"
 import type { MomentDetail } from "./types.ts"
 
 const open = (list: Finding[] | undefined) => new Set((list ?? []).filter(f => f.open && f.weight === "must").map(f => f.n))
@@ -36,74 +37,76 @@ export function confirmedDelivery(q: Quest, live?: string) {
   return q.state === "delivered" && Number.isFinite(q.ended) && !!live && !q.report && !q.broke && !q.undo
 }
 
-export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<Quest>, leaderName?: string, parts?: readonly Task[], live?: string): MomentDetail[] {
+export function questMoments(old: Quest | undefined, q: Quest, quests: Iterable<Quest>, leaderName?: string, parts?: readonly Task[], live?: string, created?: boolean): MomentDetail[] {
   const at = {
     questId: q.id,
     project: q.project,
     questN: q.n,
     questTitle: q.title,
-    ...(q.hero ? { leaderId: q.hero } : {}),
-    ...(leaderName ? { leaderName } : {}),
+    ...(q.hero ? { leaderId: q.hero, ...(leaderName && { leaderName }) } : {}),
   }, list: MomentDetail[] = []
-  const taken = () => list.push({ ...at, name: "taken" })
+  const facts = () => parts && parts.every(t => t.quest === q.id) ? {
+    ...tally(parts),
+    ...(old && { fromPct: progress(old, parts) }),
+    toPct: progress(q, parts),
+  } : {}
   if (!old) {
-    // Already-running and completed quests can arrive in a backfill.
-    if (q.state === "posted") list.push({ ...at, name: "posted" })
-    if (q.state === "planning") taken()
-  } else {
-    if (old.state === "posted" && q.state === "planning") taken()
-    if (old.state !== "judging" && q.state === "judging") list.push({ ...at, name: "judge" })
-    if (old.state === "judging" && q.state === "working") list.push({ ...at, name: "back" })
-    if (old.state === "judging" && (q.state === "push?" || q.state === "pushing")) list.push({ ...at, name: "passed" })
-    if ((old.state !== "asking" && q.state === "asking") || (old.state !== "push?" && q.state === "push?")) {
-      list.push({ ...at, name: "asks", decision: q.state === "push?" ? "release" : "plan" })
-    }
-    if (old.state !== "stuck" && q.state === "stuck") list.push({ ...at, name: "stuck", why: q.why })
-    // What was open and is not any more is healed; what is open now and was not is a new wound.
-    const before = open(old.findings), after = open(q.findings)
-    const found = [...after].filter(n => !before.has(n)).length, healed = [...before].filter(n => !after.has(n)).length
-    if (healed) list.push({ ...at, name: "healed", count: healed })
-    if (found) {
-      const back = list.find(m => m.name === "back")
-      if (back) back.repairCount = found
-      list.push({ ...at, name: "wound", count: found, ...(back && { repairCount: found }) })
-    }
+    if (created !== true) return []
+    const destination = currentDestination(q)
+    return [{ ...at, ...destination, name: "posted", reaction: "arrival", impact: facts() }]
   }
-  if (q.state === "delivered" && old?.state !== "delivered") {
+  if (old.id !== q.id || old.project !== q.project) return []
+  if (old.state === "posted" && q.state === "planning") list.push({ ...at, name: "taken" })
+  if (old.state !== "judging" && q.state === "judging") list.push({ ...at, name: "judge" })
+  if (old.state === "judging" && q.state === "working") list.push({ ...at, name: "back" })
+  if (old.state === "judging" && (q.state === "push?" || q.state === "pushing")) list.push({ ...at, name: "passed" })
+  if ((old.state !== "asking" && q.state === "asking") || (old.state !== "push?" && q.state === "push?")) {
+    list.push({ ...at, name: "asks", decision: q.state === "push?" ? "release" : "plan" })
+  }
+  if (old.state !== "stuck" && q.state === "stuck") list.push({ ...at, name: "stuck", why: q.why })
+  // What was open and is not any more is healed; what is open now and was not is a new wound.
+  const before = open(old.findings), after = open(q.findings)
+  const found = [...after].filter(n => !before.has(n)).length, healed = [...before].filter(n => !after.has(n)).length
+  if (healed) list.push({ ...at, name: "healed", count: healed })
+  if (found) {
+    const back = list.find(m => m.name === "back")
+    if (back) back.repairCount = found
+    list.push({ ...at, name: "wound", count: found, ...(back && { repairCount: found }) })
+  }
+  if (q.state === "delivered" && old.state !== "delivered") {
     list.push({ ...at, name: "delivered", ended: q.ended, delivery: true, ...(q.report ? { report: true } : {}) })
     const n = q.report ? 0 : streakOf(q, quests)
     if (tellsStreak(n)) list.push({ ...at, name: "streak", count: n })
   }
-  for (const event of list) {
-    if (event.name === "judge" || event.name === "back" || event.decision === "release" || event.name === "delivered") {
-      event.impact = {
-        ...(parts && tally(parts)),
-        ...(parts && old && { fromPct: progress(old, parts) }),
-        ...(parts && { toPct: progress(q, parts) }),
-        // Same public distinction as the victory page. A push alone is not live.
-        ...(event.name === "delivered" && { confirmedLive: confirmedDelivery(q, live) }),
-      }
-    }
-  }
-  const change = old && questTransition(old, q)
-  // In "passed, asks" only the decision carries the destination. Findings and
-  // rewards beside a transition keep their own captions.
+  const change = questTransition(old, q)
+  // Assign one reaction to the destination. Companion findings, pass and
+  // rewards keep their own legacy names without repeating the reaction.
   const scene = list.find(d => d.name === "asks") ?? list.find(d =>
     d.name === "passed" || transitionLabel(d) !== undefined)
   if (scene) {
-    scene.stateLabel = change?.stateLabel ?? transitionLabel(scene)
-    if (change && scene.name === "stuck" && change.stateLabel !== "Stuck") {
+    scene.stateLabel = change?.stateLabel ?? transitionLabel(scene) ?? currentDestination(q).stateLabel
+    scene.reaction = scene.name === "back" ? "return" : destinationReaction(scene.stateLabel)
+    scene.impact = facts()
+    if (scene.delivery) scene.impact.confirmedLive = confirmedDelivery(q, live)
+    if (change && scene.name !== "back" && (change.name !== scene.name ||
+        (scene.name === "taken" && (!q.hero || change.stateLabel !== "Planning")) ||
+        (scene.name === "stuck" && change.stateLabel !== "Stuck"))) {
       scene.stateExplanation = change.stateExplanation
       delete scene.why
     }
   } else if (change) {
-    list.unshift({ ...at, ...change, captionOnly: true })
+    list.unshift({ ...at, ...change, captionOnly: true, reaction: destinationReaction(change.stateLabel), impact: facts() })
+  } else if (q.hero && old.hero !== q.hero && q.state !== "delivered" && q.state !== "stopped") {
+    list.unshift({ ...at, name: "taken", stateLabel: currentDestination(q).stateLabel,
+      reaction: "assignment", captionOnly: true, impact: facts() })
+  } else if (q.state === "judging" && q.short && !old.short) {
+    list.unshift({ ...at, ...currentDestination(q), reaction: "progress", captionOnly: true, impact: facts() })
   }
   return list
 }
 
-/** A part that is done fills its vein. The last one says that all of it is built. */
 export function taskMoments(old: Task | undefined, t: Task, q: Quest | undefined, parts: readonly Task[]): MomentDetail[] {
+  if (!old || old.id !== t.id || old.quest !== t.quest || (q && q.id !== t.quest)) return []
   const at = {
     questId: t.quest,
     project: q?.project,
@@ -112,22 +115,31 @@ export function taskMoments(old: Task | undefined, t: Task, q: Quest | undefined
     taskN: t.n,
     taskTitle: t.title,
   }
-  if (t.state === "done" && old?.state !== "done") {
-    const last = parts.length > 1 && parts.every(p => p.id === t.id || p.state === "done")
-    // live.ts has already replaced this task in the map. Reconstruct only
-    // the known prior row, never assume an unseen task started at zero.
-    const current = parts.some(p => p.id === t.id) ? parts.map(p => p.id === t.id ? t : p) : []
-    const impact = {
-      ...tally(current),
-      ...(q && current.length && { toPct: progress(q, current) }),
-      ...(q && current.length && old && old.quest === t.quest && {
-        fromPct: progress(q, current.map(p => p.id === t.id ? old : p)),
-      }),
-    }
-    return [{ ...at, name: last ? "task" : "vein", stateLabel: "Done", impact }]
+  // Reconstruct only the changed row of a known set, never an unseen baseline.
+  const current = parts.some(p => p.id === t.id) && parts.every(p => p.quest === t.quest)
+    ? parts.map(p => p.id === t.id ? t : p) : []
+  const impact = {
+    ...tally(current),
+    ...(q && current.length && {
+      fromPct: progress(q, current.map(p => p.id === t.id ? old : p)),
+      toPct: progress(q, current),
+    }),
   }
-  const change = old && taskTransition(old, t)
-  return change ? [{ ...at, ...change, captionOnly: true }] : []
+  if (t.state === "done" && old.state !== "done") {
+    const last = current.length > 1 && current.every(p => p.state === "done")
+    return [{ ...at, name: last ? "task" : "vein", stateLabel: "Done", reaction: "progress", impact }]
+  }
+  const change = taskTransition(old, t)
+  if (change && change.stateLabel !== "Working")
+    return [{ ...at, ...change, captionOnly: true, reaction: destinationReaction(change.stateLabel), impact }]
+  if (assigned(old, t)) return [{ ...at, name: "vein", stateLabel: "Assigned",
+    stateExplanation: "The part has a new assignment.", captionOnly: true, reaction: "assignment", impact }]
+  const advanced = impact.toPct !== undefined && impact.fromPct !== undefined && impact.toPct > impact.fromPct
+  if (change) return [{ ...at, ...change, captionOnly: true, reaction: advanced ? "progress" : "status", impact }]
+  if (advanced)
+    return [{ ...at, name: "vein", stateLabel: "Checking", stateExplanation: "Checks on the part have started.",
+      captionOnly: true, reaction: "progress", impact }]
+  return []
 }
 
 export function leaderMoments(old: Leader | undefined, l: Leader): MomentDetail[] {

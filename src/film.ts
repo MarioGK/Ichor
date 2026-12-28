@@ -7,6 +7,8 @@
 import * as access from "./access.ts"
 import type { Me } from "./auth.ts"
 import { bytesReader, probeVideo } from "./film-probe.ts"
+import { processingLimit, tooLarge } from "./processing-limit.ts"
+import { MOST } from "./limits.ts"
 import { drop, keep, read, sniff } from "./media.ts"
 import * as shared from "./shared.ts"
 import { hide } from "./secret.ts"
@@ -150,6 +152,7 @@ export async function handleFilm(r: Request, me: Me, id: string, opts: FilmHandl
     const checked = authorizeVideo(me, id)
     if (checked instanceof Response) return checked
     const video = checked
+    if (tooLarge(video.size)) return wrong(413, processingLimit)
 
     const url = new URL(r.url)
     const partParam = url.searchParams.get("part")
@@ -308,11 +311,11 @@ async function handleFilmCommit(r: Request, me: Me, video: Media, opts: FilmHand
       for (const m of batch.missing) pushUnique(missing, m)
     }
   } else if (!silent) {
-    const directLimit = opts.directAudioLimit ?? DEFAULT_DIRECT_AUDIO_LIMIT
+    const directLimit = Math.min(opts.directAudioLimit ?? DEFAULT_DIRECT_AUDIO_LIMIT, MAX_SOUND_PART_BYTES)
     const directType = video.type === "video/mp4" || video.type === "video/webm"
     if (directType && video.size <= directLimit) {
       const stored = await read(video.id)
-      if (stored) {
+      if (stored && stored.bytes.length <= directLimit) {
         const probe = await probeVideo(bytesReader(stored.bytes))
         if (probe.audio === "none") {
           // Confirmed no sound track from the stored container itself: not an error.
@@ -415,6 +418,7 @@ export async function bringFilm(s: Server, doc: Media, maxBytes: number, runFn: 
   const usedNames = new Set<string>()
   const missingNotes: string[] = []
 
+  maxBytes = Math.min(maxBytes, MOST)
   let videoTooBig = doc.size > maxBytes
   let videoUnreadable = false
   if (!videoTooBig) {
@@ -433,8 +437,9 @@ export async function bringFilm(s: Server, doc: Media, maxBytes: number, runFn: 
   if (film) {
     for (let i = 0; i < Math.min(MAX_STILLS, film.stills.length); i++) {
       const st = film.stills[i]!
-      const got = await read(st.id).catch(() => undefined)
-      if (!got) {
+      const still = get("media", st.id)
+      const got = still && still.size <= MAX_STILL_BYTES ? await read(st.id).catch(() => undefined) : undefined
+      if (!got || got.bytes.length > MAX_STILL_BYTES) {
         missingNotes.push(`Still ${i + 1} (at ${formatTime(st.at)}) could not be read.`)
         continue
       }
@@ -478,7 +483,7 @@ export async function bringFilm(s: Server, doc: Media, maxBytes: number, runFn: 
   if (copied.has(name) && dir) {
     lines.push(`- ${dir}/${name} (${doc.type})`)
   } else if (videoTooBig) {
-    lines.push(`- ${name} (${doc.type}) is too large to copy to you.`)
+    lines.push(`- ${name} (${doc.type}) is too large to copy to you. ${maxBytes === MOST ? processingLimit : "The original stays in Ichor."}`)
   } else if (videoUnreadable) {
     lines.push(`- ${name} (${doc.type}) could not be read, so you do not have the video file.`)
   } else {

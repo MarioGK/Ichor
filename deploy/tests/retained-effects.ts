@@ -112,7 +112,8 @@ let moment!: (m: MomentDetail) => void
 let feast!: (n: number) => void
 let blocked = false
 mock.module("../../src/web/live.ts", () => ({
-  liveSnapshot: () => ({ me: { id: "fixture" } }), projectHeard: (id: string) => id === "a", projectLiveHeard: () => undefined,
+  liveSnapshot: () => ({ me: { id: "fixture" } }), projectHeard: (id: string) => id === "a",
+  projectLiveHeard: (id: string) => id === "a" ? "https://example.invalid" : undefined,
   questHeard: (id: string) => quests.get(id), questsHeard: () => quests.values(),
   currentFeast: () => undefined, onHello: (f: typeof hello) => { hello ??= f; return () => {} },
   onMoment: (f: typeof moment) => { moment = f }, onFeastUpdate: (f: typeof feast) => { feast = f },
@@ -123,8 +124,8 @@ mock.module("../../src/web/effects/back.ts", () => ({
   claimNews: (id: string) => claims.push(id), playWhenBack: () => {},
 }))
 mock.module("../../src/web/effects/caption-queue.ts", () => ({
+  queueGodCaption: (m: MomentDetail) => m,
   mountCaptions: () => {}, captionMoment: () => assert.fail("missed caption bypassed replay"),
-  queueGodCaption: (m: MomentDetail) => m, // Inbox leaves the moment for the stage.
 }))
 mock.module("../../src/web/effects/stage.ts", () => ({
   takeWaiting: () => waiting.splice(0), cancelActive: () => {},
@@ -193,7 +194,7 @@ put("reconnected", "working")
 const previous = new Map(quests)
 put("waiting", "judging")
 const final = put("reconnected", "delivered", 80)
-hello!({ reconnect: true, feast: 60, delivered: [final], newlyDelivered: [final], previous })
+hello!({ reconnect: true, feast: 60, delivered: [final], newlyDelivered: [final], newlyLive: new Set([final.id]), previous })
 assert.ok(claims.includes("waiting") && claims.includes("reconnected"))
 for (let i = 0; i < 2; i++) {
   now += 700
@@ -201,5 +202,6 @@ for (let i = 0; i < 2; i++) {
   visibility(true)
 }
 assert.deepEqual(played.slice(3).map(m => [m.questId, m.name]), [["waiting", "judge"], ["reconnected", "delivered"]])
+assert.equal(played.at(-1)?.impact?.confirmedLive, true, "reconnect must retain verified delivery for the stage")
 assert.deepEqual(receipts, [10, 60, 80])
 console.log("Silent replay, deferred and remote deliveries, discarded and retried launches, reconnect:", receipts)

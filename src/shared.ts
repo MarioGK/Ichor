@@ -16,6 +16,7 @@ import { wish } from "./god.ts"
 import { affectedQuests } from "./attribution-feed.ts"
 import { questAttribution } from "./quest-attribution.ts"
 import { changedQuest, mark, missed, told, toldOwner, unchangedOwnerQuest } from "./feed.ts"
+import { personalSnoozes } from "./inbox-snooze-store.ts"
 import { read as readMedia } from "./media.ts"
 import { forOwner, hasPersonalFields } from "./owner-view.ts"
 import { inside, isMember, member, roleOf, seen, type Seen } from "./member.ts"
@@ -31,9 +32,13 @@ import { noteTarget } from "./question-target.ts"
 import { snippet } from "./reply.ts"
 import { questionVersion } from "./question-version.ts"
 import { hide } from "./secret.ts"
-import { all, get, listen, newId } from "./store.ts"
+import { all, ensureMedia, get, listen, newId } from "./store.ts"
+import { buildForecast } from "./eta/forecast.ts"
+import { serializeEtaModel, type WireEtaModel } from "./eta/wire.ts"
+import { isProofMedia } from "./proof-media.ts"
+import { isFinishedQuest, selectOlderQuests, windowDocs } from "./quest-window.ts"
 import { kinds } from "./schema.ts"
-import type { AgentRun, Change, Cite, CiteChange, Docs, Kind, Leader, LogoFile, Message, Quest, ReplyRef, Server, Task, User } from "./types.ts"
+import type { AgentRun, Change, Cite, CiteChange, Docs, Kind, Leader, LogoFile, Media, Message, Quest, ReplyRef, Server, Task, Tavern, User } from "./types.ts"
 
 const REACH_BEFORE = 20
 
@@ -44,12 +49,14 @@ export function partOf(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
   if (kind === "user" && doc.id === s.me.id) {
     const { id, name, email, role, at, seen, feast, looked, godCaptionStyle } = doc as Docs["user"]
     return { id, name, email, role, at, seen, ...(feast !== undefined && { feast }), ...(looked !== undefined && { looked }),
+      ...personalSnoozes({ id, owner: false }, doc as User),
       ...(godCaptionStyle !== undefined && { godCaptionStyle }) } as Docs["user"]
   }
   return member(s, kind, doc)
 }
 
 export const mayRead = (me: Me, media: string) => { const m = get("media", media); return m && (me.owner || partOf(seen(me), "media", m)) ? m : undefined }
+export const mayReadAsync = async (me: Me, media: string) => { await ensureMedia(media); return mayRead(me, media) }
 
 /** A logo file that this user may fetch for a workspace, or undefined when they may not. */
 export function maySeeLogo(me: Me, projectId: string, logoId: string): LogoFile | undefined {
@@ -73,7 +80,8 @@ export function view<K extends Kind>(me: Me, kind: K, doc: Docs[K]): Docs[K] | u
   // What Ichor tells the God about a stuck quest never leaves the server, not even for the owner.
   if (kind === "message" && ((doc as Message).wake || hiddenDeadlineMessage(me, doc.id))) return
   if (!me.owner) return partOf(seen(me), kind, doc) as Docs[K] | undefined
-  if (kind === "message" || kind === "user") return forOwner(kind, doc, me.id)
+  if (kind === "user") return ownerDoc(kind, doc, me.id)
+  if (kind === "message") return forOwner(kind, doc, me.id)
   return kind === "quest" ? ownerQuest(me.trying ? previewQuest(doc as Quest) : doc as Quest) as Docs[K] : doc
 }
 
@@ -96,13 +104,27 @@ function ownerQuest(q: Quest): Quest {
 }
 
 function ownerDoc<K extends Kind>(kind: K, doc: Docs[K], viewer?: string): Docs[K] {
+  if (kind === "user" && viewer === doc.id) {
+    return { ...forOwner(kind, doc, viewer), ...personalSnoozes({ id: viewer, owner: true }, doc as User) }
+  }
   return previewDoc(kind, kind === "quest" ? ownerQuest(doc as Quest) as Docs[K] : forOwner(kind, doc, viewer))
 }
 
-/** Every document that somebody starts with. */
+/** Every document that somebody starts with (trimmed to recent messages, open + recent finished quests, and non-proof media). */
 export function docsFor(me: Me): { [K in Kind]: Docs[K][] } {
   const docs = visibleDocs(me)
   docs.message = newest(docs.message, me.owner, me.owner ? undefined : seen(me).owned)
+  const win = windowDocs({
+    quests: docs.quest,
+    tasks: docs.task,
+    tavern: docs.tavern,
+    messages: docs.message,
+    media: docs.media,
+  })
+  docs.quest = win.quests
+  docs.task = win.tasks
+  docs.tavern = win.tavern
+  docs.media = win.media
   return docs
 }
 
@@ -111,11 +133,102 @@ function visibleDocs(me: Me) {
   return Object.fromEntries(kinds.map(k => {
     let docs: Docs[Kind][] = all(k)
     if (k === "message") docs = (docs as Message[]).filter(m => !m.wake && !hiddenDeadlineMessage(me, m.id))
+    if (k === "media") docs = (docs as Media[]).filter(m => !isProofMedia(m))
     if (me.trying && k === "quest") docs = (docs as Quest[]).map(previewQuest)
     if (s) docs = docs.flatMap(d => { const v = partOf(s, k, d) as Docs[Kind] | undefined; return v ? [previewDoc(k, v)] : [] })
     else docs = docs.map(d => ownerDoc(k, d, me.id))
     return [k, docs]
   })) as unknown as { [K in Kind]: Docs[K][] }
+}
+
+/** Synchronously projects already-loaded non-proof media referenced by a set of messages or quests. */
+export function mediaForDocsSync(me: Me, rows: readonly { media?: string[] }[]): Media[] {
+  const ids = new Set<string>()
+  for (const row of rows) if (row.media) for (const id of row.media) ids.add(id)
+  if (!ids.size) return []
+  const s = me.owner ? undefined : seen(me)
+  const out: Media[] = []
+  for (const id of ids) {
+    const raw = get("media", id)
+    if (!raw || isProofMedia(raw)) continue
+    const shown = s ? partOf(s, "media", raw) as Media | undefined : ownerDoc("media", raw, me.id)
+    if (shown) out.push(previewDoc("media", shown))
+  }
+  return out
+}
+
+/** Loads and projects any visible non-proof media referenced by a set of messages or quests. */
+export async function mediaForDocs(me: Me, rows: readonly { media?: string[] }[]): Promise<Media[]> {
+  const ids = new Set<string>()
+  for (const row of rows) if (row.media) for (const id of row.media) ids.add(id)
+  if (!ids.size) return []
+  const s = me.owner ? undefined : seen(me)
+  const out: Media[] = []
+  for (const id of ids) {
+    const raw = await ensureMedia(id)
+    if (!raw || isProofMedia(raw)) continue
+    const shown = s ? partOf(s, "media", raw) as Media | undefined : ownerDoc("media", raw, me.id)
+    if (shown) out.push(previewDoc("media", shown))
+  }
+  return out
+}
+
+export type OlderQuestsReply = {
+  project?: string
+  id?: string
+  quests: Quest[]
+  tasks: Task[]
+  tavern: Tavern[]
+  media: Media[]
+  remainingByProject: Record<string, number>
+}
+
+/** Loads older finished quests (or a single quest by ID) on demand, along with their tasks, tavern notes, and attached media. */
+export async function olderQuests(
+  me: Me,
+  opts: { project?: string; id?: string; before?: number; beforeId?: string; limit?: number; all?: boolean },
+  socket?: unknown,
+): Promise<OlderQuestsReply> {
+  const project = opts.project ? myGod(me, opts.project).id : undefined
+  const s = me.owner ? undefined : seen(me)
+  const allVisibleQuests: Quest[] = []
+  for (const raw of all("quest")) {
+    if (project && raw.project !== project) continue
+    const base = me.trying ? previewQuest(raw) : raw
+    const shown = s ? partOf(s, "quest", base) as Quest | undefined : ownerDoc("quest", base, me.id)
+    if (shown) allVisibleQuests.push(s ? previewDoc("quest", shown) : shown)
+  }
+  const { picked, remainingByProject } = selectOlderQuests(allVisibleQuests, { ...opts, project })
+  const pickedIds = new Set(picked.map(q => q.id))
+  const tasks: Task[] = []
+  const tavern: Tavern[] = []
+  if (pickedIds.size) {
+    for (const raw of all("task")) {
+      if (!pickedIds.has(raw.quest)) continue
+      const shown = s ? partOf(s, "task", raw) as Task | undefined : ownerDoc("task", raw, me.id)
+      if (shown) tasks.push(s ? previewDoc("task", shown) : shown)
+    }
+    for (const raw of all("tavern")) {
+      if (!raw.quest || !pickedIds.has(raw.quest)) continue
+      const shown = s ? partOf(s, "tavern", raw) as Tavern | undefined : ownerDoc("tavern", raw, me.id)
+      if (shown) tavern.push(s ? previewDoc("tavern", shown) : shown)
+    }
+  }
+  const media = await mediaForDocs(me, picked)
+  const peer = socket !== undefined ? peerBySocket.get(socket) : undefined
+  if (peer) {
+    for (const id of pickedIds) peer.deferredQuests?.delete(id)
+    peer.rememberExtra?.(picked, tasks, tavern, media)
+  }
+  return {
+    ...(project && { project }),
+    ...(opts.id && { id: opts.id }),
+    quests: picked,
+    tasks,
+    tavern,
+    media,
+    remainingByProject,
+  }
 }
 
 /** The page before, of the chat of one God.
@@ -137,7 +250,16 @@ export function older(me: Me, project: string, before: number, to?: string, sinc
 
 // --- Sockets, who is here and who writes: in memory only ---
 
-type Peer = { me: Me; send(text: string): void; close(): void; see(c: Change, text: () => string): void; socket?: unknown; watchServers?: boolean }
+type Peer = {
+  me: Me
+  send(text: string): void
+  close(): void
+  see(c: Change, text: () => string): void
+  socket?: unknown
+  watchServers?: boolean
+  deferredQuests?: Set<string>
+  rememberExtra?: (quests: Quest[], tasks: Task[], tavern: Tavern[], media: Media[]) => void
+}
 const peers = new Set<Peer>()
 const peerBySocket = new Map<unknown, Peer>()
 const serverWatchers = new Map<unknown, { me: Me; send(text: string): void }>()
@@ -145,6 +267,12 @@ const watcherListeners = new Set<(count: number) => void>()
 const lastBroadcastServer = new Map<string, Server>()
 const typed = new Map<string, number>()
 const TYPING_MS = 4_000
+
+function reminderAccount(me: Me, change: Change) {
+  if (!["quest", "message", "project", "user"].includes(change.kind)) return
+  const user = get("user", me.id)
+  return user?.inboxSnoozes?.length ? user : undefined
+}
 
 const mayWatchServers = (me: Me) => me.owner || isMember(me)
 const isWatchingPeer = (p: Peer) => !!(p.watchServers || (p.socket !== undefined && serverWatchers.has(p.socket))) && mayWatchServers(p.me)
@@ -276,22 +404,22 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean, onDemo
     else cards.delete(m.id)
   }
   const known = new Map<string, { kind: Kind; id: string; text: string }>()
-  const tell = (kind: Kind, doc: { id: string }) => {
+  const tell = (kind: Kind, doc: { id: string }, created?: true) => {
     const shown = previewDoc(kind, doc as Docs[Kind])
     const text = JSON.stringify(shown), key = `${kind} ${shown.id}`, old = known.get(key)?.text
     if (old === text) return
     if (kind === "message") rememberCard(shown as Message)
     known.set(key, { kind, id: shown.id, text })
-    send(told(kind, shown, parts ? old : undefined, text))
+    send(told(kind, shown, parts ? old : undefined, text, created))
   }
   const gone = (kind: Kind, id: string) => {
     if (kind === "message") cards.delete(id)
     const wasAnswer = kind === "message" && olderAnswers.delete(id)
     if (known.delete(`${kind} ${id}`) || wasAnswer) send(JSON.stringify({ kind, gone: id }))
   }
-  const look = (s: Seen, kind: Kind, id: string, doc: Docs[Kind] | undefined) => {
+  const look = (s: Seen, kind: Kind, id: string, doc: Docs[Kind] | undefined, created?: true) => {
     const view = doc && partOf(s, kind, doc)
-    view ? tell(kind, view) : gone(kind, id)
+    view ? tell(kind, view, created) : gone(kind, id)
   }
   // Which Gods and people they have. When that changes, all that was told is looked at again.
   const reach = (s: Seen) => JSON.stringify([me.id, [...s.gods].map(id => [id, get("project", id)?.members]), [...(s.owned ?? [])], [...s.people], s.unnamed?.source])
@@ -311,6 +439,9 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean, onDemo
       for (const m of docs.message) olderAnswers.delete(m.id)
       for (const m of extra ?? []) known.set(`message ${m.id}`, { kind: "message", id: m.id, text: JSON.stringify(m) })
       for (const k of kinds) for (const doc of docs[k]) known.set(`${k} ${doc.id}`, { kind: k, id: doc.id, text: JSON.stringify(doc) })
+    },
+    rememberDocs(kind: Kind, docs: { id: string }[]) {
+      for (const doc of docs) known.set(`${kind} ${doc.id}`, { kind, id: doc.id, text: JSON.stringify(doc) })
     },
     see(c: Change) {
       const s = seen(me)
@@ -341,7 +472,9 @@ function memberFeed(me: Me, send: (text: string) => void, parts: boolean, onDemo
           if (role === "guest") onDemoted?.()
         }
       } else if ("gone" in c) { gone(c.kind, c.gone); if (c.kind === "message" || c.kind === "quest") for (const q of all("quest")) if (s.gods.has(q.project)) look(s, "quest", q.id, q) }
-      else look(s, c.kind, c.doc.id, c.doc)
+      else look(s, c.kind, c.doc.id, c.doc, c.created)
+      const account = reminderAccount(me, c)
+      if (account) look(s, "user", me.id, account)
       // A card's visibility and safe text depend on the current quest, even if its message did not change.
       if (c.kind === "quest" && s.owned?.size) {
         const id = "gone" in c ? c.gone : c.doc.id
@@ -366,29 +499,124 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
     notifyServerWatchers()
   }
   const feed = me.owner ? undefined : memberFeed(me, send, parts, onDemoted)
-  const peer: Peer = { me, send, close, socket, see(c, text) {
-    if (feed) return feed.see(c)
-    if (me.trying) {
-      if (c.kind === "message" && hiddenDeadlineMessage(me, "gone" in c ? c.gone : c.doc.id)) return
-      if (c.kind === "quest" && "doc" in c) return send(JSON.stringify({ kind: c.kind, doc: ownerDoc("quest", previewQuest(c.doc), me.id) }))
-    }
-    // The shared owner delta never contains personal fields. Send the account its own full document.
-    const personal = c.kind === "user" && "doc" in c && c.doc.id === me.id && hasPersonalFields(c.doc)
-    if (parts && !personal) return send(text())
-    send(JSON.stringify("gone" in c ? c : { kind: c.kind, doc: ownerDoc(c.kind, c.doc, me.id) }))
-  } }
+  const docs = visibleDocs(me)
+  const user = docs.user.find(u => u.id === me.id)
+  let reminders = JSON.stringify(user?.inboxSnoozes)
+  const refreshReminders = (c: Change) => {
+    const account = reminderAccount(me, c)
+    if (!account) return
+    const doc = ownerDoc("user", account, me.id)
+    const next = JSON.stringify(doc.inboxSnoozes)
+    if (next !== reminders) send(JSON.stringify({ kind: "user", doc }))
+    reminders = next
+  }
+  const deferredQuests = new Set<string>()
+  const sendFullForOwner = <K extends Kind>(kind: K, doc: Docs[K]) => {
+    const shown = me.trying && kind === "quest" ? ownerDoc("quest", previewQuest(doc as Quest), me.id) : ownerDoc(kind, doc, me.id)
+    send(JSON.stringify({ kind, doc: shown }))
+  }
+  const peer: Peer = {
+    me,
+    send,
+    close,
+    socket,
+    deferredQuests,
+    rememberExtra: feed
+      ? (quests, tasks, tavern, media) => {
+          feed.rememberDocs("quest", quests)
+          feed.rememberDocs("task", tasks)
+          feed.rememberDocs("tavern", tavern)
+          feed.rememberDocs("media", media)
+        }
+      : undefined,
+    see(c, text) {
+      if (c.kind === "media" && "doc" in c && isProofMedia(c.doc)) return
+      if (c.kind === "quest") {
+        const qid = "gone" in c ? c.gone : c.doc.id
+        if (deferredQuests.has(qid)) {
+          deferredQuests.delete(qid)
+          if ("gone" in c) return
+          if (feed) {
+            feed.see(c)
+            if (!isFinishedQuest(c.doc)) {
+              for (const t of all("task")) if (t.quest === qid) feed.see({ kind: "task", doc: t })
+              for (const n of all("tavern")) if (n.quest === qid) feed.see({ kind: "tavern", doc: n })
+            }
+            return
+          }
+          sendFullForOwner("quest", c.doc)
+          refreshReminders(c)
+          if (!isFinishedQuest(c.doc)) {
+            for (const t of all("task")) if (t.quest === qid) sendFullForOwner("task", t)
+            for (const n of all("tavern")) if (n.quest === qid) sendFullForOwner("tavern", n)
+          }
+          return
+        }
+      }
+      if (c.kind === "task" && "doc" in c && deferredQuests.has(c.doc.quest)) return
+      if (c.kind === "tavern" && "doc" in c && c.doc.quest && deferredQuests.has(c.doc.quest)) return
+      if (feed) return feed.see(c)
+      if (me.trying) {
+        if (c.kind === "message" && hiddenDeadlineMessage(me, "gone" in c ? c.gone : c.doc.id)) return
+        if (c.kind === "quest" && "doc" in c) return send(JSON.stringify({ ...c, doc: ownerDoc("quest", previewQuest(c.doc), me.id) }))
+      }
+      // The shared owner delta never contains personal fields. Send the account its own full document.
+      if (c.kind === "user" && "doc" in c && c.doc.id === me.id && hasPersonalFields(c.doc)) {
+        const doc = ownerDoc("user", c.doc, me.id)
+        reminders = JSON.stringify(doc.inboxSnoozes)
+        return send(JSON.stringify({ kind: "user", doc }))
+      }
+      send(parts ? text() : JSON.stringify("gone" in c ? c : { ...c, doc: ownerDoc(c.kind, c.doc, me.id) }))
+      refreshReminders(c)
+    },
+  }
   peerRef = peer
   // A pending message resolved while offline is no longer in newest(). Include its change in the delta.
-  const docs = visibleDocs(me), sees = () => feed?.sees() ?? JSON.stringify([me.trying ? "preview" : "owner", me.id, answerRevision()])
+  const sees = () => feed?.sees() ?? JSON.stringify([me.trying ? "preview" : "owner", me.id, answerRevision()])
   feed?.scan(docs.message)
   const less = missed(since, sees(), docs, me.owner && !me.trying, me.owner ? undefined : seen(me).gods)
-  if (feed || !less) docs.message = newest(docs.message, me.owner, me.owner ? undefined : seen(me).owned)
+  // Expiry or settlement while offline need not change the stored account.
+  if (less && user?.inboxSnoozes !== undefined && !less.docs.user?.some(u => u.id === me.id))
+    (less.docs.user ??= []).push(user)
+  let moreQuests: Record<string, number> | undefined
+  let etaModels: Record<string, WireEtaModel> | undefined
+  if (feed || !less) {
+    const fullQuests = docs.quest
+    const fullTasks = docs.task
+    docs.message = newest(docs.message, me.owner, me.owner ? undefined : seen(me).owned)
+    const win = windowDocs({
+      quests: fullQuests,
+      tasks: fullTasks,
+      tavern: docs.tavern,
+      messages: docs.message,
+      media: docs.media,
+    })
+    docs.quest = win.quests
+    docs.task = win.tasks
+    docs.tavern = win.tavern
+    docs.media = win.media
+    if (!less) {
+      for (const id of win.deferredQuests) deferredQuests.add(id)
+      const trimmedProjects = Object.keys(win.moreQuests)
+      if (trimmedProjects.length) {
+        moreQuests = win.moreQuests
+        // Send compact authoritative ETA models for trimmed workspaces so browser ETAs match server /eta/seen.
+        const models: Record<string, WireEtaModel> = {}
+        for (const pid of trimmedProjects) {
+          const f = buildForecast(fullQuests, fullTasks, pid)
+          if (f) models[pid] = serializeEtaModel(f.model)
+        }
+        if (Object.keys(models).length) etaModels = models
+      }
+    }
+  }
   feed?.remember(docs, less?.docs.message)
   peers.add(peer)
   if (socket !== undefined) peerBySocket.set(socket, peer)
   const tellAll = () => { for (const p of all("project")) if (belongs(me, p.id)) here(p.id) }
   return {
-    start: less ? { ...less, more: true } : { docs },
+    user,
+    start: less ? { ...less, more: true } : { docs, ...(moreQuests && { moreQuests }), ...(etaModels && { etaModels }) },
     /** Up to where this page has heard everything. */
     mark: () => mark(sees()),
     /** Says who is here, once the page has its documents. */
@@ -407,6 +635,7 @@ export function connect(me: Me, send: (text: string) => void, close: () => void,
 }
 
 function broadcast(c: Change, derived = false) {
+  if (c.kind === "media" && "doc" in c && isProofMedia(c.doc)) return
   if (c.kind === "message" && (!peers.size || ("doc" in c && c.doc.wake) || ("gone" in c && c.gone.startsWith("wake-")))) return
   if (c.kind === "server") {
     if ("gone" in c) lastBroadcastServer.delete(c.gone)
@@ -428,7 +657,7 @@ function broadcast(c: Change, derived = false) {
     }
   }
   let text: string | undefined
-  const owners = "gone" in c ? c : { kind: c.kind, doc: ownerDoc(c.kind, c.doc) } as Change
+  const owners = "gone" in c ? c : { ...c, doc: ownerDoc(c.kind, c.doc) } as Change
   const whole = () => (text ??= toldOwner(owners))
   // What was told before has to be right, also while no page of the owner is open.
   const unchanged = derived && "doc" in owners && unchangedOwnerQuest(owners.doc)
@@ -445,6 +674,25 @@ listen(c => {
   }
   broadcast(c)
   for (const doc of answers) broadcast({ kind: "message", doc })
+  if (c.kind === "quest" && "doc" in c && c.doc.state === "delivered" && peers.size) {
+    const pid = c.doc.project
+    const rawQuests = all("quest").filter(q => q.project === pid)
+    const rawTasks = all("task")
+    const ownerModel = buildForecast(rawQuests, rawTasks, pid)
+    const ownerFrame = ownerModel ? JSON.stringify({ etaModel: { project: pid, model: serializeEtaModel(ownerModel.model) } }) : undefined
+    for (const p of [...peers]) {
+      if (!p.deferredQuests?.size) continue
+      if (p.me.owner) {
+        if (ownerFrame) try { p.send(ownerFrame) } catch {}
+      } else if (belongs(p.me, pid)) {
+        const s = seen(p.me)
+        const vq = rawQuests.flatMap(q => { const v = partOf(s, "quest", q) as Quest | undefined; return v ? [v] : [] })
+        const vt = rawTasks.flatMap(t => { const v = partOf(s, "task", t) as Task | undefined; return v ? [v] : [] })
+        const f = buildForecast(vq, vt, pid)
+        if (f) try { p.send(JSON.stringify({ etaModel: { project: pid, model: serializeEtaModel(f.model) } })) } catch {}
+      }
+    }
+  }
   if (c.kind === "project" && "doc" in c) {
     const now = c.doc.members?.join() ?? "", before = people.get(c.doc.id)
     people.set(c.doc.id, now)
@@ -864,6 +1112,7 @@ export async function say(me: Me, x: { id?: string; questChat?: string; project:
   checkQuestChat(me, p.id, x.questChat)
   // Also an id of somebody else: nothing is written over, and nothing is said about it.
   if (old) return
+  if (x.media.length) await Promise.all(x.media.map(id => ensureMedia(id)))
   if (x.media.some(id => !mayRead(me, id) || (!me.owner && get("media", id)!.project !== p.id))) throw new Error("That file is not there.")
   const re = resolveReply(me, x.re, p.id, x.questChat)
   const original = re?.message ? get("message", re.message) : undefined

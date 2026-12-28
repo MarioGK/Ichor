@@ -3,6 +3,8 @@
  * used by `src/store.ts` and `src/private-store.ts` (collections, transactions, query pagination, get, delete, SSE).
  * Lets tests seed documents and private rows (including `sessions`) in <1ms without `bun:sqlite`.
  */
+import { createReadStream, createWriteStream, readFileSync } from "node:fs"
+import { pipeline } from "node:stream/promises"
 import { createHash } from "node:crypto"
 import { collections } from "../src/schema.ts"
 
@@ -23,6 +25,7 @@ export type FakeTsMutation = {
 }
 
 export type FakeTsOptions = {
+  objectDir?: string // Caller owns the temporary directory and its cleanup.
   apiKey?: string
   database?: string
   reconnectMs?: number
@@ -76,7 +79,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
   const base = `/databases/${encodeURIComponent(database)}`
   const created = new Set<string>()
   const store = new Map<string, Map<string, Record<string, unknown>>>()
-  const buckets = new Map<string, Map<string, { bytes: Uint8Array; type: string; sha256: string }>>()
+  const buckets = new Map<string, Map<string, { bytes: Uint8Array | string; size: number; type: string; sha256: string }>>()
   const subscribers = new Set<ReadableStreamDefaultController<Uint8Array>>()
   const enc = new TextEncoder()
   const versions = new WeakMap<object, string>()
@@ -137,8 +140,29 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
     }
   }
 
-  const pageOf = (name: string, limitRaw: unknown, cursorRaw: unknown) => {
-    const all = [...col(name).entries()]
+  type WireFilter = { op?: string; field?: string; value?: unknown; children?: WireFilter[]; child?: WireFilter }
+  const matchesFilter = (id: string, data: Record<string, unknown>, f: WireFilter | undefined): boolean => {
+    if (!f || !f.op) return true
+    const op = f.op.toLowerCase()
+    if (op === "and") return (f.children ?? []).every(c => matchesFilter(id, data, c))
+    if (op === "or") return (f.children ?? []).some(c => matchesFilter(id, data, c))
+    if (op === "not") return !matchesFilter(id, data, f.child ?? f.children?.[0])
+    const actual = f.field === "id" ? id : f.field ? data[f.field] : undefined
+    switch (op) {
+      case "eq": return actual === f.value
+      case "neq": return actual !== f.value
+      case "gt": return typeof actual === "number" && typeof f.value === "number" && actual > f.value
+      case "gte": return typeof actual === "number" && typeof f.value === "number" && actual >= f.value
+      case "lt": return typeof actual === "number" && typeof f.value === "number" && actual < f.value
+      case "lte": return typeof actual === "number" && typeof f.value === "number" && actual <= f.value
+      case "in": return Array.isArray(f.value) && f.value.includes(actual)
+      case "notin": return Array.isArray(f.value) && !f.value.includes(actual)
+      default: return true
+    }
+  }
+
+  const pageOf = (name: string, limitRaw: unknown, cursorRaw: unknown, where?: WireFilter) => {
+    const all = [...col(name).entries()].filter(([id, data]) => matchesFilter(id, data, where))
     const limit = typeof limitRaw === "number" && Number.isFinite(limitRaw) && limitRaw > 0 ? Math.floor(limitRaw) : 500
     const offset = typeof cursorRaw === "string" && /^\d+$/.test(cursorRaw) ? Number(cursorRaw) : 0
     const slice = all.slice(offset, offset + limit)
@@ -170,6 +194,7 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
   }
 
   const server = Bun.serve({
+    ...(opts.objectDir && { maxRequestBodySize: 512 * 1024 * 1024 }),
     port: 0,
     hostname: "127.0.0.1",
     idleTimeout: 0,
@@ -250,14 +275,16 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
         const name = decodeURIComponent(parts[0] ?? "")
 
         if (req.method === "POST" && parts.length === 2 && parts[1] === "query") {
-          const body = await req.json().catch(() => ({})) as { limit?: unknown; cursor?: unknown }
-          return Response.json(pageOf(name, body.limit, body.cursor))
+          const body = await req.json().catch(() => ({})) as { limit?: unknown; cursor?: unknown; where?: WireFilter }
+          return Response.json(pageOf(name, body.limit, body.cursor, body.where))
         }
 
         if (req.method === "GET" && parts.length === 2 && parts[1] === "documents") {
           const limParam = url.searchParams.get("limit")
           const limit = limParam ? Number(limParam) : undefined
-          return Response.json(pageOf(name, limit, url.searchParams.get("cursor")))
+          const whereParam = url.searchParams.get("where")
+          const where = whereParam ? JSON.parse(whereParam) as WireFilter : undefined
+          return Response.json(pageOf(name, limit, url.searchParams.get("cursor"), where))
         }
 
         if (parts.length === 3 && parts[1] === "documents") {
@@ -311,16 +338,29 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
           return Response.json({ deleted: true })
         }
         if (rest.length === 2 && rest[1] === "objects" && req.method === "GET") {
-          return Response.json({ items: [...b.entries()].map(([key, o]) => ({ key, size: o.bytes.byteLength, contentType: o.type, sha256: o.sha256 })), nextCursor: null, hasMore: false })
+          return Response.json({ items: [...b.entries()].map(([key, o]) => ({ key, size: o.size, contentType: o.type, sha256: o.sha256 })), nextCursor: null, hasMore: false })
         }
         if (rest.length >= 3 && rest[1] === "objects") {
           const key = rest.slice(2).map(decodeURIComponent).join("/")
           if (req.method === "PUT") {
-            const bytes = new Uint8Array(await req.arrayBuffer())
             const type = req.headers.get("content-type") ?? "application/octet-stream"
-            const sha256 = createHash("sha256").update(bytes).digest("hex")
-            b.set(key, { bytes, type, sha256 })
-            return Response.json({ key, size: bytes.byteLength, contentType: type, etag: `"${sha256.slice(0, 16)}"`, sha256 }, { status: 200 })
+            let bytes: Uint8Array | string, size = 0
+            const hash = createHash("sha256")
+            if (opts.objectDir && req.body) {
+              bytes = opts.objectDir + "/" + crypto.randomUUID()
+              await pipeline(req.body as unknown as AsyncIterable<Uint8Array>, createWriteStream(bytes))
+              for await (const chunk of createReadStream(bytes)) {
+                size += chunk.length
+                hash.update(chunk)
+              }
+            } else {
+              bytes = new Uint8Array(await req.arrayBuffer())
+              size = bytes.byteLength
+              hash.update(bytes)
+            }
+            const sha256 = hash.digest("hex")
+            b.set(key, { bytes, size, type, sha256 })
+            return Response.json({ key, size, contentType: type, etag: `"${sha256.slice(0, 16)}"`, sha256 }, { status: 200 })
           }
           const obj = b.get(key)
           if (!obj) return Response.json({ error: { code: "not_found", message: "object missing" } }, { status: 404 })
@@ -334,22 +374,22 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
             etag: `"${obj.sha256.slice(0, 16)}"`,
           }
           if (req.method === "HEAD") {
-            return new Response(null, { status: 200, headers: { ...baseHeaders, "content-length": String(obj.bytes.byteLength) } })
+            return new Response(null, { status: 200, headers: { ...baseHeaders, "content-length": String(obj.size) } })
           }
           if (req.method === "GET") {
             const rm = req.headers.get("range")?.match(/^bytes=(\d*)-(\d*)$/)
             if (rm && (rm[1] || rm[2])) {
-              const size = obj.bytes.byteLength
+              const size = obj.size
               const start = rm[1] ? Number(rm[1]) : Math.max(0, size - Number(rm[2]))
               const end = rm[1] && rm[2] ? Math.min(Number(rm[2]), size - 1) : size - 1
               if (start > end || start >= size) return new Response(null, { status: 416, headers: { "content-range": `bytes */${size}` } })
-              const slice = obj.bytes.subarray(start, end + 1)
+              const slice = typeof obj.bytes === "string" ? Bun.file(obj.bytes).slice(start, end + 1) : obj.bytes.subarray(start, end + 1)
               return new Response(slice as BodyInit, {
                 status: 206,
-                headers: { ...baseHeaders, "content-length": String(slice.byteLength), "content-range": `bytes ${start}-${end}/${size}` },
+                headers: { ...baseHeaders, "content-length": String(end - start + 1), "content-range": `bytes ${start}-${end}/${size}` },
               })
             }
-            return new Response(obj.bytes as BodyInit, { status: 200, headers: { ...baseHeaders, "content-length": String(obj.bytes.byteLength) } })
+            return new Response(typeof obj.bytes === "string" ? Bun.file(obj.bytes) : obj.bytes as BodyInit, { status: 200, headers: { ...baseHeaders, "content-length": String(obj.size) } })
           }
         }
       }
@@ -427,7 +467,10 @@ export function fakeTs(opts: FakeTsOptions = {}): FakeTs {
       }
       return out
     },
-    objectBytes: (bucket, key) => buckets.get(bucket)?.get(key)?.bytes.slice(),
+    objectBytes: (bucket, key) => {
+      const bytes = buckets.get(bucket)?.get(key)?.bytes
+      return typeof bytes === "string" ? readFileSync(bytes) : bytes?.slice()
+    },
     rawCollection: name => col(name),
     txCount: () => txs,
     mutationCount(collection, id) {

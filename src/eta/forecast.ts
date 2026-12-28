@@ -29,7 +29,21 @@ import {
 
 type CachedModel = { count: number; model: EtaModel }
 const forecastCache = new Map<string, CachedModel>()
+const serverModels = new Map<string, EtaModel>()
 let lastFastCall: { quests: readonly Quest[]; tasks: readonly Task[]; project: string | undefined; forecast: Forecast | undefined } | undefined
+
+/** Registers authoritative server-computed ETA models for workspaces whose older finished quests are deferred. */
+export function setServerEtaModels(models: Record<string, EtaModel> | undefined) {
+  serverModels.clear()
+  if (models) for (const [project, model] of Object.entries(models)) serverModels.set(project, model)
+  lastFastCall = undefined
+}
+
+export function setServerEtaModel(project: string, model: EtaModel | undefined) {
+  if (model) serverModels.set(project, model)
+  else serverModels.delete(project)
+  lastFastCall = undefined
+}
 
 function finishedFingerprint(project: string | undefined, delivered: readonly Quest[]): string {
   const parts = new Array<string>(delivered.length + 1)
@@ -71,15 +85,13 @@ export function buildForecast(
     }
   }
 
-  if (fullCount < MIN_FORECAST_QUESTS) {
+  const serverModel = project ? serverModels.get(project) : undefined
+  const useServer = !!serverModel && serverModel.fullCount >= MIN_FORECAST_QUESTS && serverModel.fullCount > fullCount
+
+  if (!useServer && fullCount < MIN_FORECAST_QUESTS) {
     lastFastCall = { quests, tasks, project, forecast: undefined }
     return undefined
   }
-
-  delivered.sort((a, b) => (a.ended ?? a.at) - (b.ended ?? b.at) || a.n - b.n)
-  const recent = delivered.length > MAX_HISTORY_QUESTS
-    ? delivered.slice(delivered.length - MAX_HISTORY_QUESTS)
-    : delivered
 
   const openTasksByQuest = new Map<string, Task[]>()
   if (openQuests.length) {
@@ -94,16 +106,26 @@ export function buildForecast(
     }
   }
 
-  const key = finishedFingerprint(project, recent)
-  let cached = forecastCache.get(key)
-  if (!cached) {
-    const model = etaModel(recent, tasks, project)
-    cached = { count: model.fullCount, model }
-    if (forecastCache.size >= 64) {
-      const firstKey = forecastCache.keys().next().value
-      if (firstKey !== undefined) forecastCache.delete(firstKey)
+  let cached: CachedModel | undefined
+  if (useServer) {
+    cached = { count: serverModel.fullCount, model: serverModel }
+  } else {
+    delivered.sort((a, b) => (a.ended ?? a.at) - (b.ended ?? b.at) || a.n - b.n)
+    const recent = delivered.length > MAX_HISTORY_QUESTS
+      ? delivered.slice(delivered.length - MAX_HISTORY_QUESTS)
+      : delivered
+
+    const key = finishedFingerprint(project, recent)
+    cached = forecastCache.get(key)
+    if (!cached) {
+      const model = etaModel(recent, tasks, project)
+      cached = { count: model.fullCount, model }
+      if (forecastCache.size >= 64) {
+        const firstKey = forecastCache.keys().next().value
+        if (firstKey !== undefined) forecastCache.delete(firstKey)
+      }
+      forecastCache.set(key, cached)
     }
-    forecastCache.set(key, cached)
   }
 
   const forecast: Forecast = {

@@ -9,12 +9,14 @@ import { open, rm } from "node:fs/promises"
 import { getHearing, needsTry, type scheduleProbe } from "./hearing.ts"
 import { bringFilm } from "./film.ts"
 import { label, type Kind, type Readable } from "./kinds.ts"
+import { processingLimit, tooLarge } from "./processing-limit.ts"
+import { MOST } from "./limits.ts"
 import { read as readMedia, sniff } from "./media.ts"
 import { isTransient, type ReadableOptions } from "./readable.ts"
 import { hide } from "./secret.ts"
 import { run } from "./servers.ts"
 import type { decideSound, SoundDecision } from "./sound.ts"
-import { PROXY_MAX_BYTES, speech, transcribe, transcribeBytes } from "./speech.ts"
+import { canTranscribeWhole, speech, transcribe, transcribeBytes } from "./speech.ts"
 import { get, home, save } from "./store.ts"
 import type { SoundAttachment } from "./t3.ts"
 import type { Server, Went } from "./types.ts"
@@ -23,12 +25,11 @@ import { kindOfFile, view } from "./view.ts"
 import { isLateVoice, waitForWords } from "./voice.ts"
 import { voiceDeliveryFor } from "./voice-delivery.ts"
 import { requireAudioFormat } from "./required-audio.ts"
-import { AudioUnavailable, TranscriptUnavailable } from "./transcript-unavailable.ts"
+import { AudioUnavailable, SourceUnavailable, TranscriptUnavailable } from "./transcript-unavailable.ts"
 import { containsWords } from "./transcript.ts"
 
-const MAX_FILES = 10
+export const MAX_FILES = 10
 const MAX_CONCURRENT_FILES = 3
-const MEDIA_MOST = 100 * 1024 * 1024
 const EXCERPT_FILE_MAX = 1_500
 const EXCERPT_TOTAL_MAX = 8_000
 const ZIP_UNPACK_MAX_FILES = 200
@@ -264,6 +265,8 @@ function buildStreamInput(files: BundleFile[]): string {
 }
 
 export type BringFilesOptions = {
+  /** God must see all supplied sources before acting on a request. */
+  completeSources?: boolean
   run?: typeof run
   view?: typeof view
   viewOpts?: ReadableOptions
@@ -377,7 +380,13 @@ async function prepareAndCopyOne(
 
   try {
     const doc = get("media", id)
-    if (!copySound && doc && (doc.kind === "sound" || doc.type.startsWith("audio/"))) {
+    if (!doc) return { kind: "line", line: "- One file could not be read, so you do not have it." }
+    if (s && doc.type.startsWith("video/")) {
+      const line = await bringFilm(s, doc, MOST, runFn)
+      return { kind: "line", line, copied: line.startsWith("- /") }
+    }
+    if (tooLarge(doc.size)) return { kind: "line", line: `- ${safeName(doc.name)}. ${processingLimit}` }
+    if (!copySound && (doc.kind === "sound" || doc.type.startsWith("audio/"))) {
       const name = safeName(doc.name)
       return {
         kind: "sound",
@@ -386,14 +395,9 @@ async function prepareAndCopyOne(
       }
     }
 
-    if (s && doc?.type.startsWith("video/")) {
-      const line = await bringFilm(s, doc, MEDIA_MOST, runFn)
-      return { kind: "line", line, copied: line.startsWith("- /") }
-    }
-
-    const m = await readMedia(id).catch(() => undefined)
+    const m = s ? await readMedia(id).catch(() => undefined) : undefined
     if (!s || !m) {
-      if (doc && doc.type.startsWith("audio/")) {
+      if (doc.type.startsWith("audio/")) {
         const name = safeName(doc.name)
         const why = !s ? "No server was available." : "Could not read the audio file."
         return {
@@ -406,17 +410,7 @@ async function prepareAndCopyOne(
     }
 
     const name = safeName(m.doc.name)
-    if (m.bytes.length > MEDIA_MOST) {
-      if (m.doc.type.startsWith("audio/")) {
-        const why = "File is too large to copy to you."
-        return {
-          kind: "sound",
-          line: `- ${name} (${m.doc.type}) is too large to copy to you.`,
-          sound: { id, name, mimeType: m.doc.type, size: m.bytes.length, copyErr: why },
-        }
-      }
-      return { kind: "line", line: `- ${name} (${m.doc.type}) is too large to copy to you.` }
-    }
+    if (tooLarge(m.bytes.length)) return { kind: "line", line: `- ${name}. ${processingLimit}` }
 
     // Work out kind/odd/macros through src/view.ts when absent on the document.
     let kind: Kind = m.doc.kind ?? "unknown"
@@ -512,12 +506,18 @@ async function prepareAndCopyOne(
       rawText = zipList.map(e => `${e.path} (${e.size} bytes)${e.bad ? ` [skipped: ${e.bad}]` : ""}`).join("\n")
     }
 
+    if (opts?.completeSources && (!rawText.trim() || prepMissing.length || viewRes?.missing.length
+      || unpackRes && (!unpackRes.ok || unpackRes.overLimit || unpackRes.listTruncated || unpackRes.bad.length))) {
+      return { kind: "line", line: "- Incomplete file." }
+    }
     const hiddenFullText = rawText ? hide(rawText) : ""
     const plainUtf8 = (kind === "text" || kind === "code") && isUtf8(m.bytes)
     const textRel = hiddenFullText.trim().length > 0 && !plainUtf8 ? `${name}.readable.txt` : undefined
 
     // Build one atomic bundle containing the file, optional readable text, and optional unpacked zip files.
-    const bundle: BundleFile[] = [{ rel: name, bytes: m.bytes }]
+    const redacted = opts?.completeSources && hiddenFullText !== rawText
+    if (redacted && !plainUtf8) return { kind: "line", line: "- Cannot safely supply the original file." }
+    const bundle: BundleFile[] = [{ rel: name, bytes: redacted ? enc.encode(hiddenFullText) : m.bytes }]
     const seenRels = new Set<string>([name.toLowerCase()])
 
     if (textRel) {
@@ -548,6 +548,7 @@ async function prepareAndCopyOne(
       }
     }
 
+    if (opts?.completeSources && extraBad.length) return { kind: "line", line: "- Incomplete archive." }
     const copied = await copyBundle(s, id, bundle, runFn)
     if (!copied.ok) {
       return { kind: "line", line: `- ${name} could not be copied to you: ${copied.err}` }
@@ -748,7 +749,7 @@ const obtainingWords = new Map<string, Promise<void>>()
 /** Waits for an in-flight transcription or transcribes an untranscribed audio file via the proxy when possible. */
 async function ensureWords(mediaId: string, waitMs: number, transcriptOnly = false): Promise<void> {
   const doc = get("media", mediaId)
-  if (!doc) return
+  if (!doc || tooLarge(doc.size)) return
   if (doc.words?.trim()) return
   if (isLateVoice(doc.voice) && doc.voice.text?.trim()) return
   const pending = typeof doc.hearing === "number" || (isLateVoice(doc.voice) && !doc.voice.text)
@@ -757,7 +758,7 @@ async function ensureWords(mediaId: string, waitMs: number, transcriptOnly = fal
     return
   }
   if (!speech()) return
-  if (!transcriptOnly && doc.type !== "audio/wav" && doc.size > PROXY_MAX_BYTES) return
+  if (!canTranscribeWhole(doc)) return
   let job = obtainingWords.get(mediaId)
   if (!job) {
     job = (async () => {
@@ -765,6 +766,7 @@ async function ensureWords(mediaId: string, waitMs: number, transcriptOnly = fal
         // Older sound slots can have a generic MIME type. Only the local
         // detector classified these as sound, so use the proxy's audio gate.
         const sound = transcriptOnly && !/^(audio|video)\//.test(doc.type) ? await readMedia(mediaId) : undefined
+        if (sound && tooLarge(sound.bytes.length)) return
         const heard = sound
           ? await transcribeBytes(sound.bytes, doc.name, "audio/unknown", { project: doc.project })
           : await transcribe(mediaId, { project: doc.project })
@@ -852,15 +854,19 @@ async function copySoundToServer(
     info.copyErr = "No server was available."
     return { ok: false }
   }
+  const doc = get("media", info.id)
+  if (doc && tooLarge(doc.size)) throw new TranscriptUnavailable(processingLimit)
+  if (!doc) {
+    info.copyErr = "Could not read the audio file."
+    return { ok: false }
+  }
   const m = await readMedia(info.id).catch(() => undefined)
   if (!m) {
     info.copyErr = "Could not read the audio file."
     return { ok: false }
   }
-  if (m.bytes.length > MEDIA_MOST) {
-    info.size = m.bytes.length
-    info.copyErr = "File is too large to copy to you."
-    return { ok: false }
+  if (tooLarge(m.bytes.length)) {
+    throw new TranscriptUnavailable(processingLimit)
   }
   if (m.bytes.length !== info.size) {
     info.size = m.bytes.length
@@ -934,11 +940,27 @@ export async function bringFilesWithSound(
 
   const validIds = (ids ?? []).filter(id => typeof id === "string" && /^[\w-]+$/.test(id))
   const chosen = validIds.slice(0, MAX_FILES)
+  if (opts.completeSources && chosen.length !== (ids?.length ?? 0)) {
+    throw new SourceUnavailable("Too many or invalid attachments.")
+  }
   if (mode === "audio" && chosen.length !== (ids?.length ?? 0)) {
     throw new AudioUnavailable("There are too many attachments or an attachment is invalid.")
   }
+  // Reject an incomplete voice turn before starting any copies or proxy jobs.
+  const docs = chosen.map(id => get("media", id))
+  const sounds = docs.filter(doc => doc && (doc.kind === "sound" || doc.type.startsWith("audio/")))
+  if (sounds.some(doc => doc && tooLarge(doc.size))) {
+    throw new TranscriptUnavailable(processingLimit + " Attach a smaller recording.")
+  }
+  if (mode === "audio" && sounds.length && docs.some(doc => doc && tooLarge(doc.size))) {
+    throw new TranscriptUnavailable(processingLimit + " Attach a smaller file with your recording.")
+  }
   const originals = mode === "audio" ? await requiredRecordings(s, chosen, opts) : undefined
   const prepared = await mapLimit(chosen, MAX_CONCURRENT_FILES, id => prepareAndCopyOne(s, id, opts, false))
+  if (opts.completeSources) {
+    const failed = prepared.findIndex(slot => slot.kind === "line" && !slot.copied)
+    if (failed >= 0) throw new SourceUnavailable(`Attachment ${failed + 1} could not be read or copied in full.`)
+  }
   if (originals && prepared.some((slot, i) => slot.kind === "sound" ? !originals.has(slot.sound.id) : originals.has(chosen[i]!))) {
     throw new AudioUnavailable("A recording could not be verified.")
   }
@@ -1018,6 +1040,7 @@ export async function bringFilesWithSound(
 
     for (let i = 0; i < prepared.length; i++) {
       const slot = prepared[i]!
+      if (opts.completeSources) lines.push(`Media ID: ${chosen[i]}`)
       if (slot.kind === "line") {
         lines.push(slot.line)
         continue
@@ -1048,7 +1071,15 @@ export async function bringFilesWithSound(
           inlineLeft -= inlineWords.length
         }
         const formatted = formatSoundLine(slot.sound, way, why, inlineWords, alreadyInNote, transcriptPath)
-        if (transcriptOnly && !formatted.hasWords) throw new TranscriptUnavailable()
+        if (transcriptOnly && !formatted.hasWords) {
+          if (latest && !canTranscribeWhole(latest)) {
+            throw new TranscriptUnavailable("This recording exceeds the 25 MB speech limit and has no transcript. Attach a shorter recording or WAV pieces.")
+          }
+          throw new TranscriptUnavailable()
+        }
+        if (opts.completeSources && way === "words" && !formatted.hasWords) {
+          throw new SourceUnavailable(`The transcript for attachment ${i + 1} could not be delivered in full.`)
+        }
         lines.push(formatted.line)
         wentOut.push({
           media: slot.sound.id,
@@ -1093,13 +1124,16 @@ export async function bringFilesWithSound(
 
   const buildFallbackText = async (): Promise<string> => {
     if (audioRequired) throw new AudioUnavailable("The recording could not be delivered directly.")
-    const fbWaits: Promise<void>[] = []
-    for (let i = 0; i < prepared.length; i++) {
-      const slot = prepared[i]!
-      if (slot.kind !== "sound") continue
-      fbWaits.push(ensureWords(slot.sound.id, waitMs))
+    const retryIds = prepared.flatMap(slot => slot.kind === "sound" ? [slot.sound.id] : [])
+    const latest = opts.project && get("project", opts.project)
+    if (retryIds.length && latest && voiceDeliveryFor(latest, opts.model) === "audio") {
+      throw new AudioUnavailable("Voice delivery now requires the original recording.")
     }
-    if (fbWaits.length) await Promise.all(fbWaits)
+    for (const id of retryIds) {
+      const current = get("media", id)
+      if (current && tooLarge(current.size)) throw new TranscriptUnavailable(processingLimit)
+    }
+    await Promise.all(retryIds.map(id => ensureWords(id, waitMs)))
     const fb = await renderAll(true)
     went.length = 0
     went.push(...fb.wentOut)

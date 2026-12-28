@@ -8,7 +8,8 @@ import { passedFirstTry } from "./glance.ts"
 import historyCss from "./history.css" with { type: "text" }
 import attributionCss from "./quest/attribution.css" with { type: "text" }
 import { QuestAttributionList } from "./quest/attribution.tsx"
-import { Fragment, memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
+import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
+import { loadOlderQuests, useMoreQuests } from "../live.ts"
 import {
   causeWords,
   history,
@@ -1199,6 +1200,10 @@ export type HistoryViewProps = {
   noteTarget?: string
   jumpSeq?: number
   onSendNote?: (text: string) => boolean
+  moreOnServer?: number
+  loadingMore?: boolean
+  onLoadMore?: () => void
+  onLoadAll?: () => void
 }
 
 /** Pure body of the History page: 4-question SVG cockpit + notes without a quest + single quests table. */
@@ -1221,6 +1226,10 @@ export const HistoryView = memo(function HistoryView({
   noteTarget,
   jumpSeq = 0,
   onSendNote,
+  moreOnServer = 0,
+  loadingMore = false,
+  onLoadMore,
+  onLoadAll,
 }: HistoryViewProps) {
   const autoId = useId().replace(/[^a-zA-Z0-9_-]/g, "")
   const patPrefix = `hv-${autoId}`
@@ -1562,6 +1571,18 @@ export const HistoryView = memo(function HistoryView({
             )}
           </>
         )}
+        {moreOnServer > 0 && onLoadMore && (
+          <div className="hist-more" style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginTop: 12 }}>
+            <Button kind="quiet" size="sm" disabled={loadingMore} onClick={onLoadMore}>
+              {loadingMore ? "Loading older…" : `Load older quests (${moreOnServer} more)`}
+            </Button>
+            {onLoadAll && moreOnServer > 25 && (
+              <Button kind="quiet" size="sm" disabled={loadingMore} onClick={onLoadAll}>
+                Load all ({moreOnServer})
+              </Button>
+            )}
+          </div>
+        )}
       </section>
     </div>
   )
@@ -1605,6 +1626,18 @@ export function HistoryPage({
 }: HistoryPageProps) {
   const stableNow = useRef(Date.now()).current
   const clockNow = now ?? stableNow
+  const moreOnServer = useMoreQuests(project.id)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const handleLoadMore = useCallback(() => {
+    if (loadingMore) return
+    setLoadingMore(true)
+    void loadOlderQuests({ project: project.id }).finally(() => setLoadingMore(false))
+  }, [loadingMore, project.id])
+  const handleLoadAll = useCallback(() => {
+    if (loadingMore) return
+    setLoadingMore(true)
+    void loadOlderQuests({ project: project.id, all: true }).finally(() => setLoadingMore(false))
+  }, [loadingMore, project.id])
 
   const { data, running, questGroup, firstTry } = useMemo(() => {
     const data = history(quests, tasks, project.id, clockNow)
@@ -1663,6 +1696,10 @@ export function HistoryPage({
           noteTarget={guest ? undefined : noteTarget}
           jumpSeq={jumpSeq}
           onSendNote={onSendNote}
+          moreOnServer={moreOnServer}
+          loadingMore={loadingMore}
+          onLoadMore={handleLoadMore}
+          onLoadAll={handleLoadAll}
         />
       </div>
     </>

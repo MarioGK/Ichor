@@ -30,10 +30,10 @@ import { outstandingWorkerDemand, running, takes, wanting } from "./servers.ts"
 import * as use from "./rent-use.ts"
 import { shopServers, shopBusy, shopJobs, shopOpen, shopWaiting } from "./shop.ts"
 import * as skills from "./skills.ts"
-import { all, get, remove, save, secret } from "./store.ts"
+import { all, confirmRepairWrites, get, remove, save, secret } from "./store.ts"
 import { park, stop } from "./t3.ts"
-import { beforeRepairSleep, recordRepairRemoval, recordRepairSleep } from "./failed-repair-backup.ts"
-import { backupBeforeSleep, holdsRental, protectedDisk, recordCopies, type Backup } from "./worker-backup.ts"
+import { beforeRepairSleep, blockRepairBackup, recordRepairRemoval, recordRepairSleep, rentalIdentity, repairCandidates } from "./failed-repair-backup.ts"
+import { backupBeforeSleep, protectedDisk, recordCopies, type Backup } from "./worker-backup.ts"
 import type { Project, Server, Settings } from "./types.ts"
 
 export { defaults } from "./rent-money.ts"
@@ -662,7 +662,7 @@ export async function controlRental(id: string, action: "wake" | "sleep") {
     }
     if (halted || settings().rent_state?.halted || !rentOf(project).on) throw new Error("Renting is off for this workspace.")
     const current = get("server", id)?.rented
-    if (current?.state !== "asleep" || current.instance !== s.rented.instance || current.why !== s.rented.why ||
+    if (current?.state !== "asleep" || current.sleepCycle !== s.rented.sleepCycle || current.instance !== s.rented.instance || current.why !== s.rented.why ||
         current.made !== s.rented.made || current.from !== s.rented.from || current.idle_since !== s.rented.idle_since ||
         current.more !== s.rented.more || current.key !== s.rented.key || current.project !== project ||
         JSON.stringify(current.size) !== JSON.stringify(s.rented.size)) {
@@ -686,7 +686,7 @@ async function wake(l: Lane, s: Machine, opts: Timing, reason: "recovery" | "wak
   const lacking = missing()
   if (lacking) throw new Error(lacking)
   const wallet = account(k).wallet = await a37.billing(k)
-  if (get("server", s.id)?.rented?.state !== "asleep" || halted || !rentOf(l.id).on) return
+  if (!sameRental(s) || halted || !rentOf(l.id).on) return
   if (reason !== "recovery" && !stillNeeded(l, opts, reason, s)) return
   const no = checkBarred(l.id, k, s, wallet)
   if (no) { l.refused = { spent: no, instance: id }; l.problem = undefined; l.failed = Date.now(); return }
@@ -702,7 +702,7 @@ async function startSleeping(l: Lane, s: Machine, opts: Timing, recovery?: "back
   relay.revoke(id)
   const wakeAt = Date.now()
   const modelRetryAt = Object.fromEntries(Object.entries(s.rented.modelRetryAt ?? {}).filter(([, until]) => until > wakeAt))
-  change(s.id, { on: false }, { state: "making", idle_since: undefined, shop: undefined, net: undefined, answers: undefined,
+  change(s.id, { on: false }, { state: "making", sleepCycle: undefined, sleepProof: undefined, idle_since: undefined, shop: undefined, net: undefined, answers: undefined,
     modelRetryAt: Object.keys(modelRetryAt).length ? modelRetryAt : undefined,
     recoveryUntil: recovery === "parked" ? wakeAt + 10 * 60_000 : undefined })
   try {
@@ -744,63 +744,108 @@ async function startSleeping(l: Lane, s: Machine, opts: Timing, recovery?: "back
   }
 }
 
+// The local server id can be reused. A callback must still own this
+// instance and this transition, including after the provider has replied.
+function sameRental(s: Machine) {
+  const state = s.rented.state
+  const now = get("server", s.id)
+  return now?.rented?.state === state && rentalIdentity(now) === rentalIdentity(s) &&
+    now.rented.sleepCycle === s.rented.sleepCycle && JSON.stringify(now.rented.sleepProof) === JSON.stringify(s.rented.sleepProof) &&
+    now.rented.key === s.rented.key && now.rented.why === s.rented.why &&
+    (state === "awake" || now.rented.idle_since === s.rented.idle_since)
+}
+
 /** Saves the work and puts the machine to sleep. Unforced, it stays awake when work arrived meanwhile. */
 async function rest(id: string, how: "idle" | "force", patience = 120_000) {
-  const s = get("server", id) as Machine | undefined
-  if (!s?.rented?.instance) return
-  change(id, { on: false })
-  // A machine that was never ready has nothing new to save, and keeps what was known before.
+  const original = get("server", id)
+  if (!original?.rented?.instance || original.rented.state === "leaving" || original.rented.state === "asleep") return
+  change(id, { on: false }, { sleepCycle: crypto.randomUUID(), sleepProof: undefined })
+  const s = get("server", id) as Machine
+  const candidates = repairCandidates(s)
   let copies: Backup[] = []
-  let verifiedRepairs: string[] = []
   let unsaved = s.rented.why
+  let sleepProof: string[] | undefined
+  const deadline = Date.now() + patience
   if (s.rented.state === "awake") {
-    // Saving the work is Ichor's own step, also when the machine's token is refused already.
     const pass = { origin, token: relay.issue(s.rented.instance, "park", patience + 60_000) }
-    const deadline = Date.now() + patience
+    const quiet = () => sameRental(s) && !inUse(id)
     const backup = backupBeforeSleep(s, () => park(s, pass), () =>
-      how === "idle" && !halted && Date.now() < deadline && !inUse(id))
+      how === "idle" && !halted && Date.now() < deadline && quiet())
     const r = await Promise.race([backup.catch(e => ({ ok: false, why: why(e) })), Bun.sleep(patience).then(() => ({ ok: false, why: "Saving the work took too long." }))])
+    if (!sameRental(s)) return
     relay.revoke(s.rented.instance, "park")
     if (r.ok && "copies" in r && r.copies) copies = r.copies
-    if (r.ok) verifiedRepairs = await beforeRepairSleep(s)
     unsaved = r.ok ? undefined : `It is kept: ${r.why ?? "its work could not be saved."}`
-    if (how === "idle" && inUse(id)) return change(id, { on: s.rented.recoveryUntil === undefined }, { idle_since: undefined })
+    if (candidates.length) {
+      // No extra rental time for proof. A late read cannot promote a task
+      // after the server leaves awake or a new cycle starts.
+      const evidence = r.ok ? beforeRepairSleep(s, deadline, quiet, candidates, original.rented.sleepCycle)
+        : blockRepairBackup(candidates).then(() => [])
+      const checked = await Promise.race([evidence, Bun.sleep(Math.max(0, deadline - Date.now())).then(() => [])])
+        .catch(() => [])
+      if (checked.length && Date.now() < deadline) sleepProof = checked
+      else if (sameRental(s)) void blockRepairBackup(candidates, "The final checkout evidence was unavailable before sleep.")
+      if (!sameRental(s)) return
+    }
+    if (how === "idle" && inUse(id)) return change(id, { on: s.rented.recoveryUntil === undefined }, { idle_since: undefined, sleepCycle: undefined })
   }
   await net.leave(s.rented.instance, get("server", id)?.rented?.net?.ip)
-  if (how === "idle" && inUse(id)) return change(id, { on: s.rented.recoveryUntil === undefined }, { idle_since: undefined, net: undefined })
-  // Said before the call, so that nothing wakes it with a command meanwhile.
+  if (!sameRental(s)) return
+  if (how === "idle" && inUse(id)) return change(id, { on: s.rented.recoveryUntil === undefined }, { idle_since: undefined, net: undefined, sleepCycle: undefined })
   use.forget(id)
-  change(id, { load: undefined }, { state: "asleep", drain: undefined, recoveryUntil: undefined, job: undefined, net: undefined, idle_since: Date.now(), why: unsaved })
+  if (inUse(id) || get("server", id)?.agent?.joined !== s.agent?.joined) sleepProof = undefined
+  change(id, { load: undefined }, { state: "asleep", sleepProof, sleepCycle: sleepProof ? s.rented.sleepCycle : undefined,
+    drain: undefined, recoveryUntil: undefined, job: undefined, net: undefined, idle_since: Date.now(), why: unsaved })
+  let sleeping = get("server", id) as Machine
   agents.drop(id)
   a37.wanted.delete(s.rented.instance)
-  try { await a37.sleep(s.rented.key, s.rented.instance) } catch (e) {
-    change(id, {}, { state: "awake", why: why(e) })
+  if (sleepProof) {
+    // Persist the requested cycle before crossing the provider boundary.
+    // Failure cannot extend the existing shutdown deadline or certify sleep.
+    const persisted = await confirmRepairWrites(deadline - Date.now())
+    if (!sameRental(sleeping)) return
+    if (!persisted || inUse(id)) {
+      change(id, {}, { sleepCycle: undefined, sleepProof: undefined })
+      sleeping = get("server", id) as Machine
+    }
+  }
+  let confirmed = false
+  try { confirmed = await a37.sleep(s.rented.key, s.rented.instance) } catch (e) {
+    if (sameRental(sleeping)) change(id, {}, { state: "awake", why: why(e), sleepCycle: undefined, sleepProof: undefined })
     throw e
   }
+  if (!sameRental(sleeping)) return
   relay.revoke(s.rented.instance)
   if (copies.length) recordCopies(s, copies)
-  if (verifiedRepairs.length) recordRepairSleep(s, verifiedRepairs)
+  if (confirmed && sleeping.rented.sleepCycle && !inUse(id)) await recordRepairSleep(sleeping)
 }
 
 async function leave(s: Machine) {
-  if (holdsRental(s)) return
+  const safe = () => !inUse(s.id) && !hasOpenQuestions(s.id) && !protectedDisk(s.id)
+  if (!sameRental(s) || !safe() || s.rented.why) return
   if (s.rented.state === "awake") await net.leave(s.rented.instance, s.rented.net?.ip)
+  if (!sameRental(s) || !safe()) return
   change(s.id, { on: false }, { state: "leaving" })
+  const leaving = get("server", s.id) as Machine
   agents.revoke(s.id)
   relay.revoke(s.rented.instance)
-  await a37.remove(s.rented.key, s.rented.instance)
-  recordRepairRemoval(s)
-  remove("server", s.id)
+  const persisted = !s.rented.sleepCycle || await confirmRepairWrites(15_000)
+  if (!sameRental(leaving) || !safe()) return
+  const confirmed = await a37.remove(s.rented.key, s.rented.instance)
+  if (!sameRental(leaving) || !safe()) return
+  if (confirmed && persisted && leaving.rented.sleepCycle) await recordRepairRemoval(leaving)
+  if (sameRental(leaving) && safe()) remove("server", s.id)
 }
 
 /**
  * Puts the documents of one key and its list at Agent 37 side by side. `before` are the steps of each lane when the list
  * was asked for: where one runs or ran meanwhile the list is old, and nothing is concluded from it.
  */
-function reconcile(k: a37.KeyId, list: a37.Instance[], before: Map<string, number>) {
+function reconcile(k: a37.KeyId, list: a37.Instance[], before: Map<string, number>, requested: Map<string, Machine>) {
   const quiet = (id: string | undefined) => { const l = lane(id); return !l.busy && l.steps === (before.get(l.id) ?? 0) }
   for (const s of machines()) {
-    if (!quiet(s.rented.project)) continue
+    const previous = requested.get(s.id)
+    if (!previous || !sameRental(previous) || !quiet(s.rented.project)) continue
     // The old key is refused, but the present one of the same workspace shows this very machine: it is the same account.
     if (s.rented.key !== k && s.rented.instance && k === keyNow(s.rented.project).id && account(s.rented.key).bad && list.some(i => i.id === s.rented.instance)) change(s.id, {}, { key: k })
     else if (s.rented.key !== k) continue
@@ -821,9 +866,14 @@ function reconcile(k: a37.KeyId, list: a37.Instance[], before: Map<string, numbe
       agents.drop(s.id)
       change(s.id, { on: false }, { state: "asleep", idle_since: Date.now(), why: "It is kept: it fell asleep before its work was saved." })
     }
+    else if (s.rented.state === "asleep" && s.rented.sleepCycle && !inUse(s.id) &&
+        (found.status === "sleeping" || found.status === "stopped")) {
+      void recordRepairSleep(s)?.catch(() => fail(lane(s.rented.project), new Error("Sleep evidence could not be saved.")))
+    }
     else if (s.rented.state === "asleep" && found.status === "running") {
       agents.drop(s.id)
-      step(lane(s.rented.project), () => a37.sleep(s.rented.key, found.id))
+      change(s.id, {}, { sleepCycle: undefined, sleepProof: undefined })
+      step(lane(s.rented.project), async () => { await a37.sleep(s.rented.key, found.id) })
     }
   }
   for (const i of list) {
@@ -847,10 +897,11 @@ async function look(k: a37.KeyId, now: number) {
   a.looked = now
   try {
     const before = new Map([...lanes].map(([id, l]) => [id, l.busy ? -1 : l.steps]))
+    const requested = new Map(machines().map(s => [s.id, s]))
     const list = await a37.list(k)
     a.bad = false
     a.problem = undefined
-    reconcile(k, list, before)
+    reconcile(k, list, before, requested)
     a.wallet = await a37.billing(k)
     if (now - a.compared > 5 * 60_000) { a.compared = now; await compare(k) }
     for (const l of lanes.values()) if (l.refused) {

@@ -4,6 +4,7 @@
  * Nothing spoken, no proxy key and no proxy address is ever logged or sent to the page.
  */
 import type { Me } from "./auth.ts"
+import { processingLimit, tooLarge } from "./processing-limit.ts"
 import { read as readMedia } from "./media.ts"
 import { seen, unname } from "./member.ts"
 import { hide, looksSecret } from "./secret.ts"
@@ -993,6 +994,11 @@ const isWavBytes = (b: Uint8Array) =>
   && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46
   && b[8] === 0x57 && b[9] === 0x41 && b[10] === 0x56 && b[11] === 0x45
 
+/** Only WAV can be split locally before submitting pieces to the speech proxy. */
+export function canTranscribeWhole(file: { size: number; type: string }) {
+  return !tooLarge(file.size) && (file.size <= PROXY_MAX_BYTES || /^audio\/(?:x-)?wav(?:e)?(?:;|$)/i.test(file.type))
+}
+
 /** The words of audio or video bytes, through the shared proxy gate. */
 export async function transcribeBytes(
   bytes: Uint8Array,
@@ -1000,6 +1006,7 @@ export async function transcribeBytes(
   type: string,
   opts: { me?: Me; project?: string; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<string> {
+  if (tooLarge(bytes.byteLength)) throw new VoiceTooBigError(processingLimit)
   const s = speaking()
   if (!s) throw new Error("No speech service is set up, so the recording stays as sound.")
   if (!/^(audio|video)\//.test(type)) throw new Error("That is no recording.")
@@ -1067,9 +1074,14 @@ export async function transcribeBytes(
 
 /** The words of a stored whole recording (fallback path & POST /media), through the shared proxy gate. */
 export async function transcribe(id: string, opts: { me?: Me; project?: string } = {}): Promise<string> {
+  const doc = get("media", id)
+  if (!doc || !/^(audio|video)\//.test(doc.type)) throw new Error("That is no recording.")
+  if (tooLarge(doc.size)) throw new VoiceTooBigError(processingLimit)
+  if (!canTranscribeWhole(doc)) throw new VoiceTooBigError("Audio files over 25 MB must be transcribed in WAV pieces.")
   if (!speaking()) throw new Error("No speech service is set up, so the recording stays as sound.")
   const got = await readMedia(id)
   if (!got || !/^(audio|video)\//.test(got.doc.type)) throw new Error("That is no recording.")
+  if (tooLarge(got.bytes.length)) throw new VoiceTooBigError(processingLimit)
   return transcribeBytes(got.bytes, got.doc.name, got.doc.type, opts)
 }
 

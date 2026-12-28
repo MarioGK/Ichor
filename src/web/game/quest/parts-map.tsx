@@ -1,6 +1,7 @@
 /** Parts map: parallel stages, blood-vein curves, folded done parts, inline proof details. */
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { isMultiRepo, taskRepo } from "../../../repos.ts"
+import { hide } from "../../../secret.ts"
 import { taskSay } from "../../../status.ts"
 import type { Project, Quest, Role, Task } from "../../../types.ts"
 import { questCiteAttr } from "../../cite.tsx"
@@ -10,6 +11,7 @@ import { Icon } from "../../icons.tsx"
 import { Markdown } from "../../markdown.tsx"
 import { agentHref, changesHref, type PlaceFn, type PlaceScope } from "../../places.ts"
 import { taskModel } from "../../promises.tsx"
+import { injectStyleOnce } from "../../style-once.ts"
 import { ScoutNote } from "../../report-body.tsx"
 import type { TaskChangeCount } from "../../tasks.tsx"
 import { TaskRule } from "../../teach/why.tsx"
@@ -20,6 +22,9 @@ import { repoBrowseUrl, repoCommitUrl } from "../repo-ui.ts"
 import { TaskEvidence, taskEvidence } from "../task-evidence.tsx"
 import type { Tone } from "../types.ts"
 import { RunElapsed } from "./shared.tsx"
+import css from "./parts-map.css" with { type: "text" }
+
+injectStyleOnce("parts-map", css)
 
 type TaskVis = "done" | "running" | "checking" | "waiting" | "stuck" | "stopped"
 
@@ -331,6 +336,13 @@ export const PartsMap = memo(function PartsMap({
                         <span className="gq-node-state" data-task={st}>{ts.word}</span>
                       </span>
                       <span className="gq-node-title">{ts.title}</span>
+                      {!guest && !q.may && t.recoveryHold && (
+                        <span className="gq-node-hold">
+                          <Tag tone="you" size="sm" shape="bolt">
+                            Hold {t.recoveryHold.attempts}/{t.recoveryHold.maxAttempts}
+                          </Tag>
+                        </span>
+                      )}
                       {!guest && !q.may && project && (isMultiRepo(project) || t.repo) && (
                         <span className="gq-node-repo gk-mono">
                           <Icon name="repo" size={11} />
@@ -414,6 +426,34 @@ export const PartsMap = memo(function PartsMap({
             )}
 
             {!guest && <TaskRule t={selectedTask} project={project} />}
+            {!guest && !q.may && selectedTask.recoveryHold && (() => {
+              const hold = selectedTask.recoveryHold
+              const kindLabel = hold.kind === "siblingMerge" ? "Saved sibling work"
+                : hold.kind === "parked" ? "Parked repair"
+                  : hold.kind === "provider" ? "Model provider issue"
+                    : "Repeated launch checks"
+              return (
+                <div className="gq-part-block gq-hold-block">
+                  <span className="gq-kicker">
+                    <Tag tone="you" size="sm" shape="bolt">Recovery hold</Tag>
+                  </span>
+                  <p className="gq-part-result">{hide(hold.reason)}</p>
+                  <dl className="gq-facts">
+                    <div><dt>Hold type</dt><dd>{kindLabel}</dd></div>
+                    <div><dt>Attempts</dt><dd className="gk-num">{hold.attempts}/{hold.maxAttempts}</dd></div>
+                    {hold.zeroStart !== undefined && (
+                      <div><dt>Recorded start</dt><dd>{hold.zeroStart ? "None (zero tries, no pending launch)" : "Recorded"}</dd></div>
+                    )}
+                    {hold.hasReceipt !== undefined && (
+                      <div><dt>Receipt</dt><dd>{hold.hasReceipt ? "Protected receipt preserved" : "Missing receipt"}</dd></div>
+                    )}
+                    {hold.branch && (
+                      <div><dt>Protected branch</dt><dd><code className="gk-mono">{hide(hold.branch)}</code></dd></div>
+                    )}
+                  </dl>
+                </div>
+              )
+            })()}
             {ts.result && <p className="gq-part-result">{ts.result}</p>}
             {ts.waits && <p className="gq-part-warn">{ts.waits}</p>}
             {ts.again && <p className="gq-part-warn">{ts.again}</p>}

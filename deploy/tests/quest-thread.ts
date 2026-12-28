@@ -246,3 +246,42 @@ assert(!all("routine").some(r => r.threads?.some(x => x.thread === missing.item.
 assert.equal(gitProbes, 0)
 assert.deepEqual(unexpected, [])
 console.log("The same thread reopened before repair. Take back held across another pass. Siblings ran concurrently. Missing thread left no fake receipt. No Git probes, folder or branch cleanup.")
+
+// Multi-repo workspace: task running in an additional repository settles via its repo checkout inventory.
+{
+  const mp = save("project", {
+    id: "mp", name: "Multi", url: "https://example.invalid/org/main.git", branch: "main",
+    repos: [{ id: "orch", name: "Orch", url: "https://example.invalid/org/orch.git", branch: "main" }],
+    rule: "any", servers: [], push: "ask",
+    models: { god: "", leader: "", party: "", judge: "", helper: "" },
+  })
+  const mq = save("quest", {
+    id: "mq", n: 1, project: mp.id, title: "Multi", goal: "Ship", state: "working", at: now, round: 1,
+    threads: ["mt1"],
+  } as Kept) as Kept
+  const mBranch = "ichor/q1-1-orch1"
+  const mRow: Row = {
+    threadId: "mt1", title: "[Q1][T1][BUILDER] Multi", branch: mBranch, projectId: "workspace-orch",
+    status: "completed", link: "", createdAt: stamp, updatedAt: stamp, settled: false, activeRunId: null,
+  }
+  rows.push(mRow)
+  save("task", {
+    id: "mq-1", n: 1, quest: mq.id, title: "Multi", brief: "Multi", state: "done", tries: 1, after: [],
+    repo: "orch", run: { ...run("mt1", mBranch), repo: "orch" }, proved: commit, commit,
+  } as KeptTask)
+  const listedIds: string[] = []
+  const origRun = byAgent.run
+  byAgent.run = async (s, script, env, stdin, ms, recheck) => {
+    if (script.includes("thread list")) {
+      listedIds.push(env.ID ?? "")
+      const match = env.ID === "mp--orch" ? [mRow] : []
+      return ok(JSON.stringify(match))
+    }
+    return origRun(s, script, env, stdin, ms, recheck)
+  }
+  await settleFinishedQuestThreads(mq.id)
+  byAgent.run = origRun
+  assert(listedIds.includes("mp--orch"), `expected secondary repo inventory mp--orch, got ${JSON.stringify(listedIds)}`)
+  assert.equal(mRow.settled, true, "secondary repo task thread must settle promptly")
+  console.log("Multi-repo secondary checkout thread settled promptly via mp--orch inventory.")
+}

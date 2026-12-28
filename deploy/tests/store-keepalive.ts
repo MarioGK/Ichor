@@ -90,15 +90,17 @@ async function testKeepaliveSockets(terraFetch: (input: string, init?: RequestIn
     try {
       const ac = new AbortController()
       await terraFetch(`${baseUrl}/get`, { method: "GET", headers: { authorization: "Bearer g" }, signal: ac.signal })
+      await terraFetch(`${baseUrl}/events`, { method: "GET", headers: { accept: "text/event-stream" }, signal: ac.signal })
       await terraFetch(`${baseUrl}/head`, { method: "HEAD" })
       for (const m of ["POST", "PUT", "PATCH", "DELETE"]) {
         await terraFetch(`${baseUrl}/${m.toLowerCase()}`, { method: m, headers: { authorization: `Bearer ${m}` }, signal: ac.signal })
       }
-      assert.equal(captured[0]!.keepalive, undefined, "GET should not force keepalive: false")
+      assert.equal(captured[0]!.keepalive, false, "non-SSE GET must set keepalive: false")
       assert.equal(captured[0]!.auth, "Bearer g")
       assert.equal(captured[0]!.signal, ac.signal)
-      assert.equal(captured[1]!.keepalive, undefined, "HEAD should not force keepalive: false")
-      for (let i = 2; i < 6; i++) {
+      assert.equal(captured[1]!.keepalive, undefined, "SSE GET must not force keepalive: false")
+      assert.equal(captured[2]!.keepalive, undefined, "HEAD should not force keepalive: false")
+      for (let i = 3; i < 7; i++) {
         assert.equal(captured[i]!.keepalive, false, `${captured[i]!.method} must set keepalive: false`)
         assert.equal(captured[i]!.auth, `Bearer ${captured[i]!.method}`)
         assert.equal(captured[i]!.signal, ac.signal)
@@ -124,7 +126,7 @@ async function testKeepaliveSockets(terraFetch: (input: string, init?: RequestIn
     assert.equal(req3!.method, "POST")
     assert.ok(req3!.path.endsWith("/transactions"))
     assert.equal(req3!.auth, "Bearer test-key")
-    assert.equal(req2!.conn, req1!.conn, "GET requests reuse the pooled keep-alive socket")
+    assert.notEqual(req2!.conn, req1!.conn, "non-SSE GET requests must not reuse stale pooled sockets")
     assert.notEqual(req3!.conn, req2!.conn, "POST /transactions must open a new TCP socket (keepalive: false)")
 
     // Verify (b): single ECONNRESET on terraStorage.read() GET retries cleanly with no error
@@ -179,19 +181,31 @@ async function testKeepaliveSockets(terraFetch: (input: string, init?: RequestIn
 
 // --- (b)+(c) Real store.ts + loopback HTTP proxy + fakeTs: pre-write GET retry + seeded updatedAt skips pre-write GET ---
 async function testSeededVersionsAndResetNoLog() {
-  const requests: { method: string; path: string; expectedUpdatedAt: string | null }[] = []
+  const requests: { method: string; path: string; expectedUpdatedAt: string | null; status?: number }[] = []
   let failNextGet = false
+  let delayPrivateQuery = true
   const ts = fakeTs({})
-  // Seed one public room and one private_kv row before opening the store
+  // Seed one public room, one private_kv row, and an active owner-waiting quest + pre-existing owner_reports row (mirrors live Q124)
   ts.seed("room", { id: "seeded-pub", name: "before", members: [], gods: [], rev: 100 })
   ts.seedPrivate("ns", "seeded-priv", { name: "before" })
+  ts.seed("project", { id: "p-req", name: "Requester", url: "https://example.invalid/req", branch: "main", rule: "any" })
+  ts.seed("project", { id: "p-work", name: "Target", url: "https://example.invalid/work", branch: "main", rule: "any" })
+  ts.seed("quest", {
+    id: "q-owner-wait", project: "p-work", n: 124, state: "working", title: "Owner wait", goal: "Goal",
+    round: 1, at: Date.now() - 60_000, by: "p-req",
+    wait: { n: 1, key: "owner:other", cause: "owner", at: Date.now() - 30_000 },
+  })
+  ts.seedPrivate("owner_reports", "q-owner-wait", { reason: "other", episode: "existing-ep-124" })
 
   const proxy = createHttpServer(async (req: IncomingMessage, res: ServerResponse) => {
     const method = req.method ?? "GET"
     const rawUrl = req.url ?? "/"
     const url = new URL(rawUrl, "http://127.0.0.1")
     const path = url.pathname
-    requests.push({ method, path, expectedUpdatedAt: url.searchParams.get("expectedUpdatedAt") })
+    const entry: { method: string; path: string; expectedUpdatedAt: string | null; status?: number } = {
+      method, path, expectedUpdatedAt: url.searchParams.get("expectedUpdatedAt"),
+    }
+    requests.push(entry)
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(chunk as Buffer)
     const body = chunks.length ? Buffer.concat(chunks) : undefined
@@ -202,10 +216,15 @@ async function testSeededVersionsAndResetNoLog() {
       req.socket?.destroy()
       return
     }
+    if (delayPrivateQuery && method === "POST" && path.includes("/private_kv/query")) {
+      delayPrivateQuery = false
+      await Bun.sleep(100)
+    }
     const upstream = await fetch(ts.env.TS_URL + rawUrl, {
       method, body, redirect: "error",
       headers: { "content-type": "application/json", authorization: "Bearer " + ts.env.TS_KEY },
     })
+    entry.status = upstream.status
     const type = upstream.headers.get("content-type") ?? "application/json"
     if (type.startsWith("text/event-stream")) {
       res.writeHead(200, { "content-type": type })
@@ -232,9 +251,25 @@ async function testSeededVersionsAndResetNoLog() {
   const origError = console.error
   console.error = (...args) => { errors.push(args.join(" ")) }
   try {
+    // Import quests.ts BEFORE openStore() so the top-level reportQuest listener is active during startup.
+    await import("../../src/quests.ts")
     const store = await import("../../src/store.ts")
-    const { privateTable } = await import("../../src/private-store.ts")
+    const { privateTable, privateWritesPending } = await import("../../src/private-store.ts")
     await store.openStore()
+    await store.settled()
+
+    assert.equal(store.state.ok, true, "store must remain healthy after openStore() with pre-existing owner_reports")
+    assert.equal(privateWritesPending(), false, "private write queue must have zero stuck writes after openStore()")
+    assert.deepEqual(
+      requests.filter(r => r.status === 409),
+      [],
+      "openStore() must not trigger HTTP 409 on pre-existing private_kv rows",
+    )
+    assert.equal(
+      privateTable<{ reason: string; episode: string }>("owner_reports").get("q-owner-wait")?.episode,
+      "existing-ep-124",
+      "existing owner_reports episode must be preserved across restart",
+    )
 
     // Also test direct terraFetch via module export
     await testKeepaliveSockets(store.terraFetch)

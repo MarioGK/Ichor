@@ -1,4 +1,5 @@
 import { clip, failedProof, hasEvidence, provenCount, provenRows } from "../../../proven.ts"
+import { isRecoveryReviewWait, recoveryTaskNumber } from "../../../recovery-hold.ts"
 import { hide } from "../../../secret.ts"
 import { inferStuckCause, lookOnly, say, shownQuestions, type Status } from "../../../status.ts"
 import type { Quest, Task } from "../../../types.ts"
@@ -149,7 +150,15 @@ export function questSummary({ q, tasks, glance, status, guest, connected }: Inp
       blocker = question.kind === "approval" ? "Permission needed." : "A question needs an answer."
       next = restricted ? "Waiting for the owner." : "Open the question and answer it."
     } else if (s.needs || waiting || q.wait || (!q.anyway && q.behind?.length) || view?.you) {
-      blocker = read(view?.you?.text) || read(view?.why) || (s.group === "wait" || s.needs ? read(s.now) : "") || read(q.why) || "Waiting to continue."
+      const recoveryHold = !restricted && (isRecoveryReviewWait(q.why) || isRecoveryReviewWait(s.now))
+      if (recoveryHold && s.needs) {
+        const taskN = recoveryTaskNumber(q.why) ?? recoveryTaskNumber(s.now)
+        blocker = read(s.now) || read(view?.you?.text) || (taskN
+          ? `Task ${taskN} used all automatic recovery attempts.`
+          : "Automatic recovery stopped.")
+      } else {
+        blocker = read(view?.you?.text) || read(view?.why) || (s.group === "wait" || s.needs ? read(s.now) : "") || read(q.why) || "Waiting to continue."
+      }
       if (s.needs || q.wait?.owner || view?.you) {
         next = restricted ? "Waiting for the owner." : (s.needs && read(s.you)) || "Review the decision."
       } else next = "Work continues when the wait ends."

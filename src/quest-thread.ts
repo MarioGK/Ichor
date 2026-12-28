@@ -1,6 +1,7 @@
 /** Open quests only release a thread. The checkout remains available for repairs. */
 import { readQuestInventory } from "./quest-thread-inventory.ts"
 import { questSnapshot } from "./quest-thread-snapshot.ts"
+import { repoTarget } from "./repos.ts"
 import { hide } from "./secret.ts"
 import { automationPaused, get, manualOnly } from "./store.ts"
 import * as t3 from "./t3.ts"
@@ -15,8 +16,8 @@ function enabled() {
   return !automationPaused && !manualOnly && get("schedule", "threads")?.on
 }
 
-async function inspect(s: Server, p: Project, id: string, branch: string, listed?: t3.Listed[]) {
-  const rows = listed ?? await readQuestInventory(s, p, "fresh")
+async function inspect(s: Server, p: Project, id: string, branch: string, listed?: t3.Listed[], repo?: string) {
+  const rows = listed ?? await readQuestInventory(s, p, "fresh", repo)
   if (!rows) return
   const byId = new Map<string, t3.Listed>()
   let workspace: string | undefined
@@ -59,7 +60,7 @@ async function release(questId: string, id: string, initial: StoreThreads, snaps
   }
   await withQuestThread(s.id, id, async () => {
     if (!current(snapshotNow())) return
-    const before = await inspect(s, p, id, proof.branch, listed)
+    const before = await inspect(s, p, id, proof.branch, listed, proof.repo ?? claim.repo)
     if (!before) return
     const valid = (view: NonNullable<typeof before>) => {
       const snapshot = snapshotNow()
@@ -83,7 +84,7 @@ export async function settleFinishedQuestThreads(questId: string, snapshotNow = 
   const initial = snapshotNow()
   // Group by physical host so sibling threads share one preliminary inventory
   // per server before settling concurrently.
-  const hosts = new Map<string, { id: string; server: Server }[]>()
+  const hosts = new Map<string, { id: string; server: Server; repo?: string }[]>()
   for (const [id, proof] of initial.completions) {
     const claim = initial.claims.get(id)
     if (claim?.quest !== questId || claim.project !== p.id || !claim.server || claim.branch !== proof.branch ||
@@ -92,22 +93,24 @@ export async function settleFinishedQuestThreads(questId: string, snapshotNow = 
     if (!server?.on || server.rented) continue
     const key = server.ssh ?? "@local"
     const members = hosts.get(key) ?? []
-    members.push({ id, server })
+    members.push({ id, server, repo: proof.repo ?? claim.repo })
     hosts.set(key, members)
   }
   await poolLimit([...hosts.values()], 4, async members => {
     const inventories = new Map<string, t3.Listed[] | undefined>()
-    for (const { server } of members) {
+    for (const { server, repo } of members) {
       if (!enabled()) return
-      if (!inventories.has(server.id)) {
-        try { inventories.set(server.id, await readQuestInventory(server, p, "initial")) }
-        catch { inventories.set(server.id, undefined) }
+      const invKey = `${server.id}\0${repo ? repoTarget(p, repo).id : p.id}`
+      if (!inventories.has(invKey)) {
+        try { inventories.set(invKey, await readQuestInventory(server, p, "initial", repo)) }
+        catch { inventories.set(invKey, undefined) }
       }
     }
-    await poolLimit(members, 4, async ({ id, server }) => {
+    await poolLimit(members, 4, async ({ id, server, repo }) => {
       try {
         if (!enabled()) return
-        const listed = inventories.get(server.id)
+        const invKey = `${server.id}\0${repo ? repoTarget(p, repo).id : p.id}`
+        const listed = inventories.get(invKey)
         if (!listed?.some(row => row?.threadId === id && !row.settled)) return
         await release(questId, id, initial, snapshotNow, p, server, listed)
       } catch (e) { console.warn("Could not verify finished quest thread", questId, server.id, id, hide(String(e)).slice(0, 200)) }

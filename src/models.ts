@@ -265,12 +265,15 @@ export function pick(p: Project, tier: Tier, x: { small?: boolean; routineFlash?
 /** Same selection for a preview, without pruning limits or touching capacity state. */
 export function selectModel(p: Project, tier: Tier, x: NonNullable<Parameters<typeof pick>[2]>,
   limit: (model: string) => number | undefined, capacity: (model: string) => number | undefined): { model: string } | Wait {
-  const list = allowedFor(p, tier).filter(m => !deepSeek(m) || (tier === "judge" && isFlash(m)))
+  const configured = tier === "party" && p.partyOrder === "configured"
+  const list = allowedFor(p, tier).filter(m => !deepSeek(m) || ((configured || tier === "judge") && isFlash(m)))
   const first = p.models[tier]
   const own = x.own?.[tier]?.trim() || undefined
-  const want = own ?? allow(p, tier, x.wanted) ?? first
+  const want = own ?? (configured ? first : allow(p, tier, x.wanted) ?? first)
   if (!want) return { wait: `No model is chosen for the ${tierWord(tier)}. Choose one in the settings of the workspace.`, owner: true, cause: "owner" }
   if (!modelRouteAllowed(want)) return { wait: `Choose an available OpenCode model for the ${tierWord(tier)}.`, owner: true, cause: "owner" }
+  if (configured && !list.includes(want))
+    return { wait: `Choose an authorized Party account, model and effort instead of ${want}.`, owner: true, cause: "owner" }
   const routineFlash = x.routineFlash && isFlash(want) && allow(p, tier, want) === want
   if (deepSeek(want) && !isFlash(want) && !(tier === "party" && (x.small === true || routineFlash)))
     return { wait: `Choose another model for the ${tierWord(tier)}. DeepSeek needs a small everyday quest or eligible routine work on an allowed Flash route.`, cause: "owner", owner: true }
@@ -282,26 +285,30 @@ export function selectModel(p: Project, tier: Tier, x: NonNullable<Parameters<ty
   const other = (m: string) => free(m) && !avoided.has(modelKey(m))
   // Only a provider quota or overload can displace the selected model.
   if (!until(want)) {
+    if (configured && !permitted(want))
+      return { wait: "Check the selected Party account and effort on an approved server.", owner: true, cause: "owner" }
     if (tier === "party" && deepSeek(want) && x.eligible && !x.eligible(want))
       return { wait: "The selected DeepSeek model needs a current listing on an approved server.", owner: true, cause: "owner" }
     return { model: want }
   }
   const busy: Wait = { owner: false, cause: "room", wait: `The ${tierWord(tier)} is waiting for model capacity. I will retry shortly.` }
   // The models that the owner's rules give for this kind of work, which come before the rest.
-  const fit = (x.fit ?? []).filter(m => list.includes(m))
-  const alternate = allow(p, tier, x.instead?.[tier])
+  const fit = (configured ? [] : x.fit ?? []).filter(m => list.includes(m))
+  const alternate = configured ? x.instead?.party : allow(p, tier, x.instead?.[tier])
   const chosen = alternate && list.includes(alternate) ? alternate : undefined
   // The next fitting one takes over by itself; an explicit "ask" still asks, and so does the owner's own choice.
   const byRule = p.fallback === undefined && !own && fit.length > 0 && list.some(free)
   if (p.fallback === "auto" || byRule) {
     const order = own ? list : [...(byRule && chosen ? [chosen] : []), ...fit, ...list]
-    const found = (own ? undefined : order.find(other)) ?? order.find(free)
+    const found = configured ? list.find(m => !until(m)) : (own ? undefined : order.find(other)) ?? order.find(free)
+    if (found && configured && !permitted(found))
+      return { wait: "Check the next Party account and effort on an approved server.", owner: true, cause: "owner" }
     if (found) return { model: found }
     // A sole explicit primary is a restriction. Alternate effort levels are attempts
     // to provide a fallback, but share its quota. Never borrow a reviewer.
     const alternatives = p.allowed?.[tier] ?? []
     const effortOnly = first && alternatives.some(m => m !== first) && alternatives.every(m => modelKey(m) === modelKey(first))
-    const pool = tier !== "judge" && (!alternatives.length || effortOnly)
+    const pool = !configured && tier !== "judge" && (!alternatives.length || effortOnly)
       ? (["leader", "judge", "god", "party"] as const).map(t => p.models[t]).filter((m): m is string => !!m && modelRouteAllowed(m) && !deepSeek(m) && !list.includes(m))
       : []
     const borrowed = pool.find(free)

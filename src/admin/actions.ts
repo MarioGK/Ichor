@@ -3,12 +3,13 @@ import { entries } from "../capabilities/actions.ts"
 import type { Change, Context } from "../capabilities/types.ts"
 import { authorized, context } from "../capabilities/access.ts"
 import { decisionActor } from "../engine/decision-actor.ts"
-import { tasksOf, type Kept } from "../engine/kept.ts"
+import { tasksOf, type Kept, type KeptTask } from "../engine/kept.ts"
 import { retryVoiceFirst } from "../engine/retry-preview.ts"
 import { retryVoice } from "../engine/voice-hold.ts"
 import { allow } from "../models.ts"
 import { orders } from "../orders/quest.ts"
 import { questConfirmation } from "../quest-confirmation.ts"
+import { hasOwnerRecoveryHold } from "../quests.ts"
 import { view } from "../shared.ts"
 import { all, confirmWrite, documentRevision, get } from "../store.ts"
 import type { Writer } from "./contracts.ts"
@@ -58,7 +59,7 @@ async function applyMove(c: Context, move: Move, change: Change, guard: () => vo
     if (!actor) throw new Error("Reopen this quest.")
     await retryVoice(q, { actor, action: move }, verifyAuthority)
   } else {
-    orders.quest({ id: q.id, what: move, confirmation: reviewed, ...(model && { text: model }) }, c.me)
+    await orders.quest({ id: q.id, what: move, confirmation: reviewed, ...(model && { text: model }) }, c.me)
   }
 
   // A decision must be new, attributed to this actor and accompanied by the
@@ -109,7 +110,7 @@ function observed(c: Context, move: Move, x: Change) {
       model === allow(p, role as keyof typeof p.models, x.value) ? [label(role)] : []) : [],
     accepted: decision?.decision?.action === move && decision.decision.actor.id === c.me.id,
   }
-  const retry = move === "again" && (q.state === "stuck" || q.state === "stopped") && !q.undo
+  const retry = move === "again" && ((q.state === "stuck" || q.state === "stopped") || (c.me.owner && hasOwnerRecoveryHold(q, tasksOf(q) as KeptTask[]))) && !q.undo
     ? confirmation(c, move) : undefined
   // Changing priority can replace a different mark. Bind that selection too.
   const priority = move === "first" && all("quest").filter(o => c.me.owner ? o.first || o.firstFor :

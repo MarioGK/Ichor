@@ -31,9 +31,10 @@ export type Storage = {
   read(row: Write): Promise<{ value: Remote } | { error: Failure }>
   send(rows: Write[], guard?: string | null): Promise<Failure | undefined>
 }
-const readRequest = { timeoutMs: 3000, maxAttempts: 1 }
-const writeRequest = { timeoutMs: 6000, maxAttempts: 1 }
+const readRequest = { timeoutMs: 5000, maxAttempts: 1 }
+const writeRequest = { timeoutMs: 10_000, maxAttempts: 1 }
 export const freshRead = { ...readRequest, cache: "no-store", headers: {} } as const
+const freshReadClose = { ...readRequest, cache: "no-store", headers: { connection: "close" } } as const
 export const missing = (e: SdkError) => e.status === 404 && (e.code === "not_found" || e.code === "document_not_found")
 const unknown: Failure = { kind: "network", status: null, outcomeUnknown: true }
 const conflict: Failure = { kind: "http", status: 412 }
@@ -92,7 +93,8 @@ export function terraStorage(db: DatabaseClient): Storage {
       let r = await db.collection(row.collection).get(row.id, freshRead)
       if (!r.ok && failureClass(r.error) === "network_reset") {
         await Bun.sleep(30)
-        r = await db.collection(row.collection).get(row.id, freshRead)
+        // Force a fresh socket on retry so a second stale pooled connection cannot cascade ECONNRESET.
+        r = await db.collection(row.collection).get(row.id, freshReadClose)
       }
       if (!r.ok) return missing(r.error) ? { value: null } : { error: r.error }
       if (r.data.id !== row.id || !r.data.updatedAt || !r.data.data) return { error: unknown }

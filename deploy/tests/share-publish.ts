@@ -1,6 +1,7 @@
 // Run the actual fetch and activation handlers with controllable Cache Storage.
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
+import { ATTACHMENT_MAX_BYTES as limit } from "../../src/limits.ts"
 
 const source = readFileSync(new URL("../../src/web/sw.js", import.meta.url), "utf8")
 const origin = "https://ichor.example"
@@ -41,12 +42,14 @@ function worker(beforePut: (key: string, body: string) => Promise<void> = async 
     assert(claimed)
   }
 
-  function post(title: string, files: File[] = [], fields: Record<string, string> = {}) {
+  function post(title: string, files: File[] = [], fields: Record<string, string> = {}, signal?: AbortSignal) {
     const values: Record<string, string> = { ...fields, title }
     const request = {
       url: origin + "/share",
       method: "POST",
+      signal,
       async formData() {
+        if (fields.broken === "quota") throw new DOMException("denied", "QuotaExceededError")
         if (fields.broken) throw new Error("invalid multipart")
         return {
           get: (key: string) => values[key] ?? null,
@@ -87,7 +90,7 @@ async function overlap(fail: boolean) {
     if (key !== metaKey || JSON.parse(body).title !== "first") return
     paused.resolve()
     await resume.promise
-    if (fail) throw new Error("metadata refused")
+    if (fail) throw new Error("storage access denied")
   })
   let redirected = false
   const first = h.post("first", [file("one")]).then(location => {
@@ -143,6 +146,7 @@ await overlap(true)
   assert(!h.stores.has("old-app"))
   assert.equal(await h.post(" ", [new File([], "empty")]), "/")
   assert.equal(await h.post("", [], { broken: "yes" }), "/?share_err=form")
+  assert.equal(await h.post("", [], { broken: "quota" }), "/?share_err=full")
   assert.equal(h.stores.size, 3)
   assert.equal(h.stores.get("ichor-share"), legacy)
   assert.equal(h.stores.get(fresh), unfinished)
@@ -175,18 +179,66 @@ await overlap(true)
 
 {
   const h = worker()
-  // Advertise boundary sizes without allocating two 50 MB buffers.
-  const limit = 50 * 1024 * 1024
+  // Only the size is simulated. The worker still receives and stores real File bodies.
+  const below = Object.defineProperty(file("below"), "size", { value: limit - 1 })
   const exact = Object.defineProperty(file("exact"), "size", { value: limit })
   const large = Object.defineProperty(file("large"), "size", { value: limit + 1 })
-  const rest = Array.from({ length: 10 }, (_, i) => file(String(i)))
-  const { meta } = h.published(await h.post("", [large, exact, ...rest]))
-  assert.equal(meta.files.length, 10)
-  assert.equal(meta.files[0].size, limit)
+  const rest = Array.from({ length: 9 }, (_, i) => file(String(i)))
+  const { meta, entries } = h.published(await h.post("title", [large, below, exact, ...rest], { text: "draft", url: origin }))
+  assert.equal(meta.title, "title")
+  assert.equal(meta.text, "draft")
+  assert.equal(meta.url, origin)
+  const accepted = [below, exact, ...rest.slice(0, 8)]
+  assert.deepEqual(meta.files, accepted.map(({ name, type, size }, i) => ({ key: `/__share/file/${i}`, name, type, size })))
+  assert.deepEqual([...entries.values()].slice(0, -1), ["below", "exact", "0", "1", "2", "3", "4", "5", "6", "7"])
   assert.deepEqual(meta.skipped, [
-    { name: "large.txt", why: "over 50 MB" },
-    { name: "9.txt", why: "over the 10-file limit" },
+    { name: "large.txt", why: "over 500 MB" },
+    { name: "8.txt", why: "over the 10-file limit" },
   ])
 }
 
-console.log("Share publication passed: overlapping writes, scoped failures, activation, expiry, empty forms, partial quota and file limits.")
+{
+  const h = worker(async key => {
+    if (key !== metaKey) throw new DOMException("denied", "QuotaExceededError")
+  })
+  const { meta } = h.published(await h.post("", [file("lost")], { text: "keep this" }))
+  assert.equal(meta.text, "keep this")
+  assert.equal(meta.error, "full")
+  assert.deepEqual(meta.files, [])
+  assert.deepEqual(meta.skipped, [{ name: "lost.txt", why: "no room in browser storage" }])
+}
+
+{
+  const controller = new AbortController()
+  const h = worker(async key => {
+    if (key === metaKey) controller.abort()
+  })
+  assert.equal(await h.post("cancelled", [file("first")], {}, controller.signal), "/?share_err=store")
+  assert.equal(h.stores.size, 0)
+}
+
+for (const abortRequest of [true, false]) {
+  const controller = new AbortController()
+  const paused = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const h = worker(async key => {
+    if (key !== "/__share/file/1") return
+    paused.resolve()
+    await resume.promise
+    if (abortRequest) controller.abort()
+    else throw new DOMException("interrupted", "AbortError")
+  })
+  const interrupted = h.post("interrupted", [file("first"), file("last")], {}, controller.signal)
+  await Promise.race([paused.promise, interrupted.then(() => assert.fail("redirected before last file"))])
+  const pending = [...h.stores.values()][0]!
+  assert.equal(pending.get(fileKey), "first")
+  assert(!pending.has(metaKey))
+  const other = await h.post("other", [file("safe")])
+  resume.resolve()
+  assert.equal(await interrupted, "/?share_err=store")
+  assert(!pending.has(metaKey), "interrupted share published a manifest")
+  assert.equal(h.stores.size, 1)
+  assert.equal(h.published(other).entries.get(fileKey), "safe")
+}
+
+console.log("Share publication passed: overlapping writes, interruption, activation, expiry, form errors, quota and 500 MB boundaries.")

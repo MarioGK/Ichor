@@ -12,6 +12,7 @@ import {
   saveQuestAgents,
   turnsOfProject,
 } from "./records.ts"
+import { agentOverview } from "./overview.ts"
 import { readFullThread, readFullThreadTree } from "./full-thread.ts"
 import { readTranscriptFile, writeTranscriptFile } from "./storage.ts"
 import { buildTranscript, splitParts, trimMessageText } from "./transcript.ts"
@@ -386,6 +387,7 @@ function decodeSegment(raw: string): string | undefined {
 export async function agentsRoute(r: Request, url: URL, me: Me): Promise<Response> {
   if (r.method !== "GET") return missingRes()
   if (!me.owner) return missingRes()
+  if (url.pathname === "/agents/overview/current") return jsonRes(agentOverview(me))
 
   const parts = url.pathname.split("/").slice(1) // ["agents", kind, id, sub?]
   if (parts[0] !== "agents" || parts.length < 3 || parts.length > 4) return missingRes()

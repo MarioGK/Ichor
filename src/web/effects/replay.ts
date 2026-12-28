@@ -23,8 +23,9 @@ export function createReplay(
   function append(detail: MomentDetail, missed: boolean) {
     // A live transition can supersede an unstarted result. Subsequent live
     // occurrences keep their own places, even with identical wording.
-    const slot = detail.questId && (missed || destinationMoment(detail))
-      ? queue.find(row => row.missed && row.detail.questId === detail.questId) : undefined
+    const slot = detail.questId
+      ? queue.find(row => row.missed && row.detail.questId === detail.questId &&
+          (missed || destinationMoment(detail) || (row.detail.reaction === "arrival" && detail.reaction))) : undefined
     if (slot) {
       slot.detail = latestResult(slot.detail, detail)
       slot.missed = missed

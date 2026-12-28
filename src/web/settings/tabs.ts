@@ -27,11 +27,11 @@ export const tabs: readonly Tab[] = [
   teach,
   alerts,
   servers,
+  folder,
   look,
   voice,
   rent,
   github,
-  folder,
   about,
   archived,
   // A God
@@ -49,6 +49,6 @@ export const tabs: readonly Tab[] = [
 
 /** Controls that commonly affect work or need an easy way back. All tabs stay searchable. */
 export const primarySettings = {
-  ichor: new Set(["you", "teach", "notifications", "servers"]),
+  ichor: new Set(["you", "teach", "notifications", "servers", "folder"]),
   god: new Set(["general", "models", "teach", "live", "people", "servers"]),
 }

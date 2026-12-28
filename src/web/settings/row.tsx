@@ -1,6 +1,8 @@
 /** The rows of the settings. Each shows its name, what it does, its value, a "?", and says at its own place whether a change was kept. */
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react"
 import type { Project } from "../../types.ts"
+import { cancelControlMotion } from "../effects/control-motion.ts"
+import { reportKeeperResult, type KeeperState } from "../effects/control-state.ts"
 import { Button, Plate, Tip } from "../game/kit.tsx"
 import { ArtIcon } from "../game/world.tsx"
 import { useMe } from "../live.ts"
@@ -29,11 +31,23 @@ type RowProps = { s: Named; id?: string; k?: Keeper<any>; usual?: { value: unkno
 function Row({ s, id, k, usual, put, side, children, below, p, role }: RowProps) {
   const storeRole = useRole()
   const seen = may(s.who, role ?? storeRole, p)
+  const rowRef = useRef<HTMLDivElement>(null)
   const now = k?.now, lone = !now?.before && (now?.state === "still" || now?.state === "others")
+  const prevState = useRef<KeeperState | undefined>(now?.state)
+  useEffect(() => {
+    const next = now?.state
+    if (prevState.current !== next) {
+      reportKeeperResult(rowRef.current, next, prevState.current)
+      prevState.current = next
+    }
+  }, [now?.state])
+  useEffect(() => () => {
+    if (rowRef.current) cancelControlMotion(rowRef.current)
+  }, [])
   const said = now?.state === "saving" ? "Saving…" : now?.state === "saved" ? "Saved" : now?.state === "here" ? "Saved on this device"
     : now?.state === "lost" ? "Kept only until you close this page" : now?.state === "others" ? "Changed by somebody else" : ""
   if (!seen) return null
-  return <div className="st-row" data-setting={s.id} data-state={now?.state}>
+  return <div ref={rowRef} className="st-row" data-setting={s.id} data-state={now?.state}>
     <div className="st-head">
       {id ? <label htmlFor={id} id={`${id}-n`}>{s.name}</label> : <h3>{s.name}</h3>}
       <Help s={s} usual={usual?.label} />
