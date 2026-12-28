@@ -17,6 +17,7 @@ import {
   RATE_LIMIT,
   VIEW_COMMIT_RE,
   VIEW_OPEN_RE,
+  VIEW_REPO_RE,
   VIEW_TASK_RE,
   type ChangeViewOption,
   type ChangesSummary,
@@ -96,17 +97,28 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
   // --- 1. GET /changes/<questId>/views ---
   if (second === "views" && third === undefined) {
     const cat = await resolveCatalog(p, q, tasks)
-    const views: ChangeViewOption[] = [
-      { id: "quest", title: "Whole quest", ...(cat.quest.note ? { note: cat.quest.note } : {}) },
-    ]
+    const repoEntries = cat.repos ? [...cat.repos.values()] : []
+    const views: ChangeViewOption[] = repoEntries.length > 1
+      ? [
+        { id: "quest", title: `Whole quest (${repoEntries[0]!.repo.name})`, ...(cat.quest.note ? { note: cat.quest.note } : {}) },
+        ...repoEntries.slice(1).map(({ repo, sides }) => ({
+          id: `repo-${repo.id}`,
+          title: `Repository: ${repo.name}`,
+          ...(sides.note ? { note: sides.note } : {}),
+        })),
+      ]
+      : [
+        { id: "quest", title: repoEntries.length === 1 && !repoEntries[0]!.repo.primary ? `Whole quest (${repoEntries[0]!.repo.name})` : "Whole quest", ...(cat.quest.note ? { note: cat.quest.note } : {}) },
+      ]
     for (const t of tasks) {
       const taskTitle = hide(t.title).replace(/[\x00-\x1f\x7f]/g, " ").trim()
+      const repoLabel = t.repo ? ` [${t.repo}]` : ""
       if (isRunningBuilder(q, t)) {
-        views.push({ id: `open-${t.n}`, title: `Task ${t.n}: ${taskTitle} (not committed yet)` })
+        views.push({ id: `open-${t.n}`, title: `Task ${t.n}${repoLabel}: ${taskTitle} (not committed yet)` })
       }
       const resolved = cat.tasks.get(t.n)
       if (t.commit || t.run?.branch || resolved?.head) {
-        views.push({ id: `task-${t.n}`, title: `Task ${t.n}: ${taskTitle}` })
+        views.push({ id: `task-${t.n}`, title: `Task ${t.n}${repoLabel}: ${taskTitle}` })
       }
     }
     const body: ChangesViews = { views, commits: cat.commits }
@@ -118,7 +130,8 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
   const taskMatch = VIEW_TASK_RE.exec(view)
   const openMatch = VIEW_OPEN_RE.exec(view)
   const commitMatch = VIEW_COMMIT_RE.exec(view)
-  if (view !== "quest" && !taskMatch && !openMatch && !commitMatch) return notFound()
+  const repoMatch = VIEW_REPO_RE.exec(view)
+  if (view !== "quest" && !taskMatch && !openMatch && !commitMatch && !repoMatch) return notFound()
 
   // --- 2. GET /changes/<questId>/<view> ---
   if (third === undefined) {
@@ -152,9 +165,35 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
         }
         return jsonRes(empty)
       }
-      const spec: GitMark = { k: "g", b: cat.quest.base, ...(cat.quest.mergeOther ? { m: cat.quest.mergeOther } : {}), h: cat.quest.head }
+      const spec: GitMark = { k: "g", b: cat.quest.base, ...(cat.quest.mergeOther ? { m: cat.quest.mergeOther } : {}), h: cat.quest.head, ...(cat.questRepo ? { r: cat.questRepo } : {}) }
       const mark = signMark(q.id, view, spec)
       const res = await loadGitSummary(p, q.id, view, title, mark, spec, cat.quest.note)
+      if ("err" in res) return wrong(503, res.err)
+      return jsonRes(res.summary)
+    }
+
+    if (repoMatch) {
+      const repoId = repoMatch[1]!
+      const found = cat.repos?.get(repoId)
+      if (!found) return notFound()
+      const title = `Quest ${q.n} · ${found.repo.name}`
+      if (!found.sides.base || !found.sides.head) {
+        const mark = signMark(q.id, view, { k: "e" })
+        const empty: ChangesSummary = {
+          view,
+          title,
+          mark,
+          note: found.sides.note ?? "No changes yet.",
+          files: [],
+          total: 0,
+          added: 0,
+          removed: 0,
+        }
+        return jsonRes(empty)
+      }
+      const spec: GitMark = { k: "g", b: found.sides.base, ...(found.sides.mergeOther ? { m: found.sides.mergeOther } : {}), h: found.sides.head, ...(found.repo.primary ? {} : { r: found.repo.id }) }
+      const mark = signMark(q.id, view, spec)
+      const res = await loadGitSummary(p, q.id, view, title, mark, spec, found.sides.note)
       if ("err" in res) return wrong(503, res.err)
       return jsonRes(res.summary)
     }
@@ -179,7 +218,8 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
         }
         return jsonRes(empty)
       }
-      const spec: GitMark = { k: "g", b: sides.base, ...(sides.mergeOther ? { m: sides.mergeOther } : {}), h: sides.head }
+      const taskRepoId = cat.taskRepos?.get(n) ?? t.repo
+      const spec: GitMark = { k: "g", b: sides.base, ...(sides.mergeOther ? { m: sides.mergeOther } : {}), h: sides.head, ...(taskRepoId ? { r: taskRepoId } : {}) }
       const mark = signMark(q.id, view, spec)
       const res = await loadGitSummary(p, q.id, view, title, mark, spec)
       if ("err" in res) return wrong(503, res.err)
@@ -196,12 +236,12 @@ export async function changesRoute(r: Request, url: URL, me: Me | undefined): Pr
         p,
         `git rev-parse -q --verify "\${SHA}^1" 2>/dev/null || echo "$EMPTY_TREE"`,
         { SHA: commit.sha, EMPTY_TREE },
-        { need: [commit.sha] },
+        { need: [commit.sha], ...(commit.repo ? { repo: commit.repo } : {}) },
       )
       if (!parentRes.ok || !parentRes.ready) return wrong(503, parentRes.err || "Could not read commit parent.")
       const parent = parentRes.out.trim()
       if (!isValidRev(parent)) return wrong(503, "Could not resolve commit parent.")
-      const spec: GitMark = { k: "g", b: parent, h: commit.sha }
+      const spec: GitMark = { k: "g", b: parent, h: commit.sha, ...(commit.repo ? { r: commit.repo } : {}) }
       const mark = signMark(q.id, view, spec)
       const title = commit.title || commit.sha.slice(0, 9)
       const res = await loadGitSummary(p, q.id, view, title, mark, spec)

@@ -19,6 +19,7 @@ import { clockMayReplace, stepIsHeld } from "../stuck.ts"
 import * as t3 from "../t3.ts"
 import type { Project, Quest, QuestState } from "../types.ts"
 import { isLeftover, LEFT, makesNone } from "../leftovers.ts"
+import { isMultiRepo, scopedFile, taskRepo } from "../repos.ts"
 import { buildsOnNumbers } from "../first.ts"
 import { reviewDecision, reviewPlanProblem, scoutsOnly } from "../review-only.ts"
 import { TRIES, WAITS_MOST, FINDING_MAX, FINDINGS_MAX, PLAN_TASKS_MAX, type Kept, type KeptTask, hash, message, clean, list, texts, tasksOf, branchOf, fresh, highestTask, unchanged, hasBegun, hasLiveAgent } from "./kept.ts"
@@ -370,7 +371,8 @@ fi`
   }
   const ask = a.ask === true
   // Scouts change nothing, so their files hold up nobody.
-  const files = reviewOnly ? [] : [...new Set([...(keepBranch ? latest.files ?? [] : []), ...tasks.flatMap(t => t.role === "scout" ? [] : t.files)])]
+  const multi = isMultiRepo(p)
+  const files = reviewOnly ? [] : [...new Set([...(keepBranch ? latest.files ?? [] : []), ...tasks.flatMap(t => t.role === "scout" ? [] : t.files.map(f => scopedFile(taskRepo(p, t), f, multi)))])]
   const nextState: QuestState = ask ? "asking" : "working"
   const nextLeader = over(r, l.link)
   const storedTasks = tasksOf(latest)

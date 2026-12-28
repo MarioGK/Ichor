@@ -434,6 +434,9 @@ export const GodHead = memo(function GodHead({
           {!guest && project?.url && (
             <small>{project.url.replace(/^(https:\/\/|ssh:\/\/|git@)/, "").replace(/\.git$/, "")}</small>
           )}
+          {!guest && project?.repos?.map(r => (
+            <small key={r.id}>{r.url.replace(/^(https:\/\/|ssh:\/\/|git@)/, "").replace(/\.git$/, "")} ({r.branch})</small>
+          ))}
         </div>
       </Sheet>
     </>

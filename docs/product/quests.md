@@ -222,3 +222,7 @@ The global owner can set or change a quest’s priority by asking the God in the
 See the [God priority checks](../../deploy/tests/god-quest-priority.ts), [priority dispatch checks](../../deploy/tests/quest-priority-dispatch.ts) and [quest page browser checks](../../deploy/tests/game-quest.ts).
 
 See [state and controls](../../src/status.ts), [engine orders](../../src/engine/orders.ts), [review validation](../../src/review-only.ts), [campaign guidance](../cut-a-wish.md) and [task routing tests](../../deploy/tests/quest-task-routing.ts).
+
+## Multi-repo quests
+
+In a workspace with [additional repositories](conversation.md#multiple-repositories-in-one-workspace), a single quest can branch, build, prove, diff and land across several repositories together ([`repos.ts`](../../src/repos.ts), [`quest-repos.ts`](../../src/engine/quest-repos.ts)). The Leader assigns each task a repository (`repo`), so edits to matching filenames in different repositories run in parallel ([`file-order.ts`](../../src/engine/file-order.ts)). Ichor creates the quest branch (`ichor/q<n>`) in every touched repository, runs proofs per repository, gives the Angel diff commands for every touched repository ([`judging.ts`](../../src/engine/judging.ts)), and exposes per-repository views (`repo-<id>`) in **Changes** ([`route.ts`](../../src/changes/route.ts)). See the [multi-repo checks](../../deploy/tests/multi-repo.ts).

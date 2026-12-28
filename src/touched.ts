@@ -955,7 +955,7 @@ function parseDiffChunk(text: string): { added: string[]; removed: string[]; bin
 }
 
 /** Reads the real changes of `commit` from `origin/$MAIN`'s merge base via `git()` and classifies them. */
-export async function readTouched(p: Project, commit: string): Promise<ReadTouchedResult> {
+export async function readTouched(p: Project, commit: string, repo?: string): Promise<ReadTouchedResult> {
   if (!/^[0-9a-f]{7,64}$/i.test(commit)) return { ok: false, err: "Invalid commit." }
   const r = await git(p, GIT_READ_SCRIPT, {
     COMMIT: commit,
@@ -964,7 +964,7 @@ export async function readTouched(p: Project, commit: string): Promise<ReadTouch
     MAX_TOTAL_DIFF: String(MAX_TOTAL_DIFF_BYTES),
     MAX_GREP_FILES: String(MAX_GREP_FILES),
     MAX_GREP_HITS: String(MAX_GREP_HITS),
-  })
+  }, false, repo)
   if (!r.ready) return { ok: false, err: hide(r.err || "Git is not ready.").slice(0, 200) }
   const errLine = /^@err (.*)$/m.exec(r.out)?.[1]?.trim()
   if (errLine) return { ok: false, err: hide(errLine).slice(0, 200) }

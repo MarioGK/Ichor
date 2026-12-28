@@ -41,6 +41,7 @@ The [read-only registry](../../src/capabilities/registry.ts) supports [inspectio
 - [Live version address](#setting.god.live.site) · workspace — health, url, live, site, deploy, check, version
 - [Your earlier words](#setting.god.teach.words) · workspace — routing, instructions, rules, which, model, for, what, text
 - [Archive this God](#setting.god.archive.archive) · workspace — remove, delete, hide, end, stop, close
+- [Additional repositories](#setting.god.general.repos) · workspace — multi, repo, repositories, extra, companion
 - [In the archive](#setting.ichor.archive.back) · global — archived, restore, hidden, old, workspace
 - [Picture](#setting.god.general.logo) · workspace — logo, icon, image, sigil, avatar, upload
 - [Add a workspace](#order.project) · global
@@ -497,6 +498,15 @@ Nothing runs for it any more, and it leaves the menu.
 - **Effect** Agents end the turn they are in. Nothing is deleted, and you can bring it back at any time in the settings of Ichor.
 - **Risk** protected · **Reversibility** manual · **Policy eligible** no
 - **Sources** `order.project:archived`, `setting.god.archive.archive`
+
+<a id="setting.god.general.repos"></a>
+### Additional repositories
+Other Git repositories this God and its quests can read and change.
+- **Where** `#w/{project}/setup/general/repos` · workspace · global owner
+- **Choices** No fixed list
+- **Effect** Quests can branch, build, diff and land changes across every repository listed here.
+- **Risk** consequential · **Reversibility** undo · **Policy eligible** no
+- **Sources** `order.project:repos`, `setting.god.general.repos`
 
 <a id="setting.ichor.archive.back"></a>
 ### In the archive

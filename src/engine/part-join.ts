@@ -74,7 +74,7 @@ if ! git merge -q --no-edit -m "Merge $MAIN into $B" "origin/$MAIN" >/dev/null 2
   echo @conflict
   exit 0
 fi
-git push -q origin "HEAD:refs/heads/$B"`, { B })
+git push -q origin "HEAD:refs/heads/$B"`, { B }, false, t.repo)
   if (!taskForQuest(q.id, t.id) || get("project", p.id)?.archived) return
   if (!m.ready || !m.ok) return wait(fresh(q), gitWait(m.err), t.id)
   const now = taskForQuest(q.id, t.id) as KeptTask | undefined, nq = fresh(q)
@@ -84,7 +84,7 @@ git push -q origin "HEAD:refs/heads/$B"`, { B })
   const clash = /^@conflict$/m.test(m.out)
   const found = clash ? openJoin(nq, now) ?? (before && taskForQuest(q.id, before.id)?.state === "done" ? before : undefined) : undefined
   const join = found ?? (clash
-    ? addRepairTask(nq, [clashWhy(p, B)], { merge: true, files, other: nq.moved?.by ?? (subj ? `main: ${clean(subj, 180)}` : undefined) })
+    ? addRepairTask(nq, [clashWhy(p, B, t.repo)], { merge: true, files, repo: t.repo, other: nq.moved?.by ?? (subj ? `main: ${clean(subj, 180)}` : undefined) })
     : undefined)
   taskWaits.delete(t.id)
   save("task", {
@@ -111,7 +111,7 @@ if ! git merge -q --no-edit -m "Quest $N: $TITLE" "$COMMIT" >/dev/null 2>&1; the
 fi
 git push -q origin "HEAD:refs/heads/$B"
 git merge-base --is-ancestor "origin/$MAIN" HEAD 2>/dev/null || printf '@ahead %s\\n' "$(git log -1 --format='%s' "origin/$MAIN" 2>/dev/null | head -n 1)"`,
-    { COMMIT: t.commit, B, N: `${q.n}`, TITLE: t.title })
+    { COMMIT: t.commit, B, N: `${q.n}`, TITLE: t.title }, false, t.repo)
   if (!taskForQuest(q.id, t.id) || get("project", p.id)?.archived) return
   if (!m.ready) return wait(fresh(q), gitWait(m.err), t.id)
   const ahead = /^@ahead (.*)$/m.exec(m.out)

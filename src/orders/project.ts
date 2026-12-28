@@ -1,7 +1,9 @@
 /** Orders about a workspace. */
 import type { Orders } from "../orders.ts"
 import { godModelChanged } from "../god.ts"
+import { invalidateHome } from "../gods-home.ts"
 import { archiveProject } from "../quests.ts"
+import { projectReposDigest } from "../repos.ts"
 import { all, save, newId } from "../store.ts"
 import { workspace } from "../asked.ts"
 import { modelList } from "../catalog.ts"
@@ -16,7 +18,10 @@ export function setProject(x: Record<string, unknown>, beforeSave?: (next: Retur
   beforeSave?.(next)
   if (old && x.archived === true) { archiveProject(next); return next }
   const saved = save("project", next)
-  if (old) godModelChanged(saved, old.models.god, saved.models.god)
+  if (old) {
+    godModelChanged(saved, old.models.god, saved.models.god)
+    if (projectReposDigest(old) !== projectReposDigest(saved)) invalidateHome(saved.id)
+  }
   return saved
 }
 

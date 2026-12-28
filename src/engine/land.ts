@@ -32,6 +32,7 @@ import { halt, over } from "./threads.ts"
 import { taskWaits, wait, gitWait } from "./waits.ts"
 import { deliveryChecks, ichorSuite } from "./after-delivery.ts"
 import { markMainMoved, clashed, riding } from "./turn.ts"
+import { combineRepoProofs, dropQuestBranchesAcrossRepos, isMultiRepoQuest, questTouchedRepos, repoStateOf, withRepoState } from "./quest-repos.ts"
 import { recoverRelease } from "./release-inclusion.ts"
 import { goingState } from "./live.ts"
 import { busy, fails, once } from "../quests.ts"
@@ -94,9 +95,120 @@ export function landed(p: Project, group: Kept[], commit?: string, base?: string
  * Brings every quest that the Angel passed to the main branch, several at once. Exactly the version that goes live was compiled and
  * tested before: the one the Angel saw when nothing else reached main since, else the new one that they make together with main.
  */
+async function landMultiRepoQuest(p: Project, q: Kept) {
+  const same = (x: Kept) => {
+    const now = fresh(x), project = get("project", p.id)
+    return !!project && !project.archived && project.branch === p.branch && project.url === p.url && project.live === p.live &&
+      now?.state === "pushing" && now.reviewTask === x.reviewTask && !now.reviewOnly && now.commit === x.commit
+  }
+  const tasks = tasksOf(q)
+  const touched = questTouchedRepos(p, tasks, q)
+  stepEvent(q, "send")
+  const plans: { repo: typeof touched[number]; joined: Joined; pushed: boolean }[] = []
+  for (const r of touched) {
+    const cur = fresh(q)
+    if (!cur || !same(q)) return
+    if (cur.repos?.[r.id]?.landing?.pushed) {
+      plans.push({ repo: r, joined: { head: cur.repos[r.id]!.landing!.head, main: cur.repos[r.id]!.landing!.base, tree: "", subject: "", in: [], there: [q.n], later: [], clash: new Map(), files: new Map(), forks: new Map(), included: new Set(), older: false, newer: false, said: "" }, pushed: true })
+      continue
+    }
+    const j = await joinAll(p, [cur], r)
+    if (!same(q)) return
+    if ("wait" in j) { wait(fresh(q), j); return }
+    if (j.there.includes(q.n)) {
+      const st = repoStateOf(cur, r)
+      const head = st.landing?.head ?? st.commit ?? j.head
+      const base = st.landing?.base ?? j.main
+      const tip = st.landing?.tip ?? st.commit ?? head
+      const nextRepos = withRepoState(cur.repos, r, { commit: head, base, tip, landing: { tip, head, base, pushed: true } })
+      save("quest", { ...cur, repos: nextRepos } as Kept)
+      plans.push({ repo: r, joined: j, pushed: true })
+      continue
+    }
+    if (j.clash.has(q.n)) { clashed(p, cur, j, r.id); return }
+    if (!j.in.includes(q.n)) return
+    plans.push({ repo: r, joined: j, pushed: false })
+  }
+  const unpushed = plans.filter(x => !x.pushed)
+  // Verify every unpushed repository BEFORE pushing any of them.
+  const collected: { repo: typeof touched[number]; proofs: Proof[] }[] = []
+  let nextRepos = { ...(fresh(q)?.repos ?? {}) }
+  for (const item of unpushed) {
+    const cur = fresh(q)
+    if (!cur || !same(q)) return
+    const st = repoStateOf(cur, item.repo)
+    const alreadyChecked = st.tested?.tree === item.joined.tree && st.tested.commit === item.joined.head && st.tested.base === item.joined.main
+    if (!alreadyChecked) {
+      const repoTasks = tasks.filter(t => (t.repo ?? touched[0]!.id) === item.repo.id || (item.repo.primary && !t.repo))
+      const planned = collectQuestProofs(repoTasks, cur.proofs, cur.scope).runWants.length > 0
+      if (item.joined.starts || planned) {
+        const shop = takeShop(p, `Going live: Q${q.n} (${item.repo.name})`)
+        if (!shop) { landWaits.set(p.id, Date.now()); wait(fresh(q), shopWait(p)); return }
+        landWaits.delete(p.id)
+        try {
+          const proofs = await proveAll(p, shop.server, [cur], item.joined, same, true, item.repo)
+          if (!same(q)) return
+          if ("wait" in proofs) { wait(fresh(q), proofs); return }
+          const got = proofs.get(q.id) ?? []
+          if (got.some(pr => pr.state === "bad")) {
+            await testFailed(p, fresh(q)!, got, true, item.joined.newer, () => same(q), item.repo)
+            return
+          }
+          collected.push({ repo: item.repo, proofs: got })
+        } finally { shop.leave() }
+      }
+      nextRepos = withRepoState(nextRepos, item.repo, {
+        tested: { commit: item.joined.head, base: item.joined.main, tree: item.joined.tree, ...(item.joined.ref && { ref: item.joined.ref }), with: [q.n] },
+      })
+    }
+    const tip = repoStateOf(cur, item.repo).commit ?? item.joined.head
+    nextRepos = withRepoState(nextRepos, item.repo, {
+      landing: { tip, head: item.joined.head, base: item.joined.main, pushed: false },
+    })
+  }
+  const beforePush = fresh(q)
+  if (!beforePush || !same(q)) return
+  save("quest", { ...beforePush, repos: nextRepos, ...(collected.length ? { proofs: combineRepoProofs(collected) } : {}) } as Kept)
+  // Push each unpushed repository in deterministic order, recording durable pushed state after each.
+  for (const item of unpushed) {
+    const cur = fresh(q)
+    if (!cur || !same(q)) return
+    const r = await git(p, `base=$(git rev-parse "origin/$MAIN")
+if [ "$base" != "$BASE" ]; then echo @moved; exit 0; fi
+git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT"
+git push -q origin "$COMMIT:refs/heads/$MAIN" && { echo "@pushed"; exit 0; }
+git fetch -q origin
+if [ "$(git rev-parse "origin/$MAIN")" != "$base" ]; then echo @moved; exit 0; fi
+echo @refused; exit 9`, { COMMIT: item.joined.head, BASE: item.joined.main }, false, item.repo)
+    const after = fresh(q)
+    if (!after || !same(q)) return
+    if (r.ok && /^@pushed$/m.test(r.out)) {
+      const tip = repoStateOf(after, item.repo).commit ?? item.joined.head
+      const updated = withRepoState(after.repos, item.repo, {
+        commit: item.joined.head, base: item.joined.main, tip,
+        landing: { tip, head: item.joined.head, base: item.joined.main, pushed: true },
+      })
+      save("quest", { ...after, repos: updated } as Kept)
+      markMainMoved(p, after, undefined, item.repo.id)
+      continue
+    }
+    if (/^@moved$/m.test(r.out)) return
+    if (!r.ready || r.lost || r.ok || !/^@refused$/m.test(r.out)) { wait(after, gitWait(r.err)); return }
+    stuck(after, `It could not be pushed to ${item.repo.name}: ${r.err}`, "send")
+    return
+  }
+  const done = fresh(q)
+  if (!done || !same(q)) return
+  const primary = touched[0]!
+  const pst = repoStateOf(done, primary)
+  landed(p, [done], pst.commit ?? done.commit, pst.base)
+}
+
 export async function land(p: Project) {
   const ready = (all("quest") as Kept[]).filter(q => q.project === p.id && q.state === "pushing" && !q.reviewOnly && !!q.commit).sort((a, b) => a.n - b.n)
   if (!ready.length) return void landWaits.delete(p.id)
+  const multi = ready.find(q => isMultiRepoQuest(p, tasksOf(q), q))
+  if (multi) return landMultiRepoQuest(p, multi)
   const easy = ready.filter(q => !q.alone)
   const smallReady = easy.filter(q => q.small)
   const group = (smallReady.length ? smallReady : easy.length ? easy : ready.slice(0, 1)).slice(0, TOGETHER_MOST)
@@ -445,11 +557,9 @@ fi
 ${t3.DROP_PARKED}`
     const env = { B: branchOf(now), PARKED: parked, KEEP: [...held.branches].join("\n") }
     if (now.state === "delivered") {
-      const r = await git(proj, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B" "refs/remotes/origin/$B-*"); ${drop}`, env)
-      if (!r.ok) throw new Error(`The branches of quest ${now.n} are still there: ${r.err}`)
+      await dropQuestBranchesAcrossRepos(proj, now, env, drop, true)
     } else if (now.state === "stopped") {
-      const r = await git(proj, `refs=$(git for-each-ref --format='%(refname:lstrip=3)' "refs/remotes/origin/$B-*-parked"); ${drop}`, env)
-      if (!r.ok) throw new Error(`Parked refs of quest ${now.n} are still there: ${r.err}`)
+      await dropQuestBranchesAcrossRepos(proj, now, env, drop, false)
     }
   } : undefined
   await cleanQuest(cur, { after: dropBranches })
@@ -460,10 +570,44 @@ export async function readQuestNotice(p: Project, q: Kept) {
   if (get("project", p.id)?.archived) return
   const commit = q.commit
   if (!commit || q.notice?.commit === commit) return
-  const res = await readTouched(p, commit)
-  if (!res.ok) throw new Error(res.err)
+  const touched = questTouchedRepos(p, tasksOf(q), q)
+  if (!isMultiRepoQuest(p, tasksOf(q), q)) {
+    const res = await readTouched(p, commit)
+    if (!res.ok) throw new Error(res.err)
+    const now = fresh(q)
+    if (get("project", p.id)?.archived) return
+    if (!now || now.state !== "push?" || now.commit !== commit) return
+    save("quest", { ...now, notice: res.notice } as Kept)
+    return
+  }
+  const rank = { no: 0, unsure: 1, yes: 2 } as const
+  const tbRank = { yes: 0, partly: 1, unsure: 2, no: 3 } as const
+  let merged: Quest["notice"]
+  for (const r of touched) {
+    const rc = repoStateOf(q, r).commit
+    if (!rc) continue
+    const res = await readTouched(p, rc, r.id)
+    if (!res.ok) throw new Error(res.err)
+    if (!merged) {
+      merged = { ...res.notice, commit }
+      continue
+    }
+    const areas = { ...merged.areas }
+    for (const k of ["payments", "taxes", "signin", "data"] as const) {
+      const a = areas[k], b = res.notice.areas[k]
+      if (rank[b.state] > rank[a.state]) areas[k] = { ...b, files: b.files?.map(f => `${r.id}:${f}`) }
+    }
+    const takeBack = tbRank[res.notice.takeBack.state] > tbRank[merged.takeBack.state] ? res.notice.takeBack : merged.takeBack
+    merged = {
+      commit,
+      at: Math.max(merged.at, res.notice.at),
+      areas,
+      takeBack,
+      ...(merged.incomplete || res.notice.incomplete ? { incomplete: [merged.incomplete, res.notice.incomplete].filter(Boolean).join("; ") } : {}),
+    }
+  }
   const now = fresh(q)
-  if (get("project", p.id)?.archived) return
+  if (get("project", p.id)?.archived || !merged) return
   if (!now || now.state !== "push?" || now.commit !== commit) return
-  save("quest", { ...now, notice: res.notice } as Kept)
+  save("quest", { ...now, notice: merged } as Kept)
 }

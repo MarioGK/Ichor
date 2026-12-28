@@ -10,10 +10,11 @@ import { rememberRange, type UndoLater } from "../undo.ts"
 import { foundTrain, liveMates, madeOf, outQuest, ownTip } from "../undo-train.ts"
 import type { Project, Quest, Undo, UndoFound } from "../types.ts"
 import { tellChat } from "../waits.ts"
-import { type Kept, branchOf, fresh, hasBegun } from "./kept.ts"
+import { type Kept, branchOf, fresh, hasBegun, tasksOf } from "./kept.ts"
 import { writeQuest } from "./record.ts"
 import { post, addRepairTask } from "./orders.ts"
 import { markMainMoved } from "./turn.ts"
+import { isMultiRepoQuest, questTouchedRepos, repoStateOf, withRepoState } from "./quest-repos.ts"
 import { goingState } from "./live.ts"
 import { fails, once } from "../quests.ts"
 
@@ -139,6 +140,38 @@ export async function takeOut(q: Kept) {
     return notTaken(seen.p, seen.q, undefined, "The preview changed. Review it again before taking anything back.")
   }
   if (!seen.u.found || worse(r.found, seen.u.found)) return notTaken(seen.p, seen.q, r.found, "Something new came in meanwhile, so nothing was taken back.")
+  if (isMultiRepoQuest(seen.p, tasksOf(seen.q), seen.q)) {
+    const touched = questTouchedRepos(seen.p, tasksOf(seen.q), seen.q)
+    let repos = { ...(seen.q.repos ?? {}) }
+    let primaryBack = ""
+    for (const repo of touched) {
+      const st = repoStateOf(seen.q, repo)
+      if (!st.commit) continue
+      if (st.back) { if (!primaryBack || repo.primary) primaryBack = st.back; continue }
+      const t = await takeBack(seen.p, {
+        repo: repo.primary ? undefined : repo.id,
+        from: st.base ?? `${st.commit}^`,
+        commit: st.tip ?? st.commit,
+        n: seen.q.n,
+        title: seen.q.title,
+      })
+      if (!("back" in t)) {
+        const cur = undoing(q, "taking")
+        if (!cur) return
+        if (t.why === "waits") throw new Error(t.err || "Git is not ready.")
+        return notTaken(cur.p, cur.q, { ...r.found, can: t.why === "conflict" ? "clash" : "unknown" },
+          `Taking back ${repo.name} did not work, so nothing further was changed.`)
+      }
+      repos = withRepoState(repos, repo, { back: t.back })
+      if (!primaryBack || repo.primary) primaryBack = t.back
+      const cur = undoing(q, "taking")
+      if (cur) save("quest", { ...cur.q, repos } as Kept)
+      markMainMoved(seen.p, undefined, undefined, repo.id)
+    }
+    const x = undoing(q, "taking")
+    if (!x || !primaryBack) return
+    return tookOut(x.p, x.q, primaryBack, r.found)
+  }
   const t = await takeBack(seen.p, { expectedMain: revision ? r.found.main : undefined, from: r.from, commit: r.tip ?? "", n: seen.q.n, title: seen.q.title })
   const x = undoing(q, "taking")
   if (!x) return

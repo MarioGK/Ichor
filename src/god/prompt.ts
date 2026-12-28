@@ -15,6 +15,7 @@ import * as home from "../home.ts"
 import { memberCite, onlyOf, ownerOnlyMessage, publicQuest, replyTitle, safeQuestTitle } from "../member.ts"
 import { allowedFor } from "../models.ts"
 import * as prompts from "../prompts.ts"
+import { formatWorkspaceRepos, isMultiRepo } from "../repos.ts"
 import { proofLine } from "../proven.ts"
 import { exact, snippet } from "../reply.ts"
 import { nearLines, refinementStage } from "../same.ts"
@@ -234,19 +235,22 @@ export function buildTurn(
     const full = !prevTold || !!prevTold.recoveryOnly
     const chat = full ? chatOf(p, false, notes) : undefined
     const instructions = folder.on || folder.local !== undefined ? prompts.formatFolder(folder) : ""
+    const reposText = isMultiRepo(p) ? formatWorkspaceRepos(p) : ""
+    const reposHash = reposText ? shortHash(reposText) : ""
     const rules = shortHash(prompts.GOD_RULES)
     const folderHash = shortHash(instructions)
     const state = { notes: formatNotes(p, notes), quests: [context], files: files || undefined }
     const body = full ? prompts.god({
-      ...state, name: p.name, url: p.url, branch: p.branch, instructions,
+      ...state, name: p.name, url: p.url, branch: p.branch, repos: reposText || undefined, instructions,
       memory: [], leaders: [], gods: [],
     }, chat!.lines) : prompts.godOn({
       ...state, rules: prevTold?.rules !== rules ? prompts.GOD_RULES : undefined,
+      repos: reposHash !== (prevTold?.repos ?? "") ? (reposText || "(primary repository only)") : undefined,
       instructions: prevTold?.folder !== folderHash ? instructions || "(instructions cleared)" : undefined,
     })
     return {
       full, message: body + formatTurnCarry(carry) + "\n" + CHAT_RULE,
-      told: { questChat: first.questChat, rules, folder: folderHash, chat: chat?.last ?? first.at,
+      told: { questChat: first.questChat, rules, repos: reposHash, folder: folderHash, chat: chat?.last ?? first.at,
         abilities: [], quests: {}, memory: {}, routines: {}, leaders: {}, gods: {}, routing: "" },
     }
   }
@@ -307,6 +311,8 @@ export function buildTurn(
   const folderOn = folder.on
   const instructions = (folderOn || folder.local !== undefined) ? prompts.formatFolder(folder) : ""
   const folderHash = instructions ? shortHash(instructions) : ""
+  const reposText = !theirs && isMultiRepo(p) ? formatWorkspaceRepos(p) : ""
+  const reposHash = reposText ? shortHash(reposText) : ""
 
   // Decide abilities strictly from state, never by guessing at words of the note (sent at most once per thread).
   const showTodos = scope === "private"
@@ -359,11 +365,13 @@ export function buildTurn(
       todos: showTodos ? todoMap : undefined,
       routing: routingHash,
       teach: teachHash,
+      repos: reposHash,
       folder: folderHash,
       chat: chat.last,
     }
     const message = prompts.god({
       name: p.name, url: p.url, branch: p.branch,
+      repos: reposText || undefined,
       folder: folderOn ? folder.folder : undefined,
       abilities: possible,
       decide: dec.decide,
@@ -460,6 +468,9 @@ export function buildTurn(
   const changedInstructions = folderHash !== prevTold.folder
     ? (instructions || "(none — instructions cleared or folder turned off)")
     : undefined
+  const changedRepos = reposHash !== (prevTold.repos ?? "")
+    ? (reposText || "(primary repository only)")
+    : undefined
 
   // What others wrote in the meantime, and what the God answered them in its other thread.
   const since = isShared(p) ? chatOf(p, theirs, notes, prevTold.chat ?? 0) : undefined
@@ -477,12 +488,14 @@ export function buildTurn(
     todos: showTodos ? todoMap : undefined,
     routing: routingHash,
     teach: teachHash,
+    repos: reposHash,
     folder: folderHash,
     chat: Math.max(since?.last ?? 0, prevTold.chat ?? 0, ...notes.map(m => m.at)),
   }
 
   const message = prompts.godOn({
     rules: newRules ? prompts.GOD_RULES : undefined,
+    repos: changedRepos,
     near,
     abilities: newAbilities.length ? newAbilities : undefined,
     decide: dec.decide,

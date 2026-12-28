@@ -323,6 +323,31 @@ for (const field of ["name", "url", "branch", "push", "live", "routing", "archiv
   })
 }
 define({
+  setting: ["god", "general", "repos"],
+  sources: order("project", "repos"),
+  read(c) {
+    const stored = c.me.owner ? get("project", c.project!.id) : undefined
+    const list = (stored?.repos ?? []).map(r => ({
+      id: r.id,
+      name: r.name,
+      url: safeAddress(r.url),
+      branch: r.branch,
+      ...(r.live ? { live: safeAddress(r.live) } : {}),
+    }))
+    return known(list, list.length ? `${list.length} additional ${list.length === 1 ? "repository" : "repositories"}` : "Primary repository only.", "Additional repositories in this workspace are available to the God and quests.")
+  },
+  edit(c, x) {
+    if (!Array.isArray(x.value)) no("Give a list of repositories.")
+    for (const item of x.value as unknown[]) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) no("Give a list of repositories.")
+      const r = item as Record<string, unknown>
+      if (typeof r.url === "string" && /[?#]|:\/\/[^/]*@/.test(r.url)) no("Use a public address.")
+      if (typeof r.live === "string" && /[?#]|:\/\/[^/]*@/.test(r.live)) no("Use a public address.")
+    }
+    return draft(c, { repos: x.value })
+  },
+})
+define({
   setting: ["ichor", "archive", "back"], sources: [control("archive.restore")],
   read: () => {
     const count = all("project").filter(p => p.archived).length

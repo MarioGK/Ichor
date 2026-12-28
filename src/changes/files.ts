@@ -3,6 +3,7 @@
 import { randomBytes } from "node:crypto"
 import { gitRead } from "../git.ts"
 import { sniff } from "../media.ts"
+import { repoTarget } from "../repos.ts"
 import { run } from "../servers.ts"
 import type { Project, Server } from "../types.ts"
 import { cache, withOpenSlot } from "./cache.ts"
@@ -116,7 +117,7 @@ export async function handleFilePatch(ctx: SubRouteCtx): Promise<Response> {
           LIMIT_LINES: String(SERVER_PATCH_LINES + 1),
           LIMIT_BYTES: String(SERVER_PATCH_BYTES + 1),
         },
-        { need },
+        { need, ...(markData.r ? { repo: markData.r } : {}) },
       )
       if (!res.ok || !res.ready) return wrong(503, res.err || "Could not read file patch.")
       const byteLen = Buffer.byteLength(res.out)
@@ -129,7 +130,7 @@ export async function handleFilePatch(ctx: SubRouteCtx): Promise<Response> {
           openServer!,
           OPEN_UNTRACKED_PATCH_SCRIPT,
           {
-            ID: p.id,
+            ID: repoTarget(p, markData.r).id,
             BRANCH: markData.br,
             FILE_PATH: entry.rawPath,
             SKIP: String(part.skip),
@@ -163,7 +164,7 @@ export async function handleFilePatch(ctx: SubRouteCtx): Promise<Response> {
           openServer!,
           OPEN_TRACKED_PATCH_SCRIPT,
           {
-            ID: p.id,
+            ID: repoTarget(p, markData.r).id,
             BRANCH: markData.br,
             WT_HEAD: markData.h,
             FILE_PATH: entry.rawPath,
@@ -228,7 +229,7 @@ export async function handleFileText(ctx: SubRouteCtx): Promise<Response> {
           MAX_WHOLE: String(MAX_WHOLE_BYTES),
           EMPTY_TREE,
         },
-        { need },
+        { need, ...(markData.r ? { repo: markData.r } : {}) },
       )
       if (!res.ok || !res.ready) return wrong(503, res.err || "Could not read file text.")
       rawOut = res.out
@@ -238,7 +239,7 @@ export async function handleFileText(ctx: SubRouteCtx): Promise<Response> {
           openServer!,
           OPEN_TEXT_SCRIPT,
           {
-            ID: p.id,
+            ID: repoTarget(p, markData.r).id,
             BRANCH: markData.br,
             WT_HEAD: markData.h,
             OLD_PATH: oldPath,
@@ -304,7 +305,7 @@ export async function handleFileImage(ctx: SubRouteCtx): Promise<Response> {
           MAX_IMG: String(MAX_IMAGE_BYTES),
           EMPTY_TREE,
         },
-        { need },
+        { need, ...(markData.r ? { repo: markData.r } : {}) },
       )
       if (!res.ok || !res.ready) return wrong(503, res.err || "Could not read image.")
       rawOut = res.out
@@ -314,7 +315,7 @@ export async function handleFileImage(ctx: SubRouteCtx): Promise<Response> {
           openServer!,
           OPEN_IMAGE_SCRIPT,
           {
-            ID: p.id,
+            ID: repoTarget(p, markData.r).id,
             BRANCH: markData.br,
             WT_HEAD: markData.h,
             SIDE: side,

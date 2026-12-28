@@ -553,7 +553,7 @@ async function step(questId: string, id: string) {
       "This task needs proof: add at least one proof entry with a command and before: true (fails on the old code), or a why with a picture or page.",
     )
   }
-  const res = await partRefs(p, B, r.branch ?? "")
+  const res = await partRefs(p, B, r.branch ?? "", now.repo)
   // Written into while git resolved the branch: its next answer counts.
   if (!current()) return
   if (!res.ready) return wait(fresh(q), gitWait(res.err), id)

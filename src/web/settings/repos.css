@@ -1,0 +1,68 @@
+.st-repos {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.st-repo-list {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.st-repo-item {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+}
+
+.st-repo-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.st-repo-name {
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.st-repo-url {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: var(--size-2);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.st-repo-form {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  border: 1px solid var(--seam);
+}
+
+.st-repo-form input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: var(--tap);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--round);
+  border: 1px solid var(--seam-2);
+  background: var(--ground);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--size-4);
+}
+
+.st-repo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

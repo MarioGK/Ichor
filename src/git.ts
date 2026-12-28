@@ -9,6 +9,7 @@ import { allowed, run, type Ran } from "./servers.ts"
 import { all } from "./store.ts"
 import { heardShape, shapes } from "./shapes.ts"
 import { STRUCTURE } from "./structure.ts"
+import { repoTarget, type WorkspaceRepo } from "./repos.ts"
 import type { Project, Server } from "./types.ts"
 
 const MEASURING = "The servers are being measured."
@@ -131,6 +132,8 @@ export type GitReadOpts = {
   need?: string[]
   /** Timeout in milliseconds (capped at 20,000 ms). */
   ms?: number
+  /** Repository id or descriptor when targeting an additional workspace repository. */
+  repo?: string | WorkspaceRepo
 }
 
 /** Deterministic folder name under $HOME/ichor/git for a home repository address. */
@@ -151,19 +154,20 @@ function pickOwnServer(key: string, filter?: (s: Server) => boolean): { server: 
  * Git on an own server that answers, one command at a time for each project. Ichor itself holds no code.
  * Only what is pushed counts, so each step may be repeated on another server. `ready` is false when it never got to the step.
  */
-export function git(p: Project, script: string, env: Record<string, string> = {}, disposable = false): Promise<Git> {
-  const next = (queues.get(p.id) ?? Promise.resolve()).then(async (): Promise<Git> => {
-    const picked = pickOwnServer(p.id, s => allowed(p, s))
+export function git(p: Project, script: string, env: Record<string, string> = {}, disposable = false, repo?: string | WorkspaceRepo): Promise<Git> {
+  const t = repoTarget(p, repo)
+  const next = (queues.get(t.id) ?? Promise.resolve()).then(async (): Promise<Git> => {
+    const picked = pickOwnServer(t.id, s => allowed(p, s))
     if ("err" in picked) return { ok: false, ready: false, out: "", err: picked.err }
     const s = picked.server
-    const body = shapes(p) + READY + script
-    const r = await run(s, disposable ? PREVIEW + body + "\n)" : GIT + body, { ID: p.id, URL: p.url, MAIN: p.branch, GIT_AUTHOR_NAME: "Ichor", GIT_AUTHOR_EMAIL: "ichor@localhost", GIT_COMMITTER_NAME: "Ichor", GIT_COMMITTER_EMAIL: "ichor@localhost", ...env }, "", 300_000)
+    const body = (t.repo.primary ? shapes(p) : "") + READY + script
+    const r = await run(s, disposable ? PREVIEW + body + "\n)" : GIT + body, { ID: t.id, URL: t.url, MAIN: t.branch, GIT_AUTHOR_NAME: "Ichor", GIT_AUTHOR_EMAIL: "ichor@localhost", GIT_COMMITTER_NAME: "Ichor", GIT_COMMITTER_EMAIL: "ichor@localhost", ...env }, "", 300_000)
     const ready = /^@ready$/m.test(r.out)
     if (disposable) return { ...r, ready }
-    if (ready) cloned.set(p.id, s.id)
-    return { ...r, ready, out: heardShape(p, r.out).trim() }
+    if (ready) cloned.set(t.id, s.id)
+    return { ...r, ready, out: (t.repo.primary ? heardShape(p, r.out) : r.out).trim() }
   })
-  queues.set(p.id, next.catch(() => {}))
+  queues.set(t.id, next.catch(() => {}))
   return next
 }
 
@@ -242,13 +246,14 @@ async function withReadSlot<T>(key: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-function fetchOnce(p: Project): Promise<Git> {
-  const inFlight = fetching.get(p.id)
+function fetchOnce(p: Project, repo?: string | WorkspaceRepo): Promise<Git> {
+  const t = repoTarget(p, repo)
+  const inFlight = fetching.get(t.id)
   if (inFlight) return inFlight
-  const req = git(p, "").finally(() => {
-    if (fetching.get(p.id) === req) fetching.delete(p.id)
+  const req = git(p, "", {}, false, repo).finally(() => {
+    if (fetching.get(t.id) === req) fetching.delete(t.id)
   })
-  fetching.set(p.id, req)
+  fetching.set(t.id, req)
   return req
 }
 
@@ -269,21 +274,22 @@ const MISSING_GIT_ERR = /\b(?:bad object|unknown revision|not a valid object nam
 export async function gitRead(p: Project, script: string, env: Record<string, string> = {}, opts: GitReadOpts = {}): Promise<Git> {
   const timeoutMs = Math.min(Math.max(1_000, opts.ms ?? READ_TIMEOUT_MS), READ_TIMEOUT_MS)
   const need = (opts.need ?? []).filter(Boolean).join("\n")
+  const t = repoTarget(p, opts.repo)
 
-  const attempt = (): Promise<{ missing: boolean; res: Git }> => withReadSlot(p.id, async () => {
-    const picked = pickOwnServer(p.id, s => allowed(p, s))
+  const attempt = (): Promise<{ missing: boolean; res: Git }> => withReadSlot(t.id, async () => {
+    const picked = pickOwnServer(t.id, s => allowed(p, s))
     if ("err" in picked) return { missing: false, res: { ok: false, ready: false, out: "", err: picked.err } }
     const s = picked.server
     const r = await run(
       s,
       GIT_READ + script,
-      { ...env, ID: p.id, MAIN: p.branch, ICHOR_NEED: need },
+      { ...env, ID: t.id, MAIN: t.branch, ICHOR_NEED: need },
       "",
       timeoutMs,
     )
     const { ready, body } = afterReady(r.out)
     if (ready) {
-      cloned.set(p.id, s.id)
+      cloned.set(t.id, s.id)
       if (!r.ok && MISSING_GIT_ERR.test(r.err)) {
         return { missing: true, res: { ok: false, ready: true, out: body, err: r.err } }
       }
@@ -296,7 +302,7 @@ export async function gitRead(p: Project, script: string, env: Record<string, st
   const first = await attempt()
   if (!first.missing || opts.noFetch) return first.res
 
-  const fetched = await fetchOnce(p)
+  const fetched = await fetchOnce(p, opts.repo)
   if (!fetched.ready) return { ok: false, ready: false, out: "", err: fetched.err || "Could not fetch the repository." }
 
   const second = await attempt()

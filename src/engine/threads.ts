@@ -567,7 +567,7 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     }, allowed)
     try {
       if (!(submission ? submission.guard() : allowed())) return { wait: "Model availability changed. Choosing again." }
-      const starting = t3.start(s, p, { questId: quest, title: x.title, base, branch, model: runModel, message: body, sound: soundOpt,
+      const starting = t3.start(s, p, { questId: quest, repo: x.task?.repo, title: x.title, base, branch, model: runModel, message: body, sound: soundOpt,
         guard: x.reviewGuard,
         ...(submission && { guard: submission.guard, beforeSubmit: async () => {
           await submission.beforeSubmit()

@@ -5,8 +5,9 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { godsOf } from "./access.ts"
 import { https, origin, session, sha, sorry, token, tooMany, type Me } from "./auth.ts"
-import { appToken, ask, forgetAll, hookSecret, keepApp, known, nameOf, NoToken, web, workspacesOf, type Installation, type Lack } from "./github.ts"
+import { appToken, ask, forgetAll, hookSecret, keepApp, known, nameOf, NoToken, repoOf, web, workspacesOf, type Installation, type Lack } from "./github.ts"
 import { privateTable } from "./private-store.ts"
+import { isMultiRepo, projectRepos, type WorkspaceRepo } from "./repos.ts"
 import { all, secret } from "./store.ts"
 import type { Project } from "./types.ts"
 
@@ -30,19 +31,26 @@ export type State =
   | { role: "member"; rows: { id: string; name: string; works: boolean }[] }
   | { role: "owner"; app?: { name: string; owner: string; page: string }; gone?: boolean; quiet?: boolean; blocked?: string; accounts: Account[]; others: Row[] }
 
-type Found = { p: Project; repo?: string; lack?: Lack; why?: string; at?: Installation }
+type Found = { p: Project; label: string; repo?: string; lack?: Lack; why?: string; at?: Installation }
 
-/** Whether the app can really write to the repository of a workspace: it asks for the token that the work needs. */
-async function look(p: Project): Promise<Found> {
-  const repo = nameOf(p.url)
-  if (!repo) return { p, lack: "foreign", why: "This repository is not at GitHub." }
+const rowLabel = (p: Project, r: WorkspaceRepo) => isMultiRepo(p) ? `${p.name} · ${r.name}` : p.name
+
+/** Whether the app can really write to each repository of a workspace: it asks for the token that the work needs. */
+async function lookRepo(p: Project, r: WorkspaceRepo): Promise<Found> {
+  const label = rowLabel(p, r)
+  const repo = nameOf(r.url)
+  if (!repo) return { p, label, lack: "foreign", why: "This repository is not at GitHub." }
   try {
     await appToken(repo, "write")
-    return { p, repo }
+    return { p, label, repo }
   } catch (e) {
     const no = e instanceof NoToken ? e : new NoToken("quiet", "GitHub does not answer right now.")
-    return { p, repo, lack: no.lack, why: no.message, at: no.at }
+    return { p, label, repo, lack: no.lack, why: no.message, at: no.at }
   }
+}
+
+async function lookProject(p: Project): Promise<Found[]> {
+  return Promise.all(projectRepos(p).map(r => lookRepo(p, r)))
 }
 
 /** Numbers of GitHub for accounts and repositories never change, and the install page needs them to choose for the owner. */
@@ -72,7 +80,7 @@ const short = (repo = "") => repo.split("/")[1] ?? repo
 const list = (names: string[]) => new Intl.ListFormat("en").format(names)
 
 async function account(slug: string, name: string, found: Found[]): Promise<Account> {
-  const rows = found.map(({ p, repo, lack, why }): Row => ({ id: p.id, name: p.name, repo, works: !lack, why }))
+  const rows = found.map(({ p, label, repo, lack, why }): Row => ({ id: p.id, name: label, repo, works: !lack, why }))
   const bad = found.find(f => f.lack && f.lack !== "quiet"), wanted = found.map(f => f.repo!)
   const out: Account = { account: bad?.at?.account ?? name, works: !found.some(f => f.lack), rows }
   if (!bad) return out
@@ -102,16 +110,18 @@ async function state(me: Me): Promise<State> {
   const gods = (me.owner ? all("project") : godsOf(me)).filter(p => !p.archived).sort((a, b) => a.name.localeCompare(b.name))
   const app = known()
   if (!me.owner) {
-    const found = app ? await Promise.all(gods.map(look)) : []
-    return { role: "member", rows: gods.map((p, i) => ({ id: p.id, name: p.name, works: !!app && !found[i]!.lack })) }
+    const found = app ? await Promise.all(gods.map(lookProject)) : []
+    return { role: "member", rows: gods.map((p, i) => ({ id: p.id, name: p.name, works: !!app && found[i]!.every(f => !f.lack) })) }
   }
   const out: Extract<State, { role: "owner" }> = {
     role: "owner", accounts: [], others: [],
     ...(blocked && { blocked }),
     ...(app && { app: { name: app.name, owner: app.owner, page: `${web()}/settings/apps/${app.slug}` } }),
   }
-  const found: Found[] = app ? await Promise.all(gods.map(look)) : gods.map(p => ({ p, repo: nameOf(p.url), lack: "no-app" }))
-  out.others = found.filter(f => !f.repo).map(({ p, why }) => ({ id: p.id, name: p.name, works: false, why: why ?? "This repository is not at GitHub." }))
+  const found: Found[] = app
+    ? (await Promise.all(gods.map(lookProject))).flat()
+    : gods.flatMap(p => projectRepos(p).map(r => ({ p, label: rowLabel(p, r), repo: nameOf(r.url), lack: "no-app" as const })))
+  out.others = found.filter(f => !f.repo).map(({ p, label, why }) => ({ id: p.id, name: label, works: false, why: why ?? "This repository is not at GitHub." }))
   const at = found.filter(f => f.repo)
   if (!app) return out
   if (at.some(f => f.lack === "gone")) return { ...out, gone: true }
@@ -208,7 +218,7 @@ async function made(q: URLSearchParams, self: string) {
 
 // --- What GitHub tells ---
 
-export type Moved = { project: Project; commit: string; /** The first line of what the newest commit says. */ subject: string }
+export type Moved = { project: Project; commit: string; /** The first line of what the newest commit says. */ subject: string; /** Repository id when a multi-repo workspace repository moved. */ repo?: string }
 const listeners = new Set<(m: Moved) => void>()
 /** Tells as soon as the main branch of a workspace has moved at GitHub. When nothing is told, looking goes on as before. */
 export function onMoved(f: (m: Moved) => void) { listeners.add(f); return () => { listeners.delete(f) } }
@@ -234,8 +244,14 @@ async function hook(r: Request, ip: string) {
   const what = r.headers.get("x-github-event") ?? ""
   if (what.startsWith("installation")) forgetAll()
   if (what === "push" && !x?.deleted && typeof x?.repository?.full_name === "string" && typeof x.ref === "string" && /^[0-9a-f]{40,64}$/.test(x.after)) {
-    for (const project of workspacesOf(x.repository.full_name)) if (x.ref === `refs/heads/${project.branch}`)
-      for (const f of listeners) try { f({ project, commit: x.after, subject: String(x.head_commit?.message ?? "").split("\n")[0]!.slice(0, 200) }) } catch (e) { console.error("GitHub:", e instanceof Error ? e.message : e) }
+    const pushedRepo = x.repository.full_name.toLowerCase()
+    const subject = String(x.head_commit?.message ?? "").split("\n")[0]!.slice(0, 200)
+    for (const project of workspacesOf(x.repository.full_name)) {
+      for (const r of projectRepos(project)) {
+        if (repoOf(r.url) !== pushedRepo || x.ref !== `refs/heads/${r.branch}`) continue
+        for (const f of listeners) try { f({ project, commit: x.after, subject, ...(r.primary ? {} : { repo: r.id }) }) } catch (e) { console.error("GitHub:", e instanceof Error ? e.message : e) }
+      }
+    }
   }
   return took()
 }

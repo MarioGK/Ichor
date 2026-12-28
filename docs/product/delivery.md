@@ -161,3 +161,7 @@ During a [shared rollback](../../src/engine/live.ts), a late page or proof resul
 For Ichor, [Take back](../../src/takeback.ts) checks startup and TypeScript on the exact rollback commit before pushing. If main moves, the [new rollback is checked again](../../deploy/tests/ichor-takeback.ts).
 
 See the [confirmation controls](../../deploy/tests/takeback-page.ts), [proof comparison](../../src/proof-comparison.ts), [live recovery](../../deploy/tests/live-recovery.ts), [delivery recovery](../../deploy/tests/delivery-recovery.ts), [post-delivery checks](../../deploy/tests/after-delivery.ts) and [group reversal](../../deploy/tests/undo-train.ts).
+
+## Multi-repo delivery and take-back
+
+When a quest touches multiple repositories, [landing](../../src/engine/land.ts) joins and verifies every unpushed repository before pushing any of them. Each repository’s push state is persisted as it lands so retries reconcile already-pushed repositories without pushing them twice. Branch cleanup deletes quest branches and parked refs across every touched repository, and **Take it back** ([`undo.ts`](../../src/engine/undo.ts)) reverses each touched repository idempotently. See the [multi-repo checks](../../deploy/tests/multi-repo.ts).

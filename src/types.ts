@@ -61,18 +61,36 @@ export type Logo = {
   /** Fingerprint of the candidate files, and the commit that was looked at. */
   mark?: string
   commit?: string
+  /** Per-repository commits, bases, and release states for multi-repo quests. */
+  repos?: Record<string, QuestRepoState>
   at?: number
 }
 
 /** A fresh start line in the chat of a workspace. Messages with `at >= line.at` are after it. */
 export type Fresh = { id: string; at: number; kept?: number; routine?: string }
 
-/** A workspace: one repository and exactly one God. */
+/** An additional repository belonging to a workspace (primary stays in Project.url / Project.branch). */
+export type ProjectRepo = {
+  /** Stable slug unique within the workspace (e.g. "ts-orchestrator"). */
+  id: string
+  /** Display name (e.g. "ts-orchestrator"). */
+  name: string
+  /** Git remote address. */
+  url: string
+  /** Main branch name (e.g. "main"). */
+  branch: string
+  /** Optional live version address for this repository. */
+  live?: string
+}
+
+/** A workspace: one or more repositories and exactly one God. */
 export type Project = {
   id: string
   name: string
   url: string
   branch: string
+  /** Additional repositories in this workspace, alongside the primary url/branch. Owner-only. */
+  repos?: ProjectRepo[]
   /** "any" server, "only" those in the list, or any "but" those. */
   rule: "any" | "only" | "but"
   servers: string[]
@@ -171,6 +189,8 @@ export type RunTold = {
   routing: string
   /** The mark of the rules about models that stand in this thread. */
   teach?: string
+  /** Hash of the workspace repository list told to this God thread. */
+  repos?: string
   folder: string
   /** The newest message of the chat that this thread was told. What others wrote after it comes with the next turn. */
   chat?: number
@@ -268,7 +288,7 @@ export type Tried = { at: number; how: "browser" | "plain"; checks: TryCheck[] }
 export type Went = { media: string; way: "sound" | "words" | "none"; model: string; why?: string }
 
 /** Work of one agent: a thread of T3 Code on one server. */
-export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; /** Allowed model before the effort override. */ picked?: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Pending question request ids stored before sending ASK_TOOL to this thread. */ toolAsked?: string[]; /** True while waiting for the agent's reply after sending ASK_TOOL. */ toolAsking?: boolean; /** How many words of the quest this agent was told, counted over the whole life of the quest. */ heard?: number; /** Asked once after a turn ended without the asked answer: "sending" before tellRun, "sent" afterwards; `since` keeps the original `started` for the run's time limit. */ asked?: { state: "sending" | "sent"; count?: number; since?: number }; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn; /** Owner to-do news snapshots sent in this turn, cleared once it gives a usable answer. */ heardNews?: Record<string, string>; /** Full-list missed to-do texts sent in this turn, cleared once it gives a usable answer. */ heardMissed?: string[]; went?: Went[] }
+export type Run = { server: string; /** Why it works there, and the server that its work came from. */ here?: string; from?: string; thread: string; link: string; model: string; /** Allowed model before the effort override. */ picked?: string; /** Repository id when running on an additional workspace repository. */ repo?: string; branch?: string; started: number; ended?: number; /** The answer that was there before the thread was written to. */ seen?: string; /** T3 thread runCount before the last message was sent. */ seenCount?: number; /** Pending question request ids stored before sending ASK_TOOL to this thread. */ toolAsked?: string[]; /** True while waiting for the agent's reply after sending ASK_TOOL. */ toolAsking?: boolean; /** How many words of the quest this agent was told, counted over the whole life of the quest. */ heard?: number; /** Asked once after a turn ended without the asked answer: "sending" before tellRun, "sent" afterwards; `since` keeps the original `started` for the run's time limit. */ asked?: { state: "sending" | "sent"; count?: number; since?: number }; /** Short marks of what this God thread was told. */ told?: RunTold; /** Multi-step progress of the open turn (reads, save retries, applied actions, refusals). */ turn?: RunTurn; /** Owner to-do news snapshots sent in this turn, cleared once it gives a usable answer. */ heardNews?: Record<string, string>; /** Full-list missed to-do texts sent in this turn, cleared once it gives a usable answer. */ heardMissed?: string[]; went?: Went[] }
 
 export type AgentRole = "leader" | "builder" | "scout" | "tester" | "repair" | "check" | "judge" | "short"
 export type AgentState = "running" | "done" | "failed" | "lost" | "stopped"
@@ -283,6 +303,8 @@ export type AgentRun = {
   round?: number
   server: string
   model: string
+  /** Repository id when running on an additional workspace repository. */
+  repo?: string
   branch?: string
   started: number
   ended?: number
@@ -344,6 +366,8 @@ export type CiteChange = {
   to?: number
   side: "new" | "old"
   commit?: string
+  /** Per-repository commits, bases, and release states for multi-repo quests. */
+  repos?: Record<string, QuestRepoState>
 }
 
 /** One cited passage attached to a message: pointer, server-built place snapshot, passage and optional comment. */
@@ -512,6 +536,8 @@ export type Prove = {
   picture?: string
   page?: string
   why?: string
+  /** Repository id when this proof runs in a specific workspace repository. */
+  repo?: string
 }
 /** Copied file path and git blob ID from the candidate commit for a `before` proof run. */
 export type ProofFile = {
@@ -554,6 +580,8 @@ export type ProofRun = {
 export type Proof = {
   id: string
   n?: number
+  /** Repository id where this proof runs when on a multi-repo quest. */
+  repo?: string
   what: Prove
   state: "waits" | "runs" | "ok" | "bad" | "none"
   now?: ProofRun
@@ -818,6 +846,22 @@ export type QuestPriority = "critical" | "high" | "normal" | "low"
 
 export type QuestAttribution = { role: "requester" | "creator" | "contributor"; by: string; at: number }
 
+/** Per-repository state for a multi-repo quest, keyed by WorkspaceRepo.id. */
+export type QuestRepoState = {
+  base?: string
+  commit?: string
+  tip?: string
+  onto?: string
+  passed?: string
+  provedCommit?: string
+  smallChecked?: string
+  moved?: { at: number; by?: string }
+  landing?: { tip: string; head: string; base: string; pushed?: boolean }
+  tested?: { commit: string; base?: string; tree: string; ref?: string; with: number[] }
+  unjoin?: string
+  back?: string
+}
+
 export type Quest = {
   /** Outgoing views only, resolved against the reader's access. */
   attribution?: QuestAttribution[]
@@ -972,6 +1016,8 @@ export type Quest = {
     promises?: { start: number; end: number; proofs: string[] }[]
   }[]
   commit?: string
+  /** Per-repository commits, bases, and release states for multi-repo quests. */
+  repos?: Record<string, QuestRepoState>
   /** What broke on the live page since this is there. The owner decides whether it is taken back. */
   broke?: { saw: string[]; at: number }
   /** It is to be taken back from the main branch now. */
@@ -1025,6 +1071,8 @@ export type Task = {
   id: string
   quest: string
   n: number
+  /** Repository id in the workspace that this task operates on (omitted = primary repository). */
+  repo?: string
   title: string
   /** What this task is for, in one plain sentence. */
   plain?: string
@@ -1059,6 +1107,8 @@ export type Task = {
   tries: number
   tried?: string[]
   commit?: string
+  /** Per-repository commits, bases, and release states for multi-repo quests. */
+  repos?: Record<string, QuestRepoState>
   /** One plain sentence describing the result of this task. */
   result?: string
   summary?: string

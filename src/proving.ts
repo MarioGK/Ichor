@@ -25,6 +25,7 @@ import { ProofQueue } from "./proof-queue.ts"
 import { elsewhere, queued, shopServers, shopWait, takeAgain, takeShop, type Shop } from "./shop.ts"
 import { WAIT_SHOP } from "./status.ts"
 import { all, get } from "./store.ts"
+import { repoTarget, type WorkspaceRepo } from "./repos.ts"
 import type { Project, Proof, ProofFile, ProofRun, Prove, Quest, Server, Task, WaitCause } from "./types.ts"
 
 export { checksAll, collectQuestProofs, mergeProve, mergeQuestProofs, OLD_MAIN, planProveAll, proveKey, startFirst, type QuestProofPlan } from "./proof-comparison.ts"
@@ -176,7 +177,10 @@ type RunSpec = {
 }
 
 // History-sensitive checks can change even when two commits share a tree.
-const comparisonKey = (p: Project, checkout: string, main?: string) => main ? [p.branch, main, checkout] : []
+const comparisonKey = (p: Project, checkout: string, main?: string, repo?: string | WorkspaceRepo) => {
+  const t = repoTarget(p, repo)
+  return main ? [t.branch, main, checkout, ...(t.repo.primary ? [] : [t.id])] : []
+}
 
 function executionKey(inputs: unknown[], command: string, seconds: number, history: string[]) {
   const program = proofShell(command)
@@ -859,12 +863,14 @@ async function prepRepo(
   filesToCheck: string[],
   trialFilters: readonly string[] = [],
   expectedTree?: string,
+  repo?: string | WorkspaceRepo,
 ): Promise<PrepInfo | { wait: string; cause?: WaitCause; owner?: boolean }> {
   const scanTrials = trialFilters.length > 0
   const pruneMin = Math.max(1, Math.round(timing.pruneHours * 60))
+  const target = repoTarget(p, repo)
   const env: Record<string, string> = {
-    ID: repoId(p.id),
-    URL: p.url,
+    ID: repoId(target.id),
+    URL: target.url,
     COMMIT: commit,
     PRUNE_MIN: String(pruneMin),
     ...(bases.length ? { BASES: bases.join(" ") } : {}),
@@ -1024,13 +1030,15 @@ async function executeRun(
   anew = false,
   /** Another job works on that server, and this one neither waits for it nor ends it. */
   beside = false,
+  repo?: string | WorkspaceRepo,
 ): Promise<RunResult> {
   return withServerSlot<RunResult>(server.id, async () => {
+    const target = repoTarget(p, repo)
     const env: Record<string, string> = {
-      ID: repoId(p.id),
+      ID: repoId(target.id),
       ROLE: spec.role,
       COMPARISON_MAIN: spec.comparisonMain ?? "",
-      MAIN_BRANCH: p.branch,
+      MAIN_BRANCH: target.branch,
       ...(spec.coverage && { COVERAGE: spec.coverage, EXPECTED_TREE: spec.tree, FILES: "" }),
       CHECKOUT: spec.checkout,
       NEW_COMMIT: spec.newCommit,
@@ -1201,8 +1209,9 @@ function runOrReuse(
   spec: RunSpec,
   job: string,
   resumed?: readonly Pick<Quest, "id" | "proofs">[],
+  repo?: string | WorkspaceRepo,
 ): Promise<RunResult> {
-  if (agentProof(p, spec.cmd)) return executeRun(server, p, spec, job, true)
+  if (agentProof(p, spec.cmd)) return executeRun(server, p, spec, job, true, false, repo)
   const cached = findCachedRun(p.id, resumed, spec)
   if (cached) {
     return Promise.resolve({
@@ -1222,7 +1231,7 @@ function runOrReuse(
         : res,
     )
   }
-  const promise = executeRun(server, p, spec, job).finally(() => {
+  const promise = executeRun(server, p, spec, job, false, false, repo).finally(() => {
     if (inflight.get(spec.key) === promise) inflight.delete(spec.key)
   })
   inflight.set(spec.key, promise)
@@ -1315,9 +1324,11 @@ async function shopFor(p: Project, what: string, own = false): Promise<Shop | { 
  */
 export async function prove(
   p: Project,
-  x: { afterAttempt?: AfterAttempt; resumed?: readonly Pick<Quest, "id" | "proofs">[]; freshChecks?: ReadonlySet<number>; freshRun?: string; quest?: string; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
+  x: { afterAttempt?: AfterAttempt; resumed?: readonly Pick<Quest, "id" | "proofs">[]; freshChecks?: ReadonlySet<number>; freshRun?: string; quest?: string; repo?: string | WorkspaceRepo; commit: string; base?: string; bases?: (string | undefined)[]; wants: Prove[]; ids?: string[]; n?: number; first?: number[]; previous?: readonly Proof[]; on?: Server; /** A few seconds only: it waits for no workshop. */ light?: boolean; /** Longer than this many seconds no command holds up the quest: then it is not proven, and no fault. */ most?: number; /** Explicit limits for checks the Angel needs on a solo retry. */ fullMinutes?: ReadonlySet<string>; /** The version of the main branch. What fails there in the same way is no fault of this one. */ main?: string; /** Those of `wants` that show something new. They fail on the main branch by nature, so that excuses nothing. */ news?: number[]; /** What fails on a rented machine is tried again there, not on an own server. */ stay?: boolean; /** After delivery the first completed result counts, even if a retry would pass. */ noRetry?: boolean; onUpdate?: (proofs: Proof[]) => void },
 ): Promise<ProofWait | { proofs: Proof[] }> {
   const wants = x.wants ?? []
+  const rTarget = repoTarget(p, x.repo)
+  const taskN = { ...(x.n !== undefined ? { n: x.n } : {}), ...(rTarget.repo.primary ? {} : { repo: rTarget.repo.id }) }
   const attempt = x.afterAttempt
   const attemptKey = attempt && x.on && wants.length === 1 && afterKey(x.on, p, x.commit, wants[0]!, attempt)
   if (attempt && (!attemptKey || x.main || agentProof(p, wants[0]?.run) ||
@@ -1327,7 +1338,6 @@ export async function prove(
   if (!wants.length) return { proofs: [] }
 
   const idOf = (i: number) => x.ids?.[i] || `P${i + 1}`
-  const taskN = x.n !== undefined ? { n: x.n } : {}
   const storedWhat = (w: Prove): Prove => (w.run !== undefined ? { ...w, run: hide(w.run) } : { ...w })
 
   const hasRuns = wants.some(w => typeof w.run === "string" && w.run.trim().length > 0)
@@ -1362,7 +1372,7 @@ export async function prove(
   const server = shop.server
   let extra: Shop | undefined
   // `on` and `light` together: that server is chosen already, and it waits for nobody there.
-  const job = x.light ? "light" : `${repoId(p.id)}:${x.commit}`
+  const job = x.light ? "light" : `${repoId(rTarget.id)}:${x.commit}`
   try {
     // Validate `files` paths up front and gather unique valid paths to resolve in `commit`.
     const pathErrors = new Map<number, string>()
@@ -1387,7 +1397,7 @@ export async function prove(
     const main = x.main && validRef(x.main) && x.main !== x.commit ? x.main : undefined
     const bases = [...new Set([...wants.map((_, i) => baseOf(i)), main].filter((b): b is string => !!b))]
     const trialFilterList = [...trialFilters]
-    const prep = await prepRepo(server, p, x.commit, bases, [...uniqueFiles], trialFilterList)
+    const prep = await prepRepo(server, p, x.commit, bases, [...uniqueFiles], trialFilterList, undefined, x.repo)
     if ("wait" in prep) return onlyAgents && prep.cause === "room" ? agentWait : prep
     if (attempt && prep.commitSha !== x.commit) return { wait: "The post-release checkout changed.", cause: "git" }
     const comparisonMain = main ? prep.baseShas.get(main) : x.main === x.commit ? prep.commitSha : undefined
@@ -1484,8 +1494,8 @@ export async function prove(
         const target = probe && !onlyAgents ? await (agent ??= prepareAgent()) : { server }
         if ("wait" in target) return target
         const recheck = !!attempt || x.freshChecks?.has(i) || x.freshRun === cmd
-        const check = (spec: RunSpec) => recheck ? executeRun(target.server, p, spec, job, true) : runOrReuse(target.server, p, spec, job, x.resumed)
-        const nowKey = executionKey(["now", p.id, prep.commitTree], cmd, limitSeconds(w), comparisonKey(p, prep.commitSha, comparisonMain))
+        const check = (spec: RunSpec) => recheck ? executeRun(target.server, p, spec, job, true, false, x.repo) : runOrReuse(target.server, p, spec, job, x.resumed, x.repo)
+        const nowKey = executionKey(["now", rTarget.id, prep.commitTree], cmd, limitSeconds(w), comparisonKey(p, prep.commitSha, comparisonMain, x.repo))
         const nowSpec: RunSpec = {
           role: "now",
           comparisonMain,
@@ -1575,7 +1585,7 @@ export async function prove(
           const fileEntries = files.map(f => [f, blobOf(f)!] as const)
           const fileManifest: ProofFile[] = fileEntries.map(([path, blob]) => ({ path, blob }))
           // Earlier store and server entries may hide a trial timeout behind its summary.
-          const beforeKey = executionKey(["before-v2", p.id, baseTree, fileEntries], cmd, lim, comparisonKey(p, actualBase, comparisonMain))
+          const beforeKey = executionKey(["before-v2", rTarget.id, baseTree, fileEntries], cmd, lim, comparisonKey(p, actualBase, comparisonMain, x.repo))
           const beforeSpec: RunSpec = {
             role: "before",
             comparisonMain,
@@ -1692,14 +1702,14 @@ export async function prove(
       return executeRun(at, p, {
         ...r.spec,
         role: "now",
-        key: executionKey(["now", p.id, tree], r.spec.cmd, r.spec.limitSec, comparisonKey(p, mainSha, r.spec.comparisonMain)),
+        key: executionKey(["now", rTarget.id, tree], r.spec.cmd, r.spec.limitSec, comparisonKey(p, mainSha, r.spec.comparisonMain, x.repo)),
         checkout: mainSha,
         requested: main!,
         tree,
         newCommit: mainSha,
         files: [],
         fileManifest: [],
-      }, job, false, beside)
+      }, job, false, beside, x.repo)
     }
     /** On a full server a page test failed on main too, and a finished quest was sent out of its train for it (quest 42, 25 December 2026). */
     const alsoOnMain = async (r: RetrySpec, run_: ProofRun, there: Promise<RunResult>) => {
@@ -1713,7 +1723,7 @@ export async function prove(
       const tree = main && prep.baseTrees.get(main)
       const tried = await Promise.all(retries.filter(r => !onOwn.includes(r)).map(async r => {
         const there = alike && slow(r) && asksMain(r, tree) ? onMain(server, tree!, r, false) : undefined
-        return { r, first: proofs[r.index]?.now, there, x: await executeRun(server, p, r.spec, job, true) }
+        return { r, first: proofs[r.index]?.now, there, x: await executeRun(server, p, r.spec, job, true, false, x.repo) }
       }))
       const sure = new Set<RetrySpec>()
       for (const { r, first, there, x: res } of tried) {
@@ -1739,13 +1749,13 @@ export async function prove(
     try {
     let mainTree = main && prep.baseTrees.get(main)
     if (again) {
-      const ready = await prepRepo(second, p, x.commit, main ? [main] : [], [])
+      const ready = await prepRepo(second, p, x.commit, main ? [main] : [], [], [], undefined, x.repo)
       if ("wait" in ready) return ready
       mainTree = main && ready.baseTrees.get(main)
     }
     const once = async (r: RetrySpec, earlyMain: boolean): Promise<{ wait: string; cause?: WaitCause } | undefined> => {
       const asks = asksMain(r, mainTree), early = asks && earlyMain ? onMain(second, mainTree!, r, !!again) : undefined
-      const retryRes = await executeRun(second, p, r.spec, job, true, !!again)
+      const retryRes = await executeRun(second, p, r.spec, job, true, !!again, x.repo)
       if ("wait" in retryRes) return retryRes
       if ("bad" in retryRes) {
         const proof: Proof = {
@@ -1848,6 +1858,8 @@ function parseProveEntry(raw: unknown): { ok: true; entry: Prove } | { ok: false
     entry.page = page
   }
   if (why) entry.why = why
+  const repo = cleanStr(r.repo, 80)
+  if (repo) entry.repo = repo
   return { ok: true, entry }
 }
 

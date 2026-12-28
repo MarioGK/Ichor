@@ -27,6 +27,7 @@ import { sending, runSince, tellRun, settle, halt, over, limitReason, agent, kee
 import { wait, gitWait } from "./waits.ts"
 import { lastTryBranch, leaveLane } from "./lane.ts"
 import { attend, askTurn, car, riding, leaveTrain } from "./turn.ts"
+import { isMultiRepoQuest, joinReposForJudging, multiRepoJudgeContext, questTouchedRepos, withRepoState } from "./quest-repos.ts"
 import { campaignSiblings } from "./cut.ts"
 import { readPair } from "./working.ts"
 import { readShots } from "./part.ts"
@@ -121,6 +122,33 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
     if (stepIsHeld(q, "judge")) return
     let cur = q
     let smallRawDiff: string | undefined
+    const multiRepo = isMultiRepoQuest(p, tasksOf(cur), cur)
+    if (multiRepo) {
+      if (!cur.commit || (!early && cur.moved && !cur.trying && cur.provedCommit !== cur.commit)) {
+        const movedAt = cur.moved?.at
+        stepEvent(cur, "join")
+        const joined = await joinReposForJudging(p, cur, tasksOf(cur), early)
+        if (get("project", p.id)?.archived || !current()) return
+        if (!joined.ok) {
+          if ("wait" in joined) return wait(cur, joined.wait)
+          const latest = fresh(cur) ?? cur
+          const other = latest.moved?.by ?? (joined.conflict.subj ? `${joined.conflict.repo.id}/main: ${clean(joined.conflict.subj, 180)}` : undefined)
+          return askTurn(p, latest, { files: joined.conflict.files, other, from: mainFrom(latest) }, joined.conflict.repo.id)
+        }
+        const latest = fresh(cur)
+        if (!latest || latest.state !== "judging" || latest.judge) return
+        const clearMoved = latest.moved?.at === movedAt ? { moved: undefined } : {}
+        const stored = move(latest, {
+          commit: joined.primaryCommit,
+          repos: joined.repos,
+          ...(joined.newer && { joinedMain: true }),
+          provedCommit: latest.commit === joined.primaryCommit ? latest.provedCommit : undefined,
+          ...clearMoved,
+        })
+        if (!stored) return
+        cur = stored
+      }
+    } else {
     // What was tested goes to the Angel as it is. What reached the main branch since then is joined before going live.
     if (early && !cur.commit) {
       const own = await git(p, `echo "@head $(git rev-parse "origin/$B")"`, { B })
@@ -187,6 +215,7 @@ fi`, { B, CARS: cars.map(o => `origin/${branchOf(o)}`).join(" "), ...(cur.small 
       })
       if (!stored) return
       cur = stored
+    }
     }
     if (cur.small && cur.smallChecked !== cur.commit) {
       if (smallRawDiff === undefined) {
@@ -257,7 +286,7 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
           message: files => beforeJudge.small
             ? prompts.look(p, beforeJudge, { model, files, proofs })
             : prompts.judge(p, beforeJudge, {
-              model, files, proofs, godNote, tasks: flash ? [] : tasksOf(beforeJudge),
+              model, files, proofs, godNote, multiRepo: multiRepoJudgeContext(p, beforeJudge, tasksOf(beforeJudge)), tasks: flash ? [] : tasksOf(beforeJudge),
               ...(!flash && { known: known(p, beforeJudge, { noLeaderNotes: true }), knows: knows(beforeJudge) }),
               siblings: campaignSiblings(beforeJudge), with: beforeJudge.tested?.ref ? beforeJudge.tested.with.filter(n => n !== beforeJudge.n) : undefined,
               passed: beforeJudge.passed, early: !!beforeJudge.clash, cars: riding(beforeJudge).map(car), righted: beforeJudge.testsRighted,
@@ -422,8 +451,15 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
   const customers = fitSentences(clean(a.customers, 600), 160) || (after.passed ? after.customers : undefined)
   const look = oneLine(clean(a.look, 600)) || undefined
   const learned = { memory: texts(a.learned?.memory, 8, 300), skills: list(a.learned?.skills, 4).map(s => ({ name: clean(s?.name, 60), text: clean(s?.text, 1_500) })).filter(s => s.name && s.text) }
+  let passedRepos = after.repos
+  if (passedRepos) {
+    for (const r of questTouchedRepos(p, tasksOf(after), after)) {
+      const c = passedRepos[r.id]?.commit
+      if (c) passedRepos = withRepoState(passedRepos, r, { passed: c })
+    }
+  }
   const ev: Event[] = [{ what: "passed", n: after.round, server: judge.server, model: judge.model }, ...(after.clash ? [] : p.push === "alone" ? [{ what: "pushing" as const }] : [])]
-  const next = move(after, { built, customers, look, evidence, ...(asked && { asked }), ...shotsUpdate, ...(proofs && { proofs }), ...(applied.findings.length && { findings: applied.findings }), left: undefined, learned, ...(after.godNote?.step === "judge" && { godNote: undefined }), passed: after.commit, tries: 0, why: undefined,
+  const next = move(after, { built, customers, look, evidence, ...(asked && { asked }), ...shotsUpdate, ...(proofs && { proofs }), ...(applied.findings.length && { findings: applied.findings }), left: undefined, learned, ...(after.godNote?.step === "judge" && { godNote: undefined }), passed: after.commit, ...(passedRepos && { repos: passedRepos }), tries: 0, why: undefined,
     // Passed on its own version: now it waits for its turn, is joined once, and the Angel looks only at the join.
     ...(after.clash ? { state: "judging" as const, judge: undefined, commit: undefined, provedCommit: undefined, tested: undefined, trying: undefined } : { judge, state: p.push === "alone" ? "pushing" as const : "push?" as const }) }, ...ev)
   if (next?.state === "push?") {
