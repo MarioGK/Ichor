@@ -3,95 +3,10 @@ import ts from "typescript"
 import type { Entry, Exclusion, Source } from "../src/capabilities/types.ts"
 import { reviewed, controls, fields, permissionFields, operationLists, inputs } from "./capability-controls.ts"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { equalSets, sites } from "./capability-sites.ts"
 
-export function sites(file: string, source: string) {
-  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
-  const found: string[] = []
-  const wire = new Set<string>()
-  const web = file.startsWith("web/") || file.endsWith(".tsx")
-  const compact = (n: ts.Node) => n.getText(tree).replace(/\s+/g, " ").trim()
-  const live = new Set(["order", "change"])
-  for (const s of tree.statements) {
-    if (!ts.isImportDeclaration(s) || !s.moduleSpecifier.getText().includes("live.ts")) continue
-    const names = s.importClause?.namedBindings
-    if (names && ts.isNamedImports(names)) for (const e of names.elements)
-      if (live.has((e.propertyName ?? e.name).text)) live.add(e.name.text)
-  }
-  function visit(n: ts.Node, scope: string) {
-    if ((ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isVariableDeclaration(n)) && n.name && ts.isIdentifier(n.name))
-      scope = n.name.text
-    if (web && (ts.isVariableDeclaration(n) || ts.isParameter(n)) && n.initializer && ts.isIdentifier(n.initializer) && live.has(n.initializer.text) && ts.isIdentifier(n.name))
-      live.add(n.name.text)
-    const record = (key: string) => { found.push(scope + "/" + key) }
-    if (web && (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n))) {
-      const tag = compact(n.tagName)
-      const attrs = n.attributes.properties.map(a => ts.isJsxAttribute(a) ? compact(a.name) : "...")
-      const handlers = attrs.filter(k => /^(on[A-Z]|save$|apply$|select$|press$|confirm$|update$|commit$|execute$|trigger$|write$|checked$|on$|data-setting$|tabIndex$|onchange$|send$|submit$|act$|choose$|toggle$|run$|pick$|href$|action$|tell$|set[A-Z])/.test(k))
-      if (handlers.length || /^(button|select|textarea|input|form|a|summary)$|Button$|Switch$|Toggle$|Choice$|Control$|Picker$|Slider$|MenuItem$|^Text$/.test(tag)) {
-        const callbacks = n.attributes.properties.filter(a => ts.isJsxAttribute(a) && handlers.includes(compact(a.name)))
-        const keys = n.attributes.properties.filter(a => ts.isJsxAttribute(a) && /^(s|id|name|title|label|aria-label|type|action|href)$/.test(compact(a.name)))
-        const label = ts.isJsxElement(n.parent) ? n.parent.children.find(ts.isJsxText)?.text.trim() : ""
-        record(tag + "." + handlers.join(",") + ":" + [keys.map(compact).join(" ").slice(0, 48), label?.slice(0, 32), ...callbacks.map(a => compact(a).slice(0, 64))].filter(Boolean).join(" "))
-      }
-    }
-    if (!web && ts.isCallExpression(n) && ts.isIdentifier(n.expression) && ["deleteQuest", "approveMissingVerdict"].includes(n.expression.text)) {
-      let parent: ts.Node | undefined = n.parent
-      while (parent && !ts.isFunctionDeclaration(parent) && !ts.isMethodDeclaration(parent)) parent = parent.parent
-      found.push((parent?.name?.getText(tree) ?? scope) + "/" + n.expression.text)
-    }
-    if (inputs[file]) {
-      if (ts.isPropertyAccessExpression(n) && compact(n.expression) === "x") wire.add(n.name.text)
-      if (ts.isElementAccessExpression(n) && compact(n.expression) === "x") {
-        if (!ts.isStringLiteralLike(n.argumentExpression)) throw Error("unresolved order field " + file + " " + compact(n))
-        wire.add(n.argumentExpression.text)
-      }
-      if (ts.isCallExpression(n) && compact(n.expression) === "Object.hasOwn" && n.arguments[0] && compact(n.arguments[0]) === "x") {
-        const key = n.arguments[1]
-        if (!key || !ts.isStringLiteralLike(key)) throw Error("unresolved order field " + file + " " + compact(n))
-        wire.add(key.text)
-      }
-    }
-    if (file === "orders/habit.ts" && ts.isPropertyAccessExpression(n) && compact(n) === "x.tidyOnly") record("field:tidyOnly")
-    if (web && ts.isCallExpression(n)) {
-      const name = compact(n.expression).split(".").pop() ?? ""
-      const first = n.arguments[0]
-      if (first && live.has(name) && !["web/composer.tsx", "web/voice-upload.ts", "web/saying.ts", "web/game/takeback.tsx"].includes(file)) {
-        const dispatch = (arg: ts.Expression): void => {
-          if (ts.isConditionalExpression(arg)) { dispatch(arg.whenTrue); dispatch(arg.whenFalse); return }
-          if (ts.isStringLiteralLike(arg)) { record("order:" + arg.text); return }
-          record("dynamic:" + compact(arg))
-        }
-        dispatch(first)
-        const body = n.arguments[1]
-        if (body && ts.isObjectLiteralExpression(body))
-          for (const p of body.properties) record("payload:" + compact(first) + "." + (p.name ? compact(p.name) : compact(p)))
-      } else if (first && (live.has(name) || /^(fetch|setItem|removeItem|savePrefs|saveDevice|addEventListener|tell|move|dispatch|sendBeacon|requestSubmit)$/.test(name)
-        || (file === "web/settings/rent-controls.tsx" && name === "request")
-        || (file === "web/settings/rent-console.tsx" && name === "run")
-        || (file === "web/habits.tsx" && name === "act") || (file === "web/settings/rent-parts.tsx" && name === "send")))
-        record(name + ":" + compact(first).slice(0, 80))
-    }
-    if (web && ts.isArrayLiteralExpression(n) && (/actions|commands|buttons|options|moves|tools|menu|routes|tabs/i.test(scope) ||
-      (ts.isPropertyAccessExpression(n.parent) && n.parent.name.text === "map") ||
-      n.elements.some(e => ts.isObjectLiteralExpression(e) && e.properties.some(p => p.name && /^(action|command|run|onClick|execute|what|handler)$/.test(compact(p.name))))))
-      for (const e of n.elements) record("option:" + compact(e).slice(0, 100))
-    if (web && ts.isPropertyAssignment(n) && /^(action|what|command|handler|on[A-Z]\w*)$/.test(compact(n.name))
-      && !(compact(n.name) === "what" && ts.isStringLiteral(n.initializer) && n.initializer.text.includes(" ")))
-      record(compact(n).slice(0, 80))
-    if (web && ts.isBinaryExpression(n) && /(?:Storage\[|Storage\.|\.on(?:click|submit|change)$)/.test(compact(n.left)) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken)
-      record("write:" + compact(n.left))
-    if (web && ts.isObjectLiteralExpression(n) && /^(actions|commands|moves|handlers|menu|shortcuts)$/i.test(scope))
-      for (const p of n.properties) record("command:" + (p.name ? compact(p.name) : compact(p)))
-    if (file === "main.ts" && ts.isPropertyAssignment(n) && ts.isStringLiteral(n.name) && n.name.text.startsWith("/"))
-      record("route:" + n.name.text)
-    if (!web && (scope === "route" || file === "rent-console.ts") && ts.isBinaryExpression(n) && ts.isStringLiteral(n.right) && /^(what|action|path|rest)$/.test(compact(n.left)))
-      record(compact(n.left) + ":" + n.right.text)
-    ts.forEachChild(n, child => visit(child, scope))
-  }
-  visit(tree, "module")
-  if (inputs[file]) equalSets(wire, inputs[file], file + " order field")
-  return found.sort()
-}
+export { sites }
+
 export function inventory() {
   const rows = new Map<string, string[]>()
   for (const file of readdirSync("src", { recursive: true, encoding: "utf8" }).sort()) {
@@ -110,15 +25,6 @@ function unique(values: readonly string[], label: string) {
     seen.add(value)
   }
   return seen
-}
-
-function equalSets(actual: Iterable<string>, expected: Iterable<string>, label: string) {
-  const have = new Set(actual), want = new Set(expected)
-  const errors = [
-    ...[...want].filter(k => !have.has(k)).map(k => `missing ${label} ${k}`),
-    ...[...have].filter(k => !want.has(k)).map(k => `stale ${label} ${k}`),
-  ]
-  if (errors.length) throw Error(errors.join("\n"))
 }
 
 const dynamic: Record<string, readonly [string, string, readonly string[]]> = {
