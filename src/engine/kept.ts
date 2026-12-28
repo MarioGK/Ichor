@@ -150,6 +150,7 @@ export type KeptTask = Task & Preference & {
   /** Explicit opt-in for a measurement-only tester. Absence always means required. */
   optionalMeasurement?: true
   workerStart?: WorkerStart
+  collisionRetry?: { original: WorkerStart; fingerprint: string; count: number; wish: number; at: number }
   /** Bump only after a definitive branch collision, never for a lost launch response. */
   branchRetry?: number
   /** True after a non-limit failed sound turn so the next try uses words. */
@@ -212,6 +213,11 @@ export const hash = (s: string) => Bun.hash(s).toString(36)
 export { clean }
 export const list = (x: unknown, most: number): any[] => Array.isArray(x) ? x.slice(0, most) : []
 export const texts = (x: unknown, most: number, max: number) => list(x, most).map(v => clean(v, max)).filter(Boolean)
+
+export function taskBranch(base: string, q: Kept, t: KeptTask) {
+  const retry = t.branchRetry ? ` ${t.id} ${t.branchRetry}` : ""
+  return `${base}-${t.n}-${hash(`${q.starts ?? 0} ${t.run?.thread ?? ""}${retry}`).slice(0, 5)}`
+}
 
 export const tasksOf = (q: Quest) => all("task").filter(t => t.quest === q.id).sort((a, b) => a.n - b.n)
 export const branchOf = (q: Quest) => `ichor/q${q.n}`

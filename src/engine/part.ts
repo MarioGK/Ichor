@@ -27,7 +27,7 @@ import { flashImageFailure } from "../flash-image-failure.ts"
 import { label } from "../model-words.ts"
 import { chosenFields, supportsTask } from "../task-dispatch.ts"
 import { reviewProblem } from "../review-only.ts"
-import { type Kept, type KeptRun, type KeptTask, message, hash, clean, list, tasksOf, branchOf, fresh, unchanged } from "./kept.ts"
+import { type Kept, type KeptRun, type KeptTask, message, taskBranch, clean, list, tasksOf, branchOf, fresh, unchanged } from "./kept.ts"
 import { type Event, record, stepEvent, taskOpen, rememberThread } from "./record.ts"
 import { cutText, stuck, questLine } from "./say.ts"
 import { suggestions } from "./plan.ts"
@@ -46,11 +46,6 @@ import { terminalRevision, previousWorkerWait, queuedWait } from "./worker-termi
 import { providerWait } from "./provider-wait.ts"
 import { progress, quotaWait, recoverProvider } from "./provider-recovery.ts"
 import { wakeAfterRetry, wakeTask } from "../quests.ts"
-
-function taskBranch(base: string, q: Kept, t: KeptTask) {
-  const retry = t.branchRetry ? ` ${t.id} ${t.branchRetry}` : ""
-  return `${base}-${t.n}-${hash(`${q.starts ?? 0} ${t.run?.thread ?? ""}${retry}`).slice(0, 5)}`
-}
 
 export const TASK_TRIES = 2
 export const REPORT_MAX = 20_000
@@ -296,7 +291,7 @@ async function step(questId: string, id: string) {
       const attempts = (now.providerRecovery?.attempts ?? 0) + (now.parked ? workerRepairs(nq, now) : 0)
       const providerRecovery = attempts ? { attempts, phase: "waiting" as const,
         why: "", thread: taskRun.thread, started: taskRun.started } : undefined
-      const adopted = save("task", { ...now, ...fields, workerStart: undefined, sleepCopy: undefined, providerRecovery, state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
+      const adopted = save("task", { ...now, ...fields, workerStart: undefined, collisionRetry: undefined, sleepCopy: undefined, providerRecovery, state: "running", run: taskRun, check: undefined, checked: undefined, notes: undefined, commit: undefined, base: undefined, proofTarget: undefined, proved: undefined, agentProve: undefined, mergeOk: undefined, shots: undefined, checkTries: 0, retryRun: undefined, retryProof: undefined, retryMerge: undefined, parked: undefined, tries: now.retryMerge ? now.tries : now.tries + 1 } as KeptTask)
       if (pending) {
         await confirmWrite("task", id)
         const latest = fresh(q)
