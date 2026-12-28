@@ -28,7 +28,14 @@ The owner wants finished work on `main` and live by itself. Do not ask whether t
   6. `bun deploy/ichor.ts live COMMIT` waits until it runs on beta, about 20 seconds. Then try the change on the live page.
   7. When it is broken there: `git revert`, integrate and rebase, run the same fresh startup and `bun x tsc --noEmit` verification on the corrected final clean commit, push that checked SHA without force, and say so.
 
-In addition to major changes, require owner approval before deleting owner data, spending money, changing who may sign in or touching keys. Never commit a key.
+In addition to major changes, require owner approval before deleting owner data, spending money, changing who may sign in or touching keys. Never commit a plaintext key.
+
+## Operator secrets (SOPS)
+
+Operator credentials for `https://ichor.mariogk.com` (`ICHOR_URL` and `ICHOR_KEY` for `deploy/ichor.ts`) live as SOPS + age ciphertext in `secrets/ichor.env` (rules in `.sops.yaml`), encrypted to Mario's SSH key (`~/.ssh/id_ed25519`, used by `sops` by default) and the recovery age key.
+
+- Use `sops exec-env secrets/ichor.env '<cmd>'` (for example, `sops exec-env secrets/ichor.env 'bun deploy/ichor.ts state'`).
+- Never print, log, pass in argv, or write decrypted values to disk; pipe updates through stdin (`sops encrypt --filename-override secrets/ichor.env --input-type dotenv --output-type dotenv /dev/stdin`).
 
 ## Proof, not words
 
