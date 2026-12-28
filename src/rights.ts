@@ -22,6 +22,7 @@ export const ORDERS = {
   say: all, brainstorm: all, older: all, search: all, typing: all, feast: all, news: all, look: all, "push.look": all,
   "god.captionStyle": all,
   "inbox.priority": owner,
+  "inbox.snooze": projectOwner("project", "project", "key", "at", "trigger"),
   "note.retry": owner,
   // The daily work.
   "quest.retryPreview": member("quest", "id", "what", "ticket"),
