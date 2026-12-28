@@ -486,6 +486,7 @@ export function applyStep(
 
   const qs = applyQuestsAndSteers({
     p, first, notes, notePool, run, turn, said, wanted,
+    rawCoverage: (a as Answer & { coverage?: unknown }).coverage,
     rawAnswer: a.answer, rawSteer: actions, fallbackQuests, readTargets, hasSave,
     trusted, pickup, followCapable, preClosed, closed,
     noteOf, byNumber, reQuestOf, questWords, joinQuestWords, authorOf, doneNote,

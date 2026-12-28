@@ -257,7 +257,7 @@ try {
   }
   {
     const { p, q, send, quests } = setup()
-    const m = send("Build Reports with independent parts.")
+    const m = send("Build Reports with independent parts: Export and Import.")
     apply(p, [m], { notes: proposal(m).notes, quests: ["Export", "Import"].map(title => ({
       title, goal: title, campaign: "Reports", notes: [m.id],
     })) }, run)
