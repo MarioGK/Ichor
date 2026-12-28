@@ -86,6 +86,14 @@ Tap **This answer unblocks 3 quests** on an Inbox question to see which quests a
 
 After reconnecting, check the updated list and resume your draft on the same question. Once someone answers, the list goes away. If the question closes while you’re typing and you see a warning, copy any text you want to keep before leaving. See the [live Inbox example](../../deploy/tests/inbox-impact-page.ts).
 
+**Snooze a question.** In Inbox, the global owner and project Owners can choose [**Snooze**](../../src/web/game/inbox.tsx) on an open question from a quest or God chat that they can answer. Pick **This afternoon at 15:00** when available, **In an hour** or **Tomorrow morning at 09:00**. For a custom time, enter a future **Local date and time** in your device’s time zone and tap **Set time**. If a daylight saving change skips that time, choose another.
+
+Look under **Snoozed** for **Unresolved** and the local return time. Open **This answer unblocks** to see which quests still need this answer alone. Snoozing sends no answer, grants no approval and leaves the same work blocked. Choose **Return now** to clear just the reminder, or answer while snoozed. Your draft and selected choices stay in the same browser.
+
+The [private reminder](access.md#private-inbox-reminders) follows you across devices. Snooze leaves other people’s queues and your notification settings unchanged. Snoozed questions still count toward Inbox and project totals. Project and kind filters and project priorities still apply. If you cannot find a question, choose **All projects** and **All** when available.
+
+After a disconnect or restart, reconnect and check the return time before retrying a save. At or after the saved time, the question returns once if you can still answer it. If someone answered elsewhere or you lost access, the reminder disappears. See the [time picker](../../src/web/game/inbox-snooze-control.tsx) and [multi-device recovery checks](../../deploy/tests/inbox-snooze-live.ts).
+
 Opening a notification brings the linked card to the top, temporarily showing **All projects** and **All** as needed. Open Inbox normally to return to your saved project, or choose another project to save it immediately. See the [Inbox browser checks](../../deploy/tests/inbox-projects-page.ts).
 
 When you ask for [3–9 alternatives](conversation.md#asking-for-choices), including seven or eight, you can also answer the resulting ordinary question in Inbox or on a quest when it appears there. The [question card](../../src/web/game/question.tsx) shows a list, gallery or comparison automatically. Markdown and safe HTML can explain a choice. Check its plain answer label before sending. Previews stay in the question, and notification and access rules still apply. Sensitive decisions and approvals keep their existing controls.

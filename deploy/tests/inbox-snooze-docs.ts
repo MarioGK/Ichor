@@ -13,6 +13,28 @@ for (const path of [
   "deploy/tests/inbox-snooze-state.ts",
 ]) assert.ok(reminders.includes(`](../../${path})`), `Missing reminder link to ${path}`)
 
+assert.match(reminders, /only while they can answer it/)
+assert.match(reminders, /private to your account and syncs across your devices/)
+assert.match(reminders, /notification defaults unchanged/)
+assert.match(reminders, /rejects changes from a stale page/)
+
+const inbox = guide("recovery").split("## Work needs a person\n")[1]?.split("\n## ")[0]
+assert.ok(inbox, "Missing Inbox recovery instructions")
+assert.match(inbox, /This answer unblocks 3 quests.*count drops to two/)
+assert.match(inbox, /Opening a notification brings the linked card to the top/)
+const later = inbox.split("**Snooze a question.**")[1]?.split("\nOpening a notification")[0]
+assert.ok(later, "Missing Snooze instructions beside the Inbox impact example")
+for (const detail of [
+  "quest or God chat", "This afternoon at 15:00", "In an hour", "Tomorrow morning at 09:00",
+  "Local date and time", "Set time", "daylight saving", "Unresolved", "local return time",
+  "This answer unblocks", "same work blocked", "Return now", "answer while snoozed",
+  "draft and selected choices", "notification settings unchanged", "Inbox and project totals",
+  "Project and kind filters", "project priorities", "disconnect or restart", "returns once",
+  "answered elsewhere", "lost access",
+  "](access.md#private-inbox-reminders)", "[**Snooze**](../../src/web/game/inbox.tsx)",
+  "](../../src/web/game/inbox-snooze-control.tsx)", "](../../deploy/tests/inbox-snooze-live.ts)",
+]) assert.ok(later.includes(detail), `Missing Snooze recovery detail: ${detail}`)
+
 assert.deepEqual(ORDERS["inbox.snooze"], {
   who: "projectOwner", of: "project", fields: ["project", "key", "at", "trigger"],
 })
