@@ -457,14 +457,17 @@ createRoot(document.getElementById("app")!).render(<App />)
     server = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
-      fetch(req) {
+      fetch(req, s) {
         const p = new URL(req.url).pathname
+        if (p === "/live") return s.upgrade(req, { data: undefined }) ? undefined : new Response(null, { status: 400 })
         if (p === "/app.js") return new Response(mainJs, { headers: { "content-type": "application/javascript; charset=utf-8" } })
         if (p === "/app.css") return new Response(cssBundle, { headers: { "content-type": "text/css; charset=utf-8" } })
         const asset = assets.get(p)
         if (asset) return new Response(asset.body, { headers: { "content-type": asset.type } })
         return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } })
       },
+      // Chat opens a live connection, but the cards and their actions are local fixtures.
+      websocket: { message() {} },
     })
     const url = `http://127.0.0.1:${server.port}`
 
