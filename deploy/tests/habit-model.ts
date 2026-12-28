@@ -5,7 +5,8 @@ import { fakeTs } from "../fake-ts.ts"
 import type { Message, Project, Run, Server } from "../../src/types.ts"
 
 const flash = "opencode/cliproxy/opencode-go/deepseek-v4.1-flash"
-const chat = "claudeAgent/claude-opus-5-6:medium"
+const high = flash + ":high"
+const chat = "codex/gpt-6.3-astra:medium"
 const nightly = "Tidy only stale God planning and to-do notes. Preserve active tasks, history, owner-authored text and approvals. Never archive, delete or change historical quest plans."
 const phase = process.env.ICHOR_HABIT_MODEL_PHASE
 if (!phase) {
@@ -16,15 +17,19 @@ if (!phase) {
     writeFileSync(dir + "/models.json", JSON.stringify({ v: 1, servers: [{
       id: "beta-gods", at: Date.now(), ok: true, more: 0, providers: [{
         id: "opencode", driver: "opencode", canRun: true, more: 0,
-        models: [{ id: flash.slice("opencode/".length), key: flash, name: "Flash", maker: "DeepSeek", levels: [], favorite: false }],
+        models: [{ id: flash.slice("opencode/".length), key: flash, name: "Flash", maker: "DeepSeek", levels: ["high"], optionId: "variant", favorite: false }],
+      }, {
+        id: "codex", driver: "codex", canRun: true, more: 0,
+        models: [{ id: "gpt-6.3-astra", key: chat.split(":")[0], name: "Astra", maker: "OpenAI", levels: ["medium"], favorite: false }],
       }],
     }] }))
-    for (const part of ["create", "accept", "recover", "reload"]) {
+    for (const part of ["create", "accept", "recover", "accept-default", "reload", "unlisted"]) {
+      if (part === "unlisted") writeFileSync(dir + "/models.json", JSON.stringify({ v: 1, servers: [] }))
       const proc = Bun.spawn([process.execPath, import.meta.path], {
         env: { ...process.env, ...db.env, ICHOR_HABIT_MODEL_PHASE: part, TS_KEY_FILE: "", ICHOR_HOME: dir, ICHOR_TEST: "1", ICHOR_EMPTY: "1" },
         stdout: "inherit", stderr: "inherit",
       })
-      assert.equal(await proc.exited, part === "accept" ? 77 : 0, part)
+      assert.equal(await proc.exited, part.startsWith("accept") ? 77 : 0, part)
     }
   } finally {
     await db.close()
@@ -41,22 +46,23 @@ if (!phase) {
   const ledger = process.env.ICHOR_HOME + "/accepted"
   const accepted = (): Run[] => readFileSync(ledger, "utf8").trim().split("\n").map(line => JSON.parse(line))
   const t3 = await import("../../src/t3.ts")
-  let uncertain = true, refuse = false
-  let probes = 0, reused = 0
+  let uncertain = true, refuse = false, forbidden = false, lost = false
+  let probes = 0
   mock.module("../../src/t3.ts", () => ({
     ...t3,
     start: async (s: Server, p: Project, x: Parameters<typeof t3.start>[2]) => {
       assert.equal(p.id, "p")
-      if (x.model === flash) {
-        assert.equal(x.exactRoutine, true)
-        assert.ok(x.message.includes(nightly))
+      if (x.exactRoutine) {
+        assert.ok([flash, high, chat].includes(x.model))
+        if (phase === "accept") assert.ok(x.message.includes(nightly))
+        if (forbidden && x.model === flash) throw new t3.WorkerStartRefused("Enable the routine provider for this workspace.")
         await x.beforeSubmit!()
         assert.ok(x.guard!())
         if (refuse) throw new t3.WorkerStartRefused("Nothing submitted")
       } else assert.equal(x.model, chat)
       const run: Run = { server: s.id, branch: x.branch, model: x.model, thread: x.branch, link: "", started: Date.now() }
       appendFileSync(ledger, JSON.stringify(run) + "\n")
-      if (phase === "accept") process.exit(77) // T3 accepted, no local Run acknowledgement.
+      if (phase.startsWith("accept")) process.exit(77) // T3 accepted, no local Run acknowledgement.
       return run
     },
     findRoutineLaunch: async (s: Server, p: Project, launch: NonNullable<Message["routineLaunch"]>) => {
@@ -70,6 +76,7 @@ if (!phase) {
       const id = current().reading?.[0]
       if (!id) return { state: "done", link: "", text: "Previous answer" }
       assert.equal(current().god?.thread, run.thread)
+      if (lost) throw new Error("No reply from beta")
       return { state: "done", link: "", text: JSON.stringify({
         reply: "Reviewed " + id, notes: [{ id: id.slice(-6), became: "answer" }],
         ...(run.model === flash && { routines: [{ when: "every day at 9", text: "Add another routine" }] }),
@@ -77,10 +84,7 @@ if (!phase) {
     },
     settle: async () => {},
     refresh: async () => true,
-    send: async (run: Run) => {
-      assert.equal(run.thread, accepted()[3]!.thread)
-      reused++
-    },
+    send: async () => assert.fail("A routine reused a previous thread"),
   }))
   const { orders } = await import("../../src/orders/habit.ts")
   const { allow } = await import("../../src/allow.ts")
@@ -97,20 +101,32 @@ if (!phase) {
     const note = get("message", id)!
     assert.equal(note.routineUsedModel, model)
     for (const shown of [forOwner("message", note), forOwnerApi("message", note)]) {
+      assert.equal(shown.project, note.project)
+      assert.equal(shown.habit, note.habit)
+      assert.equal(shown.note, note.note)
+      assert.equal(shown.routineModel, note.routineModel)
+      assert.equal(shown.routineRequestedModel, note.routineRequestedModel)
       assert.equal(shown.routineUsedModel, model)
-      assert.equal(shown.routineLaunch, undefined)
+      assert.ok(!("routineLaunch" in shown))
     }
     const shared = member({ me: { id: "guest" }, gods: new Set(["p"]), people: new Set(["owner"]) }, "message", note)
     assert.ok(shared)
-    for (const key of ["routineModel", "routineUsedModel", "routineLaunch"]) assert.ok(!(key in shared))
+    for (const key of ["routineModel", "routineRequestedModel", "routineUsedModel", "routineLaunch"]) assert.ok(!(key in shared))
+  }
+  function evidence(id: string, expected: string) {
+    const note = get("message", id)!
+    console.log(id, "requested", note.routineRequestedModel, "confirmed", note.routineUsedModel, "launches", accepted().length)
+    checkUsed(id, expected)
+    assert.equal(note.routineRequestedModel, expected)
   }
   const habit = () => all("habit")[0]!
   const step = () => godStep(current())
   const overlap = () => Promise.all([step(), step(), step()])
   const models = { god: chat, leader: chat, party: chat, judge: flash, helper: chat }
+  const allowed = { god: [chat], helper: [chat] }
   if (phase === "create") {
     save("project", { id: "p", name: "Ichor", branch: "main", url: "https://example.invalid/p.git",
-      rule: "any", servers: [], push: "ask", models: { ...models, god: "claudeAgent/claude-haiku-5-5" }, allowed: { god: [flash] } })
+      rule: "any", servers: [], push: "ask", models, allowed })
     assert.throws(() => allow({ id: "guest" }, "habit", { project: "p", model: flash }))
     edit({ project: "p", text: nightly, tz: "UTC", when: { days: [0, 1, 2, 3, 4, 5, 6], at: "02:00" }, model: flash })
     assert.equal(habit().model, flash)
@@ -161,6 +177,7 @@ if (!phase) {
     assert.deepEqual(current().reading, [ordinary.id])
     assert.equal(get("message", ordinary.id)!.routineUsedModel, undefined)
     assert.equal(current().god?.model, chat)
+    assert.equal(get("message", ordinary.id)?.routineRequestedModel, undefined)
     await step()
     uncertain = false
     await overlap()
@@ -206,31 +223,153 @@ if (!phase) {
     assert.equal(ordinaryHabit.routineModel, undefined)
     await step()
     assert.deepEqual(current().reading, [ordinaryHabit.id])
-    checkUsed(ordinaryHabit.id, chat)
+    evidence(ordinaryHabit.id, flash)
+    assert.equal(habit().on, false)
+    assert.equal(habit().model, undefined)
     await step()
-    const again = runNow("habit:" + habit().id) as Message
-    await step()
-    assert.equal(reused, 1)
-    assert.deepEqual(current().reading, [again.id])
-    checkUsed(again.id, chat)
-    edit({ id: habit().id, model: flash })
-    checkUsed(ordinaryHabit.id, chat)
-    checkUsed(again.id, chat)
-    await step()
-    assert.deepEqual(current().models, models)
-  } else {
-    assert.equal(phase, "reload")
+    const { spent, clearLimits } = await import("../../src/models.ts")
+    const { preferredRoutineFlash } = await import("../../src/schedule-model.ts")
+    assert.equal(preferredRoutineFlash(current(), "god", () => false, server), undefined)
+    const paused = () => runNow("habit:" + habit().id) as Message
+    async function fallback(reason: string) {
+      const count = accepted().length
+      const note = paused()
+      await overlap()
+      console.log(reason)
+      evidence(note.id, chat)
+      assert.equal(get("message", note.id)?.routineModel, undefined)
+      assert.equal(accepted().length, count + 1)
+      await step()
+      clearLimits()
+    }
+    overloaded(flash)
+    await fallback("busy")
+    spent(flash)
+    await fallback("limited")
+    assert.deepEqual(current().allowed, allowed)
+    const limitedGod = "codex/limited"
+    save("project", { ...current(), models: { ...models, god: limitedGod }, fallback: "auto", allowed })
+    spent(limitedGod)
+    overloaded(flash)
+    await fallback("workspace automatic stand-in")
+    save("project", { ...current(), models, fallback: "ask", allowed })
+    const denied = paused()
+    forbidden = true
     await overlap()
-    assert.deepEqual(accepted().map(r => r.model), [flash, chat, flash, chat])
-    assert.equal(new Set(accepted().map(r => r.thread)).size, 4)
-    assert.equal(habit().model, flash)
-    const invocations = all("message").filter(m => m.habit && m.from === "you")
-    assert.equal(invocations.length, 4)
-    assert.equal(invocations.filter(m => m.habit === habit().id).length, 2)
-    for (const note of invocations) checkUsed(note.id, note.habit === habit().id ? chat : flash)
+    assert.equal(get("message", denied.id)?.routineRequestedModel, undefined)
+    await overlap()
+    evidence(denied.id, chat)
+    forbidden = false
+    await step()
+    const waiting = paused()
+    const count = accepted().length
+    for (const load of [{ ...server.load!, online: false }, { ...server.load!, freeGb: 0 }]) {
+      save("server", { ...server, load })
+      await overlap()
+      assert.ok(current().godWait?.notes.includes(waiting.id))
+      assert.equal(accepted().length, count)
+      console.log("placement", current().godWait?.key, "launches", accepted().length)
+    }
+    save("server", server)
+    spent(flash)
+    spent(chat)
+    await overlap()
+    assert.ok(current().godWait?.notes.includes(waiting.id))
+    assert.equal(accepted().length, count)
+    assert.equal(get("message", waiting.id)?.routineRequestedModel, undefined)
+    console.log("both limited", current().godWait?.key, "launches", accepted().length)
+    clearLimits()
+    await overlap()
+    evidence(waiting.id, flash)
+    await step()
+    edit({ id: habit().id, model: chat })
+    const pinnedAstra = paused()
+    assert.equal(pinnedAstra.routineModel, chat)
+    await overlap()
+    evidence(pinnedAstra.id, chat)
+    await step()
+    edit({ id: habit().id, model: high })
+    edit({ id: habit().id, text: "Review recent progress" })
+    const exact = paused()
+    assert.equal(exact.routineModel, high)
+    edit({ id: habit().id, model: null })
+    overloaded(flash)
+    await overlap()
+    assert.ok(current().godWait?.notes.includes(exact.id))
+    checkUsed(exact.id, undefined)
+    console.log("pinned", exact.routineModel, current().godWait?.key, "launches", accepted().length)
+    clearCapacity()
+    await overlap()
+    evidence(exact.id, high)
+    await step()
+    const cleared = paused()
+    await overlap()
+    evidence(cleared.id, flash)
+    await step()
+    evidence(exact.id, high)
+    edit({ id: habit().id, on: true })
+    const { model: unset, ...legacy } = habit()
+    assert.equal(unset, undefined)
+    save("habit", legacy)
     assert.deepEqual(current().models, models)
+  } else if (phase === "accept-default") {
+    assert.deepEqual(current().allowed, allowed)
+    assert.deepEqual(current().models, models)
+    assert.ok(!("model" in habit()))
+    const [note] = habitsDue(habit().next!)
+    assert.ok(note && !note.routineModel)
+    assert.deepEqual(habitsDue(habit().last!), [])
+    await settled()
+    await overlap()
+    assert.fail("Expected a crash after accepting the unpinned wish")
+  } else if (phase === "reload") {
+    const timed = get("message", habitMessageId(habit().id, habit().last!))!
+    const count = accepted().length
+    const original = accepted().at(-1)!
+    assert.equal(original.model, flash)
+    assert.equal(timed.routineLaunch?.branch, original.branch)
+    assert.equal(timed.routineRequestedModel, flash)
+    assert.equal(timed.note, "open")
+    assert.equal(timed.routineLaunch?.submitted, true)
+    checkUsed(timed.id, undefined)
+    assert.equal(timed.routineModel, undefined)
+    edit({ id: habit().id, model: high })
+    save("project", { ...current(), allowed: { god: [chat] }, models: { ...models, god: "codex/changed" } })
+    overloaded(flash)
+    await overlap()
+    await overlap()
+    assert.equal(probes, 2)
+    assert.equal(accepted().length, count)
+    assert.ok(current().godWait?.notes.includes(timed.id))
+    console.log("uncertain", current().godWait?.key, "launches", count)
+    uncertain = false
+    await overlap()
+    assert.equal(current().god?.thread, original.thread)
+    evidence(timed.id, flash)
+    lost = true
+    await overlap()
+    assert.deepEqual(current().reading, [timed.id])
+    assert.equal(get("message", timed.id)?.routineLaunch?.branch, original.branch)
+    assert.equal(accepted().length, count)
+    lost = false
+    await overlap()
+    assert.equal(get("message", timed.id)?.note, "done")
+    assert.equal(get("message", timed.id)?.routineLaunch, undefined)
+    evidence(timed.id, flash)
+    assert.equal(accepted().length, count)
+    assert.equal(new Set(accepted().map(r => r.thread)).size, count)
     assert.equal(all("message").filter(m => m.note === "open").length, 0)
-    console.log("Accepted models after restart, refusal and manual retry", accepted().map(r => r.model))
+    assert.equal(accepted().filter(r => r.branch === original.branch).length, 1)
+    console.log("accepted once across restart", original.thread, accepted().map(r => r.model))
+  } else {
+    assert.equal(phase, "unlisted")
+    save("project", { ...current(), models, allowed })
+    edit({ id: habit().id, on: false, model: null })
+    const note = runNow("habit:" + habit().id) as Message
+    await overlap()
+    evidence(note.id, chat)
+    await step()
+    assert.equal(get("message", note.id)?.note, "done")
   }
   await settled()
   process.exit(0)

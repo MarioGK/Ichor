@@ -376,6 +376,8 @@ export type BecameKind = "quest" | "steer" | "same" | "answer" | "dropped"
 
 export type Message = {
   routineModel?: string
+  /** Actual request for this attempt, independent of a saved choice or confirmation. */
+  routineRequestedModel?: string
   /** Exact provider route and effort of the accepted recurring wish turn. */
   routineUsedModel?: string
   routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
@@ -1084,6 +1086,8 @@ export type Media = { id: string; name: string; type: string; size: number; by: 
 /** One run of care, thread cleanup, or a fresh-start memory clear, and how to take it back. */
 export type Routine = {
   routineModel?: string
+  /** Actual request for this attempt, independent of a saved choice or confirmation. */
+  routineRequestedModel?: string
   routineLaunch?: { server: string; branch: string; title: string; model: string; submitted?: boolean }
   id: string
   project: string

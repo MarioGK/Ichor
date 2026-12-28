@@ -21,11 +21,12 @@ import {
   NOTHING_TO_LEARN,
   resolveSources,
 } from "./lessons.ts"
+import { FLASH_ANGEL as routineFlash } from "./model-list.ts"
 import { LIMIT, limitHit, pick, spent } from "./models.ts"
 import { memoryRoom } from "./level.ts"
 import { threadEvidence } from "./thread-retention.ts"
 import { interrupt, original, reportRestart, type Launch } from "./schedule-recovery.ts"
-import { pickScheduleModel } from "./schedule-model.ts"
+import { pickScheduleModel, preferredRoutineFlash } from "./schedule-model.ts"
 import { positiveCatalogServers } from "./task-routing-match.ts"
 import { allowed, crowd, place, room } from "./servers.ts"
 import { recoverQuestThreads } from "./thread-pending.ts"
@@ -556,32 +557,48 @@ function eligibleOwn(p: Project, model: string, pool = all("server")) {
     { list: modelList(), canRun }, Date.now())
 }
 
-function placement(p: Project, model?: string): { server: Server } | { wait: string } {
+// Only the scheduler opts in. A retry without a request predates selection and keeps ordinary care.
+type Dispatch = { previous?: Routine }
+
+function flashOn(p: Project, server: Server) {
+  return preferredRoutineFlash(p, "helper", m => eligibleOwn(p, m, [server]).length > 0, server)
+}
+
+function placement(p: Project, model?: string, dispatch?: Dispatch): { server: Server; preferred?: string } | { wait: string } {
   if (!model) {
+    if (dispatch && (!dispatch.previous || dispatch.previous.routineRequestedModel === routineFlash)) {
+      const own = eligibleOwn(p, routineFlash).filter(s => flashOn(p, s) === routineFlash)
+      if (own.length) {
+        const server = place({ ...p, rule: "only", servers: own.map(s => s.id) }, undefined, routineFlash, undefined, true)
+        if (!("full" in server)) return { server, preferred: routineFlash }
+      }
+    }
     const server = ownServer(p)
     return server ? { server } : { wait: "No own server has room" }
   }
   const own = eligibleOwn(p, model)
   const choice = pickScheduleModel(p, "helper", model, m => m === model && own.length > 0)
   if ("wait" in choice) return { wait: `${model}: ${choice.wait}` }
-  const server = place({ ...p, rule: "only", servers: own.map(s => s.id) }, undefined, model, undefined, true)
+  const server = place({ ...p, rule: "only", servers: own.map(s => s.id) }, undefined, model,
+    s => !("wait" in pickScheduleModel(p, "helper", model, () => true, s)), true)
   return "full" in server ? { wait: `${model}: ${server.full}` } : { server }
 }
 
-export function placementWait(p: Project, model?: string) {
-  const at = placement(p, model)
+export function placementWait(p: Project, model?: string, dispatch?: Dispatch) {
+  const at = placement(p, model, dispatch)
   if ("wait" in at) return at.wait
 }
 
 // T3 holds a reservation while it calls the guard. Do not charge that slot twice.
-function permitted(p: Project, server: Server, model?: string) {
+function permitted(p: Project, server: Server, model?: string, preferred?: string) {
   const s = get("server", server.id), live = get("project", p.id)
   if (!live || live.archived || live.url !== p.url || live.branch !== p.branch || !s?.on || s.rented ||
       s.ssh !== server.ssh || s.proxied !== server.proxied || !allowed(live, s)) return false
   const load = crowd(s.id)
   if (!room(s, undefined, { ...load, memoryPending: Math.max(0, load.memoryPending - 1) })) return false
+  if (preferred) return flashOn(live, s) === preferred
   return !model || !("wait" in pickScheduleModel(live, "helper", model,
-    m => m === model && eligibleOwn(live, model, [s]).length > 0))
+    m => m === model && eligibleOwn(live, model, [s]).length > 0, s))
 }
 
 /** Waits for the answer of the run, then changes what it said. Also used to go on after a restart. */
@@ -596,7 +613,7 @@ async function finish(r: Routine, run: Run, tidyCtx?: FolderTidyContext, learnCt
       const p = get("project", r.project)
       if (!current(r)) { stopped = true; return }
       silent = l.state === "unknown" ? silent || Date.now() : 0
-      if (r.routineModel && silent) {
+      if ((r.routineModel || r.routineRequestedModel) && silent) {
         // Losing contact with an accepted thread does not authorize another submission.
         stopped = true
         return waitingForLaunch(r, `Waiting for ${run.model} on ${run.server}. Restore server access to resume this thread.`)
@@ -649,7 +666,7 @@ async function finish(r: Routine, run: Run, tidyCtx?: FolderTidyContext, learnCt
   }
 }
 
-async function start(r: Routine, p: Project, server: Server) {
+async function start(r: Routine, p: Project, server: Server, dispatch?: Dispatch) {
   let message = ""
   let tidyCtx: FolderTidyContext | undefined
   let learnCtx: LessonContext | undefined
@@ -689,8 +706,19 @@ async function start(r: Routine, p: Project, server: Server) {
   }
   if (!current(r)) return
   const live = get("project", p.id)!
+  // Loading the folder can outlast a listing, a capacity change or a policy edit.
+  const target = dispatch && !r.routineModel ? placement(live, undefined, dispatch) : { server, preferred: undefined }
+  if ("wait" in target) return update(r, { state: "failed", ended: Math.max(Date.now(), r.at), why: target.wait })
+  return submit(r, p, target.server, message, tidyCtx, learnCtx, dispatch, target.preferred)
+}
+
+async function submit(r: Routine, p: Project, server: Server, message: string, tidyCtx?: FolderTidyContext,
+  learnCtx?: LessonContext, dispatch?: Dispatch, preferred?: string): Promise<Routine | undefined> {
+  const live = get("project", p.id)!
+  const prior = dispatch?.previous?.routineRequestedModel
   const choice = r.routineModel ? pickScheduleModel(live, "helper", r.routineModel,
-    m => m === r.routineModel && eligibleOwn(live, m, [server]).length > 0) : pick(live, "helper")
+    m => m === r.routineModel && eligibleOwn(live, m, [server]).length > 0, server)
+    : preferred ? { model: preferred } : pick(live, "helper", { wanted: prior === routineFlash ? undefined : prior })
   let submitted = false
   let run: Run
   try {
@@ -698,8 +726,8 @@ async function start(r: Routine, p: Project, server: Server) {
     const title = `[CARE] ${p.name}: ${r.kind === "tidy" ? "Tidy up" : "Improve"}`
     const launch = { server: server.id, title: `${title.slice(0, 74)} · ${r.id}`,
       model: choice.model, branch: `ichor/care-${r.id}` }
-    const guard = () => current(r) && permitted(p, server, r.routineModel)
-    r = update(r, { routineLaunch: { ...launch, submitted: false } })
+    const guard = () => current(r) && permitted(p, server, r.routineModel, preferred)
+    r = update(r, { ...(dispatch && { routineRequestedModel: choice.model }), routineLaunch: { ...launch, submitted: false } })
     await confirmWrite("routine", r.id)
     if (!guard()) throw new t3.SendCancelled("Workspace permissions or server availability changed. Check the selected model and server.")
     const beforeSubmit = async () => {
@@ -710,13 +738,22 @@ async function start(r: Routine, p: Project, server: Server) {
       submitted = true
     }
     run = await careTransport.start(server, p, { ...launch, message, base: `origin/${p.branch}`,
-      exactRoutine: !!r.routineModel, guard, beforeSubmit })
+      exactRoutine: !!(r.routineModel || preferred), guard, beforeSubmit })
   } catch (e) {
     if (!current(r)) return
     if (e instanceof t3.WorkerStartUnknown || (submitted && !(e instanceof t3.WorkerStartRefused || e instanceof t3.SendCancelled))) {
       return waitingForLaunch(r)
     }
     if ("model" in choice && e instanceof Error && LIMIT.test(e.message, choice.model)) spent(choice.model, e.message)
+    // A definite refusal before submission can still take the ordinary path once.
+    if (preferred && !submitted && (e instanceof t3.WorkerStartRefused || e instanceof t3.SendCancelled)) {
+      const workspace = get("project", p.id)!
+      const ordinary = ownServer(workspace)
+      if (ordinary && workspace.url === p.url && workspace.branch === p.branch) {
+        r = update(r, { routineLaunch: undefined, routineRequestedModel: undefined })
+        return submit(r, p, ordinary, message, tidyCtx, learnCtx, dispatch)
+      }
+    }
     const why = String(e instanceof Error ? e.message : e)
     const saved = update(r, { state: "failed", routineLaunch: undefined, ended: Math.max(Date.now(), r.at),
       why: (r.routineModel ? `${r.routineModel}: ${why}` : why).slice(0, 300) })
@@ -740,9 +777,14 @@ function waitingForLaunch(r: Routine, reason?: string) {
   return saved
 }
 
+function exactRequest(r: Routine) {
+  return r.routineModel ?? (r.routineRequestedModel === routineFlash ? routineFlash : undefined)
+}
+
 async function attach(r: Routine, run: Run, tidyCtx?: FolderTidyContext, learnCtx?: LessonContext) {
   const launch = r.routineLaunch!
-  if ((r.routineModel && run.model !== r.routineModel) || run.server !== launch.server ||
+  const exact = exactRequest(r)
+  if ((exact && run.model !== exact) || run.server !== launch.server ||
       (run.branch && run.branch !== launch.branch)) {
     return waitingForLaunch(r, `Check the thread on ${launch.server}. Its identity did not match ${launch.model} on ${launch.branch}.`)
   }
@@ -756,8 +798,9 @@ async function resume(r: Routine) {
   active.add(r.id)
   try {
     if (r.run) {
-      if (r.routineModel && r.run.model !== r.routineModel) {
-        return update(r, { why: `Check the saved thread. Expected ${r.routineModel}, received ${r.run.model}.` })
+      const expected = exactRequest(r)
+      if (expected && r.run.model !== expected) {
+        return update(r, { why: `Check the saved thread. Expected ${expected}, received ${r.run.model}.` })
       }
       return await finish(r, r.run)
     }
@@ -787,25 +830,25 @@ export async function resumeInterrupted(source: Routine) {
 export function checkPending(now: number) {
   for (const r of all("routine")) {
     if (r.state !== "running" || (manualOnly && !r.manual) || (r.retryAt ?? 0) > now) continue
-    if (!r.routineLaunch && !(r.run && r.routineModel && r.retryAt)) continue
+    if (!r.routineLaunch && !(r.run && (r.routineModel || r.routineRequestedModel) && r.retryAt)) continue
     void resume(r).then(saved => { if (saved) reportRestart(saved) }).catch(e => console.error("Care lookup failed", e))
   }
 }
 
 /** Starts a routine now. It throws when that cannot be, and `done` ends when the routine does. */
-export function begin(p: Project, kind: Care, opts?: { at?: number } & Partial<Launch>) {
+export function begin(p: Project, kind: Care, opts?: { at?: number } & Partial<Launch>, dispatch?: Dispatch) {
   if (get("project", p.id)?.archived ?? p.archived) throw new Error("This workspace is archived. Bring it back first.")
   if (kind !== "tidy" && kind !== "improve") throw new Error("There is no such routine.")
   if (all("routine").some(r => r.project === p.id && r.state === "running")) throw new Error("A routine of this workspace runs already.")
   const why = nothing(p, kind)
   if (why) throw new Error(why)
-  const atServer = placement(p, opts?.routineModel)
+  const atServer = placement(p, opts?.routineModel, dispatch)
   if ("wait" in atServer) throw new Error(opts?.routineModel ? atServer.wait : "No own server has room now. Care never uses a rented one.")
   const at = opts?.at ?? Date.now()
   const routine = save("routine", { id: newId(), project: p.id, kind, state: "running", ...original(at, true), ...opts, at })
   pruneRoutines(p.id, kind)
   active.add(routine.id)
-  return { routine, done: start(routine, p, atServer.server).finally(() => active.delete(routine.id)) }
+  return { routine, done: start(routine, p, atServer.server, dispatch).finally(() => active.delete(routine.id)) }
 }
 
 export function careNow(p: Project, kind: Care): Routine {

@@ -1270,7 +1270,7 @@ const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"
 
 const startingRoutines = new Set<string>()
 
-export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; questId?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
+export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; ordinaryGodRoutine?: boolean; questId?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
   if (!modelRouteAllowed(x.model)) throw new Error(OPEN_CODE_CHOICE)
   if (x.questId !== undefined && get("quest", x.questId)?.project !== p.id) throw new Error("The quest is missing from this workspace.")
   const review = /^\[Q\d+\]\[ANGEL R\d+\]/.test(x.title)
@@ -1437,9 +1437,15 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
       if (prior) return prior
       if (prior === undefined) throw new WorkerStartUnknown()
       if (routine) {
-        const choice = pickScheduleModel(p, forGods(s) ? "god" : "helper", x.model,
-          () => there === x.model && effectiveModel === x.model, s)
-        if ("wait" in choice) throw new WorkerStartRefused(choice.wait)
+        // Ordinary God fallback uses the workspace picker in its live guard.
+        // It need not have a catalog listing, but must still match exactly.
+        if (x.ordinaryGodRoutine && forGods(s) && x.guard) {
+          if (there !== x.model || effectiveModel !== x.model) throw new WorkerStartRefused("The requested God route or effort is unavailable.")
+        } else {
+          const choice = pickScheduleModel(p, forGods(s) ? "god" : "helper", x.model,
+            () => there === x.model && effectiveModel === x.model, s)
+          if ("wait" in choice) throw new WorkerStartRefused(choice.wait)
+        }
         const permission = await projectProvider(s, p, x.model)
         if (permission !== "enabled") throw new WorkerStartRefused(permission === "disabled"
           ? "Enable the routine provider for this workspace." : "Could not verify the routine provider for this workspace.")
