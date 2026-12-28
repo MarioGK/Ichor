@@ -1,3 +1,4 @@
+import { PROMISE_SHAPE } from "./promise-verdict.ts"
 import { GOD_HOME } from "./server-role.ts"
 import type { Run } from "./types.ts"
 
@@ -24,9 +25,9 @@ For visible changes check 360 and 390 px with touch and 1440 px desktop. Reuse p
 Stop delivery only for a concrete, material regression caused by this change, a safety or data-loss issue, a falsified check, or an explicit wish that still fails. Give the affected path and what actually failed. Existing problems, hypothetical failures, preference, polish, extra tests and post-live observations do not block. Use "later" for an actionable optional issue only. Use "live" for what needs live data. No implementation or new scope.
 In "evidence" include at least one string citing a changed path and what you observed there, or a proof ID and its result. Never copy example values. Return one short "asked" result per numbered wish, referring to actual proof IDs or [] and stating what you observed or could not verify. Set "there":false only for an observed miss (or with "live":true if live data is required). Set "passed":false for a blocker. Report each failure only once. For a missed wish put the path and actual failure in "asked" with "there":false, "saw", "plain" (impact in up to 90 chars) and "was". Leave "findings":[] unless there is a separate blocker or optional issue. For a separate blocker use {"stops":"must","text":"path and observed failure","plain":"impact","was":0}. Use "was":0 for a new finding, otherwise its earlier number. Pass only with evidence and no remaining blocker. Report all observed blockers in the same answer.`
 
-export const FLASH_REVIEW_SHAPE = `{"passed":true,"built":"","look":"","evidence":[],"asked":[{"of":1,"there":true,"saw":"","proof":[]}],"findings":[],"gone":[],"shots":[]}`
+export const FLASH_REVIEW_SHAPE = `{"passed":true,"built":"","look":"","evidence":[],"asked":[{"of":1,"there":true,"saw":"","proof":[],${PROMISE_SHAPE}}],"findings":[],"gone":[],"shots":[]}`
 
-const FLASH_FINISH = `${FLASH_TEXT_ONLY} Skip all further tool calls. Keep independent observations, proof IDs per wish, concrete failures and absolute screenshot paths in "shots" and "pair" when available. Paths alone prove nothing. State gaps separately. Never pass without evidence.`
+const FLASH_FINISH = `${FLASH_TEXT_ONLY} Skip all further tool calls. Keep independent observations, proof IDs per wish, concrete failures and absolute screenshot paths in "shots" and "pair" when available. Keep exact promise quotes and their individual proof arrays. Paths alone prove nothing. State gaps separately. Never pass without evidence.`
 
 export const FLASH_REVIEW_NOW = `Finish the Angel review now. Return the requested JSON with actual evidence and any observed material failures. Keep the path and observed failure for each blocker. Separate unverified gaps from failures. ${INDEPENDENT} ${FLASH_FINISH}`
 
