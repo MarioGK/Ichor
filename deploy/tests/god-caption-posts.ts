@@ -736,10 +736,29 @@ async function prepareDraft(page: PageHandle) {
   await painted(page)
 }
 
-// WebKit can snapshot the new scrollTop before Scroll.onScroll has switched
-// from following the end to remembering a row. Wait for its “To the end”
-// control at the requested position before starting the post and frame ledger.
+// WebKit snapshots don't drain the ResizeObserver -> animation frame work
+// queued by composer focus and again by the “To the end” strip. As in
+// chat-follow, let layout finish before scrolling and before recording.
+async function settleHistory(page: PageHandle) {
+  await page.eval(`(() => {
+    window.historyReady=false
+    const chat=document.querySelector(".gchat .chat")
+    let previous, stable=0
+    function tick() {
+      const layout=[chat.scrollTop,chat.scrollHeight,chat.clientHeight].join()
+      stable=document.fonts.status==="loading" ? 0 : layout===previous ? stable+1 : 1
+      previous=layout
+      if (stable>=4) window.historyReady=true
+      else requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  })()`)
+  await page.waitFor("window.historyReady","stable chat history layout",5000)
+}
+
 async function browseHistory(page: PageHandle, first?: string) {
+  await page.waitFor(`!!document.querySelector('.gchat .chat [data-msg="${draftId(149)}"]')`, "archive loaded")
+  await settleHistory(page)
   const target = await page.eval<number>(`(() => {
     const chat=document.querySelector(".gchat .chat")
     const row=${first ? `document.querySelector(${JSON.stringify(first)})` : "null"}
@@ -751,9 +770,12 @@ async function browseHistory(page: PageHandle, first?: string) {
     chat.scrollTop=top
     return top
   })()`)
-  await page.waitFor(`window.readingScroll && !!document.querySelector(".gchat .fresh") && ${target} > 0 &&
-    Math.abs(document.querySelector(".gchat .chat").scrollTop - (${target})) <= 1`, "chat reading anchor")
-  await painted(page)
+  await page.waitFor(`window.readingScroll && !!document.querySelector(".gchat .fresh")`, "chat reading anchor")
+  await settleHistory(page)
+  const position = await current(page)
+  assert(target > 0 && near(position.scroll,target,1) && position.focus &&
+    position.draft === "Keep this draft" && position.selection.join() === "5,9",
+    "chat reading anchor "+JSON.stringify({target,position}))
 }
 
 async function tap(page: PageHandle, selector: string, width: number) {
@@ -1042,8 +1064,12 @@ async function supplemental(p: PageHandle, s: Session, width: number, flag: bool
     await phase(p,"settled")
     await shot("anchored")
     await clear()
-    check(before.scroll > 0 && (await frames(p)).every(f => near(f.scroll,before.scroll) &&
-      f.draft === before.draft && f.focus && f.selection.join() === "5,9"),"reading position or selection changed")
+    const changed = [...await frames(p),await current(p)].find(f => !near(f.scroll,before.scroll) ||
+      f.draft !== before.draft || !f.focus || f.selection.join() !== "5,9")
+    check(before.scroll > 0 && !changed,"reading position or selection changed "+JSON.stringify({
+      before:before.scroll, ms:changed?.ms, scroll:changed?.scroll, focus:changed?.focus,
+      selection:changed?.selection, draftChanged:changed && changed.draft !== before.draft,
+    }))
   })
   await scenario("space",async ({check,shot}) => {
     try {
