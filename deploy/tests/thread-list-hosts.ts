@@ -30,6 +30,7 @@ const reads: string[] = [], limits: number[] = [], sweeps: string[] = []
 let details = 0, hanging = false
 const outer: number[] = []
 byAgent.run = async (s, script, env, _, ms) => {
+  if (env.FAST_INVENTORY) return failed
   if (script.includes("thread list")) {
     reads.push(s.id + "/" + env.ID)
     limits.push(ms)

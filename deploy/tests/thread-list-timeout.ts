@@ -61,6 +61,7 @@ async function pass(id: string, reply: (worker: string, project: string, call: n
     clearTimeout(event: Event) { if (events.delete(event)) cleared++ },
   })
   byAgent.run = async (s, script, env, _, ms) => {
+    if (env.FAST_INVENTORY) return failed
     if (script.includes("thread list") && env.ID) {
       const key = s.id + "/" + env.ID
       calls[key] = (calls[key] ?? 0) + 1

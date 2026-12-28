@@ -15,6 +15,6 @@ function capacity(limit: number) {
   }
 }
 
-export const inspectHost = capacity(6)
-export const settleMember = capacity(8)
+export const inspectHost = capacity(12)
+export const settleMember = capacity(12)
 export const sweepFolders = capacity(3)

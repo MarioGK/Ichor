@@ -68,20 +68,49 @@ identity() {
 }
 
 clean_tree() {
-  local status ignored
+  local status env_files f
   status=$(git -C "$1" status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) &&
-  [ -z "$status" ] &&
-  ignored=$(git -C "$1" ls-files -o -i --exclude-standard -- . ':(exclude,glob)**/node_modules/**' 2>&1) &&
-  [ -z "$ignored" ]
+  [ -z "$status" ] || return 1
+  env_files=$(git -C "$1" -c core.quotePath=false ls-files -o -i --exclude-standard -- ':(glob)**/.env*' ':(exclude,glob)**/node_modules/**' 2>&1) || return 1
+  if [ -n "$env_files" ]; then
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      if [ -s "$1/$f" ] || [ ! -r "$1/$f" ] || [ -L "$1/$f" ]; then return 1; fi
+    done <<< "$env_files"
+  fi
 }
 
 # A cached remote-tracking ref alone cannot prove the branch still exists.
 on_origin() {
-  local oid ref
+  local oid ref cached
   # Most task commits are themselves the tip of a branch.
   if grep -q "^$1[[:space:]]refs/heads/" <<< "$advertised"; then return 0; fi
+  # A cached origin ref containing $1 proves reachability if it still matches live $advertised.
+  if cached=$(git -C "$d" for-each-ref --contains "$1" --format='%(objectname) refs/heads/%(refname:lstrip=3)' 'refs/remotes/origin/' 2>/dev/null) && [ -n "$cached" ]; then
+    if printf '%s\\n' "$cached" | awk '
+      NR==FNR { if (NF==2 && $2 != "refs/heads/HEAD" && $1 ~ /^([0-9a-f]{40}|[0-9a-f]{64})$/) adv[$1 " " $2]=1; next }
+      NF==2 && adv[$1 " " $2] { found=1; exit }
+      END { exit !found }
+    ' <(printf '%s\\n' "$advertised") -; then
+      return 0
+    fi
+  fi
+  # Fallback: check main/master first, then remaining advertised branches.
   while read -r oid ref; do
-    [[ "$ref" == refs/heads/* && "$oid" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || continue
+    case "$ref" in
+      refs/heads/main|refs/heads/master)
+        [[ "$oid" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || continue
+        if git -C "$d" merge-base --is-ancestor "$1" "$oid" 2>/dev/null; then return 0; fi
+        ;;
+    esac
+  done <<< "$advertised"
+  while read -r oid ref; do
+    case "$ref" in
+      refs/heads/main|refs/heads/master) continue ;;
+      refs/heads/*) ;;
+      *) continue ;;
+    esac
+    [[ "$oid" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || continue
     if git -C "$d" merge-base --is-ancestor "$1" "$oid" 2>/dev/null; then return 0; fi
   done <<< "$advertised"
   return 1
