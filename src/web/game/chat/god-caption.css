@@ -1,5 +1,5 @@
-/* Dismissible Fold-into-header quest update for workspace God chat only.
- * Positioned outside layout flow directly below .gchat-head so header,
+/* Dismissible quest update for workspace God chat only: Fold into header (default)
+ * or Side flag. Positioned outside layout flow directly below .gchat-head so header,
  * composer, scroll anchor, and navigation geometry never shift. */
 
 .god-cap-slot {
@@ -97,11 +97,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.god-cap-slot > [data-god-caption="folded"] [data-effect-state] {
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
 
 .god-cap-slot > [data-effect-caption][data-tone="bad"],
 .god-cap-slot > [data-effect-caption]:is([data-moment="back"], [data-moment="stuck"], [data-moment="wound"]) {
@@ -134,8 +129,21 @@
   animation: god-cap-settle var(--move) both;
 }
 
+.god-cap-slot > [data-god-caption="flag"]:not([data-still]) {
+  animation: god-cap-flag-in var(--move) both;
+}
+
 .god-cap-slot > [data-effect-caption][data-god-caption="folded"]:not([data-still], [data-crowded]) {
   animation: god-cap-fold var(--move) both;
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="flag"] {
+  width: auto;
+  touch-action: pan-y;
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="flag"][data-swiping="true"] {
+  transition: none !important;
 }
 
 @keyframes god-cap-settle {
@@ -146,6 +154,17 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes god-cap-flag-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
   }
 }
 
@@ -220,9 +239,35 @@
   min-width: 0;
 }
 
-[data-god-caption="folded"] .god-cap-meta {
+[data-god-caption="folded"] .god-cap-meta,
+[data-god-caption="flag"] .god-cap-meta {
   flex-wrap: nowrap;
+  gap: var(--space-1);
+}
+
+[data-god-caption="folded"] .god-cap-meta {
   gap: var(--space-half);
+}
+
+.god-cap-state-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--accent);
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="folded"] .god-cap-state-icon {
+  display: none;
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="folded"][data-compact] .god-cap-state-icon {
+  display: inline-flex;
+}
+
+.god-cap-slot > [data-effect-caption][data-god-caption="flag"] .god-cap-toggle {
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
 }
 
 .god-cap-slot > [data-effect-caption] [data-effect-state] {
@@ -239,6 +284,28 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Remove badge overhead in the narrow folded header so short states stay legible. */
+.god-cap-slot > [data-effect-caption][data-god-caption="folded"] [data-effect-state] {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+/* When full folded text still cannot fit, show the state icon + quest number
+ * while keeping the full state wording accessible to screen readers. */
+.god-cap-slot > [data-effect-caption][data-god-caption="folded"][data-compact] [data-effect-state] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .god-cap-num {

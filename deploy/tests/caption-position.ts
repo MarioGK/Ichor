@@ -1,6 +1,7 @@
 /**
- * A real Angel return with a finding shows one compact, dismissible Fold-into-header
- * caption below `.gchat-head` without shifting chat, composer, or navigation.
+ * A real Angel return with a finding shows one compact, dismissible quest update
+ * below `.gchat-head` (Fold into header by default, or Side flag per user preference)
+ * without shifting chat, composer, or navigation.
  *
  * Usage:
  *   bun deploy/tests/caption-position.ts --require-browser
@@ -297,7 +298,7 @@ const COUNTDOWN_WIDTH = 'document.querySelector("[data-god-caption-countdown]")?
 
 // Both entrance and fold end at full opacity with no translation or scale.
 // Measure that rendered endpoint even when WebKit retains a fill-mode animation.
-function captionSettled(mode: "folded" | "card" | "details") {
+function captionSettled(mode: "folded" | "card" | "flag" | "details") {
   return `(() => {
     const el = document.querySelector("[data-god-caption=${mode}]")
     if (!el) return false
@@ -309,6 +310,101 @@ function captionSettled(mode: "folded" | "card" | "details") {
     return head && box.width > 0 && box.height > 0 && box.top >= head.top && box.bottom <= head.bottom &&
       box.left >= head.left && box.right <= head.right
   })()`
+}
+
+async function verifyFoldedLegibility(driver: Driver, ctx: string, questNum: string, expectedState?: string) {
+  const info = await driver.eval<{
+    exists: boolean
+    compact: boolean
+    stateText: string
+    stateW: number
+    stateScrollW: number
+    stateClientW: number
+    padL: string
+    padR: string
+    iconW: number
+    iconH: number
+    numText: string
+    numClipped: boolean
+    ariaLabel: string
+  }>(`(() => {
+    const el = document.querySelector("[data-god-caption=folded]")
+    if (!el) return { exists: false, compact: false, stateText: "", stateW: 0, stateScrollW: 0, stateClientW: 0, padL: "", padR: "", iconW: 0, iconH: 0, numText: "", numClipped: true, ariaLabel: "" }
+    const toggle = el.querySelector("[data-god-caption-toggle]")
+    const stateEl = el.querySelector("[data-effect-state]")
+    const numEl = el.querySelector(".god-cap-num")
+    const iconSvg = el.querySelector(".god-cap-state-icon svg")
+    const tr = toggle?.getBoundingClientRect()
+    const sr = stateEl?.getBoundingClientRect()
+    const nr = numEl?.getBoundingClientRect()
+    const ir = iconSvg?.getBoundingClientRect()
+    const scs = stateEl ? getComputedStyle(stateEl) : null
+    return {
+      exists: true,
+      compact: el.hasAttribute("data-compact"),
+      stateText: (stateEl?.textContent || "").trim(),
+      stateW: sr?.width ?? 0,
+      stateScrollW: stateEl?.scrollWidth ?? 0,
+      stateClientW: stateEl?.clientWidth ?? 0,
+      padL: scs?.paddingLeft ?? "",
+      padR: scs?.paddingRight ?? "",
+      iconW: ir?.width ?? 0,
+      iconH: ir?.height ?? 0,
+      numText: (numEl?.textContent || "").trim(),
+      numClipped: !nr || !tr || nr.width <= 0 || nr.right > tr.right + 1 || nr.left < tr.left - 1,
+      ariaLabel: toggle?.getAttribute("aria-label") || "",
+    }
+  })()`)
+  assert.ok(info.exists, `${ctx}: folded caption missing`)
+  assert.equal(info.numText, questNum, `${ctx}: expected visible quest number ${questNum}, got "${info.numText}"`)
+  assert.ok(!info.numClipped, `${ctx}: quest number ${questNum} is clipped in folded header`)
+  assert.ok(info.stateText.length > 0, `${ctx}: missing accessible [data-effect-state] text`)
+  if (expectedState) {
+    assert.equal(info.stateText, expectedState, `${ctx}: expected state "${expectedState}", got "${info.stateText}"`)
+  }
+  assert.ok(info.ariaLabel.includes(questNum) && info.ariaLabel.includes(info.stateText), `${ctx}: toggle aria-label missing state or number`)
+  assert.equal(info.padL, "0px", `${ctx}: folded state still has left badge padding (${info.padL})`)
+  assert.equal(info.padR, "0px", `${ctx}: folded state still has right badge padding (${info.padR})`)
+  if (info.compact) {
+    assert.ok(info.iconW >= 14 && info.iconH >= 14, `${ctx}: compact folded header missing legible state icon (${info.iconW}x${info.iconH})`)
+  } else {
+    assert.ok(
+      info.stateW >= 16 && info.stateScrollW <= info.stateClientW + 1,
+      `${ctx}: folded [data-effect-state] "${info.stateText}" is truncated (${info.stateScrollW} > ${info.stateClientW})`,
+    )
+  }
+}
+
+async function dispatchSwipe(
+  driver: Driver,
+  selector: string,
+  dx: number,
+  dy: number,
+  end: "up" | "cancel" = "up",
+  fireClickAfter = false,
+) {
+  return driver.eval<boolean>(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)})
+    if (!el) return false
+    const r = el.getBoundingClientRect()
+    const x0 = Math.round(r.left + r.width / 2)
+    const y0 = Math.round(r.top + r.height / 2)
+    const mk = (type, x, y) => new PointerEvent(type, {
+      bubbles: true, cancelable: true, isPrimary: true, pointerId: 1, pointerType: "touch",
+      clientX: x, clientY: y,
+    })
+    el.dispatchEvent(mk("pointerdown", x0, y0))
+    const steps = 4
+    for (let i = 1; i <= steps; i++) {
+      el.dispatchEvent(mk("pointermove", Math.round(x0 + (${dx} * i) / steps), Math.round(y0 + (${dy} * i) / steps)))
+    }
+    el.dispatchEvent(mk(${end === "cancel" ? '"pointercancel"' : '"pointerup"'}, x0 + ${dx}, y0 + ${dy}))
+    if (${fireClickAfter}) {
+      const target = el.querySelector("[data-god-caption-toggle]") || el
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+    }
+    return true
+  })()`)
 }
 
 // Screenshots can stall WebKit frames while the foreground clock keeps running.
@@ -492,6 +588,7 @@ async function runWidth(driver: Driver, width: number, extended: boolean, pass: 
       assert.ok(folded.toggleW >= 43.5 && folded.dismissW >= 43.5, `${tag}: folded targets too narrow`)
       assert.ok(folded.toggleH >= 43.5 && folded.dismissH >= 43.5, `${tag}: folded targets < 44px`)
       await verifyHitTests(driver, `${tag} folded`, true)
+      if (CAPTURE !== "before") await verifyFoldedLegibility(driver, `${tag} folded #63`, "#63", "Working")
 
       // Cite captures Escape at window level when a message is selected.
       if (extended) {
@@ -702,6 +799,147 @@ async function runExtendedMatrix(driver: Driver) {
   }
 }
 
+async function runFoldedVariants(driver: Driver, width: number) {
+  const tag = `${driver.engine} ${width}px folded-variants`
+  const live = await seedChat(driver, width, 844, {
+    quest: [
+      quest(133, "Lantern", "judging", {
+        title: "Choose Fold or Side flag across your devices",
+        hero: "Liv",
+      }),
+    ],
+  })
+  try {
+    // 3-digit quest #133 short state ("Working") via Angel return.
+    live.change("quest", "q133", { state: "working", findings: [{ n: 1, open: true, weight: "must", text: "Repair" }] })
+    await driver.waitFor('document.querySelector("[data-quest=\\"q133\\"][data-god-caption=card]")', `${tag} #133 card`)
+    await driver.waitFor('document.querySelector("[data-quest=\\"q133\\"][data-god-caption=folded]")', `${tag} #133 folded`, 7500)
+    await driver.waitFor(captionSettled("folded"), `${tag} #133 fold settled`)
+    await verifyHitTests(driver, `${tag} #133`, true)
+    await verifyFoldedLegibility(driver, `${tag} #133 Working`, "#133", "Working")
+    if (SHOTS_DIR && CAPTURE === "after") await driver.shot(shotPath(width, driver.engine, "folded-133"))
+    await driver.tap("[data-god-caption-dismiss]")
+    await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} #133 dismissed`)
+
+    // 3-digit quest #133 long state ("Plan approval requested").
+    live.change("quest", "q133", { state: "asking", plan: { summary: "Review style option", assumed: [], risks: [] } })
+    await driver.waitFor('document.querySelector("[data-quest=\\"q133\\"][data-god-caption=card]")', `${tag} #133 long card`)
+    await driver.waitFor('document.querySelector("[data-quest=\\"q133\\"][data-god-caption=folded]")', `${tag} #133 long folded`, 7500)
+    await driver.waitFor(captionSettled("folded"), `${tag} #133 long fold settled`)
+    await verifyHitTests(driver, `${tag} #133 long`, true)
+    await verifyFoldedLegibility(driver, `${tag} #133 long`, "#133", "Plan approval requested")
+    await driver.tap("[data-god-caption-dismiss]")
+    await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} #133 long dismissed`)
+  } finally {
+    await live.close()
+  }
+}
+
+async function runFlagWidth(driver: Driver, width: number, extended: boolean) {
+  const tag = `${driver.engine} ${width}px flag`
+  const live = await seedChat(driver, width, 844, {
+    user: [{ id: "me", name: "Olive", email: "o@example.invalid", role: "owner", at: 1, feast: 1, godCaptionStyle: "flag" }],
+    quest: [
+      quest(133, "Lantern", "judging", {
+        title: "Choose Fold or Side flag across your devices",
+        hero: "Liv",
+      }),
+    ],
+  })
+  try {
+    const before = await driver.eval(LAYOUT_EXPR)
+    live.change("quest", "q63", { state: "working", findings: [{ n: 1, open: true, weight: "must", text: "Repair" }] })
+    await driver.waitFor('document.querySelector("[data-quest=\\"q63\\"][data-god-caption=flag]")', `${tag} #63 flag`)
+    await driver.waitFor(captionSettled("flag"), `${tag} flag settled`, 4000)
+
+    const during = await driver.eval(LAYOUT_EXPR)
+    const action = await driver.eval<ActionInfo>(ACTION_EXPR)
+    assertActionable(action, tag)
+    assert.deepEqual(during, before, `${tag}: layout shifted when flag appeared`)
+    assert.equal(action.quest, "q63", `${tag}: wrong data-quest`)
+    assert.equal(action.moment, "back", `${tag}: expected Angel return`)
+    assert.equal(action.mode, "flag", `${tag}: expected flag mode`)
+    assert.ok(!action.hasCountdown, `${tag}: flag should not show fold countdown bar`)
+    assert.ok(action.text.includes("#63"), `${tag}: flag missing visible #63`)
+    assert.ok(action.state.length > 0, `${tag}: flag missing accessible [data-effect-state]`)
+    assert.ok(action.toggleH >= 43.5 && action.toggleW >= 43.5, `${tag}: flag toggle < 44px (${action.toggleW}x${action.toggleH})`)
+    assert.ok(action.dismissH >= 43.5 && action.dismissW >= 43.5, `${tag}: flag dismiss < 44px (${action.dismissW}x${action.dismissH})`)
+    const flagIcon = await driver.eval<{ w: number; h: number }>(`(() => {
+      const r = document.querySelector("[data-god-caption=flag] .god-cap-state-icon svg")?.getBoundingClientRect()
+      return { w: r?.width ?? 0, h: r?.height ?? 0 }
+    })()`)
+    assert.ok(flagIcon.w >= 14 && flagIcon.h >= 14, `${tag}: flag missing state icon (${flagIcon.w}x${flagIcon.h})`)
+    await verifyHitTests(driver, `${tag} initial`)
+    if (SHOTS_DIR && CAPTURE === "after") await driver.shot(shotPath(width, driver.engine, "flag"))
+
+    // Tap to expand full details, then collapse back to flag.
+    await driver.tap("[data-god-caption-toggle]")
+    await driver.waitFor('document.querySelector("[data-effect-caption]")?.getAttribute("data-god-caption") === "details"', `${tag} details expanded`)
+    const details = await driver.eval<ActionInfo>(ACTION_EXPR)
+    assert.ok(details.text.includes("#63") && details.text.includes("Restore skill synchronization on Agent 37 workers"), `${tag}: details missing full title`)
+    assert.ok(details.text.includes("Angel found a problem"), `${tag}: details missing finding`)
+    assert.ok(details.text.includes("Liv"), `${tag}: details missing leader name`)
+    await driver.waitFor(captionSettled("details"), `${tag} details settled`)
+    await verifyHitTests(driver, `${tag} details`)
+    if (SHOTS_DIR && CAPTURE === "after") await driver.shot(shotPath(width, driver.engine, "flag-details"))
+    await driver.tap("[data-god-caption-toggle]")
+    await driver.waitFor('document.querySelector("[data-effect-caption]")?.getAttribute("data-god-caption") === "flag"', `${tag} collapsed back to flag`)
+
+    if (extended) {
+      // Flag stays a flag past the 4-second Fold deadline.
+      await Bun.sleep(4300)
+      assert.equal(await driver.eval('document.querySelector("[data-effect-caption]")?.getAttribute("data-god-caption")'), "flag", `${tag}: flag folded after 4s`)
+
+      // Live style switch without restarting the event.
+      live.change("user", "me", { godCaptionStyle: "fold" })
+      await driver.waitFor('document.querySelector("[data-quest=\\"q63\\"][data-god-caption=folded]")', `${tag} live switch to folded`)
+      await verifyFoldedLegibility(driver, `${tag} live switched folded`, "#63", "Working")
+      live.change("user", "me", { godCaptionStyle: "flag" })
+      await driver.waitFor('document.querySelector("[data-quest=\\"q63\\"][data-god-caption=flag]")', `${tag} live switch back to flag`)
+
+      // Vertical scroll intent cancels swipe without dismissing.
+      await dispatchSwipe(driver, "[data-god-caption=flag]", 6, 60, "up")
+      await Bun.sleep(100)
+      assert.equal(await driver.eval('document.querySelector("[data-effect-caption]")?.getAttribute("data-god-caption")'), "flag", `${tag}: vertical swipe dismissed flag`)
+
+      // Short horizontal swipe snaps back and suppresses post-swipe click.
+      await dispatchSwipe(driver, "[data-god-caption=flag]", 24, 2, "up", true)
+      await Bun.sleep(120)
+      assert.equal(await driver.eval('document.querySelector("[data-effect-caption]")?.getAttribute("data-god-caption")'), "flag", `${tag}: short swipe or suppressed click changed flag`)
+
+      // Cancelled swipe keeps flag intact.
+      await dispatchSwipe(driver, "[data-god-caption=flag]", 72, 2, "cancel", true)
+      await Bun.sleep(120)
+      assert.equal(await driver.eval('document.querySelector("[data-effect-caption]")?.getAttribute("data-god-caption")'), "flag", `${tag}: cancelled swipe dismissed flag`)
+    }
+
+    // Swipe right past threshold dismisses immediately.
+    await dispatchSwipe(driver, "[data-god-caption=flag]", 92, 4, "up")
+    await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} dismissed by swipe right`)
+    assert.deepEqual(await driver.eval(LAYOUT_EXPR), before, `${tag}: layout shifted after swipe dismiss`)
+
+    // 3-digit quest #133 in flag mode + keyboard Enter/Escape + dismiss ×.
+    live.change("quest", "q133", { state: "working", findings: [{ n: 1, open: true, weight: "must", text: "Repair" }] })
+    await driver.waitFor('document.querySelector("[data-quest=\\"q133\\"][data-god-caption=flag]")', `${tag} #133 flag`)
+    await driver.waitFor(captionSettled("flag"), `${tag} #133 flag settled`, 4000)
+    await verifyHitTests(driver, `${tag} #133`)
+    if (SHOTS_DIR && CAPTURE === "after") await driver.shot(shotPath(width, driver.engine, "flag-133"))
+    if (extended) {
+      await driver.eval('document.querySelector("[data-god-caption-toggle]").focus()')
+      await driver.pressFocused("[data-god-caption-toggle]", "Enter")
+      await driver.waitFor('document.querySelector("[data-quest=\\"q133\\"][data-god-caption=details]")', `${tag} #133 Enter expand`)
+      await driver.pressFocused("[data-god-caption-toggle]", "Escape")
+      await driver.waitFor('document.querySelector("[data-quest=\\"q133\\"][data-god-caption=flag]")', `${tag} #133 Escape collapse`)
+      assert.ok(await driver.eval('document.activeElement.matches("[data-god-caption-toggle]")'), `${tag}: focus lost after Escape`)
+    }
+    await driver.tap("[data-god-caption-dismiss]")
+    await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} #133 dismissed via ×`)
+    assert.deepEqual(await driver.eval(LAYOUT_EXPR), before, `${tag}: layout shifted after flag × dismiss`)
+  } finally {
+    await live.close()
+  }
+}
+
 async function main() {
   if (!findChromium()) {
     console.log("SKIP caption placement, Chromium unavailable")
@@ -719,7 +957,18 @@ async function main() {
       if (frame) originals.push(frame)
     }
     for (const { action, tag } of originals) assertActionable(action, tag)
-    if (FULL) await runExtendedMatrix(driver)
+    if (CAPTURE !== "before") {
+      if (FULL) {
+        for (const width of WIDTHS) {
+          await runFoldedVariants(driver, width)
+          await runFlagWidth(driver, width, true)
+        }
+        await runExtendedMatrix(driver)
+      } else {
+        await runFoldedVariants(driver, 360)
+        await runFlagWidth(driver, 390, false)
+      }
+    }
   })
 
   if (FULL || REQUIRE_WEBKIT) {
@@ -738,6 +987,10 @@ async function main() {
           const driver = wrapWebKit(handle)
           for (const width of WIDTHS) {
             await runWidth(driver, width, true)
+            if (CAPTURE !== "before") {
+              await runFoldedVariants(driver, width)
+              await runFlagWidth(driver, width, true)
+            }
           }
           await runExtendedMatrix(driver)
           // WebKit snapshots can stall the next CSS entrance even on a visible
