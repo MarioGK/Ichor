@@ -93,12 +93,18 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
   // foreground time on each change, without a second timer driving the fold.
   useLayoutEffect(() => {
     const line = countdown.current
-    if (!line || !active || active.paused || still) return
-    const animation = line.animate(
-      [{ transform: `scaleX(${1 - active.elapsedMs / FOLD_MS})` }, { transform: "scaleX(0)" }],
-      { duration: FOLD_MS - active.elapsedMs, fill: "forwards" },
-    )
-    return () => animation.cancel()
+    if (!line || !active) return
+    // Paint the scale directly so WebKit exposes the same progress it draws.
+    const start = performance.now() - active.elapsedMs
+    let frame = 0
+    const paint = (elapsed: number) => {
+      line.style.transform = `scaleX(${Math.max(0, 1 - elapsed / FOLD_MS)})`
+      if (!active.paused && !still && elapsed < FOLD_MS) {
+        frame = requestAnimationFrame(() => paint(performance.now() - start))
+      }
+    }
+    paint(active.elapsedMs)
+    return () => cancelAnimationFrame(frame)
   }, [active, still])
 
   // Measure both ends of the fold in viewport coordinates.
@@ -189,7 +195,6 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
     ? (active.expanded ? "details" : active.folded ? "folded" : "card")
     : "card"
   const tone = active ? toneOfMoment(active.moment) : "run"
-  const remaining = active ? Math.max(0, Math.min(1, 1 - active.elapsedMs / FOLD_MS)) : 0
   const questLabel = active?.questN !== undefined ? `#${active.questN}` : ""
   const toggleLabel = active
     ? `${active.state}${questLabel ? ` ${questLabel}` : ""} ${active.title}. ${active.expanded ? "Hide details" : "Show details"}`
@@ -287,7 +292,6 @@ export function GodCaptionView({ projectId, workspace }: { projectId: string; wo
                   className="god-cap-countdown"
                   data-god-caption-countdown=""
                   ref={countdown}
-                  style={{ transform: `scaleX(${remaining})` }}
                 />
               </div>
             )}

@@ -129,7 +129,7 @@ function wrapWebKit(handle: PageHandle): Driver {
         const val = JSON.stringify(next)
         localStorage.setItem("effects", val)
         dispatchEvent(new StorageEvent("storage", { key: "effects", newValue: val }))
-      })()`).catch(() => {})
+      })()`)
     },
     async setStrength(strength) {
       await handle.eval(`(() => {
@@ -386,6 +386,7 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
 
     const checkFold = extended || width === 390 || CAPTURE === "after"
     if (checkFold) {
+      assert.ok(await driver.eval('!!document.querySelector("[data-god-caption=card]:not([data-still]):not([data-paused])")'), `${tag}: expected active countdown with motion enabled`)
       const p1 = await driver.eval<number>(COUNTDOWN_WIDTH)
       await Bun.sleep(900)
       const p2 = await driver.eval<number>(COUNTDOWN_WIDTH)
@@ -416,7 +417,7 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
         })()`)
         // The visibility event updates the queue before React commits the paused
         // transform. Let the re-entering card settle before sampling its line.
-        await driver.waitFor('document.querySelector("[data-god-caption=card][data-paused]")?.getAnimations().every(a => a.playState === "finished")', `${tag} paused card settled`)
+        await driver.waitFor(`!!document.querySelector("[data-god-caption=card][data-paused]") && ${captionSettled("card")}`, `${tag} paused card settled`)
         assert.ok(await driver.eval('document.querySelector("[data-god-caption-countdown]")?.getAnimations().every(a => a.playState === "paused")'), `${tag}: countdown animation still active while paused`)
         const pausedStart = await driver.eval<number>(COUNTDOWN_WIDTH)
         await Bun.sleep(700)
