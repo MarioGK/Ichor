@@ -49,7 +49,8 @@ export function partOf(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | u
   if (kind === "user" && doc.id === s.me.id) {
     const { id, name, email, role, at, seen, feast, looked, godCaptionStyle } = doc as Docs["user"]
     return { id, name, email, role, at, seen, ...(feast !== undefined && { feast }), ...(looked !== undefined && { looked }),
-      ...personalSnoozes(s.me, doc as User),
+      ...("session" in s.me && typeof s.me.session === "string" &&
+        personalSnoozes({ id, owner: false, session: s.me.session }, doc as User)),
       ...(godCaptionStyle !== undefined && { godCaptionStyle }) } as Docs["user"]
   }
   return member(s, kind, doc)
