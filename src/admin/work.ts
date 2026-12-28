@@ -87,7 +87,13 @@ function work(id: Work): Writer {
       const now = Date.now()
       if (id === care) {
         if (value === x.value) stale()
-        setProject({ id: resource.id, care: x.value })
+        const project = get("project", resource.id)
+        setProject({ id: resource.id, care: x.value }, () => {
+          const fresh = guard.recheck()
+          if (fresh.me.session !== live.me.session || fresh.project?.id !== resource.id ||
+            get("project", resource.id) !== project) stale()
+          access(fresh, x, id, true)
+        })
       } else {
         const { id: key, when, on, tz, model, changed } = selection(x)
         if (id === "order.todo") {
