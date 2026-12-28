@@ -19,6 +19,14 @@ When you open **All Gods**, **Needs you** lists decisions waiting for you across
 
 Ichor [reserves the address](../../src/address.ts) `/eta` for reporting. A workspace named ETA uses [`/eta-2`](../../deploy/tests/address.ts). The [service worker](../../src/web/sw.js) also keeps reporting requests out of the [app shell](../../deploy/tests/address-page.ts).
 
+## Agents across workspaces
+
+As the global owner, choose **Agents** after **Gods**, **God**, **Quests** and **Inbox** on the phone bar, or choose **Agents** in the desktop navigation. Open or reload `/menu/agents` to go straight to the [read-only overview](fleet.md#reading-the-agents-dashboard). **Back** returns to the previous page in your history.
+
+In **Activity**, follow **Quest**, **Agents** or **Proof** when the run has a matching quest in that workspace. **Agents** here opens just that quest’s participants. For live thread activity, choose [Mission control](fleet.md#following-several-agents) there. Use **Back** to return to the dashboard.
+
+See the [navigation controls](../../src/web/game/menu.tsx), [route](../../src/web/routes.ts), [page loading](../../src/web/app.tsx) and [navigation checks](../../deploy/tests/world.ts).
+
 ## Find a past decision
 
 Open **Search → Decisions** and type words from the topic, such as “release timing”. Search the current workspace or choose **All Gods** to include other workspaces you can access. If nothing matches, try fewer words or check the workspace.
