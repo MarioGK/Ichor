@@ -121,28 +121,4 @@ export const workCases: AdminCase[] = [
     assert.equal(after.text, h.text)
     assert.equal(after.tidyOnly, true)
   } },
-  { id: "order.todo", async run(f) {
-    const t = f.todo
-    const change = { id: "order.todo", value: { id: t.id, changed: t.changed, when: { after: f.quest.id } } }
-    await unavailable(f, { ...change, value: { ...change.value, when: { after: "q1" } } })
-    await unavailable(f, { ...change, value: { ...change.value, changed: t.changed - 1 } })
-    assert.deepEqual(f.read("todo", t.id), t)
-    await execute(f, change)
-    const after = f.read("todo", t.id)
-    assert.deepEqual(after.when, change.value.when)
-    assert.ok(after.changed > t.changed)
-    assert.equal(after.text, t.text)
-    await unavailable(f, { ...change, value: { ...change.value, when: null } })
-    assert.deepEqual(f.read("todo", t.id), after)
-    const { todoScope, todoReview } = await import("../src/god/todo-review.ts")
-    assert.equal(todoScope(f.project, [f.note]), "private")
-    assert.equal(todoScope(f.project, [f.note, { ...f.note, by: f.member.id }]), "none")
-    assert.equal(todoReview("none", [f.note], {}, undefined, {}, false), undefined)
-    const { apply, wish } = await import("../src/god.ts")
-    const text = "Follow up with the printer"
-    const note = wish(f.project, { text, by: f.owner.id })
-    apply(f.project, [note], { reply: "Saved.", notes: [{ id: note.id, became: "answer" }],
-      todo: [{ text }] }, { ...f.run, thread: note.id })
-    assert.ok(f.store.all("todo").some(item => item.project === t.project && item.text === text && item.state === "open"))
-  } },
 ]

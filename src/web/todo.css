@@ -5,7 +5,6 @@
 
 .todo-root {
   display: grid;
-  container: todo / inline-size;
   gap: var(--space-2);
   min-width: 0;
   max-width: 100%;
@@ -56,83 +55,6 @@
   font-size: var(--size-1);
 }
 
-/* --- Add & Edit forms --- */
-
-.todo-form-wrap,
-.todo-full-wrap {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.todo-form,
-.todo-edit-form {
-  display: grid;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-/* Keep the deadline alongside the entry on wide boards. */
-@container todo (min-width: 760px) {
-  .todo-form {
-    grid-template-columns: minmax(0, 1fr) minmax(340px, 40%);
-  }
-
-  .todo-form .todo-error { grid-column: 1 / -1 }
-}
-
-.todo-form-main {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-2);
-  align-items: stretch;
-}
-
-.todo-input,
-.todo-select,
-.todo-datetime {
-  min-width: 0;
-  width: 100%;
-  min-height: 44px;
-  font-size: var(--size-4);
-  line-height: 1.3;
-  padding: var(--space-2);
-  border-radius: var(--round);
-  border: 1px solid var(--seam-2);
-  background: var(--plate);
-  color: var(--text);
-}
-
-.todo-input:focus,
-.todo-select:focus,
-.todo-datetime:focus {
-  border-color: var(--blood-bright);
-  outline: 2px solid var(--blood-bright);
-  outline-offset: -1px;
-}
-
-.todo-form-when {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.todo-form-when > .todo-select {
-  flex: 1 1 130px;
-}
-
-.todo-form-when > .todo-datetime,
-.todo-form-when > .todo-quest-select {
-  flex: 1 1 180px;
-}
-
-.todo-edit-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
 .todo-quiet {
   font-size: var(--size-2);
   line-height: 1.4;
@@ -150,12 +72,6 @@
   font-size: var(--size-3);
   line-height: 1.4;
   overflow-wrap: anywhere;
-}
-
-.todo-error {
-  color: var(--blood-bright);
-  font-size: var(--size-2);
-  line-height: 1.35;
 }
 
 .todo-empty {
@@ -194,59 +110,8 @@
   background: var(--blood-soft);
 }
 
-.todo-row-main {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.todo-tick,
-.todo-more {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--round);
-  background: transparent;
-  color: var(--silver);
-}
-
-.todo-tick:hover:not(:disabled),
-.todo-more:hover:not(:disabled) {
-  background: var(--raise);
-  color: var(--text);
-}
-
-.todo-box {
-  width: 20px;
-  height: 20px;
-  border: 1.8px solid var(--silver);
-  border-radius: var(--round);
-  background: var(--ground);
-  display: inline-block;
-}
-
-.todo-tick:hover:not(:disabled) .todo-box,
-.todo-tick:focus-visible .todo-box {
-  border-color: var(--blood-bright);
-  background: var(--blood-soft);
-}
-
-.todo-row[data-due="true"] .todo-box {
-  border-color: var(--blood-bright);
-}
-
 .todo-body {
-  flex: 1;
-  min-width: 0;
-  padding: var(--space-1) var(--space-half);
+  padding: var(--space-2) var(--space-1);
   display: grid;
   gap: var(--space-half);
 }
@@ -324,27 +189,6 @@
     min-height: var(--tap);
     font-size: var(--size-1);
   }
-}
-
-/* Secondary actions behind "more" */
-.todo-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-2) var(--space-1);
-  border-top: 1px solid var(--seam);
-}
-
-.todo-drop {
-  color: var(--blood-bright);
-  border-color: var(--blood-border);
-  background: transparent;
-}
-
-.todo-drop[data-armed] {
-  background: var(--blood);
-  border-color: var(--blood-bright);
-  color: var(--text) !important;
 }
 
 /* --- Folded Done section --- */
@@ -458,24 +302,6 @@
 
 .todo-done-why {
   overflow-wrap: anywhere;
-}
-
-.todo-putback {
-  flex: none;
-  min-height: 44px;
-  padding: 0 var(--space-3);
-  border-radius: var(--round);
-  border: 1px solid var(--seam);
-  background: transparent;
-  color: var(--silver);
-  font-size: var(--size-2);
-  font-weight: 560;
-}
-
-.todo-putback:hover:not(:disabled) {
-  color: var(--text);
-  border-color: var(--seam-2);
-  background: var(--raise);
 }
 
 /* --- Chat to-do change line & wake line --- */

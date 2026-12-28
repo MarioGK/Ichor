@@ -326,8 +326,8 @@ define({
   setting: ["god", "general", "repos"],
   sources: order("project", "repos"),
   read(c) {
-    const stored = c.me.owner ? get("project", c.project!.id) : undefined
-    const list = (stored?.repos ?? []).map(r => ({
+    const repos = c.me.owner ? c.project!.repos ?? get("project", c.project!.id)?.repos : undefined
+    const list = (repos ?? []).map(r => ({
       id: r.id,
       name: r.name,
       url: safeAddress(r.url),
@@ -344,7 +344,9 @@ define({
       if (typeof r.url === "string" && /[?#]|:\/\/[^/]*@/.test(r.url)) no("Use a public address.")
       if (typeof r.live === "string" && /[?#]|:\/\/[^/]*@/.test(r.live)) no("Use a public address.")
     }
-    return draft(c, { repos: x.value })
+    const next = draft(c, { repos: x.value })
+    // An empty validated draft clears the list, even if the store still has repositories.
+    return { ...next, project: { ...next.project!, repos: next.project!.repos ?? [] } }
   },
 })
 define({
