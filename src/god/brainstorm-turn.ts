@@ -23,7 +23,8 @@ const brief = v.object({
   after: v.optional(v.pipe(v.array(v.pipe(v.number(), v.integer(), v.minValue(0))), v.maxLength(11)), []),
 })
 const proposal = v.strictObject({
-  phase: v.picklist(phases), text: words(3000), sources: v.optional(v.pipe(v.array(source), v.maxLength(8))),
+  phase: v.picklist(phases), text: words(3000), tradeoff: v.optional(v.unknown()),
+  sources: v.optional(v.pipe(v.array(source), v.maxLength(8))),
   question: v.optional(words(650)), choices: v.optional(v.pipe(v.array(choice), v.maxLength(5))),
   briefs: v.optional(v.pipe(v.array(brief), v.maxLength(12))), proof: v.optional(words(2000)),
 })
@@ -39,12 +40,16 @@ export function readPlanReply(d: PlanDraft, raw: string): PlanReply | undefined 
   const parsed = v.safeParse(proposal, answer(raw))
   if (!parsed.success) return
   const r = parsed.output
+  if (r.phase !== "research" && r.tradeoff !== undefined) return
   if (phases.indexOf(r.phase) > phases.indexOf(nextPhase(d))) return
   if (r.phase !== "review") {
     if (r.proof || r.briefs?.length || !r.question || !r.choices || r.choices.length < 2) return
     if (r.choices.filter(c => c.recommended).length > 1 ||
       new Set(r.choices.map(c => c.label.toLowerCase())).size !== r.choices.length) return
-    return { phase: r.phase, text: r.text, question: r.question, choices: r.choices, sources: r.sources }
+    const tradeoff = r.phase === "research" ? v.safeParse(words(160), r.tradeoff) : undefined
+    const summary = tradeoff?.success && tradeoff.output.length <= 160 ? tradeoff.output : undefined
+    return { phase: r.phase, text: r.text, question: r.question, choices: r.choices, sources: r.sources,
+      ...(summary && { tradeoff: summary }) }
   }
   if (!r.proof || !r.briefs?.length || r.question || r.choices?.length) return
   const titles = new Set<string>()
@@ -59,7 +64,7 @@ export function readPlanReply(d: PlanDraft, raw: string): PlanReply | undefined 
 
 const prompts = {
   ideas: "Question the key assumption. Offer a better alternative, why it might be better, what it costs, and the original direction. Ask which outcome matters.",
-  research: "Use the selected projects' evidence and research relevant public sources when useful. Explain what you learned, what remains unknown and what difference this makes. Ask which scope or approach to take.",
+  research: "Use the selected projects' evidence and research relevant public sources when useful. Keep text as the complete reasoning, including the trade-off: explain what you learned, what remains unknown and what difference this makes. Ask one focused short question about which scope or approach to take. Give a separate tradeoff of at most 160 characters naming the principal benefit and cost, grounded in the explanation.",
   doubts: "Challenge the chosen approach with one concrete failure or surprise. Describe how it would feel to the affected person. Ask how to handle it.",
   proof: "Turn the user's choices into observable acceptance tests. Ask which proof should count. Do not present a guessed metric as a measured result.",
   review: "If every material decision is settled, give the exact proposed quest set. Otherwise reopen just the unresolved decision. Respond to a revision by explaining which parts change.",
@@ -99,7 +104,9 @@ function excerpt(text: string, room: number) {
 
 export function planningPrompt(d: PlanDraft, projects: Project[], owner: boolean, evidence: string[], files: string, web?: Reading[]) {
   const phase = nextPhase(d)
-  const questions = '{"phase":"' + (phase === "review" ? "proof" : phase) + '","text":"finding and trade-off","question":"one focused question","choices":[{"label":"option","detail":"consequence","recommended":true},{"label":"alternative","detail":"consequence"}],"sources":[{"title":"source","finding":"what changed","url":"https://..."}]}'
+  const questions = phase === "research"
+    ? '{"phase":"research","text":"complete reasoning, including the trade-off","question":"focused short question","tradeoff":"principal benefit and cost","choices":[{"label":"option","detail":"consequence","recommended":true},{"label":"alternative","detail":"consequence"}],"sources":[{"title":"source","finding":"what changed","url":"https://..."}]}'
+    : '{"phase":"' + (phase === "review" ? "proof" : phase) + '","text":"finding and trade-off","question":"one focused question","choices":[{"label":"option","detail":"consequence","recommended":true},{"label":"alternative","detail":"consequence"}],"sources":[{"title":"source","finding":"what changed","url":"https://..."}]}'
   const review = '{"phase":"review","text":"outcome, exclusions and changes","briefs":[{"project":"exact selected id","title":"result","goal":"scope, constraints and handoff","proof":"observable test","after":[],"reviewOnly":false}],"proof":"end-to-end acceptance test"}'
   const safe = (text: string) => owner ? text : onlyOf(projects[0]!, text)
   const records = projects.map(p => ({ id: p.id, name: p.name, release: p.push }))
@@ -114,7 +121,7 @@ Use generic public topics only. Never put project names, private details, code, 
 Challenge assumptions by default, and offer genuinely different approaches. The user has the final say. Honor decisions, including a rejected recommendation, without asking for justification. Only reopen for a revision or new material evidence. A reply can resolve several doubts. Answer questions before moving on.
 For a Grand Quest plan work across multiple projects. Dependencies only control timing. Each workspace receives its own reviewed briefs. Make each independently actionable and never assume access to another workspace’s reports, files or messages. State any agreed public contract and local checks in each relevant brief. If the contract is still unknown, plan independent evidence collection and put the comparison in the private overall proof. The user can open each quest to compare results. Never direct agents to look up another project’s private threads. If a selected project would only supply evidence, ask for explicit confirmation before dropping its work. In review name each excluded project and explain why it needs no quest.
 Next phase: ${phase}. ${prompts[phase]} If the user is still brainstorming, a previous topic is unresolved or the scope changed, revisit that question using an earlier phase. Never advance past this phase.
-Return only one JSON object. Omit unused fields. For a question give 2–5 concise choices, one recommended where appropriate. Limit text to 3000 characters, questions to 650, choice labels to 100 and details to 360. Give up to 8 sources with titles up to 150 characters and findings up to 650. Example shape: ${questions}.
+Return only one JSON object. Omit unused fields. For a question give 2–5 concise choices, one recommended where appropriate. Limit text to 3000 characters, questions to 650, choice labels to 100, details to 360 and any research tradeoff to 160. Give up to 8 sources with titles up to 150 characters and findings up to 650. Example shape: ${questions}.
 ${phase === "review" ? `For review use instead: ${review}. Use 1–12 briefs, only for selected projects, normally multiple quests for a Grand Quest. Titles <=120, goals <=5400 and proof <=1800 characters. Each brief goes to its own workspace, so include only its work and necessary handoffs. Never copy private conversation, file locations, private sources, credentials or another project's private information. Keep shared decisions and explicit constraints. Set reviewOnly=true on any research-only brief. Keep that work strictly read-only, with a scout report as proof. Order by dependency. "after" lists zero-based indices of earlier briefs that must deliver first. Independent work starts together. For multi-project outcomes include a scoped integration check in the appropriate final brief, depending on prerequisites. The separate overall proof stays private. Show no pending question on review.` : "Do not include briefs or overall proof yet."}
 Selected projects and evidence:
 ${JSON.stringify(records)}
