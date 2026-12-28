@@ -500,6 +500,10 @@ async function check(tab: BrowserPage, width: number, height: number, url: strin
   const draftKey = "text quest q-tb-live repair"
   const draftWords = "Keep my repair draft."
   await tab.eval(`localStorage.setItem(${JSON.stringify(draftKey)}, ${JSON.stringify(draftWords)})`)
+  // The effects counter flushes 1.5s after a gesture. Seed its key before comparing storage across taps.
+  await tab.eval(`if (localStorage.getItem("effects-met") === null) {
+    localStorage.setItem("effects-met", JSON.stringify({ day: window.__ichorEffects.met().day, moments: {}, moves: {} }))
+  }`)
   const storageKeysBefore = await tab.eval<string[]>(`Object.keys(localStorage).filter(k => k !== "last").sort()`)
   const assertStorageUnchanged = async (why: string) => {
     eq(await tab.eval<string | null>(`localStorage.getItem(${JSON.stringify(draftKey)})`), draftWords, `${at} ${why}: repair draft preserved`)
