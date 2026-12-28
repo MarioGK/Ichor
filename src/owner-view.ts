@@ -6,6 +6,7 @@ import { secretQuestion } from "./ask-risk.ts"
 import type { Docs, Kind, Run } from "./types.ts"
 import { scrubEngineText } from "./engine-text.ts"
 import { verifiedAnswerAttribution } from "./owner-action.ts"
+import { carriesRepairBudget, pickupBudgetSpent } from "./failed-repair-attempt.ts"
 import { unsentCorrectionForThread } from "./answer-delivery.ts"
 import { openQuestionForThread, unsentAnswerForThread } from "./ask.ts"
 import { all, get } from "./store.ts"
@@ -87,8 +88,7 @@ function taskAttemptKey(q: Kept, t: KeptTask) {
 
 function taskWorkerRepairs(q: Kept, t: KeptTask) {
   const prior = t.workerRepairs
-  if (prior && t.failedRepair?.resume && t.parked && t.run?.ended && t.run.seenCount === 1 &&
-      t.parked.thread === t.run.thread && !t.parked.verifyTerminal) return prior.count
+  if (prior && carriesRepairBudget(t)) return prior.count
   return prior?.key === taskAttemptKey(q, t) ? prior.count : 0
 }
 
@@ -149,8 +149,7 @@ function projectTaskRecoveryHold(q: Kept, t: KeptTask): TaskRecoveryHold | undef
             "Review the launch and cancellation records before any further work.",
         }
       }
-      if (![count, prior].every(n => Number.isSafeInteger(n) && n >= 0) ||
-          (count + prior >= 3 && (count > 0 || prior > 3 || t.providerRecovery?.phase !== "waiting" || !t.providerRecovery.token))) {
+      if (pickupBudgetSpent(t, taskAttemptKey(q, t), count)) {
         const isSiblingMerge = !!(t.parked.siblingMerge && t.parked.unsentRepair && t.tries === 0 && !t.run)
         return {
           kind: isSiblingMerge ? "siblingMerge" : "parked",
