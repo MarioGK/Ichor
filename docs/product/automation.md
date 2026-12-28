@@ -8,7 +8,7 @@ Open **Schedules** as the owner or follow **Routines and care** from a workspace
 
 For a saved wish choose **Edit**, or use **Change time** on a built-in. As you change the days, time, interval, window or time zone, the [preview](../../src/web/game/run-preview.tsx) shows three proposed local dates and times with their UTC offsets in the selected zone. A paused routine stays paused. Previewing sends no wish and starts no care work.
 
-- Unselected days are left out. An interval starts at the beginning of its daily window and repeats through the end of that window.
+- Unselected days are left out. An interval starts at the beginning of its daily window and repeats through the end of that window. Even when the clocks change, interval runs must be at least 15 elapsed minutes apart.
 - When clocks jump forward, a missing time moves to the first available minute. In New York on March 8, 2026, 02:30 becomes 03:00. When clocks go back, only the first occurrence of a repeated time counts.
 - If a zone skips an entire date, the missing time moves to the start of the next local day. In Pacific/Apia, December 30, 2011 moved to midnight on December 31. That day's ordinary run can still follow.
 
