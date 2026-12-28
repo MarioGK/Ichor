@@ -26,7 +26,7 @@ import { Menu } from "../../src/web/game/menu.tsx"
 import { agentStatusText, Servers, visibleSsh } from "../../src/web/game/servers.tsx"
 import type { State } from "../../src/web/live.ts"
 import { canSee, parseRoute, resolveRouteName } from "../../src/web/routes.ts"
-import { groupSkills, SKILL_STATE_WORD, SkillsContent } from "../../src/web/skills.tsx"
+import { groupSkills, SKILL_STATE_WORD, SkillComparison, SkillsContent } from "../../src/web/skills.tsx"
 import { findChromium } from "../logo-shots.ts"
 import { started } from "../pace.ts"
 import { freePort } from "../side.ts"
@@ -340,10 +340,9 @@ function makeServersFixture(now = NOW): State {
   need(grouped.differs.some(s => s.name === "broken-link-skill") && grouped.differs.some(s => s.name === "terrascale-ts-sdk"),
     "Bad and differing/server-only skills must appear in the first group")
 
-  const cardsHtml = renderToStaticMarkup(createElement(SkillsContent, {
+  const cardProps = {
     view: richView,
-    layout: "cards",
-    openText: "phone-audit",
+    layout: "cards" as const,
     texts: {
       "phone-audit": {
         name: "phone-audit",
@@ -356,9 +355,13 @@ function makeServersFixture(now = NOW): State {
     onLook: () => {},
     onRead: () => {},
     onAccept: () => {},
-  }))
+  }
+  const inventory = renderToStaticMarkup(createElement(SkillsContent, cardProps))
+  need(inventory.includes("Skills &amp; MCP") && inventory.includes("Find project") && inventory.includes("List models"), "Owner inventory includes both read checks")
+  need(!inventory.includes("sk-table") && !inventory.includes("sk-cards"), "Load the large server comparison only on demand")
+  const cardsHtml = inventory + renderToStaticMarkup(createElement(SkillComparison, { ...cardProps, grouped }))
 
-  const iWait = cardsHtml.indexOf("Waiting for you")
+  const iWait = cardsHtml.indexOf("Inbox")
   const iDiff = cardsHtml.indexOf("Differs or needs attention")
   const iFold = cardsHtml.indexOf("Same everywhere")
   need(iWait > 0 && iDiff > iWait && iFold > iDiff, "Order must be: Waiting for you -> Differs -> Same everywhere")
@@ -378,7 +381,7 @@ function makeServersFixture(now = NOW): State {
   need(cardsHtml.includes('<details class="sk-fold">'), "Same-everywhere skills must be folded in <details>")
   checkNoGitJargon(cardsHtml, "skills cards")
 
-  const tableHtml = renderToStaticMarkup(createElement(SkillsContent, { view: richView, layout: "table" }))
+  const tableHtml = renderToStaticMarkup(createElement(SkillComparison, { view: richView, grouped, layout: "table" }))
   need(tableHtml.includes('<table class="sk-table">'), "Desktop layout must render skills-by-server table")
   need(!tableHtml.includes("Where it may go") && !tableHtml.includes("sk-where"), "Desktop targeting controls remain")
   checkNoGitJargon(tableHtml, "skills table")
@@ -576,6 +579,7 @@ try {
       } catch {}
       await Bun.sleep(30)
     }
+    console.log(await evalPage(`window.__pageErrors`))
     throw new Error(`Timed out waiting for: ${label}`)
   }
 
@@ -680,6 +684,9 @@ try {
 
         if (msg.order === "skills.list" || msg.order === "skills.look") {
           reply({ skills: SKILLS_VIEW });
+        } else if (msg.order === "skills.gateway") {
+          const retry = window.__sentOrders.filter(o => o.order === msg.order).length > 1;
+          reply({ skillGateway: { at: Date.now(), workers: [{ server: "gamma", project: true, models: retry }] } });
         } else if (msg.order === "skills.text") {
           if (msg.name === "show-proof") {
             reply({
@@ -867,12 +874,12 @@ try {
   await cdp("Page.navigate", { url: `${baseUrl}/?mockRole=owner` })
   await waitFor(`window.__helloRole === "owner" && document.querySelector(".mn-foot")`, "owner shell loaded")
   await Bun.sleep(100)
-  const sentBeforeSkills = await evalPage<any[]>(`window.__sentOrders.filter(o => o.order === "skills.list")`)
+  const sentBeforeSkills = await evalPage<any[]>(`window.__sentOrders.filter(o => o.order === "skills.list" || o.order === "skills.gateway")`)
   need(sentBeforeSkills.length === 0, "skills.list must not be loaded before the Skills page opens")
 
   // Open #skills -> skills.list loads, waiting skill is at top without scrolling!
   await evalPage(`location.hash = "#skills"`)
-  await waitFor(`document.querySelector("[data-skills] .sk-waiting-card") && /waiting for you/i.test(document.body.innerText)`, "Skills page loaded")
+  await waitFor(`document.querySelector("[data-skills] .sk-reader") && /MCP issue/.test(document.body.innerText)`, "Skills page loaded")
   const sentOnSkills = await evalPage<any[]>(`window.__sentOrders.filter(o => o.order === "skills.list")`)
   need(sentOnSkills.length >= 1, "skills.list must be sent when #skills opens")
 
@@ -884,20 +891,19 @@ try {
       need(await evalPage<boolean>(`document.querySelectorAll(".sk-away-item").length === 1 &&
         document.querySelector(".sk-away-item").textContent.includes("Connection timed out.")`),
         `${w}px: only the actual timeout should create a banner`)
-      if (mobile) {
-        need(await evalPage<boolean>(`Boolean(document.querySelector(".sk-cards")) && !document.querySelector(".sk-table")`),
-          `Skills at ${w}px must use cards and no table`)
-      } else {
-        need(await evalPage<boolean>(`Boolean(document.querySelector(".sk-table"))`), `Skills at ${w}px must render table`)
-      }
+      need(await evalPage<boolean>(`document.querySelectorAll("[data-skill]").length === 36 && document.querySelectorAll("[data-tool]").length === 2`),
+        "All skills and MCP tools must be in the inventory")
       await takeShot(`skills-${w}-${theme}.png`)
     }
   }
 
+  await evalPage(`document.querySelector(".si-compare summary").click()`)
+  await waitFor(`document.querySelector(".sk-table")`, "Desktop comparison table")
   for (const w of [1440, 390, 360]) {
     const touch = w < 1080
     await setViewport(w, touch ? 844 : 900, touch, "dark")
-    await evalPage(`document.querySelector(".sk-toolbar").scrollIntoView({block:"start"})`)
+    await waitFor(touch ? `document.querySelector(".sk-cards")` : `document.querySelector(".sk-table")`, "Responsive worker comparison")
+    await evalPage(`document.querySelector(".si-compare").scrollIntoView({block:"start"})`)
     await Bun.sleep(150)
     await takeShot(`skills-servers-${w}.png`)
     const spill = await evalPage<number>(`(() => {
@@ -924,7 +930,7 @@ try {
     await takeShot(`skills-server-name-${w}.png`)
     if (!touch) {
       await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 10 })
-      await evalPage(`document.querySelector(".sk-dots button").focus()`)
+      await evalPage(`document.querySelector("[data-bad=true] .sk-dots button").focus()`)
       await waitFor(`document.querySelector(".gk-tip-title")?.textContent === "gamma" &&
         document.querySelector(".gk-tip-pop").textContent.includes("Missing")`, "skill status on keyboard focus")
     }
@@ -934,25 +940,46 @@ try {
     console.log(`${w}px: 7 servers, ${spill}px overflow, ${touch ? "tap" : dot.width + "px column, hover and keyboard focus"} revealed server details. Only the timeout raised an alert.`)
   }
 
-  // Interactive Skills checks: Read it -> Accept sends shown hash -> skillsRev triggers reload -> Take asks once & shows refusal -> Escape leaves.
+  // A single pending revision opens automatically. Search collapses the inbox on a phone.
   await setViewport(390, 844, true, "dark")
-  await evalPage(`(() => {
-    const card = [...document.querySelectorAll(".sk-waiting-card")].find(c => c.textContent?.includes("show-proof"));
-    const readBtn = [...card.querySelectorAll("button")].find(b => b.textContent?.includes("Read it"));
-    readBtn.click();
+  await evalPage(`document.querySelector(".si-compare summary").click(); document.querySelector(".si-health").click()`)
+  await waitFor(`document.querySelector(".si-check")?.innerText.includes("Failed")`, "Failed read from worker")
+  await evalPage(`document.querySelector(".si-content button").click()`)
+  await waitFor(`document.querySelector(".si-health").innerText.includes("MCP ready")`, "Gateway rechecked")
+  await takeShot("skills-gateway.png")
+  const search = (q: string) => evalPage(`(() => {
+    const input = document.querySelector(".si-search input")
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(q)})
+    input.dispatchEvent(new Event("input", { bubbles: true }))
   })()`)
+  await evalPage(`document.querySelectorAll(".si-library [role=tab]")[2].click()`)
+  await waitFor(`document.querySelectorAll(".si-tile").length === 2 && !document.querySelector("[data-skill]")`, "Only MCP tools")
+  await evalPage(`document.querySelector('[data-tool="models"]').click()`)
+  await waitFor(`document.querySelector(".si-content code")?.textContent === "orchestrator_capabilities"`, "View the models read")
+  await search("no-such-tool")
+  await waitFor(`document.querySelector(".si-library .sk-empty")`, "No results")
+  await evalPage(`document.querySelector(".si-library .sk-empty button").click()`)
+  await waitFor(`document.querySelectorAll(".si-tile").length === 38`, "Show everything resets the filter")
+  await search("t3_project_list")
+  await waitFor(`document.querySelectorAll(".si-tile").length === 1 && document.querySelector('[data-tool="project"]')`, "Search protocol names")
+  await search("how do I improve a page")
+  await waitFor(`document.querySelector('[data-skill="phone-audit"]') && !document.querySelector("[data-tool]")`, "Search by task")
+  await search("")
+  await waitFor(`document.querySelectorAll(".si-tile").length === 38`, "All results back")
+  await evalPage(`document.querySelector('[data-skill="show-proof"]').click()`)
   await waitFor(`document.querySelector(".sk-reader") && document.body.innerText.includes("Run and copy output.")`, "waiting skill text shown")
+  await evalPage(`window.__pushLive({name:"show-proof", skillText:{name:"show-proof", hash:"old", files:[]}})`)
+  await waitFor(`document.querySelector(".si-content button[data-kind=you]").disabled && document.body.innerText.includes("Read latest") && !document.querySelector(".sk-reader")`, "A stale preview cannot be accepted")
+  await evalPage(`document.querySelector(".si-content button").click()`)
+  await waitFor(`document.querySelector(".sk-reader") && !document.querySelector(".si-content button[data-kind=you]").disabled`, "Latest version ready")
   await takeShot("skills-waiting-read-390-dark.png")
-
-  await evalPage(`(() => {
-    const card = [...document.querySelectorAll(".sk-waiting-card")].find(c => c.textContent?.includes("show-proof"));
-    const acceptBtn = [...card.querySelectorAll("button")].find(b => b.textContent?.trim() === "Accept");
-    acceptBtn.click();
-  })()`)
+  await evalPage(`document.querySelector('.si-content button[data-kind="you"]').click()`)
   await waitFor(`window.__sentOrders.some(o => o.order === "skills.accept" && o.name === "show-proof")`, "skills.accept sent")
   const acceptOrder = await evalPage<any>(`window.__sentOrders.find(o => o.order === "skills.accept" && o.name === "show-proof")`)
   need(!("to" in acceptOrder), "Accept must not select a server")
   need(acceptOrder.hash === HASH_WAITING, `Accept must send the exact shown hash ${HASH_WAITING}, got ${acceptOrder.hash}`)
+
+  await waitFor(`document.querySelector(".si-content h2")?.textContent === "phone-audit"`, "Move to the next review after acceptance")
 
   // Live skillsRev change makes an open Skills page request skills.list again.
   const listBeforeRev = await evalPage<number>(`window.__sentOrders.filter(o => o.order === "skills.list").length`)
@@ -960,11 +987,9 @@ try {
   await waitFor(`window.__sentOrders.filter(o => o.order === "skills.list").length > ${listBeforeRev}`, "skillsRev triggers skills.list reload")
 
   // Take into the library: asks once first, explains distribution, then sends skills.take and shows refusal error!
-  await evalPage(`(() => {
-    const card = [...document.querySelectorAll(".sk-card")].find(c => c.textContent?.includes("terrascale-ts-sdk"));
-    const btn = [...card.querySelectorAll("button")].find(b => b.textContent?.includes("Take into the library"));
-    btn.click();
-  })()`)
+  await evalPage(`document.querySelector('[data-skill="terrascale-ts-sdk"]').click()`)
+  await waitFor(`document.querySelector(".si-content .sk-take button")`, "Server copy actions")
+  await evalPage(`document.querySelector(".si-content .sk-take button").click()`)
   await waitFor(`document.querySelector(".sk-take-confirm") && document.querySelector(".sk-take-confirm").innerText.includes("all servers, including Agent 37 rentals")`, "Take confirmation shown")
   need(!(await evalPage<boolean>(`window.__sentOrders.some(o => o.order === "skills.take")`)), "First tap on Take must only ask, not send")
   await evalPage(`(() => {
@@ -972,6 +997,11 @@ try {
     btn.click();
   })()`)
   await waitFor(`document.body.innerText.includes("Refused: this skill contains text that looks like a key or secret.")`, "Take refusal shown")
+
+  await evalPage(`Array.from(document.querySelectorAll(".si-content button")).find(b => b.textContent === "Cancel").click()`)
+  await evalPage(`Array.from(document.querySelectorAll(".si-content button")).find(b => b.textContent === "Keep local").click()`)
+  await waitFor(`document.querySelector(".si-content h2")?.textContent === "phone-audit" && document.querySelector('[data-skill="terrascale-ts-sdk"]')`, "Keep local leaves the copy available")
+  need(await evalPage<boolean>(`window.__sentOrders.filter(o => o.order === "skills.take").length === 1`), "Keep local must not change the library")
 
   // Escape leaves #skills.
   await setViewport(1440, 900, false, "dark")

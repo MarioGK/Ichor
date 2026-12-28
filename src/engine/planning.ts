@@ -12,6 +12,7 @@ import { planProofProblems } from "../proving.ts"
 import { cutScope, keepProblem, scopeChange } from "../proof-scope.ts"
 import { questsWait } from "../shop.ts"
 import { lookOnly } from "../status.ts"
+import { resumeScoutQueue } from "./scout-queue.ts"
 import { WORKER_QUEUE } from "../status/shared.ts"
 import { all, get, remove, save } from "../store.ts"
 import { clockMayReplace, stepIsHeld } from "../stuck.ts"
@@ -70,6 +71,7 @@ export async function planning(p: Project, q: Kept) {
     }
     if (q.workerStart) {
       if (planBlockers(q).length) return
+      if (await resumeScoutQueue(p, q)) return
       return adopt(await recoverWorker(p, q, q.workerStart), q.workerStart.had)
     }
     const existing = tasksOf(q)

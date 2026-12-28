@@ -72,6 +72,10 @@ export function setChangesModuleLoader(loader: () => Promise<ChangesModule>) {
   resetLazyComponents()
 }
 
+export async function highlightFence(code: string, language: string) {
+  return (await moduleLoader()).highlightFence(code, language)
+}
+
 let LazyFile = makeLazy("DiffFile")
 let LazyList = makeLazy("DiffList")
 let LazyBlock = makeLazy("DiffBlock")

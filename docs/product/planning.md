@@ -26,7 +26,9 @@ Open **Reasoning** to read the full explanation, including what remains unknown 
 
 The [planning session](../../src/god/brainstorm.ts) uses the first selected workspace’s God model and recent quest titles. Global owner sessions can also use excerpts from the selected projects’ available repository snapshots. For uncertain work, ask for research-only quests that end with findings.
 
-Ask for public research at any phase, or tell the God to skip it. When the model lacks a search tool, it can ask [Ichor to look up a topic](../../src/god/plan-search.ts) once per reply. Ichor checks the proposed keywords for private details, sends generic search terms to Bing and reads up to four public HTTPS pages, including relevant documentation. Open **Sources** to check the pages it read. If a lookup is blocked or a page is unavailable, the God should explain what remains unverified.
+Ask for public research at any phase, or tell the God to skip it. When the model lacks a search tool, it can ask [Ichor to look up a topic](../../src/god/plan-search.ts) once per reply. Ichor checks the proposed keywords for private details, sends generic search terms to Bing and reads up to four public HTTPS pages, including relevant documentation.
+
+If those pages yield no matching passages, Ichor can ask [local Firecrawl](../../src/god/firecrawl.ts) for more links. Its search providers receive the same screened keywords. Ichor checks up to four new pages before showing citations in **Sources**. A blocked query stops before either search. If neither search finds usable evidence, the God should explain what remains unverified.
 
 Type or dictate a reply where speech is enabled. The global owner can add [private files](../../src/parts.ts) directly in the planner. These stay outside workspace chat, including when an upload resumes. Your own files already attached in chat retain their workspace access. Files inform the current turn. Only the reviewed briefs and their proof requirements go to quests.
 
@@ -45,6 +47,7 @@ Open the saved plan again to see the delivery count, current status and short re
 - In the [planning page fixture](../../deploy/tests/planning-page.ts), check that [PlanQuestion](../../src/web/game/brainstorm-parts.tsx) shows the question and supplied trade-off without scrolling at 360, 390 and 1440 px, even with a long explanation. Type a reply, expand and collapse **Reasoning** and **Sources**, and check that the text stays unsent and intact. Repeat with an older draft and check the consequences under each choice.
 - [Planning turns](../../deploy/tests/brainstorm-god.ts) check the [reply contract](../../src/plan-draft.ts) and [how Ichor reads the God’s replies](../../src/god/brainstorm-turn.ts), drive all five phases through a local provider fixture and change repository evidence before Start.
 - [Web research](../../deploy/tests/plan-search.ts) checks query filtering, public page excerpts and unavailable sources.
+- [Firecrawl fallback](../../deploy/tests/firecrawl.ts) checks when a second search runs, which data it receives and what happens if it fails.
 - [Private uploads](../../deploy/tests/plan-files.ts) check owner uploads, retry, resume and member isolation.
 - [Private drafts](../../deploy/tests/planning.ts) check the [access and version rules](../../src/planning.ts), interrupted turns and duplicate Start.
 - [Launch and recovery](../../deploy/tests/plan-launch.ts) interrupt storage, restart and verify that dependencies survive matching quest numbers, stops, splits and deletion attempts.
