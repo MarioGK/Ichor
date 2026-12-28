@@ -956,7 +956,12 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   await Bun.sleep(60)
   await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "k", code: "KeyK", modifiers: 2, windowsVirtualKeyCode: 75 })
   await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "k", code: "KeyK", modifiers: 2, windowsVirtualKeyCode: 75 })
-  await waitFor(`document.querySelector(".sr-input")`, "Ctrl+K opened Search")
+  await waitFor(`document.querySelector(".sr-input:focus")`, "Ctrl+K focused Search")
+
+  // Search starts in Lantern. The running Quest #44 belongs to Atlas.
+  await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 })
+  await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 })
+  await waitFor(`document.querySelector('.sr-scope-btn[aria-pressed="true"]')?.textContent === "All Gods"`, "Tab widened Search to All Gods")
 
   // Search opens in Lantern, but Quest #44 belongs to Atlas.
   await evalPage(`Array.from(document.querySelectorAll(".sr-scope-btn")).find(b => b.textContent.trim() === "All Gods").click()`)
