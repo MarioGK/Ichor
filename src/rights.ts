@@ -24,6 +24,7 @@ export const ORDERS = {
   "note.retry": owner,
   // The daily work.
   "quest.retryPreview": member("quest", "id", "what", "ticket"),
+  "quest.deadline": owner,
   quest: member("quest", "id", "what", "text", "confirmation"),
   project: member("project", "id", ...SETTINGS),
   logo: member("project", "project", "pick", "file"),
