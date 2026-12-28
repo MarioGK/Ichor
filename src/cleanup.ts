@@ -36,7 +36,7 @@ function stillOver(id: string, state: Quest["state"], ended?: number): Quest | u
 }
 
 /**
- * Removes safe worktrees of one quest on one server, holding the same lock file as ready() in src/t3.ts.
+ * Removes safe worktrees of the selected branches on one server, holding the same lock file as ready() in src/t3.ts.
  * Never uses --force, rm -rf, git worktree prune, or git branch -D.
  */
 const WORKTREE_SCRIPT = `set -e
@@ -54,6 +54,10 @@ case "$MODE" in
       esac
     fi
     ;;
+  all)
+    [[ "$QNS" =~ ^[0-9]+(,[0-9]+)*$ ]] && [ -z "$EXACT_BRANCH" ] || exit 2
+    batch_count=0
+    ;;
   other)
     if [ -n "$EXACT_BRANCH" ]; then
       echo "Exact branch is only allowed in quest mode" >&2; exit 2
@@ -67,7 +71,10 @@ for p in "$HOME" "$HOME/ichor" "$HOME/ichor/projects"; do
     if [ ! -d "$p" ] || [ ! -r "$p" ] || [ ! -x "$p" ]; then echo "Project folder parent is not accessible" >&2; exit 1; fi
   fi
 done
-if [ ! -e "$d" ] && [ ! -L "$d" ]; then echo @done; exit 0; fi
+if [ ! -e "$d" ] && [ ! -L "$d" ]; then
+  if [ "$MODE" = all ]; then echo "@batch 0"; fi
+  echo @done; exit 0
+fi
 workspace || { echo "Project repository is invalid or inaccessible" >&2; exit 1; }
 exec 9>>"$d.lock"
 flock -w 150 9
@@ -146,12 +153,13 @@ check_wt() {
     fi
     now_sec=$(date +%s)
     if [ $((now_sec - wt_mtime)) -lt 3600 ]; then
+      if [ "$batch_target" = other ]; then printf '@retry %s\\t%s\\n' "folder is too recent" "$w"; fi
       return 0
     fi
   fi
   real_w=$(realpath -e "$w" 2>/dev/null || true)
   if [ -n "$real_d" ] && [ "$real_w" = "$real_d" ]; then
-    if [ -n "$EXACT_BRANCH" ]; then
+    if [ -n "$EXACT_BRANCH$batch_target" ]; then
       printf '@kept %s\\t%s\\n' "is the main repository folder" "$w"
     fi
     return 0
@@ -309,6 +317,27 @@ check_wt() {
   fi
 }
 
+# Restrict each stanza before applying the same single-target safety checks.
+dispatch_wt() {
+  if [ "$MODE" != all ]; then check_wt "$@"; return; fi
+  local MODE QN batch_target
+  case "$2" in
+    refs/heads/ichor/q*-*)
+      QN="\${2#refs/heads/ichor/q}"; QN="\${QN%%-*}"
+      [[ "$QN" =~ ^[0-9]+$ && ",$QNS," == *",$QN,"* ]] || return 0
+      MODE=quest
+      ;;
+    refs/heads/ichor/care-*|refs/heads/ichor/god-*)
+      MODE=other; QN=other
+      ;;
+    *) return 0 ;;
+  esac
+  batch_count=$((batch_count+1))
+  batch_target="$QN"
+  echo "@target $QN"
+  check_wt "$@"
+}
+
 current=$(listing) || exit 1
 [ "$current" = "$wt_list" ] || { echo "Worktrees changed during fetch" >&2; exit 1; }
 if [ -n "$EXACT_BRANCH" ]; then
@@ -342,7 +371,7 @@ else
   cur_w=""; cur_b=""; cur_l="0"
   while IFS= read -r line; do
     if [ -z "$line" ]; then
-      check_wt "$cur_w" "$cur_b" "$cur_l"
+      dispatch_wt "$cur_w" "$cur_b" "$cur_l"
       cur_w=""; cur_b=""; cur_l="0"
     else
       case "$line" in
@@ -353,9 +382,10 @@ else
       esac
     fi
   done <<< "$wt_list"
-  check_wt "$cur_w" "$cur_b" "$cur_l"
+  dispatch_wt "$cur_w" "$cur_b" "$cur_l"
 fi
 flock -u 9
+if [ "$MODE" = all ]; then echo "@batch $batch_count"; fi
 echo @done
 `
 
@@ -519,8 +549,8 @@ export async function sweepOld(q: Quest): Promise<void> {
 export type WorktreeResult = {
   ok: boolean
   err?: string
-  removed: { branch: string; path: string }[]
-  kept: { path: string; why: string; final: boolean }[]
+  removed: { branch: string; path: string; questN?: number }[]
+  kept: { path: string; why: string; final: boolean; questN?: number }[]
 }
 
 const EXACT_CHECK_TARGETS: ReadonlyArray<readonly [number, string]> = [
@@ -532,19 +562,24 @@ function isAllowedExactCheck(questN: number, branch: string): boolean {
   return EXACT_CHECK_TARGETS.some(([n, b]) => n === questN && b === branch)
 }
 
-/** Runs WORKTREE_SCRIPT for one ended quest ("quest"), optionally restricted to one exact allowed check branch, or for care/old-God branches ("other") on one server. */
+/** A batch includes only the listed quest numbers plus care/old-God branches.
+ * The legacy single-quest mode also accepts an exact allowlisted check branch. */
 export async function runWorktreeCleanup(
   s: Server,
   projectId: string,
   opts:
     | { mode: "quest"; questN: number; unsettled?: string[]; exactBranch?: string }
+    | { mode: "batch"; quests: number[]; unsettled: string[] }
     | { mode: "other"; keep: string[] },
+  recheck?: () => void,
 ): Promise<WorktreeResult> {
   if (opts.mode === "quest" && opts.exactBranch !== undefined) {
     if (typeof opts.exactBranch !== "string" || !isAllowedExactCheck(opts.questN, opts.exactBranch)) {
       return { ok: false, err: "Invalid exact check branch target", removed: [], kept: [] }
     }
   }
+  const invalid: WorktreeResult = { ok: false, err: "Incomplete worktree batch", removed: [], kept: [] }
+  if (opts.mode === "batch" && (!opts.quests.length || opts.quests.some(n => !Number.isSafeInteger(n) || n < 1))) return invalid
   const env: Record<string, string> = opts.mode === "quest"
     ? {
         ID: projectId,
@@ -553,21 +588,43 @@ export async function runWorktreeCleanup(
         UNSETTLED: (opts.unsettled ?? []).join("\n"),
         EXACT_BRANCH: opts.exactBranch ?? "",
       }
+    : opts.mode === "batch"
+    ? { ID: projectId, MODE: "all", QNS: opts.quests.join(","), UNSETTLED: opts.unsettled.join("\n"), EXACT_BRANCH: "", KEEP: "" }
     : { ID: projectId, MODE: "other", KEEP: opts.keep.join("\n"), EXACT_BRANCH: "" }
-  const r = await run(s, WORKTREE_SCRIPT, env, "", 180_000).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
+  const r = await run(s, WORKTREE_SCRIPT, env, "", 180_000, recheck).catch((e): Ran => ({ ok: false, out: "", err: String(e) }))
   if (!r.ok || r.lost || !/(?:^|\n)@done$/.test(r.out.trimEnd())) {
     return { ok: false, err: sanitize(r.err || "could not clean worktrees"), removed: [], kept: [] }
   }
-  const removed: { branch: string; path: string }[] = []
-  const kept: { path: string; why: string; final: boolean }[] = []
-  for (const line of r.out.split("\n")) {
+  const removed: WorktreeResult["removed"] = []
+  const kept: WorktreeResult["kept"] = []
+  const lines = r.out.trimEnd().split("\n")
+  lines.pop() // @done
+  const footer = opts.mode === "batch" ? lines.pop() : undefined
+  const seen = new Set<string>()
+  let target: string | undefined
+  for (const line of lines) {
+    if (opts.mode === "batch" && !target) {
+      if (!line.startsWith("@target ")) return invalid
+      target = line.slice(8)
+      if (target !== "other" && !opts.quests.some(n => String(n) === target)) return invalid
+      continue
+    }
     const rem = parseLine(line, "@removed ")
-    if (rem) { removed.push({ branch: rem.head, path: safePath(rem.path) }); continue }
     const k = parseLine(line, "@kept ")
-    if (k) { kept.push({ path: safePath(k.path), why: sanitize(k.head), final: true }); continue }
     const rt = parseLine(line, "@retry ")
-    if (rt) kept.push({ path: safePath(rt.path), why: sanitize(rt.head), final: false })
+    const entry = rem ?? k ?? rt
+    if (opts.mode === "batch") {
+      if (!entry?.head || !entry.path.startsWith("/") || safePath(entry.path) !== entry.path || seen.has(entry.path) ||
+          (rem && !(target === "other" ? /^ichor\/(care|god)-/.test(rem.head) : rem.head.startsWith(`ichor/q${target}-`)))) return invalid
+      seen.add(entry.path)
+    }
+    const scope = target && target !== "other" ? { questN: Number(target) } : {}
+    if (rem) removed.push({ ...scope, branch: rem.head, path: safePath(rem.path) })
+    if (k) kept.push({ ...scope, path: safePath(k.path), why: sanitize(k.head), final: true })
+    if (rt) kept.push({ ...scope, path: safePath(rt.path), why: sanitize(rt.head), final: false })
+    target = undefined
   }
+  if (opts.mode === "batch" && (target || footer !== `@batch ${seen.size}`)) return invalid
   if (opts.mode === "quest" && opts.exactBranch !== undefined) {
     if (removed.length + kept.length > 1 || removed.some(x => x.branch !== opts.exactBranch)) {
       return { ok: false, err: "Unexpected exact check cleanup result", removed: [], kept: [] }

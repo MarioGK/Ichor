@@ -15,7 +15,8 @@ export function recoveryTime(
   if (r.kind !== "threads" && (!project || project.archived || (!manual && project.care === false))) return
   const due = r.retryAt ?? r.ended ?? r.at
   if (r.state === "interrupted") return due
-  if (r.state !== "failed" || !restartAttempt) return
+  // A deployment can resume the original attempt without spending a crash retry.
+  if (r.state !== "failed" || (!restartAttempt && !(r.kind === "threads" && r.resumes))) return
   // Only the first genuine failure in this workspace and slot gets another try.
   if (history.some(x => x.id !== r.id && x.kind === r.kind && x.project === r.project
     && x.state === "failed" && (x.slot ?? x.at) === slot)) return

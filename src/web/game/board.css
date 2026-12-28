@@ -151,6 +151,7 @@
 .gb-dev-item {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
   min-height: 26px;
   padding: var(--space-hair) var(--space-1);
   border: 0;
@@ -161,6 +162,12 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.gb-dev-item[data-telem="capacity"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 .gb-dev-item:hover,
@@ -737,6 +744,28 @@
 .gb-row-percent {
   font: 600 var(--size-1)/1.2 var(--mono);
   color: var(--silver);
+}
+
+.gb-row-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) var(--space-2);
+  min-width: 0;
+}
+
+.gb-row-recovery-link {
+  min-height: var(--tap);
+  min-width: var(--tap);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.gb-row-recovery-link .gk-btn-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Thin progress line pinned neatly across the bottom of the compact row */

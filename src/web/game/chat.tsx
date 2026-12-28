@@ -24,6 +24,7 @@ import { foldStats, hashSigil } from "./chat/helpers.ts"
 import { Attachment } from "./chat/needs-bar.tsx"
 import { NoticeBanner, NoticeQuestLink, resolveNoticeQuest } from "./chat/notice.tsx"
 import { MessageOutcome, SavedLine, useInside } from "./chat/status-lines.tsx"
+import { useReplyFold } from "./chat/use-reply-fold.ts"
 import { ChatView } from "./chat/view.tsx"
 import { Glyph, SigilFrame, Tag } from "./kit.tsx"
 import { GodQuestion } from "./god-question.tsx"
@@ -197,7 +198,6 @@ export const Message = memo(function Message({
   }, [m.suggest, m.text, isAsk])
 
   const godText = god && !agentQuestion && !m.suggest && !!m.text
-  const canToggle = godText || fold.shouldFold
   const choiceKey = `${meId ?? ""}\0${m.project}\0${m.id}`
   const savedExpanded = messageExpanded(meId, m.project, m.id)
   const initialExpanded = () =>
@@ -223,6 +223,12 @@ export const Message = memo(function Message({
     setExpandedState({ key: choiceKey, value: next })
   }
 
+  const { wrapRef: foldWrapRef, textRef: foldTextRef, eligible: godFoldable } = useReplyFold({
+    enabled: godText,
+    key: choiceKey,
+    text: m.text,
+  })
+  const canToggle = godText ? godFoldable : fold.shouldFold
   const isFolded = canToggle && !expanded
   const showAuthor = !mine && (!follows || isAsk || !!notice || !!answer)
   const answerDateTime = answer && Number.isFinite(m.at) ? new Date(m.at).toISOString() : undefined
@@ -298,22 +304,35 @@ export const Message = memo(function Message({
             <SuggestionCard m={m} />
           ) : m.text ? (
             <>
-              <div className="gchat-msg-text" {...msgCite}>
-                {isFolded ? (
+              <div
+                ref={godText ? foldWrapRef : undefined}
+                className="gchat-fold-wrap"
+                data-folded={godText && isFolded ? "true" : undefined}
+              >
+                {godText && isFolded && (
                   <p className="gchat-fold-preview">{fold.preview}</p>
-                ) : (
-                  <MessageBlocks
-                    text={m.text}
-                    names={names}
-                    allowBrackets={god}
-                    canMark={!!onMark}
-                    projectId={m.project}
-                    projects={projects as Project[]}
-                    quests={quests as Quest[]}
-                    guest={guest}
-                    compactQuests={compactQuests}
-                  />
                 )}
+                <div
+                  ref={godText ? foldTextRef : undefined}
+                  className="gchat-msg-text"
+                  {...(godText && isFolded ? { "aria-hidden": true, inert: true } : msgCite)}
+                >
+                  {!godText && isFolded ? (
+                    <p className="gchat-fold-preview">{fold.preview}</p>
+                  ) : (
+                    <MessageBlocks
+                      text={m.text}
+                      names={names}
+                      allowBrackets={god}
+                      canMark={!!onMark}
+                      projectId={m.project}
+                      projects={projects as Project[]}
+                      quests={quests as Quest[]}
+                      guest={guest}
+                      compactQuests={compactQuests}
+                    />
+                  )}
+                </div>
               </div>
               {canToggle && (
                 <button

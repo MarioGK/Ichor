@@ -1,6 +1,7 @@
 /** What a member of a God gets of each document. Every field is named, so a new one stays unseen until somebody decides.
  *  What they may do is in `rights.ts`; who is a member is in `access.ts`. */
 import { createHash } from "node:crypto"
+import { answerEligible } from "./answer-blockers.ts"
 import { godsOf } from "./access.ts"
 import { secretQuestion } from "./ask-risk.ts"
 import { scrubEngineText } from "./owner-view.ts"
@@ -501,6 +502,8 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
         : undefined
       const projectOwner = !!s.owned?.has(q.project)
       const questions = projectOwner ? q.questions?.filter(x => x.state === "open").map(x => openPrompt(s, q.project, x)) : undefined
+      const impact = projectOwner && (questions?.length || q.behind?.length)
+        && answerEligible(q, all("task").filter(t => t.quest === q.id))
       // The shared text cache has no viewer identity. Resolve each row after access checks.
       const project = get("project", q.project)
       const canRead = (m: Message) => m.project === q.project && !m.questChat && !m.habit && !m.notice
@@ -510,7 +513,7 @@ function memberDoc(s: Seen, kind: Kind, doc: Docs[Kind]): { id: string } | undef
           && (get("user", id)?.role === "owner" || !!project.members?.includes(id)))
         : []
       const shown = { ...base, ...(attribution.length && { attribution }), ...(projectOwner && q.projectFirst && { projectFirst: true }), ...(better && { better }), ...(by && { by }),
-        ...(questions?.length && { questions }), may: moves(q, s.me.id, projectOwner) } as Quest
+        ...(impact && { answerEligible: true }), ...(questions?.length && { questions }), may: moves(q, s.me.id, projectOwner) } as Quest
       if (base.notes) shown.notes = base.notes.filter(id => {
         const m = get("message", id)
         return m && canRead(m)
