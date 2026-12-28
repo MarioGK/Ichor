@@ -123,6 +123,7 @@ mock.module("../../src/web/effects/back.ts", () => ({
   claimNews: (id: string) => claims.push(id), playWhenBack: () => {},
 }))
 mock.module("../../src/web/effects/caption-queue.ts", () => ({
+  queueGodCaption: (m: MomentDetail) => m,
   mountCaptions: () => {}, captionMoment: () => assert.fail("missed caption bypassed replay"),
 }))
 mock.module("../../src/web/effects/stage.ts", () => ({
@@ -192,7 +193,7 @@ put("reconnected", "working")
 const previous = new Map(quests)
 put("waiting", "judging")
 const final = put("reconnected", "delivered", 80)
-hello!({ reconnect: true, feast: 60, delivered: [final], newlyDelivered: [final], previous })
+hello!({ reconnect: true, feast: 60, delivered: [final], newlyDelivered: [final], newlyLive: new Set([final.id]), previous })
 assert.ok(claims.includes("waiting") && claims.includes("reconnected"))
 for (let i = 0; i < 2; i++) {
   now += 700
@@ -200,5 +201,6 @@ for (let i = 0; i < 2; i++) {
   visibility(true)
 }
 assert.deepEqual(played.slice(3).map(m => [m.questId, m.name]), [["waiting", "judge"], ["reconnected", "delivered"]])
+assert.equal(played.at(-1)?.impact?.confirmedLive, true, "reconnect must retain verified delivery for the stage")
 assert.deepEqual(receipts, [10, 60, 80])
 console.log("Silent replay, deferred and remote deliveries, discarded and retried launches, reconnect:", receipts)

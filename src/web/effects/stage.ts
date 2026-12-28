@@ -995,7 +995,7 @@ function pump() {
   }
 
   // Wait up to 1 second for React to render the card after the live change arrived.
-  const deadline = performance.now() + (next.reaction ? 220 : 1000)
+  const deadline = performance.now() + (next.reaction && !next.delivery ? 220 : 1000)
   looking = next
   const poll = () => {
     pendingLookup = undefined
@@ -1071,11 +1071,24 @@ function presentCaptionOnly(detail: MomentDetail) {
   return true
 }
 
+const replacingPage = new WeakMap<HTMLElement, number>()
+
 /** The caller owns replay order, timing and delivery receipts. Never enter the foreground pump. */
 export function playReplay(detail: MomentDetail): boolean {
   if (document.hidden || !document.hasFocus()) return false
   const app = document.querySelector(".app")
   if (!app || app.hasAttribute("data-pending")) return false
+  // A reconnect can reach a warm stage before React replaces the active quest.
+  // Give that commit the same bounded second as a foreground delivery.
+  if (detail.delivery && detail.impact?.confirmedLive && detail.questId) {
+    const page = document.querySelector<HTMLElement>(".gq-page")
+    if (page?.dataset.quest === detail.questId && page.dataset.state !== "delivered" &&
+        questHeard(detail.questId)?.state === "delivered") {
+      const deadline = replacingPage.get(page) ?? performance.now() + 1000
+      replacingPage.set(page, deadline)
+      if (performance.now() < deadline) return false
+    }
+  }
   if (detail.captionOnly && !detail.reaction) return presentCaptionOnly(detail)
   if (noticeOnly(detail)) {
     captionMoment(detail)

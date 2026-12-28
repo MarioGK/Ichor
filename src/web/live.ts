@@ -14,7 +14,7 @@ import { canAnswerQuest, openGodQuestion, questionVersion } from "./decisions.ts
 import { isOwner } from "../rights.ts"
 import { hide } from "../secret.ts"
 import type { Change, Docs, Kind, Leader, Message, Project, Quest, Task, User } from "../types.ts"
-import { leaderMoments, questMoments, taskMoments } from "./effects/happened.ts"
+import { confirmedDelivery, leaderMoments, questMoments, taskMoments } from "./effects/happened.ts"
 import type { MomentDetail } from "./effects/types.ts"
 import { attach, hasVolatile, HIDDEN_NOTICE, onClose, onGot, onHello as onOutboxHello, onRefused } from "./outbox.ts"
 import type { MemberQuota, OwnerLine } from "../quota-member.ts"
@@ -71,6 +71,7 @@ export type LiveHello = {
   feast: number | undefined
   delivered: Quest[]
   newlyDelivered: Quest[]
+  newlyLive?: ReadonlySet<string>
   previous?: ReadonlyMap<string, Quest>
 }
 
@@ -434,7 +435,9 @@ function take(m: Incoming, ready?: () => void) {
           return prev !== undefined && prev.state !== "delivered"
         })
       : []
-    emitHello({ reconnect, userId: liveMe?.id, feast: currentFeast(), delivered, newlyDelivered, previous: reconnect ? oldQuests : undefined })
+    // Read the incoming access-filtered projects. React still has the previous snapshot.
+    const newlyLive = new Set(newlyDelivered.filter(q => confirmedDelivery(q, maps.project.get(q.project)?.live)).map(q => q.id))
+    emitHello({ reconnect, userId: liveMe?.id, feast: currentFeast(), delivered, newlyDelivered, newlyLive, previous: reconnect ? oldQuests : undefined })
   } else if ("rentConsole" in m) {
     answers.get(m.rentConsole.ticket)?.({ ok: true, output: m.rentConsole.output })
   } else if ("brainstorm" in m) {

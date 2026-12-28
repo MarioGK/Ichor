@@ -454,7 +454,7 @@ export function findMatchingCounters(
 
   const root =
     (typeof target.closest === "function" &&
-      target.closest<HTMLElement>(".gb-root, .gb-deck, .gchat, .gq-page")) ||
+      (target.closest<HTMLElement>(".gb-root") ?? target.closest<HTMLElement>(".gb-deck, .gchat, .gq-page"))) ||
     null
   if (!root) return []
 

@@ -64,11 +64,7 @@ const mode = process.argv.find(a => a.startsWith("--capture="))?.slice(10) ?? "c
 assert(["before", "after", "check"].includes(mode))
 const dir = join(process.env.SHOTS || join(homedir(), "ichor/shots"), "quest-reactions", mode)
 const started = Date.now(), failures: string[] = [], records: object[] = []
-let step = "setup"
-function check(ok: unknown, why: string) {
-  if (!ok) failures.push(step + " — " + why)
-}
-function record(row: object) {
+function append(step: string, row: object) {
   records.push({ step, elapsedMs: Date.now() - started, ...row })
   writeFileSync(join(dir, "manifest.json"), JSON.stringify({ mode, failures, records }, null, 2))
 }
@@ -76,7 +72,7 @@ async function bounded<T>(p: Promise<T>, ms: number) {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([p, new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(Error(step + " exceeded " + ms + " ms")), ms)
+      timer = setTimeout(() => reject(Error("Exceeded " + ms + " ms")), ms)
     })])
   } finally { clearTimeout(timer) }
 }
@@ -90,9 +86,13 @@ const observe = String.raw`
       window.socket=this
       this.addEventListener("message",e=>{
         const m=JSON.parse(e.data)
-        if("hello" in m) { hellos++; window.viewer=m.me?.id }
+        if("hello" in m) {
+          hellos++; window.viewer=m.me?.id
+          feed.push({hello:hellos,at:performance.now(),feast:m.me?.feast,
+            delivered:(m.docs.quest||[]).filter(q=>q.state==="delivered").map(q=>q.id)})
+        }
         if(["quest","task","project"].includes(m.kind))
-          feed.push({kind:m.kind,id:m.doc?.id||m.id||m.gone,created:!!m.created,state:m.doc?.state||m.set?.state,gone:!!m.gone,at:performance.now()})
+          feed.push({kind:m.kind,id:m.doc?.id||m.id||m.gone,created:!!m.created,state:m.doc?.state||m.set?.state,ended:m.doc?.ended??m.set?.ended,gone:!!m.gone,at:performance.now()})
       })
     }
   }
@@ -120,7 +120,8 @@ const observe = String.raw`
   window.snapshot=id=>{
     const c=card(id),n=notice(id),state=n?.querySelector("[data-effect-state]")
     const all=findVisible('.gb-ftab[data-group="all"] .gb-ftab-n')
-    return {at:performance.now(),surface:c?.className,group:c?.dataset.group,
+    return {at:performance.now(),surface:c?.className,group:c?.dataset.group,state:c?.dataset.state,
+      ready:__ichorEffects.stageReady,focused:document.hasFocus(),hidden:document.hidden,
       countMoving:!!all?.getAnimations({subtree:true}).length,label:state?.textContent,readable:box(state),
       reaction:c?.dataset.reaction,noticeReaction:n?.dataset.reaction,still:(c||n)?.dataset.reactionStill,
       counters:[...document.querySelectorAll("[data-reaction-counter-lit]")].map(e=>e.closest("[data-group]")?.dataset.group),
@@ -129,7 +130,7 @@ const observe = String.raw`
         sigil:box(c?.querySelector(".gb-row-art,.face,.gb-art-svg")),
         progress:box(c?.querySelector(".gb-row-bar,.gchat-thin-bar,.gq-journey"))},
       scenes:scenes().map(e=>({quest:e.dataset.questId,name:e.dataset.name,impact:e.dataset.impact,
-        reaction:e.dataset.reaction,still:e.dataset.still,canvas:box(e.querySelector("canvas"))})),
+        reaction:e.dataset.reaction,progress:e.dataset.progress,still:e.dataset.still,canvas:box(e.querySelector("canvas"))})),
       animations:document.getAnimations().filter(a=>a.playState==="running").map(a=>({
         name:a.animationName||a.id,part:a.effect?.target?.getAttribute("class")
       })).slice(0,30),audio:stats().audio.played}
@@ -177,13 +178,17 @@ type Frame = {
   scenes: { quest: string; name: string; impact?: string; reaction?: string; still?: string }[]
 }
 
-async function exercise(page: Page, width: number, url: string, write: (x: Write) => Promise<string>) {
+async function exercise(page: Page, log: { step: string }, width: number, url: string, write: (x: Write) => Promise<string>) {
+  const check = (ok: unknown, why: string) => {
+    if (!ok) failures.push(log.step + " — " + why)
+  }
+  const record = (row: object) => append(log.step, row)
   const viewport = { width, height: width < 700 ? 844 : 940, mobile: width < 700, touch: width < 700, scale: 1 }
   await page.setViewport(viewport)
   await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: observe })
   const login = (value: string) => page.cdp("Network.setCookie", { url, name: "ichor", value, httpOnly: true })
   await login("boss")
-  const wait = (expression: string, timeout = 6500) => page.waitFor(expression, { timeout, interval: 35, label: step + " " + expression })
+  const wait = (expression: string, timeout = 6500) => page.waitFor(expression, { timeout, interval: 35, label: log.step + " " + expression })
   const quiet = () => wait("!overlays().length && !scenes().length && !stats().playing && !stats().queued && !stats().audio.active")
   let visit = 0
   async function open(path: string, selector: string, user = "boss") {
@@ -196,7 +201,7 @@ async function exercise(page: Page, width: number, url: string, write: (x: Write
   const frame = (id: string) => page.eval<Frame>(`snapshot("${id}")`)
   const shot = async (phase: string) => {
     const { data } = await page.cdp("Page.captureScreenshot", { format: "png", captureBeyondViewport: false })
-    writeFileSync(join(dir, step + "-" + phase + ".png"), Buffer.from(data, "base64"))
+    writeFileSync(join(dir, log.step + "-" + phase + ".png"), Buffer.from(data, "base64"))
     return data as string
   }
   async function send(x: Write) {
@@ -206,16 +211,20 @@ async function exercise(page: Page, width: number, url: string, write: (x: Write
     await wait(`feed.slice(${offset}).some(m=>m.id==="${key}")`)
     return id
   }
+  // Scene 5 reaches contact at 52% of its own frame clock, which can lag wall time.
+  const contact = (id: string) => wait(`scenes().some(e=>e.dataset.questId==="${id}" &&
+    e.dataset.impact==="5" && Number(e.dataset.progress)>=.49 && box(e.querySelector("canvas")))`, 4500)
+    .catch(() => check(false, "no visible delivery contact for " + id))
   async function capture(name: string, x: Write, label: string, offscreen = false) {
-    step = width + "-" + name
+    log.step = width + "-" + name
     const pre = await frame(x.id)
     const before = await shot("before")
     const id = await send(x)
-    await wait(`!!notice("${id}") && (overlays().length || scenes().length)`, mode === "before" ? 700 : 2300).catch(() => {})
+    if (name !== "delivery") await wait(`!!notice("${id}") && (overlays().length || scenes().length)`, mode === "before" ? 700 : 2300).catch(() => {})
     const early = x.create ? await frame(id) : undefined
     const counter = x.create ? await shot("counter") : undefined
-    await Bun.sleep(x.create ? 285 : 225)
-    if (name === "delivery") await Bun.sleep(770)
+    if (name === "delivery") await contact(id)
+    else await Bun.sleep(x.create ? 285 : 225)
     const hit = await frame(id)
     const during = await shot("during")
     if (name === "chat-return") {
@@ -249,7 +258,8 @@ async function exercise(page: Page, width: number, url: string, write: (x: Write
     if (name === "delivery") check(hit.scenes.some(s=>s.impact==="5"), "confirmed delivery missing the detail scene")
     if (x.create) {
       check(await page.eval(`feed.filter(m=>m.id==="${id}")[0]?.state==="${x.create}"`), "wrong first socket state")
-      check(hit.reaction === "arrival" && hit.counters.includes("all"), "arrival or matching counter absent")
+      check(hit.reaction === "arrival", "arrival absent")
+      check(hit.group && hit.counters.includes("all") && hit.counters.includes(hit.group), "missing All or " + hit.group + " counter")
       check(await page.eval(`feed.filter(m=>m.id==="${id}"&&m.created).length===1 && starts.filter(s=>s.kind==="arrival").length===1`), "arrival provenance or multiplicity")
       check(end.count === pre.count + 1, "All count did not increment once")
       check(early?.countMoving || (counterPixels ?? 0) > 2 || (transient.count ?? 0) > 2, "no visible count response")
@@ -262,7 +272,7 @@ async function exercise(page: Page, width: number, url: string, write: (x: Write
     return id
   }
 
-  step = width + "-history"
+  log.step = width + "-history"
   await board()
   const raw = await page.eval<string | null>('localStorage.getItem("effects")')
   const prefs = readEffects(raw)
@@ -307,7 +317,7 @@ async function exercise(page: Page, width: number, url: string, write: (x: Write
   await detail()
   await capture("offscreen", { id: "q1", quest: { state: "planning" } }, "Planning", true)
 
-  step = width + "-repeat-and-replay"
+  log.step = width + "-repeat-and-replay"
   await detail()
   await write({ id }) // Unchanged projections may also be suppressed on the server.
   await Bun.sleep(350)
@@ -324,7 +334,7 @@ async function exercise(page: Page, width: number, url: string, write: (x: Write
   check(await page.eval('notices[0].state==="Working" && notices[1].state==="Angel review" && notices[1].at-notices[0].at>=3950'), "latest replay or caption clock")
   record(await page.eval<object>("({starts,notices,feed})"))
 
-  step = width + "-interrupt"
+  log.step = width + "-interrupt"
   await board()
   await send(change({ state: "working" }))
   await wait("starts.length>0", 3000).catch(() => check(false, "nothing to interrupt"))
@@ -339,28 +349,32 @@ async function exercise(page: Page, width: number, url: string, write: (x: Write
   await page.eval("hide(false)")
   await quiet()
 
-  step = width + "-rapid-post"
+  log.step = width + "-rapid-post"
   await board()
   await shot("before")
   const fast = await send({ id: "", create: "rapid" })
-  await Bun.sleep(320)
+  await wait("starts.length>0", 3000).catch(() => check(false, "rapid post did not start"))
+  await Bun.sleep(250)
   await shot("during")
   await quiet()
   check(await page.eval(`feed.filter(m=>m.id==="${fast}").map(m=>m.state).slice(0,2).join()==="posted,planning" &&
     starts.filter(s=>s.kind==="arrival").length===1 && feed.filter(m=>m.created).length===1`), "immediate claim lost or duplicated arrival")
   record(await page.eval<object>("({starts,notices,feed})"))
+  log.step = width + "-delivery"
   await send({ id: fast, quest: { state: "going" } })
-  await open("/harbor/43", ".gq-page")
+  await open("/harbor/43", `.gq-page[data-quest="${fast}"][data-state="going"]`)
+  await wait("document.hasFocus() && !document.hidden", 15000)
+  if (width !== 390) await wait("__ichorEffects.stageReady", 15000) // Also exercise delivery on a cold stage at 390.
   await capture("delivery", { id: fast, quest: { state: "delivered", ended: Date.now(), built: "Tide checked", look: "https://example.invalid/tide" } }, "Delivered")
 
-  step = width + "-report"
+  log.step = width + "-report"
   await detail()
   await send({ id: "q1", quest: { state: "delivered", ended: Date.now(), report: { short: "Review", text: "Only research", suggests: [] } } })
   await Bun.sleep(700)
   check(await page.eval('!starts.some(s=>s.name==="live" || ["2","5","8"].includes(s.impact)) && !/\\blive\\b/i.test(notice("q1")?.innerText||"")'), "report presented as Live")
   record(await page.eval<object>("({starts,notices,feed})"))
 
-  step = width + "-access"
+  log.step = width + "-access"
   await login("mem")
   await open("/quarry/board", ".gb-root", "mem")
   await write({ id: project, members: ["mem"] })
@@ -377,8 +391,9 @@ async function exercise(page: Page, width: number, url: string, write: (x: Write
   record(await page.eval<object>("({starts,notices,feed})"))
   await login("boss")
 
-  step = width + "-reconnect"
+  log.step = width + "-reconnect"
   await detail()
+  if (width === 390) await wait("__ichorEffects.stageReady", 15000)
   await shot("before")
   await page.cdp("Network.enable")
   await page.cdp("Network.setBlockedURLs", { urls: ["*/live?*"] })
@@ -387,23 +402,28 @@ async function exercise(page: Page, width: number, url: string, write: (x: Write
   await write(change({ state: "delivered", ended: Date.now(), built: "Safe harbour", look: "https://example.invalid/harbor" }))
   await page.cdp("Network.setBlockedURLs", { urls: [] })
   await wait("hellos===2", 15000)
-  await wait("starts.length>0", 3000).catch(() => {})
-  await Bun.sleep(920)
+  await contact(id)
+  const hit = await frame(id)
   await shot("during")
   await quiet()
   await shot("settled")
-  check(await page.eval('starts.filter(s=>s.impact==="5").length===1 && !feed.some(m=>m.created)'), "missed delivery did not replay on detail")
+  const deliveries = () => page.eval<number>(`starts.filter(s=>s.quest==="${id}" && s.impact==="5").length`)
+  const first = await deliveries()
+  check(await page.eval(`feed.some(m=>m.hello===2 && m.delivered.includes("${id}"))`), "delivery missing from reconnect snapshot")
+  check(first === 1 && hit.readable && hit.label === "Delivered" && await page.eval("!feed.some(m=>m.created)"),
+    "expected one named delivery on reconnect, saw " + first)
   await page.eval("socket.close()")
   await wait("hellos===3", 15000)
   await Bun.sleep(600)
-  check(await page.eval('starts.filter(s=>s.impact==="5").length===1'), "delivery replayed twice")
-  record(await page.eval<object>("({starts,notices,feed,hellos})"))
+  check(await deliveries() === first && await page.eval("starts.length===1 && notices.length===1 && !stats().audio.played"),
+    "missing or repeated artwork, caption or unexpected sound across reconnects")
+  record({ hit, first, ...await page.eval<object>("({starts,notices,feed,hellos,played:stats().played})") })
 
   for (const [strength, reduce, anyway, sound] of [
     ["none", false, false, false], ["calm", false, false, false], ["wild", false, false, false],
     ["strong", true, false, false], ["strong", true, true, true],
   ] as const) {
-    step = width + "-" + strength + (anyway ? "-override" : "")
+    log.step = width + "-" + strength + (anyway ? "-override" : "")
     await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }] })
     await open("/harbor/41", ".gq-page")
     if (sound) await page.eval(`window.AudioContext=class extends AudioContext {
@@ -419,7 +439,11 @@ async function exercise(page: Page, width: number, url: string, write: (x: Write
     }
     const state = strength === "none" || strength === "wild" || anyway ? "judging" : "working"
     await send({ id: posted, quest: { state } })
-    await Bun.sleep(400)
+    if (strength === "none") await Bun.sleep(400)
+    else {
+      await wait(`notice("${posted}") && (overlays().length || scenes().length)`, 3000).catch(() => check(false, "enabled effect did not start"))
+      await Bun.sleep(160)
+    }
     const hit = await frame(posted)
     if (strength === "none") check(await page.eval("!starts.length && !notices.length"), "None rendered effects")
     else {
@@ -433,6 +457,7 @@ async function exercise(page: Page, width: number, url: string, write: (x: Write
 }
 
 async function run(width: number, chromeBin: string) {
+  const log = { step: width + "-setup" }
   const port = freePort(), url = "http://127.0.0.1:" + port
   const home = mkdtempSync(join(tmpdir(), "ichor-reactions-"))
   const ts = fakeTs()
@@ -471,11 +496,11 @@ async function run(width: number, chromeBin: string) {
       return r.id
     }
     await withPage({ chromeBin }, async page => {
-      try { await bounded(exercise(page, width, url, write), 100000) }
+      try { await bounded(exercise(page, log, width, url, write), 175000) }
       catch (error) {
         const diagnostic = await bounded(page.eval<object>("({hellos,feed,starts,notices})"), 1200).catch(() => ({}))
-        record({ aborted: true, diagnostic })
-        throw Error(step + " — " + String(error))
+        append(log.step, { aborted: true, diagnostic })
+        throw Error(log.step + " — " + String(error))
       }
     })
   } finally {
@@ -494,12 +519,13 @@ else {
   const chrome = findChromium() ?? Bun.which("google-chrome") ?? Bun.which("chromium")
   if (chrome) {
     mkdirSync(dir, { recursive: true })
-    try {
-      for (const width of [360, 390, 1440]) await run(width, chrome)
-    } finally {
-      record({ finished: step })
-      console.log(join(dir, "manifest.json"), failures)
-    }
+    // Independent stores, sockets and browser profiles. Keep all widths' evidence
+    // even when a sibling fails, within the joined command's four-minute limit.
+    const results = await Promise.allSettled([360, 390, 1440].map(width => run(width, chrome)))
+    const errors = results.flatMap(r => r.status === "rejected" ? [String(r.reason)] : [])
+    append("finished", { errors })
+    console.log(join(dir, "manifest.json"), failures)
+    assert.deepEqual(errors, [])
     if (mode !== "before") assert.deepEqual(failures, [])
   } else if (process.argv.includes("--require-browser") || mode !== "check") throw Error("Chromium required")
   else console.log("Skipped quest reactions browser check, Chromium unavailable")

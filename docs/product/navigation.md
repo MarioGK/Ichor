@@ -79,7 +79,7 @@ If you leave again, pending results wait. If a waiting quest changes again, youâ
 
 Replay leaves every saved event intact. Open the quest and expand **Details** for the full **Timeline**, including intermediate changes. Open [**Decisions**](recovery.md#work-needs-a-person) for outstanding requests. Replay keeps your active answer in focus and preserves your draft and selections.
 
-After a disconnect, [board highlights](../../src/web/effects/back.ts) mark news you missed. Effects stop when [idle or hidden](../../deploy/tests/effects-fast.ts).
+After a disconnect, [board highlights](../../src/web/effects/back.ts) mark news you missed. If the quest you had open went live during the break, its [confirmed delivery](../../src/web/effects/impact-route.ts) plays once when you reconnect. Reconnecting again leaves that result quiet. Effects stop when [idle or hidden](../../deploy/tests/effects-fast.ts).
 
 With effects enabled, every animation on a quest card, including progress, Angel reviews, failures, deliveries and rewards, shows a plain-language [caption](../../src/web/effects/captions.ts) explaining what happened and who was involved. When a quest changes state, the [state name](../../src/web/effects/transition-label.ts) appears in bold alongside the quest number, title and explanation, even if its card is offscreen. With reduced motion, both live and replayed updates show a still picture with the same readable caption.
 
@@ -104,7 +104,7 @@ Right-click a quest to open it, view proof or copy its link. [Actions](../../src
 
 Follow the quest number to see what changed. A gold release prompt means the Angel passed the work and a decision is still needed. Only [confirmed delivery](delivery.md#release) gets the mint **Live** celebration. A finished report stays a report.
 
-With the default **Strong** setting, a [new quest](../../src/web/live.ts) lights up its own row or chat card, sigil, progress bar and matching visible totals. A quest that starts in **Planning** gets one arrival with that state. Opening a workspace, gaining access, reconnecting or receiving another copy of the same record does not turn older quests into new arrivals.
+With the default **Strong** setting, a [new quest](../../src/web/live.ts) lights up its own row or chat card, sigil, progress bar and matching visible totals. On **Quests**, look for **All** and the questâ€™s group to light up together. A quest that starts in **Planning** gets one arrival with that state. Opening a workspace, gaining access, reconnecting or receiving another copy of the same record does not turn older quests into new arrivals.
 
 Look beside the quest for [short pixel reactions](../../src/web/effects/happened.ts) when a Leader takes it, work starts, a task advances, the Angel reviews or returns work, a wait or blocker appears, a decision is needed or work finishes. The state tells you what happened even if you missed the motion. You can keep typing and selecting text. When the quest is out of sight, the named notice can react instead. If space is tight, the announcement remains available to screen readers. [Compare the live updates](../../deploy/tests/quest-reactions-page.ts) on the board, in quest detail and in God chat.
 

@@ -398,11 +398,15 @@ try {
   const rowInWait = new FakeElement("article", rect)
   rowInWait.setAttribute("data-quest", "q42")
   rowInWait.setAttribute("data-group", "wait")
-  rowInWait.setClosest(".gb-root, .gb-deck, .gchat, .gq-page", board)
+  // The filters are siblings of the deck, above the row's section.
+  rowInWait.setClosest(".gb-root", board)
+  const allCounter = new FakeElement("span", { left: 0, top: 10, width: 20, height: 20 })
+  allCounter.textContent = "41"
+  board.setQuery('.gb-ftab[data-group="all"] .gb-ftab-n, .gb-section-title[data-group="all"] .gb-ftab-n, [data-reaction-counter="all"]', [allCounter])
 
   assert.deepEqual(findMatchingCounters(rowInWait as unknown as HTMLElement, { name: "posted", questId: "q42" }, "arrival", true), [])
   const matched = findMatchingCounters(rowInWait as unknown as HTMLElement, { name: "posted", questId: "q42" }, "arrival", false)
-  assert.deepEqual(matched, [waitCounterZero as unknown as HTMLElement], "must select visible numeric wait counter including 0 and skip blank/hidden")
+  assert.deepEqual(matched, [waitCounterZero, allCounter], "include All and the matching group, skipping blank and hidden counts")
   assert.equal(waitCounterZero.textContent, "0", "counter text must remain untouched")
 
   // 8. Full lifecycle & idempotent cleanup under strong and reducedMotion.

@@ -322,7 +322,7 @@ function flushDeliveries() {
   triggerMoment(detail)
 }
 
-onHello(({ reconnect, feast, delivered, newlyDelivered, previous }) => {
+onHello(({ reconnect, feast, delivered, newlyDelivered, newlyLive, previous }) => {
   if (typeof feast === "number") updateFeast(feast)
   const newestEnded = delivered.reduce((m, q) => Math.max(m, q.ended ?? 0), 0)
 
@@ -354,7 +354,10 @@ onHello(({ reconnect, feast, delivered, newlyDelivered, previous }) => {
       if (typeof q.ended === "number" && q.ended <= cutoff) continue
       const d = pendingDeliveries.find(item => item.id === q.id) ??
         addPending({ past: true, id: q.id, project: q.project, n: q.n, title: q.title, ended: q.ended, report: !!q.report })
-      if (d && !d.replaying) queueDelivery(d, true)
+      if (d && !d.replaying) {
+        d.impact = { confirmedLive: newlyLive?.has(q.id) === true }
+        queueDelivery(d, true)
+      }
     }
     if (foreground()) resumeEffects()
   }
