@@ -99,7 +99,7 @@ export type AgentReply = { agentCode?: AgentCode; agents?: AgentJoinEntry[] }
 type Part = { kind: Kind; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
 type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
-type Incoming = { brainstorm: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; wrong?: string; again?: boolean } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
+type Incoming = { brainstorm: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; wrong?: string; again?: boolean; output?: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, schedule: true, todo: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -418,9 +418,9 @@ function take(m: Incoming, ready?: () => void) {
   } else if ("brainstorm" in m) {
     answers.get(m.brainstorm.ticket)?.({ ok: true, output: m.brainstorm.output })
   } else if ("ack" in m) {
-    const { ack, wrong, again } = m
+    const { ack, wrong, again, output } = m
     // The change itself came just before, and shows after 4 ms. Its answer comes after that.
-    setTimeout(() => answers.get(ack)?.(wrong === undefined ? { ok: true } : { ok: false, why: wrong, offline: again }), 12)
+    setTimeout(() => answers.get(ack)?.(wrong === undefined ? { ok: true, ...(output !== undefined && { output }) } : { ok: false, why: wrong, offline: again }), 12)
   } else if ("got" in m) {
     // The message itself came just before. It is drawn first, so that nothing blinks.
     if (due) { clearTimeout(due); flush() }

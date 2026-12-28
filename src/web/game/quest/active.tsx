@@ -32,6 +32,7 @@ import { QuestLeft, QuestNow, QuietDevLine, type DevChip } from "./pulse.tsx"
 import { StepBreakdown } from "./shared.tsx"
 import { questSummary, RELEASE_APPROVAL } from "./summary.ts"
 import { QuestSummary } from "./summary.tsx"
+import { QuestDeadlineRow, QuestWatchButton, QuestWatchNotice, type QuestWatchController } from "./watch.tsx"
 
 export function QuestActiveView({
   mainRef,
@@ -113,6 +114,7 @@ export function QuestActiveView({
   onNowSelect,
   onSelectPart,
   onTry,
+  watch,
 }: {
   mainRef: RefObject<HTMLElement | null>
   headingRef: RefObject<HTMLHeadingElement | null>
@@ -193,6 +195,7 @@ export function QuestActiveView({
   onNowSelect: (d: import("../types.ts").Doing) => void
   onSelectPart: (taskId: string) => void
   onTry: (t: TryTarget) => void
+  watch: QuestWatchController
 }) {
   const rejectPlan = canAct && q.state === "asking" && canRejectQuest(q)
   const hasPulse = !isGoLive && (glance.now.length > 0 || glance.left.length > 0)
@@ -237,6 +240,7 @@ export function QuestActiveView({
                 <Tag tone={effectiveTone} size="sm" pulse={effectiveTone === "run"} shape={effectiveTone === "bad" ? "repair" : effectiveTone === "you" ? "bolt" : "dot"}>
                   {angelWords(glance.state)}
                 </Tag>
+                <QuestWatchButton watch={watch} />
                 {onOpenChat && (
                   <Button kind="quiet" size="sm" className="gq-chat-entry-btn" icon={<Glyph name="chat" size={14} />} onClick={onOpenChat}>
                     Chat
@@ -244,6 +248,7 @@ export function QuestActiveView({
                 )}
               </div>
             </div>
+            <QuestWatchNotice watch={watch} />
             <div className="gq-hud-main">
               <QuestSigilArt q={q} size={46} className="face" />
               <div className="gq-hud-titles">
@@ -280,6 +285,7 @@ export function QuestActiveView({
               return <p className="gq-why-banner" data-tone={effectiveTone} data-first-sentence={(isFirst || isMovedUp) ? "true" : undefined} {...questCiteAttr(q, { part: "why", where: `${qBase}, status`, disabled: citeDisabled })}>{whyText}</p>
             })()}
             {questEta && (!isGoLive || questEta.known) && <EtaLine eta={questEta} large />}
+            <QuestDeadlineRow watch={watch} questEta={questEta} allQuests={allQuests} projectId={q.project} now={clockNow} />
             <QuestJourney steps={stepList} progress={glance.progress} live={!!project?.live} />
           </Plate>
 
