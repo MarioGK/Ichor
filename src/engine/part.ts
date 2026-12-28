@@ -43,6 +43,7 @@ import { currentRepair } from "./unsent-repair.ts"
 import { detachBorrowedRun } from "./borrowed-run.ts"
 import { rightCommands } from "./working.ts"
 import { takeMain, joinPart } from "./part-join.ts"
+import { failedRepairWait } from "./failed-repair-wait.ts"
 import { captureOutcome } from "./repair-capture.ts"
 import { partRefs } from "./part-refs.ts"
 import { activeLaunchBackoff, clearLaunchBackoff } from "./launch-backoff.ts"
@@ -334,6 +335,8 @@ async function step(questId: string, id: string) {
     if (t.collisionRetry && (t.parked || !/^[a-f0-9]{64}$/.test(t.collisionRetry.fingerprint)) &&
         !currentRepair(p, q, t)) return wait(q, previousWorkerWait, id)
     const held = pickupHold(q, t)
+    const repairWait = failedRepairWait(p, q, t, held)
+    if (repairWait) return wait(q, repairWait, id)
     if (held) return wait(q, held, id)
     const cancelWait = activeLaunchBackoff(attemptKey(q, t))
     if (cancelWait) return wait(q, cancelWait, id)

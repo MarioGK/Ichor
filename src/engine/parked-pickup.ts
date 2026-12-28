@@ -1,3 +1,4 @@
+import { carriesRepairBudget, pickupBudgetSpent } from "../failed-repair-attempt.ts"
 import { unsentCorrectionForThread } from "../answer-delivery.ts"
 import { openQuestionForThread, unsentAnswerForThread, wordsTotal } from "../ask.ts"
 import { git, gitRead } from "../git.ts"
@@ -25,9 +26,7 @@ const commit = (id: string) => sameGitObjectFormat(id) && !/^0+$/.test(id)
 
 export function workerRepairs(q: Kept, t: KeptTask) {
   const prior = t.workerRepairs
-  // Dependency resume changes starts and tries, but keeps this exact turn.
-  if (prior && t.failedRepair?.resume && t.parked && t.run?.ended && t.run.seenCount === 1 &&
-      t.parked.thread === t.run.thread && !t.parked.verifyTerminal) return prior.count
+  if (prior && carriesRepairBudget(t)) return prior.count
   return prior?.key === attemptKey(q, t) ? prior.count : 0
 }
 
@@ -35,7 +34,6 @@ export function pickupHold(q: Kept, t: KeptTask): Wait | undefined {
   if (!t.parked || t.workerStart) return
   const repairs = t.workerRepairs
   const count = workerRepairs(q, t)
-  const prior = t.providerRecovery?.attempts ?? 0
   // The queue already charged this dispatch. It cannot authorize a fourth
   // attempt or spend the third slot again on a pickup.
   if (t.collisionRetry && detachedRepair(t) && count === 3 && t.collisionRetry.count === count &&
@@ -45,10 +43,8 @@ export function pickupHold(q: Kept, t: KeptTask): Wait | undefined {
     return { cause: "owner", owner: true, wait: `Q${q.n} task ${t.n} used all three attempts at automatic recovery (3/3). ` +
       "The detached repair has zero tries, no recorded start and no pending launch. Keep the receipt and branches. " +
       "Review the launch and cancellation records before any further work." }
-  if (![count, prior].every(n => Number.isSafeInteger(n) && n >= 0) ||
-    count + prior >= 3 && (count > 0 || prior > 3 || t.providerRecovery?.phase !== "waiting" || !t.providerRecovery.token))
-  return { wait: stopped, cause: "owner", owner: true }
-  if ((count > 0 || repairs?.key === attemptKey(q, t)) && repairs?.pickup && repairs.pickup.retryAt > Date.now())
+  if (pickupBudgetSpent(t, attemptKey(q, t), count)) return { wait: stopped, cause: "owner", owner: true }
+  if ((carriesRepairBudget(t) || repairs?.key === attemptKey(q, t)) && repairs?.pickup && repairs.pickup.retryAt > Date.now())
     return { wait: repairs.pickup.why, cause: "room" }
 }
 
@@ -65,12 +61,12 @@ export function pickupAllowed(q: Kept, t: KeptTask) {
 // A different descendant could contain another writer's unreviewed changes.
 export async function repairPickup(p: Project, q: Kept, t: KeptTask, branch: string) {
   const saved = t.providerRecovery?.saved
-  if (!saved || !commit(saved) || !q.commit || !commit(q.commit) || !t.run?.branch) return false
+  if (!saved || saved !== t.failedRepair?.saved || !commit(saved) || !q.commit || !commit(q.commit) || !t.run?.branch) return false
   const result = await gitRead(p, `export GIT_NO_REPLACE_OBJECTS=1
 [ "$(git remote get-url --all origin)" = "$URL" ]
 git merge-base --is-ancestor "$QUEST" "$SAVED"
-git ls-remote --refs origin "refs/heads/$B" "refs/heads/$OLD" "refs/heads/$NEW" "refs/heads/$NEW-parked"`,
-    { URL: p.url, QUEST: q.commit, SAVED: saved, B: branchOf(q), OLD: t.run.branch, NEW: branch },
+git ls-remote --refs origin "refs/heads/$B" "refs/heads/$OLD" "refs/heads/$B-$N-*" "$PARKED"`,
+    { URL: p.url, QUEST: q.commit, SAVED: saved, B: branchOf(q), OLD: t.run.branch, N: String(t.n), PARKED: t3.parkedRef(t.run) },
     { need: [q.commit, saved], noFetch: true }).catch(() => undefined)
   const lines = result?.out.trim().split("\n")
   return !!result?.ready && result.ok && !result.lost && lines?.length === 3 &&
@@ -83,6 +79,7 @@ git ls-remote --refs origin "refs/heads/$B" "refs/heads/$OLD" "refs/heads/$NEW" 
 export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: string, revision?: string):
   Promise<Wait | { base: string; parked: boolean; conflict?: string }> {
   const repair = repairReceipt(t)
+  if (repair && (!t.providerRecovery?.saved || t.providerRecovery.saved !== t.failedRepair?.saved)) return previousWorkerWait
   const old = repair && t.parked ? { ...t.parked, snapshot: t.providerRecovery?.saved } : t.parked
   const r = t.run, B = branchOf(q), NEW = branch + "-parked"
   if (!old) return changed
@@ -143,7 +140,7 @@ export async function preparePickup(p: Project, q: Kept, t: KeptTask, branch: st
   }
   const recheck = async () => {
     const report = await reconcileWriter(p, fresh(q)!, t, "inspect")
-    if (report.state !== "clear" || report.failedRepair !== repair)
+    if (report.state !== "clear" || report.failedRepair !== repair || !report.stillClear?.())
       return { wait: report.why, cause: "owner" as const, owner: true }
   }
   if (repair) {

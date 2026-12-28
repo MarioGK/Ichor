@@ -15,6 +15,8 @@ import { fresh, type Kept, type KeptTask } from "./kept.ts"
 import { record } from "./record.ts"
 import { over, sending } from "./threads.ts"
 import { taskWaits, updateQuestWait, wait } from "./waits.ts"
+import { pickupHold } from "./parked-pickup.ts"
+import { matchingRepairClaim } from "./failed-repair.ts"
 import { blockedWait } from "./provider-wait.ts"
 import { reconcileWriter, repairReceipt, type RecoveryClaim } from "./worker-ownership.ts"
 
@@ -89,16 +91,16 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
   if (!r || active.has(t.id) || !current(p, q, t)) return
   const queued = t.state === "waiting" && !!r.ended
   if (!queued && (t.state !== "running" || r.ended)) return
+  const repair = queued && !!(t.failedRepair || t.repairEvidence || repairReceipt(t))
+  if (repair && old && !matchingRepairClaim(t)) {
+    const reason = old.stop ? "The previous worker stop was denied or unconfirmed. Keep its repair protected."
+      : t.repairEvidence?.reason || "The saved worker claim does not match this failed repair."
+    return void wait(q, { wait: reason + " Keep the refs and request a read-only ownership review.", cause: "owner", owner: true }, t.id)
+  }
   if (old && (old.thread !== r.thread || old.started !== r.started ||
-      (old.server && old.server !== r.server) || (old.branch && old.branch !== r.branch))) {
-    if (queued && t.failedRepair) wait(q, "A different recovery owns this repair. Check the saved worker assignment.", t.id)
-    return
-  }
-  if (queued && t.failedRepair && r.seenCount === 1 && !t.parked?.verifyTerminal && old && (!old.token || old.server !== r.server || old.branch !== r.branch ||
-      old.providerWhy || old.providerRetryAt || (old.saved && !repairReceipt(t)) || old.stop)) {
-    return void wait(q, old.stop ? "The previous worker stop was denied or unconfirmed. Keep its repair protected."
-      : "The saved worker claim does not match this failed repair.", t.id)
-  }
+      (old.server && old.server !== r.server) || (old.branch && old.branch !== r.branch))) return
+  const hold = repair && pickupHold(q, t)
+  if (hold) return void wait(q, hold, t.id)
   const stalled = !queued && signal?.kind === "stalled" && signal.at >= r.started && signal.runCount > (r.seenCount ?? 0)
   const deadline = old?.retryAt ?? (!queued && old?.phase === "waiting" ? old.providerRetryAt : undefined)
   if (old && deadline && deadline > Date.now() && !(old.rolling && stalled)) return void wait(q, old.why, t.id)
@@ -118,7 +120,9 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
       providerWhy: previousStop ? old?.providerWhy : stalled ? why : old?.providerWhy,
       providerRetryAt: previousStop ? old?.providerRetryAt : stalled ? signal.retryAt : old?.providerRetryAt,
       thread: r.thread, started: r.started, token: old?.token ?? newId() }
-    let task = store(t, { ...claim })
+    // Inspect the original reservation in place. Even a well-formed claim
+    // can belong to another fingerprint. Never rewrite it to pass inspection.
+    let task = repair && old ? t : store(t, { ...claim })
     const owns = () => current(p, q, task) && task.providerRecovery?.token === claim.token
     const confirm = async () => {
       try { await confirmWrite("task", t.id) }
@@ -141,6 +145,7 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
     if (!await confirm() || !owns()) return
     let report = await reconcileWriter(p, fresh(q)!, task, "inspect", refresh, quota)
     if (!owns()) return
+    if (report.invalidClaim) return void wait(q, { wait: report.why, cause: "owner", owner: true }, t.id)
     if (report.stop) {
       claim.stop = report.stop
       return block(report.why)
@@ -185,22 +190,28 @@ export async function recoverProvider(p: Project, q: Kept, t: KeptTask, why: str
     if (queued) {
       if (task.parked?.snapshot && task.parked.snapshot !== saved)
         return block("The saved worker edits changed. Checking the original checkout.")
+      if (repair && !report.failedRepair) return block("Missing verified failed repair evidence.")
       if (report.failedRepair) {
+        if (!report.stillClear?.()) return block("Repair ownership changed during verification.")
         // Reserve once per failed turn. Restarts after pickup reuse this same
         // reservation. Pickup failures and proven-empty starts share the cap.
         if (!claim.failedRepair) {
-          const used = task.workerRepairs?.count ?? 0
-          if (!Number.isSafeInteger(used) || used < 0 || used + attempts >= 3)
-            return block("Automatic recovery stopped after three attempts. Check the saved repair.")
           claim.attempts++
           claim.failedRepair = report.failedRepair
         }
         if (claim.failedRepair !== report.failedRepair || (claim.saved && claim.saved !== saved))
           return block("The saved repair changed. Check its original turn.")
       }
-      task = store(task, { ...claim, saved, phase: "waiting", why: "" })
-      if (await confirm() && owns()) return task
-      return
+      claim.saved = saved
+      task = store(task, { ...claim, phase: "waiting", why: "" })
+      if (!await confirm() || !owns()) return
+      if (report.failedRepair) {
+        const confirmed = await reconcileWriter(p, fresh(q)!, task, "inspect")
+        if (!owns()) return
+        if (confirmed.state !== "clear" || confirmed.failedRepair !== report.failedRepair || !confirmed.stillClear?.())
+          return block(confirmed.state === "blocked" ? confirmed.why : "Repair ownership changed after reservation.")
+      }
+      return task
     }
     why = claim.providerWhy ?? why
     const retryAt = Date.now() + backoff(attempts + 1)
