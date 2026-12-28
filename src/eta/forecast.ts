@@ -412,6 +412,15 @@ function queueWait(q: Quest, tasks: readonly Task[], f: Forecast, now: number): 
 
 const NON_ESTIMABLE_STATES: ReadonlySet<QuestState> = new Set(["delivered", "stopped", "stuck", "paused"])
 
+export function forecastBlockers(q: Quest, forecast: Forecast, now: number): number[] {
+  // Explicit plan prerequisites are known before dispatch writes "behind".
+  // Closed prerequisites no longer occur in the open workspace snapshot.
+  const prerequisites = forecast.estimationVersion !== "baseline" && (q.state === "posted" || q.state === "planning")
+    ? q.after?.filter(n => forecast.openQuests.some(o => o.project === q.project && o.n === n && o.at <= now && !o.small))
+    : undefined
+  return q.anyway ? [] : [...(q.behind ?? []), ...(prerequisites ?? [])]
+}
+
 /**
  * Estimates remaining time for a quest, adding the longest blocker in `q.behind`
  * (guarding against cycles; if any open blocker has no estimate, marks `blockedUnknown`).
@@ -426,13 +435,7 @@ export function estimateWithBehind(
 ): FullEstimate {
   const baseline = forecast.estimationVersion === "baseline"
   const unknown = () => ({ ...estimateHeld(q, qTasks, forecast, now, wayOverride), blockedUnknown: true })
-  // Explicit plan prerequisites are known before dispatch writes "behind".
-  // Closed prerequisites no longer occur in the open workspace snapshot.
-  const prerequisites = !baseline && (q.state === "posted" || q.state === "planning")
-    ? q.after?.filter(n => forecast.openQuests.some(o => o.project === q.project && o.n === n && o.at <= now && !o.small))
-    : undefined
-  const blockers = q.anyway ? [] : [...(q.behind ?? []), ...(prerequisites ?? [])]
-
+  const blockers = forecastBlockers(q, forecast, now)
   if (blockers.length) visited.add(q.n)
   let maxWaitMid = 0
   let maxWaitLow = 0
@@ -440,6 +443,7 @@ export function estimateWithBehind(
   let maxWaitAtMostOnly = false
   let anyWaitAtMostOnly = false
   let waitQuestN: number | undefined
+  let upperQuestN: number | undefined
 
   const uniqueBehind = [...new Set(blockers)].filter(n => Number.isFinite(n))
   for (let i = 0; i < uniqueBehind.length; i++) {
@@ -458,6 +462,7 @@ export function estimateWithBehind(
     }
     // Each taken over all blockers: the upper end then stays still when another one gets the longest middle.
     maxWaitLow = Math.max(maxWaitLow, bEst.lowMs)
+    if (bEst.highMs > maxWaitHigh) upperQuestN = bn
     maxWaitHigh = Math.max(maxWaitHigh, bEst.highMs)
     anyWaitAtMostOnly ||= bEst.atMostOnly
     if (bEst.middleMs > maxWaitMid) {
@@ -479,6 +484,10 @@ export function estimateWithBehind(
   if (admission.mid <= 0) return own
 
   const atMostOnly = own.atMostOnly || anyWaitAtMostOnly
+  // Only name a prerequisite that sets the displayed bound, never a shorter
+  // wait hidden by worker availability.
+  const upper = atMostOnly && !baseline
+  const contributing = upper ? maxWaitHigh >= queue.hi * MINUTE : maxWaitMid >= queue.mid * MINUTE
   const lowMs = own.lowMs + Math.round(admission.lo * MINUTE)
   const highMs = own.highMs + Math.round(admission.hi * MINUTE)
   const middleMs = atMostOnly ? highMs : own.middleMs + Math.round(admission.mid * MINUTE)
@@ -489,10 +498,10 @@ export function estimateWithBehind(
     middleMs,
     highMs,
     atMostOnly,
-    ...(maxWaitMid > 0 && {
-      waitsForMs: maxWaitMid,
-      waitsForQuestN: waitQuestN,
-      waitsAtMostOnly: maxWaitAtMostOnly,
+    ...(maxWaitMid > 0 && contributing && {
+      waitsForMs: upper ? maxWaitHigh : maxWaitMid,
+      waitsForQuestN: upper ? upperQuestN : waitQuestN,
+      waitsAtMostOnly: upper || maxWaitAtMostOnly,
     }),
   }
 }

@@ -81,6 +81,7 @@ function visible(snapshot: EtaSnapshot, order: number) {
 export function useEtaRevision(est?: QuestEta): {
   ref: (node: HTMLElement | null) => void
   revision?: EtaRevision
+  tracking: boolean
 } {
   const id = est?.presentation?.quest
   const text = est?.text
@@ -117,5 +118,5 @@ export function useEtaRevision(est?: QuestEta): {
     return display && snapshot && sameDisplay(display.snapshot, snapshot) ? display.revision : undefined
   }
   const revision = useSyncExternalStore(subscribe, read, () => undefined)
-  return { ref, revision }
+  return { ref, revision, tracking: Boolean(account && project) }
 }

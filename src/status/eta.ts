@@ -1,7 +1,7 @@
 /**
  * Honest plain-English time estimates (ETA) for open quests.
  */
-import { estimateWithBehind, ETA_STEP_MS } from "../eta.ts"
+import { asOf, estimateWithBehind, ETA_STEP_MS, type Forecast, type FullEstimate } from "../eta.ts"
 import { delayEvidence } from "./eta-delay.ts"
 import type { Quest, Task } from "../types.ts"
 import { clip, MAX_SENTENCE, openWait, type EtaOpts, type QuestEta, type StepEta, type Usual } from "./shared.ts"
@@ -69,6 +69,78 @@ function presentationFor(input: {
   }
 }
 
+function forecastClock(at: number) {
+  return Math.floor(at / ETA_STEP_MS) * ETA_STEP_MS
+}
+
+export function displayedFinish(shown: EtaPresentation | undefined, at: number): number | undefined {
+  if (shown?.start !== "shown") return
+  const minutes = shown.middleMin ?? shown.upperMin
+  if (minutes === undefined || !Number.isFinite(minutes) || !Number.isFinite(at)) return
+  return forecastClock(at) + minutes * 60_000
+}
+
+function changes(
+  q: Quest, tasks: Task[], forecast: Forecast, est: FullEstimate,
+  shown: EtaPresentation, issued: number, previous: EtaOpts["previous"],
+): Pick<QuestEta, "revision" | "longer" | "reasonAt" | "reasonBound"> {
+  const finish = displayedFinish(shown, issued)
+  const evidence = delayEvidence(q, tasks, forecast, est, forecastClock(issued), issued)
+  if (finish === undefined || q.wait?.owner) return evidence ?? {}
+  const events = (q.events ?? []).filter(e => e.at <= issued).sort((a, b) => a.at - b.at)
+  const last = events.at(-1)
+  let revision: QuestEta["revision"]
+
+  // Reprice both states on the same clock. Crossing a formatter tick or simply
+  // spending time in a step cannot create a revision.
+  function snapshot(at: number, clock: number) {
+    const snap = asOf(q, tasks, at)
+    if (snap.openWait.cause === "owner" || ["push?", "paused", "stuck", "stopped", "delivered"].includes(snap.quest.state)) return
+    const value = estimateWithBehind(snap.quest, snap.tasks, forecast, clock)
+    if (!value.blockedUnknown && Number.isFinite(value.middleMs) && value.middleMs > 0) return value
+  }
+
+  if (last && last.what !== "go" && last.what !== "answered" && last.at > q.at &&
+    events[0]?.what === "posted" && events[0].at < last.at) {
+    const before = snapshot(last.at - 1, last.at)
+    const after = snapshot(last.at, last.at)
+    if (before && after && before.atMostOnly === after.atMostOnly && after.atMostOnly === est.atMostOnly
+      && after.waitsForQuestN === est.waitsForQuestN) {
+      const clock = forecastClock(last.at)
+      const fromAt = clock + roundEtaMinutes(before.middleMs) * 60_000
+      const toAt = clock + roundEtaMinutes(after.middleMs) * 60_000
+      const jump = after.middleMs - before.middleMs
+      // An unrecorded change (for example a new retry timer) can supersede
+      // the last event. Only explain a replay that still matches this display.
+      const current = forecastClock(issued)
+      if (fromAt !== toAt && Math.abs(jump) >= 60_000 &&
+        (current === last.at ? after : snapshot(last.at, current))?.middleMs === est.middleMs) {
+        // A current dependency can explain the overall delay without causing this revision.
+        const matches = est.waitsForMs === undefined || (last.what === "waits" && last.cause === "quest")
+        const reason = jump > 0 && matches && events.at(-2)?.at !== last.at
+          ? evidence?.longer.replace(/^Takes longer: /, "") : undefined
+        revision = { fromAt, toAt, ...(reason && { reason }) }
+      }
+    }
+  }
+
+  // A supplied prior display takes precedence over reconstructed history.
+  // Never carry a historical explanation onto a different pair of finishes.
+  if (previous) {
+    const prior = previous.estimate.presentation
+    const fromAt = displayedFinish(prior, previous.at)
+    if (!previous.estimate.known || !prior || fromAt === undefined || previous.at > issued || prior.quest !== shown.quest ||
+      prior.target !== shown.target || prior.version !== shown.version ||
+      (prior.middleMin === undefined) !== (shown.middleMin === undefined)) return {}
+    const elapsed = forecastClock(issued) - forecastClock(previous.at)
+    const rawDelta = elapsed + est.middleMs - previous.estimate.middle
+    if (Math.abs(rawDelta) < 60_000 || finish === fromAt) return {}
+    if (revision?.fromAt !== fromAt || revision.toAt !== finish) return { revision: { fromAt, toAt: finish } }
+  }
+
+  return { ...(revision && { revision }), ...evidence }
+}
+
 /**
  * Honest time estimate for an open quest from workspace history, in plain English.
  * Returns undefined for guests, archived workspaces, and delivered, stopped, stuck or paused quests.
@@ -91,7 +163,7 @@ export function eta(
 
   // Cut to one clock step: the server, the God, the command line and each page then say the same.
   const issued = opts.now ?? Date.now()
-  const now = Math.floor(issued / ETA_STEP_MS) * ETA_STEP_MS
+  const now = forecastClock(issued)
   if (forecast.estimationVersion !== "baseline" && q.events?.some(e => e.at > issued)) {
     q = { ...q, events: q.events.filter(e => e.at <= issued) }
   }
@@ -184,8 +256,6 @@ export function eta(
     target,
     version,
   })
-  const evidence = delayEvidence(q, qTasks, forecast, est, now, issued)
-
   return {
     known: true,
     middle: est.middleMs,
@@ -200,6 +270,7 @@ export function eta(
     presentation,
     shortPresentation,
     issuedAt: now,
-    ...evidence,
+    ...(est.waitsForQuestN !== undefined && { blockerN: est.waitsForQuestN }),
+    ...changes(q, qTasks, forecast, est, presentation, issued, opts.previous),
   }
 }

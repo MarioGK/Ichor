@@ -3,6 +3,7 @@
  * (`private_kv`). Because `private_kv` is intentionally absent from `src/schema.ts` and `src/types.ts`, nothing
  * stored here can ever enter `docsFor`, WebSockets, `/api/state`, or member views.
  */
+import { noteRevision } from "./write-revision.ts"
 import { defineCollection, field, type CollectionChangeEvent, type SdkError } from "@terrascale/sdk"
 import type { Verify } from "./store-sync.ts"
 import { confirmed, freshRead, terraStorage, waitForWrites, writeQueue } from "./write-queue.ts"
@@ -61,6 +62,7 @@ function docIdOf(ns: string, id: string): string {
 function enqueue(ns: string, id: string, value: Record<string, unknown> | null) {
   const docId = docIdOf(ns, id)
   const rev = newRev()
+  noteRevision("private", ns, id, rev)
   const base = keyOfDoc.has(docId) ? revs.get(docId) : undefined
   revs.set(docId, rev)
   if (value === null) keyOfDoc.delete(docId)
@@ -239,4 +241,9 @@ export async function confirmPrivate(ns: string, id: string) {
   const key = docIdOf(ns, id)
   await waitForWrites(() => pending.has(key), 5_000)
   if (pending.has(key)) throw new Error("Storage has not confirmed the draft yet. Reopen it before continuing.")
+}
+
+/** Same revision used by the private write queue, without returning the contents. */
+export function privateRevision(ns: string, id: string): number {
+  return revs.get(docIdOf(ns, id)) ?? 0
 }

@@ -9,20 +9,21 @@ import { parkedRef, writerSnapshot } from "../park.ts"
 import { run } from "../servers.ts"
 import { sleepingCopy } from "../worker-backup.ts"
 import { clearedBuilder } from "../worker-terminal-probe.ts"
-import { confirmWrite, get, save, taskForQuest } from "../store.ts"
+import { all, confirmWrite, get, save, taskForQuest } from "../store.ts"
 import { answer, writerDetails } from "../t3.ts"
 import { sending } from "../thread-sending.ts"
 import type { Project } from "../types.ts"
 import { eligibleBuilder } from "./builder-dispatch.ts"
 import { branchOf, fresh, hash, tasksOf, type Kept, type KeptTask } from "./kept.ts"
 import { originOf } from "./legacy-start.ts"
+import { verifyRetiredSibling } from "./retired-sibling.ts"
 import { exactSiblingMerge } from "./sibling-merge.ts"
 import type { WorkerStart } from "./worker-start.ts"
 import { removedRentalHistory } from "./removed-rental-repair.ts"
 import { taskWaits, updateQuestWait } from "./waits.ts"
 import { readableWorker, terminalRevision } from "./worker-terminal.ts"
 
-function borrowedFrom(q: Kept, t: KeptTask, dispatch = false) {
+function borrowedFrom(q: Kept, t: KeptTask, dispatch = false, retired = false) {
   const r = t.run, parked = t.parked, recovery = t.providerRecovery
   if (!r?.ended || !r.thread || !r.branch || !q.commit || t.role !== "repair" || !t.together || t.tries !== 0 ||
       t.retryRun || t.retryMerge || t.retryProof || t.workerStart || t.commit || t.proofTarget || (t.sleepCopy && !parked?.unsentRepair) ||
@@ -51,6 +52,10 @@ function borrowedFrom(q: Kept, t: KeptTask, dispatch = false) {
       !new RegExp(`^ichor/q${q.n}-${agent.n}-[a-z0-9]+$`).test(r.branch)) return
   // Agent history has one entry per thread. A second task can reuse the
   // original builder for proof only, leaving that first end time unchanged.
+  if (retired && (peers.length !== (agent.ended === owner.run.ended ? 1 : 2) ||
+      peers.some(x => !x.run!.started || x.run!.started < t.sleepCopy!.made || x.run!.started > x.run!.ended! ||
+        x.run!.asked || x.run!.toolAsking || x.run!.toolAsked?.length || x.run!.turn || x.providerRecovery ||
+        x.retryRun || x.retryMerge || x.retryProof || x.proofTarget || x.parked))) return
   let history
   if (agent.ended !== owner.run.ended && peers.length > 2) {
     history = removedRentalHistory(q, t, owner, peers)
@@ -60,7 +65,7 @@ function borrowedFrom(q: Kept, t: KeptTask, dispatch = false) {
     if (!parked.unsentRepair || peers.length !== 2 || !first?.run?.ended || first.n >= owner.n ||
         first.run.started !== agent.started || first.run.ended !== agent.ended || first.run.ended > owner.run.started ||
         first.commit !== owner.commit || first.proved !== first.commit || owner.proved !== owner.commit ||
-        owner.role !== "repair" || r.seenCount !== 1 || !r.seen || !get("server", r.server)) return
+        owner.role !== "repair" || r.seenCount !== 1 || !r.seen || (!retired && !get("server", r.server))) return
   }
   // Only these paths in sendBack precede tellRun. An exception during a
   // submission can also leave tries at zero, so absence of a receipt is insufficient.
@@ -81,11 +86,14 @@ function completedSiblings(q: Kept, t: KeptTask) {
 
 // Bind the small restart receipt to the actual turns, checkout and failed
 // comparison. Rebuild it from current records on both sides of the Git read.
-function mergeStamp(p: Project, q: Kept, t: KeptTask, owner: KeptTask, siblings: KeptTask[], tip: string) {
+function mergeStamp(p: Project, q: Kept, t: KeptTask, owner: KeptTask, siblings: KeptTask[], tip: string, retiredOrigin?: string) {
   const r = t.run!, s = get("server", r.server), copy = t.sleepCopy
   const agents = q.agents?.filter(a => a.thread === r.thread), agent = agents?.[0]
-  if (t.parked?.unsentRepair !== true || !copy || !s?.rented?.instance || !copy.made || !copy.asleep || s.on || s.agent?.connected ||
-      sleepingCopy(p, t) !== owner.commit || copy.made > r.started || copy.asleep < r.ended! ||
+  const origin = retiredOrigin ?? (s?.rented?.instance && !s.on && !s.agent?.connected &&
+    sleepingCopy(p, t) === owner.commit ? originOf(s, p) : undefined)
+  if (!origin || (retiredOrigin && s) || t.parked?.unsentRepair !== true || !copy || !copy.made || !copy.asleep ||
+      copy.server !== r.server || copy.branch !== r.branch || copy.thread !== r.thread || copy.commit !== owner.commit ||
+      copy.made > r.started || copy.asleep < r.ended! ||
       owner.proved !== owner.commit || (owner.role !== "builder" && owner.role !== "repair") ||
       agents?.length !== 1 || agent?.role !== "builder" || !agent.ended || agent.started > r.started ||
       r.toolAsked?.length || t.proved || t.branchRetry || t.check || (q.behind?.length && !q.anyway) ||
@@ -115,30 +123,80 @@ function mergeStamp(p: Project, q: Kept, t: KeptTask, owner: KeptTask, siblings:
         (threads.has(x.run.thread) && (x.state !== "done" || !x.run.ended))))) return
   const turns = receipts.map(x => [x.id, x.n, x.role, x.commit, x.base, x.run!.thread, x.run!.server, x.run!.branch,
     x.run!.started, x.run!.ended, x.run!.model, x.run!.seenCount, x.run!.seen])
-  return createHash("sha256").update(JSON.stringify([originOf(s, p), q.id, q.n, q.starts, q.commit, tip,
+  return createHash("sha256").update(JSON.stringify([origin, q.id, q.n, q.starts, q.commit, tip,
     t.id, t.n, r.ended, copy.asleep, agent.n, agent.started, agent.ended, agent.model, turns])).digest("hex")
+}
+
+// Reconstruct only from the queued snapshot. The persisted task owns the
+// launch intent and must never be passed off as an unsent offer.
+function siblingOffer(p: Project, q: Kept, t: KeptTask, retiredOrigin?: string) {
+  const saved = t.parked?.siblingMerge
+  if (!saved?.stamp || !saved.copy || t.workerStart || t.run || t.providerRecovery || t.sleepCopy || t.together) return
+  const owner = taskForQuest(q.id, saved.owner) as KeptTask | undefined
+  if (!owner?.run) return
+  const offer = { ...t, together: true, sleepCopy: saved.copy, run: { ...owner.run, ended: saved.offered } }
+  if (borrowedFrom(q, offer, true, !!retiredOrigin)?.owner !== owner) return
+  const siblings = completedSiblings(q, offer)
+  if (siblings.length >= 2 && mergeStamp(p, q, offer, owner, siblings, saved.tip, retiredOrigin) === saved.stamp)
+    return { offer, owner, siblings }
 }
 
 export async function validateSiblingStart(p: Project, q: Kept, t: KeptTask, intent: WorkerStart) {
   const saved = t.parked?.siblingMerge
-  if (!saved?.stamp || !q || t.run || t.providerRecovery || t.sleepCopy || t.together || intent.phase !== "submit") return false
+  const changed = { why: "Check the saved repair, completed siblings and current worker assignment." }
+  if (!saved?.stamp || !q || intent.phase !== "submit" || !intent.token) return changed
   const branch = branchOf(q) + "-" + t.n + "-" + hash(`${q.starts ?? 0} `).slice(0, 5)
-  if (intent.branch !== branch || intent.base !== "origin/" + branch + "-parked") return false
-  const owner = taskForQuest(q.id, saved.owner) as KeptTask | undefined
-  if (!owner?.run) return false
-  // Reuse the offer checks with the original end time. The launch has
-  // already written its own start event and confirmed this one intent.
-  const offer = { ...t, together: true, sleepCopy: saved.copy, run: { ...owner.run, ended: saved.offered } }
-  const siblings = completedSiblings(q, offer)
+  const task = taskForQuest(q.id, t.id) as KeptTask | undefined
+  const owns = () => task?.workerStart === intent && task.parked === t.parked && taskForQuest(q.id, t.id) === task &&
+    intent.phase === "submit" && intent.branch === branch && intent.base === "origin/" + branch + "-parked"
+  if (!owns()) return { why: "Verify the confirmed repair intent, destination branch and published pickup." }
+  const original = get("server", saved.copy.server)
+  const pinned = !original && tasksOf(q)
+  const retired = !original && await verifyRetiredSibling(p, q, t, intent)
+  if (retired && !retired.ok) return { why: retired.why }
+  const origin = retired ? retired.origin : undefined
+  if (retired && !/^[a-f0-9]{64}$/.test(retired.origin)) return { why: "Verify the original rental identity." }
+  let rechecked: (() => boolean) | undefined
+  const initial = siblingOffer(p, q, t, origin)
+  if (!initial) return { why: "Check the sleep copy, unsent offer, terminal owner and proved sibling turns." }
+  const { offer, owner, siblings } = initial
   const current = () => {
-    const now = fresh(q), task = taskForQuest(q.id, t.id) as KeptTask | undefined
-    if (!now || now.project !== p.id || task?.workerStart !== intent || task.parked?.siblingMerge !== saved ||
-        borrowedFrom(now, offer, true)?.owner !== owner) return false
-    const latest = completedSiblings(now, offer)
-    return latest.length === siblings.length && latest.every((x, i) => x === siblings[i]) &&
-      mergeStamp(p, now, offer, owner, latest, saved.tip) === saved.stamp
+    const now = fresh(q), project = get("project", p.id)
+    if (!now || now.project !== p.id || !project || project.archived || project.url !== p.url || project.branch !== p.branch ||
+        !owns() || (retired && !retired.current()) || (rechecked && !rechecked())) return false
+    if (pinned) {
+      const tasks = tasksOf(now)
+      if (tasks.length !== pinned.length || tasks.some((x, i) => x !== pinned[i]) ||
+          new Set(tasks.map(x => x.n)).size !== tasks.length) return false
+      const copy = saved.copy
+      if ((all("task") as KeptTask[]).some(x => x.id !== t.id &&
+          (x.parked?.thread === copy.thread || x.providerRecovery?.thread === copy.thread ||
+            (x.quest !== q.id && x.run?.thread === copy.thread) ||
+            (x.workerStart && (x.workerStart.branch === copy.branch || x.workerStart.branch === branch) &&
+              get("quest", x.quest)?.project === p.id)))) return false
+    }
+    const latest = siblingOffer(p, now, t, origin)
+    return latest?.owner === owner && latest.siblings.length === siblings.length && latest.siblings.every((x, i) => x === siblings[i])
   }
-  return current() && await exactSiblingMerge(p, q, offer, siblings, saved.tip, branch + "-parked") && current()
+  if (!current()) return changed
+  let gap: string | undefined
+  const recheck = retired ? async () => {
+    if (!current()) {
+      gap = "Rental history, completed siblings or worker ownership changed during verification."
+      return false
+    }
+    const again = await verifyRetiredSibling(p, q, t, intent)
+    if (!again.ok || again.origin !== origin) {
+      gap = again.ok ? "The original rental identity changed during verification." : again.why
+      return false
+    }
+    rechecked = again.current
+    if (!current()) gap = changed.why
+    return !gap
+  } : undefined
+  if (!await exactSiblingMerge(p, q, offer, siblings, saved.tip, branch + "-parked", recheck))
+    return { why: gap ?? "Verify the original branch, parked save, pickup and exact proved sibling merge on the remote." }
+  return current() ? { current, retired: !!retired } : changed
 }
 
 export async function detachBorrowedRun(p: Project, q: Kept, t: KeptTask) {

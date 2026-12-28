@@ -5,6 +5,7 @@ import type { EtaRevision } from "../status/eta-revision.ts"
 import type { Quest, Task } from "../types.ts"
 import { useEtaRevision } from "./eta-revision.ts"
 import { etaSeenRef } from "./eta-seen.ts"
+import { formatEtaRevision } from "./eta-time.ts"
 import { Button, useSlowClock } from "./game/kit.tsx"
 import { LimitModels } from "./model-places.tsx"
 import { Icon, over, span, useNow } from "./ui.tsx"
@@ -110,15 +111,19 @@ export function EtaLineView({
   large,
   id,
   revision,
+  tracking,
   mainRef,
 }: {
   eta: QuestEta
   large?: boolean
   id?: string
   revision?: EtaRevision
+  tracking?: boolean
   mainRef?: (node: HTMLElement | null) => void | (() => void)
 }) {
   const showRevision = hasUsableRevision(revision)
+  // Replayed event times cannot stand in for an owner’s previous visible estimate.
+  const replay = tracking || showRevision ? null : formatEtaRevision(est.revision, est.longer)
   const showLonger = !showRevision && Boolean(est.longer)
   return <div
     id={id}
@@ -131,6 +136,10 @@ export function EtaLineView({
     <p className="eta-line-main" ref={mainRef}>{est.text}</p>
     {showRevision && revision && <EtaRevisionLine revision={revision} />}
     {est.stepText && <p className="eta-line-step">{est.stepText}</p>}
+    {replay && <p
+      className="eta-line-revision"
+      data-delta={replay.deltaMinutes === 0 ? "0" : replay.deltaMinutes > 0 ? "up" : "down"}
+    >{replay.text}</p>}
     {showLonger && est.longer && <p className="eta-line-longer">
       <span className="eta-line-mark" aria-hidden="true">!</span>
       <span>{est.longer}</span>
@@ -160,6 +169,12 @@ function sameEta(a?: QuestEta, b?: QuestEta): boolean {
     && a.stepText === b.stepText
     && a.short === b.short
     && a.longer === b.longer
+    && a.reasonAt === b.reasonAt
+    && a.reasonBound === b.reasonBound
+    && a.blockerN === b.blockerN
+    && a.revision?.fromAt === b.revision?.fromAt
+    && a.revision?.toAt === b.revision?.toAt
+    && a.revision?.reason === b.revision?.reason
     && a.step?.step === b.step?.step
     && a.step?.middle === b.step?.middle
     && a.step?.high === b.step?.high
@@ -177,7 +192,7 @@ export const EtaLine = memo(function EtaLine({
   large?: boolean
   id?: string
 }) {
-  const { ref: revisionRef, revision } = useEtaRevision(est)
+  const { ref: revisionRef, revision, tracking } = useEtaRevision(est)
   const seenQuest = est?.presentation?.quest
   const seenText = est?.text
   const seenRef = useMemo(
@@ -193,7 +208,7 @@ export const EtaLine = memo(function EtaLine({
     }
   }, [seenRef, revisionRef])
   if (!est) return null
-  return <EtaLineView eta={est} large={large} id={id} revision={revision} mainRef={mainRef} />
+  return <EtaLineView eta={est} large={large} id={id} revision={revision} tracking={tracking} mainRef={mainRef} />
 }, (a, b) =>
   a.large === b.large
   && a.id === b.id

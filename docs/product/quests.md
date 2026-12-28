@@ -66,6 +66,22 @@ Each copy opens a [fresh private draft](planning.md#plan-the-next-sdk-release) w
 
 The [SDK release check](../../deploy/tests/quest-template-page.ts) compares the editable text with a delivered example and checks exclusions, access and the original history.
 
+## Watch a quest
+
+Open a quest you can see in an active workspace and choose **Watch**, even if someone else requested it. Choose **Unwatch** on the same quest to stop milestone alerts. Your [private watch](access.md#private-quest-watches) gives you no extra controls.
+
+Only new [milestones](../../src/quest-watch-push.ts) count. These include a plan becoming ready, work starting, the Angel starting review, requesting a fix or passing the work, and delivery starting or finishing. You can also hear when work gets stuck, pauses, resumes or stops. Routine progress and earlier history stay on the quest. See [missing or repeated alerts](recovery.md#quest-watch-alerts).
+
+### Set a deadline and read a change
+
+On a quest with estimates, the global owner can set a private deadline. Enter a [local date and time](../../src/quest-deadline.ts), such as this Friday at 4 pm. Edit the time to move the deadline or clear it to stop deadline warnings. Neither action changes whether you watch the quest. Unwatching leaves the deadline in place.
+
+A [forecast](../../src/quest-deadline-forecast.ts) that crosses from on time to late warns you once. For a 4 pm deadline, a move from 3:55 to 4:07 is one slip. A further move to 4:10 is still the same slip. If the forecast returns to 3:58 and later crosses 4 pm again, that is a new slip. An unknown finish does not reset the warning. Look for the prerequisite holding up delivery when the forecast identifies one.
+
+Compare the previous estimate with the revised estimate. For example, a move from 3:55 to 4:07 means 12 minutes later. If the history ties that delay to a retry because a server stopped answering, Ichor gives that reason. When history cannot explain the change, Ichor shows the times without guessing why. Neither a revision nor your chosen deadline replaces the [private first estimate](#first-and-current-estimates).
+
+See [saved settings](../../src/quest-watch.ts), [watch and deadline permissions](../../deploy/tests/quest-watch.ts), [estimate revisions](../../src/status/eta.ts), [deadline and retry checks](../../deploy/tests/quest-deadline.ts) and [handbook checks](../../deploy/tests/quest-watch-handbook.ts).
+
 ## Set a quest deadline
 
 As the [global owner](access.md#quest-deadline-privacy), open **Deadline** beside the timing information on an active quest.
@@ -77,6 +93,14 @@ As the [global owner](access.md#quest-deadline-privacy), open **Deadline** besid
 The [local time resolver](../../src/quest-deadline.ts) rejects invalid dates, past times and unsupported zones. If a clock change skips that minute or makes it occur twice, choose a different, unambiguous time. See the [time checks](../../deploy/tests/quest-deadline-time.ts) and [how to recover an interrupted edit](recovery.md#recover-a-deadline-edit).
 
 The deadline is your target. Ichor’s delivery estimate can change independently. Setting, editing or clearing the target leaves scheduling priorities, notification preferences and milestone watching unchanged.
+
+### When the forecast passes your deadline
+
+Look beside **Deadline** for **Past deadline**. Ichor compares the estimated finish with the saved instant and shows the forecast in the saved time zone. It uses the current “about” estimate before rounding it for display. Finishing exactly on target counts as on time. An upper bound alone, an estimate waiting for your decision or an unknown finish cannot establish a miss.
+
+Parallel prerequisites can run at the same time. Ichor names a quest only if removing its wait alone would bring the forecast back on time, with the same workers and queue. If two waits tie or the queue alone would make you late, you can still see the late forecast without a dependency. This comparison is separate from **Takes longer**, the first estimate and milestone watching.
+
+See the [forecast comparison](../../src/status/deadline-forecast.ts), [parallel and queue examples](../../deploy/tests/deadline-forecast.ts) and [when another warning can appear](recovery.md#when-a-deadline-warning-returns).
 
 ## Read the delivery estimate
 

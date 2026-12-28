@@ -70,6 +70,7 @@
 .gq-live-nav,
 .gq-missing-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
@@ -175,9 +176,12 @@
 
 .gq-head-status {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--space-1);
   flex: none;
+  max-width: 100%;
   margin-left: auto;
 }
 
@@ -189,7 +193,8 @@
   font-size: var(--size-3);
   line-height: 1.28;
 }
-.gq-hud .eta-line[data-large] .eta-line-step {
+.gq-hud .eta-line[data-large] .eta-line-step,
+.gq-hud .eta-line[data-large] .eta-line-revision {
   font-size: var(--size-1);
   line-height: 1.26;
 }

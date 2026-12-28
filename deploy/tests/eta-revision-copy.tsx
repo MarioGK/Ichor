@@ -211,4 +211,18 @@ assert.equal(
   "",
 )
 
+// A replay can explain the clock change, but cannot supply the owner’s missing display.
+{
+  const est = baseEta({ revision: { fromAt: 0, toAt: 12 * 60_000, reason: "a check failed" } })
+  const replay = renderToStaticMarkup(<EtaLineView eta={est} />)
+  assert.match(innerText(replay, "eta-line-revision")!, /\(\+12 min\) because a check failed\./)
+  const first = renderToStaticMarkup(<EtaLineView eta={est} tracking />)
+  assert.equal(innerText(first, "eta-line-revision"), undefined)
+  const revised = renderToStaticMarkup(
+    <EtaLineView eta={est} tracking revision={{ bound: "middleMin", previousMin: 42, currentMin: 41, deltaMin: -1 }} />,
+  )
+  assert.equal(innerText(revised, "eta-line-revision"), "Was about 42 min, now about 41 min (1 minute earlier).")
+  assert.equal(revised.includes("a check failed"), false)
+}
+
 console.log("eta-revision-copy: ok")
