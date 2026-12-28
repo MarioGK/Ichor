@@ -9,9 +9,9 @@ import { runWorktreeCleanup } from "./cleanup.ts"
 import type { Kept, KeptTask } from "./quests.ts"
 import { hide } from "./secret.ts"
 import { run, type Ran } from "./servers.ts"
-import { all, get, save } from "./store.ts"
+import { all, confirmWrite, get, save } from "./store.ts"
 import * as t3 from "./t3.ts"
-import { prepareSettlement, reconcile, reconcileAll } from "./thread-pending.ts"
+import { prepareSettlement, reconcile, reconcileAll, withQuestThread } from "./thread-pending.ts"
 import type { LeftOver, Project, Quest, Routine, Run, ScheduleOwn, Server } from "./types.ts"
 
 export const MIN_AGE_MS = 30 * 60_000
@@ -1164,13 +1164,23 @@ export async function clearThreads(r: Routine, opts?: { now?: number; paused?: (
   }
 }
 
+const restoring = new Map<string, Promise<Routine>>()
+
 /**
  * Unsettles exactly the threads settled by `r`, records any failures, and adds unsettled thread IDs to
  * `Schedule.keep` (newest 500) so the next run leaves them alone. Removed folders never come back.
  * A run that was cut off, or still has a thread in doubt, keeps its state and its retry: only what came back
  * leaves its list.
  */
-export async function takeBackThreads(r: Routine): Promise<Routine> {
+export function takeBackThreads(r: Routine): Promise<Routine> {
+  const active = restoring.get(r.id)
+  if (active) return active
+  const work = restoreThreads(r).finally(() => restoring.delete(r.id))
+  restoring.set(r.id, work)
+  return work
+}
+
+async function restoreThreads(r: Routine): Promise<Routine> {
   const takeable = () => {
     const found = get("routine", r.id)
     if (!found || found.kind !== "threads" || !["done", "failed", "interrupted"].includes(found.state)) {
@@ -1182,7 +1192,7 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
   await reconcile(r.id)
   const cur = takeable()
   if (!cur.threads?.length) {
-    throw new Error(cur.pendingThread
+    throw new Error(cur.pendingThread || cur.lifecyclePending?.length
       ? "Its server does not answer, so it is not known yet whether a thread was cleared. Try again later."
       : "There are no settled threads to take back here. Removed folders do not come back.")
   }
@@ -1192,12 +1202,20 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
   const failed: string[] = []
 
   for (const item of cur.threads) {
-    const res = await t3.unsettle({ server: item.server, thread: item.thread })
+    const res = await withQuestThread(item.server, item.thread, async () => {
+      if (!takeable().threads?.some(x => key(x) === key(item))) return { ok: false, why: "Already restored" }
+      const result = await t3.unsettle({ server: item.server, thread: item.thread })
+      if (result.ok) {
+        const sched = get("schedule", "threads")
+        if (sched) {
+          save("schedule", { ...sched, keep: mergeKeep(sched.keep, [item.thread], KEEP_LIMIT) })
+          await confirmWrite("schedule", "threads")
+        }
+      }
+      return result
+    })
     if (res.ok) {
       restored.add(key(item))
-      // Protected at once, so that a retry or a restart in the middle of this leaves it alone.
-      const sched = get("schedule", "threads")
-      if (sched) save("schedule", { ...sched, keep: mergeKeep(sched.keep, [item.thread], KEEP_LIMIT) })
     } else {
       const label = item.own
         ? `your thread ${item.thread} on ${item.server}`
@@ -1220,7 +1238,7 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
   // Taking back a recovery attempt must not turn its failure into a successful schedule slot.
   const remaining = (latest.threads ?? []).filter(item => !restored.has(key(item)))
   const failedRecovery = latest.state === "failed" && (latest.restartAttempt ?? 0) > 0
-  const open = latest.state === "interrupted" || failedRecovery || !!latest.pendingThread
+  const open = latest.state === "interrupted" || failedRecovery || !!latest.pendingThread || !!latest.lifecyclePending?.length
   // Why it was cut off stays in front of what Take back says.
   const history = open ? (latest.why ?? "").split(/ ?(?:Brought back|Could not bring back)/)[0] : ""
   const warning = " Removed folders do not come back."
@@ -1229,6 +1247,7 @@ export async function takeBackThreads(r: Routine): Promise<Routine> {
 
   return save("routine", {
     ...latest,
+    ...(latest.lifecyclePending && restored.size ? { undoneAt: Date.now() } : {}),
     ...(open || remaining.length
       ? { threads: remaining }
       : { state: "undone" as const }),

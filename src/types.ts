@@ -1080,6 +1080,8 @@ export type Routine = {
   restartAttempt?: number
   pausedForDeploy?: true
   retryAt?: number
+  /** Present only on quest lifecycle history, never a scheduled slot. */
+  lifecyclePending?: NonNullable<Routine["threads"]>
   pendingThread?: { server: string; thread: string; title: string; own?: boolean }
   run?: Run
   at: number
