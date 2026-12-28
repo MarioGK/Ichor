@@ -1,7 +1,11 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import type { GoalMetrics, GoalStorage } from "../../src/release-goals.ts"
 import type { Quest } from "../../src/types.ts"
+
+// Check the public route before loading modules that pre-goal versions lack.
+const main = readFileSync(new URL("../../src/main.ts", import.meta.url), "utf8")
+assert.ok(main.includes("/release-goal/:id"), "Quests need a route to attach and read a release goal")
 
 const home = mkdtempSync("/tmp/ichor-release-goals-")
 process.env.ICHOR_HOME = home
