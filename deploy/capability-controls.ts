@@ -625,6 +625,14 @@ export const reviewed: Record<string, readonly string[]> = {
     "module/addEventListener:\"storage\", e => { if (e.key === KEY) { shown = undefined; for (const f of listeners) f() } } @ window",
     "write/setItem:KEY, JSON.stringify(all) @ localStorage",
   ],
+  "web/effects/offer-gesture.ts": [
+    "guardOffer/addEventListener:\"blur\", reset @ window",
+    "guardOffer/addEventListener:\"hashchange\", leave, true @ window",
+    "guardOffer/addEventListener:\"pagehide\", reset @ window",
+    "guardOffer/addEventListener:\"popstate\", leave, true @ window",
+    "guardOffer/addEventListener:\"visibilitychange\", () => { if (document.hidden) reset() } @ document",
+    "listen/addEventListener:type, e => { if (e.isTrusted) handle(e) }, { capture: true, passive: true } @ window",
+  ],
   "web/effects/prefs.ts": [
     "module/addEventListener:\"storage\", e => { if (e.key !== KEY) return; chosen = parse(e.newValue); notify() } @ window",
     "savePrefs/setItem:KEY, JSON.stringify(chosen) @ localStorage",
@@ -650,8 +658,7 @@ export const reviewed: Record<string, readonly string[]> = {
   ],
   "web/effects/say.ts": [
     "dismissOffer/savePrefs:{ sound: true }",
-    "offerSound/addEventListener:\"hashchange\", gone",
-    "offerSound/savePrefs:{ offered: true }",
+    "present/savePrefs:{ offered: true }",
   ],
   "web/effects/sound-lazy.ts": [
     "attachGestureListener/addEventListener:\"keydown\", onGesture, { capture: true, passive: true } @ window",
@@ -4188,7 +4195,7 @@ export const controls: Record<string, readonly [string, string]> = {
   "plan.scope": ["web/game/brainstorm.tsx", "remember/setItem:"],
   "effects.anyway": ["web/game/effects-controls.tsx", "MotionNotice/savePrefs:"],
   "effects.sound": ["web/game/effects-controls.tsx", "SoundSwitch/savePrefs:"],
-  "effects.offered": ["web/effects/say.ts", "offerSound/savePrefs:"],
+  "effects.offered": ["web/effects/say.ts", "present/savePrefs:{ offered: true }"],
   "effects.preview": ["web/game/effects-page.tsx", "playAll()"],
   "voice.speed": ["web/voice-message.tsx", "setPlaybackSpeed/setItem:"],
   "dictation.remember": ["web/dictation.tsx", "accept/order:word"],
