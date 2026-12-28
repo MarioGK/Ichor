@@ -11,6 +11,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { findWebKit } from "../phone.ts"
+import { webKitEnv } from "../phone-webkit.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -209,6 +210,17 @@ async function testInterruptCleanup(root: string): Promise<void> {
 }
 
 try {
+  const lib = join(tmp, "run/current-system/sw/share/nix-ld/lib")
+  const manette = join(tmp, "nix/store/hash-libmanette-0.2.9/lib")
+  const unrelated = join(tmp, "nix/store/hash-unrelated-1/lib")
+  for (const dir of [lib, manette, unrelated]) mkdirSync(dir, { recursive: true })
+  writeFileSync(join(lib, "ld.so"), "")
+  const paths = webKitEnv(join(tmp, "cache/pw_run.sh"), tmp).NIX_LD_LIBRARY_PATH!.split(":")
+  need(paths.includes(lib) && paths.includes(manette) && !paths.includes(unrelated), "isolated WebKit loader paths")
+  need(paths.indexOf(lib) < paths.indexOf(manette), "system libraries must take precedence")
+  need(webKitEnv(join(tmp, "nix/store/patched/pw_run.sh"), tmp).NIX_LD_LIBRARY_PATH === process.env.NIX_LD_LIBRARY_PATH,
+    "do not change the loader for patched browsers")
+
   // 1. Failing wrapper: set ICHOR_WEBKIT for old-code comparison and pass explicit candidates to exclude host fallbacks.
   const broken = createFixture(join(tmp, "broken-libmanette"), { mode: "broken-libmanette" })
   registerFixturePids(broken)

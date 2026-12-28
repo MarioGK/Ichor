@@ -78,9 +78,9 @@ function discoverCandidates(): string[] {
     try {
       const entries = readdirSync("/nix/store")
       for (const e of entries) {
-        if (e.endsWith("-playwright-webkit")) {
+        if (/-playwright-webkit(?:-\d[\w.-]*)?$/.test(e)) {
           add(join("/nix/store", e, "pw_run.sh"))
-        } else if (e.endsWith("-playwright-browsers")) {
+        } else if (/-playwright-browsers(?:-\d[\w.-]*)?$/.test(e)) {
           const bdir = join("/nix/store", e)
           try {
             for (const sub of readdirSync(bdir).filter(x => x.startsWith("webkit-"))) {
@@ -108,10 +108,26 @@ function resolveCandidates(explicit?: readonly string[]): string[] {
   return out
 }
 
-function probeEnv(): Record<string, string> {
+// Proofs can see the Playwright cache without the worker's login environment.
+// Use the same loader paths for the wrapper probe and its inspector session.
+export function webKitEnv(bin: string, root = "/"): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined) env[k] = v
+  }
+  const lib = join(root, "run/current-system/sw/share/nix-ld/lib")
+  const store = join(root, "nix/store")
+  if (!bin.startsWith(store + "/") && existsSync(join(lib, "ld.so")) && existsSync(store)) {
+    env.NIX_LD ||= join(lib, "ld.so")
+    const paths = new Set([...(env.NIX_LD_LIBRARY_PATH ?? "").split(":").filter(Boolean), lib])
+    // Keep the configured libraries first. Only add installed WebKit dependencies,
+    // including parallel JPEG XL versions with different sonames.
+    for (const name of readdirSync(store)) {
+      if (!/-(?:libmanette|libsoup|libjxl|libbacktrace)-(?:unstable-)?[0-9]/.test(name)) continue
+      const dir = join(store, name, "lib")
+      if (existsSync(dir)) paths.add(dir)
+    }
+    env.NIX_LD_LIBRARY_PATH = [...paths].join(":")
   }
   // Under stripped test environments (e.g. deploy/tests.ts on NixOS), WPE WebKit needs Mesa's EGL vendor JSON.
   if (!env.__EGL_VENDOR_LIBRARY_FILENAMES) {
@@ -200,7 +216,7 @@ function probeWrapper(bin: string): ProbeOutcome {
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
-        env: probeEnv(),
+        env: webKitEnv(bin),
         timeout: PROBE_SYNC_TIMEOUT_MS,
       },
     )
