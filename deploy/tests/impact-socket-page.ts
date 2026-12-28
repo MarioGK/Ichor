@@ -102,8 +102,7 @@ const server = `
   await import("./src/main.ts")
   const {get,save}=await import("./src/store.ts")
   for await (const line of createInterface({input:process.stdin})) {
-    const {kind,id,patch}=JSON.parse(line)
-    save(kind,{...get(kind,id),...patch,id})
+    for (const {kind,id,patch} of JSON.parse(line)) save(kind,{...get(kind,id),...patch,id})
   }
 `
 async function exercise(page: Page, width: number) {
@@ -132,10 +131,11 @@ async function exercise(page: Page, width: number) {
   async function stop() {
     if (app?.exitCode===null) { app.kill(9); await app.exited }
   }
-  function send(kind:"quest"|"task", id:string, patch:Partial<Quest>|Partial<Task>) {
-    app!.stdin.write(JSON.stringify({kind,id,patch})+"\n")
+  function batch(...changes: {kind:"quest"|"task"; id:string; patch:Partial<Quest>|Partial<Task>}[]) {
+    app!.stdin.write(JSON.stringify(changes)+"\n")
     return app!.stdin.flush()
   }
+  const send = (kind:"quest"|"task", id:string, patch:Partial<Quest>|Partial<Task>) => batch({kind,id,patch})
   const change = (patch:Partial<Quest>,id="q42") => send("quest",id,patch)
   const deliver = () => ({state:"delivered" as const,ended:Date.now(),built:"Drafts survive reload."})
   const quest = (n:number,title:string,state:Quest["state"]="working"):Quest => ({
@@ -197,6 +197,7 @@ async function exercise(page: Page, width: number) {
     const stateText=words==="Live" ? /\bLive\b/i : new RegExp(words,"i")
     check(stateText.test((f.copy??"")+" "+f.caption),"readable "+words)
     if (name==="back") {
+      check(f.impact==="4" && f.id===id,"Impact 4 at repair contact")
       check(f.draft,"draft focus and selection")
       await page.cdp("Input.insertText",{text:"our"})
       check(await page.eval('editor===document.activeElement && editor.value==="keep our draft"'),"typing during repair")
@@ -243,9 +244,28 @@ async function exercise(page: Page, width: number) {
     await page.waitFor('wire.some(m=>m.id==="q42"&&m.state==="judging")')
     await scene("judge","judging","Angel")
     await open("chat-return","chat",".gchat-qrow[data-quest=q42]")
-    await change({state:"working",findings:[{n:1,weight:"must",rounds:[1],open:true,text:"Keep the offline draft"}]})
-    await page.waitFor('wire.some(m=>m.id==="q42"&&m.state==="working")')
+    check(await page.eval('document.querySelector(target).dataset.state==="judging"'),"Angel review before repair")
+    await batch(
+      {kind:"quest",id:"q42",patch:{state:"working",findings:[{n:1,weight:"must",rounds:[1],open:true,text:"Keep the offline draft"}]}},
+      {kind:"task",id:"part1",patch:{state:"running"}},
+    )
+    await page.waitFor('wire.some(m=>m.id==="part1"&&m.state==="running")')
+    check(await page.eval(`wire.some((m,i)=>m.kind==="quest"&&m.id==="q42"&&m.state==="working"&&
+      wire[i+1]?.kind==="task"&&wire[i+1].id==="part1"&&wire[i+1].state==="running")`),"repair immediately followed by task restart")
     await scene("back","working","Working|Being built|Repair|Fix")
+
+    check(await page.eval('starts.filter(s=>s.impact!==null).length===1'),"no second impact for companion task")
+
+    await open("superseded","42",detail)
+    await change({state:"judging"})
+    await page.waitFor('inspectFrame().impact==="3"&&inspectFrame().ink>40',{timeout:4500}).catch(()=>{})
+    const reviewing=await evidence("review")
+    check(reviewing.impact==="3"&&reviewing.ink>40,"visible review before contradiction")
+    await change({state:"working"})
+    await page.waitFor('document.querySelector(target)?.dataset.state==="working"')
+    await page.waitFor(`!document.querySelector('[data-impact="3"]')`,{timeout:750}).catch(()=>{})
+    check(await page.eval(`!document.querySelector('[data-impact="3"]')`),"obsolete review removed")
+    await finish()
 
     await open("rapid","42",detail)
     await page.eval("hide(true)")

@@ -1,5 +1,5 @@
 /** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
-import { authorizedReaction, cancelReactions, keepArrival, paintReaction, playingReaction, reactionCard, reactOnNotice, supersede } from "./reaction-route.ts"
+import { authorizedReaction, cancelReactions, keepArrival, keepMilestone, paintReaction, playingReaction, reactionCard, reactOnNotice, supersede } from "./reaction-route.ts"
 import { captionMoment } from "./caption-queue.ts"
 import { readGlide } from "../game/glide.ts"
 import { boardImpact } from "./impact-board.ts"
@@ -1117,7 +1117,7 @@ export function playReplay(detail: MomentDetail, lookupUntil = 0): boolean {
   }
   if (inboxCandidate(detail)) return detail.captionOnly ? presentCaptionOnly(detail) : presentInbox(detail)
   if (detail.reaction) {
-    if (supersede(detail)) { explain(detail); return true }
+    if (keepMilestone(impact?.detail, detail) || supersede(detail)) { explain(detail); return true }
     if (impact && impact.detail.questId === detail.questId) impact.end(true)
   }
   const waiting = detail.impact?.confirmedLive && performance.now() < lookupUntil
@@ -1151,6 +1151,11 @@ export function triggerMoment(detail: MomentDetail) {
   }
   if (detail.reaction) {
     if (!authorizedReaction(detail)) return
+    if (keepMilestone(looking, detail) || keepMilestone(impact?.detail, detail) ||
+        queue.some(prior => keepMilestone(prior, detail))) {
+      explain(detail)
+      return
+    }
     const arrival = looking && keepArrival(looking, detail) ? looking : queue.find(d => keepArrival(d, detail))
     if (supersede(detail) || arrival) {
       if (arrival && !arrival.captionQueued) {

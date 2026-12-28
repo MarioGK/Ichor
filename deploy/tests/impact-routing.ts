@@ -115,7 +115,7 @@ mock.module("../../src/web/effects/impact-local.ts", () => ({
     return { ...local, cleanup() { cleaned++; local.cleanup() } }
   },
 }))
-const { playReplay, engineStatus } = await import("../../src/web/effects/stage.ts")
+const { playReplay, engineStatus, triggerMoment, takeWaiting } = await import("../../src/web/effects/stage.ts")
 assert.ok(playReplay(review))
 assert.deepEqual(notices, ["judge"])
 assert.equal(hosts, 0)
@@ -173,4 +173,37 @@ q.report = true
 scene!.draw({} as ImpactFrame)
 assert.equal(hosts, 0)
 assert.equal(cleaned, 3)
+
+route = "w/p/chat"
+q.state = "working"
+q.report = false
+cards = [chat]
+const returned: MomentDetail = { ...repair, reaction: "return", stateLabel: "Working", repairCount: 1 }
+const running: MomentDetail = { ...base, name: "vein", taskN: 2, stateLabel: "Working", reaction: "status", captionOnly: true }
+triggerMoment(returned)
+triggerMoment(running)
+assert.deepEqual(takeWaiting(), [returned], "repair survives the task status before the first lookup")
+const other: MomentDetail = { ...review, questId: "other" }
+triggerMoment(other)
+triggerMoment(returned)
+triggerMoment({ ...running, reaction: "progress" })
+assert.deepEqual(takeWaiting(), [other, returned], "repair survives behind another lookup")
+const completed: MomentDetail = { ...done, reaction: "progress", stateLabel: "Done" }
+triggerMoment(completed)
+triggerMoment({ ...running, taskN: 3 })
+assert.deepEqual(takeWaiting(), [completed], "starting the next part preserves completion")
+triggerMoment(completed)
+triggerMoment(running)
+assert.deepEqual(takeWaiting(), [running], "restarting the same part cancels completion")
+assert.ok(playReplay(returned))
+assert.equal(scene!.index, 4)
+triggerMoment(running)
+assert.equal(hosts, 1, "task status leaves the active repair intact")
+assert.equal(engineStatus().queued, 0)
+q.state = "judging"
+const reviewing: MomentDetail = { ...review, reaction: "review", stateLabel: "Angel review" }
+triggerMoment(reviewing)
+assert.equal(hosts, 0, "renewed review cancels the obsolete repair immediately")
+triggerMoment(running)
+assert.deepEqual(takeWaiting(), [reviewing], "task status preserves the current review")
 console.log("Impact routing passed for detail progress, board review, chat repair, release controls, local delivery and cancellation")
