@@ -111,6 +111,16 @@ const models = read("docs/product/models.md")
 const media = read("docs/product/media.md")
 const both = `${models}\n${media}`
 
+for (const [page, text] of [["media.md", media], ["models.md", models], ["README.md", read("README.md")]] as const) {
+  const prose = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replaceAll("**", "")
+  assert.match(prose, /Attach[^\n]*?up to 500 MB \(524288000 bytes, inclusive\)/,
+    page + " must give the inclusive per-file Attach limit")
+  assert.match(text, /combined limit (?:of|is) 500 MB \(524288000 bytes, inclusive\)/, page + " must give the aggregate byte limit")
+  assert.match(text, /16 unfinished uploads per person/, page + " must explain the open upload count")
+  assert.match(text, /24 hours of inactivity/, page + " must explain upload expiry")
+  assert.match(prose, /[Dd]irect audio[^.\n]*?50 MB per file/, page + " must preserve the separate direct audio ceiling")
+}
+
 const voiceLinks = [
   "../../src/voice-delivery.ts",
   "../../src/types.ts",
