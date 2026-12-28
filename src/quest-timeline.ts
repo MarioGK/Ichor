@@ -87,7 +87,7 @@ const DECISION_ACTION_LABELS: Record<DecisionAction, string> = {
   approveMissingVerdict: "Approved recovery without a verdict",
 }
 
-function decisionActionLabel(raw: unknown): { key: DecisionAction; label: string } | undefined {
+export function decisionActionLabel(raw: unknown): { key: DecisionAction; label: string } | undefined {
   if (typeof raw !== "string") return undefined
   if (!Object.prototype.hasOwnProperty.call(DECISION_ACTION_LABELS, raw)) return undefined
   const key = raw as DecisionAction
