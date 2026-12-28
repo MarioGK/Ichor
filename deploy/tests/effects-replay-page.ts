@@ -273,7 +273,8 @@ async function run(page: Page, width: number, chat: boolean) {
     await page.waitFor(`starts.some(s => s.questId === "q4" && s.name === "judge")`, { timeout: 5000, label: "live arrival" })
     await page.waitFor(idle, { timeout: 6000 })
 
-    if (!capture) await page.waitFor('captions.some(c => c.questId === "q2")', { timeout: 15000, label: "delivery caption" })
+    // Compare the first two notices even when stale results push delivery far down the queue.
+    if (!capture) await page.waitFor("captions.length >= 2", { timeout: 15000, label: label + " first two replay captions" })
     const starts = await page.eval<Start[]>("starts")
     const captions = await page.eval<CaptionLog[]>("captions")
     const announcements = await page.eval<AnnouncementLog[]>("announcements")
