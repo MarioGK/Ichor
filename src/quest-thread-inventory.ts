@@ -1,19 +1,86 @@
 import * as t3 from "./t3.ts"
+import { fastProjectThreads } from "./thread-inventory-fast.ts"
 import type { Project, Server } from "./types.ts"
 
 const budget = 30_000
+const fastBudget = 5_000
+const fastConcurrency = 4
+const fallbackQueueCap = 16
 type Inventory = Promise<t3.Listed[] | undefined>
 const initial = new Map<string, Inventory>()
 const hosts = new Map<string, Set<() => void>>()
+const fastHosts = new Map<string, { active: number; waiting: Set<() => void> }>()
 
-// One list per physical host. Allow the other three open quest passes to
-// wait for admission, without spending their command budget in the queue.
+function hostOf(server: Server) {
+  return server.ssh ?? "@local"
+}
+
+// Up to 4 concurrent read-only SQLite snapshots per physical host.
+async function fastRead(server: Server, project: Project, ms = fastBudget): Inventory {
+  const limit = Math.min(fastBudget, ms)
+  if (!(limit > 0)) return undefined
+  const host = hostOf(server)
+  let slot = fastHosts.get(host)
+  if (!slot) {
+    slot = { active: 0, waiting: new Set() }
+    fastHosts.set(host, slot)
+  }
+  if (slot.active >= fastConcurrency) {
+    if (slot.waiting.size >= fallbackQueueCap) return undefined
+    const state = slot
+    const admitted = await new Promise<boolean>(resolve => {
+      const enter = () => { clearTimeout(timer); resolve(true) }
+      const timer = setTimeout(() => { state.waiting.delete(enter); resolve(false) }, limit)
+      state.waiting.add(enter)
+    })
+    if (!admitted) return undefined
+  } else {
+    slot.active++
+  }
+
+  const deadline = performance.now() + limit
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const expired = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), limit) })
+    const rows = await Promise.race([expired, fastProjectThreads(server, project, limit)])
+    if (performance.now() < deadline) return rows
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+    const next = slot.waiting.values().next().value
+    if (next) {
+      slot.waiting.delete(next)
+      next()
+    } else {
+      slot.active--
+      if (slot.active === 0 && slot.waiting.size === 0) fastHosts.delete(host)
+    }
+  }
+}
+
+export async function fastListThreads(
+  server: Server,
+  project: Project,
+  ms = budget,
+  strict: boolean | "cleanup" = false,
+): Inventory {
+  const fast = await fastRead(server, project, ms)
+  if (fast !== undefined) return fast
+  return t3.listThreads(server, project, ms, strict)
+}
+
+// One CLI list per physical host when the fast SQLite snapshot is unavailable.
+// Queue up to 16 callers without spending their command budget in the queue.
 async function list(server: Server, project: Project): Inventory {
-  const host = server.ssh ?? "@local"
+  const fast = await fastRead(server, project, fastBudget)
+  if (fast !== undefined) return fast
+
+  const host = hostOf(server)
   let queue = hosts.get(host)
   if (!queue) hosts.set(host, queue = new Set())
   else {
-    if (queue.size >= 3) return
+    if (queue.size >= fallbackQueueCap) return
     const waiting = queue
     const admitted = await new Promise<boolean>(resolve => {
       const enter = () => { clearTimeout(timer); resolve(true) }
