@@ -3,16 +3,16 @@ import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
 import { captionMs, captionParts } from "./captions.ts"
 import { captionQueue } from "./caption-clock.ts"
-import { godPresenter, type GodCaption } from "./god-caption.ts"
+import { godPresenter, type GodCaptionFacts } from "./god-caption.ts"
 import type { News } from "./happened.ts"
 import { inboxNoticeTop } from "./inbox-position.ts"
 import { prefs, subscribePrefs } from "./prefs.ts"
 import { MOMENT_INFO, type MomentDetail } from "./types.ts"
 
-type Identity = { project?: string; questId?: string; leaderId?: string; silent?: boolean }
+type Identity = { project?: string; questId?: string; leaderId?: string; missed?: boolean }
 type Caption = Identity & {
   node: HTMLElement
-  god?: Pick<GodCaption, "project" | "questId" | "questN" | "title" | "leaderId" | "state" | "text" | "moment">
+  god?: GodCaptionFacts
 }
 let strip: HTMLElement | undefined
 let place: (() => void) | undefined
@@ -54,16 +54,30 @@ const queue = captionQueue<Caption>((rows, header) => {
 
 // A later caption-only transition must not overtake a scene waiting for its card.
 export function queueGodCaption(detail: MomentDetail): MomentDetail {
-  if (!detail.questId || !inGodChat(detail.project) || !captionMoment(detail)) return detail
+  if (detail.captionQueued || detail.sample || (!detail.questId && detail.name !== "level")) return detail
+  const project = detail.project ?? (detail.questId ? questHeard(detail.questId)?.project :
+    detail.leaderId ? leaderHeard(detail.leaderId)?.project : undefined)
+  if (!inGodChat(project) || !captionMoment(detail)) return detail
   return { ...detail, captionQueued: true }
 }
 
 function allowed({ project, questId, leaderId }: Identity) {
   const route = parseRoute(where())
   if (project && (!projectHeard(project) || (route.at === "w" && project !== route.id))) return false
-  if (questId && questHeard(questId)?.project !== project) return false
-  if (leaderId && leaderHeard(leaderId)?.project !== project) return false
+  if (questId !== undefined && (!questId || !project || questHeard(questId)?.project !== project)) return false
+  if (leaderId !== undefined && (!leaderId || !project || leaderHeard(leaderId)?.project !== project)) return false
   return true
+}
+
+// A delayed scene must not fall back to speaking an identity the chat can no longer show.
+export function chatSceneAllowed(detail: MomentDetail) {
+  if (detail.sample) return true
+  const route = parseRoute(where())
+  if (route.at !== "w" || route.view !== "chat") return true
+  if (detail.name === "level" ? !detail.leaderId : !detail.questId) return false
+  const project = detail.project ?? route.id
+  const leaderId = detail.leaderId ?? (detail.questId ? questHeard(detail.questId)?.hero : undefined)
+  return allowed({ project, questId: detail.questId, leaderId })
 }
 
 // A delivery may also arrive as a return highlight, including after a reconnect.
@@ -73,6 +87,7 @@ const deliveries = new Map<string, number>()
 const highlights = new Map<string, number>()
 
 export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElement, d: MomentDetail) => void) {
+  if (!chatSceneAllowed(detail)) return false
   if (detail.captionQueued) return true
   if (prefs().strength === "none") return false
   if (detail.name === "wound" && detail.repairCount) return true
@@ -83,27 +98,32 @@ export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElem
     const q = questId ? questHeard(questId) : undefined
     if (questId && !q) continue
     const primary = questId === detail.questId
-    const leaderId = (primary && detail.leaderId) || q?.hero
+    const leaderId = (primary ? detail.leaderId : undefined) ?? q?.hero
     const leader = leaderId ? leaderHeard(leaderId) : undefined
     const project = (primary ? detail.project : undefined) ?? q?.project ?? leader?.project
-    if (!allowed({ project, questId, leaderId: leader?.id })) continue
+    const chat = inGodChat(project)
+    if (!allowed({ project, questId, leaderId: chat ? leaderId : leader?.id })) continue
     const ended = (primary ? detail.ended : undefined) ?? q?.ended
     if (delivery && questId && ended !== undefined) {
-      if (deliveries.get(questId) === ended) { covered = true; continue }
+      if ((deliveries.get(questId) ?? -Infinity) >= ended) { covered = true; continue }
       deliveries.set(questId, ended)
     }
-    if (!detail.captionOnly && !delivery && q && document.hidden) {
+    if (!delivery && q && ((!detail.captionOnly && document.hidden) || chat)) {
       const last = q.events?.findLast(e => e.what !== "step")
       if (last && (last.what === detail.name || (last.what === "done" && (detail.name === "task" || detail.name === "vein"))
-        || (detail.name === "asks" && (q.state === "asking" || q.state === "push?")))) highlights.set(q.id, last.at)
+        || (detail.name === "asks" && (q.state === "asking" || q.state === "push?")))) {
+        highlights.set(q.id, Math.max(last.at, highlights.get(q.id) ?? -Infinity))
+      }
     }
     const questN = (primary ? detail.questN : undefined) ?? q?.n
     const questTitle = (primary ? detail.questTitle : undefined) ?? q?.title
+    const leaderName = (primary && (leader || !chat) ? detail.leaderName : undefined) ?? leader?.name
+    const report = delivery && questId ? (primary ? detail.report : undefined) ?? !!q?.report : detail.report
     const parts = captionParts({
       ...detail, project, questId, leaderId, questN, questTitle,
-      leaderName: (primary ? detail.leaderName : undefined) ?? leader?.name,
+      leaderName,
       count: delivery && questId ? 1 : detail.count,
-      report: delivery && questId ? (primary ? (detail.report ?? !!q?.report) : (q ? !!q.report : detail.report)) : detail.report,
+      report,
       stateLabel: delivery && ids.size > 1 ? undefined : (primary ? detail.stateLabel : undefined),
       stateExplanation: primary ? detail.stateExplanation : undefined,
       questIds: undefined,
@@ -127,16 +147,19 @@ export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElem
       node.textContent = parts.body
     }
     illustrate?.(node, detail)
-    const god = questId && project ? {
+    const god = !detail.sample && project && (questId || (detail.name === "level" && leader)) ? {
       project, questId, questN, title: questTitle ?? "", leaderId: leader?.id,
+      leaderName, level: detail.level, decision: detail.decision, report,
+      confirmedLive: primary ? detail.impact?.confirmedLive : undefined,
       moment: detail.name, state: parts.heading ?? MOMENT_INFO[detail.name].label, text: parts.text,
     } : undefined
     // Retire superseded return captions still waiting behind another notice;
     // keep mounted/paused active rows and foreground duplicates intact.
-    if (detail.silent && questId) {
-      queue.retain(row => !(row.silent && row.questId === questId && !announced.has(row.node)))
+    const missed = chat ? detail.missed ?? detail.silent : detail.silent
+    if (missed && questId) {
+      queue.retain(row => !(row.missed && row.questId === questId && !announced.has(row.node)))
     }
-    queue.push({ node, project, questId, leaderId: leader?.id, god, silent: detail.silent }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : parts.text))
+    queue.push({ node, project, questId, leaderId: leader?.id, god, missed }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : parts.text))
     covered = true
   }
   return covered
@@ -144,7 +167,7 @@ export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElem
 
 export function captionNews(n: News) {
   const q = questHeard(n.quest)
-  if (!q || q.project !== n.project || highlights.get(q.id) === n.at) return
+  if (!q || q.project !== n.project || (highlights.get(q.id) ?? -Infinity) >= n.at) return
   const event = q.events?.findLast(e => e.at <= n.at && ["done", "taken", "passed", "back"].includes(e.what))
   const what = event?.what
   const name = n.kind === "live" ? "delivered" : n.kind === "you" ? q.state === "stuck" ? "stuck" : "asks"

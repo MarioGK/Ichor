@@ -104,6 +104,7 @@ for (const width of [360, 390, 1440]) {
       await page.keys("my")
       assert.ok(await page.eval("document.activeElement === editor && editor.value === 'keep my draft'"))
       await page.waitFor(playing("stuck"))
+      assert.equal(await page.eval('document.querySelectorAll(".effect-words").length'), 0)
       await page.eval(hidden(true))
       await page.waitFor(idle)
       assert.deepEqual(await page.eval("starts"), ["judge", "stuck"])
@@ -116,7 +117,9 @@ for (const width of [360, 390, 1440]) {
       // Missed deliveries replay individually. Check the bitmap after the last one owns #effect.
       for (const n of [2, 3]) {
         await page.waitFor(`${playing("delivered")} && ${canvas}.parentElement.dataset.questId === "q${n}" &&
-          ${canvas}.parentElement.dataset.still && ${canvas}.parentElement.querySelector("p").textContent.includes("Quest ${n} is delivered")`)
+          ${canvas}.parentElement.dataset.still`)
+        assert.equal(await page.eval('document.querySelectorAll(".effect-words").length'), 0)
+        assert.ok(await page.eval('!!document.querySelector("[data-god-caption]")'))
       }
       const bitmap = await page.eval(`${canvas}.toDataURL()`)
       await Bun.sleep(240)

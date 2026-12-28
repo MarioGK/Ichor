@@ -1,5 +1,5 @@
 /** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
-import { captionMoment } from "./caption-queue.ts"
+import { captionMoment, chatSceneAllowed, queueGodCaption } from "./caption-queue.ts"
 import { readGlide } from "../game/glide.ts"
 import { boardImpact } from "./impact-board.ts"
 import { detailImpact } from "./impact-detail.ts"
@@ -100,7 +100,7 @@ class Stage implements StageView {
     this.light = false
     this.stands = reduced
     this.power = POWER[prefs().strength]
-    this.showWords = reduced || MOMENT_INFO[detail.name].alwaysStatus
+    this.showWords = !detail.captionQueued && (reduced || MOMENT_INFO[detail.name].alwaysStatus)
 
     this.box = document.createElement("div")
     this.box.className = "effect-scene"
@@ -742,7 +742,7 @@ function launch(detail: MomentDetail, place: Place | null, replay = false): bool
 
   if (!visual) {
     // Strength "none": no picture, no canvas, sound still plays if on, and status words still announce if required.
-    if (reduced || MOMENT_INFO[detail.name].alwaysStatus) {
+    if (!detail.captionQueued && (reduced || MOMENT_INFO[detail.name].alwaysStatus)) {
       announceQuiet(wordsFor(detail))
     }
     recordStart(detail, reduced, p.sound)
@@ -830,6 +830,17 @@ function sceneAt(d: MomentDetail, target: Destination): ImpactScene | null {
 }
 
 function present(d: MomentDetail, replay: boolean): boolean {
+  if (!chatSceneAllowed(d)) {
+    if (!replay) finishCurrent(d)
+    return true
+  }
+  // Replay and scenes queued before chat mounted can miss the early handoff.
+  // Mark the individual occurrences too, so a lookup retry cannot enqueue them again.
+  const events = originals.get(d) ?? [d]
+  for (const event of events) {
+    if (!event.captionQueued && queueGodCaption(event).captionQueued) event.captionQueued = true
+  }
+  if (events.some(event => event.captionQueued)) d.captionQueued = true
   if (!POWER[prefs().strength]) return launch(d, null, replay)
   const target = destination(d)
   if (target === null) return false
@@ -1018,6 +1029,7 @@ function presentInbox(detail: MomentDetail) {
 }
 
 function presentCaptionOnly(detail: MomentDetail) {
+  if (detail.captionQueued || !chatSceneAllowed(detail)) return true
   if (detail.project) {
     const route = parseRoute(where())
     if (route.at === "w" && route.id !== detail.project) return true
