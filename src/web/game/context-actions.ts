@@ -11,7 +11,7 @@ import { go, innerOf, where } from "../where.ts"
 import { messageActions } from "./chat/message-actions.ts"
 import { pushToast } from "./kit.tsx"
 import { requestRejection } from "./reject-quest.tsx"
-import { openSearch } from "./search.tsx"
+import { openSearch } from "./search-state.ts"
 
 type Action = { icon: IconName; label: string; run: () => void }
 export type Context = { title: string; actions: Action[] }

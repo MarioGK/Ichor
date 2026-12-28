@@ -26,6 +26,7 @@ import { snippet } from "../../reply.ts"
 import { can, isOwner } from "../../rights.ts"
 import { eta, lookOnly, say, shownQuestions, steps, usual } from "../../status.ts"
 import type { Media, Message, Project, Tavern } from "../../types.ts"
+import { fetchQuestSummary, getQuestSummary } from "../changes/cache-store.ts"
 import { CiteGoneBanner, type CiteOpenRequest, type CiteTarget } from "../cite.tsx"
 import { useKeptText } from "../kept-text.ts"
 import {
@@ -59,7 +60,7 @@ export { GoLiveCard } from "./golive.tsx"
 import { Button, Empty, formatMs, Glyph, pushToast, useClock, useSlowClock } from "./kit.tsx"
 import { questNotes } from "./notes.tsx"
 import { QuestChat, questChatHref } from "./quest-chat.tsx"
-import { useJumpSeq } from "./search.tsx"
+import { useJumpSeq } from "./search-state.ts"
 import { RecentMilestones } from "./quest/journey.tsx"
 import { QuestActiveView } from "./quest/active.tsx"
 import {
@@ -479,8 +480,6 @@ export function QuestPageView({
   )
 }
 
-const questSummaryCache = new Map<string, { files: string[]; count: TaskChangeCount }>()
-
 /** Connected drop-in QuestPage using granular Zustand selectors. */
 export function QuestPage({ project, questId, target, backTo, backLabel, backShort }: {
   project?: Project; questId: string; target?: string; backTo: string; backLabel: string; backShort: string
@@ -521,26 +520,19 @@ export function QuestPage({ project, questId, target, backTo, backLabel, backSho
   const handleAnswer = useCallback((questionId: string, text: string) => (q && !guest ? order("answer", { quest: q.id, question: questionId, text }) : false), [q?.id, guest])
 
   const summaryKey = q && !guest && !q.may ? `${q.id}:${q.state}:${q.commit ?? ""}:${tasks.map(t => t.commit ?? "").join(",")}` : ""
-  const [summaryInfo, setSummaryInfo] = useState<{ files: string[]; count: TaskChangeCount } | undefined>(() => summaryKey ? questSummaryCache.get(summaryKey) : undefined)
+  const [summaryInfo, setSummaryInfo] = useState(() => summaryKey ? getQuestSummary(summaryKey) : undefined)
   const needsFilesForPlace = useMemo(() => !guest && q ? questHasLocalPaths(q, tasks) : false, [guest, q, tasks])
   const hasLikelyChanges = useMemo(() => !guest && !!(q && (q.commit || tasks.some(t => t.commit || t.run?.branch))), [guest, q, tasks])
 
   useEffect(() => {
     if (guest || !q || !summaryKey) { setSummaryInfo(undefined); return }
-    const cached = questSummaryCache.get(summaryKey)
+    const cached = getQuestSummary(summaryKey)
     if (cached) { setSummaryInfo(cached); return }
     if (!needsFilesForPlace && !hasLikelyChanges) { setSummaryInfo(undefined); return }
     const ac = new AbortController()
-    fetch(`/changes/${encodeURIComponent(q.id)}/quest`, { signal: ac.signal, credentials: "same-origin", cache: "no-store" })
-      .then(async res => {
-        if (!res.ok || ac.signal.aborted) return
-        const data = await res.json() as { files?: { path: string }[]; total?: number; added?: number; removed?: number }
-        if (ac.signal.aborted) return
-        const paths = Array.isArray(data.files) ? data.files.map(f => f.path) : []
-        const info = { files: paths, count: { files: typeof data.total === "number" ? data.total : paths.length, added: typeof data.added === "number" ? data.added : 0, removed: typeof data.removed === "number" ? data.removed : 0 } }
-        questSummaryCache.set(summaryKey, info)
-        setSummaryInfo(info)
-      }).catch(() => {})
+    void fetchQuestSummary(q.id, summaryKey, ac.signal).then(info => {
+      if (!ac.signal.aborted && info) setSummaryInfo(info)
+    })
     return () => ac.abort()
   }, [guest, q?.id, summaryKey, needsFilesForPlace, hasLikelyChanges])
 

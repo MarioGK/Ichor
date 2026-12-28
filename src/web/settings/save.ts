@@ -34,9 +34,18 @@ export class Keeper<T> {
   private timer: ReturnType<typeof setTimeout> | undefined
   private forget: ReturnType<typeof setTimeout> | undefined
   private listeners = new Set<() => void>()
-  constructor(value: T, public send: (v: T) => Kept | Promise<Kept>, private readonly ms = { saved: 2_500, others: 6_000, undo: 12_000 }) {
+  constructor(
+    value: T,
+    public send: (v: T) => Kept | Promise<Kept>,
+    private readonly ms = { saved: 2_500, others: 6_000, undo: 12_000 },
+    private readonly onWait?: (value: T | undefined, waiting: boolean) => void,
+    initialWaiting?: { value: T },
+  ) {
     this.has = value
-    this.now = { shown: value, state: "still" }
+    this.now = initialWaiting && !same(initialWaiting.value, value)
+      ? { shown: initialWaiting.value, state: "waiting", why: "Waiting to save." }
+      : { shown: value, state: "still" }
+    if (initialWaiting && same(initialWaiting.value, value)) this.onWait?.(undefined, false)
   }
   watch = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f) } }
   look = () => this.now
@@ -45,6 +54,7 @@ export class Keeper<T> {
   private set(now: Now<T>, still?: number) {
     clearTimeout(this.timer)
     this.now = now
+    this.onWait?.(now.state === "waiting" ? now.shown : undefined, now.state === "waiting")
     if (still) this.timer = setTimeout(() => { this.now = { ...this.now, state: "still", why: undefined }; this.tell() }, still)
     this.tell()
   }
@@ -121,6 +131,52 @@ export class Keeper<T> {
   back() { if (!this.disposed && this.now.state === "waiting") void this.keep(this.now.shown) }
 }
 
+const WAIT_PREFIX = "ichor.setting.wait:"
+const waitStorageKey = (account: string, key: string) => WAIT_PREFIX + JSON.stringify([account, key])
+
+function readWaitingValue<T>(account: string, key: string): { value: T } | undefined {
+  if (!account) return undefined
+  try {
+    if (typeof localStorage === "undefined") return undefined
+    const raw = localStorage.getItem(waitStorageKey(account, key))
+    if (!raw) return undefined
+    const parsed = JSON.parse(raw) as { value?: T }
+    if (!parsed || typeof parsed !== "object" || !("value" in parsed)) return undefined
+    return { value: parsed.value as T }
+  } catch {
+    return undefined
+  }
+}
+
+function writeWaitingValue<T>(account: string, key: string, value: T | undefined, waiting: boolean) {
+  if (!account) return
+  try {
+    if (typeof localStorage === "undefined") return
+    const sk = waitStorageKey(account, key)
+    if (waiting && value !== undefined) localStorage.setItem(sk, JSON.stringify({ value }))
+    else localStorage.removeItem(sk)
+  } catch {}
+}
+
+function clearStoredWaitingExcept(account?: string) {
+  try {
+    if (typeof localStorage === "undefined") return
+    const drop: string[] = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (!k || !k.startsWith(WAIT_PREFIX)) continue
+      try {
+        const parsed = JSON.parse(k.slice(WAIT_PREFIX.length)) as unknown
+        const owner = Array.isArray(parsed) && typeof parsed[0] === "string" ? parsed[0] : ""
+        if (account === undefined || !account || owner !== account) drop.push(k)
+      } catch {
+        drop.push(k)
+      }
+    }
+    for (const k of drop) localStorage.removeItem(k)
+  } catch {}
+}
+
 type KeeperEntry = { account: string; keeper: Keeper<any> }
 const keepers = new Map<string, KeeperEntry>()
 // The list shows values too, also those that only this device keeps.
@@ -128,6 +184,7 @@ let kept = 0
 const lists = new Set<() => void>()
 export const useKept = () => useSyncExternalStore(f => { lists.add(f); return () => { lists.delete(f) } }, () => kept, () => kept)
 function clearKeepersExcept(account?: string) {
+  clearStoredWaitingExcept(account)
   for (const [id, entry] of keepers) {
     if (account !== undefined && entry.account === account) continue
     entry.keeper.dispose()
@@ -155,7 +212,17 @@ export function useKeeper<T>(key: string, value: T, send: (v: T) => Kept | Promi
   const account = useMe()?.id ?? ""
   const scopedKey = `${account}\0${key}`
   let entry = keepers.get(scopedKey)
-  if (!entry) keepers.set(scopedKey, entry = { account, keeper: new Keeper(value, send) })
+  if (!entry) {
+    const saved = readWaitingValue<T>(account, key)
+    const keeper = new Keeper(
+      value,
+      send,
+      undefined,
+      (v, isWaiting) => writeWaitingValue(account, key, v, isWaiting),
+      saved,
+    )
+    keepers.set(scopedKey, entry = { account, keeper })
+  }
   const k = entry.keeper as Keeper<T>
   k.send = send
   k.follows = follows

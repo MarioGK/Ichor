@@ -1,4 +1,5 @@
 /** Agents of a quest: start one, look at it, write to it, stop it. */
+import { launchedBuilder, pendingTurnEvidence, type TurnSource } from "./repair-turns.ts"
 import { voiceDeliveryFor } from "../voice-delivery.ts"
 import { firstMessage } from "../agent-search.ts"
 import { tellShape } from "../shapes.ts"
@@ -59,6 +60,7 @@ export const looks = new Map<string, LookEntry>()
 export const pauseTiming = { ms: QUIET_MS, lookMs: LOOK_MS, lostMs: LOST_MS }
 export type Seen = t3.Look & { lost?: boolean }
 export type WaitAnswer = {
+  source?: TurnSource
   /** A replan or review follow-up cannot use the previous turn, even after the quiet time. */
   requireFresh?: boolean
   /** Whether `text` holds the asked answer for this role. */
@@ -221,7 +223,7 @@ export async function patientAnswer(r: KeptRun, opts: WaitAnswer): Promise<Seen>
     }, opts.flashReview ? {
       guardAsk: "judge",
       guard: current => (count === undefined || current === count) && (opts.correctionGuard?.() ?? true),
-    } : opts.correctionGuard ? { guard: opts.correctionGuard } : undefined)
+    } : opts.correctionGuard ? { guard: opts.correctionGuard } : opts.source ? { source: opts.source } : undefined)
     return busy(look)
   } catch (e) {
     const image = opts.flashReview && imageError(r, e)
@@ -277,6 +279,8 @@ export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, 
       seen: before.state === "asks" ? undefined : (before.text ? hash(before.text) : undefined),
       seenCount: before.runCount,
     }
+    const record = opts?.source && pendingTurnEvidence(opts.source, r, before)
+    let received: [t3.SentMessage, t3.ThreadShown] | undefined
     try {
       const validate = typeof payload === "string" ? undefined : payload.validate
       const guarded = !validate ? opts : { ...opts, guard: async (count?: number) => {
@@ -293,13 +297,15 @@ export function tellRun(r: Run, text: () => Promise<TellPayload> | TellPayload, 
             !await guarded?.guard?.(info.thread.runCount) || !(await t3.unsettle(r)).ok)
           throw new t3.SendCancelled()
       }
-      await t3.send(r, body, guarded, sound)
+      await t3.send(r, body, record ? { ...guarded, onSent: (message, prior) => { received = [message, prior] } } : guarded, sound)
     } catch (e) {
       if (e instanceof t3.SoundDeliveryUnknown) uncertainTurns.set(e, receipt(stamp, [tellShape(body)]))
       throw e
     }
     looks.delete(r.thread)
-    keep({ ...stamp, started: Date.now(), ...(went?.length && { went: [...went] }) })
+    const next = { ...stamp, started: Date.now(), ...(went?.length && { went: [...went] }) }
+    if (next.repairTurns) next.repairTurns = received && record?.(next, ...received)
+    keep(next)
     return true
   }
   const next = (sending.get(r.thread) ?? Promise.resolve()).catch(() => {}).then(() =>
@@ -568,7 +574,8 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
     }, allowed)
     try {
       if (!(submission ? submission.guard() : allowed())) return { wait: "Model availability changed. Choosing again." }
-      const starting = t3.start(s, p, { questId: quest, repo: x.task?.repo, title: x.title, base, branch, model: runModel, message: body, sound: soundOpt,
+      let launch: t3.SentMessage | undefined
+      const starting = t3.start(s, p, { onLaunch: message => { launch = message }, questId: quest, repo: x.task?.repo, title: x.title, base, branch, model: runModel, message: body, sound: soundOpt,
         guard: x.reviewGuard,
         ...(submission && { guard: submission.guard, beforeSubmit: async () => {
           await submission.beforeSubmit()
@@ -579,12 +586,13 @@ async function launch(p: Project, tier: Tier, quest: string | undefined, x: Star
       // A pre-existing match on the replacement branch belongs to someone else.
       if (x.task?.collisionRetry && !submission?.submitted()) return checking(s.id)
       if (submission && !submission.valid()) return checking(s.id)
-      const run: Run = { ...r, ...metadata() }
+      const run = { ...r, ...metadata() }
       if (get("project", p.id)?.archived) {
         await halt(run)
         return { wait: "This workspace is archived." }
       }
-      return run
+      return initial && x.task && submission?.submitted() && launch && s.rented
+        ? launchedBuilder(initial, x.task, run, submission.token, launch) : run
     } catch (e) {
       if (x.task && get("task", x.task.id)?.quest !== quest) return { wait: "The task changed." }
       if (missing()) return changed
