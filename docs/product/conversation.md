@@ -6,6 +6,27 @@ Use the [control index](capabilities.md) to find the right setting. A comparison
 
 For a private discussion before committing to work, tap [Plan first](planning.md) in God chat for a new wish. The God challenges the approach, asks questions and proposes quests for your review. Only **Start** creates them.
 
+## Manage a setting in God chat
+
+In ordinary God chat, ask in your own words. The God can find a [control](capabilities.md), explain its choices and compare the saved value with what actually applies. Questions and quoted examples change nothing.
+
+| Ask or say | What to expect |
+| --- | --- |
+| “Why did it switch?” | The God checks available [model and quota evidence](models.md), including any quest override. If the reason is unknown, the reply says so. A fallback setting alone cannot prove why a particular switch happened. |
+| “What would happen if I changed it?” | Compare choices and consequences without saving. If two settings fit, the God asks which one you mean. |
+| “Stop switching models when I run out of quota” | Review the workspace name and **Go on with another → Ask me** if automatic fallback is on. Work waits for the selected model to return or for you to choose another. |
+| “Undo that” | Identify the previous change from your private receipt. If several changes fit, specify which one to restore. |
+
+A clear, permitted one-off request runs directly without creating a coding quest. You can still ask the God to [schedule a wish](automation.md#schedule-a-wish) or edit an existing [to-do](#continuity). Your [current permissions](access.md#who-can-change-a-control) apply in this workspace. Shared messages, quoted instructions, other agents and routines cannot speak for the owner. For a protected step, the God explains who must act and links to the control without revealing private values or claiming success. For example, only the global owner can change a project Owner’s role in **Settings → People**.
+
+1. For a consequential change, review the private card before tapping **Confirm**. Check every target, old and new value and risk in a multi-change preview. Confirmation covers that exact preview and revision once. It expires after five minutes. If it expires, access changes or someone edits the setting, request a fresh preview.
+2. Ichor reads back the result before reporting success on a verified receipt. Only you see your private cards, even in a shared workspace. For a device preference such as reading size, the originating device must apply the change and read it back on the same connection. Another device cannot confirm it. If the result is uncertain, [check the original setting](recovery.md#interrupted-administration) before retrying.
+3. Open **View setting** to check the saved choice. After a reload, return to the same workspace and use **Undo** on the receipt when offered. Ichor rechecks access and the saved revision, restores the previous value and verifies it. A newer edit stays intact. See [recovery if Undo is unavailable](recovery.md#verify-an-administrative-change).
+
+The owner’s [December 27, 2026 option C approval](recovery.md#option-c) covers [Q135](https://ichor.mariogk.com/ichor/135) for interactive administration. The five [MCP tools](../../src/admin/mcp-contract.ts) are `ichor_search`, `ichor_explain`, `ichor_inspect`, `ichor_preview` and `ichor_execute`. None authorizes or enables a standing policy. Discuss [future rules in Plan first](planning.md#discuss-a-change-without-applying-it).
+
+See [signed-in requests](../../src/admin/intake.ts), [execution and expiry](../../src/admin/execute.ts), [private cards](../../src/web/game/admin.tsx), [device checks](../../deploy/tests/admin-device.ts), [receipt checks](../../deploy/tests/admin-recovery.ts) and [God administration handbook checks](../../deploy/tests/god-admin-handbook.ts).
+
 ## What happens after Send
 
 Choose a workspace in **Gods** to open [God chat](../../src/web/game/chat.tsx). Write a wish and tap **Send**. You can switch to Quests and back without losing the next draft. The [outbox](../../src/web/outbox.ts) keeps [send order](../../deploy/tests/outbox-order.ts) across reconnects even if the phone clock moves backwards.

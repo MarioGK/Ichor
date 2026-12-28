@@ -1,0 +1,52 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import { checkApproval } from "../capability-docs.ts"
+
+const read = (path: string) => readFileSync(resolve(import.meta.dir, "../../docs/product", path), "utf8")
+checkApproval(read("recovery.md"))
+assert.ok(read("recovery.md").includes('<a id="option-c"></a>'))
+
+function section(page: string, title: string, links: string[]) {
+  const parts = read(page).split("\n## " + title + "\n")
+  assert.equal(parts.length, 2, `${page} needs one section on ${title}`)
+  const body = parts[1]!.split("\n## ")[0]!
+  assert.match(body, /December 27, 2026 option C approval\]\(recovery.md#option-c\).*\[Q135\]\(https:\/\/ichor.mariogk.com\/ichor\/135\)/)
+  for (const link of ["capabilities.md", "access.md#who-can-change-a-control", "models.md",
+    "recovery.md#verify-an-administrative-change", "../../src/admin/intake.ts", "../../src/admin/mcp-contract.ts",
+    "../../deploy/tests/god-admin-handbook.ts", ...links]) {
+    assert.ok(body.includes(`](${link})`), `${page} needs a link to ${link}`)
+    assert.ok(read(link.split("#")[0]!).trim(), `Empty file at ${link}`)
+  }
+  return body
+}
+
+const chat = section("conversation.md", "Manage a setting in God chat", [
+  "automation.md#schedule-a-wish", "planning.md#discuss-a-change-without-applying-it",
+  "../../src/admin/execute.ts", "../../src/web/game/admin.tsx",
+  "../../deploy/tests/admin-device.ts", "../../deploy/tests/admin-recovery.ts",
+])
+assert.deepEqual(chat.match(/ichor_\w+/g)?.sort(),
+  ["ichor_execute", "ichor_explain", "ichor_inspect", "ichor_preview", "ichor_search"])
+assert.match(chat, /Questions and quoted examples change nothing/)
+assert.match(chat, /Why did it switch\?.*evidence.*unknown/)
+assert.match(chat, /What would happen if I changed it\?.*without saving.*asks which/)
+assert.match(chat, /Stop switching models when I run out of quota.*Go on with another → Ask me/)
+assert.match(chat, /one-off request.*without creating a coding quest.*schedule a wish.*edit an existing .*to-do/)
+assert.match(chat, /protected step.*who must act.*control.*without revealing private values/)
+assert.match(chat, /every target.*risk.*exact preview and revision once.*expires after five minutes.*fresh preview/)
+assert.match(chat, /reads back the result.*verified receipt.*Only you see your private cards.*originating device.*read it back.*same connection/)
+assert.match(chat, /Undo that.*private receipt/)
+assert.match(chat, /View setting.*reload.*Undo.*rechecks access.*revision.*verifies.*newer edit stays intact/)
+assert.match(chat, /None authorizes or enables a standing policy/)
+
+const plan = section("planning.md", "Discuss a change without applying it", [
+  "automation.md", "conversation.md#manage-a-setting-in-god-chat",
+  "../../src/god/brainstorm-turn.ts", "../../deploy/tests/brainstorm-god.ts",
+])
+assert.match(plan, /Plan first.*read-only.*quoted example.*changes no setting.*Start.*cannot confirm/)
+assert.match(plan, /one-off change.*ordinary God chat.*send the request yourself/)
+assert.match(plan, /policy proposal.*No standing policy is enabled by default.*Neither the .*chat tools.*can authorize one/)
+assert.match(plan, /separate owner authorization.*workspace.*budget and duration/)
+assert.match(plan, /no approval for spending, key operations, sign-in changes, deletion of owner data or bypassing release gates/)
+console.log("Checked Q135 chat, private confirmation and recovery, read-only planning and option C limits.")
