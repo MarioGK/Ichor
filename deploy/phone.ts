@@ -1687,8 +1687,10 @@ async function runRoutedMatrix(opts: {
   const allowedRoutes = routes.filter(r => canSee(r.name, false, member) && (!only || r.name === only))
   for (const def of allowedRoutes) {
     const hash = hashForRoute(def, server.seeded)
-    if (page.engine === "webkit" && await page.eval('Object.hasOwn(visualViewport, "height")')) {
-      // Retire the visual viewport simulation before auditing another route.
+    // The folder editor also exercises a visual-only keyboard. WPE can retain
+    // its scroll offsets after the simulated height property has been removed.
+    if (page.engine === "webkit" && ((def.name === "schedules" && checkKeyboard) ||
+        await page.eval('Object.hasOwn(visualViewport, "height")'))) {
       const href = new URL("/", server.url)
       href.searchParams.set("phone-route", def.name)
       href.hash = hash
@@ -2203,20 +2205,22 @@ export async function runPhoneCheck(opts: PhoneRunOptions = {}): Promise<PhoneRu
     const webkitTasks = async (): Promise<{ faults: PhoneFault[]; checked: number }> => {
       if (!wk) return { faults: [], checked: 0 }
       const workerA = async () => {
-        const wMuch = await wk.newPage()
-        try {
-          const a = await runRoutedMatrix({
-            page: wMuch, server: much, role: "owner", datasetLabel: "much", serverChecks,
-            width: 360, height: 640, theme: "dark", safeArea: false, openDetails: true, checkKeyboard: true,
-          })
-          const b = await runRoutedMatrix({
-            page: wMuch, server: much, role: "owner", datasetLabel: "much", serverChecks,
-            width: 390, height: 664, theme: "light", safeArea: false, openDetails: true, checkKeyboard: false,
-          })
-          return { faults: [...a.faults, ...b.faults], checked: a.checked + b.checked }
-        } finally {
-          await wMuch.close()
+        // Each size starts with its own viewport and storage, as in Chromium.
+        // A failed edit must still fail its pass without restoring a draft in the next.
+        const audit = async (width: number, height: number, theme: "dark" | "light", checkKeyboard: boolean) => {
+          const page = await wk.newPage({ active: true })
+          try {
+            return await runRoutedMatrix({
+              page, server: much, role: "owner", datasetLabel: "much", serverChecks,
+              width, height, theme, safeArea: false, openDetails: true, checkKeyboard,
+            })
+          } finally {
+            await page.close()
+          }
         }
+        const a = await audit(360, 640, "dark", true)
+        const b = await audit(390, 664, "light", false)
+        return { faults: [...a.faults, ...b.faults], checked: a.checked + b.checked }
       }
       const workerB = async () => {
         const wLittle = await wk.newPage()

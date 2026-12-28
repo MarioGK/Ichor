@@ -56,17 +56,19 @@ const played = (page: Page) => page.eval<{ name: string; questId?: string }[]>(`
 /** Waits until it plays, then until it is over, and says how long it was seen. */
 async function plays(page: Page, name: string, questId: string) {
   const before = Date.now()
-  await page.waitFor(`document.querySelector('#effect[data-name="${name}"]')`, { label: `${name} of ${questId}`, timeout: 15_000 })
+  await page.waitFor(`!!document.querySelector('#effect[data-name="${name}"][data-quest-id="${questId}"]')`, { label: `${name} of ${questId}`, timeout: 15_000 })
   const at = Date.now()
   await page.waitFor(`!document.querySelector('#effect[data-name="${name}"]')`, { label: `the end of ${name}`, timeout: 20_000 })
   need((await played(page)).some(p => p.name === name && p.questId === questId), `${name} plays for another quest.`)
-  return { waited: at - before, seen: Date.now() - at }
+  const seen = Date.now() - at
+  console.log(`${questId} ${name} after ${at - before} ms, visible for ${seen} ms`)
+  return { waited: at - before, seen }
 }
 
 try {
   await withPage({ chromeBin }, async page => {
     const wait = page.waitFor.bind(page)
-    page.waitFor = (x, o) => wait(x, { timeout: 40_000, interval: 25, ...o })
+    page.waitFor = (x, o) => wait(x, { interval: 25, ...o })
     // Start with the wins below the fold, even on the compact board.
     await page.cdp("Emulation.setFocusEmulationEnabled", { enabled: true })
     await page.setViewport({ width: 390, height: 640, scale: 1, mobile: true, touch: true })
@@ -223,11 +225,16 @@ try {
     same((await played(page)).slice(n).map(p => p.name).join(), "judge,live", "What plays when it goes live")
 
     await page.eval('location.hash = "w/Harbor/chat"')
-    await page.waitFor(`!!document.querySelector('.gchat [data-quest="q20"]')`, { label: "Harbor quest in chat" })
+    // Allow the chat header to subscribe and the new route to finish its opening glide.
+    await page.waitFor(`document.querySelector('.gchat-qrow[data-quest="q20"][data-state="pushing"]')?.offsetWidth &&
+      document.querySelector(".gchat .write textarea")?.offsetWidth`, { label: "Harbor quest in chat" })
+    await page.waitFor(`!document.querySelector(".gchat").getAnimations().some(a => a.playState === "running")`,
+      { label: "Harbor chat glide finished" })
     live.change("quest", "q20", { state: "delivered", ended: now + 4 })
     const notice = `document.querySelector('[data-effect-caption][data-quest="q20"][data-moment="delivered"]')`
-    await page.waitFor(`${notice}?.querySelector("[data-effect-state]") && document.querySelector('canvas[data-reaction-kind="delivery"]')`,
-      { label: "repository delivery in chat" })
+    await page.waitFor(`document.querySelector('[data-quest="q20"][data-reaction="delivery"]') &&
+      ${notice}?.querySelector("[data-god-caption-toggle]") && document.querySelector('canvas[data-reaction-kind="delivery"]')?.width`,
+      { label: "repository delivery reaction and caption on Quest 20" })
     same(await page.eval(`${notice}.querySelector("[data-effect-state]").textContent`), "Delivered", "Delivery in chat")
     need(await page.eval(`${notice}.querySelector("[data-god-caption-toggle]").ariaLabel.includes("Quest 20") && !document.querySelector("[data-impact]")`),
       "Repository delivery must name Quest 20 without a Live scene.")
