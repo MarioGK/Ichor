@@ -116,6 +116,7 @@ type DomReport = {
   hasMark: boolean
   markText: string | null
   markVisible: boolean
+  clockReplay: string | null
   hasRevision: boolean
   revisionText: string | null
   revisionBound: string | null
@@ -948,7 +949,9 @@ async function measureDom(page: PageHandle): Promise<DomReport> {
     const longer = line ? line.querySelector(".eta-line-longer") : null
     const mark = line ? line.querySelector(".eta-line-mark") : null
     const longerSpan = longer ? [...longer.querySelectorAll("span")].find(s => !s.classList.contains("eta-line-mark")) : null
-    const revision = line ? line.querySelector(".eta-line-revision") : null
+    // Watch history shares the class but compares clock times, not visible bounds.
+    const clockReplay = line?.querySelector(".eta-line-revision[data-delta]")
+    const revision = line?.querySelector(".eta-line-revision:not([data-delta])")
     const revisionSpan = revision ? [...revision.querySelectorAll("span")].find(s => !s.classList.contains("eta-line-mark")) : null
     const revisionMark = revision ? revision.querySelector(".eta-line-mark") : null
 
@@ -968,6 +971,7 @@ async function measureDom(page: PageHandle): Promise<DomReport> {
     checkClip("eta-line-step", step)
     checkClip("eta-line-longer", longer)
     checkClip("eta-line-mark", mark)
+    checkClip("eta-line-clock", clockReplay)
     checkClip("eta-line-revision", revision)
     checkClip("eta-line-revision-mark", revisionMark)
 
@@ -1006,6 +1010,7 @@ async function measureDom(page: PageHandle): Promise<DomReport> {
       hasMark: Boolean(mark),
       markText: mark ? (mark.textContent ?? "").trim() : null,
       markVisible,
+      clockReplay: clockReplay?.textContent?.trim() ?? null,
       hasRevision: Boolean(revision),
       revisionText: revision ? (revisionSpan ? (revisionSpan.textContent ?? "").trim() : (revision.textContent ?? "").trim()) : null,
       revisionBound: revision ? revision.getAttribute("data-bound") : null,
@@ -1048,6 +1053,7 @@ function printObservation(
     `etaLine=${dom.hasEtaLine ? fmtRect(dom.etaRect) : "absent"}`,
     `main=${JSON.stringify(dom.mainText)}`,
     `step=${JSON.stringify(dom.stepText)}`,
+    `clockReplay=${JSON.stringify(dom.clockReplay)}`,
     `longer=${JSON.stringify(dom.longerText)}`,
     `mark=${dom.hasMark ? (dom.markVisible ? JSON.stringify(dom.markText) : "hidden") : "absent"}@${fmtRect(dom.markRect)}`,
   ]
@@ -1104,13 +1110,18 @@ function assertLayout(tag: string, vp: ViewportSpec, dom: DomReport) {
     !dom.scrollContainerOverflow,
     `${tag}: .gq-scroll horizontal overflow (${dom.scrollContainerScrollWidth}px > ${dom.scrollContainerWidth}px)`,
   )
+  if (dom.clockReplay !== null) {
+    assert.match(dom.clockReplay, /^Was (?!about |at most ).+, now (?!about |at most ).+ \([+−]?\d+ min\)(?: because .+)?\.$/,
+      `${tag}: expected a clock-time replay`)
+    assert.equal(dom.hasRevision, false, `${tag}: duplicate clock and visible comparisons`)
+  }
   assert.deepEqual(dom.clippedParts, [], `${tag}: clipped or out-of-viewport ETA element(s): ${dom.clippedParts.join(", ")}`)
 }
 
 function assertExactEtaDom(tag: string, expected: QuestEta, dom: DomReport) {
   assert.equal(dom.hasEtaLine, true, `${tag}: expected .eta-line to render`)
   assert.equal(dom.ariaLive, null, `${tag}: .eta-line must not set aria-live`)
-  assert.equal(dom.hasRevision, false, `${tag}: first visible display must not render .eta-line-revision`)
+  assert.equal(dom.hasRevision, false, `${tag}: first visible display must not compare visible estimates`)
   assert.equal(dom.dataRevised, null, `${tag}: first visible display must not set data-revised`)
   assert.equal(dom.revisionText, null, `${tag}: first visible display must not render revision text`)
   assert.equal(dom.dataKnown, expected.known ? "true" : "false", `${tag}: data-known mismatch`)
@@ -1161,7 +1172,7 @@ function assertReplayBaseline(tag: string, expected: QuestEta | undefined, dom: 
 }
 
 function assertNoRevision(tag: string, expected: QuestEta, dom: DomReport) {
-  assert.equal(dom.hasRevision, false, `${tag}: must not render .eta-line-revision`)
+  assert.equal(dom.hasRevision, false, `${tag}: must not compare visible estimates`)
   assert.equal(dom.dataRevised, null, `${tag}: must not set data-revised`)
   assert.equal(dom.revisionText, null, `${tag}: unexpected revision text "${dom.revisionText}"`)
   assert.equal(dom.revisionBound, null, `${tag}: unexpected revision bound`)
@@ -1338,7 +1349,7 @@ async function settleReplay(page: PageHandle, wantRevision: boolean) {
   }
   const end = Date.now() + 2_500
   while (Date.now() < end) {
-    const has = await page.eval<boolean>("Boolean(document.querySelector('.eta-line-revision'))").catch(() => false)
+    const has = await page.eval<boolean>("Boolean(document.querySelector('.eta-line-revision:not([data-delta])'))").catch(() => false)
     if (has) return
     await Bun.sleep(50)
   }
