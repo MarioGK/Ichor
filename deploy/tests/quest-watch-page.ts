@@ -653,8 +653,9 @@ async function runMemberSuite() {
       await page.waitFor(`!!document.querySelector('.gq-watch-btn')`, { label: "member sees Watch toggle" })
       assert.equal(await page.eval<boolean>(`!!document.querySelector('.gq-deadline')`), false, "member must not see deadline UI")
       await clickSelector(page, ".gq-watch-btn", "member watch toggle")
-      await page.waitFor(`document.querySelector('.gq-watch-btn')?.getAttribute('aria-pressed') === 'true'`, {
-        label: "member can watch another requester's quest",
+      // Tap feedback briefly scales the button even after the watch reply arrives.
+      await page.waitFor(`document.querySelector('.gq-watch-btn[aria-pressed="true"]')?.getAnimations().length === 0`, {
+        label: "member can watch another requester's quest and tap feedback has finished",
       })
       await checkLayout(page, "member-390", true)
     })
