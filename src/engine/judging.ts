@@ -11,6 +11,7 @@ import { isFlash } from "../model-sets.ts"
 import { formatProofsList } from "../proof-evidence.ts"
 import { limitHit } from "../models.ts"
 import { angelRoom, pictures } from "../proof.ts"
+import { promiseRanges } from "../promise-verdict.ts"
 import * as prompts from "../prompts.ts"
 import { collectQuestProofs, formatProofs, mergeQuestProofs } from "../proving.ts"
 import { get, save } from "../store.ts"
@@ -36,13 +37,13 @@ import { flashStop } from "./flash-recovery.ts"
 import { flashEvidence, flashFindings, flashObservation } from "./flash-verdict.ts"
 import { repair } from "./repair.ts"
 
-export function readAsked(raw: unknown, knownIds: Set<string>): Quest["asked"] {
+export function readAsked(raw: unknown, knownIds: Set<string>, wishes: ReturnType<typeof prompts.wishesOf> = []): Quest["asked"] {
   if (!Array.isArray(raw)) return undefined
   const out: NonNullable<Quest["asked"]> = []
   for (let i = 0; i < Math.min(raw.length, FINDINGS_MAX); i++) {
     const item = raw[i]
     if (!item || typeof item !== "object" || Array.isArray(item)) continue
-    const rec = item as { of?: unknown; what?: unknown; there?: unknown; saw?: unknown; proof?: unknown; proofs?: unknown }
+    const rec = item as { of?: unknown; what?: unknown; there?: unknown; saw?: unknown; proof?: unknown; proofs?: unknown; promises?: unknown }
     const ofN = typeof rec.of === "number" && Number.isInteger(rec.of) && rec.of > 0 ? rec.of : i + 1
     const what = clean(rec.what, 500)
     const saw = clean(rec.saw, 1_000)
@@ -54,7 +55,13 @@ export function readAsked(raw: unknown, knownIds: Set<string>): Quest["asked"] {
         .map(x => x.trim())
         .filter(id => knownIds.has(id)),
     )]
-    out.push({ of: ofN, what, there: rec.there === true, saw, proofs: ids })
+    const source = wishes.find(w => w.n === rec.of)
+    const entry = { of: ofN, what, there: rec.there === true, saw, proofs: ids }
+    if (source && rec.promises !== undefined) {
+      const unique = raw.slice(0, FINDINGS_MAX).filter(row => row?.of === ofN).length === 1
+      const links = unique && typeof rec.there === "boolean" ? rec.promises : []
+      out.push({ ...entry, promises: promiseRanges(source.text, links, knownIds) })
+    } else out.push(entry)
   }
   return out.length ? out : undefined
 }
@@ -325,12 +332,13 @@ printf '@diff-end\\n'`, { COMMIT: cur.commit! })
     applied = applyFindings(now.findings, rawFindings, now.round, gone, true)
   }
   const hasLater = applied.hasLaterGiven || applied.findings.some(f => f.weight === "later" && f.open)
-  const asked = readAsked(a.asked, new Set((now.proofs ?? []).map(pr => pr.id)))
+  const wishes = prompts.wishesOf(now)
+  const asked = readAsked(a.asked, new Set((now.proofs ?? []).map(pr => pr.id)), wishes)
   if (!applied.musts.length) {
     const observed = flash ? flashObservation : Boolean
     if (!evidence.some(observed) && !asked?.some(x => observed(x.saw))) return unusable(now, "judge", r, l, "The Angel gave no verdict with proof")
     // Flash can provide useful proof in evidence without filling out every optional field.
-    if (!flash && hasLater && !askedUsable(a.asked, prompts.wishesOf(now))) return unusable(now, "judge", r, l, "The Angel gave no usable check of what was asked")
+    if (!flash && hasLater && !askedUsable(a.asked, wishes)) return unusable(now, "judge", r, l, "The Angel gave no usable check of what was asked")
   }
   const judge = over(r, l.link)
   const guilty = [...riderFaults(applied.musts.map(m => m.text), now.turn?.with ?? []).keys()]
