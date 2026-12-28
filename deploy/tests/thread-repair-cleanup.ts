@@ -220,7 +220,7 @@ for (const [reply, expected] of [
   [retryFolder(target.worktreePath + "-other"), 1], [{ ...fetchRace, lost: true }, 2],
 ] as const) {
   folderReply = reply
-  const count = folders.length
+  const count: number = folders.length
   stop = watchCleanup([get("quest", racing.id)!], dispatchEnd)
   await until(() => folders.length > count, "Missing repair folder check")
   await Bun.sleep(50)
