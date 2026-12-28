@@ -22,6 +22,7 @@ try {
     ` })
     const watchMenu = async () => page.eval(`(() => {
       // The animated rim lives in a separate paint layer and can finish between CDP calls.
+      // Both phases start synchronously, so the observer has recorded them by the open and close checks.
       const seen = { enter: [], exit: [] }
       let bounds
       const observer = new MutationObserver(records => {
@@ -70,7 +71,6 @@ try {
     await watchMenu()
     await right(".mn-row")
     assert.ok((await items()).includes("Quest board"))
-    await page.waitFor(`window.__menuMotion.count('enter') > 0`, { timeout: 500, label: "context-menu entrance animation started on popup" })
     assert.equal(await page.eval("window.__menuMotion.count('enter')"), 1, "one entrance animation on the popup")
     await page.press("End")
     await page.press("Home")
@@ -79,7 +79,6 @@ try {
     await page.press("Escape")
     await closed()
     await noStaleDialog()
-    await page.waitFor("window.__menuMotion.count('exit') > 0", { timeout: 500, label: "distinct exit animation observed after logical close" })
     await page.eval("window.__menuMotion.stop()")
     assert.equal(await page.eval("window.__menuMotion.count('exit')"), 1, "one distinct exit after immediate logical close")
     await noRunningMotion()
