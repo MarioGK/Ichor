@@ -170,6 +170,7 @@ let nextRafId = 1
 let reducedMock = false
 
 const prevGlobals = {
+  Element: (globalThis as Record<string, unknown>).Element,
   document: (globalThis as Record<string, unknown>).document,
   window: (globalThis as Record<string, unknown>).window,
   innerWidth: (globalThis as Record<string, unknown>).innerWidth,
@@ -181,6 +182,7 @@ const prevGlobals = {
 }
 
 Object.assign(globalThis, {
+  Element: FakeElement,
   innerWidth: 390,
   innerHeight: 844,
   devicePixelRatio: 2,
