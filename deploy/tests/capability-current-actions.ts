@@ -1,7 +1,11 @@
 import assert from "node:assert/strict"
-import { capabilityFixture } from "../capability-fixture.ts"
+import { existsSync } from "node:fs"
 import type { PlanDraft } from "../../src/plan-draft.ts"
 
+// The before checkout receives this test alone. Check coverage before loading the server fixture.
+assert.ok(existsSync(new URL("../../src/capabilities/registry.ts", import.meta.url)),
+  "Private plan review, Start and quest deadlines must have a capability registry.")
+const { capabilityFixture } = await import("../capability-fixture.ts")
 const { store, sessions, owner, member, manager, project, quest, context, inspect } = await capabilityFixture()
 const { privateTable } = await import("../../src/private-store.ts")
 const { registry, exclusions, sourceKey, buildRegistry } = await import("../../src/capabilities/registry.ts")
