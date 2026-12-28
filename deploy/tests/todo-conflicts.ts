@@ -63,7 +63,7 @@ let code = 0
 try {
   const god = await import("../../src/god.ts")
   const store = await import("../../src/store.ts")
-  const todos = await import("../../src/todos.ts")
+  const todos = await import("../legacy-todos.ts")
   const { setHabit } = await import("../../src/habits.ts")
   type Project = import("../../src/types.ts").Project
   type Todo = import("../../src/types.ts").Todo
