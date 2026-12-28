@@ -16,6 +16,10 @@ Run `bun install` and `bun run dev` for local development. Open `http://127.0.0.
 | Programmatic inspection | Authenticated `/api/state`, `/api/history`, `/api/events` and individual quest, message and media endpoints. Keep responses private. |
 | Actions | Read `bun deploy/ichor.ts help` first. Sending a wish, answering, changing a plan and approving a push affect real work. |
 
+## Measure creation to deployment
+
+Run `bun deploy/trial.ts "wish to live benchmark with production scheduler"` or `bun deploy/trial.ts "large quest benchmark with practical plan and mixed models"`. Compare the median `creationToLiveMs` across repeated runs on each revision. The [two-builder](../../deploy/trials/wish-to-live.ts) and [mixed-model](../../deploy/trials/large-wish-to-live.ts) trials start that clock at quest creation, include queue time, proof, Angel review and push, and stop after the release and page checks. They use local Git and simulated agents and deployment. For production, compare matching workloads with a verified live receipt for the released commit. Keep approval waits in elapsed time.
+
 ## Audit first estimates against delivery logs
 
 `bun run eta --audit` compares each quest’s first evidenced estimate with finish from the pinned, sanitized historical snapshot. `bun run eta --audit --json` returns the same report as JSON, and `--file PATH` reads the pinned manifest or a byte-identical copy of the pinned snapshot. The command is offline and never uses network credentials. [The audit command](../../deploy/eta-audit.ts) accepts records only through [the evidence reader](../../deploy/eta-evidence.ts), which verifies the manifest’s `sha256`, projected cutoff and source; a made-up source label or edited record is rejected. See [the offline audit test](../../deploy/tests/eta-audit.ts) and [the evidence tests](../../deploy/tests/eta-evidence.ts).
