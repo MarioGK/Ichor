@@ -149,7 +149,7 @@ async function exercise(page: PageHandle, url: string, width: number) {
   assert.deepEqual(reviewed.views[0].review?.terms, terms)
   assert.equal(reviewed.views[0].authorizedAt, null)
 
-  // Reload from God review link (?policy=...) without auto-authorizing.
+  // Reload from a targeted review link (?policy=...) without auto-authorizing.
   await page.navigate(url + "/?review=1" + hash + "?policy=" + saved.id)
   await wait("window.__phoneURL?.includes('?review=1')", "fresh review session")
   await status("reviewed")
@@ -198,20 +198,27 @@ async function exercise(page: PageHandle, url: string, width: number) {
   await layout()
   await shot("conflict", `[data-policy-id="${askView.id}"]`)
 
-  // Review and authorize the Ask me fallback policy.
-  await page.eval(`[...document.querySelectorAll('[data-policy-id="${askView.id}"] button')].find(b => b.textContent.trim() === 'Review terms').click()`)
-  await wait("document.querySelector('.pol-ack input')", "ask me review")
-  assert(await page.eval<boolean>("document.querySelector('.pol-review-body').textContent.includes('setting.god.models.fallback = \"ask\"')"))
-  assert(await page.eval<boolean>("document.querySelector('.pol-review-body').textContent.includes('Recovery window: 30 min')"))
-  await layout()
-  await shot("review-ask", ".pol-review-body")
-  await page.eval("document.querySelector('.pol-ack input').click()")
-  await wait("document.querySelector('.pol-ack input')?.checked", "ask me review acknowledged")
-  await click("Authorize policy")
-  await wait(`document.querySelector('[data-policy-id="${askView.id}"][data-policy-status="active"]')`, "ask me active")
-  await shot("active-ask", `[data-policy-id="${askView.id}"]`)
+  // The workspace can have only one active policy, even after both reviews.
+  const authorizeAsk = async (capture: boolean) => {
+    await page.eval(`[...document.querySelectorAll('[data-policy-id="${askView.id}"] button')].find(b => b.textContent.trim() === 'Review terms').click()`)
+    await wait("document.querySelector('.pol-ack input')", "ask me review")
+    assert(await page.eval<boolean>("document.querySelector('.pol-review-body').textContent.includes('setting.god.models.fallback = \"ask\"')"))
+    assert(await page.eval<boolean>("document.querySelector('.pol-review-body').textContent.includes('Recovery window: 30 min')"))
+    await layout()
+    if (capture) await shot("review-ask", ".pol-review-body")
+    await page.eval("document.querySelector('.pol-ack input').click()")
+    await wait("document.querySelector('.pol-ack input')?.checked", "ask me review acknowledged")
+    await click("Authorize policy")
+  }
+  await authorizeAsk(true)
+  await wait("document.querySelector('.pol-root > [role=alert]')", "overlapping authorization refused")
+  const blocked = await inspect(page, "olive")
+  assert(blocked.ok && blocked.views.find(v => v.id === saved.id)?.status === "active")
+  assert.equal(blocked.views.find(v => v.id === askView.id)?.status, "reviewed")
+  await click("Refresh")
+  await status("active")
 
-  // 4. Pause and revoke Party replacement, inspect History (conflict-safe Undo note).
+  // 4. Pause Party, review Ask me again, then revoke Party and inspect History.
   await page.eval(`[...document.querySelectorAll('[data-policy-id="${saved.id}"] button')].find(b => b.textContent.trim() === 'Pause').click()`)
   await wait(`document.querySelector('[data-policy-id="${saved.id}"][data-policy-status="paused"]')`, "paused")
   const paused = await inspect(page, "olive")
@@ -220,6 +227,10 @@ async function exercise(page: PageHandle, url: string, width: number) {
   assert.equal(paused.views.find(v => v.id === saved.id)?.authorizedAt, null)
   assert(!await page.eval<boolean>(`Boolean(${button("Resume")})`))
   await shot("paused", `[data-policy-id="${saved.id}"]`)
+
+  await authorizeAsk(false)
+  await wait(`document.querySelector('[data-policy-id="${askView.id}"][data-policy-status="active"]')`, "ask me active")
+  await shot("active-ask", `[data-policy-id="${askView.id}"]`)
 
   await page.eval(`[...document.querySelectorAll('[data-policy-id="${saved.id}"] button')].find(b => b.textContent.trim() === 'Revoke').click()`)
   await wait(`[...document.querySelectorAll('[data-policy-id="${saved.id}"] button')].find(b => b.textContent.trim() === 'Confirm revoke')?.disabled === false`, "confirm revoke ready")

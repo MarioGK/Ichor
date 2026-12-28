@@ -4,6 +4,7 @@ import { Icon } from "../icons.tsx"
 import { useLiveSlice } from "../live.ts"
 import { usePolicies } from "../policy-channel.ts"
 import { injectStyleOnce } from "../style-once.ts"
+import { useIchorSearch } from "../where.ts"
 import { Button, Empty, Meter, Plate, Sheet, Tag, Tabs } from "./kit.tsx"
 import {
   buildPolicyTerms,
@@ -34,15 +35,9 @@ injectStyleOnce("policies", policiesCss)
 
 const date = (at: number) => new Date(at).toLocaleString()
 
-function linkedPolicyId(): string | undefined {
-  try {
-    const hashQuery = location.hash.includes("?") ? location.hash.slice(location.hash.indexOf("?") + 1) : ""
-    const params = new URLSearchParams(hashQuery || location.search)
-    const id = params.get("policy") ?? undefined
-    return id && /^[\w.-]{1,128}$/.test(id) ? id : undefined
-  } catch {
-    return undefined
-  }
+function linkedPolicyId(search: string): string | undefined {
+  const id = new URLSearchParams(search).get("policy")
+  return id && /^[\w.-]{1,128}$/.test(id) ? id : undefined
 }
 
 function Evidence({ value }: { value: PolicyEvidenceView }) {
@@ -595,7 +590,8 @@ function WorkspacePolicies({ actorId, project, name, routes, currentFallback }: 
   const [section, setSection] = useState(initialDraft ? "editor" : "policies")
   const [draft, setDraftState] = useState<PolicyDraftForm | undefined>(initialDraft)
   const [restoredDraft, setRestoredDraft] = useState(Boolean(initialDraft))
-  const targetPolicyId = useMemo(() => linkedPolicyId(), [])
+  // Settings rewrites hash links to readable URLs but keeps the query in the router.
+  const targetPolicyId = linkedPolicyId(useIchorSearch({}))
   const conflicts = useMemo(() => detectConflicts(views), [views])
 
   useEffect(() => {
