@@ -8,6 +8,7 @@
  * painter helpers and sigil images are created lazily on first draw().
  */
 import { readGlide, type GlideSnapshot, type RectBox } from "../game/glide.ts"
+import { ribbonSpace } from "./impact-space.ts"
 import type { ImpactScene } from "./impact.ts"
 import type { MomentDetail } from "./types.ts"
 
@@ -399,10 +400,10 @@ function getPainter(): Painter {
     const kickAmt = sin(p * 17) * Math.exp(-8 * p)
     const f = span(p, 0.09, 0.77)
     const r = w / 2
-    const pad = r + 18
+    const pad = (r + 23) * scale * 1.15
     const x = max(clip.x + pad, min(clip.r - pad, rawX))
     let y = max(clip.y + 18, min(clip.b - 18, rawY))
-    y += round((1 - ease(sat(p * 5))) * 12 - 6 * phase(p, 0.72, 1))
+    y += round(scale * ((1 - ease(sat(p * 5))) * 2 - 2 * phase(p, 0.72, 1)))
     const s = scale * (0.92 + 0.12 * ease(sat(p * 7)) + 0.19 * kickAmt)
     ctx.save()
     ctx.translate(round(x), round(y))
@@ -623,7 +624,7 @@ function buildScene0(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
 
   return {
     index: timing.index,
-    draw({ ctx, t, big, wild, clip }) {
+    draw({ ctx, t, big, wild, clip, masks }) {
       tracker.restoreAll()
       if (t <= 0 || t >= 1) return
       const c = clipOf(clip)
@@ -657,9 +658,10 @@ function buildScene0(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
           p.corners(ctx, pct, COLORS.pale, at(0.64, 0.99), 2)
         }
 
-        if (big) {
+        if (big && t > .46) {
           const tally = `${done}/${total} tasks done`
-          p.ribbon(ctx, m.r + 6, r.y - 17, tally, COLORS.pale, at(0.46, 1), 149, c)
+          const spot = ribbonSpace(clip, masks?.(), m.r + 6, r.y - 18, 226, 34, 26)
+          if (spot) p.ribbon(ctx, spot.x, spot.y, tally, COLORS.pale, at(0.46, 1), 149, c, spot.scale)
         }
 
         clearProtected(ctx, pctEl, 1)
@@ -751,6 +753,7 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
   let disposed = false
   let sigilImg: HTMLImageElement | null = null
   let sigilRequested = false
+  const originalMargin = tile.style.marginBottom
 
   const ensureSigilImage = () => {
     if (sigilRequested || !snap.sigilSrc || typeof Image === "undefined") return sigilImg
@@ -787,13 +790,20 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
 
   return {
     index: timing.index,
-    draw({ ctx, t, big, wild, clip }) {
+    draw({ ctx, t, big, wild, clip, masks }) {
       tracker.restoreAll()
       if (t <= 0 || t >= 1) return
       const c = clipOf(clip)
       const dest = visibleRect(tile, c)
       if (!dest) return
 
+      // In a single-column grid the next tile otherwise starts four pixels
+      // below this one. Leave it in flow and reserve the crest's own space.
+      const next = tile.nextElementSibling
+      if (next && big && t > .34) {
+        const stacked = next.getBoundingClientRect().top >= dest.b - 4
+        tile.style.marginBottom = stacked ? "54px" : originalMargin
+      }
       const faceEl = tile.querySelector<HTMLElement>(".face, .gb-art-svg")
       const destFace = visibleRect(faceEl, c) ?? dest
       const srcRow = snap.row
@@ -872,13 +882,20 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
         p.corners(ctx, dest, COLORS.mint, at(0.65, 1), 1)
         tracker.pulse(root.querySelector<HTMLElement>('.gb-ftab[data-group="done"] .gb-ftab-n'), at(0.69, 1), COLORS.mint, 0.22)
 
-        if (big) {
+        if (big && t > .61) {
           const lp = at(0.61, 1)
           const rainBottom = min(c.b - 2, dest.b + 44)
           p.pixelRain(ctx, { x: dest.x, b: rainBottom, w: dest.w, h: 48 }, lp, COLORS.mint, 40)
-          const wingY = min(c.b - 18, dest.b + 20)
-          p.feathers(ctx, dest.cx, wingY, lp, COLORS.mint, min(92, max(68, dest.w * 0.48)), 30)
-          p.ribbon(ctx, dest.cx, wingY + 1, "LIVE", COLORS.mint, lp, 56, c)
+          const width = min(92, max(68, dest.w * 0.48))
+          const spot = ribbonSpace(clip, masks?.(), dest.cx, dest.b + 27, (width + 12) * 2, 50, 18)
+          if (spot) {
+            ctx.save()
+            ctx.translate(spot.x, spot.y)
+            ctx.scale(spot.scale, spot.scale)
+            p.feathers(ctx, 0, 6, lp, COLORS.mint, width, 30)
+            ctx.restore()
+            p.ribbon(ctx, spot.x, spot.y + 6 * spot.scale, "LIVE", COLORS.mint, lp, 56, c, spot.scale)
+          }
         }
 
         clearProtected(ctx, tile.querySelector(".gb-win-body"), 1)
@@ -887,6 +904,7 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
     cleanup() {
       disposed = true
       sigilImg = null
+      tile.style.marginBottom = originalMargin
       siblingDeltas.clear()
       tracker.restoreAll()
     },

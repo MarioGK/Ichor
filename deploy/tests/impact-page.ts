@@ -62,20 +62,54 @@ const source = String.raw`
         .map(n=>({part:n.getAttribute("class"),box:rect(n),value:n.getAttribute("aria-valuenow")||n.dataset.s}))
     }))
   window.progress=()=>Number(document.querySelector("[data-impact]")?.dataset.progress||0)
+  // Locate the real painter's labels, then sample the final bitmap after all
+  // clipping and erasure. A fillText call alone cannot prove visible artwork.
+  const paintText=CanvasRenderingContext2D.prototype.fillText
+  CanvasRenderingContext2D.prototype.fillText=function(text,...args){
+    if(this.canvas.matches(".impact-overlay")){
+      this.canvas.label={text,m:this.getTransform(),at:progress(),width:args[2]||this.measureText(text).width}
+    }
+    return paintText.call(this,text,...args)
+  }
+  window.artwork=(c,data)=>{
+    const label=c.label
+    if(!label||label.at!==progress())return
+    const {text,m,width}=label
+    const count=(left,right,top,bottom)=>{
+      let n=0
+      for(let y=Math.max(0,Math.floor(m.f+top*m.d));y<Math.min(c.height,m.f+bottom*m.d);y++){
+        for(let x=Math.max(0,Math.floor(m.e+left*m.a));x<Math.min(c.width,m.e+right*m.a);x++){
+          const i=4*(y*c.width+x)
+          if(data[i+3]>65&&Math.max(data[i],data[i+1],data[i+2])>145)n++
+        }
+      }
+      return n
+    }
+    const edge=text==="LIVE"?54:width/2+10
+    const side=sign=>text==="LIVE"
+      ?count(sign<0?-88:54,sign<0?-54:88,-32,6)
+      :count(sign<0?-edge-18:edge,sign<0?-edge:edge+18,-9,9)
+    const bounds=rect(c)
+    return {text,letters:count(-width/2,width/2,-6,6),left:side(-1),right:side(1),
+      x:bounds.left+m.e*bounds.width/c.width,y:bounds.top+m.f*bounds.height/c.height}
+  }
   window.frame=()=>{
     const c=document.querySelector(".impact-overlay,#effect canvas"), r=rect(c)
     const blocked=[...document.querySelectorAll(".write,textarea,.mn-phonebar,.tabbar,.gchat-msg,nav")].map(rect)
-    let ink=0,unsafe=0
+    let ink=0,unsafe=0,art,traceOverCopy=0
+    const copy=rect(document.querySelector(".gchat-qcard .gl-rows"))
     if(c?.width && c.height){
       const data=c.getContext("2d").getImageData(0,0,c.width,c.height).data
+      art=artwork(c,data)
       for(let i=3;i<data.length;i+=4){
         if(data[i]<12)continue
         ink++
         const j=i>>2,x=r.x+(j%c.width+.5)*r.width/c.width,y=r.y+(Math.floor(j/c.width)+.5)*r.height/c.height
+        if(copy&&x>copy.left&&x<copy.left+25&&y>copy.top&&y<copy.bottom-8)traceOverCopy++
         if(x<0||x>innerWidth||y<0||y>innerHeight||blocked.some(b=>x>b.left&&x<b.right&&y>b.top&&y<b.bottom))unsafe++
       }
     }
-    return {targets:targets(),clip:r,ink,unsafe,progress:progress(),pointer:c&&getComputedStyle(c).pointerEvents,
+    return {targets:targets(),clip:r,ink,unsafe,art,traceOverCopy,progress:progress(),pointer:c&&getComputedStyle(c).pointerEvents,
       settings:JSON.parse(localStorage.effects),sound:statusNow().audio,notices:[...notices],
       draft:!window.editor||(editor===document.activeElement&&editor.value==="keep my draft"&&editor.selectionStart===5&&editor.selectionEnd===7)}
   }
@@ -93,7 +127,10 @@ const settings = { live:"https://example.invalid/version" }
 const finding = { n:1, weight:"must", rounds:[1], open:true, text:"Keep the offline draft" }
 const livePatch = () => ({ state:"delivered", ended:Date.now(), built:"Drafts survive reload.", look:"https://example.invalid/drafts" })
 type Feed = Awaited<ReturnType<typeof fakeLive>>
-type Frame = { ink:number; unsafe:number; draft:boolean; pointer:string; progress:number; sound:{played:number} }
+type Frame = {
+  art?: {text:string;letters:number;left:number;right:number;x:number;y:number}
+  traceOverCopy:number
+  ink:number; unsafe:number; draft:boolean; pointer:string; progress:number; sound:{played:number} }
 type Start = { quest:string; name:string; index?:string; at:number }
 const motion = (p:Page, reduce:boolean) => p.cdp("Emulation.setEmulatedMedia", {
   features:[{ name:"prefers-reduced-motion",value:reduce?"reduce":"no-preference" }],
@@ -107,7 +144,9 @@ async function open(page:Page, width:number, index:number, state?:string, repo=f
   const live=await fakeLive({
     project:[god(project,repo?{}:settings)],leader:[leader("Sable",project,{quest:"q42"})],
     quest:[quest(42,project,initial,{hero:"Sable",round:2,title,customers:"Keep drafts after reload.",at:Date.now()-2000}),
+      ...(index===2 ? [quest(38,project,"delivered",{title:"Earlier delivery",ended:Date.now()-60000})] : []),
       ...Array.from({length:many?28:1},(_,i)=>quest(i+1,project,"working",{round:2, title:"Other work "+i,at:Date.now()-50000-i}))],
+    message:chat ? [{id:"preceding",project,from:"god",text:"I’ll keep the draft on this device until you send it.",at:Date.now()-3000}] : [],
     task:[part(42,1,"done"),part(42,2,"running"),part(42,3,"waiting"),part(1,1,"running")],
   })
   try {
@@ -139,7 +178,7 @@ async function captureScene(page:Page,width:number,index:number) {
   try {
     const initial=await page.eval<unknown[]>("targets()")
     if(width===1440 && index===6) check(initial.length>=2,"desktop split panes missing")
-    if(width===390) await page.eval('setting("wild")')
+    if(width===390 || index===0) await page.eval('setting("wild")')
     const start=Date.now()
     change(live,index)
     await page.waitFor("received>0")
@@ -155,9 +194,18 @@ async function captureScene(page:Page,width:number,index:number) {
       phases.push({phase,file,...frame})
       check(frame.draft&&frame.pointer==="none"&&!frame.unsafe&&frame.progress>=t,key+" "+phase+" unsafe or missing frame")
       check(!frame.sound.played,key+" sound while muted")
+      if(phase==="contact" && [0,2,6,7].includes(index)){
+        const art=frame.art
+        const expected=["2/3 tasks done","","LIVE","","","","2/3 DONE","Release decision"][index]
+        check(art?.text===expected && art && art.letters>10,key+" missing visible lettering "+JSON.stringify(art))
+        if(index!==6) check(art && art.left>5 && art.right>5,key+" missing wing pixels "+JSON.stringify(art))
+        if(index===2) check(art && art.y>await page.eval<number>('rect(document.querySelector(".gb-win-item[data-quest=q42]")).bottom'),key+" crest outside landing")
+        if(index===7) check(!frame.traceOverCopy,key+" gold trace in answer column")
+      }
     }
     await page.waitFor("idle()",{timeout:13000})
     const starts=await page.eval<Start[]>("starts")
+    if(index===2) check(await page.eval('!document.querySelector(".gb-win-item[data-quest=q42]")?.style.marginBottom'),key+" landing gap retained")
     const cleanup=await page.eval("({idle:idle(),peak,notices,status:statusNow(),targets:targets()})")
     manifest.push({width,index,quest:"q42",initial,starts,phases,cleanup})
     check(ink>8 && starts.length===1 && starts[0]?.index===String(index)&&starts[0].quest==="q42",key+" incorrect dispatch "+JSON.stringify(starts))

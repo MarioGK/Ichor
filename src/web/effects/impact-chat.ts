@@ -18,6 +18,8 @@
  * preferring the largest visible instance, and emits a named status notice
  * when a target is offscreen or missing instead of playing a center blast.
  */
+import { fx as impactFx } from "./impact.ts"
+import { ribbonSpace } from "./impact-space.ts"
 import type { MomentDetail } from "./types.ts"
 
 export type ChatImpactIndex = 6 | 7 | 8
@@ -41,6 +43,7 @@ export type ChatImpactDrawArg = {
   wild?: boolean
   /** Optional viewport/pane clip rect in CSS pixels. */
   clip?: DOMRect | ChatImpactClip | null
+  masks?: () => DOMRect[]
 }
 
 /** Contract matching `./impact.ts` scenes (indexes 6–8). */
@@ -809,7 +812,7 @@ function buildScene6(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
     duration: 1580,
     sounds: [0.18, 0.61],
     contact: 0.65,
-    draw({ ctx, t, big, wild, clip }) {
+    draw({ ctx, t, big, wild, clip, masks }) {
       const el =
         (detail.sample && detail.sample.isConnected ? detail.sample : null)
         ?? findBestQuestElement(root, detail.questId, CHAT_IMPACT_SELECTORS.row, clip)
@@ -818,7 +821,6 @@ function buildScene6(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
       if (!el || !rowBox) return
 
       const c = rowBox.clip
-      const blocked = composerRects(root)
       const sigilBox = box(el.querySelector(CHAT_IMPACT_SELECTORS.sigil), clip)
       const barBox = box(el.querySelector(CHAT_IMPACT_SELECTORS.thinBar), clip)
       const faceX = sigilBox ? (sigilBox.raw.left + sigilBox.raw.right) / 2 : rowBox.raw.left + 24
@@ -887,17 +889,22 @@ function buildScene6(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
         const ribIn = phase(t, 0.22, 0.38)
         const ribOut = 1 - phase(t, 0.84, 1)
         const alpha = Math.min(out3(ribIn), ribOut)
-        const rx = rowBox.visible.right - 54
-        const ry = safeRibbonY(rowBox.raw, c, blocked)
-        fx.ribbon(
-          ctx,
-          rx,
-          ry,
-          `${counts.done}/${counts.total} DONE`,
+        const label = `${counts.done}/${counts.total} DONE`
+        ctx.save()
+        ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, monospace'
+        const width = Math.ceil(ctx.measureText(label).width) + 14
+        ctx.restore()
+        // The gap above a bottom-anchored row can be only eight pixels.
+        // Straddle its top seam over the status, away from the expand button.
+        const anchor = box(el.querySelector(CHAT_IMPACT_SELECTORS.rowEnd), clip)?.visible
+        const x = anchor ? (anchor.left + anchor.right) / 2 : rowBox.visible.right - 90
+        const avoid = masks?.() ?? composerRects(root).map(r => new DOMRect(r.left, r.top, r.width, r.height))
+        if (sigilBox) avoid.push(new DOMRect(sigilBox.raw.left, sigilBox.raw.top, sigilBox.raw.width, sigilBox.raw.height))
+        const spot = ribbonSpace(c, avoid, x, rowBox.raw.top - 14, width, 18, 36, [1, .9, .8, .75])
+        if (spot) fx.ribbon(
+          ctx, spot.x, spot.y, label,
           { bg: "rgba(22, 14, 18, 0.94)", border: "#ff4d6d", text: "#fff1f4" },
-          alpha,
-          outBack(ribIn),
-          c,
+          alpha, Math.min(1, outBack(ribIn)) * spot.scale,
         )
       }
 
@@ -919,7 +926,7 @@ function buildScene7(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
     duration: 2410,
     sounds: [0.44, 0.66, 0.88],
     contact: 0.63,
-    draw({ ctx, t, big, wild, clip }) {
+    draw({ ctx, t, big, wild, clip, masks }) {
       const el =
         (detail.sample && detail.sample.isConnected ? detail.sample : null)
         ?? findBestQuestElement(root, detail.questId, CHAT_IMPACT_SELECTORS.goldCard, clip)
@@ -966,21 +973,45 @@ function buildScene7(detail: ChatMomentDetail, root: HTMLElement, initialEl: Ele
 
       // .42–.67 Trace from quest sigil / card top to .gl-moves
       if (movesBox) {
-        const startX = sigilBox ? (sigilBox.raw.left + sigilBox.raw.right) / 2 : card.left + 26
+        const copy = el.querySelector(".gl-rows")?.getBoundingClientRect()
+        const rail = card.left + Math.max(1, ((copy?.left ?? movesBox.raw.left) - card.left) / 2)
+        const startX = sigilBox?.raw.left ?? rail
         const startY = sigilBox ? (sigilBox.raw.top + sigilBox.raw.bottom) / 2 : card.top + 26
         const targetX = mainMoveBox
           ? (mainMoveBox.raw.left + mainMoveBox.raw.right) / 2
           : movesBox.raw.left + Math.min(48, movesBox.raw.width * 0.25)
-        const targetY = movesBox.raw.top
+        const targetY = movesBox.raw.top - 2
         const traceK = phase(t, 0.42, 0.67)
         const fade = 1 - phase(t, 0.85, 1)
         const path: [number, number][] = [
           [startX, startY],
-          [startX, targetY],
+          [rail, startY],
+          [rail, targetY],
           [targetX, targetY],
         ]
         fx.strokePolyline(ctx, path, out3(traceK), "#f4c453", 2.5, 0.9 * fade)
         fx.strokePolyline(ctx, path, out3(traceK), "#fff8dc", 1, 0.75 * fade)
+      }
+
+      // Fit the full winged decision label in the header or beside the
+      // short answers when the preceding message occupies the upper margin.
+      const ribbon = phase(t, .41, .89)
+      if (big && ribbon > 0 && ribbon < 1) {
+        const avoid = [...(masks?.() ?? []), ...blocked.map(r => new DOMRect(r.left, r.top, r.width, r.height))]
+        if (sigilBox) avoid.push(new DOMRect(sigilBox.raw.left, sigilBox.raw.top, sigilBox.raw.width, sigilBox.raw.height))
+        const compact = card.width < 420
+        const width = compact ? 130 : 152
+        const spot = ribbonSpace(c, avoid, cardBox.visible.right - 113, cardBox.visible.top - 20,
+          Math.ceil((width + 46) * 1.15), 34, 135, [1, .86, .76, .68, .6])
+        if (spot) {
+          ctx.save()
+          ctx.translate(spot.x, spot.y)
+          ctx.scale(spot.scale, spot.scale)
+          // Clamp the bounce within the footprint already checked against text.
+          impactFx({ ctx, t, big, wild: !!wild, clip: new DOMRect(-112, -18, 224, 36) })
+            .ribbon(0, 0, "Release decision", "#ffd189", ribbon, width)
+          ctx.restore()
+        }
       }
 
       // .51–.92 Ping and bracket decision controls

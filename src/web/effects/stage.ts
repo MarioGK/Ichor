@@ -894,13 +894,25 @@ function runImpact(detail: MomentDetail, target: Destination, scene: ImpactScene
         frame.ctx.beginPath()
         frame.ctx.rect(clip.x, clip.y, clip.width, clip.height)
         frame.ctx.clip()
-        scene.draw({ ...frame, clip })
-        // Other cards and messages may contain art as well as text.
-        for (const other of target.pane.querySelectorAll(".gb-row,.gb-win-item,.gchat-qrow,.gchat-qcard,.gchat-msg")) {
-          if (other === target.card || other.contains(target.card)) continue
-          const r = other.getBoundingClientRect()
-          if (r.bottom > clip.top && r.top < clip.bottom) frame.ctx.clearRect(r.left, r.top, r.width, r.height)
+        // Measure after sibling movement. Use the same exclusions for
+        // placing labels and for clearing adjacent artwork.
+        let neighbours: DOMRect[] | undefined
+        const adjacent = () => {
+          if (neighbours) return neighbours
+          neighbours = []
+          for (const other of target.pane.querySelectorAll(".gb-row,.gb-win-item,.gchat-qrow,.gchat-qcard,.gchat-msg")) {
+            if (other === target.card || other.contains(target.card)) continue
+            const r = other.getBoundingClientRect()
+            if (r.bottom > clip.top && r.top < clip.bottom) neighbours.push(r)
+          }
+          return neighbours
         }
+        const masks = () => [
+          ...(frame.masks?.() ?? []), ...adjacent(),
+          ...Array.from(document.querySelectorAll("[data-effect-caption]"), el => el.getBoundingClientRect()),
+        ]
+        scene.draw({ ...frame, clip, masks })
+        for (const r of adjacent()) frame.ctx.clearRect(r.left, r.top, r.width, r.height)
       } catch (error) {
         console.error("Quest impact failed", error)
         end(true)

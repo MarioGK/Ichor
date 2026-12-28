@@ -47,6 +47,7 @@ export type ImpactFrame = {
   big: boolean
   wild: boolean
   clip: DOMRect
+  masks?: () => DOMRect[]
 }
 
 export type ImpactScene = {
@@ -802,16 +803,19 @@ export function startImpact(
     ctx.clearRect(0, 0, clip.width, clip.height)
     ctx.save()
     ctx.translate(-clip.left, -clip.top)
+    // Read once after local movement, just before placing foreground labels.
+    let protectedRects: DOMRect[] | undefined
+    const measure = () => protectedRects ??= cardMasks(clip)
     const prevTranslates = activeTranslates
     activeTranslates = savedTranslates
     try {
-      scene.draw({ ctx, t: step.t, big: mode.big, wild: mode.wild, clip })
+      scene.draw({ ctx, t: step.t, big: mode.big, wild: mode.wild, clip, masks: measure })
     } finally {
       activeTranslates = prevTranslates
     }
     ctx.restore()
     // Mask protected text, controls and writing areas in viewport CSS pixel coordinates.
-    const masks = cardMasks(clip)
+    const masks = measure()
     if (masks.length) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       for (const m of masks) {
