@@ -121,6 +121,7 @@ export type Kept = Quest & {
   leader?: Run & { absentRetry?: { since: number; at: number } }
   /** It went live in one train: the others of it, its own version before they were joined, and the quest made to take it out. */
   train?: Train
+  undo?: NonNullable<Quest["undo"]> & { revision?: string }
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
 export type KeptRun = Run & { seen?: string }
@@ -192,7 +193,10 @@ export type KeptTask = Task & Preference & {
   /** Confirmed only after the matching rental went to sleep. */
   sleepCopy?: { thread: string; branch: string; server: string; made: number; asleep: number; commit: string }
   /** Previous run whose unfinished work may be parked, after a limit or lost server. */
-  parked?: { thread: string; branch?: string; snapshot?: string; /** sendBack never submitted the repair to this earlier worker. */ unsentRepair?: true; /** A timeout may leave turns queued on the original worker. */ verifyTerminal?: boolean; /** The server it left, why, and its last words, for the one who goes on. */ from?: string; why?: string; said?: string }
+  parked?: {
+    /** Revalidate the exact sibling join and sleeping author before sending the first repair. */
+    siblingMerge?: { tip: string; owner: string; offered: number; copy: NonNullable<KeptTask["sleepCopy"]>; stamp: string }
+    thread: string; branch?: string; snapshot?: string; /** sendBack never submitted the repair to this earlier worker. */ unsentRepair?: true; /** A timeout may leave turns queued on the original worker. */ verifyTerminal?: boolean; /** The server it left, why, and its last words, for the one who goes on. */ from?: string; why?: string; said?: string }
   /** How often it changed its server only to make things even. */
   moves?: number
   /** Legacy word counter read once by effectiveHeard for tasks stored before Run.heard existed. */

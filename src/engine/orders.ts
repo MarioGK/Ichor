@@ -463,7 +463,7 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     clearQuestHelp(q.id)
     if (q.joined !== undefined) apart(q)
     reopenQuest(p, fresh(q) as Kept, { clearHelp: true, decision })
-  } else if (what === "back" && q.state === "stuck" && q.broke) {
+  } else if (what === "back" && !text && q.state === "stuck" && q.broke) {
     // Everything that went live as this version goes back with it.
     for (const o of all("quest") as Kept[]) if (o.project === q.project && o.state === "stuck" && o.broke && o.commit === q.commit) writeQuest(o, { state: "going", backWanted: true, why: "It is being taken back.", ended: undefined, closed: false, cleaned: false, cleanup: undefined }, { what: "resumed", decision: o.id === q.id ? decision : undefined })
   } else if (what === "back") takeItBack(q, text, by, decision)

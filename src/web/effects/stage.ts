@@ -1,6 +1,7 @@
 /** Loaded with the first moment, see effects.tsx. Stage lifecycle, queue scheduler, card-render retry, masking, reduced motion, and strict cleanup. */
 import { captionMoment } from "./caption-queue.ts"
-import { liveSnapshot } from "../live.ts"
+import { captionParts } from "./captions.ts"
+import { projectHeard, questHeard } from "../live.ts"
 import { parseRoute } from "../routes.ts"
 import { where } from "../where.ts"
 import { vibrateMoment } from "./feel.ts"
@@ -607,6 +608,7 @@ let serial = 0
 const playedLog: { name: MomentName; questId?: string; still: boolean; sound: boolean }[] = []
 
 function recordStart(detail: MomentDetail, still: boolean, sound: boolean) {
+  if (detail.delivery && detail.questIds) detail.onPresented?.(detail.questIds)
   playedLog.push({ name: detail.name, questId: detail.questId, still, sound: sound && !detail.silent })
   if (playedLog.length > 30) playedLog.shift()
 }
@@ -872,19 +874,31 @@ function presentInbox(detail: MomentDetail) {
   return true
 }
 
+function presentCaptionOnly(detail: MomentDetail) {
+  if (detail.project) {
+    const route = parseRoute(where())
+    if (route.at === "w" && route.id !== detail.project) return true
+    if (!projectHeard(detail.project)) return true
+  }
+  if (prefs().strength === "none") {
+    if (detail.questId && !questHeard(detail.questId)) return true
+    announceQuiet(detail.stateLabel ? captionParts(detail).text : wordsFor(detail))
+  } else {
+    captionMoment(detail)
+  }
+  return true
+}
+
 /** The caller owns replay order, timing and delivery receipts. Never enter the foreground pump. */
 export function playReplay(detail: MomentDetail): boolean {
   if (document.hidden || !document.hasFocus()) return false
   const app = document.querySelector(".app")
   if (!app || app.hasAttribute("data-pending")) return false
-  if (detail.captionOnly) {
-    captionMoment(detail)
-    return true
-  }
+  if (detail.captionOnly) return presentCaptionOnly(detail)
   const route = parseRoute(where())
   if (detail.project) {
     if (route.at === "w" && route.id !== detail.project) return true
-    if (!liveSnapshot().project.some(p => p.id === detail.project)) return true
+    if (!projectHeard(detail.project)) return true
   }
   if (detail.name === "delivered" && questElement(detail.questId)?.matches(".gq-page")) {
     detail = { ...detail, name: "live" }
@@ -898,7 +912,7 @@ export function playReplay(detail: MomentDetail): boolean {
 /** Triggers a live quest/leader moment through the queue. */
 export function triggerMoment(detail: MomentDetail) {
   if (detail.captionOnly) {
-    captionMoment(detail)
+    presentCaptionOnly(detail)
     return
   }
   if (document.hidden) return dropped([detail], "hidden")

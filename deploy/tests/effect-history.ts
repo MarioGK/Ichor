@@ -127,6 +127,10 @@ async function audio(p: Page) {
     card.dataset.quest = "q3"
     card.style.cssText = "position:fixed;left:10px;top:10px;width:150px;height:70px"
     document.body.append(card)`)
+  // A slow device resume intentionally drops the cue, as tested above.
+  // Start the two-card check with the real output running at the chosen volume.
+  await p.eval("window.output.context.resume()")
+  await p.waitFor('window.__ichorEffects.status().audio.state === "running"')
   await change("judging", "judge")
   await idle(p)
   // One sub and three tones in the Angel sound, even with a second visible card.

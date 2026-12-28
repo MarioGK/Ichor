@@ -45,7 +45,7 @@ export function reportRestart(r: Routine) {
 }
 
 export function slotStatus(project: string, kind: Routine["kind"], slot: number) {
-  const history = all("routine").filter(r => r.project === project && r.kind === kind)
+  const history = all("routine").filter(r => !r.lifecyclePending && r.project === project && r.kind === kind)
   if (history.some(r => r.state === "running")) return "running"
   // Run now still satisfies a due slot. Recovering an earlier slot never uses the new one's budget.
   const inSlot = history.filter(r => (r.slot ?? r.at) >= slot)
@@ -62,7 +62,7 @@ export type Recovery = { source: Routine; id: ScheduleId; launch: Launch; due: n
 export function* recoveryCandidates(): Generator<Recovery> {
   const latest = new Map<string, Routine>()
   const successes = new Map<string, number>()
-  const history = all("routine")
+  const history = all("routine").filter(r => !r.lifecyclePending)
   const resumed = new Set(history.flatMap(r => r.kind === "threads" && r.resumes ? [r.resumes] : []))
   let newestTimed = -1
   for (const r of history) {

@@ -355,8 +355,8 @@ export async function inspectWorkerTurn(s: Server, thread: string) {
 export type ThreadInfo = { ok: true; thread: ShownThread } | { ok: false; gone: boolean; why: string }
 
 /** Fresh details of one thread via `t3 thread show`. */
-export async function threadInfo(s: Server, thread: string): Promise<ThreadInfo> {
-  const d = await show(s, thread, 0, 25_000, true)
+export async function threadInfo(s: Server, thread: string, strict = true): Promise<ThreadInfo> {
+  const d = await show(s, thread, 0, 25_000, strict)
   if ("thread" in d) {
     if (d.thread.threadId !== undefined && d.thread.threadId !== thread) {
       return { ok: false, gone: false, why: "Thread identity changed" }
@@ -452,7 +452,7 @@ function workerList(s: Server, p: Project, ms: number) {
 // Ichor can have ended an attempt while T3 is still writing its old branch.
 // Both the listing and the fresh details must rule out work that can resume.
 const endedWorkerStates = new Set(["completed", "idle", "failed", "stopped", "interrupted", "cancelled"])
-function endedWorker(t: ShownThread) {
+export function endedWorker(t: ShownThread) {
   if (!endedWorkerStates.has(t.status) || t.waitingForInput || t.blockedOnThreadWait) return false
   for (const count of [t.pendingRequestCount, t.pendingApprovalCount]) {
     if (count != null && count !== 0) return false
@@ -1270,7 +1270,7 @@ const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"
 
 const startingRoutines = new Set<string>()
 
-export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; questId?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
+export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; ordinaryGodRoutine?: boolean; questId?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
   if (!modelRouteAllowed(x.model)) throw new Error(OPEN_CODE_CHOICE)
   if (x.questId !== undefined && get("quest", x.questId)?.project !== p.id) throw new Error("The quest is missing from this workspace.")
   const review = /^\[Q\d+\]\[ANGEL R\d+\]/.test(x.title)
@@ -1437,9 +1437,15 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
       if (prior) return prior
       if (prior === undefined) throw new WorkerStartUnknown()
       if (routine) {
-        const choice = pickScheduleModel(p, forGods(s) ? "god" : "helper", x.model,
-          () => there === x.model && effectiveModel === x.model, s)
-        if ("wait" in choice) throw new WorkerStartRefused(choice.wait)
+        // Ordinary God fallback uses the workspace picker in its live guard.
+        // It need not have a catalog listing, but must still match exactly.
+        if (x.ordinaryGodRoutine && forGods(s) && x.guard) {
+          if (there !== x.model || effectiveModel !== x.model) throw new WorkerStartRefused("The requested God route or effort is unavailable.")
+        } else {
+          const choice = pickScheduleModel(p, forGods(s) ? "god" : "helper", x.model,
+            () => there === x.model && effectiveModel === x.model, s)
+          if ("wait" in choice) throw new WorkerStartRefused(choice.wait)
+        }
         const permission = await projectProvider(s, p, x.model)
         if (permission !== "enabled") throw new WorkerStartRefused(permission === "disabled"
           ? "Enable the routine provider for this workspace." : "Could not verify the routine provider for this workspace.")
@@ -1751,7 +1757,7 @@ export function rentalTask(r: Run, s = serverOf(r)) {
   return !!s?.rented && !!r.branch && /^ichor\/q\d+-\d+-[a-z0-9]+$/.test(r.branch)
 }
 
-function pendingTurn(t: ShownThread) {
+export function pendingTurn(t: ShownThread) {
   return t.queuedMessageCount || t.pendingMessageCount || t.pendingApprovalCount ||
     [t.queuedMessages, t.pendingMessages, t.pendingRequests, t.pendingQuestionRequestIds, t.pendingApprovalRequestIds]
       .some(items => items != null && (!Array.isArray(items) || items.length))
@@ -1807,6 +1813,7 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
 }
 
 export type Look = {
+  settled?: boolean
   provider?: ProviderSignal
   providerLimited?: boolean
   providerBusy?: boolean
@@ -1970,7 +1977,7 @@ async function reallyLook(r: Run): Promise<Look> {
   }
   // A message that was just sent has not begun its turn yet.
   if (last?.role === "user" && Date.now() - Date.parse(updatedAt) < 60_000) return { state: "busy", text, link, runCount, updatedAt }
-  return { state: "done", text, link, runCount, updatedAt }
+  return { state: "done", text, link, runCount, updatedAt, ...(d.thread.settled && { settled: true }) }
 }
 
 export type Settled = { ok: boolean; why?: string }

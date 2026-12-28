@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
+import type { Quest } from "../../src/types.ts"
+import { questMoments } from "../../src/web/effects/happened.ts"
 import type { MomentDetail } from "../../src/web/effects/types.ts"
 
 assert.ok(existsSync(new URL("../../src/web/effects/replay.ts", import.meta.url)), "Missed moments have no replay queue")
@@ -28,6 +30,72 @@ try {
     },
     clearTimeout(id: number) { timers.delete(id) },
   })
+
+  const work: Quest = { id: "a/7", n: 7, title: "Lamp", goal: "Repair the lamp", project: "a", state: "posted", events: [], at: 1, round: 2 }
+  const five: MomentDetail[] = []
+  let previous = work
+  for (const state of ["planning", "asking", "working", "judging", "working"] as const) {
+    const current = { ...previous, state }
+    five.push(...questMoments(previous, current, [current]))
+    previous = current
+  }
+  const shown: MomentDetail[] = []
+  const missed = createReplay(m => { shown.push(m); return true }, () => true)
+  for (const m of five) missed.push(m)
+  console.log("Five changes:", five.map(m => m.stateLabel), "pending:", missed.pending())
+  assert.equal(five.length, 5)
+  assert.equal(missed.pending(), 1, "five missed transitions must yield one current result")
+  missed.resume()
+  assert.deepEqual(shown.map(m => [m.name, m.stateLabel]), [["back", "Working"]])
+
+  const { replayResult } = await import("../../src/web/effects/replay-result.ts")
+  const other = { ...previous, id: "b/7", project: "b", state: "paused" as const }
+  const records: Quest = { ...previous, title: "Current lamp", events: [{ at: 1, what: "taken" }],
+    questions: [{ id: "open", n: 1, at: 2, who: "leader", thread: "fixture", server: "fixture", about: "other",
+      state: "open", kind: "asked", parts: [{ text: "Keep me", choices: [] }] }] }
+  const before = structuredClone(records)
+  const current = new Map<string, Quest>([[records.id, records], [other.id, other]])
+  const launches: MomentDetail[] = []
+  const results = createReplay(m => { launches.push(m); return true }, () => true, () => false,
+    (m, away) => replayResult(m, current.get(m.questId!), away))
+  results.push({ name: "judge", questId: "removed" })
+  results.push({ name: "judge", questId: work.id, project: work.project })
+  results.push({ name: "judge", questId: other.id, questN: 7, project: other.project })
+  results.push({ name: "asks", questId: work.id, stateLabel: "Question requested", captionOnly: true })
+  for (const name of ["vein", "task", "streak", "wound", "level"] as const)
+    results.push({ name, questId: work.id, stateLabel: "Done" })
+  results.resume()
+  assert.deepEqual(launches.map(m => [m.questId, m.stateLabel, m.captionOnly, m.questTitle]),
+    [["a/7", "Question requested", true, "Current lamp"]])
+  assert.equal(replayResult(five.at(-1)!, records, true)?.stateLabel, "Working", "an older question cannot mask later work")
+  assert.deepEqual(records, before, "history and the open decision must survive selection")
+  assert.equal(replayResult({ name: "judge", questId: work.id, project: "b" }, records, true), undefined)
+  for (let i = 0; i < 2; i++) results.push({ name: "wound", questId: work.id })
+  tick(700)
+  tick(700)
+  tick(700)
+  assert.deepEqual(launches.map(m => m.stateLabel ?? m.name), ["Question requested", "Paused", "wound", "wound"])
+  results.pause()
+  results.push({ name: "level", questId: work.id })
+  results.push({ name: "healed", questId: work.id })
+  results.resume()
+  tick(700)
+  assert.equal(launches.at(-1)?.name, "healed")
+  assert.equal(timers.size, 0)
+  const delayed: string[] = []
+  let mounted = false
+  const drain = createReplay(m => { delayed.push(m.name); return true }, () => mounted)
+  drain.push({ name: "judge", questId: "first" })
+  drain.push({ name: "taken", questId: "second" })
+  drain.resume()
+  drain.push({ name: "back", questId: "first" })
+  drain.push({ name: "back", questId: "first" })
+  mounted = true
+  drain.resume()
+  tick(700)
+  tick(700)
+  assert.deepEqual(delayed, ["back", "taken", "back"])
+  now = 0
 
   let ready = false, blocked = true
   const starts: [number, number, string][] = []

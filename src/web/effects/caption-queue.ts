@@ -8,7 +8,7 @@ import { inboxNoticeTop } from "./inbox-position.ts"
 import { prefs, subscribePrefs } from "./prefs.ts"
 import type { MomentDetail } from "./types.ts"
 
-type Caption = { node: HTMLElement; project?: string; questId?: string; leaderId?: string }
+type Caption = { node: HTMLElement; project?: string; questId?: string; leaderId?: string; silent?: boolean }
 let strip: HTMLElement | undefined
 let place: (() => void) | undefined
 const announced = new WeakSet<HTMLElement>()
@@ -93,7 +93,12 @@ export function captionMoment(detail: MomentDetail, illustrate?: (node: HTMLElem
       node.textContent = parts.body
     }
     illustrate?.(node, detail)
-    queue.push({ node, project, questId, leaderId: leader?.id }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : parts.text))
+    // Retire superseded return captions still waiting behind another notice;
+    // keep mounted/paused active rows and foreground duplicates intact.
+    if (detail.silent && questId) {
+      queue.retain(row => !(row.silent && row.questId === questId && !announced.has(row.node)))
+    }
+    queue.push({ node, project, questId, leaderId: leader?.id, silent: detail.silent }, captionMs(illustrate ? Array.from(node.children, el => el.textContent).join(" ") : parts.text))
     covered = true
   }
   return covered

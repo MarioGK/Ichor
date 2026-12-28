@@ -2,6 +2,8 @@
 
 [Handbook](README.md) · [Actions and permissions](reference.md)
 
+Check the [quest actions](capabilities.md#actions) for consequences. The quest’s current stage and recovery rules still decide which moves are available.
+
 A [Grand Quest](planning.md) connects individual quests across workspaces. The saved plan shows their progress together. While another quest is waiting, its prerequisite is protected against deletion and joining into a different quest, even across workspaces.
 
 ## Read the quest
@@ -21,7 +23,7 @@ At the top of the quest page, the [Quest summary](../../src/web/game/quest/summa
 
 The summary is a short preview, not the evidence. Where your permissions show them, open **Proof** for verification details, **Changes** for the diff and expand **Details** for the plan, tasks, timeline and full reasons. The [summary model check](../../deploy/tests/quest-summary.ts) covers the words produced across states, evidence, recovery, restrictions and disconnection, and the [summary card check](../../deploy/tests/quest-summary-page.ts) covers the visible summary.
 
-The [stage strip](../../src/web/game/quest/journey.tsx) shows the current step and estimated progress. When a timeline is available, [active and delivered quests](../../deploy/tests/game-quest.ts) can show the latest three milestones with elapsed time. Open **Details** for the full timeline. The [Proof meter](../../src/web/game/quest/proof-overview.tsx) separates proven, failed and remaining checks.
+The [stage strip](../../src/web/game/quest/journey.tsx) shows the current step and estimated progress. When a timeline is available, [active and delivered quests](../../deploy/tests/game-quest.ts) can show the latest three milestones with elapsed time. Open **Details** for the full timeline. The [Proof meter](../../src/web/game/quest/proof-overview.tsx) separates proven, failed and remaining checks. When original wish wording is available, [`wishProofRows`](../../src/wish-proof.ts) lists each requested promise in the owner's own words inside [Proof overview](../../src/web/game/quest/proof-overview.tsx) and [`ProofList`](../../src/web/proof.tsx), beside its thumbnail, verified command result or explicit `Not proven` status while folded. Tap a promise (or press Enter) to open its exact evidence: the saved picture in the viewer, or the command with lazily loaded output. An unlinked or missing promise stays visibly `Not proven` before and after expansion and prevents a conflicting all-proven headline, even when an unrelated check passed or the quest is delivered. Existing task checks remain reachable in a separate **Proof checks and output** (or **Task checks**) disclosure without duplicating promise pictures. See the [promise-row checks](../../deploy/tests/wish-proof.ts) and [Proof overview browser checks](../../deploy/tests/proof-overview.ts).
 
 | Saved state | What happens next |
 | --- | --- |
