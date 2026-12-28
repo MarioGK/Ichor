@@ -185,10 +185,11 @@ export const workspaceWriters: readonly Writer[] = [{
       await confirmWrite("quest", args.id)
     } else {
       const args = { id: fresh.project!.id, ...patch(fresh.project!, x) }
-      setProject(args, () => {
+      setProject(args, next => {
         const me = check()
         if (get("project", args.id) !== fresh.project) deny()
         if (!me.owner) allow(me, "project", args)
+        guard.beforeSave?.(next)
       })
       await confirmWrite("project", args.id)
     }
