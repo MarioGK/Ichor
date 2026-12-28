@@ -247,6 +247,7 @@ type ActionInfo = {
 }
 
 async function seedChat(driver: Driver, width: number, height: number, extraDocs: Docs = {}) {
+  const missing = new Set<string>()
   const live = await fakeLive({
     project: [god("Lantern"), ...(extraDocs.project ?? [])],
     leader: [leader("Liv", "Lantern", { avatar: 3 }), ...(extraDocs.leader ?? [])],
@@ -261,15 +262,25 @@ async function seedChat(driver: Driver, width: number, height: number, extraDocs
       { id: "m1", project: "Lantern", from: "god", text: "Lantern is ready for work. Scroll and select text here to test caption safety.", at: Date.now() - 10_000 },
       ...(extraDocs.message ?? []),
     ],
-  })
-  const mobile = width < 500
-  await driver.setViewport(width, height, mobile)
-  await driver.goto(live.url + "/#w/Lantern")
-  await driver.waitFor('document.hasFocus() && !!document.querySelector(".gchat")', `${driver.engine} ${width} chat ready`)
-  await driver.setStrength("strong")
-  await driver.setMotion("normal")
-  await Bun.sleep(350)
-  return live
+  }, (path, asset) => { if (!asset) missing.add(path) })
+  const tag = `${driver.engine} ${width}px`
+  try {
+    await driver.setViewport(width, height, width < 500)
+    await driver.goto(live.url + "/#w/Lantern")
+    // Allow the cold WebKit load the same startup budget as effect-caption-page.
+    // A completed navigation alone guarantees neither a mounted chat nor focus.
+    await driver.waitFor('!!document.querySelector(".gchat .write textarea")', `${tag} chat mounted`, 30_000)
+    if (driver.engine === "webkit") await driver.eval("window.focus()")
+    await driver.waitFor('document.hasFocus() && !document.hidden && !!document.querySelector(".gchat")', `${tag} chat foreground`)
+    await driver.setStrength("strong")
+    await driver.setMotion("normal")
+    await Bun.sleep(350)
+    return live
+  } catch (error) {
+    if (missing.size) console.error(tag, "missing fixture paths", [...missing])
+    await live.close()
+    throw error
+  }
 }
 
 function assertActionable(action: ActionInfo, ctx: string) {
