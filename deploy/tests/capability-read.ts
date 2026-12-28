@@ -1,0 +1,88 @@
+import assert from "node:assert/strict"
+import { capabilityFixture } from "../capability-fixture.ts"
+
+const f = await capabilityFixture()
+const { context, search, explain, inspect, owner, manager, member, guest, store, project, quest } = f
+const here = { project: project.id, audience: "private" } as const
+const root = context(owner, here), captain = context(manager, here), mate = context(member, here)
+const shared = context(owner, { ...here, audience: "shared" })
+const dock = context(manager, { ...here, project: "dock" })
+const fallback = "setting.god.models.fallback", invite = "setting.god.people.add", personal = "setting.ichor.you.enter"
+const question = "Can you ask me before switching models?"
+const before = JSON.stringify([store.all("project"), store.all("quest"), store.all("server"), store.all("user")])
+assert.equal(search(mate, question)[0]?.id, fallback)
+assert.deepEqual(search(mate, question), search(mate, question))
+assert.equal(explain(mate, fallback)?.link, "#w/harbor/setup/models/fallback")
+assert.ok(explain(mate, fallback)?.choices.some(x => x.value === "ask"))
+assert.ok(explain(mate, fallback)?.consequences.length)
+assert.equal(inspect(mate, fallback)?.current, "auto")
+assert.equal(inspect(shared, fallback)?.current, "auto")
+assert.equal(inspect(mate, fallback, "foreign"), undefined)
+assert.equal(inspect(mate, fallback, "missing"), undefined)
+assert.equal(inspect(root, fallback, "dock"), undefined)
+
+const workers = search(mate, "Why are workers unavailable?")
+assert.equal(workers[0]?.id, "control.fleet.capacity")
+const capacity = inspect(mate, workers[0]!.id, "worker")
+assert.match(JSON.stringify(capacity?.effective), /offline/)
+assert.ok(capacity?.unknown)
+assert.ok((capacity?.ageMs ?? 0) >= 1000)
+assert.equal(capacity?.canChange, false)
+assert.equal(inspect(mate, workers[0]!.id, "hidden-worker"), undefined)
+assert.equal(inspect(mate, workers[0]!.id, "missing"), undefined)
+assert.ok(explain(captain, invite))
+assert.equal(explain(dock, invite), undefined)
+assert.equal(explain(mate, invite), undefined)
+assert.deepEqual(search(mate, invite), search(mate, "setting.god.people.missing"))
+assert.equal(explain(shared, invite), undefined)
+assert.ok(inspect(mate, personal)?.unknown)
+assert.ok(explain(context(guest, { audience: "private" }), personal))
+assert.equal(inspect(mate, personal, manager.id), undefined)
+assert.equal(inspect(shared, personal), undefined)
+assert.equal(explain(shared, "setting.ichor.rent.on"), undefined)
+assert.ok(search(shared, "notification").every(x => x.scope !== "device" && x.scope !== "personal"))
+for (const input of ["", " ", "\0", "a".repeat(257), {}, 42, null]) assert.deepEqual(search(root, input as string), [])
+for (const me of [undefined, { ...member, trying: true as const }, { ...member, owner: true },
+  { ...owner, id: member.id }, { ...member, session: "forged" }, guest]) {
+  assert.throws(() => context(me!, here), /Control unavailable/)
+}
+assert.throws(() => context(member, { ...here, quest: "q1" }), /Control unavailable/)
+assert.throws(() => context(owner, { ...here, quest: "q1" }), /Control unavailable/)
+assert.throws(() => context(member, { ...here, project: "foreign" }), /Control unavailable/)
+const own = context(member, { audience: "private", quest: quest.id })
+assert.equal(own.project?.id, project.id)
+assert.equal(inspect(own, "move.stop", "q1"), undefined)
+assert.ok(explain(mate, "move.stop", quest.id))
+assert.equal(explain(captain, "move.stop", quest.id), undefined)
+assert.equal(inspect({ ...mate, me: owner }, fallback), undefined)
+assert.deepEqual(search({ ...root }, question), [])
+const { registry } = await import("../../src/capabilities/registry.ts")
+const entry = registry.find(e => e.id === fallback)!
+assert.ok(f.authorized(mate, entry, undefined, "preview"))
+assert.ok(!f.authorized(mate, entry, "foreign", "preview"))
+for (const c of [mate, shared, captain, root, own]) {
+  const results = registry.map(e => inspect(c, e.id))
+  const json = JSON.stringify(results)
+  for (const secret of [f.canary, "Quarry", "hidden-worker", "10.0.0.1", "@example.invalid", c.me.session]) assert.ok(!json.includes(secret))
+  if (c === mate || c === shared) {
+    assert.ok(!json.includes(invite))
+    assert.ok(!search(c, "invite").some(hit => hit.id === invite))
+  }
+}
+assert.equal(JSON.stringify([store.all("project"), store.all("quest"), store.all("server"), store.all("user")]), before)
+console.log("Authorized fallback, offline worker evidence, private controls, scoped links and unchanged documents.")
+
+store.save("project", { ...project, fallback: "ask" })
+assert.equal(inspect(mate, fallback)?.current, "ask")
+store.savePeople(project.id, [manager.id], [], [])
+assert.equal(explain(captain, invite), undefined)
+assert.ok(explain(captain, fallback))
+assert.deepEqual(search(mate, question), [])
+assert.equal(inspect(own, fallback), undefined)
+assert.equal(f.authorized(mate, entry, undefined, "preview"), false)
+store.save("user", { ...store.get("user", owner.id)!, role: "guest" })
+assert.equal(inspect(root, fallback), undefined)
+f.sessions.del(manager.session)
+assert.deepEqual(search(captain, question), [])
+assert.equal(explain(dock, fallback), undefined)
+console.log("Live edits, revoked membership, demotion, forged identities and expired sessions checked.")
