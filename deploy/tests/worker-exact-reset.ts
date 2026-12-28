@@ -1,0 +1,215 @@
+/** Reused Husk title AND branch. Restart at the durable queue and inside transport. */
+import { Database } from "bun:sqlite"
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import type { Kept, KeptTask } from "../../src/engine/kept.ts"
+import type { WorkerStart } from "../../src/engine/worker-start.ts"
+import { fakeTs } from "../fake-ts.ts"
+
+const phase = process.argv[2]
+const home = phase ? process.argv[3]! : mkdtempSync("/tmp/ichor-exact-reset-")
+const root = home + "/ichor/projects/demo", url = home + "/origin.git", sends = home + "/sends"
+const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+  "-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8" })
+const proof = [{ run: "echo proof", why: "Preserve the original check" }]
+if (!phase) {
+  const db = fakeTs()
+  try {
+    mkdirSync(root, { recursive: true })
+    git("init", "-q", "--bare", url)
+    git("init", "-q", "-b", "main")
+    git("remote", "add", "origin", url)
+    writeFileSync(root + "/edit", "historical edits\n")
+    git("add", "edit")
+    git("commit", "-qm", "initial", "--allow-empty")
+    git("push", "-q", "origin", "HEAD:refs/heads/ichor/q49")
+    writeFileSync(sends, "")
+    const child = async (name: string, code = 0) => {
+      const proc = Bun.spawn([process.execPath, import.meta.path, name, home], { stdout: "inherit", stderr: "inherit",
+        env: { ...process.env, ...db.env, ICHOR_HOME: home, ICHOR_TEST: "1" } })
+      assert.equal(await proc.exited, code, name)
+    }
+    const read = () => db.get<KeptTask>("task", "part")!
+    await child("recover")
+    assert.equal(read().workerStart, undefined, "Husk remains pending on the exact settled match")
+    const history = readFileSync(home + "/.t3/userdata/statev2.sqlite")
+    assert.equal(read().branchRetry, 1)
+    assert.equal(read().workerRepairs?.count, 3)
+    await child("launch", 42)
+    const submitted = read().workerStart!
+    assert.equal(submitted.phase, "submit")
+    assert.equal(submitted.key, read().workerRepairs?.key)
+    assert.equal(read().tries, 0)
+    await child("invisible")
+    assert.deepEqual(read().workerStart, submitted)
+    await child("visible")
+    await child("adopted")
+    assert.equal(read().run?.thread, "fresh")
+    assert.equal(read().tries, 1)
+    assert.deepEqual(read().prove, proof)
+    assert.equal(readFileSync(sends, "utf8"), submitted.branch + "\n")
+    assert.equal(readFileSync(root + "/edit", "utf8"), "historical edits\n")
+    assert.deepEqual(readFileSync(home + "/.t3/userdata/statev2.sqlite"), history)
+    console.log("Husk exact reset: one fresh launch, one adoption across restarts, edits and proof intact")
+  } finally {
+    await db.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+  process.exit(0)
+}
+
+delete process.env.TS_KEY_FILE
+await import("../../src/quests.ts")
+const { get, save, openStore, confirmWrite } = await import("../../src/store.ts")
+const { byAgent } = await import("../../src/servers.ts")
+const { taskStep } = await import("../../src/engine/part.ts")
+const { attemptKey, recoverWorker } = await import("../../src/engine/worker-start.ts")
+const { lookupReceipt, originOf } = await import("../../src/engine/legacy-start.ts")
+const { hash } = await import("../../src/engine/kept.ts")
+const { findWorkerStart } = await import("../../src/t3.ts")
+await openStore()
+const model = "codex/gpt-6.3-astra:medium"
+const p = save("project", { id: "demo", name: "Demo", url, branch: "main", rule: "only", servers: ["husk"], push: "ask",
+  models: { party: model, leader: model, judge: model, helper: model, god: model } })
+const s = save("server", { id: "husk", on: true, ssh: "husk.invalid",
+  load: { at: Date.now(), online: true, cores: 8, freeGb: 8, totalGb: 16, diskGb: 100, load1: 0 } })
+const wished = Date.parse("2026-12-27T23:48:00Z")
+const initial: Kept = { id: "q", n: 49, project: p.id, state: "working", round: 1, starts: 2,
+  at: wished, wished, began: wished, goal: "Write", title: "Write", threads: ["leader"] }
+const q = (get("quest", initial.id) ?? save("quest", initial)) as Kept
+const task: KeptTask = { id: "part", quest: q.id, n: 1, title: "Write", brief: "Write", role: "builder",
+  tries: 0, after: [], state: "waiting", prove: proof }
+const read = () => get("task", task.id) as KeptTask
+const step = () => taskStep(q.id, task.id)
+const branch = "ichor/q49-1-" + hash("2 ").slice(0, 5)
+const target = "ichor/q49-1-" + hash("2  part 1").slice(0, 5)
+const x: WorkerStart = { server: s.id, title: "[Q49][T1][BUILDER] Write", branch, base: "origin/ichor/q49", had: 0,
+  key: attemptKey(q, task), token: (wished + 1000).toString(16).padStart(12, "0") + "abcdef123456",
+  model, phase: "lookup", origin: originOf(s, p) }
+x.lookupReceipt = lookupReceipt(x)
+const updatedAt = "2026-12-26T06:03:00Z"
+const old = { threadId: "old", projectId: "checkout", title: x.title, branch, status: "completed", link: "old-link",
+  settled: true, createdAt: "2026-12-26T05:00:00Z", settledAt: updatedAt, updatedAt, activeRunId: null,
+  latestRunId: "run:thread:old:ordinal:1", runCount: 1, waitingForInput: false, blockedOnThreadWait: false,
+  parentThreadId: null, pinned: false, snoozed: false, worktreePath: home + "/.t3/worktrees/checkout/old", pendingBackgroundTasks: [],
+  pendingApprovalCount: 0, pendingApprovalRequestIds: null, pendingQuestionRequestIds: null, pendingRequests: [],
+  pendingRequestCount: 0, pendingMessageCount: 0, queuedMessageCount: 0, pendingMessages: [], queuedMessages: [] }
+if (phase === "recover") {
+  mkdirSync(home + "/.t3/userdata", { recursive: true })
+  const db = new Database(home + "/.t3/userdata/statev2.sqlite")
+  db.exec(`CREATE TABLE projection_projects(project_id,workspace_root,deleted_at,archived_at);
+    CREATE TABLE orchestration_v2_projection_threads(project_id,thread_id,title,deleted_at,payload_json);
+    CREATE TABLE orchestration_v2_thread_launch_workflows(title,branch);
+    CREATE TABLE orchestration_v2_projection_runs(thread_id,status,run_id);
+    CREATE TABLE orchestration_v2_projection_runtime_requests(thread_id,status);
+    CREATE TABLE orchestration_v2_projection_provider_threads(thread_id,payload_json);`)
+  db.run("INSERT INTO projection_projects VALUES ('checkout',?,NULL,NULL)", [root])
+  db.run("INSERT INTO orchestration_v2_projection_threads VALUES ('checkout','old',?,NULL,?)",
+    [x.title, JSON.stringify({ ...old, id: "old" })])
+  db.run("INSERT INTO orchestration_v2_projection_runs VALUES ('old','completed',?)", [old.latestRunId])
+  db.close()
+}
+const fresh = { threadId: "fresh", projectId: old.projectId, title: x.title, branch: target, status: "running",
+  link: "fresh-link", settled: false, activeRunId: "new-run", updatedAt: new Date().toISOString() }
+let change = {}, duplicate = false, lateClaim = false, answer = "old proof"
+const ok = (v: unknown) => ({ ok: true, out: JSON.stringify(v), err: "" })
+byAgent.run = async (_, script, env) => {
+  if (script.includes("git clone")) return ok({})
+  if (script.includes("git ls-remote")) {
+    const result = Bun.spawnSync(["bash", "-c", script.replaceAll("$HOME/ichor/", "$ICHOR_HOME/ichor/")],
+      { cwd: root, env: { ...process.env, ...env, T3CODE_HOME: home + "/.t3" } })
+    if (lateClaim && read().workerStart?.phase === "submit") {
+      lateClaim = false
+      save("quest", { ...q, threads: ["old"] } as Kept)
+    }
+    return { ok: result.exitCode === 0, out: result.stdout.toString(), err: result.stderr.toString() }
+  }
+  const row = { ...old, ...change }
+  if (script.includes("thread list")) return ok([row, ...(duplicate ? [{ ...row, threadId: "second" }] : []),
+    ...(phase === "visible" ? [fresh] : [])])
+  if (script.includes("thread show")) return env.ID === fresh.threadId ? ok({ thread: fresh }) :
+    ok({ thread: row, latestRun: { runId: old.latestRunId, status: "completed" },
+      messages: [{ runId: old.latestRunId, role: "assistant", text: answer }] })
+  if (script.includes("thread configure") && env.ID === fresh.threadId)
+    return ok({ instanceId: "codex", model: "gpt-6.3-astra", options: [{ id: "reasoningEffort", value: "medium" }] })
+  if (script.includes("thread start")) {
+    appendFileSync(sends, env.BRANCH + "\n")
+    assert.equal(phase, "launch")
+    assert.equal(env.BRANCH, target)
+    assert.notEqual(env.BRANCH, branch)
+    assert.equal(read().workerStart?.phase, "submit")
+    assert.notEqual(read().workerStart?.token, x.token)
+    process.exit(42) // Lost reply after transport accepted the command.
+  }
+  throw Error("Unexpected worker operation")
+}
+
+if (phase === "recover") {
+  assert.equal(await findWorkerStart(s, p, x), undefined)
+  assert.equal(git("ls-remote", "origin", "refs/heads/" + branch), "")
+  const pending = (patch = {}, intent = x) => save("task", { ...task, workerStart: intent, ...patch } as KeptTask)
+  const probe = (t: KeptTask) => recoverWorker(p, q, t.workerStart!, t)
+  for (const patch of [{ phase: undefined }, { phase: "submit" as const }, { lookupReceipt: undefined },
+    { lookupReceipt: "wrong" }, { origin: "wrong" }, { token: "" }, { base: "origin/main" }]) {
+    const intent = { ...x, ...patch }
+    if ("token" in patch || "base" in patch) intent.lookupReceipt = lookupReceipt(intent)
+    await probe(pending({}, intent))
+    assert.deepEqual(read().workerStart, intent)
+  }
+  for (const patch of [{ workerRepairs: { key: x.key, count: 3 } }, { after: [9] }, { commit: "saved" },
+    { parked: { thread: "saved" } }, { tries: 1 }]) {
+    await probe(pending(patch))
+    assert.deepEqual(read().workerStart, x)
+  }
+  for (change of [{ activeRunId: "live" }, { updatedAt: new Date(wished).toISOString() }, { runCount: 2 },
+    { pendingRequestCount: 1 }, { settledAt: undefined }]) {
+    await probe(pending())
+    assert.deepEqual(read().workerStart, x)
+  }
+  change = {}
+  duplicate = true
+  await probe(pending())
+  assert.deepEqual(read().workerStart, x)
+  duplicate = false
+  const stale = probe(pending())
+  const replacement = pending({ workerRepairs: { key: x.key, count: 2 } })
+  await stale
+  assert.equal(read(), replacement)
+  await Promise.all([probe(replacement), probe(replacement)])
+  await Promise.all([confirmWrite("task", task.id), confirmWrite("quest", q.id)])
+} else if (phase === "launch") {
+  save("quest", { ...q, threads: ["old"] } as Kept)
+  await step()
+  save("quest", q)
+  change = { updatedAt: "2026-12-26T06:04:00Z" }
+  await step()
+  change = {}
+  answer = "changed historical proof"
+  await step()
+  answer = "old proof"
+  save("server", { ...s, ssh: "changed.invalid" })
+  await step()
+  save("server", s)
+  lateClaim = true
+  await step()
+  assert.equal(lateClaim, false, "A claim must be checked again after persistence")
+  assert.equal(read().workerStart, undefined)
+  save("quest", q)
+  for (const ref of [branch, target]) {
+    git("push", "-q", url, "HEAD:refs/heads/" + ref)
+    await step()
+    git("push", "-q", url, ":refs/heads/" + ref)
+  }
+  assert.equal(readFileSync(sends, "utf8"), "")
+  assert.equal(read().tries, 0)
+  await Promise.all([step(), step()])
+  throw Error("The verified replacement did not reach transport")
+} else if (phase === "adopted") {
+  assert.deepEqual(q.threads, ["leader", "fresh"])
+  assert.equal(read().workerStart, undefined)
+} else {
+  await Promise.all([step(), step()])
+  await Promise.all([confirmWrite("task", task.id), confirmWrite("quest", q.id)])
+}
+process.exit(0)
