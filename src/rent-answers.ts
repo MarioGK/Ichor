@@ -5,6 +5,7 @@
  */
 import * as a37 from "./agent37.ts"
 import { onRented, probeKey, wished } from "./rent-models.ts"
+import { privateTable } from "./private-store.ts"
 import { all, get, listen, save } from "./store.ts"
 import type { Server } from "./types.ts"
 
@@ -36,8 +37,11 @@ async function probe() {
     headers: { authorization: "Bearer " + env.ICHOR_MODEL_KEY, "content-type": "application/json", ...(route === "messages" && { "anthropic-version": "2023-06-01" }) }
   })
   if (!r.ok) {
-    const ra = r.status === 429 ? parseInt(r.headers.get("retry-after") || "", 10) : NaN
-    return Number.isFinite(ra) && ra > 0 ? "429:" + ra : r.status
+    if (r.status !== 429) return r.status
+    if (r.headers.get("x-ichor-limit") === "machine") return "relay-full"
+    const header = r.headers.get("retry-after")?.trim() || ""
+    const seconds = /^\\d+$/.test(header) ? Number(header) : Math.ceil((Date.parse(header) - Date.now()) / 1000)
+    return Number.isSafeInteger(seconds) && seconds > 0 ? "429:" + seconds : 429
   }
   const data = await r.json()
   const call = route === "messages" ? data.content?.find(x => x.type === "tool_use") :
@@ -51,7 +55,10 @@ probe().then(console.log, () => console.log("failed"))' "$tool" "$m")
   [ "$c" = ok ] && echo "@answers $k" || echo "@silent $k $c"; }
 while read -r k p m; do [ -z "$k" ] || one "$k" "$p" "$m" & done; wait`
 
-const asking = new Map<string, { instance: string }>(), asked = new Map<string, number>(), lastWarn = new Map<string, string>()
+// Rentals share a single upstream model proxy. A quota is specific to its
+// route, while tool installation and the relay's local slot limit are not.
+const cooldowns = privateTable<{ until: number }>("rental_model_cooldowns")
+const asking = new Map<string, { instance: string; open: string[] }>(), asked = new Map<string, number>(), lastWarn = new Map<string, string>()
 // Sleep and wake retain the instance id. Retire the old check before a new wake can reuse it.
 listen(c => {
   if (c.kind !== "server") return
@@ -67,10 +74,10 @@ export const wants = (project: string | undefined): string[] => {
 
 function backoffFor(code: string | undefined): number {
   if (code === "400" || code === "missing") return timing.permanentMs
-  if (code === "429") return timing.limitMs
+  if (code === "429" || code === "relay-full") return timing.limitMs
   if (code?.startsWith("429:")) {
     const sec = Number(code.slice(4))
-    if (Number.isFinite(sec) && sec > 0) return Math.min(Math.max(sec * 1000, timing.limitMs), timing.freshMs)
+    if (Number.isSafeInteger(sec * 1000) && sec > 0) return Math.max(sec * 1000, timing.limitMs)
     return timing.limitMs
   }
   return timing.againMs
@@ -84,6 +91,7 @@ export async function ask(id: string, now = Date.now(), retry = false) {
   const old = s.rented.answers ?? {}, retryAt = s.rented.modelRetryAt
   const due = wants(s.rented.project).filter(k => {
     if (old[k] && now - old[k]! < timing.freshMs) return false
+    if (!retry && (now < (cooldowns.get(k)?.until ?? 0) || [...asking.values()].some(check => check.open.includes(k)))) return false
     if (old[k] === undefined) return true
     const key = `${instance} ${k}`
     return retry ? now - (asked.get(key) ?? 0) > 15_000 : now > (retryAt?.[k] ?? (asked.get(key) ?? 0) + timing.againMs)
@@ -91,7 +99,7 @@ export async function ask(id: string, now = Date.now(), retry = false) {
   // Leave half the relay slots for running agents. The next look picks up models still waiting.
   const open = due.sort((a, b) => (asked.get(`${instance} ${a}`) ?? 0) - (asked.get(`${instance} ${b}`) ?? 0)).slice(0, 8)
   if (!open.length) { if (retry) throw new Error("No failed model is due for a retry. Wait at least 15 seconds."); return }
-  const check = { instance }
+  const check = { instance, open }
   asking.set(id, check)
   // Agent 37 exec retries can wake an already sleeping machine.
   const recheck = () => { if (asking.get(id) !== check) throw new Error("This rental model check has ended.") }
@@ -108,8 +116,18 @@ export async function ask(id: string, now = Date.now(), retry = false) {
     // Save deadlines with the answers so a release cannot trigger early probes.
     const deadlines = { ...(cur.rented.answers && cur.rented.modelRetryAt) }
     for (const k of open) {
-      if (said[k]) delete deadlines[k]
-      else deadlines[k] = now + backoffFor(silentCodes.get(k))
+      const code = silentCodes.get(k)
+      if (said[k]) {
+        delete deadlines[k]
+        cooldowns.del(k)
+      } else {
+        const limited = code === "429" || code?.startsWith("429:")
+        const until = (limited ? Math.max(now, Date.now()) : now) + backoffFor(code)
+        deadlines[k] = until
+        if (limited) {
+          if (until > (cooldowns.get(k)?.until ?? 0)) cooldowns.set(k, { until })
+        }
+      }
     }
     const silent = open.filter(k => !said[k])
     if (silent.length) {

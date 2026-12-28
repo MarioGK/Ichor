@@ -23,7 +23,7 @@ async function child(args: string[], env: Record<string, string>, ms: number) {
 
 const [side, scenario, snapshot] = process.argv.slice(2)
 if (!side) {
-  const cases = ["offline", "reset", "lost", "mixed", "write", "delayed", "read", "remote"]
+  const cases = ["offline", "reset", "lost", "late", "mixed", "write", "delayed", "read", "remote"]
     .flatMap(name => ["main", "private"].map(queue => [queue, name]))
   cases.unshift(["main", "worker"], ["main", "refused"])
   const failures: unknown[] = []
@@ -151,6 +151,29 @@ async function recovery() {
     hooks.before = undefined
     await verify()
     assert.equal(effects("bad").length, 1)
+  } else if (scenario === "late") {
+    await seed("edited", "gone")
+    // Lose the connection before the server executes the SDK requests.
+    const delayed: (() => Promise<Response>)[] = []
+    hooks.before = (ops, send) => {
+      if (!ops.some(x => x.op === "Upsert")) return
+      delayed.push(send)
+      return "reset"
+    }
+    write("edited", "stale")
+    write("gone", "stale")
+    await until("both delayed requests", () => delayed.length === 2)
+    hooks.before = undefined
+    write("edited", "latest")
+    write("gone", null)
+    await drain()
+    assert.equal(store.state.ok, true)
+    for (const send of delayed) {
+      const late = await send()
+      assert.equal(late.status, 412)
+      await late.text()
+    }
+    await verify()
   } else if (scenario === "reset" || scenario === "lost") {
     await seed("gone")
     const counts = { bad: 0, gone: 0 }
