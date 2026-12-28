@@ -46,7 +46,7 @@ type Driver = {
   waitFor(expr: string, label: string, timeout?: number): Promise<void>
   shot(file: string): Promise<void>
   tap(selector: string): Promise<void>
-  focusAndKey(selector: string, key: "Enter" | " " | "Escape"): Promise<void>
+  pressFocused(selector: string, key: "Enter" | " " | "Escape"): Promise<void>
 }
 
 function shotPath(width: number, engine: Engine, label?: string): string {
@@ -103,14 +103,13 @@ function wrapChromium(page: Page): Driver {
       })()`)
       if (!ok) throw new Error(`Missing tap target: ${selector}`)
     },
-    async focusAndKey(selector, key) {
+    async pressFocused(selector, key) {
       const focused = await page.eval<boolean>(`(() => {
         const el = document.querySelector(${JSON.stringify(selector)})
         if (!(el instanceof HTMLElement)) return false
-        el.focus()
         return document.activeElement === el
       })()`)
-      if (!focused) throw new Error(`Could not focus ${selector}`)
+      if (!focused) throw new Error(`Expected focus on ${selector} before ${key}`)
       await page.press(key === " " ? "Space" : key)
     },
   }
@@ -160,18 +159,18 @@ function wrapWebKit(handle: PageHandle): Driver {
       })()`)
       if (!ok) throw new Error(`Missing tap target: ${selector}`)
     },
-    async focusAndKey(selector, key) {
+    async pressFocused(selector, key) {
       const ok = await handle.eval<boolean>(`(() => {
         const el = document.querySelector(${JSON.stringify(selector)})
         if (!(el instanceof HTMLElement)) return false
-        el.focus()
+        if (document.activeElement !== el) return false
         const code = ${JSON.stringify(key === " " ? "Space" : key)}
         const ev = new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, code, bubbles: true, cancelable: true })
         const notCanceled = el.dispatchEvent(ev)
         if (notCanceled && (${JSON.stringify(key)} === "Enter" || ${JSON.stringify(key)} === " ")) el.click()
         return true
       })()`)
-      if (!ok) throw new Error(`Could not focus and send ${key} to ${selector}`)
+      if (!ok) throw new Error(`Expected focus on ${selector} before ${key}`)
     },
   }
 }
@@ -352,13 +351,12 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
   const tag = `${driver.engine} ${width}px`
   const live = await seedChat(driver, width, 844)
   try {
-    if (extended && CAPTURE !== "before") {
-      await driver.eval(`(() => {
-        const message = document.querySelector('[data-msg="m1"] .gchat-msg-text')
-        const text = document.createTreeWalker(message, NodeFilter.SHOW_TEXT).nextNode()
-        getSelection().setBaseAndExtent(text, 0, text, 7)
-      })()`)
-    }
+    const selectLantern = () => driver.eval(`(() => {
+      const message = document.querySelector('[data-msg="m1"] .gchat-msg-text')
+      const text = document.createTreeWalker(message, NodeFilter.SHOW_TEXT).nextNode()
+      getSelection().setBaseAndExtent(text, 0, text, 7)
+    })()`)
+    if (extended && CAPTURE !== "before") await selectLantern()
     const before = await driver.eval(LAYOUT_EXPR)
     live.change("quest", "q63", { state: "working", findings: [{ n: 1, open: true, weight: "must", text: "Repair" }] })
     await driver.waitFor('document.querySelector("[data-effect-caption]")?.textContent.includes("#63")', `${tag} caption #63`)
@@ -445,14 +443,23 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
       // Cite captures Escape at window level when a message is selected.
       if (extended) {
         const toggle = "[data-god-caption-toggle]"
+        assert.equal(await driver.eval("getSelection().toString()"), "Lantern", `${tag}: selection lost before keyboard focus`)
+        await driver.eval('document.querySelector("[data-god-caption-toggle]").focus()')
+        // WebKit can clear a document range on programmatic focus. Set up its
+        // selection with the button focused, then leave both untouched through Escape.
+        if (driver.engine === "webkit" && await driver.eval("getSelection().isCollapsed")) {
+          console.log(tag, "programmatic focus collapsed the range, selecting Lantern before Enter")
+          await selectLantern()
+        }
         for (const selection of ["Lantern", ""]) {
           const context = `${tag} ${selection ? "with" : "without"} selection`
           if (!selection) await driver.eval("getSelection().removeAllRanges()")
-          await driver.focusAndKey(toggle, "Enter")
+          assert.equal(await driver.eval("getSelection().toString()"), selection, `${context}: selection before Enter`)
+          await driver.pressFocused(toggle, "Enter")
           await driver.waitFor('!!document.querySelector("[data-god-caption=details]")', `${context} keyboard expand`)
           assert.equal(await driver.eval("getSelection().toString()"), selection, `${context}: selection before Escape`)
           assert.ok(await driver.eval('document.activeElement.matches("[data-god-caption-toggle]")'), `${context}: focus lost on Enter`)
-          await driver.focusAndKey(toggle, "Escape")
+          await driver.pressFocused(toggle, "Escape")
           await driver.waitFor(captionSettled("folded"), `${context} escape collapse`)
           assert.equal(await driver.eval("getSelection().toString()"), selection, `${context}: selection after Escape`)
           assert.ok(await driver.eval('document.activeElement.matches("[data-god-caption-toggle]")'), `${context}: focus lost on Escape`)
