@@ -56,6 +56,7 @@ save("server", { id: "worker", on: true, ssh: "worker.invalid" })
 cleanupTiming.waits = [1]
 const sweeps: string[] = []
 byAgent.run = async (_, script, env) => {
+  if (env.FAST_INVENTORY) return { ok: false, out: "", err: "unavailable" }
   sweeps.push(`${env.ID}/${env.QN}/${script.includes("git push")}`)
   return { ok: sweeps.length > 1, out: "@done", err: "" }
 }

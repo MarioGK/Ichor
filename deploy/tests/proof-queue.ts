@@ -91,7 +91,7 @@ try {
     if (env.COMMIT) return { ok: true, out: `@commit-sha ${env.COMMIT}\n@commit-tree ${tree}\n@prep-ok\n`, err: "" }
     const label = env.COVERAGE ? env.CHECKOUT![0]! : env.CMD!
     starts.push(label)
-    if (env.COVERAGE) await gate.promise
+    if (env.COVERAGE || label.startsWith("held-")) await gate.promise
     if (label === "a") throw new Error("lost connection")
     if (label === "b") return { ok: false, out: "", err: "It took too long." }
     if (label === "c") return { ok: true, out: "@proof-done\n", err: "" }
@@ -126,14 +126,20 @@ try {
   assert(!queued.has(on.id))
   timing.shopWaitMs = waitMs
 
-  // Three base commands, one extra compiler fits. The next poll sees the
-  // very same free memory and must still charge all four starts.
+  // Two ordinary commands and three compilers fill five base slots. Both
+  // polls have a spare core, but only the fourth compiler fits in 9.4 GB.
   const rental = save("server", { id: "rental", ssh: null, on: true,
     rented: { project: p.id, instance: "test", made: 1, state: "awake" },
-    load: { ...load, at: Date.now(), cores: 2, load1: 0, totalGb: 32, freeGb: 13 } })
+    load: { ...load, at: Date.now(), cores: 7, load1: 0, totalGb: 13, freeGb: 12 } })
   starts.length = 0
   gate = Promise.withResolvers<void>()
+  const held = prove(p, { on: rental, commit: "9".repeat(40), wants: [{ run: "held-1" }, { run: "held-2" }] })
+  await Bun.sleep(20)
+  assert.deepEqual(starts, ["held-1", "held-2"])
+  starts.length = 0
   const extra = ["1", "2", "3", "4", "5"].map(label => check(label, rental))
+  await Bun.sleep(20)
+  assert.deepEqual(starts, ["1", "2", "3"])
   await Bun.sleep(4300)
   assert.deepEqual(starts, ["1", "2", "3", "4"])
   assert.equal(queued.get(rental.id), 1)
@@ -143,6 +149,8 @@ try {
   assert.deepEqual(starts, ["1", "2", "3", "4", "6"])
   gate.resolve()
   const receipts = await Promise.all([...extra, other])
+  const finished = await held
+  assert("proofs" in finished && finished.proofs.every(pr => pr.state === "ok"))
   assert.deepEqual(starts, ["1", "2", "3", "4", "6", "5"])
   receipts.forEach((r, i) => assert("now" in r && validIchorTypecheck([r], String(i + 1).repeat(40), tree)))
   assert.equal(queued.size, 0)

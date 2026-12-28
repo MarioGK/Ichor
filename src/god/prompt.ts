@@ -238,7 +238,7 @@ export function buildTurn(
     const reposText = isMultiRepo(p) ? formatWorkspaceRepos(p) : ""
     const reposHash = reposText ? shortHash(reposText) : ""
     const rules = shortHash(prompts.GOD_RULES)
-    const folderHash = shortHash(instructions)
+    const folderHash = instructions ? shortHash(instructions) : ""
     const state = { notes: formatNotes(p, notes), quests: [context], files: files || undefined }
     const body = full ? prompts.god({
       ...state, name: p.name, url: p.url, branch: p.branch, repos: reposText || undefined, instructions,
@@ -246,7 +246,7 @@ export function buildTurn(
     }, chat!.lines) : prompts.godOn({
       ...state, rules: prevTold?.rules !== rules ? prompts.GOD_RULES : undefined,
       repos: reposHash !== (prevTold?.repos ?? "") ? (reposText || "(primary repository only)") : undefined,
-      instructions: prevTold?.folder !== folderHash ? instructions || "(instructions cleared)" : undefined,
+      instructions: (prevTold?.folder ?? "") !== folderHash ? instructions || "(instructions cleared)" : undefined,
     })
     return {
       full, message: body + formatTurnCarry(carry) + "\n" + CHAT_RULE,
@@ -465,7 +465,7 @@ export function buildTurn(
     if (!(id in godMap)) changedGods.push(`Removed: ${oldName}`)
   }
 
-  const changedInstructions = folderHash !== prevTold.folder
+  const changedInstructions = folderHash !== (prevTold.folder ?? "")
     ? (instructions || "(none — instructions cleared or folder turned off)")
     : undefined
   const changedRepos = reposHash !== (prevTold.repos ?? "")

@@ -1,6 +1,6 @@
 /** Replay the two independent channels in a disposable home, without contacting the fleet. */
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { AgentSocketData } from "../../src/agents/machine-state.ts"
 
@@ -99,6 +99,9 @@ keysTable.set(id, { server: id, hash: "fixture", joined: Date.now() })
 let muted: Parameters<typeof onOpen>[0] | undefined
 let dropped = false, recovered = false, running = false, beats = 0
 let command = ""
+const lostIds = new Set<string>()
+const helloDone = new Set<string>()
+let lastMetrics: Record<string, unknown> | undefined
 const listener = Bun.serve<AgentSocketData>({
   hostname: "127.0.0.1", port: 0,
   fetch(req, s) {
@@ -109,11 +112,18 @@ const listener = Bun.serve<AgentSocketData>({
     message(ws, data) {
       if (ws === muted) return
       const m = JSON.parse(String(data))
-      if (m.t === "ping" || m.t === "pong") beats++
+      if (m.t === "ping" || m.t === "pong") {
+        beats++
+        if (m.t === "pong" && m.metrics) lastMetrics = m.metrics
+      }
+      if (m.t === "run.lost" && typeof m.id === "string") lostIds.add(m.id)
       if (m.t === "run.ack" && !command) {
         command = m.id
         ws.terminate() // lost acknowledgement after spawn
         return
+      }
+      if (m.t === "hello" && Array.isArray(m.done)) {
+        for (const d of m.done) if (typeof d === "string") helloDone.add(d)
       }
       if (m.t === "hello" && command) {
         if (m.running.includes(command)) running = true
@@ -129,6 +139,18 @@ const listener = Bun.serve<AgentSocketData>({
     },
   },
 })
+mkdirSync(join(dir, "journal"), { recursive: true })
+mkdirSync(join(dir, "results"), { recursive: true })
+const threeHoursAgo = new Date(Date.now() - 3 * 60 * 60_000)
+const tenMinAgo = new Date(Date.now() - 10 * 60_000)
+const oldAcked = join(dir, "journal", "old-acked.acked")
+const recentAcked = join(dir, "journal", "recent-acked.acked")
+const oldStarted = join(dir, "journal", "old-started.started")
+const oldResult = join(dir, "results", "old-result.json")
+for (const [f, t] of [[oldAcked, threeHoursAgo], [recentAcked, tenMinAgo], [oldStarted, threeHoursAgo], [oldResult, threeHoursAgo]] as const) {
+  writeFileSync(f, "1\n")
+  utimesSync(f, t, t)
+}
 writeFileSync(join(dir, "config.json"), JSON.stringify({ server: id, origin: `http://127.0.0.1:${listener.port}` }))
 writeFileSync(join(dir, "key"), "fixture")
 const agent = Bun.spawn([process.execPath, join(import.meta.dir, "../../src/agent.ts"), "work"], {
@@ -136,6 +158,12 @@ const agent = Bun.spawn([process.execPath, join(import.meta.dir, "../../src/agen
 })
 try {
   await until("no healthy heartbeat", () => connected(id) && beats > 0)
+  await until("old acked file not swept", () => !existsSync(oldAcked))
+  assert.ok(existsSync(recentAcked), "recent .acked was swept too early")
+  assert.ok(existsSync(oldStarted), "3h-old .started was swept too early")
+  assert.ok(helloDone.has("old-result"), "3h-old .json result was swept before hello reported it")
+  console.log("Async sweepJournal pruned 3h-old .acked and kept recent .acked, .started, and .json.")
+
   const first = conns.get(id)!
   const count = join(home, "count"), gate = join(home, "continue")
   const result = run(server, 'echo one >> "$COUNT"; while [ ! -f "$GATE" ]; do sleep .05; done; echo saved',
@@ -156,6 +184,49 @@ try {
   await until("silent connection retained", () => conns.get(id) !== current)
   await until("no reconnect after silence", () => connected(id))
   console.log("Lost run acknowledgement, running reconnect, saved result replay, one append and genuine silence recovered.")
+
+  // Invalid run.part payload sends run.lost instead of silently swallowing.
+  const badJsonId = "bad-json-1"
+  const badScriptId = "bad-script-1"
+  const live = conns.get(id)!
+  live.ws.send(JSON.stringify({ t: "run.start", id: badJsonId, ms: 1000, parts: 1 }))
+  live.ws.send(JSON.stringify({ t: "run.part", id: badJsonId, seq: 0, d: Buffer.from("{bad", "utf8").toString("base64") }))
+  live.ws.send(JSON.stringify({ t: "run.start", id: badScriptId, ms: 1000, parts: 1 }))
+  live.ws.send(JSON.stringify({ t: "run.part", id: badScriptId, seq: 0, d: Buffer.from(JSON.stringify({ env: {} }), "utf8").toString("base64") }))
+  await until("corrupt run.part did not send run.lost", () => lostIds.has(badJsonId) && lostIds.has(badScriptId))
+  console.log("Corrupt run.part JSON and missing script sent run.lost.")
+
+  // Flush TextDecoder on EOF (truncated trailing UTF-8 byte becomes U+FFFD).
+  const flushed = await run(server, "printf '\\303'", {}, "", 5_000)
+  assert.ok(flushed.ok && flushed.out === "\uFFFD", `expected flushed U+FFFD, got ${JSON.stringify(flushed.out)}`)
+  console.log("drain() flushed TextDecoder at EOF.")
+
+  // Exit 137 without timeout must not be reported as a timeout or increment timeouts.
+  const pingBefore = Date.now()
+  live.ws.send(JSON.stringify({ t: "ping", at: pingBefore }))
+  await until("no pong metrics", () => !!lastMetrics)
+  const { machineMetrics } = await import("../../src/agents/machine-metrics.ts")
+  const timeoutsBefore = (lastMetrics!.timeouts as number) ?? 0
+  const killed = await run(server, "kill -9 $$", {}, "", 10_000)
+  assert.ok(!killed.ok && killed.err === "Process was killed (exit 137 / possible OOM).", `unexpected 137 err: ${JSON.stringify(killed.err)}`)
+  lastMetrics = undefined
+  const pingAfter = Date.now()
+  live.ws.send(JSON.stringify({ t: "ping", at: pingAfter }))
+  await until("no pong metrics after exit 137", () => !!lastMetrics)
+  const parsedMetrics = machineMetrics(lastMetrics, pingAfter, Date.now() + 100)
+  assert.ok(parsedMetrics, "machineMetrics rejected pong metrics (e.g. non-integer loopLagMs)")
+  assert.equal(parsedMetrics.timeouts, timeoutsBefore, "exit 137 incremented timeouts")
+  console.log("Exit 137 reported possible OOM without incrementing timeouts; pong metrics passed validation.")
+
+  // Genuine timeout (exit 124) still reports timeout and increments timeouts.
+  const timedOut = await run(server, "sleep 5", {}, "", 1_000)
+  assert.ok(!timedOut.ok && timedOut.err === "It took too long.", `unexpected 124 err: ${JSON.stringify(timedOut.err)}`)
+  lastMetrics = undefined
+  const pingAfterTimeout = Date.now()
+  live.ws.send(JSON.stringify({ t: "ping", at: pingAfterTimeout }))
+  await until("no pong metrics after timeout", () => !!lastMetrics)
+  assert.equal(lastMetrics!.timeouts, timeoutsBefore + 1, "exit 124 did not increment timeouts")
+  console.log("Exit 124 reported timeout and incremented timeouts.")
 } finally {
   agent.kill()
   await agent.exited
@@ -168,7 +239,7 @@ try {
 function replacement() {
   const ws = {
     data: { kind: "agent", server: id, keyHash: "fixture", ip: "127.0.0.1" },
-    send() {}, close() {},
+    send(data: string) { return data.length }, close() {},
   } as unknown as Parameters<typeof onOpen>[0]
   onOpen(ws)
   onMessage(ws, JSON.stringify({ t: "hello", install: "same", version: "test", running: [], done: [], lost: [] }))

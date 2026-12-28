@@ -236,7 +236,7 @@ try {
       const fifoMatch = startOrder.length === 6 && startOrder.every((idx, pos) => idx === prepOrder[pos])
       const simCompletionsPer100ms = Number(((validReceipts / elapsedMs) * 100).toFixed(2))
 
-      return {
+      const metrics = {
         freeGb,
         repeat,
         headroomGb: Number(headroomGb.toFixed(2)),
@@ -254,6 +254,8 @@ try {
         simCompletionsPer100ms,
         recoveredFromZero,
       }
+      console.log("Incident trial", JSON.stringify({ ...metrics, prepOrder, startOrder }))
+      return metrics
     } finally {
       releaseAll()
       activeReleasers.delete(releaseAll)
