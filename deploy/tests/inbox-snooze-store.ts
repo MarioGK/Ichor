@@ -16,8 +16,8 @@ const quest = { id: "launch", project: "bay", n: 1, title: "Launch", goal: "Deli
   questions: [ask, { ...ask, id: "old", state: "answered", answer: "Two" }] }
 const god: Message = { id: "prompt", project: "bay", from: "god", asks: true, text: "Which colour?", at }
 const trigger = { kind: "time", until: Date.now() + 600_000 } as const
-const q: InboxSnooze = { project: "bay", key: "launch:question:decision", at, trigger }
-const g: InboxSnooze = { ...q, key: "ask:prompt" }
+const q = { project: "bay", key: "launch:question:decision", at, trigger } satisfies InboxSnooze
+const g = { ...q, key: "ask:prompt" } satisfies InboxSnooze
 const needs = openNeeds({ projects: [bay], users, quests: [], messages: [god] })
 assert.equal(needs.length, 1)
 
