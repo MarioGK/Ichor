@@ -87,7 +87,7 @@ function escapeAttr(v: string): string {
 
 export function questElement(id: string | undefined): Element | null {
   if (!id) return null
-  return largestVisible(`[data-quest="${escapeAttr(id)}"]:not([data-effect-caption])`)
+  return largestVisible(`[data-quest="${escapeAttr(id)}"]:not([data-effect-caption],[data-motion-caption])`)
 }
 
 export function leaderElement(id: string | undefined): Element | null {
@@ -120,14 +120,6 @@ export function findPlace(detail: MomentDetail): Place | null {
   // A card that moves to another group of the board is made anew: the effect goes with it.
   let el = first
   return { find: () => (el.isConnected ? el : (el = look() ?? el).isConnected ? el : null) }
-}
-
-/** Use the viewport-sized app because the phone board hides main and shows aside. */
-export function middlePlace(): Place {
-  return {
-    find: () => document.querySelector(".app") ?? document.body,
-    middle: true,
-  }
 }
 
 /** Reads the Leader's sigil from `.face` inside the card (img src, Quest 2 svg <image> href, or inline svg as data: URL). */

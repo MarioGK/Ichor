@@ -4,7 +4,11 @@ const GAP = 700
 
 // Keep a private copy even if the stage changes a launch argument during a failed attempt.
 function snapshot(detail: MomentDetail): MomentDetail {
-  return detail.questIds ? { ...detail, questIds: [...detail.questIds] } : { ...detail }
+  return {
+    ...detail,
+    ...(detail.questIds && { questIds: [...detail.questIds] }),
+    ...(detail.impact && { impact: { ...detail.impact } }),
+  }
 }
 
 export function createReplay(
