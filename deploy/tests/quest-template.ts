@@ -56,6 +56,7 @@ try {
   task(ordinary, 4, "Use PREVIOUS_ANSWER.", "CORRECTION")
   task(ordinary, 5, "stdout: PRIVATE_OUTPUT", "Approval: GRANTED")
   const legacy = delivered("legacy-1", { goal: "Write docs." })
+  const foreign = delivered("foreign", { project: other.id })
   save("message", { ...reply, id: "reverse", became: { kind: "quest", quest: "reverse-only" } })
   const denied = [
     delivered("reverse-only"), delivered("no-original", { better: sdk.better }),
@@ -63,7 +64,7 @@ try {
     delivered("masked", { title: "To-do [PRIVATE]", goal: "To-do [PRIVATE]" }),
     delivered("unsafe", { goal: "Use 192.168.1.2" }), delivered("hidden", { goal: "Use (hidden)" }),
     delivered("ambiguous", { goal: "Improved. These newer words win over everything below that says otherwise:\n- ANSWER" }),
-    delivered("foreign", { project: other.id }), delivered("archived", { project: archived.id }),
+    delivered("archived", { project: archived.id }),
     delivered("working", { state: "working" }), delivered("taken", { undo: { state: "taken", at: 3 } }),
     delivered("bringing", { undo: { state: "bringing", at: 4 } }), delivered("pending", { backWanted: true }),
   ]
@@ -82,7 +83,9 @@ try {
   assert.deepEqual(await request(ordinary.id), expected(ordinary.goal, ["Install SDK.", "Run examples.", "Check the output."]))
   assert.deepEqual(await request(legacy.id), expected(legacy.goal, []))
   for (const q of denied) await reject(q.id, owner, q.project)
-  await reject("foreign", owner)
+  assert.deepEqual(await request(foreign.id, owner, other.id), expected(foreign.goal, []))
+  await reject(foreign.id, member, other.id)
+  await reject(foreign.id, owner, p.id)
   await reject(sdk.id, owner, other.id)
   await reject(sdk.id, owner, p.id.toUpperCase())
   await reject(sdk.id.toLowerCase())
