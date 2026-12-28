@@ -1,6 +1,7 @@
 /** Fast in-memory search over a workspace's messages, quests, tasks, results, tavern and memory. */
 import type { Me } from "./auth.ts"
 import { overAt } from "./clock.ts"
+import { matchesQuest, readFilters } from "./search-filters.ts"
 import { seen } from "./member.ts"
 import { scrubEngineText } from "./owner-view.ts"
 import { partOf } from "./shared.ts"
@@ -272,11 +273,11 @@ function tavernTitle(t: Tavern, meId: string, leaderNames?: Map<string, string>)
 
 // --- Public search ---
 
-export function search(me: Me, x: { project?: string; text: string }): Hit[] {
+export function search(me: Me, x: { project?: string; text: string; filters?: unknown }): Hit[] {
+  const filters = readFilters(x.filters)
   const query = fold(x.text.trim())
-  if (!query) return []
+  if (!query && !filters) return []
   const terms = [...new Set(query.split(/\s+/).filter(Boolean))]
-  if (!terms.length) return []
 
   const exactNumMatch = /^(?:q|#|quest\s+)?(\d+)$/.exec(query)
   const exactQuestNum = exactNumMatch ? Number(exactNumMatch[1]) : undefined
@@ -284,6 +285,8 @@ export function search(me: Me, x: { project?: string; text: string }): Hit[] {
   const qToken = terms.find(t => /^q\d+$/.test(t))
   const tokenQuestNum = qToken ? Number(qToken.slice(1)) : undefined
   const otherTerms = qToken ? terms.filter(t => t !== qToken) : terms
+
+  const highlightTerms = exactQuestNum !== undefined ? terms : otherTerms.length ? otherTerms : terms
 
   const buckets: Record<HitKind, Candidate[]> = { quest: [], task: [], result: [], message: [], tavern: [], memory: [] }
 
@@ -301,7 +304,7 @@ export function search(me: Me, x: { project?: string; text: string }): Hit[] {
     }
 
     // 1. Messages (including Media.words attached to each message)
-    for (const m of see("message")) {
+    for (const m of filters ? [] : see("message")) {
       if (m.wake || m.todos || (s && (m.todo || m.todoOnly))) continue
       if (scopeProject && m.project !== scopeProject) continue
       const baseText = shownMessageText(m)
@@ -334,12 +337,15 @@ export function search(me: Me, x: { project?: string; text: string }): Hit[] {
     }
 
     // 2. Quests & quest-level results (built, evidence, judge found)
+    const tasks = filters?.screenshots !== undefined ? Map.groupBy(see("task"), t => t.quest) : undefined
     for (const q of see("quest")) {
       if (scopeProject && q.project !== scopeProject) continue
-      questInScope.set(q.id, q)
+      if (filters && !matchesQuest(me, q, filters, tasks?.get(q.id))) continue
+      if (!filters) questInScope.set(q.id, q)
       const nq = normQuest(q)
       let rank = 0
-      if (exactQuestNum !== undefined && q.n === exactQuestNum) rank = 4
+      if (!terms.length) rank = 1
+      else if (exactQuestNum !== undefined && q.n === exactQuestNum) rank = 4
       else if (tokenQuestNum !== undefined && q.n === tokenQuestNum && (!otherTerms.length || hasAll(nq.combined, otherTerms))) rank = 3.5
       else rank = titleRank(nq.title, nq.combined, terms)
       if (rank) {
@@ -355,7 +361,7 @@ export function search(me: Me, x: { project?: string; text: string }): Hit[] {
           at: q.at,
         })
       }
-      if (nq.resultNorm && hasAll(nq.resultNorm, terms)) {
+      if (!filters && nq.resultNorm && hasAll(nq.resultNorm, terms)) {
         push(buckets.result, {
           kind: "result",
           id: `quest:${q.id}`,
@@ -369,6 +375,8 @@ export function search(me: Me, x: { project?: string; text: string }): Hit[] {
         })
       }
     }
+
+    if (filters) return buckets.quest.sort(cmp).slice(0, LIMIT).map(hit)
 
     // 3. Tasks & task summary results
     for (const t of see("task")) {
@@ -499,8 +507,9 @@ export function search(me: Me, x: { project?: string; text: string }): Hit[] {
   // Order the selected hits by rank (quest # first, then title before text) and recency.
   chosen.sort(cmp)
 
-  const highlightTerms = exactQuestNum !== undefined ? terms : otherTerms.length ? otherTerms : terms
-  return chosen.map(c => {
+  return chosen.map(hit)
+
+  function hit(c: Candidate): Hit {
     const { text, marks } = snippet(c.raw, highlightTerms)
     return {
       kind: c.kind,
@@ -514,5 +523,5 @@ export function search(me: Me, x: { project?: string; text: string }): Hit[] {
       marks,
       at: c.at,
     }
-  })
+  }
 }
