@@ -605,20 +605,6 @@ import { createRoot } from "react-dom/client"
 import { QuestPageView } from ${JSON.stringify(join(WEB, "game/quest.tsx"))}
 import { useLiveStore } from ${JSON.stringify(join(WEB, "live.ts"))}
 
-class FakeWebSocket {
-  static OPEN = 1
-  static CLOSED = 3
-  readyState = 1
-  onopen = null
-  onclose = null
-  onmessage = null
-  onerror = null
-  constructor(url) { this.url = url }
-  send() {}
-  close() { this.readyState = 3 }
-}
-Object.defineProperty(window, "WebSocket", { configurable: true, writable: true, value: FakeWebSocket })
-
 function decodeFixtureJson(text) {
   return JSON.parse(text, (_key, v) => {
     if (v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 2 && "__t" in v && "v" in v) {
@@ -892,6 +878,10 @@ async function bootReplay(wanted) {
     },
     setPhase(next) {
       if (next !== "before" && next !== "after") throw new Error("Unknown replay phase " + next)
+      const session = useLiveStore.getState()
+      if (session.state !== "open" || session.me?.id !== me.id) {
+        throw new Error("Replay session changed before " + next + ": " + session.state)
+      }
       currentPhase = next
       const phase = active[next]
       setStore(phase, projectFor(phase))
@@ -1815,7 +1805,12 @@ try {
   server = await serveModule({
     entry: harnessPath,
     title: "ETA Delay Page Scenario",
-    bodyHtml: '<div id="app"></div>',
+    // live.ts connects during import. A failed /live probe can close the fixture
+    // session and erase the previous visible estimate between replay phases.
+    bodyHtml: '<script src="/fixture-session.js"></script><div id="app"></div>',
+    extraFiles: {
+      "/fixture-session.js": { body: "window.WebSocket = undefined", type: "text/javascript" },
+    },
     async fetch(req, url) {
       if (url.pathname === "/cases.json") {
         const payload = encodedCases.get(url.searchParams.get("case") ?? "")
