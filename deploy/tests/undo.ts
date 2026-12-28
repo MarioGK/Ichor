@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { Project } from "../../src/types.ts"
-import type { UndoLater, UndoQuest } from "../../src/undo.ts"
+import type { UndoKeep, UndoLater, UndoQuest } from "../../src/undo.ts"
 import { spawnGroup, tracker } from "../side.ts"
 
 function need(ok: unknown, what: string): asserts ok {
@@ -102,11 +102,11 @@ function makeRepo(seed: Files) {
   commit(seed, "Earlier commit")
   push()
   /** A quest that went live alone. */
-  const quest = (n: number, files: Files, title = `Quest number ${n}`): Required<UndoQuest> => {
+  const quest = (n: number, files: Files, title = `Quest number ${n}`) => {
     const base = main()
     const tip = commit(files, title)
     push()
-    return { n, title, base, tip, commit: tip }
+    return { n, title, base, tip, commit: tip, delivered: true }
   }
   const byHand = (files: Files) => {
     commit(files, "Made by hand")
@@ -118,9 +118,9 @@ function makeRepo(seed: Files) {
 type Repo = ReturnType<typeof makeRepo>
 
 /** Looks, and proves that main is the same commit and the clone is clean afterwards. */
-async function look(r: Repo, q: UndoQuest, later: readonly UndoLater[] = []) {
+async function look(r: Repo, q: UndoQuest, later: readonly UndoLater[] = [], keep: readonly UndoKeep[] = []) {
   const before = r.main()
-  const got = await lookUndo(r.project, q, later)
+  const got = await lookUndo(r.project, q, later, keep)
   eq(r.main(), before, "A look must not move main")
   const dir = `${root}/ichor/git/${r.project.id}`
   need(existsSync(dir), "The clone is missing.")
@@ -129,8 +129,8 @@ async function look(r: Repo, q: UndoQuest, later: readonly UndoLater[] = []) {
   return got
 }
 
-async function found(r: Repo, q: UndoQuest, later: readonly UndoLater[] = []) {
-  const got = await look(r, q, later)
+async function found(r: Repo, q: UndoQuest, later: readonly UndoLater[] = [], keep: readonly UndoKeep[] = []) {
+  const got = await look(r, q, later, keep)
   need("found" in got, `Expected a finding, got ${JSON.stringify(got)}`)
   eq(got.found.main, r.main(), "found.main")
   return got
@@ -138,6 +138,73 @@ async function found(r: Repo, q: UndoQuest, later: readonly UndoLater[] = []) {
 
 const lines = (change: Record<number, string> = {}) => Array.from({ length: 30 }, (_, i) => change[i] ?? `line ${i}`).join("\n") + "\n"
 const OUTSIDE = { title: "A change made outside of a quest" }
+
+const uncertain = { removes: [], stays: [], risks: [], incomplete: true }
+
+// Compare the same visible change alone and with a migration, dependent work and an independent delivery.
+for (const dependent of [false, true]) {
+  const r = makeRepo({ "orders.html": "Orders\n" })
+  const q = { ...r.quest(1, {
+    "orders.html": "Orders\nShow totals\n",
+    ...(dependent && { "migrations/totals.sql": "ALTER TABLE orders ADD COLUMN total integer;\n" }),
+  }, "Wish for a dashboard"), built: "Orders show totals." }
+  const later = dependent ? [
+    { ...r.quest(2, { "export.html": "Export totals\n" }, "Export totals"), builds: true },
+    r.quest(3, { "help.html": "Contact support\n" }, "Contact support"),
+  ] : []
+  const got = await found(r, q, later)
+  eq(got.found.can, "yes", "reverse applies")
+  eq(got.found.data, dependent ? "yes" : "no", "stored data warning")
+  eq(got.found.preview, {
+    removes: [q.built],
+    stays: dependent ? [{ n: 3, title: "Contact support" }] : [],
+    risks: dependent ? [{ n: 2, title: "Export totals", reason: "builds" }] : [],
+    incomplete: false,
+  }, "visible outcome and independent later work")
+  if (!dependent) {
+    for (const customers of ["Nothing they can see.", "Unknown", "See private/source.ts", "Token: abc123456"]) {
+      eq((await found(r, { ...q, customers })).found.preview, uncertain, "no ambiguous or private outcome")
+    }
+    eq((await found(r, { ...q, built: undefined })).found.preview, uncertain, "wish alone is insufficient")
+    const partial = await found(r, q, [{ n: 2, title: "Missing range", delivered: true }])
+    eq(partial.found.preview, { ...uncertain, removes: [q.built] }, "missing comparison is not retained")
+  }
+  need(got.from && got.tip, "Missing verified reversal range")
+  const result = await takeBack(r.project, { from: got.from, commit: got.tip, n: q.n, title: q.title })
+  need("back" in result, "Reversal failed in fixture")
+  const tree = (...args: string[]) => gitCmd(["--git-dir", r.bare, ...args])
+  eq(tree("show", "main:orders.html"), "Orders\n", "totals disappeared")
+  eq(tree("ls-tree", "-r", "--name-only", "main"), dependent ? "export.html\nhelp.html\norders.html\n" : "orders.html\n", "actual remaining files")
+  if (dependent) eq(tree("show", "main:help.html"), "Contact support\n", "independent behavior retained")
+}
+
+// Disjoint files alone cannot prove retention if the later change was overwritten or never delivered.
+{
+  const r = makeRepo({ "orders.html": "Orders\n" })
+  const q = { ...r.quest(1, { "orders.html": "Show totals\n" }), customers: "Orders show totals." }
+  const later = r.quest(2, { "help.html": "Contact support\n" })
+  const expected = { ...uncertain, removes: [q.customers] }
+  eq((await found(r, q, [{ ...later, delivered: false }])).found.preview, expected, "undelivered work")
+  r.byHand({ "help.html": "Closed\n" })
+  eq((await found(r, q, [later])).found.preview, expected, "overwritten work")
+}
+
+// Both companions delivered the same line. A clean reverse apply alone would erase the companion too.
+{
+  const r = makeRepo({ "orders.html": "Orders\n" })
+  const base = r.main()
+  const files = { "orders.html": "Orders\nShow totals\n" }
+  const tip = r.commit(files, "Show totals")
+  gitCmd(["checkout", "-q", "-b", "mate", base], r.work)
+  const mate = r.commit(files, "Also show totals")
+  gitCmd(["merge", "-q", "--no-ff", "-m", "Together", tip], r.work)
+  r.push()
+  const q = { n: 1, title: "Totals", built: "Orders show totals.", delivered: true, base, tip, commit: r.main() }
+  const got = await found(r, q, [], [{ base, tip: mate, joined: false }])
+  eq(got.found.can, "clash", "inseparable companion blocks reversal")
+  eq(got.found.preview, uncertain, "no promise of a separate reversal")
+  eq(gitCmd(["--git-dir", r.bare, "show", "main:orders.html"]), files["orders.html"], "shared behavior intact")
+}
 
 // A harmless quest, with names that have spaces and letters that are not English, and a renamed file.
 {
@@ -162,6 +229,7 @@ const OUTSIDE = { title: "A change made outside of a quest" }
   const same = r.quest(2, { "page.txt": lines({ 1: "quest line", 27: "newer line" }) }, `Newer "quoted" $HOME work`)
   const apart = r.quest(3, { "other.txt": "v1\n" })
   const got = await found(r, q, [same, apart])
+  eq(got.found.preview?.risks, [{ n: 2, title: same.title, reason: "overlap" }], "shared file reason")
   eq(got.found.can, "yes", "other place can")
   eq(got.found.newer, [{ n: 2, title: same.title }], "other place newer")
 
@@ -186,6 +254,7 @@ const OUTSIDE = { title: "A change made outside of a quest" }
   r.byHand({ "page.txt": lines({ 1: "quest line", 25: "by hand" }) })
   const got = await found(r, q)
   eq(got.found.can, "yes", "by hand can")
+  eq(got.found.preview?.risks, [{ ...OUTSIDE, reason: "outside" }], "outside reason")
   eq(got.found.newer, [OUTSIDE], "by hand newer")
 }
 
@@ -194,7 +263,7 @@ for (const [what, order] of [["hand after", ["two", "hand"]], ["hand before", ["
   const r = makeRepo({ "read me.txt": lines() })
   const q = r.quest(1, { "read me.txt": lines({ 1: "one" }) })
   const change: Record<number, string> = { 1: "one" }
-  let next: Required<UndoQuest> | undefined
+  let next: UndoQuest | undefined
   for (const step of order) {
     if (step === "two") {
       change[12] = "two"
@@ -300,7 +369,8 @@ for (const [what, order] of [["hand after", ["two", "hand"]], ["hand before", ["
   eq(got.found.data, "yes", "migration data")
 
   const large = r.quest(2, Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`words/${i}.md`, "Only some more words.\n".repeat(2000)])))
-  const big = await found(r, large)
+  const big = await found(r, { ...large, built: "Readers see longer articles." })
+  eq(big.found.preview?.incomplete, true, "truncated diff")
   eq(big.found.can, "yes", "large can")
   need(big.found.data !== "no", `A very large change must not say data "no": ${JSON.stringify(big.found)}`)
 }
@@ -316,7 +386,7 @@ for (const [what, order] of [["hand after", ["two", "hand"]], ["hand before", ["
     ["base not there", { ...q, base: "0".repeat(40) }],
   ] as const) {
     const got = await found(r, x)
-    eq(got.found, { main: r.main(), can: "unknown", newer: [], data: "unsure", payments: "unsure" }, what)
+    eq(got.found, { main: r.main(), can: "unknown", newer: [], data: "unsure", payments: "unsure", preview: uncertain }, what)
     eq([got.from, got.tip], [undefined, undefined], `${what}: from and tip`)
   }
   gitCmd(["checkout", "-q", "-b", "not-live"], r.work)
@@ -342,6 +412,8 @@ for (const [what, order] of [["hand after", ["two", "hand"]], ["hand before", ["
   const got = await found(r, q, later)
   eq(got.found.newer, [2, 3, 4, 5, 6].map(n => ({ n, title: `Later ${n}` })), "seven later: newer")
   eq(got.found.more, 2, "seven later: more")
+  eq(got.found.preview?.risks.length, 5, "bounded risks")
+  eq(got.found.preview?.incomplete, true, "truncated risks")
 }
 
 // No server that may be used: it waits.
