@@ -176,12 +176,12 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
   await media(false)
   async function click(selector: string) {
     await wait(`visible(${js(selector)})`)
-    const [x,y] = await page.eval<[number,number]>(`(()=>{
-      const e=q(${js(selector)})
-      e.scrollIntoView({block:"center",inline:"center",behavior:"instant"})
-      const r=e.getBoundingClientRect()
-      return [r.x+r.width/2,r.y+r.height/2]
-    })()`)
+    await evaluate(`q(${js(selector)}).scrollIntoView({block:"center",inline:"center",behavior:"instant"})`)
+    const [x,y] = await page.waitFor<[number,number]>(`(()=>{
+      const e=q(${js(selector)}), r=e.getBoundingClientRect()
+      const x=r.x+r.width/2, y=r.y+r.height/2
+      return e.contains(document.elementFromPoint(x,y)) && [x,y]
+    })()`, { timeout: 3000, label: "Tap target "+selector })
     if (phone) return page.tap([x,y])
     for (const type of ["mousePressed","mouseReleased"]) {
       await page.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 })
@@ -426,11 +426,11 @@ async function exercise(page: Page, width: number, live: Awaited<ReturnType<type
   await step("settings",".mn-rail [data-nav=settings]",phone?".st-side":".st-main",phone?1:-1)
   await step("notifications",'.st-tab[href$="/notifications"]',".st-main[data-tab=notifications]",1)
   if (phone) await step("settings-list",".st-back",".st-side",-1)
-  // Layout queries can return rectangles for links inside a closed disclosure.
-  const more = ".st-group[data-open] .st-more"
+  // A link inside closed details can have layout rects without being tappable.
+  const more = ".st-group[data-open] details.st-more"
   const look = more + '[open] .st-tab[href$="/look"]'
-  if (await evaluate(`!q(${js(more)}).open`)) await click(more+" > summary")
-  await wait(`visible(${js(look)})`)
+  if (!(await evaluate(`q("${more}").open`))) await click(more+" > summary")
+  await wait(`q("${more}").open && visible(${js(look)})`)
   await evaluate(`q(${js(look)}).scrollIntoView({block:"center",behavior:"instant"})`)
   await frames()
   await step("look-and-sound",look,".st-main[data-tab=look]",1)
