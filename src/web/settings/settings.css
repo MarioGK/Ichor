@@ -27,7 +27,44 @@
 .st-group ul { padding: 0; display: grid }
 .st-group li + li, .st-group[data-open] > ul { border-top: 1px solid var(--seam) }
 .st-whose, .st-tab { display: flex; align-items: center; gap: var(--space-2); min-height: var(--tap); padding: var(--space-1) var(--space-2); text-decoration: none; border-radius: var(--round); min-width: 0 }
-.st-whose > span:not(.logo-tile, .sigil, .st-all), .st-tab > span:last-child { display: grid; flex: 1; min-width: 0 }
+.st-whose > span:not(.logo-tile, .sigil, .st-all), .st-tab > .st-tab-body { display: grid; flex: 1; min-width: 0 }
+.st-tab-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: var(--space-hair) var(--space-2);
+  border: 1px solid var(--seam-2);
+  border-radius: var(--round);
+  background: var(--plate-2);
+  color: var(--text-2);
+  font-size: var(--size-1);
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.st-tab-mark[data-tone="you"] {
+  border-color: var(--gold-border);
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+.st-tab-mark[data-tone="bad"] {
+  border-color: var(--bad-border);
+  background: var(--bad-soft);
+  color: var(--bad-bright);
+}
+.st-tab-mark[data-tone="quiet"] {
+  border-color: var(--calm-border);
+  background: var(--calm-soft);
+  color: var(--calm);
+}
+.st-tab-mark[data-tone="wait"] {
+  border-color: var(--wait-border);
+  background: var(--wait-soft);
+  color: var(--wait);
+}
 .st-whose b, .st-tab b { font-weight: 600; font-size: var(--size-3); line-height: 1.3; overflow-wrap: anywhere }
 .st-whose small, .st-tab small { overflow-wrap: anywhere; line-height: 1.35 }
 .st-whose .icon { rotate: -90deg; color: var(--dim) }

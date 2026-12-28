@@ -12,6 +12,8 @@ const ichor = await start()
 const primary = ".st-group[data-open] > ul"
 const teach = primary + ' a[href="#settings/teach"]'
 const folderLink = primary + ' a[href="#settings/folder"]'
+const skillsLink = primary + ' a[href="#settings/skills"]'
+const schedulesLink = primary + ' a[href="#settings/schedules"]'
 const advanced = ".st-group[data-open] .st-more"
 const effects = advanced + ' a[href="#settings/look"]'
 const tag = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`
@@ -24,13 +26,18 @@ const captureSocket = `(() => {
       sockets.push(this)
     }
   }
-  window.__emitHome = home => {
-    const data = JSON.stringify({ home })
+  const emit = payload => {
+    const data = JSON.stringify(payload)
     for (const ws of sockets) {
       if (ws.readyState !== 1) continue
       ws.dispatchEvent(new MessageEvent("message", { data }))
     }
   }
+  window.__emit = emit
+  window.__emitHome = home => emit({ home })
+  window.__emitSkillsWaiting = skillsWaiting => emit({ skillsWaiting })
+  window.__emitDoc = (kind, doc) => emit({ kind, doc })
+  window.__emitGone = (kind, id) => emit({ kind, id, gone: true })
 })()`
 
 try {
@@ -43,11 +50,18 @@ try {
     if (!await page.eval<boolean>(`!!${tag(folderLink)}?.getClientRects().length`)) {
       throw new Error(`God’s folder must be visible in primary settings at ${width}px.`)
     }
+    if (!await page.eval<boolean>(`!!${tag(skillsLink)}?.getClientRects().length && !!${tag(schedulesLink)}?.getClientRects().length`)) {
+      throw new Error(`Skills and Schedules must be visible in primary settings at ${width}px.`)
+    }
     await page.waitFor(`!${tag(advanced)}.open`, { label: "Effects folded" })
     const primaryOrder = await page.eval<string[]>(`[...document.querySelectorAll(${JSON.stringify(primary + " a")})].map(a => a.getAttribute("href"))`)
-    const expectedPrimary = ["#settings/you", "#settings/teach", "#settings/notifications", "#settings/servers", "#settings/folder"]
+    const expectedPrimary = ["#settings/you", "#settings/teach", "#settings/notifications", "#settings/servers", "#settings/folder", "#settings/skills", "#settings/schedules"]
     if (expectedPrimary.some(href => !primaryOrder.includes(href))) {
       throw new Error(`Missing expected primary settings at ${width}px: ${primaryOrder.join(", ")}`)
+    }
+    const folderIdx = primaryOrder.indexOf("#settings/folder")
+    if (primaryOrder[folderIdx + 1] !== "#settings/skills" || primaryOrder[folderIdx + 2] !== "#settings/schedules") {
+      throw new Error(`Skills and Schedules must follow God’s folder immediately at ${width}px: ${primaryOrder.join(", ")}`)
     }
     const metrics = await page.eval<boolean>(`(() => {
       const links = [...document.querySelectorAll(${JSON.stringify(primary + " a")})]
@@ -57,15 +71,33 @@ try {
         links.every(link => link.querySelector("small")?.textContent.trim())
     })()`)
     if (!metrics) throw new Error(`Settings summaries and tap targets must fit at ${width}px.`)
-    if (process.env.ICHOR_SHOTS === "1") await page.shot(`/tmp/ichor-settings-priority-${width}.png`)
 
-    const summary = () => `(${tag(folderLink + " small")}?.textContent?.trim() ?? "")`
+    const summary = (sel = folderLink) => `(${tag(sel + " small")}?.textContent?.trim() ?? "")`
+    const mark = (sel: string) => `(${tag(sel + " .st-tab-mark")}?.textContent?.trim() ?? "")`
+    const markTone = (sel: string) => `(${tag(sel + " .st-tab-mark")}?.getAttribute("data-tone") ?? "")`
+    const markLabel = (sel: string) => `(${tag(sel + " .st-tab-mark")}?.getAttribute("aria-label") ?? "")`
+
     await page.eval(`window.__emitHome({ state: "ok", pending: 2, failed: [] })`)
     await page.waitFor(`${summary()}.includes("2 waiting") && !${summary()}.includes("offline")`, { label: "Online waiting summary" })
     await page.eval(`window.__emitHome({ state: "offline", pending: 0, failed: [] })`)
     await page.waitFor(`${summary()}.includes("Shared offline") && !${summary()}.includes("waiting")`, { label: "Offline summary" })
     await page.eval(`window.__emitHome({ state: "offline", pending: 3, failed: [] })`)
     await page.waitFor(`${summary()}.includes("Shared offline") && ${summary()}.includes("3 waiting")`, { label: "Offline with pending summary" })
+
+    await page.eval(`window.__emitSkillsWaiting(2)`)
+    await page.waitFor(`${summary(skillsLink)}.includes("2 waiting") && ${mark(skillsLink)} === "2" && ${markTone(skillsLink)} === "you" && ${markLabel(skillsLink)} === "2 proposals waiting"`, { label: "Skills proposal badge" })
+
+    const now = Date.now()
+    await page.eval(`window.__emitDoc("schedule", ${JSON.stringify({ id: "memory", on: true, tz: "America/Sao_Paulo", when: { days: [0, 1, 2, 3, 4, 5, 6], at: "03:00" }, from: now - 86_400_000, places: { harbor: { waits: true } } })})`)
+    await page.waitFor(`${summary(schedulesLink)} === "Waiting" && ${mark(schedulesLink)} === "Waiting" && ${markTone(schedulesLink)} === "you" && ${markLabel(schedulesLink)} === "Schedule waiting for workspace"`, { label: "Schedule workspace wait state" })
+
+    await page.eval(`window.__emitDoc("routine", ${JSON.stringify({ id: "r-retry", project: "harbor", kind: "improve", state: "interrupted", manual: true, at: now - 120_000, ended: now - 60_000, retryAt: now + 300_000 })})`)
+    await page.waitFor(`${summary(schedulesLink)} === "Waiting" && ${mark(schedulesLink)} === "Waiting" && ${markTone(schedulesLink)} === "quiet" && ${markLabel(schedulesLink)} === "Schedule waiting to retry"`, { label: "Schedule retry beats workspace wait" })
+
+    await page.eval(`window.__emitDoc("routine", ${JSON.stringify({ id: "r-fail", project: "harbor", kind: "threads", state: "failed", manual: true, at: now - 30_000, ended: now - 10_000, why: "boom" })})`)
+    await page.waitFor(`${summary(schedulesLink)} === "Failed" && ${mark(schedulesLink)} === "Failed" && ${markTone(schedulesLink)} === "bad" && ${markLabel(schedulesLink)} === "Schedule failed"`, { label: "Schedule failure beats retry and workspace wait" })
+
+    if (process.env.ICHOR_SHOTS === "1") await page.shot(`/tmp/ichor-settings-priority-${width}.png`)
 
     const select = async (selector: string) => {
       if (width >= 1000) return page.eval(`${tag(selector)}.click()`)
@@ -77,6 +109,22 @@ try {
       })()`)
       await page.tap(point)
     }
+
+    await select(skillsLink)
+    await page.waitFor('document.querySelector("[data-tab=skills] .st-note")?.textContent?.includes("2 proposals waiting.") && !!document.querySelector(\'[data-tab=skills] a[href="#skills"]\')', { label: "Skills tab live note and launcher" })
+
+    await page.eval('location.hash = "settings"')
+    await page.waitFor(`!!${tag(schedulesLink)}`, { label: "Back to settings list before opening Schedules" })
+    await select(schedulesLink)
+    await page.waitFor('document.querySelector("[data-tab=schedules] .st-note[data-bad]")?.textContent?.includes("Schedule failed.") && !!document.querySelector(\'[data-tab=schedules] a[href="#schedules"]\')', { label: "Schedules tab failure note and launcher" })
+
+    await page.eval(`window.__emitSkillsWaiting(0)`)
+    await page.eval(`window.__emitGone("routine", "r-fail")`)
+    await page.eval(`window.__emitGone("routine", "r-retry")`)
+    await page.eval(`window.__emitDoc("schedule", ${JSON.stringify({ id: "memory", on: true, tz: "America/Sao_Paulo", when: { days: [0, 1, 2, 3, 4, 5, 6], at: "03:00" }, from: now - 86_400_000, places: {} })})`)
+    await page.eval('location.hash = "settings"')
+    await page.waitFor(`!!${tag(skillsLink)} && ${summary(skillsLink)} === "No proposals waiting" && !${tag(skillsLink + " .st-tab-mark")}`, { label: "Skills count clears reactively" })
+    await page.waitFor(`${summary(schedulesLink)} === "On Schedules" && !${tag(schedulesLink + " .st-tab-mark")}`, { label: "Schedules attention clears reactively" })
 
     await select(folderLink)
     await page.waitFor('document.querySelector("[data-tab=folder] .st-note")?.textContent?.includes("Shared repository offline. 3 changes waiting.")', { label: "Folder tab offline pending note" })
@@ -106,6 +154,16 @@ try {
       await page.keys(query)
       await page.waitFor('!!document.querySelector(\'.st-hits a[href^="#settings/folder"]\')', { label: `Search finds God’s folder for "${query}"` })
     }
+    for (const query of ["skills", "proposals", "worker copies", "MCP"]) {
+      await clearSearch()
+      await page.keys(query)
+      await page.waitFor('!!document.querySelector(\'.st-hits a[href^="#settings/skills"]\')', { label: `Search finds Skills for "${query}"` })
+    }
+    for (const query of ["schedules", "routines", "recurring wishes", "nightly care"]) {
+      await clearSearch()
+      await page.keys(query)
+      await page.waitFor('!!document.querySelector(\'.st-hits a[href^="#settings/schedules"]\')', { label: `Search finds Schedules for "${query}"` })
+    }
     await clearSearch()
     await page.keys("strength of effects")
     await page.waitFor('!!document.querySelector(\'.st-hits a[href="#settings/look/strength"]\')', { label: "Search can find folded settings" })
@@ -123,13 +181,20 @@ try {
     await size(page, 390)
     await enter(page, ichor.url, "mem", "settings")
     await page.waitFor('!!document.querySelector(".st-search input")', { label: "Member settings rendered" })
-    const seesFolder = await page.eval<boolean>('!!document.querySelector(\'a[href="#settings/folder"]\')')
-    if (seesFolder) throw new Error("Non-owner must not see God’s folder in Settings.")
-    await page.eval(`${tag(".st-search input")}.focus()`)
-    await page.keys("folder")
-    const hitsFolder = await page.eval<boolean>('!!document.querySelector(\'.st-hits a[href^="#settings/folder"]\')')
-    if (hitsFolder) throw new Error("Non-owner must not find God’s folder through search.")
-    console.log("Non-owner cannot see or search God’s folder in Settings.")
+    const seesRestricted = await page.eval<boolean>('!!document.querySelector(\'a[href="#settings/folder"], a[href="#settings/skills"], a[href="#settings/schedules"]\')')
+    if (seesRestricted) throw new Error("Non-owner must not see God’s folder, Skills or Schedules in Settings.")
+    for (const query of ["folder", "proposals", "schedules", "nightly care"]) {
+      await page.eval(`(() => {
+        const el = ${tag(".st-search input")}
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "")
+        el.dispatchEvent(new Event("input", { bubbles: true }))
+        el.focus()
+      })()`)
+      await page.keys(query)
+      const hitsRestricted = await page.eval<boolean>('!!document.querySelector(\'.st-hits a[href^="#settings/folder"], .st-hits a[href^="#settings/skills"], .st-hits a[href^="#settings/schedules"]\')')
+      if (hitsRestricted) throw new Error(`Non-owner must not find restricted owner destinations through search for "${query}".`)
+    }
+    console.log("Non-owner cannot see or search God’s folder, Skills or Schedules in Settings.")
   })
 } finally {
   await ichor.close()

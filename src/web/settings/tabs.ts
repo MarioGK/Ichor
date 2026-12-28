@@ -15,7 +15,9 @@ import { models } from "./tabs/models.tsx"
 import { people } from "./tabs/people.tsx"
 import { rent } from "./tabs/rent.tsx"
 import { routines } from "./tabs/routines.tsx"
+import { schedules } from "./tabs/schedules.tsx"
 import { servers } from "./tabs/servers.tsx"
+import { skills } from "./tabs/skills.tsx"
 import { teach, teachHere } from "./tabs/teach.tsx"
 import { voice } from "./tabs/voice.tsx"
 import { where } from "./tabs/where.tsx"
@@ -28,6 +30,8 @@ export const tabs: readonly Tab[] = [
   alerts,
   servers,
   folder,
+  skills,
+  schedules,
   look,
   voice,
   rent,
@@ -49,6 +53,6 @@ export const tabs: readonly Tab[] = [
 
 /** Controls that commonly affect work or need an easy way back. All tabs stay searchable. */
 export const primarySettings = {
-  ichor: new Set(["you", "teach", "notifications", "servers", "folder"]),
+  ichor: new Set(["you", "teach", "notifications", "servers", "folder", "skills", "schedules"]),
   god: new Set(["general", "models", "teach", "live", "people", "servers"]),
 }
