@@ -58,6 +58,12 @@ function projection(c: Context, changes: readonly Change[]) {
   requireAdmin(p.ok || p.unknown.length && p.unknown.every(i => {
     // Some moves can predict admission but not the later engine state.
     if (controls.get(i.id)?.adapter.intent.kind === "move") return i.before.freshness === "fresh"
+    // Reservations are never guaranteed. Confirm only the saved fleet setting,
+    // keeping the capacity caveat and the full projection in the fingerprint.
+    const entry = controls.get(i.id)
+    if (entry?.adapter.intent.kind === "fleet" && entry.risk === "consequential")
+      return i.before.current !== undefined && i.after.current !== undefined &&
+        !equal(i.before.current, i.after.current)
     // A verified saved preference can change even when its effective
     // playback or motion depends on the page. Preserve that uncertainty.
     const field = preferenceField(i.id)

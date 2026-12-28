@@ -32,6 +32,10 @@ async function change(f: AdminFixture, x: Change, read: () => unknown) {
   assert.notDeepEqual(before, x.value)
   const preview = await previewAdmin(f.binding, [x])
   assert.ok(preview.previewId, preview.reason)
+  if (x.id !== "order.inbox.priority") {
+    assert.equal(preview.status, "confirmation")
+    assert.match(preview.items[0]!.reason, /reservations/i)
+  }
   assert.deepEqual(read(), before)
   const result = await confirmAdmin(f.human, preview.previewId)
   assert.equal(result.status, "verified", result.reason)
@@ -118,12 +122,15 @@ export const personalCases: AdminCase[] = [
     await assert.rejects(writer(id).read(reader, x))
     await denied(writer("order.server.quiet"), reader, { id: "order.server.quiet", target: "fleet-worker", value: { on: true, days: 3 } })
     assert.equal(get("user", f.member.id)?.inboxPriority?.[project], undefined)
-    save("user", { ...owner(), inboxPriority: { ...owner().inboxPriority, "other-project": 2 } })
     const undo = await undoAdmin(f.human, result.operationId)
     assert.equal(undo.status, "verified", undo.reason)
-    assert.deepEqual(owner().inboxPriority, { "other-project": 2 })
+    assert.deepEqual(owner().inboxPriority, { "other-project": 1 })
     const again = await change(f, x, () => owner().inboxPriority?.[project])
     assert.ok(again.operationId)
+    // Even an edit to a different workspace advances the account revision.
+    save("user", { ...owner(), inboxPriority: { ...owner().inboxPriority, "other-project": 2 } })
+    assert.equal((await undoAdmin(f.human, again.operationId)).status, "blocked")
+    assert.deepEqual(owner().inboxPriority, { "other-project": 2, [project]: 2 })
     save("user", { ...owner(), inboxPriority: { ...owner().inboxPriority, [project]: 1 } })
     assert.notEqual((await undoAdmin(f.human, again.operationId)).status, "verified")
     assert.equal(owner().inboxPriority?.[project], 1)
