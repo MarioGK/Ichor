@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 if (!existsSync("deploy/capability-audit.ts")) throw Error("No capability audit to report outstanding classifications")
 const api = await import("../capability-audit.ts")
@@ -37,8 +39,12 @@ assert.throws(() => api.checkSites(new Map(baseline).set(write, [""]), orders), 
 assert.throws(() => api.checkSites(new Map(baseline).set(write, ["module/order:unknown.test"]), orders), /unknown order.unknown.test/)
 assert.throws(() => api.checkSites(new Map(baseline).set(write, ["module/dynamic:choice"]), orders), /unresolved dynamic dispatch/)
 
-const { capabilityFixture } = await import("../capability-fixture.ts")
-await capabilityFixture()
+// Discovery loads order handlers, but must work before the registry can be built.
+const home = mkdtempSync(join(tmpdir(), "ichor-review-diff-"))
+process.once("exit", () => rmSync(home, { recursive: true, force: true }))
+Object.assign(process.env, { ICHOR_HOME: home, ICHOR_OWNER: "root@example.invalid", TS_KEY: "", TS_KEY_FILE: "", SPEECH: "", SPEECH_FILE: "" })
+const store = await import("../../src/store.ts")
+assert(store.home === home && !store.db, "Discovery requires a fresh in-memory store")
 await assert.rejects(api.discover(file => {
   const source = readFileSync("src/" + file, "utf8")
   switch (file) {
