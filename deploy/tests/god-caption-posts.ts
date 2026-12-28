@@ -241,7 +241,7 @@ const phase = sampleCaptionMotion
 
 // A DOM Range spans the font box. Its centre can differ from the em centre
 // used by Canvas, especially with a different system font on a worker.
-export const captionTextFits = String.raw`(el => {
+export const captionTextFits = String.raw`((el, clip = {}) => {
   const text = el.innerText.trim()
   if (!text) return false
   const range = document.createRange()
@@ -260,6 +260,7 @@ export const captionTextFits = String.raw`(el => {
   const left = r.left - m.actualBoundingBoxLeft*scale
   const right = r.right + (m.actualBoundingBoxRight-m.width)*scale
   const v = visualViewport
+  Object.assign(clip,{left:v.offsetLeft,top:v.offsetTop,right:v.offsetLeft+v.width,bottom:v.offsetTop+v.height})
   if (!(r.width > 0 && bottom > top && left >= v.offsetLeft-1 && right <= v.offsetLeft+v.width+1 &&
       top >= v.offsetTop-1 && bottom <= v.offsetTop+v.height+1)) return false
   for (let p=el; p; p=p.parentElement) {
@@ -269,13 +270,40 @@ export const captionTextFits = String.raw`(el => {
     const sx = p.offsetWidth ? b.width/p.offsetWidth : 1
     const sy = p.offsetHeight ? b.height/p.offsetHeight : 1
     const x = b.left + p.clientLeft*sx, y = b.top + p.clientTop*sy
-    if (s.overflowX !== 'visible' && (left < x-1 || right > x+p.clientWidth*sx+1)) return false
-    if (s.overflowY !== 'visible' && (top < y-1 || bottom > y+p.clientHeight*sy+1)) return false
+    if (s.overflowX !== 'visible') {
+      clip.left = Math.max(clip.left,x)
+      clip.right = Math.min(clip.right,x+p.clientWidth*sx)
+    }
+    if (s.overflowY !== 'visible') {
+      clip.top = Math.max(clip.top,y)
+      clip.bottom = Math.min(clip.bottom,y+p.clientHeight*sy)
+    }
   }
-  return true
+  return left >= clip.left-1 && right <= clip.right+1 && top >= clip.top-1 && bottom <= clip.bottom+1
 })`
 
 type CropBox = { x: number; y: number; w: number; h: number }
+type Clip = { left: number; top: number; right: number; bottom: number }
+
+// Removing overflow can change Chromium's text rasterization inside the
+// scrollport. Only pixels intersecting or beyond a clip can be cut by it.
+// Include the two-pixel surround and retain exact comparisons at those edges.
+export function lostCaptionInk(original: number[], reference: number[], crop: CropBox, clip: Clip) {
+  const stride = crop.w + 4
+  assert.equal(original.length, stride * (crop.h + 4) * 4)
+  assert.equal(reference.length, original.length)
+  let lost = 0
+  for (let i = 0; i < original.length; i += 4) {
+    const x = crop.x - 2 + (i / 4) % stride
+    const y = crop.y - 2 + Math.floor(i / 4 / stride)
+    if (x >= clip.left && x+1 <= clip.right && y >= clip.top && y+1 <= clip.bottom) {
+      // A bright stroke disappearing into the dark header is still a loss.
+      const bright = Math.max(reference[i]!,reference[i+1]!,reference[i+2]!) > 115
+      if (bright && Math.max(original[i]!,original[i+1]!,original[i+2]!) <= 35) lost++
+    } else if (reference[i]! > original[i]! || reference[i+1]! > original[i+1]! || reference[i+2]! > original[i+2]!) lost++
+  }
+  return lost
+}
 type Viewport = CropBox & { innerWidth: number; innerHeight: number; dpr: number; zoom: number; visibleHeight: number }
 type Sample = { frame: any; viewport: Viewport; sameNode: boolean; exiting: boolean }
 
@@ -370,7 +398,7 @@ async function decode(page: PageHandle, png: Buffer, { frame: f, viewport }: Sam
         for (const name of ${JSON.stringify(f.compact ? ["number"] : ["number","headline"])}) {
           const crop = report.crops[name].image
           if (crop && !crop.clipped) report.glyphs[name] =
-            ctx.getImageData(crop.x-2,crop.y-2,crop.w+4,crop.h+4).data.join(',')
+            Array.from(ctx.getImageData(crop.x-2,crop.y-2,crop.w+4,crop.h+4).data)
         }
       }
       window.pixelReport = report
@@ -618,8 +646,8 @@ const observer = String.raw`(() => {
       .map(e=>[e.className,e.textContent,e.dataset.title,rect(e)])
     const headline = a?.querySelector('.god-cap-headline, [data-effect-state], strong')
     const title = a?.querySelector('.god-cap-title')
-    const text = el => el && {value:el.innerText, visible:visible(el), size:parseFloat(getComputedStyle(el).fontSize),
-      weight:+getComputedStyle(el).fontWeight, fits:fits(el), rect:rect(el)}
+    const text = (el,clip={}) => el && {value:el.innerText, visible:visible(el), size:parseFloat(getComputedStyle(el).fontSize),
+      weight:+getComputedStyle(el).fontWeight, fits:fits(el,clip), clip, rect:rect(el)}
     return {ms:Math.round(performance.now()-window.startTime), phase:window.phase, stray,
       art:one('.effect-scene[data-name=posted] canvas')?.parentElement.dataset.questId,
       icon:visible(one('.god-cap-state-icon')), iconRect:box('.god-cap-state-icon svg'), number:text(one('.god-cap-num')),
@@ -644,7 +672,7 @@ const observer = String.raw`(() => {
 })()`
 
 type Box = { x: number; y: number; w: number; h: number; right: number; bottom: number }
-type Label = { value: string; visible: boolean; size: number; weight: number; fits: boolean; rect: Box }
+type Label = { value: string; visible: boolean; size: number; weight: number; fits: boolean; clip: Clip; rect: Box }
 type Frame = {
   ms: number; art?: string; phase: string; stray: unknown[]; count: number; mode?: string; moment?: string; id?: string
   words?: string; painted: boolean; r?: Box; opacity: number; tx: number; ty: number; scale: number
@@ -766,13 +794,23 @@ function evidence(page: PageHandle, width: number, name: string) {
         writeFileSync(join(shots,tag+"-header-unclipped.png"),reference.png)
         check(reference.frame.id === f.id && reference.frame.mode === "folded" &&
           reference.frame.compact === f.compact,"header changed during ink comparison")
-        for (const key of f.compact ? ["number"] : ["number","headline"]) {
+        for (const key of ["number","headline"] as const) {
+          if (key === "headline" && f.compact) continue
           const original = report.crops[key]
           const pixels = report.glyphs?.[key]
-          original.sameInk = !!pixels && pixels === reference.report.glyphs?.[key] &&
-            JSON.stringify(original.image) === JSON.stringify(reference.report.crops[key].image)
-          check(original.sameInk && report[key]?.range > 35 && report[key].bright >= 10,
-            "clipped or blank folded "+key)
+          const unclipped = reference.report.glyphs?.[key]
+          const label = f[key]
+          const {scaleX,scaleY} = report.image
+          const {x,y} = report.viewport
+          const clip = label?.clip
+          if (clip && pixels && unclipped && JSON.stringify(original.image) === JSON.stringify(reference.report.crops[key].image)) {
+            original.lost = lostCaptionInk(pixels,unclipped,original.image,{
+              left:(clip.left-x)*scaleX, right:(clip.right-x)*scaleX,
+              top:(clip.top-y)*scaleY, bottom:(clip.bottom-y)*scaleY,
+            })
+          }
+          check(label?.fits && original.lost === 0, "clipped folded "+key+" "+JSON.stringify({original,clip,fits:label?.fits}))
+          check(report[key]?.range > 35 && report[key].bright >= 10,"blank folded "+key)
         }
         delete report.glyphs
       } finally {
@@ -927,10 +965,8 @@ async function reproduce(p: PageHandle, s: Session, width: number, flag: boolean
         check(near(parseFloat(folded.duration || "")*1000,340,20) &&
           fold.some(x => Math.abs(x.ty)>1 || Math.abs(x.tx)>1 || Math.abs(x.scale-1)>.02), "missing fold motion")
         check(folded.r && folded.r.bottom <= folded.head.bottom+2 && folded.words?.includes("#"+q.n), "missing numbered header")
-        check(folded.number?.visible && folded.number.value === "#"+q.n && folded.number.value === "#"+q.n, "unreadable folded number")
-        check(folded.compact ? folded.icon :  folded.headline?.visible && folded.headline.value === "Posted" &&
-          folded.headline.value === "Posted",
-          "unreadable header status")
+        check(folded.number?.visible && folded.number.value === "#"+q.n, "unreadable folded number")
+        check(folded.compact ? folded.icon : folded.headline?.visible && folded.headline.value === "Posted", "unreadable header status")
         targets(folded,check)
       }
       await tap(p,toggle,width)

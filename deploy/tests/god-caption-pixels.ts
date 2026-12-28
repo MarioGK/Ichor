@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { captionCrop, captionInk, captionTextFits, captureCaptionPixels, sameCaption } from "./_god-caption-pixels.ts"
+import { lostCaptionInk } from "./god-caption-posts.ts"
 import type { PageHandle } from "../phone.ts"
 
 const viewport = { x: 7, y: 11, w: 100, h: 80, innerWidth: 100, innerHeight: 80,
@@ -86,6 +87,26 @@ assert(!readable())
 parent.clientHeight = 10
 parent.clientWidth = 25
 assert(!readable())
+
+// A repaint inside the clip can change antialiasing. A stroke revealed
+// across any clip edge, even by a single channel level, must still fail.
+const crop = { x: 10, y: 20, w: 8, h: 6 }
+const clip = { left: 10, top: 20, right: 18, bottom: 26 }
+const raster = new Array<number>((crop.w+4)*(crop.h+4)*4).fill(20)
+const channel = (x: number, y: number) => ((y-18)*12 + x-8)*4
+raster[channel(12,22)] = 170
+const repaint = raster.slice()
+repaint[channel(12,22)] = 171
+assert.equal(lostCaptionInk(raster,repaint,crop,clip),0)
+const missing = raster.slice()
+missing[channel(12,22)] = 20
+assert.equal(lostCaptionInk(missing,repaint,crop,clip),1)
+for (const [x,y] of [[9,22],[18,22],[12,19],[12,26]] as const) {
+  const revealed = repaint.slice()
+  revealed[channel(x,y)] = 21
+  assert.equal(lostCaptionInk(raster,revealed,crop,clip),1)
+}
+assert.equal(lostCaptionInk(raster,repaint,crop,{...clip,left:12.25}),1)
 
 // A stable blank capture must reach the caller exactly once.
 let captures = 0
