@@ -3,7 +3,7 @@ import ts from "typescript"
 import type { Entry, Exclusion, Source } from "../src/capabilities/types.ts"
 import { reviewed, controls, fields, permissionFields, operationLists, inputs } from "./capability-controls.ts"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { sites } from "./capability-sites.ts"
+import { equalSets, sites } from "./capability-sites.ts"
 import { reviewDiff } from "./capability-diff.ts"
 export { sites, reviewDiff }
 
@@ -24,12 +24,15 @@ function scan(read: ReadSource, errors: string[], includeOperations = false) {
     try {
       entries.push(...sites(file, source))
     } catch (error) {
-      errors.push("src/" + file + " " + String(error))
+      // The shared extractor validates wire fields. Keep its findings alongside
+      // the operations from this same source, even when field validation fails.
+      const message = error instanceof Error ? error.message : String(error)
+      for (const line of message.split("\n").sort()) {
+        const sign = line.startsWith("missing ") ? "-1 " : line.startsWith("stale ") ? "+1 " : ""
+        errors.push(sign + "src/" + file + " " + line)
+      }
     }
-    if (inputs[file] || operationLists[file]) {
-      const operations = validatorSites(file, source, errors)
-      if (includeOperations) entries.push(...operations)
-    }
+    if (includeOperations && operationLists[file]) entries.push(...validatorSites(file, source, errors))
     if (entries.length) rows.set(file, entries)
   }
   for (const file of Object.keys(inputs)) if (!existsSync("src/" + file)) errors.push("stale order input file " + file)
@@ -58,10 +61,6 @@ function differences(actual: Iterable<string>, expected: Iterable<string>, label
     ...[...want].filter(k => !have.has(k)).map(k => `missing ${label} ${k}`),
     ...[...have].filter(k => !want.has(k)).map(k => `stale ${label} ${k}`),
   ]
-}
-
-function equalSets(actual: Iterable<string>, expected: Iterable<string>, label: string) {
-  finish(differences(actual, expected, label))
 }
 
 const dynamic: Record<string, readonly [string, string, readonly string[]]> = {
@@ -120,19 +119,8 @@ export function identity(source: Source): string {
 function validatorSites(file: string, source: string, errors: string[]) {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
   const variants: string[] = []
-  const wire = new Set<string>()
-  function field(node: ts.Node, key?: ts.Expression) {
-    if (key && ts.isStringLiteralLike(key)) wire.add(key.text)
-    else errors.push("unresolved order field " + file + " " + node.getText(tree))
-  }
   function visit(node: ts.Node) {
-    if (inputs[file]) {
-      if (ts.isPropertyAccessExpression(node) && node.expression.getText(tree) === "x") wire.add(node.name.text)
-      if (ts.isElementAccessExpression(node) && node.expression.getText(tree) === "x") field(node, node.argumentExpression)
-      if (ts.isCallExpression(node) && node.expression.getText(tree) === "Object.hasOwn" && node.arguments[0]?.getText(tree) === "x")
-        field(node, node.arguments[1])
-    }
-    if (operationLists[file] && ts.isCallExpression(node) && ts.isIdentifier(node.expression) && ["one", "vOne"].includes(node.expression.text)) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && ["one", "vOne"].includes(node.expression.text)) {
       const values = node.arguments[node.expression.text === "one" ? 1 : 0]
       if (!values || !ts.isArrayLiteralExpression(values) || !values.elements.length) errors.push("unresolved operations in " + file)
       else for (const el of values.elements) {
@@ -146,7 +134,6 @@ function validatorSites(file: string, source: string, errors: string[]) {
     ts.forEachChild(node, visit)
   }
   visit(tree)
-  if (inputs[file]) errors.push(...fieldDiff(wire, inputs[file], file, file + " order field"))
   return variants.map(v => "operation:" + v)
 }
 

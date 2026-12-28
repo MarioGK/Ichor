@@ -97,6 +97,7 @@ function snapshot(a: Access): Context {
   const quest: Quest | undefined = task && {
     id: task.id, project: task.project, n: task.n, title: "", goal: "", round: task.round, state: task.state,
     at: task.at, by: task.by, instead: task.instead, may: task.may,
+    ...(owner && { deadlineRev: task.deadlineRev }),
   }
   // Search and explanation need no metrics. Materialize this turn's immutable
   // evidence only on first use by an authorized adapter.
@@ -161,6 +162,10 @@ function permits(a: Access, e: Entry, target: string | undefined, change: boolea
       if (!server || !owner && !seesServer(server, a.view.gods) || p && server.rented?.project && server.rented.project !== p.id) return false
       break
     }
+    case "personal":
+      // Only the private review reader accepts a draft ID. The adapter checks authorship and every workspace.
+      if (target !== undefined && (change || e.id !== "order.brainstorm.reviewed")) return false
+      break
     default: if (target !== undefined) return false
   }
   if (change && (e.risk === "protected" || e.risk === "read" || ["inspect", "protected-ui"].includes(e.adapter.intent.kind))) return false
