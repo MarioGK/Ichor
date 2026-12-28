@@ -127,6 +127,7 @@ function createFixture(
 
 const tmp = mkdtempSync(join(tmpdir(), "ichor-phone-webkit-test-"))
 const savedWebKitEnv = process.env.ICHOR_WEBKIT
+const savedBrowsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH
 const savedHomeEnv = process.env.HOME
 const trackedPidFiles: string[] = []
 
@@ -280,7 +281,11 @@ try {
   const stubbornPids = assertFixtureTreeDead(stubbornSecond, "fallback-second")
   console.log("[fallback-reaped]", JSON.stringify(stubbornPids))
 
-  // 4. Synchronous 0-arg discovery compatibility: ICHOR_WEBKIT precedence and HOME cache discovery.
+  // 4. Explicit wrapper, configured Playwright cache, then HOME cache.
+  const browsers = join(tmp, "shared-browsers")
+  const shared = createFixture(join(browsers, "webkit-1234"), { mode: "working" })
+  registerFixturePids(shared)
+  process.env.PLAYWRIGHT_BROWSERS_PATH = browsers
   const envWorking = createFixture(join(tmp, "env-working"), { mode: "working" })
   registerFixturePids(envWorking)
   process.env.ICHOR_WEBKIT = envWorking.wrapper
@@ -299,6 +304,12 @@ try {
   registerFixturePids(cacheWorking)
   delete process.env.ICHOR_WEBKIT
   process.env.HOME = fakeHome
+  const sharedRes = findWebKit()
+  need(sharedRes.bin === shared.wrapper, `configured cache: expected ${shared.wrapper}, got ${sharedRes.bin} (${sharedRes.why})`)
+  assertHeadlessWrapperInvoked(shared, "configured-cache")
+  assertFixtureTreeDead(shared, "configured-cache")
+
+  delete process.env.PLAYWRIGHT_BROWSERS_PATH
   const homeRes = findWebKit()
   console.log("[home-cache-discovery]", JSON.stringify({
     fixture: cacheWorking.wrapper,
@@ -328,6 +339,8 @@ try {
 } finally {
   if (savedWebKitEnv === undefined) delete process.env.ICHOR_WEBKIT
   else process.env.ICHOR_WEBKIT = savedWebKitEnv
+  if (savedBrowsersPath === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH
+  else process.env.PLAYWRIGHT_BROWSERS_PATH = savedBrowsersPath
   if (savedHomeEnv === undefined) delete process.env.HOME
   else process.env.HOME = savedHomeEnv
 

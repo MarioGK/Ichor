@@ -55,9 +55,17 @@ function discoverCandidates(): string[] {
   if (process.env.HOME) homes.add(process.env.HOME)
   try { homes.add(userInfo().homedir) } catch {}
   homes.add(homedir())
-  for (const h of homes) {
-    const base = join(h, ".cache", "ms-playwright")
-    if (!existsSync(base)) continue
+  // Proofs run with a temporary HOME. The worker image can supply WebKit
+  // separately even when the preserved Playwright cache only has Chromium.
+  const caches = new Set([
+    process.env.PLAYWRIGHT_BROWSERS_PATH?.trim(),
+    ...Array.from(homes, h => join(h, ".cache", "ms-playwright")),
+    process.env.XDG_CACHE_HOME && join(process.env.XDG_CACHE_HOME, "ms-playwright"),
+    "/opt/browsers",
+    "/ms-playwright",
+  ])
+  for (const base of caches) {
+    if (!base || !existsSync(base)) continue
     try {
       for (const d of readdirSync(base).filter(x => x.startsWith("webkit-")).sort().reverse()) {
         add(join(base, d, "pw_run.sh"))
