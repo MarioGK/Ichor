@@ -74,6 +74,7 @@ export function QuestVictoryView({
   stepList,
   milestones,
   questEta,
+  releaseGoalSection,
   devDetailsSection,
   taskCounts,
   markProof,
@@ -134,6 +135,7 @@ export function QuestVictoryView({
   stepList: QuestStep[]
   milestones: ReactNode
   questEta?: QuestEta
+  releaseGoalSection?: ReactNode
   devDetailsSection: ReactNode
   taskCounts?: Readonly<Record<number, TaskChangeCount>>
   markProof?: (file: File) => true | string | Promise<true | string>
@@ -257,6 +259,8 @@ export function QuestVictoryView({
           )}
 
           {!victoryMoreOpen && milestones}
+
+          {releaseGoalSection}
 
           {/* Everything else cleanly folded */}
           <details

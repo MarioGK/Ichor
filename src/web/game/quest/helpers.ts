@@ -207,6 +207,7 @@ export type QuestPageViewProps = {
   jumpSeq?: number
   now?: number
   connected?: boolean
+  sessionKey?: string | number
   wrong?: string
   tell: (what: string, text?: string) => boolean
   onAnswer?: (questionId: string, text: string) => boolean
