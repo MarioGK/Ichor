@@ -274,6 +274,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
 // 2. PURE SSR & UNIT VERIFICATION (every state, guest isolation, search moves)
 // ==========================================================================
 
+const firstScene = svgUrl(emptyScene("first-start"))
 {
   const { live, tasks } = makeFixture()
 
@@ -561,7 +562,6 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   }
   const gate = (state: State["state"]) => renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state } }))
   const pitch = "Say what you want. Your God gets it built, tested and live."
-  const firstScene = svgUrl(emptyScene("first-start"))
   const opening = gate("opening")
   need(match(opening, '.gt-screen[data-gate="opening"]').count === 1 && match(opening, ".gt-opening").count === 1, "Opening needs its own screen and layout")
   need(match(opening, '.gt-opening-art[aria-hidden="true"]').count === 1, "Opening art must be decorative")
@@ -582,7 +582,9 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const gateClosed = gate("closed")
   need(gateClosed.includes("No connection to Ichor. Trying again.") && match(gateClosed, "button").text === "Try now" && !gateClosed.includes("What still works offline"), "Before the first update, explain retries and offer Try now without promising offline data")
   const welcomeEmpty = renderToStaticMarkup(createElement(Welcome, { archived: [] }))
-  need(welcomeEmpty.includes("Wake your first God") && welcomeEmpty.includes(firstScene) && match(welcomeEmpty, "button").text === "Add a workspace" && !welcomeEmpty.includes("<form"), "First start must keep its scene and Add a workspace button")
+  // SceneArt loads the drawing in an effect, after the initial render.
+  need(match(welcomeEmpty, '.gt-scene[aria-hidden="true"]').count === 1, "First start must reserve its decorative scene")
+  need(welcomeEmpty.includes("Wake your first God") && match(welcomeEmpty, "button").text === "Add a workspace" && !welcomeEmpty.includes("<form"), "First start must keep its heading and Add a workspace button")
   for (const [view, html] of Object.entries({ gateLocked, gateNoGod, gateClosed, welcomeEmpty })) {
     need(!/gt-opening|data-gate="opening"|Opening Ichor…/.test(html), `Opening must not appear in ${view}`)
   }
@@ -926,6 +928,10 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   for (const scene of scenesToCheck) {
     await evalPage(`window.__setScene(${JSON.stringify(scene)})`)
     await Bun.sleep(50)
+    if (scene === "welcome") {
+      await waitFor(`document.querySelector(".gt-inline-wrap .gt-scene img")?.naturalWidth > 0`, "first-start image to load")
+      need(await evalPage(`document.querySelector(".gt-inline-wrap .gt-scene img").getAttribute("src")`) === firstScene, "Welcome must show the first-start drawing")
+    }
     for (const theme of ["dark", "light"] as const) {
       for (const vp of viewports) {
         // Desktop doesn't have separate #menu full-screen view (rail is always visible beside world)
