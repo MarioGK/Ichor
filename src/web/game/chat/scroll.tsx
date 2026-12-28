@@ -47,7 +47,10 @@ export function FreshControls({
     ? "1 new entry, jump to first unread"
     : `${unreadCount} new entries, jump to first unread`
   return (
-    <div className="fresh-controls">
+    <div className="fresh-controls" onMouseDown={e => {
+      // Blurring the composer restores the phone bar and moves the buttons before click.
+      if (document.activeElement?.matches(".say textarea")) e.preventDefault()
+    }}>
       {showUnreadCount && (
         <button
           type="button"
