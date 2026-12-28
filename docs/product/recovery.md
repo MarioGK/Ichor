@@ -20,6 +20,14 @@ If another tab changed or cleared the deadline after you opened the editor, Icho
 
 See the [editor checks](../../deploy/tests/quest-deadline-ui.ts) and [conflict and restart checks](../../deploy/tests/quest-deadline-store.ts).
 
+### When a deadline warning returns
+
+The first known forecast past a [saved deadline](quests.md#when-the-forecast-passes-your-deadline) puts one private warning in the workspace’s God chat. The message records the forecast and target at that moment. Look at the quest for the current forecast. No answer is required. This in-app warning creates no Inbox request or Web Push alert. Disabled device alerts and quiet hours still apply to push notifications. You can read the warning in Ichor during quiet hours.
+
+Updates, reconnects and restarts do not repeat the warning. If work pauses or the estimate becomes unavailable, Ichor hides the stale forecast. A late forecast returning after that gap is still the same slip. Only a known forecast at or before the target allows a later slip to warn again. Clearing the deadline stops comparisons. Saving a replacement starts a fresh comparison without erasing earlier messages, drafts or recovery choices.
+
+See the [server checks for a slip](../../src/deadline-alerts.ts) and [two crossings across a restart](../../deploy/tests/deadline-alerts.ts).
+
 ## Work needs a person
 
 The [Leader and party](../../src/prompts.ts) check prior decisions, inspect failures and use available repairs before asking. For example, a failed check calls for finding the cause and trying a targeted fix. For a distinct bug, the God checks for an existing repair quest before opening another. Agents should count earlier attempts toward the [three-attempt limit](../../src/engine/kept.ts) for the same repair and respect any tighter [recovery limits](../../src/stuck/shared.ts).

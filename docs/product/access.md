@@ -99,6 +99,8 @@ Only the global owner can see, set, edit or clear a [quest deadline](quests.md#s
 
 The [`quest.deadline` order](../../src/orders/quest-deadline.ts) checks current global ownership and rejects impersonated requests, missing quests and archived workspaces. Each accepted change advances the deadline revision, including a clear. An unauthorized or [outdated request](recovery.md#recover-a-deadline-edit) leaves the saved value untouched. See the [permission and persistence checks](../../deploy/tests/quest-deadline-store.ts).
 
+The [deadline warning](recovery.md#when-a-deadline-warning-returns) is private to the global owner. Project Owners and Members can follow shared work without receiving the target, the warning or its saved forecast and dependency details. Each warning belongs to one workspace, quest and saved deadline revision. A Q1 in a different workspace cannot trigger or clear it. See the [warning identity and delivery rules](../../src/deadline-alerts.ts) and [access and isolation checks](../../deploy/tests/deadline-alerts.ts).
+
 ## When two workspaces have Q1
 
 Members see and can act on quests only in workspaces they belong to. Knowing another quest’s internal ID gives no access to its details or updates.
