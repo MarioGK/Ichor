@@ -150,6 +150,14 @@ for (const [width, height] of [[360, 740], [390, 844], [1440, 900]] as const) {
       const key = "ichor:qdraft:" + JSON.stringify([reader.id, question.id])
       await page.waitFor(`sessionStorage.getItem('${key}') === ${JSON.stringify(revised)}`)
       app.ts.seed("quest", { ...source, questions: [{ ...question, state: "answered", by: "owner", answer: "Digital" }] })
+      // The active editor stays available for copying until the reader chooses Done.
+      const warning = `${card}?.querySelector('.gask-status')`
+      await page.waitFor(`${warning}?.textContent.includes("changed or closed") &&
+        !${card}.querySelector('[data-inbox-impact]')`)
+      assert.equal(await page.eval(`${field}.value`), revised)
+      assert.equal(await page.eval(`${field}.form.querySelector('button[type="submit"]')?.disabled`), true)
+      await capture("settled")
+      await page.eval(`${warning}.querySelector('button').click()`)
       await page.waitFor(`!${card} && !!document.querySelector('.ib-empty')`)
       assert.equal(await page.eval(`sessionStorage.getItem('${key}')`), revised)
       assert.equal(app.ts.get<Quest>("quest", source.id)?.questions?.[0]?.answer, "Digital")
