@@ -10,7 +10,7 @@ const project: Project = {
 }
 const quest: Quest = {
   id: "q", n: 7, project: project.id, title: "Save button", state: "judging", at: 1, round: 1,
-  goal: "Keep Save visible.", words: ["Keep the shortcut."],
+  goal: "Keep Save visible.", words: ["Keep the shortcut.", "Compare the same journey across users."],
 }
 const retry: Quest = {
   ...quest, round: 2, findings: [{ n: 3, open: true, weight: "must", rounds: [1], text: "Save is clipped." }],
@@ -42,6 +42,15 @@ for (const [name, message] of Object.entries({
     "inspect phone-sheet.png, measure it in the shell",
     "A screenshot path alone is not evidence", 'absolute paths in "shots"', '"pair":{"before":"/abs.png","after":"/abs.png"}',
     'one short "asked" result per numbered wish', "actual proof IDs or []", "could not verify",
+    "Only for requested cross-user journeys", "bun deploy/angel-journey.ts in Ichor",
+    "applicable isolated project fixture", "isolated test accounts only", "never live data or access changes",
+    "Independently compare before and after at matching steps with equivalent inputs",
+    "new Member", "returning Owner", "Member on a controlled poor connection",
+    "evidence and asked.saw cite proof IDs", "connection conditions observed",
+    "role expectations and actual outcomes per step", "first unexpected divergence", "unavailable evidence with reasons",
+    "Expected permission differences and missing results alone prove no regression",
+    "before/after pairs at 360 and 390 px touch and 1440 px desktop",
+    "separate visual inspection by a capable reviewer", "Flash reports text measurements only",
     "path and observed failure", "Pass only with evidence",
   ]) assert.ok(message.includes(rule), name + " missing " + rule)
   if (name.endsWith("Recheck")) assert.match(message, /#3: Save is clipped\./)
@@ -51,8 +60,13 @@ for (const [name, message] of Object.entries({
   assert.equal(shape.passed, true)
   assert.deepEqual(shape.asked, [{ of: 1, there: true, saw: "", proof: [], promises: [{ quote: "", proof: [] }] }])
   for (const key of ["evidence", "findings", "gone", "shots"]) assert.ok(Array.isArray(shape[key]))
-  console.log(name, "requires text-only inspection and wish evidence")
+  console.log(name, "requires text-only inspection, wish evidence and scoped journey comparison")
 }
+
+const unrelated = { ...quest, words: ["Keep the shortcut."] }
+assert.doesNotMatch(prompts.judge(project, unrelated, normal), /angel-journey/)
+assert.doesNotMatch(prompts.look(project, unrelated, input), /angel-journey/)
+assert.match(prompts.judge(project, unrelated, { ...normal, proofs: "[P8] $ bun deploy/angel-journey.ts" }), /first unexpected divergence/)
 
 for (const followUp of [FLASH_CORRECTION, FLASH_REVIEW_NOW]) {
   textOnly(followUp)

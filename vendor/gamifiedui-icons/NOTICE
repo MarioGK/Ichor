@@ -1,0 +1,9 @@
+gamifiedUI
+Copyright 2026 Carson Hung (https://github.com/carsonhung)
+
+This product includes software developed by Carson Hung.
+
+Ichor adapted selected static icons from packages/gamifiedui-icons/svg
+at https://github.com/carsonhung/gamifiedUI/tree/44fe00b55c62177e4d19c0f306b19731f26da0c8
+to its 36 by 36 single-colour grid, adjusting weight, spacing and cutouts.
+The adapted drawings are in src/web/game/sigil/icons.ts and icons-more.ts.
