@@ -25,7 +25,7 @@ function rejects(label: string, run: () => unknown) {
 }
 
 // Remove a single source, even when multiple settings share an adapter.
-for (const key of ["setting.god.models.fallback", "order.project", "move.pause", "control.voice.speed", "order.rent:cpu", "order.brainstorm:retry", "control.home.local.read"]) {
+for (const key of ["setting.god.models.fallback", "order.project", "order.skills.gateway", "move.pause", "control.voice.speed", "order.rent:cpu", "order.brainstorm:retry", "control.home.local.read"]) {
   assert(required.has(key), "missing fixture identity " + key)
   const entries = registry.map(e => ({ ...e, sources: e.sources.filter(s => identity(s) !== key) }))
   rejects("missing source " + key, () => audit(required, entries, exclusions.filter(e => identity(e.source) !== key)))
