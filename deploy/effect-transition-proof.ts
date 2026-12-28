@@ -24,7 +24,7 @@ const observe = String.raw`(() => {
       for (const el of r.removedNodes) {
         const row = mounted.get(el)
         if (row) {
-          row.ms = performance.now() - row.start
+          row.ms = performance.now() - row.start - (row.pausedMs ?? 0)
           mounted.delete(el)
         }
       }
@@ -37,7 +37,19 @@ const observe = String.raw`(() => {
           for (const status of el.querySelectorAll("[role=status]"))
             if (!status.closest("[aria-hidden=true]")) probe.duplicates.push(status.textContent)
         }
+        // Chat reuses the interactive card across queue entries. The shared log
+        // adds one complete announcement per occurrence, even for identical text.
+        if (el.matches(".effect-live-status") && r.target.matches?.(".effect-captions")) {
+          const row = { start: performance.now(), ms: 0, pendingDetails: true }
+          probe.rows.push(row)
+          mounted.set(el, row)
+          continue
+        }
         if (!el.matches(selector)) continue
+        if (el.hasAttribute("data-god-caption")) {
+          if (document.querySelectorAll(selector).length > 1) probe.duplicates.push(el.textContent)
+          continue
+        }
         const label = el.querySelector("strong[data-effect-state]")?.textContent.trim()
         const copy = el.cloneNode(true)
         copy.querySelector("strong[data-effect-state]")?.remove()
@@ -61,15 +73,41 @@ const observe = String.raw`(() => {
     return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)
   }
   window.inspectRows = () => {
-    for (const [el,row] of mounted) {
+    for (const [notice,row] of mounted) {
+      const chat = notice.matches(".effect-live-status")
+      const el = chat ? document.querySelector("[data-god-caption]") : notice
+      if (chat) {
+        if (!el || document.querySelectorAll(selector).length !== 1) throw Error("Expected one chat update")
+        if (!row.pendingDetails) {
+          if (el.dataset.quest !== row.id) throw Error("Chat changed without an announcement")
+          continue
+        }
+        if (el.dataset.godCaption === "card") {
+          row.opened = performance.now()
+          el.querySelector("[data-god-caption-toggle]").click()
+          continue
+        }
+        if (el.dataset.godCaption !== "details") throw Error("Missing chat details")
+        row.pendingDetails = false
+        row.id = el.dataset.quest
+        row.label = el.querySelector("[data-effect-state]").innerText.trim()
+        const prefix = row.label + ": "
+        if (!notice.textContent.startsWith(prefix) || el.querySelector("[data-effect-text]")?.innerText !== notice.textContent)
+          throw Error("Chat explanation differs from the announcement: " + notice.textContent)
+        row.body = notice.textContent.slice(prefix.length)
+      }
       const heading = el.querySelector("strong[data-effect-state]")
       const fail = reason => row.error ??= reason
       if (!heading || el.querySelectorAll("[data-effect-state]").length !== 1) {
         fail("expected one strong heading")
         continue
       }
-      if (!el.closest('[role=log][aria-live=polite]') || el.closest("[aria-hidden=true]") ||
-          el.querySelector('[aria-live],[role=status],[aria-hidden=true]')) fail("live region")
+      if (!notice.closest('[role=log][aria-live=polite]') || notice.closest("[aria-hidden=true]") ||
+          el.closest("[aria-hidden=true]") || el.querySelector('[aria-live],[role=status]') ||
+          (chat ? document.querySelector(".gchat-head [aria-live], .gchat-head [role=status]") ||
+            el.querySelector(".god-cap-body")?.closest("[aria-hidden=true]") ||
+            el.querySelector(".god-cap-body [aria-hidden=true]") : el.querySelector("[aria-hidden=true]")))
+        fail("live region")
       if (heading.textContent.trim() !== row.label || !el.innerText.includes(row.label)) fail("stale or hidden heading")
       const rect = el.getBoundingClientRect()
       if (rect.left < -1 || rect.top < -1 || rect.right > innerWidth+1 || rect.bottom > innerHeight+1 ||
@@ -80,27 +118,30 @@ const observe = String.raw`(() => {
       const body = el.querySelector("[data-effect-text]") ?? el
       if (!body.innerText.includes(row.body)) fail("hidden or stale explanation")
       row.contrast = Math.min(contrast(body), contrast(heading))
+      const content = chat ? el.querySelector(".god-cap-body") : el
       const range = document.createRange()
-      range.selectNodeContents(el)
+      range.selectNodeContents(content)
       const lines = [...range.getClientRects()].filter(r => r.width && r.height)
       row.lines = new Set(lines.map(r => Math.round(r.top))).size
       if (!lines.length || lines.some(r => r.left < rect.left-1 || r.right > rect.right+1 ||
           r.top < rect.top-1 || r.bottom > rect.bottom+1)) fail("text overflow")
       for (const node of [el.parentElement, el, ...el.querySelectorAll("*")]) {
+        if (chat && node.closest(".god-cap-portrait, .god-cap-dismiss svg")) continue
         const css = getComputedStyle(node)
         if (!node.getClientRects().length || css.visibility !== "visible" || Number(css.opacity) < .99)
           fail("invisible text")
       }
       for (const control of document.querySelectorAll(".gchat-head-actions button,.gb-actions button,.tabbar,textarea,input:not([type=hidden]),.app > header button")) {
+        if (chat && el.contains(control)) continue
         const r = control.getBoundingClientRect()
         const x = Math.max(0, r.left) + Math.min(r.width / 2, 8)
         const y = Math.max(rect.top, r.top) + 1
         if (r.width && r.height && r.bottom > rect.top && r.top < rect.bottom &&
-            r.left < rect.right && r.right > rect.left && control.contains(document.elementFromPoint(x,y)))
+            r.left < rect.right && r.right > rect.left && (chat || control.contains(document.elementFromPoint(x,y))))
           fail("covers " + control.outerHTML.slice(0,90))
       }
     }
-    return probe
+    return { ...probe, rows: probe.rows.filter(row => !row.pendingDetails || row.ms) }
   }
 })()`
 
@@ -144,7 +185,24 @@ export async function transitionProof(driver: Browser, tag: string, width: numbe
         if (!row.ms && !captured.has(label)) {
           await snap(scenario + "-" + label)
           captured.add(label)
+          if (scenario.startsWith("chat")) {
+            await driver.eval(`(() => {
+              const current = proof.rows.at(-1)
+              current.pausedMs = performance.now() - current.opened
+              document.querySelector("[data-god-caption=details] [data-god-caption-toggle]").click()
+            })()`)
+          }
         }
+      }
+      // The final chat status persists until dismissed. Leave it available for
+      // the entire reading allowance, then exercise its real dismiss control.
+      if (scenario.startsWith("chat") && rows.length === expected.length && !rows.at(-1)?.ms) {
+        await driver.eval(String.raw`(() => {
+          const last = proof.rows.at(-1)
+          const words = (last.label + " " + last.body).trim().split(/\s+/).length
+          if (performance.now() - last.start - last.pausedMs >= Math.max(4000, 1000 + words * 1000 / 3))
+            document.querySelector("[data-god-caption=folded] [data-god-caption-dismiss]")?.click()
+        })()`)
       }
       if (rows.length === expected.length && rows.every(r => r.ms)) break
       await snap("")
