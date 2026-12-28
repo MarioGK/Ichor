@@ -228,7 +228,7 @@ function findCachedRun(
   }
 }
 
-type ProofWait = { wait: string; cause?: WaitCause; owner?: boolean; executionTimeout?: boolean }
+type ProofWait = { missingCandidate?: boolean; wait: string; cause?: WaitCause; owner?: boolean; executionTimeout?: boolean }
 type RunResult = { run: ProofRun; failure?: string } | ProofWait | { bad: string }
 const inflight = new Map<string, Promise<RunResult>>()
 
@@ -356,7 +356,10 @@ find "$root" -maxdepth 1 -mindepth 1 -type d \\( -name 'wt-*' -o -name 'tmp-*' \
   fetch_ref "$COMMIT"
   for b in \${BASES:-}; do fetch_ref "$b"; done
 )
-cs=$(git -C "$d" rev-parse --verify "\${COMMIT}^{commit}")
+if ! cs=$(git -C "$d" rev-parse --verify "\${COMMIT}^{commit}"); then
+  [ -z "\${VERIFY_CANDIDATE:-}" ] || echo @missing-candidate
+  exit 1
+fi
 ct=$(git -C "$d" rev-parse --verify "\${COMMIT}^{tree}")
 printf '@commit-sha %s\\n@commit-tree %s\\n' "$cs" "$ct"
 for b in \${BASES:-}; do
@@ -864,7 +867,7 @@ async function prepRepo(
   trialFilters: readonly string[] = [],
   expectedTree?: string,
   repo?: string | WorkspaceRepo,
-): Promise<PrepInfo | { wait: string; cause?: WaitCause; owner?: boolean }> {
+): Promise<PrepInfo | ProofWait> {
   const scanTrials = trialFilters.length > 0
   const pruneMin = Math.max(1, Math.round(timing.pruneHours * 60))
   const target = repoTarget(p, repo)
@@ -873,11 +876,15 @@ async function prepRepo(
     URL: target.url,
     COMMIT: commit,
     PRUNE_MIN: String(pruneMin),
+    ...(expectedTree && { VERIFY_CANDIDATE: "1" }),
     ...(bases.length ? { BASES: bases.join(" ") } : {}),
     ...(filesToCheck.length ? { CHECK_FILES: filesToCheck.join("\n") } : {}),
     ...(scanTrials ? { TRIAL_SCAN: "1", TRIAL_FILTERS: trialFilters.join("\n") } : {}),
   }
   const r = await run(server, PREP_SCRIPT, env, "", 180_000).catch(e => ({ ok: false, out: "", err: String(e) }))
+  if (expectedTree && !r.ok && r.out.trim() === "@missing-candidate" && !("lost" in r && r.lost)) {
+    return { wait: "The checked commit is unavailable after fetching.", cause: "git", missingCandidate: true }
+  }
   if (!r.ok || !/^@prep-ok$/m.test(r.out)) {
     const detail = r.err || "The server did not finish preparing the repository."
     const isAuth = GIT_AUTH.test(detail)

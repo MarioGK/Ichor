@@ -2,6 +2,7 @@
 import { closeQuestions, hear, unheard, wordsTotal } from "../ask.ts"
 import { HOUR, replacedWhy } from "../clock.ts"
 import { FLASH_BRANCH, FLASH_REVIEW_MINUTES, FLASH_REVIEW_NOW, canResumeReview } from "../angel-review.ts"
+import { refreshGroup } from "./review-checkpoint.ts"
 import { candidate, currentReview, ichorReviewProof } from "../ichor-review-proof.ts"
 import { ICHOR_TSC_ID, needsIchorTypecheck } from "../ichor-typecheck.ts"
 import { pendingRefinement } from "../god/pending-refinement.ts"
@@ -91,9 +92,12 @@ git push -q -f origin "$BEFORE:refs/heads/$B"`, { B: branchOf(q), BEFORE: q.unjo
   if (testing.has(q.id) || (early && q.passed)) return
   if (ichor && (q.short || (q.judge ? !currentReview(q) : q.provedCommit !== undefined && !candidate(q)))) {
     const why = "The Angel needs current TypeScript proof and a fresh review."
-    const reset = move(q, { judge: undefined, short: undefined, passed: undefined, why,
-      provedCommit: undefined, tested: undefined,
-    }, ...closeWait(q))
+    const keep = !q.short && refreshGroup(q)
+    if (keep && !q.judge) return // testTick refreshes only the compiler, retaining the Angel wait.
+    const reset = keep ? move(q, { judge: undefined, passed: undefined }) :
+      move(q, { judge: undefined, short: undefined, passed: undefined, why,
+        provedCommit: undefined, tested: undefined, reviewCheckpoint: undefined,
+      }, ...closeWait(q))
     if (reset) for (const old of new Set([q.judge, q.short?.by])) {
       if (!old || old.ended) continue
       closeQuestions(q, why, item => item.thread === old.thread)
