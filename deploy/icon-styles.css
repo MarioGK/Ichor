@@ -1,0 +1,28 @@
+/* Only these selectors get Tailwind utilities. Keep Ichor's theme and browser defaults. */
+.icon,
+.state-icon,
+.role-icon {
+  @apply inline-block flex-none fill-[currentColor] stroke-none;
+}
+
+:is(.icon, .state-icon, .role-icon) :is(.s1, .s2, .s3, .r1, .r2, .r3) {
+  @apply fill-[currentColor] stroke-none;
+}
+
+.fold-sum {
+  @apply flex items-center gap-(--space-2);
+  list-style: none;
+}
+
+.fold-sum::-webkit-details-marker {
+  @apply hidden;
+}
+
+.fold-sum > .icon {
+  @apply flex-none text-(--dim);
+  transform: rotate(-90deg);
+}
+
+details[open] > .fold-sum > .icon {
+  @apply transform-none;
+}
