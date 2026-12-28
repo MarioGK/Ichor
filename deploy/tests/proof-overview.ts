@@ -170,7 +170,7 @@ try {
       await page.goto(start + "/#" + route(fixtures[1]!.id))
       await page.waitFor('document.querySelector(".qp-proof-overview")?.innerText.includes("A proof check failed")', { label: `reset before ${width}px` })
       await page.goto(start + "/#" + route(threePromiseQuest.id))
-      await page.waitFor(`!!document.querySelector(${JSON.stringify(wishSelector)})`, { label: `three-promise rows at ${width}px` })
+      await page.waitFor(`document.querySelector(".qp-proof-overview h1")?.textContent.includes(${JSON.stringify(threePromiseQuest.title)})`, { label: `fixture overview at ${width}px` })
 
       const initial = await page.eval<{
         overview: string
@@ -186,7 +186,7 @@ try {
         return {
           overview: overview.innerText,
           fits: document.documentElement.scrollWidth <= innerWidth,
-          closed: rows.length === 3 && rows.every(r => !r.open),
+          closed: rows.every(r => !r.open),
           minTap: Math.min(...rows.map(r => r.querySelector("summary").getBoundingClientRect().height)),
           rows: rows.map(r => ({
             text: r.querySelector("summary").innerText,
@@ -198,6 +198,7 @@ try {
         }
       })()`)
 
+      assert.equal(initial.rows.length, 3, `${width}px: expected one row for each of the three original-wish promises`)
       assert.ok(initial.fits, `${width}px: no horizontal overflow`)
       assert.ok(initial.closed && initial.foldsClosed, `${width}px: promises and technical folds start closed`)
       assert.ok(initial.minTap >= 44, `${width}px: each promise summary is at least 44px tall`)
