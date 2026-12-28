@@ -6,6 +6,9 @@ import type { Context } from "../../src/capabilities/types.ts"
 import type { PolicyTerms, PolicyView } from "../../src/policy-protocol.ts"
 import { fakeTs } from "../fake-ts.ts"
 
+assert.ok(await Bun.file(new URL("../../src/policies/store.ts", import.meta.url)).exists(),
+  "Standing policies require a private store for reviewed terms and durable reservations.")
+
 const phase = process.argv[2]
 if (!phase) {
   const home = mkdtempSync(join(tmpdir(), "policy-store-"))
