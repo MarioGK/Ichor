@@ -156,9 +156,8 @@ if (compare) {
   const root = join(import.meta.dir, "../..")
   const dir = mkdtempSync(join(tmpdir(), "wish-proof-before-"))
   try {
-    // The baseline server imports both files as text in src/quest-skills.ts.
-    const skills = [".claude/skills/ichor-parallel-plan/SKILL.md", ".claude/skills/ichor-repair/SKILL.md"]
-    await Bun.$`git archive ${base} src package.json tsconfig.json ${skills} | tar -x -C ${dir}`.cwd(root)
+    // Startup also reads files outside src, including quest skills and deploy/rent/Dockerfile.
+    await Bun.$`git archive ${base} | tar -x -C ${dir}`.cwd(root)
     symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), "dir")
     console.log("Before source", base)
     const old = await serve(dir)
