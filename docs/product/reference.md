@@ -127,6 +127,7 @@ These are the [server permission rules](../../src/rights.ts) for the live connec
 | `push.look` | all |  |  |
 | `quest` | member | quest | `id`, `what`, `text`, `confirmation` |
 | `quest.model` | owner |  |  |
+| `quest.retryPreview` | member | quest | `id`, `what`, `ticket` |
 | `rent` | owner |  |  |
 | `rent.console` | owner |  |  |
 | `rent.end` | owner |  |  |
