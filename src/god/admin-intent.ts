@@ -3,6 +3,8 @@ import type { IchorCall } from "../admin/mcp-contract.ts"
 import { parseRequest } from "../admin/input.ts"
 import { registry } from "../capabilities/registry.ts"
 import { proposalSubject, proposedReview } from "./admin-proposal.ts"
+import { adminCandidate } from "./admin-discovery.ts"
+import { policyCandidate } from "./admin-policy-intent.ts"
 import { rank } from "../capabilities/rank.ts"
 import type { Change } from "../capabilities/types.ts"
 
@@ -19,7 +21,20 @@ const clean = (s: string) => s.trim().replace(/^please\s+/i, "").replace(/[.!]$/
  * scheduled work and reminders on their existing paths. */
 export function adminRequest(text: string) {
   const s = clean(text)
-  if (/^(?:build|implement|fix|redesign|test|write|create (?:a )?quest|remind|schedule|reschedule|(?:add|edit|update|move|drop) (?:a |the |my )?to-?do)\b/i.test(s)) return false
+  if (!adminCandidate(text)) return false
+  if (policyCandidate(text) || /\b(?:backup models?|promote|demote|project owner)\b/i.test(s) ||
+    /^(?:pause|resume) (?:this |the )?quest\b/i.test(s) ||
+    /^(?:set|change|choose) (?:the |my )?(?:party |angel |god |helper |leader )?model(?:$| to )/i.test(s)) return true
+  if (/^(?:set|change|turn|enable|disable|show|inspect|explain|compare|preview|pause|resume|switch|choose|find|what|how|can you)\b/i.test(s)) {
+    const subject = s.toLowerCase().replace(/^(?:can you )?(?:set|change|turn|enable|disable|show|inspect|explain|compare|preview|pause|resume|switch|choose|find|what is|how do i change) (?:on |off )?(?:the |my |this )?/, "")
+      .replace(/[?.!]$/, "")
+    if (registry.some(e => {
+      if (e.risk !== "low" && e.risk !== "consequential") return false
+      const title = e.title.toLowerCase()
+      return subject === title || subject.startsWith(title + " to ") ||
+        title.includes(" ") && (" " + subject + " ").includes(" " + title + " ")
+    })) return true
+  }
   return !!requestedChanges(s) || !!proposalSubject(s) || follow.test(s) || /^(?:stop switching models|rename (?:this |the )?(?:workspace|project)|set (?:the )?(?:model |workspace )?fallback|change (?:the )?settings?\b)/i.test(s)
     || topic.test(s) && /\b(?:set|execute|switch|change|turn|disable|enable|stop|use|why|what|show|inspect|compare|explain|preview|how|undo|mute|unmute)\b/i.test(s)
 }
@@ -43,12 +58,20 @@ function single(s: string): Change | undefined {
   const f = /^(?:set|change|switch) (?:(?:this |the |my )?(?:workspace )?)?(?:model )?fallback(?: mode)? to (ask me|ask|auto|automatic|go on with another|only with a rule)(?: (?:for|in) this workspace)?$/i.exec(s)
   if (f) return { id: fallback, value: /^ask/i.test(f[1]!) ? "ask" : /^only/i.test(f[1]!) ? null : "auto" }
   const device = s.replace(/ (?:on|in|for) this (?:device|browser|phone)$/i, "")
-  const audio = /^(?:turn (on|off) (?:the )?sounds?|(?:turn|set) (?:the )?sounds? (?:to )?(on|off)|(enable|disable|mute|unmute) sounds?)$/i.exec(device)
+  const audio = /^(?:turn (on|off) (?:the )?sounds?|(?:turn|set) (?:the )?sounds? (?:to )?(on|off)|(enable|disable|mute|unmute) (?:the )?sounds?)$/i.exec(device)
   if (audio) return { id: sound, value: /^(on|enable|unmute)$/i.test((audio[1] ?? audio[2] ?? audio[3])!) }
   const volume = /^(?:set|change) (?:the )?(?:sound )?volume to (\d{1,3})%?$/i.exec(device)
   if (volume) return { id: "setting.ichor.look.volume", value: Number(volume[1]) }
   const rename = /^(?:rename (?:this |the )?(?:workspace|project)|(?:set|change) (?:the )?workspace name) to ([\p{L}\d][\p{L}\d _-]{0,79})$/iu.exec(s)
   if (rename) return { id: "setting.god.general.name", value: rename[1] }
+  const toggle = /^(enable|disable|turn on|turn off) (?:the |my )?(.+)$/i.exec(device)
+  if (toggle) {
+    const value = /^(enable|turn on)$/i.test(toggle[1]!)
+    const options = registry.filter(e => e.adapter.intent.kind === "device" && e.risk === "low" &&
+      e.title.toLowerCase() === toggle[2]!.toLowerCase() && e.choices.some(c => c.value === value))
+    if (options.length === 1) return { id: options[0]!.id, value }
+    return
+  }
   const named = /^(?:change|set) (?:the |my )?(.+?) to (.+)$/i.exec(device)
   if (!named) return
   const label = named[1]!.toLowerCase(), choice = named[2]!.toLowerCase()
@@ -57,8 +80,10 @@ function single(s: string): Change | undefined {
     "reading size": "setting.ichor.look.read", "text size": "setting.ichor.look.read", "enter key": "setting.ichor.you.enter",
     "voice playback speed": "control.voice.speed",
   }
-  const matches = registry.filter(e => e.id === aliases[label] || e.title.toLowerCase() === label || e.id === label)
-    .flatMap(e => e.choices.filter(c => c.label.toLowerCase() === choice || String(c.value) === choice)
+  const matches = registry.filter(e => (device === s || e.scope === "device") &&
+    (e.id === aliases[label] || e.title.toLowerCase() === label || e.id === label))
+    .flatMap(e => e.choices.filter(c => c.label.toLowerCase() === choice || String(c.value) === choice ||
+      e.id === "control.voice.speed" && String(c.value) === choice.replace(/[x×]$/, ""))
       .map(c => ({ id: e.id, value: c.value })))
   return matches.length === 1 ? matches[0] : undefined
 }
@@ -109,7 +134,7 @@ export function adminPlan(text: string, decision: unknown, previous?: Topic, und
   const why = /^why did it switch\??$/i.test(s)
   const what = /^what would happen if i changed it\??$/i.test(s)
   if ((why || what) && previous?.id !== fallback) return
-  const model = why || what || /\b(?:model fallback|fallback|switch(?:ed|ing)? models?|model switching)\b/i.test(s)
+  const model = why || what || /\b(?:backup models?|model fallback|fallback|switch(?:ed|ing)? models?|model switching)\b/i.test(s)
   const permitted = new Set(why || what ? [] : rank(s, registry).slice(0, 4).map(e => e.id))
   if (model) permitted.add(fallback)
   if (/\b(?:promote|demote|project owner|change .+ role)\b/i.test(s)) permitted.add("order.people.role")
