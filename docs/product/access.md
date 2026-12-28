@@ -4,6 +4,8 @@
 
 The [control index](capabilities.md) lists possible audiences. A listed control still requires access to its target, and private device results stay out of shared conversations.
 
+[Administration receipts](../../src/admin/journal.ts) are private to the account and workspace that made the change. History checks current permission for every affected control. Shared conversations and other accounts cannot retrieve these receipts. See the [privacy checks](../../deploy/tests/admin-recovery.ts).
+
 ## Sharing a workspace
 
 Open the workspace you want to share, then go to **Settings → People**. The global owner and project Owners can invite people here. Everyone who joins can read the shared chat from the first message.

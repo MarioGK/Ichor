@@ -3,6 +3,7 @@
  * Writes update memory synchronously and flush to TerraScale from an in-memory coalescing queue, and what something
  * else changes at TerraScale arrives live. Without a key Ichor keeps everything in memory alone.
  */
+import { noteRevision } from "./write-revision.ts"
 import { mkdirSync, existsSync, readFileSync } from "node:fs"
 import { createClient, type DatabaseClient, type SdkError } from "@terrascale/sdk"
 import { startSync } from "./store-sync.ts"
@@ -185,6 +186,7 @@ function erase(kind: Kind, id: string, after?: number) {
 function write(kind: Kind, id: string, doc: Docs[Kind] | null, after?: number) {
   const key = `${kind} ${id}`
   const rev = newRev()
+  noteRevision("public", kind, id, rev)
   const base = tombstones.has(key) ? undefined : revs.get(key)
   revs.set(key, rev)
   if (doc === null) tombstones.add(key)
@@ -349,4 +351,9 @@ export async function readWorkerStore() {
     map.clear()
     for (const [id, doc] of rows) map.set(id, doc)
   }
+}
+
+/** Server-only write identity, including quiet saves and local tombstones. Never part of Docs. */
+export function documentRevision(kind: Kind, id: string): number {
+  return revs.get(`${kind} ${id}`) ?? 0
 }

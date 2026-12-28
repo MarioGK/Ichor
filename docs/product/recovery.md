@@ -17,6 +17,12 @@ The campaign approves autonomous administration only within explicitly authorize
 
 Quest 131 delivers a [read-only registry](capabilities.md) for finding, inspecting and comparing controls. Execution, God chat integration and policy management belong to later quests. Existing permissions, approvals and recovery paths remain in force.
 
+## Interrupted administration
+
+If a change is uncertain, check the setting before making another edit. Recovery can restore a missing receipt from a confirmed write and independent read-back for that operation. It never repeats the change. After three automatic checks without proof, the result stays uncertain. Undo requires the exact verified revision, even if a later edit restored the same value.
+
+See the [private journal](../../src/admin/journal.ts) and [restart checks](../../deploy/tests/admin-recovery.ts).
+
 ## Interrupted planning
 
 Open [Saved plans](planning.md) in the planner. **Try again** retries a saved reply. **Retry Start** finishes the original set with the same quest IDs. If a prerequisite stops after launch, resume that quest to let its dependents proceed.
