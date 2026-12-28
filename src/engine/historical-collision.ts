@@ -9,7 +9,7 @@ import { listThreads, titles, writerDetails, type Listed, type ThreadShown } fro
 import { sending } from "../thread-sending.ts"
 import { collectStoreThreads } from "../threads.ts"
 import type { Project, Server } from "../types.ts"
-import { branchOf, fresh, hash, type Kept, type KeptTask } from "./kept.ts"
+import { branchOf, fresh, taskBranch, type Kept, type KeptTask } from "./kept.ts"
 import { lookupReceipt, originOf } from "./legacy-start.ts"
 import { settledHistory } from "./settled-history.ts"
 import { attemptKey, type WorkerStart } from "./worker-start.ts"
@@ -18,11 +18,11 @@ import { readableWorker } from "./worker-terminal.ts"
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
 const text = (v: unknown): v is string => typeof v === "string" && !!v.trim()
 
-function claimed(p: Project, t: KeptTask, x: WorkerStart, id: string) {
+function claimed(p: Project, t: KeptTask, x: WorkerStart, next: string, id: string) {
   const quests = all("quest") as Kept[], tasks = all("task") as KeptTask[]
   const index = collectStoreThreads({ projects: all("project"), quests, routines: all("routine"),
-    tasks: tasks.map(a => a === t && a.workerStart === x ? { ...a, workerStart: undefined } : a) })
-  const branch = (b?: string) => b === x.branch || b === x.branch + "-parked"
+    tasks: tasks.map(a => a === t ? { ...a, workerStart: undefined, collisionRetry: undefined } : a) })
+  const branch = (b?: string) => b === x.branch || b === x.branch + "-parked" || b === next || b === next + "-parked"
   const owners = new Map(quests.map(q => [q.id, q.project]))
   return sending.has(id) || index.knownIds.has(id) || index.blocked.has(id) ||
     index.unknownActiveBranchProjects.has(p.id) || index.pendingTitles.get(p.id)?.has(x.title) ||
@@ -46,6 +46,7 @@ function idle(record: object) {
       .every(k => !(k in r) || r[k] === 0) &&
     ["pendingRequests", "pendingApprovalRequestIds", "pendingQuestionRequestIds", "queuedMessages",
       "pendingMessages", "pendingBackgroundTasks"].every(k => !(k in r) ||
+        (r[k] === null && (k === "pendingApprovalRequestIds" || k === "pendingQuestionRequestIds")) ||
         (k === "pendingBackgroundTasks" && r[k] === 0) || (Array.isArray(r[k]) && !r[k].length))
 }
 
@@ -72,12 +73,13 @@ ${ORIGIN}
 origin_ok
 dirty=$(git status --porcelain --untracked-files=normal)
 [ -z "$dirty" ]
-refs=$(git for-each-ref --format='%(refname)' "refs/heads/$TARGET" "refs/remotes/origin/$TARGET" "refs/heads/$TARGET-parked" "refs/remotes/origin/$TARGET-parked" "$PARK")
+refs=$(git for-each-ref --format='%(refname)' "refs/heads/$TARGET" "refs/remotes/origin/$TARGET" "refs/heads/$TARGET-parked" "refs/remotes/origin/$TARGET-parked" "$PARK" \
+  "refs/heads/$NEXT" "refs/remotes/origin/$NEXT" "refs/heads/$NEXT-parked" "refs/remotes/origin/$NEXT-parked")
 [ -z "$refs" ]
 trees=$(git worktree list --porcelain)
 [ -n "$trees" ]
-if grep -Fx -e "branch refs/heads/$TARGET" -e "branch refs/heads/$TARGET-parked" <<< "$trees"; then exit 1; else [ "$?" = 1 ]; fi
-remote=$(git ls-remote --refs origin "refs/heads/$TARGET" "refs/heads/$TARGET-parked" "$PARK")
+if grep -Fx -e "branch refs/heads/$TARGET" -e "branch refs/heads/$TARGET-parked" -e "branch refs/heads/$NEXT" -e "branch refs/heads/$NEXT-parked" <<< "$trees"; then exit 1; else [ "$?" = 1 ]; fi
+remote=$(git ls-remote --refs origin "refs/heads/$TARGET" "refs/heads/$TARGET-parked" "refs/heads/$NEXT" "refs/heads/$NEXT-parked" "$PARK")
 [ -z "$remote" ]
 python3 -I -S - "\${T3CODE_HOME:-$HOME/.t3}" <<'PY'
 import hashlib, json, os, sqlite3, sys
@@ -101,12 +103,12 @@ db.execute("PRAGMA query_only=ON")
 db.execute("BEGIN")
 env = os.environ
 thread, title, target = env["THREAD"], env["TITLE"], env["TARGET"]
-branches = (target, target + "-parked")
+branches = (target, target + "-parked", env["NEXT"], env["NEXT"] + "-parked")
 (project,), = db.execute("""SELECT project_id FROM projection_projects WHERE workspace_root=?
     AND COALESCE(deleted_at,'')='' AND COALESCE(archived_at,'')=''""", (str(root),)).fetchall()
 require(project == env["PROJECT"])
 require(not db.execute("""SELECT 1 FROM orchestration_v2_thread_launch_workflows
-    WHERE branch IN (?,?) OR title=? LIMIT 1""", (*branches,title)).fetchone())
+    WHERE branch IN (?,?,?,?) OR title=? LIMIT 1""", (*branches,title)).fetchone())
 members, match = [], None
 for count, (tid, name, deleted, payload) in enumerate(db.execute("""SELECT thread_id,title,deleted_at,payload_json
     FROM orchestration_v2_projection_threads WHERE project_id=? LIMIT 10001""", (project,))):
@@ -133,7 +135,7 @@ absent(Path(work))
 for folder in (home / "worktrees" / project, root / ".git/worktrees"):
     try: entries = list(folder.iterdir())
     except FileNotFoundError: continue
-    require(not any(item.name.startswith(target.replace("/", "-") + "-") for item in entries))
+    require(not any(item.name.startswith(b.replace("/", "-") + "-") for item in entries for b in branches))
 runs = db.execute("""SELECT run_id,status FROM orchestration_v2_projection_runs
     WHERE thread_id=? ORDER BY run_id""", (thread,)).fetchall()
 require(len(runs) == int(env["COUNT"]) and (env["LAST"],"completed") in runs)
@@ -165,11 +167,23 @@ export async function historicalCollision(s: Server, p: Project, q: Kept, t: Kep
   current: () => boolean): Promise<string | undefined> {
   try {
     const base = branchOf(q), before = Math.min(q.at, q.wished ?? q.at)
+    // The handoff keeps the lookup receipt under its original key. Only the
+    // corresponding replacement may hold a submit intent during the last read.
+    const retry = t.collisionRetry
+    const original = retry ? { ...t, branchRetry: undefined } : t
+    const next = taskBranch(base, q, { ...t, branchRetry: 1 })
+    const repairs = t.workerRepairs
+    if (next === x.branch || (repairs && (repairs.key !== attemptKey(q, t) || !Number.isInteger(repairs.count) ||
+        repairs.count < 0 || repairs.count > (retry ? 3 : 2) || repairs.pickup || repairs.scoutQueuedAt))) return
+    if (retry ? retry.original !== x || t.branchRetry !== 1 || !repairs || repairs.count !== retry.count ||
+        (t.workerStart && (t.workerStart.phase !== "submit" || t.workerStart.key !== repairs.key ||
+          t.workerStart.branch !== next || t.workerStart.title !== x.title || t.workerStart.token === x.token))
+      : t.workerStart !== x || t.branchRetry) return
     const at = parseInt(x.token.slice(0, 12), 16), receipt = lookupReceipt(x)
     const valid = () => {
       const host = get("server", s.id), project = get("project", p.id)
       return current() && x.phase === "lookup" && x.lookupReceipt === receipt && lookupReceipt(x) === receipt &&
-        fresh(q) === q && taskForQuest(q.id, t.id) === t && t.workerStart === x &&
+        fresh(q) === q && taskForQuest(q.id, t.id) === t &&
         !!host && !!project && !project.archived && allowed(project, host) && host.on && host.load?.online &&
         readableWorker(host, project) && !host.rented?.drain && (!host.agent || (host.agent.connected && !host.agent.revoked &&
           host.agent.joined <= at)) && originOf(host, project) === x.origin && !stepIsHeld(q, "task", t.n)
@@ -178,12 +192,12 @@ export async function historicalCollision(s: Server, p: Project, q: Kept, t: Kep
         q.project !== p.id || q.state !== "working" || q.resuming || !Array.isArray(q.threads) ||
         t.quest !== q.id || t.state !== "waiting" || t.tries !== 0 || t.run || t.check || t.parked || t.commit ||
         t.providerRecovery || t.sleepCopy || t.retainedRental || t.retryRun || t.retryProof || t.retryMerge ||
-        t.branchRetry || t.workerRepairs || t.proved || t.proofTarget || t.proofs?.length || t.merge ||
+        t.proved || t.proofTarget || t.proofs?.length || t.merge ||
         x.phase !== "lookup" || x.server !== s.id || x.origin !== originOf(s, p) ||
         !/^[a-f0-9]{24}$/.test(x.token) || !Number.isSafeInteger(q.at) || !Number.isSafeInteger(before) || before <= 0 || at < q.at ||
-        at > Date.now() || at < (q.wished ?? q.at) || x.key !== attemptKey(q, t) || x.had !== wordsTotal(q) || !text(x.model) ||
+        at > Date.now() || at < (q.wished ?? q.at) || x.key !== attemptKey(q, original) || x.had !== wordsTotal(q) || !text(x.model) ||
         x.title !== titles.party(q, t) || x.base !== "origin/" + base ||
-        x.branch !== base + "-" + t.n + "-" + hash((q.starts ?? 0) + " ").slice(0, 5) || !valid()) return
+        x.branch !== taskBranch(base, q, original) || !valid()) return
     const rows = await listThreads(s, p, 15_000, true)
     if (!valid() || !rows?.length || rows.length > 10000 || new Set(rows.map(r => r.threadId)).size !== rows.length) return
     const matches = rows.filter(r => r.title === x.title)
@@ -191,17 +205,17 @@ export async function historicalCollision(s: Server, p: Project, q: Kept, t: Kep
     if (matches.length !== 1 || !row || !text(row.projectId) ||
         rows.some(r => !text(r.threadId) || !text(r.title) || !text(r.status) || r.projectId !== row.projectId ||
           typeof r.settled !== "boolean" || ("branch" in r && r.branch !== null && (!text(r.branch) ||
-            (r !== row && (r.branch === x.branch || r.branch === x.branch + "-parked"))))) ||
-        claimed(p, t, x, row.threadId)) return
+            (r !== row && (r.branch === x.branch || r.branch === x.branch + "-parked" || r.branch === next || r.branch === next + "-parked"))))) ||
+        claimed(p, t, x, next, row.threadId)) return
     const d = await writerDetails(s, row.threadId)
-    if (!valid() || !d || !historical(row, d, x, before) || !text(d.thread.worktreePath) || claimed(p, t, x, row.threadId)) return
+    if (!valid() || !d || !historical(row, d, x, before) || !text(d.thread.worktreePath) || claimed(p, t, x, next, row.threadId)) return
     const result = await run(s, probe, { ID: p.id, URL: p.url, RELAY: relayUrl(s, p.id, p.url),
-      TARGET: x.branch, TITLE: x.title, THREAD: row.threadId, PARK: parkedRef({ thread: row.threadId }),
+      NEXT: next, TARGET: x.branch, TITLE: x.title, THREAD: row.threadId, PARK: parkedRef({ thread: row.threadId }),
       PROJECT: row.projectId, MEMBERS: digest(rows.map(r => [r.threadId, r.title] as const).sort(([a], [b]) => a < b ? -1 : 1)),
       WORK: d.thread.worktreePath, CREATED: row.createdAt!, SETTLED: row.settledAt!, UPDATED: row.updatedAt,
       LAST: d.thread.latestRunId!, COUNT: String(d.thread.runCount) }, "", 20_000)
     if (!valid() || !result.ok || result.lost || !/^@history [a-f0-9]{64}$/.test(result.out.trim()) ||
-        claimed(p, t, x, row.threadId)) return
+        claimed(p, t, x, next, row.threadId)) return
     return digest([x.lookupReceipt, before, row, d.thread, d.messages, result.out.trim()])
   } catch { return undefined }
 }

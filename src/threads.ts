@@ -178,9 +178,10 @@ export function collectStoreThreads(docs: {
       linkTaskThread(r.thread)
       if (q && !ended && r.thread && !evidence.completions.has(r.thread)) openQuestNamedIds.add(r.thread)
     }
-    if (q && t.workerStart) {
-      addMapSet(pendingTitles, q.project, t.workerStart.title)
-      addMapSet(activeBranchesByProject, q.project, t.workerStart.branch)
+    if (q) for (const intent of [t.workerStart, t.collisionRetry?.original]) {
+      if (!intent) continue
+      addMapSet(pendingTitles, q.project, intent.title)
+      addMapSet(activeBranchesByProject, q.project, intent.branch)
     }
     if (t.parked?.thread) {
       if (q && t.retainedRental) {
