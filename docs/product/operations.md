@@ -16,6 +16,8 @@ Run `bun install` and `bun run dev` for local development. Open `http://127.0.0.
 | Programmatic inspection | Authenticated `/api/state`, `/api/history`, `/api/events` and individual quest, message and media endpoints. Keep responses private. |
 | Actions | Read `bun deploy/ichor.ts help` first. Sending a wish, answering, changing a plan and approving a push affect real work. |
 
+For a quest waiting on TypeScript evidence, look for `Incomplete TypeScript proof` in the service log. The [compiler](../../src/ichor-typecheck.ts) records the worker, commit prefix, primary or retry attempt, failure category and elapsed milliseconds. [The diagnostic](../../deploy/tests/ichor-typecheck-ids.ts) omits raw worker errors. A retry still needs a fresh result for the exact candidate.
+
 ## Measure creation to deployment
 
 Run `bun deploy/trial.ts "wish to live benchmark with production scheduler"` or `bun deploy/trial.ts "large quest benchmark with practical plan and mixed models"`. Compare the median `creationToLiveMs` across repeated runs on each revision. The [two-builder](../../deploy/trials/wish-to-live.ts) and [mixed-model](../../deploy/trials/large-wish-to-live.ts) trials start that clock at quest creation, include queue time, proof, Angel review and push, and stop after the release and page checks. They use local Git and simulated agents and deployment. For production, compare matching workloads with a verified live receipt for the released commit. Keep approval waits in elapsed time.

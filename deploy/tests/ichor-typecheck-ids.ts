@@ -91,21 +91,30 @@ try {
       rented: { project: p.id, instance: "test", made: 1, state: "awake" } })
     show("server", { ...on, load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100 } })
     const worker = byAgent.run
-    const workers: string[] = []
+    const workers: string[] = [], jobs: string[] = []
     byAgent.run = async (server, ...args) => {
-      if (args[1].CMD) workers.push(server.id)
-      if (server.id === rental.id && args[1].CMD) return { ok: false, out: "", err: "worker disconnected" }
+      if (args[1].CMD) { workers.push(server.id); jobs.push(args[1].JOB!) }
+      if (server.id === rental.id && args[1].CMD) return { ok: false, out: "", err: "worker disconnected private-marker" }
       return worker(server, ...args)
     }
     edit = answer => answer
-    const retried = await check(p, rental, commit, tree)
+    const warnings: string[] = []
+    const warn = console.warn
+    console.warn = (...args) => { warnings.push(args.join(" ")) }
+    const retried = await check(p, rental, commit, tree).finally(() => { console.warn = warn })
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0]!, /^Incomplete TypeScript proof a37-test a{12} primary worker unavailable \d+ ms$/)
+    assert(!warnings[0]!.includes("private-marker"))
     assert.deepEqual(workers, [rental.id, on.id])
+    console.log("Workshop lock modes for rental and owned retry", jobs)
+    assert.deepEqual(jobs, ["light", "light"], "A retry slot must never evict the main workshop job")
     assert("now" in retried && retried.now?.server === on.id && valid([retried], commit, tree))
     edit = answer => answer.replace("@tree " + tree, "@tree " + other)
     assert("wait" in await check(p, rental, commit, tree))
     workers.length = 0
     assert("wait" in await check(p, on, commit, tree))
     assert.deepEqual(workers, [on.id])
+    assert.equal(jobs.at(-1), p.id + ":" + commit, "An ordinary compiler still respects the workshop lock")
     byAgent.run = worker
     edit = invalid
     const diagnostic = await check(p, rental, commit, tree)
