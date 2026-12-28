@@ -66,6 +66,11 @@ function readTabLabels(html: string): string[] {
 const M = 60_000
 const NOW = Date.parse("2026-06-15T14:00:00Z")
 const EMPTY = new Float64Array(0)
+const modelLimit: NonNullable<Quest["wants"]> = {
+  tier: "party",
+  model: "atelier/quill:high",
+  models: [{ model: "atelier/spark:medium" }],
+}
 
 const liveProject: Project = {
   id: "harbor",
@@ -267,7 +272,7 @@ function assertNoOldCounts(summary: string | undefined, label: string) {
   const blockedUnknown = mkQuest({ id: "q-blocked", n: 22, state: "going", behind: [999] })
   const asking = mkQuest({ id: "q-asking", n: 23, state: "asking" })
   const pushAsk = mkQuest({ id: "q-push", n: 24, state: "push?" })
-  const limitWait = mkQuest({ id: "q-limit", n: 25, state: "working", wants: "atelier/quill:high" })
+  const limitWait = mkQuest({ id: "q-limit", n: 25, state: "working", wants: modelLimit })
   const ownerWait = mkQuest({
     id: "q-owner-wait",
     n: 26,
@@ -306,7 +311,7 @@ function assertNoOldCounts(summary: string | undefined, label: string) {
 {
   const asking = mkQuest({ id: "q-c-ask", n: 30, state: "asking" })
   const pushAsk = mkQuest({ id: "q-c-push", n: 31, state: "push?" })
-  const wants = mkQuest({ id: "q-c-wants", n: 32, state: "working", wants: "atelier/quill:high" })
+  const wants = mkQuest({ id: "q-c-wants", n: 32, state: "working", wants: modelLimit })
   const ownerWait = mkQuest({
     id: "q-c-wait",
     n: 33,
@@ -388,7 +393,7 @@ function assertNoOldCounts(summary: string | undefined, label: string) {
   eq(buildSummarySentence({ nextLive: validForecast, guest: false }), "Next live in about 1 h 5.", "hour-and-minute wording preserved")
   eq(buildSummarySentence({ nextLive: { short: "at most 2 h", middle: 120 * M, target: "done", quest: q }, guest: false }), "Next done in at most 2 h.", "done upper-bound hour wording preserved")
 
-  const badDurs = [NaN, Infinity, 0]
+  const badDurs = [NaN, Infinity, -Infinity, 0, -1]
   for (const d of badDurs) {
     const badUsual: Usual = { forecast: controlledForecast([q], { liveDurs: Float64Array.of(d) }), live: true }
     const telem = computeBoardTelemetry({

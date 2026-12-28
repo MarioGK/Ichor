@@ -480,10 +480,13 @@ export function computeBoardTelemetry({
     ? `Median time from wish to live across ${durations.length} delivered quests.`
     : "Not enough delivered quests to measure usual time."
 
+  // The estimator floors remaining time at one minute, even for malformed live samples.
+  const invalidLiveDurs = usualMap?.forecast?.model.liveDurs.some(d => !Number.isFinite(d) || d <= 0)
   let nextLive: BoardForecast | undefined
   for (const q of runningList) {
     const qTasks = tasksByQuest.get(q.id) ?? []
     const est = eta(q, qTasks, usualMap, { now, live: !!project?.live, archived: !!project?.archived })
+    if (invalidLiveDurs && est?.step?.step === "live") continue
     const forecast = validBoardForecast(q, est)
     if (!forecast) continue
     if (!nextLive || forecast.middle < nextLive.middle) {
