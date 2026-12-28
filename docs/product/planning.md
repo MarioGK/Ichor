@@ -14,6 +14,8 @@ The [planner](../../src/web/game/brainstorm.tsx) keeps your draft private to you
 
 The [God](../../src/god/brainstorm-turn.ts) challenges the idea by default. Tap a suggestion, keep your original approach or write your own answer. You have the final say. Ask for more evidence or change direction at any point before Start. A decision can settle several doubts. At review, open **Revisit choices** and tap an alternative to draft a comparison request. Edit it or send it with **Reply**.
 
+Read the question and its trade-off first. Ask for 3–9 alternatives in your own words, including seven or eight. The [planner question](../../src/web/game/brainstorm-parts.tsx) uses a compact list, a gallery for previews or a comparison for trade-offs. Markdown and safe HTML can explain each option. A recommendation is optional. Tap one plain answer label for a single choice, select several when offered and tap **Reply** once, or write your own answer. If disconnected, keep the draft open and check the saved turns after reconnecting before replying again.
+
 | Phase | What to look for |
 | --- | --- |
 | Ideas | Which outcome matters, a different approach and what it would cost. |
@@ -48,3 +50,24 @@ Open the saved plan again to see the delivery count, current status and short re
 - [Private uploads](../../deploy/tests/plan-files.ts) check owner uploads, retry, resume and member isolation.
 - [Private drafts](../../deploy/tests/planning.ts) check the [access and version rules](../../src/planning.ts), interrupted turns and duplicate Start.
 - [Launch and recovery](../../deploy/tests/plan-launch.ts) interrupt storage, restart and verify that dependencies survive matching quest numbers, stops, splits and deletion attempts.
+
+## Private beta exercise
+
+1. On beta, open **God chat** in a workspace you can already use. Stop if the composer has text, attachments or a reply target. Tap **Plan first**. Continue only with a fresh private draft, one workspace, an empty field and **Brainstorm**. Stop if you see a restored wish, an active conversation or **Resume saved wish**. Never open an existing draft, question or approval, change permissions or delete data.
+2. Replace `RUN` with a new random UUID. Enter this only in the planner and tap **Brainstorm** once.
+
+   > Q140-RUN — Private practice for an imaginary paper garden. Ask me one multiple-choice question titled Q140-RUN. Let me select several of these nine colours. Use each name as its plain answer label and show its #RRGGBB preview. Rose #E11D48, Amber #F59E0B, Lemon #FDE047, Mint #34D399, Teal #0D9488, Sky #38BDF8, Indigo #4F46E5, Plum #9333EA, Slate #64748B. Keep this hypothetical. No research or actions.
+
+3. Verify the new draft’s opening wish and question both show your unique marker. Require all nine named previews and explicit multiple selection. If anything differs, stop without answering. Select **Mint** and **Plum**. Confirm both remain selected in this same question, then tap **Reply** once.
+4. Check the private conversation for one new answer containing only Mint and Plum and wait for the next planner turn. Use **Save for later**. Reopen only the new draft with that exact marker in **Saved plans** and verify the answer appears once. Confirm the marker is absent from workspace chat and Inbox and no quest was created. Leave the draft saved. **Stop before Start**.
+
+## Quest 140 evidence
+
+On December 27, 2026 the owner approved “Adaptive (recommended) — Ichor picks a list, gallery or comparison. Choose one, several or write an answer.” This covers only ordinary questions in God chat, Inbox, quests and Plan first. It excludes ranking, exact selection counts, a separate builder and changes to sensitive decisions, permissions or approvals.
+
+### Independent Flash Angel checklist
+
+- On the combined revision, independently compare 3, 4, 5, 6, 7, 8 and 9 distinct choices with `d517ffebb`. At nine the reported baseline was two from `quickAnswers`, rejection by `readPlanReply` and nine from `parseAsk`. Record actual counts and command output with commit and exit status. Check [guide coverage](../../deploy/tests/adaptive-docs.ts).
+- Use isolated fixtures for God chat, Inbox, quests and Plan first. Capture text-only DOM evidence for each layout with plain labels, selected states, recommendations and usable controls. Verify hostile markup creates no executable content, fake controls or external requests. Interrupt the connection while editing and verify draft, focus and selection survive.
+- Verify delivery at the receiving end for one tap, several choices sent together and a written alternative on each surface. Record redacted turn or request IDs and accepted answer counts. Check stale replies, unchanged approvals, notification safety and denial to another account using fixtures. For beta record only the new exercise’s result and privacy checks. Keep private content out of evidence.
+- Have an image-capable reviewer separately inspect Chromium and WebKit at 360 and 390 px with touch and 1440 px desktop. Record the actual screenshot paths for all layouts and the inspection result alongside `$HOME/ichor/shots/phone-sheet.png`. Check clipping, keyboard visibility and tap targets. Mark any missing proof unverified.

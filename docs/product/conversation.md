@@ -32,6 +32,14 @@ In a shared chat, use a reply to identify the message you mean. A mention or ans
 
 A number such as Q1 means the one matching quest in this workspace. Replies and citations keep their original links, including when two workspaces both have a Q1. If the source is missing, belongs elsewhere or conflicts with the requested quest, open the intended quest and send a fresh message there. A retry uses the saved result of an earlier action. See [reference checks](../../src/god/targets.ts) and [two workspaces and restart](../../deploy/tests/conversation-project.ts).
 
+### Asking for choices
+
+Ask in your own words, for example “Give me seven names for the garden” or “Compare eight ways to water it.” You can request any count from 3–9, including seven and eight. Shorter questions and existing longer lists still work. In God chat, Inbox, quests and Plan first, Ichor picks a compact list for everyday alternatives, a gallery for visual previews or a comparison for meaningful trade-offs. There’s no layout to choose.
+
+Ordinary questions can use Markdown and safe HTML for emphasis and structure. Scripts, remote tracking resources and fake controls are blocked. The plain answer labels identify what you send, even with formatted descriptions or previews. A recommendation is optional. Tap one choice to answer immediately, select several when offered and send once, or write your own answer. For a private discussion, use [Plan first](planning.md).
+
+See [choice parsing](../../src/quick-answer.ts), [God questions](../../src/web/game/god-question.tsx), [reply checks](../../deploy/tests/god-question-view.ts), [guide checks](../../deploy/tests/adaptive-docs.ts) and the [private beta exercise](planning.md#private-beta-exercise).
+
 ### Who answered a God’s question
 
 Use **Reply** on the God’s question in chat, or answer that same question in **Inbox** if it appears there. For a shared project question, the first valid reply from the global owner or a project Owner wins. If the God asks a Member directly, only that Member can answer. If someone else answers first, you keep your draft. A stale reply or one sent after permission ends cannot replace the answer.
