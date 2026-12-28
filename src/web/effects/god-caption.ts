@@ -8,6 +8,7 @@ export type GodCaption = CaptionPhase & {
   leaderId?: string
   state: string
   text: string
+  occurrence?: number
   moment: string
 }
 

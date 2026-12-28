@@ -28,22 +28,26 @@ if (findChromium()) {
         await page.waitFor(`!!document.querySelector('${ready}')`)
         const status = "window.__ichorEffects.status()"
         const count = `${status}.played.filter(m=>m.name === "posted").length`
-        const canvas = 'document.querySelector(\'#effect[data-name="posted"] canvas\')'
+        const canvas = 'document.querySelector(\'canvas.quest-reaction-overlay[data-reaction-kind="arrival"]:not([data-reaction-notice])\')'
         const idle = `!${status}.playing && !${status}.queued`
         await Bun.sleep(300)
         assert.equal(await page.eval(count), 0, "snapshot replayed")
         live.create("quest", fresh(3))
         if (width === 1440) live.change("quest", "q3", { state: "planning", hero: "Ash" })
         await page.waitFor(`!!${canvas}`)
-        await Bun.sleep(480)
+        await Bun.sleep(220)
         if (shots) await page.shot(shots + "/" + width + ".png")
         assert.ok(await page.eval(`(() => {
           const caption = document.querySelector('[data-effect-caption][data-quest="q3"]').getBoundingClientRect()
-          const row = document.querySelector('${board ? ".gb-row" : ".gchat-qrow"}[data-quest="q3"]').getBoundingClientRect()
+          const row = document.querySelector('${board ? ".gb-row" : ".gchat-qrow"}[data-quest="q3"][data-reaction="arrival"]').getBoundingClientRect()
           return caption.bottom <= row.top || caption.top >= row.bottom || caption.right <= row.left || caption.left >= row.right
         })()`), `${width} px caption covers the new quest`)
-        assert.equal(await page.eval(`${canvas}?.parentElement.querySelector('[role="status"]:not([data-sr-only])')?.textContent`), "Quest 3 posted")
-        assert.equal(await page.eval(`getComputedStyle(${canvas}.parentElement).pointerEvents`), "none")
+        assert.match(await page.eval<string>(`(() => {
+          const caption = document.querySelector('[data-effect-caption][data-quest="q3"]')
+          return caption.querySelector('[data-god-caption-toggle]')?.getAttribute('aria-label') ?? caption.textContent
+        })()`), /#3.*Add keyboard navigation/i)
+        assert.equal(await page.eval(`document.querySelectorAll('[data-reaction="arrival"]').length`), 1)
+        assert.equal(await page.eval(`getComputedStyle(${canvas}).pointerEvents`), "none")
         const picture = `${canvas}.toDataURL()`
         const first = await page.eval(picture)
         await Bun.sleep(100)
@@ -64,6 +68,7 @@ if (findChromium()) {
           await page.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] })
           live.create("quest", fresh(4))
           await page.waitFor(`!!${canvas}`)
+          assert.ok(await page.eval(`document.querySelector('.gchat-qrow[data-quest="q4"][data-reaction-still]') !== null`))
           const still = await page.eval(picture)
           await Bun.sleep(200)
           assert.equal(await page.eval(picture), still)
