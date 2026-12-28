@@ -56,6 +56,7 @@ Moving by hand throws back every open quest. So each move is a script in `deploy
 4. One move at a time, when few quests are in their last stage. This page changes with it.
 
 Active pure extractions:
+- `deploy/moves/legacy-todos.ts` isolates historical owner edits in `deploy/legacy-todos.ts` for restart and compatibility tests. Only the God can update requests in Ichor.
 - `deploy/moves/need-rules.ts`: moves `RuleEntry` and `RULE` from `src/needs.ts` to `src/need-rules.ts` and re-exports them from `src/needs.ts`.
 - `deploy/moves/prompt-folder.ts`: moves folder prompt limits and formatting (`FOLDER_LIMIT`, `FOLDER_HEAD`, `FOLDER_BODY_LIMIT`, `cutAtLine`, `FolderInput`, `formatFolder`) from `src/prompts.ts` to `src/prompt-folder.ts` and re-exports public symbols from `src/prompts.ts`.
 

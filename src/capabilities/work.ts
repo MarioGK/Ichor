@@ -7,7 +7,6 @@ import { DEFAULT_WHEN, SCHEDULE_IDS } from "../schedules.ts"
 import { looksSecret } from "../secret.ts"
 import { addressOf } from "../setting-metadata.ts"
 import { all, automationPaused, get, manualOnly } from "../store.ts"
-import { parseOwnerWhen } from "../todos.ts"
 import type { Habit, Project, Schedule, When } from "../types.ts"
 import { nextRun, validZone } from "../when.ts"
 import { settingSource } from "./settings.generated.ts"
@@ -31,7 +30,6 @@ const orderFields: Partial<Record<OrderName, string[]>> = {
   schedule: ["id", "on", "when", "tz", "model"], "schedule.run": ["id", "project"],
   "routine.undo": ["id"], suggestion: ["id", "what"],
   habit: ["id", "project", "text", "on", "when", "tz", "model", "tidyOnly"], "habit.gone": ["id"],
-  todo: ["id", "project", "text", "state", "when", "top"],
 }
 const control = (id: string): Source => ({ kind: "control", id })
 const unavailable = (unknown: string): Observation => ({ freshness: "unknown", evidence: [], unknown })
@@ -184,20 +182,11 @@ const timing: Read = ({ c, p, target }, change) => {
   }
 }
 
-const priorities: Read = ({ p, target, c }, change) => {
+const priorities: Read = ({ p, target }) => {
   if (!p) return denied()
   const t = target && get("todo", target)
   if (!t || t.project !== p.id || t.state !== "open") return denied()
-  let when = t.when
-  if (change) {
-    const x = change.value
-    if (!fields(x, ["changed", "when"]) || x.changed !== t.changed || !("when" in x)) return denied()
-    try {
-      when = x.when === null ? undefined : parseOwnerWhen(x.when, p.id, c.now)
-    } catch {
-      return unavailable("Choose a future time or an open quest in this workspace.")
-    }
-  }
+  const when = t.when
   let projected: unknown = null
   if (when && "at" in when) projected = { at: when.at }
   else if (when && "now" in when) projected = "now"
@@ -205,8 +194,8 @@ const priorities: Read = ({ p, target, c }, change) => {
     const q = get("quest", "after" in when ? when.after : when.with)
     projected = q?.project === p.id ? { trigger: "after" in when ? "after" : "tracking", quest: q.n } : "broken link"
   }
-  return fact({ changed: t.changed, when: projected, due: change && JSON.stringify(t.when) !== JSON.stringify(when) ? false : !!t.due },
-    "Use the current changed timestamp. Only an open quest in this workspace can trigger a new follow-up.")
+  return fact({ changed: t.changed, when: projected, due: !!t.due },
+    "Only the God can change reminders. Ask in private chat.")
 }
 
 // The outer target is always the authorized workspace (or absent globally).
@@ -218,7 +207,7 @@ function collection(kind: "habit" | "schedule" | "todo", read: Read): Read {
       : all("todo").filter(t => t.project === p?.id && t.state === "open").map(t => t.id)
     let selected: string | undefined, edit: Change | undefined
     if (change) {
-      if (!fields(change.value, kind === "todo" ? ["id", "changed", "when"] : ["id", "on", "tz", "when", "model"])) return denied()
+      if (kind === "todo" || !fields(change.value, ["id", "on", "tz", "when", "model"])) return denied()
       const { id, ...value } = change.value
       if (typeof id !== "string" || !ids.some(key => key === id)) return denied()
       selected = id
@@ -325,8 +314,8 @@ export const entries: Entry[] = [
   action("routine.undo", "Take back routine changes", "Review the recorded run. Settled threads can be restored, removed work folders cannot. Retry incomplete restoration from Schedules.", "#schedules", global),
   action("suggestion", "Review a care proposal", "Accept or decline in the proposal card. Acceptance can change rules, models, servers or skills, or send a wish.", "#schedules",
     { read: ({ p, target }) => !p || target !== undefined ? denied() : fact(all("message").filter(m => m.project === p?.id && m.suggest?.state === "open").length, "Open proposals in this workspace.") }),
-  action("todo", "Private priorities and to-do reminders", "Use the item ID and changed timestamp to choose a future time, wait for an open quest here or clear the reminder. Rescheduling can close an outstanding wake. Reopen completed items from To-do.", "#w/{project}/todo",
-    { edit: true, read: collection("todo", priorities), reversibility: "manual", sources: [control("todo.when"), control("priorities.todo")], aliases: ["after a quest", "follow up", "remind", "private priorities"] }),
+  action("todo", "Private priorities and to-do reminders", "Review open requests and reminders. Ask the God in private chat to make changes.", "#w/{project}/todo",
+    { inspectOnly: true, read: collection("todo", priorities), aliases: ["after a quest", "follow up", "remind", "private priorities"] }),
 ]
 
 function protectedStep(id: string, reason: string): Exclusion {
@@ -346,10 +335,4 @@ export const exclusions: Exclusion[] = [
   protectedStep("habit.create", "Creating a recurring owner instruction requires private review of the wish and destination."),
   protectedStep("habit.text", "Changing what a routine asks changes the owner instructions it dispatches."),
   protectedStep("habit.tidyOnly", "A cleanup restriction cannot be lifted by a routine edit."),
-  protectedStep("todo.add", "New private text can start an automatic pickup and must stay in the owner’s list."),
-  protectedStep("todo.edit", "Renaming uses private text and duplicate checks that can reveal another item."),
-  protectedStep("todo.done", "Completing a private priority closes its active wake. Review the item first."),
-  protectedStep("todo.dropped", "Dropping an owner item closes pending follow-up. Review the item in To-do."),
-  protectedStep("todo.open", "Reopening can clear a fired time and requires private duplicate and capacity checks."),
-  protectedStep("todo.top", "Choose the intended private item in To-do before changing its position."),
 ]

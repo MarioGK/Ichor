@@ -11,7 +11,7 @@ await scenario("to-do: shared God with member hides all to-dos, wakes and lines,
   const guestMe = { id: guestUser.id, owner: false, session: "sg" }
 
   // Seed an open owner to-do (and its chat line) BEFORE connecting the member socket.
-  const secretTodo = todosMod.setOwnerTodo({ project: p.id, text: "SECRET_OWNER_TODO" })
+  const secretTodo = todosMod.setOwnerTodo({ project: p.id, text: "SECRET_OWNER_TODO", when: { at: Date.now() + 3_600_000 } })
   const guestFeed: string[] = []
   const conn = sharedMod.connect(guestMe, txt => guestFeed.push(txt), () => {})
   try {

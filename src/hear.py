@@ -60,7 +60,13 @@ class Threads:
 
     def text(self, item):
         row = self.db.execute(f"SELECT payload_json FROM {P}turn_items WHERE turn_item_id=?", (item,)).fetchone()
-        text = json.loads(row[0]).get("text") if row else ""
+        if not row or not row[0]:
+            return ""
+        try:
+            parsed = json.loads(row[0])
+        except (ValueError, TypeError):
+            return ""
+        text = parsed.get("text") if isinstance(parsed, dict) else ""
         return text if isinstance(text, str) else ""
 
     def look(self, thread):
@@ -74,7 +80,13 @@ class Threads:
         if any(s in counts for s in LIVE):
             return "busy", runs
         for (payload,) in self.db.execute(f"SELECT payload_json FROM {P}provider_threads WHERE thread_id=?", (thread,)).fetchall():
-            if json.loads(payload).get("pendingBackgroundTasks"):
+            if not payload:
+                continue
+            try:
+                parsed = json.loads(payload)
+            except (ValueError, TypeError):
+                continue
+            if isinstance(parsed, dict) and parsed.get("pendingBackgroundTasks"):
                 return "background", runs
         end = self.db.execute(f"SELECT status FROM {P}runs WHERE thread_id=? ORDER BY ordinal DESC LIMIT 1", (thread,)).fetchone()[0]
         return ("done" if end == "completed" else "ended"), runs
@@ -98,8 +110,13 @@ def tell(threads, name, w):
         fresh = now != w.told
         writing = state == "busy" and w.say and role == "assistant" and (item, at) != (w.item, w.at)
         text = threads.text(item) if item and role == "assistant" and ((fresh and state == "done") or writing) else ""
-    finally:
-        threads.db.execute("COMMIT")
+    except BaseException:
+        try:
+            threads.db.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+    threads.db.execute("COMMIT")
     if fresh:
         w.told = now
         out({"id": name, "n": w.ask, "state": state, "runs": runs, **({"provider": provider} if provider else {}), **({"role": role, "text": text} if state == "done" else {})})
@@ -124,14 +141,20 @@ def knock():
     """Whether T3 Code answers. On its own, so that a slow answer holds up nothing."""
     missed = 0
     while True:
+        c = None
         try:
             c = http.client.HTTPConnection("127.0.0.1", runtime()[2], timeout=3)
             c.request("HEAD", "/")
             c.getresponse()
-            c.close()
             missed = 0
         except (OSError, http.client.HTTPException):
             missed += 1
+        finally:
+            if c is not None:
+                try:
+                    c.close()
+                except OSError:
+                    pass
         t3["up"] = missed < 2
         time.sleep(4)
 
@@ -167,21 +190,29 @@ def main():
     threading.Thread(target=knock, daemon=True).start()
     out({"hi": begun[0] or "?"})
     clock = None
-    watched, rest, seen, due, before = {}, b"", None, time.monotonic() + 1, ticks()
+    watched, rest, seen, due, before, retry_asked = {}, b"", None, time.monotonic() + 1, ticks(), set()
     while True:
         ready, _, _ = select.select([0], [], [], STEP)
-        asked = set()
+        asked = set(retry_asked)
+        retry_asked.clear()
         if ready:
             more = os.read(0, 65536)
             if not more:
                 return
             *lines, rest = (rest + more).split(b"\n")
             for line in filter(None, lines):
-                x = json.loads(line)
+                try:
+                    x = json.loads(line)
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(x, dict):
+                    continue
                 if "clock" in x:
                     clock = (x["clock"], time.monotonic_ns())
                     continue
-                name = x["id"]
+                name = x.get("id")
+                if not name:
+                    continue
                 if x.get("drop"):
                     watched.pop(name, None)
                     continue
@@ -190,11 +221,18 @@ def main():
                 if bool(x.get("say")) != w.say:
                     w.say, w.item, w.sent, w.at = bool(x.get("say")), None, 0, None
                 asked.add(name)
-        now = threads.version()
-        for name in list(watched) if now != seen else asked:
-            if name in watched:
-                tell(threads, name, watched[name])
-        seen = now
+        try:
+            now = threads.version()
+            for name in list(watched) if now != seen else asked:
+                if name in watched:
+                    tell(threads, name, watched[name])
+            seen = now
+        except sqlite3.OperationalError as e:
+            if "locked" in str(e).lower() or "busy" in str(e).lower():
+                retry_asked = asked
+                time.sleep(0.1)
+                continue
+            raise
         if clock is not None and time.monotonic() >= due:
             due = time.monotonic() + LOAD_EVERY
             before = load(before, clock)

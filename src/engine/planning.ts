@@ -37,6 +37,57 @@ import { buildOnBlockers, buildsOnWhy, holdBehind } from "./builds-on.ts"
 import { attemptKey, recoverWorker, workerSlot } from "./worker-start.ts"
 import { wakeQuest } from "../quests.ts"
 
+/** If the last ```json fence contains an object whose JSON.parse throws a SyntaxError, return its exact message. */
+export function jsonFenceSyntaxError(text: string): string | undefined {
+  const starts = [...text.matchAll(/^[ \t]*```json[ \t]*\r?\n/gim)]
+    .map(m => m.index + m[0].length)
+    .slice(-20)
+    .reverse()
+  for (const from of starts) {
+    const rest = text.slice(from)
+    const close = /^[ \t]*```[ \t]*\r?$/m.exec(rest)
+    const body = (close ? rest.slice(0, close.index) : rest).trim()
+    if (!body.startsWith("{")) continue
+    try {
+      JSON.parse(body)
+    } catch (e) {
+      if (e instanceof SyntaxError) return e.message
+    }
+  }
+}
+
+export function jsonErrorPrompt(err: string): string {
+  return `Your last JSON plan could not be parsed (JSON.parse error: ${err}). Fix the JSON syntax and resend the whole plan in a single \`\`\`json block.`
+}
+
+/** Quest numbers referenced in `waits` that already exist in this project and are delivered or closed. */
+export function closedWaits(
+  raw: unknown,
+  selfN: number,
+  quests: readonly Pick<Quest, "n" | "state" | "pushed">[],
+): { n: number; status: "delivered" | "stopped" | "pushed" }[] {
+  if (!Array.isArray(raw)) return []
+  const byN = new Map<number, Pick<Quest, "n" | "state" | "pushed">>()
+  for (const o of quests) if (o.n !== selfN && !isOpenQuest(o)) byN.set(o.n, o)
+  const seen = new Set<number>()
+  const out: { n: number; status: "delivered" | "stopped" | "pushed" }[] = []
+  for (const v of raw.slice(0, 50)) {
+    const n = typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN
+    if (!Number.isInteger(n) || n <= 0 || n === selfN || seen.has(n)) continue
+    const o = byN.get(n)
+    if (!o) continue
+    seen.add(n)
+    out.push({ n, status: o.state === "delivered" ? "delivered" : o.state === "stopped" ? "stopped" : "pushed" })
+  }
+  return out.sort((a, b) => a.n - b.n)
+}
+
+export function closedWaitsPrompt(closed: readonly { n: number; status: string }[]): string {
+  const items = closed.map(c => `quest ${c.n} (${c.status})`)
+  const list = items.length === 1 ? items[0]! : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`
+  return `Cannot wait for ${list}: already finished/closed. Return the full plan now in the same JSON block without waiting on them.`
+}
+
 export function planBlockers(q: Kept) {
   if (q.anyway) {
     const first = restOf(q)
@@ -150,8 +201,53 @@ fi`
     }
     return
   }
+  const askLeaderOnce = async (cur: Kept, prompt: () => string, failLabel: string, markAsked = false): Promise<boolean> => {
+    const current = () => {
+      const latest = fresh(cur)
+      if (get("project", p.id)?.archived || !latest || latest.absentAsked || !unchanged(latest.leader, r)) return
+      if (latest.state === "planning" || (latest.state === "paused" && latest.before === "planning")) return latest
+    }
+    if (sending.has(r.thread) || current()?.state !== "planning") return true
+    try {
+      await tellRun(r, () => {
+        if (current()?.state !== "planning") throw new Error("The Leader is no longer planning.")
+        return prompt()
+      }, next => {
+        const latest = current()
+        if (!latest) return
+        const leader = {
+          ...next, absentRetry: undefined,
+          ...(markAsked && { asked: { state: "sent" as const, count: l.runCount, since: next.started } }),
+          seen: next.seen ?? hash(l.text),
+          seenCount: next.seenCount ?? l.runCount,
+        }
+        move(latest, { leader, absentAsked: true, why: undefined })
+      })
+    } catch (e) {
+      const latest = current()
+      if (!latest?.leader) return true
+      if (e instanceof t3.Asking) {
+        looks.delete(r.thread)
+        await handleToolAsk(p, latest, { who: "leader", questId: latest.id }, latest.leader, e)
+        return true
+      }
+      const at = Date.now(), since = latest.leader.absentRetry?.since ?? at
+      const why = `Could not ask the Leader for a new plan: ${message(e)}`
+      if (latest.state === "planning" && at - since >= pauseTiming.lostMs)
+        unusable(latest, "leader", r, { ...l, state: "failed", why }, failLabel)
+      else move(latest, { leader: { ...latest.leader, absentRetry: { since, at: at + pauseTiming.lookMs } }, why })
+    }
+    return true
+  }
   const a = l.state === "done" && !limitHit(l) ? t3.answer<Plan>(l.text) : undefined
-  if (!a) return unusable(now, "leader", r, l, "The Leader made no plan")
+  if (!a) {
+    const jsonErr = l.state === "done" && !limitHit(l) ? jsonFenceSyntaxError(l.text) : undefined
+    if (jsonErr && !now.absentAsked && (now.tries ?? 0) < TRIES) {
+      await askLeaderOnce(now, () => jsonErrorPrompt(jsonErr), "The request for corrected JSON failed", true)
+      return
+    }
+    return unusable(now, "leader", r, l, "The Leader made no plan")
+  }
   if (now.reviewOnly) {
     const problem = reviewPlanProblem(a, hasSplit(a))
     if (problem) return unusable(now, "leader", r, { ...l, why: problem }, scoutsOnly)
@@ -174,49 +270,20 @@ fi`
       return true
     }
     if (cannot.length && !cur.absentAsked) {
-      const current = () => {
-        const latest = fresh(cur)
-        if (get("project", p.id)?.archived || !latest || latest.absentAsked || !unchanged(latest.leader, r)) return
-        if (latest.state === "planning" || (latest.state === "paused" && latest.before === "planning")) return latest
-      }
-      if (sending.has(r.thread) || current()?.state !== "planning") return true
-      try {
-        await tellRun(r, () => {
-          if (current()?.state !== "planning") throw new Error("The Leader is no longer planning.")
-          return absentPrompt(cannot)
-        }, next => {
-          const latest = current()
-          if (!latest) return
-          const leader = {
-            ...next, absentRetry: undefined,
-            seen: next.seen ?? hash(l.text),
-            seenCount: next.seenCount ?? l.runCount,
-          }
-          move(latest, { leader, absentAsked: true, why: undefined })
-        })
-      } catch (e) {
-        const latest = current()
-        if (!latest?.leader) return true
-        if (e instanceof t3.Asking) {
-          looks.delete(r.thread)
-          await handleToolAsk(p, latest, { who: "leader", questId: latest.id }, latest.leader, e)
-          return true
-        }
-        const at = Date.now(), since = latest.leader.absentRetry?.since ?? at
-        const why = `Could not ask the Leader for a new plan: ${message(e)}`
-        if (latest.state === "planning" && at - since >= pauseTiming.lostMs)
-          unusable(latest, "leader", r, { ...l, state: "failed", why }, "The request for a new plan failed")
-        else move(latest, { leader: { ...latest.leader, absentRetry: { since, at: at + pauseTiming.lookMs } }, why })
-      }
-      return true
+      return askLeaderOnce(cur, () => absentPrompt(cannot), "The request for a new plan failed")
     }
     return false
   }
   // absentAsked limits correction messages, not the waits a corrected answer can name.
   if (Array.isArray(a.waits)) {
-    const openSet = new Set(all("quest").filter(o => o.project === p.id && o.id !== now.id && isOpenQuest(o)).map(o => o.n))
+    const projectQuests = all("quest").filter(o => o.project === p.id)
+    const openSet = new Set(projectQuests.filter(o => o.id !== now.id && isOpenQuest(o)).map(o => o.n))
     const waitNums = readWaits(a.waits, now.n, openSet)
     if (waitNums.length && await handleAbsent(now, waitNums.map(quest => ({ quest, files: [] })), true)) return
+    if (!waitNums.length && a.waits.length > 0 && !hasSplit(a) && !(Array.isArray(a.tasks) && a.tasks.length) && !now.absentAsked && (now.tries ?? 0) < TRIES) {
+      const closed = closedWaits(a.waits, now.n, projectQuests)
+      if (closed.length && await askLeaderOnce(now, () => closedWaitsPrompt(closed), "The request for a new plan failed")) return
+    }
   }
   const existing = tasksOf(now)
   const doneTasks = existing.filter(t => t.state === "done")

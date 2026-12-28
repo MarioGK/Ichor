@@ -485,7 +485,7 @@ export function applyStep(
     const source = x.note === undefined && notePool.length === 1 ? notePool[0] : noteOf(x.note)
     if (!source || (source.note === "done" && !run.turn)) return false
     const action = typeof x.do === "string" ? x.do.trim().toLowerCase() : ""
-    if (action && (typeof x.id !== "string" || !x.id.trim() || !["done", "drop", "keep"].includes(action))) return false
+    if (action && (typeof x.id !== "string" || !x.id.trim() || !["done", "drop", "keep", "top", "reopen"].includes(action))) return false
     if (action === "done" && (typeof x.why !== "string" || !x.why.trim() || looksSecret(x.why))) return false
     if (scope === "shared") {
       if (x.id || action) return false
@@ -551,7 +551,7 @@ export function applyStep(
   const stepTodoLines: TodoLine[] = []
   const explicitTodoIds = new Set<string>()
   let todoApplied = 0
-  if (hasTodo) {
+  if (hasTodo || (scope === "private" && !habitTurn && !todoTurn)) {
     const wakeTodoId = notePool.find(m => m.todo)?.todo?.id
     const res = applyGodTodos(p, todoActions, {
       notes: notePool,
