@@ -5,6 +5,7 @@
  */
 import { Button } from "./game/kit.tsx"
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react"
+import { MOST } from "../limits.ts"
 import { label as modelLabel, splitModel, type Pickable } from "../model-words.ts"
 import { containsWords } from "../transcript.ts"
 import type { Media, Run, Went } from "../types.ts"
@@ -351,7 +352,7 @@ export function needsBrowserWords(file: { skipVoiceSTT?: boolean; size: number; 
   const mime = (serverType || file.type || "").split(";")[0]!.trim().toLowerCase()
   const isSound = file.kind === "sound" || mime.startsWith("audio/")
   if (!isSound) return false
-  if (file.size <= PROXY_MAX_BYTES) return false
+  if (file.size <= PROXY_MAX_BYTES || file.size > MOST) return false
   return mime !== "audio/wav" && mime !== "audio/wave" && mime !== "audio/x-wav"
 }
 
@@ -393,6 +394,9 @@ export async function transcribeLargeAudio(
     onProgress?: (p: LargeAudioProgress) => void
   } = {},
 ): Promise<{ ok: boolean; words?: string; error?: string }> {
+  if (blob.size > MOST) {
+    return { ok: false, error: "This sound file is over 50 MB, so its words are missing." }
+  }
   const OfflineCtx = typeof window !== "undefined"
     ? (window.OfflineAudioContext ?? (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext)
     : undefined
