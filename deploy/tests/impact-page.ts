@@ -25,7 +25,10 @@ check(unknown.taskN === 7 && !JSON.stringify(unknown).includes('"total"') && !JS
 const [completed] = taskMoments(task(2, "running"), task(2, "done"), quest(42,"Lantern","working") as unknown as Quest,
   [task(1, "done"), task(2, "done"), task(3, "waiting")])
 const facts = (completed as { impact?: { done?:number; total?:number; fromPct?:number; toPct?:number } } | undefined)?.impact
-check(facts?.done===2 && facts.total===3 && facts.fromPct===42 && facts.toPct===56, "wrong event-time counts or segment")
+// The old checkout has no impact clock to wait for. Fail on the missing
+// event facts there, while still allowing an explicit baseline recording.
+if (!before) assert.ok(facts?.done===2 && facts.total===3 && facts.fromPct===42 && facts.toPct===56,
+  "Expected task 2 of 3 to advance the visible segment from 42% to 56%")
 const chromeBin = findChromium() ?? Bun.which("google-chrome") ?? Bun.which("chromium")
 assert.ok(chromeBin, "Impact verification requires Chrome or Chromium")
 mkdirSync(dir, { recursive: true })
@@ -61,6 +64,23 @@ const source = String.raw`
         .map(n=>({part:n.getAttribute("class"),box:rect(n),value:n.getAttribute("aria-valuenow")||n.dataset.s}))
     }))
   window.progress=()=>Number(document.querySelector("[data-impact]")?.dataset.progress||0)
+  // Hold only the painter that advances the real scene, after it has
+  // composited and masked a requested frame. Slow screenshot encoding must
+  // not consume the next phase. Interruptions run on untouched browser time.
+  window.captureAt=threshold=>{
+    const raf=window.requestAnimationFrame.bind(window)
+    let painter
+    window.requestAnimationFrame=callback=>raf(function step(now){
+      const previous=progress()
+      if(callback===painter && previous>=threshold) return raf(step)
+      callback(now)
+      if(!painter && progress()>previous) painter=callback
+    })
+    window.advanceTo=next=>{
+      threshold=next
+      if(next>1) window.requestAnimationFrame=raf
+    }
+  }
   // Locate the real painter's labels, then sample the final bitmap after all
   // clipping and erasure. A fillText call alone cannot prove visible artwork.
   const paintText=CanvasRenderingContext2D.prototype.fillText
@@ -161,7 +181,7 @@ async function open(page:Page, width:number, index:number, state?:string, repo=f
     if(chat){
       await page.waitFor('!!document.querySelector(".gchat .write textarea")')
       await page.eval('window.editor=document.querySelector(".gchat .write textarea"); editor.focus()')
-      await page.keys("keep my draft")
+      await page.cdp("Input.insertText",{text:"keep my draft"})
       await page.eval("editor.setSelectionRange(5,7)")
     }
     await Bun.sleep(370)
@@ -181,20 +201,24 @@ async function captureScene(page:Page,width:number,index:number) {
     const initial=await page.eval<unknown[]>("targets()")
     if(width===1440 && index===6) check(initial.length>=2,"desktop split panes missing")
     if(width===390 || index===0) await page.eval('setting("wild")')
+    const checkpoints = [["charge",index===4 ? .06 : index===7 ? .32 : index===1 ? .26 : .16],["contact",contacts[index]!],["finish",.8]] as const
+    if(!before) await page.eval(`captureAt(${checkpoints[0][1]})`)
     const start=Date.now()
     change(live,index)
     await page.waitFor("received>0")
     const phases:object[]=[]
     let ink=0
-    for(const [phase,t] of [["charge",index===4 ? .06 : index===7 ? .32 : index===1 ? .26 : .16],["contact",contacts[index]!],["finish",.8]] as const){
+    for(const [i,[phase,t]] of checkpoints.entries()){
       if(before) await Bun.sleep(Math.max(0,start+t*durations[index]!-Date.now()))
-      else await page.waitFor(`progress()>=${t} || (received && idle() && performance.now()>1800)`,{interval:12,timeout:7000,label:key+" "+phase})
-      const frame=await page.eval<Frame>("frame()")
+      const frame=before ? await page.eval<Frame>("frame()") :
+        await page.waitFor<Frame>(`progress()>=${t} && frame()`,{interval:20,timeout:10000,label:key+" "+phase})
       ink+=frame.ink
       const file=key+"-"+phase+".png"
       await page.shot(resolve(dir,file))
+      if(!before) await page.eval(`advanceTo(${checkpoints[i+1]?.[1] ?? 2})`)
       phases.push({phase,file,...frame})
-      check(frame.draft&&frame.pointer==="none"&&!frame.unsafe&&frame.progress>=t,key+" "+phase+" unsafe or missing frame")
+      check(frame.draft&&frame.pointer==="none"&&!frame.unsafe&&frame.progress>=t,
+        key+" "+phase+" unsafe or missing frame "+JSON.stringify({progress:frame.progress,unsafe:frame.unsafe,pointer:frame.pointer,draft:frame.draft}))
       check(!frame.sound.played,key+" sound while muted")
       if(phase==="contact" && [0,2,6,7].includes(index)){
         const art=frame.art
