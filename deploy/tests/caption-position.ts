@@ -296,6 +296,22 @@ function assertActionable(action: ActionInfo, ctx: string) {
 
 const COUNTDOWN_WIDTH = 'document.querySelector("[data-god-caption-countdown]")?.getBoundingClientRect().width ?? 0'
 
+// Both entrance and fold end at full opacity with no translation or scale.
+// Measure that rendered endpoint even when WebKit retains a fill-mode animation.
+function captionSettled(mode: "folded" | "card") {
+  return `(() => {
+    const el = document.querySelector("[data-god-caption=${mode}]")
+    if (!el) return false
+    const { opacity, transform } = getComputedStyle(el)
+    if (opacity !== "1" || (transform !== "none" && !new DOMMatrix(transform).isIdentity)) return false
+    if ("${mode}" === "card") return true
+    const head = el.closest(".gchat-head")?.getBoundingClientRect()
+    const box = el.getBoundingClientRect()
+    return head && box.width > 0 && box.height > 0 && box.top >= head.top && box.bottom <= head.bottom &&
+      box.left >= head.left && box.right <= head.right
+  })()`
+}
+
 async function verifyHitTests(driver: Driver, ctx: string, folded = false) {
   const hit = await driver.eval<{ toggleOk: boolean; dismissOk: boolean; placed: boolean; clear: boolean; inBounds: boolean; noSideScroll: boolean }>(`(() => {
     const el = document.querySelector("[data-effect-caption]")
@@ -412,7 +428,7 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
 
       // Wait for automatic fold after ~4 foreground seconds.
       await driver.waitFor('document.querySelector("[data-effect-caption]")?.getAttribute("data-god-caption") === "folded"', `${tag} folded after 4s`, 7500)
-      await driver.waitFor('document.querySelector("[data-god-caption=folded]")?.getAnimations().every(a => a.playState === "finished")', `${tag} fold settled`)
+      await driver.waitFor(captionSettled("folded"), `${tag} fold settled`)
       const folded = await driver.eval<ActionInfo>(ACTION_EXPR)
       assert.deepEqual(await driver.eval(LAYOUT_EXPR), before, `${tag}: layout shifted on fold`)
       assert.ok(folded.toggleW >= 43.5 && folded.dismissW >= 43.5, `${tag}: folded targets too narrow`)
@@ -431,7 +447,7 @@ async function runWidth(driver: Driver, width: number, extended: boolean) {
           assert.equal(await driver.eval("getSelection().toString()"), selection, `${context}: selection before Escape`)
           assert.ok(await driver.eval('document.activeElement.matches("[data-god-caption-toggle]")'), `${context}: focus lost on Enter`)
           await driver.focusAndKey(toggle, "Escape")
-          await driver.waitFor('document.querySelector("[data-god-caption=folded]")?.getAnimations().every(a => a.playState === "finished")', `${context} escape collapse`)
+          await driver.waitFor(captionSettled("folded"), `${context} escape collapse`)
           assert.equal(await driver.eval("getSelection().toString()"), selection, `${context}: selection after Escape`)
           assert.ok(await driver.eval('document.activeElement.matches("[data-god-caption-toggle]")'), `${context}: focus lost on Escape`)
         }
@@ -576,7 +592,7 @@ async function runExtendedMatrix(driver: Driver) {
     // 6. Outstanding decision survives dismissal.
     live.change("quest", "q65", { state: "asking", plan: { summary: "Check plan", assumed: [], risks: [] } })
     await driver.waitFor('!!document.querySelector("[data-effect-caption]")', `${tag} asking caption`)
-    await driver.waitFor('document.querySelector("[data-god-caption=card]")?.getAnimations().every(a => a.playState === "finished")', `${tag} decision card settled`)
+    await driver.waitFor(captionSettled("card"), `${tag} decision card settled`)
     await verifyHitTests(driver, `${tag} decision`)
     await driver.tap("[data-god-caption-dismiss]")
     await driver.waitFor('!document.querySelector("[data-effect-caption]")', `${tag} asking caption dismissed`)
