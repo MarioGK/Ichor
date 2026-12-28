@@ -11,6 +11,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { findWebKit } from "../phone.ts"
+import { webKitEnv } from "../phone-webkit.ts"
 
 function need(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what)
@@ -58,7 +59,7 @@ type Fixture = {
 
 function createFixture(
   root: string,
-  opts: { mode: "broken-libmanette" | "working" | "working-stubborn" },
+  opts: { mode: "broken-libmanette" | "working" | "working-stubborn" | "transient" },
 ): Fixture {
   const wrapper = join(root, "pw_run.sh")
   const miniBin = join(root, "minibrowser-wpe", "bin", "MiniBrowser")
@@ -88,6 +89,7 @@ function createFixture(
     'case " $* " in',
     '  *" --help "*) echo "pw_run.sh: unexpected --help argument" >&2; exit 3 ;;',
     "esac",
+    ...(opts.mode === "transient" ? [`[ -e ${shQuote(wrapperPidFile)} ] || { touch ${shQuote(wrapperPidFile)}; exit 75; }`] : []),
     `printf '%s\\n' "$$" > ${shQuote(wrapperPidFile)}`,
   ]
 
@@ -127,6 +129,7 @@ function createFixture(
 
 const tmp = mkdtempSync(join(tmpdir(), "ichor-phone-webkit-test-"))
 const savedWebKitEnv = process.env.ICHOR_WEBKIT
+const savedBrowsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH
 const savedHomeEnv = process.env.HOME
 const trackedPidFiles: string[] = []
 
@@ -184,9 +187,8 @@ async function testInterruptCleanup(root: string): Promise<void> {
       `interrupt-cleanup: fixture did not start and record descendant PID before timeout (wrapper=${wrapperPid} descendant=${descendantPid})`,
     )
 
-    if (proc.pid) {
-      try { process.kill(-proc.pid, "SIGTERM") } catch {}
-    }
+    need(proc.pid, "interrupt-cleanup: missing runner PID")
+    process.kill(-proc.pid, "SIGTERM")
     const status = await exited
     const reapDeadline = Date.now() + 2_000
     while ((isPidAlive(wrapperPid) || isPidAlive(descendantPid)) && Date.now() < reapDeadline) {
@@ -208,6 +210,17 @@ async function testInterruptCleanup(root: string): Promise<void> {
 }
 
 try {
+  const lib = join(tmp, "run/current-system/sw/share/nix-ld/lib")
+  const manette = join(tmp, "nix/store/hash-libmanette-0.2.9/lib")
+  const unrelated = join(tmp, "nix/store/hash-unrelated-1/lib")
+  for (const dir of [lib, manette, unrelated]) mkdirSync(dir, { recursive: true })
+  writeFileSync(join(lib, "ld.so"), "")
+  const paths = webKitEnv(join(tmp, "cache/pw_run.sh"), tmp).NIX_LD_LIBRARY_PATH!.split(":")
+  need(paths.includes(lib) && paths.includes(manette) && !paths.includes(unrelated), "isolated WebKit loader paths")
+  need(paths.indexOf(lib) < paths.indexOf(manette), "system libraries must take precedence")
+  need(webKitEnv(join(tmp, "nix/store/patched/pw_run.sh"), tmp).NIX_LD_LIBRARY_PATH === process.env.NIX_LD_LIBRARY_PATH,
+    "do not change the loader for patched browsers")
+
   // 1. Failing wrapper: set ICHOR_WEBKIT for old-code comparison and pass explicit candidates to exclude host fallbacks.
   const broken = createFixture(join(tmp, "broken-libmanette"), { mode: "broken-libmanette" })
   registerFixturePids(broken)
@@ -280,8 +293,12 @@ try {
   const stubbornPids = assertFixtureTreeDead(stubbornSecond, "fallback-second")
   console.log("[fallback-reaped]", JSON.stringify(stubbornPids))
 
-  // 4. Synchronous 0-arg discovery compatibility: ICHOR_WEBKIT precedence and HOME cache discovery.
-  const envWorking = createFixture(join(tmp, "env-working"), { mode: "working" })
+  // 4. Explicit wrapper, configured Playwright cache, then HOME cache.
+  const browsers = join(tmp, "shared-browsers")
+  const shared = createFixture(join(browsers, "webkit-1234"), { mode: "working" })
+  registerFixturePids(shared)
+  process.env.PLAYWRIGHT_BROWSERS_PATH = browsers
+  const envWorking = createFixture(join(tmp, "env-working"), { mode: "transient" })
   registerFixturePids(envWorking)
   process.env.ICHOR_WEBKIT = envWorking.wrapper
   const envRes = findWebKit()
@@ -292,6 +309,7 @@ try {
   }))
   need(envRes.bin === envWorking.wrapper, `env-discovery: expected ${envWorking.wrapper}, got ${envRes.bin} (${envRes.why})`)
   assertHeadlessWrapperInvoked(envWorking, "env-discovery")
+  need(readFileSync(envWorking.wrapperLog, "utf8").trim().split("\n").length === 2, "expected one retry after transient failure")
   assertFixtureTreeDead(envWorking, "env-discovery")
 
   const fakeHome = join(tmp, "fake-home")
@@ -299,6 +317,12 @@ try {
   registerFixturePids(cacheWorking)
   delete process.env.ICHOR_WEBKIT
   process.env.HOME = fakeHome
+  const sharedRes = findWebKit()
+  need(sharedRes.bin === shared.wrapper, `configured cache: expected ${shared.wrapper}, got ${sharedRes.bin} (${sharedRes.why})`)
+  assertHeadlessWrapperInvoked(shared, "configured-cache")
+  assertFixtureTreeDead(shared, "configured-cache")
+
+  delete process.env.PLAYWRIGHT_BROWSERS_PATH
   const homeRes = findWebKit()
   console.log("[home-cache-discovery]", JSON.stringify({
     fixture: cacheWorking.wrapper,
@@ -328,6 +352,8 @@ try {
 } finally {
   if (savedWebKitEnv === undefined) delete process.env.ICHOR_WEBKIT
   else process.env.ICHOR_WEBKIT = savedWebKitEnv
+  if (savedBrowsersPath === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH
+  else process.env.PLAYWRIGHT_BROWSERS_PATH = savedBrowsersPath
   if (savedHomeEnv === undefined) delete process.env.HOME
   else process.env.HOME = savedHomeEnv
 
