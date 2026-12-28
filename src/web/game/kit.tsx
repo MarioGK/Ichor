@@ -16,38 +16,22 @@ import {
 import { createPortal } from "react-dom"
 import { feel } from "../effects/feel.ts"
 import { type BeingState } from "./sigil/being.ts"
-import { chooseFor } from "./sigil/catalogue.ts"
 import {
-  classCrest,
-  questState,
-  stepEmblem,
-  uiIcon,
   type ClassCrestName,
   type JudgeState,
   type QuestStateName,
   type StepName,
   type UiIconName,
 } from "./sigil/icons.ts"
-import { levelMark, levelTierMark, tierOfLevel, type LevelTier } from "./sigil/levels.ts"
+import { type LevelTier } from "./sigil/levels.ts"
 import {
-  questSigil,
   type ActId,
   type GroundId,
   type QuestState as SigilQuestState,
   type SubjectId,
 } from "./sigil/quest.ts"
-import { relic, type RelicCore, type RelicSpec } from "./sigil/relics.ts"
-import {
-  angel,
-  angel256,
-  angelSign,
-  emptyScene,
-  judge,
-  judge256,
-  type AngelState,
-  type EmptySceneName,
-} from "./sigil/world.ts"
-import { beingSvg, loadBeings } from "./sigil/being.ts"
+import { type RelicCore, type RelicSpec } from "./sigil/relics.ts"
+import { type EmptySceneName } from "./sigil/world.ts"
 import type { Doing, Eta, GodGlance, Line, Move, QuestGlance, Stat, Tone } from "./types.ts"
 import {
   FieldView,
@@ -99,7 +83,6 @@ import {
 } from "./kit/overlay.tsx"
 import {
   Glyph,
-  pickQuestSigil,
   SigilFrameView,
   toneToSigilState,
   useThemeMode,
@@ -107,12 +90,11 @@ import {
   type QuestSigilSpec,
   type SigilBaseRole,
   type SigilFrameViewProps,
-} from "./kit/sigil-art.tsx"
+} from "./kit/sigil-frame.tsx"
 
 export type LevelMarkNum = number
 export type {
   ActId,
-  AngelState,
   BeingState,
   ClassCrestName,
   DialogProps,
@@ -157,41 +139,22 @@ export type {
 }
 
 export {
-  angel,
-  angel256,
-  angelSign,
-  beingSvg,
-  chooseFor,
-  classCrest,
   CountUp,
   dismissToast,
   Done,
-  emptyScene,
   FirstMark,
   formatEta,
   formatEtaParts,
   formatMs,
   formatSince,
   Glyph,
-  judge,
-  judge256,
   KeysHelp,
   Left,
-  levelMark,
-  levelTierMark,
-  loadBeings,
   Now,
-  pickQuestSigil,
   pushToast,
-  questSigil,
-  questState,
-  relic,
   Stats,
-  stepEmblem,
-  tierOfLevel,
   TipAnnouncer,
   toneToSigilState,
-  uiIcon,
   useClock,
   useCountUp,
   useKeys,

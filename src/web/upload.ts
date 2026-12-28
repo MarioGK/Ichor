@@ -1,6 +1,7 @@
 /** Resumable browser uploads with real byte progress, offline recovery, server-restart survival and cancel. */
 import { MOST, PART } from "../limits.ts"
 import type { VoiceMedia } from "../voice-intent.ts"
+import { uploadChunkBytes } from "./rtt.ts"
 import { tooLargeMessage } from "./upload-limits.ts"
 export { tooLargeMessage } from "./upload-limits.ts"
 
@@ -121,7 +122,7 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
   }
 
   const base = (opts.base ?? "").replace(/\/+$/, "")
-  const partSize = Math.max(1, Math.min(PART, Math.floor(opts.partSize ?? PART)))
+  const partSize = Math.max(1, Math.min(PART, Math.floor(opts.partSize ?? uploadChunkBytes())))
   const stallMs = Math.max(50, opts.stallMs ?? 30_000)
   const maxWaitMs = Math.max(100, opts.maxWaitMs ?? 5 * 60_000)
   const retryBaseMs = Math.max(10, opts.retryBaseMs ?? 500)
@@ -345,8 +346,9 @@ export function send(file: Blob, target: UploadTarget, opts: UploadOptions = {})
       }
       cancelActive = finish
       if (typeof addEventListener === "function") addEventListener("online", onOnline)
-      // While offline, wait for the browser's online event (bounded by the remaining wait budget).
-      const waitMs = isOffline() ? remaining : Math.min(rawDelay, remaining)
+      // While offline, wake immediately on `online`, or probe periodically (30 s) in case a
+      // browser misreports `navigator.onLine` during cellular handoff.
+      const waitMs = isOffline() ? Math.min(remaining, 30_000) : Math.min(rawDelay, remaining)
       timer = setTimeout(finish, Math.max(1, waitMs))
     })
 

@@ -89,6 +89,7 @@ export function attendLook(r: KeptRun, target: AttendTarget): Promise<Seen> {
     return !!q && q.state === "judging" && unchanged(q.judge, r) && (!needsIchorTypecheck(project) || currentReview(q, r))
   } : undefined
   return patientAnswer(r, {
+    source: target.who === "task" ? { ...target, kind: "reminder" } : undefined,
     flashReview: flash,
     correctionGuard,
     followUp: flash ? FLASH_CORRECTION : undefined,

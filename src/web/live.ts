@@ -21,6 +21,7 @@ import type { MemberQuota, OwnerLine } from "../quota-member.ts"
 import type { OwnUse } from "../own-use.ts"
 import { endSaying, forgetSaying, replaces, sayingKeys, stillSaying, takePiece, type Piece } from "./saying.ts"
 import { connect, type Outage } from "./connection.ts"
+import { changeTimeoutMs } from "./rtt.ts"
 import { chatMark } from "./seen.ts"
 
 export { useShallow }
@@ -104,7 +105,7 @@ export type AgentReply = { agentCode?: AgentCode; agents?: AgentJoinEntry[] }
 type Part = { kind: Kind; created?: true; id: string; set: Record<string, unknown>; drop?: string[] }
 /** With `more` only what this page missed, else everything. */
 type Hello = { hello: string; more?: true; gone?: { kind: Kind; id: string }[]; mark?: string; me?: User; docs: Partial<All>; store?: Store; home?: HomeStatus; skillsWaiting?: number; speech?: boolean }
-type Incoming = { brainstorm: { ticket: string; output: string } } | { skillDraft: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | { retryPreview: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; watch?: WatchView; wrong?: string; again?: boolean; output?: string } | { wrong: string; id?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[] } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
+type Incoming = { brainstorm: { ticket: string; output: string } } | { skillDraft: { ticket: string; output: string } } | { rentConsole: { ticket: string; output: string } } | { retryPreview: { ticket: string; output: string } } | Hello | Change | FolderReply | SkillsReply | AgentReply | { got: string } | { ack: string; watch?: WatchView; wrong?: string; again?: boolean; output?: string } | { wrong: string; id?: string; ask?: string; again?: boolean } | { here: Here & { project: string } } | { older: Message[]; ask?: string } | { found: Found } | { store: Store } | { role: User["role"] } | { saying: Piece } | { quota: OwnerLine } | { left: MemberQuota } | { own: OwnUse } | { mark: string } | Part
 
 const kinds: Record<Kind, true> = { server: true, project: true, message: true, quest: true, task: true, leader: true, tavern: true, user: true, room: true, media: true, routine: true, habit: true, schedule: true, todo: true, settings: true }
 const names = Object.keys(kinds) as Kind[]
@@ -308,21 +309,36 @@ function update() {
 /** Up to where this page has heard everything. */
 let mark = ""
 let ws: WebSocket | undefined, version = ""
-type AskedOlder = { token?: symbol; key: string; before?: number; to?: string; since?: number }
+type AskedOlder = { ask: string; token?: symbol; key: string; before?: number; to?: string; since?: number; timer?: ReturnType<typeof setTimeout> }
+let olderSeq = 0
 let asked: AskedOlder[] = []
+function emitLostOlder(req: AskedOlder) {
+  if (req.timer) clearTimeout(req.timer)
+  emitOlder({
+    key: req.key, ...(req.token && { token: req.token }),
+    ...(req.to !== undefined ? { to: req.to } : {}),
+    ...(req.since !== undefined ? { since: req.since } : {}),
+    count: 0,
+    lost: true,
+  })
+}
+function takeAsked(askId?: string): AskedOlder | undefined {
+  if (typeof askId === "string" && askId) {
+    const idx = asked.findIndex(r => r.ask === askId)
+    if (idx === -1) return undefined
+    const [req] = asked.splice(idx, 1)
+    if (req?.timer) clearTimeout(req.timer)
+    return req
+  }
+  const req = asked.shift()
+  if (req?.timer) clearTimeout(req.timer)
+  return req
+}
 function dropAsked() {
   if (!asked.length) return
   const dropped = asked
   asked = []
-  for (const req of dropped) {
-    emitOlder({
-      key: req.key, ...(req.token && { token: req.token }),
-      ...(req.to !== undefined ? { to: req.to } : {}),
-      ...(req.since !== undefined ? { since: req.since } : {}),
-      count: 0,
-      lost: true,
-    })
-  }
+  for (const req of dropped) emitLostOlder(req)
 }
 let clear: ReturnType<typeof setTimeout> | undefined
 let clearNote: ReturnType<typeof setTimeout> | undefined
@@ -437,7 +453,11 @@ function take(m: Incoming, ready?: () => void) {
     onGot(m.got)
   } else if ("wrong" in m) {
     if (m.id) onRefused(m.id, m.wrong, !!m.again)
-    else wrong(m.wrong)
+    else if (m.ask) {
+      const req = takeAsked(m.ask)
+      if (req) emitLostOlder(req)
+      wrong(m.wrong)
+    } else wrong(m.wrong)
   } else if ("here" in m) set({ here: { ...(pending.here ?? cur.here), [m.here.project]: { users: m.here.users, typing: m.here.typing } } })
   else if ("store" in m) set({ store: m.store })
   else if ("role" in m) {
@@ -457,7 +477,7 @@ function take(m: Incoming, ready?: () => void) {
   else if ("older" in m) {
     for (const x of m.older) maps.message.set(x.id, x)
     dirty.add("message")
-    const req = asked.shift()
+    const req = takeAsked(m.ask)
     if (req && req.to === undefined && req.since === undefined && !m.older.length) {
       set({ first: { ...(pending.first ?? cur.first), [req.key]: true } })
     } else if (req && m.older.length) {
@@ -566,7 +586,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined" && typeof W
 }
 
 const HIDDEN_ORDERS = new Set(["quest", "tavern", "memory.add", "brainstorm"])
-const QUIET_ORDERS = new Set(["typing", "look", "push.look", "search", "home.list", "home.read", "home.history", "home.refresh", "skills.list", "skills.text", "skills.gateway", "agent.list"])
+const QUIET_ORDERS = new Set(["typing", "look", "push.look", "search", "home.list", "home.read", "home.history", "home.refresh", "skills.list", "skills.text", "skills.gateway", "agent.list", "watch.servers"])
 
 /** Takes keys out of what goes to a God or a leader, and says so. */
 function clean(name: string, x: object) {
@@ -605,15 +625,28 @@ function sendOrder(name: string, x: object = {}, token?: symbol) {
   if (ws?.readyState !== 1) { if (!quiet) wrong("Ichor is not connected right now. Nothing was sent."); return false }
   if (!quiet) wrong("")
   const body = clean(name, x)
-  ws.send(JSON.stringify({ order: name, ...body }))
-  if (name === "older") {
+  const askId = name === "older" ? `o${++olderSeq}` : undefined
+  try {
+    ws.send(JSON.stringify({ order: name, ...body, ...(askId ? { ask: askId } : {}) }))
+  } catch {
+    if (!quiet) wrong("Ichor is not connected right now. Nothing was sent.")
+    return false
+  }
+  if (name === "older" && askId) {
     const o = body as { project?: string; before?: number; to?: string; since?: number; questChat?: string }
     const key = typeof o.questChat === "string" && o.questChat ? `${o.project ?? ""}\0${o.questChat}` : (o.project ?? "")
+    const timer = setTimeout(() => {
+      const req = takeAsked(askId)
+      if (req) emitLostOlder(req)
+    }, changeTimeoutMs(30_000))
+    if (typeof timer === "object") (timer as { unref?: () => void }).unref?.()
     asked.push({
+      ask: askId,
       key, token,
       before: o.before,
       ...(typeof o.to === "string" && o.to ? { to: o.to } : {}),
       ...(typeof o.since === "number" && Number.isFinite(o.since) ? { since: o.since } : {}),
+      timer,
     })
   }
   return true
@@ -639,11 +672,16 @@ function sendChange(name: string, x: object = {}, ms = 8_000): Promise<Answer> {
   const socket = ws
   if (socket?.readyState !== 1) return Promise.resolve({ ok: false, why: "No connection.", offline: true })
   const ack = `c${++acks}`
+  const timeoutMs = changeTimeoutMs(ms)
   return new Promise(done => {
     const end = (a: Answer) => { clearTimeout(late); answers.delete(ack); done(a) }
-    const late = setTimeout(() => end({ ok: false, why: "Ichor does not answer.", offline: true }), ms)
+    const late = setTimeout(() => end({ ok: false, why: "Ichor does not answer.", offline: true }), timeoutMs)
     answers.set(ack, end)
-    socket.send(JSON.stringify({ ...clean(name, x), ...((name === "rent.console" || name === "brainstorm" || name === "quest.retryPreview" || name === "skills.draft") && { ticket: ack }), order: name, ack }))
+    try {
+      socket.send(JSON.stringify({ ...clean(name, x), ...((name === "rent.console" || name === "brainstorm" || name === "quest.retryPreview" || name === "skills.draft") && { ticket: ack }), order: name, ack }))
+    } catch {
+      end({ ok: false, why: "No connection.", offline: true })
+    }
   })
 }
 

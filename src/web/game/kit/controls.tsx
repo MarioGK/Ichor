@@ -13,7 +13,7 @@ import {
 import { feel } from "../../effects/feel.ts"
 import type { Tone } from "../types.ts"
 import { TipView } from "./overlay.tsx"
-import { Glyph } from "./sigil-art.tsx"
+import { Glyph } from "./sigil-frame.tsx"
 
 export type PlateProps = {
   tone?: Tone
