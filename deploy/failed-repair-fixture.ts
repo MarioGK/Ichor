@@ -12,23 +12,37 @@ const iso = (at: number) => new Date(at).toISOString()
 
 // Use once per test process. Set the in-memory store up before importing the engine.
 // Only child processes see the temporary worker HOME.
-export async function withRepairFixture(check: (fixture: Awaited<ReturnType<typeof prepare>>) => Promise<void>, builderWords = false) {
-  const home = mkdtempSync("/tmp/ichor-multiturn-")
+type Check = (fixture: Awaited<ReturnType<typeof prepare>>) => Promise<void>
+
+export async function withRepairFixture(check: Check, builderWords = false) {
+  return fixture(check, builderWords)
+}
+
+// The restart harness owns this directory and the loopback fake store across child exits.
+export async function withStoredRepairFixture(home: string, check: Check, builderWords = false) {
+  assert.match(process.env.TS_URL ?? "", /^http:\/\/127\.0\.0\.1:\d+$/)
+  assert.equal(process.env.TS_KEY, "fake-ts-key")
+  return fixture(check, builderWords, home)
+}
+
+async function fixture(check: Check, builderWords: boolean, shared?: string) {
+  const home = shared ?? mkdtempSync("/tmp/ichor-multiturn-")
   const env = { ...process.env }
   Object.assign(process.env, { ICHOR_TEST: "1", ICHOR_HOME: home, T3CODE_HOME: home })
-  delete process.env.TS_KEY
+  if (!shared) delete process.env.TS_KEY
   delete process.env.TS_KEY_FILE
   mkdirSync(home + "/userdata")
   const db = new Database(home + "/userdata/statev2.sqlite", { create: true })
   try {
     await import("../src/quests.ts")
+    if (shared) await (await import("../src/store.ts")).openStore()
     const { byAgent } = await import("../src/servers.ts")
     const previous = byAgent.run
     try { await check(await prepare(home, db, builderWords)) }
     finally { byAgent.run = previous }
   } finally {
     db.close()
-    rmSync(home, { recursive: true, force: true })
+    if (!shared) rmSync(home, { recursive: true, force: true })
     for (const name of ["ICHOR_TEST", "ICHOR_HOME", "T3CODE_HOME", "TS_KEY", "TS_KEY_FILE"]) {
       if (env[name] === undefined) delete process.env[name]
       else process.env[name] = env[name]
