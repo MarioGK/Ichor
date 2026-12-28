@@ -1,4 +1,5 @@
 /** Threads of T3 Code, on any server, over its own command line. */
+import { noteRepairRead } from "./repair-evidence.ts"
 import { AudioUnavailable } from "./transcript-unavailable.ts"
 import { requireAudioFormat } from "./required-audio.ts"
 import { pickScheduleModel, supportedRoutineModel } from "./schedule-model.ts"
@@ -8,7 +9,7 @@ import { flashImageDiagnostic, type ErrorActivity } from "./flash-image-failure.
 import { reviewBranch } from "./angel-review.ts"
 import { onlyEarlierWorkers } from "./prior-worker.ts"
 import { mcpEndpointScript } from "./t3-mcp.ts"
-import { forGods, worker } from "./server-role.ts"
+import { angelHost, forGods, isAngelServer, worker } from "./server-role.ts"
 import { isApprovalRequest } from "./pending.ts"
 import { firstMessage } from "./agent-search.ts"
 import { providerScript, providerSignal, type ProviderSignal } from "./provider-signal.ts"
@@ -364,6 +365,7 @@ export type ThreadShown = {
 /** Ownership needs a fresh, strict show, never the cached worker feed. */
 export async function writerDetails(s: Server, id: string, observe = false) {
   const d = await show(s, id, 1, 20_000, "writer", observe)
+  if (!("thread" in d)) noteRepairRead(d)
   if ("thread" in d && d.thread.threadId === id && Array.isArray(d.messages)) return d
 }
 
@@ -1327,13 +1329,24 @@ const options = `set --; [ -z "$OPT_VAL" ] || set -- --option "$OPT_ID=$OPT_VAL"
 
 const startingRoutines = new Set<string>()
 
-export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; ordinaryGodRoutine?: boolean; questId?: string; repo?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
+export type SentMessage = { text: string; sent: number; acknowledged: number; runId?: string }
+function acknowledgedMessage(reply: Ran, thread: string, text: string, sent: number): SentMessage | undefined {
+  if (!reply.ok || reply.lost || reply.err.trim()) return
+  const result = read(reply.out)
+  if (!result || typeof result !== "object" || Array.isArray(result) || result.error || result.ok === false ||
+      result.threadId !== undefined && result.threadId !== thread ||
+      result.runId !== undefined && (typeof result.runId !== "string" || !result.runId.trim())) return
+  return { text, sent, acknowledged: Date.now(), runId: result.runId }
+}
+
+export async function start(s: Server, p: Project, x: { onLaunch?: (message: SentMessage) => void; exactRoutine?: boolean; ordinaryGodRoutine?: boolean; questId?: string; repo?: string; title: string; message: string; model: string; base: string; branch: string; sound?: SoundSendOptions; beforeLookup?: () => Promise<void> | void; beforeSubmit?: () => Promise<void>; guard?: () => boolean }): Promise<Run> {
   if (!modelRouteAllowed(x.model)) throw new Error(OPEN_CODE_CHOICE)
   if (x.questId !== undefined && get("quest", x.questId)?.project !== p.id) throw new Error("The quest is missing from this workspace.")
   const target = repoTarget(p, x.repo)
   const review = /^\[Q\d+\]\[ANGEL R\d+\]/.test(x.title)
   const flashReview = review && isFlash(x.model)
-  if ((x.title.startsWith("[GOD] ") || review) ? !forGods(s) : !worker(s)) throw new Error(`This thread cannot run on ${s.id}.`)
+  const god = x.title.startsWith("[GOD] ")
+  if (god ? !forGods(s) : review ? !angelHost(p, s) : !worker(s)) throw new Error(`This thread cannot run on ${s.id}.`)
   const routine = x.exactRoutine === true
   if (routine && !supportedRoutineModel(x.model)) throw new WorkerStartRefused("Unsupported routine model.")
   if (routine && (review || x.questId !== undefined || x.sound || s.rented || (!forGods(s) && !allowed(p, s))))
@@ -1347,8 +1360,10 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
   }
   const free = reserve(s.id, x.questId), begun = await wave(s.id)
   try {
-    const guarded = routine || worker(s) && !!(x.guard || x.beforeSubmit)
+    const guarded = routine || (worker(s) && !review && !!(x.guard || x.beforeLookup || x.beforeSubmit))
     const check = () => { if (guarded && x.guard && !x.guard()) throw new SendCancelled() }
+    check()
+    if (guarded) await x.beforeLookup?.()
     check()
     try { await ready(s, p, false, guarded ? 1 : 3) }
     catch (e) {
@@ -1434,10 +1449,13 @@ export async function start(s: Server, p: Project, x: { exactRoutine?: boolean; 
 
     const cliStart = async (msg: string): Promise<Run | { err: string; retryable: boolean; noProject: boolean; refused?: boolean; collision?: boolean }> => {
       fits(msg)
+      const sent = Date.now()
       const r = await cli(s, `${FOLDER}; ${options}; "$T3" thread start "$d" - --title "$TITLE" --provider "$PROVIDER" --model "$MODEL" "$@" --worktree "$BASE" --branch "$BRANCH" --json`,
         { ID: target.id, TITLE: x.title, PROVIDER: m.provider, MODEL: m.name, ...optEnv, BASE: x.base, BRANCH: x.branch }, msg, 120_000)
       const id = read(r.out)?.threadId
       if (typeof id === "string" && (!guarded || id.trim())) {
+        const receipt = x.onLaunch && acknowledgedMessage(r, id, msg, sent)
+        if (receipt) x.onLaunch?.(receipt)
         if (routine) return made(id, "") // Verify the branch and configuration below.
         const d = await show(s, id)
         return finish(made(id, "thread" in d ? d.thread.link : ""))
@@ -1739,6 +1757,8 @@ export class SendCancelled extends Error {
 }
 
 export type SendOpts = {
+  /** Only a direct first-attempt acknowledgement, never inferred arrival. */
+  onSent?: (message: SentMessage, before: ThreadShown) => void
   god?: boolean
   /** Only callers that answer a pending question (answer delivery, ASK_TOOL, STOP) may pass true. */
   answers?: boolean
@@ -1832,14 +1852,14 @@ function guardFollowup(r: Run, s: Server, t: ShownThread, answers: boolean) {
     throw new SendCancelled("Waiting for the original worker turn to finish.")
 }
 
-async function sendCli(r: Run, text: string, s: Server, answers: boolean, initialBefore?: number, guard?: SendOpts["guard"], soundRequestId?: string, initialPending?: number, initialQIds?: string[]) {
+async function sendCli(r: Run, text: string, s: Server, answers: boolean, initialBefore?: number, guard?: SendOpts["guard"], onSent?: SendOpts["onSent"], soundRequestId?: string, initialPending?: number, initialQIds?: string[]) {
   fits(text)
   let before = initialBefore
   let beforePending = initialPending
   let beforeQIds = initialQIds
   let diag = "The server does not answer."
   for (let n = 1; n <= 3; n++) {
-    const d = await show(s, r.thread, soundRequestId ? 12 : 0)
+    const d = await show(s, r.thread, soundRequestId ? 12 : onSent ? 2 : 0)
     if ("thread" in d) {
       if (didArrive(d.thread, before, beforePending, beforeQIds)) return hear.unsure(r)
       throwIfAsking(d.thread, answers)
@@ -1849,8 +1869,13 @@ async function sendCli(r: Run, text: string, s: Server, answers: boolean, initia
       before ??= d.thread.runCount ?? 0
       beforePending ??= curPending
       beforeQIds ??= curQIds
+      const sent = Date.now()
       const x = await cli(s, `"$T3" thread send "$ID" - --json`, { ID: r.thread }, text)
-      if (x.ok) return hear.unsure(r)
+      if (x.ok) {
+        const receipt = n === 1 && onSent && acknowledgedMessage(x, r.thread, text, sent)
+        if (receipt) onSent?.(receipt, d)
+        return hear.unsure(r)
+      }
       if (soundRequestId) return reconcileSend(s, r, d, text, soundRequestId)
       const raw = said(x)
       const typed = classifySendError(raw, r.server)
@@ -1907,12 +1932,12 @@ async function sendTurn(r: Run, text: string, sOrOpts?: Server | SendOpts, extra
   const opts = sOrOpts && !("id" in sOrOpts) ? sOrOpts : extra && !("attachments" in extra) ? extra : undefined
   const sound = extra && "attachments" in extra ? extra : undefined
   const review = reviewBranch(r.branch)
-  if (text !== STOP && ((opts?.god || review) ? !forGods(s) : !worker(s))) {
+  if (text !== STOP && (opts?.god ? !forGods(s) : review ? !isAngelServer(s) || s.id !== r.server : !worker(s))) {
     throw new Error(`This conversation cannot continue on ${s.id}.`)
   }
   const plain = text
   text = tellShape(text)
-  if (!sound || (!sound.audioRequired && !sound.attachments.length)) return sendCli(r, text, s, !!opts?.answers, undefined, opts?.guard)
+  if (!sound || (!sound.audioRequired && !sound.attachments.length)) return sendCli(r, text, s, !!opts?.answers, undefined, opts?.guard, opts?.onSent)
   fits(text)
   const payload = soundPayload(sound, (s.rented || s.proxied ? rentedName(r.model)?.model : undefined) ?? r.model)
   const clientRequestId = `ichor-send-${crypto.randomUUID()}`
@@ -1939,7 +1964,7 @@ async function sendTurn(r: Run, text: string, sOrOpts?: Server | SendOpts, extra
       if (sound.audioRequired) throw audioFailure(res.err)
       const fb = tellShape(sound.buildFallback ? await sound.buildFallback() : (sound.fallbackMessage ?? plain))
       sound.onFallback?.("Could not send sound; sent words instead")
-      return sendCli(r, fb, s, !!opts?.answers, before, opts?.guard, clientRequestId, curPending, curQIds)
+      return sendCli(r, fb, s, !!opts?.answers, before, opts?.guard, undefined, clientRequestId, curPending, curQIds)
     } else {
       const raw = said(d)
       if (GONE.test(raw)) throw new AgentFailure("The agent is gone.", { gone: "agent", diagnostic: raw.slice(0, 300) })

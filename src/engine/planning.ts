@@ -88,7 +88,7 @@ export function closedWaitsPrompt(closed: readonly { n: number; status: string }
   return `Cannot wait for ${list}: already finished/closed. Return the full plan now in the same JSON block without waiting on them.`
 }
 
-function planBlockers(q: Kept) {
+export function planBlockers(q: Kept) {
   if (q.anyway) {
     const first = restOf(q)
     return first ? [first] : []

@@ -3,6 +3,7 @@
 import { createElement, useSyncExternalStore } from "react"
 import { Router, type BaseLocationHook, type RouterProps } from "wouter"
 import { isPage, within, words, workspaceDestination } from "../address.ts"
+import { settingsEntry } from "./settings/origin.ts"
 import { routeSound } from "./effects/feel.ts"
 import { recordTraversal } from "./effects/route-direction.ts"
 import { liveSnapshot, onLive } from "./live.ts"
@@ -16,19 +17,20 @@ let told = browser ? location.href : ""
 
 // Navigation entries distinguish even A → B → A. Older WebKit needs a position
 // on our own entries. Leave foreign state and same-address overlay pushes alone.
-const entryIndex = () => (window as Window & { navigation?: { currentEntry?: { index: number } } }).navigation?.currentEntry?.index
+const entryIndex = () => typeof window === "undefined" ? undefined : (window as Window & { navigation?: { currentEntry?: { index: number } } }).navigation?.currentEntry?.index
 const position = () => entryIndex() ?? (Number.isSafeInteger(history.state?.ichorPosition) ? history.state.ichorPosition as number : undefined)
 let cursor = browser ? position() ?? 0 : 0
 
-function writeAddress(url: string, instead: boolean) {
+function writeAddress(url: string, instead: boolean, entry: Record<string, unknown>) {
   const native = entryIndex() !== undefined
   const state = history.state
   const plain = state == null || Object.getPrototypeOf(state) === Object.prototype
   if (!native && !instead && plain && position() === undefined) {
     try { history.replaceState({ ...state, ichorPosition: cursor }, "") } catch {}
   }
-  if (instead) history.replaceState(native || !plain ? state : { ...state, ichorPosition: cursor }, "", url)
-  else history.pushState(native ? null : { ichorPosition: cursor + 1 }, "", url)
+  if (!native) entry.ichorPosition = instead ? cursor : cursor + 1
+  if (instead) history.replaceState(plain ? entry : state, "", url)
+  else history.pushState(Object.keys(entry).length ? entry : null, "", url)
   cursor = position() ?? cursor
   recordTraversal("", "", 0)
 }
@@ -73,7 +75,7 @@ export function go(to: string, instead = false) {
   if (to === previous && sure) return tidy()
   // A place without words, such as a workspace that was made a moment ago, gets them as soon as they are known.
   const url = to ? inWords(to) ?? `/#${to}` : "/"
-  writeAddress(url, instead)
+  writeAddress(url, instead, settingsEntry(previous, to, instead))
   if (!instead) routeSound(previous, to)
   at = to; from = location.href; sure = true
   tell()

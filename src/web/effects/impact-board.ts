@@ -7,7 +7,7 @@
  * Uses viewport CSS coordinates measured live from real DOM elements. Heavy canvas
  * painter helpers and sigil images are created lazily on first draw().
  */
-import { readGlide, type GlideSnapshot, type RectBox } from "../game/glide.ts"
+import { measureDeparture, readGlide, type RectBox } from "../game/glide.ts"
 import { ribbonSpace } from "./impact-space.ts"
 import type { ImpactScene } from "./impact.ts"
 import type { MomentDetail } from "./types.ts"
@@ -133,14 +133,14 @@ function findQuestRow(root: HTMLElement, questId: string): HTMLElement | null {
   return any && any.dataset.quest === questId ? any : null
 }
 
-function findCompletedSegment(row: HTMLElement, done: number): HTMLElement | null {
+function findCompletedSegment(row: HTMLElement, done: number, preview = false): HTMLElement | null {
   const segs = Array.from(row.querySelectorAll<HTMLElement>(".gk-meter-seg"))
   if (segs.length > 0) {
     const idx = done - 1
     if (idx < 0 || idx >= segs.length) return null
     const target = segs[idx]!
     const state = target.getAttribute("data-s")
-    if (state !== null && state !== "done") return null
+    if (state !== null && state !== "done" && !(preview && state === "active")) return null
     return target
   }
   return row.querySelector<HTMLElement>(".gk-meter-track")
@@ -616,7 +616,7 @@ function buildScene0(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
   const initialClip = viewportClip(root)
   const row = findQuestRow(root, questId)
   if (!row || !visibleRect(row, initialClip)) return null
-  const seg = findCompletedSegment(row, done)
+  const seg = findCompletedSegment(row, done, !!detail.sample)
   if (!seg || !visibleRect(seg, initialClip)) return null
 
   const tracker = createStyleTracker()
@@ -739,13 +739,19 @@ function buildScene1(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
   }
 }
 
+function previewDeparture(root: HTMLElement, questId: string) {
+  const source = root.querySelector<HTMLElement>("[data-preview-source]")
+  const departure = source && measureDeparture(source)
+  return departure && { ...departure, questId, siblings: [] }
+}
+
 function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene | null {
   const questId = detail.questId!
   const initialClip = viewportClip(root)
   const tile = findLiveTile(root, questId)
   if (!tile || tile.dataset.quest !== questId || !visibleRect(tile, initialClip)) return null
 
-  const snap: GlideSnapshot | null = readGlide(root, questId)
+  const snap = detail.sample ? previewDeparture(root, questId) : readGlide(root, questId)
   if (!snap || snap.questId !== questId) return null
 
   const tracker = createStyleTracker()

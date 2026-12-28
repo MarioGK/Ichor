@@ -1,11 +1,12 @@
 /** Inline decision cards rendered in the owner's Inbox using GoLiveCard and kit.tsx. */
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import type { Need } from "../../needs.ts"
-import { looksSecret } from "../../secret.ts"
+import { isRecoveryReviewWait, recoveryTaskNumber, type TaskRecoveryHoldKind } from "../../recovery-hold.ts"
+import { hide, looksSecret } from "../../secret.ts"
 import { releaseMove } from "../../notice.ts"
-import type { Project, Quest } from "../../types.ts"
+import type { Project, Quest, Task } from "../../types.ts"
 import { makeActionId } from "../action-id.ts"
-import { change, type Answer } from "../live.ts"
+import { change, useTasks, type Answer } from "../live.ts"
 import { Icon, questPath } from "../ui.tsx"
 import { injectStyleOnce } from "../style-once.ts"
 import { RejectQuest } from "./reject-quest.tsx"
@@ -22,6 +23,7 @@ export type InboxDecisionProps = {
   draftKey: string
   quest?: Quest
   project?: Project
+  tasks?: readonly Task[]
   since: string
   connected: boolean
   error?: string
@@ -149,9 +151,18 @@ function InlineNote({ draftKey, label, placeholder, submitLabel, connected, erro
   </form>
 }
 
-export function InboxDecision({ need, draftKey, quest, project, since, connected, error, act }: InboxDecisionProps) {
+function holdKindLabel(kind: TaskRecoveryHoldKind): string {
+  if (kind === "siblingMerge") return "Saved sibling work"
+  if (kind === "parked") return "Parked repair"
+  if (kind === "provider") return "Model provider issue"
+  return "Repeated launch checks"
+}
+
+export function InboxDecision({ need, draftKey, quest, project, tasks, since, connected, error, act }: InboxDecisionProps) {
   const [writing, setWriting] = useState(false)
   const [busyId, setBusyId] = useState<string | undefined>()
+  const liveQuestTasks = useTasks(quest?.id ?? "")
+  const questTasks = tasks ?? liveQuestTasks
   const workspace = project?.name ?? "Ichor"
   const href = questHrefOf(need, quest)
   const title = quest ? `#${quest.n} · ${quest.title}` : need.title
@@ -210,6 +221,10 @@ export function InboxDecision({ need, draftKey, quest, project, since, connected
   const isPlan = !!quest && need.kind === "plan" && quest.state === "asking"
   const isStuck = !!quest && need.kind === "stuck" && quest.state === "stuck"
   const isModel = !!quest && need.kind === "model" && !!quest.wants
+  const isRecoveryHold = !!quest && need.kind === "owner" && quest.state === "working" && !quest.may
+    && (questTasks.length > 0 ? questTasks.some(t => !!t.recoveryHold) : isRecoveryReviewWait(quest.why))
+  const heldTasks = isRecoveryHold ? questTasks.filter(t => !!t.recoveryHold) : []
+  const holdTaskN = isRecoveryHold ? (recoveryTaskNumber(quest.why) ?? (heldTasks.length === 1 ? heldTasks[0]!.n : undefined)) : undefined
   const linkLabel = need.kind === "money" ? "Open servers"
     : need.kind === "unread" ? "Open conversation"
       : quest ? "Open quest"
@@ -239,11 +254,51 @@ export function InboxDecision({ need, draftKey, quest, project, since, connected
       </details>
     )}
 
+    {isRecoveryHold && heldTasks.length > 0 && (
+      <details className="ib-context ib-recovery-context">
+        <summary><Icon name="down" size={14} />Recovery record</summary>
+        <div className="ib-recovery-details">
+          {heldTasks.map(t => {
+            const hold = t.recoveryHold!
+            return (
+              <div key={t.id} className="ib-recovery-item">
+                <strong>Task #{t.n} · {holdKindLabel(hold.kind)}</strong>
+                <p>{hide(hold.reason)}</p>
+                <dl className="ib-recovery-facts">
+                  <div><dt>Attempts used</dt><dd className="gk-num">{hold.attempts}/{hold.maxAttempts}</dd></div>
+                  <div><dt>Tries</dt><dd className="gk-num">{t.tries}</dd></div>
+                  <div>
+                    <dt>Recorded start</dt>
+                    <dd>{hold.zeroStart ? "None (zero tries, no pending launch)" : t.run?.started ? "Start recorded" : "No recorded start"}</dd>
+                  </div>
+                  {hold.hasReceipt !== undefined && (
+                    <div><dt>Receipt</dt><dd>{hold.hasReceipt ? "Protected receipt preserved" : "Missing receipt"}</dd></div>
+                  )}
+                  {hold.branch && (
+                    <div><dt>Protected branch</dt><dd><code className="gk-mono">{hide(hold.branch)}</code></dd></div>
+                  )}
+                </dl>
+              </div>
+            )
+          })}
+        </div>
+      </details>
+    )}
+
     {isPlan && quest && (
       <div className="ib-dactions">
         <Button kind="you" size="md" disabled={!connected || writing} loading={busyId === "go"} onClick={() => runMove("go", "go")}>Go</Button>
         <Button kind="quiet" size="md" disabled={!connected} aria-expanded={writing || undefined} onClick={() => setWriting(v => !v)}>Change something</Button>
         <RejectQuest q={quest} disabled={!connected || writing || !!busyId} />
+      </div>
+    )}
+
+    {isRecoveryHold && quest && (
+      <div className="ib-dactions">
+        <Button kind="you" size="md" disabled={!connected || writing} loading={busyId === "again"} onClick={() => runMove("again", "again")}>
+          {holdTaskN ? `Review & retry task ${holdTaskN}` : "Review & retry"}
+        </Button>
+        <Button kind="danger" size="md" asksFirst confirmLabel="Stop it?" disabled={!connected || writing} loading={busyId === "stop"} onClick={() => runMove("stop", "stop")}>Stop</Button>
       </div>
     )}
 

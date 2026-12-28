@@ -9,6 +9,7 @@ import type { Clash, Turn } from "../turn.ts"
 import type { UndoRange } from "../undo.ts"
 import type { Train } from "../undo-train.ts"
 import type { Prove, Quest, Run, Task } from "../types.ts"
+import type { TaskRecoveryHoldKind } from "../recovery-hold.ts"
 import type { Preference } from "../task-dispatch.ts"
 import { eventsAfterLarge } from "./lane.ts"
 import { busy } from "../quests.ts"
@@ -125,8 +126,10 @@ export type Kept = Quest & {
   undo?: NonNullable<Quest["undo"]> & { revision?: string }
 }
 /** `seen` marks the answer that was there before the thread was written to, so it is not read as the new one. */
-export type KeptRun = Run & { seen?: string }
+export type KeptRun = Run & { repairTurns?: import("./repair-turns.ts").RepairTurn[] }
 export type KeptTask = Task & Preference & {
+  run?: KeptRun
+  repairEvidence?: import("./repair-capture.ts").CaptureReservation
   failedRepair?: import("../failed-repair-backup.ts").FailedRepair
   /** Token of a detached offer cancelled by a guard before transport. Only
    * the adjacent historical submit and clear versions prove cancellation. */
@@ -207,6 +210,20 @@ export type KeptTask = Task & Preference & {
   moves?: number
   /** Legacy word counter read once by effectiveHeard for tasks stored before Run.heard existed. */
   wordsHad?: number
+  /** Append-only snapshots archived when an owner confirms recovery retry for a held task. */
+  recoveryHistory?: {
+    at: number
+    by?: string
+    kind: TaskRecoveryHoldKind
+    reason: string
+    verifiedTip?: string
+    run?: KeptTask["run"]
+    parked?: KeptTask["parked"]
+    workerRepairs?: KeptTask["workerRepairs"]
+    siblingCancelled?: string
+    collisionRetry?: KeptTask["collisionRetry"]
+    providerRecovery?: KeptTask["providerRecovery"]
+  }[]
 }
 
 export const message = (e: unknown) => e instanceof Error ? e.message : String(e)

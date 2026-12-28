@@ -13,3 +13,12 @@ export class AudioUnavailable extends TranscriptUnavailable {
     this.message = `${why} Your message and recording are saved. Retry or change the model or Voice delivery in Models.`
   }
 }
+
+/** Reuse the pre-dispatch hold and explicit retry path without leaking file details. */
+export class SourceUnavailable extends TranscriptUnavailable {
+  constructor(why: string) {
+    super()
+    this.name = "SourceUnavailable"
+    this.message = `${why} Your message is saved. Retry or resend with smaller, readable files.`
+  }
+}

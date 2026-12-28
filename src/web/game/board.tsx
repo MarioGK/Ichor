@@ -14,7 +14,7 @@ import { dueCount } from "../../todowords.ts"
 import type { Leader, Message, Project, Quest, Routine, Server, Settings, Task, Todo, User } from "../../types.ts"
 import { liveCounts, type Counts } from "../counts.ts"
 import { feel } from "../effects/feel.ts"
-import { order, useAllTasks, useLiveSlice, useOwner, type State } from "../live.ts"
+import { loadOlderQuests, order, useAllTasks, useLiveSlice, useMoreQuests, useOwner, type State } from "../live.ts"
 import { questHref } from "../places.ts"
 import { TodoTab, wakeTodoTitle } from "../todo.tsx"
 import { go, questPath, span, Tile } from "../ui.tsx"
@@ -264,6 +264,14 @@ export const QuestsView = memo(function QuestsView({
   const [doneOpen, setDoneOpen] = useState(() => !!(initialDoneOpen || chosenInOlderDone))
   const [allDone, setAllDone] = useState(() => !!initialAllDone)
   useEffect(() => { if (chosenInOlderDone) setDoneOpen(true) }, [chosenInOlderDone, chosen])
+
+  const moreFromStore = useMoreQuests(project?.id)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const handleLoadOlder = useCallback(() => {
+    if (loadingOlder) return
+    setLoadingOlder(true)
+    void loadOlderQuests({ project: project?.id }).finally(() => setLoadingOlder(false))
+  }, [loadingOlder, project?.id])
 
   const effectiveDoneOpen = doneOpen || stateFilter === "done" || (!!data.qNorm && data.olderDone.length > 0)
   const showAllDone = allDone || stateFilter === "done" || data.olderDone.slice(DONE_PAGE).some(q => q.id === chosen)
@@ -515,8 +523,11 @@ export const QuestsView = memo(function QuestsView({
                 effectiveDoneOpen={effectiveDoneOpen}
                 visibleOlderDone={visibleOlderDone}
                 hiddenOlderDone={hiddenOlderDone}
+                moreOnServer={moreFromStore}
+                loadingMore={loadingOlder}
                 onToggle={(next, el) => { feel(next ? "open" : "close", { el }); setDoneOpen(next) }}
                 onShowAll={() => setAllDone(true)}
+                onLoadMore={handleLoadOlder}
                 rowNode={rowNode}
               />
             </div>

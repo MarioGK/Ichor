@@ -87,6 +87,21 @@ visit(3)
 assert.deepEqual(directions.slice(-2), [-1, 1])
 console.log("Push, replace, repeated addresses, overlay Back and forward traversal passed")
 
+const { settingsReturn } = await import("../../src/web/settings/origin.ts")
+for (const native of [true, false]) {
+  if (!native) Reflect.deleteProperty(win, "navigation")
+  go("settings/look")
+  go("skills")
+  const skills = index
+  assert.equal(settingsReturn("skills"), "settings/look")
+  assert.equal(entries[skills]!.state?.ichorPosition, native ? undefined : skills)
+  visit(skills - 1)
+  assert.equal(settingsReturn("skills"), undefined)
+  visit(skills)
+  assert.equal(settingsReturn("skills"), "settings/look")
+  assert.deepEqual(directions.slice(-2), [-1, 1])
+}
+
 class Motion {
   cancelled = false
   onfinish?: () => void

@@ -11,12 +11,13 @@ import { ended, wakeEngine } from "./hear.ts"
 import { reviewRepairQuestions } from "./engine/repair-questions.ts"
 import { releaseLegacyQuestions } from "./legacy-questions.ts"
 import { homeTick } from "./home.ts"
-import { all, automationPaused, get, taskForQuest, listen, manualOnly, save } from "./store.ts"
+import { all, automationPaused, get, taskForQuest, initialSnapshotReady, listen, manualOnly, save } from "./store.ts"
 import { slowWatchTick, stuckHelp, stuckTick } from "./stuck.ts"
 import * as t3 from "./t3.ts"
 import { unsureNotice } from "./touched.ts"
 import { failBackoffMs, questFailStore, tellCleanupStopped, waitsTick, waitTiming, type FailStore } from "./waits.ts"
 import { todosDue } from "./todos.ts"
+import { tickReleaseGoals } from "./release-goals.ts"
 import { reviewDecision, reviewProblem } from "./review-only.ts"
 import { checkingDelivery, recoverDeliveries, recoveryBatch } from "./engine/delivery-recovery.ts"
 import { reconcileLive, timedOut } from "./engine/reconcile-live.ts"
@@ -46,6 +47,7 @@ export { gitWait } from "./engine/waits.ts"
 export { deleteQuest } from "./engine/delete.ts"
 export { post, archiveProject, add, act, setQuestModel } from "./engine/orders.ts"
 export { type ResetTaskOpts, resetTaskForRetry, type ReopenOpts, reopenQuest } from "./engine/again.ts"
+export { taskRecoveryHold, ownerRecoveryTasks, hasOwnerRecoveryHold, verifySiblingMergeOnBranch, recoverHeldTasks } from "./engine/recovery-retry.ts"
 export { readSigil, planLimits, readTasks } from "./engine/plan.ts"
 export { standsAfter } from "./engine/part.ts"
 export { mainMoved } from "./engine/turn.ts"
@@ -61,6 +63,8 @@ export { tellChat } from "./waits.ts"
 export { buildsOnNumbers } from "./first.ts"
 
 if (!automationPaused) listen(change => {
+  // The first tick replays saved quests once private reports and chat history are loaded.
+  if (!initialSnapshotReady) return
   if (change.kind === "quest" && "doc" in change) reportQuest(change.doc)
 })
 
@@ -220,6 +224,7 @@ export function tick() {
   homeTick()
   const { orderedGroupIds, groupIds, starts } = admitLine()
   if (!manualOnly) todosDue()
+  if (!manualOnly && !automationPaused) once("release goals", tickReleaseGoals, () => {})
   waitsTick()
   for (const q of all("quest")) reportQuest(q)
   for (const p of all("project")) if (!p.archived) {

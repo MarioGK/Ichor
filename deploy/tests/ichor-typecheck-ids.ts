@@ -17,7 +17,8 @@ try {
   const { completeTypecheck } = await import("../../src/proving.ts")
   const p = save("project", { id: "ids", name: "Ichor", url, branch: "main", rule: "any", servers: [], push: "ask",
     models: { god: "", leader: "", party: "", judge: "", helper: "" } })
-  const on = save("server", { id: "local", ssh: null, on: true })
+  const on = save("server", { id: "local", ssh: null, on: true,
+    load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100 } })
   assert(!same())
   for (const width of [40, 64]) {
     const commit = "a".repeat(width), tree = "b".repeat(width), other = "c".repeat(width)
@@ -89,6 +90,7 @@ try {
     edit = answer => invalid(answer).replace("@tree " + tree, "@tree " + other)
     assert("wait" in await check(p, on, commit, tree))
     const rental = save("server", { id: "a37-test", ssh: null, on: true,
+      load: { ...on.load!, at: Date.now() },
       rented: { project: p.id, instance: "test", made: 1, state: "awake" } })
     show("server", { ...on, load: { at: Date.now(), online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100 } })
     const worker = byAgent.run

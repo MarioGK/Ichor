@@ -1,4 +1,4 @@
-import { takeSwitchEdge } from "./answer.ts"
+import { cancelControlMotion } from "./control-motion.ts"
 import { prefs, reducedMotion, subscribePrefs, watchDevice } from "./prefs.ts"
 export { routeDirection } from "./route-direction.ts"
 
@@ -50,7 +50,7 @@ function play(scope: string, part: Part, target: HTMLElement, frames: Keyframe[]
     if (run.target.contains(target)) return
     if (target.contains(run.target)) stop(run)
   }
-  if (part === "selection") takeSwitchEdge(target)
+  if (part === "selection") cancelControlMotion(target)
   const animation = target.animate(frames, { id: "ichor-view-" + part, duration })
   const run = { scope, part, target, animation }
   animation.onfinish = animation.oncancel = () => release(run)

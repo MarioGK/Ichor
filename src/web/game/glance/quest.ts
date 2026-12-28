@@ -123,7 +123,7 @@ export function questGlanceInternal(
   const left: Line[] = !looks ? buildLeft(q, qTasks, { ask, live, archived, guest })
     : q.state === "delivered" || q.state === "stopped" ? [] : [{ key: "step-build", text: "Look for the answer", state: "now" }]
   const done = buildDone(q, qTasks, an)
-  const you = buildYou(q, { live, archived, guest, modelNames, questByN })
+  const you = buildYou(q, { live, archived, guest, modelNames, questByN, tasks: qTasks })
   const why = buildWhy(q, an, bucketNow, { guest, archived, questByN, tasksByQuest, model, slots })
   const eta = !guest && !archived && !looks && model ? estimateEta(q, qTasks, model, bucketNow, slots) : undefined
   const progress = buildProgress(q, qTasks)

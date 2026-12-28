@@ -304,4 +304,72 @@ for (const state of ["delivered", "stopped"] as const) {
   assert(askSnap.blocked.has("old-7") && !askSnap.completions.has("old-7"))
 }
 
+// 6. Phase 2: Command-only / no-commit done repairs, sync agent.ended lag, and queued terminal repairs (i >= 2)
+{
+  // 6a. Single command-only repair task on an open quest (Q186 T5 case)
+  const cq = mkBaseOpenQuest("working")
+  const cRun = { thread: "cmd-rep-5", branch: "ichor/q200-5-1y4c4", server: "husk", model: "test", link: "", started: 10, ended: 20 }
+  cq.threads = [cRun.thread]
+  cq.agents = [{ ...cRun, role: "repair", n: 5, state: "done" }]
+  const cmdTask: KeptTask = {
+    id: "q-open-5", n: 5, quest: cq.id, title: "Repair failing proof", brief: "Fix proof", state: "done", tries: 1,
+    after: [], role: "repair", summary: "Command-only repair: updated proof command.", run: cRun,
+  }
+  const snap = eligibility({ projects: [p], quests: [cq], tasks: [cmdTask], routines: [] }, { questId: cq.id })
+  assert(!snap.blocked.has(cRun.thread), "command-only done repair must not be blocked")
+  assert.equal(snap.completions.get(cRun.thread)?.tag, "[Q200][T5][REPAIR]")
+  assert.equal(snap.completions.get(cRun.thread)?.commit, undefined)
+
+  // Repair without commit AND without proved/summary/result must stay blocked
+  const emptyRepair: KeptTask = { ...cmdTask, summary: "   " }
+  const badSnap = eligibility({ projects: [p], quests: [cq], tasks: [emptyRepair], routines: [] }, { questId: cq.id })
+  assert(badSnap.blocked.has(cRun.thread) && !badSnap.completions.has(cRun.thread))
+}
+{
+  // 6b. Reused repair thread where follow-up repair has no new commit (Q175 T1 / Bryta Q98 T2) + agent.ended stamped late
+  const mkNoCommitReuse = (state: Kept["state"], ended?: number) => {
+    const rq: Kept = {
+      id: "q-ncr", n: 203, project: p.id, title: "NoCommitReuse", goal: "Fix", state, round: 1, at: 1,
+      ...(ended !== undefined && { ended }),
+      threads: ["ncr-2"],
+      agents: [{ thread: "ncr-2", branch: "ichor/q203-2-36gpu", server: "husk", model: "test", started: 10, ended: 120, role: "builder", n: 2, state: "done" }],
+    }
+    const rt: KeptTask[] = [
+      { id: "q-ncr-2", n: 2, quest: rq.id, title: "B", brief: "B", state: "done", tries: 1, after: [],
+        role: "builder", commit: c1, proved: c1,
+        run: { thread: "ncr-2", branch: "ichor/q203-2-36gpu", server: "husk", model: "test", link: "", started: 10, ended: 20 } },
+      { id: "q-ncr-5", n: 5, quest: rq.id, title: "R1", brief: "R1", state: "done", tries: 1, after: [],
+        role: "repair", together: true, summary: "Confirmed fix already pushed; adjusted command.",
+        run: { thread: "ncr-2", branch: "ichor/q203-2-36gpu", server: "husk", model: "test", link: "", started: 30, ended: 60, seen: "a", seenCount: 1 } },
+    ]
+    return { rq, rt }
+  }
+  const openCase = mkNoCommitReuse("working")
+  const openSnap = collectStoreThreads({ projects: [p], quests: [openCase.rq], tasks: openCase.rt, routines: [] }, { questId: openCase.rq.id })
+  assert(!openSnap.blocked.has("ncr-2"), "open reused thread with command-only repair must qualify")
+  assert.equal(openSnap.completions.get("ncr-2")?.reusedRepair, true)
+  assert.equal(openSnap.completions.get("ncr-2")?.commit, c1)
+
+  const termCase = mkNoCommitReuse("delivered", 100) // agent.ended=120 > q.ended=100 via sync.ts
+  const reuse = completedRepairReuse(termCase.rq, termCase.rt, "ncr-2")
+  assert(reuse, "terminal reused thread with command-only repair and late agent.ended must qualify")
+  assert.deepEqual(reuse.commits, [c1])
+
+  // Queued overlapping repairs (i >= 2) qualify on terminal quests, stay blocked on open quests
+  const queuedRepair: KeptTask = {
+    id: "q-ncr-6", n: 6, quest: termCase.rq.id, title: "R2", brief: "R2", state: "done", tries: 1, after: [],
+    role: "repair", together: true, summary: "Second queued command-only repair.",
+    run: { thread: "ncr-2", branch: "ichor/q203-2-36gpu", server: "husk", model: "test", link: "", started: 40, ended: 80, seen: "b", seenCount: 1 },
+  }
+  const termQueued = completedRepairReuse(termCase.rq, [...termCase.rt, queuedRepair], "ncr-2")
+  assert(termQueued, "queued overlapping repair (i >= 2) after owner ended must qualify on terminal quest")
+  const openQueued = completedRepairReuse(openCase.rq, [...openCase.rt, queuedRepair], "ncr-2", { open: true })
+  assert.equal(openQueued, undefined, "overlapping repairs must stay blocked while quest is open")
+  // Overlap with owner (started < first.ended) must still be blocked even on i >= 2
+  const overlapOwner = structuredClone(queuedRepair)
+  overlapOwner.run!.started = 19
+  assert.equal(completedRepairReuse(termCase.rq, [...termCase.rt, overlapOwner], "ncr-2"), undefined,
+    "overlap with owner must stay blocked even on terminal quest")
+}
+
 console.log("Option A1 eligibility and repair reuse tests passed")

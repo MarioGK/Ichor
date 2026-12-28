@@ -37,35 +37,41 @@ try {
   const beta = save("server", { id: "beta-gods", on: true, only: "gods", ssh: "beta-gods",
     load: { at: now, online: true, cores: 8, load1: 0, freeGb: 16, totalGb: 32, diskGb: 100 },
   })
-  save("server", { ...beta, id: "worker", only: undefined, ssh: "worker" })
+  const worker = save("server", { ...beta, id: "worker", only: undefined, ssh: "worker" })
+  const rented = save("server", {
+    ...worker, id: "a37-rented", ssh: "rented.invalid",
+    rented: { instance: "a37-rented", project: p.id, made: now, state: "awake", shop: true,
+      answers: { [FLASH_ANGEL]: now, [other]: now } },
+  })
   const q = save("quest", { id: "quest", n: 14, project: p.id, title: "Questions", goal: "Review", state: "judging",
     round: 1, at: now, small: true })
-  let permission: "enabled" | "disabled" | "unknown" = "disabled"
+  const permissions: Record<string, "enabled" | "disabled" | "unknown"> = { "beta-gods": "disabled", worker: "disabled" }
   let lateRefusal = false
   const calls: string[] = [], starts: string[] = []
   const ok = (out = "") => ({ ok: true, out, err: "" })
   byAgent.run = async (s, script, env) => {
-    assert.equal(s.id, beta.id, "A worker must not receive Angel traffic.")
+    assert.notEqual(s.id, rented.id, "A rented machine must not receive Angel traffic.")
     if (env.INSTANCE) {
       assert.ok(["opencode", "codex"].includes(env.INSTANCE))
-      calls.push(permission)
-      return ok(permission)
+      const perm = permissions[s.id] ?? "disabled"
+      calls.push(`${s.id}:${perm}`)
+      return ok(perm)
     }
     if (script.includes("git clone")) {
-      calls.push("ready")
-      if (permission === "unknown") permission = "enabled"
+      calls.push(`${s.id}:ready`)
+      if (permissions[s.id] === "unknown") permissions[s.id] = "enabled"
       return ok()
     }
     if (script.includes("thread list")) return ok("[]")
     if (script.includes("thread show")) return ok(JSON.stringify({ thread: { link: "fake-link" } }))
     if (script.includes("thread send")) {
-      calls.push("send")
+      calls.push(`${s.id}:send`)
       return ok()
     }
     if (script.includes("thread start")) {
-      starts.push(`${env.PROVIDER}/${env.MODEL}`)
+      starts.push(`${s.id}:${env.PROVIDER}/${env.MODEL}`)
       if (lateRefusal) return { ok: false, out: "", err: 'Provider instance "opencode" is disabled for project ed11a714-c74e-4323-b89a-6db228fdb295.' }
-      return ok(JSON.stringify({ threadId: "review" }))
+      return ok(JSON.stringify({ threadId: "review-" + s.id }))
     }
     throw Error("Unexpected transport command " + script)
   }
@@ -75,7 +81,7 @@ try {
       title: "[Q14][ANGEL R1] Questions", base: "origin/main", branch: "ichor/q14-judge-flash-1",
       message: () => "Review",
     })
-    for (const id of serverIds) {
+    for (const id of [...serverIds, rented.id]) {
       assert.equal(crowd(id).agents, 0, "Reservation leaked on " + id)
       assert.ok(!get("server", id)?.ill?.[p.id])
     }
@@ -87,34 +93,47 @@ try {
   assert.deepEqual(starts, [])
 
   save("server", { ...beta, load: { ...beta.load!, freeGb: 0 } })
+  save("server", { ...worker, load: { ...worker.load!, freeGb: 0 } })
   const full = await run()
   assert.ok("wait" in full && /full/.test(full.wait))
   assert.deepEqual(calls, [])
   save("server", beta)
+  save("server", worker)
 
-  permission = "unknown"
-  const prepared = await run()
-  assert.ok("thread" in prepared && prepared.server === beta.id && prepared.model === FLASH_ANGEL)
-  assert.deepEqual(calls.slice(0, 3), ["unknown", "ready", "enabled"])
-  assert.deepEqual(starts, [FLASH_ANGEL])
+  // Owned worker is preferred over beta-gods when enabled; fallback reaches beta-gods if worker is disabled.
+  permissions["beta-gods"] = "unknown"
+  const preparedBeta = await run()
+  assert.ok("thread" in preparedBeta && preparedBeta.server === beta.id && preparedBeta.model === FLASH_ANGEL)
+  assert.deepEqual(calls.slice(0, 4), ["worker:disabled", "beta-gods:unknown", "beta-gods:ready", "beta-gods:enabled"])
+  assert.deepEqual(starts, [`${beta.id}:${FLASH_ANGEL}`])
 
-  await send(prepared, "Check the updated wish.")
-  assert.equal(calls.filter(c => c === "send").length, 1, "Forward follow-ups to the Flash review once.")
-  await assert.rejects(send(prepared, "Wrong server", get("server", "worker")!), /cannot continue/)
+  permissions.worker = "unknown"
+  const preparedWorker = await run()
+  assert.ok("thread" in preparedWorker && preparedWorker.server === worker.id && preparedWorker.model === FLASH_ANGEL)
+  assert.deepEqual(calls.slice(0, 3), ["worker:unknown", "worker:ready", "worker:enabled"])
+  assert.deepEqual(starts, [`${worker.id}:${FLASH_ANGEL}`])
+
+  await send(preparedBeta, "Check the updated wish.")
+  assert.equal(calls.filter(c => c === "beta-gods:send").length, 1, "Forward follow-ups to the Flash review once.")
+  await assert.rejects(send(preparedBeta, "Wrong server", get("server", "worker")!), /cannot continue/)
+  await send(preparedWorker, "Follow up on worker.")
+  assert.equal(calls.filter(c => c === "worker:send").length, 1)
+  await assert.rejects(send(preparedWorker, "Wrong server", get("server", "beta-gods")!), /cannot continue/)
+
   save("project", { ...p, models: { ...p.models, judge: other } })
   const configured = await run()
-  assert.ok("thread" in configured && configured.model === other && configured.server === beta.id)
-  assert.deepEqual(starts, ["codex/gpt-6.3-astra"])
+  assert.ok("thread" in configured && configured.model === other && configured.server === worker.id)
+  assert.deepEqual(starts, [`${worker.id}:codex/gpt-6.3-astra`])
   save("project", p)
   const { setQuestModel } = await import("../../src/engine/orders.ts")
   setQuestModel(q, "judge", other)
   const override = await run()
-  assert.ok("thread" in override && override.model === other && override.server === beta.id)
+  assert.ok("thread" in override && override.model === other && override.server === worker.id)
   setQuestModel(q, "judge", null)
   lateRefusal = true
   const refused = await run()
   assert.ok("wait" in refused && /provider access/.test(refused.wait))
-  assert.deepEqual(starts, [FLASH_ANGEL])
+  assert.deepEqual(starts, [`${worker.id}:${FLASH_ANGEL}`, `${beta.id}:${FLASH_ANGEL}`])
   const cached = await run()
   assert.ok("wait" in cached)
   assert.deepEqual(starts, [])
@@ -127,9 +146,9 @@ try {
   lateRefusal = false
   save("project", { ...p, allowed: { judge: [other] } })
   const fallback = await run()
-  assert.ok("thread" in fallback && fallback.model === other && fallback.server === beta.id)
-  assert.deepEqual(starts, ["codex/gpt-6.3-astra"])
-  console.log("Angel dispatch on beta-gods verified Flash by default, a workspace choice, a quest override and a permitted fallback at quota.")
+  assert.ok("thread" in fallback && fallback.model === other && fallback.server === worker.id)
+  assert.deepEqual(starts, [`${worker.id}:codex/gpt-6.3-astra`])
+  console.log("Angel dispatch verified owned-worker preference, beta-gods fallback, rental exclusion, workspace choice, quest override and quota fallback.")
 } finally {
   rmSync(home, { recursive: true, force: true })
 }

@@ -1,4 +1,5 @@
 import { readQuestInventory } from "./quest-thread-inventory.ts"
+import { repoTarget } from "./repos.ts"
 import { hide } from "./secret.ts"
 import { all, get } from "./store.ts"
 import * as t3 from "./t3.ts"
@@ -52,7 +53,7 @@ export async function cleanRepair(s: Server, p: Project, q: Quest, proof: Repair
     const project = get("project", p.id), worker = get("server", s.id), quest = get("quest", q.id)
     if (!project || project.archived || project.url !== p.url || project.branch !== p.branch ||
         !worker?.on || worker.rented || worker.ssh !== s.ssh || worker.agent?.joined !== s.agent?.joined ||
-        worker.agent?.revoked || worker.load?.online === false || quest?.state !== "delivered" ||
+        worker.agent?.revoked || worker.load?.online === false || (quest?.state !== "delivered" && quest?.state !== "stopped") ||
         quest.project !== p.id || quest.n !== q.n || quest.ended !== q.ended ||
         quest.undo?.state === "taking" || quest.undo?.state === "bringing" ||
         !view || !current() || proof.server !== s.id || proof.quest !== q.id || proof.project !== p.id ||
@@ -72,12 +73,13 @@ export async function cleanRepair(s: Server, p: Project, q: Quest, proof: Repair
   const before = await inspect(s, rows, proof, q.n)
   if (before === null) return deferred
   if (!before || !valid(before) || !proof.commits.length) return held
+  const gitId = proof.repo ? repoTarget(p, proof.repo).id : p.id
   for (const commit of new Set(proof.commits)) {
-    const saved = await checkSavedThread(s, p.id, branch, before.path, commit)
+    const saved = await checkSavedThread(s, gitId, branch, before.path, commit)
     if (!saved.ok) return saved.deferred ? deferred : held
     if (!valid(before)) return held
   }
-  const fresh = await readQuestInventory(s, p, "fresh")
+  const fresh = await readQuestInventory(s, p, "fresh", proof.repo)
   if (!fresh) return deferred
   const after = await inspect(s, fresh, proof, q.n)
   if (after === null) return deferred

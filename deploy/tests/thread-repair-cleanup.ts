@@ -314,3 +314,40 @@ assert.equal(settlements.filter(id => id === folderTarget.threadId).length, 1)
 assert.equal(folders.filter(branch => branch === folderTarget.branch).length, 5)
 assert.deepEqual(unexpected, [])
 console.log("Lost and wrong-path replies charged, restart cleared the folder after one settlement", record(144))
+
+// Phase 2: Already-cleaned delivered/stopped quest with a non-repair leftover thread
+// settles the thread on startup without touching worktrees or exceeding the 3-try cap.
+{
+  const nonRepairRow = member(148, 1)
+  nonRepairRow.runCount = 1
+  rows.set(nonRepairRow.threadId, nonRepairRow)
+  git("-C", repo, "worktree", "add", "-q", "-b", nonRepairRow.branch, nonRepairRow.worktreePath, "origin/main")
+  const tRun = { server: husk.id, thread: nonRepairRow.threadId, link: "", model: "test", branch: nonRepairRow.branch, started: at, ended: at + 50 }
+  save("task", {
+    id: "q148-1", n: 1, quest: "q148", title: "Work", brief: "Work", after: [], role: "builder",
+    state: "done", tries: 1, run: tRun, commit: commits[0], proved: commits[0],
+  } as KeptTask)
+  const cleanedQ = save("quest", {
+    id: "q148", n: 148, project: project.id, title: "Work", goal: "Work", state: "delivered", closed: true,
+    cleaned: true, at, ended: at + 500, round: 1,
+    agents: [{ ...tRun, n: 1, role: "builder", state: "done" }],
+    threads: [nonRepairRow.threadId], commit: commits[0],
+    cleanup: {
+      tries: 7, at,
+      left: [
+        unrelated,
+        { kind: "thread", server: husk.id, thread: nonRepairRow.threadId, title: nonRepairRow.title, why: "thread is active or protected" },
+      ],
+    },
+  } as Kept)
+  const foldersBefore = folders.length
+  stop = watchCleanup([cleanedQ], dispatchEnd)
+  await until(() => record(148).left.length === 1, "Cleaned terminal quest non-repair leftover thread did not settle")
+  stop()
+  assert.deepEqual(record(148).left, [unrelated])
+  assert(nonRepairRow.settled, "Non-repair leftover thread must be settled")
+  assert.equal(folders.length, foldersBefore, "recoverTerminalThreads must never remove worktrees")
+  assert(existsSync(nonRepairRow.worktreePath), "recoverTerminalThreads must leave checkout untouched")
+  assert.deepEqual(unexpected, [])
+  console.log("Cleaned terminal quest non-repair leftover thread settled without touching folder", record(148))
+}

@@ -40,7 +40,7 @@ import { get, taskForQuest, save } from "./store.ts"
 import * as t3 from "./t3.ts"
 import type { Project, Quest, QuestionAbout, QuestionPart, QuestionWho, Run, Server, Task } from "./types.ts"
 
-export type KeptRun = Run & { seen?: string; seenCount?: number }
+export type KeptRun = import("./engine/kept.ts").KeptRun
 
 export type EngineQuestion = KeptQuestion & {
   sentHeard?: number
@@ -71,6 +71,7 @@ export type AskEngineTask = Task & {
 }
 
 export type TellOpts = t3.SendOpts & {
+  source?: import("./engine/repair-turns.ts").TurnSource
   /** When set, abort sending if the fresh pre-send look is asks/unknown/failed or holds an unread JSON ask for this role. */
   guardAsk?: QuestionWho
 }
@@ -88,6 +89,7 @@ export type AttendResult<Q extends AskEngineQuest, T extends AskEngineTask> =
   | { handled: false; q: Q; task?: T; run: KeptRun; look: Seen }
 
 export type RunStamp = {
+  repairTurns?: KeptRun["repairTurns"]
   started?: number
   ended?: number | undefined
   seen?: string
@@ -143,6 +145,7 @@ function applyStamp(stored: KeptRun, patch: RunStamp): KeptRun {
     ...stored,
     // A message was sent: the next end without an answer may be asked about again.
     ...(patch.started !== undefined && { started: patch.started, asked: undefined }),
+    ...(patch.started !== undefined && stored.repairTurns && { repairTurns: patch.repairTurns }),
     ...("ended" in patch && { ended: patch.ended }),
     ...(patch.went && { went: patch.went }),
     ...("seen" in patch && { seen: patch.seen }),
@@ -276,6 +279,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
           ...t,
           state: "running",
           run: nextRun,
+          repairEvidence: undefined,
           retryRun: undefined,
           retryProof: undefined,
           retryMerge: undefined,
@@ -299,6 +303,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
       ended: undefined,
       seen: stamp.seen,
       seenCount: stamp.seenCount,
+      repairTurns: stamp.repairTurns,
       ...extraPatch,
     })
   }
@@ -313,6 +318,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
         ended: undefined,
         seen: stamp.seen,
         seenCount: stamp.seenCount,
+        repairTurns: stamp.repairTurns,
         went: stamp.went,
         heard: getHeard(),
         toolAsking: undefined,
@@ -487,6 +493,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             ended: undefined,
             seen: stamp.seen,
             seenCount: stamp.seenCount,
+            repairTurns: stamp.repairTurns,
             toolAsked: reqKeys,
             toolAsking: true,
           })
@@ -823,6 +830,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
                 ended: undefined,
                 seen: stamp.seen,
                 seenCount: stamp.seenCount,
+                repairTurns: stamp.repairTurns,
                 went: stamp.went,
                 ...(heardTo !== undefined && { heard: heardTo }),
                 toolAsking: undefined,
@@ -836,6 +844,7 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
           }
         },
         {
+          source: target.who === "task" ? { ...target, kind: "answer", question: question.id, revision: sentRevision } : undefined,
           answers: true,
           guard: () => {
             if (!ready()) return false
@@ -934,9 +943,11 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             ended: undefined,
             seen: stamp.seen,
             seenCount: stamp.seenCount,
+            repairTurns: stamp.repairTurns,
           })
         },
         {
+          source: target.who === "task" ? { ...target, kind: "correction", question: question.id, revision: rev } : undefined,
           guardAsk: target.who,
           guard: curCount => {
             const ok = ready()
@@ -989,11 +1000,13 @@ export function createAskRunner<Q extends AskEngineQuest, T extends AskEngineTas
             ended: undefined,
             seen: stamp.seen,
             seenCount: stamp.seenCount,
+            repairTurns: stamp.repairTurns,
             went: stamp.went,
             heard: heardTo,
           })
         },
-        { guardAsk: target.who, guard: () => {
+        { source: target.who === "task" ? { ...target, kind: "words" } : undefined,
+          guardAsk: target.who, guard: () => {
           const slot = readSlot(target)
           return !!slot && slot.run.thread === r.thread && slot.run.started === r.started && slot.run.model === r.model
             && slot.q.state !== "paused" && !slot.run.toolAsking

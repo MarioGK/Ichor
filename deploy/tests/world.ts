@@ -14,7 +14,8 @@
  *   bun deploy/tests/world.ts --shots ~/ichor/shots/ui-world
  */
 import { bundleWeb } from "../../src/bundle.ts"
-import { parseRoute } from "../../src/web/routes.ts"
+import { canSee, parseRoute, resolveRouteName } from "../../src/web/routes.ts"
+import { resolveView } from "../../src/web/workspace-view.ts"
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { createElement } from "react"
@@ -273,6 +274,7 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
 // 2. PURE SSR & UNIT VERIFICATION (every state, guest isolation, search moves)
 // ==========================================================================
 
+const firstScene = svgUrl(emptyScene("first-start"))
 {
   const { live, tasks } = makeFixture()
 
@@ -306,8 +308,26 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const guestMenuHtml = renderToStaticMarkup(createElement(Menu, { route: parseRoute("menu"), live: guestLive, tasks, now: NOW }))
   need(!guestMenuHtml.includes(">Quota<") && !guestMenuHtml.includes(">Servers<"), "Who belongs to nothing must see neither quota nor servers")
 
-  // 2c. The owner has Inbox in both layouts. Members without Inbox keep three tabs.
+  // 2c. The owner has Inbox and Agents in both layouts. Members and guests keep three tabs.
   need(menuHtml.includes(">Inbox<") && !memberMenuHtml.includes(">Inbox<") && !guestMenuHtml.includes(">Inbox<"), "Only the owner has the Inbox row")
+  need(menuHtml.includes('data-nav="menu/agents"') && menuHtml.includes(">Agents<") && !memberMenuHtml.includes('data-nav="menu/agents"') && !guestMenuHtml.includes('data-nav="menu/agents"'), "Only the owner has the Agents row in the desktop rail")
+  const agentsRoute = parseRoute("#menu/agents")
+  need(agentsRoute.matched && agentsRoute.name === "agents-overview" && agentsRoute.at === "menu", `Expected #menu/agents to match agents-overview, got ${JSON.stringify(agentsRoute)}`)
+  need(canSee("agents-overview", false, false) && !canSee("agents-overview", false, true) && !canSee("agents-overview", true, false), "Only the global owner may see agents-overview")
+  need(resolveRouteName(agentsRoute, false, { project: false }, false) === "agents-overview", "Owner resolves #menu/agents to agents-overview")
+  need(resolveRouteName(agentsRoute, false, { project: true }, true) === "home", "Member resolves #menu/agents to home")
+  need(resolveRouteName(agentsRoute, true, { project: true }, false) === "home", "Guest resolves #menu/agents to home")
+  const ownerAgentsView = resolveView({ route: agentsRoute, seen: true, guest: false, member: false, project: live.project.find(p => p.id === "lantern"), lastViews: new Map() })
+  need(ownerAgentsView.activeRoute === "agents-overview" && ownerAgentsView.page === "agents-overview" && ownerAgentsView.view === "page" && !ownerAgentsView.showBoard, `Expected owner agents-overview view page, got ${JSON.stringify(ownerAgentsView)}`)
+  const memberAgentsView = resolveView({ route: agentsRoute, seen: true, guest: false, member: true, project: memberLive.project[0], lastViews: new Map() })
+  need(memberAgentsView.activeRoute === "home" && memberAgentsView.page !== "agents-overview", "Member view must not render agents-overview")
+  const guestAgentsView = resolveView({ route: agentsRoute, seen: true, guest: true, lastViews: new Map() })
+  need(guestAgentsView.activeRoute === "home" && guestAgentsView.page !== "agents-overview", "Guest view must not render agents-overview")
+  const questAgentsRoute = parseRoute("#w/lantern/quest/q1/agents")
+  need(questAgentsRoute.matched && questAgentsRoute.name === "workspace-quest" && questAgentsRoute.target === "agents", `Per-quest Agents route must stay distinct, got ${JSON.stringify(questAgentsRoute)}`)
+  const agentsMenuHtml = renderToStaticMarkup(createElement(Menu, { route: agentsRoute, live, tasks, now: NOW }))
+  need(/data-nav="menu\/agents"[^>]*aria-current="page"/.test(agentsMenuHtml), "Desktop rail must mark Agents as current page on #menu/agents")
+
   const ownerBar = renderToStaticMarkup(createElement(PhoneBar, {
     route: parseRoute("inbox/question-1"),
     view: "page",
@@ -316,13 +336,32 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
     onOpenInbox: () => {},
     inboxCount: 2,
     inboxActive: true,
+    onOpenAgents: () => {},
+    agentsActive: false,
   }))
-  need(ownerBar.includes('data-cols="4"') && ownerBar.includes(">God<") && ownerBar.includes(">Quests<") && ownerBar.includes(">Inbox<"), "Owner phone bar must include God, Quests and Inbox")
+  const ownerNavs = [...ownerBar.matchAll(/data-nav="([^"]+)"/g)].map(m => m[1])
+  need(ownerBar.includes('data-cols="5"') && ownerNavs.join(",") === "menu,w/lantern/chat,w/lantern/board,inbox,menu/agents", `Owner phone bar must show all five destinations in order, got ${ownerNavs.join(",")}`)
+  need(ownerBar.includes(">God<") && ownerBar.includes(">Quests<") && ownerBar.includes(">Inbox<") && ownerBar.includes(">Agents<"), "Owner phone bar must include God, Quests, Inbox and Agents")
   need(ownerBar.includes('aria-label="2 need you"') && ownerBar.match(/aria-current="page"/g)?.length === 1, "Inbox alone is current and labels the count")
   need(!ownerBar.includes("Servers") && !ownerBar.includes("Search"), "Phone bar must not duplicate Servers or Search from Menu")
 
-  const memberBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("w/lantern/chat"), view: "chat", project: memberLive.project[0], live: memberLive }))
-  need(memberBar.includes('data-cols="3"') && memberBar.includes(">God<") && memberBar.includes(">Quests<") && !memberBar.includes(">Inbox<"), "Members keep three tabs without Inbox")
+  const ownerAgentsBar = renderToStaticMarkup(createElement(PhoneBar, {
+    route: agentsRoute,
+    view: "page",
+    project: live.project.find(p => p.id === "lantern"),
+    live,
+    onOpenInbox: () => {},
+    inboxCount: 2,
+    inboxActive: false,
+    onOpenAgents: () => {},
+    agentsActive: true,
+  }))
+  need(/data-nav="menu\/agents"[^>]*aria-current="page"/.test(ownerAgentsBar) && ownerAgentsBar.match(/aria-current="page"/g)?.length === 1, "Agents alone is current on #menu/agents")
+
+  const memberBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("w/lantern/chat"), view: "chat", project: memberLive.project[0], live: memberLive, onOpenAgents: () => {} }))
+  need(memberBar.includes('data-cols="3"') && memberBar.includes(">God<") && memberBar.includes(">Quests<") && !memberBar.includes(">Inbox<") && !memberBar.includes(">Agents<"), "Members keep three tabs without Inbox or Agents even if handler is passed")
+  const guestBar = renderToStaticMarkup(createElement(PhoneBar, { route: parseRoute("menu"), view: "menu", live: guestLive, onOpenAgents: () => {} }))
+  need(guestBar.includes('data-cols="3"') && !guestBar.includes(">Inbox<") && !guestBar.includes(">Agents<"), "Guests keep three tabs without Inbox or Agents even if handler is passed")
 
   // 2d. World: Needs you first, Since you left next (or first when cleared), Gods directory, no model choice when none is free, beings strip, no Live today
   await loadAllBeings()
@@ -523,7 +562,6 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   }
   const gate = (state: State["state"]) => renderToStaticMarkup(createElement(Gate, { live: { ...live, seen: false, state } }))
   const pitch = "Say what you want. Your God gets it built, tested and live."
-  const firstScene = svgUrl(emptyScene("first-start"))
   const opening = gate("opening")
   need(match(opening, '.gt-screen[data-gate="opening"]').count === 1 && match(opening, ".gt-opening").count === 1, "Opening needs its own screen and layout")
   need(match(opening, '.gt-opening-art[aria-hidden="true"]').count === 1, "Opening art must be decorative")
@@ -544,7 +582,9 @@ function makeFixture(now = NOW): { live: State; tasks: Task[] } {
   const gateClosed = gate("closed")
   need(gateClosed.includes("No connection to Ichor. Trying again.") && match(gateClosed, "button").text === "Try now" && !gateClosed.includes("What still works offline"), "Before the first update, explain retries and offer Try now without promising offline data")
   const welcomeEmpty = renderToStaticMarkup(createElement(Welcome, { archived: [] }))
-  need(welcomeEmpty.includes("Wake your first God") && welcomeEmpty.includes(firstScene) && match(welcomeEmpty, "button").text === "Add a workspace" && !welcomeEmpty.includes("<form"), "First start must keep its scene and Add a workspace button")
+  // SceneArt loads the drawing in an effect, after the initial render.
+  need(match(welcomeEmpty, '.gt-scene[aria-hidden="true"]').count === 1, "First start must reserve its decorative scene")
+  need(welcomeEmpty.includes("Wake your first God") && match(welcomeEmpty, "button").text === "Add a workspace" && !welcomeEmpty.includes("<form"), "First start must keep its heading and Add a workspace button")
   for (const [view, html] of Object.entries({ gateLocked, gateNoGod, gateClosed, welcomeEmpty })) {
     need(!/gt-opening|data-gate="opening"|Opening Ichor…/.test(html), `Opening must not appear in ${view}`)
   }
@@ -664,6 +704,7 @@ function Harness() {
         view={view}
         project={scene === "guest" ? undefined : activeProject}
         onOpenInbox={scene === "guest" ? undefined : () => nav("inbox")}
+        onOpenAgents={scene === "guest" ? undefined : () => nav("menu/agents")}
         inboxCount={liveNeeds(live).length}
         live={live}
         onGo={nav}
@@ -887,6 +928,10 @@ createRoot(document.getElementById("app")!).render(<Harness />)
   for (const scene of scenesToCheck) {
     await evalPage(`window.__setScene(${JSON.stringify(scene)})`)
     await Bun.sleep(50)
+    if (scene === "welcome") {
+      await waitFor(`document.querySelector(".gt-inline-wrap .gt-scene img")?.naturalWidth > 0`, "first-start image to load")
+      need(await evalPage(`document.querySelector(".gt-inline-wrap .gt-scene img").getAttribute("src")`) === firstScene, "Welcome must show the first-start drawing")
+    }
     for (const theme of ["dark", "light"] as const) {
       for (const vp of viewports) {
         // Desktop doesn't have separate #menu full-screen view (rail is always visible beside world)

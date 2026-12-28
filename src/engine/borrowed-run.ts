@@ -141,6 +141,19 @@ function siblingOffer(p: Project, q: Kept, t: KeptTask, retiredOrigin?: string) 
     return { offer, owner, siblings }
 }
 
+export function precheckSiblingStart(p: Project, q: Kept, t: KeptTask): string | undefined {
+  const invalid = "Check the sleep copy, unsent offer, terminal owner and proved sibling turns."
+  const saved = t.parked?.siblingMerge
+  if (!saved?.stamp || !saved.copy) return invalid
+  if (get("server", saved.copy.server)) return siblingOffer(p, q, t) ? undefined : invalid
+  if (t.workerStart || t.run || t.providerRecovery || t.sleepCopy || t.together || t.branchRetry) return invalid
+  const owner = taskForQuest(q.id, saved.owner) as KeptTask | undefined
+  if (!owner?.run) return invalid
+  const offer = { ...t, together: true, sleepCopy: saved.copy, run: { ...owner.run, ended: saved.offered } }
+  if (borrowedFrom(q, offer, true, true)?.owner !== owner) return invalid
+  return completedSiblings(q, offer).length >= 2 ? undefined : invalid
+}
+
 export async function validateSiblingStart(p: Project, q: Kept, t: KeptTask, intent: WorkerStart) {
   const saved = t.parked?.siblingMerge
   const changed = { why: "Check the saved repair, completed siblings and current worker assignment." }
@@ -150,6 +163,8 @@ export async function validateSiblingStart(p: Project, q: Kept, t: KeptTask, int
   const owns = () => task?.workerStart === intent && task.parked === t.parked && taskForQuest(q.id, t.id) === task &&
     intent.phase === "submit" && intent.branch === branch && intent.base === "origin/" + branch + "-parked"
   if (!owns()) return { why: "Verify the confirmed repair intent, destination branch and published pickup." }
+  const structural = precheckSiblingStart(p, q, t)
+  if (structural) return { why: structural }
   const original = get("server", saved.copy.server)
   const pinned = !original && tasksOf(q)
   const retired = !original && await verifyRetiredSibling(p, q, t, intent)

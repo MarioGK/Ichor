@@ -6,6 +6,7 @@ import { secretQuestion } from "./ask-risk.ts"
 import { parseBlocks, plain } from "./blocks.ts"
 import { citePreview } from "./cite.ts"
 import { questionVersion } from "./question-version.ts"
+import { isRecoveryReviewWait, recoveryTaskNumber } from "./recovery-hold.ts"
 import { godChoices } from "./quick-answer.ts"
 import { can } from "./rights.ts"
 import { moneyTitle, oneLine, questionParts, reasonWithoutNumbers, utcMonth } from "./needs-words.ts"
@@ -208,7 +209,12 @@ function ownerCycle(q: Quest): string {
 export function ownerWaitKind(q: Quest): string {
   const stopped = behindStoppedNums(q)
   if (stopped.length) return `behind-stopped/${stopped.join(",")}`
-  const w = oneLine(q.why || q.events?.findLast(e => e.what === "waits")?.why || "").toLowerCase()
+  const raw = oneLine(q.why || q.events?.findLast(e => e.what === "waits")?.why || "")
+  if (isRecoveryReviewWait(raw)) {
+    const taskN = recoveryTaskNumber(raw)
+    return taskN ? `recovery-hold/${taskN}` : "recovery-hold"
+  }
+  const w = raw.toLowerCase()
   const modelTier = w.match(/no model is chosen for the ([a-z]+)/)?.[1]
   if (w.includes("no model is chosen")) return modelTier ? `no-model/${modelTier}` : "no-model"
   if (w.includes("allows no server")) return "no-server"
@@ -222,6 +228,10 @@ function ownerWaitTitle(ws: string, q: Quest): string {
   const reason = ownerWaitKind(q)
   const qt = oneLine(q.title) || "this work"
   if (reason.startsWith("behind-stopped/")) return framedTitle(`${ws}: '`, qt, "' waits on a stopped quest")
+  if (reason === "recovery-hold" || reason.startsWith("recovery-hold/")) {
+    const taskN = reason.startsWith("recovery-hold/") ? reason.slice("recovery-hold/".length) : ""
+    return framedTitle(`${ws}: review recovery for '`, qt, taskN ? `' (task ${taskN})` : "'")
+  }
   if (reason === "no-model" || reason.startsWith("no-model/")) return framedTitle(`${ws}: choose a model for '`, qt, "'")
   if (reason === "no-server") return framedTitle(`${ws}: allow a server for '`, qt, "'")
   if (reason === "disk") return framedTitle(`${ws}: free disk space for '`, qt, "'")
@@ -343,7 +353,15 @@ export function openNeeds(x: OpenNeedsInput): Need[] {
             : isHelpCase
               ? (oneLine(q.help?.question ?? "") || st.now)
               : st.now
-      const body = clipWord(bodyRaw, BODY_MAX)
+      const body = kind === "owner" && (isRecoveryReviewWait(q.why) || isRecoveryReviewWait(st.now)) && st.you
+        ? (() => {
+            const youText = clipWord(st.you, BODY_MAX)
+            const room = BODY_MAX - youText.length - 1
+            if (room <= 0) return youText
+            const nowText = clipWord(st.now, room)
+            return nowText ? `${nowText} ${youText}` : youText
+          })()
+        : clipWord(bodyRaw, BODY_MAX)
       const answers: NeedAnswer[] = kind === "stuck"
         ? [{ label: "Try again", do: "again" }]
         : kind === "model" && q.wants

@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import type { Kept, KeptTask } from "../../src/engine/kept.ts"
 import type { WorkerStart } from "../../src/engine/worker-start.ts"
 import { fakeTs } from "../fake-ts.ts"
+import { seedActivity } from "./historical-collision.ts"
 
 const phase = process.argv[2]
 const home = phase ? process.argv[3]! : mkdtempSync("/tmp/ichor-exact-reset-")
@@ -113,26 +114,18 @@ if (phase === "recover") {
   db.exec(`CREATE TABLE projection_projects(project_id,workspace_root,deleted_at,archived_at);
     CREATE TABLE orchestration_v2_projection_threads(project_id,thread_id,title,deleted_at,archived_at,payload_json);
     CREATE TABLE orchestration_v2_thread_launch_workflows(title,branch,thread_id,worktree_path);
-    CREATE TABLE orchestration_v2_projection_runs(thread_id,status,run_id,ordinal,requested_at,completed_at);
-    CREATE TABLE orchestration_v2_projection_run_attempts(thread_id,run_id,attempt_ordinal,status);
-    CREATE TABLE orchestration_v2_projection_turn_items(thread_id,run_id,ordinal,status);
     CREATE TABLE orchestration_v2_projection_messages(thread_id,run_id,role,streaming,created_at,updated_at,payload_json);
     CREATE TABLE projection_thread_messages(thread_id);
     CREATE TABLE workflow_steps(thread_id);
     CREATE TABLE pending_settle_scripts(thread_id);
     CREATE TABLE orchestration_v2_effect_outbox(thread_id,status);
-    CREATE TABLE orchestration_v2_projection_runtime_requests(thread_id,status);
-    CREATE TABLE orchestration_v2_projection_provider_threads(thread_id,status,payload_json);`)
+    CREATE TABLE orchestration_v2_projection_runtime_requests(thread_id,status);`)
   db.run("INSERT INTO projection_projects VALUES ('checkout',?,NULL,NULL)", [root])
   db.run("INSERT INTO orchestration_v2_projection_threads VALUES ('checkout',?,?,NULL,NULL,?)",
     [thread, x.title, JSON.stringify({ ...old, id: thread, pendingApprovalRequestIds: [], pendingQuestionRequestIds: [],
       pinnedAt: null, snoozedAt: null,
       archivedAt: null, deletedAt: null, lineage: { parentThreadId: null } })])
-  db.run("INSERT INTO orchestration_v2_projection_runs VALUES (?,'completed',?,1,?,?)", [thread, old.latestRunId, old.createdAt, updatedAt])
-  db.run("INSERT INTO orchestration_v2_projection_run_attempts VALUES (?,?,1,'completed')", [thread, old.latestRunId])
-  db.run("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?,'idle',?)",
-    [thread, JSON.stringify({ status: "idle", pendingBackgroundTasks: [] })])
-  for (let i = 1; i <= old.itemCount; i++) db.run("INSERT INTO orchestration_v2_projection_turn_items VALUES (?,?,?,'completed')", [thread, old.latestRunId, i])
+  seedActivity(db, thread, old.latestRunId, old.createdAt, updatedAt)
   for (const m of messages) db.run("INSERT INTO orchestration_v2_projection_messages VALUES (?,?,?,0,?,?,?)",
     [thread, m.runId, m.role, old.createdAt, updatedAt,
       JSON.stringify({ ...m, threadId: old.threadId, streaming: false, createdAt: old.createdAt, updatedAt })])

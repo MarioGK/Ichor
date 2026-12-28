@@ -2,8 +2,8 @@ import type { Kept, KeptTask } from "./quests.ts"
 import { completedRepairReuse } from "./thread-repair-reuse.ts"
 import type { Project, Routine, Run } from "./types.ts"
 
-type Claim = { project: string; quest?: string; server?: string; branch?: string }
-type Completion = { passedReview?: true; finishedLeader?: true; reusedRepair?: true; task?: string; receipt?: string; tag: string; branch: string; commit?: string; ended: number }
+type Claim = { project: string; quest?: string; server?: string; branch?: string; repo?: string }
+type Completion = { passedReview?: true; finishedLeader?: true; reusedRepair?: true; task?: string; receipt?: string; tag: string; branch: string; repo?: string; commit?: string; ended: number }
 
 export type Lifecycle = { questId: string }
 
@@ -29,9 +29,9 @@ function completed(q: Kept, t: KeptTask, immediate: boolean): Completion | undef
     if (t.commit || !t.summary?.trim()) return
   } else if (t.commit) {
     if (t.proved !== t.commit) return
-  } else if (role !== "tester" || !(t.proved || t.summary?.trim() || t.result?.trim())) return
+  } else if ((role !== "tester" && role !== "repair") || !(t.proved || t.summary?.trim() || t.result?.trim())) return
   return {
-    task: t.id, tag: `[Q${q.n}][T${t.n}][${role.toUpperCase()}]`, branch: r.branch, commit: t.commit, ended: r.ended,
+    task: t.id, tag: `[Q${q.n}][T${t.n}][${role.toUpperCase()}]`, branch: r.branch, ...(r.repo || t.repo ? { repo: r.repo ?? t.repo } : {}), commit: t.commit, ended: r.ended,
     ...(immediate && { receipt: JSON.stringify([r.started, r.model, t.proved, t.commit ? undefined : t.summary,
       t.commit ? undefined : t.result, t.check]) }),
   }
@@ -59,13 +59,15 @@ export function eligibility(docs: {
     if (seen.has(t.run.thread)) repeated.add(t.run.thread)
     seen.add(t.run.thread)
   }
-  const claim = (id: string, project: string, quest?: string, run?: Pick<Run, "server" | "branch">) => {
+  const claim = (id: string, project: string, quest?: string, run?: Pick<Run, "server" | "branch" | "repo">, repo?: string) => {
     if (!id) return
+    const nextRepo = run?.repo ?? repo
     const old = claims.get(id)
     if (old && (old.project !== project || old.quest !== quest ||
         (old.server && run && old.server !== run.server) ||
-        (old.branch && run?.branch && old.branch !== run.branch))) blocked.add(id)
-    claims.set(id, { project, quest, server: run?.server ?? old?.server, branch: run?.branch ?? old?.branch })
+        (old.branch && run?.branch && old.branch !== run.branch) ||
+        (old.repo && nextRepo && old.repo !== nextRepo))) blocked.add(id)
+    claims.set(id, { project, quest, server: run?.server ?? old?.server, branch: run?.branch ?? old?.branch, ...(nextRepo || old?.repo ? { repo: nextRepo ?? old?.repo } : {}) })
   }
   for (const p of docs.projects) {
     for (const r of [p.god, p.memberGod, ...p.leaving ?? [], ...p.godTurns ?? []]) {
@@ -207,7 +209,7 @@ export function eligibility(docs: {
       if (!q || (taskIds.has(r.thread) && !(reuse && r === t.run))) blocked.add(r.thread)
       taskIds.add(r.thread)
       if (!q) continue
-      claim(r.thread, q.project, q.id, r)
+      claim(r.thread, q.project, q.id, r, t.repo)
       if (t.workerStart || t.parked || t.retryRun || t.retryMerge || t.retryProof || r.toolAsking ||
           r.asked?.state === "sending") blocked.add(r.thread)
       if (q.state === "delivered" || q.state === "stopped") continue
@@ -216,13 +218,15 @@ export function eligibility(docs: {
         const info = openRepairReuses.get(r.thread)!
         const peers = (byQuest.get(q.id) ?? []).filter(p => p.run?.thread === r.thread).sort((a, b) => a.n - b.n)
         const first = peers[0], latest = peers.at(-1)
-        if (first && latest && t === latest && latest.commit && r.ended && r.branch) {
+        if (first && latest && t === latest && r.ended && r.branch &&
+            (latest.commit || (latest.role === "repair" && (latest.proved || latest.summary?.trim() || latest.result?.trim())))) {
           const originalRole = first.role ?? "builder"
           completions.set(r.thread, {
             task: latest.id,
             tag: `[Q${q.n}][T${first.n}][${originalRole.toUpperCase()}]`,
             branch: r.branch,
-            commit: latest.commit,
+            ...(info.repo && { repo: info.repo }),
+            commit: latest.commit ?? info.commits.at(-1),
             ended: r.ended,
             receipt: info.receipt,
             reusedRepair: true as const,
