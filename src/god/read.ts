@@ -1,3 +1,6 @@
+import { awaitingAdminTurn } from "../admin/intake.ts"
+import { adminRequest } from "./admin-intent.ts"
+import { releaseWishes } from "../todos.ts"
 import { validSource, validTurn } from "./targets.ts"
 import { canRun } from "../catalog.ts"
 import { recordGodWait } from "../god-waits.ts"
@@ -390,7 +393,7 @@ async function reading(p: Kept) {
       setTurn(now, theirs, undefined, undefined)
       return miss(now, notes.filter(m => (get("message", m.id) ?? m).note === "open"), "the turn took too long")
     }
-    if (l.link && l.link !== run.link) setTurn(now, theirs, { ...run, link: l.link }, now.reading)
+    if (l.link && l.link !== run.link && !awaitingAdminTurn(same)) setTurn(now, theirs, { ...run, link: l.link }, now.reading)
     return
   }
   // A model with nothing left and a server that is gone are not the fault of the notes.
@@ -438,6 +441,33 @@ async function reading(p: Kept) {
       setTurn(now, theirs, { ...done, told: resetTold, turn: undefined }, undefined, { lane, turn: undefined })
       miss(now, [wakeNote], res.why)
     }
+    return
+  }
+
+  // Never apply model prose, classifications or side effects alongside an
+  // administrative decision. An omitted decision cannot become a coding quest.
+  const explicit = Object.hasOwn(a, "admin")
+  const requested = notes.some(m => !m.habit && !m.todo && !m.other && !m.questChat && !m.about && adminRequest(m.text))
+  if (explicit || requested) {
+    if (same !== run || now.reading !== p.reading) return
+    const only = explicit && Object.keys(a).length === 1 && notes.length === 1 && !turn
+    const { handleAdminTurn } = await import("./admin-turn.ts")
+    const result = await handleAdminTurn(same, only ? a.admin ?? null : null)
+    const current = project(now.id)
+    if (changed() || !current || current.archived || runOf(current, theirs) !== same || current.reading !== now.reading) return
+    const open = notes.filter(m => get("message", m.id) === m && m.note === "open")
+    if (open.length) {
+      const replyId = `reply-${open[0]!.id}-${run.started}`
+      const text = notes.length > 1 ? "Send each request separately so I can verify who asked." : result.text
+      if (!get("message", replyId)) save("message", {
+        id: replyId, project: now.id, from: "god", text, turn: run.started, at: Date.now(), asks: false,
+        ...(privateTurn(notes) && { ownerOnly: true }), ...(scope && { questChat: scope, ownerOnly: true }),
+      })
+      for (const m of open) save("message", { ...m, note: "done", state: undefined, became: { kind: "answer", replyId } })
+      releaseWishes(now.id, new Set(open.map(m => m.id)))
+    }
+    noteGodEnd(now.id, run.started, "done")
+    setTurn(current, theirs, { ...done, turn: undefined }, undefined, { lane, turn: undefined })
     return
   }
 
