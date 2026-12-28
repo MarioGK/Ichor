@@ -22,7 +22,9 @@ The [God](../../src/god/brainstorm-turn.ts) challenges the idea by default. Tap 
 | Proof | An observable test for success. |
 | Review | The proposed quests, where each goes, prerequisites, release rules and the combined test. Expand a quest to inspect its goal and proof. |
 
-The [planning session](../../src/god/brainstorm.ts) uses the first selected workspace’s God model and recent quest titles. Global owner sessions can also use excerpts from the selected projects’ available repository snapshots. Public web research depends on the provider. The God is instructed to use generic queries and identify missing evidence. For uncertain work, ask for research-only quests that end with findings.
+The [planning session](../../src/god/brainstorm.ts) uses the first selected workspace’s God model and recent quest titles. Global owner sessions can also use excerpts from the selected projects’ available repository snapshots. For uncertain work, ask for research-only quests that end with findings.
+
+Ask for public research at any phase, or tell the God to skip it. When the model lacks a search tool, it can ask [Ichor to look up a topic](../../src/god/plan-search.ts) once per reply. Ichor checks the proposed keywords for private details, sends generic search terms to Bing and reads up to four public HTTPS pages, including relevant documentation. Open **Sources** to check the pages it read. If a lookup is blocked or a page is unavailable, the God should explain what remains unverified.
 
 Type or dictate a reply where speech is enabled. The global owner can add [private files](../../src/parts.ts) directly in the planner. These stay outside workspace chat, including when an upload resumes. Your own files already attached in chat retain their workspace access. Files inform the current turn. Only the reviewed briefs and their proof requirements go to quests.
 
@@ -39,6 +41,7 @@ Open the saved plan again to see the delivery count, current status and short re
 - [Directory checks](../../deploy/tests/gods-directory.ts) cover access to Grand God.
 - [Phone and desktop](../../deploy/tests/planning-page.ts) exercise both entry points, a saved wish with no model available, reload and a three-quest launch across two workspaces.
 - [Planning turns](../../deploy/tests/brainstorm-god.ts) drive all five phases through a local provider fixture and change repository evidence before Start.
+- [Web research](../../deploy/tests/plan-search.ts) checks query filtering, public page excerpts and unavailable sources.
 - [Private uploads](../../deploy/tests/plan-files.ts) check owner uploads, retry, resume and member isolation.
 - [Private drafts](../../deploy/tests/planning.ts) check the [access and version rules](../../src/planning.ts), interrupted turns and duplicate Start.
 - [Launch and recovery](../../deploy/tests/plan-launch.ts) interrupt storage, restart and verify that dependencies survive matching quest numbers, stops, splits and deletion attempts.
