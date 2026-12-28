@@ -20,6 +20,36 @@ import { all, get } from "../store.ts"
 import { isCaseStillActive } from "../stuck/reasons.ts"
 
 const stale = "This quest has changed. Open it again to review it."
+const CLIENT_ID = /^[A-Za-z0-9]{16,40}$/
+const DEDUPE_LIMIT = 2_000
+const DEDUPE_TTL_MS = 30 * 60_000
+const seenSay = new Map<string, number>()
+
+function checkClientId(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== "string" || !CLIENT_ID.test(raw)) throw new Error("Invalid clientId.")
+  return raw
+}
+
+function seenRecently(key: string, now = Date.now()): boolean {
+  const at = seenSay.get(key)
+  if (at === undefined) return false
+  if (now - at > DEDUPE_TTL_MS) {
+    seenSay.delete(key)
+    return false
+  }
+  return true
+}
+
+function rememberSay(key: string, now = Date.now()): void {
+  if (seenSay.has(key)) seenSay.delete(key)
+  seenSay.set(key, now)
+  if (seenSay.size <= DEDUPE_LIMIT) return
+  for (const [k, at] of seenSay) {
+    if (now - at > DEDUPE_TTL_MS || seenSay.size > DEDUPE_LIMIT) seenSay.delete(k)
+    else break
+  }
+}
 
 function current(name: "quest" | "quest.model" | "quest.retryPreview", x: Record<string, unknown>, me: Me) {
   const user = get("user", me.id)
@@ -27,7 +57,7 @@ function current(name: "quest" | "quest.model" | "quest.retryPreview", x: Record
   if (!me.owner) allow(me, name, x)
   const fields = name === "quest.retryPreview" ? ["id", "what", "ticket"]
     : name === "quest.model" ? ["id", "tier", "model"]
-    : ["id", "what", "text", "rejectState", "rejectQuestion", "helpWake", "helpQuestion", "confirmation"]
+    : ["id", "what", "text", "clientId", "rejectState", "rejectQuestion", "helpWake", "helpQuestion", "confirmation"]
   if (Object.keys(x).some(k => !fields.includes(k))) no("Unexpected quest field.")
   const q = quest(x.id) as Kept
   const p = get("project", q.project) ?? no("There is no such workspace.")
@@ -99,7 +129,11 @@ export const orders = {
         takeItBack(q, action, me.id, { action: "back", actor: latest.actor }, reviewed)
       })
     }
+    const clientId = checkClientId(x.clientId)
+    const dedupeKey = what === "say" && clientId ? `${me.id}\0${q.id}\0${clientId}` : undefined
+    if (dedupeKey && seenRecently(dedupeKey)) return
     act(q, what, words, me.id, decision)
+    if (dedupeKey) rememberSay(dedupeKey)
   },
   "quest.model"(x, me) {
     const { q, actor } = current("quest.model", x, me)

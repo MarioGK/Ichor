@@ -11,6 +11,7 @@ import type { Media, Run, Went } from "../types.ts"
 import type { VoiceMedia } from "../voice-intent.ts"
 import { FileName } from "./filename.tsx"
 import { useModels } from "./models-store.ts"
+import { fetchTimeoutMs } from "./rtt.ts"
 import { Icon, size } from "./ui.tsx"
 import {
   chooseRecording,
@@ -462,12 +463,16 @@ export async function transcribeLargeAudio(
       let body: Record<string, unknown> | undefined
       for (let attempt = 0; attempt < 3; attempt++) {
         if (opts.signal?.aborted) { wav = null; return { ok: false, error: "Cancelled." } }
+        const reqAc = new AbortController()
+        const onParentAbort = () => reqAc.abort(opts.signal?.reason)
+        opts.signal?.addEventListener("abort", onParentAbort, { once: true })
+        const reqTimer = setTimeout(() => reqAc.abort(new DOMException("Timed out", "TimeoutError")), fetchTimeoutMs(30_000))
         try {
           const res = await fetch(url, {
             method: "POST",
             headers: { "content-type": "audio/wav" },
             body: wav,
-            signal: opts.signal,
+            signal: reqAc.signal,
           })
           body = await res.json().catch(() => undefined) as Record<string, unknown> | undefined
           if (res.ok) {
@@ -491,6 +496,9 @@ export async function transcribeLargeAudio(
             await new Promise(resolve => setTimeout(resolve, 1_500 * (attempt + 1)))
             continue
           }
+        } finally {
+          clearTimeout(reqTimer)
+          opts.signal?.removeEventListener("abort", onParentAbort)
         }
       }
 

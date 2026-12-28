@@ -17,7 +17,7 @@ import { cancelControlMotion, controlMotion } from "../../effects/control-motion
 import { feel } from "../../effects/feel.ts"
 import { reducedMotion } from "../../effects/prefs.ts"
 import type { Tone } from "../types.ts"
-import { Glyph } from "./sigil-art.tsx"
+import { Glyph } from "./sigil-frame.tsx"
 
 let tipLiveListener: ((msg: string) => void) | undefined
 function announceTip(msg: string) {

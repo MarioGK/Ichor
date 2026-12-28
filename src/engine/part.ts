@@ -138,6 +138,7 @@ export async function sendBack(p: Project, q: Kept, t: KeptTask, branch: string,
         const payload = await voiceTurn(r, curQ.project, addedWords.length ? addedMedia(curQ, previous) : undefined, formatRedo, !!t.soundFailed)
         return taskForQuest(q.id, t.id) ? payload : ""
       }, keepSendBack(q.id, t.id, r.thread, () => had, saved => { sent = saved }), {
+        source: { questId: q.id, taskId: t.id, kind: "repair" },
         guard: () => {
           const now = fresh(q), task = taskForQuest(q.id, t.id) as KeptTask | undefined
           return now?.state === "working" && !!task?.retryRun && unchanged(task.run, r) && task.run?.model === r.model
