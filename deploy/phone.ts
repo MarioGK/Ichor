@@ -1746,7 +1746,7 @@ async function runRoutedMatrix(opts: {
     const hash = hashForRoute(def, server.seeded)
     // WPE can retain keyboard geometry even after the visual height override
     // is gone. Start the next route in a new document after writing or editing.
-    if (page.engine === "webkit" && (afterWriting || (def.name === "schedules" && checkKeyboard) ||
+    if (page.engine === "webkit" && (afterWriting ||
         await page.eval('Object.hasOwn(visualViewport, "height")'))) {
       const href = new URL("/", server.url)
       href.searchParams.set("phone-route", def.name)
@@ -1823,7 +1823,8 @@ async function runRoutedMatrix(opts: {
       }, def.name, auditPage)
       faults.push(...extra.faults)
       checked += extra.checked
-      afterWriting = def.name === "workspace-chat"
+      // Both interactions simulate a keyboard even when checkKeyboard is off.
+      afterWriting = def.name === "workspace-chat" || def.name === "folder-file"
     }
   }
 
