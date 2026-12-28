@@ -62,6 +62,14 @@ assert.equal(explain(context, gatewayId)?.risk, "read")
 const withProbe = preview(context, [ask, { id: gatewayId, value: null }])
 assert.deepEqual(withProbe.blocked.map(item => item.id), [gatewayId])
 assert.equal(withProbe.eligible, false)
+// A ticket correlates the UI's retry report. It cannot authorize a retry or
+// turn the read-only order into a change alongside an allowed setting.
+const reportId = "order.quest.retryPreview"
+const ticket = "private-retry-ticket"
+const retry = preview(override, [ask, { id: reportId, target: quest.id, value: { what: "again", ticket } }])
+assert.deepEqual(retry.blocked.map(item => item.id), [reportId])
+assert.equal(retry.eligible, false)
+assert.ok(!JSON.stringify(retry).includes(ticket))
 const wait = { name: "Wait for me", changes: [route, ask] }
 const switchModel = { name: "Use backup", changes: [auto, route] }
 const proposals = [wait, switchModel]
