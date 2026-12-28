@@ -1,6 +1,6 @@
 /** Real project order and read-only simulations against an isolated in-memory store. */
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Context } from "../../src/capabilities/types.ts"
@@ -15,7 +15,12 @@ process.env.TS_KEY = ""
 process.env.ICHOR_EMPTY = "1"
 
 try {
-  const { entries, exclusions, workspaceOverlay } = await import("../../src/capabilities/workspace.ts")
+  const fallback = "setting.god.models.fallback"
+  const workspace = existsSync(new URL("../../src/capabilities/workspace.ts", import.meta.url))
+    ? await import("../../src/capabilities/workspace.ts") : undefined
+  assert.ok(workspace && workspace.entries.some(e => e.id === fallback && e.choices.some(choice => choice.value === "ask")),
+    "Workspace capabilities must offer Ask me for model fallback.")
+  const { entries, exclusions, workspaceOverlay } = workspace
   const { setProject } = await import("../../src/orders/project.ts")
   const { get, save, listen } = await import("../../src/store.ts")
   const { limited } = await import("../../src/models.ts")
@@ -48,7 +53,7 @@ try {
   }
   const inspect = (id: string, context = c) => entry(id).adapter.inspect(context)
   const change = (id: string, value: unknown, context = c) => entry(id).adapter.simulate(context, { id, value })
-  const fallback = "setting.god.models.fallback", party = "setting.god.models.party"
+  const party = "setting.god.models.party"
   const alternatives = "order.project.allowed.party", voice = "setting.god.models.voiceDelivery"
   const before = structuredClone(get("project", p.id))
   limited.set(first, now + 60_000)
