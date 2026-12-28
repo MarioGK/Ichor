@@ -25,6 +25,7 @@ import { QuestPriorityLine } from "./priority.tsx"
 import { QuietDevLine, type DevChip } from "./pulse.tsx"
 import { QuestAdditionsList, StepBreakdown } from "./shared.tsx"
 import { QuestSummary } from "./summary.tsx"
+import { QuestWatchButton, QuestWatchNotice, type QuestWatchController } from "./watch.tsx"
 
 export function QuestVictoryView({
   mainRef,
@@ -87,6 +88,7 @@ export function QuestVictoryView({
   onRestore,
   onOpenDetails,
   onTry,
+  watch,
 }: {
   mainRef: RefObject<HTMLElement | null>
   headingRef: RefObject<HTMLHeadingElement | null>
@@ -148,6 +150,7 @@ export function QuestVictoryView({
   onRestore?: () => void
   onOpenDetails: () => void
   onTry: (t: TryTarget) => void
+  watch: QuestWatchController
 }) {
   return (
     <main
@@ -184,6 +187,7 @@ export function QuestVictoryView({
             <Tag tone="run" size="md" shape="bolt">
               {q.report ? "Answered" : project?.live ? "Live" : "Delivered"}
             </Tag>
+            <QuestWatchButton watch={watch} />
             {onOpenChat && (
               <Button kind="quiet" size="sm" className="gq-chat-entry-btn" icon={<Glyph name="chat" size={14} />} onClick={onOpenChat}>
                 Chat
@@ -191,8 +195,10 @@ export function QuestVictoryView({
             )}
           </header>
 
+          <QuestWatchNotice watch={watch} />
+
           <QuestPriorityLine q={q} restricted={!!guest || q.may !== undefined} />
-          <QuestDeadline key={q.id} q={q} me={me} guest={guest} locked={locked} readOnly connected={connected} now={clockNow} />
+          <QuestDeadline key={q.id} legacyAt={watch.deadlineAt} q={q} me={me} guest={guest} locked={locked} readOnly connected={connected} now={clockNow} />
 
           {/* The best second of the day: quest sigil lit up, what is new, Try it, proof, small beaten Angel */}
           {goneCite && <CiteGoneBanner cite={goneCite} onClose={onClearGoneCite} />}

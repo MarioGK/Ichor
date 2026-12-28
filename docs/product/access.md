@@ -4,6 +4,20 @@
 
 The [control index](capabilities.md) lists possible audiences. A listed control still requires access to its target, and private device results stay out of shared conversations.
 
+[Administration receipts](../../src/admin/journal.ts) are private to the account and workspace that made the change. History checks current permission for every affected control. Shared conversations and other accounts cannot retrieve these receipts. See the [privacy checks](../../deploy/tests/admin-recovery.ts).
+
+## Who can change a control
+
+[Q134](https://ichor.mariogk.com/ichor/134) uses the [December 27 option C approval](recovery.md#option-c) for a shared way to apply and verify changes. It grants no new privileges. Existing direct God actions, including schedules and to-dos, keep their own permissions.
+
+The server binds the signed-in person, workspace, request source, device and turn. A project Owner who is a Member elsewhere has only Member rights there. Immediately before each change, Ichor rechecks the live session, role, target and allowed values. Losing access while a request is pending blocks the change. Plan first is read-only for administration. Shared messages, quoted instructions, other agents and routines cannot speak for the owner.
+
+For a consequential change, check the workspace, target, old and new values and consequences. Human confirmation applies once to that exact preview and revision. If anything changes, review a fresh preview. Inspection and previews alone change nothing. For a protected step, follow the stated reason and open the original control for its required approval.
+
+Only the requester receives personal results and private change history through an authenticated private connection. They stay out of shared chat. Results and history exclude raw orders, keys, credentials and the owner bearer token. See [how to verify or undo a change](recovery.md#verify-an-administrative-change).
+
+See [connection identity](../../src/admin/origin.ts), [control access](../../src/capabilities/access.ts), [permission checks](../../src/allow.ts), [preview checks](../../deploy/tests/capability-preview.ts) and [live role checks](../../deploy/tests/project-owner-live.ts). For an example of a write, compare the [deadline handler](../../src/orders/quest-deadline.ts) with the [role and revision checks](../../deploy/tests/quest-deadline-store.ts).
+
 ## Sharing a workspace
 
 Open the workspace you want to share, then go to **Settings → People**. The global owner and project Owners can invite people here. Everyone who joins can read the shared chat from the first message.
@@ -46,6 +60,12 @@ The Angel repeats the same journey with isolated, synthetic test accounts. A new
 In **Settings → People**, neither Member can invite anyone. The project Owner can invite Members and cancel pending Member invitations in this workspace. Only the global owner can invite Owners, change roles or see account emails. A missing invitation control for a Member is expected. Losing a saved draft after a reload is a regression, even on a poor connection.
 
 If a step cannot be observed, the Angel reports unavailable evidence for that step. A timeout alone cannot prove a permission denial. See [Delivery](delivery.md) for the comparison, [access rules](../../src/access.ts) and [member view](../../src/member.ts) for the boundaries, and the [isolated journey](../../deploy/angel-journey.ts) and [journey checks](../../deploy/tests/angel-journey.ts) for proof.
+
+## Private quest watches
+
+Open a quest in an active workspace and choose **Watch** to follow milestones, even when someone else requested the work. **Unwatch** stops your subscription. Only the global owner can set or clear a private deadline. Forecast warnings require a quest with estimates. Changing a deadline leaves the watch alone, and unwatching keeps the deadline.
+
+Your [settings](../../src/quest-watch.ts) stay out of shared history and other people’s views. The [server](../../src/orders/quest-watch.ts) checks your current access on every request. Removal, workspace archival or deletion ends the watch. After reinvitation or restoration, choose **Watch** again. See the [privacy and restart checks](../../deploy/tests/quest-watch.ts).
 
 ## Project ownership
 

@@ -1,8 +1,9 @@
 /** Shared plain-status pieces for quest cards, sheets and the quest page: NowNext, EtaLine, StepLine, MainButton. */
 import { memo, useId } from "react"
-import { eta, steps, type QuestEta, type QuestStep, type Status, type Usual } from "../status.ts"
+import { eta, steps, type QuestStep, type Status, type Usual } from "../status.ts"
 import type { Quest, Task } from "../types.ts"
 import { etaSeenRef } from "./eta-seen.ts"
+import { formatEtaRevision, type QuestEtaWithWatch } from "./eta-time.ts"
 import { Button, useSlowClock } from "./game/kit.tsx"
 import { LimitModels } from "./model-places.tsx"
 import { Icon, over, span, useNow } from "./ui.tsx"
@@ -39,18 +40,19 @@ function StepMark({ step, state, first }: { step: QuestStep["step"]; state: Ques
   </span>
 }
 
-/** Honest time estimate from status.ts eta(): whole quest first, step below, longer reason with sign + colour. Never aria-live. */
+/** Honest time estimate from status.ts eta(): whole quest first, step below, revision and longer reason with sign + colour. Never aria-live. */
 export const EtaLine = memo(function EtaLine({
   eta: est,
   large,
   id,
 }: {
-  eta?: QuestEta
+  eta?: QuestEtaWithWatch
   large?: boolean
   id?: string
 }) {
   if (!est) return null
   const seenRef = etaSeenRef(est.presentation?.quest, "full", est.text)
+  const revision = formatEtaRevision(est.revision, est.longer)
   return <div
     id={id}
     className="eta-line"
@@ -60,6 +62,10 @@ export const EtaLine = memo(function EtaLine({
   >
     <p className="eta-line-main" ref={seenRef}>{est.text}</p>
     {est.stepText && <p className="eta-line-step">{est.stepText}</p>}
+    {revision && <p
+      className="eta-line-revision"
+      data-delta={revision.deltaMinutes === 0 ? "0" : revision.deltaMinutes > 0 ? "up" : "down"}
+    >{revision.text}</p>}
     {est.longer && <p className="eta-line-longer">
       <span className="eta-line-mark" aria-hidden="true">!</span>
       <span>{est.longer}</span>
@@ -72,7 +78,11 @@ export const EtaLine = memo(function EtaLine({
   && a.eta?.text === b.eta?.text
   && a.eta?.presentation?.quest === b.eta?.presentation?.quest
   && a.eta?.stepText === b.eta?.stepText
-  && a.eta?.longer === b.eta?.longer,
+  && a.eta?.longer === b.eta?.longer
+  && a.eta?.blockerN === b.eta?.blockerN
+  && a.eta?.revision?.fromAt === b.eta?.revision?.fromAt
+  && a.eta?.revision?.toAt === b.eta?.revision?.toAt
+  && a.eta?.revision?.reason === b.eta?.revision?.reason,
 )
 
 function StepLineBody({

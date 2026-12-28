@@ -1,3 +1,4 @@
+import { adminDevice } from "../admin/origin.ts"
 import { projectRole } from "../access.ts"
 import { allow } from "../allow.ts"
 import { live, sessionAccount, type Me } from "../auth.ts"
@@ -14,13 +15,15 @@ import { settingSource } from "./settings.generated.ts"
 import type { Context, Entry } from "./types.ts"
 
 type Scope = { project?: string; quest?: string; audience: Context["audience"] }
-type Binding = Scope & { me: Me }
+type Binding = Scope & { me: Me; socket?: object; device?: string; checkTurn?: () => void }
 const registered = new Set(registry)
 const bindings = new WeakMap<Context, Binding>()
 const valid = (s: unknown): s is string => typeof s === "string" && !!s && s.length <= 160 && !/[\s\x00-\x1f]/.test(s)
 function deny(): never { throw Error("Control unavailable.") }
 
-function resolve({ me, project, quest, audience }: Binding) {
+function resolve({ me, project, quest, audience, socket, device, checkTurn }: Binding) {
+  checkTurn?.()
+  if (socket && (!device || device !== adminDevice(socket, me))) deny()
   if (!me || me.trying || !valid(me.session) || !valid(me.id) || !["private", "shared"].includes(audience)) deny()
   const actor = live(me.session)
   if (!actor || actor.trying || actor.id !== me.id || actor.owner !== me.owner) deny()
@@ -42,7 +45,7 @@ function resolve({ me, project, quest, audience }: Binding) {
     p: { projectOwner: audience === "private" && role === "owner" },
     live: { get speech() { return speech() }, get project() { return owner ? all("project") : [] } },
   }
-  return { actor, owner, view, settings, p, q, audience }
+  return { actor, owner, view, settings, p, q, audience, socket, device, checkTurn }
 }
 type Access = ReturnType<typeof resolve>
 
@@ -102,11 +105,11 @@ function snapshot(a: Access): Context {
   }
   // Search and explanation need no metrics. Materialize this turn's immutable
   // evidence only on first use by an authorized adapter.
-  const base = structuredClone({ me: { ...actor, owner }, project, quest, audience, now: Date.now() })
+  const base = structuredClone({ me: { ...actor, owner }, project, quest, audience, ...(a.device && { device: a.device }), now: Date.now() })
   let data: Context["snapshot"] | undefined
   const result: Context = { ...base, get snapshot() {
     if (!data) {
-      const fresh = resolve({ me: actor, project: p?.id, quest: q?.id, audience })
+      const fresh = resolve({ me: actor, project: p?.id, quest: q?.id, audience, socket: a.socket, device: a.device, checkTurn: a.checkTurn })
       data = freeze(structuredClone(evidence(fresh)))
     }
     return data
@@ -127,8 +130,8 @@ function freeze<T>(value: T): T {
 }
 
 /** Only the authenticated server turn supplies these arguments. Never accept a serialized Context. */
-export function context(me: Me, { project, quest, audience }: Scope): Context {
-  const binding = { me: { ...me }, project, quest, audience }
+export function context(me: Me, { project, quest, audience }: Scope, socket?: object, checkTurn?: () => void): Context {
+  const binding = { me: { ...me }, project, quest, audience, socket, checkTurn, device: socket && adminDevice(socket, me) }
   const result = freeze(snapshot(resolve(binding)))
   bindings.set(result, { ...binding, project: result.project?.id })
   return result
@@ -195,6 +198,7 @@ function permits(a: Access, e: Entry, target: string | undefined, change: boolea
     if (right.of === "quest") {
       if (!q || s.name === "quest" && !e.sources.some(x => x.kind === "move")) return false
       if (e.id === "order.quest.retryPreview") allow(actor, s.name, { id: q.id, what: "again" })
+      else if (s.name === "quest.watch") allow(actor, s.name, { id: q.id })
       else if (s.name !== "quest") allow(actor, s.name, { quest: q.id })
     } else if (right.of === "project") {
       const field = s.field ? { [s.field]: true } : {}
@@ -229,4 +233,12 @@ export function reader(c: Context) {
       return result
     },
   }
+}
+
+/** Server-only identity, never taken from a device message or from snapshot data. */
+export function preferenceOrigin(c: Context) {
+  const a = current(c)
+  if (a.audience !== "private" || !a.p || a.p.archived || !c.device ||
+    !("socket" in a) || !a.socket || typeof a.socket !== "object") deny()
+  return { socket: a.socket, turn: a.actor.owner ? a.p.god : a.p.memberGod, project: a.p.id, revision: a.p.peopleRev }
 }

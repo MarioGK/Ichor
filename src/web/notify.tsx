@@ -361,16 +361,33 @@ export async function toggle(want: boolean, owner: boolean) {
   }
 }
 
-export async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean): Promise<Answer> {
+type ExpectedPush = { user: string; expires: number; revision: string }
+
+/** Read the existing subscription without repairing it, subscribing or asking for permission. */
+export async function existingPush(user: string) {
+  if (!state.on || state.busy || !state.endpoint || currentPerm() !== "granted") return
+  const endpoint = state.endpoint
+  const reg = await bounded(navigator.serviceWorker.getRegistration())
+  if (!reg || (await bounded(reg.pushManager.getSubscription()))?.endpoint !== endpoint) return
+  const res = await postJson("/push/status", { endpoint, readOnly: true, user })
+  if (!res.ok) return
+  const data = await res.json() as { subscribed: boolean; prefs?: PushPrefs }
+  if (!data.subscribed || !data.prefs || state.endpoint !== endpoint || !state.on || state.busy ||
+    currentPerm() !== "granted" || JSON.stringify(state.prefs) !== JSON.stringify(state.savedPrefs)) return
+  return data.prefs
+}
+
+export async function updatePrefs(patch: Partial<PushPrefs>, owner: boolean, expected?: ExpectedPush): Promise<Answer> {
   if (!state.on || !state.endpoint) return { ok: false, why: "Notifications are off on this device." }
   const endpoint = state.endpoint
   const seq = ++saveSeq
   set({ prefs: { ...state.prefs, ...patch }, error: "" })
   try {
-    const res = await postJson("/push/prefs", { endpoint, prefs: patch, tz: timeZone() })
+    const res = await postJson("/push/prefs", { endpoint, prefs: patch, ...(expected ? { expected } : { tz: timeZone() }) })
     if (!res.ok) {
       const msg = await readError(res, "Could not save that change.")
-      if (seq === saveSeq) await restoreSaved(endpoint, "", owner)
+      if (seq === saveSeq && expected) set({ prefs: state.savedPrefs })
+      else if (seq === saveSeq) await restoreSaved(endpoint, "", owner)
       return { ok: false, why: msg }
     }
     const data = await res.json() as { prefs?: Partial<PushPrefs> }

@@ -100,6 +100,10 @@ function simulate(authority: Context, proposal: Change[]) {
     const entry = registry.find(e => e.id === change.id)
     return entry && authorized(authority, entry, change.target, "preview") ? entry : undefined
   })
+  // Quest revisions belong to the authenticated context, outside its public
+  // projection. A structured clone loses that binding and fails the stage check.
+  const inputFor = (entry: Entry, draft: Context) =>
+    entry.scope === "device" || entry.adapter.intent.kind === "move" ? authority : draft
   const base = allowed.some(Boolean) ? freeze(structuredClone(authority)) : authority
   let context = base
   const steps: Step[] = [], items: Item[] = []
@@ -136,7 +140,7 @@ function simulate(authority: Context, proposal: Change[]) {
       continue
     }
     try {
-      const draft = entry.scope === "device" ? authority : context
+      const draft = inputFor(entry, context)
       const valid = adapter.validate(draft, change)
       if (!valid.ok) { block(change, valid.reason); continue }
       const result = adapter.simulate(draft, change)
@@ -158,10 +162,10 @@ function simulate(authority: Context, proposal: Change[]) {
   for (const { entry, change, result } of steps) {
     try {
       const { adapter } = entry
-      const draft = entry.scope === "device" ? authority : context
+      const draft = inputFor(entry, context)
       const valid = adapter.validate(draft, change)
       if (!valid.ok) { block(change, valid.reason); continue }
-      const before = adapter.inspect(entry.scope === "device" ? authority : base, change.target)
+      const before = adapter.inspect(inputFor(entry, base), change.target)
       const combined = adapter.simulate(draft, change)
       if (combined.conflicts.length) { block(change, combined.conflicts.join(" ")); continue }
       const after = adapter.intent.kind === "workspace" || adapter.intent.kind === "fleet"

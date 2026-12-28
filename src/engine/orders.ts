@@ -449,7 +449,10 @@ export function act(quest: Quest, what: "go" | "push" | "stop" | "pause" | "resu
     const tasks = tasksOf(q)
     const resuming = isActiveState({ state: target, replanned: !!q.replanned })
       && (q.began !== undefined || hasBegun(q, tasks)) && !hasLiveAgent(q, tasks)
-    const resumed = set({ state: target, resuming: resuming || undefined, before: undefined, stepFails: undefined, why: undefined }, ...closeWait(q), { what: "resumed", decision }, ...nextStep)
+    // A legacy quest can lack a clock. Initialize it in the resume write so
+    // keepHour's first wake cannot supersede the decision during readback.
+    const resumed = set({ state: target, clock: q.clock ?? { from: Date.now() },
+      resuming: resuming || undefined, before: undefined, stepFails: undefined, why: undefined }, ...closeWait(q), { what: "resumed", decision }, ...nextStep)
     tickQuest(resumed)
     wakeQuest(resumed.id)
     if (resumed.state === "working") {
