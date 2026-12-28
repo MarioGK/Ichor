@@ -64,6 +64,7 @@ import * as shared from "./shared.ts"
 import { hearing } from "./hear.ts"
 import { hearGods, listenToGods } from "./saying.ts"
 import { watchDeadlineAlerts } from "./deadline-alerts.ts"
+import { reconcileQuestSnoozes } from "./inbox-snooze-store.ts"
 import { agentsFit, restoreLoads, running, watchServers } from "./servers.ts"
 import { shopList } from "./shop.ts"
 import * as skills from "./skills.ts"
@@ -728,6 +729,7 @@ try {
 if (!automationPaused) restoreLoads()
 agents.onStart()
 checkOwner()
+reconcileQuestSnoozes()
 reconcileWatches()
 if (!automationPaused) {
   if (!process.env.ICHOR_EMPTY) defaultAngelModels()

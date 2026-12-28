@@ -20,6 +20,8 @@ import {
   type WhenDraft,
 } from "./habits.tsx"
 import { change, order, useLiveSlice } from "./live.ts"
+import { Unfinished, useUnfinished } from "./settings/unfinished.tsx"
+import { scheduleWorkspace, settingsReturn } from "./settings/origin.ts"
 import { RoutineCreateDialog } from "./routine-create.tsx"
 import {
   CareRunModelDetails,
@@ -97,6 +99,12 @@ function ownCountLine(own?: ScheduleOwn): string {
 }
 
 export function SchedulesPage() {
+  const project = scheduleWorkspace()
+  const scope = (project || settingsReturn("schedules")) ? JSON.stringify(["schedules", project]) : undefined
+  return <Unfinished scope={scope}><Schedules project={project} /></Unfinished>
+}
+
+function Schedules({ project: launch }: { project?: string }) {
   const live = useLiveSlice(s => ({
     state: s.state,
     project: s.project,
@@ -107,6 +115,7 @@ export function SchedulesPage() {
     routine: s.routine,
     quest: s.quest,
   }))
+  const back = settingsReturn("schedules")
   const connected = live.state === "open"
   const zones = useMemo(allZones, [])
 
@@ -169,7 +178,7 @@ export function SchedulesPage() {
     return map
   }, [habitGroups])
 
-  const [filter, setFilter] = useState("all")
+  const [filter, setFilter] = useUnfinished("filter", "all")
   const [creating, setCreating] = useState(false)
   const cards = useMemo(() => BUILTINS.map(meta => {
     const schedule = scheduleById.get(meta.id) ?? {
@@ -192,7 +201,7 @@ export function SchedulesPage() {
   const attentionCount = cards.filter(c => c.attention).length + live.habit.filter(habitAttention).length
   const pausedCount = cards.filter(c => !c.schedule.on).length
     + live.habit.filter(h => !h.on || projectById.get(h.project)?.archived).length
-  const [editingHabit, setEditingHabit] = useState<string | null>(null)
+  const [editingHabit, setEditingHabit] = useUnfinished<string | null>("habit", null)
 
   return (
     <div className="sched-page" data-page-root="schedules">
@@ -202,8 +211,8 @@ export function SchedulesPage() {
 
       <header className="sched-head">
         <div className="sched-head-left">
-          <Button kind="quiet" size="sm" className="sched-back" aria-label="Back to the menu"
-            icon={<Icon name="back" />} onClick={() => go("menu")}>Back</Button>
+          <Button kind="quiet" size="sm" className="sched-back" aria-label={back ? "Back to Settings" : "Back to the menu"}
+            icon={<Icon name="back" />} onClick={() => go(settingsReturn("schedules") ?? "menu")}>Back</Button>
           <h1 className="sched-head-title">Schedules</h1>
         </div>
         {activeProjects.length > 0 && <Button kind="main" size="sm" className="sched-create"
@@ -317,7 +326,7 @@ export function SchedulesPage() {
           {!activeProjects.length && <p className="dim">Add a workspace first to create your own routines.</p>}
         </section>
       </div>
-      <RoutineCreateDialog open={creating} close={() => setCreating(false)} projects={activeProjects}
+      <RoutineCreateDialog project={launch} open={creating} close={() => setCreating(false)} projects={activeProjects}
         counts={habitCounts} connected={connected} />
     </div>
   )
@@ -355,13 +364,13 @@ function ScheduleCard({
   connected: boolean
   hidden: boolean
 }) {
-  const [pending, setPending] = useState<"run" | "save" | "toggle" | null>(null)
+  const [pending, setPending] = useUnfinished<"run" | "save" | "toggle" | null>(`pending:${meta.id}`, null)
   const sending = useRef(false)
-  const [feedback, setFeedback] = useState<{ text: string; error?: boolean; offline?: boolean }>()
-  const [editing, setEditing] = useState(false)
+  const [feedback, setFeedback] = useUnfinished<{ text: string; error?: boolean; offline?: boolean } | undefined>(`feedback:${meta.id}`, undefined)
+  const [editing, setEditing] = useUnfinished(`editing:${meta.id}`, false)
   const [visibleRuns, setVisibleRuns] = useState(THREAD_PAGE_INITIAL)
-  const [draft, setDraft] = useState<WhenDraft>(() => draftFromWhen(schedule.when, schedule.tz))
-  const [modelDraft, setModelDraft] = useState<RoutineModelDraft>(UNCHANGED_MODEL_DRAFT)
+  const [draft, setDraft] = useUnfinished<WhenDraft>(`time:${meta.id}`, () => draftFromWhen(schedule.when, schedule.tz))
+  const [modelDraft, setModelDraft] = useUnfinished<RoutineModelDraft>(`model:${meta.id}`, UNCHANGED_MODEL_DRAFT)
 
   const { running, recovering, failed, workspaceWait, retryAt, retryReason, lastAt, summary, threadHistory } = status
 

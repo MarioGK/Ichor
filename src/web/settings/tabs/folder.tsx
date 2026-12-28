@@ -1,7 +1,7 @@
 import { change, useLiveSlice, type State } from "../../live.ts"
 import { settingsWorkspace } from "./../origin.ts"
 import { Section, Text } from "../row.tsx"
-import { items, type Tab } from "../tab.ts"
+import { items, type Tab, type TabMark } from "../tab.ts"
 
 const S = items({
   home: { name: "Shared repository", what: "Optional Git address for shared instructions, skills and plans.", help: "Clear the address to disconnect the shared library. Each God keeps its local files and history.", words: "git home skills plans instructions address local files shared library" },
@@ -16,6 +16,13 @@ function folderSummary(live: Pick<State, "settings" | "home">): string {
   if (!hasHome) return pending > 0 ? `Local Git · ${pending} waiting` : "Local Git"
   if (offline) return pending > 0 ? `Local · Shared offline · ${pending} waiting` : "Local · Shared offline"
   return pending > 0 ? `Local · shared · ${pending} waiting` : "Local + shared"
+}
+
+function folderMark(live: Pick<State, "home">): TabMark | undefined {
+  if (live.home?.state === "offline") return { text: "Offline", tone: "bad", label: "Shared repository offline" }
+  const pending = live.home?.pending ?? 0
+  if (pending > 0) return { text: String(pending), tone: "you", label: waitingLabel(pending) }
+  return undefined
 }
 
 function View() {
@@ -46,4 +53,4 @@ function View() {
     </Section>
   </>
 }
-export const folder: Tab = { id: "folder", place: "ichor", name: "God’s folder", what: "Browse, edit and review each God’s files.", icon: "store", who: "owner", items: S, now: ({ live }) => folderSummary(live), View }
+export const folder: Tab = { id: "folder", place: "ichor", name: "God’s folder", what: "Browse, edit and review each God’s files.", icon: "store", who: "owner", items: S, now: ({ live }) => folderSummary(live), mark: ({ live }) => folderMark(live), View }

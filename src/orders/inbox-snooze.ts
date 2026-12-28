@@ -1,4 +1,4 @@
-import { literal, nullable, strictObject } from "valibot"
+import { literal, nullable, strictObject, union } from "valibot"
 import { parse, vId, vInt, vText } from "../asked.ts"
 import { setSnooze } from "../inbox-snooze-store.ts"
 import type { Orders } from "../orders.ts"
@@ -8,7 +8,10 @@ const request = strictObject({
   project: vId,
   key: vText(256),
   at: epoch,
-  trigger: nullable(strictObject({ kind: literal("time"), until: epoch })),
+  trigger: nullable(union([
+    strictObject({ kind: literal("time"), until: epoch }),
+    strictObject({ kind: literal("quest"), questId: vId }),
+  ], "That reminder is not valid.")),
 })
 
 export const orders = {

@@ -7,10 +7,11 @@ import { hasInbox, inboxNeeds } from "../decisions.ts"
  * - Entries stay calmly on the dark ground (no gold plates on rows).
  * - Gold is ONLY the small waiting count badge.
  * - Footer: Servers, Quota, Settings.
- * - The owner has Inbox in the fourth phone slot. Model rules are in Settings.
+ * - The owner has Inbox in the fourth phone slot and Agents in the fifth. Model rules,
+ *   Skills, Schedules and God’s folder live in Settings, not as menu shortcuts.
  *   Servers, Quota, Settings, and Search live in the menu without duplicating the bottom bar.
  */
-import { useCallback, useEffect, useMemo, useState, useTransition } from "react"
+import { useCallback, useEffect, useState, useTransition } from "react"
 import { godAt } from "../device.ts"
 import { menuPlainSnippet } from "./menu-snippet.ts"
 import { spaceLine } from "../../status.ts"
@@ -23,7 +24,6 @@ import { agentsLabel, formatCountLine, liveCounts, needsLabel } from "../counts.
 import { feel } from "../effects/feel.ts"
 import { useAllTasks, useLiveSlice, type State } from "../live.ts"
 import { projectSummary, useRailOrder } from "../order.ts"
-import { scheduleStatus } from "../schedule-status.ts"
 import { go, Icon, short, WorkspaceLogo, type Route } from "../ui.tsx"
 import { Tag } from "./kit.tsx"
 import { multiRepoCountLabel, repoSummaryTip } from "./repo-ui.ts"
@@ -78,7 +78,7 @@ export type MenuProps = {
   onGo?: (to: string) => void
 }
 
-type MenuLiveState = Pick<State, "me" | "state" | "project" | "quest" | "message" | "user" | "leader" | "routine" | "settings" | "server" | "schedule" | "skillsWaiting" | "version">
+type MenuLiveState = Pick<State, "me" | "state" | "project" | "quest" | "message" | "user" | "leader" | "routine" | "settings" | "server" | "version">
 type BarLiveState = Pick<State, "me" | "project" | "quest" | "message" | "user" | "leader" | "routine" | "settings">
 
 export function Menu(props: MenuProps) {
@@ -95,8 +95,7 @@ function MenuConnected(props: MenuProps) {
   const live = useLiveSlice(s => ({
     me: s.me, state: s.state, project: s.project, quest: s.quest, message: s.message,
     user: s.user, leader: s.leader, routine: s.routine, settings: s.settings,
-    server: s.server, schedule: s.schedule, skillsWaiting: s.skillsWaiting,
-    version: s.version,
+    server: s.server, version: s.version,
   }))
   const tasksStore = useAllTasks()
   return <MenuView {...props} live={live} tasks={props.tasks ?? tasksStore} />
@@ -128,16 +127,6 @@ function MenuView({
 
   const awayServers = live.server.filter(s => s.on && s.load && !s.load.online && !s.rented).length
   const awakeServers = live.server.filter(s => s.on && s.load?.online).length
-  const scheduleMark = useMemo(() => {
-    if (!owner) return undefined
-    const statuses = (["memory", "learn", "threads"] as const).map(id =>
-      scheduleStatus(id, live.schedule.find(s => s.id === id), live.routine, live.project),
-    )
-    if (statuses.some(s => s.failed)) return { tone: "bad", text: "Failed" }
-    if (statuses.some(s => s.retryAt !== undefined)) return { tone: "quiet", text: "Waiting" }
-    if (statuses.some(s => s.workspaceWait)) return { tone: "you", text: "Waiting" }
-    return undefined
-  }, [owner, live.schedule, live.routine, live.project])
 
   const isWorldPage = route.at === "home" && !current
 
@@ -324,46 +313,6 @@ function MenuView({
                       ? `${awakeServers} awake`
                       : ""}
             </span>
-          </button>
-        )}
-
-        {owner && (
-          <button
-            type="button"
-            className="mn-foot-btn" data-nav="skills"
-            aria-current={route.at === "skills" ? "page" : undefined}
-            onClick={() => {
-              feel("switch")
-              nav("skills")
-            }}
-          >
-            <Icon name="repo" size={17} />
-            <span>Skills</span>
-            {(live.skillsWaiting ?? 0) > 0 && (
-              <span className="mn-badge mn-foot-badge" data-tone="you" aria-label={`${live.skillsWaiting} waiting`}>
-                {live.skillsWaiting}
-              </span>
-            )}
-          </button>
-        )}
-
-        {owner && (
-          <button
-            type="button"
-            className="mn-foot-btn" data-nav="schedules"
-            aria-current={route.at === "schedules" ? "page" : undefined}
-            onClick={() => {
-              feel("switch")
-              nav("schedules")
-            }}
-          >
-            <Icon name="schedule" size={17} />
-            <span>Schedules</span>
-            {scheduleMark && (
-              <span className="mn-foot-meta" data-tone={scheduleMark.tone} data-mark="">
-                {scheduleMark.text}
-              </span>
-            )}
           </button>
         )}
 

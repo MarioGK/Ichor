@@ -3,12 +3,14 @@ import type { InboxSnooze } from "../../inbox-snooze.ts"
 import type { Need } from "../../needs.ts"
 import { change, type Answer } from "../live.ts"
 
+export type SnoozeValue = number | null | { kind: "quest"; questId: string }
+
 type Desired = {
   person: string
   project: string
   key: string
   at: number
-  until: number | null
+  trigger: InboxSnooze["trigger"] | null
 }
 type Request = Desired & { acked: boolean; cancelWait?: () => void }
 type Snapshot = { pending: boolean; error?: string }
@@ -30,9 +32,12 @@ function waitForLive(expire: () => void) {
 function matches(records: readonly InboxSnooze[] | undefined, target: Desired): boolean {
   const sameTarget = (r: InboxSnooze) =>
     r.project === target.project && r.key === target.key && r.at === target.at
-  if (target.until === null) return !records?.some(sameTarget)
+  const { trigger } = target
+  if (trigger === null) return !records?.some(sameTarget)
   return !!records?.some(r => sameTarget(r) &&
-    (r.trigger.kind === "time" ? r.trigger.until === target.until : false))
+    (trigger.kind === "time"
+      ? r.trigger.kind === "time" && r.trigger.until === trigger.until
+      : r.trigger.kind === "quest" && r.trigger.questId === trigger.questId))
 }
 
 function refusal(answer: Extract<Answer, { ok: false }>): string {
@@ -96,7 +101,7 @@ export function inboxSnoozeSave(
         project: request.project,
         key: request.key,
         at: request.at,
-        trigger: request.until === null ? null : { kind: "time", until: request.until },
+        trigger: request.trigger,
       })
       if (disposed || active !== request || person !== request.person) return
       stopWait(request)
@@ -111,7 +116,7 @@ export function inboxSnoozeSave(
     }
   }
 
-  function save(need: Need, until: number | null) {
+  function save(need: Need, value: SnoozeValue) {
     if (disposed || active) return
     error = undefined
     last = undefined
@@ -123,12 +128,20 @@ export function inboxSnoozeSave(
       error = UNAVAILABLE
       return publish()
     }
-    if (until !== null && (!Number.isInteger(until) || until <= now() || until > MAX_EPOCH)) {
+    if (typeof value === "number" && (!Number.isInteger(value) || value <= now() || value > MAX_EPOCH)) {
       error = FUTURE
       return publish()
     }
+    if (value !== null && typeof value !== "number" &&
+      (value?.kind !== "quest" || typeof value.questId !== "string" || !value.questId.trim())) {
+      error = "Choose a linked quest."
+      return publish()
+    }
     const desired: Desired = {
-      person, project: need.project, key: need.key, at: need.at, until,
+      person, project: need.project, key: need.key, at: need.at,
+      trigger: value === null ? null : typeof value === "number"
+        ? { kind: "time", until: value }
+        : { kind: "quest", questId: value.questId },
     }
     last = desired
     if (matches(records, desired)) return publish()
@@ -198,7 +211,7 @@ export function inboxSnoozeSave(
 // Mount one instance per question control, outside the list renderer.
 export function useInboxSnoozeSave(
   person: string | undefined, records: readonly InboxSnooze[] | undefined, connected: boolean,
-): Snapshot & { save: (need: Need, until: number | null) => void } {
+): Snapshot & { save: (need: Need, value: SnoozeValue) => void } {
   const [, redraw] = useReducer(n => n + 1, 0)
   const [controller] = useState(() => inboxSnoozeSave(person, records, connected, redraw))
   useLayoutEffect(() => controller.sync(person, records, connected), [controller, person, records, connected])

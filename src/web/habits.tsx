@@ -17,6 +17,7 @@ import {
   useRoutineCatalog,
   type RoutineModelDraft,
 } from "./routine-model.tsx"
+import { useUnfinished } from "./settings/unfinished.tsx"
 import css from "./habits.css" with { type: "text" }
 
 export const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
@@ -404,28 +405,33 @@ export function HabitForm({
 }) {
   const defaultTz = useMemo(browserZone, [])
   const routineCatalog = useRoutineCatalog()
-  const [saving, setSaving] = useState(false)
-  const [failure, setFailure] = useState<{ why: string; offline?: boolean }>()
+  const key = initial ? JSON.stringify([initial.project, initial.id]) : "new"
+  const [saving, setSaving] = useUnfinished(`saving:${key}`, false)
+  const [failure, setFailure] = useUnfinished<{ why: string; offline?: boolean } | undefined>(`failure:${key}`, undefined)
   const sending = useRef(false)
-  const [selectedProject, setSelectedProject] = useState(initial?.project ?? project ?? projects?.[0]?.id ?? "")
-  const [sentence, setSentence] = useState("")
-  const [wish, setWish] = useState(initial?.text ?? "")
-  const [wishEdited, setWishEdited] = useState(!!initial)
-  const [draft, setDraft] = useState<WhenDraft>(() => draftFromWhen(initial?.when, initial?.tz ?? defaultTz))
-  const [modelDraft, setModelDraft] = useState<RoutineModelDraft>(UNCHANGED_MODEL_DRAFT)
+  const [selectedProject, setSelectedProject] = useUnfinished(`workspace:${key}`, initial?.project ?? project ?? projects?.[0]?.id ?? "")
+  const start = useMemo(() => ({
+    sentence: "",
+    wish: initial?.text ?? "",
+    wishEdited: !!initial,
+    draft: draftFromWhen(initial?.when, initial?.tz ?? defaultTz),
+    modelDraft: UNCHANGED_MODEL_DRAFT as RoutineModelDraft,
+  }), [initial, defaultTz])
+  const [edits, setEdits] = useUnfinished<typeof start | undefined>(`editing:habit:${key}`, undefined)
+  const { sentence, wish, wishEdited, draft, modelDraft } = edits ?? start
+  const edit = (patch: Partial<typeof start>) => setEdits(prev => ({ ...(prev ?? start), ...patch }))
 
-  const targetProject = initial?.project ?? (projects ? (projects.some(p => p.id === selectedProject) ? selectedProject : projects[0]?.id ?? "") : (project ?? ""))
+  const available = projects?.some(p => p.id === selectedProject && !p.archived)
+  const targetProject = initial?.project ?? (projects ? available ? selectedProject : "" : project ?? "")
   const atLimit = !initial && !!targetProject && (countsByProject?.get(targetProject) ?? 0) >= MAX_HABITS
 
   const onSentence = (val: string) => {
-    setSentence(val)
     const parsed = readWhen(val)
-    if (parsed) {
-      setDraft(prev => ({ ...draftFromWhen(parsed.when, prev.tz) }))
-      if (!wishEdited && parsed.rest) setWish(parsed.rest)
-    } else if (!wishEdited && !initial) {
-      setWish(val.trim())
-    }
+    edit({
+      sentence: val,
+      draft: parsed ? draftFromWhen(parsed.when, draft.tz) : draft,
+      wish: wishEdited ? wish : parsed ? parsed.rest || wish : val.trim(),
+    })
   }
 
   const { when, error } = evaluateDraft(draft)
@@ -433,7 +439,7 @@ export function HabitForm({
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (sending.current || !connected || error || !wishText || !targetProject || atLimit) return
+    if (saving || sending.current || !connected || error || !wishText || !targetProject || atLimit) return
     if (looksSecret(wishText)) {
       setFailure({ why: "Use Settings for credentials. Remove them from the routine before saving." })
       return
@@ -461,13 +467,7 @@ export function HabitForm({
         return
       }
       pushToast(initial ? "Routine saved." : "Routine added.", { tone: "done" })
-      if (!initial) {
-        setSentence("")
-        setWish("")
-        setWishEdited(false)
-        setDraft(draftFromWhen(undefined, defaultTz))
-        setModelDraft(UNCHANGED_MODEL_DRAFT)
-      }
+      setEdits(undefined)
       onDone?.()
     } finally {
       sending.current = false
@@ -486,6 +486,7 @@ export function HabitForm({
             onChange={e => setSelectedProject(e.target.value)}
             required
           >
+            {!targetProject && <option disabled value="">Workspace unavailable. Choose another</option>}
             {projects.map(p => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
@@ -506,7 +507,7 @@ export function HabitForm({
         Wish sent to the God
         <input
           value={wish}
-          onChange={e => { setWish(e.target.value); setWishEdited(true); setFailure(undefined) }}
+          onChange={e => { edit({ wish: e.target.value, wishEdited: true }); setFailure(undefined) }}
           placeholder="Tell me what is open"
           maxLength={2_000}
           disabled={saving}
@@ -516,13 +517,13 @@ export function HabitForm({
       <RoutineModelField
         saved={initial?.model}
         draft={modelDraft}
-        onChange={next => { setModelDraft(next); setFailure(undefined) }}
+        onChange={next => { edit({ modelDraft: next }); setFailure(undefined) }}
         label="Model for this routine"
         project={targetProject || undefined}
         disabled={saving}
         catalog={routineCatalog}
       />
-      <WhenFields draft={draft} onChange={setDraft} zoneListId={zoneListId} disabled={saving} />
+      <WhenFields draft={draft} onChange={draft => edit({ draft })} zoneListId={zoneListId} disabled={saving} />
       {atLimit && (
         <p className="why" role="alert">This workspace has reached the limit of {MAX_HABITS} routines.</p>
       )}
@@ -532,7 +533,7 @@ export function HabitForm({
         <Button kind="main" type="submit" className="go" disabled={saving || !connected || !!error || !wishText || !targetProject || atLimit}>
           {saving ? "Saving…" : initial ? "Save routine" : "Add routine"}
         </Button>
-        {initial && onDone && <Button kind="quiet" feelKind={false} type="button" className="quiet" disabled={saving} onClick={onDone}>Cancel</Button>}
+        {initial && onDone && <Button kind="quiet" feelKind={false} type="button" className="quiet" disabled={saving} onClick={() => { setEdits(undefined); setFailure(undefined); onDone() }}>Cancel</Button>}
       </div>
     </form>
   )

@@ -133,6 +133,7 @@ try {
   deny(sam, { ...q, trigger: null })
   assert.deepEqual(personalSnoozes(owner, account(owner)).inboxSnoozes, [q])
   sessions.del(owner.session)
+  assert.deepEqual(personalSnoozes(owner, account(owner)).inboxSnoozes, [])
   deny(owner, q)
   assert.deepEqual(devices.entries(), before[4])
   console.log("Stale, ambiguous, settled, archived, revoked and signed-out requests rejected without account changes")

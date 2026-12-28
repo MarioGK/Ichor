@@ -115,11 +115,16 @@ Demotion or removal immediately clears that project’s impact counts and lists,
 
 The global owner and project Owners can snooze an open [Inbox question](recovery.md#work-needs-a-person) from a quest or God chat only while they can answer it in that active project. The reminder is private to your account and syncs across your devices. Other people’s queues stay the same.
 
-At the chosen local time, the question returns once if it still needs your answer. **Return now** clears the reminder early. In either case the question stays unanswered, the same work stays blocked and no approval is granted. Snooze leaves answer permissions, personal settings and notification defaults unchanged.
+The [linked quest choices](../../src/inbox-snooze-targets.ts) include only unfinished quests you can see in the question’s workspace. Ichor checks recorded links and excludes unrelated or ambiguous matches, the question’s own quest, quests that depend on your answer and circular dependencies. The reminder uses the workspace and stable quest ID. A matching quest number in another workspace cannot trigger it.
 
-The [reminder order](../../src/orders/inbox-snooze.ts) checks current access and matches the project, question key and creation time when you set or clear a reminder. If someone answers elsewhere or you lose access, [private storage](../../src/inbox-snooze-store.ts) stops showing the reminder and rejects changes from a stale page. Reconnecting or restarting checks eligibility again.
+At the chosen local time or on verified delivery of the linked quest, the question returns once if it still needs your answer. **Return now** clears the reminder early. In either case the question stays unanswered, the same work stays blocked and no approval is granted. Snooze leaves answer permissions, personal settings and notification defaults unchanged.
 
-See the [authorization checks](../../deploy/tests/inbox-snooze-auth.ts), [privacy and reconnect checks](../../deploy/tests/inbox-snooze-store.ts) and [local time and expiry checks](../../deploy/tests/inbox-snooze-state.ts).
+The [reminder order](../../src/orders/inbox-snooze.ts) checks current access and matches the project, question key and creation time when you set or clear a reminder. [Private storage](../../src/inbox-snooze-store.ts) rechecks current permissions and rejects changes from a stale page. Reconnecting or restarting checks eligibility again.
+
+- If you lose access to the linked quest alone, the open question returns without revealing the quest’s details. The question also returns if the quest stops, disappears or is no longer linked.
+- If you lose access to the question or another authorized person answers it, the reminder disappears and cannot bring the question back.
+
+See the [linked quest and access checks](../../deploy/tests/inbox-snooze-quest-store.ts), [authorization checks](../../deploy/tests/inbox-snooze-auth.ts), [privacy and reconnect checks](../../deploy/tests/inbox-snooze-store.ts) and [local time and expiry checks](../../deploy/tests/inbox-snooze-state.ts).
 
 ### Visibility of conversation answers
 

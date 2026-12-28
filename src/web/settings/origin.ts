@@ -30,6 +30,7 @@ function current(): Origin | undefined {
 export function settingsEntry(previous: string, to: string, replace: boolean) {
   const state = replace ? { ...history.state } : {}
   delete state.ichorSettings
+  delete state.ichorVisit
   const live = liveSnapshot()
   if (!live.seen || !isOwner(live.me)) return state
 
@@ -59,12 +60,25 @@ export function settingsWorkspace(): string | undefined {
   return id && accessible(id) ? id : undefined
 }
 
+function launch(destination: Destination) {
+  const origin = current()
+  if (origin?.destination !== destination || typeof origin.back !== "string") return
+  const route = parseRoute(origin.back)
+  if (route.matched && settings(route) && (route.at !== "w" || route.id === origin.workspace)) return origin
+}
+
+/** A missing launch stays selected but cannot pass the form's active-project check. */
+export function scheduleWorkspace() {
+  const origin = launch("schedules")
+  if (!origin) return
+  return settingsWorkspace() ?? origin.workspace
+}
+
 /** Internal address for go(), including the original tab, search target and policy query. */
 export function settingsReturn(destination: Destination): string | undefined {
-  const origin = current()
-  if (origin?.destination !== destination || !origin.back || (origin.workspace && !accessible(origin.workspace))) return
-  const route = parseRoute(origin.back)
-  if (settings(route) && (route.at !== "w" || route.id === origin.workspace)) return origin.back
+  const origin = launch(destination)
+  if (origin?.workspace && !accessible(origin.workspace)) return
+  return origin?.back
 }
 
 /** null means the requested God is unavailable. Only undefined permits the bookmark default. */
