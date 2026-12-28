@@ -20,7 +20,7 @@ export function loadedGroups(jobs: number, round: number) {
 }
 
 export function browserEvidence(name: string, code: number, stdout: string, stderr: string, baseline = false) {
-  const output = stdout + "\n" + stderr
+  const output = stdout + "\n" + stderr.replace(/^\s*\d+ \|.*$/gm, "")
   // Bun can quote nearby source (including the skip branch) in an exception.
   if (output.includes("The browser stopped before it was ready")) return "startup-early-exit"
   if (output.includes("The browser did not start in time")) return "startup-timeout"
@@ -33,6 +33,11 @@ export function browserEvidence(name: string, code: number, stdout: string, stde
     if (output.includes("The browser check gave no answer.")) return "worker-no-answer"
     if (output.includes("The browser connection closed.")) return "cdp-closed"
     if (/Browser (temp profile|process) left behind|Could not verify browser process cleanup/.test(output)) return "cleanup-failed"
+    if (output.includes("The app did not receive the read-only session.")) return "session-setup-failed"
+    if (output.includes("The session can send something.")) return "http-permission-failed"
+    if (output.includes("The session sees nothing.")) return "snapshot-failed"
+    if (output.includes("The session can change something.")) return "ws-permission-failed"
+    if (output.includes("The session goes on after its end.")) return "revocation-http-failed"
     if (output.includes("A page that lets nobody in must be a hard fault")) return "revocation-failed"
     if (output.includes("Today's page looks broken to it")) return "signed-in-failed"
     if (output.includes("retry should recover after 503")) return "recovery-failed"
@@ -53,6 +58,22 @@ export function browserEvidence(name: string, code: number, stdout: string, stde
     ? "browser-faults-recovery-and-cleanup" : "incomplete"
 }
 
+// The proof excerpt keeps FAIL lines even when later launches displace the
+// first failure. Include only a known test label and numeric source locations.
+export function failureLine(name: string, mode: string, evidence: string, stderr: string) {
+  if (![...required, ...peers].includes(name)) return
+  const lines = new Set<number>()
+  for (const frame of stderr.split("\n")) {
+    if (!/^\s*at /.test(frame)) continue
+    const suffix = frame.split("/" + name + ":")[1]
+    const line = suffix?.match(/^(\d{1,5}):\d+\)?$/)?.[1]
+    if (line) lines.add(Number(line))
+    if (lines.size === 3) break
+  }
+  const phase = mode.endsWith("loaded") ? "loaded" : mode.endsWith("isolated") ? "isolated" : "baseline"
+  return `FAIL ${name.slice("deploy/tests/".length, -3)} ${phase} evidence=${evidence} lines=${[...lines].join(",") || "unknown"}`
+}
+
 // Keep the suite process group, cwd and isolated environment. Only fixed labels leave the worker.
 async function observe(mode: string, name: string, cmd: string[]) {
   const probe = mode.startsWith("diagnostic-") ? prepare(mode, name, cmd) : undefined
@@ -63,7 +84,11 @@ async function observe(mode: string, name: string, cmd: string[]) {
   if (probe && evidence === "incomplete") evidence = browserEvidence(name, code, out, err, true)
   if (probe) probe.report(code, evidence)
   else console.log(`${name} first-attempt exit=${code} evidence=${evidence}`)
-  if (code || !(evidence.startsWith("browser-") || evidence === "peer")) process.exitCode = code || 1
+  if (code || !(evidence.startsWith("browser-") || evidence === "peer")) {
+    const failure = failureLine(name, mode, evidence, err)
+    if (failure && cmd[1]?.endsWith("/" + name)) console.log(failure)
+    process.exitCode = code || 1
+  }
 }
 
 // Resolve while the proof job's Playwright cache is visible. Only the browser

@@ -36,6 +36,16 @@ try {
     byAgent.run = async (_, __, env) => { env.TMPDIR = profiles; return undefined }
     await settledPrivate(2_000)
 
+    // The write acknowledgement is local. The app receives the session over
+    // the fake store's event stream. An authenticated non-upgrade gets 400.
+    let status = (await as("/live")).status
+    for (const delay of [50, 150, 400]) {
+      if (status !== 401) break
+      await Bun.sleep(delay)
+      status = (await as("/live")).status
+    }
+    need(status === 400, "The app did not receive the read-only session.")
+
     // It can look, and nothing else.
     need((await as("/quota/refresh", { method: "POST" })).status === 403 && (await as("/media?project=harbor&name=x.txt", { method: "POST", body: "x" })).status === 403, "The session can send something.")
     const told: any[] = []

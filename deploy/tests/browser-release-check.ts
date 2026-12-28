@@ -36,6 +36,11 @@ for (const env of [{ ICHOR_TEST: "1" }, { ICHOR_PROOF: "release" }]) {
 assert.equal(optionalBrowserMissing({ ok: false, why: "startup failure" }), false)
 
 const own = "deploy/tests/try-own.ts", trial = "deploy/tests/tryout.ts"
+const denied = "40 | need(false, 'The session can send something.')\nerror: The session goes on after its end."
+assert.equal(browserEvidence(own, 1, "", denied), "revocation-http-failed")
+assert.equal(failureLine(own, "diagnostic-loaded", "revocation-http-failed",
+  denied + "\n    at need (/private/deploy/tests/try-own.ts:9:12)\n    at /private/deploy/tests/try-own.ts:57:7"),
+  "FAIL try-own loaded evidence=revocation-http-failed lines=9,57")
 assert.equal(browserEvidence(trial, 1, "", "fine page failed to run: The browser took too long to answer."), "cdp-timeout")
 assert.equal(browserEvidence(own, 1, "", "Browser process left behind."), "cleanup-failed")
 const browser = "deploy/tests/proof-overview.ts", compiler = "deploy/tests/ichor-typecheck.ts"

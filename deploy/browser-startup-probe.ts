@@ -273,7 +273,9 @@ export function prepare(mode: string, name: string, cmd: string[]) {
     report(code: number, evidence: string) {
       const rows = hook ? observations(file) : []
       const label = ["browser-read-only-and-revocation", "browser-faults-recovery-and-cleanup", "unavailable",
-        "skipped", "incomplete", "peer", "startup-timeout", "startup-early-exit"].includes(evidence) ? evidence : "failed"
+        "skipped", "incomplete", "peer", "startup-timeout", "startup-early-exit", "cdp-timeout", "cdp-closed",
+        "worker-no-answer", "cleanup-failed", "signed-in-failed", "revocation-failed", "recovery-failed",
+        "session-setup-failed", "http-permission-failed", "snapshot-failed", "ws-permission-failed", "revocation-http-failed"].includes(evidence) ? evidence : "failed"
       const key = { test, mode: load, attempt: 1, exit: code, evidence: label }
       if (!rows.length) console.log(JSON.stringify({ ...key, observation: null }))
       rows.forEach((observation, i) => console.log(JSON.stringify({ ...key, launch: i + 1, observation })))
