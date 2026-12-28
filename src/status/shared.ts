@@ -113,7 +113,10 @@ export type QuestEta = {
   short?: string
   presentation?: EtaPresentation
   shortPresentation?: EtaPresentation
+  issuedAt?: number
   longer?: string
+  reasonAt?: number
+  reasonBound?: "middleMin" | "upperMin"
 }
 
 export type AgainWho = Who | "repair"
