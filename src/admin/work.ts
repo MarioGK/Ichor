@@ -6,12 +6,11 @@ import { defaultZone, parseWhen, setHabit } from "../habits.ts"
 import { setProject } from "../orders/project.ts"
 import { DEFAULT_WHEN, SCHEDULE_IDS, setSchedule } from "../schedules.ts"
 import { confirmWrite, documentRevision, get } from "../store.ts"
-import { parseOwnerWhen, setOwnerTodo } from "../todos.ts"
 import type { Habit, Schedule } from "../types.ts"
 import type { Writer } from "./contracts.ts"
 
 const care = "setting.god.routines.night"
-type Work = typeof care | "order.schedule" | "order.habit" | "order.todo"
+type Work = typeof care | "order.schedule" | "order.habit"
 function stale(): never { throw new Error("Review this control again in its private workspace.") }
 
 function access(c: Context, x: Change, id: Work, edit = false) {
@@ -35,17 +34,6 @@ function observe(c: Context, x: Change, id: Work) {
     evidence: ["Workspace care switch. Automatic runs also require enabled schedules."],
   }
   const selected = selection(x).id
-  if (id === "order.todo") {
-    const t = get("todo", selected)
-    if (!t || t.project !== p?.id || t.state !== "open") stale()
-    const link = t.when && ("after" in t.when ? t.when.after : "with" in t.when ? t.when.with : undefined)
-    const when = link && get("quest", link)?.project !== t.project ? "broken link" : structuredClone(t.when ?? null)
-    return {
-      resource: { kind: "todo" as const, id: t.id },
-      value: { changed: t.changed, when, due: !!t.due },
-      revision: sha(JSON.stringify([t, documentRevision("todo", t.id)])), evidence: ["Open item and saved reminder. No wake delivery is implied."],
-    }
-  }
   const sid = SCHEDULE_IDS.find(key => key === selected)
   const saved = id === "order.schedule" ? sid && get("schedule", sid) : get("habit", selected)
   if (id === "order.habit" && (!saved || !("project" in saved) || saved.project !== p?.id)) stale()
@@ -95,18 +83,10 @@ function work(id: Work): Writer {
           access(fresh, x, id, true)
         })
       } else {
-        const { id: key, when, on, tz, model, changed } = selection(x)
-        if (id === "order.todo") {
-          const t = get("todo", key)
-          if (!t || t.changed !== changed || t.state !== "open" || t.project !== live.project?.id) stale()
-          const next = when === null ? undefined : parseOwnerWhen(when, t.project, now)
-          if (same(t.when, next)) stale()
-          setOwnerTodo({ id: key, when }, Math.max(now, t.changed + 1))
-        } else {
-          if (same(value, requested(value as ReturnType<typeof timing>, selection(x)))) stale()
-          if (id === "order.habit") setHabit({ id: key, on, when, tz, model }, live.me.id, now)
-          else setSchedule({ id: key, on, when, tz, model }, now)
-        }
+        const { id: key, when, on, tz, model } = selection(x)
+        if (same(value, requested(value as ReturnType<typeof timing>, selection(x)))) stale()
+        if (id === "order.habit") setHabit({ id: key, on, when, tz, model }, live.me.id, now)
+        else setSchedule({ id: key, on, when, tz, model }, now)
       }
       const written = get(resource.kind, resource.id)
       await confirmWrite(resource.kind, resource.id)
@@ -116,23 +96,14 @@ function work(id: Work): Writer {
       if (x.id !== id || before.revision === after.revision || same(before.value, after.value)) return false
       if (id === care) return typeof x.value === "boolean" && after.value === x.value
       const patch = selection(x)
-      if (id === "order.todo") {
-        type Reminder = { changed: number; when: unknown; due: boolean }
-        const a = before.value as Reminder, b = after.value as Reminder
-        const when = patch.when
-        const expected = when && typeof when === "object" && "at" in when && typeof when.at === "number"
-          ? { at: Math.floor(when.at) } : when
-        return a.changed === patch.changed && b.changed > a.changed && !b.due &&
-          !same(a.when, expected) && same(b.when, expected)
-      }
       const a = before.value as ReturnType<typeof timing>
       return same(after.value, requested(a, patch))
     },
   }
 }
 
-// All four controls advertise manual recovery. Replaying an old time can
+// These controls advertise manual recovery. Replaying an old time can
 // dispatch a wish or close an active wake, so it is never an automatic inverse.
 export const workWriters: readonly Writer[] = [
-  work(care), work("order.schedule"), work("order.habit"), work("order.todo"),
+  work(care), work("order.schedule"), work("order.habit"),
 ]

@@ -73,7 +73,7 @@ await import("../../src/quests.ts")
 const { get, save, openStore, confirmWrite } = await import("../../src/store.ts")
 const { byAgent } = await import("../../src/servers.ts")
 const { taskStep } = await import("../../src/engine/part.ts")
-const { attemptKey, recoverWorker } = await import("../../src/engine/worker-start.ts")
+const { attemptKey, clearProbeBackoffs, recoverWorker } = await import("../../src/engine/worker-start.ts")
 const { lookupReceipt, originOf } = await import("../../src/engine/legacy-start.ts")
 const { hash } = await import("../../src/engine/kept.ts")
 const { findWorkerStart } = await import("../../src/t3.ts")
@@ -190,7 +190,7 @@ if (phase === "recover") {
   assert.equal(await findWorkerStart(s, p, x), undefined)
   assert.equal(git("ls-remote", "origin", "refs/heads/" + branch), "")
   const pending = (patch = {}, intent = x) => save("task", { ...task, workerStart: intent, ...patch } as KeptTask)
-  const probe = (t: KeptTask) => recoverWorker(p, q, t.workerStart!, t)
+  const probe = (t: KeptTask) => { clearProbeBackoffs(); return recoverWorker(p, q, t.workerStart!, t) }
   for (const patch of [{ phase: undefined }, { phase: "submit" as const }, { lookupReceipt: undefined },
     { lookupReceipt: "wrong" }, { origin: "wrong" }, { token: "" }, { base: "origin/main" }]) {
     const intent = { ...x, ...patch }

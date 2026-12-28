@@ -204,7 +204,7 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
   function track(q: Kept, add: boolean) {
     if (open(q)) for (const a of q.agents ?? []) if (a.ended) link(agents, a.server, q.id, add)
     if (!terminal(q) || q.cleaned) return
-    for (const l of q.cleanup?.left ?? []) if (l.kind !== "worktree" || !l.final)
+    for (const l of q.cleanup?.left ?? []) if (l.kind === "server")
       link(endedByWorker, l.server, q.id, add)
   }
   function returned(server: string) {
@@ -217,6 +217,7 @@ export function watchCleanup(quests: readonly Kept[], end: (q: Kept) => void) {
     for (const id of [...endedByWorker.get(server) ?? []]) {
       const q = get("quest", id)
       if (!q?.cleanup?.next || pending(q, server) || q.cleanup.tries > 3 || q.cleaned || !terminal(q) ||
+          !q.cleanup.left.some(l => l.kind === "server" && l.server === server) ||
           q.cleanup.left.some(item => item.kind === "thread" && item.server === server && item.repairTries === 3) ||
           get("project", q.project)?.archived || q.undo?.state === "taking" || q.undo?.state === "bringing") continue
       if (q.cleanup.next > Date.now()) save("quest", { ...q, cleanup: { ...q.cleanup, next: Date.now() } })

@@ -1318,9 +1318,9 @@ Ichor tidies the memory and improves the skills by itself.
 
 - **Where** `#w/{project}/todo` · workspace · global owner
 - **Choices** No fixed list
-- **Effect** Use the item ID and changed timestamp to choose a future time, wait for an open quest here or clear the reminder. Rescheduling can close an outstanding wake. Reopen completed items from To-do.
-- **Risk** consequential · **Reversibility** manual · **Policy eligible** no
-- **Sources** `order.todo`, `order.todo:id`, `order.todo:project`, `order.todo:text`, `order.todo:state`, `order.todo:when`, `order.todo:top`, `control.todo.when`, `control.priorities.todo`
+- **Effect** Review open requests and reminders. Ask the God in private chat to make changes.
+- **Risk** read · **Reversibility** none · **Policy eligible** no
+- **Sources** `order.todo`
 
 ## Manage standing policies
 
@@ -2584,24 +2584,6 @@ Internal steps serve Ichor itself. Protected steps stay in their original interf
 
 <a id="excluded-control.habit.tidyOnly"></a>
 **`control.habit.tidyOnly`** (protected-ui) — A cleanup restriction cannot be lifted by a routine edit.
-
-<a id="excluded-control.todo.add"></a>
-**`control.todo.add`** (protected-ui) — New private text can start an automatic pickup and must stay in the owner’s list.
-
-<a id="excluded-control.todo.edit"></a>
-**`control.todo.edit`** (protected-ui) — Renaming uses private text and duplicate checks that can reveal another item.
-
-<a id="excluded-control.todo.done"></a>
-**`control.todo.done`** (protected-ui) — Completing a private priority closes its active wake. Review the item first.
-
-<a id="excluded-control.todo.dropped"></a>
-**`control.todo.dropped`** (protected-ui) — Dropping an owner item closes pending follow-up. Review the item in To-do.
-
-<a id="excluded-control.todo.open"></a>
-**`control.todo.open`** (protected-ui) — Reopening can clear a fired time and requires private duplicate and capacity checks.
-
-<a id="excluded-control.todo.top"></a>
-**`control.todo.top`** (protected-ui) — Choose the intended private item in To-do before changing its position.
 
 <a id="excluded-order.look"></a>
 **`order.look`** (internal) — Viewing a chat advances the signed-in reader’s timestamp. A command cannot establish that they read it.

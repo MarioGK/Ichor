@@ -61,19 +61,24 @@ export function heard(r: Pick<Run, "server" | "thread">): Word | undefined {
   if (!alive(l) || !l.proven || !trusted(r.server) || !w.word) return
   if (w.word.state === "busy") return now - w.checked < CHECK_MS ? w.word : undefined
   // A question, a failure, or an end without an answer has more to it than what is heard.
-  return w.word.state === "done" && w.word.role === "assistant" && w.word.text ? w.word : undefined
+  return w.word.state === "done" && w.word.role === "assistant" && w.word.text && now - Math.max(w.checked, w.word.at) < CHECK_MS ? w.word : undefined
 }
 /** What was heard last, to be given to `compare` after a real look. */
 export const word = (r: Pick<Run, "server" | "thread">) => watches.get(r.server)?.get(r.thread)?.word
 
 /** Compares a real look with what was heard. When nothing changed meanwhile and both differ, hearing is wrong. */
-export function compare(r: Pick<Run, "server" | "thread">, before: Word | undefined, real: { state: string; text: string; runCount?: number }) {
+export function compare(r: Pick<Run, "server" | "thread">, before: Word | undefined, real: { state: string; text: string; runCount?: number; updatedAt?: string }) {
   const l = lines.get(r.server), w = watches.get(r.server)?.get(r.thread)
   if (!l || !w || !before || w.word !== before || real.state === "unknown") return
   w.checked = Date.now()
   if (before.state !== "busy" && before.state !== "done") return
   // A message that was just sent makes a finished thread busy for `look`, which is no difference.
   if (before.state === "done" && before.role !== "assistant") return
+  // A new turn can start between what was heard as done and the real look.
+  if (before.state === "done" && real.state === "busy") {
+    const updated = real.updatedAt ? Date.parse(real.updatedAt) : NaN
+    if (Number.isFinite(updated) && updated >= before.at - 5_000) return
+  }
   const same = before.state === real.state && (real.runCount ?? before.runs) === before.runs && (real.state !== "done" || real.text === before.text)
   if (same) { l.wrong = 0; l.proven = true; return }
   if (++l.wrong < 2) return
@@ -110,7 +115,9 @@ function say(server: string, why?: string) {
 }
 
 export function take(server: string, l: Line, text: string) {
-  const x = JSON.parse(text) as { provider?: unknown; hi?: string; no?: string; load?: Raw; id?: string; n?: number; state?: string; runs?: number; role?: string; text?: string; say?: string; from?: number }
+  let x: { provider?: unknown; hi?: string; no?: string; load?: Raw; id?: string; n?: number; state?: string; runs?: number; role?: string; text?: string; say?: string; from?: number }
+  try { x = JSON.parse(text) } catch { return }
+  if (!x || typeof x !== "object") return
   l.last = Date.now()
   if (x.hi !== undefined) {
     l.open = true

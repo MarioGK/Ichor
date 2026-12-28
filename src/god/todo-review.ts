@@ -1,6 +1,8 @@
 import { isOwnerNote } from "../decide.ts"
-import { get } from "../store.ts"
+import { all } from "../store.ts"
 import type { Project, RunTold } from "../types.ts"
+import { wantsReopen } from "../todo-progress.ts"
+import { doneTodos } from "../todowords.ts"
 import { isShared, privateNote, todoOrigin, type Note } from "./shared.ts"
 
 // The owner can capture a new commitment in shared chat without reading private entries into it.
@@ -21,44 +23,33 @@ export function previousScope(told: RunTold | undefined) {
 }
 
 const guidance = [
-  "Review the list against owner notes, your promises and quest changes.",
+  "Before replying, reconcile every open request against owner notes, promises and quest changes. Return todo for every change, including cleanup.",
   "Capture concrete unfinished or deferred actions even without a reminder request.",
   "Skip questions, suggestions, finished work and routine quest activity. Never copy a quest, repeat reminders or disclose private entries.",
-  "Reuse the matching id for changes or cancellation (drop). Check context first. Ask only if the owner must disambiguate the target. Respect owner edits and schedules.",
-  "Retry unsaved actions when space opens. Cite concrete evidence in why for done.",
+  "Reuse the matching id for changes or cancellation (drop). Check context first. Ask only if the owner must disambiguate the target. Keep unresolved work and schedules. Age alone never justifies closing. Only drop cancellations or proven duplicates.",
+  "Retry unsaved actions when space opens. Done needs owner confirmation naming the item or verified delivery. Cite evidence in why.",
+  'On owner request use do:"top" to prioritize, do:"reopen" for an ended id, or when:null to clear a reminder. Never claim a change without the action.',
   "with N = delivery fulfills it, after N = separate action once live. Use quest number or exact new title in this answer.",
 ].join(" ")
 
-const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []
-
 export function todoReview(
   scope: ReturnType<typeof todoScope>, notes: Note[], map: Record<string, string>,
-  previous: RunTold | undefined, quests: Record<string, string>, updates: boolean,
+  previous?: RunTold,
 ) {
   if (scope === "none") return
   if (scope === "shared") return "Shared reply. Keep private list details out. Capture only new commitments from the owner here."
-  if (!previous || !previous.abilities.includes("todo")) return guidance
 
   const text = notes.map(m => m.text).join(" ").toLowerCase()
-  const terms = new Set(words(text))
-  const replies = new Set(notes.flatMap(m => m.re?.message ? [m.re.message] : []))
-  const refs = new Set(notes.flatMap(m => [m.about, m.re?.quest, ...(m.cites?.map(c => c.quest) ?? [])]))
-  const matches = Object.entries(map).flatMap(([id, line]) => {
-    if (line !== previous.todos?.[id]) return []
-    const t = get("todo", id)
-    if (!t) return []
-    const qid = t.when && ("with" in t.when ? t.when.with : "after" in t.when ? t.when.after : undefined)
-    const q = qid && get("quest", qid)
-    const linked = q && (refs.has(q.id) || previous.quests[q.n] !== quests[q.n] || new RegExp(`\\b(?:q|quest )?#?${q.n}\\b`, "i").test(text))
-    const replyId = replies.size && t.from ? get("message", t.from)?.became?.replyId : undefined
-    const direct = notes.some(m => m.todo?.id === id) || text.includes(id.slice(-6).toLowerCase())
-      || (t.from && replies.has(t.from)) || (replyId && replies.has(replyId))
-    const score = direct ? 100 : linked ? 50 : words(t.text).filter(w => terms.has(w)).length
-    return [{ line, score, changed: t.changed }]
-  }).sort((a, b) => b.score - a.score || b.changed - a.changed)
-  // Keep one recent referent for short continuations such as “defer that”.
-  const current = matches.filter((m, i) => m.score || (!i && text.length < 80)).slice(0, 4)
-  if (!updates && !current.length) return "Track open work."
-  const reminder = updates || current[0]?.score ? guidance : "Review before adding. Revise or cancel by id only."
-  return [reminder, ...current.map(m => `Still open: ${m.line}`)].join("\n")
+  const history = wantsReopen(text)
+    ? doneTodos(all("todo").filter(t => t.project === notes[0]?.project))
+      .sort((a, b) => Number(text.includes(b.text.toLowerCase())) - Number(text.includes(a.text.toLowerCase())))
+      .slice(0, 20).map(t => `Ended (${t.state}): [${t.id.slice(-6)}] ${t.text}`)
+    : []
+  if (!previous?.abilities.includes("todo")) return [guidance, ...history].join("\n")
+  if (!Object.keys(map).length && !history.length) return "Track unfinished requests."
+  // Changed entries are in the delta. Keep the rest in list order, even
+  // when the owner uses different words or asks about another topic.
+  const unchanged = Object.entries(map).flatMap(([id, line]) =>
+    line === previous.todos?.[id] ? [`Still open: ${line}`] : [])
+  return [guidance, ...unchanged, ...history].join("\n")
 }

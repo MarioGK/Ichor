@@ -11,7 +11,7 @@ try {
   await import("../../src/quests.ts")
   const { get, save } = await import("../../src/store.ts")
   const { byAgent } = await import("../../src/servers.ts")
-  const { workerSlot, recoverWorker, checking } = await import("../../src/engine/worker-start.ts")
+  const { workerSlot, recoverWorker, checking, clearProbeBackoffs } = await import("../../src/engine/worker-start.ts")
   const { say } = await import("../../src/status.ts")
   const { classifyWait } = await import("../../src/waits.ts")
   const t3 = await import("../../src/t3.ts")
@@ -69,7 +69,7 @@ try {
   console.log("Scheduled cleanup protected the candidate launch and parked thread.")
   branch = old.branch
   const check = () => recoverWorker(p, active, task().workerStart!, task())
-  const reload = () => save("task", JSON.parse(JSON.stringify(task())))
+  const reload = () => { clearProbeBackoffs(); return save("task", JSON.parse(JSON.stringify(task()))) }
   // A local end time is not evidence that the previous writer stopped on T3.
   const previous = { server: s.id, thread: row.threadId, branch: "ichor/q20-1-prior", model, link: "", started: 1, ended: 2 }
   save("task", { ...t, run: previous })
@@ -136,6 +136,7 @@ try {
     const queue = () => workerSlot(p, active, task()).submission({ ...data, branch }, () => true)
     await queue().uncertain()
     const first = check()
+    clearProbeBackoffs()
     await check()
     slow.resolve(null)
     await first
