@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { KeptTask } from "../../src/engine/kept.ts"
+import type { Kept, KeptTask } from "../../src/engine/kept.ts"
 import type { AgentRun, LeftOver } from "../../src/types.ts"
 
 const home = mkdtempSync(join(tmpdir(), "ichor-repairs-"))
@@ -60,9 +60,10 @@ function seed(n: number, pairs: number[][], cleaned = true) {
       save("task", task)
     })
   }
-  return save("quest", { id: quest, n, project: project.id, title: "Work", goal: "Work", state: "delivered", closed: true,
+  const delivered: Kept = { id: quest, n, project: project.id, title: "Work", goal: "Work", state: "delivered", closed: true,
     cleaned, at, ended: at + 500, round: 1, agents, threads: agents.map(a => a.thread), commit: commits[1],
-    cleanup: { tries: 7, at, left, ...(!cleaned && { next: Date.now() + 60_000 }) } })
+    cleanup: { tries: 7, at, left, ...(!cleaned && { next: Date.now() + 60_000 }) } }
+  return save("quest", delivered)
 }
 const events: string[] = [], settlements: string[] = [], folders: string[] = [], unexpected: string[] = []
 const ok = (out = "") => ({ ok: true, out, err: "" })
@@ -112,7 +113,8 @@ const record = (n: number) => get("quest", "q" + n)!.cleanup!
 const q = seed(138, [[2, 13], [9, 15]])
 const personal = member(138, 30)
 rows.set(personal.threadId, personal)
-save("quest", { ...q, id: "unrelated", n: 222, threads: [], agents: [], cleanup: { tries: 7, at, left: [unrelated] } })
+const unrelatedQuest: Kept = { ...q, id: "unrelated", n: 222, threads: [], agents: [], cleanup: { tries: 7, at, left: [unrelated] } }
+save("quest", unrelatedQuest)
 let stop = watchCleanup(all("quest"), dispatchEnd)
 await until(() => record(138).left.length === 1, "Delivered Husk pairs stayed protected after listener startup")
 stop()
