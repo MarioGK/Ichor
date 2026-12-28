@@ -1,4 +1,5 @@
 import { projectRole } from "../access.ts"
+import type { Me } from "../auth.ts"
 import { context } from "../capabilities/access.ts"
 import type { Context } from "../capabilities/types.ts"
 import { validSource } from "../god/targets.ts"
@@ -9,10 +10,13 @@ import { adminDevice } from "./origin.ts"
 
 declare const brand: unique symbol
 export type AdminBinding = { readonly [brand]: true }
-type HumanTurn = NonNullable<ReturnType<typeof takeAdminTurn>> & { source: "god"; run: Run }
+type GodTurn = NonNullable<ReturnType<typeof takeAdminTurn>> & { source: "god"; run: Run; turn: string }
+type PageTurn = Pick<GodTurn, "me" | "project" | "role" | "revision" | "socket" | "device" | "expires" | "turn"> & {
+  source: "human"; audience: "private"; quest?: undefined; running: () => boolean
+}
 // Policy provenance will need a separate issuer and live policy checks.
 // No model-supplied source, role or grant is accepted here.
-const turns = new WeakMap<AdminBinding, HumanTurn>()
+const turns = new WeakMap<AdminBinding, GodTurn | PageTurn>()
 function deny(): never { throw Error("Control unavailable.") }
 
 /** The server transport takes the accepted Run object once and keeps the
@@ -21,19 +25,45 @@ export function bindAdminTurn(run: Run): AdminBinding {
   const request = takeAdminTurn(run)
   if (!request) deny()
   const binding = Object.freeze({}) as AdminBinding
-  turns.set(binding, { ...request, source: "god", run })
+  turns.set(binding, { ...request, source: "god", run, turn: crypto.randomUUID() })
   resolveAdmin(binding)
   return binding
+}
+
+/** Private UI requests have no model-supplied turn. The origin must already be
+ * registered by the authenticated page upgrade. This never upgrades a God turn. */
+export function bindAdminPage(socket: object, me: Me, project: string, running: () => boolean): AdminBinding {
+  const device = adminDevice(socket, me), role = projectRole(me, project)
+  const p = get("project", project)
+  if (!device || !role || !p || p.archived || !running()) deny()
+  const binding = Object.freeze({}) as AdminBinding
+  turns.set(binding, { source: "human", me: { ...me }, project, role, revision: p.peopleRev ?? 0,
+    socket: new WeakRef(socket), device, audience: "private", running,
+    turn: crypto.randomUUID(), expires: Date.now() + 15 * 60_000 })
+  resolveAdmin(binding)
+  return binding
+}
+
+export function adminOrigin(binding: AdminBinding) {
+  active(binding)
+  const { source, turn, device } = turns.get(binding)!
+  return { source, turn, origin: device }
 }
 
 function active(binding: AdminBinding) {
   const t = turns.get(binding)
   if (!t) deny()
-  const { me, project, quest, audience, run, notes, reading } = t
+  const { me, project, quest, audience } = t
   const p = get("project", project), socket = t.socket.deref()
   if (!socket || adminDevice(socket, me) !== t.device || Date.now() >= t.expires ||
     !p || p.archived || (p.peopleRev ?? 0) !== t.revision || projectRole(me, project) !== t.role ||
-    (p.members?.length ? "shared" : "private") !== audience ||
+    (t.source === "human" && !t.running())) {
+    endAdminTurn(binding)
+    deny()
+  }
+  if (t.source === "human") return { me, project, quest, audience, socket }
+  const { run, notes, reading } = t
+  if ((p.members?.length ? "shared" : "private") !== audience ||
     (me.owner ? p.god : p.memberGod) !== run || run.ended !== undefined || run.turn ||
     p.reading !== reading || reading.length !== notes.length ||
     notes.some((m, i) => reading[i] !== m.id || get("message", m.id) !== m ||

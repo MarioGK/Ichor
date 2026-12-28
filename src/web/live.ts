@@ -664,3 +664,14 @@ export function confirmQuestRetryChange(
   }
   return sendChange("quest", x, ms)
 }
+
+// Keep the private sheet and its receipt adapter out of the initial page.
+export const subscribeAdmin: import("./game/admin-model.ts").AdminSubscribe = (listener, scope) => {
+  let gone = false, off: (() => void) | undefined
+  void import("./admin-channel.ts").then(channel => {
+    if (!gone) off = channel.subscribeAdmin(listener, scope)
+  })
+  return () => { gone = true; off?.() }
+}
+export const sendAdmin: import("./game/admin-model.ts").AdminSend = async action =>
+  (await import("./admin-channel.ts")).sendAdmin(action)
