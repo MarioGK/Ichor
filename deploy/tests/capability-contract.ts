@@ -1,6 +1,11 @@
 import assert from "node:assert/strict"
-import { buildRegistry, exclusions, registry, sourceKey } from "../../src/capabilities/registry.ts"
+import { existsSync } from "node:fs"
 import type { Entry, Exclusion, Intent, Observation, Source } from "../../src/capabilities/types.ts"
+
+// The comparison checkout predates the registry. Check its presence before loading any adapters.
+assert.ok(existsSync(new URL("../../src/capabilities/registry.ts", import.meta.url)),
+  "Ichor has no shared capability registry for settings, orders, quest moves and controls")
+const { buildRegistry, exclusions, registry, sourceKey } = await import("../../src/capabilities/registry.ts")
 
 const setting: Source = { kind: "setting", place: "god", tab: "models", item: "fallback" }
 const field: Source = { kind: "order", name: "project", field: "fallback" }
