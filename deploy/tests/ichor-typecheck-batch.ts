@@ -285,6 +285,18 @@ try {
   passed(16)
   console.log("Limited worker", order)
   assert.deepEqual(order, ["plan", "plan finished", "compiler"])
+  save("server", { ...server, load: { ...server.load!, at: Date.now() } })
+  quest(17)
+  save("task", { ...get("task", "q14-1")!, quest: "q17", id: "q17-1", proofs: [{ id: "P1", state: "waits", what: original.what }] })
+  offline = true
+  assert.deepEqual(await tick(17), [[17]])
+  assert.equal(now(17).provedCommit, undefined)
+  assert.equal(now(17).tested, undefined)
+  assert(now(17).wait && now(17).why?.includes("TypeScript"))
+  offline = false
+  assert.deepEqual(await tick(17), [[17]])
+  passed(17)
+  console.log("Planned proof alone could not release the quest while the compiler was offline.")
   console.log("Ichor batch ownership, splitting, retries, stale results and project isolation passed")
 } finally {
   rmSync(home, { recursive: true, force: true })

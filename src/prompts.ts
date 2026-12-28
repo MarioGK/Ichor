@@ -1,4 +1,4 @@
-import { needsIchorTypecheck } from "./ichor-typecheck.ts"
+import { needsIchorTypecheck } from "./ichor-repo.ts"
 import { parallelPlan, repairFailure } from "./quest-skills.ts"
 import { HUMAN_INPUT_RULE } from "./human-input.ts"
 import { makesNone } from "./leftovers.ts"
