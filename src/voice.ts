@@ -5,6 +5,7 @@ import { belongs, NOT_HERE } from "./access.ts"
 import { session, tooMany, type Me } from "./auth.ts"
 import { defaults } from "./elastic.ts"
 import { wish } from "./god.ts"
+import { processingLimit, tooLarge } from "./processing-limit.ts"
 import { hide, looksSecret } from "./secret.ts"
 import { makeRight, MEDIA_PIECE_MAX, PROXY_MAX_BYTES, transcribe, transcribeMediaPiece, transcribePiece, vocabulary, VOICE_PIECE_MAX, VoiceBadError, VoiceRetryError, VoiceTooBigError } from "./speech.ts"
 import { all, get, listen, save } from "./store.ts"
@@ -20,7 +21,7 @@ export const isLateVoice = (v: Media["voice"]): v is LateVoice => typeof v === "
 
 // A legacy LateVoice object represents explicit deferred dictation. Automatic retries use hearing alone.
 function suppressed(m: VoiceMedia): boolean {
-  return !!m.skipVoiceSTT || (!isLateVoice(m.voice) && !!m.project && deferVoiceSTT(get("project", m.project)))
+  return tooLarge(m.size) || !!m.skipVoiceSTT || (!isLateVoice(m.voice) && !!m.project && deferVoiceSTT(get("project", m.project)))
 }
 
 function recordingOnly(m: VoiceMedia): VoiceMedia {
@@ -492,6 +493,7 @@ export async function mediaWordsPiece(
   if (m.by !== me.id) return wrong(403, "Only who sent the file can add its words.")
   if (!m.type.startsWith("audio/")) return wrong(400, "That is no audio file.")
 
+  if (tooLarge(m.size)) return wrong(413, processingLimit)
   const blocked = () => {
     const current = get("media", mediaId)
     if (current && suppressed(current)) {
@@ -558,7 +560,7 @@ export async function mediaWordsPiece(
 /** A recording that was sent as a file: `later` means that the page asks for its text when it can be had. */
 export async function recorded(file: Media, me: Me, project: string | undefined, mode: string | null): Promise<VoiceMedia & { text?: string }> {
   const current: VoiceMedia = get("media", file.id) ?? file
-  if (current.skipVoiceSTT || mode === "audio" || (mode !== "later" && suppressed(current))) {
+  if (tooLarge(current.size) || current.skipVoiceSTT || mode === "audio" || (mode !== "later" && suppressed(current))) {
     return recordingOnly(current)
   }
   if (current.words?.trim() || current.hearing !== undefined || isLateVoice(current.voice)) {

@@ -59,7 +59,7 @@ async function parseInWorker(file: string, kind: Kind, name: string): Promise<Re
   if (!st.isFile()) {
     return { kind, text: "", missing: ["This path is not a regular file."] }
   }
-  if (st.size > (kind === "program" ? MOST : MAX_FILE_BYTES)) {
+  if (st.size > Math.min(MOST, MAX_FILE_BYTES)) {
     return { kind, text: "", missing: ["This file is too large to read (limit is 50 MB)."] }
   }
 
