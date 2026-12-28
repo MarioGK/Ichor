@@ -4,6 +4,7 @@
  * using local fixtures from ./eta-delay-fixtures.ts (delayCases()).
  *
  * Modes:
+ *   bun deploy/tests/eta-delay-page.ts --pairs-only       Assert and save both owner transitions at all three widths
  *   bun deploy/tests/eta-delay-page.ts --capture=before   Record before-state PNGs & DOM without failing assertions
  *   bun deploy/tests/eta-delay-page.ts --capture=after    Record after-state PNGs & DOM without failing assertions
  *   bun deploy/tests/eta-delay-page.ts                    Assert wording, absences, exclusions, /eta/seen & layout
@@ -180,9 +181,11 @@ if (captureArg !== undefined && captureArg !== "before" && captureArg !== "after
   throw new Error(`Invalid --capture value "${captureArg}". Use --capture=before or --capture=after.`)
 }
 const captureMode = captureArg as CaptureMode | undefined
+const pairsOnly = process.argv.includes("--pairs-only")
 const modeDir = captureMode ?? "assert"
 const shotsRoot = resolve(process.env.SHOTS || join(homedir(), "ichor", "shots"), "eta-delay", modeDir)
 const REQUIRED_REPLAY = new Set(["angel", "unexplained"])
+const savedShots = new Set<string>()
 const evidenceLines: string[] = []
 
 function emitEvidence(line: string) {
@@ -696,11 +699,10 @@ async function boot() {
     await bootReplay(wantedReplay)
     return
   }
-  const res = await fetch("/cases.json", { cache: "no-store" })
+  const res = await fetch("/cases.json?case=" + encodeURIComponent(wantedSlug), { cache: "no-store" })
   if (!res.ok) throw new Error("Failed to load /cases.json: " + res.status)
-  const cases = decodeFixtureJson(await res.text())
-  const active = cases.find(c => c.slug === wantedSlug) || cases[0]
-  if (!active) throw new Error("No fixture case found for " + wantedSlug)
+  const active = decodeFixtureJson(await res.text())
+  if (active.slug !== wantedSlug) throw new Error("Wrong fixture case for " + wantedSlug)
 
   const guest = role === "guest"
   const locked = role === "archived"
@@ -1098,6 +1100,7 @@ async function saveShot(page: PageHandle, filename: string): Promise<string | un
   mkdirSync(shotsRoot, { recursive: true })
   const full = join(shotsRoot, filename)
   await Bun.write(full, buf)
+  if (buf.byteLength > 0) savedShots.add(filename)
   return full
 }
 
@@ -1608,6 +1611,21 @@ async function runEngine(
   let seq = 0
   const nextNonce = () => `${engine}-${++seq}`
 
+  // Collect the paired evidence before the much larger single-display matrix.
+  // Count only files written by this run, even when the shots directory is reused.
+  for (const slug of REQUIRED_REPLAY) {
+    const plan = replayPlans.get(slug)
+    assert.ok(plan, `${engine}: missing replay plan for ${slug}`)
+    for (const vp of VIEWPORTS) {
+      await runReplayScenario(engine, page, baseUrl, vp, plan.scenario, plan, seenRequests, nextNonce)
+      for (const phase of ["before", "after"]) {
+        const file = `${engine}-replay-${slug}-${phase}-${vp.width}.png`
+        assert.ok(savedShots.has(file), `Missing owner replay screenshot: ${file}`)
+      }
+    }
+  }
+  if (pairsOnly) return
+
   const captureSet = new Set<DelayCase>(picked.transitions)
   for (const stale of picked.stale) captureSet.add(stale)
 
@@ -1747,13 +1765,12 @@ async function runEngine(
 
   // 4. Replay consecutive visible owner displays on the same mounted quest page.
   for (const sc of replayScenarios) {
+    if (REQUIRED_REPLAY.has(sc.slug)) continue
     const plan = replayPlans.get(sc.slug)
     assert.ok(plan, `${engine}: missing replay plan for ${sc.slug}`)
-    const viewports = REQUIRED_REPLAY.has(sc.slug)
-      ? VIEWPORTS
-      : sc.mode === "hidden" || sc.expect.revision === "auto"
-        ? [VIEWPORTS[1]!]
-        : [VIEWPORTS[1]!, VIEWPORTS[2]!]
+    const viewports = sc.mode === "hidden" || sc.expect.revision === "auto"
+      ? [VIEWPORTS[1]!]
+      : [VIEWPORTS[1]!, VIEWPORTS[2]!]
     for (const vp of viewports) {
       await runReplayScenario(engine, page, baseUrl, vp, sc, plan, seenRequests, nextNonce)
     }
@@ -1769,6 +1786,7 @@ const webkitBin = findWebKit().bin
 if (!chromeBin) console.log("Chromium absent: Chromium checks skipped.")
 if (!webkitBin) console.log("WebKit absent: WebKit checks skipped.")
 if (!chromeBin && !webkitBin) {
+  if (pairsOnly) throw new Error("A browser is required for paired owner replay evidence")
   console.log("No browser available: eta-delay page scenario skipped.")
   process.exit(0)
 }
@@ -1783,7 +1801,8 @@ console.log(
   `stale=${picked.stale.map(c => c.slug).join(",") || "none"} replay=${replayScenarios.length} shots=${shotsRoot}`,
 )
 
-const encodedCases = encodeFixtureJson(cases)
+// Each fresh document needs one history and one copy of its seeded forecast.
+const encodedCases = new Map(cases.map(c => [c.slug, encodeFixtureJson(c)] as const))
 const encodedReplays = packReplayFixtures(replayScenarios)
 const workDir = mkdtempSync(join(tmpdir(), "ichor-eta-delay-page-"))
 const harnessPath = join(workDir, "harness.tsx")
@@ -1799,7 +1818,9 @@ try {
     bodyHtml: '<div id="app"></div>',
     async fetch(req, url) {
       if (url.pathname === "/cases.json") {
-        return new Response(encodedCases, {
+        const payload = encodedCases.get(url.searchParams.get("case") ?? "")
+        if (!payload) return new Response(null, { status: 404 })
+        return new Response(payload, {
           headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
         })
       }
@@ -1850,6 +1871,7 @@ try {
   console.log(
     captureMode
       ? `eta-delay-page capture=${captureMode} finished: shots saved under ${shotsRoot}`
+      : pairsOnly ? `Owner replay pairs passed, screenshots saved under ${shotsRoot}`
       : "eta-delay-page checks passed: confirmed Angel retry, unexplained delay, stale suppression, access exclusions, /eta/seen and layout verified; repeated owner-display replay verified.",
   )
 } finally {
