@@ -1,7 +1,6 @@
 /** Real stage and replay clocks with controlled React commits and renderer boundaries. */
 import assert from "node:assert/strict"
 import { mock } from "bun:test"
-import { captionTicket, showTicket } from "../../src/web/effects/reaction-caption.ts"
 import type { MomentDetail } from "../../src/web/effects/types.ts"
 
 const win = new EventTarget()
@@ -102,6 +101,8 @@ assert.equal(impacts, 1)
 assert.equal(starts.length, 2, "milestone also started a compact scene")
 cancelActive()
 
+// Exercise arrival routing on the old stage before loading the new notice API.
+const { captionTicket, showTicket } = await import("../../src/web/effects/reaction-caption.ts")
 cards = []
 const hidden = event()
 triggerMoment(hidden)
