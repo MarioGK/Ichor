@@ -4,6 +4,35 @@ import type { Project } from "../../types.ts"
 import { useQuests } from "../live.ts"
 import { Icon, State, go, questPath, safeLink, WorkspaceLogo } from "../ui.tsx"
 import { Button, Field } from "./kit.tsx"
+import { QuestionContent } from "./question-content.tsx"
+import { QuestionOptions, type QuestionOption } from "./question-options.tsx"
+
+export type PlanQuestionChoice = NonNullable<PlanReply["choices"]>[number] & {
+  preview?: QuestionOption["preview"]
+  pros?: string[]
+  cons?: string[]
+}
+
+export type AdaptivePlanReply = PlanReply & {
+  tradeoff?: string
+  multi?: boolean
+  choices?: PlanQuestionChoice[]
+}
+
+export function toPlanQuestionOptions(choices?: readonly PlanQuestionChoice[]): QuestionOption[] {
+  return (choices ?? []).map(choice => ({
+    label: choice.label,
+    ...(choice.detail !== undefined && { detail: choice.detail }),
+    ...(choice.preview !== undefined && { preview: choice.preview }),
+    ...(choice.pros !== undefined && { pros: choice.pros }),
+    ...(choice.cons !== undefined && { cons: choice.cons }),
+  }))
+}
+
+export function formatPlanChoices(choices: readonly PlanQuestionChoice[] | undefined, selected: readonly string[]): string {
+  const picked = new Set(selected)
+  return (choices ?? []).filter(choice => picked.has(choice.label)).map(choice => choice.label).join(", ")
+}
 
 export function ProjectPicker({ projects, selected, disabled, toggle }: {
   projects: Project[]
@@ -44,15 +73,76 @@ function Sources({ reply }: { reply: PlanReply }) {
   </details>
 }
 
-export function PlanQuestion({ reply, choose, disabled }: { reply: PlanReply; choose: (label: string) => void; disabled: boolean }) {
+export function PlanQuestion({
+  reply,
+  selected = [],
+  disabled,
+  sending = false,
+  sendDisabled = disabled,
+  writing = false,
+  onPick,
+  onSendSelected,
+  onClearSelected,
+}: {
+  reply: PlanReply
+  selected?: string[]
+  disabled: boolean
+  sending?: boolean
+  sendDisabled?: boolean
+  writing?: boolean
+  onPick: (label: string) => void
+  onSendSelected?: () => void
+  onClearSelected?: () => void
+}) {
+  const rich = reply as AdaptivePlanReply
+  const choices = rich.choices ?? []
+  const multi = rich.multi === true
+  const options = toPlanQuestionOptions(choices)
+  const recommended = choices.find(choice => choice.recommended)?.label
+  const selectedLabels = selected.filter(label => choices.some(choice => choice.label === label))
+  const optionsBlock = options.length > 0 && <>
+    <QuestionOptions
+      options={options}
+      multi={multi}
+      selected={selectedLabels}
+      recommended={recommended}
+      disabled={disabled}
+      onPick={onPick}
+    />
+    {multi && selectedLabels.length > 0 && onSendSelected && <div className="brain-multi-actions">
+      {writing && <small>Send or clear your reply before sending selections.</small>}
+      <div className="brain-multi-buttons">
+        <Button kind="you" full icon={<Icon name="send" />} loading={sending} disabled={sendDisabled} onClick={onSendSelected}>
+          Send {selectedLabels.length} selected
+        </Button>
+        {onClearSelected && <Button kind="quiet" disabled={sending} onClick={onClearSelected}>Clear</Button>}
+      </div>
+    </div>}
+  </>
+  const tradeoff = rich.tradeoff?.trim()
+  if (reply.phase !== "research") {
+    return <>
+      <div className="brain-text"><QuestionContent text={reply.text} /></div>
+      {reply.question && <div className="brain-question" role="heading" aria-level={3}><QuestionContent text={reply.question} /></div>}
+      {tradeoff && <div className="brain-tradeoff"><QuestionContent text={tradeoff} /></div>}
+      {optionsBlock}
+      <Sources reply={reply} />
+    </>
+  }
+  const fullText = reply.text.trim()
+  const longText = fullText.length > 240 || fullText.includes("\n")
+  const hasSeparateText = !!fullText && fullText !== tradeoff
   return <>
-    <p>{reply.text}</p>
-    {reply.question && <h3>{reply.question}</h3>}
-    {reply.choices?.map((choice, i) => <Button full className="brain-row" key={i} disabled={disabled}
-      data-recommend={choice.recommended || undefined} onClick={() => choose(choice.label)}>
-      <strong>{choice.label}</strong>{choice.recommended && <em>Suggested</em>}
-      {choice.detail && <small>{choice.detail}</small>}
-    </Button>)}
+    {reply.question && <div className="brain-question" role="heading" aria-level={3}><QuestionContent text={reply.question} /></div>}
+    {tradeoff && <div className="brain-tradeoff"><QuestionContent text={tradeoff} /></div>}
+    {!tradeoff && hasSeparateText && !longText && <div className="brain-text"><QuestionContent text={reply.text} /></div>}
+    {optionsBlock}
+    {hasSeparateText && (longText
+      ? <details className="brain-reasoning">
+        <summary className="fold-sum"><Icon name="down" size={14} />Reasoning</summary>
+        <div className="brain-reading"><QuestionContent text={reply.text} /></div>
+      </details>
+      : tradeoff && <div className="brain-text"><QuestionContent text={reply.text} /></div>)}
     <Sources reply={reply} />
   </>
 }
@@ -106,7 +196,7 @@ export function AnswerHistory({ turns, revise }: { turns: PlanTurn[]; revise?: (
     {turns.map((turn, i) => <div className="brain-reading" key={i}>
       <b>You</b><p>{turn.text}</p>
       {!!turn.media?.length && <small>{turn.media.length} attached</small>}
-      {turn.reply && <><b>God</b><p>{turn.reply.text}</p><p>{turn.reply.question}</p><Sources reply={turn.reply} />
+      {turn.reply && <><b>God</b><div className="brain-text"><QuestionContent text={turn.reply.text} /></div>{turn.reply.question && <div className="brain-text"><QuestionContent text={turn.reply.question} /></div>}<Sources reply={turn.reply} />
         {revise && turn.reply.choices?.filter(c => c.label !== turns[i + 1]?.text).map(c =>
           <Button key={c.label} full className="brain-row" onClick={() => revise(
             "For “" + turn.reply!.question + "” please compare my current plan with “" + c.label + "”. Keep the other decisions."

@@ -11,19 +11,39 @@ import { Tray } from "../tray.tsx"
 import { Icon, short } from "../ui.tsx"
 import { useVoice } from "../voice/take.ts"
 import { BeingArt } from "./art.tsx"
-import { AnswerHistory, PlanQuestion, PlanReview, ProjectPicker } from "./brainstorm-parts.tsx"
+import { AnswerHistory, formatPlanChoices, PlanQuestion, PlanReview, ProjectPicker, type AdaptivePlanReply } from "./brainstorm-parts.tsx"
 import { Button, Field, Sheet, Tag } from "./kit.tsx"
 import css from "./brainstorm.css" with { type: "text" }
 
 type Props = { me: User; project?: string; close: () => void }
 type Request = Exclude<PlanRequest, { action: "list" }>
+type SendMeta = { fromChoice?: boolean; picksKey?: string }
 const problem = (error: unknown) => error instanceof Error ? error.message : "Reopen the draft and try again."
+
+export function planTurnKey(plan: Pick<PlanDraft, "id" | "version" | "turns"> | undefined): string {
+  const reply = plan?.turns.at(-1)?.reply
+  if (!plan || !reply) return ""
+  return JSON.stringify([plan.id, plan.version, plan.turns.length, reply.phase, reply.question ?? ""])
+}
 
 function remembered(key: string) {
   try { return localStorage.getItem(key) } catch { return null }
 }
 function remember(key: string, value?: string) {
   try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key) } catch {}
+}
+function readPicks(key: string): string[] {
+  const raw = remembered(key)
+  if (!raw) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : []
+  } catch {
+    return []
+  }
+}
+function writePicks(key: string, labels: string[]) {
+  remember(key, labels.length ? JSON.stringify(labels) : undefined)
 }
 
 export function Brainstorm({ me, project, close }: Props) {
@@ -46,6 +66,7 @@ export function Brainstorm({ me, project, close }: Props) {
   const [error, setError] = useState("")
   const [pending, setPending] = useState(false)
   const [savedOpen, setSavedOpen] = useState(false)
+  const [pickedByTurn, setPickedByTurn] = useState<Record<string, string[]>>({})
   const lock = useRef(false)
   const top = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
@@ -55,7 +76,14 @@ export function Brainstorm({ me, project, close }: Props) {
   const take = useVoice(field, me.id)
   const recording = !!take && take.state !== "failed" && take.state !== "done"
   const latest = plan?.turns.at(-1)
-  const current = latest?.reply
+  const current = latest?.reply as AdaptivePlanReply | undefined
+  const turnKey = planTurnKey(plan)
+  const picksKey = turnKey ? storage("picks " + turnKey) : ""
+  const currentChoices = current?.choices ?? []
+  const multi = current?.multi === true
+  const validLabels = new Set(currentChoices.map(c => c.label))
+  const savedPicks = picksKey ? (pickedByTurn[picksKey] ?? readPicks(picksKey)) : []
+  const selectedChoices = savedPicks.filter(label => validLabels.has(label))
   const started = !!plan?.quests?.length
   const invalid = !selected.length || selected.some(id => !names.has(id))
   const changed = !!plan && (plan.projects.length !== selected.length || !selected.every(id => plan.projects.includes(id)))
@@ -114,8 +142,31 @@ export function Brainstorm({ me, project, close }: Props) {
     return () => { gone = true; clearTimeout(timer) }
   }, [connected, plan, hello, waiting])
 
-  async function request(action: Request) {
+  function dropPicks(key: string) {
+    writePicks(key, [])
+    setPickedByTurn(prev => {
+      if (!(key in prev)) return prev
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+  }
+
+  function toggleChoice(label: string) {
+    if (!picksKey || !validLabels.has(label) || pending || invalid || !active) return
+    const next = selectedChoices.includes(label)
+      ? selectedChoices.filter(item => item !== label)
+      : [...selectedChoices, label]
+    writePicks(picksKey, next)
+    setPickedByTurn(prev => ({ ...prev, [picksKey]: next }))
+  }
+
+  async function request(action: Request, meta?: SendMeta) {
     if (lock.current) return
+    const el = area.current
+    const caret = el && document.activeElement === el
+      ? { start: el.selectionStart, end: el.selectionEnd, dir: el.selectionDirection ?? undefined }
+      : undefined
     lock.current = true
     setPending(true)
     setError("")
@@ -136,26 +187,38 @@ export function Brainstorm({ me, project, close }: Props) {
       }
       const sameWish = first && first.text === draft.text.trim() && (first.media?.length ?? 0) === draft.files.length &&
         draft.files.every((f, i) => f.ready && f.id === first.media?.[i])
-      if (initial ? sameWish : action.action === "send") {
+      if (meta?.picksKey) dropPicks(meta.picksKey)
+      if (initial ? sameWish : action.action === "send" && !meta?.fromChoice) {
         notifySent(field, draft.text)
         draft.clear()
       }
       receive(found)
     } catch (reason) {
       setError(problem(reason))
+      if (caret) requestAnimationFrame(() => {
+        const target = area.current
+        if (!target || !target.isConnected) return
+        target.focus({ preventScroll: true })
+        target.setSelectionRange(caret.start, caret.end, caret.dir)
+      })
     } finally {
       lock.current = false
       setPending(false)
     }
   }
 
-  function send(answer?: string) {
+  function send(answer?: string, meta?: SendMeta) {
     if (invalid || busy || resume || !active || !connected || recording || draft.files.some(f => !f.ready || !f.id)) return
     const text = answer ?? (draft.text.trim() || (changed ? "Update the plan for the selected projects. Keep my earlier decisions where they still apply." : ""))
     if (!text && !draft.files.length) return
-    area.current?.blur()
-    void request({ action: "send", id: plan?.id ?? newId, version: plan?.version ?? 0, projects: selected, text,
-      ...(draft.files.length && { media: draft.files.map(f => f.id!) }) })
+    void request({
+      action: "send",
+      id: plan?.id ?? newId,
+      version: plan?.version ?? 0,
+      projects: selected,
+      text,
+      ...(!meta?.fromChoice && draft.files.length ? { media: draft.files.map(f => f.id!) } : {}),
+    }, meta)
   }
 
   const canStart = plan && !started && !changed && !editing && !waiting && reviewing
@@ -222,7 +285,21 @@ export function Brainstorm({ me, project, close }: Props) {
           {!started && <div className="brain-stage"><Tag tone={reviewing ? "done" : "you"} shape="none">{phase && phase[0]!.toUpperCase() + phase.slice(1)}</Tag>
             <small>Phase {phase && phases.indexOf(phase) + 1} of {phases.length}</small></div>}
           {reviewing ? <PlanReview draft={plan} reply={current} projects={projects} close={close} /> :
-            <PlanQuestion reply={current} choose={label => send(label)} disabled={pending || writing || !connected || invalid} />}
+            <PlanQuestion
+              reply={current}
+              selected={multi ? selectedChoices : []}
+              disabled={multi ? pending || invalid || !active : pending || writing || !connected || invalid || !active}
+              sending={pending}
+              sendDisabled={pending || writing || !connected || invalid || !active || !selectedChoices.length || draft.files.some(f => !f.ready || !f.id)}
+              writing={writing}
+              onPick={label => multi ? toggleChoice(label) : send(label, { fromChoice: true, picksKey })}
+              onSendSelected={() => {
+                if (!selectedChoices.length) return
+                const formatted = formatPlanChoices(currentChoices, selectedChoices)
+                if (formatted) send(formatted, { fromChoice: true, picksKey })
+              }}
+              onClearSelected={() => { if (picksKey) dropPicks(picksKey) }}
+            />}
         </div>}
       </>}
       {controls && !editing && <div className="brain-input"
@@ -238,7 +315,7 @@ export function Brainstorm({ me, project, close }: Props) {
           if (owner && !pending) draft.add(e.dataTransfer.files)
         }}>
         <Field label={inputLabel}>
-          <textarea ref={area} aria-label={inputLabel} rows={plan ? 2 : 3} maxLength={20000} disabled={pending} value={draft.text}
+          <textarea ref={area} aria-label={inputLabel} rows={plan ? 2 : 3} maxLength={20000} readOnly={pending} value={draft.text}
             placeholder={plan ? "Answer, change direction or ask for research…" : "What would you like to achieve?"}
             onChange={e => draft.write(e.currentTarget.value)} />
         </Field>
