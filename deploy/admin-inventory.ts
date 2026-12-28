@@ -155,6 +155,7 @@ move.later consequential move none move.later
 move.make protected protected-ui none move.make
 move.back protected protected-ui none move.back
 order.quest.retryPreview read inspect none control.quest.retry.expand control.quest.retry.reload order.quest.retryPreview
+order.quest.watch protected protected-ui manual order.quest.watch
 order.quest.deadline protected protected-ui none order.quest.deadline
 control.quest.reject protected protected-ui none control.quest.reject
 control.quest.help protected protected-ui none control.quest.help
