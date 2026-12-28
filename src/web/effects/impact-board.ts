@@ -750,10 +750,131 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
 
   const tracker = createStyleTracker()
   const timing = BOARD_IMPACT_TIMING[2]
+  const CREST_RESERVE_PX = 56
   let disposed = false
   let sigilImg: HTMLImageElement | null = null
   let sigilRequested = false
-  const originalMargin = tile.style.marginBottom
+
+  type SavedTileStyle = {
+    el: HTMLElement
+    marginBottom: string
+    alignSelf: string
+  }
+
+  const savedRowStyles = new Map<HTMLElement, SavedTileStyle>()
+  let reservedGrid: Element | null = null
+  let reservedChildCount = 0
+  let reservedLayoutKey = ""
+
+  const saveTileStyle = (el: HTMLElement) => {
+    if (savedRowStyles.has(el) || !el.style) return
+    savedRowStyles.set(el, {
+      el,
+      marginBottom: el.style.marginBottom ?? "",
+      alignSelf: el.style.alignSelf ?? "",
+    })
+  }
+
+  const restoreRowReserve = () => {
+    for (const s of savedRowStyles.values()) {
+      if (!s.el.style) continue
+      s.el.style.marginBottom = s.marginBottom
+      s.el.style.alignSelf = s.alignSelf
+    }
+    savedRowStyles.clear()
+    reservedGrid = null
+    reservedChildCount = 0
+    reservedLayoutKey = ""
+  }
+
+  const rowKeyFor = (grid: Element | null, tiles: Array<{ el: HTMLElement; box: RectBox }>): string => {
+    const gridBox = boxOf(grid)
+    const gridLeft = gridBox?.x ?? 0
+    const gridW = gridBox ? round(gridBox.w) : 0
+    const parts = tiles.map(m => `${round(m.box.x - gridLeft)}:${round(m.box.w)}:${round(m.box.h)}`)
+    return `${gridW}|${parts.join(",")}`
+  }
+
+  const collectRowTiles = (grid: Element | null, destBox: RectBox): HTMLElement[] => {
+    const kids = grid ? (Array.from(grid.children) as HTMLElement[]) : []
+    const rowTiles: HTMLElement[] = []
+    for (const el of kids) {
+      if (!el?.style) continue
+      const b = boxOf(el)
+      if (!b) continue
+      if (min(b.b, destBox.b) - max(b.y, destBox.y) > 1) {
+        rowTiles.push(el)
+      }
+    }
+    if (!rowTiles.includes(tile)) rowTiles.push(tile)
+    return rowTiles
+  }
+
+  const ensureRowReserve = () => {
+    const grid = tile.parentElement
+    const childCount = grid ? grid.children.length : 0
+
+    // Keep the active row reserve stable across frames until layout reflows.
+    if (
+      savedRowStyles.size > 0 &&
+      reservedGrid === grid &&
+      reservedChildCount === childCount
+    ) {
+      const current: Array<{ el: HTMLElement; box: RectBox }> = []
+      let intact = true
+      for (const s of savedRowStyles.values()) {
+        if (s.el.isConnected === false) {
+          intact = false
+          break
+        }
+        const b = boxOf(s.el)
+        if (!b) {
+          intact = false
+          break
+        }
+        current.push({ el: s.el, box: b })
+      }
+      if (intact && rowKeyFor(grid, current) === reservedLayoutKey) {
+        return
+      }
+    }
+
+    restoreRowReserve()
+
+    const destBox = boxOf(tile)
+    if (!destBox) return
+    const rowTiles = collectRowTiles(grid, destBox)
+
+    // Opt every tile in the destination row out of CSS grid stretching so each
+    // keeps its natural visible height while the row reserves crest clearance.
+    for (const el of rowTiles) {
+      saveTileStyle(el)
+      if (el.style) el.style.alignSelf = "start"
+    }
+
+    const measured: Array<{ el: HTMLElement; box: RectBox }> = []
+    let rowBottom = -Infinity
+    for (const el of rowTiles) {
+      const b = boxOf(el)
+      if (!b) continue
+      measured.push({ el, box: b })
+      if (b.b > rowBottom) rowBottom = b.b
+    }
+    if (!measured.length || !Number.isFinite(rowBottom)) {
+      restoreRowReserve()
+      return
+    }
+
+    const targetBottom = rowBottom + CREST_RESERVE_PX
+    for (const { el, box } of measured) {
+      const reserve = max(0, Math.ceil(targetBottom - box.b))
+      if (el.style) el.style.marginBottom = `${reserve}px`
+    }
+
+    reservedGrid = grid
+    reservedChildCount = childCount
+    reservedLayoutKey = rowKeyFor(grid, measured)
+  }
 
   const ensureSigilImage = () => {
     if (sigilRequested || !snap.sigilSrc || typeof Image === "undefined") return sigilImg
@@ -792,17 +913,27 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
     index: timing.index,
     draw({ ctx, t, big, wild, clip, masks }) {
       tracker.restoreAll()
-      if (t <= 0 || t >= 1) return
+      if (t <= 0 || t >= 1) {
+        restoreRowReserve()
+        return
+      }
       const c = clipOf(clip)
-      const dest = visibleRect(tile, c)
-      if (!dest) return
+      const preDest = visibleRect(tile, c)
+      if (!preDest) {
+        restoreRowReserve()
+        return
+      }
 
-      // In a single-column grid the next tile otherwise starts four pixels
-      // below this one. Leave it in flow and reserve the crest's own space.
-      const next = tile.nextElementSibling
-      if (next && big && t > .34) {
-        const stacked = next.getBoundingClientRect().top >= dest.b - 4
-        tile.style.marginBottom = stacked ? "54px" : originalMargin
+      // Reserve the crest's space on the destination grid row before sampling
+      // landing geometry and masks so lone, side-by-side and stacked rows all
+      // keep clear room below without stretching sibling tiles.
+      if (big && t > .34) ensureRowReserve()
+      else restoreRowReserve()
+
+      const dest = visibleRect(tile, c)
+      if (!dest) {
+        restoreRowReserve()
+        return
       }
       const faceEl = tile.querySelector<HTMLElement>(".face, .gb-art-svg")
       const destFace = visibleRect(faceEl, c) ?? dest
@@ -904,7 +1035,7 @@ function buildScene2(detail: DetailWithImpact, root: HTMLElement): ImpactScene |
     cleanup() {
       disposed = true
       sigilImg = null
-      tile.style.marginBottom = originalMargin
+      restoreRowReserve()
       siblingDeltas.clear()
       tracker.restoreAll()
     },
