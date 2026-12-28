@@ -6,14 +6,14 @@
  *   bun deploy/tests/deadline-alert-ui.ts --capture=after    # Full assertions + after captures (default)
  */
 import assert from "node:assert/strict"
-import { mkdirSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { formatDeadline } from "../../src/quest-deadline.ts"
 import type { ActionWhat } from "../../src/status.ts"
-import type { User } from "../../src/types.ts"
+import type { Quest, User } from "../../src/types.ts"
 import { QuestDeadline, visibleDeadlineMiss, type QuestDeadlineAlert } from "../../src/web/game/quest/deadline.tsx"
 import { project } from "../made-up.ts"
 import { findChromium, startIchor, withPage, type Page } from "../page-kit.ts"
@@ -61,7 +61,7 @@ function questDoc(
     id?: string
     n?: number
     title?: string
-    state?: "working" | "waiting" | "delivered" | "stopped"
+    state?: Quest["state"]
     deadline?: { at: number; zone: string } | null
     deadlineRev?: number
     deadlineAlert?: QuestDeadlineAlert
@@ -341,7 +341,12 @@ for (const [width, height] of VIEWPORTS) {
     forecastAt: times.deadlineAt - 20 * 60_000,
   }
 
-  const app = await startIchor()
+  const app = await startIchor({
+    beforeStart(home) {
+      // Keep live store updates, but don't let the forecast watcher replace scripted alerts.
+      writeFileSync(join(home, "automation-paused"), "")
+    },
+  })
   try {
     seedFixture(app, times, mode === "after" ? lateWithDep : undefined)
     await withPage({ viewport: { width, height, touch, mobile: touch } }, async page => {
@@ -386,10 +391,14 @@ for (const [width, height] of VIEWPORTS) {
       await page.waitFor(`!document.querySelector('${MISS_SEL}') && !!document.querySelector('.gq-deadline[data-deadline]')`)
 
       // 4. Unknown forecast hides warning while saved deadline stays visible.
+      app.ts.seed("quest", questDoc(times, { deadlineAlert: lateWithDep }))
+      await page.waitFor(`!!document.querySelector('${MISS_SEL}')`)
       app.ts.seed("quest", questDoc(times, { deadlineAlert: { rev: 2, episode: 2, late: true } }))
       await page.waitFor(`!document.querySelector('${MISS_SEL}') && !!document.querySelector('.gq-deadline[data-deadline]')`)
 
       // 5. Recovery hides warning while saved deadline stays visible.
+      app.ts.seed("quest", questDoc(times, { deadlineAlert: lateWithDep }))
+      await page.waitFor(`!!document.querySelector('${MISS_SEL}')`)
       app.ts.seed("quest", questDoc(times, { deadlineAlert: recoveredAlert }))
       await page.waitFor(`!document.querySelector('${MISS_SEL}') && !!document.querySelector('.gq-deadline[data-deadline]')`)
       await assertNoOverflow(page, `${width}px recovered`)
