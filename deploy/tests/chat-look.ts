@@ -76,12 +76,12 @@ const longGodReply: Message = {
 const godLongHtml = renderMessage(longGodReply)
 assert.doesNotMatch(godLongHtml, /gchat-fold-preview/)
 assert.ok(godLongHtml.includes(longTail), "Long unwatched God reply must render in full by default")
-assert.match(godLongHtml, /class="gchat-fold-btn"[^>]*aria-expanded="true"[^>]*><span>Fold message<\/span><\/button>/)
+assert.doesNotMatch(godLongHtml, /gchat-fold-btn/, "Unmeasured God reply must not render a premature fold toggle")
 
 const godShortHtml = renderMessage({ id: "god-short", project: project.id, from: "god", text: "All set.", at: NOW })
 assert.ok(godShortHtml.includes("All set."))
 assert.doesNotMatch(godShortHtml, /gchat-fold-preview/)
-assert.match(godShortHtml, /class="gchat-fold-btn"[^>]*aria-expanded="true"[^>]*><span>Fold message<\/span><\/button>/)
+assert.doesNotMatch(godShortHtml, /gchat-fold-btn/, "Unmeasured short God reply must not render a fold toggle")
 
 const humanLongHtml = renderMessage({
   id: "human-long",
@@ -146,7 +146,7 @@ for (const [kind, label] of noticeKinds) {
   assert.ok(html.includes('class="icon"'), `Notice ${kind} must render a sigil Icon`)
   assert.ok(html.includes(tail), `Long ${kind} notice must open expanded by default`)
   assert.doesNotMatch(html, /gchat-fold-preview/)
-  assert.match(html, /class="gchat-fold-btn"[^>]*aria-expanded="true"[^>]*><span>Fold message<\/span><\/button>/)
+  assert.doesNotMatch(html, /gchat-fold-btn/, `Unmeasured ${kind} notice must not render a premature fold toggle`)
 }
 
 const validQuestNotice = renderNotice({
@@ -243,4 +243,4 @@ assert.ok(followEntry && followEntry.kind === "msg" && !followEntry.follows, "Pr
 const workingEntry = noticeStream.stream.find(e => e.kind === "quest" && e.quest.id === working.id)
 assert.ok(!workingEntry || (workingEntry.kind === "quest" && !workingEntry.history.some(h => h.id === shortAckNotice.id)), "Notice must not fold into quest history")
 
-console.log("Chat rows fold, God replies and four proactive notice types open in full with safe links and toggles, human previews stay folded, and the head and off-screen bar agree.")
+console.log("Chat rows fold, unmeasured God replies and four proactive notice types open in full with safe links and no premature toggles, human previews stay folded, and the head and off-screen bar agree.")
