@@ -9,6 +9,7 @@ import { defaultZone, habitMessageId, parseWhen } from "./habits.ts"
 import { scheduleModel } from "./schedule-model.ts"
 import { interrupt, original, recoveries, slotStatus, type Launch, type Recovery } from "./schedule-recovery.ts"
 import { all, get, newId, save } from "./store.ts"
+import { progressFor } from "./thread-progress.ts"
 import * as threads from "./threads.ts"
 import type { Message, Project, Routine, Schedule, ScheduleId, SchedulePlace, When } from "./types.ts"
 import { ALL_DAYS, checkWhen, nextRun, validZone } from "./when.ts"
@@ -375,7 +376,7 @@ async function finishCare(id: "memory" | "learn", routine: Routine, done: Promis
 }
 
 const reason = (e: unknown) => String(e instanceof Error ? e.message : e).slice(0, 300)
-const clearing = () => all("routine").some(r => r.kind === "threads" && r.state === "running")
+const clearing = () => !!threadRun || all("routine").some(r => r.kind === "threads" && r.state === "running")
 
 let schedulesStopping = false
 let threadRun: { id: string; done: Promise<void> } | undefined
@@ -390,15 +391,19 @@ export async function drainSchedules(ms = 5_000) {
   if (r?.state === "running") interrupt(r, Date.now(), true)
 }
 
-function beginThreads(now: number, launch: Launch) {
+function beginThreads(now: number, launch: Launch, source?: Routine) {
+  if (schedulesStopping) return no("Ichor is restarting. Try again in a moment.")
   if (clearing()) return no("Clearing threads is already under way.")
-  const routine = save("routine", { id: newId(), project: "", kind: "threads", state: "running", at: now, ...launch })
+  const id = newId()
+  const routine = save("routine", {
+    id, project: "", kind: "threads", state: "running", at: now, ...launch,
+    ...(source && { resumes: source.id }), threadProgress: progressFor(id, source),
+  })
   care.pruneRoutines("", "threads")
-  const active = { id: routine.id, done: finishThreads(routine) }
-  threadRun = active
-  const clear = () => { if (threadRun === active) threadRun = undefined }
-  void active.done.then(clear, clear)
-  return { routine, done: active.done }
+  const active = Promise.withResolvers<void>()
+  threadRun = { id, done: active.promise }
+  void finishThreads(routine).then(active.resolve, active.reject)
+  return { routine, done: active.promise }
 }
 
 async function finishThreads(r: Routine) {
@@ -407,6 +412,9 @@ async function finishThreads(r: Routine) {
     result = { state: "done", ...await scheduleHooks.clearThreads(r, () => get("routine", r.id)?.state !== "running") }
   } catch (e) {
     result = { state: "failed", why: reason(e) }
+  } finally {
+    // Startup recovery can interrupt the record while its hook still owns remote operations.
+    if (threadRun?.id === r.id) threadRun = undefined
   }
   const cur = get("routine", r.id)
   if (cur?.state !== "running") return
@@ -422,7 +430,7 @@ async function finishThreads(r: Routine) {
 async function recover({ id, source, launch, due }: Recovery, now: number) {
   if (due > now || get("routine", source.id) !== source) return
   if (id === "threads") {
-    if (!clearing()) await beginThreads(now, launch).done
+    if (!clearing()) await beginThreads(now, launch, source).done
   } else {
     await stepCareWorkspace(id, launch, source.project, now, source)
   }
@@ -462,9 +470,12 @@ export async function look(now = Date.now()): Promise<void> {
   // The threads job never waits for care.
   const threadsTask = (async () => {
     const slot = advanceSlot("threads", now)
-    if (slot === undefined || waiting.some(job => job.id === "threads")) return
+    if (slot === undefined || waiting.some(job => job.id === "threads") || clearing()) return
     const st = slotStatus("", "threads", slot)
-    if (st === "pending" || st === "retry") await beginThreads(now, original(slot)).done
+    if (st !== "pending" && st !== "retry") return
+    const prior = st === "retry" ? all("routine").find(r => r.kind === "threads" && !r.manual
+      && r.state === "failed" && (r.slot ?? r.at) === slot) : undefined
+    await beginThreads(now, original(slot), prior).done
   })()
 
   await Promise.all([careTask, threadsTask, ...retries])
