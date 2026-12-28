@@ -43,7 +43,7 @@ Under You → Your account, [God chat quest updates](capabilities.md#setting.ich
 
 In Routines and care, only the global owner can open [Standing policies](capabilities.md#control.policy.inspect). See [review, stop and undo](automation.md#standing-policies) for [Party replacement](capabilities.md#setting.god.models.party) and [Ask me fallback](capabilities.md#setting.god.models.fallback).
 
-In Models, the global owner can set the [Party order](models.md#choose-the-party-order) for each project. This controls worker selection separately from the workspace fallback policy.
+In Models, the global owner can set the [Party order](models.md#choose-the-party-order) for each project. This [protected control](capabilities.md#order.project.partyOrder) sets worker selection separately from the workspace fallback policy.
 
 | Scope | Tab | Minimum audience | Purpose |
 | --- | --- | --- | --- |

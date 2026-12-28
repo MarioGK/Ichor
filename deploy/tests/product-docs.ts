@@ -268,6 +268,18 @@ requireLinks("Delivery", delivery, [
   "src/web/game/board/reviews.ts", "deploy/tests/workspace-reviews.ts", "deploy/tests/delivery-recovery.ts",
   "deploy/tests/map-retirement.ts", "deploy/tests/chat-home-coverage.ts", "deploy/tests/chat-home-page.ts",
 ])
+const guard = delivery.split(/^##+ /m).find(part => part.startsWith("Settings coverage before release\n"))
+need(guard, "Delivery must explain Settings coverage before release")
+requireLinks("Settings coverage", guard, [
+  "src/merged-checks.ts", "src/engine/land.ts", "deploy/admin-inventory.ts",
+  "deploy/tests/admin-coverage.ts", "deploy/tests/admin-coverage-plan.ts",
+  "deploy/tests/admin-writers.ts", "deploy/tests/capability-audit.ts",
+])
+assert.match(guard, /Only Ichor’s primary repository.*`bun deploy\/tests\/admin-coverage\.ts`.*before Angel review.*every joined release candidate.*unrelated changes/)
+assert.match(guard, /missing or unexpected source, schema, hint or writer fails/i)
+assert.match(guard, /registry, authorized catalog, God hints and writer contracts in both directions/)
+assert.match(guard, /Startup, independent TypeScript checks and Angel review remain required/)
+assert.match(guard, /`bun run check`.*deferred until after delivery/)
 assert.match(planning, /Gods directory.*global owner.*Grand God[\s\S]*Plan first.*God chat/)
 assert.match(access, /Only the global owner.*private priorities/)
 assert.match(recovery, /God chat.*pending clarification.*same answer form/)
